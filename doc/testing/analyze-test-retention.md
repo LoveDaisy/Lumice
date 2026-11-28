@@ -1,5 +1,11 @@
 # Analyze presentation tests — retention adjudication (PR #628)
 
+> **Status (2026-11-28):** The whole-suite retirement in `ec433cc70` supersedes this
+> document's `AnalyzeOverviewChain` retention set. That suite is retired; its kept rows,
+> absorption record and seven-case kept-set statement below are historical, not an obligation
+> to restore those tests. Retention rulings for surviving `AnalyzeOverviewModel`,
+> `AnalyzeMapView`, `AnalyzePointView` and `ReferenceArcDraw` cases remain unchanged.
+
 The 2026-11-22 CI run [45052003928](https://github.com/LoveDaisy/Lumice/actions/runs/45052003928)
 (SHA `68164ef72`, PR #628) red twice on the Ubuntu x86_64 ctest phase budget — attempt 1
 (job 137298959167) and attempt 2 (job 137306831520). Owner ruling: the budget is not raised;
