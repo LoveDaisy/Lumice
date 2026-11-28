@@ -123,6 +123,7 @@ add_executable(unit_correctness_test
   # Its C API surface: request validation, both error codes, the frame getters end to end, the
   # truncation branch, and the pixel -> direction inverse against the forward projection.
   "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_raypath_analysis.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_analyze.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_anchor_consumer.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_ray_num_semantics.cpp"
   # The online ray allocation at CommitConfig: bound under adaptive, never under proportional,

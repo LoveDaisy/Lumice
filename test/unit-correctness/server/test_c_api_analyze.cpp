@@ -1,0 +1,379 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <memory>
+
+#include "analytic/path_intrinsic.hpp"
+#include "analytic/pose_curve.hpp"
+#include "include/lumice_analyze.h"
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kN = 1.31;
+// These are ABI tests, not a second sweep of the numerical solver's corpus. Fixed inputs
+// and closed-form anchors below come from DPField.MinimumDeviationOfTheDirectPathMatchesTheClosedForm,
+// CurveProfile.GoalOneColumnApexCliffAndLowitzBranchAnchors and SkyBlurField's pole identities.
+LUMICE_AnalyzeCrystal Prism() {
+  LUMICE_AnalyzeCrystal c{};
+  c.height = 1;
+  std::fill_n(c.face_distance, 6, 1.0);
+  return c;
+}
+template <class T, void (*Release)(T**)>
+struct Releaser {
+  void operator()(T* value) const { Release(&value); }
+};
+using Path = std::unique_ptr<LUMICE_AnalyzePath, Releaser<LUMICE_AnalyzePath, LUMICE_AnalyzePathDestroy>>;
+using Density = std::unique_ptr<LUMICE_AnalyzeDensity, Releaser<LUMICE_AnalyzeDensity, LUMICE_AnalyzeDensityDestroy>>;
+using Result = std::unique_ptr<LUMICE_AnalyzeResult, Releaser<LUMICE_AnalyzeResult, LUMICE_AnalyzeResultDestroy>>;
+Path MakePath(std::initializer_list<int> faces = { 3, 5 }, double n = kN) {
+  const auto crystal = Prism();
+  LUMICE_AnalyzePath* p = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&crystal, faces.begin(), static_cast<int>(faces.size()), n, &p), LUMICE_OK);
+  return Path(p);
+}
+Density MakeDensity(bool pole = false) {
+  const LUMICE_AnalyzeAxisLaw law{ { 1, 0, 360 },
+                                   pole ? LUMICE_AnalyzeDistribution{ 5, 90, 3 } :
+                                          LUMICE_AnalyzeDistribution{ 1, 0, 180 },
+                                   { 1, 0, 360 } };
+  LUMICE_AnalyzeDensity* d = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzeDensityCreate(&law, &d), LUMICE_OK);
+  return Density(d);
+}
+std::array<double, 3> Sun(double altitude = 20) {
+  const double angle = altitude * kPi / 180;
+  return { std::cos(angle), 0, std::sin(angle) };
+}
+
+TEST(AnalyzeCapi, LifecycleAndErrorContracts) {
+  auto c = Prism();
+  const int faces[]{ 3, 5 };
+  LUMICE_AnalyzePath* p = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(nullptr, faces, 2, kN, &p), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(p, nullptr);
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&c, faces, 0, kN, &p), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&c, faces, 65, kN, &p), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&c, faces, 2, 1, &p), LUMICE_ERR_INVALID_VALUE);
+  c.kind = -1;
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&c, faces, 2, kN, &p), LUMICE_ERR_INVALID_VALUE);
+  c = Prism();
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&c, faces, 2, kN, &p), LUMICE_OK);
+  ASSERT_NE(p, nullptr);
+  // A live output slot is rejected, never silently replaced/leaked.
+  auto* saved = p;
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&c, faces, 2, kN, &p), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(p, saved);
+  LUMICE_AnalyzePathDestroy(&p);
+  EXPECT_EQ(p, nullptr);
+  LUMICE_AnalyzePathDestroy(&p);
+  LUMICE_AnalyzePathDestroy(nullptr);
+  LUMICE_AnalyzeDensity* d = MakeDensity().release();
+  LUMICE_AnalyzeDensityDestroy(&d);
+  EXPECT_EQ(d, nullptr);
+  LUMICE_AnalyzeDensityDestroy(&d);
+  auto path = MakePath();
+  const double invalid[3]{};
+  LUMICE_AnalyzeFieldSample sample{};
+  EXPECT_EQ(LUMICE_AnalyzePathEvaluateU(path.get(), invalid, &sample, nullptr), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(sample.margin_count, 0);
+  LUMICE_AnalyzeManifold m{};
+  int dimension = -1;
+  EXPECT_EQ(LUMICE_AnalyzeManifoldFamily(99, 0, &m), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeManifoldFamily(0, 0, &m), LUMICE_OK);
+  EXPECT_EQ(LUMICE_AnalyzeManifoldValidate(&m, &dimension), LUMICE_OK);
+  EXPECT_EQ(dimension, 3);
+  m.axes[1].periodic = 1;
+  EXPECT_EQ(LUMICE_AnalyzeManifoldValidate(&m, &dimension), LUMICE_ERR_INVALID_VALUE);
+  auto sun = Sun();
+  LUMICE_AnalyzeResult* r = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzeTraceFamily1D(path.get(), sun.data(), &m, nullptr, &r), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(r, nullptr);
+  LUMICE_AnalyzeResultDestroy(&r);
+  LUMICE_AnalyzeResultDestroy(&r);
+}
+
+TEST(AnalyzeCapi, IntrinsicClosedFormRecoveryAndFrozenBoundaryKinks) {
+  auto path = MakePath();
+  LUMICE_AnalyzeDecomposition d{};
+  ASSERT_EQ(LUMICE_AnalyzePathDecompose(path.get(), &d), LUMICE_OK);
+  EXPECT_NEAR(d.wedge_angle, kPi / 3, 1e-14);
+  EXPECT_EQ(d.slab, 0);
+  EXPECT_EQ(d.identity, 0);
+  // Principal-plane minimum using the returned physical normals, not a recorded run result.
+  const double dot = d.entry_normal[0] * d.unfolded_exit_normal[0] + d.entry_normal[1] * d.unfolded_exit_normal[1];
+  double tangent[3];
+  double norm = 0;
+  for (int i = 0; i < 3; ++i) {
+    tangent[i] = d.unfolded_exit_normal[i] - dot * d.entry_normal[i];
+    norm += tangent[i] * tangent[i];
+  }
+  double u[3];
+  for (int i = 0; i < 3; ++i) {
+    u[i] = std::sqrt(1 - kN * kN / 4) * d.entry_normal[i] - (kN / 2) * tangent[i] / std::sqrt(norm);
+  }
+  LUMICE_AnalyzeFieldSample sample{};
+  LUMICE_AnalyzeFieldJet jet{};
+  ASSERT_EQ(LUMICE_AnalyzePathEvaluateU(path.get(), u, &sample, &jet), LUMICE_OK);
+  EXPECT_EQ(sample.v_p, 1);
+  EXPECT_EQ(sample.margin_count, 4);
+  EXPECT_NEAR(sample.d_value, 2 * std::asin(kN / 2) - kPi / 3, 2e-14);
+  EXPECT_NEAR(jet.d_p_dn, 1 / std::sqrt(1 - kN * kN / 4), 1e-12);
+  LUMICE_AnalyzeRay ray{};
+  ASSERT_EQ(LUMICE_AnalyzePathRecover(path.get(), u, &ray), LUMICE_OK);
+  EXPECT_EQ(ray.status, 0);
+  EXPECT_EQ(ray.contact_count, 2);
+  EXPECT_GT(ray.area.value, 0);
+  LUMICE_AnalyzeResult *b = nullptr, *k = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathBoundary(path.get(), &b), LUMICE_OK);
+  Result boundary(b);
+  ASSERT_EQ(LUMICE_AnalyzePathKinks(path.get(), &k), LUMICE_OK);
+  Result kinks(k);
+  LUMICE_AnalyzeBoundary bv{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundary(b, &bv), LUMICE_OK);
+  EXPECT_EQ(bv.status, 0);
+  ASSERT_GT(bv.piece_count, 0);
+  const auto* borrow = bv.pieces;
+  const double first = borrow[0].points[0];
+  // Lifetime invariant: results keep their frozen data after their INPUT parent is released.
+  // After RESULT release this borrow must NOT be dereferenced (documented UB boundary).
+  path.reset();
+  EXPECT_DOUBLE_EQ(borrow[0].points[0], first);
+  const LUMICE_AnalyzeKink* kv = nullptr;
+  int count = -1;
+  EXPECT_EQ(LUMICE_AnalyzeGetKinks(k, &kv, &count), LUMICE_OK);
+  EXPECT_EQ(count, 0);
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundary(k, &bv), LUMICE_ERR_INVALID_VALUE);
+  auto internal = MakePath({ 3, 1, 5 });
+  LUMICE_AnalyzeResult* ik = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathKinks(internal.get(), &ik), LUMICE_OK);
+  Result internal_kinks(ik);
+  ASSERT_EQ(LUMICE_AnalyzeGetKinks(ik, &kv, &count), LUMICE_OK);
+  ASSERT_EQ(count, 1);
+  EXPECT_EQ(kv[0].coverage, 0);
+  EXPECT_EQ(kv[0].step, 1);
+  EXPECT_EQ(kv[0].margin, 3);
+  EXPECT_EQ(kv[0].failed_seeds, 0);
+  LUMICE_AnalyzeResult* released = boundary.release();
+  LUMICE_AnalyzeResultDestroy(&released);
+  EXPECT_EQ(released, nullptr);
+  LUMICE_AnalyzeResultDestroy(&released);
+}
+
+TEST(AnalyzeCapi, CausticCurveProfileChromaticAndBorrowOwnership) {
+  auto path = MakePath();
+  auto density = MakeDensity();
+  auto sun = Sun();
+  LUMICE_AnalyzeManifold m{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &m), LUMICE_OK);
+  LUMICE_AnalyzeResult* t = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceCausticLocus(path.get(), sun.data(), &m, nullptr, &t), LUMICE_OK);
+  Result trace(t);
+  LUMICE_AnalyzeTraceInfo info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(t, &info), LUMICE_OK);
+  ASSERT_GT(info.curve_count, 0);
+  EXPECT_EQ(info.generic_rank, 2);
+  LUMICE_AnalyzeCurve curve{};
+  ASSERT_EQ(LUMICE_AnalyzeGetCurve(t, 0, &curve), LUMICE_OK);
+  ASSERT_GT(curve.node_count, 0);
+  EXPECT_EQ(curve.kind, LUMICE_ANALYZE_CAUSTIC_2D);
+  int anchor_curve = -1, chosen = -1;
+  double best_azimuth = std::numeric_limits<double>::infinity();
+  for (int ci = 0; ci < info.curve_count; ++ci) {
+    LUMICE_AnalyzeCurve current{};
+    if (LUMICE_AnalyzeGetCurve(t, ci, &current) != LUMICE_OK) {
+      ADD_FAILURE();
+      continue;
+    }
+    for (int ni = 0; ni < current.node_count; ++ni) {
+      const auto& n = current.nodes[ni];
+      const double alt = std::asin(n.sky[2]);
+      const double azimuth = std::abs(std::atan2(n.sky[1], n.sky[0]));
+      if (azimuth < best_azimuth &&
+          std::abs(alt - (20 * kPi / 180 + 2 * std::asin(kN / 2) - kPi / 3)) < 0.02 * kPi / 180) {
+        best_azimuth = azimuth;
+        anchor_curve = ci;
+        chosen = ni;
+      }
+    }
+  }
+  ASSERT_GE(anchor_curve, 0);
+  ASSERT_GE(chosen, 0);
+  ASSERT_LT(best_azimuth, kPi / 180);
+  ASSERT_EQ(LUMICE_AnalyzeGetCurve(t, anchor_curve, &curve), LUMICE_OK);
+  auto red = MakePath({ 3, 5 }, 1.307);
+  auto blue = MakePath({ 3, 5 }, 1.317);
+  const LUMICE_AnalyzePath* wavelengths[]{ red.get(), blue.get() };
+  LUMICE_AnalyzeResult* p = nullptr;
+  ASSERT_EQ(
+      LUMICE_AnalyzeProfile(path.get(), t, anchor_curve, density.get(), &m, sun.data(), wavelengths, 2, nullptr, &p),
+      LUMICE_OK);
+  Result profile(p);
+  const LUMICE_AnalyzeProfileNode* nodes = nullptr;
+  LUMICE_AnalyzeCoverage coverage{};
+  int count = 0;
+  ASSERT_EQ(LUMICE_AnalyzeGetProfile(p, &nodes, &count, &coverage), LUMICE_OK);
+  ASSERT_EQ(count, curve.node_count);
+  ASSERT_TRUE(nodes[chosen].context_valid);
+  ASSERT_TRUE(nodes[chosen].main.valid);
+  ASSERT_GT(nodes[chosen].main.area.value, 0);
+  ASSERT_EQ(nodes[chosen].geometry.status, 1);
+  const auto& n = nodes[chosen];
+  EXPECT_NEAR(n.rho.value, 1, 2e-12);
+  EXPECT_NEAR(n.log_rho.value, 0, 2e-12);
+  ASSERT_EQ(n.wavelength_count, 2);
+  EXPECT_DOUBLE_EQ(n.wavelengths[0].refractive_index, 1.307);
+  EXPECT_DOUBLE_EQ(n.wavelengths[1].refractive_index, 1.317);
+  EXPECT_NEAR(n.geometry.fold_concentration * n.geometry.sigma1 * std::sqrt(std::abs(n.geometry.lateral_beta)), 1,
+              2e-12);
+  ASSERT_EQ(n.main.interface_count, 2);
+  EXPECT_NEAR(n.main.transmission, n.main.interfaces[0].factor * n.main.interfaces[1].factor, 2e-12);
+  LUMICE_AnalyzeChromaticShift shift{};
+  ASSERT_EQ(LUMICE_AnalyzeComputeChromaticShift(red.get(), blue.get(), curve.kind, &m, sun.data(), &curve.nodes[chosen],
+                                                -1, nullptr, &shift),
+            LUMICE_OK);
+  ASSERT_EQ(shift.available, 1) << shift.red.status << "," << shift.blue.status;
+  EXPECT_NEAR(std::asin(shift.red.node.sky[2]), 20 * kPi / 180 + 2 * std::asin(1.307 / 2) - kPi / 3, 2e-5);
+  EXPECT_NEAR(std::asin(shift.blue.node.sky[2]), 20 * kPi / 180 + 2 * std::asin(1.317 / 2) - kPi / 3, 2e-5);
+  EXPECT_GT(shift.angle_rad, 0.005);
+  LUMICE_AnalyzeExpansion expansion{};
+  ASSERT_EQ(LUMICE_AnalyzeExpandNode(path.get(), &curve.nodes[chosen], &expansion), LUMICE_OK);
+  EXPECT_EQ(expansion.ray.status, 0);
+  EXPECT_EQ(expansion.direction_count, 3);
+  const double before = n.main.interfaces[0].factor;
+  // All producers may die; the nested profile borrow remains owned by the profile result.
+  path.reset();
+  density.reset();
+  trace.reset();
+  red.reset();
+  blue.reset();
+  EXPECT_DOUBLE_EQ(nodes[chosen].main.interfaces[0].factor, before);
+  EXPECT_NEAR(nodes[chosen].rho.value, 1, 2e-12);
+}
+
+TEST(AnalyzeCapi, FamilyAxesDensityAndPoleCovarianceAnchors) {
+  auto density = MakeDensity();
+  double pose[9];
+  lumice::analytic::EulerPose(0.7, 0.8, 0.2, pose);
+  LUMICE_AnalyzeDensityValue rho{}, log_rho{};
+  ASSERT_EQ(LUMICE_AnalyzeDensityEvaluate(density.get(), pose, &rho, &log_rho), LUMICE_OK);
+  EXPECT_NEAR(rho.value, 1, 1e-14);
+  EXPECT_NEAR(log_rho.value, 0, 1e-14);
+  LUMICE_AnalyzeVariances v{};
+  ASSERT_EQ(LUMICE_AnalyzeDensityVariances(density.get(), &v), LUMICE_OK);
+  EXPECT_NEAR(v.azimuth, kPi * kPi / 3, 1e-14);
+  EXPECT_NEAR(v.roll, kPi * kPi / 3, 1e-14);
+  auto pole_density = MakeDensity(true);
+  const double identity[]{ 1., 0., 0., 0., 1., 0., 0., 0., 1. };
+  LUMICE_AnalyzePoseCovariance covariance{};
+  ASSERT_EQ(LUMICE_AnalyzeComputePoseCovariance(pole_density.get(), identity, &covariance), LUMICE_OK);
+  EXPECT_EQ(covariance.status, 0);
+  EXPECT_EQ(covariance.pole_marginal, 1);
+  const double sigma2 = std::pow(3 * kPi / 180, 2);
+  EXPECT_NEAR(covariance.sigma_pose[0], sigma2 / 2, 1e-14);
+  EXPECT_NEAR(covariance.sigma_pose[4], sigma2 / 2, 1e-14);
+  ASSERT_EQ(LUMICE_AnalyzeDensityVariances(pole_density.get(), &v), LUMICE_OK);
+  EXPECT_NEAR(v.latitude, sigma2 * (1 - 2 / kPi), 1e-14);
+  auto path = MakePath();
+  auto sun = Sun();
+  LUMICE_AnalyzeManifold m{};
+  const int dimensions[]{ 3, 1, 2, 1, 2 };
+  for (int family = 0; family < 5; ++family) {
+    EXPECT_EQ(LUMICE_AnalyzeManifoldFamily(family, 0, &m), LUMICE_OK);
+    int dim = -1;
+    EXPECT_EQ(LUMICE_AnalyzeManifoldValidate(&m, &dim), LUMICE_OK);
+    EXPECT_EQ(dim, dimensions[family]);
+  }
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(1, 0, &m), LUMICE_OK);
+  LUMICE_AnalyzeFamilyOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeTraceDefaults(&options, nullptr), LUMICE_OK);
+  options.scan_samples = 72;
+  LUMICE_AnalyzeResult* t = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceFamily1D(path.get(), sun.data(), &m, &options, &t), LUMICE_OK);
+  Result trace(t);
+  LUMICE_AnalyzeTraceInfo info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(t, &info), LUMICE_OK);
+  EXPECT_GT(info.curve_count, 0);
+  options.max_step = -1;
+  t = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzeTraceFamily1D(path.get(), sun.data(), &m, &options, &t), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(t, nullptr);
+}
+
+TEST(AnalyzeCapi, SkyBlurReflectionClosedFormAndRefusalFlags) {
+  auto path = MakePath({ 1 });
+  double pose[9];
+  lumice::analytic::EulerPose(0.7, 0.4, 0.2, pose);
+  const double sun[]{ 0., 0., 1. };
+  const double covariance[]{ 0.0001, 0., 0., 0., 0.0001, 0., 0., 0., 0.0001 };
+  LUMICE_AnalyzeNode node{};
+  std::copy_n(pose, 9, node.pose);
+  node.param[0] = 0.7;
+  node.param[1] = 0.4;
+  node.param[2] = 0.2;
+  node.tangent[0] = 1;
+  LUMICE_AnalyzeBlur blur{};
+  ASSERT_EQ(LUMICE_AnalyzeSkyBlur(path.get(), sun, pose, covariance, &node, LUMICE_ANALYZE_FAMILY_1D, &blur),
+            LUMICE_OK);
+  ASSERT_EQ(blur.status, 0);
+  EXPECT_NEAR(blur.sigma_major, 0.02, 1e-14);
+  EXPECT_NEAR(blur.sigma_minor, 0.02 * std::cos(0.4), 1e-14);
+  EXPECT_EQ(blur.projection_available, 1);
+  EXPECT_NEAR(blur.sigma_parallel, 0.02 * std::cos(0.4), 1e-14);
+  EXPECT_NEAR(blur.sigma_perp, 0.02, 1e-14);
+  const double bad[]{ -1., 0., 0., 0., 0., 0., 0., 0., 0. };
+  EXPECT_EQ(LUMICE_AnalyzeSkyBlur(path.get(), sun, pose, bad, nullptr, 0, &blur), LUMICE_OK);
+  EXPECT_EQ(blur.status, 1);
+  EXPECT_NE(blur.error, nullptr);
+}
+
+TEST(AnalyzeCapi, FiberHotSeedBudgetPreservesIncompleteBranches) {
+  // Fixed positive-corridor pose from PathIntrinsic.CorridorRecoveryRoundTripAndOwnedValueLifetime.
+  auto path = MakePath();
+  const auto sun = Sun(15);
+  LUMICE_AnalyzeNode node{};
+  const double pose[]{ -0.0214067317528861,  -0.6662448270399101, -0.7454257724805471,
+                       -0.35598205366005387, 0.7018108832951394,  -0.6170399189359362,
+                       0.9342475738837273,   0.252149389313273,   -0.2521946790900098 };
+  std::copy_n(pose, 9, node.pose);
+  lumice::analytic::WorldToBody(pose, sun.data(), node.u);
+  lumice::analytic::PoseToEulerRad(pose, node.param);
+  lumice::analytic::CrystalShape shape;
+  shape.height = 1;
+  std::fill_n(shape.face_distance, 6, 1.0);
+  lumice::analytic::PathIntrinsic native(shape, { 3, 5 }, kN);
+  const auto& f = native.field();
+  const double incident[]{ -sun[0], -sun[1], -sun[2] };
+  double directions[9], factors[2];
+  lumice::analytic::PathOutputs values{};
+  values.segment_directions = directions;
+  values.interface_transmittances = factors;
+  ASSERT_TRUE(lumice::analytic::EvaluatePath(f.table(), f.slots(), 2, kN, incident, pose, &values));
+  for (int i = 0; i < 3; ++i) {
+    node.sky[i] = -values.outgoing_direction[i];
+  }
+  LUMICE_AnalyzeFiberOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeFiberDefaults(&options), LUMICE_OK);
+  options.sample_count = 128;
+  options.maximum_steps = 1;
+  LUMICE_AnalyzeResult* r = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeLinkFiber(path.get(), sun.data(), &node, &options, &r), LUMICE_OK);
+  Result fiber(r);
+  LUMICE_AnalyzeFiberInfo info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetFiberInfo(r, &info), LUMICE_OK);
+  EXPECT_EQ(info.hot_seed_admitted, 1);
+  EXPECT_EQ(info.status, 3);
+  EXPECT_EQ(info.hot_component, -1);
+  EXPECT_GT(info.incomplete_count, 0);
+  LUMICE_AnalyzeCurve curve{};
+  ASSERT_EQ(LUMICE_AnalyzeGetCurve(r, 0, &curve), LUMICE_OK);
+  EXPECT_EQ(curve.kind, LUMICE_ANALYZE_SKY_FIBER);
+  LUMICE_AnalyzeFiberBranch branch{};
+  ASSERT_EQ(LUMICE_AnalyzeGetFiberBranch(r, 0, &branch), LUMICE_OK);
+  EXPECT_EQ(branch.incomplete, 1);
+  EXPECT_EQ(curve.coverage.budget_truncated, 1);
+}
+}  // namespace
