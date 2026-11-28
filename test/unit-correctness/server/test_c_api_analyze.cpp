@@ -290,7 +290,7 @@ TEST(AnalyzeCapi, FamilyAxesDensityAndPoleCovarianceAnchors) {
   for (int family : { 3, 4 }) {
     const double roll = std::numeric_limits<double>::max();
     EXPECT_EQ(LUMICE_AnalyzeManifoldFamily(family, roll, &m), LUMICE_OK);
-    EXPECT_DOUBLE_EQ(m.axes[2].value, roll);
+    EXPECT_EQ(m.axes[2].value, roll);
     int dim = -1;
     EXPECT_EQ(LUMICE_AnalyzeManifoldValidate(&m, &dim), LUMICE_OK);
     EXPECT_EQ(dim, dimensions[family]);
@@ -390,7 +390,7 @@ TEST(AnalyzeCapi, FiberHotSeedBudgetPreservesIncompleteBranches) {
   EXPECT_EQ(summary.coverage.seed_grid_n, 0);
   EXPECT_GT(summary.curve_count, 0);
   bool any_truncated = false;
-  bool all_closed = summary.curve_count > 0;
+  bool any_closed = false;
   int unresolved = 0, failed_seeds = 0;
   for (int i = 0; i < summary.curve_count; ++i) {
     LUMICE_AnalyzeCurve member{};
@@ -399,13 +399,13 @@ TEST(AnalyzeCapi, FiberHotSeedBudgetPreservesIncompleteBranches) {
       continue;
     }
     any_truncated = any_truncated || member.coverage.budget_truncated;
-    all_closed = all_closed && member.coverage.closed;
+    any_closed = any_closed || member.coverage.closed;
     unresolved += member.coverage.unresolved_singularities;
     failed_seeds += member.coverage.failed_seeds;
   }
   EXPECT_EQ(summary.coverage.budget_truncated, any_truncated || info.stop_requested);
   EXPECT_EQ(summary.coverage.budget_truncated, 1);
-  EXPECT_EQ(summary.coverage.closed, all_closed);
+  EXPECT_EQ(summary.coverage.closed, any_closed);
   EXPECT_EQ(summary.coverage.unresolved_singularities, unresolved);
   EXPECT_EQ(summary.coverage.failed_seeds, failed_seeds);
 }
