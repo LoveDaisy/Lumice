@@ -14,6 +14,8 @@
 
 namespace a = lumice::analytic;
 
+static_assert(a::kMaxFaceCount == LUMICE_ANALYZE_MAX_FACES, "Analyze ABI face capacity must match the kernel");
+
 struct LUMICE_AnalyzePath_ {
   a::CrystalShape shape;
   a::FaceNormalTable normals;
@@ -584,10 +586,12 @@ LUMICE_ErrorCode LUMICE_AnalyzeManifoldFamily(int family, double roll_rad, LUMIC
       m = a::PoseManifold::Column();
       break;
     case 3:
-      m = a::PoseManifold::Parry(roll_rad * lumice::math::kRadToDegreeD);
+      m = a::PoseManifold::Parry();
+      m.axes[a::PoseManifold::kAxisRoll] = a::PoseAxis::PinnedRad(roll_rad);
       break;
     case 4:
-      m = a::PoseManifold::Lowitz(roll_rad * lumice::math::kRadToDegreeD);
+      m = a::PoseManifold::Lowitz();
+      m.axes[a::PoseManifold::kAxisRoll] = a::PoseAxis::PinnedRad(roll_rad);
       break;
     default:
       break;
@@ -900,8 +904,16 @@ LUMICE_ErrorCode LUMICE_AnalyzeLinkFiber(const LUMICE_AnalyzePath* path, const d
                  d.arc_backward_closed_anomaly,
                  d.incomplete_unnamed_event,
                  d.incomplete_not_converged };
+    r->trace.stop_requested = link.stop_requested;
+    r->trace.coverage.budget_truncated = link.stop_requested;
     auto append = [&](const a::TraceResult& trace, int incomplete, int component, int backward, int cause) {
       r->trace.curves.push_back(a::PoseCurveFromFiber(trace, sun, seed->sky));
+      const auto& coverage = r->trace.curves.back().coverage;
+      auto& total = r->trace.coverage;
+      total.closed = total.closed || coverage.closed;
+      total.budget_truncated = total.budget_truncated || coverage.budget_truncated;
+      total.unresolved_singularities += coverage.unresolved_singularities;
+      total.failed_seeds += coverage.failed_seeds;
       r->branches.push_back(
           { incomplete, component, backward, static_cast<int>(trace.status), static_cast<int>(trace.reason), cause });
     };

@@ -8,9 +8,9 @@
 extern "C" {
 #endif
 
-// All angles are radians, matrices row-major body->world, sky=-outgoing and sun points
+// Angles are radians except distribution parameters (latitude, NOT zenith) and fields
+// suffixed _deg. Matrices are row-major body->world, sky=-outgoing and sun points
 // TOWARD the light source. Crystal lengths use the engine's reference length unit.
-// Distribution parameters alone use degrees (latitude, NOT zenith).
 //
 // Create/query calls borrow input only during the call. Each returned result owns an
 // immutable snapshot, independent of its input path/density/result lifetimes. Getters
@@ -31,8 +31,9 @@ typedef struct LUMICE_AnalyzePath_ LUMICE_AnalyzePath;
 typedef struct LUMICE_AnalyzeDensity_ LUMICE_AnalyzeDensity;
 typedef struct LUMICE_AnalyzeResult_ LUMICE_AnalyzeResult;
 
-// kind: 0 prism, 1 pyramid. height is the prism section's height. All six face
-// distances must be positive. Prism-only unused pyramid fields must be zero.
+// kind: 0 prism, 1 pyramid. height is the prism section's height. The six face distances
+// must be finite and float-representable; negative values are allowed (configuration semantics).
+// Prism-only unused pyramid fields must be zero.
 typedef struct LUMICE_AnalyzeCrystal_ {
   int kind;
   double height, face_distance[6];
@@ -49,16 +50,16 @@ typedef struct LUMICE_AnalyzeDecomposition_ {
 typedef struct LUMICE_AnalyzeFieldSample_ {
   double d_p, d_value, d_p_grazing, d_p_exit_limit, a_p, t_p;
   int v_p;
-  int location;         // 0 interior, 1 boundary, 2 exterior
-  double margins[128];  // entry cos/disc, internal cos/TIR, exit cos/disc; TIR positive=total
+  int location;                                  // 0 interior, 1 boundary, 2 exterior
+  double margins[2 * LUMICE_ANALYZE_MAX_FACES];  // entry cos/disc, internal cos/TIR, exit cos/disc; TIR positive=total
   int margin_count;
-  double validity_margins[66];  // excludes internal TIR discriminants
+  double validity_margins[LUMICE_ANALYZE_MAX_FACES + 2];  // excludes internal TIR discriminants
   int validity_count;
 } LUMICE_AnalyzeFieldSample;
 
 typedef struct LUMICE_AnalyzeFieldJet_ {
   double value, tangent_gradient[3], tangent_basis[2][3], hessian[2][2], d_p_dn;
-  double margins[128], margins_dn[128];
+  double margins[2 * LUMICE_ANALYZE_MAX_FACES], margins_dn[2 * LUMICE_ANALYZE_MAX_FACES];
   int margin_count;  // Riemannian Hessian in returned basis; derivatives also include index n
 } LUMICE_AnalyzeFieldJet;
 
@@ -70,7 +71,7 @@ typedef struct LUMICE_AnalyzeArea_ {
 typedef struct LUMICE_AnalyzeRay_ {
   LUMICE_AnalyzeArea area;
   int status;  // recovery: 0 ok, 1 not evaluated, 2 degenerate; no approximate path on refusal
-  double contacts[64][3];
+  double contacts[LUMICE_ANALYZE_MAX_FACES][3];
   int contact_count;
 } LUMICE_AnalyzeRay;
 
@@ -233,6 +234,9 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocus(const LUMICE_Analyze
                                                             const LUMICE_AnalyzeManifold* manifold,
                                                             const LUMICE_AnalyzeCausticOptions* options,
                                                             LUMICE_AnalyzeResult** out);
+// Trace and fiber results share this getter. For fibers generic_rank=-1 (not measured),
+// seed_grid_n=0 (no Euler grid), stop_requested mirrors FiberInfo, closed/budget flags
+// are ORs across all forward/backward curves (stop also truncates), and counts are summed.
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetTraceInfo(const LUMICE_AnalyzeResult* result,
                                                        LUMICE_AnalyzeTraceInfo* out);
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetCurve(const LUMICE_AnalyzeResult* result, int curve_index,
@@ -312,9 +316,9 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetProfile(const LUMICE_AnalyzeResult*
 
 typedef struct LUMICE_AnalyzeExpansion_ {
   LUMICE_AnalyzeRay ray;
-  double directions[65][3];  // body propagation: incident, internal legs, outgoing
+  double directions[LUMICE_ANALYZE_MAX_FACES + 1][3];  // body propagation: incident, internal legs, outgoing
   int direction_count;
-  double interface_factors[64];
+  double interface_factors[LUMICE_ANALYZE_MAX_FACES];
   int interface_count;
 } LUMICE_AnalyzeExpansion;
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeExpandNode(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeNode* node,
