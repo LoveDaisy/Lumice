@@ -84,9 +84,7 @@ purpose 本身不足以完全分开八层中的两层：`unit-correctness`、`co
   `<chain-topic>` 命名的是这次协作本身（如文档往返、运行生命周期），绝不是单一 `src/` 文件名——
   一条跨多个单元的链条压不进一个单元的名字里。
 - **物理位置**：`test/composition-correctness/<subsystem>/`；今天已有
-  `test/composition-correctness/gui/` 与 `test/composition-correctness/raypath/`。后者的
-  `test_schema3_report_assembly_chain.cpp` 保留真实 report→枚举→归因接线，纯 serializer 字段命题仍在
-  `unit-correctness`。
+  `gui` subsystem（`composition_correctness_test`）。
 - **归属判据（把这层与两个邻层分开的东西）**：证伪该命题是否需要**两个或更多协作的 `src/`
   单元**（不是一个只为给另一个搭夹具而调用的单元），**且**是否**既不需要真实帧也不需要合成的
   输入事件**？两条都必须成立。链条长度本身不足以把一个用例送到这里——一条同时还需要渲染帧或
@@ -1025,7 +1023,7 @@ PSNR 看不见"的缺陷——每一对因场景改动而变化的读数，都�
 | 层 | 当前路径 | C++ 来源 | pytest 来源 | GUI 来源 | 保留约束 |
 |----|-----------|-------------------------------|---------------------|----------|----------|
 | **unit-correctness** | `test/unit-correctness/<subsystem>/` | `test_math`、`test_geo3d`、`test_optics`†、`test_crystal`、`test_rng`、`test_queue`、`test_threading_pool`、`test_color_space`、`test_json`、`test_filter`、`test_filter_spec`、`test_config_snapshot`、`test_render_config`、`test_sim_data`、`test_simulator`、`test_cpu_info`、`test_raypath_segments`、`test_reduce_raypath_audit`、`test_c_api`、`test_exit_records`、`test_proj`(integration)、`test_integration_main`；`gui` subsystem 第一个 target `unit_correctness_test`（只链 `lumice_obj`，header-only 可达）：`test_axis_presets`、`test_filter_sop_grammar`、`test_gui_widget_rules`（已吸收原先独立的 `test_slider_mapping` 与 `test_window_sizing` 两个文件——`SliderMapping` / `WindowSizingTest` 两个 suite 现住在这里）、`test_user_defaults_eligibility`；第二个 target `gui_unit_test`（见右）：`test_defaults_diff`、`test_state_reconcile`、`test_preview_renderer`、`test_export_params`、`test_crystal_renderer`、`test_render_handedness_guard`（渲染 `right=+az` 跨实现手性 guard——绝对屏侧判据，与 `test_projection` 的 golden 绝对列钉子配对；它是唯一需要 `lumice_gui_obj` 与 `lumice_obj` 一起链接的用例，因而 `gui_unit_test` 是它唯一可能的归宿）、`test_axis_absent_alignment`、`test_user_defaults`、`test_render_bg_logic`、`test_sampling_density_stats`、`test_server_poller`、`test_face_number_overlay`、`test_overlay_labels`、`test_composite_preview`、`test_color_window_logic`，外加 `gui_unit_test_env`（在任何用例跑之前安装本 target 的个人默认值隔离基线） | — | — | 本层的 `gui` subsystem 目录由**两个**按链接边界拆开的 CMake target 共用（§2）：`unit_correctness_test`（只链 `lumice_obj`）与 `gui_unit_test`（额外链 `lumice_gui_obj`，无窗口）。两者同挂 LABEL `unit-correctness`，所以用例在两者之间搬家**不需要**改任何 `-L` 选择器——但**需要**在两个 `add_executable` 的源文件列表之间搬，且 `gui_unit_test` 只在 `if(BUILD_GUI)` 门内存在。 |
-| **composition-correctness** | `test/composition-correctness/<subsystem>/` | `raypath` subsystem，`raypath_composition_test`：`test_input_assembly_chain`、`test_schema3_report_assembly_chain`（真实 report→结构枚举→MC 归因接线；纯 serializer 字段命题留在 unit）；`gui` subsystem，`composition_correctness_test`：`test_document_roundtrip_chain`、`test_document_defaults_chain`、`test_document_switch_chain`、`test_legacy_document_chain`、`test_scene_commit_chain`、`test_filter_reconstruct_chain`、`test_raypath_color_document_chain`、`test_run_lifecycle_chain`、`test_run_warning_chain`、`test_user_defaults_chain`、`test_field_editor_chain`、`test_edit_modal_chain`、`test_preview_projection_chain` | — | — | 最新的一层（§1.2）；今天已有 `gui` 与 `raypath` 两个 subsystem。文件名是链条的主题，绝不是某个单一 `src/` 单元的名字——见 §1.2 的命名规则。 |
+| **composition-correctness** | `test/composition-correctness/<subsystem>/` | `gui` subsystem，`composition_correctness_test`：`test_document_roundtrip_chain`、`test_document_defaults_chain`、`test_document_switch_chain`、`test_legacy_document_chain`、`test_scene_commit_chain`、`test_filter_reconstruct_chain`、`test_raypath_color_document_chain`、`test_run_lifecycle_chain`、`test_run_warning_chain`、`test_user_defaults_chain`、`test_field_editor_chain`、`test_edit_modal_chain`、`test_preview_projection_chain` | — | — | 最新的一层（§1.2）；今天已有 `gui` subsystem。文件名是链条的主题，绝不是某个单一 `src/` 单元的名字——见 §1.2 的命名规则。 |
 | **golden-analytic** | `test/golden-analytic/<subsystem>/` | `test_projection`†、`test_optics` 内闭式段†、`MultiMsContinuationNormalIncidence`（在 `test_metal_trace_parity.cpp`，2-MS 解析锚） | — | — | †逐文件确认"解析真值 vs unit-correctness"边界后才拆出 |
 | **parity-cross-backend** | `test/parity-cross-backend/<subsystem>/` | `test_metal_trace_parity`、`test_metal_root_gen`、`test_metal_trace_backend`、`test_metal_filter_match_parity`(.mm)、`test_cpu_trace_backend` | `test_metal_exit_seam_parity`、`test_metal_batch_invariance`、`test_device_gen_default_path`、`test_cpu_backend_route`、**projection 子系统**（315.5）：`test_metal_projection_parity`、`test_cuda_projection_parity`（共用 `_projection_battery.py`） | — | `_parity_metrics.py` 是 parity 指标单一真源——**DO_NOT_MIGRATE_INDEPENDENTLY**（与其依赖者一起移）。能量守恒 + 跨 seed 双门是 267.3 补强——**勿删**。`test_metal_batch_invariance` 的能量守恒 `xfail` 是**合法的**（worst-case drain 未落地）——勿当 bug "修"掉。`_projection_battery.py` 是共享的 per-projection battery（oracle = legacy CPU）——与 `test_{metal,cuda}_projection_parity` 一起移。 |
 | **e2e-correctness** | `test/e2e-correctness/`（平铺） | — | `test_smoke`、`test_cli`、`test_raypath_equivalence` | — | — |
@@ -1328,7 +1326,7 @@ pending 队列钉住的 run 一次性以**永久** `run-abandoned` gap 销账—
 指名 `quick` 是最小可跑集。推导链逐文件打印（`路径 → 规则 → 面`），错误推导当场可见。
 
 **面表 v1（粗粒度）**：gui→ctest 四标签+gui correctness 池；raypath/analytic→经共用原生入口
-选择 `unit_correctness_test`（raypath+analytic 套件过滤）+`raypath_composition_test`；core→ctest 四
+选择 `unit_correctness_test`（raypath+analytic 套件过滤）；core→ctest 四
 标签；shell（main/launcher）→fast e2e+`ctest -L unit-correctness`；构建系统（根 CMakeLists、
 cmake/**）→ctest 四标签（多跑不少跑）；scripts→仅恒跑层；test-only 按根目录子表；docs→无构建层
 仅恒跑层；kernel 模式（`*.cu`/`*.metal`/`src/core/shared/**`）独立于面追加 parity 层；未知→exit 2。
@@ -1341,16 +1339,16 @@ cmake/**）→ctest 四标签（多跑不少跑）；scripts→仅恒跑层；te
 不删它独有的漏选守卫。外部 `GTEST_FILTER`、分片或输出设置可能改变定向 unit 与父层的关系，
 此时保留两份执行。消重不跨编辑轮缓存；完整任务 diff 与最终 quick 的责任不变。
 
-**重目标共用原生执行。** CTest 与 inner 直调的 unit/composition 都走 `scripts/gtest_parallel.py`；
+**重 unit 目标共用原生执行。** CTest 与 inner 直调的 unit 都走 `scripts/gtest_parallel.py`；
 选择和分片由 gTest 原生处理，runner 只限制进程数、隔离敏感断言、逐例对账 XML 并在全部成功后
 原子发布原二进制名的报告。取消、漏例、空选、子进程异常或损坏报告均不交出绿报告；本地不请求
 外部 XML 也做相同对账。直调入口在套件预检前就撤销上一轮 XML，两处原生枚举均不继承
-`GTEST_OUTPUT`，只有共享 runner 能发布完整新报告。本机 arm64 八性能核的界为 unit 四进程、composition 八进程；选中少于
+`GTEST_OUTPUT`，只有共享 runner 能发布完整新报告。本机 arm64 八性能核的界为 unit 四进程；选中少于
 20 例、查不到性能核或其他平台走单进程。其他选择开关或外部分片保守交还原生执行，无法保持的
 报告目的地明确拒绝；彩色原生输出原样展示，只有用来与 XML 对账的完成计数副本去除 ANSI 控制符。
 两个墙钟敏感单测（`ServerAnalysisRunGpuPool.PoolIsUsedUnderGpuPreference`、
 `DiagnosticCapi.DeviationStopsBeforeMaterializingTheUnprocessedTail`）待所有 shard 退出后独占执行；
-两个 CTest 重目标还标记 `RUN_SERIAL`。GUI real-timing 与 pytest performance 既有隔离不变。
+重 unit CTest 目标还标记 `RUN_SERIAL`。GUI real-timing 与 pytest performance 既有隔离不变。
 
 任务期先用 `-gtj release` 建立站立树，后续纯构建用 `cmake --build build/cmake_build/static`，
 然后只让 `./scripts/test.sh quick` 做完整收口。`./scripts/build.sh -gtj release` 默认仍兼跑

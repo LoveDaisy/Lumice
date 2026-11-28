@@ -50,7 +50,6 @@ COMPILED_LAYERS = {
     "ctest",
     "ctest-unit-correctness",
     "unit-gtest",
-    "composition-gtest",
     "parity",
     "composition-gui",
     "golden-analytic",
@@ -70,11 +69,6 @@ TEST_ROOT_RULES: list[tuple[str, str, list[str]]] = [
     ("test/unit-correctness/gui/**", "test/unit-correctness/gui/", ["ctest"]),
     ("test/unit-correctness/scripts/**", "test/unit-correctness/scripts/", ["script-unit-pytest"]),
     ("test/composition-correctness/gui/**", "test/composition-correctness/gui/", ["composition-gui"]),
-    (
-        "test/composition-correctness/raypath/**",
-        "test/composition-correctness/raypath/",
-        ["composition-gtest"],
-    ),
     ("test/parity-cross-backend/**", "test/parity-cross-backend/", ["parity"]),
     ("test/golden-analytic/**", "test/golden-analytic/", ["golden-analytic"]),
     ("test/e2e-correctness/**", "test/e2e-correctness/", ["fast-e2e"]),
@@ -87,7 +81,7 @@ TEST_ROOT_RULES: list[tuple[str, str, list[str]]] = [
 
 FACE_LAYERS: dict[str, list[str]] = {
     "gui": ["ctest", "gui-correctness"],
-    "raypath": ["unit-gtest", "composition-gtest"],
+    "raypath": ["unit-gtest"],
     "core": ["ctest"],
     "shell": ["fast-e2e", "ctest-unit-correctness"],
     "build-system": ["ctest"],
@@ -409,7 +403,7 @@ def derive(files: list[str], base: str, from_diff: bool) -> tuple[dict, list[tup
     requested_layers = layers.copy()
     covered: dict[str, str] = {}
     if "ctest" in layers:
-        for child in ("ctest-unit-correctness", "composition-gtest", "parity", "composition-gui", "golden-analytic"):
+        for child in ("ctest-unit-correctness", "parity", "composition-gui", "golden-analytic"):
             if child in layers:
                 covered[child] = "ctest (same registered test, selection and environment)"
     if "ctest" in layers or "ctest-unit-correctness" in layers:
@@ -534,7 +528,6 @@ def validate_coverage(plan: dict) -> None:
     subsets = {
         "ctest-unit-correctness": metadata("-L", "unit-correctness"),
         "unit-gtest": metadata("-R", "^LumiceUnitCorrectnessTest$"),
-        "composition-gtest": metadata("-R", "^LumiceRaypathCompositionTest$"),
         "parity": metadata("-R", "LumiceParityTest"),
         "composition-gui": metadata("-R", "LumiceCompositionCorrectnessTest"),
         "golden-analytic": metadata("-R", "LumiceGoldenAnalyticTest"),
@@ -547,7 +540,7 @@ def validate_coverage(plan: dict) -> None:
         for name, test in subset.items():
             if test["command"] != parent[name]["command"] or test["properties"] != parent[name]["properties"]:
                 raise RuntimeError(f"{child}: CTest execution differs for {name}")
-            if child in ("unit-gtest", "composition-gtest"):
+            if child == "unit-gtest":
                 props = {p["name"]: p["value"] for p in test["properties"]}
                 if props.keys() & {"ENVIRONMENT", "ENVIRONMENT_MODIFICATION", "WILL_FAIL", "DISABLED"}:
                     raise RuntimeError(f"{child}: CTest overrides direct gTest semantics for {name}")
@@ -556,17 +549,12 @@ def validate_coverage(plan: dict) -> None:
                 ).resolve():
                     raise RuntimeError(f"{child}: CTest working directory differs for {name}")
                 argv = test["command"]
-                expected = (
-                    [REPO / "test/fixtures/v3_config.json", REPO / BUILD_TREE / "test", REPO]
-                    if child == "unit-gtest" else []
-                )
-                binary_name = "unit_correctness_test" if child == "unit-gtest" else "raypath_composition_test"
-                target_name = "unit" if child == "unit-gtest" else "composition"
+                expected = [REPO / "test/fixtures/v3_config.json", REPO / BUILD_TREE / "test", REPO]
                 if (
                     len(argv) != len(expected) + 4
                     or Path(argv[1]).resolve() != (REPO / "scripts/gtest_parallel.py").resolve()
-                    or argv[2] != target_name
-                    or Path(argv[3]).stem != binary_name
+                    or argv[2] != "unit"
+                    or Path(argv[3]).stem != "unit_correctness_test"
                     or [str(Path(a).resolve()) for a in argv[4:]] != [str(p.resolve()) for p in expected]
                 ):
                     raise RuntimeError(f"{child}: direct gTest argv no longer matches CTest for {name}")
@@ -692,36 +680,29 @@ def cmd_gtest(args: argparse.Namespace) -> int:
 
     # A failed plan read or suite reconciliation must not leave the last green
     # report behind. Publication remains exclusively the shared runner's job.
-    stem = "unit_correctness_test" if args.target == "unit" else "raypath_composition_test"
-    begin_report(Path(stem), dict(os.environ), cwd=REPO / BUILD_TREE / "test")
+    begin_report(Path("unit_correctness_test"), dict(os.environ), cwd=REPO / BUILD_TREE / "test")
     plan = json.loads(Path(args.plan_file).read_text(encoding="utf-8"))
     build_type_value = build_type()
     bin_dir = REPO / "build" / build_type_value / "static" / "bin"
 
-    if args.target == "unit":
-        binary = bin_dir / "unit_correctness_test"
-        filter_str = plan.get("gtest_filter")
-        # The ctest registration passes three positional argv (fixtures, test build
-        # dir, repo root); the direct call replicates them, or unrelated suites fail
-        # on missing paths and read as real failures.
-        argv = [str(binary)]
-        if filter_str:
-            argv.append(f"--gtest_filter={filter_str}")
-        argv += [
-            str(REPO / "test" / "fixtures" / "v3_config.json"),
-            str(REPO / BUILD_TREE / "test"),
-            str(REPO),
-        ]
-        suites = plan.get("gtest_suites") or {}
-        reconcile_sets: tuple[set[str], dict[str, set[str]]] = (
-            set(suites.get("plain", [])),
-            {s: set(p) for s, p in (suites.get("param") or {}).items()},
-        )
-    else:
-        binary = bin_dir / "raypath_composition_test"
-        filter_str = None
-        argv = [str(binary)]
-        reconcile_sets = (set(), {})
+    binary = bin_dir / "unit_correctness_test"
+    filter_str = plan.get("gtest_filter")
+    # The ctest registration passes three positional argv (fixtures, test build
+    # dir, repo root); the direct call replicates them, or unrelated suites fail
+    # on missing paths and read as real failures.
+    argv = [str(binary)]
+    if filter_str:
+        argv.append(f"--gtest_filter={filter_str}")
+    argv += [
+        str(REPO / "test" / "fixtures" / "v3_config.json"),
+        str(REPO / BUILD_TREE / "test"),
+        str(REPO),
+    ]
+    suites = plan.get("gtest_suites") or {}
+    reconcile_sets: tuple[set[str], dict[str, set[str]]] = (
+        set(suites.get("plain", [])),
+        {s: set(p) for s, p in (suites.get("param") or {}).items()},
+    )
 
     if not binary.exists():
         print(
@@ -844,7 +825,7 @@ def main() -> int:
 
     gtest = sub.add_parser("gtest", help="select suites for the shared native-sharding runner")
     gtest.add_argument("--plan-file", required=True)
-    gtest.add_argument("--target", choices=["unit", "composition"], required=True)
+    gtest.add_argument("--target", choices=["unit"], required=True)
     gtest.set_defaults(func=cmd_gtest)
 
     args = parser.parse_args()

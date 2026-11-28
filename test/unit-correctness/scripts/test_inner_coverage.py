@@ -25,12 +25,12 @@ def plan(*files: str) -> dict:
 def test_mixed_faces_keep_original_selection_but_execute_parent_once() -> None:
     result = plan(
         "test/fixtures/v3_config.json",
-        "test/composition-correctness/raypath/test_input_assembly_chain.cpp",
+        "test/composition-correctness/gui/test_document_roundtrip_chain.cpp",
         "test/unit-correctness/analytic/test_band_sum.cpp",
     )
-    assert {"ctest", "composition-gtest", "unit-gtest", "fast-e2e"} <= set(result["requested_layers"])
+    assert {"ctest", "composition-gui", "unit-gtest", "fast-e2e"} <= set(result["requested_layers"])
     assert "ctest" in result["layers"]
-    assert "composition-gtest" not in result["layers"]
+    assert "composition-gui" not in result["layers"]
     assert "unit-gtest" not in result["layers"]
     assert result["gtest_filter"]
     assert result["covered"]["unit-gtest"].startswith("ctest ")
@@ -255,7 +255,7 @@ def test_runtime_containment_checks_the_original_unanchored_selector(monkeypatch
 
 
 def test_registration_change_refuses_containment(monkeypatch: pytest.MonkeyPatch) -> None:
-    result = plan("test/fixtures/v3_config.json", "test/composition-correctness/raypath/test_input_assembly_chain.cpp")
+    result = plan("test/fixtures/v3_config.json", "test/composition-correctness/gui/test_document_roundtrip_chain.cpp")
 
     class Result:
         returncode = 0

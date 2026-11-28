@@ -111,7 +111,7 @@ naming convention / physical location**. Cadence names refer to the five actual 
   `<chain-topic>` names the collaboration (e.g. document round trip, run lifecycle), never a
   single `src/` file — a chain that spans several units does not compress into one unit's name.
 - **Physical location**: `test/composition-correctness/<subsystem>/`; today populated by
-  `gui` (`composition_correctness_test`) and `raypath` (`raypath_composition_test`).
+  `gui` (`composition_correctness_test`).
 - **Membership test (what distinguishes this layer from its two neighbors)**: does falsifying the
   proposition require **two or more collaborating `src/` units** (not one built only to construct
   a fixture for the other), **and** does it need **neither a live frame nor a synthesized input
@@ -1579,7 +1579,7 @@ the status note. The constraints remain normative where the referenced test stil
 | Layer | As-built path | C++ provenance | Pytest provenance | GUI provenance | Preserved constraint |
 |-------|-------------------|-------------------------------|----------------------|-------------|----------------------|
 | **unit-correctness** | `test/unit-correctness/<subsystem>/` | `test_math`, `test_geo3d`, `test_optics`†, `test_crystal`, `test_rng`, `test_queue`, `test_threading_pool`, `test_color_space`, `test_json`, `test_filter`, `test_filter_spec`, `test_config_snapshot`, `test_render_config`, `test_sim_data`, `test_simulator`, `test_cpu_info`, `test_raypath_segments`, `test_reduce_raypath_audit`, `test_c_api`, `test_exit_records`, `test_proj`(integration), `test_integration_main`; `gui` subsystem, first target `unit_correctness_test` (`lumice_obj` only, header-only-reachable): `test_axis_presets`, `test_filter_sop_grammar`, `test_gui_widget_rules` (which absorbed the former standalone `test_slider_mapping` and `test_window_sizing` files — their `SliderMapping` / `WindowSizingTest` suites live there now), `test_user_defaults_eligibility`; second target, `gui_unit_test` (see below): `test_defaults_diff`, `test_state_reconcile`, `test_preview_renderer`, `test_export_params`, `test_crystal_renderer`, `test_render_handedness_guard` (render `right=+az` cross-implementation handedness guard — absolute screen-side, pairs with the `test_projection` golden absolute-column pins; it is the one case that needs `lumice_gui_obj` and `lumice_obj` linked together, which is why `gui_unit_test` is its only possible home), `test_axis_absent_alignment`, `test_user_defaults`, `test_render_bg_logic`, `test_sampling_density_stats`, `test_server_poller`, `test_face_number_overlay`, `test_overlay_labels`, `test_composite_preview`, `test_color_window_logic`, plus `gui_unit_test_env` (installs this target's personal-defaults isolation baseline before any case runs) | — | — | `test/unit-correctness/scripts/test_check_new_refs.py` is a pytest member of this layer, run by the `policy` CI job and deliberately outside `testpaths` (§1.1). It is a regression net over a diff parser whose failures are silent — a broken parse reports success — so **do not delete a case for being redundant** without re-running it against the defect it pins. This layer's `gui` subsystem directory is shared by **two** CMake targets split on a link boundary (§2): `unit_correctness_test` (`lumice_obj` only) and `gui_unit_test` (also `lumice_gui_obj`, windowless). Both carry LABEL `unit-correctness`, so no `-L` selector changes when a case moves between them — but a file **does** have to move between the two `add_executable` source lists, and `gui_unit_test` only exists under `if(BUILD_GUI)`. |
-| **composition-correctness** | `test/composition-correctness/<subsystem>/` | **raypath** subsystem, `raypath_composition_test`: `test_input_assembly_chain`, `test_schema3_report_assembly_chain` (real report → structural enumeration → MC attribution wiring; serializer-only field tests stay in unit-correctness); **gui** subsystem, `composition_correctness_test`: `test_document_roundtrip_chain`, `test_document_defaults_chain`, `test_document_switch_chain`, `test_legacy_document_chain`, `test_scene_commit_chain`, `test_filter_reconstruct_chain`, `test_raypath_color_document_chain`, `test_run_lifecycle_chain`, `test_run_warning_chain`, `test_user_defaults_chain`, `test_field_editor_chain`, `test_edit_modal_chain`, `test_preview_projection_chain` | — | — | Newest layer (§1.2), now populated by the `gui` and `raypath` subsystems. A file name is the chain's topic, never a single `src/` unit's name — see §1.2's naming rule. |
+| **composition-correctness** | `test/composition-correctness/<subsystem>/` | **gui** subsystem, `composition_correctness_test`: `test_document_roundtrip_chain`, `test_document_defaults_chain`, `test_document_switch_chain`, `test_legacy_document_chain`, `test_scene_commit_chain`, `test_filter_reconstruct_chain`, `test_raypath_color_document_chain`, `test_run_lifecycle_chain`, `test_run_warning_chain`, `test_user_defaults_chain`, `test_field_editor_chain`, `test_edit_modal_chain`, `test_preview_projection_chain` | — | — | Newest layer (§1.2), now populated by the `gui` subsystem. A file name is the chain's topic, never a single `src/` unit's name — see §1.2's naming rule. |
 | **golden-analytic** | `test/golden-analytic/<subsystem>/` | `test_projection`†, analytic segments inside `test_optics`†, `MultiMsContinuationNormalIncidence` (in `test_metal_trace_parity.cpp`, 2-MS analytic anchor) | — | — | †split out only after per-file confirmation of the analytic-truth boundary vs unit-correctness |
 | **parity-cross-backend** | `test/parity-cross-backend/<subsystem>/` | `test_metal_trace_parity`, `test_metal_root_gen`, `test_metal_trace_backend`, `test_metal_filter_match_parity`(.mm), `test_cpu_trace_backend` | `test_metal_exit_seam_parity`, `test_metal_batch_invariance`, `test_device_gen_default_path`, `test_cpu_backend_route`, **projection subsystem** (315.5): `test_metal_projection_parity`, `test_cuda_projection_parity` (shared `_projection_battery.py`) | — | `_parity_metrics.py` is the single source of parity metrics — **DO_NOT_MIGRATE_INDEPENDENTLY** (move with its dependents). Energy-conservation + cross-seed double gate is a 267.3 reinforcement — **DO NOT DELETE**. The `test_metal_batch_invariance` exit-conservation `xfail` is **legitimate** (worst-case drain not yet landed) — do not "fix" it by deleting. `_projection_battery.py` is the shared per-projection battery (oracle = legacy CPU) — move with `test_{metal,cuda}_projection_parity`. |
 | **e2e-correctness** | `test/e2e-correctness/` (flat) | — | `test_smoke`, `test_cli`, `test_raypath_equivalence` | — | — |
@@ -2621,7 +2621,7 @@ path refuses the whole run (exit 2, nothing executed) naming `quick` as the mini
 | Face | Trigger | Test layers |
 |---|---|---|
 | gui | `src/gui/**`, `test/gui/**` | ctest four labels + gui_test correctness pool |
-| raypath | layer `raypath`/`analytic` (map) | selected `unit_correctness_test` suites (raypath+analytic) + `raypath_composition_test`, through the shared native-sharding entry |
+| raypath | layer `raypath`/`analytic` (map) | selected `unit_correctness_test` suites (raypath+analytic), through the shared native-sharding entry |
 | core | other `src/**` (map) | ctest four labels |
 | shell | `src/main.cpp`, `src/launcher/**` | fast e2e + `ctest -L unit-correctness` |
 | build-system | root `CMakeLists.txt`, `cmake/**` | ctest four labels (more, never less) |
@@ -2637,8 +2637,8 @@ same scope the pre-commit hook sees, with the same answer: the commit gate cover
 
 **Within one inner invocation, covered executions run once.** The derivation prints both
 requested and executed layers, including each removed child and its parent. The four-label
-CTest run contains the unit-label selection, the raypath composition target, and the named
-parity/GUI-composition/golden targets; the unit-label run contains the direct unit suites.
+CTest run contains the unit-label selection and the named parity/GUI-composition/golden
+targets; the unit-label run contains the direct unit suites.
 Only matching CTest registrations qualify: after the incremental build, inner checks the
 current selected names, commands, working directory and properties against the plan and
 refuses a changed registration rather than reporting a false pass. A covered direct unit
@@ -2649,8 +2649,8 @@ when it might differ from its parent's selection. This is same-invocation contai
 a cache across edits. The full task diff still drives the face table and `quick` still closes
 what inner intentionally does not select.
 
-**Heavy gTest targets share one execution entry.** Both CTest and the direct inner path run
-`scripts/gtest_parallel.py` for `unit_correctness_test` and `raypath_composition_test`.
+**The heavy unit gTest target shares one execution entry.** Both CTest and the direct inner
+path run `scripts/gtest_parallel.py` for `unit_correctness_test`.
 GoogleTest itself handles filtering and native `GTEST_TOTAL_SHARDS`/`GTEST_SHARD_INDEX`; the
 runner reconciles the case listing with every child's XML, then atomically publishes one
 report under the original binary name for `collect_ctest_durations.py`. Incomplete, duplicate,
@@ -2658,16 +2658,16 @@ empty, cancelled or failed child runs never publish a green report; even a local
 without external XML performs the same accounting. The direct entry invalidates a prior XML
 before its own suite preflight, and neither its listing nor the runner's listing inherits
 `GTEST_OUTPUT`; only the shared runner publishes a completed report. On this Mac's supported arm64 capacity
-(8 performance cores), the bounds are four unit and eight composition processes; fewer than
+(8 performance cores), the bound is four unit processes; fewer than
 20 selected cases, unavailable performance-core information and other platforms use one
 process. Other gTest selection flags and external shards fall back to native execution without
 an internal second split; unsupported report destinations refuse explicitly. Colorized native
 output is kept for display; ANSI escapes are removed only from the completion-count parse
 used to check the XML. Two known wall-clock-sensitive unit assertions (`ServerAnalysisRunGpuPool.PoolIsUsedUnderGpuPreference`,
 `DiagnosticCapi.DeviationStopsBeforeMaterializingTheUnprocessedTail`) run only after all
-shards have exited. Both heavy CTest registrations use `RUN_SERIAL` so another CTest target
+shards have exited. The heavy unit CTest registration uses `RUN_SERIAL` so another CTest target
 cannot compete with that interval. GUI real-timing and slow pytest performance pools remain
-separate as before; no test was removed from quick/full/pr or CI.
+separate as before.
 
 For the standing `-gtj release` tree, an edit followed by
 `cmake --build build/cmake_build/static` and `./scripts/test.sh quick` builds once and runs

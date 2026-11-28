@@ -561,9 +561,6 @@ run_inner() {
   if has_inner_layer unit-gtest; then
     run_layer unit-gtest python3 scripts/test_inner.py gtest --plan-file "${plan}" --target unit
   fi
-  if has_inner_layer composition-gtest; then
-    run_layer composition-gtest python3 scripts/test_inner.py gtest --plan-file "${plan}" --target composition
-  fi
   if has_inner_layer parity; then
     guarded_ctest_layer parity -R LumiceParityTest
   fi
