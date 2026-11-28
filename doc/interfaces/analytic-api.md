@@ -186,9 +186,12 @@ from a Release, non-CUDA, baseline-ISA configure. The mechanisms, as built with 
   `liblumice_analytic` exports the management two. A consumer's `#include <lumice_analytic.h>`
   and every symbol, type and layout are unchanged by it.
 - **Export surfaces**: which headers each library's list is generated from is declared once, in
-  `cmake/export_surfaces.cmake` — engine = the six capability headers + core, `liblumice_testapi` = engine +
-  `test/support/lumice_test_api.h`, `liblumice_analytic` = `lumice_analytic.h` + core. CMake,
-  the export test below and the prefix gate all read that one file.
+  `cmake/export_surfaces.cmake` — engine = the seven capability headers (including
+  `lumice_analyze.h`) + core, `liblumice_testapi` = engine + `test/support/lumice_test_api.h`,
+  `liblumice_analytic` = `lumice_analytic.h` + core. The Analyze C surface is an engine capability
+  for GUI ViewModel and presentation consumers, not an analytic library-management surface:
+  the layering puts this thin C bridge between those consumers and the analytic mathematical
+  kernel. CMake, the export test below and the prefix gate all read that one file.
 - **Export list, every platform**: one list per shared library, generated from that library's
   headers by `scripts/gen_export_list.py` and passed as a GNU version script, an ld64
   `-exported_symbols_list`, or a Windows `.def` (`lumice_apply_export_list`). This replaced both

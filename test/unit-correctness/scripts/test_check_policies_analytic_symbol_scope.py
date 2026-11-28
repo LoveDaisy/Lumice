@@ -26,10 +26,10 @@ import check_policies  # noqa: E402
 RULE = "analytic-symbol-scope"
 CORE = "include/lumice_analytic_core.h"
 UMBRELLA = "include/lumice_analytic.h"
-# The engine family: the six capability headers. Every one of them is scanned, so the red case
+# The engine family: the seven capability headers. Every one of them is scanned, so the red case
 # below runs over each.
 ENGINE_HEADERS = [
-    f"include/lumice_{c}.h" for c in ("base", "scene", "render", "editor", "engine", "raypath")
+    f"include/lumice_{c}.h" for c in ("base", "scene", "render", "editor", "engine", "raypath", "analyze")
 ]
 ENGINE = "include/lumice_engine.h"
 DECL = REPO / "cmake" / "export_surfaces.cmake"
@@ -214,6 +214,7 @@ def test_real_declaration_is_the_expected_partition() -> None:
         "src/include/lumice_editor.h",
         "src/include/lumice_engine.h",
         "src/include/lumice_raypath.h",
+        "src/include/lumice_analyze.h",
         "src/include/lumice_analytic_core.h",
     ]
     assert s["TESTAPI"] == s["ENGINE"] + ["test/support/lumice_test_api.h"]
