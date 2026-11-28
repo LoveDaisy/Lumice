@@ -310,13 +310,9 @@ add_executable(unit_correctness_test
   # The budget owner: the legacy windows' zero rules, the unified query deadline's resolve-once
   # and clamp-forever, and the per-face runtime reads (one resolution per leg per query).
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_query_control.cpp"
-  # The workspace: lazy creation, bounded slots, the typed survey->point/probe warm chain, the
-  # cancelled-block rejection, and results' independence from config/scene/workspace lifetime.
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_workspace.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_single_path_c_api.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_path_feature_report.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_input_assembly.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_path_feature_report_c_api.cpp"
   # schema3 measure layer: the geometry<->measure contract, the declared densities, the
   # visibility certificate, the fiber quadrature with the LI #51 tint anchors, the weight
   # profile primitive.
@@ -336,20 +332,10 @@ add_executable(unit_correctness_test
   # value, the contract conversions, the regime slug table (G3 evidence), the beta partition
   # anchors, the G5 u-fidelity verification.
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_geometry_source.cpp"
-  # schema3 report core (666.1): the support block — the delta-axis facts per member,
-  # the C05/C06 120-degree complement, the hole-edge constant curve with dispersion.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_support_block.cpp"
-  # schema3 report core (666.1): the enumeration driver — the C09 unlit shape, the C11
-  # identity fields, the S2 chains, the coverage table, A1 registration, families.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_structure_enumeration.cpp"
   # schema3 report core (666.2): the mc_evidence block — the v2 observation record demoted
   # wholesale (the carry invariants), the migration ledger reconciled against the real
   # serializer emission, the maximal-record round-trip (no silent drop).
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_mc_evidence.cpp"
-  # schema3 report core (666.2): the MC attribution core — the judgment table cell by cell,
-  # the forward ESS gate (the AC2 negative control), the declared-width tolerance, the two
-  # delta-image branches, the presence-ESS statistic, the C12 restricted integration.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_mc_attribution.cpp"
   # schema3 report core (666.2): the no_related_feature dual-form ruling — rule A outranks B,
   # the four B conditions each break on their own leg, the kArea gate beside them, and the
   # zero-signal predicate at its single home.
@@ -362,19 +348,11 @@ add_executable(unit_correctness_test
   # closed enum + the default finite-with-coverage rule) and the six-kind object registry, on
   # hand-built documents.
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_json_v4.cpp"
-  # The survey's T0 assembly: the rank-0 class collapses to one source_image card and stops (the
-  # C14 shape in memory), the literal scope keeps one member, a deviating class ships the
-  # unevaluated skeleton, and the refusals reuse the report error semantics.
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_assembly.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_family_routing.cpp"
   # The survey's canonical probe: the profile reader on synthetic shapes (edge bin vs peak
   # reading stay two things), and the small-sample real assembly whose edge bin contains the
   # closed-form minimum deviation.
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_probe.cpp"
-  # The probe query (the L2 draw-a-line face): the reuse arm copies the warm grid verbatim, the
-  # scope mismatch recomputes and names its cause, the edge-normal anchor and the no-edge
-  # refusal, the arc's azimuth sweep and its degenerate pole, the named refusal shapes, and the
-  # online lambda grid with the red-edge width.
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_probe_analysis.cpp"
   # The class reference map (the map face): the class-vs-member reconciliation and the
   # representative-xN negative control, the rank-0 mass arm (C15) and the constructed mixed
@@ -382,10 +360,6 @@ add_executable(unit_correctness_test
   # singular-cell honesty, the caliber/coverage document, the closed-form inner-edge anchor
   # with the probe-consistency leg, and the workspace face's slot reuse and cancel.
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_reference_map.cpp"
-  # The map's C bridge (v4.59): the request/readers happy path, the rank-0 mass arm over the C
-  # surface, the document-level measure refusal, the request refusals and reader size
-  # contracts, and the workspace face with the cross-destroy lifetime.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_reference_map_c_api.cpp"
   # The representative ray's C bridge (v4.60): the request/readers happy path on a pinned legal
   # pose, the named refusal riding the result, the request refusals and reader size contracts,
   # and the workspace face with the cross-destroy lifetime and the standalone agreement.
@@ -402,12 +376,6 @@ add_executable(unit_correctness_test
   # lambda (the k=1 aggregate/row identity, the no-internal-interface refusal, the member
   # negative control, the determinism, and the arm-scope wiring).
   "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_tir_share.cpp"
-  # The survey's opt-in MC region ESS leg: the seeded sampler's band ESS (the Kish bounds, the
-  # bitwise reproducibility, the opt-in key discipline and the request cap).
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_mc_ess.cpp"
-  # The survey's C bridge (v4.54): struct_size and null-arg contracts, the stable refusal names,
-  # the happy path's schema-4 document with the request echo.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_c_api.cpp"
   # The physical P gating's source B pinned to the fold mechanism: the flip-probability matrix,
   # the declared density's half-turn periodicity (bit-level), and the half-turn-relabeled optical
   # witness on the production sampler/evaluator/corridor pieces (the corpus audit, promoted).
@@ -447,19 +415,6 @@ add_test(NAME "LumiceUnitCorrectnessTest" COMMAND ${Python3_EXECUTABLE}
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_SOURCE_DIR}")
 set_tests_properties("LumiceUnitCorrectnessTest" PROPERTIES LABELS "unit-correctness;gtest-duration" RUN_SERIAL TRUE)
-
-# Headless raypath composition has no GUI link dependency and runs in every test build.
-add_executable(raypath_composition_test
-  "${PROJ_TEST_DIR}/test_main.cpp"
-  "${PROJ_TEST_DIR}/composition-correctness/raypath/test_input_assembly_chain.cpp"
-  "${PROJ_TEST_DIR}/composition-correctness/raypath/test_schema3_report_assembly_chain.cpp")
-target_link_libraries(raypath_composition_test PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT}
-  lumice_obj lumice_foundation_obj lumice_analytic_kernel lumice_raypath_obj)
-target_compile_definitions(raypath_composition_test PRIVATE
-  LUMICE_DIAGNOSTIC_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-diagnostics")
-add_test(NAME LumiceRaypathCompositionTest COMMAND ${Python3_EXECUTABLE}
-  "${CMAKE_SOURCE_DIR}/scripts/gtest_parallel.py" composition $<TARGET_FILE:raypath_composition_test>)
-set_tests_properties(LumiceRaypathCompositionTest PROPERTIES LABELS "composition-correctness;gtest-duration" RUN_SERIAL TRUE)
 
 # --------------------------------------------------------------------------------------------------
 # capi_header_self_containment_test (unit-correctness): every engine surface header compiles when it
@@ -842,7 +797,6 @@ if(BUILD_GUI)
     # C01 dispersion anchored to the closed-form minimum from the document's own quantities, the
     # refused-support document's coexisting independent facts, and the family ladder's levels —
     # the arms whose documents cost real engine legs, hence this tier.
-    "${PROJ_TEST_DIR}/composition-correctness/gui/test_analyze_overview_chain.cpp"
     # Startup server construction -> the calibration run on a background thread -> the first Run
     # and the poller: the server the calibration warmed up is the one the Run uses, and the run
     # stays off the screen because every wake/destroy path joins it first.

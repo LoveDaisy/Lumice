@@ -76,7 +76,7 @@ def _ctest_metadata(path: Path, report_dir: Path) -> tuple[set[str], dict[str, P
 
         executable = Path(command[0]).stem
         if len(command) >= 4 and Path(command[1]).name == "gtest_parallel.py":
-            if command[2] not in ("unit", "composition"):
+            if command[2] != "unit":
                 raise ReportError(f"{where}: unknown gTest parallel target {command[2]}")
             executable = Path(command[3]).stem
         report = report_dir / f"{executable}.xml"

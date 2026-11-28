@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the two expensive gTest targets with native gTest sharding.
+"""Run the expensive unit gTest target with native gTest sharding.
 
 CTest and the direct inner path call this same entry. Selection and sharding remain
 GoogleTest's: this module only limits concurrency, isolates timing assertions and
@@ -236,12 +236,12 @@ def capacity(target: str, count: int) -> int:
     performance_cores = min(cores, int(probe.stdout.strip()))
     if performance_cores < 8:
         return 1
-    return min(count, 4 if target == "unit" else 8, max(1, performance_cores // (2 if target == "unit" else 1)))
+    return min(count, 4, max(1, performance_cores // 2))
 
 
 def run(target: str, argv: list[str]) -> int:
-    if target not in ("unit", "composition") or not argv:
-        raise RunError("usage: gtest_parallel.py <unit|composition> <binary> [gTest/fixture arguments]")
+    if target != "unit" or not argv:
+        raise RunError("usage: gtest_parallel.py unit <binary> [gTest/fixture arguments]")
     binary = Path(argv[0]).resolve()
     env = dict(os.environ)
     if any(a.startswith("--gtest_output") for a in argv[1:]):
