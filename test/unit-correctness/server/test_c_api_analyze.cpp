@@ -287,6 +287,14 @@ TEST(AnalyzeCapi, FamilyAxesDensityAndPoleCovarianceAnchors) {
     EXPECT_EQ(LUMICE_AnalyzeManifoldValidate(&m, &dim), LUMICE_OK);
     EXPECT_EQ(dim, dimensions[family]);
   }
+  for (int family : { 3, 4 }) {
+    const double roll = std::numeric_limits<double>::max();
+    EXPECT_EQ(LUMICE_AnalyzeManifoldFamily(family, roll, &m), LUMICE_OK);
+    EXPECT_DOUBLE_EQ(m.axes[2].value, roll);
+    int dim = -1;
+    EXPECT_EQ(LUMICE_AnalyzeManifoldValidate(&m, &dim), LUMICE_OK);
+    EXPECT_EQ(dim, dimensions[family]);
+  }
   ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(1, 0, &m), LUMICE_OK);
   LUMICE_AnalyzeFamilyOptions options{};
   ASSERT_EQ(LUMICE_AnalyzeTraceDefaults(&options, nullptr), LUMICE_OK);
@@ -375,5 +383,30 @@ TEST(AnalyzeCapi, FiberHotSeedBudgetPreservesIncompleteBranches) {
   ASSERT_EQ(LUMICE_AnalyzeGetFiberBranch(r, 0, &branch), LUMICE_OK);
   EXPECT_EQ(branch.incomplete, 1);
   EXPECT_EQ(curve.coverage.budget_truncated, 1);
+  LUMICE_AnalyzeTraceInfo summary{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(r, &summary), LUMICE_OK);
+  EXPECT_EQ(summary.generic_rank, -1);
+  EXPECT_EQ(summary.stop_requested, info.stop_requested);
+  EXPECT_EQ(summary.coverage.seed_grid_n, 0);
+  EXPECT_GT(summary.curve_count, 0);
+  bool any_truncated = false;
+  bool all_closed = summary.curve_count > 0;
+  int unresolved = 0, failed_seeds = 0;
+  for (int i = 0; i < summary.curve_count; ++i) {
+    LUMICE_AnalyzeCurve member{};
+    if (LUMICE_AnalyzeGetCurve(r, i, &member) != LUMICE_OK) {
+      ADD_FAILURE() << "Missing fiber curve " << i;
+      continue;
+    }
+    any_truncated = any_truncated || member.coverage.budget_truncated;
+    all_closed = all_closed && member.coverage.closed;
+    unresolved += member.coverage.unresolved_singularities;
+    failed_seeds += member.coverage.failed_seeds;
+  }
+  EXPECT_EQ(summary.coverage.budget_truncated, any_truncated || info.stop_requested);
+  EXPECT_EQ(summary.coverage.budget_truncated, 1);
+  EXPECT_EQ(summary.coverage.closed, all_closed);
+  EXPECT_EQ(summary.coverage.unresolved_singularities, unresolved);
+  EXPECT_EQ(summary.coverage.failed_seeds, failed_seeds);
 }
 }  // namespace
