@@ -70,9 +70,9 @@ TEST(RunLifecycleChain, TestTeardownJoinsTheAsyncStopBeforeTouchingTheServer) {
   g_state.analysis.started = true;
   auto publication = ServerPollerTestPeer::HoldPublication(g_server_poller);
   g_server_poller.WakeForRefresh(g_server);
-  ASSERT_TRUE(ServerPollerTestPeer::WaitForActive(g_server_poller, false));
+  ASSERT_TRUE(ServerPollerTestPeer::AwaitActive(g_server_poller, false));
   DoStop();
-  const bool paused_in_flight = ServerPollerTestPeer::WaitForActive(g_server_poller, true);
+  const bool paused_in_flight = ServerPollerTestPeer::AwaitActive(g_server_poller, true, &g_stop_inflight);
   if (!paused_in_flight) {
     publication.unlock();
     JoinPendingStop();
