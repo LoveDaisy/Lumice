@@ -660,11 +660,11 @@ print_summary() {
   if [[ $1 != quick ]]; then print_summary_body "$@"; return $?; fi
   local text rc=0
   text=$(print_summary_body "$@") || rc=$?
-  printf '%s\n' "${text}"
   if ! printf '%s\n' "${text}" > "${QUICK_RUN}/summary.txt"; then
     printf 'RESULT: SUSPENDED (cannot retain summary; rerun required)\n'
     return 2
   fi
+  printf '%s\n' "${text}"
   return "${rc}"
 }
 
