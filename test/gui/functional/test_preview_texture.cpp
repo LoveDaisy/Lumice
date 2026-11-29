@@ -620,9 +620,8 @@ void SeedFiniteRun(float millions) {
   gui::g_state.renderer.sim_resolution_index = 0;
 }
 
-// The infinite shape: frames keep arriving on real time, which is what makes the
-// newest-retained-frame witnesses machine-independent (a finite 0.1M run completes in a single
-// frame on a fast GPU, leaving no newer frame for the second save to pick up).
+// An unbounded source for the explicit newer-payload handshake: a finite run can complete in
+// one frame on a fast GPU, leaving no newer frame for a second save to pick up.
 void SeedInfiniteRun() {
   gui::g_state.sim.infinite = true;
   gui::g_state.sim.max_hits = 8;
@@ -1915,8 +1914,8 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
   }
 
   // The pending fallback stays the NEWEST retained frame across saves: a first failure, saved,
-  // then a terminal frame retained while latched, then a second save — the second file must
-  // carry the terminal frame's measurements, not the stale mirror copy of the first failure.
+  // then a newer payload retained while latched, then a second save — the second file must
+  // carry that newest payload's pixels and measurements, not the first save's stale mirror.
   // The r4 defect: the mirror being non-empty skipped the refresh, so the second save silently
   // rewrote the first frame.
   {
@@ -1927,9 +1926,7 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       IM_CHECK(scene.ok());
       SetFaultAndWait(ctx, -1, 0);
       SetFaultAndWait(ctx, static_cast<int>(gui::UploadResult::Stage::kTexImage), kGlInvalidValue);
-      // INFINITE on purpose: the witness needs the run to keep producing newer qualifying frames
-      // AFTER the first failure, on this machine's clock — a finite budget can finish inside one
-      // frame on a fast GPU and leave nothing newer for the second save to pick up.
+      // Keep producing until the newer-payload handshake below observes actual progress.
       SeedInfiniteRun();
       gui::DoRun(/*user_initiated=*/true);
 
@@ -1940,39 +1937,72 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       const std::string save1 = GuiTestTempPath("lumice_preview_texture_pending_save1.lmc").string();
       gui::g_state.current_file_path = save1;
       gui::PerformSave();
-      float intensity1 = 0.0f;
+      gui::LmcTexture first_texture;
       {
         gui::GuiState scratch;
-        gui::LmcTexture tex;
-        IM_CHECK(gui::LoadLmcFile(save1, scratch, tex));
-        intensity1 = tex.meta.snapshot_intensity;
-        IM_CHECK_EQ(tex.width, 1024);
-        IM_CHECK_EQ(tex.height, 512);
+        IM_CHECK(gui::LoadLmcFile(save1, scratch, first_texture));
+        IM_CHECK_EQ(first_texture.width, 1024);
+        IM_CHECK_EQ(first_texture.height, 512);
       }
 
-      // Stop the run: the drain publishes the TERMINAL frame, which the latch-period
-      // bookkeeping retains as the newest qualifying source while it stays off the GPU. (An
-      // open-ended settle would burn a full core set for the whole test and blow the engine's
-      // watchdog under pool load; a bounded run cannot guarantee a SECOND frame on a fast GPU —
-      // this shape gets the newer-frame premise deterministically on any machine's clock.)
+      // Publication can advance during the first save. Use the identity observed AFTER it as
+      // an upper bound, then explicitly require a newer payload with more traced rays. Stop
+      // pauses the poller BEFORE draining the server: it cannot itself promise another frame.
+      const auto after_first_save = gui::g_server_poller.LoadSnapshot();
+      IM_CHECK(after_first_save != nullptr && after_first_save->payload != nullptr);
+      IM_CHECK(DriveUntil(
+          ctx,
+          [&] {
+            const auto snap = gui::g_server_poller.LoadSnapshot();
+            return snap != nullptr && snap->payload != nullptr &&
+                   snap->texture_serial > after_first_save->texture_serial &&
+                   snap->payload != after_first_save->payload &&
+                   snap->payload->texture_ray_count > after_first_save->payload->texture_ray_count;
+          },
+          20));
       gui::DoStop();
       IM_CHECK(DriveUntil(
           ctx,
           [] { return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kStopped; },
           20));
-      ctx->Yield(2);
+      // kStopped/kDone is reconciled on the main thread after the stop has joined the poller.
+      // Its final immutable publication is now stable, and SyncFromPoller has consumed it.
+      const auto newest = gui::g_server_poller.LoadSnapshot();
+      IM_CHECK(newest != nullptr && newest->payload != nullptr);
+      IM_CHECK(newest->texture_serial > after_first_save->texture_serial);
+      const auto& source = *newest->payload;
+      IM_CHECK(source.xyz_buffer != nullptr);
+      IM_CHECK_EQ(source.width, first_texture.width);
+      IM_CHECK_EQ(source.height, first_texture.height);
+      const size_t components = static_cast<size_t>(source.width) * source.height * 3;
+      const float scale = gui::ComputeXyzHalfScale(source.xyz_buffer, components);
+      std::vector<uint16_t> bits(components);
+      gui::QuantizeXyzToHalf(source.xyz_buffer, components, scale, bits.data());
+      // The witness must distinguish an old mirror from this source, not merely two serials
+      // that happen to describe identical content. Encoding is shared; source selection is not.
+      IM_CHECK(first_texture.xyz_half_scale != scale || first_texture.xyz_half != bits);
 
-      // The second save refreshes from the newest retained frame.
+      // The second save must refresh from exactly the newest retained frame, not just any
+      // brighter frame. Check the unquantized mirror as well as the actual serialized source.
       const std::string save2 = GuiTestTempPath("lumice_preview_texture_pending_save2.lmc").string();
       gui::g_state.current_file_path = save2;
       gui::PerformSave();
+      IM_CHECK(gui::g_preview.GetXyzTextureData() != nullptr);
+      IM_CHECK_EQ(gui::g_preview.GetCpuTextureWidth(), source.width);
+      IM_CHECK_EQ(gui::g_preview.GetCpuTextureHeight(), source.height);
+      IM_CHECK(std::memcmp(gui::g_preview.GetXyzTextureData(), source.xyz_buffer, components * sizeof(float)) == 0);
       {
         gui::GuiState scratch;
         gui::LmcTexture tex;
         IM_CHECK(gui::LoadLmcFile(save2, scratch, tex));
         IM_CHECK_EQ(tex.width, 1024);
         IM_CHECK_EQ(tex.height, 512);
-        IM_CHECK(tex.meta.snapshot_intensity > intensity1);
+        IM_CHECK_EQ(tex.meta.snapshot_intensity, source.snapshot_intensity);
+        IM_CHECK_EQ(tex.meta.emitted_energy, source.emitted_energy);
+        IM_CHECK_EQ(tex.meta.mono_anchor, source.axis_solid_angle * source.anchor_l99_sky);
+        IM_CHECK_EQ(tex.meta.effective_pixels, source.effective_pixels);
+        IM_CHECK_EQ(tex.xyz_half_scale, scale);
+        IM_CHECK(tex.xyz_half == bits);
       }
       const gui::PreviewUploadIncident incident = gui::GetPreviewUploadIncident();
       IM_CHECK(incident.has_incident);
