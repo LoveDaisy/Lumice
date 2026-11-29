@@ -224,13 +224,15 @@ print_summary() { # scope
 # ---------------------------------------------------------------------------
 
 STATIC_CACHE="build/cmake_build/static/CMakeCache.txt"
+# Native executables selected by these labels must also appear in
+# build_static_tests's target list; see test/CMakeLists.txt for registrations.
 QUICK_CTEST_LABELS="unit-correctness|composition-correctness|parity|golden-analytic"
 
 detect_build_type() {
   BUILD_TYPE=Release
   if [[ -f ${STATIC_CACHE} ]]; then
     BUILD_TYPE=$(sed -n 's/^CMAKE_BUILD_TYPE:[^=]*=//p' "${STATIC_CACHE}" | head -1)
-    [[ -n ${BUILD_TYPE} ]] || die "CMAKE_BUILD_TYPE missing from ${STATIC_CACHE} — reconfigure the static tree with ./scripts/build.sh -gj release"
+    [[ -n ${BUILD_TYPE} ]] || die "CMAKE_BUILD_TYPE missing from ${STATIC_CACHE} — set it with cmake -S . -B build/cmake_build/static -DCMAKE_BUILD_TYPE=Release, then rerun test.sh"
   fi
   BUILD_TYPE_LOWER=$(printf '%s' "${BUILD_TYPE}" | tr '[:upper:]' '[:lower:]')
 }
@@ -343,6 +345,10 @@ build_static_tests() {
       -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX="${ROOT_DIR}/build/cmake_install/static" \
       || return $?
   fi
+  # Keep native targets in sync with the QUICK_CTEST_LABELS registrations in
+  # test/CMakeLists.txt and the gui_test target in test/gui/CMakeLists.txt. Add
+  # or rename a binary here in the same change as its registration: otherwise
+  # this build can pass while CTest later reports a missing executable.
   # Lumice/GUI are the static install dependencies: e2e's loader prefers the
   # install tree, so compiling tests alone would leave a stale CLI there.
   run_layer build cmake --build build/cmake_build/static --parallel --target \

@@ -1331,9 +1331,6 @@ def check_gui_test_suite_args_sync() -> list[Violation]:
     # Third literal of the same family: test.sh's real-timing pool filter and the
     # throughput gate's GUI_REALTIMING_FILTER must stay byte-identical, or the gate
     # nightly measures a different pool than the one the build/CI contract names.
-    if not GATE_PY.exists():
-        return out
-    gate_text = GATE_PY.read_text(encoding="utf-8")
     m3 = _TEST_SH_REALTIME_FILTER.search(test_sh_text)
     if not m3:
         out.append(
@@ -1347,6 +1344,21 @@ def check_gui_test_suite_args_sync() -> list[Violation]:
             )
         )
         return out
+    # Preserve the former shell preflight's nonidentical-pools guard here,
+    # without making test.sh parse its own invocation literals at runtime.
+    if test_sh_filter == m3.group(1):
+        out.append(
+            Violation(
+                TEST_SH,
+                test_sh_text.count("\n", 0, m3.start()) + 1,
+                "gui-test-suite-args-sync",
+                "correctness and real-timing pool filters must differ; identical "
+                "filters would execute the same selection under incompatible timing modes.",
+            )
+        )
+    if not GATE_PY.exists():
+        return out
+    gate_text = GATE_PY.read_text(encoding="utf-8")
     m4 = _GATE_REALTIME_FILTER.search(gate_text)
     if not m4:
         out.append(
