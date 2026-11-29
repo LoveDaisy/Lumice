@@ -292,6 +292,7 @@
 #include "include/lumice_engine.h"
 #include "include/lumice_render.h"
 #include "support/block_mean_psnr.hpp"
+#include "support/gui_readiness.hpp"
 #include "support/pixel_diff_metrics.hpp"
 #include "test_gui_shared.hpp"
 
@@ -1484,25 +1485,18 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
   gui::g_state.sim.infinite = false;
   gui::g_state.sim.ray_num_millions = scene.ray_num_millions;
 
-  // 3. Run to completion. kDone means the backend reported the committed epoch complete, so the
-  // capture below is taken on a fixed amount of work rather than on whatever a poll happened to
-  // pick up. The wall-clock deadline plus the whole-test watchdog raised to cover the test's
-  // legal chain is the same arrangement the lens-projection suite arrived at: under the fixed-dt
-  // clock contract the watchdog runs on the wall clock (the harness real-clock watchdog in that
-  // mode, the engine's own real-time watchdog otherwise) and reads these same threshold fields as
-  // real-clock seconds. The kill sits at 270s — the 170s deadline below plus setup/tail headroom,
-  // finite where the interim 50000/100000 made the watchdog vanish — and the warning runs 30s
-  // ahead of it, mirroring the engine's default spacing. The guard restores both configs
-  // regardless of outcome, so every other test still gets the tight default.
+  // 3. Fixed work and the final payload's consumed serial, not elapsed seconds, authorize
+  // pixel comparisons. The existing whole-case watchdog remains hang insurance.
   gui::DoRun(/*user_initiated=*/true);
   IM_CHECK_EQ((int)gui::g_state.run_intent, (int)gui::RunIntent::kRunning);
   guard.engine_io->ConfigWatchdogWarning = 240.0f;
   guard.engine_io->ConfigWatchdogKillTest = 270.0f;
-  const auto wait_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(170);
-  while (gui::g_state.sim_state != gui::GuiState::SimState::kDone && std::chrono::steady_clock::now() < wait_deadline) {
-    ctx->Yield(1);
-  }
-  IM_CHECK_EQ((int)gui::g_state.sim_state, (int)gui::GuiState::SimState::kDone);
+  IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+    return gui::g_state.sim_state == gui::GuiState::SimState::kDone &&
+           lumice::test::ConsumedPreviewPayload(gui::g_server_poller.LoadSnapshot(), gui::g_state.committed_epoch,
+                                                gui::g_state.last_uploaded_texture_serial,
+                                                ExpectedSimRayNum(scene.ray_num_millions));
+  }));
   IM_CHECK_EQ((unsigned long long)gui::g_state.stats_sim_ray_num, ExpectedSimRayNum(scene.ray_num_millions));
 
   // 4. Let the product's own per-frame assembly fill g_preview_vp.params from GuiState. This is

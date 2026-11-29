@@ -249,6 +249,7 @@ struct SurveyExecutor::Impl {
   // The map sample override's value (SetMapSampleCountForTest): guarded by mu like the two
   // faces above; 0 (the default) passes every request through verbatim.
   int map_sample_count_for_test = 0;
+  bool query_deadline_disabled_for_test = false;  // guarded by mu; production leaves deadlines intact
   // Set inside ShutdownAndJoin's lock section, strictly after the in-flight cancel request —
   // the write point IS the confirmation semantics (see the header). Atomic so the read needs no
   // mutex and cannot lag the write's intent.
@@ -349,6 +350,7 @@ SurveyExecutor::SurveyExecutor() : impl_(std::make_unique<Impl>()) {
                             job.face == QueryFace::kPoint ? kPointQueryBudgetMs :
                             job.face == QueryFace::kRay   ? kRayQueryDeadlineMs :
                                                             kSurveyQueryDeadlineMs;
+      options.deadline_ms = impl->query_deadline_disabled_for_test ? 0 : options.deadline_ms;
       options.cancel = job.token.get();
       LUMICE_ErrorCode err_code = LUMICE_OK;
       char err[512] = {};
@@ -728,6 +730,11 @@ void SurveyExecutor::SetCompletionObserverForTest(CompletionObserverForTest obse
 void SurveyExecutor::SetMapSampleCountForTest(int sample_count) {
   std::lock_guard<std::mutex> lock(impl_->mu);
   impl_->map_sample_count_for_test = sample_count;
+}
+
+void SurveyExecutor::SetQueryDeadlineDisabledForTest(bool disabled) {
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  impl_->query_deadline_disabled_for_test = disabled;
 }
 
 bool SurveyExecutor::ShutdownCancelRequestedForTest() const {

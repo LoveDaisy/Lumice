@@ -33,6 +33,7 @@
 #include "gui/gui_logger.hpp"
 #include "gui/log_sink.hpp"
 #include "gui/server_poller.hpp"
+#include "support/gui_readiness.hpp"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -552,23 +553,24 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
 
     gui::DoRun(/*user_initiated=*/true);
     IM_CHECK_EQ(static_cast<int>(gui::g_state.run_intent), static_cast<int>(RunIntent::kRunning));
-    IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.sim_state == SimState::kDone; }, 20));
+    IM_CHECK(lumice::test::AwaitGuiReady(ctx, [] {
+      return gui::g_state.sim_state == SimState::kDone &&
+             lumice::test::ConsumedPreviewPayload(gui::g_server_poller.LoadSnapshot(), gui::g_state.committed_epoch,
+                                                  gui::g_state.last_uploaded_texture_serial, ExpectedSimRayNum(0.5f));
+    }));
     IM_CHECK_EQ(static_cast<unsigned long long>(gui::g_state.stats_sim_ray_num), ExpectedSimRayNum(0.5f));
     IM_CHECK_GT(gui::g_state.texture_upload_count, 0ull);
     IM_CHECK(gui::g_preview.HasTexture());
 
     const uint64_t ticks_at_done = gui::g_server_poller.HeartbeatTickCountForTest();
-    const auto hb_start = std::chrono::steady_clock::now();
-    const auto hb_budget = std::chrono::milliseconds(4 * gui::kIdleHeartbeatIntervalMs);
-    IM_CHECK(DriveUntil(
-        ctx,
-        [&] {
-          return gui::g_server_poller.HeartbeatTickCountForTest() != ticks_at_done ||
-                 std::chrono::steady_clock::now() - hb_start >= hb_budget;
-        },
-        20));
-    IM_CHECK_GT(gui::g_server_poller.HeartbeatTickCountForTest(), ticks_at_done);
-    ctx->Yield();  // one more SyncFromPoller AFTER a heartbeat tick published
+    const auto snapshot_at_done = gui::g_server_poller.LoadSnapshot();
+    // The counter increments BEFORE PollOnce. Entry into the following tick proves a whole
+    // heartbeat poll finished; a changed immutable snapshot witnesses its publication.
+    IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+      return gui::g_server_poller.HeartbeatTickCountForTest() >= ticks_at_done + 2 &&
+             gui::g_server_poller.LoadSnapshot() != snapshot_at_done;
+    }));
+    ctx->Yield();  // SyncFromPoller consumes the completed heartbeat publication.
     IM_CHECK_EQ(static_cast<int>(gui::g_state.sim_state), static_cast<int>(SimState::kDone));
   };
 

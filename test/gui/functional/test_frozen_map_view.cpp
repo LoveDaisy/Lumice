@@ -236,7 +236,17 @@ bool ProjectionWitness(ImGuiTestContext* ctx, bool column = false) {
   request.sample_count = 500000;
   char error[512]{};
   LUMICE_PathMap* full = nullptr;
-  IM_CHECK_RETV(LUMICE_AnalyzePathMap(scene.get(), &request, &full, error, sizeof(error)) == LUMICE_OK, false);
+  LUMICE_PathWorkspace* raw_workspace = nullptr;
+  IM_CHECK_RETV(LUMICE_PathWorkspaceCreate(scene.get(), &raw_workspace, error, sizeof(error)) == LUMICE_OK, false);
+  std::unique_ptr<LUMICE_PathWorkspace, decltype(&LUMICE_PathWorkspaceDestroy)> workspace(raw_workspace,
+                                                                                          LUMICE_PathWorkspaceDestroy);
+  LUMICE_PathQueryOptions options{};
+  options.struct_size = sizeof(options);
+  // Fixed sampling work must finish; legacy budget=0 instead selects a 15-second deadline.
+  options.deadline_ms = 0;
+  IM_CHECK_RETV(
+      LUMICE_PathWorkspaceQueryMap(workspace.get(), &request, &options, &full, error, sizeof(error)) == LUMICE_OK,
+      false);
   g_probe.map.adopted_result = gui::MapHandle(full, gui::MapDeleter{});
   g_probe.map.adopted_id = gui::g_survey_executor.NextId(1770);
   gui::g_state.analysis.map = g_probe.map;  // named consumption fixture; no standing calculation intent

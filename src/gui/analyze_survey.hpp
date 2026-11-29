@@ -638,6 +638,11 @@ class SurveyExecutor {
   // only — no global, env or cross-case state.
   void SetMapSampleCountForTest(int sample_count);
 
+  // Presentation fixtures may request complete, fixed-work documents through the real worker
+  // instead of a machine-speed-selected deadline prefix. False is the production default.
+  // Sampled under the worker mutex at pickup; cancellation and all identity gates stay intact.
+  void SetQueryDeadlineDisabledForTest(bool disabled);
+
   // True once ShutdownAndJoin has EXECUTED its in-flight cancel request: the flag is set inside
   // ShutdownAndJoin's lock section, immediately after LUMICE_PathCancelTokenRequest returns, so
   // observing true means the cancel has happened — never merely that a shutdown thread has
