@@ -111,7 +111,9 @@ quick_run_layer() { # name command...; repeat the identical complete layer at mo
   case "${name}" in
     ctest|fast-e2e|gui-correctness)
       if ! quick_wait_window "${name}.before"; then
-        record_layer "${name}" SUSPENDED "$(( SECONDS - start ))" "no sustained-low-load window; rerun required"
+        local note="no sustained-low-load window; rerun required"
+        if [[ ${QUICK_CANCELLED} -ne 0 ]]; then note="cancelled during execution; rerun required"; fi
+        record_layer "${name}" SUSPENDED "$(( SECONDS - start ))" "${note}"
         QUICK_STOP=1
         return 2
       fi
@@ -599,7 +601,7 @@ finish_win_leg() {
   WIN_PID=""
   for attempt in 1 2; do
     if [[ ${QUICK_CANCELLED} -ne 0 || ${rc} -eq 125 || ${rc} -eq 130 || ${rc} -eq 143 ]]; then
-      WIN_SUMMARY="SUSPENDED reason=cancelled; remote completion unconfirmed"
+      WIN_SUMMARY="reason=cancelled; remote completion unconfirmed"
       break
     fi
     if win_leg_passed "${rc}"; then
@@ -658,14 +660,26 @@ print_summary_body() { # scope
 
 print_summary() {
   if [[ $1 != quick ]]; then print_summary_body "$@"; return $?; fi
-  local text rc=0
-  text=$(print_summary_body "$@") || rc=$?
-  if ! printf '%s\n' "${text}" > "${QUICK_RUN}/summary.txt"; then
-    printf 'RESULT: SUSPENDED (cannot retain summary; rerun required)\n'
-    return 2
-  fi
-  printf '%s\n' "${text}"
-  return "${rc}"
+  local text rc cancelled
+  while :; do
+    cancelled=${QUICK_CANCELLED}
+    rc=0
+    text=$(print_summary_body "$@") || rc=$?
+    # Capture runs in a subshell. A parent trap can invalidate its snapshot,
+    # including while retaining the text; rebuild before publishing any result.
+    [[ ${cancelled} -eq ${QUICK_CANCELLED} ]] || continue
+    if ! printf '%s\n' "${text}" > "${QUICK_RUN}/summary.txt"; then
+      printf 'RESULT: SUSPENDED (cannot retain summary; rerun required)\n'
+      return 2
+    fi
+    [[ ${cancelled} -eq ${QUICK_CANCELLED} ]] || continue
+    # The retained judgment is complete. Commit terminal publication without a
+    # late signal splitting its text from its exit status. No work follows it.
+    trap '' INT TERM
+    [[ ${cancelled} -eq ${QUICK_CANCELLED} ]] || continue
+    printf '%s\n' "${text}"
+    return "${rc}"
+  done
 }
 
 # ---------------------------------------------------------------------------

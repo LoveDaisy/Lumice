@@ -1722,7 +1722,10 @@ shell `$!` publication are cancellation critical sections. Worker process groups
 owned process trees) are terminated and reaped before the helper finishes. The optional
 Windows leg uses the same pipe-streaming helper; local cancellation does not claim remote
 completion or release of an unconfirmed remote slot. User cancellation means rerun required,
-not a diagnosis of an environment defect.
+not a diagnosis of an environment defect. Summary capture and retention recheck the parent's
+cancellation state; an interrupted snapshot is rebuilt before publication. Once the matching
+summary is retained, terminal publication commits the judgment and exit status together;
+SIGINT/SIGTERM no longer changes that completed judgment.
 
 **Authority and limits.** CI runs only `modal_layout,defaults_panel_layout` from the GUI
 correctness pool, not that whole pool. Local whole `quick` is the closing authority; an
