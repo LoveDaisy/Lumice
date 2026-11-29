@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795931863552,
+  "lastUpdate": 1795931869381,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "3a789961cdb423ef5ea1b5b7ec0d5899e3187166",
-          "message": "Merge pull request #535 from LoveDaisy/feat/threshold-single-source\n\nrefactor(gui-test): thresholds resolve from _thresholds.json at run time",
-          "timestamp": "2026-10-21T23:46:17+08:00",
-          "tree_id": "57b1ca93a4d41a1cfb107f290788ddda5f971e59",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/3a789961cdb423ef5ea1b5b7ec0d5899e3187166"
-        },
-        "date": 1792597782200,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1231242.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1010648,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 721537.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 699330.6,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "49620f6e2374ecef84e0cec7c546028623c60493",
           "message": "Merge pull request #537 from LoveDaisy/feat/gap3-tir-ess-probes-c18\n\nfeat(raypath): TIR share + opt-in MC region ESS evidence legs (gap ③)",
           "timestamp": "2026-10-22T14:58:23+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 705678.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5e83f5818db40c60a6b4320b9317ea3a6c418c0e",
+          "message": "Merge pull request #670 from LoveDaisy/goal/analyze-v2-goal-3b-1-imgui-viewmodel\n\nfeat(analyze): framework-free presenter core (Goal 3b-1)",
+          "timestamp": "2026-11-29T13:50:37+08:00",
+          "tree_id": "fc0eefbae5cbad0784ab6a1ded4cc855ce0d0097",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/5e83f5818db40c60a6b4320b9317ea3a6c418c0e"
+        },
+        "date": 1795931868892,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1058112.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1010878.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 839859.9,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 697403.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
