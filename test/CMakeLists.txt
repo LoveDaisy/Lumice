@@ -386,6 +386,12 @@ target_include_directories(unit_correctness_test
 target_compile_definitions(unit_correctness_test PRIVATE
   LUMICE_DIAGNOSTIC_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-diagnostics"
   LUMICE_WARM_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-warm")
+# The standalone presenter has no dependency on the GUI target; build it in this
+# native unit target on every platform, including BUILD_GUI=OFF configurations.
+# The live GUI will register the same source when its thin rendering layer adopts it.
+target_sources(unit_correctness_test PRIVATE
+  "${PROJ_SRC_DIR}/presenter/analyze_viewmodel.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_viewmodel.cpp")
 # The Analyze C API tests need its bridge objects as well as the analytic kernel.
 target_link_libraries(unit_correctness_test
   PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_obj lumice_foundation_obj lumice_analytic_kernel lumice_raypath_obj lumice_analyze_capi_obj)
