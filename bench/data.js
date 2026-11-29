@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795987165211,
+  "lastUpdate": 1795987168741,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "272c3e0749d0ff9744a8ebc02f71b4ce04dbf205",
-          "message": "Merge pull request #539 from LoveDaisy/feat/raypath-probe-profiles\n\nfeat(raypath): the L2 probe command — four --along forms on the shared line core",
-          "timestamp": "2026-10-23T06:59:16+08:00",
-          "tree_id": "2dcbad7a3a36b56e1c3c0d192a8839bba8dd9b45",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/272c3e0749d0ff9744a8ebc02f71b4ce04dbf205"
-        },
-        "date": 1792710178194,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1073857.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1014600.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 725903.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 579669,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "3a00c4a7ac2656f50f20eb2f80c60fd77fda7205",
           "message": "Merge pull request #541 from LoveDaisy/feat/ctest-machine-normalized-budget\n\nfeat(test-gate): machine-speed normalization for ctest phase budgets (registry v4)",
           "timestamp": "2026-10-23T13:27:12+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 634133.3,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e94f682836edda782e084c8fb392a98336eeedea",
+          "message": "Merge pull request #673 from LoveDaisy/goal/correctness-pool-determinization-semantic-audit\n\nCorrectness-pool determinization: semantic audit then per-class fix",
+          "timestamp": "2026-11-30T05:04:08+08:00",
+          "tree_id": "919246ba6d2ccbbda83b3ccfc09225d55a56b2fe",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e94f682836edda782e084c8fb392a98336eeedea"
+        },
+        "date": 1795987168436,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 926398.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1006441.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1034826.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 617852.6,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
