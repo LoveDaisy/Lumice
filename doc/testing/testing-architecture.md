@@ -1675,6 +1675,9 @@ then refreshes the static install tree before running tests. This prevents the E
 finding an old installed CLI after only test binaries were rebuilt. A configure/build/install
 failure returns a failed summary without executing inherited binaries. `inner` uses the same
 build path only when its diff-derived layers need compiled artifacts; docs-only stays build-free.
+Alternating product and test entry points toggles `BUILD_TEST`: removing and reintroducing Ninja
+test targets can force their recompilation even when source files did not change. Staying within
+`test.sh` reuses the enabled test tree; a product-to-test transition is not promised to be a no-op.
 The former build/test flag combinations no longer define an uncalibrated implicit test gate.
 The dated measurements below predate this ownership change; their scope timers excluded static
 compilation, whereas a current invocation reports configure/build/install as layers too.
