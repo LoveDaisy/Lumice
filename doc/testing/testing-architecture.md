@@ -1717,7 +1717,14 @@ Each invocation retains separate window JSONL, per-attempt raw output, command/e
 and a summary. Default storage is `quick-gate/` under the shared Git common directory, so linked
 worktree removal does not erase it; a source archive uses its own `build/quick-gate/` without
 borrowing an ancestor checkout. `quick --evidence-dir <absolute-directory>` selects another
-ledger. SIGINT/SIGTERM is forwarded to explicitly awaited owned helpers; helper Popen and
+ledger. At startup, run directories whose directory modification time is more than **seven
+days** old are pruned best-effort, including in explicitly selected ledgers. Pruning failures
+do not block execution; regular files and symlinks in the runs directory are not pruned.
+Copy evidence needed longer to a separate archival location. Window JSONL retains every scalar
+observation (including errors); the full raw process snapshot is included only at `ready`,
+`exhausted`, or a quiet-interval reset (a low sample followed by busy/unknown, marked
+`quiet_reset: true`). An unknown sample has no raw snapshot when collection itself failed.
+SIGINT/SIGTERM is forwarded to explicitly awaited owned helpers; helper Popen and
 shell `$!` publication are cancellation critical sections. Worker process groups (Windows:
 owned process trees) are terminated and reaped before the helper finishes. The optional
 Windows leg uses the same pipe-streaming helper; local cancellation does not claim remote

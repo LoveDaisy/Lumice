@@ -1,6 +1,8 @@
 """Exercise test.sh's slow pools with real pytest collection, not a copied splitter.
 
-Only native build/ctest and shared-library availability are stubbed. The pytest shim records
+Native build/ctest, shared-library availability and both load axes are stubbed.
+The sandbox python wrapper controls stdlib getloadavg; ps supplies process CPU.
+The pytest shim records
 argv before removing xdist (not installed in the policy job) and collecting tiny
 real cases instead of running simulations. Configured roots bypass --ignore;
 the positive control pins that mechanism alongside the fixed entrypoint.
@@ -49,9 +51,26 @@ def tree(tmp_path: Path):
     _write(tmp_path / "liblumice_testapi.so", "")
     bin_dir = tmp_path / "bin"
     _write(bin_dir / "cmake", "#!/bin/sh\nexit 0\n")
-    _write(bin_dir / "ctest", "#!/bin/sh\nexit 0\n")
-    # Pin python3 to the interpreter providing pytest and its TOML dependencies.
-    _write(bin_dir / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    _write(bin_dir / "ctest", "#!/bin/sh\nprintf 'executed\\n' > sensitive-command-ran\nexit 0\n")
+    _write(tmp_path / "load-mode", "idle")
+    _write(bin_dir / "ps", "#!/bin/sh\n"
+           'test "$*" = "-axo pid=,ppid=,pcpu=,comm=" || exit 1\n'
+           'if [ "$(cat load-mode)" = busy-cpu ]; then\n'
+           "  printf '999999 1 1000000000.0 fixture-busy\\n'\n"
+           "else printf '999999 1 0.0 fixture-idle\\n'; fi\n")
+    # Pin the interpreter and control the non-command load5 dependency too.
+    _write(bin_dir / "python3", f"#!{sys.executable}\n" + '''import os
+from pathlib import Path
+import sys
+
+if sys.argv[1:2] == ["-"]:
+    code = sys.stdin.read()
+    os.getloadavg = lambda: ((1e9,) * 3 if Path("load-mode").read_text() == "busy-load" else (0, 0, 0))
+    sys.argv = sys.argv[1:]
+    exec(compile(code, "<sandbox-stdin>", "exec"))
+else:
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+''')
     _write(bin_dir / "pytest", f"#!{sys.executable}\n" + '''import json
 from pathlib import Path
 import subprocess
@@ -100,7 +119,9 @@ def _collect(root: Path, env: dict, *args: str) -> set[str]:
 
 def _run(tree, scope="pr"):
     root, env = tree
-    result = subprocess.run(["bash", "scripts/test.sh", scope], cwd=root, env=env,
+    schedule = (["--quiet-seconds", "1", "--window-budget", "5", "--probe-interval", "1"]
+                if scope == "quick" else [])
+    result = subprocess.run(["bash", "scripts/test.sh", scope, *schedule], cwd=root, env=env,
                             capture_output=True, text=True, timeout=30)
     log = root / "calls.jsonl"
     calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -166,6 +187,32 @@ def test_non_pr_scopes_do_not_require_performance_root(tree, scope):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "RESULT: PASS" in result.stdout
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("load_axis", ["busy-cpu", "busy-load"])
+def test_busy_quick_waits_then_suspends_without_running_sensitive_command(tree, load_axis):
+    root, _ = tree
+    _write(root / "load-mode", load_axis)
+    result, calls = _run(tree, "quick")
+    assert result.returncode == 2, result.stdout + result.stderr
+    judgments = [line for line in result.stdout.splitlines() if line.startswith("RESULT:")]
+    assert len(judgments) == 1 and judgments[0].startswith("RESULT: SUSPENDED"), result.stdout
+    assert "WINDOW ctest.before: wait" in result.stdout
+    assert "[SUSPENDED] ctest" in result.stdout
+    assert not (root / "sensitive-command-ran").exists()
+    assert not calls
+    run, = (root / "build/quick-gate/runs").iterdir()
+    samples = [json.loads(line) for line in (run / "ctest.before.window.jsonl").read_text().splitlines()]
+    assert len(samples) >= 2 and all(sample["busy"] is True for sample in samples)
+    assert samples[-1]["decision"] == "exhausted" and samples[-1]["elapsed"] >= 5
+    assert all("process_snapshot" not in sample for sample in samples[:-1])
+    if load_axis == "busy-cpu":
+        assert "fixture-busy" in samples[-1]["process_snapshot"]
+        assert samples[-1]["load5"] == 0
+    else:
+        assert samples[-1]["load5"] == 1e9
+        assert "fixture-idle" in samples[-1]["process_snapshot"]
+    assert (run / "summary.txt").read_text().endswith(judgments[0] + "\n")
 
 
 def test_testpaths_uses_toml_semantics_not_line_layout(tree):

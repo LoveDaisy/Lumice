@@ -92,6 +92,24 @@ quick_init() {
     fi
   fi
   mkdir -p "${QUICK_EVIDENCE_ROOT}/runs" || die "cannot create evidence directory"
+  # Retention is best-effort: an old ledger must never prevent a new judgment.
+  python3 - "${QUICK_EVIDENCE_ROOT}/runs" <<'QUICK_PRUNE' || true
+import shutil
+import sys
+import time
+from pathlib import Path
+
+try:
+    cutoff = time.time() - 7 * 24 * 60 * 60
+    for path in Path(sys.argv[1]).iterdir():
+        try:
+            if not path.is_symlink() and path.is_dir() and path.stat().st_mtime < cutoff:
+                shutil.rmtree(path)
+        except OSError:
+            pass
+except OSError:
+    pass
+QUICK_PRUNE
   QUICK_RUN=$(mktemp -d "${QUICK_EVIDENCE_ROOT}/runs/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") \
     || die "cannot create run directory"
   printf 'quick evidence: %s\n' "${QUICK_RUN}"
@@ -242,6 +260,7 @@ def window(directory, name, budget, quiet, interval):
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 sample = {"time": time.time(), "busy": None, "error": str(error)}
             now = time.monotonic()
+            quiet_reset = low_since is not None and sample["busy"] is not False
             if sample["busy"] is False:
                 if low_since is None:
                     low_since = now
@@ -251,6 +270,12 @@ def window(directory, name, budget, quiet, interval):
             sample.update(elapsed=now - start, sustained_low=0 if low_since is None else now - low_since,
                           decision="ready" if ready and now <= deadline else
                           "exhausted" if now >= deadline else "wait")
+            if quiet_reset:
+                sample["quiet_reset"] = True
+            # Scalar observations suffice between decisions; retain raw process
+            # evidence only at readiness, exhaustion or a quiet-interval reset.
+            if sample["decision"] == "wait" and not quiet_reset:
+                sample.pop("process_snapshot", None)
             out.write(json.dumps(sample) + "\n")
             out.flush()
             print(f"WINDOW {name}: {sample['decision']} busy={sample['busy']} "
@@ -481,6 +506,8 @@ usage() {
   echo "  Explicit CI/headless GUI exclusions remain visible, not full GUI closure."
   echo "  Evidence defaults to the shared git common directory's quick-gate directory;"
   echo "  source archives use build/quick-gate. Each invocation has separate logs."
+  echo "  Run directories older than seven days are pruned best-effort at startup."
+  echo "  Raw process snapshots are retained only at ready/exhausted/quiet-reset edges."
 }
 
 die() {
@@ -489,7 +516,7 @@ die() {
     record_layer precondition FAIL 0 "$1"
     finish_win_leg
     print_summary quick
-    exit 1
+    exit $?
   fi
   exit "${EXIT_USAGE}"
 }
@@ -560,7 +587,9 @@ start_win_leg() {
     return 0
   fi
   if ! quick_wait_window win-quick-leg.before; then
-    record_layer win-quick-leg SUSPENDED 0 "no load window; rerun required"
+    local note="no load window; rerun required"
+    if [[ ${QUICK_CANCELLED} -ne 0 ]]; then note="cancelled during execution; rerun required"; fi
+    record_layer win-quick-leg SUSPENDED 0 "${note}"
     QUICK_STOP=1
     return 2
   fi

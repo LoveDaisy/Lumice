@@ -6,10 +6,12 @@ No SSH or simulator is used by these orchestration tests.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -32,17 +34,36 @@ def tree(tmp_path):
     _write(tmp_path, "bin/cmake", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/ctest", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/pytest", "#!/bin/sh\nexit 0\n")
+    _write(tmp_path, "bin/ps", "#!/bin/sh\n"
+           'test "$*" = "-axo pid=,ppid=,pcpu=,comm=" || exit 1\n'
+           "printf '999999 1 0.0 fixture-idle\\n'\n")
+    _write(tmp_path, "bin/python3", f"#!{sys.executable}\n" + '''import os
+import sys
+
+if sys.argv[1:2] == ["-"]:
+    code = sys.stdin.read()
+    os.getloadavg = lambda: (0, 0, 0)
+    sys.argv = sys.argv[1:]
+    exec(compile(code, "<sandbox-stdin>", "exec"))
+else:
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+''')
     # Keep GUI out of this contract without CI=1 (which explicitly disables win).
     env = dict(os.environ, PATH=str(tmp_path / "bin") + os.pathsep + os.environ["PATH"],
                CI="", LUMICE_SKIP_GUI_TESTS="1", LUMICE_WIN_QUICK_LEG="1")
     return tmp_path, env
 
 
+QUICK_SCHEDULE = ["--quiet-seconds", "1", "--window-budget", "5", "--probe-interval", "1"]
+
+
 def _run(tree, marker="PASS", code=0, scope="quick"):
     root, env = tree
     _write(root, "scripts/win_quick_leg.sh",
-           f"#!/bin/sh\nprintf 'WIN_LEG_RESULT: %s\\n' '{marker}'\nexit {code}\n")
-    result = subprocess.run(["bash", "scripts/test.sh", scope], cwd=root, env=env,
+           f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> win-invocations\n"
+           f"printf 'WIN_LEG_RESULT: %s\\n' '{marker}'\nexit {code}\n")
+    schedule = QUICK_SCHEDULE if scope == "quick" else []
+    result = subprocess.run(["bash", "scripts/test.sh", scope, *schedule], cwd=root, env=env,
                             text=True, capture_output=True, timeout=15)
     summaries = [line for line in result.stdout.splitlines() if line.startswith("RESULT:")]
     assert len(summaries) == 1, result.stdout + result.stderr
@@ -51,22 +72,33 @@ def _run(tree, marker="PASS", code=0, scope="quick"):
 
 @pytest.mark.parametrize("marker,code,summary,exit_code", [
     ("PASS", 0, "PASS", 0),
-    ("FAIL stage=build reason=command-failed", 1, "FAIL stage=build", 1),
-    ("FAIL stage=ctest reason=no-tests", 1, "FAIL stage=ctest reason=no-tests", 1),
-    ("FAIL stage=sync reason=tree-mismatch", 1, "FAIL stage=sync reason=tree-mismatch", 1),
-    ("SKIPPED unreachable", 0, "SKIPPED unreachable", 0),
-    ("SKIPPED busy", 0, "SKIPPED busy", 0),
-    ("SKIPPED lfs-dirty resources/lumice.ico", 0, "SKIPPED lfs-dirty", 0),
-    ("PASS", 7, "FAIL stage=transport reason=exit-7", 1),
-    ("SKIPPED busy", 7, "FAIL stage=transport reason=exit-7", 1),
-    ("garbage", 0, "FAIL stage=transport reason=invalid-result", 1),
-    ("PASSgarbage", 0, "FAIL stage=transport reason=invalid-result", 1),
+    ("FAIL stage=build reason=command-failed", 1, "SUSPENDED FAIL stage=build reason=command-failed", 2),
+    ("FAIL stage=ctest reason=no-tests", 1, "SUSPENDED FAIL stage=ctest reason=no-tests", 2),
+    ("FAIL stage=sync reason=tree-mismatch", 1, "SUSPENDED FAIL stage=sync reason=tree-mismatch", 2),
+    ("SKIPPED unreachable", 0, "SUSPENDED SKIPPED unreachable", 2),
+    ("SKIPPED busy", 0, "SUSPENDED SKIPPED busy", 2),
+    ("SKIPPED lfs-dirty resources/lumice.ico", 0, "SUSPENDED SKIPPED lfs-dirty", 2),
+    ("PASS", 7, "SUSPENDED PASS; exit=7", 2),
+    ("SKIPPED busy", 7, "SUSPENDED SKIPPED busy; exit=7", 2),
+    ("garbage", 0, "SUSPENDED garbage", 2),
+    ("PASSgarbage", 0, "SUSPENDED PASSgarbage", 2),
 ])
 def test_status_and_exit_mapping(tree, marker, code, summary, exit_code):
     result, line = _run(tree, marker, code)
     assert result.returncode == exit_code, result.stdout + result.stderr
     assert f"(win: {summary}" in line
-    assert line.startswith("RESULT: FAIL" if exit_code else "RESULT: PASS")
+    assert line.startswith("RESULT: SUSPENDED" if exit_code else "RESULT: PASS")
+    root, _ = tree
+    invocations = (root / "win-invocations").read_text().splitlines()
+    assert len(invocations) == (2 if exit_code else 1)
+    assert len(set(invocations)) == 1
+    run, = (root / "build/quick-gate/runs").iterdir()
+    if exit_code:
+        attempts = [json.loads((run / f"win-quick-leg.attempt-{n}.command.json").read_text())
+                    for n in (1, 2)]
+        assert attempts[0]["argv"] == attempts[1]["argv"]
+        samples = [json.loads(row) for row in (run / "win-quick-leg.retry.window.jsonl").read_text().splitlines()]
+        assert samples[-1]["decision"] == "ready" and samples[-1]["sustained_low"] >= 1
     assert "[PASS] fast-e2e" in result.stdout
 
 
@@ -74,10 +106,13 @@ def test_status_and_exit_mapping(tree, marker, code, summary, exit_code):
 def test_missing_or_duplicate_marker_is_red(tree, content):
     root, env = tree
     _write(root, "scripts/win_quick_leg.sh", content + "\n")
-    result = subprocess.run(["bash", "scripts/test.sh", "quick"], cwd=root, env=env,
+    result = subprocess.run(["bash", "scripts/test.sh", "quick", *QUICK_SCHEDULE], cwd=root, env=env,
                             text=True, capture_output=True, timeout=15)
-    assert result.returncode == 1
-    assert "reason=missing-or-duplicate-result" in result.stdout
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert result.stdout.count("RESULT: SUSPENDED") == 1
+    assert "win-quick-leg.retry: ready" in result.stdout
+    run, = (root / "build/quick-gate/runs").iterdir()
+    assert (run / "win-quick-leg.attempt-2.command.json").exists()
 
 
 @pytest.mark.parametrize("setting,ci", [("", ""), ("1", "1")])
@@ -112,7 +147,7 @@ printf '%s\\n' "$1" > win-entered
 while [ ! -f local-entered ]; do sleep 0.05; done
 printf 'WIN_LEG_RESULT: PASS\\n'
 """)
-    result = subprocess.run(["bash", "scripts/test.sh", "quick"], cwd=root, env=env,
+    result = subprocess.run(["bash", "scripts/test.sh", "quick", *QUICK_SCHEDULE], cwd=root, env=env,
                             text=True, capture_output=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
     labels = (root / "win-entered").read_text().strip()
