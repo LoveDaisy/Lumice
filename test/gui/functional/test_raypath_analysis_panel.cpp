@@ -9426,7 +9426,18 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
   IM_CHECK_RETV(RowRectsIntersect(ImRect(0, 0, 100, 10), ImRect(0, 5, 100, 15)), false);
   IM_CHECK_RETV(RowRectsIntersect(ImRect(0, 0, 100, 10), ImRect(50, 0, 150, 10)), false);
   auto hover_row = [&](const char* id, gui::SurveyProfileHover expect) -> bool {
+    ImGuiWindow* report = MapReportWindow();
+    if (report == nullptr) {
+      ctx->LogError("[profile hover] report window missing");
+      return false;
+    }
+    // A global wildcard only finds visible items. A concrete window/id lets the engine
+    // scroll a clipped row into view even when an earlier case left this window narrow.
+    ctx->SetRef(report->ID);
     ctx->ScrollToItem(id, ImGuiAxis_Y);
+    if (ctx->IsError()) {
+      return false;
+    }
     ctx->Yield(1);
     const ImVec2 center = ctx->ItemInfo(id).RectFull.GetCenter();
     ctx->MouseMoveToPos(center);
@@ -9452,19 +9463,20 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
           hmin.x, hmin.y, hmax.x, hmax.y, row.Min.x, row.Min.y, row.Max.x, row.Max.y);
       return false;
     }
+    ctx->SetRef("");
     return true;
   };
   // The edge row: the point device on the map, the highlight on the row.
-  IM_CHECK_RETV(hover_row("**/###profile_edge_row", gui::SurveyProfileHover::kEdge), false);
+  IM_CHECK_RETV(hover_row("###profile_edge_row", gui::SurveyProfileHover::kEdge), false);
   IM_CHECK_RETV(MapWindowIndexCountForColour(gui::kProfileReadingColour) > 0, false);
   // The peak row: the point moves (the readings differ by tens of degrees — the count alone
   // cannot tell a stuck point from a moved one, so this leg reads the session identity and the
   // ink's existence; the unit tier owns the positions).
-  IM_CHECK_RETV(hover_row("**/###profile_peak_row", gui::SurveyProfileHover::kPeak), false);
+  IM_CHECK_RETV(hover_row("###profile_peak_row", gui::SurveyProfileHover::kPeak), false);
   IM_CHECK_RETV(MapWindowIndexCountForColour(gui::kProfileReadingColour) > 0, false);
   // The separation row: the interval device. Same-source frames for the human eye: the row
   // highlight and the interval are the two things a screenshot judges better than a bucket read.
-  IM_CHECK_RETV(hover_row("**/###profile_separation_row", gui::SurveyProfileHover::kSeparation), false);
+  IM_CHECK_RETV(hover_row("###profile_separation_row", gui::SurveyProfileHover::kSeparation), false);
   IM_CHECK_RETV(MapWindowIndexCountForColour(gui::kProfileReadingColour) > 0, false);
   IM_CHECK_RETV(SaveWindowPng(ctx, "//Raypath view", GuiTestTempPath("analysis_profile_hover_separation.png").string()),
                 false);
@@ -9482,7 +9494,7 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
   // the profile device nests under the gate exactly like the verdict anchor does.
   ctx->ItemClick("**/Overlays##map");
   ctx->Yield(2);
-  IM_CHECK_RETV(hover_row("**/###profile_edge_row", gui::SurveyProfileHover::kEdge), false);
+  IM_CHECK_RETV(hover_row("###profile_edge_row", gui::SurveyProfileHover::kEdge), false);
   IM_CHECK_RETV(MapWindowIndexCountForColour(gui::kProfileReadingColour) == 0, false);
   ctx->ItemClick("**/Overlays##map");
   ctx->Yield(2);
