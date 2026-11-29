@@ -610,6 +610,10 @@
 // JSON projection adds the `family_curves` key and `family_origin.curve_index`. No existing
 // struct grew, no symbol changed, and a document without curves reads exactly as before
 // (absent key, curve_index absent from the wire).
-#define LUMICE_API_VERSION 466
+// ADDED (v4.67): lumice_analyze.h exposes literal PathIntrinsic, pose-manifold curves,
+// per-node physical/chromatic profiles, hot-seed fiber linkage, sky-blur pushforward and
+// AxisPoseDensity. Independent frozen results own their borrowed arrays; pointer-slot
+// Destroy clears the owning slot. Existing raypath symbols and layouts are unchanged.
+#define LUMICE_API_VERSION 467
 
 #endif  // LUMICE_API_VERSION_H_

@@ -1,0 +1,1008 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#include "analytic/caustic_continuation.hpp"
+#include "analytic/curve_profile.hpp"
+#include "analytic/sky_blur_field.hpp"
+#include "include/lumice_analyze.h"
+
+namespace a = lumice::analytic;
+
+static_assert(a::kMaxFaceCount == LUMICE_ANALYZE_MAX_FACES, "Analyze ABI face capacity must match the kernel");
+
+struct LUMICE_AnalyzePath_ {
+  a::CrystalShape shape;
+  a::FaceNormalTable normals;
+  a::FacePolygonTable polygons;
+  std::vector<int> slots;
+  a::PathIntrinsic value;
+
+  LUMICE_AnalyzePath_(const a::CrystalShape& crystal, const std::vector<int>& faces, double index)
+      : shape(crystal), slots(faces.size()), value(crystal, faces, index) {
+    if (a::BuildFaceNormals(shape, &normals, &polygons) != a::Status::kOk ||
+        a::ResolveFaceSequence(normals, faces.data(), static_cast<int>(faces.size()), slots.data()) != a::Status::kOk) {
+      throw std::invalid_argument("invalid crystal/path");
+    }
+  }
+};
+struct LUMICE_AnalyzeDensity_ {
+  lumice::AxisDistribution law;
+  a::AxisPoseDensity value;
+  explicit LUMICE_AnalyzeDensity_(const lumice::AxisDistribution& input) : law(input), value(input) {}
+};
+
+namespace {
+template <class F>
+LUMICE_ErrorCode Guard(F&& call) noexcept {
+  try {
+    call();
+    return LUMICE_OK;
+  } catch (const std::invalid_argument&) {
+    return LUMICE_ERR_INVALID_VALUE;
+  } catch (...) {
+    return LUMICE_ERR_UNKNOWN;
+  }
+}
+template <class T>
+void Clear(T* out) {
+  if (out) {
+    *out = {};
+  }
+}
+template <class T>
+void Destroy(T** slot) {
+  if (slot) {
+    std::unique_ptr<T> owned(std::exchange(*slot, nullptr));
+  }
+}
+template <class T>
+const T* Data(const std::vector<T>& values) {
+  return values.empty() ? nullptr : values.data();
+}
+int Count(size_t n) {
+  if (n > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    throw std::length_error("C array count overflow");
+  }
+  return static_cast<int>(n);
+}
+template <class T, size_t N>
+void Copy(const T (&from)[N], T (&to)[N]) {
+  std::copy_n(from, N, to);
+}
+template <size_t N>
+void Copy(const std::array<double, N>& from, double (&to)[N]) {
+  std::copy_n(from.begin(), N, to);
+}
+a::CrystalShape Shape(const LUMICE_AnalyzeCrystal& c) {
+  if (c.kind < 0 || c.kind > 1) {
+    throw std::invalid_argument("crystal kind");
+  }
+  a::CrystalShape s;
+  s.kind = c.kind == 0 ? a::CrystalShapeKind::kPrism : a::CrystalShapeKind::kPyramid;
+  s.height = c.height;
+  Copy(c.face_distance, s.face_distance);
+  s.upper_h = c.upper_h;
+  s.lower_h = c.lower_h;
+  s.upper_wedge_deg = c.upper_wedge_deg;
+  s.lower_wedge_deg = c.lower_wedge_deg;
+  return s;
+}
+bool SameShape(const LUMICE_AnalyzePath& x, const LUMICE_AnalyzePath& y) {
+  const auto& p = x.shape;
+  const auto& q = y.shape;
+  return p.kind == q.kind && p.height == q.height && p.upper_h == q.upper_h && p.lower_h == q.lower_h &&
+         p.upper_wedge_deg == q.upper_wedge_deg && p.lower_wedge_deg == q.lower_wedge_deg &&
+         std::equal(std::begin(p.face_distance), std::end(p.face_distance), q.face_distance) &&
+         x.value.faces() == y.value.faces();
+}
+a::PoseManifold Manifold(const LUMICE_AnalyzeManifold& c) {
+  a::PoseManifold m;
+  for (int i = 0; i < 3; ++i) {
+    const auto& ax = c.axes[i];
+    if ((ax.free_axis != 0 && ax.free_axis != 1) || (ax.periodic != 0 && ax.periodic != 1)) {
+      throw std::invalid_argument("axis flags");
+    }
+    m.axes[i] = ax.free_axis ? a::PoseAxis::FreeRad(ax.min_val, ax.max_val, ax.periodic != 0) :
+                               a::PoseAxis::PinnedRad(ax.value);
+  }
+  if (!m.IsValid()) {
+    throw std::invalid_argument("manifold");
+  }
+  return m;
+}
+LUMICE_AnalyzeCoverage Wire(const a::CurveCoverage& x) {
+  return { x.seed_grid_n, x.closed, x.budget_truncated, x.unresolved_singularities, x.failed_seeds };
+}
+LUMICE_AnalyzeArea Wire(const a::EntryMeasure& x) {
+  return { x.value, x.area_perp_internal, static_cast<int>(x.status) };
+}
+LUMICE_AnalyzeDensityValue Wire(const a::AxisDensityValue& x) {
+  return { x.value, x.flags };
+}
+LUMICE_AnalyzeNode Wire(const a::PoseCurveNode& x) {
+  LUMICE_AnalyzeNode y{};
+  Copy(x.param, y.param);
+  Copy(x.pose, y.pose);
+  Copy(x.u, y.u);
+  Copy(x.sky, y.sky);
+  Copy(x.tangent, y.tangent);
+  y.sky_speed = x.sky_speed;
+  y.sigma1 = x.sigma1;
+  y.sigma2 = x.sigma2;
+  y.arclength = x.arclength;
+  return y;
+}
+a::PoseCurveNode Native(const LUMICE_AnalyzeNode& x) {
+  a::PoseCurveNode y;
+  Copy(x.param, y.param);
+  Copy(x.pose, y.pose);
+  Copy(x.u, y.u);
+  Copy(x.sky, y.sky);
+  Copy(x.tangent, y.tangent);
+  y.sky_speed = x.sky_speed;
+  y.sigma1 = x.sigma1;
+  y.sigma2 = x.sigma2;
+  y.arclength = x.arclength;
+  return y;
+}
+bool CurveKind(int kind) {
+  return kind >= 0 && kind <= 3;
+}
+LUMICE_AnalyzeChromaticPoint Wire(const a::ProfileChromaticPoint& x) {
+  return { static_cast<int>(x.status), Wire(x.node), x.correction_rad, x.travelled_rad, x.iterations };
+}
+struct CurveSnapshot {
+  std::vector<LUMICE_AnalyzeNode> nodes;
+  std::vector<LUMICE_AnalyzeSegment> segments;
+  std::vector<LUMICE_AnalyzeEvent> events;
+  LUMICE_AnalyzeCurve view{};
+  explicit CurveSnapshot(const a::PoseCurve& curve) {
+    for (const auto& node : curve.nodes) {
+      nodes.push_back(Wire(node));
+    }
+    for (const auto& seg : curve.segments) {
+      segments.push_back({ seg.start_idx, seg.end_idx, static_cast<int>(seg.kind), seg.corridor_open });
+    }
+    for (const auto& event : curve.events) {
+      LUMICE_AnalyzeEvent e{};
+      e.kind = static_cast<int>(event.kind);
+      e.arclength = event.arclength;
+      Copy(event.param, e.param);
+      Copy(event.pose, e.pose);
+      Copy(event.sky, e.sky);
+      e.detail_index = event.detail_index;
+      events.push_back(e);
+    }
+    view = { static_cast<int>(curve.kind), Data(nodes),  Count(nodes.size()),  Data(segments),
+             Count(segments.size()),       Data(events), Count(events.size()), Wire(curve.coverage) };
+  }
+};
+struct OpticsSnapshot {
+  std::vector<LUMICE_AnalyzeInterface> interfaces;
+  LUMICE_AnalyzeOptics view{};
+  explicit OpticsSnapshot(const a::ProfileOptics& x) {
+    for (const auto& face : x.interfaces) {
+      interfaces.push_back({ face.incidence, face.discriminant, face.factor, face.reached, face.factor_available,
+                             static_cast<int>(face.tir) });
+    }
+    view = { x.refractive_index, x.valid,          x.grazing_accuracy_note, x.transmission,
+             Wire(x.area),       Data(interfaces), Count(interfaces.size()) };
+  }
+};
+struct ProfileNodeSnapshot {
+  OpticsSnapshot main;
+  std::vector<OpticsSnapshot> wavelengths;
+  std::vector<LUMICE_AnalyzeOptics> views;
+  LUMICE_AnalyzeProfileNode view{};
+  explicit ProfileNodeSnapshot(const a::CurveProfileNode& x) : main(x.main) {
+    for (const auto& w : x.wavelengths) {
+      wavelengths.emplace_back(w);
+    }
+    for (const auto& w : wavelengths) {
+      views.push_back(w.view);
+    }
+    const auto& g = x.geometry;
+    LUMICE_AnalyzeGeometry geometry{ static_cast<int>(g.status),
+                                     g.inverse_normal_jacobian,
+                                     g.lateral_beta,
+                                     g.fold_concentration,
+                                     g.sigma1,
+                                     g.sigma2,
+                                     {},
+                                     {} };
+    Copy(g.kernel, geometry.kernel);
+    Copy(g.sky_normal, geometry.sky_normal);
+    view = { x.context_valid, Wire(x.rho), Wire(x.log_rho), main.view, Data(views), Count(views.size()), geometry };
+  }
+};
+}  // namespace
+
+struct LUMICE_AnalyzeResult_ {
+  enum class Kind { kBoundary, kKinks, kTrace, kProfile, kFiber };
+  Kind kind;
+  a::IntrinsicBoundary boundary;
+  std::vector<a::KinkCurve> kinks;
+  a::CausticTraceResult trace;
+  a::CurveProfile profile;
+  LUMICE_AnalyzeFiberInfo fiber{};
+  std::vector<LUMICE_AnalyzeFiberBranch> branches;
+  std::vector<CurveSnapshot> curves;
+  std::vector<ProfileNodeSnapshot> profile_nodes;
+  std::vector<LUMICE_AnalyzeProfileNode> profile_views;
+  std::vector<LUMICE_AnalyzeBoundaryPiece> pieces;
+  std::vector<LUMICE_AnalyzeCorner> corners;
+  std::vector<LUMICE_AnalyzeExtremum> extrema;
+  LUMICE_AnalyzeBoundary boundary_view{};
+  std::vector<std::vector<LUMICE_AnalyzeKinkArc>> arcs;
+  std::vector<LUMICE_AnalyzeKink> kink_views;
+
+  explicit LUMICE_AnalyzeResult_(Kind k) : kind(k) {}
+  // The sole publication step. All allocations/projections finish before the handle escapes.
+  // Views point only into this object's storage. No getter changes a cache or reallocates.
+  void DoSnapshot() {
+    if (kind == Kind::kBoundary) {
+      for (const auto& p : boundary.record.pieces) {
+        LUMICE_AnalyzeBoundaryPiece v{ p.margin,
+                                       p.great_circle,
+                                       {},
+                                       Data(p.points),
+                                       Data(p.values),
+                                       Count(p.values.size()),
+                                       Data(p.coincident),
+                                       Count(p.coincident.size()) };
+        Copy(p.circle_normal, v.circle_normal);
+        pieces.push_back(v);
+      }
+      for (const auto& c : boundary.record.corners) {
+        LUMICE_AnalyzeCorner v{};
+        Copy(c.position, v.position);
+        v.value = c.value;
+        v.residual = c.residual;
+        v.incoming = c.incoming;
+        v.outgoing = c.outgoing;
+        v.margins = Data(c.margins);
+        v.tangent = Data(c.tangent);
+        v.transversal = Data(c.transversal);
+        v.coincident = Data(c.coincident);
+        v.margin_count = Count(c.margins.size());
+        v.tangent_count = Count(c.tangent.size());
+        v.transversal_count = Count(c.transversal.size());
+        v.coincident_count = Count(c.coincident.size());
+        corners.push_back(v);
+      }
+      for (const auto& e : boundary.result.loop.critical_points) {
+        LUMICE_AnalyzeExtremum v{};
+        Copy(e.position, v.position);
+        v.value = e.value;
+        v.kind = static_cast<int>(e.kind);
+        v.strict = e.strict;
+        v.corner = e.corner;
+        extrema.push_back(v);
+      }
+      boundary_view = { static_cast<int>(boundary.result.status),
+                        boundary.result.message.c_str(),
+                        Data(pieces),
+                        Count(pieces.size()),
+                        Data(corners),
+                        Count(corners.size()),
+                        Data(extrema),
+                        Count(extrema.size()),
+                        {},
+                        boundary.result.loop.has_plateau,
+                        boundary.result.loop.plateau_value };
+      Copy(boundary.result.loop.first_point, boundary_view.first_point);
+    }
+    if (kind == Kind::kKinks) {
+      arcs.resize(kinks.size());
+      for (size_t i = 0; i < kinks.size(); ++i) {
+        const auto& k = kinks[i];
+        for (const auto& arc : k.arcs) {
+          arcs[i].push_back({ Data(arc.points),
+                              Data(arc.values),
+                              Count(arc.values.size()),
+                              arc.closed,
+                              { arc.end_gates[0], arc.end_gates[1] } });
+        }
+        LUMICE_AnalyzeKink v{ k.step,         k.margin,
+                              k.index,        static_cast<int>(k.coverage),
+                              k.has_normal,   {},
+                              Data(arcs[i]),  Count(arcs[i].size()),
+                              k.failed_seeds, static_cast<int>(k.status),
+                              k.note.c_str() };
+        Copy(k.normal, v.normal);
+        kink_views.push_back(v);
+      }
+    }
+    for (const auto& curve : trace.curves) {
+      curves.emplace_back(curve);
+    }
+    for (const auto& node : profile.nodes) {
+      profile_nodes.emplace_back(node);
+    }
+    for (const auto& node : profile_nodes) {
+      profile_views.push_back(node.view);
+    }
+  }
+};
+
+namespace {
+bool HasCurves(const LUMICE_AnalyzeResult* result) {
+  return result &&
+         (result->kind == LUMICE_AnalyzeResult::Kind::kTrace || result->kind == LUMICE_AnalyzeResult::Kind::kFiber);
+}
+bool HasCurve(const LUMICE_AnalyzeResult* result, int index) {
+  return HasCurves(result) && index >= 0 && static_cast<size_t>(index) < result->trace.curves.size();
+}
+void Publish(std::unique_ptr<LUMICE_AnalyzeResult> result, LUMICE_AnalyzeResult** out) {
+  result->DoSnapshot();
+  *out = result.release();
+}
+#define FAMILY_FIELDS(X) \
+  X(scan_samples)        \
+  X(max_step)            \
+  X(min_step)            \
+  X(max_turning_angle)   \
+  X(speed_tol)           \
+  X(stationary_tol)      \
+  X(bisection_iters)     \
+  X(max_nodes_per_branch)
+#define CAUSTIC_FIELDS(X)  \
+  X(seed_grid_n)           \
+  X(rank_tol)              \
+  X(residual_tol)          \
+  X(grad_tol)              \
+  X(speed_tol)             \
+  X(pole_tol)              \
+  X(initial_step)          \
+  X(min_step)              \
+  X(max_step)              \
+  X(max_turning_angle)     \
+  X(event_slowdown_margin) \
+  X(max_newton_iters)      \
+  X(max_steps_per_branch)  \
+  X(max_curves)            \
+  X(dedup_tol)             \
+  X(closure_tol)           \
+  X(bisection_iters)
+// One field list per option family, shared by Defaults and the input conversion.
+#define ASSIGN_FIELD(name) to.name = from.name;
+a::Family1DParams Options(const LUMICE_AnalyzeFamilyOptions& from) {
+  a::Family1DParams to;
+  FAMILY_FIELDS(ASSIGN_FIELD)
+  if (!a::ValidateParams(to)) {
+    throw std::invalid_argument("family options");
+  }
+  return to;
+}
+a::CausticContinuationParams Options(const LUMICE_AnalyzeCausticOptions& from) {
+  a::CausticContinuationParams to;
+  CAUSTIC_FIELDS(ASSIGN_FIELD)
+  if (!a::ValidateParams(to)) {
+    throw std::invalid_argument("caustic options");
+  }
+  return to;
+}
+lumice::Distribution Distribution(const LUMICE_AnalyzeDistribution& x) {
+  lumice::DistributionType type;
+  switch (x.type) {
+    case 0:
+      type = lumice::DistributionType::kNoRandom;
+      break;
+    case 1:
+      type = lumice::DistributionType::kUniform;
+      break;
+    case 2:
+      type = lumice::DistributionType::kGaussian;
+      break;
+    case 3:
+      type = lumice::DistributionType::kZigzag;
+      break;
+    case 4:
+      type = lumice::DistributionType::kLaplacian;
+      break;
+    case 5:
+      type = lumice::DistributionType::kGaussianLegacy;
+      break;
+    default:
+      throw std::invalid_argument("distribution type");
+  }
+  return { type, x.center, x.spread };
+}
+}  // namespace
+
+void LUMICE_AnalyzePathDestroy(LUMICE_AnalyzePath** path) {
+  Destroy(path);
+}
+void LUMICE_AnalyzeDensityDestroy(LUMICE_AnalyzeDensity** density) {
+  Destroy(density);
+}
+void LUMICE_AnalyzeResultDestroy(LUMICE_AnalyzeResult** result) {
+  Destroy(result);
+}
+
+LUMICE_ErrorCode LUMICE_AnalyzePathCreate(const LUMICE_AnalyzeCrystal* crystal, const int* faces, int face_count,
+                                          double refractive_index, LUMICE_AnalyzePath** out) {
+  if (!crystal || !faces || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || face_count < 1 || face_count > a::kMaxFaceCount) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    auto value = std::make_unique<LUMICE_AnalyzePath>(Shape(*crystal), std::vector<int>(faces, faces + face_count),
+                                                      refractive_index);
+    *out = value.release();
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzePathDecompose(const LUMICE_AnalyzePath* path, LUMICE_AnalyzeDecomposition* out) {
+  Clear(out);
+  if (!path || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const auto& x = path->value.decomposition();
+  Copy(x.fold_matrix, out->fold_matrix);
+  Copy(x.entry_normal, out->entry_normal);
+  Copy(x.unfolded_exit_normal, out->unfolded_exit_normal);
+  out->fold_dot = x.fold_dot;
+  out->wedge_angle = x.wedge_angle;
+  out->cosine_tolerance = x.cosine_tolerance;
+  out->slab = x.slab;
+  out->identity = x.identity;
+  out->has_fixed_axis = x.fixed_axis.has_value();
+  if (x.fixed_axis) {
+    Copy(*x.fixed_axis, out->fixed_axis);
+  }
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzePathEvaluateU(const LUMICE_AnalyzePath* path, const double u[3],
+                                             LUMICE_AnalyzeFieldSample* sample, LUMICE_AnalyzeFieldJet* jet) {
+  Clear(sample);
+  Clear(jet);
+  if (!path || !u || !sample) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (!a::ValidateUnitVector(u)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto x = path->value.EvaluateU(u);
+    sample->d_p = x.d_p;
+    sample->d_value = x.d_value;
+    sample->d_p_grazing = x.d_p_grazing;
+    sample->d_p_exit_limit = x.d_p_exit_limit;
+    sample->a_p = x.a_p;
+    sample->t_p = x.t_p;
+    sample->v_p = x.v_p;
+    sample->location = static_cast<int>(x.location);
+    Copy(x.margins, sample->margins);
+    sample->margin_count = x.margin_count;
+    Copy(x.validity_margins, sample->validity_margins);
+    sample->validity_count = x.validity_count;
+    if (jet) {
+      const auto j = path->value.DifferentiateU(u);
+      jet->value = j.value;
+      Copy(j.tangent_gradient, jet->tangent_gradient);
+      for (int i = 0; i < 2; ++i) {
+        Copy(j.tangent_basis[i], jet->tangent_basis[i]);
+        Copy(j.hessian[i], jet->hessian[i]);
+      }
+      jet->d_p_dn = j.d_p_dn;
+      Copy(j.margins, jet->margins);
+      Copy(j.margins_dn, jet->margins_dn);
+      jet->margin_count = j.margin_count;
+    }
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzePathRecover(const LUMICE_AnalyzePath* path, const double u[3], LUMICE_AnalyzeRay* out) {
+  Clear(out);
+  if (!path || !u || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (!a::ValidateUnitVector(u)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    a::CorridorDiagnostics diagnostics;
+    out->area = Wire(path->value.EvaluateAreaU(u, &diagnostics));
+    a::RepresentativePath ray;
+    out->status = static_cast<int>(path->value.RecoverRepresentativePath(diagnostics, &ray));
+    out->contact_count = ray.contact_count;
+    for (int i = 0; i < ray.contact_count; ++i) {
+      Copy(ray.contacts[i], out->contacts[i]);
+    }
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzePathBoundary(const LUMICE_AnalyzePath* path, LUMICE_AnalyzeResult** out) {
+  if (!path || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    auto result = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kBoundary);
+    result->boundary = path->value.Boundary();
+    Publish(std::move(result), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetBoundary(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeBoundary* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kBoundary) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->boundary_view;
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzePathKinks(const LUMICE_AnalyzePath* path, LUMICE_AnalyzeResult** out) {
+  if (!path || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    auto result = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kKinks);
+    result->kinks = path->value.Kinks();
+    Publish(std::move(result), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetKinks(const LUMICE_AnalyzeResult* result, const LUMICE_AnalyzeKink** out,
+                                        int* count) {
+  Clear(out);
+  Clear(count);
+  if (!result || !out || !count) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kKinks) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = Data(result->kink_views);
+  *count = static_cast<int>(result->kink_views.size());
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeManifoldFamily(int family, double roll_rad, LUMICE_AnalyzeManifold* out) {
+  Clear(out);
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (family < 0 || family > 4 || !std::isfinite(roll_rad)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  a::PoseManifold m;
+  switch (family) {
+    case 1:
+      m = a::PoseManifold::Plate();
+      break;
+    case 2:
+      m = a::PoseManifold::Column();
+      break;
+    case 3:
+      m = a::PoseManifold::Parry();
+      m.axes[a::PoseManifold::kAxisRoll] = a::PoseAxis::PinnedRad(roll_rad);
+      break;
+    case 4:
+      m = a::PoseManifold::Lowitz();
+      m.axes[a::PoseManifold::kAxisRoll] = a::PoseAxis::PinnedRad(roll_rad);
+      break;
+    default:
+      break;
+  }
+  for (int i = 0; i < 3; ++i) {
+    const auto& x = m.axes[i];
+    out->axes[i] = { x.free, x.value, x.min_val, x.max_val, x.periodic };
+  }
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeManifoldValidate(const LUMICE_AnalyzeManifold* manifold, int* dimension) {
+  Clear(dimension);
+  if (!manifold || !dimension) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  return Guard([&] { *dimension = Manifold(*manifold).Dimension(); });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeTraceDefaults(LUMICE_AnalyzeFamilyOptions* family,
+                                             LUMICE_AnalyzeCausticOptions* caustic) {
+  if (!family && !caustic) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (family) {
+    auto& to = *family;
+    const a::Family1DParams from;
+    FAMILY_FIELDS(ASSIGN_FIELD)
+  }
+  if (caustic) {
+    auto& to = *caustic;
+    const a::CausticContinuationParams from;
+    CAUSTIC_FIELDS(ASSIGN_FIELD)
+  }
+  return LUMICE_OK;
+}
+#undef ASSIGN_FIELD
+#undef FAMILY_FIELDS
+#undef CAUSTIC_FIELDS
+
+LUMICE_ErrorCode LUMICE_AnalyzeTraceFamily1D(const LUMICE_AnalyzePath* path, const double sun[3],
+                                             const LUMICE_AnalyzeManifold* manifold,
+                                             const LUMICE_AnalyzeFamilyOptions* options, LUMICE_AnalyzeResult** out) {
+  if (!path || !sun || !manifold || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto m = Manifold(*manifold);
+    if (m.Dimension() != 1) {
+      throw std::invalid_argument("expected 1D manifold");
+    }
+    const auto p = options ? Options(*options) : a::Family1DParams{};
+    const auto& f = path->value.field();
+    a::Corridor corridor(path->normals, path->polygons, path->slots.data(), f.SlotCount());
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kTrace);
+    r->trace = a::TraceFamily1D(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p);
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocus(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                 const LUMICE_AnalyzeManifold* manifold,
+                                                 const LUMICE_AnalyzeCausticOptions* options,
+                                                 LUMICE_AnalyzeResult** out) {
+  if (!path || !sun || !manifold || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto m = Manifold(*manifold);
+    if (m.Dimension() != 2) {
+      throw std::invalid_argument("expected 2D manifold");
+    }
+    const auto p = options ? Options(*options) : a::CausticContinuationParams{};
+    const auto& f = path->value.field();
+    a::Corridor corridor(path->normals, path->polygons, path->slots.data(), f.SlotCount());
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kTrace);
+    r->trace = a::TraceCausticLocus(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p);
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetTraceInfo(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeTraceInfo* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (!HasCurves(result)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = { static_cast<int>(result->curves.size()), result->trace.generic_rank, result->trace.stop_requested,
+           Wire(result->trace.coverage) };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetCurve(const LUMICE_AnalyzeResult* result, int curve_index, LUMICE_AnalyzeCurve* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (!HasCurve(result, curve_index)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->curves[static_cast<size_t>(curve_index)].view;
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeDensityCreate(const LUMICE_AnalyzeAxisLaw* law, LUMICE_AnalyzeDensity** out) {
+  if (!law || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    lumice::AxisDistribution d;
+    d.azimuth_dist = Distribution(law->azimuth);
+    d.latitude_dist = Distribution(law->latitude);
+    d.roll_dist = Distribution(law->roll);
+    auto value = std::make_unique<LUMICE_AnalyzeDensity>(d);
+    *out = value.release();
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeDensityEvaluate(const LUMICE_AnalyzeDensity* density, const double pose[9],
+                                               LUMICE_AnalyzeDensityValue* rho, LUMICE_AnalyzeDensityValue* log_rho) {
+  Clear(rho);
+  Clear(log_rho);
+  if (!density || !pose || !rho || !log_rho) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  return Guard([&] {
+    std::array<double, 9> rotation;
+    std::copy_n(pose, 9, rotation.begin());
+    *rho = Wire(density->value.Evaluate(rotation));
+    *log_rho = Wire(density->value.LogDensity(rotation));
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeDensityVariances(const LUMICE_AnalyzeDensity* density, LUMICE_AnalyzeVariances* out) {
+  Clear(out);
+  if (!density || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const auto x = density->value.Variances();
+  *out = { x.sigma2_az, x.sigma2_lat, x.sigma2_roll, density->value.MomentFlags() };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeProfileDefaults(LUMICE_AnalyzeProfileOptions* out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const a::CurveProfileOptions p;
+  *out = { p.context_tolerance, p.grazing_discriminant, p.rank_relative_tolerance };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeProfile(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeResult* curves,
+                                       int curve_index, const LUMICE_AnalyzeDensity* density,
+                                       const LUMICE_AnalyzeManifold* manifold, const double sun[3],
+                                       const LUMICE_AnalyzePath* const* wavelengths, int wavelength_count,
+                                       const LUMICE_AnalyzeProfileOptions* options, LUMICE_AnalyzeResult** out) {
+  if (!path || !curves || !density || !manifold || !sun || !out || (wavelength_count > 0 && !wavelengths)) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || wavelength_count < 0 || !HasCurve(curves, curve_index) || !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    std::vector<const a::PathIntrinsic*> wl;
+    for (int i = 0; i < wavelength_count; ++i) {
+      if (!wavelengths[i] || !SameShape(*path, *wavelengths[i])) {
+        throw std::invalid_argument("wavelength context");
+      }
+      wl.push_back(&wavelengths[i]->value);
+    }
+    const a::CurveProfileOptions p =
+        options ? a::CurveProfileOptions{ options->context_tolerance, options->grazing_discriminant,
+                                          options->rank_relative_tolerance } :
+                  a::CurveProfileOptions{};
+    auto result = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kProfile);
+    result->profile = a::EvaluateCurveProfile(curves->trace.curves[static_cast<size_t>(curve_index)], path->value,
+                                              density->value, Manifold(*manifold), sun, wl, p);
+    Publish(std::move(result), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetProfile(const LUMICE_AnalyzeResult* result, const LUMICE_AnalyzeProfileNode** nodes,
+                                          int* count, LUMICE_AnalyzeCoverage* coverage) {
+  Clear(nodes);
+  Clear(count);
+  Clear(coverage);
+  if (!result || !nodes || !count || !coverage) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kProfile) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *nodes = Data(result->profile_views);
+  *count = static_cast<int>(result->profile_views.size());
+  *coverage = Wire(result->profile.coverage);
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeExpandNode(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeNode* node,
+                                          LUMICE_AnalyzeExpansion* out) {
+  Clear(out);
+  if (!path || !node || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (!a::ValidateUnitVector(node->u)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto x = a::ExpandProfileNode(path->value, Native(*node));
+    out->ray.area = Wire(x.area);
+    out->ray.status = static_cast<int>(x.status);
+    out->ray.contact_count = x.path.contact_count;
+    for (int i = 0; i < x.path.contact_count; ++i) {
+      Copy(x.path.contacts[i], out->ray.contacts[i]);
+    }
+    out->direction_count = Count(x.directions.size());
+    for (size_t i = 0; i < x.directions.size(); ++i) {
+      Copy(x.directions[i], out->directions[i]);
+    }
+    out->interface_count = Count(x.interface_factors.size());
+    std::copy(x.interface_factors.begin(), x.interface_factors.end(), out->interface_factors);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeChromaticDefaults(LUMICE_AnalyzeChromaticOptions* out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const a::ProfileChromaticOptions p;
+  *out = { p.parameter_tolerance, p.max_travel, p.maximum_iterations };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeComputeChromaticShift(const LUMICE_AnalyzePath* red, const LUMICE_AnalyzePath* blue,
+                                                     int kind, const LUMICE_AnalyzeManifold* manifold,
+                                                     const double sun[3], const LUMICE_AnalyzeNode* seed,
+                                                     int internal_index, const LUMICE_AnalyzeChromaticOptions* options,
+                                                     LUMICE_AnalyzeChromaticShift* out) {
+  Clear(out);
+  if (!red || !blue || !manifold || !sun || !seed || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (!CurveKind(kind) || !SameShape(*red, *blue)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const a::ProfileChromaticOptions p =
+        options ? a::ProfileChromaticOptions{ options->parameter_tolerance, options->max_travel,
+                                              options->maximum_iterations } :
+                  a::ProfileChromaticOptions{};
+    const auto shift = a::ProfileChromaticShift(red->value, blue->value, static_cast<a::PoseCurveKind>(kind),
+                                                Manifold(*manifold), sun, Native(*seed), internal_index, p);
+    out->red = Wire(shift.red);
+    out->blue = Wire(shift.blue);
+    out->available = shift.available;
+    Copy(shift.dx, out->dx);
+    out->angle_rad = shift.angle_rad;
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeFiberDefaults(LUMICE_AnalyzeFiberOptions* out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const a::ProfileFiberOptions p;
+  *out = { p.sample_count,
+           p.continuation.maximum_accepted_steps,
+           p.continuation.maximum_evaluations,
+           p.band_half_width,
+           p.cluster_radius,
+           p.dedup_distance };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeLinkFiber(const LUMICE_AnalyzePath* path, const double sun[3],
+                                         const LUMICE_AnalyzeNode* seed, const LUMICE_AnalyzeFiberOptions* options,
+                                         LUMICE_AnalyzeResult** out) {
+  if (!path || !sun || !seed || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    a::ProfileFiberOptions p;
+    if (options) {
+      p.sample_count = options->sample_count;
+      p.band_half_width = options->band_half_width;
+      p.cluster_radius = options->cluster_radius;
+      p.dedup_distance = options->dedup_distance;
+      p.continuation.maximum_accepted_steps = options->maximum_steps;
+      p.continuation.maximum_evaluations = options->maximum_evaluations;
+    }
+    const auto& f = path->value.field();
+    const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+    a::IceDiscovery discovery(path->normals, path->polygons, path->slots.data(), f.SlotCount(), f.RefractiveIndex(),
+                              incident);
+    const auto link = a::LinkProfileFiber(discovery, Native(*seed), p);
+    const auto& d = link.output;
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kFiber);
+    r->fiber = { static_cast<int>(link.status),
+                 link.hot_seed_admitted,
+                 link.stop_requested,
+                 link.hot_component,
+                 Count(d.components.size()),
+                 Count(d.incomplete.size()),
+                 d.pool_count,
+                 d.extra_seed_count,
+                 d.raw_cluster_count,
+                 d.admissible_count,
+                 d.dedup_merged,
+                 d.arc_stitched,
+                 d.arc_backward_failed,
+                 d.arc_backward_closed_anomaly,
+                 d.incomplete_unnamed_event,
+                 d.incomplete_not_converged };
+    r->trace.stop_requested = link.stop_requested;
+    r->trace.coverage.budget_truncated = link.stop_requested;
+    auto append = [&](const a::TraceResult& trace, int incomplete, int component, int backward, int cause) {
+      r->trace.curves.push_back(a::PoseCurveFromFiber(trace, sun, seed->sky));
+      const auto& coverage = r->trace.curves.back().coverage;
+      auto& total = r->trace.coverage;
+      total.closed = total.closed || coverage.closed;
+      total.budget_truncated = total.budget_truncated || coverage.budget_truncated;
+      total.unresolved_singularities += coverage.unresolved_singularities;
+      total.failed_seeds += coverage.failed_seeds;
+      r->branches.push_back(
+          { incomplete, component, backward, static_cast<int>(trace.status), static_cast<int>(trace.reason), cause });
+    };
+    for (size_t i = 0; i < d.components.size(); ++i) {
+      append(d.components[i].forward, 0, Count(i), 0, -1);
+      if (d.components[i].backward.PoseCount() > 0) {
+        append(d.components[i].backward, 0, Count(i), 1, -1);
+      }
+    }
+    for (size_t i = 0; i < d.incomplete.size(); ++i) {
+      append(d.incomplete[i].forward, 1, Count(i), 0, static_cast<int>(d.incomplete[i].cause));
+      if (d.incomplete[i].backward.PoseCount() > 0) {
+        append(d.incomplete[i].backward, 1, Count(i), 1, static_cast<int>(d.incomplete[i].cause));
+      }
+    }
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetFiberInfo(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeFiberInfo* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kFiber) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->fiber;
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetFiberBranch(const LUMICE_AnalyzeResult* result, int curve_index,
+                                              LUMICE_AnalyzeFiberBranch* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kFiber || !HasCurve(result, curve_index)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->branches[static_cast<size_t>(curve_index)];
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeComputePoseCovariance(const LUMICE_AnalyzeDensity* density, const double pose[9],
+                                                     LUMICE_AnalyzePoseCovariance* out) {
+  Clear(out);
+  if (!density || !pose || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  return Guard([&] {
+    const auto value = a::AxisPoseCovariance(density->law, pose);
+    out->status = static_cast<int>(value.status);
+    out->error = value.error;
+    Copy(value.sigma_pose, out->sigma_pose);
+    out->pole_marginal = value.pole_marginal;
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeSkyBlur(const LUMICE_AnalyzePath* path, const double sun[3], const double pose[9],
+                                       const double sigma_pose[9], const LUMICE_AnalyzeNode* node, int curve_kind,
+                                       LUMICE_AnalyzeBlur* out) {
+  Clear(out);
+  if (!path || !sun || !pose || !sigma_pose || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (node && !CurveKind(curve_kind)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    std::array<double, 9> sigma;
+    std::copy_n(sigma_pose, 9, sigma.begin());
+    const auto& f = path->value.field();
+    const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+    const auto blur =
+        a::PushforwardSkyBlur(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), incident, pose, sigma);
+    out->status = static_cast<int>(blur.status);
+    out->error = blur.error;
+    Copy(blur.sky, out->sky);
+    for (int i = 0; i < 2; ++i) {
+      Copy(blur.basis[i], out->basis[i]);
+      Copy(blur.j_sky[i], out->j_sky[i]);
+      Copy(blur.sigma_sky[i], out->sigma_sky[i]);
+    }
+    out->sigma_major = blur.sigma_major;
+    out->sigma_minor = blur.sigma_minor;
+    out->major_azimuth = blur.major_azimuth;
+    out->azimuth_available = blur.azimuth_available;
+    if (node) {
+      const auto projection = a::ProjectSkyBlurOnCurve(blur, Native(*node), static_cast<a::PoseCurveKind>(curve_kind));
+      out->projection_available = projection.available;
+      out->sigma_perp = projection.sigma_perp;
+      out->sigma_parallel = projection.sigma_parallel;
+    }
+  });
+}

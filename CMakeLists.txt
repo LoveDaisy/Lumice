@@ -1148,6 +1148,13 @@ add_library(lumice_raypath_obj OBJECT
 target_link_libraries(lumice_raypath_obj PUBLIC lumice_analytic_kernel lumice_obj)
 lumice_apply_engine_compile_options(lumice_raypath_obj)
 
+# The Analyze v2 C bridge (lumice_analyze.h). Like the single-path bridge, it calls
+# lumice::analytic:: symbols and must stay outside lumice_obj, which carries no analytic
+# references. Linked into liblumice and liblumice_testapi, not liblumice_analytic.
+add_library(lumice_analyze_capi_obj OBJECT "${PROJ_SRC_DIR}/server/c_api_analyze.cpp")
+target_link_libraries(lumice_analyze_capi_obj PUBLIC lumice_analytic_kernel lumice_obj)
+lumice_apply_engine_compile_options(lumice_analyze_capi_obj)
+
 # The one way a shared library here decides what it exports: a list generated from the headers
 # that define its surface by scripts/gen_export_list.py (see its docstring), handed to the linker
 # in the platform's own form — a GNU version script, an ld64 -exported_symbols_list, or a Windows
@@ -1211,7 +1218,7 @@ endfunction()
 add_library(lumice)
 # The single-path module and the kernel under it are linked by name, both of them: an OBJECT
 # library's objects go only into a target that links it directly, never transitively.
-target_link_libraries(lumice PUBLIC lumice_obj PRIVATE lumice_foundation_obj lumice_raypath_obj lumice_analytic_kernel)
+target_link_libraries(lumice PUBLIC lumice_obj PRIVATE lumice_foundation_obj lumice_raypath_obj lumice_analytic_kernel lumice_analyze_capi_obj)
 if(NOT MSVC)
   target_link_options(lumice PUBLIC
     $<$<CONFIG:MinSizeRel>:$<$<CXX_COMPILER_ID:AppleClang,Clang>:-dead_strip>>
@@ -1276,7 +1283,7 @@ if(BUILD_SHARED_LIBS)
   add_library(lumice_testapi SHARED
     "${PROJ_TEST_DIR}/support/lumice_test_api.cpp")
   # PRIVATE: nothing links against this target — it is only ever dlopen'ed by ctypes.
-  target_link_libraries(lumice_testapi PRIVATE lumice_obj lumice_foundation_obj lumice_raypath_obj lumice_analytic_kernel)
+  target_link_libraries(lumice_testapi PRIVATE lumice_obj lumice_foundation_obj lumice_raypath_obj lumice_analytic_kernel lumice_analyze_capi_obj)
   if(NOT MSVC)
     # Same compile discipline as lumice_obj: hidden unless marked (LUMICE_TEST_API here).
     target_compile_options(lumice_testapi PRIVATE

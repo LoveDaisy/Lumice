@@ -21,7 +21,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import check_policies  # noqa: E402
 
 RULE = "gui-api-boundary"
-CAPABILITY = [f"lumice_{c}.h" for c in ("base", "scene", "render", "editor", "engine", "raypath")]
+CAPABILITY = [f"lumice_{c}.h" for c in ("base", "scene", "render", "editor", "engine", "raypath", "analyze")]
 ANALYTIC = ["lumice_analytic.h", "lumice_analytic_core.h"]
 
 
@@ -115,8 +115,8 @@ def test_files_outside_gui_are_not_scanned(src_root: Path) -> None:
     assert _violations(src_root, '#include "lumice_analytic_core.h"\n', name="server/c_api_x.cpp") == []
 
 
-def test_real_surface_is_the_six_capability_headers() -> None:
-    """The partition the rule reads, pinned: a change to it is a change to what the GUI may see."""
+def test_real_surface_is_the_seven_capability_headers() -> None:
+    """Pin the seven engine capability headers that the GUI may see."""
     assert check_policies._gui_capability_headers() == set(CAPABILITY)
 
 

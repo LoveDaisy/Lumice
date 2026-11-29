@@ -123,6 +123,7 @@ add_executable(unit_correctness_test
   # Its C API surface: request validation, both error codes, the frame getters end to end, the
   # truncation branch, and the pixel -> direction inverse against the forward projection.
   "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_raypath_analysis.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/server/test_c_api_analyze.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_anchor_consumer.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/server/test_ray_num_semantics.cpp"
   # The online ray allocation at CommitConfig: bound under adaptive, never under proportional,
@@ -385,8 +386,9 @@ target_include_directories(unit_correctness_test
 target_compile_definitions(unit_correctness_test PRIVATE
   LUMICE_DIAGNOSTIC_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-diagnostics"
   LUMICE_WARM_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-warm")
+# The Analyze C API tests need its bridge objects as well as the analytic kernel.
 target_link_libraries(unit_correctness_test
-  PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_obj lumice_foundation_obj lumice_analytic_kernel lumice_raypath_obj)
+  PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_obj lumice_foundation_obj lumice_analytic_kernel lumice_raypath_obj lumice_analyze_capi_obj)
 # The configure-time tier, for test_c_api_engine_isa_level.cpp to hold the engine's run-time
 # answer against. A test-side definition rather than a read of the engine's own
 # LUMICE_ISA_LEVEL_STR: that macro is PRIVATE to lumice_obj on purpose (root CMakeLists.txt,
