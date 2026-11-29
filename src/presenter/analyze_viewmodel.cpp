@@ -1,0 +1,539 @@
+#include "presenter/analyze_viewmodel.hpp"
+
+#include <cmath>
+#include <iomanip>
+#include <locale>
+#include <memory>
+#include <sstream>
+#include <utility>
+
+namespace lumice {
+namespace presenter {
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegrees = 180 / kPi;
+template <class T, void (*Destroy)(T**)>
+struct Release {
+  void operator()(T* value) const { Destroy(&value); }
+};
+using Path = std::unique_ptr<LUMICE_AnalyzePath, Release<LUMICE_AnalyzePath, LUMICE_AnalyzePathDestroy>>;
+using Result = std::unique_ptr<LUMICE_AnalyzeResult, Release<LUMICE_AnalyzeResult, LUMICE_AnalyzeResultDestroy>>;
+
+std::ostringstream Text() {
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(8);
+  return out;
+}
+bool FullTurn(const LUMICE_AnalyzeDistribution& d) {
+  return d.type == LUMICE_DIST_UNIFORM && d.spread == 360;
+}
+CurveLayer Layer(int kind) {
+  switch (kind) {
+    case LUMICE_ANALYZE_CAUSTIC_2D:
+      return CurveLayer::kCaustic;
+    case LUMICE_ANALYZE_COLLAPSED_2D:
+      return CurveLayer::kCollapsed;
+    case LUMICE_ANALYZE_SKY_FIBER:
+      return CurveLayer::kFiber;
+    default:
+      return CurveLayer::kFamily;
+  }
+}
+const char* TirName(int status) {
+  switch (status) {
+    case 1:
+      return "partial reflection";
+    case 2:
+      return "critical reflection";
+    case 3:
+      return "total internal reflection";
+    case 4:
+      return "not an internal reflection";
+    default:
+      return "unavailable";
+  }
+}
+const char* GeometryName(int status) {
+  switch (status) {
+    case 0:
+      return "not applicable";
+    case 1:
+      return "available";
+    case 2:
+      return "invalid node";
+    case 3:
+      return "unavailable";
+    case 4:
+      return "not a caustic";
+    case 5:
+      return "degenerate";
+    default:
+      return "unknown geometry status";
+  }
+}
+std::string DensityNotes(unsigned int flags) {
+  if (flags == 0) {
+    return "none";
+  }
+  const char* notes[]{ "invalid pose",        "undefined pole",          "near pole",     "cusp", "azimuth required",
+                       "quadrature accuracy", "circular mean undefined", "unbounded peak" };
+  std::string out;
+  for (unsigned int i = 0; i < 8; ++i) {
+    if (flags & (1u << i)) {
+      if (!out.empty()) {
+        out += ", ";
+      }
+      out += notes[i];
+    }
+  }
+  return out.empty() ? "unknown flags" : out;
+}
+OpticsSummary SummarizeOptics(const LUMICE_AnalyzeOptics& optics) {
+  OpticsSummary out;
+  out.refractive_index = optics.refractive_index;
+  out.valid = optics.valid != 0;
+  out.grazing_accuracy_note = optics.grazing_accuracy_note != 0;
+  out.area = optics.area.value;
+  out.area_status = optics.area.status;
+  out.transmission = optics.transmission;
+  if (optics.interface_count > 0) {
+    out.interfaces.assign(optics.interfaces, optics.interfaces + optics.interface_count);
+  }
+  auto text = Text();
+  text << "n=" << out.refractive_index << ": ";
+  if (out.valid) {
+    text << "A=" << out.area << " (status " << out.area_status << "), T=" << out.transmission;
+  } else {
+    text << "optics unavailable";
+  }
+  if (out.grazing_accuracy_note) {
+    text << "; grazing accuracy note";
+  }
+  for (int i = 0; i < optics.interface_count; ++i) {
+    const auto& face = optics.interfaces[i];
+    text << "; interface " << i << ": " << TirName(face.tir);
+    if (!face.reached) {
+      text << " (not reached)";
+    }
+    if (face.factor_available) {
+      text << ", factor=" << face.factor;
+    }
+  }
+  out.text = text.str();
+  return out;
+}
+}  // namespace
+
+SkeletonChoice RecommendSkeleton(const LUMICE_AnalyzeAxisLaw& law) {
+  // Deliberately conservative, threshold-free preset hint, NOT a concentration
+  // classifier: canonical latitude centers select a reference; custom centers
+  // retain the full random reference unless a roll anchor suggests Lowitz.
+  // This does not assert that a broad/noncanonical law lies on the reference.
+  const bool full_latitude = law.latitude.type == LUMICE_DIST_UNIFORM && law.latitude.spread == 180;
+  const bool roll_anchored = !FullTurn(law.roll);
+  const double roll = static_cast<double>(law.roll.center) / kDegrees;
+  if (full_latitude && !roll_anchored) {
+    return {};
+  }
+  if (law.latitude.center == 90 && !full_latitude) {
+    return { roll_anchored ? Skeleton::kLowitz : Skeleton::kPlate, roll_anchored ? roll : 0 };
+  }
+  if (law.latitude.center == 0 && !full_latitude) {
+    return { roll_anchored ? Skeleton::kParry : Skeleton::kColumn, roll_anchored ? roll : 0 };
+  }
+  return roll_anchored ? SkeletonChoice{ Skeleton::kLowitz, roll } : SkeletonChoice{};
+}
+const char* SkeletonName(Skeleton family) {
+  switch (family) {
+    case Skeleton::kRandom:
+      return "Random";
+    case Skeleton::kPlate:
+      return "Plate";
+    case Skeleton::kColumn:
+      return "Column";
+    case Skeleton::kParry:
+      return "Parry";
+    case Skeleton::kLowitz:
+      return "Lowitz";
+  }
+  return "Unknown skeleton";
+}
+const char* EventName(int kind) {
+  switch (kind) {
+    case LUMICE_ANALYZE_OPTICAL_BOUNDARY:
+      return "Optical boundary";
+    case LUMICE_ANALYZE_DOMAIN_BOUNDARY:
+      return "Parameter domain boundary";
+    case LUMICE_ANALYZE_CORRIDOR_CUTOFF:
+      return "Finite-crystal corridor cutoff";
+    case LUMICE_ANALYZE_TIR_ONSET:
+      return "Total internal reflection onset";
+    case LUMICE_ANALYZE_CUSP:
+      return "Caustic cusp";
+    case LUMICE_ANALYZE_STATIONARY_POINT:
+      return "Stationary sky point";
+    case LUMICE_ANALYZE_LOCUS_SINGULARITY:
+      return "Locus singularity";
+    default:
+      return "Unknown event";
+  }
+}
+const char* CurveName(int kind) {
+  switch (kind) {
+    case LUMICE_ANALYZE_FAMILY_1D:
+      return "Family trajectory";
+    case LUMICE_ANALYZE_CAUSTIC_2D:
+      return "Caustic locus";
+    case LUMICE_ANALYZE_COLLAPSED_2D:
+      return "Collapsed sky image";
+    case LUMICE_ANALYZE_SKY_FIBER:
+      return "Sky-point fiber";
+    default:
+      return "Unknown curve";
+  }
+}
+
+LUMICE_ErrorCode ExpandPhysicalMembers(const LUMICE_CrystalParam& crystal, const std::vector<int>& faces, int symmetry,
+                                       std::vector<std::vector<int>>& members) {
+  if (faces.empty() || faces.size() > LUMICE_ANALYZE_MAX_FACES) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  std::vector<int> expanded(LUMICE_MAX_RAYPATH_CLASS_MEMBERS * faces.size());
+  int count = 0;
+  const auto error = LUMICE_ExpandRaypathClass(&crystal, faces.data(), static_cast<int>(faces.size()), symmetry,
+                                               LUMICE_SYMMETRY_SEMANTICS_PHYSICAL, expanded.data(), &count);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  std::vector<std::vector<int>> next;
+  for (int i = 0; i < count; ++i) {
+    next.emplace_back(expanded.begin() + i * faces.size(), expanded.begin() + (i + 1) * faces.size());
+  }
+  members = std::move(next);
+  return LUMICE_OK;
+}
+
+Curve AssembleCurve(const LUMICE_AnalyzeCurve& source, int member_index, int source_curve) {
+  Curve curve;
+  curve.member_index = member_index;
+  curve.source_curve = source_curve;
+  curve.kind = source.kind;
+  curve.layer = Layer(source.kind);
+  curve.coverage = source.coverage;
+  if (source.node_count > 0) {
+    curve.nodes.assign(source.nodes, source.nodes + source.node_count);
+  }
+  if (source.segment_count > 0) {
+    curve.segments.assign(source.segments, source.segments + source.segment_count);
+  }
+  for (int ei = 0; ei < source.event_count; ++ei) {
+    const auto& event = source.events[ei];
+    auto label = Text();
+    label << EventName(event.kind);
+    if (event.detail_index >= 0) {
+      label << " [" << event.detail_index << "]";
+    }
+    curve.events.push_back({ event, label.str() });
+  }
+  return curve;
+}
+
+AnalyzeResult TakeResult(LUMICE_AnalyzeResult*& result) {
+  return AnalyzeResult(std::exchange(result, nullptr), Release<LUMICE_AnalyzeResult, LUMICE_AnalyzeResultDestroy>{});
+}
+
+LUMICE_ErrorCode AppendTrace(const AnalyzeResult& trace, const std::vector<int>& faces, CurveSet& out, bool fiber) {
+  MemberTrace member;
+  member.faces = faces;
+  member.source = trace;
+  auto error = LUMICE_AnalyzeGetTraceInfo(trace.get(), &member.info);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  std::vector<Curve> curves;
+  if (fiber) {
+    LUMICE_AnalyzeFiberInfo info{};
+    error = LUMICE_AnalyzeGetFiberInfo(trace.get(), &info);
+    if (error != LUMICE_OK) {
+      return error;
+    }
+    member.fiber_info = info;
+  }
+  for (int ci = 0; ci < member.info.curve_count; ++ci) {
+    LUMICE_AnalyzeCurve source{};
+    error = LUMICE_AnalyzeGetCurve(trace.get(), ci, &source);
+    if (error != LUMICE_OK) {
+      return error;
+    }
+    auto curve = AssembleCurve(source, static_cast<int>(out.members.size()), ci);
+    if (fiber) {
+      LUMICE_AnalyzeFiberBranch branch{};
+      error = LUMICE_AnalyzeGetFiberBranch(trace.get(), ci, &branch);
+      if (error != LUMICE_OK) {
+        return error;
+      }
+      curve.fiber_branch = branch;
+    }
+    curves.push_back(std::move(curve));
+  }
+  out.members.push_back(std::move(member));
+  for (auto& curve : curves) {
+    out.curves.push_back(std::move(curve));
+  }
+  return LUMICE_OK;
+}
+
+LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const LUMICE_AnalyzeCrystal& shape,
+                                    const std::vector<int>& faces, int symmetry, double refractive_index,
+                                    const double sun[3], const LUMICE_AnalyzeManifold& manifold, CurveSet& out,
+                                    const LUMICE_AnalyzeFamilyOptions* family_options,
+                                    const LUMICE_AnalyzeCausticOptions* caustic_options) {
+  CurveSet next;
+  auto error = LUMICE_AnalyzeManifoldValidate(&manifold, &next.dimension);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  std::vector<std::vector<int>> members;
+  error = ExpandPhysicalMembers(ensemble, faces, symmetry, members);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  next.point_query_required = next.dimension == 3;
+  // Dim=0 is a pose, not a 1D curve. Caller can EvaluateU/ExpandNode that pose.
+  for (const auto& word : members) {
+    LUMICE_AnalyzePath* raw_path = nullptr;
+    error = LUMICE_AnalyzePathCreate(&shape, word.data(), static_cast<int>(word.size()), refractive_index, &raw_path);
+    Path path(raw_path);
+    if (error != LUMICE_OK) {
+      return error;
+    }
+    if (next.dimension == 0 || next.dimension == 3) {
+      next.members.push_back({ word, {} });
+      continue;
+    }
+    LUMICE_AnalyzeResult* raw_trace = nullptr;
+    error = next.dimension == 1 ?
+                LUMICE_AnalyzeTraceFamily1D(path.get(), sun, &manifold, family_options, &raw_trace) :
+                LUMICE_AnalyzeTraceCausticLocus(path.get(), sun, &manifold, caustic_options, &raw_trace);
+    const auto trace = TakeResult(raw_trace);
+    if (error != LUMICE_OK) {
+      return error;
+    }
+    error = AppendTrace(trace, word, next);
+    if (error != LUMICE_OK) {
+      return error;
+    }
+  }
+  out = std::move(next);
+  return LUMICE_OK;
+}
+
+ProfileSummary SummarizeProfile(const LUMICE_AnalyzeProfileNode& node) {
+  ProfileSummary out;
+  out.context_valid = node.context_valid != 0;
+  out.rho = node.rho;
+  out.log_rho = node.log_rho;
+  out.geometry = node.geometry;
+  out.main = SummarizeOptics(node.main);
+  for (int i = 0; i < node.wavelength_count; ++i) {
+    out.wavelengths.push_back(SummarizeOptics(node.wavelengths[i]));
+  }
+  auto text = Text();
+  text << (out.context_valid ? "Pose context valid" : "Pose context unavailable") << "; rho=" << out.rho.value
+       << " (flags " << out.rho.flags << ": " << DensityNotes(out.rho.flags) << "), log(rho)=" << out.log_rho.value
+       << " (flags " << out.log_rho.flags << ": " << DensityNotes(out.log_rho.flags) << "); " << out.main.text;
+  text << "; geometry " << GeometryName(out.geometry.status) << " (status " << out.geometry.status << ")";
+  if (out.geometry.status == 1) {
+    if (!std::isnan(out.geometry.inverse_normal_jacobian)) {
+      text << ", inverse normal Jacobian=" << out.geometry.inverse_normal_jacobian;
+    }
+    if (!std::isnan(out.geometry.fold_concentration)) {
+      text << ", fold concentration (free Euler dq, not Haar)=" << out.geometry.fold_concentration;
+    }
+  }
+  for (const auto& wavelength : out.wavelengths) {
+    text << "\n" << wavelength.text;
+  }
+  out.text = text.str();
+  return out;
+}
+LUMICE_ErrorCode ProfileCurve(const CurveSet& curves, int curve_index, const LUMICE_AnalyzePath* path,
+                              const LUMICE_AnalyzeDensity* density, const LUMICE_AnalyzeManifold& manifold,
+                              const double sun[3], const std::vector<const LUMICE_AnalyzePath*>& wavelengths,
+                              std::vector<ProfileSummary>& out, LUMICE_AnalyzeCoverage& coverage) {
+  if (curve_index < 0 || curve_index >= static_cast<int>(curves.curves.size())) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto& curve = curves.curves[curve_index];
+  if (curve.member_index < 0 || curve.member_index >= static_cast<int>(curves.members.size())) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto& member = curves.members[curve.member_index];
+  LUMICE_AnalyzeResult* raw = nullptr;
+  auto error = LUMICE_AnalyzeProfile(path, member.source.get(), curve.source_curve, density, &manifold, sun,
+                                     wavelengths.data(), static_cast<int>(wavelengths.size()), nullptr, &raw);
+  Result result(raw);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  const LUMICE_AnalyzeProfileNode* nodes = nullptr;
+  int count = 0;
+  LUMICE_AnalyzeCoverage next_coverage{};
+  error = LUMICE_AnalyzeGetProfile(result.get(), &nodes, &count, &next_coverage);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  std::vector<ProfileSummary> summaries;
+  summaries.reserve(count);
+  for (int i = 0; i < count; ++i) {
+    summaries.push_back(SummarizeProfile(nodes[i]));
+  }
+  out = std::move(summaries);
+  coverage = next_coverage;
+  return LUMICE_OK;
+}
+
+BlurSummary SummarizeBlur(const LUMICE_AnalyzeBlur& blur) {
+  BlurSummary out;
+  out.status = blur.status;
+  out.projection_available = blur.status == 0 && blur.projection_available;
+  out.azimuth_available = blur.status == 0 && blur.azimuth_available;
+  out.major_deg = blur.sigma_major * kDegrees;
+  out.minor_deg = blur.sigma_minor * kDegrees;
+  auto text = Text();
+  if (blur.status != 0) {
+    text << "Sky blur unavailable (status " << blur.status << "): " << (blur.error ? blur.error : "unspecified");
+  } else {
+    text << "Sky blur 1-sigma: major=" << out.major_deg << " deg, minor=" << out.minor_deg << " deg";
+    if (out.azimuth_available) {
+      out.azimuth_deg = blur.major_azimuth * kDegrees;
+      text << ", azimuth=" << *out.azimuth_deg << " deg";
+    } else {
+      text << "; no distinguished principal azimuth";
+    }
+    if (out.projection_available) {
+      out.perpendicular_deg = blur.sigma_perp * kDegrees;
+      out.parallel_deg = blur.sigma_parallel * kDegrees;
+      text << "; perpendicular=" << *out.perpendicular_deg << " deg, parallel=" << *out.parallel_deg << " deg";
+    } else {
+      text << "; curve-normal/tangent projection unavailable";
+    }
+  }
+  out.text = text.str();
+  return out;
+}
+ChromaticSummary SummarizeChromatic(const LUMICE_AnalyzeChromaticShift& shift, int internal_index) {
+  ChromaticSummary out;
+  out.available = shift.available != 0;
+  out.red_status = shift.red.status;
+  out.blue_status = shift.blue.status;
+  auto text = Text();
+  if (internal_index < 0) {
+    text << "Red-blue position dispersion";
+  } else {
+    text << "Red-blue TIR onset shift at internal interface " << internal_index;
+  }
+  if (out.available) {
+    out.separation_deg = shift.angle_rad * kDegrees;
+    text << ": " << *out.separation_deg << " deg";
+  } else {
+    text << " unavailable (red status " << out.red_status << ", blue status " << out.blue_status << ")";
+  }
+  text << "; local same-seed correction, not global discovery";
+  out.text = text.str();
+  return out;
+}
+
+void AnalyzeViewModel::InvalidateIfChanged(SkeletonChoice before) {
+  const auto after = EffectiveSkeleton();
+  if (before.family != after.family || before.roll_rad != after.roll_rad) {
+    Adopt({});
+  }
+}
+void AnalyzeViewModel::SetRecommendation(const LUMICE_AnalyzeAxisLaw& law) {
+  const auto before = EffectiveSkeleton();
+  recommendation_ = RecommendSkeleton(law);
+  InvalidateIfChanged(before);
+}
+void AnalyzeViewModel::ChooseSkeleton(Skeleton family, double roll_rad) {
+  const auto before = EffectiveSkeleton();
+  override_ = SkeletonChoice{ family, (family == Skeleton::kParry || family == Skeleton::kLowitz) ? roll_rad : 0 };
+  InvalidateIfChanged(before);
+}
+void AnalyzeViewModel::FollowRecommendation() {
+  const auto before = EffectiveSkeleton();
+  override_.reset();
+  InvalidateIfChanged(before);
+}
+LUMICE_ErrorCode AnalyzeViewModel::Manifold(LUMICE_AnalyzeManifold& out) const {
+  const auto choice = EffectiveSkeleton();
+  return LUMICE_AnalyzeManifoldFamily(static_cast<int>(choice.family), choice.roll_rad, &out);
+}
+void AnalyzeViewModel::Adopt(CurveSet curves) {
+  curves_ = std::move(curves);
+  ClearSelection();
+}
+bool AnalyzeViewModel::LayerVisible(CurveLayer layer) const {
+  const int index = static_cast<int>(layer);
+  return index >= 0 && index < static_cast<int>(visible_.size()) && visible_[index];
+}
+void AnalyzeViewModel::SetLayerVisible(CurveLayer layer, bool visible) {
+  const int index = static_cast<int>(layer);
+  if (index >= 0 && index < static_cast<int>(visible_.size())) {
+    visible_[index] = visible;
+  }
+}
+bool AnalyzeViewModel::SelectArcNode(int curve, int node) {
+  if (curve < 0 || curve >= static_cast<int>(curves_.curves.size()) || node < 0 ||
+      node >= static_cast<int>(curves_.curves[curve].nodes.size())) {
+    return false;
+  }
+  const auto& source = curves_.curves[curve].nodes[node];
+  cursor_.arc = NodeSelection{ curve, node };
+  cursor_.sky = std::array<double, 3>{ source.sky[0], source.sky[1], source.sky[2] };
+  return true;
+}
+void AnalyzeViewModel::SelectSkyPoint(const std::array<double, 3>& sky) {
+  cursor_.arc.reset();
+  cursor_.sky = sky;
+}
+void AnalyzeViewModel::ClearSelection() {
+  cursor_ = {};
+}
+LUMICE_ErrorCode AnalyzeViewModel::LinkSelectedFiber(const LUMICE_AnalyzeCrystal& shape, double refractive_index,
+                                                     const double sun[3], CurveSet& out,
+                                                     const LUMICE_AnalyzeFiberOptions* options) const {
+  if (!cursor_.arc) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto& curve = curves_.curves[cursor_.arc->curve];
+  if (curve.member_index < 0 || curve.member_index >= static_cast<int>(curves_.members.size())) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto& word = curves_.members[curve.member_index].faces;
+  const auto& seed = curve.nodes[cursor_.arc->node];
+  LUMICE_AnalyzePath* raw_path = nullptr;
+  auto error =
+      LUMICE_AnalyzePathCreate(&shape, word.data(), static_cast<int>(word.size()), refractive_index, &raw_path);
+  Path path(raw_path);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  LUMICE_AnalyzeResult* raw = nullptr;
+  error = LUMICE_AnalyzeLinkFiber(path.get(), sun, &seed, options, &raw);
+  const auto result = TakeResult(raw);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  CurveSet next;
+  next.dimension = 3;
+  const auto append_error = AppendTrace(result, word, next, true);
+  if (append_error == LUMICE_OK) {
+    out = std::move(next);
+  }
+  return append_error;
+}
+
+}  // namespace presenter
+}  // namespace lumice

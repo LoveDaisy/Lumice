@@ -1,0 +1,450 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <set>
+
+#include "include/lumice_engine.h"
+#include "presenter/analyze_viewmodel.hpp"
+
+namespace {
+namespace vm = lumice::presenter;
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kN = 1.31;
+LUMICE_AnalyzeCrystal Shape() {
+  LUMICE_AnalyzeCrystal c{};
+  c.height = 1;
+  std::fill_n(c.face_distance, 6, 1.0);
+  return c;
+}
+LUMICE_CrystalParam Ensemble() {
+  LUMICE_CrystalParam c{};
+  c.height.center = 1;
+  for (auto& d : c.face_distance) {
+    d.center = 1;
+  }
+  c.azimuth = { LUMICE_DIST_UNIFORM, 0, 360 };
+  c.zenith = { LUMICE_DIST_UNIFORM, 90, 180 };
+  c.roll = { LUMICE_DIST_UNIFORM, 0, 360 };
+  return c;
+}
+template <class T, void (*Destroy)(T**)>
+struct Release {
+  void operator()(T* p) const { Destroy(&p); }
+};
+using Path = std::unique_ptr<LUMICE_AnalyzePath, Release<LUMICE_AnalyzePath, LUMICE_AnalyzePathDestroy>>;
+using Density = std::unique_ptr<LUMICE_AnalyzeDensity, Release<LUMICE_AnalyzeDensity, LUMICE_AnalyzeDensityDestroy>>;
+std::array<double, 9> Pose(double azimuth, double zenith, double roll) {
+  const double a = azimuth - kPi, t = -zenith;
+  const double ca = std::cos(a), sa = std::sin(a), ct = std::cos(t), st = std::sin(t);
+  const double cr = std::cos(roll), sr = std::sin(roll);
+  return { ca * ct * cr - sa * sr,
+           -ca * ct * sr - sa * cr,
+           ca * st,
+           sa * ct * cr + ca * sr,
+           -sa * ct * sr + ca * cr,
+           sa * st,
+           -st * cr,
+           st * sr,
+           ct };
+}
+Path MakePath(double n = kN, std::vector<int> faces = { 3, 5 }) {
+  const auto shape = Shape();
+  LUMICE_AnalyzePath* raw = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&shape, faces.data(), static_cast<int>(faces.size()), n, &raw), LUMICE_OK);
+  return Path(raw);
+}
+
+TEST(AnalyzeViewModel, PhysicalExpansionKeepsLabelClassesOutAndRetainsThePoleFoldSubgroup) {
+  // raypath-symmetry.md §1.1/§2a/§2b/§3. Exact member anchors from
+  // ExpandRaypathClassApi.LabelAndPhysicalClassesDifferWhereTheCrystalLacksTheSymmetry
+  // and .LowitzAxisPhysicalPBDExpandsToTheFourMemberClass (test_c_api.cpp).
+  auto c = Ensemble();
+  c.zenith = { LUMICE_DIST_NO_RANDOM, 90, 0 };
+  c.roll = { LUMICE_DIST_NO_RANDOM, 0, 0 };
+  for (int i = 1; i < 6; i += 2) {
+    c.face_distance[i].center = 1.2f;
+  }
+  std::vector<std::vector<int>> members;
+  ASSERT_EQ(vm::ExpandPhysicalMembers(c, { 3, 5 }, LUMICE_RAYPATH_SYMMETRY_P, members), LUMICE_OK);
+  EXPECT_EQ(members, (std::vector<std::vector<int>>{ { 3, 5 } }));
+  int label[LUMICE_MAX_RAYPATH_CLASS_MEMBERS * 2]{}, count = 0;
+  const int word[]{ 3, 5 };
+  ASSERT_EQ(
+      LUMICE_ExpandRaypathClass(&c, word, 2, LUMICE_RAYPATH_SYMMETRY_P, LUMICE_SYMMETRY_SEMANTICS_LABEL, label, &count),
+      LUMICE_OK);
+  EXPECT_EQ(count, 6);
+  c.roll = { LUMICE_DIST_UNIFORM, 0, 360 };
+  ASSERT_EQ(vm::ExpandPhysicalMembers(c, { 3, 5 }, LUMICE_RAYPATH_SYMMETRY_P, members), LUMICE_OK);
+  EXPECT_EQ((std::set<std::vector<int>>(members.begin(), members.end())),
+            (std::set<std::vector<int>>{ { 3, 5 }, { 5, 7 }, { 7, 3 } }));
+  c = Ensemble();
+  c.zenith = { LUMICE_DIST_GAUSS, 0, 40 };
+  c.roll = { LUMICE_DIST_GAUSS, 0, 0.3f };
+  ASSERT_EQ(vm::ExpandPhysicalMembers(c, { 3, 5 }, 7, members), LUMICE_OK);
+  EXPECT_EQ((std::set<std::vector<int>>(members.begin(), members.end())),
+            (std::set<std::vector<int>>{ { 3, 5 }, { 3, 7 }, { 6, 8 }, { 6, 4 } }));
+}
+
+TEST(AnalyzeViewModel, SkeletonHintsAreOverridableAndNeverRewriteTheLaw) {
+  // Manifold dimensions: spec §2.2A and AnalyzeCapi.FamilyAxesDensityAndPoleCovarianceAnchors.
+  struct Row {
+    LUMICE_AnalyzeDistribution latitude, roll;
+    vm::Skeleton expected;
+    int dimension;
+  };
+  const Row rows[]{
+    { { 1, 0, 180 }, { 1, 0, 360 }, vm::Skeleton::kRandom, 3 },
+    { { 5, 90, 3 }, { 1, 0, 360 }, vm::Skeleton::kPlate, 1 },
+    { { 5, 0, 3 }, { 1, 0, 360 }, vm::Skeleton::kColumn, 2 },
+    { { 5, 0, 3 }, { 0, 30, 0 }, vm::Skeleton::kParry, 1 },
+    { { 5, 90, 3 }, { 0, 30, 0 }, vm::Skeleton::kLowitz, 2 },
+  };
+  vm::AnalyzeViewModel model;
+  for (const auto& row : rows) {
+    const LUMICE_AnalyzeAxisLaw law{ { 1, 0, 360 }, row.latitude, row.roll };
+    model.SetRecommendation(law);
+    EXPECT_EQ(model.Recommendation().family, row.expected);
+    LUMICE_AnalyzeManifold manifold{};
+    EXPECT_EQ(model.Manifold(manifold), LUMICE_OK);
+    int dimension = -1;
+    EXPECT_EQ(LUMICE_AnalyzeManifoldValidate(&manifold, &dimension), LUMICE_OK);
+    EXPECT_EQ(dimension, row.dimension);
+    EXPECT_FLOAT_EQ(law.latitude.spread, row.latitude.spread);
+    EXPECT_FALSE(model.HasSkeletonOverride());
+  }
+  model.ChooseSkeleton(vm::Skeleton::kParry, kPi / 6);
+  const LUMICE_AnalyzeAxisLaw random{ { 1, 0, 360 }, { 1, 0, 180 }, { 1, 0, 360 } };
+  model.SetRecommendation(random);
+  EXPECT_EQ(model.Recommendation().family, vm::Skeleton::kRandom);
+  EXPECT_EQ(model.EffectiveSkeleton().family, vm::Skeleton::kParry);
+  LUMICE_AnalyzeManifold manifold{};
+  ASSERT_EQ(model.Manifold(manifold), LUMICE_OK);
+  EXPECT_NEAR(manifold.axes[2].value, kPi / 6, 1e-14);
+  model.FollowRecommendation();
+  EXPECT_EQ(model.EffectiveSkeleton().family, vm::Skeleton::kRandom);
+  EXPECT_FALSE(model.HasSkeletonOverride());
+}
+
+TEST(AnalyzeViewModel, AssemblyPreservesPointImagesEventsAndCoverageWithoutInventingBreaks) {
+  // Spec §2.2B is the value-schema oracle, not a solver run: a closed corridor
+  // is metadata, not permission to delete a segment; parameter length is not sky length.
+  LUMICE_AnalyzeNode nodes[2]{};
+  nodes[0].sky[0] = 1;
+  nodes[1].sky[0] = 1;
+  nodes[1].arclength = kPi;
+  const LUMICE_AnalyzeSegment segments[]{ { 0, 1, 1, 0 } };
+  LUMICE_AnalyzeEvent events[7]{};
+  const char* labels[]{ "Optical boundary [0]",
+                        "Parameter domain boundary [1]",
+                        "Finite-crystal corridor cutoff [2]",
+                        "Total internal reflection onset [3]",
+                        "Caustic cusp [4]",
+                        "Stationary sky point [5]",
+                        "Locus singularity [6]" };
+  for (int i = 0; i < 7; ++i) {
+    events[i].kind = i;
+    events[i].detail_index = i;
+    events[i].arclength = kPi;
+    events[i].sky[0] = 1;
+  }
+  LUMICE_AnalyzeCurve source{};
+  source.nodes = nodes;
+  source.node_count = 2;
+  source.segments = segments;
+  source.segment_count = 1;
+  source.events = events;
+  source.event_count = 7;
+  source.coverage.budget_truncated = 1;
+  source.coverage.unresolved_singularities = 1;
+  const vm::CurveLayer layers[]{ vm::CurveLayer::kFamily, vm::CurveLayer::kCaustic, vm::CurveLayer::kCollapsed,
+                                 vm::CurveLayer::kFiber };
+  const char* curve_names[]{ "Family trajectory", "Caustic locus", "Collapsed sky image", "Sky-point fiber" };
+  const auto check_kind = [&](int kind) {
+    source.kind = kind;
+    const auto curve = vm::AssembleCurve(source, 0, 0);
+    EXPECT_EQ(curve.layer, layers[kind]);
+    EXPECT_STREQ(vm::CurveName(kind), curve_names[kind]);
+    ASSERT_EQ(curve.nodes.size(), 2u);
+    EXPECT_DOUBLE_EQ(curve.nodes[1].arclength, kPi);
+    ASSERT_EQ(curve.segments.size(), 1u);
+    EXPECT_EQ(curve.segments[0].kind, 1);
+    EXPECT_EQ(curve.segments[0].corridor_open, 0);
+    EXPECT_EQ(curve.coverage.budget_truncated, 1);
+    EXPECT_EQ(curve.coverage.unresolved_singularities, 1);
+    ASSERT_EQ(curve.events.size(), 7u);
+    for (int i = 0; i < 7; ++i) {
+      EXPECT_EQ(curve.events[i].label, labels[i]);
+      EXPECT_DOUBLE_EQ(curve.events[i].value.arclength, kPi);
+    }
+  };
+  for (int kind = 0; kind < 4; ++kind) {
+    check_kind(kind);
+  }
+}
+
+TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsEveryLiteralMembersCurveIdentity) {
+  auto ensemble = Ensemble();
+  ensemble.zenith = { LUMICE_DIST_NO_RANDOM, 0, 0 };
+  LUMICE_AnalyzeManifold manifold{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(1, 0, &manifold), LUMICE_OK);
+  const double sun[]{ std::cos(20 * kPi / 180), 0, std::sin(20 * kPi / 180) };
+  LUMICE_AnalyzeFamilyOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeTraceDefaults(&options, nullptr), LUMICE_OK);
+  options.scan_samples = 72;  // AnalyzeCapi.FamilyAxesDensityAndPoleCovarianceAnchors.
+  vm::CurveSet curves;
+  ASSERT_EQ(vm::TracePhysicalClass(ensemble, Shape(), { 3, 5 }, LUMICE_RAYPATH_SYMMETRY_P, kN, sun, manifold, curves,
+                                   &options),
+            LUMICE_OK);
+  ASSERT_EQ(curves.members.size(), 6u);  // §3 P on plate with uniform roll, regular hexagon.
+  ASSERT_FALSE(curves.curves.empty());
+  int expected_count = 0;
+  for (int mi = 0; mi < static_cast<int>(curves.members.size()); ++mi) {
+    const auto& member = curves.members[mi];
+    expected_count += member.info.curve_count;
+    const auto count = std::count_if(curves.curves.begin(), curves.curves.end(),
+                                     [mi](const vm::Curve& curve) { return curve.member_index == mi; });
+    EXPECT_EQ(count, member.info.curve_count);
+  }
+  EXPECT_EQ(curves.curves.size(), static_cast<size_t>(expected_count));
+  for (const auto& curve : curves.curves) {
+    EXPECT_EQ(curve.layer, vm::CurveLayer::kFamily);
+    LUMICE_AnalyzeCurve source{};
+    const auto& member = curves.members[curve.member_index];
+    EXPECT_EQ(LUMICE_AnalyzeGetCurve(member.source.get(), curve.source_curve, &source), LUMICE_OK);
+    EXPECT_EQ(curve.nodes.size(), static_cast<size_t>(source.node_count));
+    EXPECT_EQ(curve.coverage.closed, source.coverage.closed);
+  }
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(0, 0, &manifold), LUMICE_OK);
+  ASSERT_EQ(vm::TracePhysicalClass(ensemble, Shape(), { 3, 5 }, 1, kN, sun, manifold, curves), LUMICE_OK);
+  EXPECT_TRUE(curves.point_query_required);
+  EXPECT_TRUE(curves.curves.empty());
+  EXPECT_EQ(curves.members.size(), 6u);
+}
+
+TEST(AnalyzeViewModel, ProfileAndChromaticSummariesRetainTheExistingColumnApexAnchors) {
+  // Numerical oracle: AnalyzeCapi.CausticCurveProfileChromaticAndBorrowOwnership,
+  // ultimately CurveProfile.GoalOneColumnApexCliffAndLowitzBranchAnchors. No RNG.
+  auto path = MakePath();
+  auto red = MakePath(1.307);
+  auto blue = MakePath(1.317);
+  const LUMICE_AnalyzeAxisLaw law{ { 1, 0, 360 }, { 1, 0, 180 }, { 1, 0, 360 } };
+  LUMICE_AnalyzeDensity* raw_density = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&law, &raw_density), LUMICE_OK);
+  Density density(raw_density);
+  const double sun[]{ std::cos(20 * kPi / 180), 0, std::sin(20 * kPi / 180) };
+  LUMICE_AnalyzeManifold manifold{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &manifold), LUMICE_OK);
+  vm::CurveSet curves;
+  ASSERT_EQ(vm::TracePhysicalClass(Ensemble(), Shape(), { 3, 5 }, 0, kN, sun, manifold, curves), LUMICE_OK);
+  int chosen_curve = -1, chosen_node = -1;
+  double best_azimuth = std::numeric_limits<double>::infinity();
+  for (int ci = 0; ci < static_cast<int>(curves.curves.size()); ++ci) {
+    const auto& curve = curves.curves[ci];
+    for (int ni = 0; ni < static_cast<int>(curve.nodes.size()); ++ni) {
+      const auto& node = curve.nodes[ni];
+      const double azimuth = std::abs(std::atan2(node.sky[1], node.sky[0]));
+      if (azimuth < best_azimuth &&
+          std::abs(std::asin(node.sky[2]) - (20 * kPi / 180 + 2 * std::asin(kN / 2) - kPi / 3)) < 0.02 * kPi / 180) {
+        chosen_curve = ci;
+        chosen_node = ni;
+        best_azimuth = azimuth;
+      }
+    }
+  }
+  ASSERT_GE(chosen_curve, 0);
+  ASSERT_GE(chosen_node, 0);
+  ASSERT_LT(best_azimuth, kPi / 180);
+  std::vector<vm::ProfileSummary> summaries;
+  LUMICE_AnalyzeCoverage coverage{};
+  ASSERT_EQ(vm::ProfileCurve(curves, chosen_curve, path.get(), density.get(), manifold, sun, { red.get(), blue.get() },
+                             summaries, coverage),
+            LUMICE_OK);
+  ASSERT_EQ(summaries.size(), curves.curves[chosen_curve].nodes.size());
+  const auto& summary = summaries[chosen_node];
+  EXPECT_TRUE(summary.context_valid);
+  EXPECT_NEAR(summary.rho.value, 1, 2e-12);
+  EXPECT_NEAR(summary.log_rho.value, 0, 2e-12);
+  ASSERT_EQ(summary.wavelengths.size(), 2u);
+  EXPECT_DOUBLE_EQ(summary.wavelengths[0].refractive_index, 1.307);
+  EXPECT_DOUBLE_EQ(summary.wavelengths[1].refractive_index, 1.317);
+  ASSERT_EQ(summary.main.interfaces.size(), 2u);
+  EXPECT_NEAR(summary.main.transmission, summary.main.interfaces[0].factor * summary.main.interfaces[1].factor, 2e-12);
+  EXPECT_NEAR(summary.geometry.fold_concentration * summary.geometry.sigma1 *
+                  std::sqrt(std::abs(summary.geometry.lateral_beta)),
+              1, 2e-12);
+  EXPECT_NE(summary.text.find("free Euler dq, not Haar"), std::string::npos);
+  EXPECT_NE(summary.text.find("n=1.307"), std::string::npos);
+  EXPECT_NE(summary.text.find("n=1.317"), std::string::npos);
+  const auto& node = curves.curves[chosen_curve].nodes[chosen_node];
+  LUMICE_AnalyzeChromaticShift shift{};
+  ASSERT_EQ(LUMICE_AnalyzeComputeChromaticShift(red.get(), blue.get(), LUMICE_ANALYZE_CAUSTIC_2D, &manifold, sun, &node,
+                                                -1, nullptr, &shift),
+            LUMICE_OK);
+  const auto chromatic = vm::SummarizeChromatic(shift, -1);
+  ASSERT_TRUE(chromatic.separation_deg.has_value());
+  EXPECT_GT(*chromatic.separation_deg, 0.005 * 180 / kPi);
+  EXPECT_NEAR(std::asin(shift.red.node.sky[2]), 20 * kPi / 180 + 2 * std::asin(1.307 / 2) - kPi / 3, 2e-5);
+  EXPECT_NEAR(std::asin(shift.blue.node.sky[2]), 20 * kPi / 180 + 2 * std::asin(1.317 / 2) - kPi / 3, 2e-5);
+  EXPECT_NE(chromatic.text.find("position dispersion"), std::string::npos);
+  EXPECT_NE(chromatic.text.find("not global discovery"), std::string::npos);
+  shift.available = 0;
+  shift.blue.status = 3;  // Header's optical refusal; summary does not turn it into zero width.
+  const auto tir = vm::SummarizeChromatic(shift, 1);
+  EXPECT_FALSE(tir.separation_deg.has_value());
+  EXPECT_NE(tir.text.find("TIR onset"), std::string::npos);
+  EXPECT_NE(tir.text.find("blue status 3"), std::string::npos);
+}
+
+TEST(AnalyzeViewModel, BlurSummaryUsesDegreesAndDoesNotInventAnUnavailableProjection) {
+  // Existing reflection closed form from AnalyzeCapi.SkyBlurReflectionClosedFormAndRefusalFlags.
+  // EulerPose(0.7,0.4,0.2) below is a literal row-major matrix construction, not an internal include.
+  const auto pose = Pose(0.7, 0.4, 0.2);
+  LUMICE_AnalyzeNode node{};
+  std::copy_n(pose.data(), 9, node.pose);
+  node.param[0] = 0.7;
+  node.param[1] = 0.4;
+  node.param[2] = 0.2;
+  node.tangent[0] = 1;
+  const double covariance[]{ 0.0001, 0, 0, 0, 0.0001, 0, 0, 0, 0.0001 };
+  const double sun[]{ 0, 0, 1 };
+  auto path = MakePath(kN, { 1 });
+  LUMICE_AnalyzeBlur blur{};
+  ASSERT_EQ(LUMICE_AnalyzeSkyBlur(path.get(), sun, pose.data(), covariance, &node, LUMICE_ANALYZE_FAMILY_1D, &blur),
+            LUMICE_OK);
+  auto summary = vm::SummarizeBlur(blur);
+  EXPECT_NEAR(summary.major_deg, 0.02 * 180 / kPi, 1e-12);
+  EXPECT_NEAR(summary.minor_deg, 0.02 * std::cos(0.4) * 180 / kPi, 1e-12);
+  ASSERT_TRUE(summary.perpendicular_deg.has_value());
+  ASSERT_TRUE(summary.parallel_deg.has_value());
+  EXPECT_NEAR(*summary.perpendicular_deg, 0.02 * 180 / kPi, 1e-12);
+  EXPECT_NEAR(*summary.parallel_deg, 0.02 * std::cos(0.4) * 180 / kPi, 1e-12);
+  EXPECT_NE(summary.text.find("1-sigma"), std::string::npos);
+  blur.projection_available = 0;
+  blur.azimuth_available = 0;
+  summary = vm::SummarizeBlur(blur);
+  EXPECT_FALSE(summary.perpendicular_deg.has_value());
+  EXPECT_FALSE(summary.azimuth_deg.has_value());
+  EXPECT_NE(summary.text.find("projection unavailable"), std::string::npos);
+}
+
+TEST(AnalyzeViewModel, LogDensityAndDiscreteTirStatesStayReadableWithoutInventingAColorDerivative) {
+  // Deep-tail anchor: CurveProfile.HonestyFlagsDeepTailGrazingAndInvalidInputs.
+  const LUMICE_AnalyzeAxisLaw law{ { 2, 0, 0.1f }, { 0, 0, 0 }, { 0, 0, 0 } };
+  LUMICE_AnalyzeDensity* raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&law, &raw), LUMICE_OK);
+  Density density(raw);
+  const auto pose = Pose(237.7 * kPi / 180, kPi / 2, 0);
+  LUMICE_AnalyzeProfileNode node{};
+  ASSERT_EQ(LUMICE_AnalyzeDensityEvaluate(density.get(), pose.data(), &node.rho, &node.log_rho), LUMICE_OK);
+  // The interface table is a presentation fixture using the published enum contract:
+  // red partial / blue total is not positional dispersion and is not dT/dlambda.
+  LUMICE_AnalyzeInterface red_interface{}, blue_interface{};
+  red_interface.tir = 1;
+  blue_interface.tir = 3;
+  red_interface.reached = blue_interface.reached = 1;
+  LUMICE_AnalyzeOptics wavelengths[2]{};
+  wavelengths[0].refractive_index = 1.307;
+  wavelengths[0].interfaces = &red_interface;
+  wavelengths[1].refractive_index = 1.317;
+  wavelengths[1].interfaces = &blue_interface;
+  wavelengths[0].interface_count = wavelengths[1].interface_count = 1;
+  node.wavelengths = wavelengths;
+  node.wavelength_count = 2;
+  node.log_rho.flags |= 32;  // Published quadrature-accuracy flag; must remain a visible qualifier.
+  node.geometry.status = 3;
+  const auto summary = vm::SummarizeProfile(node);
+  EXPECT_DOUBLE_EQ(summary.rho.value, 0);
+  EXPECT_TRUE(std::isfinite(summary.log_rho.value));
+  EXPECT_LT(summary.log_rho.value, -10000);
+  EXPECT_NE(summary.text.find("log(rho)="), std::string::npos);
+  ASSERT_EQ(summary.wavelengths.size(), 2u);
+  EXPECT_NE(summary.wavelengths[0].text.find("partial reflection"), std::string::npos);
+  EXPECT_NE(summary.wavelengths[1].text.find("total internal reflection"), std::string::npos);
+  EXPECT_NE(summary.text.find("Pose context unavailable"), std::string::npos);
+  EXPECT_NE(summary.text.find("quadrature accuracy"), std::string::npos);
+  EXPECT_NE(summary.text.find("geometry unavailable"), std::string::npos);
+}
+
+TEST(AnalyzeViewModel, CursorTransitionsUseOneSkyPointAndTheSelectedLiteralMemberAsFiberSeed) {
+  // Fixed positive-corridor pose: AnalyzeCapi.FiberHotSeedBudgetPreservesIncompleteBranches.
+  const double pose[]{ -0.0214067317528861,  -0.6662448270399101, -0.7454257724805471,
+                       -0.35598205366005387, 0.7018108832951394,  -0.6170399189359362,
+                       0.9342475738837273,   0.252149389313273,   -0.2521946790900098 };
+  const double sun[]{ std::cos(15 * kPi / 180), 0, std::sin(15 * kPi / 180) };
+  LUMICE_AnalyzeNode node{};
+  std::copy_n(pose, 9, node.pose);
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      node.u[i] += pose[3 * j + i] * sun[j];
+    }
+  }
+  auto path = MakePath();
+  LUMICE_AnalyzeExpansion expansion{};
+  ASSERT_EQ(LUMICE_AnalyzeExpandNode(path.get(), &node, &expansion), LUMICE_OK);
+  ASSERT_EQ(expansion.ray.status, 0);
+  ASSERT_EQ(expansion.direction_count, 3);
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      node.sky[i] -= pose[3 * i + j] * expansion.directions[2][j];
+    }
+  }
+  vm::CurveSet curves;
+  curves.members.push_back({ { 3, 5 }, {}, {} });
+  vm::Curve curve;
+  curve.nodes.push_back(node);
+  curves.curves.push_back(curve);
+  vm::AnalyzeViewModel model;
+  // Transition table: none -> arc -> sky-only -> arc -> none on adopt;
+  // invalid index is no-op; layer hide preserves selection; same skeleton is no-op.
+  model.Adopt(curves);
+  EXPECT_FALSE(model.Selection().sky.has_value());
+  ASSERT_TRUE(model.SelectArcNode(0, 0));
+  ASSERT_TRUE(model.Selection().sky.has_value());
+  EXPECT_DOUBLE_EQ((*model.Selection().sky)[0], node.sky[0]);
+  model.SetLayerVisible(vm::CurveLayer::kFamily, false);
+  EXPECT_FALSE(model.LayerVisible(vm::CurveLayer::kFamily));
+  EXPECT_TRUE(model.Selection().arc.has_value());
+  EXPECT_FALSE(model.SelectArcNode(1, 0));
+  EXPECT_TRUE(model.Selection().arc.has_value());
+  model.ChooseSkeleton(vm::Skeleton::kRandom);
+  EXPECT_TRUE(model.Selection().arc.has_value());
+  LUMICE_AnalyzeFiberOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeFiberDefaults(&options), LUMICE_OK);
+  options.sample_count = 128;
+  options.maximum_steps = 1;
+  vm::CurveSet fiber;
+  ASSERT_EQ(model.LinkSelectedFiber(Shape(), kN, sun, fiber, &options), LUMICE_OK);
+  ASSERT_EQ(fiber.members.size(), 1u);
+  ASSERT_TRUE(fiber.members[0].fiber_info.has_value());
+  EXPECT_EQ(fiber.members[0].fiber_info->hot_seed_admitted, 1);
+  EXPECT_EQ(fiber.members[0].faces, curves.members[0].faces);
+  ASSERT_FALSE(fiber.curves.empty());
+  EXPECT_EQ(fiber.curves[0].layer, vm::CurveLayer::kFiber);
+  EXPECT_TRUE(fiber.curves[0].fiber_branch.has_value());
+  // Incomplete coverage is carried into presentation, never relabelled as complete.
+  EXPECT_EQ(fiber.curves[0].coverage.budget_truncated, 1);
+  model.SelectSkyPoint({ 1, 0, 0 });
+  EXPECT_FALSE(model.Selection().arc.has_value());
+  EXPECT_EQ(model.LinkSelectedFiber(Shape(), kN, sun, fiber, &options), LUMICE_ERR_INVALID_VALUE);
+  ASSERT_TRUE(model.SelectArcNode(0, 0));
+  model.Adopt(curves);
+  EXPECT_FALSE(model.Selection().arc.has_value());
+  EXPECT_FALSE(model.Selection().sky.has_value());
+  EXPECT_FALSE(model.LayerVisible(vm::CurveLayer::kFamily));
+  ASSERT_TRUE(model.SelectArcNode(0, 0));
+  model.ChooseSkeleton(vm::Skeleton::kColumn);
+  EXPECT_TRUE(model.Curves().curves.empty());
+  EXPECT_FALSE(model.Selection().sky.has_value());
+  model.Adopt(curves);
+  ASSERT_TRUE(model.SelectArcNode(0, 0));
+  const LUMICE_AnalyzeAxisLaw random{ { 1, 0, 360 }, { 1, 0, 180 }, { 1, 0, 360 } };
+  model.SetRecommendation(random);
+  EXPECT_TRUE(model.Selection().arc.has_value());  // Explicit Column still owns the choice.
+  model.FollowRecommendation();
+  EXPECT_TRUE(model.Curves().curves.empty());
+  EXPECT_FALSE(model.Selection().sky.has_value());
+}
+}  // namespace

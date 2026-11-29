@@ -23,6 +23,7 @@ set(LUMICE_LAYER_ORDER
   engine
   raypath
   capi
+  presenter
 )
 
 set(LUMICE_LAYER_foundation_FILES
@@ -432,4 +433,11 @@ set(LUMICE_LAYER_capi_FILES
   server/c_api_internal.hpp
   util/raypath_analysis_display.hpp
   util/result_frame.hpp
+)
+
+# Standalone frontend interpretation, consuming capability headers only. Not part
+# of engine objects or the published analytic library.
+set(LUMICE_LAYER_presenter_FILES
+  presenter/analyze_viewmodel.cpp
+  presenter/analyze_viewmodel.hpp
 )
