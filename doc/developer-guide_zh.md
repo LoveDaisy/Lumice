@@ -23,15 +23,14 @@ Lumice 是 C++17 + CMake + Ninja 项目。常规开发机需要：
 ```bash
 ./scripts/build.sh -j release       # static CLI / library
 ./scripts/build.sh -gj release      # 再构建 GUI
-./scripts/build.sh -tj release      # 构建测试并运行 CTest correctness labels
-./scripts/build.sh -gtj release     # 再运行 gui_test；需要显示服务器
+./scripts/test.sh quick             # 构建并运行正确性测试（GUI 需要显示服务器）
 ./scripts/build.sh -bj release      # 再构建 benchmark
 ./scripts/build.sh -sj release      # shared libraries
 ```
 
 选项可组合：
 
-- `-t`、`-g`、`-b` 决定构建什么；
+- `-g`、`-b` 决定产品构建目标；test.sh 负责测试构建与运行；
 - 只有 `-s` 改变库 flavor（static → shared）；
 - `-k` 删除所选 flavor 的 CMake build/install 树，但保留 compiler output 与机器级 CPM cache；
 - `-x` 删除仓库内全部 `build/` 产物，但仍保留机器级 CPM cache。
@@ -155,10 +154,10 @@ CLI 产品输出走 stdout，诊断日志走 stderr。
 
 ## 6. 测试
 
-先构建测试，再按决策需要选择 scope：
+各 scope 自行增量构建测试；按决策需要选一种（headless 形态跳过 GUI 执行）：
 
 ```bash
-LUMICE_SKIP_GUI_TESTS=1 ./scripts/build.sh -gtj release
+LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick
 ./scripts/test.sh quick   # 验证刚做的改动
 ./scripts/test.sh full    # 更宽本地 sweep，含 GUI real-timing pool
 ./scripts/test.sh pr      # PR 前形态，含 shared-lib slow E2E

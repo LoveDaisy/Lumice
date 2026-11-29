@@ -934,8 +934,8 @@ legacy 的统计等价性由 slow-e2e parity harness 验证（`ds_corr ≥ 0.99`
 ### macOS
 
 ```bash
-# 构建（需要 -gt 生成 GUI 测试目标）
-./scripts/build.sh -gtj release
+# 构建测试目标并先运行正确性测试，再计时
+./scripts/test.sh quick
 
 # 仅运行性能测试（PERF 输出与服务器日志都在 stderr）
 ./build/Release/static/bin/gui_test --filter perf_test \

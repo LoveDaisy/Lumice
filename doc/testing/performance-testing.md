@@ -601,9 +601,9 @@ stops at the wall too (same verification shape as the gui leg's deployment above
 
 **Classifying the gui-real-timing pool.** The build is the leg's own tree of the gate clone
 (`build/cmake_build/static-gate-gui`, configure `BUILD_TEST=ON BUILD_GUI=ON`, build only the
-`gui_test` target); `scripts/build.sh` is not used, because its `-gt`/`-gtj` forms run the gui
-pools themselves and the leg must own the `gui_test` invocation it classifies. The pool filter is
-a byte-identical copy of `scripts/build.sh`'s real-timing literal — one of three gui filter
+`gui_test` target); neither product build.sh nor the broader test.sh scopes are used, because
+the leg must own the `gui_test` invocation it classifies. The pool filter is
+a byte-identical copy of `scripts/test.sh`'s real-timing literal — one of three gui filter
 literals that `check_policies.py`'s `gui-test-suite-args-sync` keeps in step. The first filter
 term (`perf_test`) is a category match, which is how the pool also carries the documented
 input-to-present delay contract (`maximum_frozen_map_input_to_present`,
@@ -1653,8 +1653,8 @@ Two scenarios:
 ### macOS
 
 ```bash
-# Build (needs -gt for GUI test target)
-./scripts/build.sh -gtj release
+# Build test targets and run correctness before timing
+./scripts/test.sh quick
 
 # Run perf tests only (PERF output and server logs both on stderr)
 ./build/Release/static/bin/gui_test --filter perf_test \

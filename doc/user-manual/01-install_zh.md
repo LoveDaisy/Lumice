@@ -31,13 +31,12 @@ Lumice 是一个使用 CMake 构建的 C++17 项目，环境需要：
 
 ```bash
 ./scripts/build.sh -gj release    # 连 GUI 一起构建（Dear ImGui + GLFW + OpenGL）
-./scripts/build.sh -tj release    # 构建 + 跑单元测试
-./scripts/build.sh -gtj release   # 构建 GUI + 跑单元测试与 GUI 测试（需要显示服务器）
-LUMICE_SKIP_GUI_TESTS=1 ./scripts/build.sh -gtj release   # 在无显示器的机器上跳过 GUI 测试
+./scripts/test.sh quick           # 构建 + 跑正确性测试（GUI 需要显示服务器）
+LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick   # 在无显示器的机器上跳过 GUI 测试
 ./scripts/build.sh -k release     # 清理本 flavor 的构建树后重新构建（保留 CPM 缓存）
 ```
 
-`-t` / `-g` / `-b` 决定*构建什么*（测试 / GUI 应用 / 基准）；只有带过 `-g` 的构建才会产出 GUI 二进制。`-s` 把库的 flavor 切到 shared（省略即 static），可与上述任意选项组合。
+`-g` / `-b` 决定产品构建目标（GUI 应用 / 基准）；test.sh 构建与运行测试；产品 GUI 构建使用 `-g`。`-s` 把库的 flavor 切到 shared（省略即 static），可与上述任意选项组合。
 
 Release 构建成功后，关键产物位置如下：
 

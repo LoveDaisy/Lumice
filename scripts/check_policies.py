@@ -71,7 +71,7 @@ Checks:
      default slot reads as a valid empty crystal all the way to the GPU.
   11. gui-test-suite-args-sync — scripts/regen_gui_test_refs.py's SUITE_FILTER_EXPR
      must match the gui_test correctness-pool `--filter` invocation in
-     scripts/build.sh. The two are independent hand-maintained copies (bash vs.
+     scripts/test.sh. The two are independent hand-maintained copies (bash vs.
      Python, so they cannot share a single literal) of the same exclusion list;
      letting them drift silently recalibrates GUI visual-regression thresholds
      under a condition CI no longer actually asserts under — this exact class of
@@ -1256,14 +1256,14 @@ def check_no_default_constructed_crystal_slots() -> list[Violation]:
     return out
 
 
-BUILD_SH = REPO_ROOT / "scripts" / "build.sh"
+TEST_SH = REPO_ROOT / "scripts" / "test.sh"
 REGEN_GUI_TEST_REFS_PY = REPO_ROOT / "scripts" / "regen_gui_test_refs.py"
 GATE_PY = REPO_ROOT / "scripts" / "local_throughput_gate.py"
 
-_BUILD_SH_CORRECTNESS_FILTER = re.compile(r'GUI_TEST_BIN"\s+--fixed-dt\s+--filter\s+"([^"]+)"')
+_TEST_SH_CORRECTNESS_FILTER = re.compile(r'GUI_TEST_BIN"\s+--fixed-dt\s+--filter\s+"([^"]+)"')
 # The real-timing invocation has no --fixed-dt between the binary and --filter, so
 # this pattern matches that line and cannot match the correctness-pool one.
-_BUILD_SH_REALTIME_FILTER = re.compile(r'GUI_TEST_BIN"\s+--filter\s+"([^"]+)"')
+_TEST_SH_REALTIME_FILTER = re.compile(r'GUI_TEST_BIN"\s+--filter\s+"([^"]+)"')
 _GATE_REALTIME_FILTER = re.compile(r'GUI_REALTIMING_FILTER\s*=\s*\(\s*((?:"[^"]*"\s*)+)\)', re.DOTALL)
 # Matches SUITE_FILTER_EXPR's value however it is broken across adjacent string-literal lines
 # (Python concatenates those at parse time); DOTALL lets the group span the newline between them.
@@ -1279,24 +1279,24 @@ def check_gui_test_suite_args_sync() -> list[Violation]:
     check_policies.py check along with this one — see git history for the exec_module attempt
     this replaced."""
     out: list[Violation] = []
-    if not BUILD_SH.exists() or not REGEN_GUI_TEST_REFS_PY.exists():
+    if not TEST_SH.exists() or not REGEN_GUI_TEST_REFS_PY.exists():
         return out
 
-    build_sh_text = BUILD_SH.read_text(encoding="utf-8")
-    m = _BUILD_SH_CORRECTNESS_FILTER.search(build_sh_text)
+    test_sh_text = TEST_SH.read_text(encoding="utf-8")
+    m = _TEST_SH_CORRECTNESS_FILTER.search(test_sh_text)
     if not m:
         out.append(
             Violation(
-                BUILD_SH,
+                TEST_SH,
                 1,
                 "gui-test-suite-args-sync",
                 "could not locate the gui_test correctness-pool `--filter` invocation "
                 "(expected `\"$GUI_TEST_BIN\" --fixed-dt --filter \"...\"`); update this "
-                "check's pattern alongside any build.sh restructuring.",
+                "check's pattern alongside any test.sh restructuring.",
             )
         )
         return out
-    build_sh_filter = m.group(1)
+    test_sh_filter = m.group(1)
 
     regen_text = REGEN_GUI_TEST_REFS_PY.read_text(encoding="utf-8")
     m2 = _REGEN_SUITE_FILTER_EXPR.search(regen_text)
@@ -1315,35 +1315,35 @@ def check_gui_test_suite_args_sync() -> list[Violation]:
     regen_filter = "".join(_QUOTED_STRING.findall(m2.group(1)))
     lineno = regen_text.count("\n", 0, m2.start()) + 1
 
-    if build_sh_filter != regen_filter:
+    if test_sh_filter != regen_filter:
         out.append(
             Violation(
                 REGEN_GUI_TEST_REFS_PY,
                 lineno,
                 "gui-test-suite-args-sync",
                 f"SUITE_FILTER_EXPR ({regen_filter!r}) no longer matches "
-                f"scripts/build.sh's gui_test correctness-pool `--filter` "
-                f"({build_sh_filter!r}); update SUITE_FILTER_EXPR so reference calibration "
+                f"scripts/test.sh's gui_test correctness-pool `--filter` "
+                f"({test_sh_filter!r}); update SUITE_FILTER_EXPR so reference calibration "
                 "keeps running under the same condition CI actually asserts under.",
             )
         )
 
-    # Third literal of the same family: build.sh's real-timing pool filter and the
+    # Third literal of the same family: test.sh's real-timing pool filter and the
     # throughput gate's GUI_REALTIMING_FILTER must stay byte-identical, or the gate
     # nightly measures a different pool than the one the build/CI contract names.
     if not GATE_PY.exists():
         return out
     gate_text = GATE_PY.read_text(encoding="utf-8")
-    m3 = _BUILD_SH_REALTIME_FILTER.search(build_sh_text)
+    m3 = _TEST_SH_REALTIME_FILTER.search(test_sh_text)
     if not m3:
         out.append(
             Violation(
-                BUILD_SH,
+                TEST_SH,
                 1,
                 "gui-test-suite-args-sync",
                 "could not locate the gui_test real-timing-pool `--filter` invocation "
                 "(expected `\"$GUI_TEST_BIN\" --filter \"...\"` without --fixed-dt); update this "
-                "check's pattern alongside any build.sh restructuring.",
+                "check's pattern alongside any test.sh restructuring.",
             )
         )
         return out
@@ -1368,9 +1368,9 @@ def check_gui_test_suite_args_sync() -> list[Violation]:
                 gate_text.count("\n", 0, m4.start()) + 1,
                 "gui-test-suite-args-sync",
                 f"GUI_REALTIMING_FILTER ({gate_filter!r}) no longer matches "
-                f"scripts/build.sh's gui_test real-timing-pool `--filter` "
+                f"scripts/test.sh's gui_test real-timing-pool `--filter` "
                 f"({m3.group(1)!r}); the throughput gate must drive the same pool "
-                "build.sh names — update the copy that is out of date.",
+                "test.sh names — update the copy that is out of date.",
             )
         )
     return out

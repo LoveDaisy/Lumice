@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] Tests pass (`./scripts/build.sh -tj release`)
+- [ ] Tests pass (`./scripts/test.sh quick`)
 - [ ] Code formatted (`./scripts/format.sh`)
 - [ ] Policy checks pass (`python3 scripts/check_policies.py`) — also enforced by the CI `policy` job
 - [ ] Documentation updated (if applicable)

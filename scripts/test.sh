@@ -19,21 +19,14 @@
 #     invocation is enough to judge the outcome.
 #  2. Layers do not fail fast: a failing layer does not stop the ones after it.
 #     Fail-fast would recreate the same problem from the other side ("run it
-#     again to find out whether the rest is broken too"). The single exception is
-#     the slow e2e layer, which is skipped — with the cause spelled out in the
-#     summary — when the shared library it loads could not be built.
+#     again to find out whether the rest is broken too"). Build/install failure
+#     instead refuses execution of inherited binaries. The slow e2e layer is
+#     skipped — with the cause spelled out in the summary — when the shared
+#     library it loads could not be built.
 #
-# Style note: build.sh takes combinable flags (`-tgj release`) because its
-# options compose. test.sh takes one subcommand because the three scopes are
-# mutually exclusive nested supersets, not switches you mix.
-#
-# This script runs tests; it does not build the static flavor. `quick`/`full`
-# expect `./scripts/build.sh -tgj <type>` to have been run already, and say so
-# when it has not. `pr` is the one scope that may build, and only the shared
-# flavor, because the slow e2e layer loads liblumice_testapi (the test-only
-# superset of liblumice, see test/e2e/capi_runner.py) through ctypes. `inner`
-# builds too, but through plain `cmake --build` — see run_inner below for why
-# build.sh must not be re-entered there.
+# Product compilation belongs to build.sh; test compilation and execution belong
+# here. Cold static trees default to Release; warm trees keep their build type
+# and unrelated cache settings. Tests are built incrementally before execution.
 
 set -u
 set -o pipefail
@@ -67,12 +60,15 @@ usage() {
   echo "  LUMICE_WIN_QUICK_HOST / _WS: SSH alias / dedicated workspace (see machines.md)."
   echo "  LUMICE_WIN_QUICK_LOCK_WAIT:  bounded lock queue in seconds (default 600)."
   echo "  LUMICE_WIN_QUICK_TIMEOUT:    remote build/test deadline in seconds (default 3600)."
-  echo "  LUMICE_SKIP_GUI_TESTS / CI:  skip the gui_test layers (as build.sh does)."
+  echo "  LUMICE_SKIP_GUI_TESTS / CI:  skip the gui_test layers (still build tests)."
   echo "  LUMICE_LIB:                  absolute path to liblumice_testapi; when set, the"
   echo "                               pr scope trusts it and never rebuilds."
   echo ""
-  echo "Builds the static flavor? quick/full: no — run ./scripts/build.sh -tgj <type> first."
-  echo "pr: only the shared flavor. inner: yes, incrementally, via cmake --build."
+  echo "quick/full/pr configure and incrementally build static test targets before running."
+  echo "Cold trees default to Release; existing static trees retain their build type."
+  echo "inner builds when its derived layers need binaries; docs-only remains build-free."
+  echo "pr also ensures the shared flavor is fresh for slow e2e."
+  echo "Real-timing on a busy developer machine is best-effort, not a timing calibration."
 }
 
 die() {
@@ -231,13 +227,11 @@ STATIC_CACHE="build/cmake_build/static/CMakeCache.txt"
 QUICK_CTEST_LABELS="unit-correctness|composition-correctness|parity|golden-analytic"
 
 detect_build_type() {
-  [[ -f ${STATIC_CACHE} ]] || die "${STATIC_CACHE} not found — build the static flavor first: ./scripts/build.sh -tgj release"
-  # Original case is what the artifact paths use (build/<BUILD_TYPE>/<flavor>/...,
-  # matching build.sh's GUI_TEST_BIN); the lowercase form exists only to be
-  # passed back to build.sh as its positional argument. Kept as two variables on
-  # purpose so neither use silently borrows the other's casing.
-  BUILD_TYPE=$(sed -n 's/^CMAKE_BUILD_TYPE:[^=]*=//p' "${STATIC_CACHE}" | head -1)
-  [[ -n ${BUILD_TYPE} ]] || die "CMAKE_BUILD_TYPE missing from ${STATIC_CACHE} — reconfigure with ./scripts/build.sh -tgj release"
+  BUILD_TYPE=Release
+  if [[ -f ${STATIC_CACHE} ]]; then
+    BUILD_TYPE=$(sed -n 's/^CMAKE_BUILD_TYPE:[^=]*=//p' "${STATIC_CACHE}" | head -1)
+    [[ -n ${BUILD_TYPE} ]] || die "CMAKE_BUILD_TYPE missing from ${STATIC_CACHE} — reconfigure the static tree with ./scripts/build.sh -gj release"
+  fi
   BUILD_TYPE_LOWER=$(printf '%s' "${BUILD_TYPE}" | tr '[:upper:]' '[:lower:]')
 }
 
@@ -304,52 +298,11 @@ ${roots}"
 # gui_test pools
 # ---------------------------------------------------------------------------
 
-# The two filter expressions are read out of build.sh rather than copied here: a
-# copy is a second source of truth that goes stale silently, and a stale filter
-# turns into either a skipped test or a real-timing test starved by --fixed-dt.
-# Anchored on `GUI_TEST_BIN"` — the same anchor check_policies.py's
-# gui-test-suite-args-sync rule uses, and one that cannot match the prose in
-# build.sh's comments. The two invocations are structurally exclusive (only the
-# correctness one carries --fixed-dt), so neither pattern depends on line order.
-extract_gui_filter() { # fixed|real
-  local pattern lines value count
-  case "$1" in
-    fixed) pattern='GUI_TEST_BIN"[[:space:]]+--fixed-dt[[:space:]]+--filter[[:space:]]+"' ;;
-    real)  pattern='GUI_TEST_BIN"[[:space:]]+--filter[[:space:]]+"' ;;
-    *)     die "extract_gui_filter: unknown pool '$1'" ;;
-  esac
-  lines=$(grep -E "${pattern}" scripts/build.sh)
-  count=$(printf '%s\n' "${lines}" | grep -c . )
-  [[ ${count} -eq 1 ]] || die "gui filter extraction ($1): expected exactly 1 match in scripts/build.sh, got ${count}:
-${lines}"
-  value=$(printf '%s\n' "${lines}" | sed -n 's/.*--filter[[:space:]]*"\([^"]*\)".*/\1/p')
-  [[ -n ${value} ]] || die "gui filter extraction ($1): matched a line but read an empty filter: ${lines}"
-  printf '%s' "${value}"
-}
-
+# These two invocation literals below own the pool selections. The policy gate
+# checks the reference-regeneration and throughput copies against them.
 GUI_TEST_BIN=""
-GUI_FILTER_FIXED=""
-GUI_FILTER_REAL=""
-
-# Both filters are extracted before any layer runs, not lazily inside the gui
-# layer: extraction failure is fatal, and a fatal error raised in the third layer
-# throws away the ctest and e2e minutes already spent and prints no summary —
-# which is the "run it again to find out what happened" behaviour this script
-# exists to remove. Cheap enough to do unconditionally-when-needed: two greps.
-preflight_gui_filters() {
-  GUI_FILTER_FIXED=$(extract_gui_filter fixed) || exit $?
-  GUI_FILTER_REAL=$(extract_gui_filter real) || exit $?
-  # The two pools partition the suite; identical expressions would mean one pool
-  # is running under the other's timing mode, which no amount of green output
-  # would reveal.
-  [[ ${GUI_FILTER_FIXED} != "${GUI_FILTER_REAL}" ]] \
-    || die "gui filter extraction: both pools in scripts/build.sh read the same filter (${GUI_FILTER_FIXED})"
-}
 
 gui_skip_reason() {
-  # build.sh documents both knobs ("Set CI=1 or LUMICE_SKIP_GUI_TESTS=1 to skip
-  # gui_test"); honouring only one of them would make the same environment mean
-  # two different things depending on which script you ran.
   if [[ -n ${LUMICE_SKIP_GUI_TESTS:-} ]]; then
     echo "LUMICE_SKIP_GUI_TESTS set"
   elif [[ -n ${CI:-} ]]; then
@@ -366,14 +319,14 @@ run_gui_layer() { # name fixed|real
   fi
   GUI_TEST_BIN="build/${BUILD_TYPE}/static/bin/gui_test"
   if [[ ! -x ${GUI_TEST_BIN} ]]; then
-    record_layer "${name}" FAIL 0 "${GUI_TEST_BIN} not found — build it with ./scripts/build.sh -tgj ${BUILD_TYPE_LOWER}"
+    record_layer "${name}" FAIL 0 "${GUI_TEST_BIN} not found after test-target build — inspect the build layer"
     printf '\n========== [FAIL] %s: %s not found ==========\n' "${name}" "${GUI_TEST_BIN}"
     return 1
   fi
   if [[ ${pool} == fixed ]]; then
-    run_layer "${name}" "${GUI_TEST_BIN}" --fixed-dt --filter "${GUI_FILTER_FIXED}" --no-user-config
+    run_layer "${name}" "$GUI_TEST_BIN" --fixed-dt --filter "-perf_test,-revert_repushes_server_display_state,-zorder_priority_persists_across_rerun,-gpu_color_class_overflow,-run_after_analysis_renders_gpu,-survey_overview_shows_dispersion_and_profile,-map_region_shows_the_class_map_and_takes_the_pick,-point_inspector_shows_the_point_fiber_and_the_path,-refined_payload_sample_follows_curve_globe_and_trace,-analyze_full_chain_one_session,-internal_reflection_trace_from_the_real_consumer,-refused_class_names_the_refusal_and_keeps_the_witness,-refused_class_blockades_nothing,-narrow_column_clipped_rows_keep_their_entities,-analyze_result_carries_across_scale_tiers,-profile_rows_highlight_and_draw_on_the_map,-support_edge_layers_share_one_stroke_and_gate_independently,-inner_edge_object_selects_from_text_and_arc" --no-user-config
   else
-    run_layer "${name}" "${GUI_TEST_BIN}" --filter "${GUI_FILTER_REAL}" --no-user-config
+    run_layer "${name}" "$GUI_TEST_BIN" --filter "perf_test,revert_repushes_server_display_state,zorder_priority_persists_across_rerun,gpu_color_class_overflow,run_after_analysis_renders_gpu,survey_overview_shows_dispersion_and_profile,verdict_anchor_hover_and_toggle_on_the_map,support_edge_layers_share_one_stroke_and_gate_independently,map_region_shows_the_class_map_and_takes_the_pick,point_inspector_shows_the_point_fiber_and_the_path,refined_payload_sample_follows_curve_globe_and_trace,analyze_full_chain_one_session,internal_reflection_trace_from_the_real_consumer,refused_class_names_the_refusal_and_keeps_the_witness,refused_class_blockades_nothing,narrow_column_clipped_rows_keep_their_entities,analyze_result_carries_across_scale_tiers,profile_rows_highlight_and_draw_on_the_map,inner_edge_object_selects_from_text_and_arc" --no-user-config
   fi
 }
 
@@ -381,16 +334,29 @@ run_gui_layer() { # name fixed|real
 # Layers
 # ---------------------------------------------------------------------------
 
+build_static_tests() {
+  if [[ ! -f ${STATIC_CACHE} ]] \
+      || ! grep -q '^BUILD_TEST:[^=]*=ON' "${STATIC_CACHE}" \
+      || ! grep -q '^BUILD_GUI:[^=]*=ON' "${STATIC_CACHE}"; then
+    run_layer configure cmake -S . -B build/cmake_build/static -G Ninja \
+      -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" -DBUILD_TEST=ON -DBUILD_GUI=ON \
+      -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX="${ROOT_DIR}/build/cmake_install/static" \
+      || return $?
+  fi
+  # Lumice/GUI are the static install dependencies: e2e's loader prefers the
+  # install tree, so compiling tests alone would leave a stale CLI there.
+  run_layer build cmake --build build/cmake_build/static --parallel --target \
+    Lumice LumiceGUI unit_correctness_test capi_header_self_containment_test \
+    parity_test golden_analytic_test gui_unit_test composition_correctness_test gui_test \
+    || return $?
+  run_layer install cmake --install build/cmake_build/static
+}
+
 layer_ctest() {
   # --test-dir instead of cd/pushd: the layer must not leave test.sh in a
   # different working directory than the one the next layer's paths assume.
   run_layer ctest ctest --test-dir build/cmake_build/static \
     -L "${QUICK_CTEST_LABELS}" --output-on-failure
-  local rc=$?
-  if [[ ${rc} -ne 0 ]] && ! grep -q '^BUILD_TEST:[^=]*=ON' "${STATIC_CACHE}"; then
-    annotate_last_layer "static tree has BUILD_TEST=OFF — rebuild with ./scripts/build.sh -tgj ${BUILD_TYPE_LOWER}"
-  fi
-  return ${rc}
 }
 
 layer_fast_e2e() {
@@ -518,25 +484,13 @@ run_inner() {
 
   if [[ $(plan_field "${plan}" build_needed) == True ]]; then
     detect_build_type
-    # Hoisted from layer_ctest's post-failure annotation: the compiled layers
-    # need a BUILD_TEST=ON static tree, and failing here costs seconds instead
-    # of surfacing after the build layer has already spent minutes.
-    grep -q '^BUILD_TEST:[^=]*=ON' "${STATIC_CACHE}" \
-      || die "static tree has BUILD_TEST=OFF — configure with ./scripts/build.sh -gtj ${BUILD_TYPE_LOWER}, and keep -gtj standing for the task's duration (see below)"
-    if has_inner_layer gui-correctness && [[ -z $(gui_skip_reason) ]]; then
-      grep -q '^BUILD_GUI:[^=]*=ON' "${STATIC_CACHE}" \
-        || die "the gui face needs BUILD_GUI=ON — configure with ./scripts/build.sh -gtj ${BUILD_TYPE_LOWER}"
+    # Never re-enter the product builder: it deliberately disables test targets.
+    # A failed build refuses execution rather than running inherited binaries.
+    if ! build_static_tests; then
+      rm -f "${plan}"
+      print_summary inner
+      return 1
     fi
-    if [[ -z $(gui_skip_reason) ]] && has_inner_layer gui-correctness; then
-      preflight_gui_filters
-    fi
-    # Plain `cmake --build`, NOT build.sh: build.sh passes -DBUILD_TEST=... back
-    # unconditionally (OFF unless -t/-g), so a flagless build.sh call on the hot
-    # -gtj tree would reconfigure the cache and tear the test targets out — the
-    # flavor-switching tax inner exists to avoid. `cmake --build` touches no
-    # cache flags; a CMakeLists change makes ninja reconfigure with the standing
-    # flags on its own.
-    run_layer build cmake --build build/cmake_build/static
   fi
 
   # The build may have regenerated CTest registrations; refuse a coverage
@@ -613,8 +567,7 @@ layer_slow_e2e_cmd() {
 # ---------------------------------------------------------------------------
 
 # Read — not copied — out of test/e2e/capi_runner.py, because that is the code
-# which actually loads the library, and the same reasoning applies here as in
-# extract_gui_filter above: a copy is a second source of truth that goes stale
+# which actually loads the library: a copy is a second source of truth that goes stale
 # silently. A stale copy fails in the worst direction, deciding "missing" or
 # "fresh" by looking somewhere the slow e2e layer never loads from, and
 # reporting success either way. BUILD_TYPE is ours to supply: the shell knows
@@ -633,8 +586,8 @@ for p in lib_candidates(Path("."), sys.argv[1]):
     print(p)
 ' "${BUILD_TYPE}") || die "shared-lib candidates: could not read test/e2e/capi_runner.py::lib_candidates via python3 — the pr scope cannot tell which library the slow e2e layer would load"
   [[ -n ${out} ]] || die "shared-lib candidates: capi_runner.py::lib_candidates returned nothing"
-  # Shape check, in the same fail-loud spirit as extract_gui_filter's count
-  # check: it cannot prove the list is right (nothing here can — that is the
+  # Shape check, in the same fail-loud spirit as the policy gate's filter
+  # extraction: it cannot prove the list is right (nothing here can — that is the
   # point of reading it from the loader), but it does catch a refactor that
   # leaves the function importable while returning something that is no longer
   # a list of library paths.
@@ -786,10 +739,7 @@ fi
 
 detect_build_type
 check_pytest_addopts
-if [[ -z $(gui_skip_reason) ]]; then
-  preflight_gui_filters
-fi
-# Same reasoning as preflight_gui_filters: resolved before any layer runs, so a
+# Resolve before any layer runs, so a
 # read failure costs nothing already spent. Only the pr scope consults it.
 if [[ ${SCOPE} == pr ]]; then
   preflight_pytest_slow_pools
@@ -799,6 +749,11 @@ fi
 printf 'test.sh: scope=%s  build_type=%s  flavor=static\n' "${SCOPE}" "${BUILD_TYPE}"
 
 start_win_leg
+if ! build_static_tests; then
+  finish_win_leg
+  print_summary "${SCOPE}"
+  exit 1
+fi
 layer_ctest
 layer_fast_e2e
 run_gui_layer gui-correctness fixed

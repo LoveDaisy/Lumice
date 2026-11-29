@@ -1,6 +1,6 @@
 """Exercise test.sh's slow pools with real pytest collection, not a copied splitter.
 
-Only ctest and shared-library availability are stubbed. The pytest shim records
+Only native build/ctest and shared-library availability are stubbed. The pytest shim records
 argv before removing xdist (not installed in the policy job) and collecting tiny
 real cases instead of running simulations. Configured roots bypass --ignore;
 the positive control pins that mechanism alongside the fixed entrypoint.
@@ -48,6 +48,7 @@ def tree(tmp_path: Path):
     _write(tmp_path / "test/e2e/__init__.py", "")
     _write(tmp_path / "liblumice_testapi.so", "")
     bin_dir = tmp_path / "bin"
+    _write(bin_dir / "cmake", "#!/bin/sh\nexit 0\n")
     _write(bin_dir / "ctest", "#!/bin/sh\nexit 0\n")
     # Pin python3 to the interpreter providing pytest and its TOML dependencies.
     _write(bin_dir / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')

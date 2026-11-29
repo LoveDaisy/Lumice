@@ -714,7 +714,7 @@ kCancelled+latch、变更选择清 latch 再答（经滚动选行——折叠行
 助手由此而来）；Cancel point 在排队态撤销（排在前一 survey 之后，窗口确定）且 survey 面不被
 株连）、`document_open_clears_every_analyze_face`（文档切换——open 路径的 deserialize 机制——
 清全部面与意图，executor 闲置；查询在飞时的撤回尾段是协作式期限形状，不属本腿主张）。池归属
-（与 `scripts/build.sh` 两 filter 一致）：real-timing 四条（chain pair + C17 pair——前者排
+（与 `scripts/test.sh` 两 filter 一致）：real-timing 四条（chain pair + C17 pair——前者排
 per-face 队列、后者 survey 尾段负载敏感（有界墙钟类：15 s 期限收敛后 ≈ 期限+余量，负载重时
 具名截断），池实测 13/13），fixed-dt 七条（rekey、
 new、identity、scene_edit、cancel_survey、cancel_point、document_open，池实测 548/548）。

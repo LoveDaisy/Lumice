@@ -1324,7 +1324,7 @@ reproducible by hand. Each scene renders into its own subdirectory of the suite'
 directory, because the CLI names its output after the renderer id in the config
 (`src/main.cpp` `FormatImagePath`) and two scenes would otherwise collide on one filename.
 
-**Cadence.** Same as the rest of `gui_test`: `scripts/build.sh`'s correctness pool selects by a
+**Cadence.** Same as the rest of `gui_test`: `scripts/test.sh`'s correctness pool selects by a
 NEGATIVE filter, so a new category is included by default and `./scripts/test.sh {quick,full,pr}`
 runs it. CI is the exception and the trap — the one leg that runs `gui_test` passes a hand-picked
 POSITIVE filter naming two reference groups, so no CI job executes this layer today. Do not read a
@@ -1665,6 +1665,30 @@ cost distribution and states the tail it did not look at:
 
 ### §7.1 What each scope costs
 
+**Build/test boundary (2026-11-29).** `build.sh` builds products only (`-g` for the GUI,
+`-b` for benchmarks); it disables test targets and never runs CTest or either GUI pool.
+`test.sh quick/full/pr` owns static test configuration, incremental compilation and execution.
+A cold static tree defaults to Release; a warm tree keeps its build type and unrelated cache
+options. The script enables `BUILD_TEST=ON` and `BUILD_GUI=ON` when needed, builds explicit
+native test targets and the CLI/GUI installation dependencies through plain `cmake --build`,
+then refreshes the static install tree before running tests. This prevents the E2E loader from
+finding an old installed CLI after only test binaries were rebuilt. A configure/build/install
+failure returns a failed summary without executing inherited binaries. `inner` uses the same
+build path only when its diff-derived layers need compiled artifacts; docs-only stays build-free.
+The former build/test flag combinations no longer define an uncalibrated implicit test gate.
+The dated measurements below predate this ownership change; their scope timers excluded static
+compilation, whereas a current invocation reports configure/build/install as layers too.
+
+**Real-timing is not a developer-machine wall-clock calibration.** The real-timing pool still
+belongs to full/pr, never quick. It needs real scheduling intervals for poller progress, worker
+completion, GPU accumulation and canvas picks; fixed-dt would starve those mechanisms. On a busy
+developer machine a local run is **best-effort**: there is no guaranteed clean timing window.
+Its principal timing evidence comes from reference-machine execution and the relevant CI-shaped
+checks, not a local wall-clock measurement. This does not claim CI runs the whole pool: §7.0's
+placement table and the reference-machine throughput gate remain the execution authorities.
+Pool failure investigation is separate from the script-ownership migration; no case, filter,
+threshold or timing budget changes with it.
+
 **Local slow-pool contract.** Before any layer runs, `scripts/test.sh pr` reads
 `pyproject.toml`'s `testpaths` as TOML, requires exactly one `test/performance` root and
 at least one other root, then passes those other roots as separate positional arguments
@@ -1721,7 +1745,7 @@ pays the freshness check. These numbers supersede the older 627s `pr` sample, wh
 slow phase still included performance roots; they are not a controlled before/after
 speedup measurement, because the test set and fixtures also changed between samples.
 
-**Static build is outside the scope timer.** On this same run, a fresh-worktree
+**Historical static build was outside the scope timer.** On this same run, a fresh-worktree
 `./scripts/build.sh -gtj release` cost **349.74s**, including its own tests and installation,
 before `pr` started. Earlier isolated compile measurements on this machine were 167s cold,
 33s after touching one leaf `.cpp`, and 49s after touching `src/core/math.hpp` (63 translation
@@ -2047,7 +2071,7 @@ of defect the cheaper scope is *structurally* unable to report, not merely a set
 which injects a deterministic 1/60s frame delta. Six cases depend on real elapsed time: the two
 in the `perf_test` category (main-loop FPS and rays-per-second), an accumulation gated on a
 wall-clock deadline rather than a frame count, a background thread that only advances between real
-`ctx->Yield()` calls, and two more of the same shape. `scripts/build.sh` names them twice — once as
+`ctx->Yield()` calls, and two more of the same shape. `scripts/test.sh` names them twice — once as
 a negative filter (one category, four case names) for the correctness pool, once as the positive
 filter for the real-timing pool — which is the mechanical statement of what `quick` withholds.
 Under `--fixed-dt` those cases are not skipped; they are **starved**, and a starved assertion
@@ -2163,7 +2187,7 @@ not an inference: the single step that executes `gui_test` runs
 inside the `Ubuntu x86_64` leg — a positive filter naming two categories, and neither of the tag's
 own two (`export_parity`, `preview_export_parity`) is among them — and the three `E2E Slow` legs
 configure with `-DBUILD_TEST=OFF -DBUILD_GUI=OFF`, so they do not have the binary at all. Where it
-does run is a developer machine with a working GL context: `scripts/build.sh`'s correctness pool
+does run is a developer machine with a working GL context: `scripts/test.sh`'s correctness pool
 selects by a negative filter, so both categories are included by default and
 `./scripts/test.sh {quick,full,pr}` executes them. Read that as §7.2's last paragraph
 applied to one tag: **a green CI is not evidence about these fixtures.**
@@ -2669,16 +2693,13 @@ shards have exited. The heavy unit CTest registration uses `RUN_SERIAL` so anoth
 cannot compete with that interval. GUI real-timing and slow pytest performance pools remain
 separate as before.
 
-For the standing `-gtj release` tree, an edit followed by
-`cmake --build build/cmake_build/static` and `./scripts/test.sh quick` builds once and runs
-the quick layers once. `./scripts/build.sh -gtj release` still builds **and** runs CTest plus
-both GUI pools by default; calling quick immediately after it reruns CTest and the correctness
-pool, while quick does not include the GUI real-timing pool. This is an observed chain, not a
-hypothetical shortcut: a build, an extra same-label CTest call and then quick without an
-intervening edit ran the nine CTest registrations three times and the GUI correctness pool
-twice (2026-10-28 local execution record). The existing build-only command is sufficient;
-use it when quick is the intended acceptance run, but do not mistake build→quick for a
-replacement for `full` when real-timing coverage is required.
+An edit followed by `./scripts/test.sh quick` now incrementally builds the test targets,
+refreshes the install tree, and runs the quick layers once. No separate build command is
+required. Product `build.sh` never runs tests. The old duplicated chain is retained only as
+history: on 2026-10-28, a combined build/test call, an extra same-label CTest call and quick
+without an intervening edit ran the nine CTest registrations three times and the GUI correctness
+pool twice. Test ownership now has one entry, but quick still does not replace full when
+real-timing coverage is required.
 
 **Two guards stand between a filter and a green.** gtest exits 0 when a filter matches nothing,
 and so does ctest for a label that matches nothing — the silent-empty-selection shape is the one
@@ -2700,11 +2721,11 @@ coarse by
 design: a face can miss, and whatever it misses is caught by quick before anything merges. An
 inner `RESULT: PASS` means "the layers this diff's faces picked passed", not "the change is
 done" — every task still ends at a green `quick`, and §7.3's budget rule for that spend is
-unchanged. The build layer runs plain `cmake --build`, deliberately not `build.sh`: build.sh
-passes `-DBUILD_TEST` back unconditionally (OFF without `-t`/`-g`), so a flagless call on the
-hot `-gtj` tree would reconfigure the cache and tear the test targets out — the flavor-switching
-tax inner exists to avoid. Keep `-gtj` standing for the task's duration and neither inner nor
-the closing quick pays it.
+unchanged. The build layer runs plain `cmake --build`, deliberately not `build.sh`: the product
+builder explicitly sets `BUILD_TEST=OFF`. Test configuration and incremental test compilation
+belong to test.sh, so inner and the closing quick can reuse a warm test tree without re-entering
+the product builder. A source-layer derivation needs the configure-time layer map; an earlier
+product build or quick run supplies it.
 
 **What a face costs (dated sample, this machine).** 2026-10-23, commit `266fbaf0`, the
 development Mac (M2 Max, 12 cores — the machine bound to the Metal reference role in

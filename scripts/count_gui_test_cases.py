@@ -523,7 +523,7 @@ def _selfcheck_target(root: str, target: str, static_names: set[tuple[str, str]]
     if binary is None:
         print(
             f"selfcheck: {target} binary not found in build/ — build it with\n"
-            "  LUMICE_SKIP_GUI_TESTS=1 ./scripts/build.sh -gtj release",
+            "  LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick",
             file=sys.stderr,
         )
         return 2

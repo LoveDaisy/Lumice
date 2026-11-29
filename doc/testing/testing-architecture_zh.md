@@ -1350,12 +1350,12 @@ cmake/**）→ctest 四标签（多跑不少跑）；scripts→仅恒跑层；te
 `DiagnosticCapi.DeviationStopsBeforeMaterializingTheUnprocessedTail`）待所有 shard 退出后独占执行；
 重 unit CTest 目标还标记 `RUN_SERIAL`。GUI real-timing 与 pytest performance 既有隔离不变。
 
-任务期先用 `-gtj release` 建立站立树，后续纯构建用 `cmake --build build/cmake_build/static`，
-然后只让 `./scripts/test.sh quick` 做完整收口。`./scripts/build.sh -gtj release` 默认仍兼跑
-ctest 与 GUI 两池，紧接 quick 会重跑 ctest/GUI 正确性池；这是已有真实调用链：2026-10-28
-本机一次默认 build 后、没有任何源码改动，却又调用了相同标签 ctest 和 quick，9 个 CTest 目标
-累计跑了三遍、GUI correctness 池两遍。现成的只构建命令已足够，无需新增开关；但 quick 本来
-不含 GUI real-timing，需要该池时用 full，不能把构建→quick 冒称为 full。
+`./scripts/test.sh quick` 自行增量构建测试目标、刷新安装树，再执行正确性层，不要求预先运行
+产品构建。冷树默认 Release，热树沿用构建类型；build.sh 只构建产品，不构建或运行测试。
+2026-10-28 的重复执行链只作历史记录保留：旧组合构建/测试后再调相同标签 ctest 和 quick，
+9 个 CTest 目标累计跑三遍、GUI correctness 池两遍。新入口消除了此归属重叠；quick 仍不含
+real-timing，需要该池时用 full/pr。本机无干净墙钟窗口，real-timing 本地运行仅 best-effort；
+计时证据主要来自参照机和相关 CI 形态，不把本机墙钟当校准。完整池并非都在 CI 运行。
 
 **两道守护挡在过滤器和绿色之间。** gtest 对零命中的 filter 返回 0，ctest 对零命中的标签选择同样
 返回 0——静默空选是快路径绝不允许产生的失败形态。故：ctest 选择先 `ctest -N` 断言选中数 >0；
@@ -1368,9 +1368,9 @@ gTest 共用入口以原生枚举和完整 XML 对账拒绝空选、漏例（pas
 
 **inner 不是收口闸**——本句在 `AGENTS.md` 表行、plan 生成器引用的本地命令笔记与英文版 §7.10 三处
 明写：面表刻意粗粒度，漏检由 quick 收口闸兜住；inner `RESULT: PASS` 的语义是「该 diff 推导出的
-层过了」，不是「改动完成」。构建层用裸 `cmake --build`，绝不经 `build.sh`（后者的无旗标调用会把
-热 `-gtj` 树重配回 `BUILD_TEST=OFF`——inner 要根治的正是这笔口味切换税）；任务期保持 `-gtj` 站立，
-inner 与收口 quick 都不付重建税。
+层过了」，不是「改动完成」。构建层用裸 `cmake --build`，绝不经 `build.sh`（产品构建显式
+关闭 `BUILD_TEST`）。test.sh 负责测试配置与增量构建；docs-only 仍不构建。源码层推导依赖
+configure 生成的 layer map，先前产品构建或 quick 可提供它。
 
 **一个面的代价（dated sample，2026-10-23，开发 Mac/M2 Max，commit `266fbaf0`，无并发，构建层除外）**：
 test TU 面 ~40s（unit-gtest 10 例 24s）；raypath 面测试层 248s（883 例 175s + composition 73s）；

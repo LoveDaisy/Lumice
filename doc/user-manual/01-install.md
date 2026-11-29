@@ -31,13 +31,12 @@ Other useful flavours (see `scripts/build.sh -h` for the full list):
 
 ```bash
 ./scripts/build.sh -gj release    # build the GUI as well (Dear ImGui + GLFW + OpenGL)
-./scripts/build.sh -tj release    # build + run unit tests
-./scripts/build.sh -gtj release   # build GUI + run unit tests and GUI tests (needs a display server)
-LUMICE_SKIP_GUI_TESTS=1 ./scripts/build.sh -gtj release   # skip GUI tests on a headless box
+./scripts/test.sh quick           # build + run correctness tests (GUI needs a display)
+LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick   # skip GUI tests on a headless box
 ./scripts/build.sh -k release     # clean this flavour's build tree and rebuild (keeps the CPM cache)
 ```
 
-`-t` / `-g` / `-b` choose *what* to build (tests / GUI app / benchmarks); the GUI binary only exists after a build that passed `-g`. `-s` switches the library flavour to shared (static when omitted) and composes with any of them.
+`-g` / `-b` choose product targets (GUI app / benchmarks); test.sh builds and runs tests; a product GUI build uses `-g`. `-s` switches the library flavour to shared (static when omitted) and composes with any of them.
 
 After a successful release build, the artefacts you care about live here:
 

@@ -15,8 +15,8 @@ Thank you for your interest in contributing to Lumice! This guide covers the dev
 
 ```bash
 ./scripts/build.sh -j release             # Parallel release build
-./scripts/build.sh -tj release            # Build + run unit tests
-./scripts/build.sh -gtj release           # Build with GUI + all tests
+./scripts/build.sh -gj release            # Build GUI product (no tests)
+./scripts/test.sh quick                   # Build + run correctness tests
 ./scripts/build.sh -k release             # Clean rebuild (preserves dependency cache)
 ```
 
@@ -37,8 +37,8 @@ authoritative regardless of whether the hook is installed.
 ### Running Tests
 
 ```bash
-./scripts/build.sh -tj release            # Unit tests (GoogleTest via CTest)
-./scripts/build.sh -gtj release           # GUI tests (requires display server)
+./scripts/test.sh quick                   # Build + run correctness tests (GUI needs a display)
+./scripts/test.sh full                    # Also run GUI real-timing (local best-effort)
 pytest -v                                 # E2E tests, fast subset — pinned by pyproject.toml
                                            # addopts, matches CI (requires Pillow)
 ```
@@ -62,7 +62,7 @@ Use lowercase with hyphens. Keep branch names short and descriptive.
 
 1. **Create a branch** from `main` using the naming conventions above
 2. **Make changes** — keep commits focused and atomic
-3. **Run tests locally** — at minimum `./scripts/build.sh -tj release`
+3. **Run tests locally** — at minimum `./scripts/test.sh quick`
 4. **Format code** — run `./scripts/format.sh` before committing
 5. **Pass policy checks** — `python3 scripts/check_policies.py` (env-knob centralization, GUI API boundary, using-namespace); installing the hook in step above runs this automatically
 6. **Open a pull request** — fill in the PR template (summary, test plan, checklist)

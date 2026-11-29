@@ -23,15 +23,14 @@ Use the repository script:
 ```bash
 ./scripts/build.sh -j release       # static CLI/library
 ./scripts/build.sh -gj release      # add the GUI
-./scripts/build.sh -tj release      # build tests and run CTest correctness labels
-./scripts/build.sh -gtj release     # add gui_test; requires a display
+./scripts/test.sh quick             # build and run correctness tests (GUI needs a display)
 ./scripts/build.sh -bj release      # add benchmarks
 ./scripts/build.sh -sj release      # shared libraries
 ```
 
 Options compose:
 
-- `-t`, `-g`, and `-b` choose what is built;
+- `-g` and `-b` choose product targets; test.sh builds and runs tests;
 - `-s` alone changes the library flavor from static to shared;
 - `-k` removes the selected flavor's CMake build/install trees but leaves compiler output and the machine CPM cache;
 - `-x` removes all repository-local `build/` output, but still leaves the machine CPM cache.
@@ -155,10 +154,10 @@ Before adding `std::getenv`, apply `env-var-policy.md`. User-facing behavior bel
 
 ## 6. Testing
 
-Build tests first, then use the scope that matches the decision:
+Each scope builds its tests incrementally; choose one (the headless form skips GUI execution):
 
 ```bash
-LUMICE_SKIP_GUI_TESTS=1 ./scripts/build.sh -gtj release
+LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick
 ./scripts/test.sh quick   # verify the change just made
 ./scripts/test.sh full    # broader local sweep, including real-timing GUI pool
 ./scripts/test.sh pr      # pre-PR shape, including shared-lib slow E2E

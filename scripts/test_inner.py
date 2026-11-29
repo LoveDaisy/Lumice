@@ -289,7 +289,7 @@ def load_layer_map() -> dict[str, str]:
     if not path.exists():
         raise DerivationError(
             f"{path} not found — the layer map is a configure-time artifact; run "
-            f"./scripts/build.sh -gtj release first, then inner"
+            f"./scripts/test.sh quick first, then inner"
         )
     mapping: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -325,7 +325,7 @@ class Faces:
             if layer is None:
                 raise DerivationError(
                     f"{rel} is not in the layer map — if it is a new source file, add it "
-                    f"to cmake/lumice_layers.cmake and run ./scripts/build.sh -gtj release "
+                    f"to cmake/lumice_layers.cmake and run ./scripts/test.sh quick "
                     f"first, then inner"
                 )
             if layer in ("raypath", "analytic"):
@@ -664,7 +664,7 @@ def build_type() -> str:
     cache = REPO / BUILD_TREE / "CMakeCache.txt"
     if not cache.exists():
         raise RuntimeError(
-            f"{cache} not found — configure the static test tree first: ./scripts/build.sh -gtj release"
+            f"{cache} not found — configure the static test tree first: ./scripts/test.sh quick"
         )
     for line in cache.read_text(encoding="utf-8").splitlines():
         if line.startswith("CMAKE_BUILD_TYPE:"):
@@ -707,7 +707,7 @@ def cmd_gtest(args: argparse.Namespace) -> int:
     if not binary.exists():
         print(
             f"test_inner: {binary} not found — build the static test tree first: "
-            f"./scripts/build.sh -gtj release",
+            f"./scripts/test.sh quick",
             file=sys.stderr,
         )
         return 1
@@ -765,7 +765,7 @@ def selfcheck() -> int:
     if not binary.exists():
         print(
             f"[FAIL] {binary} not found — build the static test tree first "
-            f"(./scripts/build.sh -gtj release); the parameterized-selection assertion "
+            f"(./scripts/test.sh quick); the parameterized-selection assertion "
             f"needs the real binary",
             file=sys.stderr,
         )

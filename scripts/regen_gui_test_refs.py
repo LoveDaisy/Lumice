@@ -19,7 +19,7 @@ filename prefixes, and whether it is deterministic. Adding a visual-regression s
 means adding a GROUPS entry — the Phase A/B algorithms themselves stay untouched.
 
 Every run of both phases is a full gui_test run under the same invocation
-scripts/build.sh uses for its correctness pool (see SUITE_ARGS), because that is the
+scripts/test.sh uses for its correctness pool (see SUITE_ARGS), because that is the
 condition the committed thresholds have to hold under; groups are separated by the
 "[<group>]" tag their comparisons print, not by narrowing what runs. Because every such
 run exports every group's captures and prints every group's PSNR lines, one invocation
@@ -305,7 +305,7 @@ def _run_plan(groups: list[ReferenceGroup], explicit: int | None) -> dict[str, i
 
 
 # Every run — reference generation AND calibration — invokes gui_test exactly the way
-# scripts/build.sh runs its correctness pool: the whole suite minus the real-timing tests,
+# scripts/test.sh runs its correctness pool: the whole suite minus the real-timing tests,
 # with --fixed-dt. Sampling a group in isolation (`--filter <key>`) is measurably optimistic,
 # because each test then gets the machine to itself and its Monte-Carlo frame accumulates
 # less noise: across the lens_proj group, isolated runs came out 0.34–0.62 dB above
@@ -316,7 +316,7 @@ def _run_plan(groups: list[ReferenceGroup], explicit: int | None) -> dict[str, i
 # assertions run in, and there is no way to ask this script for anything else.
 # A standalone named constant (rather than embedding the string as the 3rd element of
 # SUITE_ARGS) so scripts/check_policies.py's gui-test-suite-args-sync check can extract it by
-# name via a plain text/regex read, matching how it reads scripts/build.sh — instead of having
+# name via a plain text/regex read, matching how it reads scripts/test.sh — instead of having
 # to import this module (and its numpy/PIL dependency graph) just to reach one string.
 SUITE_FILTER_EXPR = (
     "-perf_test,-revert_repushes_server_display_state,"
@@ -330,7 +330,7 @@ SUITE_FILTER_EXPR = (
     "-profile_rows_highlight_and_draw_on_the_map,-support_edge_layers_share_one_stroke_and_gate_independently,"
     "-inner_edge_object_selects_from_text_and_arc"
 )
-# --no-user-config trails SUITE_FILTER_EXPR, matching scripts/build.sh. A reference image is the
+# --no-user-config trails SUITE_FILTER_EXPR, matching scripts/test.sh. A reference image is the
 # one artifact where reading the generating machine's personal defaults would be permanent: the
 # contamination ships in the committed .jpg and every other machine inherits it as a threshold miss.
 SUITE_ARGS = ["--fixed-dt", "--filter", SUITE_FILTER_EXPR, "--no-user-config"]
