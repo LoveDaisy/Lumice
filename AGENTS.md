@@ -11,8 +11,8 @@ Core conventions: namespace `lumice`; source layout `.hpp`/`.cpp`; build CMake +
 ```bash
 # Build
 ./scripts/build.sh -j release
-./scripts/build.sh -tj release
-./scripts/build.sh -gtj release
+./scripts/build.sh -gj release            # add the GUI (product build only)
+./scripts/build.sh -bj release            # add benchmarks
 ./scripts/build.sh -k release
 
 # Run
@@ -20,8 +20,8 @@ Core conventions: namespace `lumice`; source layout `.hpp`/`.cpp`; build CMake +
 ./build/cmake_install/static/Lumice -f config.json -v
 
 # Tests — scripts/test.sh is the recommended entry; see the test-scope table under "Testing and Platform Notes".
-LUMICE_SKIP_GUI_TESTS=1 ./scripts/build.sh -gtj release   # headless: build gui_test, skip running it
-./scripts/test.sh quick                   # after -gtj above: ctest + fast e2e + gui_test correctness pool
+LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick         # headless: build tests, skip GUI execution
+./scripts/test.sh quick                   # builds tests; ctest + fast e2e + gui_test correctness pool
 ./scripts/test.sh full                    # quick + gui_test real-timing pool
 ./scripts/test.sh pr                      # full + shared-lib freshness + slow e2e (before opening a PR)
 pytest -v                                 # fast e2e only, direct — pinned by pyproject.toml addopts (matches CI)
@@ -40,10 +40,12 @@ python3 scripts/check_new_refs.py --range A..B    # same, over a commit range (w
 ```
 
 Build trees and install trees are per-flavor: `-s` (shared) and no `-s` (static) never share a
-directory, so both stay warm and switching between them does not force a rebuild. `-t`/`-g`/`-b`
-choose *what* to build (tests / GUI app / benchmarks) and compose with either flavor — only `-s`
-switches the flavor itself, and it defaults to static when omitted, so `-t`/`-g` alone never produce
-a shared library. Release artifacts install to `build/cmake_install/<flavor>/`; the CMake build tree
+directory, so both stay warm and switching between them does not force a rebuild. `-g`/`-b`
+choose *what product* to build (GUI app / benchmarks) and compose with either flavor — only `-s`
+switches the flavor itself, and it defaults to static when omitted, so `-g` alone never produces
+a shared library. Product builds disable test targets and never run tests. `test.sh` owns test
+configuration, incremental compilation and execution; cold static trees default to Release,
+while existing trees retain their build type. Release artifacts install to `build/cmake_install/<flavor>/`; the CMake build tree
 is `build/cmake_build/<flavor>/` and compiler output lands in `build/<BUILD_TYPE>/<flavor>/{bin,lib}/`.
 
 Dependency **sources**, by contrast, are cached per-*machine*, not per-source-tree: CPM downloads
@@ -242,12 +244,13 @@ fails the check.
   diff-scoped checkers and `format.sh --check` on every run. It is deliberately coarse and
   prints its derivation chain — **iteration = inner, closing = quick**: whatever a face misses
   is caught by the quick gate before anything merges, so an inner `RESULT: PASS` never closes
-  a task. `inner` builds with plain `cmake --build`, never `build.sh` — build.sh passes
-  `-DBUILD_TEST` back unconditionally, so a flagless call would reconfigure the hot `-gtj`
-  tree and tear its test targets out. Keep `-gtj` standing for the task's duration and neither
-  `inner` nor the closing `quick` pays a flavor-switch rebuild. For a manual build followed
-  by `quick`, use `cmake --build build/cmake_build/static` on that standing tree: `build.sh -gtj`
-  also runs CTest and GUI tests, which quick would partly repeat.
+  a task. Compiled layers in `inner`, and every `quick`/`full`/`pr`, incrementally build the
+  static test targets with plain `cmake --build` and refresh the install tree before execution.
+  `test.sh` configures `BUILD_TEST=ON`/`BUILD_GUI=ON` when necessary; no pre-build is required for
+  quick/full/pr. A source-layer `inner` derivation needs the configure-time layer map (a prior
+  product build or quick run supplies it). `build.sh` is never re-entered for static tests:
+  it intentionally disables test targets, even on a warm test tree. Real-timing remains in
+  full/pr only; on this busy developer machine it is best-effort, not a wall-clock calibration.
 
   What each row **costs** in measured seconds, what each scope catches that the cheaper one
   structurally cannot, the budget rule naming who answers for the spend, and where each test runs

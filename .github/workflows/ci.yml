@@ -548,7 +548,7 @@ jobs:
       # Three deliberate choices, all argued in that section rather than restated here:
       #   - It runs inside the already-required `Ubuntu x86_64` leg, so it needs no new
       #     branch-protection context to block a merge.
-      #   - It names its own filter instead of reusing scripts/build.sh's correctness pool. That
+      #   - It names its own filter instead of reusing scripts/test.sh's correctness pool. That
       #     pool is an EXCLUSION list for a machine with a real GPU; this is a POSITIVE list of
       #     the groups measured to survive a software rasterizer, so it is a different fact, not
       #     a second copy of one. Widening it is a measurement, not an edit.

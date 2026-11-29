@@ -136,7 +136,7 @@ def _run_gui_perf(config_path: str, metal: bool) -> dict:
 def test_metal_gui_north_star():
     """Metal single-engine beats legacy in the real GUI regime."""
     if not (_GUI_BIN.is_file() and os.access(_GUI_BIN, os.X_OK)):
-        pytest.skip(f"GUI test binary not found at {_GUI_BIN}; build with ./scripts/build.sh -gtj release")
+        pytest.skip(f"GUI test binary not found at {_GUI_BIN}; build with ./scripts/test.sh quick")
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         cfg = _make_infinite_config(tmp_dir)

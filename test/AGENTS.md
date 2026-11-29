@@ -134,8 +134,8 @@ failure/isolation details are in `doc/testing/testing-architecture.md` §7.10.
 
 ## Shared libraries the pytest layers load
 
-The shared-lib build (`./scripts/build.sh -sj release`; `-g`/`-t` alone never
-produce it) produces **three** libraries, and pytest loads the second:
+The shared-lib build (`./scripts/build.sh -sj release`; `-g` alone never
+produces it) produces **three** libraries, and pytest loads the second:
 
 - `liblumice` — the product export surface: the capability headers
   `src/include/lumice_*.h`, `LUMICE_*` only, nothing that exists for a test's
@@ -377,12 +377,12 @@ flow:
   and no RNG is the same bytes again, and at ~88 s per full-suite run the old
   10/10 default turned one two-group reshoot into 64 minutes of zero
   information.
-- Both phases sample **full-suite** runs under `scripts/build.sh`'s
+- Both phases sample **full-suite** runs under `scripts/test.sh`'s
   correctness-pool invocation, never a single group in isolation — isolated
   runs measured 0.34–0.62 dB optimistic, which is how the since-retired
   `auto_ev` references once ended up flaking. The driver has no switch for
   this. Related gate: `check_policies.py`'s `gui-test-suite-args-sync` rule
-  keeps the driver's `SUITE_FILTER_EXPR` equal to `scripts/build.sh`'s
+  keeps the driver's `SUITE_FILTER_EXPR` equal to `scripts/test.sh`'s
   `--filter` invocation.
 - Several groups in one invocation share the same runs — the cost is
   `max(n)` over the selected groups, not `sum(n)`.

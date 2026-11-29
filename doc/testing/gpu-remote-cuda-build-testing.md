@@ -219,7 +219,7 @@
 
 ## 4. 一次完整改动的推荐顺序
 
-1. 本机改代码 + Mac build/单测/Metal parity（`./scripts/build.sh -tj release`）。
+1. 本机改代码 + Mac build/单测/Metal parity（`./scripts/test.sh quick`）。
 2. 同步到 CUDA 参照机（Linux rsync / Windows tarball）。
 3. 各自 build，**逐个查 EXIT 码 + grep 告警**。
 4. Linux 参照机跑 CUDA parity battery（30/30，七个文件）；Windows 侧同一 battery 已实测跑通

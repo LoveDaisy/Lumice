@@ -117,7 +117,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 LEGS = ("metal", "gui-real-timing", "ubsan", "cuda")
 
 # The gui-real-timing leg drives gui_test directly with the real-timing pool's
-# filter. Byte-for-byte copy of the literal on scripts/build.sh's real-timing
+# filter. Byte-for-byte copy of the literal on scripts/test.sh's real-timing
 # invocation (the one WITHOUT --fixed-dt); check_policies.py's
 # gui-test-suite-args-sync keeps the two in step. The first term "perf_test" is
 # a category match (the engine's filter matches name OR category), which is how
@@ -1331,9 +1331,9 @@ def run_metal(ctx: Ctx, sha: str) -> dict:
 # ---- gui real-timing leg (local) --------------------------------------------
 # Drives gui_test's real-timing pool — the functional contracts whose only home
 # is this pool (they have no fixed-dt sibling and no CI execution point). The
-# build is this leg's own tree in the gate clone: build.sh is off limits here
-# because -gt/-gtj RUNS the gui pools itself, and the leg must own the gui_test
-# invocation it classifies. The tree name keeps it apart from the metal leg's
+# build is this leg's own tree in the gate clone: product build.sh does not
+# build test targets, and broader test.sh scopes would run extra pools. This
+# leg must own the gui_test invocation it classifies. The tree name keeps it apart from the metal leg's
 # build.sh tree; the two trees share only the source-anchored output directory
 # (build/<type>/<flavor>), whose file names do not collide (Lumice vs gui_test)
 # and whose libs are never read across legs — the legs run strictly in sequence.

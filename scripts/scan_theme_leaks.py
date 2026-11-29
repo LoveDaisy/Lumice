@@ -180,7 +180,7 @@ def main() -> int:
         return 1 if _report(results, tolerance) else 0
 
     if not os.path.exists(args.binary):
-        print(f"ERROR: gui_test not found at {args.binary}. Build with: ./scripts/build.sh -gtj release",
+        print(f"ERROR: gui_test not found at {args.binary}. Build with: ./scripts/test.sh quick",
               file=sys.stderr)
         return 1
 
