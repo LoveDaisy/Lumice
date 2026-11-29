@@ -42,6 +42,7 @@
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/preview_downgrade.hpp"
+#include "support/gui_readiness.hpp"
 #include "test_gui_shared.hpp"
 
 // Local spellings for the run-driven cases (same shape as test_run_lifecycle.cpp's).
@@ -1931,7 +1932,7 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       gui::DoRun(/*user_initiated=*/true);
 
       // First live frame fails everywhere and is retained.
-      IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.upload_latched; }, 20));
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [] { return gui::g_state.upload_latched; }));
       // The production save entry (PerformSave = refresh-from-adjudication + write; the file
       // path is set so no dialog opens).
       const std::string save1 = GuiTestTempPath("lumice_preview_texture_pending_save1.lmc").string();
@@ -1950,21 +1951,15 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       // pauses the poller BEFORE draining the server: it cannot itself promise another frame.
       const auto after_first_save = gui::g_server_poller.LoadSnapshot();
       IM_CHECK(after_first_save != nullptr && after_first_save->payload != nullptr);
-      IM_CHECK(DriveUntil(
-          ctx,
-          [&] {
-            const auto snap = gui::g_server_poller.LoadSnapshot();
-            return snap != nullptr && snap->payload != nullptr &&
-                   snap->texture_serial > after_first_save->texture_serial &&
-                   snap->payload != after_first_save->payload &&
-                   snap->payload->texture_ray_count > after_first_save->payload->texture_ray_count;
-          },
-          20));
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+        const auto snap = gui::g_server_poller.LoadSnapshot();
+        return lumice::test::NewPreviewPayload(snap, after_first_save) &&
+               snap->payload->texture_ray_count > after_first_save->payload->texture_ray_count;
+      }));
       gui::DoStop();
-      IM_CHECK(DriveUntil(
-          ctx,
-          [] { return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kStopped; },
-          20));
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [] {
+        return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kStopped;
+      }));
       // kStopped/kDone is reconciled on the main thread after the stop has joined the poller.
       // Its final immutable publication is now stable, and SyncFromPoller has consumed it.
       const auto newest = gui::g_server_poller.LoadSnapshot();
@@ -2033,14 +2028,11 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
                            FailFirstNThenPass(gui::UploadResult::Stage::kTexImage, /*fail_count=*/2, kGlOutOfMemory));
       SeedFiniteRun(/*millions=*/0.1f);
       gui::DoRun(/*user_initiated=*/true);
-      IM_CHECK(WaitForSimRestartAtLeast(ctx, /*baseline_upload_count=*/0, /*timeout_ms=*/20000));
-      IM_CHECK(DriveUntil(
-          ctx,
-          [] {
-            return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kRunCompleted;
-          },
-          30));
-      ctx->Yield(3);  // drain the run's in-flight uploads before reading the display
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [] {
+        return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kRunCompleted &&
+               lumice::test::ConsumedPreviewPayload(gui::g_server_poller.LoadSnapshot(), gui::g_state.committed_epoch,
+                                                    gui::g_state.last_uploaded_texture_serial, ExpectedSimRayNum(0.1f));
+      }));
       IM_CHECK_EQ(gui::g_preview.GetTextureWidth(), 512);
       IM_CHECK_EQ(gui::g_preview.GetTextureHeight(), 256);
       const std::vector<unsigned char> live_frame = CapturePreviewFullFrame(ctx);

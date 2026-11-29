@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 #if defined(__APPLE__) || defined(__linux__)
 #include <sys/resource.h>
@@ -25,6 +26,7 @@
 #include "include/lumice_raypath.h"
 #include "include/lumice_scene.h"
 #include "nlohmann/json.hpp"
+#include "support/gui_readiness.hpp"
 #include "support/map_stress_fixture.hpp"
 #include "test_gui_shared.hpp"
 
@@ -235,9 +237,46 @@ bool ProjectionWitness(ImGuiTestContext* ctx, bool column = false) {
   request.full_sky = 1;
   request.sample_count = 500000;
   char error[512]{};
-  LUMICE_PathMap* full = nullptr;
-  IM_CHECK_RETV(LUMICE_AnalyzePathMap(scene.get(), &request, &full, error, sizeof(error)) == LUMICE_OK, false);
-  g_probe.map.adopted_result = gui::MapHandle(full, gui::MapDeleter{});
+  gui::MapHandle full;
+  LUMICE_PathWorkspace* raw_workspace = nullptr;
+  IM_CHECK_RETV(LUMICE_PathWorkspaceCreate(scene.get(), &raw_workspace, error, sizeof(error)) == LUMICE_OK, false);
+  std::unique_ptr<LUMICE_PathWorkspace, decltype(&LUMICE_PathWorkspaceDestroy)> workspace(raw_workspace,
+                                                                                          LUMICE_PathWorkspaceDestroy);
+  LUMICE_PathQueryOptions options{};
+  options.struct_size = sizeof(options);
+  // Fixed sampling work must finish; legacy budget=0 instead selects a 15-second deadline.
+  options.deadline_ms = 0;
+  LUMICE_PathCancelToken* raw_cancel = nullptr;
+  IM_CHECK_RETV(LUMICE_PathCancelTokenCreate(&raw_cancel) == LUMICE_OK, false);
+  std::unique_ptr<LUMICE_PathCancelToken, decltype(&LUMICE_PathCancelTokenDestroy)> cancel(
+      raw_cancel, LUMICE_PathCancelTokenDestroy);
+  options.cancel = cancel.get();
+  std::atomic<bool> done{ false };
+  LUMICE_ErrorCode code = LUMICE_ERR_UNKNOWN;
+  // Keep the GUI/watchdog/cancellation clock live while fixed query work runs off-thread.
+  std::thread worker([&] {
+    LUMICE_PathMap* raw = nullptr;
+    code = LUMICE_PathWorkspaceQueryMap(workspace.get(), &request, &options, &raw, error, sizeof(error));
+    full = gui::MapHandle(raw, gui::MapDeleter{});
+    done.store(true, std::memory_order_release);
+  });
+  struct QueryJoinGuard {
+    std::thread& worker;
+    LUMICE_PathCancelToken* cancel;
+    ~QueryJoinGuard() {
+      if (worker.joinable()) {
+        LUMICE_PathCancelTokenRequest(cancel);
+        worker.join();
+      }
+    }
+  } join_guard{ worker, cancel.get() };
+  const bool landed = lumice::test::AwaitGuiReady(ctx, [&] { return done.load(std::memory_order_acquire); });
+  if (!landed) {
+    LUMICE_PathCancelTokenRequest(cancel.get());
+  }
+  worker.join();
+  IM_CHECK_RETV(landed && code == LUMICE_OK, false);
+  g_probe.map.adopted_result = std::move(full);
   g_probe.map.adopted_id = gui::g_survey_executor.NextId(1770);
   gui::g_state.analysis.map = g_probe.map;  // named consumption fixture; no standing calculation intent
   Source full_source{ g_probe.map.adopted_result };

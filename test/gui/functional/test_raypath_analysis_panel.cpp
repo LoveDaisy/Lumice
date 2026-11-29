@@ -66,6 +66,7 @@
 #include "include/lumice_raypath.h"  // the acquisition's workspace survey face + budget constants
 #include "include/lumice_render.h"
 #include "support/env_var.hpp"  // SetEnvVar / UnsetEnvVar — the LUMICE_ANALYZE_DEBUG_DETAILS legs
+#include "support/gui_readiness.hpp"
 #include "support/gui_server_lifetime.hpp"
 #include "test_gui_shared.hpp"
 #include "tooltip_observation.hpp"
@@ -715,8 +716,8 @@ double ParseWaitElapsed(const std::string& line) {
 // for the GPU backend the way the Settings box does: DoRun reconstructs the server for it
 // (Metal here; where no device is available ResolveGpuBackend falls back to CPU, as in
 // test_color_window.cpp's GPU case), so the CPU server created below is only ever the seed.
-bool BringUpScene(ImGuiTestContext* ctx, const char* scene_json, bool infinite, bool gpu,
-                  float ray_num_millions = 0.1f) {
+bool BringUpScene(ImGuiTestContext* ctx, const char* scene_json, bool infinite, bool gpu, float ray_num_millions = 0.1f,
+                  bool await_ready = false) {
   ResetTestState();
   gui::g_server = LUMICE_CreateServer();
   IM_CHECK_RETV(gui::g_server != nullptr, false);
@@ -734,7 +735,16 @@ bool BringUpScene(ImGuiTestContext* ctx, const char* scene_json, bool infinite, 
   if (infinite) {
     IM_CHECK_RETV(DriveUntil(ctx, [] { return gui::g_state.sim_state == SimState::kSimulating; }, 10), false);
   } else {
-    IM_CHECK_RETV(DriveUntil(ctx, [] { return gui::g_state.sim_state == SimState::kDone; }, 60), false);
+    const auto ready = [] {
+      return gui::g_state.sim_state == SimState::kDone && gui::g_preview_vp.active &&
+             lumice::test::ConsumedPreviewPayload(gui::g_server_poller.LoadSnapshot(), gui::g_state.committed_epoch,
+                                                  gui::g_state.last_uploaded_texture_serial,
+                                                  ExpectedSimRayNum(gui::g_state.sim.ray_num_millions));
+    };
+    IM_CHECK_RETV(await_ready ? lumice::test::AwaitGuiReady(ctx, ready) :
+                                DriveUntil(
+                                    ctx, [] { return gui::g_state.sim_state == SimState::kDone; }, 60),
+                  false);
     // A completed run has put a texture up, so the preview viewport the click is measured in is
     // live. (Mid-run it may not be yet — the first upload waits on the quality gate.)
     IM_CHECK_RETV(gui::g_preview_vp.active, false);
@@ -1477,7 +1487,7 @@ bool ReplaceServerWithAFreshOne(ImGuiTestContext* ctx) {
 // the list is on show. `saw_simulating` reports whether sim_state ever read kSimulating on the
 // way — the analysis must not be mistaken for a render, and that is only observable by sampling
 // every frame rather than by looking at the end state.
-bool RunWholeSkyAnalysisToCompletion(ImGuiTestContext* ctx, bool* saw_simulating) {
+bool RunWholeSkyAnalysisToCompletion(ImGuiTestContext* ctx, bool* saw_simulating, bool await_ready = false) {
   ctx->SetRef(PanoramaRegionRef());
   ctx->ItemClick("Whole sky");
   ctx->SetRef(PanoramaRegionRef());
@@ -1488,14 +1498,11 @@ bool RunWholeSkyAnalysisToCompletion(ImGuiTestContext* ctx, bool* saw_simulating
   IM_CHECK_RETV(gui::g_state.analysis.started, false);
   IM_CHECK_RETV(!gui::g_state.analysis.infinite, false);
   bool simulating = false;
-  IM_CHECK_RETV(DriveUntil(
-                    ctx,
-                    [&simulating] {
-                      simulating = simulating || gui::g_state.sim_state == SimState::kSimulating;
-                      return !gui::g_state.analysis_run_in_progress && gui::g_state.analysis_result.payload != nullptr;
-                    },
-                    60),
-                false);
+  const auto ready = [&simulating] {
+    simulating = simulating || gui::g_state.sim_state == SimState::kSimulating;
+    return !gui::g_state.analysis_run_in_progress && gui::g_state.analysis_result.payload != nullptr;
+  };
+  IM_CHECK_RETV(await_ready ? lumice::test::AwaitGuiReady(ctx, ready) : DriveUntil(ctx, ready, 60), false);
   if (saw_simulating != nullptr) {
     *saw_simulating = simulating;
   }
@@ -3374,58 +3381,42 @@ static std::string FamilyCurveMemberSpelling(const std::vector<int>& member) {
 // the family survey. Returns the adopted document's curve facts.
 bool RunCurveSurveyLeg(ImGuiTestContext* ctx, const char* scene_json, const char* row_display,
                        gui::SurveyOverlayFacts* facts_out) {
-  IM_CHECK_RETV(BringUpScene(ctx, scene_json, /*infinite=*/false, /*gpu=*/false), false);
+  lumice::test::ScopedDeadlineFreeQueries queries(gui::g_survey_executor);
+  IM_CHECK_RETV(BringUpScene(ctx, scene_json, /*infinite=*/false, /*gpu=*/false, 0.1f, /*await_ready=*/true), false);
   OpenWindow(ctx);
-  IM_CHECK_RETV(RunWholeSkyAnalysisToCompletion(ctx, nullptr), false);
+  IM_CHECK_RETV(RunWholeSkyAnalysisToCompletion(ctx, nullptr, /*await_ready=*/true), false);
   const auto identity = SelectRowByDisplay(ctx, row_display);
   IM_CHECK_RETV(identity.has_value(), false);
   ctx->SetRef("");
-  // A terminal wait (completed OR refused), with the terminal state logged: the refused arm
-  // is a named answer, not a hang — the legs that need curves assert the facts below.
-  // A manual bounded frame pump (not DriveUntil, whose timeout records an engine error):
-  // this entry serves both hard legs and the soft leg, and the soft leg's timeout is the
-  // recorded finding, not a failed assertion. Five minutes of pumped frames — the wall-clock
-  // surveys' own variance, observed 60-200s on the reference loads.
-  const auto survey_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
-  bool terminal = false;
-  while (std::chrono::steady_clock::now() < survey_deadline) {
-    const gui::SurveyOverviewState state = gui::SurveyOverviewStateFor(gui::g_state.analysis.survey);
-    if (state == gui::SurveyOverviewState::kCompleted || state == gui::SurveyOverviewState::kRefused) {
-      terminal = true;
-      break;
-    }
-    ctx->Yield(3);
-  }
-  if (!terminal) {
-    // The caller decides: the legs that need curves assert on the facts; the soft leg logs
-    // and skips. A timeout is the recorded finding, not a failed assertion.
-    ctx->LogError("[ac5 leg] the survey never reached a terminal state (the non-terminal hang)");
-    return false;
-  }
+  // Wait for the standing selection's real query, including an honest structural refusal.
+  // Deadline-free fixture work cannot lose its curve/chromatic suffix to machine speed.
+  IM_CHECK_RETV(lumice::test::AwaitGuiReady(ctx,
+                                            [] {
+                                              const auto state =
+                                                  gui::SurveyOverviewStateFor(gui::g_state.analysis.survey);
+                                              return state == gui::SurveyOverviewState::kCompleted ||
+                                                     state == gui::SurveyOverviewState::kRefused;
+                                            }),
+                false);
   ctx->LogInfo("[ac5 leg] survey terminal state %d",
                static_cast<int>(gui::SurveyOverviewStateFor(gui::g_state.analysis.survey)));
   if (gui::g_state.analysis.survey.adopted_result == nullptr) {
     ctx->LogError("[ac5 leg] survey terminal but no adopted result");
-    return false;  // the refused arm: the caller's facts assertions read the honest absence
+    return false;
   }
   *facts_out = gui::BuildSurveyOverlayFacts(*gui::g_state.analysis.survey.adopted_result);
   ctx->LogInfo("[ac5 leg] facts curves=%zu", facts_out->family_curves.size());
-  // The map display runs its OWN query lifecycle: a superseded query keeps the PREVIOUS
-  // document's map on show while it waits — captures made before this document's own map
-  // answered would compare two renders of one stale image (the round-three run's identical
-  // band readings). Hold until THIS document's map answered; its wall clock is the survey's
-  // own (60-200s observed).
-  const auto map_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
-  while (std::chrono::steady_clock::now() < map_deadline) {
-    if (gui::MapQueryStateFor(gui::g_state.analysis.map) == gui::MapQueryState::kCompleted) {
-      break;
-    }
-    ctx->Yield(3);
-  }
-  if (gui::MapQueryStateFor(gui::g_state.analysis.map) != gui::MapQueryState::kCompleted) {
-    ctx->LogError("[ac5 leg] the map display's query never answered within the wait");
-    return false;
-  }
+  // A map from the preceding scene is not a witness: wait for this intent's adopted id.
+  IM_CHECK_RETV(
+      lumice::test::AwaitGuiReady(ctx,
+                                  [] {
+                                    const auto& map = gui::g_state.analysis.map;
+                                    const auto state = gui::MapQueryStateFor(map);
+                                    return state == gui::MapQueryState::kRefused ||
+                                           (state == gui::MapQueryState::kCompleted && map.adopted_id == map.intent_id);
+                                  }),
+      false);
+  IM_CHECK_RETV(gui::MapQueryStateFor(gui::g_state.analysis.map) == gui::MapQueryState::kCompleted, false);
   return !facts_out->family_curves.empty();
 }
 
@@ -9322,74 +9313,16 @@ bool RowRectsIntersect(const ImRect& a, const ImRect& b) {
 // probe readings, the azimuth availability, the sun echo) are the FIRST suspects — the survey's
 // quantification legs complete in seconds of an unseeded whole-sky analysis, so a red premise is
 // a data/ranking or budget-truncation event, not an interaction-chain defect.
-// The subject legs' complete-document acquisition: the panel's adopted survey can be a legal
-// deadline cut (the engine names it; the document keeps its arm and produced legs), and the
-// subject legs read the probe — a reading a cut need not carry. Rather than re-rolling the
-// same wall-clock budget, the test issues the survey itself through the engine-tier workspace
-// face (the same face the GUI executor wraps), where the budget is the caller's contract:
-// LUMICE_PATH_SURVEY_MAX_BUDGET_MS, four times the GUI path's default, so a load-slowed query
-// still lands. The scene comes from the ONE builder the executor's own scene came from —
-// BuildScene on the standing state (a LUMICE_SceneFromJson re-parse would carry the DECLARED
-// crystal ids, while LUMICE_SceneAddCrystal assigns positional ids, and the identity's
-// crystal_id is a positional one). The request comes from the ONE builder, the GUI's own,
-// with only the budget overridden. The query blocks its worker, so it runs on a thread of its
-// own while DriveUntil keeps the frames pumping (the executor's own shape, test side).
-std::shared_ptr<const LUMICE_PathSurvey> AcquireCompleteSurveyDocument(ImGuiTestContext* ctx,
-                                                                       const gui::SelectedClassIdentity& identity) {
-  gui::FilterOverflowInfo filter_overflow;
-  gui::ColorClassOverflowInfo color_overflow;
-  gui::ScenePtr scene = gui::BuildScene(gui::g_state, gui::SceneIntent::kSimCommit, &filter_overflow, &color_overflow);
-  if (scene == nullptr) {
-    ctx->LogError(
-        "[survey-acquire] the standing state would not build a scene (filter layer %d entry %d, color class %d)",
-        filter_overflow.layer_index, filter_overflow.entry_index, color_overflow.class_index);
-    return nullptr;
-  }
-  char err[512] = {};
-  LUMICE_PathWorkspace* raw_workspace = nullptr;
-  if (LUMICE_PathWorkspaceCreate(scene.get(), &raw_workspace, err, sizeof(err)) != LUMICE_OK) {
-    ctx->LogError("[survey-acquire] workspace create failed: %s", err);
-    return nullptr;
-  }
-  std::shared_ptr<LUMICE_PathWorkspace> workspace(raw_workspace, &LUMICE_PathWorkspaceDestroy);
-  std::vector<int> faces;
-  std::vector<int> counts;
-  LUMICE_PathSurveyRequest request = gui::MakeSurveyRequestForIdentity(identity, &faces, &counts);
-  request.budget_ms = LUMICE_PATH_SURVEY_MAX_BUDGET_MS;
-  LUMICE_PathQueryOptions options{};
-  options.struct_size = sizeof(options);
-  options.deadline_ms = LUMICE_PATH_SURVEY_MAX_BUDGET_MS;
-  auto mailbox = std::make_shared<std::shared_ptr<const LUMICE_PathSurvey>>();
-  std::atomic<bool> done{ false };
-  std::thread worker([&] {
-    LUMICE_PathSurvey* raw = nullptr;
-    if (LUMICE_PathWorkspaceQuerySurvey(workspace.get(), &request, &options, &raw, err, sizeof(err)) == LUMICE_OK &&
-        raw != nullptr) {
-      *mailbox = std::shared_ptr<const LUMICE_PathSurvey>(raw, gui::SurveyDeleter{});
-    }
-    done.store(true);
-  });
-  const bool landed = DriveUntil(ctx, [&] { return done.load(); }, 150);
-  worker.join();
-  if (!landed || *mailbox == nullptr) {
-    ctx->LogError("[survey-acquire] the test-issued query produced no document (landed=%d, engine says: %s)",
-                  landed ? 1 : 0, err);
-    return nullptr;
-  }
-  return *mailbox;
-}
-
 bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
+  lumice::test::ScopedDeadlineFreeQueries queries(gui::g_survey_executor);
   ScopedServerGuard guard;
-  // The case's legal wait chain (the GUI survey up to its deadline, then up to two acquisition
-  // attempts at a 120s budget each, then the map's queued adoption) exceeds the engine
-  // watchdog's default kill threshold — a healthy truncation round would be killed mid-acquire
-  // before this case's own gates could say anything. The whole-case budget rides the same guard
-  // the suite's other long-chain cases use; RAII restores it on every exit.
+  // Keep the existing whole-case hang backstop; fixture queries now finish their fixed work
+  // once through the real executor, with no reacquisition or manual adopted-result replacement.
   ScopedWatchdogGuard watchdog(ctx->EngineIO);
-  IM_CHECK_RETV(BringUpScene(ctx, kNarrowPlateJson, /*infinite=*/false, /*gpu=*/false), false);
+  IM_CHECK_RETV(BringUpScene(ctx, kNarrowPlateJson, /*infinite=*/false, /*gpu=*/false, 0.1f, /*await_ready=*/true),
+                false);
   OpenWindow(ctx);
-  IM_CHECK_RETV(RunWholeSkyAnalysisToCompletion(ctx, nullptr), false);
+  IM_CHECK_RETV(RunWholeSkyAnalysisToCompletion(ctx, nullptr, /*await_ready=*/true), false);
   // The explicit chain row: the first 2+ face row in the display order (single-face rows refuse
   // as invalid paths; the traversal's rule is the explicit part, the premise asserts below are
   // what make the physical basis real).
@@ -9405,21 +9338,15 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
   SetListRef(ctx);
   ctx->ItemClick((std::string("**/") + target).c_str());
   ctx->SetRef("");
-  IM_CHECK_RETV(DriveUntil(
-                    ctx,
-                    [] {
-                      return gui::SurveyOverviewStateFor(gui::g_state.analysis.survey) ==
-                             gui::SurveyOverviewState::kCompleted;
-                    },
-                    60),
+  IM_CHECK_RETV(lumice::test::AwaitGuiReady(ctx,
+                                            [] {
+                                              const auto state =
+                                                  gui::SurveyOverviewStateFor(gui::g_state.analysis.survey);
+                                              return state == gui::SurveyOverviewState::kCompleted ||
+                                                     state == gui::SurveyOverviewState::kRefused;
+                                            }),
                 false);
-  // The contract check reads the panel's own adopted document and dispatches on what the
-  // engine named: COMPLETED goes straight to the subject legs; a deadline cut is a legal form
-  // (the document keeps its arm and produced legs) — recorded as an environmental event, then
-  // replaced for the subject legs by a test-issued survey (the acquisition above: the budget
-  // is the caller's contract at that face), because the legs read the probe, which a cut need
-  // not carry; CANCELLED or a refused probe names a product/data event and is red without
-  // retry — a retry cannot repair a deterministic state.
+  IM_CHECK_RETV(gui::g_state.analysis.survey.adopted_result != nullptr, false);
   const auto log_survey_doc = [&](const gui::SurveyOverviewModel& m) {
     ctx->LogInfo(
         "[survey-doc] valid=%d execution=%d(%s) probe_count=%zu probe_state=%d probe_mode='%s' arm=%d "
@@ -9432,58 +9359,8 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
                                                                  gui::g_state.analysis.FrozenPointSunPremise());
   log_survey_doc(model);
   IM_CHECK_RETV(model.valid && model.arm == gui::SurveyArm::kFamily, false);
-  if (model.execution == LUMICE_PATH_OUTCOME_CANCELLED) {
-    ctx->LogError("[survey-doc] %s: the adopted document names %s — a product or data event, not retried",
-                  target.c_str(), gui::SurveyOutcomeName(model.execution));
-    return false;
-  }
-  if (model.execution == LUMICE_PATH_OUTCOME_COMPLETED) {
-    // On a COMPLETED document a refused probe is the engine naming a structural refusal — a
-    // product/data event, deterministic, not retried.
-    if (model.probe.available && model.probe.state == LUMICE_PATH_STATE_REFUSED) {
-      ctx->LogError(
-          "[survey-doc] %s: the completed document's probe refused (mode '%s') — a product or data "
-          "event, not retried",
-          target.c_str(), model.probe.mode.c_str());
-      return false;
-    }
-  } else {
-    // Legal deadline cut. Whatever the probe block carries is part of the cut: the engine itself
-    // names a probe the deadline ran out on as refused/stop_requested (survey_probe.cpp appends
-    // the refused probe on a truncated line; the family arm passes the query's stop into the
-    // probe), so a refused probe here is NOT a structural refusal — the document is just not
-    // complete, and the subject legs read the probe: acquire.
-    ctx->LogInfo(
-        "[survey-doc] %s: legal deadline cut (probe_count=%zu probe_state=%d probe_mode='%s') — acquiring "
-        "a complete document for the subject legs",
-        target.c_str(), model.probe_count, model.probe.state, model.probe.mode.c_str());
-    // The selection is standing and does not change inside this case — one read, before the
-    // attempts (the checker's loop rule: no fatal assert inside a repeatedly-executing body).
-    const std::optional<gui::SelectedClassIdentity> identity = gui::SelectedClassIdentityFor(gui::g_state);
-    IM_CHECK_RETV(identity.has_value(), false);
-    gui::SurveyOverviewModel acquired_model;
-    bool complete = false;
-    for (int attempt = 1; attempt <= 2 && !complete; ++attempt) {
-      ctx->LogInfo("[survey-acquire] attempt %d begins (budget %d ms)", attempt, LUMICE_PATH_SURVEY_MAX_BUDGET_MS);
-      std::shared_ptr<const LUMICE_PathSurvey> acquired = AcquireCompleteSurveyDocument(ctx, *identity);
-      if (acquired != nullptr) {
-        gui::g_state.analysis.survey.adopted_result = std::move(acquired);
-        acquired_model = gui::BuildSurveyOverviewModel(*gui::g_state.analysis.survey.adopted_result,
-                                                       gui::g_state.analysis.FrozenPointSunPremise());
-        log_survey_doc(acquired_model);
-        complete = acquired_model.valid && acquired_model.execution == LUMICE_PATH_OUTCOME_COMPLETED &&
-                   acquired_model.probe.available;
-      }
-    }
-    if (!complete) {
-      ctx->LogError(
-          "[survey-acquire] subject precondition not met: both attempts ended legally truncated or produced no "
-          "document (each attempt's [survey-doc] line above carries its execution) — subject validation not "
-          "executed, this round does not count as green");
-      return false;
-    }
-    model = acquired_model;
-  }
+  IM_CHECK_RETV(model.execution == LUMICE_PATH_OUTCOME_COMPLETED, false);
+  IM_CHECK_RETV(!model.probe.available || model.probe.state != LUMICE_PATH_STATE_REFUSED, false);
   // The subject legs: the strong probe readings, on a complete document, unchanged.
   IM_CHECK_RETV(model.probe.available && model.probe.edge_available && model.probe.peak_available &&
                     model.probe.separation_available,
@@ -9505,11 +9382,14 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
   // can still have a finished result waiting for the GUI pump. The probe itself does not need a
   // map, but the legend and the retained-source assertion do. Drain queued requests as well as
   // the running one, so legitimate work cannot enter the display-only pickup counter later.
-  IM_CHECK_RETV(
-      DriveUntil(
-          ctx, [] { return gui::MapQueryStateFor(gui::g_state.analysis.map) == gui::MapQueryState::kCompleted; }, 60),
-      false);
-  IM_CHECK_RETV(DriveUntil(ctx, [] { return !gui::g_survey_executor.QueryOutstanding(); }, 90), false);
+  IM_CHECK_RETV(lumice::test::AwaitGuiReady(ctx,
+                                            [] {
+                                              const auto& map = gui::g_state.analysis.map;
+                                              return gui::MapQueryStateFor(map) == gui::MapQueryState::kCompleted &&
+                                                     map.adopted_id == map.intent_id;
+                                            }),
+                false);
+  IM_CHECK_RETV(lumice::test::AwaitGuiReady(ctx, [] { return !gui::g_survey_executor.QueryOutstanding(); }), false);
   const auto map_id = gui::g_state.analysis.map.intent_id;
   const auto survey_id = gui::g_state.analysis.survey.intent_id;
   const auto point_id = gui::g_state.analysis.point.intent_id;
@@ -9546,7 +9426,18 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
   IM_CHECK_RETV(RowRectsIntersect(ImRect(0, 0, 100, 10), ImRect(0, 5, 100, 15)), false);
   IM_CHECK_RETV(RowRectsIntersect(ImRect(0, 0, 100, 10), ImRect(50, 0, 150, 10)), false);
   auto hover_row = [&](const char* id, gui::SurveyProfileHover expect) -> bool {
+    ImGuiWindow* report = MapReportWindow();
+    if (report == nullptr) {
+      ctx->LogError("[profile hover] report window missing");
+      return false;
+    }
+    // A global wildcard only finds visible items. A concrete window/id lets the engine
+    // scroll a clipped row into view even when an earlier case left this window narrow.
+    ctx->SetRef(report->ID);
     ctx->ScrollToItem(id, ImGuiAxis_Y);
+    if (ctx->IsError()) {
+      return false;
+    }
     ctx->Yield(1);
     const ImVec2 center = ctx->ItemInfo(id).RectFull.GetCenter();
     ctx->MouseMoveToPos(center);
@@ -9572,19 +9463,20 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
           hmin.x, hmin.y, hmax.x, hmax.y, row.Min.x, row.Min.y, row.Max.x, row.Max.y);
       return false;
     }
+    ctx->SetRef("");
     return true;
   };
   // The edge row: the point device on the map, the highlight on the row.
-  IM_CHECK_RETV(hover_row("**/###profile_edge_row", gui::SurveyProfileHover::kEdge), false);
+  IM_CHECK_RETV(hover_row("###profile_edge_row", gui::SurveyProfileHover::kEdge), false);
   IM_CHECK_RETV(MapWindowIndexCountForColour(gui::kProfileReadingColour) > 0, false);
   // The peak row: the point moves (the readings differ by tens of degrees — the count alone
   // cannot tell a stuck point from a moved one, so this leg reads the session identity and the
   // ink's existence; the unit tier owns the positions).
-  IM_CHECK_RETV(hover_row("**/###profile_peak_row", gui::SurveyProfileHover::kPeak), false);
+  IM_CHECK_RETV(hover_row("###profile_peak_row", gui::SurveyProfileHover::kPeak), false);
   IM_CHECK_RETV(MapWindowIndexCountForColour(gui::kProfileReadingColour) > 0, false);
   // The separation row: the interval device. Same-source frames for the human eye: the row
   // highlight and the interval are the two things a screenshot judges better than a bucket read.
-  IM_CHECK_RETV(hover_row("**/###profile_separation_row", gui::SurveyProfileHover::kSeparation), false);
+  IM_CHECK_RETV(hover_row("###profile_separation_row", gui::SurveyProfileHover::kSeparation), false);
   IM_CHECK_RETV(MapWindowIndexCountForColour(gui::kProfileReadingColour) > 0, false);
   IM_CHECK_RETV(SaveWindowPng(ctx, "//Raypath view", GuiTestTempPath("analysis_profile_hover_separation.png").string()),
                 false);
@@ -9602,7 +9494,7 @@ bool ProfileRowsHighlightAndDrawOnTheMap(ImGuiTestContext* ctx) {
   // the profile device nests under the gate exactly like the verdict anchor does.
   ctx->ItemClick("**/Overlays##map");
   ctx->Yield(2);
-  IM_CHECK_RETV(hover_row("**/###profile_edge_row", gui::SurveyProfileHover::kEdge), false);
+  IM_CHECK_RETV(hover_row("###profile_edge_row", gui::SurveyProfileHover::kEdge), false);
   IM_CHECK_RETV(MapWindowIndexCountForColour(gui::kProfileReadingColour) == 0, false);
   ctx->ItemClick("**/Overlays##map");
   ctx->Yield(2);
@@ -11853,10 +11745,12 @@ void DumpSplitDispersionTimeoutState(ImGuiTestContext* ctx) {
 // second row.
 bool RaypathViewSplitIsManualAndFloored(ImGuiTestContext* ctx) {
   ScopedWatchdogGuard watchdog(ctx->EngineIO);
+  lumice::test::ScopedDeadlineFreeQueries queries(gui::g_survey_executor);
   ScopedServerGuard guard;
-  IM_CHECK_RETV(BringUpScene(ctx, kFullyRandomJson, /*infinite=*/false, /*gpu=*/false), false);
+  IM_CHECK_RETV(BringUpScene(ctx, kFullyRandomJson, /*infinite=*/false, /*gpu=*/false, 0.1f, /*await_ready=*/true),
+                false);
   OpenWindow(ctx);
-  IM_CHECK_RETV(RunWholeSkyAnalysisToCompletion(ctx, nullptr), false);
+  IM_CHECK_RETV(RunWholeSkyAnalysisToCompletion(ctx, nullptr, /*await_ready=*/true), false);
   IM_CHECK_RETV(SelectRowByDisplay(ctx, "3-5") != std::nullopt, false);
   // The identity line names the class with the list's own label — the same AnalysisRowLabel
   // spelling out of the one selection chain (a window that hand-rolled its own text would read
@@ -11926,16 +11820,23 @@ bool RaypathViewSplitIsManualAndFloored(ImGuiTestContext* ctx) {
   IM_CHECK_RETV(map3->Size.x >= gui::UiPx(gui::kRaypathViewMapMinSize) - 1.5f, false);
   // A real C01 dispersion payload is required; a refused but non-null survey cannot
   // witness the legend's drawn arcs, and report height is not a proxy for their presence.
-  const bool dispersion_ready = DriveUntil(
-      ctx,
-      [] {
-        if (!gui::g_state.analysis.survey.adopted_result || !gui::g_state.analysis.map.adopted_result)
-          return false;
-        const auto model = gui::BuildSurveyOverviewModel(*gui::g_state.analysis.survey.adopted_result,
-                                                         gui::g_state.analysis.FrozenPointSunPremise());
-        return model.dispersion.available && model.dispersion.min_row_available;
-      },
-      60);
+  IM_CHECK_RETV(
+      lumice::test::AwaitGuiReady(
+          ctx,
+          [] {
+            const auto survey = gui::SurveyOverviewStateFor(gui::g_state.analysis.survey);
+            const auto& map = gui::g_state.analysis.map;
+            const auto map_state = gui::MapQueryStateFor(map);
+            return (survey == gui::SurveyOverviewState::kCompleted || survey == gui::SurveyOverviewState::kRefused) &&
+                   (map_state == gui::MapQueryState::kRefused ||
+                    (map_state == gui::MapQueryState::kCompleted && map.adopted_id == map.intent_id));
+          }),
+      false);
+  IM_CHECK_RETV(gui::g_state.analysis.survey.adopted_result && gui::g_state.analysis.map.adopted_result, false);
+  const auto dispersion_model = gui::BuildSurveyOverviewModel(*gui::g_state.analysis.survey.adopted_result,
+                                                              gui::g_state.analysis.FrozenPointSunPremise());
+  const bool dispersion_ready = dispersion_model.execution == LUMICE_PATH_OUTCOME_COMPLETED &&
+                                dispersion_model.dispersion.available && dispersion_model.dispersion.min_row_available;
   if (!dispersion_ready) {
     DumpSplitDispersionTimeoutState(ctx);
   }
