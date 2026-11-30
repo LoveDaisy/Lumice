@@ -49,9 +49,9 @@
 // the screen was sampling. The byte comparison above is unchanged and now covers that. What the
 // bump adds is a third leg per row, the pre-v6 document: a v5 file (float32 section, assembled by
 // hand here from the frame's own floats because no writer produces one any more) is opened,
-// captured, saved — which writes v6 — and reopened; the v5 capture, the v6 re-save's capture and
-// the live frame must all be byte-identical. That is the claim "an old document opens to what a
-// re-save of it shows", stated on pixels.
+// captured, saved in the current container with the same half encoding, and reopened; the v5
+// capture, the half re-save's capture and the live frame must all be byte-identical. That is the
+// claim "an old document opens to what a re-save of it shows", stated on pixels.
 //
 // Cadence and assets. No committed reference image, so this case must never enter
 // scripts/regen_gui_test_refs.py's GROUPS registry (doc/testing/testing-architecture.md §4.10). Like the
@@ -462,7 +462,7 @@ void RunScene(ImGuiTestContext* ctx, const Scene& scene) {
   IM_CHECK_GT(CountPixelDiffs("ev_mode_flipped_vs_reopened", b, d), 0);
   gui::g_state.renderer.ev_mode = 1 - gui::g_state.renderer.ev_mode;
 
-  // --- The pre-v6 leg: v5 open -> capture -> Save (writes v6) -> reopen -> capture. ---
+  // --- The pre-v6 leg: v5 open -> capture -> Save (current half encoding) -> reopen -> capture. ---
   // The v5 floats are the live frame's floats, so the upload quantizes them to the bits the live
   // frame was sampled from: x == a. The Save then encodes the mirror the v5 load filled (the
   // payload the live run retained was dropped by the document switch — Save cannot be reading
@@ -479,12 +479,13 @@ void RunScene(ImGuiTestContext* ctx, const Scene& scene) {
   gui::g_state.current_file_path = resaved_path;
   gui::DoSave();
   IM_CHECK(std::filesystem::exists(resaved_path));
-  // Premise: the re-save is a v6 file, i.e. the writer really did re-encode the v5 floats.
+  // Premise: the re-save uses the current v7 container and still re-encodes the v5 floats as
+  // float16. The container bump protects grouped predicates; the texture encoding is unchanged.
   {
     std::ifstream in(resaved_path, std::ios::binary);
     uint32_t hdr[3] = { 0, 0, 0 };
     in.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
-    IM_CHECK_EQ(hdr[1], 6u);
+    IM_CHECK_EQ(hdr[1], 7u);
     IM_CHECK_EQ(hdr[2] & 0xCu, 0x8u);
   }
 
