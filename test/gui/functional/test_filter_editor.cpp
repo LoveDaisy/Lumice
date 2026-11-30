@@ -113,7 +113,12 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       gui::FilterConfig seed;
-      const std::string source = "3-1-2-5-3 & entry:3 & len:5";
+      std::string source = "3-1-2-5-3&entry:3&len:5";
+      // Fill the 255-character input budget without canonical AND spacing. Reformatting every
+      // factor during expansion would grow this row and silently truncate its final factors.
+      for (int i = 0; i < 58; ++i) {
+        source += "&3-5";
+      }
       const std::string present = "3-2-1-5-3 & len:6";
       seed.param = { { source, gui::ParseSummandText(source) }, { present, gui::ParseSummandText(present) } };
       gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], seed);
@@ -157,7 +162,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(f->param[1].group->collapsed);
       const auto& members = f->param;
       IM_CHECK(std::all_of(members.begin() + 1, members.begin() + 4, [&](const gui::SummandText& s) {
-        return s.group == members[1].group && s.text.find("entry:3 & len:5") != std::string::npos;
+        return s.group == members[1].group && s.text.substr(s.text.find('&')) == source.substr(source.find('&'));
       }));
       // Reopening reads persisted metadata through the real row-buffer conversion.
       OpenFilterModal(ctx);

@@ -2177,10 +2177,16 @@ struct EquivalentMember {
   bool selected = true;
 };
 
+struct EquivalentTarget {
+  size_t start = 0;
+  size_t length = 0;
+  std::string path;
+};
+
 struct EquivalentPopup {
   uint64_t source_uid = kNoSummandRowUid;
-  std::vector<Factor> factors;
-  std::vector<std::pair<size_t, std::string>> targets;
+  std::string source_text;
+  std::vector<EquivalentTarget> targets;
   int target = 0;
   bool basal = true;
   bool reverse = true;
@@ -2197,7 +2203,7 @@ static void RefreshEquivalentMembers(const LUMICE_CrystalParam& crystal) {
   p.members.clear();
   p.error.clear();
   p.overflow = false;
-  const auto& path = p.targets[p.target].second;
+  const auto& path = p.targets[p.target].path;
   const auto faces = ParseRaypathSegment(path);
   p.reversal_disabled = p.has_endpoint_factor && !faces.empty() && faces.front() != faces.back();
   const unsigned int flags = (p.basal ? LUMICE_RAYPATH_EXPAND_BASAL : 0u) |
@@ -2231,16 +2237,19 @@ static void RefreshEquivalentMembers(const LUMICE_CrystalParam& crystal) {
 static void OpenEquivalentPopup(const SummandRowBuf& row, const LUMICE_CrystalParam& crystal) {
   g_equivalent = {};
   g_equivalent.source_uid = row.uid;
-  g_equivalent.factors = ParseSummandText(row.text);
-  for (const auto& token : detail::SplitSummandTokens(row.text)) {
+  g_equivalent.source_text = row.text;
+  for (size_t start = 0; start < g_equivalent.source_text.size();) {
+    const size_t delimiter = g_equivalent.source_text.find('&', start);
+    const size_t end = delimiter == std::string::npos ? g_equivalent.source_text.size() : delimiter;
+    const auto token = TrimRaypathSegment(g_equivalent.source_text.substr(start, end - start));
     g_equivalent.has_endpoint_factor |= token.rfind("entry:", 0) == 0 || token.rfind("exit:", 0) == 0;
-  }
-  for (size_t i = 0; i < g_equivalent.factors.size(); ++i) {
-    if (const auto* rp = std::get_if<RaypathParams>(&g_equivalent.factors[i])) {
-      for (const auto& segment : SplitRaypathSegments(rp->raypath_text)) {
-        g_equivalent.targets.emplace_back(i, CanonicalPath(segment));
+    if (!detail::IsEeToken(token)) {
+      for (const auto& segment : SplitRaypathSegments(token)) {
+        g_equivalent.targets.push_back(
+            { g_equivalent.source_text.find(token, start), token.size(), CanonicalPath(segment) });
       }
     }
+    start = end + 1;
   }
   if (!g_equivalent.targets.empty()) {
     RefreshEquivalentMembers(crystal);
@@ -2259,10 +2268,10 @@ static std::vector<SummandRowBuf> RenderEquivalentPopup(const LUMICE_CrystalPara
   ImGui::TextWrapped(
       "Equivalent means the same halo position/shape, not equal energy. Each path contributes its own share.");
   bool changed = false;
-  if (p.targets.size() > 1 && ImGui::BeginCombo("Path", p.targets[p.target].second.c_str())) {
+  if (p.targets.size() > 1 && ImGui::BeginCombo("Path", p.targets[p.target].path.c_str())) {
     for (size_t i = 0; i < p.targets.size(); ++i) {
       ImGui::PushID(static_cast<int>(i));
-      if (ImGui::Selectable(p.targets[i].second.c_str(), p.target == static_cast<int>(i))) {
+      if (ImGui::Selectable(p.targets[i].path.c_str(), p.target == static_cast<int>(i))) {
         p.target = static_cast<int>(i);
         changed = true;
       }
@@ -2345,12 +2354,14 @@ static std::vector<SummandRowBuf> RenderEquivalentPopup(const LUMICE_CrystalPara
         if (!member.selected || !present.insert(member.path).second) {
           continue;
         }
-        auto factors = p.factors;
-        std::get<RaypathParams>(factors[p.targets[p.target].first]).raypath_text = member.path;
+        // Replace only the chosen path token. Other AND text is copied byte-for-byte, and
+        // permutations cannot grow the source-sized row buffer by canonicalizing its factors.
+        const auto& target = p.targets[p.target];
+        auto text = p.source_text;
+        text.replace(target.start, target.length, member.path);
         SummandRowBuf row{};
         row.uid = g_next_summand_row_uid++;
         row.group = group;
-        const auto text = FormatSummandText(factors);
         snprintf(row.text, sizeof(row.text), "%s", text.c_str());
         inserted.push_back(row);
       }
