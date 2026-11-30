@@ -2437,7 +2437,10 @@ static void RenderSummandRowList() {
                                          [id](const SummandRowBuf& r) { return r.group && r.group->id == id; });
         const std::string label = std::string(row.group->collapsed ? ICON_FA_CHEVRON_RIGHT : ICON_FA_CHEVRON_DOWN) +
                                   " " + row.text + " (" + std::to_string(count) + ")###equivalent_group";
-        if (ImGui::Selectable(label.c_str())) {
+        // The caption is derived from editable text and may fill the entire row buffer. Bound
+        // the hit box to this pane, not the label width, so its center remains clickable.
+        if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_None,
+                              ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
           const bool collapsed = !row.group->collapsed;
           for (auto& member : g_summand_rows) {
             if (member.group && member.group->id == id) {
