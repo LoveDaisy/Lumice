@@ -614,6 +614,12 @@
 // per-node physical/chromatic profiles, hot-seed fiber linkage, sky-blur pushforward and
 // AxisPoseDensity. Independent frozen results own their borrowed arrays; pointer-slot
 // Destroy clears the owning slot. Existing raypath symbols and layouts are unchanged.
-#define LUMICE_API_VERSION 467
+// ADDED (v4.68): interior D_P critical-terrain query, options and frozen readers
+// in lumice_analyze.h. Metric-regularized Riemannian Hessian classification,
+// explicit finite-search coverage and synchronous cooperative cancellation.
+// AnalyzeControlCreate/Cancel/Destroy and Controlled family/caustic/fiber queries
+// preserve the existing analytic StopToken across the new frontend boundary.
+// Existing symbols, layouts and semantics are unchanged.
+#define LUMICE_API_VERSION 468
 
 #endif  // LUMICE_API_VERSION_H_

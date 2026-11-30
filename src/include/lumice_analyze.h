@@ -30,6 +30,13 @@ extern "C" {
 typedef struct LUMICE_AnalyzePath_ LUMICE_AnalyzePath;
 typedef struct LUMICE_AnalyzeDensity_ LUMICE_AnalyzeDensity;
 typedef struct LUMICE_AnalyzeResult_ LUMICE_AnalyzeResult;
+typedef struct LUMICE_AnalyzeControl_ LUMICE_AnalyzeControl;
+// One-way cancellation shared with the existing analytic StopToken. Cancel may
+// run on any thread while the handle lives. Queries borrow it only during the
+// call; finish every query/Cancel before Destroy. NULL control means no stop.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeControlCreate(LUMICE_AnalyzeControl** out);
+LUMICE_API void LUMICE_AnalyzeControlCancel(LUMICE_AnalyzeControl* control);
+LUMICE_API void LUMICE_AnalyzeControlDestroy(LUMICE_AnalyzeControl** control);
 
 // kind: 0 prism, 1 pyramid. height is the prism section's height. The six face distances
 // must be finite and float-representable; negative values are allowed (configuration semantics).
@@ -127,6 +134,41 @@ typedef struct LUMICE_AnalyzeKink_ {
   int arc_count, failed_seeds, status;
   const char* note;
 } LUMICE_AnalyzeKink;
+
+// D_P terrain on the body sphere. This is an interior multistart root search, NOT a
+// completeness proof. Boundary extrema remain in AnalyzePathBoundary. Classifications
+// concern pushforward of smooth NONZERO area weight, not arbitrary pose densities.
+typedef struct LUMICE_AnalyzeCriticalOptions_ {
+  int seed_count, maximum_iterations, maximum_evaluations;
+  double gradient_relative_tolerance, hessian_relative_tolerance, maximum_step, dedup_distance;
+  // Called synchronously at cooperative poll sites, nonzero latches cancellation.
+  // Callback/context are borrowed only for this call, never stored in the result.
+  // The callback must not throw; synchronize any state shared with another thread.
+  int (*should_stop)(void* context);
+  void* stop_context;
+} LUMICE_AnalyzeCriticalOptions;
+typedef struct LUMICE_AnalyzeCriticalPoint_ {
+  double u[3], value, eigenvalues[2], gradient_norm, relative_threshold;
+  int kind;         // 0 minimum, 1 maximum, 2 saddle, 3 degenerate, 4 unavailable
+  int singularity;  // 0 unavailable, 1 finite jump, 2 logarithmic divergence
+} LUMICE_AnalyzeCriticalPoint;
+typedef struct LUMICE_AnalyzeCriticalPoints_ {
+  int status;                                 // 0 finished, 1 cooperatively stopped, 2 evaluation budget exhausted
+  const LUMICE_AnalyzeCriticalPoint* points;  // owned by this result, frozen at publication
+  int point_count;
+  int seeds_planned, seeds_attempted, converged_seeds, failed_seeds, exterior_seeds;
+  int nonfinite_jets, evaluations;
+  int coverage_certified;  // 0 for multistart; 1 only for the constant slab algebra
+  int constant_field;      // no-reflection slab M=I: entire critical set degenerate, no isolated points
+  double constant_value;   // meaningful only when constant_field=1
+} LUMICE_AnalyzeCriticalPoints;
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeCriticalDefaults(LUMICE_AnalyzeCriticalOptions* out);
+// NULL options choose defaults, with no cancellation callback.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzePathCriticalPoints(const LUMICE_AnalyzePath* path,
+                                                             const LUMICE_AnalyzeCriticalOptions* options,
+                                                             LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetCriticalPoints(const LUMICE_AnalyzeResult* result,
+                                                            LUMICE_AnalyzeCriticalPoints* out);
 
 // Path construction accepts 1..64 present literal faces and finite refractive_index > 1.
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzePathCreate(const LUMICE_AnalyzeCrystal* crystal, const int* faces,
@@ -234,6 +276,16 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocus(const LUMICE_Analyze
                                                             const LUMICE_AnalyzeManifold* manifold,
                                                             const LUMICE_AnalyzeCausticOptions* options,
                                                             LUMICE_AnalyzeResult** out);
+// Controlled variants add only cooperative cancellation; numerical options,
+// frozen-result ownership and partial-stop reporting are otherwise identical.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceFamily1DControlled(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                                  const LUMICE_AnalyzeManifold* manifold,
+                                                                  const LUMICE_AnalyzeFamilyOptions* options,
+                                                                  const LUMICE_AnalyzeControl* control,
+                                                                  LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocusControlled(
+    const LUMICE_AnalyzePath* path, const double sun[3], const LUMICE_AnalyzeManifold* manifold,
+    const LUMICE_AnalyzeCausticOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
 // Trace and fiber results share this getter. For fibers generic_rank=-1 (not measured),
 // seed_grid_n=0 (no Euler grid), stop_requested mirrors FiberInfo, closed/budget flags
 // are ORs across all forward/backward curves (stop also truncates), and counts are summed.
@@ -376,6 +428,11 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeLinkFiber(const LUMICE_AnalyzePath* pa
                                                     const LUMICE_AnalyzeNode* seed,
                                                     const LUMICE_AnalyzeFiberOptions* options,
                                                     LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeLinkFiberControlled(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                              const LUMICE_AnalyzeNode* seed,
+                                                              const LUMICE_AnalyzeFiberOptions* options,
+                                                              const LUMICE_AnalyzeControl* control,
+                                                              LUMICE_AnalyzeResult** out);
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetFiberInfo(const LUMICE_AnalyzeResult* result,
                                                        LUMICE_AnalyzeFiberInfo* out);
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetFiberBranch(const LUMICE_AnalyzeResult* result, int curve_index,

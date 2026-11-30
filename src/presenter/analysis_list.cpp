@@ -1,0 +1,318 @@
+#include "presenter/analysis_list.hpp"
+
+#include <algorithm>
+#include <utility>
+
+#include "util/result_frame.hpp"
+
+namespace lumice::presenter {
+namespace {
+
+std::optional<int> PoolForCoreId(const AnalysisDocumentValue& document, int core_id) {
+  // Same first-reference numbering as scene assembly; unused pool crystals have
+  // no core id. Never assume pool slot == the id in a histogram chain.
+  std::vector<int> referenced;
+  for (const auto& layer : document.layers) {
+    for (const auto& entry : layer) {
+      if (std::find(referenced.begin(), referenced.end(), entry.crystal_pool) == referenced.end()) {
+        referenced.push_back(entry.crystal_pool);
+      }
+    }
+  }
+  if (core_id < 0 || core_id >= static_cast<int>(referenced.size())) {
+    return std::nullopt;
+  }
+  const int pool = referenced[static_cast<size_t>(core_id)];
+  return pool >= 0 && pool < static_cast<int>(document.crystals.size()) ? std::optional<int>{ pool } : std::nullopt;
+}
+
+struct FilterCensus {
+  std::vector<int> out_slots;
+  bool any_in = false;
+  int unfiltered = 0;
+};
+FilterCensus Census(const AnalysisDocumentValue& document, int pool) {
+  FilterCensus result;
+  for (const auto& layer : document.layers) {
+    for (const auto& entry : layer) {
+      if (entry.crystal_pool != pool) {
+        continue;
+      }
+      if (!entry.filter_slot) {
+        ++result.unfiltered;
+      } else if (*entry.filter_slot >= 0 && *entry.filter_slot < static_cast<int>(document.filters.size())) {
+        const int slot = *entry.filter_slot;
+        if (document.filters[static_cast<size_t>(slot)].action != 1) {
+          result.any_in = true;
+        } else if (std::find(result.out_slots.begin(), result.out_slots.end(), slot) == result.out_slots.end()) {
+          result.out_slots.push_back(slot);
+        }
+      }
+      // A dangling slot is neither an In/Out filter nor an unfiltered entry.
+      // Do not silently repair or overwrite it during an Exclude click.
+    }
+  }
+  return result;
+}
+
+std::string FacesText(const int* faces, int count) {
+  std::string result;
+  for (int i = 0; i < count; ++i) {
+    if (i > 0) {
+      result += '-';
+    }
+    result += std::to_string(faces[i]);
+  }
+  return result;
+}
+std::vector<std::string> ClassMembers(const LUMICE_CrystalParam& crystal, const LUMICE_RaypathChainSegment& segment,
+                                      std::uint8_t symmetry, int semantics) {
+  const int n = segment.segment_len;
+  if (n <= 0 || n > LUMICE_MAX_RAYPATH_SEGMENT_LEN) {
+    return {};
+  }
+  std::vector<int> expanded(static_cast<size_t>(LUMICE_MAX_RAYPATH_CLASS_MEMBERS) * static_cast<size_t>(n));
+  int count = 0;
+  if (LUMICE_ExpandRaypathClass(&crystal, segment.segment, n, symmetry, semantics, expanded.data(), &count) !=
+      LUMICE_OK) {
+    return {};
+  }
+  std::vector<std::string> result;
+  for (int i = 0; i < count; ++i) {
+    result.push_back(FacesText(expanded.data() + i * n, n));
+  }
+  return result;
+}
+
+}  // namespace
+
+bool AnalysisListInProgress(bool started, std::optional<int> observed_lifecycle) {
+  return started && (!observed_lifecycle || *observed_lifecycle == LUMICE_LIFECYCLE_RUNNING);
+}
+
+void AnalysisList::SetConeCenter(const std::array<float, 3>& direction, bool valid) {
+  parameters_.cone_center = direction;
+  parameters_.cone_center_valid = valid;
+}
+void AnalysisList::SetDisplayRadius(float radius_deg) {
+  parameters_.display_radius_deg = radius_deg;
+  RecomputeDisplay();
+}
+void AnalysisList::SeedBudget(float millions, bool infinite) {
+  if (!parameters_.budget_initialized) {
+    SetBudget(millions, infinite);
+  }
+}
+void AnalysisList::SetBudget(float millions, bool infinite) {
+  parameters_.ray_num_millions = millions;
+  parameters_.infinite = infinite;
+  parameters_.budget_initialized = true;
+}
+LUMICE_RaypathAnalysisRequest AnalysisList::BuildRequest() const {
+  LUMICE_RaypathAnalysisRequest request{};
+  request.roi_mode =
+      parameters_.region == AnalysisRegion::kPoint ? LUMICE_RAYPATH_ROI_CONE : LUMICE_RAYPATH_ROI_FULL_SKY;
+  request.infinite = parameters_.infinite ? 1 : 0;
+  request.ray_num = static_cast<LUMICE_RayCount>(static_cast<double>(parameters_.ray_num_millions) * 1e6);
+  if (parameters_.region == AnalysisRegion::kPoint) {
+    std::copy(parameters_.cone_center.begin(), parameters_.cone_center.end(), request.cone_center);
+    request.cone_radius_rad = 15.0f * kDeg2Rad;
+    request.cone_ring_count = kRaypathAnalysisConeRingCount;
+  }
+  return request;
+}
+void AnalysisList::ResetDocument(AnalysisDocumentReset reason) {
+  if (reason != AnalysisDocumentReset::kRevert) {
+    *this = AnalysisList{};
+  }
+}
+
+bool AnalysisList::Adopt(const std::shared_ptr<const AnalysisListPayload>& payload) {
+  const auto held = payload_ ? payload_->info.snapshot_generation : 0ULL;
+  if (!payload || payload->info.snapshot_generation <= held) {
+    return false;
+  }
+  payload_ = payload;
+  selected_.reset();
+  RecomputeDisplay();
+  return true;
+}
+void AnalysisList::RecomputeDisplay() {
+  display_ = payload_ ? ComputeRaypathDisplayOrder(payload_->entries, payload_->info.roi_mode,
+                                                   payload_->info.cone_ring_count, payload_->info.cone_radius_rad,
+                                                   parameters_.display_radius_deg, payload_->info.other_energy) :
+                        RaypathDisplayOrder{};
+}
+double AnalysisList::OtherPct() const {
+  return payload_ ? RaypathOtherPct(display_, payload_->info.other_energy) : 0.0;
+}
+bool AnalysisList::EntriesNeedRefresh() const {
+  return payload_ && !(fetched_once_ && fetched_generation_ == payload_->info.snapshot_generation &&
+                       fetched_symmetry_ == parameters_.symmetry);
+}
+void AnalysisList::RecordReadAttempt() {
+  fetched_once_ = true;
+  fetched_generation_ = payload_->info.snapshot_generation;
+  fetched_symmetry_ = parameters_.symmetry;
+}
+bool AnalysisList::ApplyRead(const std::shared_ptr<const AnalysisListPayload>& payload) {
+  if (!payload || !payload_ || payload->info.snapshot_generation < payload_->info.snapshot_generation) {
+    return false;
+  }
+  payload_ = payload;
+  fetched_once_ = true;
+  fetched_generation_ = payload_->info.snapshot_generation;
+  fetched_symmetry_ = payload_->entries_symmetry;
+  RecomputeDisplay();
+  return true;
+}
+bool AnalysisList::RefreshEntries(LUMICE_Server* server) {
+  if (server == nullptr || !EntriesNeedRefresh()) {
+    return false;
+  }
+  RecordReadAttempt();
+  LUMICE_ResultFrame* raw_frame = nullptr;
+  if (LUMICE_AcquireResultFrame(server, &raw_frame) != LUMICE_OK || raw_frame == nullptr) {
+    return false;
+  }
+  ResultFramePtr frame(raw_frame);
+  auto next = std::make_shared<AnalysisListPayload>();
+  const auto symmetry = parameters_.symmetry;
+  if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), symmetry, &next->info) != LUMICE_OK || !next->info.present) {
+    return false;
+  }
+  next->entries.resize(static_cast<size_t>(std::max(next->info.entry_count, 0)) + 1);
+  if (LUMICE_FrameGetRaypathAnalysis(frame.get(), symmetry, next->entries.data(), next->info.entry_count) !=
+      LUMICE_OK) {
+    return false;
+  }
+  const auto sentinel = std::find_if(next->entries.begin(), next->entries.end(),
+                                     [](const LUMICE_RaypathHistogramEntry& entry) { return entry.count == 0; });
+  next->entries.erase(sentinel, next->entries.end());
+  next->entries_symmetry = symmetry;
+  next->analyzed_cone_center = payload_->analyzed_cone_center;
+  return ApplyRead(next);
+}
+
+const LUMICE_RaypathHistogramEntry* AnalysisList::SelectedEntry() const {
+  if (payload_ && selected_) {
+    for (const auto& entry : payload_->entries) {
+      if (*selected_ == entry.display) {
+        return &entry;
+      }
+    }
+  }
+  return nullptr;
+}
+std::optional<AnalysisChainIdentity> AnalysisList::SelectedChain() const {
+  const auto* entry = SelectedEntry();
+  if (!entry) {
+    return std::nullopt;
+  }
+  AnalysisChainIdentity result;
+  result.symmetry = payload_->entries_symmetry;
+  for (int i = 0; i < entry->chain_len; ++i) {
+    const auto& segment = entry->chain[i];
+    result.chain.push_back({ segment.crystal_id, { segment.segment, segment.segment + segment.segment_len } });
+  }
+  return result;
+}
+std::string AnalysisList::Csv(std::string_view exported_at) const {
+  if (!payload_) {
+    return "# Lumice raypath analysis\n# exported_at: " + std::string(exported_at) +
+           "\n# region: none (no result)\nRaypath,Energy,Cumulative %,+/-\n";
+  }
+  RaypathAnalysisCsvInputs in;
+  in.roi_mode = payload_->info.roi_mode;
+  std::copy(payload_->analyzed_cone_center.begin(), payload_->analyzed_cone_center.end(), in.cone_center_dir);
+  in.cone_request_radius_rad = payload_->info.cone_radius_rad;
+  in.cone_ring_count = payload_->info.cone_ring_count;
+  in.cone_display_radius_deg = parameters_.display_radius_deg;
+  in.symmetry_bits = payload_->entries_symmetry;
+  in.other_energy = payload_->info.other_energy;
+  in.other_count = payload_->info.other_count;
+  in.truncated_chain_count = payload_->info.truncated_chain_count;
+  return BuildRaypathAnalysisCsv(payload_->entries, display_, in, exported_at);
+}
+
+const char* AnalysisExcludeReason(AnalysisExcludeEligibility eligibility) {
+  switch (eligibility) {
+    case AnalysisExcludeEligibility::kNoSelection:
+      return "Select a raypath in the list first.";
+    case AnalysisExcludeEligibility::kMultiSegment:
+      return "This chain crosses scattering layers. A filter belongs to one crystal, so the current filter "
+             "model cannot express excluding a multi-layer chain.";
+    case AnalysisExcludeEligibility::kCrystalNotInScene:
+      return "The crystal this chain went through is not in the current document (the crystal list changed "
+             "since the analysis). Run and analyze again.";
+    case AnalysisExcludeEligibility::kEntryHasInFilter:
+      return "An entry using this crystal already has an In filter (filter_in). Exclude can only add to an "
+             "existing Out filter; edit that filter directly, or change its action to Out, to continue.";
+    default:
+      return "";
+  }
+}
+AnalysisExcludeEligibility AnalysisList::ExcludeEligibility(const AnalysisDocumentValue& document) const {
+  const auto* entry = SelectedEntry();
+  if (!entry) {
+    return AnalysisExcludeEligibility::kNoSelection;
+  }
+  if (entry->chain_len != 1) {
+    return AnalysisExcludeEligibility::kMultiSegment;
+  }
+  const auto pool = PoolForCoreId(document, entry->chain[0].crystal_id);
+  if (!pool) {
+    return AnalysisExcludeEligibility::kCrystalNotInScene;
+  }
+  return Census(document, *pool).any_in ? AnalysisExcludeEligibility::kEntryHasInFilter :
+                                          AnalysisExcludeEligibility::kOk;
+}
+bool AnalysisList::Exclude(AnalysisDocumentValue& document, std::string_view row_label) const {
+  if (ExcludeEligibility(document) != AnalysisExcludeEligibility::kOk) {
+    return false;
+  }
+  const auto& entry = *SelectedEntry();
+  const int pool = *PoolForCoreId(document, entry.chain[0].crystal_id);
+  const auto census = Census(document, pool);
+  const auto& segment = entry.chain[0];
+  const std::string token = FacesText(segment.segment, segment.segment_len);
+  for (const int slot : census.out_slots) {
+    auto& filter = document.filters[static_cast<size_t>(slot)];
+    if (std::find(filter.rows.begin(), filter.rows.end(), token) == filter.rows.end()) {
+      filter.rows.push_back(token);
+    }
+  }
+  if (census.unfiltered > 0) {
+    AnalysisFilterValue filter;
+    filter.name = "Exclude " + (row_label.empty() ? std::string(entry.display) : std::string(row_label));
+    filter.action = 1;
+    const auto symmetry = payload_->entries_symmetry;
+    auto physical = ClassMembers(document.crystals[static_cast<size_t>(pool)], segment, symmetry,
+                                 LUMICE_SYMMETRY_SEMANTICS_PHYSICAL);
+    auto label =
+        ClassMembers(document.crystals[static_cast<size_t>(pool)], segment, symmetry, LUMICE_SYMMETRY_SEMANTICS_LABEL);
+    auto sorted_physical = physical;
+    std::sort(sorted_physical.begin(), sorted_physical.end());
+    std::sort(label.begin(), label.end());
+    if (!physical.empty() && sorted_physical == label) {
+      filter.symmetry = symmetry;
+      filter.rows = { token };
+    } else {
+      // Same honest fallback as the retained panel: failed expansion only excludes
+      // this literal labelling, never an unproved larger label class.
+      filter.rows = physical.empty() ? std::vector<std::string>{ token } : std::move(physical);
+    }
+    const int new_slot = static_cast<int>(document.filters.size());
+    document.filters.push_back(std::move(filter));
+    for (auto& layer : document.layers) {
+      for (auto& item : layer) {
+        if (item.crystal_pool == pool && !item.filter_slot) {
+          item.filter_slot = new_slot;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+}  // namespace lumice::presenter

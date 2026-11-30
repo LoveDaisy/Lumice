@@ -1054,6 +1054,7 @@ set(lumice_analytic_kernel_src
   "${PROJ_SRC_DIR}/analytic/path_fiber.cpp"
   "${PROJ_SRC_DIR}/analytic/entry_measure.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_field.cpp"
+  "${PROJ_SRC_DIR}/analytic/dp_critical.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_boundary.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_partition.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_weight_kink.cpp"
@@ -1321,6 +1322,8 @@ endif()
 if(BUILD_SHARED_LIBS AND NOT LUMICE_CUDA_ENABLED)
   add_library(lumice_analytic SHARED
     "${PROJ_SRC_DIR}/analytic/analytic_lib.cpp")
+  # The shared analytic face uses the same kernel list (including interior D_P terrain)
+  # as the static engine; no second list of numeric sources can drift.
   target_link_libraries(lumice_analytic PRIVATE lumice_analytic_kernel lumice_foundation_obj)
   if(NOT MSVC)
     target_compile_options(lumice_analytic PRIVATE

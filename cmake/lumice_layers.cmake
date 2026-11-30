@@ -155,6 +155,8 @@ set(LUMICE_LAYER_analytic_FILES
   analytic/dp_contour.hpp
   analytic/dp_field.cpp
   analytic/dp_field.hpp
+  analytic/dp_critical.cpp
+  analytic/dp_critical.hpp
   analytic/dp_focus.cpp
   analytic/dp_focus.hpp
   analytic/dp_partition.cpp
@@ -440,4 +442,7 @@ set(LUMICE_LAYER_capi_FILES
 set(LUMICE_LAYER_presenter_FILES
   presenter/analyze_viewmodel.cpp
   presenter/analyze_viewmodel.hpp
+  presenter/analyze_session.cpp
+  presenter/analysis_list.cpp
+  presenter/analysis_list.hpp
 )
