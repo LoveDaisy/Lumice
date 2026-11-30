@@ -37,6 +37,7 @@
 #include "gui/semantic_colors.hpp"
 #include "gui/sim_state_rules.hpp"
 #include "gui/theme.hpp"
+#include "gui/tooltip.hpp"
 #include "gui/view_look_at.hpp"
 #include "imgui.h"
 // imgui_internal.h for SeparatorEx(ImGuiSeparatorFlags_Vertical) only — the one themed vertical
@@ -1764,7 +1765,7 @@ void RenderRightPanel(GLFWwindow* window, float window_width, float window_heigh
     // test that holds it is look_at_controls_share_one_unclipped_row.
     const float row_avail = ImGui::GetContentRegionAvail().x;  // before Reset: the whole line
     if (ImGui::Button("Reset##view")) {
-      UnlockLookAt(g_state);
+      SelectLookAtTarget(g_state, LookAtId::kNone);
       const ViewDefaults d = DefaultViewParamsFor(r.lens_type);
       r.fov = d.fov;
       r.elevation = d.elevation;
@@ -1777,7 +1778,7 @@ void RenderRightPanel(GLFWwindow* window, float window_width, float window_heigh
     constexpr const char* kLockLabel = "Lock##view_look_at_lock";
     const char* look_at_preview = LookAtDisplayName(g_state.look_at.target);
     if (look_at_preview == nullptr) {
-      look_at_preview = "Sun";
+      look_at_preview = LookAtDisplayName(LookAtId::kNone);
     }
     const ImGuiStyle& style = ImGui::GetStyle();
     // Reset's width is read off the drawn button rather than estimated — the text's pixel width is
@@ -1811,6 +1812,13 @@ void RenderRightPanel(GLFWwindow* window, float window_width, float window_heigh
     ImGui::SetNextItemWidth(combo_w);
     ImGui::BeginDisabled(!el_c.enabled);
     if (ImGui::BeginCombo(kLookAtId, look_at_preview)) {
+      const bool none_selected = g_state.look_at.target == LookAtId::kNone;
+      if (ImGui::Selectable(LookAtDisplayName(LookAtId::kNone), none_selected)) {
+        SelectLookAtTarget(g_state, LookAtId::kNone);
+      }
+      if (none_selected) {
+        ImGui::SetItemDefaultFocus();
+      }
       for (int i = 0; i < static_cast<int>(LookAtId::kCount); ++i) {
         const auto id = static_cast<LookAtId>(i);
         const char* name = LookAtDisplayName(id);
@@ -1835,10 +1843,16 @@ void RenderRightPanel(GLFWwindow* window, float window_width, float window_heigh
                                              el_c.disabled_reason);
     }
     ImGui::SameLine();
+    const bool has_target = IsValidLookAtId(g_state.look_at.target);
+    ImGui::BeginDisabled(!has_target);
     bool locked = g_state.look_at.locked;
     if (Checkbox(kLockLabel, &locked)) {
       SetLookAtLocked(g_state, locked);
     }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (!el_c.enabled || !has_target)) {
+      SetWrappedTooltip("%s", !el_c.enabled ? el_c.disabled_reason : "Choose a Look At target before enabling Lock.");
+    }
+    ImGui::EndDisabled();
     ImGui::EndDisabled();
 
     ImGui::PopItemWidth();
