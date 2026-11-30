@@ -2027,6 +2027,90 @@ TEST(CouldFilterMatchFaceApi, ASymmetryReachingAPresentFaceAnswersYes) {
   EXPECT_NE(LUMICE_CouldFilterMatchFace(nullptr, 3, 0), 0);
 }
 
+namespace {
+nlohmann::json ExpandEquivalentText(const LUMICE_CrystalParam& crystal, const char* text, unsigned int flags) {
+  size_t required = 0;
+  const auto query = LUMICE_ExpandEquivalentRaypathText(&crystal, text, flags, nullptr, 0, &required);
+  EXPECT_EQ(query, LUMICE_OK);
+  if (query != LUMICE_OK || required == 0) {
+    return nlohmann::json::object();
+  }
+  std::vector<char> buffer(required + 1, '#');
+  const auto write = LUMICE_ExpandEquivalentRaypathText(&crystal, text, flags, buffer.data(), required, &required);
+  EXPECT_EQ(write, LUMICE_OK);
+  EXPECT_EQ(buffer[required], '#');
+  EXPECT_EQ(buffer[required - 1], '\0');
+  return write == LUMICE_OK ? nlohmann::json::parse(buffer.data()) : nlohmann::json::object();
+}
+}  // namespace
+
+TEST(ExpandEquivalentRaypathTextApi, CategorizedExplicitPathsAndFlagControl) {
+  const float asymmetric[6]{ 1, 1.2f, 1, 1.1f, 1, 1.3f };
+  const auto crystal = SymmetryProbeCrystal(0, asymmetric, 0.0f);
+  const auto both = ExpandEquivalentText(crystal, "3-1-2-5-6-7-3", 3u);
+  ASSERT_TRUE(both.contains("rearrangement") && both.contains("reversal"));
+  EXPECT_EQ(both["rearrangement"].size(), 20u);
+  EXPECT_EQ(both["reversal"].size(), 20u);
+  EXPECT_EQ(both["overflow"], false);
+  EXPECT_EQ(both["rearrangement"][0], "3-1-2-5-6-7-3");
+  auto members = both["rearrangement"].get<std::set<std::string>>();
+  EXPECT_EQ(members.count("3-2-1-5-6-7-3"), 1u);
+  const auto reversed = both["reversal"].get<std::set<std::string>>();
+  members.insert(reversed.begin(), reversed.end());
+  EXPECT_EQ(members.size(), 40u);
+  const auto basal = ExpandEquivalentText(crystal, "3-1-2-5-6-7-3", LUMICE_RAYPATH_EXPAND_BASAL);
+  EXPECT_EQ(basal["rearrangement"], both["rearrangement"]);
+  EXPECT_TRUE(basal["reversal"].empty());
+  const auto reverse_only = ExpandEquivalentText(crystal, "3-1-1-5-8", LUMICE_RAYPATH_EXPAND_REVERSE);
+  EXPECT_EQ(reverse_only["rearrangement"], nlohmann::json::array({ "3-1-1-5-8" }));
+  EXPECT_EQ(reverse_only["reversal"], nlohmann::json::array({ "8-5-1-1-3" }));
+  const auto none = ExpandEquivalentText(crystal, "03-05", 0u);
+  EXPECT_EQ(none["rearrangement"], nlohmann::json::array({ "3-5" }));
+  EXPECT_TRUE(none["reversal"].empty());
+}
+
+TEST(ExpandEquivalentRaypathTextApi, PyramidSlopesAndOverflowAreNotSilentlyExpandedOrTruncated) {
+  const float regular[6]{ 1, 1, 1, 1, 1, 1 };
+  const auto pyramid = SymmetryProbeCrystal(1, regular, 0.0f);
+  const auto slope = ExpandEquivalentText(pyramid, "3-1-13-5-2-23-3", LUMICE_RAYPATH_EXPAND_BASAL);
+  EXPECT_EQ(slope["rearrangement"], nlohmann::json::array({ "3-1-13-5-2-23-3", "3-1-13-2-5-23-3" }));
+  const auto overflow = ExpandEquivalentText(pyramid, "3-1-2-3-4-5-6-7-8", 3u);
+  EXPECT_EQ(overflow["overflow"], true);
+  EXPECT_EQ(overflow["rearrangement"].size() + overflow["reversal"].size(), LUMICE_MAX_EQUIVALENT_RAYPATHS);
+}
+
+TEST(ExpandEquivalentRaypathTextApi, BufferAndInputContracts) {
+  const float regular[6]{ 1, 1, 1, 1, 1, 1 };
+  auto crystal = SymmetryProbeCrystal(0, regular, 0.0f);
+  size_t required = 99;
+  char output[4]{ 'a', 'b', 'c', 'd' };
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, output, sizeof(output), &required),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_GT(required, sizeof(output));
+  EXPECT_EQ(std::string(output, sizeof(output)), "abcd");
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(nullptr, "3-5", 0, nullptr, 0, &required), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, nullptr, 0, nullptr, 0, &required), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, nullptr, 1, &required), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, nullptr, 0, nullptr), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 4u, nullptr, 0, &required), LUMICE_ERR_INVALID_VALUE);
+  for (const auto* invalid : { "", "3", "3-", "3--5", "3,5", "3;5", "3-13", "999999999999-5" }) {
+    required = 99;
+    EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, invalid, 0, output, sizeof(output), &required),
+              LUMICE_ERR_INVALID_VALUE)
+        << invalid;
+    EXPECT_EQ(required, 99u);
+    EXPECT_EQ(std::string(output, sizeof(output)), "abcd");
+  }
+  std::string too_long = "3";
+  for (size_t i = 0; i < lumice::kMaxHits; ++i) {
+    too_long += "-5";
+  }
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, too_long.c_str(), 0, nullptr, 0, &required),
+            LUMICE_ERR_INVALID_VALUE);
+  crystal.type = 8;
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, nullptr, 0, &required), LUMICE_ERR_INVALID_VALUE);
+}
+
 // The two meanings of one bit set on one crystal: a three-fold prism with a locked roll. Label P
 // is every 60-degree relabelling; physical P is nothing (the roll is locked). On a random
 // orientation physical P is the 120-degree rotations the shape has.

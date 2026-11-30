@@ -976,13 +976,26 @@ inline std::string FormatEntryExitFactorText(const EntryExitParams& ep) {
   return out;
 }
 
+// Document-only presentation metadata. IDs are positive and local to one filter;
+// the first surviving member is the derived head, never a separately stored role.
+struct SummandGroup {
+  int id = 0;
+  bool collapsed = true;
+
+  friend bool operator==(const SummandGroup& a, const SummandGroup& b) {
+    return a.id == b.id && a.collapsed == b.collapsed;
+  }
+  friend bool operator!=(const SummandGroup& a, const SummandGroup& b) { return !(a == b); }
+};
+
 // One OR-row of an AND-of-factors clause. `text` is the canonical form (small
-// AND grammar defined in raypath_segments.hpp); `factors` is a parse cache
-// derived from `text` and is intentionally excluded from operator== (mirrors
-// the RaypathParams::raypath_text convention where the parsed form is a view).
+// AND grammar defined in raypath_segments.hpp); `factors` is a parse cache.
+// Both the cache and document-only fold metadata are excluded from operator==:
+// changing a fold must not change matching, export, Exclude or simulation dirtiness.
 struct SummandText {
   std::string text;
   std::vector<Factor> factors;
+  std::optional<SummandGroup> group = std::nullopt;
 
   friend bool operator==(const SummandText& a, const SummandText& b) { return a.text == b.text; }
   friend bool operator!=(const SummandText& a, const SummandText& b) { return !(a == b); }
@@ -994,6 +1007,30 @@ struct SummandText {
 // clauses, which the commit path reads as "no filter" (see the FilterConfig
 // default below).
 using SumOfProducts = std::vector<SummandText>;
+
+// Call after membership changes and document load. Text edits do not touch membership;
+// deleting the head simply lets the next member lead. A one-row block has no fold.
+// The first remaining member owns the group's collapsed state, including on load.
+inline void NormalizeSummandGroups(SumOfProducts& rows) {
+  std::map<int, std::pair<size_t, bool>> groups;
+  for (const auto& row : rows) {
+    if (row.group && row.group->id > 0) {
+      auto it = groups.emplace(row.group->id, std::make_pair(size_t{ 0 }, row.group->collapsed)).first;
+      ++it->second.first;
+    }
+  }
+  for (auto& row : rows) {
+    if (!row.group) {
+      continue;
+    }
+    const auto it = groups.find(row.group->id);
+    if (it == groups.end() || it->second.first <= 1) {
+      row.group.reset();
+    } else {
+      row.group->collapsed = it->second.second;
+    }
+  }
+}
 
 // GUI-only data structure: filter configuration.
 //

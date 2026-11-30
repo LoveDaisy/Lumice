@@ -548,6 +548,9 @@
 // warm-data import/harvest and one-way cancellation handles; four synchronous queries with one
 // absolute deadline. Existing Analyze symbols, request layouts and JSON schemas are unchanged.
 // Typed getters borrow immutable result storage with indexed record extents; ToJson is optional.
-#define LUMICE_API_VERSION 458
+// ADDED (v4.59): LUMICE_ExpandEquivalentRaypathText in lumice_editor.h. Bounded, categorized
+// explicit basal-commutation and whole-path-reversal expansion (64 members; explicit overflow),
+// independent of existing P/B/D matching/reduction. No existing layout or symbol changes.
+#define LUMICE_API_VERSION 459
 
 #endif  // LUMICE_API_VERSION_H_

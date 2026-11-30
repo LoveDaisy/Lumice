@@ -73,6 +73,8 @@
 ### 支柱 1 — field→tier 分类器（声明式，单源）
 每个 `GuiState` 顶层字段由 `kFieldTierTable` 登记一个转换档位，policy gate 检查遗漏 / 重复；染色域进一步把 `ColorClassConfig` 拆成 `ColorClassStructState` 与 `ColorClassDisplayState`，让类型系统区分 re-sim 与 display push。具体字段 diff 仍在 reconciler 中显式书写以保持可读，meta-test 负责让它与 tier 表一致；这不是“所有 widget 已经走一个泛型 dispatch”的过度承诺。
 
+- `SummandText::group`（组 id + collapsed）= **文档层显示元数据 / T-view**，不是谓词结构：随 `.lmc` 保存，排除在 `SummandText::operator==` 的模拟 diff 之外；仅改组籍或折叠旗标不 dirty、不 epoch、不下发 server，不进入匹配、模拟导出或 Exclude。它是 `filters` 内的嵌套字段，不另增顶层 tier 行；文档编辑缓冲必须独立保留并写回它，不能用忽略组字段的 equality 判定是否丢弃该编辑。
+
 ### 支柱 2 — 每通道单一序列化器 + 重推纪律
 - commit 通道与 display 通道**都从同一个显示态子结构派生完整 payload** → 字段子集割裂（偏离 B）在结构上不可能。
 - **重推纪律（新不变量 I-repush）**：任何改动 committed 显示态或重建 server-side consumer 的操作（`DoRun` / `DoRevert` / 后端切换）都必须重建完整 display 态 → 消偏离 B'（Run 后 z_order）+ 偏离 C（Revert）。

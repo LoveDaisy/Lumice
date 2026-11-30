@@ -211,7 +211,9 @@ const char* ShapeDistTypeToString(ShapeDistType t);
 // key spaces OVERLAP but are not equal. So when the SEMANTICS of a field visible to both change
 // (a serialized GuiState key that is not under `layers`), evaluate BOTH counters — bumping only
 // this one leaves the overlay unable to tell its own generations apart.
-inline constexpr int kGuiStateSchemaVersion = 4;
+// Fold groups under layers[].entries[].filter.summands add document-only row
+// objects in v5; the reader still accepts the earlier string-only row arrays.
+inline constexpr int kGuiStateSchemaVersion = 5;
 
 // Serialize GuiState to full JSON (for .lmc file, preserves all frontend params)
 std::string SerializeGuiStateJson(const GuiState& state);

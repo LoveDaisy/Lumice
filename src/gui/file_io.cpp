@@ -347,13 +347,10 @@ static const char* FilterActionToString(int action) {
 
 // GUI .lmc payload: per-filter JSON object.
 //
-// Schema v=3 (task-serialization-bidirectional): a filter carries its full
-// sum-of-products as an array of canonical summand text rows under "summands"
-// (type discriminator "sop"). Each row string is the canonical AND grammar
-// (see raypath_segments.hpp). We store the SummandText.text verbatim — that is
-// the operator== identity (text-only), so this is lossless with respect to the
-// GUI's equality contract. v=1/v=2 forms (type "raypath"/"entry_exit") are still
-// READ by ParseFilterFromGuiJson for backward compatibility.
+// Schema v=5: ungrouped summands retain the v=3/v=4 text spelling; grouped
+// summands carry {text, group:{id, collapsed}}. Fold metadata is document-only,
+// unlike the text used by simulation equality. The reader accepts both row forms
+// and the legacy v=1/v=2 type-discriminated filters.
 static json SerializeFilterForGui(const FilterConfig& f, int id) {
   json j;
   j["id"] = id;
@@ -368,7 +365,12 @@ static json SerializeFilterForGui(const FilterConfig& f, int id) {
   j["type"] = "sop";
   json summands = json::array();
   for (const auto& s : f.param) {
-    summands.push_back(s.text);
+    if (s.group) {
+      summands.push_back(
+          { { "text", s.text }, { "group", { { "id", s.group->id }, { "collapsed", s.group->collapsed } } } });
+    } else {
+      summands.push_back(s.text);
+    }
   }
   j["summands"] = std::move(summands);
 
@@ -1352,13 +1354,12 @@ static std::optional<FilterConfig> ParseFilterFromGuiJson(const json& jf) {
   if (jf.contains("summands") && jf["summands"].is_array()) {
     SumOfProducts sop;
     for (const auto& js : jf["summands"]) {
-      if (!js.is_string()) {
-        // Loud, not silent: a corrupt .lmc with a non-string summand row is
-        // dropped, but the user is told (code-review-01 Minor 1).
-        GUI_LOG_WARNING("[FileIO] Filter summands entry is not a string; skipping row.");
+      const bool object_row = js.is_object() && js.contains("text") && js["text"].is_string();
+      if (!js.is_string() && !object_row) {
+        GUI_LOG_WARNING("[FileIO] Filter summands entry has no text string; skipping row.");
         continue;
       }
-      std::string text = MigrateAndCountRaypathComma(js.get<std::string>());
+      std::string text = MigrateAndCountRaypathComma((object_row ? js["text"] : js).get<std::string>());
       // The load path's syntax gate, and the only one this row ever meets. ParseSummandText below
       // is deliberately tolerant -- it skips what it cannot read so a half-typed row in the editor
       // still shows the part that parses -- and the editor pairs that tolerance with
@@ -1391,8 +1392,20 @@ static std::optional<FilterConfig> ParseFilterFromGuiJson(const json& jf) {
                         text, reason);
         continue;
       }
-      sop.push_back(SummandText{ text, ParseSummandText(text) });
+      SummandText row{ text, ParseSummandText(text) };
+      if (object_row && js.contains("group")) {
+        const auto& group = js["group"];
+        if (group.is_object() && group.contains("id") && group["id"].is_number_integer() && group["id"] > 0 &&
+            group["id"] <= std::numeric_limits<int>::max() &&
+            (!group.contains("collapsed") || group["collapsed"].is_boolean())) {
+          row.group = SummandGroup{ group["id"].get<int>(), group.value("collapsed", true) };
+        } else {
+          GUI_LOG_WARNING("[FileIO] Filter '{}' has invalid fold metadata; keeping the row ungrouped.", f.name);
+        }
+      }
+      sop.push_back(std::move(row));
     }
+    NormalizeSummandGroups(sop);
     // An empty summands array is not a valid state, and the disposition is the one at the bottom
     // of this function: no predicate means no filter. It used to be backfilled here with a 1-row /
     // 1-factor empty-raypath SoP, which is the editor's match-all — see the return below.

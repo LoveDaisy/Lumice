@@ -46,7 +46,7 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 458        // ABI version, encoded major*100 + minor (v4.58)
+#define LUMICE_API_VERSION 459        // ABI version, encoded major*100 + minor (v4.59)
 
 // lumice_base.h
 #define LUMICE_MAX_RENDER_RESULTS 16  // Maximum capacity of the render result array
@@ -65,6 +65,39 @@ It is bumped when the public symbol set grows and on every BREAKING struct-layou
 compile-cache entry of every TU in the includer's closure, so keeping the define out of
 `lumice_base.h`'s wide closure makes a bump recompile only the files that textually use the
 macro. Include `lumice_api_version.h` directly wherever you reference `LUMICE_API_VERSION`.
+
+### Explicit equivalent-path expansion
+
+**v4.59** adds `LUMICE_ExpandEquivalentRaypathText(crystal, text, flags, out_json, json_buf_size,
+&required_size)` to `lumice_editor.h`. This is an editor query, not a change to filter matching,
+P/B/D reduction, or Exclude generation. Input is one dash-separated legal path of 2–64 faces.
+`LUMICE_RAYPATH_EXPAND_BASAL` (1) enumerates all adjacent internal basal/prism commutations;
+`LUMICE_RAYPATH_EXPAND_REVERSE` (2) additionally reverses the whole sequence. Other flag bits are
+reserved and rejected. Basal 1/2 commute with each other and perpendicular prism 3–8, not sloped
+pyramidal 13–18/23–28. Refraction endpoints never move during rearrangement; no face is deleted,
+even an adjacent cancelling reflection pair. Face distances do not change these normal axes.
+
+JSON has `rearrangement` and `reversal` arrays of normalized dash-separated strings, plus an
+`overflow` boolean. The original is first in `rearrangement` even with flags=0; `reversal` contains
+only members not already in `rearrangement`. Both categories are deduplicated and deterministic.
+For `3-1-2-5-6-7-3`, the two distinguishable basal faces have 5×4 placements, giving **20**
+rearrangements. Reversal changes the invariant prism subsequence 5,6,7 to 7,6,5: a disjoint 20,
+**40** total. At most `LUMICE_MAX_EQUIVALENT_RAYPATHS` (64) members are returned across both
+arrays. Finding a 65th sets `overflow=true`: this is an incomplete prefix, not a complete class or
+an exact total, and an editor must disable insertion of the expansion.
+
+Call with `out_json=NULL, json_buf_size=0` to query `required_size` (including NUL), then allocate
+that many bytes and call again. An undersized non-NULL buffer returns `LUMICE_ERR_INVALID_VALUE`,
+still writes the required size, and leaves the buffer untouched. NULL crystal/text/required-size,
+or NULL output with nonzero capacity, returns `LUMICE_ERR_NULL_ARG`. Unknown crystal type/flags,
+invalid syntax/faces or path length returns `LUMICE_ERR_INVALID_VALUE`; unparseable crystal
+parameters return `LUMICE_ERR_INVALID_CONFIG`. These input failures leave outputs untouched.
+
+Equivalent means the same halo position/shape, not equal energy: feasible orientation domains and
+Fresnel weights differ. Whole reversal assumes ensemble reciprocity (ordinary uniform azimuth/roll),
+which the caller must judge. The API allows unequal endpoints; an editor copying `entry:`/`exit:`
+AND factors must disable reversal when the original endpoints differ. The path-only API cannot
+see those factors. No feasibility pruning, energy calculation, or symmetry relabeling is performed.
 
 ### Typed raypath results
 

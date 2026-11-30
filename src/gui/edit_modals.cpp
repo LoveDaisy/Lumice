@@ -7,7 +7,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -270,6 +272,7 @@ struct SummandRowBuf {
   // pull. Esc on a cancelled-empty row hands focus back to this survivor first; it is session
   // state, never serialized (BuildSopFromRows reads `text` only).
   uint64_t source_uid = kNoSummandRowUid;
+  std::optional<SummandGroup> group;
   char text[kSummandRowBufSize];
 };
 
@@ -923,7 +926,7 @@ SumOfProducts BuildSopFromRows(const std::vector<SummandRowBuf>& rows) {
   for (const auto& row : rows) {
     std::string text = row.text;
     auto factors = ParseSummandText(text);
-    out.push_back(SummandText{ std::move(text), std::move(factors) });
+    out.push_back(SummandText{ std::move(text), std::move(factors), row.group });
   }
   return out;
 }
@@ -951,6 +954,7 @@ void SetRowsFromSop(const SumOfProducts& sop) {
   for (const auto& s : sop) {
     SummandRowBuf row{};
     row.uid = g_next_summand_row_uid++;
+    row.group = s.group;
     snprintf(row.text, sizeof(row.text), "%s", s.text.c_str());
     g_summand_rows.push_back(row);
   }
@@ -1084,7 +1088,28 @@ bool PullField(T& ours, T& base, const T& theirs) {
 // would inherit its edit in flight (the leak RenderModalTabBar's per-entry scope exists to stop).
 void PullSummandRows(const SumOfProducts& theirs) {
   const SumOfProducts& base = g_summand_rows_snapshot;
+  // Three-way merge document metadata independently of the text-only simulation equality.
+  // Text plus occurrence identifies repeated rows without assigning persisted UI identities.
+  std::unordered_map<std::string, size_t> occurrences;
+  for (auto& ours : g_summand_rows) {
+    const size_t occurrence = occurrences[ours.text]++;
+    const auto find = [&](const SumOfProducts& sop) -> const SummandText* {
+      size_t n = 0;
+      for (const auto& s : sop) {
+        if (s.text == ours.text && n++ == occurrence) {
+          return &s;
+        }
+      }
+      return nullptr;
+    };
+    const auto* old = find(base);
+    const auto* incoming = find(theirs);
+    if (old && incoming && ours.group == old->group) {
+      ours.group = incoming->group;
+    }
+  }
   if (theirs == base) {
+    g_summand_rows_snapshot = theirs;
     return;
   }
   std::unordered_map<std::string, int> c_base;
@@ -1133,6 +1158,11 @@ void PullSummandRows(const SumOfProducts& theirs) {
       for (int i = nb; i < nt; ++i) {
         SummandRowBuf row{};
         row.uid = g_next_summand_row_uid++;
+        const auto incoming =
+            std::find_if(theirs.begin(), theirs.end(), [&](const SummandText& s) { return s.text == text; });
+        if (incoming != theirs.end()) {
+          row.group = incoming->group;
+        }
         snprintf(row.text, sizeof(row.text), "%s", text.c_str());
         g_summand_rows.push_back(row);
       }
@@ -2094,6 +2124,248 @@ static void RenderSummandTabGuard() {
   }
 }
 
+// Presentation metadata has its own comparison: simulation equality deliberately ignores it.
+static bool SameSummandDocument(const SumOfProducts& a, const SumOfProducts& b) {
+  if (a != b) {
+    return false;
+  }
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (a[i].group != b[i].group) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void NormalizeRowGroups() {
+  auto sop = BuildCommittableSop(g_summand_rows);
+  NormalizeSummandGroups(sop);
+  size_t i = 0;
+  for (auto& row : g_summand_rows) {
+    row.group = TrimRaypathSegment(row.text).empty() ? std::nullopt : sop[i++].group;
+  }
+}
+
+static std::string CanonicalPath(const std::string& text) {
+  std::string out;
+  for (const auto face : ParseRaypathSegment(text)) {
+    if (!out.empty()) {
+      out += '-';
+    }
+    out += std::to_string(face);
+  }
+  return out;
+}
+
+static std::set<std::string> PresentRaypaths() {
+  std::set<std::string> paths;
+  for (const auto& row : g_summand_rows) {
+    for (const auto& factor : ParseSummandText(row.text)) {
+      if (const auto* rp = std::get_if<RaypathParams>(&factor)) {
+        for (const auto& segment : SplitRaypathSegments(rp->raypath_text)) {
+          paths.insert(CanonicalPath(segment));
+        }
+      }
+    }
+  }
+  return paths;
+}
+
+struct EquivalentMember {
+  std::string path;
+  bool reversal = false;
+  bool selected = true;
+};
+
+struct EquivalentPopup {
+  uint64_t source_uid = kNoSummandRowUid;
+  std::vector<Factor> factors;
+  std::vector<std::pair<size_t, std::string>> targets;
+  int target = 0;
+  bool basal = true;
+  bool reverse = true;
+  bool overflow = false;
+  bool reversal_disabled = false;
+  std::string error;
+  std::vector<EquivalentMember> members;
+};
+static EquivalentPopup g_equivalent;
+
+static void RefreshEquivalentMembers(const LUMICE_CrystalParam& crystal) {
+  auto& p = g_equivalent;
+  p.members.clear();
+  p.error.clear();
+  p.overflow = false;
+  const auto& path = p.targets[p.target].second;
+  const auto faces = ParseRaypathSegment(path);
+  const bool has_endpoint_factor = std::any_of(p.factors.begin(), p.factors.end(), [](const Factor& f) {
+    const auto* ee = std::get_if<EntryExitParams>(&f);
+    return ee && (!ee->entry_text.empty() || !ee->exit_text.empty());
+  });
+  p.reversal_disabled = has_endpoint_factor && !faces.empty() && faces.front() != faces.back();
+  const unsigned int flags = (p.basal ? LUMICE_RAYPATH_EXPAND_BASAL : 0u) |
+                             (p.reverse && !p.reversal_disabled ? LUMICE_RAYPATH_EXPAND_REVERSE : 0u);
+  size_t required = 0;
+  auto err = LUMICE_ExpandEquivalentRaypathText(&crystal, path.c_str(), flags, nullptr, 0, &required);
+  if (err != LUMICE_OK) {
+    p.error = "Expansion needs one complete face path with at least entry and exit.";
+    return;
+  }
+  std::vector<char> buffer(required);
+  err = LUMICE_ExpandEquivalentRaypathText(&crystal, path.c_str(), flags, buffer.data(), buffer.size(), &required);
+  if (err != LUMICE_OK) {
+    p.error = "Could not expand this raypath.";
+    return;
+  }
+  const auto result = nlohmann::json::parse(buffer.data(), nullptr, false);
+  if (result.is_discarded()) {
+    p.error = "Could not read the expansion result.";
+    return;
+  }
+  p.overflow = result.at("overflow").get<bool>();
+  for (const auto& member : result.at("rearrangement")) {
+    p.members.push_back({ member.get<std::string>(), false, true });
+  }
+  for (const auto& member : result.at("reversal")) {
+    p.members.push_back({ member.get<std::string>(), true, true });
+  }
+}
+
+static void OpenEquivalentPopup(const SummandRowBuf& row, const LUMICE_CrystalParam& crystal) {
+  g_equivalent = {};
+  g_equivalent.source_uid = row.uid;
+  g_equivalent.factors = ParseSummandText(row.text);
+  for (size_t i = 0; i < g_equivalent.factors.size(); ++i) {
+    if (const auto* rp = std::get_if<RaypathParams>(&g_equivalent.factors[i])) {
+      for (const auto& segment : SplitRaypathSegments(rp->raypath_text)) {
+        g_equivalent.targets.emplace_back(i, CanonicalPath(segment));
+      }
+    }
+  }
+  if (!g_equivalent.targets.empty()) {
+    RefreshEquivalentMembers(crystal);
+    ImGui::OpenPopup("Equivalent paths##equivalent_popup");
+  }
+}
+
+// Returns explicit rows, applied after rendering so vector growth never invalidates a live row.
+static std::vector<SummandRowBuf> RenderEquivalentPopup(const LUMICE_CrystalParam& crystal) {
+  std::vector<SummandRowBuf> inserted;
+  ImGui::SetNextWindowSizeConstraints(ImVec2(UiPx(360), 0), ImVec2(UiPx(620), UiPx(600)));
+  if (!ImGui::BeginPopup("Equivalent paths##equivalent_popup")) {
+    return inserted;
+  }
+  auto& p = g_equivalent;
+  ImGui::TextWrapped(
+      "Equivalent means the same halo position/shape, not equal energy. Each path contributes its own share.");
+  bool changed = false;
+  if (p.targets.size() > 1 && ImGui::BeginCombo("Path", p.targets[p.target].second.c_str())) {
+    for (size_t i = 0; i < p.targets.size(); ++i) {
+      ImGui::PushID(static_cast<int>(i));
+      if (ImGui::Selectable(p.targets[i].second.c_str(), p.target == static_cast<int>(i))) {
+        p.target = static_cast<int>(i);
+        changed = true;
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndCombo();
+  }
+  changed |= ImGui::Checkbox("Basal rearrangement", &p.basal);
+  ImGui::BeginDisabled(p.reversal_disabled);
+  changed |= ImGui::Checkbox("Whole-path reversal", &p.reverse);
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip("%s",
+                      p.reversal_disabled ?
+                          "Reversal is disabled: entry/exit factors constrain a path whose entry and exit differ." :
+                          "Ensemble reciprocity assumes uniform azimuth and roll; not a per-attitude equivalence.");
+  }
+  if (changed) {
+    RefreshEquivalentMembers(crystal);
+  }
+  if (ImGui::SmallButton("Reset##equivalent_reset")) {
+    for (auto& member : p.members) {
+      member.selected = true;
+    }
+  }
+  if (p.overflow) {
+    ImGui::TextColored(WarningTextColor(),
+                       "More than 64 variants. Insertion is disabled; no partial family will be inserted.");
+  }
+  if (!p.error.empty()) {
+    ImGui::TextWrapped("%s", p.error.c_str());
+  }
+  auto present = PresentRaypaths();
+  size_t count = 0;
+  size_t existing = 0;
+  ImGui::BeginChild("##equivalent_members", ImVec2(0, UiPx(240)), ImGuiChildFlags_Borders);
+  bool reversal = false;
+  ImGui::SeparatorText("Rearrangement");
+  for (size_t i = 0; i < p.members.size(); ++i) {
+    auto& member = p.members[i];
+    if (member.reversal && !reversal) {
+      reversal = true;
+      ImGui::SeparatorText("Reversal");
+    }
+    const bool already_present = present.count(member.path) != 0;
+    existing += already_present;
+    count += member.selected && !already_present;
+    ImGui::PushID(static_cast<int>(i));
+    ImGui::BeginDisabled(already_present);
+    ImGui::Checkbox(member.path.c_str(), &member.selected);
+    ImGui::EndDisabled();
+    if (already_present) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("Already in filter");
+    }
+    ImGui::PopID();
+  }
+  ImGui::EndChild();
+  ImGui::Text("Will insert %zu rows (%zu already in filter)", count, existing);
+  const bool row_overflow = count + g_summand_rows.size() > kMaxSummandRows;
+  if (row_overflow) {
+    ImGui::TextColored(WarningTextColor(), "Maximum OR row count would be exceeded.");
+  }
+  ImGui::BeginDisabled(p.overflow || !p.error.empty() || count == 0 || row_overflow);
+  if (ImGui::Button("Insert##equivalent_insert")) {
+    auto* source = FindSummandRow(p.source_uid);
+    if (source) {
+      std::set<int> group_ids;
+      for (const auto& row : g_summand_rows) {
+        if (row.group) {
+          group_ids.insert(row.group->id);
+        }
+      }
+      int group_id = 1;
+      while (group_ids.count(group_id) != 0) {
+        ++group_id;
+      }
+      const SummandGroup group = source->group.value_or(SummandGroup{ group_id, true });
+      for (const auto& member : p.members) {
+        if (!member.selected || !present.insert(member.path).second) {
+          continue;
+        }
+        auto factors = p.factors;
+        std::get<RaypathParams>(factors[p.targets[p.target].first]).raypath_text = member.path;
+        SummandRowBuf row{};
+        row.uid = g_next_summand_row_uid++;
+        row.group = group;
+        const auto text = FormatSummandText(factors);
+        snprintf(row.text, sizeof(row.text), "%s", text.c_str());
+        inserted.push_back(row);
+      }
+    }
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button("Cancel##equivalent_cancel")) {
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
+  return inserted;
+}
+
 static void RenderSummandRowList() {
   const auto kind = CurrentValidationKind();
   LUMICE_CrystalParam crystal_param{};
@@ -2101,7 +2373,11 @@ static void RenderSummandRowList() {
   const int filter_symmetry = (g_filter_top.sym_p ? LUMICE_RAYPATH_SYMMETRY_P : 0) |
                               (g_filter_top.sym_b ? LUMICE_RAYPATH_SYMMETRY_B : 0) |
                               (g_filter_top.sym_d ? LUMICE_RAYPATH_SYMMETRY_D : 0);
+  NormalizeRowGroups();
   size_t delete_idx = static_cast<size_t>(-1);
+  size_t equivalent_insert_idx = static_cast<size_t>(-1);
+  std::vector<SummandRowBuf> equivalent_rows;
+  std::set<int> rendered_groups;
   // The keyboard flow's per-frame events, applied after the loop like delete_idx: inserting or
   // erasing mid-iteration would invalidate `row` and shift the ids under the remaining rows.
   size_t enter_insert_idx = static_cast<size_t>(-1);
@@ -2137,10 +2413,33 @@ static void RenderSummandRowList() {
   const float frame_pad_x = ImGui::GetStyle().FramePadding.x;
   const float item_spacing_x = ImGui::GetStyle().ItemSpacing.x;
   const float del_btn_w = ImGui::CalcTextSize(ICON_FA_XMARK).x + frame_pad_x * 2.0f;
-  const float row_item_width = -(del_btn_w + item_spacing_x);
+  const float equivalent_btn_w = ImGui::CalcTextSize("Equivalent").x + frame_pad_x * 2.0f;
+  const float row_item_width = -(del_btn_w + equivalent_btn_w + item_spacing_x * 2.0f);
 
   for (size_t i = 0; i < g_summand_rows.size(); ++i) {
     auto& row = g_summand_rows[i];
+    if (row.group) {
+      const int id = row.group->id;
+      if (rendered_groups.insert(id).second) {
+        ImGui::PushID(id);
+        const auto count = std::count_if(g_summand_rows.begin(), g_summand_rows.end(),
+                                         [id](const SummandRowBuf& r) { return r.group && r.group->id == id; });
+        const std::string label = std::string(row.group->collapsed ? ICON_FA_CHEVRON_RIGHT : ICON_FA_CHEVRON_DOWN) +
+                                  " " + row.text + " (" + std::to_string(count) + ")###equivalent_group";
+        if (ImGui::Selectable(label.c_str())) {
+          const bool collapsed = !row.group->collapsed;
+          for (auto& member : g_summand_rows) {
+            if (member.group && member.group->id == id) {
+              member.group->collapsed = collapsed;
+            }
+          }
+        }
+        ImGui::PopID();
+      }
+      if (row.group->collapsed) {
+        continue;
+      }
+    }
     ImGui::PushID(static_cast<int>(row.uid));
 
     const auto v = ValidateSummandText(row.text, kind);
@@ -2295,6 +2594,23 @@ static void RenderSummandRowList() {
       delete_idx = i;
     }
     PopDestructiveStyle();
+    const auto factors = ParseSummandText(row.text);
+    const bool has_raypath = std::any_of(factors.begin(), factors.end(),
+                                         [](const Factor& f) { return std::holds_alternative<RaypathParams>(f); });
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!has_raypath || v.state != LUMICE_RAYPATH_VALID);
+    if (ImGui::SmallButton("Equivalent##row_equivalent")) {
+      OpenEquivalentPopup(row, crystal_param);
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip("Expand equivalent paths: same halo position/shape, different energy contributions.");
+    }
+    auto generated = RenderEquivalentPopup(crystal_param);
+    if (!generated.empty()) {
+      equivalent_insert_idx = i + 1;
+      equivalent_rows = std::move(generated);
+    }
 
     // Per-row inline validation hint (first non-valid across the list is
     // enough to gate OK; still show every offending row so the user can fix
@@ -2411,6 +2727,12 @@ static void RenderSummandRowList() {
     g_summand_rows.insert(g_summand_rows.begin() + static_cast<std::ptrdiff_t>(enter_insert_idx), blank);
     ArmSummandHandoff(blank.uid);
   }
+
+  if (!equivalent_rows.empty()) {
+    g_summand_rows.insert(g_summand_rows.begin() + static_cast<std::ptrdiff_t>(equivalent_insert_idx),
+                          equivalent_rows.begin(), equivalent_rows.end());
+  }
+  NormalizeRowGroups();
 
   // A handoff whose target is not in this frame's list is dead — an external pull deleted the
   // row (uids are never recycled within a session, and every recycling boundary clears the
@@ -3001,7 +3323,7 @@ bool IsFilterDirty() {
   if (g_filter_top != g_filter_top_snapshot) {
     return true;
   }
-  return BuildCommittableSop(g_summand_rows) != g_summand_rows_snapshot;
+  return !SameSummandDocument(BuildCommittableSop(g_summand_rows), g_summand_rows_snapshot);
 }
 
 // Result of applying edit buffers back to the entry. Used by both commit paths

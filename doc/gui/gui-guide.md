@@ -320,6 +320,38 @@ A factor is either a **raypath** or an **entry-exit** token:
 
 **One shape is refused instead: `{"type": "raypath", "raypath": []}`.** An empty face list is not a wildcard — the simulator compares each ray's recorded path against the listed one, an empty list has nothing any ray can equal, and the filter therefore matches **no ray at all**. Under **Include** that renders a black frame. The editor has no row that says "no ray", and its nearest row (an empty one) says the opposite, so a filter of this shape is dropped on import with a warning naming it, rather than shown as something it is not. Any entry that referenced it opens with no filter; re-save the document and the filter is gone from it. Write the ray paths you want, or `{"type": "none"}` if you meant every ray.
 
+#### Equivalent-path expansion and fold groups
+
+For a row containing a raypath factor, **Equivalent** beside the delete button opens a
+selection popup. **Rearrangement** lists basal-face (1/2) reflection reorderings;
+**Reversal** lists whole-path reversals. This first version does not rearrange prism-face
+or pyramid-face parallel pairs. Entry and exit refractions stay fixed during rearrangement;
+only internal reflections move. Adjacent cancelling reflection pairs remain explicit members.
+
+- Tick the paths to insert; **Reset** selects all again. The count reports new rows and
+  paths already present anywhere in the filter, comparing the path independently of AND factors.
+- **Insert** puts the selected, not-already-present paths directly below the source as
+  explicit OR rows, copying the source's other AND factors. The source row is unchanged.
+  Expansion is capped at **64 variants**; an overflow warning disables Insert rather than
+  silently offering a truncated class.
+- If the row contains `entry:` / `exit:` constraints and its path has different entry and
+  exit faces, reversal is disabled: reversing that path would conflict with the copied
+  directional constraints.
+- New rows form a folded block. Use its chevron to expand it in place; every member is
+  still a fully editable, deletable OR row. Text edits retain membership, deleting the
+  first member promotes the next, and a group with at most one member dissolves. Expanding
+  a member again adds new rows to that member's existing group.
+
+**Equivalent means the same halo location/shape, not the same energy.** Basal
+rearrangements have identical outgoing direction at each pose, but variants occupy different
+feasible pose domains and can carry different Fresnel weights. Whole-path reversal is an
+ensemble-reciprocity statement for the usual **uniform azimuth and roll** population; do not
+assume it gives equal halo patterns for arbitrary orientation distributions.
+
+Fold groups are saved in `.lmc` documents, including the collapsed state. They are only
+presentation metadata: folding never changes matching, simulation export, or Exclude
+construction. Older documents without group metadata load as ordinary ungrouped rows.
+
 For the filter architecture behind this editor (physical gate semantics, the `ComplexFilterParam` sum-of-products, the 1:1 crystal binding), see [`filter-architecture.md`](../raypath/filter-architecture.md).
 
 ## Status Bar
