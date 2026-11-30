@@ -121,6 +121,13 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       OpenFilterModal(ctx);
       ctx->ItemClick("**/Equivalent##row_equivalent");
       ctx->Yield(2);
+      // Keep the actual popup pixels available for visual acceptance, not just widget flags.
+      g_fullframe_capture.Reset();
+      g_fullframe_capture.requested.store(true);
+      ctx->Yield(2);
+      IM_CHECK(g_fullframe_capture.done.load());
+      IM_CHECK(gui::WriteRgbaBufferToPng(GuiTestTempPath("equivalent_popup.png"), g_fullframe_capture.width,
+                                         g_fullframe_capture.height, g_fullframe_capture.pixels));
       // Present paths are disabled even when their AND factors differ from the source.
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/3-2-1-5-3")));
       ctx->ItemClick("**/3-1-5-2-3");
