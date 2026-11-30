@@ -35,6 +35,8 @@
 > 实测中一侧跑测试套件期间，另一侧的 legacy CPU 基线 CoV 冲到 44.1%，
 > 触发了吞吐 harness 的重测逻辑。
 
+开发用 Mac 的测试 venv 也固定为 `~/venvs/lumice`（与参照机同名同路径），按 `test/requirements-e2e.txt` 与 Python 3.12 物化；锁变才重建，锁不变一直复用，安装命令见 `CONTRIBUTING.md`。
+
 ## 硬件
 
 | 项 | 值 |

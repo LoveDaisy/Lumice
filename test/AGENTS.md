@@ -166,6 +166,8 @@ Bare `pytest -v` runs the fast subset — pinned by `pyproject.toml` `addopts`
 overrides back to the full set. Rationale and the incident that fixed the pin:
 testing-architecture.md §5.
 
+Python test/CI dependencies are pinned in `test/requirements-e2e.txt`; environment setup and the deliberate lock-upgrade protocol live in `CONTRIBUTING.md`.
+
 ## E2E layout (purpose-primary)
 
 Per `doc/testing/testing-architecture.md` §6:
