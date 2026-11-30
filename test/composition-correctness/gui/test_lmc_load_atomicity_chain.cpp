@@ -23,6 +23,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -36,6 +37,7 @@
 #include "gui/file_io.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/preview_renderer.hpp"
+#include "gui/raypath_segments.hpp"
 #include "gui/xyz_half_codec.hpp"
 
 namespace lumice::gui {
@@ -309,6 +311,79 @@ void ExpectLoadFailsAndDocumentUnchanged(const std::filesystem::path& path, cons
       << "a failed load replaced the open document with the contents of the file it could not load";
 }
 
+// --- Filter-row encoding compatibility --------------------------------------------------------
+
+TEST(LmcLoadAtomicityChain, GroupedPredicatesAdvanceTheBinaryGateBeyondTheV6Reader) {
+  TempFile f{ TempPath("lumice_lmc_grouped_version.lmc") };
+  GuiState document = FileDocument();
+  document.filters.emplace_back();
+  document.layers[0].entries[0].filter_id = 0;
+  document.filters[0].param = {
+    { "3-1-2-5", ParseSummandText("3-1-2-5") },
+    { "3-2-1-5", ParseSummandText("3-2-1-5"), SummandGroup{ 17, true } },
+    { "3-1-5-2", ParseSummandText("3-1-5-2"), SummandGroup{ 17, true } },
+  };
+  PreviewRenderer preview;
+  ASSERT_TRUE(SaveLmcFile(f.path, document, preview, /*save_texture=*/false));
+  std::vector<unsigned char> bytes = ReadAllBytes(f.path);
+  ASSERT_GE(bytes.size(), 44u);
+  // The preceding reader rejects version > 6 BEFORE parsing JSON. Pin the actual file header,
+  // not schema_version (which that reader ignores): a v6 header would let it skip both objects.
+  EXPECT_EQ(ReadU32Field(bytes, kVersionField), 7u);
+
+  GuiState loaded;
+  LmcTexture tex;
+  ASSERT_TRUE(LoadLmcFile(f.path, loaded, tex));
+  ASSERT_EQ(loaded.filters.size(), 1u);
+  EXPECT_EQ(loaded.filters[0].param, document.filters[0].param);
+  ASSERT_EQ(loaded.filters[0].param.size(), 3u);
+  EXPECT_EQ(loaded.filters[0].param[1].group, document.filters[0].param[1].group);
+  EXPECT_EQ(loaded.filters[0].param[2].group, document.filters[0].param[2].group);
+
+  // Keep the same early-rejection contract for the next incompatible writer, without touching
+  // the open document or relying on a malformed payload to provoke the refusal.
+  WriteU32Field(bytes, kVersionField, 8u);
+  ASSERT_TRUE(WriteAllBytes(f.path, bytes));
+  ExpectLoadFailsAndDocumentUnchanged(f.path, "a future binary version with otherwise valid grouped predicates");
+}
+
+TEST(LmcLoadAtomicityChain, AV6StringFilterLoadsAndResavesWithoutLosingAnyPredicate) {
+  TempFile f{ TempPath("lumice_lmc_v6_string_filter.lmc") };
+  // A literal pre-group document, independent of the current writer and schema stamp. There is
+  // no texture, so the unchanged 44-byte container and these string rows fully define the fixture.
+  const std::string payload = R"({"schema_version":4,"layers":[{"entries":[{
+    "crystal":{"type":"prism","shape":{"height":1}},
+    "filter":{"type":"sop","summands":["3-1-2-5","3-2-1-5","3-1-5-2"]}
+  }]}]})";
+  std::vector<unsigned char> bytes(44, 0);
+  WriteU32Field(bytes, 0, 0x00434D4Cu);
+  WriteU32Field(bytes, kVersionField, 6u);
+  WriteU64Field(bytes, kJsonOffsetField, 44u);
+  WriteU64Field(bytes, kJsonSizeField, payload.size());
+  WriteU64Field(bytes, kTexOffsetField, 44u + payload.size());
+  bytes.insert(bytes.end(), payload.begin(), payload.end());
+  ASSERT_TRUE(WriteAllBytes(f.path, bytes));
+
+  GuiState loaded;
+  LmcTexture tex;
+  ASSERT_TRUE(LoadLmcFile(f.path, loaded, tex));
+  ASSERT_EQ(loaded.filters.size(), 1u);
+  const SumOfProducts expected{
+    { "3-1-2-5", ParseSummandText("3-1-2-5") },
+    { "3-2-1-5", ParseSummandText("3-2-1-5") },
+    { "3-1-5-2", ParseSummandText("3-1-5-2") },
+  };
+  EXPECT_EQ(loaded.filters[0].param, expected);
+  EXPECT_TRUE(std::all_of(loaded.filters[0].param.begin(), loaded.filters[0].param.end(),
+                          [](const SummandText& row) { return !row.group; }));
+
+  PreviewRenderer preview;
+  ASSERT_TRUE(SaveLmcFile(f.path, loaded, preview, /*save_texture=*/false));
+  GuiState reopened;
+  ASSERT_TRUE(LoadLmcFile(f.path, reopened, tex));
+  EXPECT_EQ(SerializeGuiStateJson(reopened), SerializeGuiStateJson(loaded));
+}
+
 // --- The three texture-section failures ------------------------------------------------------
 //
 // All three keep the JSON section intact and valid, so the loader gets all the way past
@@ -524,7 +599,7 @@ TEST(LmcLoadAtomicityChain, XyzHalfTextureRoundTripsToTheWritersOwnQuantizationW
   // instead of them: the decoder flag and the radiance-only flag are read by different code.
   const std::vector<unsigned char> bytes = ReadAllBytes(f.path);
   ASSERT_GE(bytes.size(), 44u);
-  EXPECT_EQ(ReadU32Field(bytes, kVersionField), 6u);
+  EXPECT_EQ(ReadU32Field(bytes, kVersionField), 7u);
   const uint32_t flags = ReadU32Field(bytes, kFlagsField);
   EXPECT_EQ(flags & 0xBu, 0xBu) << "has_texture | radiance_only | xyz_half, all three";
   EXPECT_EQ(flags & 0x4u, 0u) << "xyz_float and xyz_half select different decoders and are exclusive";

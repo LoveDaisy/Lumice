@@ -332,6 +332,8 @@ only internal reflections move. Adjacent cancelling reflection pairs remain expl
   paths already present anywhere in the filter, comparing the path independently of AND factors.
 - **Insert** puts the selected, not-already-present paths directly below the source as
   explicit OR rows, copying the source's other AND factors. The source row is unchanged.
+  For a `;`-separated path factor, each variant replaces that factor with only the chosen
+  segment's variant; sibling alternatives remain in the unchanged source row.
   Expansion is capped at **64 variants**; an overflow warning disables Insert rather than
   silently offering a truncated class.
 - If the row contains `entry:` / `exit:` constraints and its path has different entry and
@@ -351,6 +353,8 @@ assume it gives equal halo patterns for arbitrary orientation distributions.
 Fold groups are saved in `.lmc` documents, including the collapsed state. They are only
 presentation metadata: folding never changes matching, simulation export, or Exclude
 construction. Older documents without group metadata load as ordinary ungrouped rows.
+New saves use binary `.lmc` format 7; earlier builds reject them rather than silently dropping
+predicates encoded as grouped rows. The JSON schema stamp alone is not a compatibility gate.
 
 For the filter architecture behind this editor (physical gate semantics, the `ComplexFilterParam` sum-of-products, the 1:1 crystal binding), see [`filter-architecture.md`](../raypath/filter-architecture.md).
 

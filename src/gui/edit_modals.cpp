@@ -2622,6 +2622,8 @@ static void RenderSummandRowList() {
       if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("Expand equivalent paths: same halo position/shape, different energy contributions.");
       }
+      // Keep this inside PushID(row.uid): the popup ID is row-seeded, so only the opening
+      // row's BeginPopup finds it. Hoisting this call out of the row scope loses the popup.
       auto generated = RenderEquivalentPopup(crystal_param);
       if (!generated.empty()) {
         equivalent_insert_idx = i + 1;

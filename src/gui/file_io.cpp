@@ -3925,7 +3925,13 @@ static constexpr uint32_t kLmcMagic = 0x00434D4C;  // "LMC\0" as little-endian u
 // still read (float32, then quantized on upload like any live frame, so it shows what a v6 re-save
 // of it shows); the bump is what stops a v=5 binary from inflating half the bytes it expects and
 // reading them as floats.
-static constexpr uint32_t kLmcVersion = 6;
+//
+// v=6 → v=7 bump: grouped filter summands carry {text, group} objects alongside plain strings.
+// A v6 reader skips non-string summands, silently changing the predicate if it opens this payload.
+// JSON schema_version is only a provenance stamp; this binary gate makes older readers reject
+// the whole file instead. The current reader still accepts older string-only filters, and the
+// texture encodings and their flags are unchanged.
+static constexpr uint32_t kLmcVersion = 7;
 static constexpr uint32_t kLmcHeaderSize = 44;
 static constexpr uint32_t kLmcFlagHasTexture = 0x1;
 // Set iff the texture section holds radiance-only pixels (v >= 4). Read rather than inferred from
