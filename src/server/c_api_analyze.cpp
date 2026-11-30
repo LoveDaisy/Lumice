@@ -9,12 +9,17 @@
 
 #include "analytic/caustic_continuation.hpp"
 #include "analytic/curve_profile.hpp"
+#include "analytic/dp_critical.hpp"
 #include "analytic/sky_blur_field.hpp"
 #include "include/lumice_analyze.h"
 
 namespace a = lumice::analytic;
 
 static_assert(a::kMaxFaceCount == LUMICE_ANALYZE_MAX_FACES, "Analyze ABI face capacity must match the kernel");
+
+struct LUMICE_AnalyzeControl_ {
+  a::StopToken token;
+};
 
 struct LUMICE_AnalyzePath_ {
   a::CrystalShape shape;
@@ -224,7 +229,10 @@ struct ProfileNodeSnapshot {
 }  // namespace
 
 struct LUMICE_AnalyzeResult_ {
-  enum class Kind { kBoundary, kKinks, kTrace, kProfile, kFiber };
+  enum class Kind { kBoundary, kKinks, kTrace, kProfile, kFiber, kCritical };
+  a::DpCriticalResult critical;
+  std::vector<LUMICE_AnalyzeCriticalPoint> critical_points;
+  LUMICE_AnalyzeCriticalPoints critical_view{};
   Kind kind;
   a::IntrinsicBoundary boundary;
   std::vector<a::KinkCurve> kinks;
@@ -246,6 +254,32 @@ struct LUMICE_AnalyzeResult_ {
   // The sole publication step. All allocations/projections finish before the handle escapes.
   // Views point only into this object's storage. No getter changes a cache or reallocates.
   void DoSnapshot() {
+    if (kind == Kind::kCritical) {
+      for (const auto& point : critical.points) {
+        LUMICE_AnalyzeCriticalPoint wire{};
+        Copy(point.u, wire.u);
+        wire.value = point.value;
+        Copy(point.eigenvalues, wire.eigenvalues);
+        wire.gradient_norm = point.gradient_norm;
+        wire.relative_threshold = point.relative_threshold;
+        wire.kind = static_cast<int>(point.kind);
+        wire.singularity = static_cast<int>(point.singularity);
+        critical_points.push_back(wire);
+      }
+      critical_view = { static_cast<int>(critical.status),
+                        Data(critical_points),
+                        Count(critical_points.size()),
+                        critical.seeds_planned,
+                        critical.seeds_attempted,
+                        critical.converged_seeds,
+                        critical.failed_seeds,
+                        critical.exterior_seeds,
+                        critical.nonfinite_jets,
+                        critical.evaluations,
+                        critical.coverage_certified,
+                        critical.constant_field,
+                        critical.constant_value };
+    }
     if (kind == Kind::kBoundary) {
       for (const auto& p : boundary.record.pieces) {
         LUMICE_AnalyzeBoundaryPiece v{ p.margin,
@@ -426,6 +460,24 @@ void LUMICE_AnalyzeResultDestroy(LUMICE_AnalyzeResult** result) {
   Destroy(result);
 }
 
+LUMICE_ErrorCode LUMICE_AnalyzeControlCreate(LUMICE_AnalyzeControl** out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] { *out = std::make_unique<LUMICE_AnalyzeControl>().release(); });
+}
+void LUMICE_AnalyzeControlCancel(LUMICE_AnalyzeControl* control) {
+  if (control) {
+    control->token.RequestCancel();
+  }
+}
+void LUMICE_AnalyzeControlDestroy(LUMICE_AnalyzeControl** control) {
+  Destroy(control);
+}
+
 LUMICE_ErrorCode LUMICE_AnalyzePathCreate(const LUMICE_AnalyzeCrystal* crystal, const int* faces, int face_count,
                                           double refractive_index, LUMICE_AnalyzePath** out) {
   if (!crystal || !faces || !out) {
@@ -517,6 +569,62 @@ LUMICE_ErrorCode LUMICE_AnalyzePathRecover(const LUMICE_AnalyzePath* path, const
       Copy(ray.contacts[i], out->contacts[i]);
     }
   });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeCriticalDefaults(LUMICE_AnalyzeCriticalOptions* out) {
+  Clear(out);
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const a::DpCriticalOptions defaults;
+  *out = { defaults.seed_count,
+           defaults.maximum_iterations,
+           defaults.maximum_evaluations,
+           defaults.gradient_relative_tolerance,
+           defaults.hessian_relative_tolerance,
+           defaults.maximum_step,
+           defaults.dedup_distance,
+           nullptr,
+           nullptr };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzePathCriticalPoints(const LUMICE_AnalyzePath* path,
+                                                  const LUMICE_AnalyzeCriticalOptions* options,
+                                                  LUMICE_AnalyzeResult** out) {
+  if (!path || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    a::DpCriticalOptions native;
+    if (options) {
+      native = { options->seed_count,
+                 options->maximum_iterations,
+                 options->maximum_evaluations,
+                 options->gradient_relative_tolerance,
+                 options->hessian_relative_tolerance,
+                 options->maximum_step,
+                 options->dedup_distance };
+    }
+    a::StopToken token;
+    auto stop = [&] { return options && options->should_stop && options->should_stop(options->stop_context) != 0; };
+    auto result = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kCritical);
+    result->critical = a::FindDpCriticalPoints(path->value.field(), native, &token, stop);
+    Publish(std::move(result), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetCriticalPoints(const LUMICE_AnalyzeResult* result,
+                                                 LUMICE_AnalyzeCriticalPoints* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kCritical) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->critical_view;
+  return LUMICE_OK;
 }
 LUMICE_ErrorCode LUMICE_AnalyzePathBoundary(const LUMICE_AnalyzePath* path, LUMICE_AnalyzeResult** out) {
   if (!path || !out) {
@@ -633,6 +741,13 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceDefaults(LUMICE_AnalyzeFamilyOptions* family
 LUMICE_ErrorCode LUMICE_AnalyzeTraceFamily1D(const LUMICE_AnalyzePath* path, const double sun[3],
                                              const LUMICE_AnalyzeManifold* manifold,
                                              const LUMICE_AnalyzeFamilyOptions* options, LUMICE_AnalyzeResult** out) {
+  return LUMICE_AnalyzeTraceFamily1DControlled(path, sun, manifold, options, nullptr, out);
+}
+LUMICE_ErrorCode LUMICE_AnalyzeTraceFamily1DControlled(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                       const LUMICE_AnalyzeManifold* manifold,
+                                                       const LUMICE_AnalyzeFamilyOptions* options,
+                                                       const LUMICE_AnalyzeControl* control,
+                                                       LUMICE_AnalyzeResult** out) {
   if (!path || !sun || !manifold || !out) {
     return LUMICE_ERR_NULL_ARG;
   }
@@ -648,7 +763,10 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceFamily1D(const LUMICE_AnalyzePath* path, con
     const auto& f = path->value.field();
     a::Corridor corridor(path->normals, path->polygons, path->slots.data(), f.SlotCount());
     auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kTrace);
-    r->trace = a::TraceFamily1D(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p);
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    r->trace = a::TraceFamily1D(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p,
+                                control ? &stop : nullptr);
     Publish(std::move(r), out);
   });
 }
@@ -656,6 +774,13 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocus(const LUMICE_AnalyzePath* path,
                                                  const LUMICE_AnalyzeManifold* manifold,
                                                  const LUMICE_AnalyzeCausticOptions* options,
                                                  LUMICE_AnalyzeResult** out) {
+  return LUMICE_AnalyzeTraceCausticLocusControlled(path, sun, manifold, options, nullptr, out);
+}
+LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocusControlled(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                           const LUMICE_AnalyzeManifold* manifold,
+                                                           const LUMICE_AnalyzeCausticOptions* options,
+                                                           const LUMICE_AnalyzeControl* control,
+                                                           LUMICE_AnalyzeResult** out) {
   if (!path || !sun || !manifold || !out) {
     return LUMICE_ERR_NULL_ARG;
   }
@@ -671,7 +796,10 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocus(const LUMICE_AnalyzePath* path,
     const auto& f = path->value.field();
     a::Corridor corridor(path->normals, path->polygons, path->slots.data(), f.SlotCount());
     auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kTrace);
-    r->trace = a::TraceCausticLocus(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p);
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    r->trace = a::TraceCausticLocus(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p,
+                                    control ? &stop : nullptr);
     Publish(std::move(r), out);
   });
 }
@@ -865,6 +993,12 @@ LUMICE_ErrorCode LUMICE_AnalyzeFiberDefaults(LUMICE_AnalyzeFiberOptions* out) {
 LUMICE_ErrorCode LUMICE_AnalyzeLinkFiber(const LUMICE_AnalyzePath* path, const double sun[3],
                                          const LUMICE_AnalyzeNode* seed, const LUMICE_AnalyzeFiberOptions* options,
                                          LUMICE_AnalyzeResult** out) {
+  return LUMICE_AnalyzeLinkFiberControlled(path, sun, seed, options, nullptr, out);
+}
+LUMICE_ErrorCode LUMICE_AnalyzeLinkFiberControlled(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                   const LUMICE_AnalyzeNode* seed,
+                                                   const LUMICE_AnalyzeFiberOptions* options,
+                                                   const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out) {
   if (!path || !sun || !seed || !out) {
     return LUMICE_ERR_NULL_ARG;
   }
@@ -885,7 +1019,9 @@ LUMICE_ErrorCode LUMICE_AnalyzeLinkFiber(const LUMICE_AnalyzePath* path, const d
     const double incident[3] = { -sun[0], -sun[1], -sun[2] };
     a::IceDiscovery discovery(path->normals, path->polygons, path->slots.data(), f.SlotCount(), f.RefractiveIndex(),
                               incident);
-    const auto link = a::LinkProfileFiber(discovery, Native(*seed), p);
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    const auto link = a::LinkProfileFiber(discovery, Native(*seed), p, control ? &stop : nullptr);
     const auto& d = link.output;
     auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kFiber);
     r->fiber = { static_cast<int>(link.status),

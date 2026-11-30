@@ -277,6 +277,7 @@ LUMICE_ErrorCode AppendTrace(const AnalyzeResult& trace, const std::vector<int>&
     }
     curves.push_back(std::move(curve));
   }
+  out.stop_requested = out.stop_requested || member.info.stop_requested;
   out.members.push_back(std::move(member));
   for (auto& curve : curves) {
     out.curves.push_back(std::move(curve));
@@ -288,7 +289,8 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
                                     const std::vector<int>& faces, int symmetry, double refractive_index,
                                     const double sun[3], const LUMICE_AnalyzeManifold& manifold, CurveSet& out,
                                     const LUMICE_AnalyzeFamilyOptions* family_options,
-                                    const LUMICE_AnalyzeCausticOptions* caustic_options) {
+                                    const LUMICE_AnalyzeCausticOptions* caustic_options,
+                                    const LUMICE_AnalyzeControl* control) {
   CurveSet next;
   auto error = LUMICE_AnalyzeManifoldValidate(&manifold, &next.dimension);
   if (error != LUMICE_OK) {
@@ -313,9 +315,10 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
       continue;
     }
     LUMICE_AnalyzeResult* raw_trace = nullptr;
-    error = next.dimension == 1 ?
-                LUMICE_AnalyzeTraceFamily1D(path.get(), sun, &manifold, family_options, &raw_trace) :
-                LUMICE_AnalyzeTraceCausticLocus(path.get(), sun, &manifold, caustic_options, &raw_trace);
+    error =
+        next.dimension == 1 ?
+            LUMICE_AnalyzeTraceFamily1DControlled(path.get(), sun, &manifold, family_options, control, &raw_trace) :
+            LUMICE_AnalyzeTraceCausticLocusControlled(path.get(), sun, &manifold, caustic_options, control, &raw_trace);
     const auto trace = TakeResult(raw_trace);
     if (error != LUMICE_OK) {
       return error;
@@ -323,6 +326,9 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
     error = AppendTrace(trace, word, next);
     if (error != LUMICE_OK) {
       return error;
+    }
+    if (next.stop_requested) {
+      break;
     }
   }
   out = std::move(next);
@@ -503,7 +509,8 @@ void AnalyzeViewModel::ClearSelection() {
 }
 LUMICE_ErrorCode AnalyzeViewModel::LinkSelectedFiber(const LUMICE_AnalyzeCrystal& shape, double refractive_index,
                                                      const double sun[3], CurveSet& out,
-                                                     const LUMICE_AnalyzeFiberOptions* options) const {
+                                                     const LUMICE_AnalyzeFiberOptions* options,
+                                                     const LUMICE_AnalyzeControl* control) const {
   if (!cursor_.arc) {
     return LUMICE_ERR_INVALID_VALUE;
   }
@@ -521,7 +528,7 @@ LUMICE_ErrorCode AnalyzeViewModel::LinkSelectedFiber(const LUMICE_AnalyzeCrystal
     return error;
   }
   LUMICE_AnalyzeResult* raw = nullptr;
-  error = LUMICE_AnalyzeLinkFiber(path.get(), sun, &seed, options, &raw);
+  error = LUMICE_AnalyzeLinkFiberControlled(path.get(), sun, &seed, options, control, &raw);
   const auto result = TakeResult(raw);
   if (error != LUMICE_OK) {
     return error;

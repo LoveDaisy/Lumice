@@ -46,7 +46,10 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 467        // ABI version, encoded major*100 + minor (v4.67)
+#define LUMICE_API_VERSION 468        // ABI version, encoded major*100 + minor (v4.68)
+// v4.68 adds AnalyzeCriticalDefaults / AnalyzePathCriticalPoints / AnalyzeGetCriticalPoints,
+// AnalyzeControlCreate/Cancel/Destroy, and the Family1D/CausticLocus/LinkFiber Controlled variants.
+// Existing symbols and layouts are unchanged; new borrows belong to their frozen result.
 
 // lumice_base.h
 #define LUMICE_MAX_RENDER_RESULTS 16  // Maximum capacity of the render result array
