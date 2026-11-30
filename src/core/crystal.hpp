@@ -545,6 +545,28 @@ std::vector<IdType> ReduceRaypathByPeriod(const std::vector<IdType>& rp, uint8_t
                                           bool d_applicable, PRotationSet p_retained, bool b_applicable, int fn_period,
                                           const GeometricSymmetry& geom);
 
+// Explicit-path expansion, separate from P/B/D label reduction and filter matching.
+constexpr unsigned int kRaypathExpandBasal = 1u;
+constexpr unsigned int kRaypathExpandReverse = 2u;
+constexpr size_t kMaxEquivalentRaypaths = 64;
+struct EquivalentRaypaths {
+  std::vector<std::vector<IdType>> rearrangement;
+  std::vector<std::vector<IdType>> reversal;
+  bool overflow = false;
+};
+// Precondition: one legal path, 2..kMaxHits faces, and only the flags above. Reflection direction
+// operators depend only on the normal axis; two commute iff their axes are parallel or perpendicular.
+// This is equality of outgoing direction/halo shape, not energy: feasible attitude domains and
+// intermediate Fresnel weights differ. Adjacent INTERNAL
+// basal reflections (1/2) commute with each other and with prism reflections (3..8): their
+// normal axes are constructively parallel/perpendicular for every supported crystal shape,
+// independent of face distances. Sloped pyramidal faces never commute in v1. Endpoints and all
+// explicit face identities are retained, including adjacent cancelling reflection pairs.
+// Original first; reversal contains only members not in rearrangement. At most 64 members total;
+// overflow means a 65th distinct member was found, NOT a complete class or an exact total.
+// Reversal swaps the endpoints; the caller controls whether its ensemble and AND factors allow it.
+EquivalentRaypaths ExpandEquivalentRaypaths(const std::vector<IdType>& rp, unsigned int flags);
+
 // The inverse view of ReduceRaypathByPeriod — every face sequence the same arguments fold onto
 // `rp` (rp itself first; duplicates possible when an element fixes rp) — and the ONE expansion
 // algorithm: Crystal::ExpandRaypath forwards here with its own fn_period_ and GeomSymmetry(), a

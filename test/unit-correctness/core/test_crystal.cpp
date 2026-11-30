@@ -1897,4 +1897,119 @@ TEST(ReduceRaypathByPeriod, AlternatingPrismUnderTheGluedHalfTurnMergesNothing) 
   EXPECT_NE(reduce({ 6, 8 }), reduce({ 3, 5 }));
 }
 
+TEST(EquivalentRaypaths, ExplicitBasalPlacementsAndReversalAreTwentyPlusTwenty) {
+  const std::vector<IdType> seed{ 3, 1, 2, 5, 6, 7, 3 };
+  const auto expanded = ExpandEquivalentRaypaths(seed, kRaypathExpandBasal | kRaypathExpandReverse);
+  EXPECT_FALSE(expanded.overflow);
+  EXPECT_EQ(expanded.rearrangement.front(), seed);
+  const std::set<std::vector<IdType>> arrangements(expanded.rearrangement.begin(), expanded.rearrangement.end());
+  const std::set<std::vector<IdType>> reversals(expanded.reversal.begin(), expanded.reversal.end());
+  EXPECT_EQ(expanded.rearrangement.size(), 20u);
+  EXPECT_EQ(arrangements.size(), 20u);
+  EXPECT_EQ(expanded.reversal.size(), 20u);
+  EXPECT_EQ(reversals.size(), 20u);
+  // Independent oracle: choose ordered positions for distinguishable 1 and 2, then fill the
+  // remaining slots with the invariant prism subsequence. This is not the production swap walk.
+  std::set<std::vector<IdType>> oracle;
+  for (size_t one = 1; one <= 5; ++one) {
+    for (size_t two = 1; two <= 5; ++two) {
+      if (one == two) {
+        continue;
+      }
+      std::vector<IdType> path(7, 3);
+      IdType prism = 5;
+      for (size_t i = 1; i <= 5; ++i) {
+        path[i] = i == one ? 1 : (i == two ? 2 : prism++);
+      }
+      oracle.insert(std::move(path));
+    }
+  }
+  EXPECT_EQ(arrangements, oracle);
+  EXPECT_NE(arrangements.count({ 3, 2, 1, 5, 6, 7, 3 }), 0u);
+  for (const auto& path : arrangements) {
+    EXPECT_EQ(path.front(), 3);
+    EXPECT_EQ(path.back(), 3);
+    std::vector<IdType> prism;
+    for (size_t i = 1; i + 1 < path.size(); ++i) {
+      if (path[i] >= 3) {
+        prism.push_back(path[i]);
+      }
+    }
+    EXPECT_EQ(prism, (std::vector<IdType>{ 5, 6, 7 }));
+    EXPECT_EQ(reversals.count(path), 0u);
+    EXPECT_EQ(reversals.count(std::vector<IdType>(path.rbegin(), path.rend())), 1u);
+  }
+}
+
+TEST(EquivalentRaypaths, CancellingMembersAndUnequalEndpointsStayExplicit) {
+  const std::vector<IdType> seed{ 3, 1, 1, 5, 8 };
+  const auto basal = ExpandEquivalentRaypaths(seed, kRaypathExpandBasal);
+  EXPECT_EQ(basal.rearrangement,
+            (std::vector<std::vector<IdType>>{ { 3, 1, 1, 5, 8 }, { 3, 1, 5, 1, 8 }, { 3, 5, 1, 1, 8 } }));
+  EXPECT_TRUE(basal.reversal.empty());
+  const auto both = ExpandEquivalentRaypaths(seed, kRaypathExpandBasal | kRaypathExpandReverse);
+  EXPECT_EQ(both.rearrangement, basal.rearrangement);
+  EXPECT_EQ(both.reversal.size(), 3u);
+  for (const auto& member : both.reversal) {
+    EXPECT_EQ(member.front(), 8);
+    EXPECT_EQ(member.back(), 3);
+    EXPECT_EQ(member.size(), seed.size());
+  }
+  EXPECT_EQ(ExpandEquivalentRaypaths(seed, 0).rearrangement, (std::vector<std::vector<IdType>>{ seed }));
+  EXPECT_EQ(ExpandEquivalentRaypaths(seed, kRaypathExpandReverse).reversal,
+            (std::vector<std::vector<IdType>>{ { 8, 5, 1, 1, 3 } }));
+  const auto self_reverse = ExpandEquivalentRaypaths({ 3, 1, 2, 3 }, kRaypathExpandBasal | kRaypathExpandReverse);
+  EXPECT_EQ(self_reverse.rearrangement.size(), 2u);
+  EXPECT_TRUE(self_reverse.reversal.empty());
+}
+
+TEST(EquivalentRaypaths, SlopedFacesAreBarriersNotPerpendicularPrismFaces) {
+  // Ground the exact label-family rule in the planes consumed by the tracer, not in a
+  // numerical "nearly perpendicular" threshold. Asymmetric distances only translate planes.
+  const float distances[6]{ 1.0f, 1.2f, 1.0f, 1.1f, 1.0f, 1.3f };
+  const auto pyramid = Crystal::CreatePyramid(35.0f, 50.0f, 0.3f, 0.5f, 0.4f, distances);
+  const auto& geom = pyramid.CfGeom();
+  EXPECT_EQ(geom.face_cnt, 20);
+  for (int i = 0; i < geom.face_cnt; ++i) {
+    const int face = geom.face_number[i];
+    const auto* normal = geom.face_normal + 3 * i;
+    if (face == 1 || face == 2) {
+      EXPECT_EQ(normal[0], 0.0f);
+      EXPECT_EQ(normal[1], 0.0f);
+      EXPECT_EQ(std::abs(normal[2]), 1.0f);
+    } else if (face >= 3 && face <= 8) {
+      EXPECT_EQ(normal[2], 0.0f);
+    } else {
+      EXPECT_GT(std::abs(normal[2]), 0.0f);
+      EXPECT_LT(std::abs(normal[2]), 1.0f);
+    }
+  }
+  const auto expanded = ExpandEquivalentRaypaths({ 3, 1, 13, 5, 2, 23, 3 }, kRaypathExpandBasal);
+  EXPECT_EQ(expanded.rearrangement,
+            (std::vector<std::vector<IdType>>{ { 3, 1, 13, 5, 2, 23, 3 }, { 3, 1, 13, 2, 5, 23, 3 } }));
+  EXPECT_EQ(ExpandEquivalentRaypaths({ 3, 5, 6, 7, 3 }, kRaypathExpandBasal).rearrangement.size(), 1u);
+}
+
+TEST(EquivalentRaypaths, CapDistinguishesExactlySixtyFourFromOverflowOnEitherLeg) {
+  // Two independent blocks of eight possible basal positions, separated by a sloped face.
+  std::vector<IdType> seed{ 3, 1, 5, 5, 5, 5, 5, 5, 5, 13, 2, 6, 6, 6, 6, 6, 6, 6, 3 };
+  const auto exact = ExpandEquivalentRaypaths(seed, kRaypathExpandBasal);
+  EXPECT_FALSE(exact.overflow);
+  EXPECT_EQ(exact.rearrangement.size(), 64u);
+  seed.insert(seed.end() - 1, 6);
+  const auto over = ExpandEquivalentRaypaths(seed, kRaypathExpandBasal);
+  EXPECT_TRUE(over.overflow);
+  EXPECT_EQ(over.rearrangement.size(), 64u);
+  EXPECT_TRUE(over.reversal.empty());
+  // 7*6=42 rearrangements, with a disjoint reversed prism subsequence: reversal hits the cap.
+  const auto reverse_over =
+      ExpandEquivalentRaypaths({ 3, 1, 2, 3, 4, 5, 6, 7, 8 }, kRaypathExpandBasal | kRaypathExpandReverse);
+  EXPECT_TRUE(reverse_over.overflow);
+  EXPECT_EQ(reverse_over.rearrangement.size(), 42u);
+  EXPECT_EQ(reverse_over.reversal.size(), 22u);
+  std::set<std::vector<IdType>> distinct(reverse_over.rearrangement.begin(), reverse_over.rearrangement.end());
+  distinct.insert(reverse_over.reversal.begin(), reverse_over.reversal.end());
+  EXPECT_EQ(distinct.size(), 64u);
+}
+
 }  // namespace

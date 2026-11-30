@@ -45,7 +45,7 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 458        // ABI 版本，编码为 major*100 + minor（v4.58）
+#define LUMICE_API_VERSION 459        // ABI 版本，编码为 major*100 + minor（v4.59）
 
 // lumice_base.h
 #define LUMICE_MAX_RENDER_RESULTS 16  // 渲染结果数组最大容量
@@ -62,6 +62,34 @@ static_assert(LUMICE_API_VERSION >= 439, "Lumice header too old for this integra
 `lumice_api_version.h`：宏**值**变化会使其包含闭包内全部 TU 的编译缓存条目失效，把 define 挡在
 `lumice_base.h` 的宽闭包之外，bump 就只需重编文本上使用该宏的文件。凡引用 `LUMICE_API_VERSION`
 处请直接包含 `lumice_api_version.h`。
+
+### 显式等价光路展开
+
+**v4.59** 在 `lumice_editor.h` 新增
+`LUMICE_ExpandEquivalentRaypathText(crystal, text, flags, out_json, json_buf_size, &required_size)`。
+这是编辑器查询，不改变 filter 匹配、P/B/D 归约或 Exclude 生成。输入为一条以 `-` 分隔、含 2–64 个合法面号的光路。
+`LUMICE_RAYPATH_EXPAND_BASAL`（1）枚举内部底面/棱面反射的全部相邻交换闭包；
+`LUMICE_RAYPATH_EXPAND_REVERSE`（2）再加入整路逆转。其余位保留，传入即拒绝。
+底面 1/2 彼此平行，与棱面 3–8 垂直，可交换；锥面 13–18/23–28 有斜率，不参与。
+重排不动折射端点，不删任何面号，相邻对消反射也保留。面距不改变这些法向轴。
+
+输出 JSON 含 `rearrangement`、`reversal` 两个标准化光路字符串数组及 `overflow` 布尔值。
+原路径总在 `rearrangement` 首位（flags=0 亦然）；`reversal` 只含前一类未收录的成员。
+类别内部及跨类别均去重，顺序确定。`3-1-2-5-6-7-3` 的可区分底面 1/2 有 5×4 种位置，
+即 **20** 条重排；逆转将不变的棱面子序列 5,6,7 变成 7,6,5，与前者不交，合计 **40** 条。
+两数组总数不超过 `LUMICE_MAX_EQUIVALENT_RAYPATHS`（64）；发现第 65 条即置 `overflow=true`。
+此时返回的是不完整前缀，不是完整等价类或精确总数，编辑器须禁用展开插入。
+
+先传 `out_json=NULL, json_buf_size=0` 查询 `required_size`（含 NUL），再分配足够空间调用。
+非空缓冲区容量不足返回 `LUMICE_ERR_INVALID_VALUE`，仍写所需长度，不改缓冲区。
+crystal/text/required-size 为空，或输出为空而容量非零，返回 `LUMICE_ERR_NULL_ARG`。
+未知类型/flags、非法语法/面号/长度返回 `LUMICE_ERR_INVALID_VALUE`；晶体参数无法解析返回
+`LUMICE_ERR_INVALID_CONFIG`。这些输入错误不改输出。
+
+等价指同光晕位置/形状，不代表能量相等：可行姿态域与 Fresnel 权重有差异。
+整路逆转要求系综互易性（常规均匀 azimuth/roll），适用性由调用者裁定。
+API 允许入出面不同；编辑器若同时复制 `entry:`/`exit:` AND 因子，须在端点不同时禁用逆转。
+本接口只接收光路，看不到这些因子；不裁剪可行性、不计算能量、不做对称重标号。
 
 ### 类型化光路结果
 

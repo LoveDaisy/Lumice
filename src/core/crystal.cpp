@@ -668,6 +668,56 @@ std::vector<IdType> Crystal::ReduceRaypath(const std::vector<IdType>& rp, uint8_
                                geom_symmetry_);
 }
 
+EquivalentRaypaths ExpandEquivalentRaypaths(const std::vector<IdType>& rp, unsigned int flags) {
+  EquivalentRaypaths result;
+  if (rp.size() < 2 || rp.size() > kMaxHits) {
+    return result;
+  }
+  result.rearrangement.push_back(rp);
+  if (flags & kRaypathExpandBasal) {
+    // Breadth-first closure under adjacent commuting reflections, with a hard discovery bound.
+    // Never reorder two prism faces: only the basal parallel pair is enabled in this version.
+    for (size_t next = 0; next < result.rearrangement.size(); ++next) {
+      const auto member = result.rearrangement[next];
+      for (size_t i = 1; i + 2 < member.size(); ++i) {
+        const auto a = member[i];
+        const auto b = member[i + 1];
+        const bool a_basal = a == 1 || a == 2;
+        const bool b_basal = b == 1 || b == 2;
+        if (a == b || !((a_basal && (b_basal || (b >= 3 && b <= 8))) || (b_basal && a >= 3 && a <= 8))) {
+          continue;
+        }
+        auto swapped = member;
+        std::swap(swapped[i], swapped[i + 1]);
+        if (std::find(result.rearrangement.begin(), result.rearrangement.end(), swapped) !=
+            result.rearrangement.end()) {
+          continue;
+        }
+        if (result.rearrangement.size() == kMaxEquivalentRaypaths) {
+          result.overflow = true;
+          return result;
+        }
+        result.rearrangement.push_back(std::move(swapped));
+      }
+    }
+  }
+  if (flags & kRaypathExpandReverse) {
+    for (const auto& member : result.rearrangement) {
+      std::vector<IdType> reversed(member.rbegin(), member.rend());
+      if (std::find(result.rearrangement.begin(), result.rearrangement.end(), reversed) != result.rearrangement.end() ||
+          std::find(result.reversal.begin(), result.reversal.end(), reversed) != result.reversal.end()) {
+        continue;
+      }
+      if (result.rearrangement.size() + result.reversal.size() == kMaxEquivalentRaypaths) {
+        result.overflow = true;
+        return result;
+      }
+      result.reversal.push_back(std::move(reversed));
+    }
+  }
+  return result;
+}
+
 std::vector<std::vector<IdType>> Crystal::ExpandRaypath(const std::vector<IdType>& rp, uint8_t symmetry) const {
   return ExpandRaypath(rp, symmetry, 0, false, PRotationSet::Identity(), false);
 }

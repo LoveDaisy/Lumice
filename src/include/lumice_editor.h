@@ -281,6 +281,36 @@ LUMICE_API LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam*
                                                       int face_count, int symmetry, int semantics, int* out_faces,
                                                       int* out_member_count);
 
+// Explicit equivalent-path expansion (independent of P/B/D). Bits 2 and above are reserved
+// for future parallel-pair families and must be zero; unrecognized bits are rejected.
+#define LUMICE_RAYPATH_EXPAND_BASAL 1u
+#define LUMICE_RAYPATH_EXPAND_REVERSE 2u
+#define LUMICE_MAX_EQUIVALENT_RAYPATHS 64
+
+// Expand one dash-separated path (2..LUMICE_MAX_RAYPATH_SEGMENT_LEN legal faces). BASAL swaps
+// internal basal reflections 1/2 with each other and perpendicular prism reflections 3..8, never
+// sloped pyramidal faces. Refraction endpoints stay fixed. Adjacent cancelling pairs remain
+// explicit members. REVERSE additionally reverses each entire path, including unequal endpoints.
+// Same halo position/shape does NOT mean equal energy: feasible orientation domains and Fresnel
+// weights differ. Reversal assumes an ensemble with the requisite reciprocity (ordinary uniform
+// azimuth/roll); callers decide applicability. In particular, an editor must disable REVERSE for
+// unequal endpoints when copying an entry:/exit: AND factor; this path-only API cannot see it.
+//
+// JSON result: {"rearrangement":["3-1-...",...],"reversal":["...",...],"overflow":false}.
+// rearrangement includes the original first (even with flags=0); reversal contains only novel
+// members, so categories are disjoint. Deterministic ordering. At most 64 members TOTAL. overflow
+// means discovery of a 65th member: the returned prefix is incomplete and must NOT be inserted as
+// a complete expansion. No feasibility/energy filtering or P/B/D relabeling is performed.
+//
+// out_required_size includes the NUL. A NULL out_json with json_buf_size=0 is a size query.
+// LUMICE_ERR_NULL_ARG: NULL crystal/text/required_size, or NULL out_json with nonzero size.
+// LUMICE_ERR_INVALID_VALUE: unknown type/flags, invalid/incomplete/empty/too short/too long path,
+// or insufficient buffer (required_size is still written, output buffer untouched).
+// LUMICE_ERR_INVALID_CONFIG: crystal cannot be parsed. Other failures leave outputs untouched.
+LUMICE_API LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalParam* crystal, const char* text,
+                                                               unsigned int flags, char* out_json, size_t json_buf_size,
+                                                               size_t* out_required_size);
+
 // =============== Raypath Validation ===============
 // Validation state for raypath text input (GUI border color + OK gate).
 typedef enum LUMICE_RaypathValidationState_ {

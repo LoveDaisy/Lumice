@@ -1061,12 +1061,108 @@ TEST(DocumentRoundtripChain, MigrationCountDoesNotLeakFromAPreviousLoad) {
   EXPECT_EQ(TakeRaypathCommaMigratedCount(), 0) << "the clean load inherited the previous load's count";
 }
 
-TEST(DocumentRoundtripChain, SchemaVersionIsFour) {
-  // The version the writer stamps is what dates a file's ',' for anyone who later has to decide
-  // what a ',' in it meant. Asserted as a literal, not as a read of the writer's own constant.
+TEST(DocumentRoundtripChain, SchemaVersionIsFive) {
+  // Grouped summands add a document-only object form alongside legacy strings.
+  // Assert a literal rather than reading the writer's own version constant.
   const nlohmann::json root = nlohmann::json::parse(SerializeGuiStateJson(MinimalDocument()));
   ASSERT_TRUE(root.contains("schema_version"));
-  EXPECT_EQ(root["schema_version"].get<int>(), 4);
+  EXPECT_EQ(root["schema_version"].get<int>(), 5);
+}
+
+TEST(DocumentRoundtripChain, FoldMetadataDoesNotChangeFilterEqualityOrSimulationExport) {
+  GuiState plain = MinimalDocument();
+  for (const char* text : { "3-1-2-5 & len:4", "3-2-1-5 & len:4" }) {
+    plain.filters[0].param.push_back(SummandText{ text, ParseSummandText(text) });
+  }
+  GuiState folded = plain;
+  for (auto& row : folded.filters[0].param) {
+    row.group = SummandGroup{ 17, true };
+  }
+  EXPECT_EQ(plain.filters, folded.filters);
+  EXPECT_NE(SerializeGuiStateJson(plain), SerializeGuiStateJson(folded));
+
+  std::string plain_export;
+  std::string folded_export;
+  std::string warning;
+  ASSERT_TRUE(BuildExportJsonOrWarn(plain, &plain_export, &warning)) << warning;
+  ASSERT_TRUE(BuildExportJsonOrWarn(folded, &folded_export, &warning)) << warning;
+  EXPECT_EQ(nlohmann::json::parse(plain_export), nlohmann::json::parse(folded_export));
+  folded.filters[0].param[0].group->collapsed = false;
+  EXPECT_EQ(plain.filters, folded.filters);
+  folded.filters[0].param[0].text = "1-3";
+  EXPECT_NE(plain.filters, folded.filters) << "text must still participate in simulation equality";
+}
+
+TEST(DocumentRoundtripChain, OldStringSummandsStayUngroupedAndKeepTheirText) {
+  const char* legacy = R"({"schema_version":4,"layers":[{"entries":[{
+    "crystal":{"type":"prism","shape":{"height":1}},
+    "filter":{"type":"sop","summands":["3-5 & len:2","1-3"]}
+  }]}]})";
+  GuiState loaded;
+  ASSERT_TRUE(DeserializeGuiStateJson(legacy, loaded));
+  ASSERT_EQ(loaded.filters.size(), 1u);
+  ASSERT_EQ(loaded.filters[0].param.size(), 2u);
+  EXPECT_EQ(loaded.filters[0].param[0].text, "3-5 & len:2");
+  EXPECT_EQ(loaded.filters[0].param[1].text, "1-3");
+  EXPECT_FALSE(loaded.filters[0].param[0].group);
+  EXPECT_FALSE(loaded.filters[0].param[1].group);
+  const auto rewritten = nlohmann::json::parse(SerializeGuiStateJson(loaded));
+  EXPECT_EQ(rewritten["layers"][0]["entries"][0]["filter"]["summands"],
+            nlohmann::json::array({ "3-5 & len:2", "1-3" }));
+  GuiState again;
+  ASSERT_TRUE(DeserializeGuiStateJson(rewritten.dump(), again));
+  EXPECT_EQ(again.filters, loaded.filters);
+  EXPECT_FALSE(again.filters[0].param[0].group);
+}
+
+TEST(DocumentRoundtripChain, FoldMembershipSurvivesTextEditsAndHeadDeletionUntilOnlyOneRemains) {
+  GuiState before = MinimalDocument();
+  for (const char* text : { "3-1-2-5", "3-2-1-5", "3-1-5-2" }) {
+    before.filters[0].param.push_back(SummandText{ text, ParseSummandText(text), SummandGroup{ 23, false } });
+  }
+  auto& rows = before.filters[0].param;
+  rows[1].text = "3-5";
+  rows[1].factors = ParseSummandText(rows[1].text);
+  rows.erase(rows.begin());
+  NormalizeSummandGroups(rows);
+  ASSERT_TRUE(rows[0].group);
+  EXPECT_EQ(rows[0].group->id, 23);
+  EXPECT_FALSE(rows[0].group->collapsed);
+  GuiState loaded;
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(before), loaded));
+  ASSERT_EQ(loaded.filters.size(), 1u);
+  auto& after = loaded.filters[0].param;
+  ASSERT_EQ(after.size(), 2u);
+  EXPECT_EQ(after[0].text, "3-5");
+  EXPECT_EQ(after[0].group, rows[0].group);
+  EXPECT_EQ(after[1].group, rows[1].group);
+  after.erase(after.begin());
+  NormalizeSummandGroups(after);
+  EXPECT_FALSE(after[0].group);
+  EXPECT_EQ(after[0].text, "3-1-5-2");
+}
+
+TEST(DocumentRoundtripChain, FoldMetadataCannotDiscardPredicatesAndSingletonsDissolveOnLoad) {
+  const char* doc = R"({"schema_version":5,"layers":[{"entries":[{
+    "crystal":{"type":"prism","shape":{"height":1}},"filter":{"summands":[
+      {"text":"3-5","group":{"id":7,"collapsed":false}},
+      {"text":"1-3","group":{"id":7,"collapsed":true}},
+      {"text":"2-4","group":{"id":8,"collapsed":true}},
+      {"text":"4-6","group":{"id":"bad","collapsed":true}}
+    ]}
+  }]}]})";
+  GuiState loaded;
+  ASSERT_TRUE(DeserializeGuiStateJson(doc, loaded));
+  ASSERT_EQ(loaded.filters.size(), 1u);
+  const auto& rows = loaded.filters[0].param;
+  ASSERT_EQ(rows.size(), 4u);
+  ASSERT_TRUE(rows[0].group);
+  EXPECT_FALSE(rows[0].group->collapsed);
+  EXPECT_EQ(rows[1].group, rows[0].group);
+  EXPECT_FALSE(rows[2].group);
+  EXPECT_FALSE(rows[3].group);
+  EXPECT_EQ(rows[2].text, "2-4");
+  EXPECT_EQ(rows[3].text, "4-6");
 }
 
 TEST(DocumentRoundtripChain, AppVersionIsStampedOnWriteAndIgnoredOnLoad) {
@@ -1191,6 +1287,37 @@ struct RoundtripTempFile {
     std::filesystem::remove(path, ec);
   }
 };
+
+TEST(DocumentRoundtripChain, FoldGroupsSurviveBinaryLmcWithNonDefaultIdsAndBothFoldStates) {
+  GuiState before = MinimalDocument();
+  const char* paths[] = { "3-1-2-5", "3-2-1-5", "5-1-2-3", "5-2-1-3", "1-3" };
+  for (const char* text : paths) {
+    before.filters[0].param.push_back(SummandText{ text, ParseSummandText(text) });
+  }
+  auto& rows = before.filters[0].param;
+  rows[0].group = rows[1].group = SummandGroup{ 17, false };
+  rows[2].group = rows[3].group = SummandGroup{ 29, true };
+  const auto root = nlohmann::json::parse(SerializeGuiStateJson(before));
+  const auto& saved = root["layers"][0]["entries"][0]["filter"]["summands"];
+  EXPECT_EQ(saved[0]["group"]["id"], 17);
+  EXPECT_EQ(saved[0]["group"]["collapsed"], false);
+  EXPECT_EQ(saved[2]["group"]["id"], 29);
+  EXPECT_EQ(saved[2]["group"]["collapsed"], true);
+  EXPECT_EQ(saved[4], "1-3");
+
+  const RoundtripTempFile file{ std::filesystem::temp_directory_path() / "lumice_roundtrip_fold_groups.lmc" };
+  ASSERT_TRUE(SaveLmcFile(file.path, before, g_preview, /*save_texture=*/false));
+  GuiState after;
+  LmcTexture texture;
+  ASSERT_TRUE(LoadLmcFile(file.path, after, texture));
+  ASSERT_EQ(after.filters.size(), 1u);
+  ASSERT_EQ(after.filters[0].param.size(), rows.size());
+  for (size_t i = 0; i < rows.size(); ++i) {
+    EXPECT_EQ(after.filters[0].param[i].text, rows[i].text);
+    EXPECT_EQ(after.filters[0].param[i].group, rows[i].group) << "row " << i;
+  }
+  EXPECT_EQ(SerializeGuiStateJson(after), SerializeGuiStateJson(before));
+}
 
 // A document whose one filter carries `rows`, written to disk as a .lmc. Rows go in verbatim
 // (SerializeFilterForGui writes SummandText::text as-is), so a row the gate will refuse can be

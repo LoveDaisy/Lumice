@@ -17,6 +17,13 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import check_export_surface as ces  # noqa: E402
 
+def test_equivalent_path_editor_query_is_in_engine_and_testapi_not_analytic() -> None:
+    name = "LUMICE_ExpandEquivalentRaypathText"
+    assert name in ces.expected("ENGINE")
+    assert name in ces.expected("TESTAPI")
+    assert name not in ces.expected("ANALYTIC")
+
+
 # `nm -D --defined-only` on a GNU ld shared object: two exports plus the symbols ld adds itself.
 NM_LINUX = """\
 0000000000012340 T LUMICE_A

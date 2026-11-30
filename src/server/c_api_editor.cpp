@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <utility>
@@ -269,6 +270,77 @@ LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam* crystal, c
     }
   }
   *out_member_count = static_cast<int>(n);
+  return LUMICE_OK;
+}
+
+static_assert(LUMICE_RAYPATH_EXPAND_BASAL == ns::kRaypathExpandBasal &&
+                  LUMICE_RAYPATH_EXPAND_REVERSE == ns::kRaypathExpandReverse &&
+                  LUMICE_MAX_EQUIVALENT_RAYPATHS == ns::kMaxEquivalentRaypaths,
+              "Equivalent-raypath wire flags and bound must mirror core");
+
+LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalParam* crystal, const char* text,
+                                                    unsigned int flags, char* out_json, size_t json_buf_size,
+                                                    size_t* out_required_size) {
+  if (!crystal || !text || !out_required_size || (!out_json && json_buf_size != 0)) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if ((crystal->type != 0 && crystal->type != 1) ||
+      (flags & ~(ns::kRaypathExpandBasal | ns::kRaypathExpandReverse)) != 0) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto kind = crystal->type == 0 ? ns::CrystalKind::kPrism : ns::CrystalKind::kPyramid;
+  const std::string input(text);
+  if (ns::ValidateRaypathText(input, kind).state != ns::RaypathValidation::kValid) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  // The validator already checked every numeric token (including its bounded digit count).
+  std::vector<ns::IdType> path;
+  for (size_t pos = 0; pos < input.size();) {
+    const auto end = input.find('-', pos);
+    path.push_back(static_cast<ns::IdType>(std::stoi(input.substr(pos, end - pos))));
+    if (path.size() > ns::kMaxHits) {
+      return LUMICE_ERR_INVALID_VALUE;
+    }
+    pos = end == std::string::npos ? input.size() : end + 1;
+  }
+  if (path.size() < 2) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  try {
+    // Same parameter validation/canonicalization as the other crystal editor queries. The
+    // commutation rule needs no sampled mesh: these axes are exact for every draw of this shape.
+    (void)CrystalToJson(*crystal, 0).get<ns::CrystalConfig>();
+  } catch (...) {
+    return LUMICE_ERR_INVALID_CONFIG;
+  }
+  const auto expanded = ns::ExpandEquivalentRaypaths(path, flags);
+  const auto strings = [](const std::vector<std::vector<ns::IdType>>& members) {
+    auto array = nlohmann::json::array();
+    for (const auto& member : members) {
+      std::string value;
+      for (const auto face : member) {
+        if (!value.empty()) {
+          value += '-';
+        }
+        value += std::to_string(face);
+      }
+      array.push_back(std::move(value));
+    }
+    return array;
+  };
+  const auto output = nlohmann::json{
+    { "rearrangement", strings(expanded.rearrangement) },
+    { "reversal", strings(expanded.reversal) },
+    { "overflow", expanded.overflow }
+  }.dump();
+  *out_required_size = output.size() + 1;
+  if (!out_json) {
+    return LUMICE_OK;
+  }
+  if (json_buf_size < *out_required_size) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  std::memcpy(out_json, output.c_str(), *out_required_size);
   return LUMICE_OK;
 }
 

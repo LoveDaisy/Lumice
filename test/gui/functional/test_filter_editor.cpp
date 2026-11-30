@@ -27,6 +27,7 @@
 // validation regression surfaces here even though the text does not. The clause count's own
 // arithmetic is covered a layer down.
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -107,6 +108,122 @@ std::vector<std::string> RowTexts() {
 }  // namespace
 
 void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "equivalent_insert_fold_and_path_only_presence");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      gui::FilterConfig seed;
+      std::string source = "3-1-2-5-3&entry:3&len:5";
+      // Fill the 255-character input budget without canonical AND spacing. Reformatting every
+      // factor during expansion would grow this row and silently truncate its final factors.
+      for (int i = 0; i < 58; ++i) {
+        source += "&3-5";
+      }
+      const std::string present = "3-2-1-5-3 & len:6";
+      seed.param = { { source, gui::ParseSummandText(source) }, { present, gui::ParseSummandText(present) } };
+      gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], seed);
+      ctx->Yield(2);
+      OpenFilterModal(ctx);
+      ctx->ItemClick("**/Equivalent##row_equivalent");
+      ctx->Yield(2);
+      // Keep the actual popup pixels available for visual acceptance, not just widget flags.
+      g_fullframe_capture.Reset();
+      g_fullframe_capture.requested.store(true);
+      ctx->Yield(2);
+      IM_CHECK(g_fullframe_capture.done.load());
+      IM_CHECK(gui::WriteRgbaBufferToPng(GuiTestTempPath("equivalent_popup.png"), g_fullframe_capture.width,
+                                         g_fullframe_capture.height, g_fullframe_capture.pixels));
+      // Present paths are disabled even when their AND factors differ from the source.
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/3-2-1-5-3")));
+      ctx->ItemClick("**/3-1-5-2-3");
+      ctx->ItemClick("**/Reset##equivalent_reset");
+      ctx->ItemClick("**/Insert##equivalent_insert");
+      ctx->Yield(3);
+      IM_CHECK_EQ(RowTexts().size(), static_cast<size_t>(6));
+      IM_CHECK_STR_EQ(RowTexts()[0].c_str(), source.c_str());
+      IM_CHECK_STR_EQ(RowTexts()[5].c_str(), present.c_str());
+      IM_CHECK(ctx->ItemExists("**/###equivalent_group"));
+      IM_CHECK(!ctx->ItemExists("**/##row_text_2"));
+      ctx->ItemClick("**/###equivalent_group");
+      ctx->Yield(2);
+      IM_CHECK(ctx->ItemExists("**/##row_text_2"));
+      EditRowText(ctx, "**/##row_text_2", "3-1-5-2-3 & entry:3 & len:5");
+      ctx->ItemClick("**/" ICON_FA_XMARK "##row_delete_2");
+      ctx->Yield(2);
+      IM_CHECK(ctx->ItemExists("**/###equivalent_group"));
+      ctx->ItemClick("**/###equivalent_group");
+      ctx->ItemClick(kOk);
+      ctx->Yield(2);
+      const auto* f = CommittedFilter();
+      IM_CHECK(f != nullptr);
+      IM_CHECK_EQ(f->param.size(), static_cast<size_t>(5));
+      IM_CHECK(!f->param.front().group.has_value());
+      IM_CHECK(f->param[1].group.has_value());
+      IM_CHECK(f->param[1].group->collapsed);
+      const auto& members = f->param;
+      IM_CHECK(std::all_of(members.begin() + 1, members.begin() + 4, [&](const gui::SummandText& s) {
+        return s.group == members[1].group && s.text.substr(s.text.find('&')) == source.substr(source.find('&'));
+      }));
+      // Reopening reads persisted metadata through the real row-buffer conversion.
+      OpenFilterModal(ctx);
+      IM_CHECK(ctx->ItemExists("**/###equivalent_group"));
+      IM_CHECK(!ctx->ItemExists("**/##row_text_1"));
+      ctx->ItemClick(kCancel);
+    };
+  }
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "equivalent_40_and_endpoint_reversal_guard");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      SeedRaypathFilter("3-1-2-5-6-7-3");
+      ctx->Yield(2);
+      OpenFilterModal(ctx, false);
+      ctx->ItemClick("**/Equivalent##row_equivalent");
+      ctx->ItemClick("**/Insert##equivalent_insert");
+      ctx->Yield(3);
+      IM_CHECK_EQ(RowTexts().size(), static_cast<size_t>(40));
+      const auto* expanded = CommittedFilter();
+      IM_CHECK(expanded != nullptr);
+      IM_CHECK_EQ(expanded->param.size(), static_cast<size_t>(40));
+      ctx->ItemClick(kClose);
+      ctx->Yield(2);
+      gui::FilterConfig filter;
+      const std::string text = "3-1-2-5-6-7-4 & entry:3 & exit:4";
+      filter.param = { { text, gui::ParseSummandText(text) } };
+      gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], filter);
+      OpenFilterModal(ctx);
+      ctx->ItemClick("**/Equivalent##row_equivalent");
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/Whole-path reversal")));
+      ctx->ItemClick("**/Insert##equivalent_insert");
+      ctx->Yield(2);
+      IM_CHECK_EQ(RowTexts().size(), static_cast<size_t>(20));
+      const auto rows = RowTexts();
+      IM_CHECK(std::all_of(rows.begin(), rows.end(), [](const std::string& row) {
+        return row.find(" & entry:3 & exit:4") != std::string::npos;
+      }));
+      ctx->ItemClick(kCancel);
+    };
+  }
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "equivalent_overflow_disables_insert");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      SeedRaypathFilter("3-1-2-1-2-5-6-7-3");
+      ctx->Yield(2);
+      OpenFilterModal(ctx);
+      ctx->ItemClick("**/Equivalent##row_equivalent");
+      ctx->Yield(2);
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
+      ctx->ItemClick("**/Cancel##equivalent_cancel");
+      IM_CHECK_EQ(RowTexts().size(), static_cast<size_t>(1));
+      EditRowText(ctx, "**/##row_text_0", "entry:3 & exit:4");
+      IM_CHECK(!ctx->ItemExists("**/Equivalent##row_equivalent"));
+      EditRowText(ctx, "**/##row_text_0", "");
+      IM_CHECK(!ctx->ItemExists("**/Equivalent##row_equivalent"));
+      ctx->ItemClick(kCancel);
+    };
+  }
+
   // ---------------------------------------------------------------------------------------------
   // The OK gate. This is the whole validation story's one addressable surface.
   // ---------------------------------------------------------------------------------------------
