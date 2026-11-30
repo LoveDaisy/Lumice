@@ -1,0 +1,101 @@
+# 设计：GUI 共享控件与裸 ImGui 调用拦截
+
+> **接口提案。** 首个消费者是 Analyze 接入 presenter 的薄绘制层（3c）。视图只需指明用户在操作哪条记录、哪个字段或哪个命令。复选框的画法由主题统一，当前镜头是否允许 roll 由字段约束统一。[英文正文](gui-components.md)
+
+Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根因：同一种图层开关缺少共享形态，同一次字段编辑有两条准入路径。组件层按至少一年的服务期设计。远期若考虑系统 WebView + React，替换范围是整个产品。此次沿用既有面板位置、共同编辑字段的邻接关系及已裁定的窗口形态。区域、手势和更新关系归交互合同，外观归视觉语言（下文简称 VL）。[布局架构 §§0、5、8](gui-layout-architecture.md) · [Analyze 交互合同](analyze-interaction-contract.md) · [视觉语言](gui-visual-language.md)
+
+## 1. 控件形态盘点
+
+基线 `e94f68283`。以 `git ls-files src/gui` 的 132 条路径为母集，含资源、构建、GL 绘制、状态、后台工作与 I/O；在实现和头文件里查控件提交、本地辅助函数、键鼠输入、绘图、字段约束与原生对话框，再沿调用处核定用户动作。单数 `ImGui::` 会漏掉共享 overlay 和原生文件选择器。表内位置相对 `src/gui/`，**N 是该行列出的行为变体数**。同一表面可以同时承载记录行和拾取手势。证据来自源码，外观终裁留给实机对拍。
+
+| 形态族 | N、变体与证据 | 分裂点及反馈归属 |
+|---|---|---|
+| F1 · 记录与列表 | **5**：只读文档表（`config_summary_window.cpp:110`）、可编辑对照表（`defaults_panel.cpp:757`）、可选或执行动作的结果表（`analysis_panel.cpp:1546`）、条目/链接选择器（`analyze_workspace.cpp:140`）、可拖放排序的卡片（`panels.cpp:1720`）。 | 共用表头可省掉每行重复的字段名。行的行为各异；excluded 和 Other 行不能当作结果选中（`analysis_panel.cpp:1668,1724`）。拖放卡片保留自己的形态。 |
+| F2 · Overlay 控件组 | **4**：含角度折叠项的辅助线行（`app_panels.cpp:1310`）、含混合 All 的 marker 组（`app_panels.cpp:1527`）、导出子集（`app_panels.cpp:3620`）、Raypath 图层弹窗（`analyze_map_view.cpp:2955`）。 | **缺共享组件**。在 `183da9dab`，`analyze_map_view.cpp:2126,2243,2252,2271,2285` 有五处裸 checkbox，脱离主窗 overlay 的画法。当前弹窗已有主题化 Graphics/Labels 列、子行和不可用行。实时辅助线、截图限制和地图偏好各有存储归属，只共享单元格。焦散标记拥挤反馈要求可单独开关的一组。 |
+| F3 · 受约束字段 | **3**：主面板注册标量（`app_panels.cpp:1795`）、Settings 的编辑副本（`defaults_panel.cpp:668`）、带独立值域与焦点遍历的索引形状单元格（`panels.hpp:169`、`edit_modals.cpp:1693`）。 | 同键在同一输入状态下应得相同约束（`field_editor_registry.hpp:103,191`）。禁用须给原因；可编辑但当前模式不消费的字段仍可写。部分数值编辑器没有对应的文档叶。Globe 问题涉及 F3 与 F4。 |
+| F4 · 画布输入 | **6**：预览相机/照片/拾取仲裁（`app_panels.cpp:3036`）、全景 ROI（`analyze_workspace.cpp:323`）、地图天空/弧拾取（`analyze_map_view.cpp:3182,3224`）、局部晶体旋转/缩放（`analyze_point_view.cpp:3068`）、曲线游标拖动（`analyze_point_view.cpp:3961`）、分隔条拖动（`analyze_ui_widgets.hpp:198`）。 | **同一编辑缺少统一的约束入口**。滑条读 roll 约束，预览右键按下只查 `!full_sky`（`app_panels.cpp:3140,3184`），Globe 生效角为零却仍能改存值（`gui_state.hpp:863`）。发布线修复 `11e253f71` 改为按下即查同一约束。本基线仍是旧行为。可共享准入、捕获，ROI/天空点/弧的意义及滚轮归属各有定义。 |
+| F5 · 曲线与空间绘制 | **3**：只读亮度剖面（`analyze_overview.cpp:1344`）、可拖动的贡献曲线（`analyze_point_view.cpp:3691,3898`）、可拾取的投影地图路径（`analyze_map_view.cpp:3245`）。 | 剖面的非有限断点、独立坐标轴上仍为有限值的 **log ρ**、以及天空投影接缝各有不同含义。深尾可读性由对数轴解决。有序折叠弧须能溯源拾取，点像须保留为点。可共享分段绘制与身份，坐标轴与物理解释归宿主。 |
+| F6 · 表单与决策 | **4**：Edit Entry（Immediate 非模态、Staged 模态是该编辑器的两种提交策略，`edit_modals.cpp:3437,3802`）、独立/嵌入的光谱编辑器（`edit_modals.hpp:184`）、保存后留窗的 Settings（`defaults_panel.cpp:1582`）、破坏性操作的三选决策（`app_panels.cpp:3800`）。 | Compact/Expanded 只决定布局。Expanded 列裁切和 Compact chip 间距反馈要求在消费处缩放一次并采用实际内容宽度；各表单保留其提交时机。 |
+| F7 · 原生路径选择 | **2**：选择已有工程/图像；选择工程、图像、配置、CSV 或诊断的输出路径（`file_io.hpp:350–358`、`file_io.cpp:4516`、`analysis_panel.cpp:1820`）。 | 过滤器、默认名因用途而异，空路径表示取消。截图选项先于系统对话框，Settings 可将系统对话框请求延至帧循环消费（`main.cpp:524`）。I/O 归宿主。此次反馈未发现独立的选择器缺陷。 |
+| F8 · 命令与帮助 | **3**：自适应宽度的命令栏（`app_panels.cpp:500`）、稳定的概念帮助图标、随对象变化的悬停帮助（后两种见 `tooltip.hpp:9–29`）。 | 命令在纯图标与带文字档保留同一 ID。表格行按需使用悬停帮助。沿用工具栏与 tooltip 的实现。此次反馈无需增加帮助组件。 |
+| F9 · 结果反馈 | **3**：状态/页脚（`analyze_ui_widgets.hpp:113`）、可换行的报告条目（`analyze_overview.cpp:1423`）、行悬停与地图高亮联动（`analyze_row_hover.hpp:15`）。 | 悬停是瞬态。超预算截断的 survey 需要明确标注结果范围。Parry 挂起反馈未确立新控件需求。 |
+| F10 · 晶体示意 | **2**：预览面号（`face_number_overlay.hpp:129`）、三维姿态罗盘（`analyze_point_view.cpp:2425`）。 | 轴自由度肖像反馈涉及逐族几何和坐标系，不产生 overlay 输入控件。该物理问题和同期的 CI 时钟夹具修复均不进入最小集。 |
+
+## 2. 最小组 API
+
+**2.0 放置与单位。** 新的 ImGui 部件放在 `src/gui/components/`，位于 presenter 上方的 GUI shell。需要编译的文件加入 app 和 GUI 测试共用的 `lumice_gui_obj`（`src/gui/CMakeLists.txt:60`）。引擎 manifest 明确排除 shell（`cmake/lumice_layers.cmake:13`），因此组件归入 GUI target，不注册为引擎 view 层。复用 `theme.hpp` 的 `Checkbox`/`TriStateCheckbox`、`SliderWithInput`、`InfoIcon`、`SetWrappedTooltip`、`AnalyzeSplitter`、相机数学与滚轮区域仲裁。若迁移既有实现，只保留一个实现。以下 C++17 签名描述消费方式。`Rows<T>` 为只在本次绘制有效的指针和数量。ID 在父作用域内稳定，不能取可见标签、排序后下标或临时对象地址。
+
+| 条款与签名 | 视觉与交互契约 | 入选依据与防误用 |
+|---|---|---|
+| **2.1 记录表** · `void DrawRecords(TableId id, Rows<Column> columns, TableLayout layout, RowBody draw_rows);` | 每列给稳定键、表头和值宽策略。回调取得受作用域限制的行/格写入器，按键开行并提交各格；组件配对 Begin/End。布局可选表头/续组、有界滚动冻结表头或随内容适配。遵循当前字体、格内边距和对齐（VL §§4.1–4.2、4.4）；缺值留空，行特有的详情可折叠。保留键盘焦点、行命中范围和可见行裁剪。 | F1/F2 共享字段结构，行内动作各异。调用方决定行是否可选。表格不二次遍历数据、推导排序或给续组强加表头。两列面板布局沿用原布局。 |
+| **2.2 图层开关格** · `LayerEdit DrawLayerSwitches(RowCells& row, LayerKey key, LayerSwitch graphics, LayerSwitch labels);` | 两槽对应 §2.1 的 Line/Label 或 Graphics/Labels 具名列。每槽三选一：缺席、不可用并给原因、可编辑（关/开/混合）；混合态沿用主题三态。返回变更槽及布尔提议，或无编辑。不可用原因在行内常显，缺席才留空。共用表头，状态有颜色以外的提示（VL §§4.2–4.4）。 | F2 的两个窗口需要同样的点击范围与未选中描边。调用方提供首列、色块/透明度/折叠、聚合 All 的推导和子项联动。ID 取（表、行、槽）。偏好键独立于弹窗 GetID，重绘不写值。只有一个可见位的 presenter 图层保留一个槽。 |
+| **2.3 注册标量** · `FieldBinding BindField(RegisteredKey key, const GuiState& input);` `std::optional<float> DrawScalar(ControlId id, const FieldBinding& field, float value);` | 绑定不透明且帧内有效，唯一来源是当前编辑对象的 registry。使用注册项的边界、刻度、精度、标签与适用条件。滑条静止时保持中性，紧凑对齐，支持精确输入，展示禁用原因或当前不生效说明（VL §§4.2–4.3、4.5）。仅返回实际获准的编辑，显示所需的钳值不会提交。 | F3/F4。接口不接受字面量边界或 `bool can_roll`。Settings 在自己的副本上绑定浮点叶。§2.4 的 roll 手势使用同一字段绑定。索引形状的值域与可空的注册查询留在原处。 |
+| **2.4 画布输入** · `CanvasEvent RouteCanvasInput(CanvasId id, CanvasRect rect, const InputRoutes& routes, PressCapture& capture);` | 宿主给出有序动作、命中区域与滚轮归属。涉及注册字段的动作必须取得本帧 §2.3 绑定，roll 固定绑定 `renderer.roll`。其余动作沿用各自的准入条件。每次路由只采一次框架输入，返回阶段、获准动作、窗口坐标位置/增量或无事件。命中尺寸只缩放一次，帧缓冲坐标不再缩放（VL §4.1）；画布尺寸遵循 §9.6 的稳定性约定。 | F4。拒绝发生在捕获和写入之前。持有期间只复核已捕获动作的字段约束，修饰键、悬停或位置变化不改分支。Esc、宿主消失或切文档时取消，吞压至释放。宿主持有唯一一份 T-session 锁存（状态治理 §§2、10.2）。Analyze 按显式拾取、Alt 直接定位、marker、orbit 的顺序仲裁，按下获准且未拖动才走释放拾取。保留全景 ROI 与地图天空命令的区别，以及当前滚轮区域归属。 |
+| **2.5 曲线绘制与拾取** · `std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events, const CurveCursor& cursor, PickRequest pick);` | 在画布内绘制已投影的弧段、点像和精确事件标记。每段携带原曲线/节点引用，§2.4 的拾取请求只能返回真实可选节点。段命中返回关联节点或无节点，不能用任意事件姿态造节点。游标与选中态用主题角色，小面积强调色，文字与线条随缩放；状态须有颜色之外的表达（VL §§3、4.1–4.3）。 | F5 与 3c 要求拾取与可见几何同源。宿主切断投影接缝，裁剪保留源下标，按 presenter 标示缺测并提供对应坐标轴。组件不跨缺段插值、生成样本、定义新的密度轴、重建 trace 或发查询。 |
+| **2.6 命令组** · `std::optional<CommandKey> DrawCommands(GroupId id, Rows<Command> commands);` | 命令给稳定键、标题、可用性/原因及角色（动作或单选）。槽位等高，选中沿用现有样式；窄档图标保留 tooltip 与 ID（VL §§4.2、4.8）。在工具栏使用现有尺寸档位。 | 3c 需要选择骨架、恢复跟随推荐以及显式导出等动作。点击返回命令身份，业务方决定执行。选中态对应选择模式，手动覆写可与推荐值相等。重复选取已选模式无动作；Follow 是独立命令。 |
+
+**2.7 状态边界。** 组件借用本帧值并返回编辑或事件，回调与屏幕线段均不留存指针。焦点、active ID 和滚动交给 ImGui。宿主已有的 T-session 展示偏好及按压锁存沿用原生命周期，像素几何和悬停反馈为派生量。结果绑定游标和层可见性归 presenter（§5）。字段持久化、dirty 与副作用、模态副本重同步、显式保存默认值均遵循状态治理。只有字段适配器需要认识 GuiState。F6–F10 复用已有职责，不引入通用模态基类、系统对话框管理器、图表库或另一套设计 token。[状态治理 §§2、4、8、10–11](gui-state-governance.md)
+
+## 3. 裸调用 checker 规范
+
+**3.1 输入与收编单位。** `--staged` 比较 HEAD 与 index，用 index 中的目标版本；`--range A..B` 读取提交 B，CI 将 merge base 作为 A。按 `scripts/check_new_refs.py` 的思路取零上下文 diff 的目标侧新增行，开 `-M`，不开副本检测。沿用 `scripts/check_new_gui_tests.py` 读取完整上下文的做法。文件域为 `src/gui/**/*.{h,hpp,inl,c,cc,cpp,m,mm}`，含目录根下文件。跳过删除。同域重命名只查改过的行；复制与新建查整个目标。策略域发生变化时，即使只改注册表，也按新规则查整个目标。同域重命名的存量路径可随同一 diff 转移登记。读不到 blob、范围无效或已匹配的调用括号未闭合，均报 checker 错误。
+
+**3.2 判定顺序。** 裸用指在许可的实现或基础操作之外直接调用 ImGui。单提及 ImGui 类型不触发。下表自上而下，只有提交入库的登记和规则具有豁免效力。
+
+| 位置 | 对受检调用的判定 |
+|---|---|
+| 测试、第三方库、GUI shell 以外 | 超出此闸范围；`test/` 可直接驱动 ImGui。产品 UI 仍须留在 GUI shell。 |
+| 已登记的组件实现 | 可调用原生底座。引入组件时登记 `src/gui/components/` 下的**精确实现文件**，含承载 inline 实现的头。目录下出现未登记源码即配置错误。另有一处按函数豁免：`src/gui/theme.cpp` 中 `lumice::gui::Checkbox` 的函数体可以调用 `ImGui::Checkbox`。不会因一个 helper 放行整份 panels TU。 |
+| 框架诊断直通 | 仅 `src/gui/main.cpp` 可以直接调用 `ImGui::ShowDemoWindow`、`ImGui::ShowMetricsWindow`。debug 构建和诊断窗口自身没有整窗豁免，“Include raw log” 仍是产品控件。无行内豁免。 |
+| 已收编的绘制代码 | 组件和存量精确路径以外的受检源码**默认严格**，包括建在旧目录里的新文件。新交互组合（含 3c）归 `src/gui/views/`，其中路径始终严格。仅下列基础名字可以直接调用；适配层可调用已有的语义控件。 |
+| 已登记的存量文件 | 拒绝 `ImGui::` 后恰为 `Checkbox`、`CheckboxFlags`、`SetTooltip`、`SetTooltipV` 的调用；分别使用主题复选框、位投影和可换行的帮助。初版其余直接调用放行。旧窗口修改这类控件的某一行也须迁移；旧手势的正确性仍需行为验证。 |
+
+引入闸时，用当时范围内的产品路径初始化存量表。此后它只允许删除或经检测的一对一同域重命名。其他新增条目、跨表重复、登记路径不存在、在 `views/` 或 `components/` 中登记存量路径，均为错误。删除存量登记会将仍存在的文件升级为严格。
+
+严格域的基础名字逐项匹配，无前缀通配：`Begin`、`End`、`BeginChild`、`EndChild`、`SameLine`、`NewLine`、`Spacing`、`Separator`、`Text`、`TextUnformatted`、`TextWrapped`、`TextDisabled`、`AlignTextToFramePadding`、`PushID`、`PopID`、`GetContentRegionAvail`、`GetCursorScreenPos`、`SetCursorScreenPos`、`GetWindowPos`、`GetWindowSize`、`GetFrameHeight`、`GetTextLineHeight`、`CalcTextSize`、`GetStyle`、`GetColorU32`、`GetWindowDrawList`、`Image`、`Dummy`。这些入口用于布局、测量和被动绘图。记录表、按钮、选择行、滑条、隐形 hit target 和输入采样应走 §§2.1–2.6 或已有控件；例如 `BeginTable`、`Button`、`Selectable`、`SliderFloat`、`InvisibleButton`、`IsMouseClicked`、`GetIO` 均不在清单内。薄绘制层可调用现有文件选择器、文本输入或分隔条。变更策略清单须在同一变更中给出具体消费者和理由。
+
+**3.3 词法与边界。** 对完整目标文本按 C++ 拼写分词，保留由 LF 划分的物理行号。跳过注释；普通字符串、字符字面量和原始字符串作为不透明 token。匹配可带前置 `::` 的 `ImGui :: identifier (`，找到配对右括号，处理嵌套参数。只要跨度内任一非注释 token（含实参和字面量）占用新增行，就检查该调用。调用中只新增独立注释行不会触发；把代码换行形成新增行会触发。各预处理分支及宏替换体均按拼写检查，不展开宏。产品 GUI 源码含组件均要求规范限定名，禁止新增 `namespace X = [::]ImGui`、`using [::]ImGui::...`、`using namespace [::]ImGui`；对此从声明开头匹配到分号，沿用同一触发行规则。`Other::ImGui::X` 不作全局 ImGui 处理。主题函数豁免仅匹配实际花括号定义。违规输出目标路径及行号、限定名、域、替代入口或条款；任一违规即非零退出。
+
+| diff 情形 | 预期 |
+|---|---|
+| 旧 popup 新增裸 checkbox；仅改已有多行裸 checkbox 的值参数 | 两者均拒绝。在调用外改邻近标题或删除该调用均放行。 |
+| 新薄视图中加 `ImGui::BeginTable`；已登记的记录表组件中作相同调用 | 前者拒绝，后者放行。未触及的旧布局表无需收编。同目录新增的兄弟文件从本次起持续严格。 |
+| 新画布视图调用 `ImGui::IsMouseClicked` 或 `GetContentRegionAvail` | 前者拒绝，后者属于测量。已登记存量文件中改动鼠标调用，初版词法闸不覆盖。 |
+| tooltip 字面量含 `"ImGui::Checkbox(...)"`；旧域内纯重命名；复制含该裸调用的旧文件 | 字面量与同域重命名放行，副本拒绝。原始字符串内的 shader 文本同样跳过。 |
+
+**3.4 渐进收紧。** 组件和合法替代先落地或与拦截原子落地，再启用相应规则。旧窗口新增交互须调用组件或委派严格视图；编辑无关行只检查该 diff。旧文件剩余裸调用逐个处置后才整文件升级。把新交互塞进旧函数、经宏别名或函数指针间接调用、从 GLFW 读输入、手绘控件等均在此词法闸的证明范围外，评审应核查这些边界。存量表只记路径，不设逐调用债务基线和行号豁免。发现真实漏网且有合法替代，再扩规则，并为两种 diff 模式补放行和拒绝夹具。本设计只规定行为。
+
+## 4. 分波收编与验收
+
+1. **首个消费者。** 先贯通一条 3c 的 presenter → 组件 → 命令 → presenter 交互（§5）。组件可用时引入对应的机械拦截，保留 shell 区域与共享相机。
+2. **触及旧表面。** 按当前变更把该控件、记录或手势端到端迁完，包括同一编辑的其他入口。保留 ID、焦点、数据归属及取消语义。改窗口标题或错字不触发兄弟控件迁移。替换旧实现后按 §3.4 决定整文件升级。
+3. **每波实施证据。** 交付机械 diff，列出移除的裸调用/重复约束、共享实现、剩余调用方、判表正反例的结果。实际操作一次，并做负对照。图层格覆盖总开关关闭、缺席与禁用及其原因、混合 All 和单纯重绘不写偏好。Globe 被拒的按压须同时保持捕获状态、roll 存值与发布值；允许的镜头仍能 roll。静态截图不能证明这些动作。视觉对拍须固定场景、UI scale、视口和输入状态，裁切问题另比宽/窄与高缩放。优先用已有覆盖该表面的 gui_test 引用图（如模态缩放的 `modal_layout_crystal_prism.png`）及未变动的对照区域；缺图时提供同一实际窗口前后成对截图。检查表头对齐、未勾选描边、禁用理由、字形裁切和焦点；涉及色值时取样。预期外观变更由人终裁，刷新引用图或像素分数不足以单独验收。这些是**后续实施**的验收义务。[测试架构 §§4.6、4.11](../testing/testing-architecture.md) · [视觉语言 §8](gui-visual-language.md)
+
+## 5. Analyze 薄绘制层（3c）接口约定
+
+**5.1 每帧职责与数据流。**
+
+| 归属 | 输入 → 输出 | 边界 |
+|---|---|---|
+| 无框架依赖的 presenter（`src/presenter/analyze_viewmodel.hpp:25–161`） | C 值/结果与语义命令 → `CurveSet`（成员、来源、含点像的段、事件、覆盖度）、Profile/Blur/Chromatic 摘要、骨架选择、层可见性及结果绑定游标。 | 无 ImGui、布局、帧时钟、持久化 GUI 文档或文件选择。 |
+| 薄绘制适配器 | 读取当前 presenter 与已有视图/相机，投影并裁剪至本帧屏幕，将可见几何关联真实源下标，排布区域并供应记录行。组件返回的编辑派发给**当前** owner（如 `SetLayerVisible`、`SelectArcNode`、`SelectSkyPoint`）。换结果后丢弃旧命中，无版本的下标不得跨帧或结果使用。 | 不再装配曲线、推导物理量、列举第二套准入条件、保存可变图层副本、持有结果或重释状态/覆盖度。开窗与切图层均不触发分析。 |
+| GUI 组件 | 借用行、字段约束、投影段、事件与当前游标 → 提交控件和图元，返回编辑、获准手势或带源身份的命中。 | 不查 C 接口、不拥有 C 句柄、不调用 presenter setter、不保存场景或标 dirty。画完不代表结果完整。 |
+
+以地图拾取为例，适配器投影当前 `Curves()` 的可见段。获准的按压静止释放（§2.4）后，§2.5 返回命中所关联的源节点，适配器在同一结果上调用 `SelectArcNode(curve, node)`。下一帧联动视图读取 `Selection()`。如派发前已更换结果，丢弃该命中。独立的天空拾取动作直接派发 `SelectSkyPoint`（I6）。
+
+**5.2 八条接线核对。** 表中符号来自 `src/presenter/analyze_viewmodel.hpp`。核对位置是 presenter 与适配器的接口。
+
+| 条款 | 3c 消费义务 |
+|---|---|
+| I1 · include 面 | 新 Analyze 路径使用 presenter，以及用到的公开能力头（按需 `lumice_analyze.h`、`lumice_editor.h`；引擎测试搭建用 `lumice_engine.h`）。不得引 analytic 内部头、`core/`、`config/` 或旧 `lumice_raypath.h`。各控件按实际依赖 include。 |
+| I2 · 结果交接 | `TakeResult` 按引用接收**新鲜的独占槽**，禁从复制的 C 指针别名构造。交接后寿命归 presenter；组件调用结束即释放借用。[C API 生命周期 §9](../interfaces/capi-lifecycle-architecture.md) |
+| I3 · Profile 来源 | `ProfileCurve` 使用所选成员保留的不可变源和 `source_curve`，不用屏幕重新采样或从折线重建 trace。保留重合的不同物理成员、覆盖度及分支身份。 |
+| I4 · 可见性 | 只画 `LayerVisible(layer)` 的层，实际编辑时派发 `SetLayerVisible`。隐藏所选曲线会移去图元和命中区，但保留游标。已有地图开关不能当作 `CurveLayer` 的另一份存储。 |
+| I5 · 骨架 | 从轴定律取得 `Recommendation`；`ChooseSkeleton`/`FollowRecommendation` 仅改显示流形。有效族或 roll 改变才使旧结果与游标失效；`Adopt` 总清选择，即使结果看上去完全相同。不在每帧或无效应的推荐更新时重置。 |
+| I6 · 关联与独立拾取 | 真实的 `(curve,node)` 经 `SelectArcNode` 也会设置 sky；`LinkSelectedFiber` 使用该字面成员的精确弧姿态作为热种子。`SelectSkyPoint` 清除弧选择，独立 sky 无热种子。不能取最近可见节点补造对应关系。 |
+| I7 · 三维 | `point_query_required` 时请求或等待真实天空点，交给点查路径。禁止为 dim=3 编出前向轨迹、虚假关联或伪装成成功的空图。真实返回的 fiber 仍可绘制。 |
+| I8 · 名称与光学 | 事件名和曲线名经 `EventName`/`CurveName`，展示 presenter 的摘要。`internal_index == -1` 指位置色散，`>=1` 指特定的一次内部 TIR 转折；两者和离散波长采样分别展示。 |
+
+**5.3 切换前置与待裁定事项。** 待相应 presenter 契约可用，接入分析列表身份/寿命、Whole sky/Point ROI、CSV 行、Exclude、停止握手、MC 归因，以及点载荷消费和临界点地形。基线头尚未提供全部能力。保持不可用、部分结果与拒绝的原因可见，先对集成后的 presenter 核验，再退役旧路径。CLI 退役另行决定。
+
+涉及以下两处的实施须先明确处置。其一，当前 GUI 指南仍描述 Globe 可写存值，发布线修复和共享准入契约要求拒绝。移植与修改既有指南另行处理。其二，状态治理 §2 描述六组历史 overlay；当前 `analyze_map_view.cpp:2772` 还有 Fold arcs，而 presenter 有四个**曲线层**。复用同样的开关格即可，各组与各层之间没有已定义的一一映射。哪些旧控件随切换保留，预期外观变化是否获准，均留给相应产品裁决。[GUI 指南](gui-guide.md) · [状态治理](gui-state-governance.md)
