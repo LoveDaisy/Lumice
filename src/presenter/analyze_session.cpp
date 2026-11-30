@@ -99,9 +99,13 @@ LUMICE_ErrorCode ExplainTerrain(const AnalyzeResult& result, std::vector<Claim>&
     return error;
   }
   std::ostringstream coverage;
-  coverage << "sphere multistart: " << terrain.seeds_attempted << '/' << terrain.seeds_planned << " seeds, "
-           << terrain.converged_seeds << " converged, " << terrain.failed_seeds << " failed, " << terrain.nonfinite_jets
-           << " nonfinite jets; no completeness certificate";
+  if (terrain.coverage_certified) {
+    coverage << "constant slab algebra covers the whole degenerate critical set";
+  } else {
+    coverage << "sphere multistart: " << terrain.seeds_attempted << '/' << terrain.seeds_planned << " seeds, "
+             << terrain.converged_seeds << " converged, " << terrain.failed_seeds << " failed, "
+             << terrain.nonfinite_jets << " nonfinite jets; no completeness certificate";
+  }
   std::vector<Claim> claims;
   for (int i = 0; i < terrain.point_count; ++i) {
     const auto& point = terrain.points[i];
@@ -126,9 +130,10 @@ LUMICE_ErrorCode ExplainTerrain(const AnalyzeResult& result, std::vector<Claim>&
                        {} });
   }
   if (terrain.constant_field) {
-    claims.push_back({ EvidenceState::kFinite,
+    claims.push_back({ terrain.coverage_certified ? EvidenceState::kCertified : EvidenceState::kFinite,
                        McAnnotation::kNotRun,
-                       "Constant D_P field: critical set is not isolated; Hessian classification degenerate",
+                       "Constant D_P field=" + std::to_string(terrain.constant_value) +
+                           " rad: critical set is not isolated; Hessian classification degenerate",
                        "constant slab algebra",
                        coverage.str(),
                        {} });

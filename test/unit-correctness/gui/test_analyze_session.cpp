@@ -357,6 +357,18 @@ TEST(AnalyzeSession, TerrainFeedsPerClaimExplanationAndCancellationReachesTheKer
     }
   }
   EXPECT_TRUE(numerical_anchor);
+  // The exact slab certificate must not be downgraded to a finite seed search.
+  const int slab_faces[]{ 1, 2 };
+  const auto shape = Shape();
+  LUMICE_AnalyzePath* raw_slab = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathCreate(&shape, slab_faces, 2, kN, &raw_slab), LUMICE_OK);
+  Path slab(raw_slab);
+  ASSERT_EQ(vm::QueryTerrain(slab.get(), claims, &options), LUMICE_OK);
+  ASSERT_EQ(claims.size(), 1u);
+  EXPECT_EQ(claims[0].state, vm::EvidenceState::kCertified);
+  EXPECT_NE(claims[0].coverage.find("whole degenerate critical set"), std::string::npos);
+  EXPECT_EQ(vm::SummarizeClaim(claims[0]).find("no completeness certificate"), std::string::npos);
+  EXPECT_NE(vm::SummarizeClaim(claims[0]).find("not isolated"), std::string::npos);
 
   // A recorded handoff, not scheduler sampling or a wall-clock race: the worker
   // announces an actual cooperative poll, the owner cancels, then permits it to
