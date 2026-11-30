@@ -216,6 +216,10 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
       ctx->ItemClick("**/Cancel##equivalent_cancel");
       IM_CHECK_EQ(RowTexts().size(), static_cast<size_t>(1));
+      EditRowText(ctx, "**/##row_text_0", "entry:3 & exit:4");
+      IM_CHECK(!ctx->ItemExists("**/Equivalent##row_equivalent"));
+      EditRowText(ctx, "**/##row_text_0", "");
+      IM_CHECK(!ctx->ItemExists("**/Equivalent##row_equivalent"));
       ctx->ItemClick(kCancel);
     };
   }

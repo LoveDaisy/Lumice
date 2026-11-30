@@ -2425,7 +2425,6 @@ static void RenderSummandRowList() {
   const float item_spacing_x = ImGui::GetStyle().ItemSpacing.x;
   const float del_btn_w = ImGui::CalcTextSize(ICON_FA_XMARK).x + frame_pad_x * 2.0f;
   const float equivalent_btn_w = ImGui::CalcTextSize("Equivalent").x + frame_pad_x * 2.0f;
-  const float row_item_width = -(del_btn_w + equivalent_btn_w + item_spacing_x * 2.0f);
 
   for (size_t i = 0; i < g_summand_rows.size(); ++i) {
     auto& row = g_summand_rows[i];
@@ -2457,6 +2456,11 @@ static void RenderSummandRowList() {
     ImGui::PushID(static_cast<int>(row.uid));
 
     const auto v = ValidateSummandText(row.text, kind);
+    const auto factors = ParseSummandText(row.text);
+    const bool has_raypath = std::any_of(factors.begin(), factors.end(),
+                                         [](const Factor& f) { return std::holds_alternative<RaypathParams>(f); });
+    const float row_item_width =
+        -(del_btn_w + item_spacing_x + (has_raypath ? equivalent_btn_w + item_spacing_x : 0.0f));
     // Empty row keeps a neutral FrameBg (wildcard, matches "no filter" semantic).
     const bool is_empty = (row.text[0] == '\0');
     if (!is_empty) {
@@ -2608,22 +2612,21 @@ static void RenderSummandRowList() {
       delete_idx = i;
     }
     PopDestructiveStyle();
-    const auto factors = ParseSummandText(row.text);
-    const bool has_raypath = std::any_of(factors.begin(), factors.end(),
-                                         [](const Factor& f) { return std::holds_alternative<RaypathParams>(f); });
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!has_raypath || v.state != LUMICE_RAYPATH_VALID);
-    if (ImGui::SmallButton("Equivalent##row_equivalent")) {
-      OpenEquivalentPopup(row, crystal_param);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      ImGui::SetTooltip("Expand equivalent paths: same halo position/shape, different energy contributions.");
-    }
-    auto generated = RenderEquivalentPopup(crystal_param);
-    if (!generated.empty()) {
-      equivalent_insert_idx = i + 1;
-      equivalent_rows = std::move(generated);
+    if (has_raypath) {
+      ImGui::SameLine();
+      ImGui::BeginDisabled(v.state != LUMICE_RAYPATH_VALID);
+      if (ImGui::SmallButton("Equivalent##row_equivalent")) {
+        OpenEquivalentPopup(row, crystal_param);
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Expand equivalent paths: same halo position/shape, different energy contributions.");
+      }
+      auto generated = RenderEquivalentPopup(crystal_param);
+      if (!generated.empty()) {
+        equivalent_insert_idx = i + 1;
+        equivalent_rows = std::move(generated);
+      }
     }
 
     // Per-row inline validation hint (first non-valid across the list is
