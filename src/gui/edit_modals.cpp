@@ -2186,6 +2186,7 @@ struct EquivalentPopup {
   bool reverse = true;
   bool overflow = false;
   bool reversal_disabled = false;
+  bool has_endpoint_factor = false;
   std::string error;
   std::vector<EquivalentMember> members;
 };
@@ -2198,11 +2199,7 @@ static void RefreshEquivalentMembers(const LUMICE_CrystalParam& crystal) {
   p.overflow = false;
   const auto& path = p.targets[p.target].second;
   const auto faces = ParseRaypathSegment(path);
-  const bool has_endpoint_factor = std::any_of(p.factors.begin(), p.factors.end(), [](const Factor& f) {
-    const auto* ee = std::get_if<EntryExitParams>(&f);
-    return ee && (!ee->entry_text.empty() || !ee->exit_text.empty());
-  });
-  p.reversal_disabled = has_endpoint_factor && !faces.empty() && faces.front() != faces.back();
+  p.reversal_disabled = p.has_endpoint_factor && !faces.empty() && faces.front() != faces.back();
   const unsigned int flags = (p.basal ? LUMICE_RAYPATH_EXPAND_BASAL : 0u) |
                              (p.reverse && !p.reversal_disabled ? LUMICE_RAYPATH_EXPAND_REVERSE : 0u);
   size_t required = 0;
@@ -2235,6 +2232,9 @@ static void OpenEquivalentPopup(const SummandRowBuf& row, const LUMICE_CrystalPa
   g_equivalent = {};
   g_equivalent.source_uid = row.uid;
   g_equivalent.factors = ParseSummandText(row.text);
+  for (const auto& token : detail::SplitSummandTokens(row.text)) {
+    g_equivalent.has_endpoint_factor |= token.rfind("entry:", 0) == 0 || token.rfind("exit:", 0) == 0;
+  }
   for (size_t i = 0; i < g_equivalent.factors.size(); ++i) {
     if (const auto* rp = std::get_if<RaypathParams>(&g_equivalent.factors[i])) {
       for (const auto& segment : SplitRaypathSegments(rp->raypath_text)) {
