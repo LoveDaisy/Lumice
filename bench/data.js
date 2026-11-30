@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796027751513,
+  "lastUpdate": 1796027753982,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "76fc7455b0fe29c44ca2c36c777f7cf3d88bbf16",
-          "message": "Merge pull request #540 from LoveDaisy/feat/gap2-subgroup-gating\n\nfeat(core): physical P gating as a per-element retained-rotation set (gap ②)",
-          "timestamp": "2026-10-23T13:58:39+08:00",
-          "tree_id": "344d73644fead342651a339dcc81d442de596644",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/76fc7455b0fe29c44ca2c36c777f7cf3d88bbf16"
-        },
-        "date": 1792735763275,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 85.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4ebb977073157d94978c2dd51509ed2006597e23",
           "message": "Merge pull request #542 from LoveDaisy/feat/testing-inner-loop\n\nfeat(test): the inner scope — diff-derived layers for the iteration loop",
           "timestamp": "2026-10-23T14:32:36+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "193533a3b638d3ad08a2bdb37c6c8ad74546ad9c",
+          "message": "Merge pull request #675 from LoveDaisy/goal/analyze-v2-3b-2-d-p-presenter\n\nAnalyze v2 3b-2：D_P 临界点地形 + presenter 六项能力义务",
+          "timestamp": "2026-11-30T16:27:54+08:00",
+          "tree_id": "ac85c6e2b76266c99a9e5f9318c6426ef0b7fc00",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/193533a3b638d3ad08a2bdb37c6c8ad74546ad9c"
+        },
+        "date": 1796027753373,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 86.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.2,
             "unit": "%"
           }
         ]
