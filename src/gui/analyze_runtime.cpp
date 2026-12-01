@@ -1,0 +1,431 @@
+#include "gui/analyze_runtime.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <utility>
+
+namespace lumice::gui {
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+void Direction(double longitude, double z, double* out) {
+  const double radius = std::sqrt(std::max(0.0, 1 - z * z));
+  out[0] = radius * std::cos(longitude);
+  out[1] = radius * std::sin(longitude);
+  out[2] = z;
+}
+LUMICE_CrystalParam MeshShape(const LUMICE_AnalyzeCrystal& shape) {
+  LUMICE_CrystalParam out{};
+  out.type = shape.kind;
+  out.height.center = out.prism_h.center = static_cast<float>(shape.height);
+  out.upper_h.center = static_cast<float>(shape.upper_h);
+  out.lower_h.center = static_cast<float>(shape.lower_h);
+  out.upper_wedge_angle = static_cast<float>(shape.upper_wedge_deg);
+  out.lower_wedge_angle = static_cast<float>(shape.lower_wedge_deg);
+  for (int i = 0; i < 6; ++i) {
+    out.face_distance[i].center = static_cast<float>(shape.face_distance[i]);
+  }
+  return out;
+}
+presenter::CurveSet WithoutFibers(presenter::CurveSet curves) {
+  curves.curves.erase(std::remove_if(curves.curves.begin(), curves.curves.end(),
+                                     [](const auto& curve) { return curve.layer == presenter::CurveLayer::kFiber; }),
+                      curves.curves.end());
+  // This runtime traces exactly one literal base member (symmetry=0).
+  if (curves.members.size() > 1) {
+    curves.members.resize(1);
+  }
+  return curves;
+}
+void RestoreSelection(presenter::AnalyzeViewModel& model, const presenter::Cursor& selection) {
+  if (selection.arc) {
+    model.SelectArcNode(selection.arc->curve, selection.arc->node);
+  } else if (selection.sky) {
+    model.SelectSkyPoint(*selection.sky);
+  }
+}
+}  // namespace
+
+struct AnalyzeRuntime::Completion {
+  presenter::AnalyzeViewModel model;
+  std::shared_ptr<InspectorSnapshot> snapshot;
+  std::uint64_t revision = 0;
+  Work work = Work::kTrace;
+  LUMICE_ErrorCode error = LUMICE_OK;
+};
+
+bool InspectorIsWide(InspectorLayout mode, float width) {
+  return mode == InspectorLayout::kWide || (mode == InspectorLayout::kAuto && width >= 1200);
+}
+
+std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels() {
+  std::vector<LUMICE_AnalyzeSkyPixel> pixels;
+  constexpr int width = InspectorRaster::kWidth, height = InspectorRaster::kHeight;
+  pixels.reserve(width * height);
+  for (int y = 0; y < height; ++y) {
+    const double z0 = 1.0 - 2.0 * y / height, z1 = 1.0 - 2.0 * (y + 1) / height;
+    for (int x = 0; x < width; ++x) {
+      const double a0 = -kPi + 2 * kPi * x / width, a1 = -kPi + 2 * kPi * (x + 1) / width;
+      LUMICE_AnalyzeSkyPixel pixel{};
+      Direction((a0 + a1) / 2, (z0 + z1) / 2, pixel.centre);
+      Direction(a0, z0, pixel.corners[0]);
+      Direction(a1, z0, pixel.corners[1]);
+      Direction(a1, z1, pixel.corners[2]);
+      Direction(a0, z1, pixel.corners[3]);
+      pixel.solid_angle = (a1 - a0) * (z0 - z1);
+      pixels.push_back(pixel);
+    }
+  }
+  return pixels;
+}
+
+AnalyzeRuntime::~AnalyzeRuntime() {
+  Reset();
+}
+void AnalyzeRuntime::Reset() {
+  if (ticket_) {
+    ticket_->RequestStop();
+  }
+  if (worker_.valid()) {
+    worker_.wait();
+    worker_ = {};  // withdrawn result/exception is never adopted, even during destruction
+  }
+  ticket_.reset();
+  pending_.reset();
+  ++revision_;
+  opened_ = cancelled_ = false;
+  model_ = {};
+  snapshot_ = std::make_shared<InspectorSnapshot>();
+  sky_press = crystal_press = profile_press = {};
+  status_ = "No path. Open a literal path to inspect it.";
+}
+void AnalyzeRuntime::Open(presenter::InspectorInput input) {
+  Reset();
+  input_ = std::move(input);
+  model_.SetRecommendation(input_.law);
+  opened_ = true;
+  Request(Work::kTrace);
+}
+void AnalyzeRuntime::Cancel() {
+  if (ticket_) {
+    ticket_->RequestStop();
+  }
+  ++revision_;
+  pending_.reset();
+  cancelled_ = true;
+  status_ = "Stopped. Existing results are retained; retry is explicit.";
+}
+void AnalyzeRuntime::Request(Work work) {
+  if (!opened_) {
+    return;
+  }
+  if (model_.Curves().members.empty()) {
+    work = Work::kTrace;
+  }
+  if (ticket_) {
+    ticket_->RequestStop();
+  }
+  ++revision_;
+  // A cursor change while a new skeleton trace is pending cannot discard that trace.
+  if (!pending_ || *pending_ != Work::kTrace || work == Work::kTrace) {
+    pending_ = work;
+  }
+  cancelled_ = false;
+  status_ = "Query pending";
+  if (!worker_.valid()) {
+    Start();
+  }
+}
+void AnalyzeRuntime::Start() {
+  if (!pending_) {
+    return;
+  }
+  ticket_ = std::make_shared<presenter::QueryTicket>();
+  ticket_->sequence = revision_;
+  const auto work = *pending_;
+  pending_.reset();
+  const auto input = input_;
+  const auto model = model_;
+  const auto previous = snapshot_;
+  const auto ticket = ticket_;
+  status_ = "Computing literal-path data";
+  worker_ = std::async(std::launch::async, [input, model, previous, ticket, work] {
+    return std::make_shared<Completion>(Compute(input, model, previous, work, ticket));
+  });
+}
+void AnalyzeRuntime::Poll() {
+  if (!worker_.valid() || worker_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+    return;
+  }
+  try {
+    const auto result = worker_.get();
+    if (result->revision == revision_ && !presenter::QueryTicket::ShouldStop(ticket_.get())) {
+      // Visibility is display-only and may have changed while the worker ran.
+      for (int i = 0; i < static_cast<int>(presenter::CurveLayer::kCount); ++i) {
+        const auto layer = static_cast<presenter::CurveLayer>(i);
+        result->model.SetLayerVisible(layer, model_.LayerVisible(layer));
+      }
+      if (model_.HasSkeletonOverride()) {
+        const auto choice = model_.EffectiveSkeleton();
+        result->model.ChooseSkeleton(choice.family, choice.roll_rad);
+      } else {
+        result->model.FollowRecommendation();
+      }
+      model_ = std::move(result->model);
+      snapshot_ = result->snapshot;
+      status_ = result->error == LUMICE_OK ? "Ready (finite searches; inspect coverage)" :
+                                             "Query failed: C API error " + std::to_string(result->error);
+      if (result->work != Work::kTerrain && result->error == LUMICE_OK && display_.terrain &&
+          snapshot_->terrain.empty() && !pending_) {
+        Request(Work::kTerrain);
+      }
+    }
+  } catch (const std::exception& error) {
+    status_ = std::string("Query failed: ") + error.what();
+  }
+  Start();
+}
+
+AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput input, presenter::AnalyzeViewModel model,
+                                                   std::shared_ptr<const InspectorSnapshot> previous, Work work,
+                                                   std::shared_ptr<presenter::QueryTicket> ticket) {
+  Completion out;
+  out.revision = ticket->sequence;
+  out.work = work;
+  const auto requested_selection = model.Selection();
+  const bool standalone_after_trace = work == Work::kTrace && requested_selection.sky && !requested_selection.arc;
+  auto next = std::make_shared<InspectorSnapshot>(*previous);
+  LUMICE_AnalyzeManifold manifold{};
+  out.error = model.Manifold(manifold);
+  const auto stopped = [&] { return presenter::QueryTicket::ShouldStop(ticket.get()) != 0; };
+  if (work == Work::kTrace && out.error == LUMICE_OK) {
+    next = std::make_shared<InspectorSnapshot>();
+    presenter::CurveSet curves;
+    const auto ensemble = MeshShape(input.shape);
+    // This Inspector addresses one literal path; class discovery remains in the workspace.
+    out.error = presenter::TracePhysicalClass(ensemble, input.shape, input.faces, 0, input.refractive_index,
+                                              input.sun.data(), manifold, curves, nullptr, nullptr, ticket->Control());
+    if (out.error == LUMICE_OK) {
+      model.Adopt(std::move(curves));
+      for (int i = 0; i < static_cast<int>(model.Curves().curves.size()); ++i) {
+        if (!model.Curves().curves[i].nodes.empty()) {
+          model.SelectArcNode(i, 0);
+          break;
+        }
+      }
+      if (standalone_after_trace) {
+        model.SelectSkyPoint(*requested_selection.sky);
+      }
+    }
+    LUMICE_AnalyzeDecomposition decomposition{};
+    if (presenter::QueryInspectorDecomposition(input, decomposition) == LUMICE_OK) {
+      next->decomposition = decomposition;
+    }
+    LUMICE_GetCrystalMesh(&ensemble, 0, &next->mesh);
+    if (!stopped()) {
+      LUMICE_AnalyzePath* raw_path = nullptr;
+      auto error = LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), static_cast<int>(input.faces.size()),
+                                            input.refractive_index, &raw_path);
+      presenter::Path path(raw_path);
+      presenter::Density density;
+      if (error == LUMICE_OK) {
+        LUMICE_AnalyzeDensity* raw_density = nullptr;
+        error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
+        density.reset(raw_density);
+      }
+      if (error == LUMICE_OK) {
+        error = next->raster.map.Query(path.get(), density.get(), input.sun, 16384, InspectorSkyPixels(),
+                                       ticket->Control());
+      }
+      next->raster.error = error;
+    }
+  }
+  if ((work == Work::kFiber || standalone_after_trace) && !stopped() && out.error == LUMICE_OK) {
+    presenter::CurveSet fiber;
+    const auto selection = model.Selection();
+    presenter::CurveSet point_paths;
+    point_paths.dimension = 3;
+    point_paths.point_query_required = true;
+    point_paths.members.push_back({ input.faces, {}, {}, {} });
+    out.error =
+        selection.arc ? model.LinkSelectedFiber(input.shape, input.refractive_index, input.sun.data(), fiber, nullptr,
+                                                ticket->Control()) :
+        selection.sky ? presenter::QuerySkyPoint(point_paths, input.shape, input.refractive_index, input.sun.data(),
+                                                 *selection.sky, fiber, nullptr, ticket->Control()) :
+                        LUMICE_ERR_INVALID_VALUE;
+    if (out.error == LUMICE_OK && !stopped()) {
+      // PointPayload needs the real density, never an invented flat law.
+      LUMICE_AnalyzeDensity* raw_density = nullptr;
+      out.error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
+      presenter::Density density(raw_density);
+      if (out.error == LUMICE_OK) {
+        out.error = presenter::ProfilePointPayload(fiber, input.shape, input.refractive_index, density.get(),
+                                                   input.sun.data(), next->point);
+      }
+      auto combined = WithoutFibers(model.Curves());
+      const int offset = static_cast<int>(combined.members.size());
+      combined.members.insert(combined.members.end(), fiber.members.begin(), fiber.members.end());
+      for (auto curve : fiber.curves) {
+        curve.member_index += offset;
+        combined.curves.push_back(std::move(curve));
+      }
+      model.Adopt(std::move(combined));
+      RestoreSelection(model, selection);
+      next->profiles.clear();
+      next->note = next->point.text;
+    }
+  }
+  if (work == Work::kTerrain && !stopped()) {
+    LUMICE_AnalyzePath* raw_path = nullptr;
+    out.error = LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), static_cast<int>(input.faces.size()),
+                                         input.refractive_index, &raw_path);
+    presenter::Path path(raw_path);
+    if (out.error == LUMICE_OK) {
+      LUMICE_AnalyzeCriticalOptions options{};
+      LUMICE_AnalyzeCriticalDefaults(&options);
+      options.should_stop = presenter::QueryTicket::ShouldStop;
+      options.stop_context = ticket.get();
+      out.error = presenter::QueryTerrain(path.get(), next->terrain, &options);
+    }
+  }
+  next->selected = {};
+  next->detail_selection.reset();
+  if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
+    const auto selection = *model.Selection().arc;
+    LUMICE_AnalyzeManifold detail_manifold = manifold;
+    if (model.Curves().curves[selection.curve].layer == presenter::CurveLayer::kFiber) {
+      LUMICE_AnalyzeManifoldFamily(0, 0, &detail_manifold);
+    }
+    if (!next->profiles.count(selection.curve)) {
+      presenter::CurveDetails details;
+      presenter::QueryCurveDetails(input, model.Curves(), selection.curve, detail_manifold, details);
+      next->profiles.emplace(selection.curve, std::move(details));
+    }
+    const auto& profile = next->profiles.at(selection.curve).nodes;
+    const presenter::ProfileSummary* summary =
+        selection.node >= 0 && selection.node < static_cast<int>(profile.size()) && profile[selection.node].profile ?
+            &*profile[selection.node].profile :
+            nullptr;
+    if (!stopped()) {
+      next->selected =
+          presenter::QueryNodeDetails(input, model.Curves(), selection.curve, selection.node, detail_manifold, summary);
+      next->detail_selection = selection;
+    }
+  }
+  out.model = std::move(model);
+  out.snapshot = std::move(next);
+  return out;
+}
+
+void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
+  using Kind = InspectorEdit::Kind;
+  if (edit.kind == Kind::kLayout || edit.kind == Kind::kCanvas || edit.kind == Kind::kUpperTab ||
+      edit.kind == Kind::kLowerTab || edit.kind == Kind::kProfile) {
+    sky_press = crystal_press = profile_press = {};
+    sky_press.suppressed = crystal_press.suppressed = profile_press.suppressed = true;
+  }
+  switch (edit.kind) {
+    case Kind::kArcNode: {
+      const auto before = model_.Selection().arc;
+      if (model_.SelectArcNode(edit.index, edit.node) &&
+          (!before || before->curve != edit.index || before->node != edit.node || !snapshot_->detail_selection)) {
+        Request(Work::kSelection);
+      }
+      break;
+    }
+    case Kind::kSkyPoint:
+      model_.Adopt(WithoutFibers(model_.Curves()));
+      model_.SelectSkyPoint(edit.vector);
+      snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+      snapshot_->selected = {};
+      snapshot_->detail_selection.reset();
+      snapshot_->point = {};
+      snapshot_->note.clear();
+      for (auto it = snapshot_->profiles.begin(); it != snapshot_->profiles.end();) {
+        if (it->first >= static_cast<int>(model_.Curves().curves.size())) {
+          it = snapshot_->profiles.erase(it);
+        } else {
+          ++it;
+        }
+      }
+      Request(Work::kFiber);
+      break;
+    case Kind::kLayer:
+      model_.SetLayerVisible(static_cast<presenter::CurveLayer>(edit.index), edit.enabled);
+      break;
+    case Kind::kSkeleton:
+    case Kind::kFollow: {
+      const auto before = model_.EffectiveSkeleton();
+      if (edit.kind == Kind::kFollow) {
+        model_.FollowRecommendation();
+      } else {
+        model_.ChooseSkeleton(static_cast<presenter::Skeleton>(edit.index));
+      }
+      const auto after = model_.EffectiveSkeleton();
+      if (before.family != after.family || before.roll_rad != after.roll_rad) {
+        snapshot_ = std::make_shared<InspectorSnapshot>();
+        Request(Work::kTrace);
+      }
+      break;
+    }
+    case Kind::kFiber:
+      if (model_.Selection().arc &&
+          model_.Curves().curves[model_.Selection().arc->curve].layer != presenter::CurveLayer::kFiber) {
+        Request(Work::kFiber);
+      }
+      break;
+    case Kind::kTerrain:
+      display_.terrain = edit.enabled;
+      // Terrain is orthogonal to a pending cursor/Fiber query. Let that query
+      // adopt first; Poll schedules terrain afterward instead of cancelling it.
+      if (edit.enabled && snapshot_->terrain.empty() && !Busy()) {
+        Request(Work::kTerrain);
+      }
+      break;
+    case Kind::kLayout:
+      display_.layout = static_cast<InspectorLayout>(edit.index);
+      break;
+    case Kind::kCanvas:
+      display_.canvas = static_cast<InspectorCanvas>(edit.index);
+      break;
+    case Kind::kUpperTab:
+      display_.upper_tab = edit.index;
+      break;
+    case Kind::kLowerTab:
+      display_.lower_tab = edit.index;
+      break;
+    case Kind::kMetric:
+      display_.metric = std::clamp(edit.index, 0, 3);
+      break;
+    case Kind::kProfile:
+      display_.profile = static_cast<InspectorProfile>(edit.index);
+      break;
+    case Kind::kBrightness:
+      display_.brightness = edit.enabled;
+      break;
+    case Kind::kBlur:
+      display_.blur = edit.enabled;
+      break;
+    case Kind::kChromatic:
+      display_.chromatic = edit.enabled;
+      break;
+    case Kind::kOrbit:
+      display_.camera_yaw += edit.vector[0];
+      display_.camera_pitch = std::clamp(display_.camera_pitch + edit.vector[1], -1.5, 1.5);
+      break;
+    case Kind::kZoom:
+      display_.camera_zoom = std::clamp(display_.camera_zoom * edit.vector[0], 0.2, 5.0);
+      break;
+    case Kind::kCancel:
+      Cancel();
+      break;
+    case Kind::kRetry:
+      Request(Work::kTrace);
+      break;
+    case Kind::kNone:
+      break;
+  }
+}
+
+}  // namespace lumice::gui

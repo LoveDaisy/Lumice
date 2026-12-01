@@ -60,6 +60,15 @@ add_custom_command(
 # OBJECT library: shared between LumiceGUI and gui_test
 add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/app.cpp
+    ${PROJ_SRC_DIR}/gui/analyze_runtime.cpp
+    ${PROJ_SRC_DIR}/gui/views/path_inspector.cpp
+    ${PROJ_SRC_DIR}/gui/views/inspector_sky.cpp
+    ${PROJ_SRC_DIR}/gui/views/inspector_crystal.cpp
+    ${PROJ_SRC_DIR}/gui/views/inspector_profile.cpp
+    ${PROJ_SRC_DIR}/gui/views/inspector_readouts.cpp
+    ${PROJ_SRC_DIR}/presenter/analyze_viewmodel.cpp
+    ${PROJ_SRC_DIR}/presenter/analyze_session.cpp
+    ${PROJ_SRC_DIR}/presenter/inspector_data.cpp
     ${PROJ_SRC_DIR}/gui/analyze_workspace.cpp
     ${PROJ_SRC_DIR}/gui/analyze_map_view.cpp
     ${PROJ_SRC_DIR}/gui/analyze_map_renderer.cpp

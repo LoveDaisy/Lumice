@@ -393,6 +393,7 @@ target_sources(unit_correctness_test PRIVATE
   "${PROJ_SRC_DIR}/presenter/analyze_viewmodel.cpp"
   "${PROJ_SRC_DIR}/presenter/analyze_session.cpp"
   "${PROJ_SRC_DIR}/presenter/analysis_list.cpp"
+  "${PROJ_SRC_DIR}/presenter/inspector_data.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_critical.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_presenter_analysis_list.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_band_map.cpp"
@@ -715,7 +716,7 @@ if(BUILD_GUI)
   # gui_test does NOT need this exemption — it links plain `lumice` (see test/gui/CMakeLists.txt).
   target_link_libraries(gui_unit_test
     PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_gui_obj lumice_obj lumice_foundation_obj
-            lumice_analytic_kernel lumice_raypath_obj)
+            lumice_analytic_kernel lumice_raypath_obj lumice_analyze_capi_obj)
   set_target_properties(gui_unit_test PROPERTIES
     BUILD_RPATH "$<TARGET_FILE_DIR:GTest::gtest>")
 
@@ -748,6 +749,7 @@ if(BUILD_GUI)
     "${PROJ_TEST_DIR}/test_main.cpp"
     "${PROJ_SRC_DIR}/gui/imgui_te_stubs.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/gui_unit_test_env.cpp"
+    "${PROJ_TEST_DIR}/composition-correctness/gui/test_inspector_runtime_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_document_roundtrip_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_lmc_load_atomicity_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_document_defaults_chain.cpp"
@@ -835,7 +837,7 @@ if(BUILD_GUI)
   # neither, so gui_unit_test has carried both explicitly for the same visibility reason.
   target_link_libraries(composition_correctness_test
     PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_gui_obj lumice_obj lumice_foundation_obj
-            lumice_analytic_kernel lumice_raypath_obj)
+            lumice_analytic_kernel lumice_raypath_obj lumice_analyze_capi_obj)
   set_target_properties(composition_correctness_test PROPERTIES
     BUILD_RPATH "$<TARGET_FILE_DIR:GTest::gtest>")
 
