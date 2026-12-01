@@ -7,6 +7,7 @@ set(IMGUI_TE_DIR ${imgui_test_engine_SOURCE_DIR}/imgui_test_engine)
 add_executable(gui_test
     test_gui_main.cpp
     functional/test_components.cpp
+    functional/test_path_inspector.cpp
     functional/test_gui_preview_animation.cpp
     functional/test_export.cpp
     functional/test_screenshot_export_options.cpp

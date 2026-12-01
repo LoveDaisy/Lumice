@@ -770,6 +770,7 @@ void RegisterDefaultsPanelLayoutTests(ImGuiTestEngine* engine);
 void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine);
 void RegisterConfigSummaryLayoutTests(ImGuiTestEngine* engine);
 void RegisterComponentTests(ImGuiTestEngine* engine);
+void RegisterInspectorTests(ImGuiTestEngine* engine);
 void RegisterThemeCoverageTests(ImGuiTestEngine* engine);
 void RegisterBodyFontGlyphCoverageTests(ImGuiTestEngine* engine);
 void RegisterThemeScanTests(ImGuiTestEngine* engine);

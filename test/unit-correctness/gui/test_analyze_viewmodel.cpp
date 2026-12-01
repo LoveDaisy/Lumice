@@ -8,6 +8,7 @@
 
 #include "include/lumice_engine.h"
 #include "presenter/analyze_viewmodel.hpp"
+#include "presenter/inspector_data.hpp"
 
 namespace {
 namespace vm = lumice::presenter;
@@ -296,6 +297,102 @@ TEST(AnalyzeViewModel, ProfileAndChromaticSummariesRetainTheExistingColumnApexAn
   EXPECT_FALSE(tir.separation_deg.has_value());
   EXPECT_NE(tir.text.find("TIR onset"), std::string::npos);
   EXPECT_NE(tir.text.find("blue status 3"), std::string::npos);
+
+  vm::InspectorInput input;
+  input.shape = Shape();
+  input.law = law;
+  input.faces = { 1 };  // deliberately not the selected member's literal path
+  std::copy_n(sun, 3, input.sun.begin());
+  input.wavelength_indices = { 1.307, 1.317 };
+  // Inspector queries must retain the profile source, not trust a view's polyline.
+  auto draw_copy = curves;
+  draw_copy.curves[chosen_curve].nodes.clear();
+  vm::CurveDetails details;
+  ASSERT_EQ(vm::QueryCurveDetails(input, draw_copy, chosen_curve, manifold, details), LUMICE_OK);
+  ASSERT_EQ(details.nodes.size(), summaries.size());
+  ASSERT_TRUE(details.decomposition.has_value());
+  EXPECT_FALSE(details.nodes[chosen_node].expansion.has_value());
+  EXPECT_TRUE(details.nodes[chosen_node].chromatic.empty());  // no all-node corrector by default
+  ASSERT_TRUE(details.nodes[chosen_node].profile.has_value());
+  const auto& profiled = *details.nodes[chosen_node].profile;
+  ASSERT_EQ(profiled.wavelengths.size(), 2u);
+  EXPECT_DOUBLE_EQ(profiled.wavelengths[0].refractive_index, 1.307);
+  EXPECT_DOUBLE_EQ(profiled.wavelengths[1].refractive_index, 1.317);
+  EXPECT_NEAR(profiled.rho.value, 1, 2e-12);
+  ASSERT_EQ(profiled.main.interfaces.size(), 2u);
+  EXPECT_TRUE(details.nodes[chosen_node].raw_blur.has_value());
+
+  auto selected = vm::QueryNodeDetails(input, draw_copy, chosen_curve, chosen_node, manifold, &profiled);
+  ASSERT_EQ(selected.error, LUMICE_OK);
+  ASSERT_TRUE(selected.expansion.has_value());
+  EXPECT_EQ(selected.expansion->interface_count, 2);
+  EXPECT_TRUE(selected.profile.has_value());
+  ASSERT_EQ(selected.chromatic.size(), 1u);
+  EXPECT_EQ(selected.chromatic[0].internal_index, -1);
+  ASSERT_TRUE(selected.chromatic[0].raw.has_value());
+  EXPECT_NEAR(std::asin(selected.chromatic[0].raw->red.node.sky[2]),
+              20 * kPi / 180 + 2 * std::asin(1.307 / 2) - kPi / 3, 2e-5);
+
+  // Nonuniform azimuth is supported away from the pole; do not invent a refusal.
+  input.law.azimuth = { 2, 0, 1 };
+  selected = vm::QueryNodeDetails(input, draw_copy, chosen_curve, chosen_node, manifold);
+  ASSERT_EQ(selected.error, LUMICE_OK);
+  EXPECT_FALSE(selected.profile.has_value());
+  ASSERT_TRUE(selected.covariance.has_value());
+  EXPECT_EQ(selected.covariance->status, 0);
+  EXPECT_TRUE(selected.raw_blur.has_value());
+  EXPECT_TRUE(selected.blur.has_value());
+  EXPECT_FALSE(selected.notes.empty());
+
+  EXPECT_EQ(vm::QueryCurveDetails(input, curves, -1, manifold, details), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_TRUE(details.nodes.empty());  // a failed replacement cannot retain the old curve
+  EXPECT_FALSE(details.decomposition.has_value());
+  EXPECT_EQ(vm::QueryNodeDetails(input, curves, chosen_curve, -1, manifold).error, LUMICE_ERR_INVALID_VALUE);
+  input.faces.clear();
+  LUMICE_AnalyzeDecomposition decomposition{};
+  EXPECT_NE(vm::QueryInspectorDecomposition(input, decomposition), LUMICE_OK);
+}
+
+TEST(AnalyzeViewModel, InspectorKeepsIncompleteFiberBranchesDiagnosticOnly) {
+  vm::Curve curve;
+  EXPECT_FALSE(vm::InspectorCurveSelectable(curve));
+  curve.nodes.emplace_back();
+  EXPECT_TRUE(vm::InspectorCurveSelectable(curve));
+  curve.layer = vm::CurveLayer::kFiber;
+  EXPECT_FALSE(vm::InspectorCurveSelectable(curve));
+  curve.fiber_branch = LUMICE_AnalyzeFiberBranch{};
+  EXPECT_TRUE(vm::InspectorCurveSelectable(curve));
+  curve.fiber_branch->incomplete = 1;
+  EXPECT_FALSE(vm::InspectorCurveSelectable(curve));
+}
+
+TEST(AnalyzeViewModel, InspectorPoleCovarianceRefusalCannotBecomeAZeroBlur) {
+  auto path = MakePath(1.31, { 1, 2 });
+  const double sun[]{ std::cos(20 * kPi / 180), 0, std::sin(20 * kPi / 180) };
+  LUMICE_AnalyzeManifold manifold{};
+  manifold.axes[0] = { 1, 0, 0, 2 * kPi, 1 };
+  manifold.axes[1] = { 0, 0, 0, 0, 0 };
+  manifold.axes[2] = { 0, 0, 0, 0, 0 };
+  LUMICE_AnalyzeResult* raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceFamily1D(path.get(), sun, &manifold, nullptr, &raw), LUMICE_OK);
+  const auto result = vm::TakeResult(raw);
+  vm::CurveSet curves;
+  ASSERT_EQ(vm::AppendTrace(result, { 1, 2 }, curves), LUMICE_OK);
+  ASSERT_FALSE(curves.curves.empty());
+  ASSERT_FALSE(curves.curves.front().nodes.empty());
+  vm::InspectorInput input;
+  input.shape = Shape();
+  input.faces = { 1, 2 };
+  std::copy_n(sun, 3, input.sun.begin());
+  input.law.azimuth = { 2, 0, 1 };
+  input.law.latitude = { 0, 90, 0 };
+  input.law.roll = { 0, 0, 0 };
+  const auto selected = vm::QueryNodeDetails(input, curves, 0, 0, manifold);
+  ASSERT_TRUE(selected.covariance);
+  EXPECT_EQ(selected.covariance->status, 2);
+  EXPECT_FALSE(selected.raw_blur);
+  EXPECT_FALSE(selected.blur);
+  EXPECT_FALSE(selected.notes.empty());
 }
 
 TEST(AnalyzeViewModel, BlurSummaryUsesDegreesAndDoesNotInventAnUnavailableProjection) {
