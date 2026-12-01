@@ -191,6 +191,63 @@ def touched(ts, start, end, added):
     return added is None or any(any(n in added for n in range(t.first, t.last + 1)) for t in ts[start:end + 1])
 
 
+def nested_qualifier(values, end):
+    """Require qualifier syntax, not an arbitrary expression's closing token."""
+    def identifier(value):
+        return re.fullmatch(r"[A-Za-z_]\w*", value) and value not in KEYWORDS
+
+    def opening_at(last, opening, closing):
+        depth = 0
+        for j in range(last, -1, -1):
+            depth += values[j] == closing
+            depth -= values[j] == opening
+            if not depth:
+                return j
+        return -1
+
+    if end < 0:
+        return False
+    if identifier(values[end]):
+        return True
+    if values[end] == ")":
+        first = opening_at(end, "(", ")")
+        return first > 0 and values[first - 1] == "decltype"
+    if values[end] != ">":
+        return False
+    depth, j = 1, end - 1
+    while j >= 0:
+        if values[j] in {")", "]"}:
+            j = opening_at(j, "(" if values[j] == ")" else "[", values[j])
+            if j < 0:
+                return False
+        elif values[j] in {";", "{", "}", "="}:
+            return False
+        elif values[j] == ">":
+            depth += 1
+        elif values[j] == "<":
+            depth -= 1
+            if not depth:
+                break
+        j -= 1
+    if j <= 0 or not identifier(values[j - 1]):
+        return False
+    args = values[j + 1:end]
+    if not args or (j >= 2 and values[j - 2] == "template"):
+        return True
+    # Bare builtin type arguments cannot be comparison operands. Identifier-only angle
+    # spellings are ambiguous (a < b > ::ImGui is a valid comparison): keep inspecting
+    # them rather than granting an exemption merely because '<' and '>' balance.
+    level = 0
+    for k in range(j + 1, end):
+        value = values[k]
+        if not level and value in {"bool", "char", "short", "int", "long", "float", "double", "void", "wchar_t"}:
+            if values[k + 1] not in {"(", "{"}:
+                return True
+        level += value in {"<", "(", "[", "{"}
+        level -= value in {">", ")", "]", "}"}
+    return False
+
+
 def inspect(path, text, policy_zone, added=None):
     ts, errors = tokens(text), []
     v = [t.value for t in ts]
@@ -216,8 +273,7 @@ def inspect(path, text, policy_zone, added=None):
         start = i
         if i and v[i - 1] == "::":
             start -= 1
-            if start and ((re.fullmatch(r"\w+", v[start - 1]) and v[start - 1] not in KEYWORDS)
-                          or v[start - 1] in {")", "]", ">"}):
+            if nested_qualifier(v, start - 1):
                 continue  # Other::ImGui is not the global namespace.
         name = v[i + 2]
         if not re.fullmatch(r"[A-Za-z_]\w*", name) or v[i + 3] != "(":

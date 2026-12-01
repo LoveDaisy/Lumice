@@ -169,6 +169,42 @@ def repo(tmp_path):
     return Repo(tmp_path)
 
 
+@pytest.mark.parametrize("prefix", [
+    "if (ready) ", "while (ready) ", "for (; ready;) ",
+    "const bool accepted = value > ", "const bool accepted = Value() > ",
+    "const bool accepted = values[index] > ", "const bool accepted = a < b > ",
+])
+@pytest.mark.parametrize("name,path", [("Button", VIEW), ("Checkbox", VIEW), ("Checkbox", LEGACY)])
+@pytest.mark.parametrize("mode", ["staged", "range"])
+def test_global_qualification_after_statement_or_comparison(repo, prefix, name, path, mode):
+    repo.reg()
+    base = repo.commit()
+    args = '"Run"' if name == "Button" else '"Run", &ready'
+    repo.write(path, prefix + f'::ImGui::{name}({args});\n')
+    if mode == "staged":
+        repo.git("add", ".")
+        errors = repo.run(1)
+    else:
+        head = repo.commit()
+        errors = repo.run(1, "--range", f"{base}..{head}")
+    expected_zone = "legacy" if path == LEGACY else "strict"
+    assert f"ImGui::{name} [{expected_zone}]" in errors
+
+
+@pytest.mark.parametrize("qualifier", [
+    "Other::", "::Other::", "Other<int>::", "Other<>::",
+    "Outer::template Inner<T>::", "decltype(object)::",
+])
+def test_real_nested_qualification_staged_and_range(repo, qualifier):
+    repo.reg()
+    base = repo.commit()
+    repo.write(VIEW, qualifier + 'ImGui::Checkbox("Run", &ready);\n')
+    repo.git("add", ".")
+    repo.run()
+    head = repo.commit()
+    repo.run(0, "--range", f"{base}..{head}")
+
+
 def test_seed_and_index_not_dirty(repo):
     repo.reg()
     repo.git("add", ".")
