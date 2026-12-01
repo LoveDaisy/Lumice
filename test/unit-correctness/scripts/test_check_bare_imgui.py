@@ -191,6 +191,52 @@ def test_global_qualification_after_statement_or_comparison(repo, prefix, name, 
     assert f"ImGui::{name} [{expected_zone}]" in errors
 
 
+@pytest.mark.parametrize("source", [
+    '#if 1\n(void)ready;\n#endif\nCALL;\n',
+    '#if ENABLED\nCALL;\n#endif\n',
+    '#if ENABLED\n(void)ready;\n#else\nCALL;\n#endif\n',
+    '#define DRAW CALL\n',
+    '#define DRAW /* replacement */ \\\n CALL\n',
+    '#define DRAW(x) \\\n CALL\n',
+    '#if defined(ENABLED) && \\\n ENABLED\nCALL;\n#endif\n',
+])
+@pytest.mark.parametrize("name,path", [("Button", VIEW), ("Checkbox", VIEW), ("Checkbox", LEGACY)])
+@pytest.mark.parametrize("mode", ["staged", "range"])
+def test_global_qualification_at_preprocessor_boundaries(repo, source, name, path, mode):
+    repo.reg()
+    base = repo.commit()
+    args = '"Run"' if name == "Button" else '"Run", &ready'
+    repo.write(path, source.replace("CALL", f'::ImGui::{name}({args})'))
+    if mode == "staged":
+        repo.git("add", ".")
+        errors = repo.run(1)
+    else:
+        errors = repo.run(1, "--range", f"{base}..{repo.commit()}")
+    assert f"ImGui::{name}" in errors
+
+
+@pytest.mark.parametrize("added,bad", [({1}, False), ({2}, True), ({3}, True), ({4}, False), ({5}, True)])
+def test_macro_boundary_preserves_physical_token_touch(added, bad):
+    source = '#define DRAW \\\n ::ImGui::Checkbox( \\\n "Run", \\\n /* comment */ \\\n &ready)\n'
+    assert bool(gate.inspect(VIEW, source, "strict", added)) == bad
+
+
+@pytest.mark.parametrize("source", [
+    '#if ENABLED\nCALL;\n#endif\n', '#define DRAW CALL\n',
+    '#define DRAW(x) \\\n CALL\n',
+])
+@pytest.mark.parametrize("qualifier", ["Other::", "Other\n::", "Other<int>::"])
+def test_preprocessor_replacement_keeps_real_nested_qualifiers(repo, source, qualifier):
+    repo.reg()
+    base = repo.commit()
+    # Splice keeps a multiline macro replacement one logical directive.
+    qualifier = qualifier.replace("\n", "\\\n") if "#define" in source else qualifier
+    repo.write(VIEW, source.replace("CALL", qualifier + 'ImGui::Checkbox("Run", &ready)'))
+    repo.git("add", ".")
+    repo.run()
+    repo.run(0, "--range", f"{base}..{repo.commit()}")
+
+
 @pytest.mark.parametrize("qualifier", [
     "Other::", "::Other::", "Other<int>::", "Other<>::",
     "Outer::template Inner<T>::", "decltype(object)::",

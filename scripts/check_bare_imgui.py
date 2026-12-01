@@ -110,29 +110,58 @@ class Token:
     value: str
     first: int
     last: int
+    scope_start: int = 0  # earliest token that may qualify this token
 
 
 # Literals remain ONE token, including every physical line occupied by a raw literal.
-LEX = re.compile(r'''(?P<space>\s+)|(?P<comment>//(?:\\\n|[^\n])*|/\*.*?\*/)|
+LEX = re.compile(r'''(?P<splice>\\\r?\n)|(?P<space>\s+)|(?P<comment>//(?:\\\n|[^\n])*|/\*.*?\*/)|
     (?P<raw>(?:u8|u|U|L)?R"(?P<delim>[^ ()\\\t\r\n]{0,16})\(.*?\)(?P=delim)")|
     (?P<literal>(?:u8|u|U|L)?(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'))|
     (?P<number>\d[\w.']*)|(?P<id>[A-Za-z_]\w*)|(?P<punct>::|.)''', re.S | re.X)
 
 
 def tokens(text):
-    out, line, pos = [], 1, 0
+    out, offsets, directives, line, pos = [], [], [], 1, 0
+    line_start, directive, scope_start = True, False, 0
     while pos < len(text):
         m = LEX.match(text, pos)
         if not m:
             raise CheckError(f"cannot tokenize line {line}")
         value = m.group()
         end = line + value.count("\n")
-        if m.lastgroup not in {"space", "comment"}:
+        if m.lastgroup == "space" and "\n" in value:
+            line_start = True
+            if directive:
+                scope_start, directive = len(out), False
+        elif m.lastgroup not in {"space", "comment", "splice"}:
             # An unmatched quote/comment opener must not expose literal contents as C++.
             if value in {'"', "'"} or text.startswith("/*", pos):
                 raise CheckError(f"unterminated literal/comment at line {line}")
-            out.append(Token("<literal>" if m.lastgroup in {"raw", "literal"} else value, line, end))
+            if line_start and value == "#":
+                scope_start, directive = len(out), True
+                directives.append(scope_start)
+            line_start = False
+            out.append(Token("<literal>" if m.lastgroup in {"raw", "literal"} else value, line, end, scope_start))
+            offsets.append((pos, m.end()))
         pos, line = m.end(), end
+    # A macro declaration is not part of its replacement text. Preserve the tokens
+    # (and physical spans) for inspection, but do not let the header qualify a call.
+    for first in directives:
+        body = first + 3  # # define NAME
+        if (body >= len(out) or out[first + 1].value != "define"
+                or out[body].scope_start != first):
+            continue
+        gap = text[offsets[body - 1][1]:offsets[body][0]]
+        if out[body].value == "(" and not re.sub(r"\\\r?\n", "", gap):
+            last = matching(out, body)
+            if out[last].scope_start != first:
+                raise CheckError(f"unbalanced macro parameters at line {out[body].first}")
+            body = last + 1
+        for j in range(body, len(out)):
+            t = out[j]
+            if t.scope_start != first:
+                break
+            out[j] = Token(t.value, t.first, t.last, body)
     return out
 
 
@@ -191,31 +220,31 @@ def touched(ts, start, end, added):
     return added is None or any(any(n in added for n in range(t.first, t.last + 1)) for t in ts[start:end + 1])
 
 
-def nested_qualifier(values, end):
-    """Require qualifier syntax, not an arbitrary expression's closing token."""
+def nested_qualifier(values, end, begin=0):
+    """Require qualifier syntax within one code/directive/replacement region."""
     def identifier(value):
         return re.fullmatch(r"[A-Za-z_]\w*", value) and value not in KEYWORDS
 
     def opening_at(last, opening, closing):
         depth = 0
-        for j in range(last, -1, -1):
+        for j in range(last, begin - 1, -1):
             depth += values[j] == closing
             depth -= values[j] == opening
             if not depth:
                 return j
         return -1
 
-    if end < 0:
+    if end < begin:
         return False
     if identifier(values[end]):
         return True
     if values[end] == ")":
         first = opening_at(end, "(", ")")
-        return first > 0 and values[first - 1] == "decltype"
+        return first > begin and values[first - 1] == "decltype"
     if values[end] != ">":
         return False
     depth, j = 1, end - 1
-    while j >= 0:
+    while j >= begin:
         if values[j] in {")", "]"}:
             j = opening_at(j, "(" if values[j] == ")" else "[", values[j])
             if j < 0:
@@ -229,10 +258,10 @@ def nested_qualifier(values, end):
             if not depth:
                 break
         j -= 1
-    if j <= 0 or not identifier(values[j - 1]):
+    if j <= begin or not identifier(values[j - 1]):
         return False
     args = values[j + 1:end]
-    if not args or (j >= 2 and values[j - 2] == "template"):
+    if not args or (j >= begin + 2 and values[j - 2] == "template"):
         return True
     # Bare builtin type arguments cannot be comparison operands. Identifier-only angle
     # spellings are ambiguous (a < b > ::ImGui is a valid comparison): keep inspecting
@@ -273,7 +302,7 @@ def inspect(path, text, policy_zone, added=None):
         start = i
         if i and v[i - 1] == "::":
             start -= 1
-            if nested_qualifier(v, start - 1):
+            if nested_qualifier(v, start - 1, ts[start].scope_start):
                 continue  # Other::ImGui is not the global namespace.
         name = v[i + 2]
         if not re.fullmatch(r"[A-Za-z_]\w*", name) or v[i + 3] != "(":
