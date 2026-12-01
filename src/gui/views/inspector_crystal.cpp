@@ -167,7 +167,8 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
   const comp::Command zoom[]{ { "out", "Zoom -" }, { "in", "Zoom +" } };
   if (auto command = comp::DrawCommands("crystal_zoom", { zoom, 2 })) {
     auto edit = ModeEdit(InspectorEdit::Kind::kZoom, 0);
-    edit.vector[0] = *command == "in" ? 1.2 : 1 / 1.2;
+    // ComputeMvp's zoom is a camera stand-off: smaller means a larger crystal.
+    edit.vector[0] = *command == "in" ? 1 / 1.2 : 1.2;
     edits.push_back(edit);
   }
   ImGui::SameLine();

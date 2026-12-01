@@ -137,6 +137,15 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
     IM_CHECK(CaptureInspector(ctx, "inspector_compact_readouts.png"));
 
+    const auto stand_off = runtime.Display().camera_zoom;
+    ctx->ItemClick("**/crystal_zoom/in/###command");
+    ctx->Yield(2);
+    IM_CHECK(runtime.Display().camera_zoom < stand_off);  // pinhole stand-off decreases when zooming in
+    ctx->ItemClick("**/crystal_zoom/out/###command");
+    ctx->Yield(2);
+    IM_CHECK(std::abs(runtime.Display().camera_zoom - stand_off) < 1e-12);
+    IM_CHECK_EQ(runtime.Revision(), revision);
+
     // Camera is T-session; orbit does not alter the physical pose or trigger a query.
     const auto crystal = ctx->ItemInfo("**/crystal_orbit");
     const auto yaw = runtime.Display().camera_yaw;
