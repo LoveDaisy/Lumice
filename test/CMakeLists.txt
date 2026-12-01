@@ -395,6 +395,7 @@ target_sources(unit_correctness_test PRIVATE
   "${PROJ_SRC_DIR}/presenter/analysis_list.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_critical.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_presenter_analysis_list.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_band_map.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_session.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_viewmodel.cpp")
 # The Analyze C API tests need its bridge objects as well as the analytic kernel.

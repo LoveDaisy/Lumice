@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "analytic/band_sum.hpp"
 #include "analytic/caustic_continuation.hpp"
 #include "analytic/curve_profile.hpp"
 #include "analytic/dp_critical.hpp"
@@ -229,7 +230,9 @@ struct ProfileNodeSnapshot {
 }  // namespace
 
 struct LUMICE_AnalyzeResult_ {
-  enum class Kind { kBoundary, kKinks, kTrace, kProfile, kFiber, kCritical };
+  enum class Kind { kBoundary, kKinks, kTrace, kProfile, kFiber, kCritical, kBandSum };
+  std::vector<double> brightness;
+  LUMICE_AnalyzeBandMap band_view{};
   a::DpCriticalResult critical;
   std::vector<LUMICE_AnalyzeCriticalPoint> critical_points;
   LUMICE_AnalyzeCriticalPoints critical_view{};
@@ -254,6 +257,10 @@ struct LUMICE_AnalyzeResult_ {
   // The sole publication step. All allocations/projections finish before the handle escapes.
   // Views point only into this object's storage. No getter changes a cache or reallocates.
   void DoSnapshot() {
+    if (kind == Kind::kBandSum) {
+      band_view.brightness = Data(brightness);
+      band_view.pixel_count = Count(brightness.size());
+    }
     if (kind == Kind::kCritical) {
       for (const auto& point : critical.points) {
         LUMICE_AnalyzeCriticalPoint wire{};
@@ -865,6 +872,84 @@ LUMICE_ErrorCode LUMICE_AnalyzeDensityVariances(const LUMICE_AnalyzeDensity* den
   *out = { x.sigma2_az, x.sigma2_lat, x.sigma2_roll, density->value.MomentFlags() };
   return LUMICE_OK;
 }
+LUMICE_ErrorCode LUMICE_AnalyzeBandSum(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeDensity* density,
+                                       const double sun[3], int sample_count, const LUMICE_AnalyzeSkyPixel* pixels,
+                                       int pixel_count, const LUMICE_AnalyzeControl* control,
+                                       LUMICE_AnalyzeResult** out) {
+  if (!path || !density || !sun || !out || (pixel_count > 0 && !pixels)) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || pixel_count < 1 || sample_count < 1 || sample_count > LUMICE_ANALYZE_MAX_BAND_SAMPLES ||
+      !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    auto result = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kBandSum);
+    auto& view = result->band_view;
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    // Same direction conversion at both ends: Analyze uses sight lines, BandSum uses propagation.
+    auto propagation = [](const double sky[3], double dst[3]) {
+      if (!a::ValidateUnitVector(sky)) {
+        throw std::invalid_argument("sky direction");
+      }
+      const double norm = std::hypot(sky[0], sky[1], sky[2]);
+      for (int k = 0; k < 3; ++k) {
+        dst[k] = -sky[k] / norm;
+      }
+    };
+    double incident[3];
+    propagation(sun, incident);
+    std::vector<double> centres, corners, omega;
+    for (int p = 0; p < pixel_count; ++p) {
+      if ((p % 256) == 0 && control && stop.Stopped()) {
+        break;  // The same latched token reaches the kernel; it owns all stop/refusal metadata.
+      }
+      if (!std::isfinite(pixels[p].solid_angle) || pixels[p].solid_angle <= 0) {
+        throw std::invalid_argument("pixel solid angle");
+      }
+      double v[3];
+      propagation(pixels[p].centre, v);
+      centres.insert(centres.end(), v, v + 3);
+      for (const auto& c : pixels[p].corners) {
+        propagation(c, v);
+        corners.insert(corners.end(), v, v + 3);
+      }
+      omega.push_back(pixels[p].solid_angle);
+    }
+    const auto& f = path->value.field();
+    const auto band =
+        a::BandSum(path->normals, path->polygons, path->slots.data(), f.SlotCount(), f.RefractiveIndex(), incident,
+                   sample_count, { Count(omega.size()), centres.data(), corners.data(), omega.data() }, density->value,
+                   control ? &stop : nullptr);
+    view.completed_samples = band.completed_samples;
+    view.pinned = band.pinned;
+    view.truncated = band.truncated;
+    view.rank_zero = band.rank_zero;
+    view.point_mass_pixel = band.point_mass_pixel;
+    view.mass = band.m;
+    view.mass_error = band.m_error;
+    view.mass_converged = band.m_converged;
+    view.density_flags = band.density_flags;
+    result->brightness.reserve(band.pixels.size());
+    for (const auto& pixel : band.pixels) {
+      result->brightness.push_back(pixel.value);
+    }
+    Publish(std::move(result), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetBandMap(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeBandMap* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kBandSum) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->band_view;
+  return LUMICE_OK;
+}
+
 LUMICE_ErrorCode LUMICE_AnalyzeProfileDefaults(LUMICE_AnalyzeProfileOptions* out) {
   if (!out) {
     return LUMICE_ERR_NULL_ARG;

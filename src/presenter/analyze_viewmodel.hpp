@@ -47,6 +47,22 @@ struct Curve {
 // slot, never on a copied C handle alias.
 using AnalyzeResult = std::shared_ptr<LUMICE_AnalyzeResult>;
 AnalyzeResult TakeResult(LUMICE_AnalyzeResult*& result);
+// Single-path sky layer. A copy shares the frozen raster, not a second pixel buffer.
+// View() is empty before a successful query (including after call failure), but a
+// successful pinned/stopped query has a view: its explanation survives the absent raster.
+class SkyBrightnessMap {
+ public:
+  LUMICE_ErrorCode Query(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeDensity* density,
+                         const std::array<double, 3>& sun, int samples,
+                         const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
+                         const LUMICE_AnalyzeControl* control = nullptr);
+  // Borrow until replacement/destruction of the last map owning this snapshot.
+  std::optional<LUMICE_AnalyzeBandMap> View() const;
+
+ private:
+  AnalyzeResult source_;
+};
+
 struct MemberTrace {
   std::vector<int> faces;
   LUMICE_AnalyzeTraceInfo info{};

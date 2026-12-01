@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <type_traits>
+#include <utility>
 
+#include "analytic/axis_pose_density.hpp"
 #include "analytic/path_rank.hpp"
 #include "analytic/so3.hpp"
 #include "core/math.hpp"
@@ -16,38 +19,48 @@ double Deviation(const double x[3], const double s[3]) {
   return std::acos(math::Clamp1(so3::Dot3(x, s)));
 }
 
-// The event half of the pose's third row (section 4.3): rows j of F_i = [u, f, u x f], f =
-// unit(phi + cos(D) u), so that (R_i)_3j = W_3 . rows[j].
-struct EventRows {
+// The pixel's W and the event's F have the same columns: direction, tangent toward the
+// other ray, and their cross product. Their row dot products give R = W F^T.
+struct Frame {
   double rows[3][3];
 };
 
-EventRows RowsOf(const BandEvent& e) {
-  const double cos_d = std::cos(e.deviation);
-  double f[3] = { e.phi[0] + cos_d * e.u[0], e.phi[1] + cos_d * e.u[1], e.phi[2] + cos_d * e.u[2] };
-  so3::Normalize3(f);
-  double uf[3];
-  so3::Cross3(e.u, f, uf);
-  EventRows r;
-  for (int j = 0; j < 3; j++) {
-    r.rows[j][0] = e.u[j];
-    r.rows[j][1] = f[j];
-    r.rows[j][2] = uf[j];
+Frame RayFrame(const double dir[3], const double other[3], bool full, double along) {
+  double g[3], f[3];
+  if (full) {
+    // Cross back instead of subtracting nearly parallel rays: the full-SO(3) evaluator
+    // requires orthogonality to 64 double epsilons even at small scattering angles.
+    so3::Cross3(dir, other, g);
+    so3::Cross3(g, dir, f);
+  } else {
+    for (int j = 0; j < 3; ++j) {
+      f[j] = other[j] + along * dir[j];  // original LI third-row projection
+    }
   }
-  return r;
+  so3::Normalize3(f);  // A collinear pair has no azimuth; propagate NaN/kInvalidPose.
+  so3::Cross3(dir, f, g);
+  Frame frame;
+  for (int j = 0; j < 3; ++j) {
+    frame.rows[j][0] = dir[j];
+    frame.rows[j][1] = f[j];
+    frame.rows[j][2] = g[j];
+  }
+  return frame;
 }
 
-// The pixel half: the third row of W = [s_hat, e, s_hat x e], e = unit(d - (d . s_hat) s_hat).
-void PixelRow(const double sun[3], const double centre[3], double w3[3]) {
-  const double ds = so3::Dot3(centre, sun);
-  double e[3] = { centre[0] - ds * sun[0], centre[1] - ds * sun[1], centre[2] - ds * sun[2] };
-  so3::Normalize3(e);
-  double se[3];
-  so3::Cross3(sun, e, se);
-  w3[0] = sun[2];
-  w3[1] = e[2];
-  w3[2] = se[2];
-}
+struct EstimateStop {
+  const DiscoveryStop* stop = nullptr;
+  bool stopped = false;
+  bool Poll(size_t i = 0) {
+    if (stop && i % 64 == 0) {
+      if (stop->token) {
+        stop->token->NotePoll(kPollBandEstimate);
+      }
+      stopped = stopped || stop->Stopped();
+    }
+    return stopped;
+  }
+};
 
 // ---- the rank-0 psi average (section 5, "a deterministic alternative") ----
 
@@ -128,14 +141,18 @@ double RhoAt(const TwistRow& t, const PoseDensity& density, double psi) {
                           t.c[2] + t.a[2] * c + t.b[2] * s);
 }
 
-double Composite(const PanelRule& rule, int panels, double lo, double hi, const TwistRow& t,
-                 const PoseDensity& density) {
+template <class Rho>
+double Composite(const PanelRule& rule, int panels, double lo, double hi, const Rho& rho,
+                 EstimateStop* stop = nullptr) {
   const double width = (hi - lo) / panels;
   double sum = 0.0;
   for (int p = 0; p < panels; p++) {
+    if (stop && stop->Poll(p)) {
+      return math::kNaN;
+    }
     const double mid = lo + (p + 0.5) * width;
     for (int i = 0; i < kPsiPanelNodes; i++) {
-      sum += rule.w[i] * RhoAt(t, density, mid + 0.5 * width * rule.x[i]);
+      sum += rule.w[i] * rho(mid + 0.5 * width * rule.x[i]);
     }
   }
   return 0.5 * width * sum;
@@ -148,9 +165,10 @@ double PsiAverage(const TwistRow& t, const PoseDensity& density, const PanelRule
   double theta_lo = 0.0;
   double theta_hi = 0.0;
   density.ZenithWindow(&theta_lo, &theta_hi);
+  auto rho = [&](double psi) { return RhoAt(t, density, psi); };
   const double amplitude = std::hypot(t.a[2], t.b[2]);
   if (amplitude < 1e-12) {
-    return Composite(rule, panels, -math::kPiD, math::kPiD, t, density) / (2.0 * math::kPiD);
+    return Composite(rule, panels, -math::kPiD, math::kPiD, rho) / (2.0 * math::kPiD);
   }
   const double phase = std::atan2(t.b[2], t.a[2]);
   const double high = std::fmin(1.0, (std::cos(theta_lo) - t.c[2]) / amplitude);
@@ -160,9 +178,65 @@ double PsiAverage(const TwistRow& t, const PoseDensity& density, const PanelRule
   }
   const double t1 = std::acos(high);
   const double t2 = std::acos(low);
-  return (Composite(rule, panels, phase + t1, phase + t2, t, density) +
-          Composite(rule, panels, phase - t2, phase - t1, t, density)) /
+  return (Composite(rule, panels, phase + t1, phase + t2, rho) + Composite(rule, panels, phase - t2, phase - t1, rho)) /
          (2.0 * math::kPiD);
+}
+
+using Rotation = std::array<double, 9>;
+using Knots = std::array<std::vector<double>, 3>;
+
+// R(psi) = C + A cos(psi) + B sin(psi), mapping u to sun at every twist. Independent
+// tangent bases only set the origin of psi, not the average over the complete turn.
+double AxisPsiAverage(const double u[3], const double sun[3], const double world[2][3], const AxisPoseDensity& density,
+                      const Knots& knots, const PanelRule& rule, int panels, uint32_t& flags, EstimateStop& stop) {
+  double body[2][3];
+  so3::TangentBasis(u, body);
+  Rotation c{}, a{}, b{};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      c[3 * i + j] = sun[i] * u[j];
+      a[3 * i + j] = world[0][i] * body[0][j] + world[1][i] * body[1][j];
+      b[3 * i + j] = world[1][i] * body[0][j] - world[0][i] * body[1][j];
+    }
+  }
+  // Cut at chart landmarks BEFORE doubling. Two coarse rules can both miss a narrow
+  // peak or uniform interval. Latitude uses R22=sin(lat); each angular landmark is a
+  // plane through the origin, so its roots automatically include the half-turned leaf.
+  std::vector<double> cuts{ -math::kPiD, math::kPiD };
+  for (int axis = 0; axis < 3; ++axis) {
+    for (double x : knots[axis]) {
+      const double sx = std::sin(x), cx = std::cos(x);
+      auto project = [&](const Rotation& r) {
+        return axis == 1 ? r[8] : axis == 0 ? r[5] * cx - r[2] * sx : r[7] * cx + r[6] * sx;
+      };
+      const double ac = project(a), bs = project(b), amplitude = std::hypot(ac, bs);
+      const double level = (axis == 1 ? sx : 0.0) - project(c);
+      if (amplitude > 0 && std::abs(level) <= amplitude) {
+        const double phase = std::atan2(bs, ac), offset = std::acos(level / amplitude);
+        for (double root : { phase - offset, phase + offset }) {
+          cuts.push_back(std::remainder(root, 2 * math::kPiD));
+        }
+      }
+    }
+  }
+  std::sort(cuts.begin(), cuts.end());
+  auto rho = [&](double psi) {
+    const double cp = std::cos(psi), sp = std::sin(psi);
+    Rotation r;
+    for (int j = 0; j < 9; ++j) {
+      r[j] = c[j] + a[j] * cp + b[j] * sp;
+    }
+    const auto v = density.Evaluate(r);
+    flags |= v.flags;
+    return v.value;
+  };
+  double sum = 0;
+  for (size_t i = 1; i < cuts.size() && !stop.stopped; ++i) {
+    if (cuts[i] > cuts[i - 1]) {
+      sum += Composite(rule, panels, cuts[i - 1], cuts[i], rho, &stop);
+    }
+  }
+  return sum / (2 * math::kPiD);
 }
 
 }  // namespace
@@ -191,21 +265,33 @@ bool PixelContains(const double corners[12], const double x[3]) {
   return !(positive && negative);
 }
 
-void BandSumOnEvents(const std::vector<SampleEvent>& events, int n, const double incident[3], const PixelTable& pixels,
-                     const PoseDensity& density, std::vector<PixelValue>* out) {
+namespace {
+
+template <class Density>
+void SumEvents(const std::vector<SampleEvent>& events, int n, const double incident[3], const PixelTable& pixels,
+               const Density& density, std::vector<PixelValue>* out, uint32_t& flags, EstimateStop& stop) {
+  constexpr bool full = std::is_same_v<Density, AxisPoseDensity>;
   const double sun[3] = { -incident[0], -incident[1], -incident[2] };
-  std::vector<double> deviations(events.size());
-  for (size_t i = 0; i < events.size(); i++) {
-    deviations[i] = events[i].event.deviation;
-  }
-  std::vector<EventRows> rows;
-  if (!density.IsUniform()) {
+  auto lower = [&](double d) {
+    return std::lower_bound(events.begin(), events.end(), d,
+                            [](const SampleEvent& e, double x) { return e.event.deviation < x; }) -
+           events.begin();
+  };
+  const bool uniform = density.IsUniform();
+  std::vector<Frame> rows;
+  if (!uniform) {
     rows.reserve(events.size());
     for (const SampleEvent& e : events) {
-      rows.push_back(RowsOf(e.event));
+      if (stop.Poll(rows.size())) {
+        return;
+      }
+      rows.push_back(RayFrame(e.event.u, e.event.phi, full, full ? 0.0 : std::cos(e.event.deviation)));
     }
   }
   for (int p = 0; p < pixels.count; p++) {
+    if (stop.Poll(p)) {
+      return;
+    }
     const double* centre = pixels.centre + 3 * static_cast<size_t>(p);
     const double* corners = pixels.corners + 12 * static_cast<size_t>(p);
     PixelValue v;
@@ -225,22 +311,33 @@ void BandSumOnEvents(const std::vector<SampleEvent>& events, int n, const double
       continue;
     }
     // [delta_lo, delta_hi): searchsorted left at both ends.
-    const size_t begin =
-        static_cast<size_t>(std::lower_bound(deviations.begin(), deviations.end(), v.delta_lo) - deviations.begin());
-    const size_t end =
-        static_cast<size_t>(std::lower_bound(deviations.begin(), deviations.end(), v.delta_hi) - deviations.begin());
-    double w3[3] = { 0.0, 0.0, 0.0 };
-    if (!density.IsUniform() && begin < end) {
-      PixelRow(sun, centre, w3);
+    const size_t begin = lower(v.delta_lo), end = lower(v.delta_hi);
+    Frame world{};
+    if (!uniform && begin < end) {
+      world = RayFrame(sun, centre, full, full ? 0.0 : -so3::Dot3(centre, sun));
     }
     double sum = 0.0;
     double sum_sq = 0.0;
     int positive = 0;
     for (size_t i = begin; i < end; i++) {
+      if (stop.Poll(i)) {
+        return;
+      }
       double rho = 1.0;
-      if (!density.IsUniform()) {
-        const EventRows& r = rows[i];
-        rho = density.Evaluate(so3::Dot3(w3, r.rows[0]), so3::Dot3(w3, r.rows[1]), so3::Dot3(w3, r.rows[2]));
+      if (!uniform) {
+        const Frame& r = rows[i];
+        if constexpr (full) {
+          Rotation rotation;
+          for (int j = 0; j < 9; ++j) {
+            rotation[j] = so3::Dot3(world.rows[j / 3], r.rows[j % 3]);
+          }
+          const auto v_rho = density.Evaluate(rotation);
+          flags |= v_rho.flags;
+          rho = v_rho.value;
+        } else {
+          const double* w3 = world.rows[2];
+          rho = density.Evaluate(so3::Dot3(w3, r.rows[0]), so3::Dot3(w3, r.rows[1]), so3::Dot3(w3, r.rows[2]));
+        }
       }
       const double c = events[i].weight * rho;
       sum += c;
@@ -256,31 +353,52 @@ void BandSumOnEvents(const std::vector<SampleEvent>& events, int n, const double
   }
 }
 
-PointMass RankZeroMass(const std::vector<SampleEvent>& events, int n, const double incident[3],
-                       const PoseDensity& density) {
+template <class Density>
+PointMass ComputeMass(const std::vector<SampleEvent>& events, int n, const double incident[3], const Density& density,
+                      uint32_t& flags, EstimateStop& stop, bool& converged) {
   PointMass out;
   if (density.IsUniform()) {
     double sum = 0.0;
-    for (const SampleEvent& e : events) {
-      sum += e.weight;
+    for (size_t i = 0; i < events.size(); ++i) {
+      if (stop.Poll(i)) {
+        return {};
+      }
+      sum += events[i].weight;
     }
+    converged = true;
     out.m = sum / static_cast<double>(n);
     out.method = PointMassMethod::kLatticeMean;
     return out;
   }
   out.method = PointMassMethod::kPsiAverage;
   const double sun[3] = { -incident[0], -incident[1], -incident[2] };
-  const SunFrame frame = MakeSunFrame(sun);
+  constexpr bool full = std::is_same_v<Density, AxisPoseDensity>;
+  double world[2][3];
+  Knots knots;
   std::vector<TwistRow> twists;
-  twists.reserve(events.size());
-  for (const SampleEvent& e : events) {
-    twists.push_back(MakeTwistRow(e.event.u, frame));
+  if constexpr (full) {
+    knots = density.TwistKnots();
+    so3::TangentBasis(sun, world);
+  } else {
+    const SunFrame frame = MakeSunFrame(sun);
+    twists.reserve(events.size());
+    for (const SampleEvent& e : events) {
+      twists.push_back(MakeTwistRow(e.event.u, frame));
+    }
   }
   static const PanelRule rule;
   auto mass = [&](int panels) {
     double sum = 0.0;
     for (size_t i = 0; i < events.size(); i++) {
-      sum += events[i].weight * PsiAverage(twists[i], density, rule, panels);
+      if (stop.Poll(i)) {
+        return static_cast<double>(math::kNaN);
+      }
+      if constexpr (full) {
+        sum +=
+            events[i].weight * AxisPsiAverage(events[i].event.u, sun, world, density, knots, rule, panels, flags, stop);
+      } else {
+        sum += events[i].weight * PsiAverage(twists[i], density, rule, panels);
+      }
     }
     return sum / static_cast<double>(n);
   };
@@ -289,7 +407,11 @@ PointMass RankZeroMass(const std::vector<SampleEvent>& events, int n, const doub
     const double current = mass(panels);
     out.m = current;
     out.error = std::fabs(current - previous);
+    if (full && (!std::isfinite(current) || stop.stopped)) {
+      break;
+    }
     if (out.error <= kPsiRelativeChange * std::fabs(current)) {
+      converged = true;
       break;
     }
     previous = current;
@@ -297,10 +419,13 @@ PointMass RankZeroMass(const std::vector<SampleEvent>& events, int n, const doub
   return out;
 }
 
-void PlacePointMass(double m, const double incident[3], const PixelTable& pixels, std::vector<PixelValue>* out,
-                    int* point_mass_pixel) {
+void PlaceMass(double m, const double incident[3], const PixelTable& pixels, std::vector<PixelValue>* out,
+               int* point_mass_pixel, EstimateStop& stop) {
   *point_mass_pixel = -1;
   for (int p = 0; p < pixels.count; p++) {
+    if (stop.Poll(p)) {
+      return;
+    }
     PixelValue v;
     v.delta = math::kNaN;
     v.delta_lo = math::kNaN;
@@ -316,28 +441,88 @@ void PlacePointMass(double m, const double incident[3], const PixelTable& pixels
   }
 }
 
+template <class Density>
+BandSumOutput ComputeBandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots,
+                             int slot_count, double refractive_index, const double incident[3], int n,
+                             const PixelTable& pixels, const Density& density, const DiscoveryStop* stop) {
+  BandSumOutput out;
+  EstimateStop post;
+  out.rank_zero = IsRankZeroPath(table, slots, slot_count);
+  if constexpr (std::is_same_v<Density, AxisPoseDensity>) {
+    post.stop = stop;
+    out.pinned = density.HasPinnedAxis();
+    out.truncated = stop && stop->Stopped();
+    if (out.pinned || out.truncated) {
+      return out;
+    }
+  }
+  IceDiscovery sampler(table, polygons, slots, slot_count, refractive_index, incident);
+  auto events = sampler.BuildEvents(n, stop, &out.completed_samples);
+  out.truncated = out.completed_samples < n;
+  out.kept_count = static_cast<int>(events.size());
+  if (post.stop && (out.truncated || post.Poll())) {
+    out.truncated = true;
+    return out;
+  }
+  std::vector<PixelValue> raster;
+  raster.reserve(static_cast<size_t>(pixels.count));
+  PointMass mass;
+  bool converged = false;
+  int placement = -1;
+  if (out.rank_zero) {
+    mass = ComputeMass(events, n, incident, density, out.density_flags, post, converged);
+    if (!post.stopped) {
+      PlaceMass(mass.m, incident, pixels, &raster, &placement, post);
+    }
+  } else {
+    SumEvents(events, n, incident, pixels, density, &raster, out.density_flags, post);
+  }
+  if (post.Poll()) {
+    out.truncated = true;
+    return out;
+  }
+  out.m = mass.m;
+  out.m_error = mass.error;
+  out.method = mass.method;
+  out.point_mass_pixel = placement;
+  out.m_converged = converged && !out.truncated;
+  out.pixels = std::move(raster);
+  return out;
+}
+
+}  // namespace
+
+void BandSumOnEvents(const std::vector<SampleEvent>& events, int n, const double incident[3], const PixelTable& pixels,
+                     const PoseDensity& density, std::vector<PixelValue>* out) {
+  uint32_t flags = 0;
+  EstimateStop post;
+  SumEvents(events, n, incident, pixels, density, out, flags, post);
+}
+
+PointMass RankZeroMass(const std::vector<SampleEvent>& events, int n, const double incident[3],
+                       const PoseDensity& density) {
+  uint32_t flags = 0;
+  bool converged = false;
+  EstimateStop post;
+  return ComputeMass(events, n, incident, density, flags, post, converged);
+}
+
+void PlacePointMass(double m, const double incident[3], const PixelTable& pixels, std::vector<PixelValue>* out,
+                    int* point_mass_pixel) {
+  EstimateStop post;
+  PlaceMass(m, incident, pixels, out, point_mass_pixel, post);
+}
+
 BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots, int slot_count,
                       double refractive_index, const double incident[3], int n, const PixelTable& pixels,
                       const PoseDensity& density, const DiscoveryStop* stop) {
-  BandSumOutput out;
-  IceDiscovery sampler(table, polygons, slots, slot_count, refractive_index, incident);
-  int completed = n;
-  const std::vector<SampleEvent> events = sampler.BuildEvents(n, stop, &completed);
-  out.completed_samples = completed;
-  out.truncated = completed < n;
-  out.kept_count = static_cast<int>(events.size());
-  out.pixels.reserve(static_cast<size_t>(pixels.count));
-  out.rank_zero = IsRankZeroPath(table, slots, slot_count);
-  if (out.rank_zero) {
-    const PointMass mass = RankZeroMass(events, n, incident, density);
-    out.m = mass.m;
-    out.m_error = mass.error;
-    out.method = mass.method;
-    PlacePointMass(out.m, incident, pixels, &out.pixels, &out.point_mass_pixel);
-    return out;
-  }
-  BandSumOnEvents(events, n, incident, pixels, density, &out.pixels);
-  return out;
+  return ComputeBandSum(table, polygons, slots, slot_count, refractive_index, incident, n, pixels, density, stop);
+}
+
+BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots, int slot_count,
+                      double refractive_index, const double incident[3], int n, const PixelTable& pixels,
+                      const AxisPoseDensity& density, const DiscoveryStop* stop) {
+  return ComputeBandSum(table, polygons, slots, slot_count, refractive_index, incident, n, pixels, density, stop);
 }
 
 }  // namespace lumice::analytic

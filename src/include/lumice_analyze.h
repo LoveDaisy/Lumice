@@ -38,6 +38,36 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeControlCreate(LUMICE_AnalyzeControl** 
 LUMICE_API void LUMICE_AnalyzeControlCancel(LUMICE_AnalyzeControl* control);
 LUMICE_API void LUMICE_AnalyzeControlDestroy(LUMICE_AnalyzeControl** control);
 
+// One literal path at the path handle's refractive index, no class sum or exposure.
+// Directions point OUT toward the sky (not propagation). Supply unit centre and four
+// cyclic corners of each spherical quadrilateral, and its positive solid angle in sr.
+// Output order is input order; no particular projection or rectangular layout is required.
+#define LUMICE_ANALYZE_MAX_BAND_SAMPLES 10000000
+
+typedef struct LUMICE_AnalyzeSkyPixel_ {
+  double centre[3], corners[4][3], solid_angle;
+} LUMICE_AnalyzeSkyPixel;
+
+typedef struct LUMICE_AnalyzeBandMap_ {
+  // Physical power / sr per unit incident irradiance, at the input crystal scale.
+  // Non-finite values are unavailable/singular, not black pixels. The first cell
+  // containing the sun receives mass / solid_angle for a point-image path.
+  const double* brightness;
+  int pixel_count;
+  int completed_samples;            // lattice samples, not a certificate of pixel convergence
+  int pinned, truncated;            // no raster for a singular pose law or an interrupted query
+  int rank_zero, point_mass_pixel;  // index -1 if not placed
+  double mass, mass_error;          // complete rank zero only: total power and last twist-quadrature change
+  int mass_converged;               // lattice mean or met the twist refinement criterion; not an error bound
+  unsigned int density_flags;       // union of AnalyzeDensityValue flags from evaluated poses
+} LUMICE_AnalyzeBandMap;
+
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeBandSum(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeDensity* density,
+                                                  const double sun[3], int sample_count,
+                                                  const LUMICE_AnalyzeSkyPixel* pixels, int pixel_count,
+                                                  const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetBandMap(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeBandMap* out);
+
 // kind: 0 prism, 1 pyramid. height is the prism section's height. The six face distances
 // must be finite and float-representable; negative values are allowed (configuration semantics).
 // Prism-only unused pyramid fields must be zero.

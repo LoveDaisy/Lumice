@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <locale>
 #include <memory>
 #include <sstream>
@@ -241,6 +242,31 @@ Curve AssembleCurve(const LUMICE_AnalyzeCurve& source, int member_index, int sou
 
 AnalyzeResult TakeResult(LUMICE_AnalyzeResult*& result) {
   return AnalyzeResult(std::exchange(result, nullptr), Release<LUMICE_AnalyzeResult, LUMICE_AnalyzeResultDestroy>{});
+}
+
+LUMICE_ErrorCode SkyBrightnessMap::Query(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeDensity* density,
+                                         const std::array<double, 3>& sun, int samples,
+                                         const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
+                                         const LUMICE_AnalyzeControl* control) {
+  source_.reset();
+  if (pixels.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  LUMICE_AnalyzeResult* raw = nullptr;
+  const auto err = LUMICE_AnalyzeBandSum(path, density, sun.data(), samples, pixels.data(),
+                                         static_cast<int>(pixels.size()), control, &raw);
+  if (err == LUMICE_OK) {
+    source_ = TakeResult(raw);
+  }
+  return err;
+}
+
+std::optional<LUMICE_AnalyzeBandMap> SkyBrightnessMap::View() const {
+  LUMICE_AnalyzeBandMap map{};
+  if (LUMICE_AnalyzeGetBandMap(source_.get(), &map) != LUMICE_OK) {
+    return std::nullopt;
+  }
+  return map;
 }
 
 LUMICE_ErrorCode AppendTrace(const AnalyzeResult& trace, const std::vector<int>& faces, CurveSet& out, bool fiber) {

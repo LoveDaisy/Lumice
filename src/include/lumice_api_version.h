@@ -620,6 +620,8 @@
 // AnalyzeControlCreate/Cancel/Destroy and Controlled family/caustic/fiber queries
 // preserve the existing analytic StopToken across the new frontend boundary.
 // Existing symbols, layouts and semantics are unchanged.
-#define LUMICE_API_VERSION 468
+// ADDED (v4.69): deterministic single-path BandSum with the Analyze axis law,
+// optional control, and a frozen sky-brightness map. Existing layouts are unchanged.
+#define LUMICE_API_VERSION 469
 
 #endif  // LUMICE_API_VERSION_H_

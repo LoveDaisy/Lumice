@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 468        // ABI 版本，编码为 major*100 + minor（v4.68）
+#define LUMICE_API_VERSION 469        // ABI 版本，编码为 major*100 + minor（v4.69）
+// v4.69 增加 AnalyzeBandSum / AnalyzeGetBandMap：确定性单光路全天亮度，区分钉死轴与取消，无伪栅格。
 // v4.68 增加 AnalyzeCriticalDefaults / AnalyzePathCriticalPoints / AnalyzeGetCriticalPoints、
 // AnalyzeControlCreate/Cancel/Destroy 及 Family1D/CausticLocus/LinkFiber 的 Controlled 入口。
 // 既有符号与布局不变；新借用指针由其冻结结果拥有。
