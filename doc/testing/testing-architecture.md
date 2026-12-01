@@ -1663,73 +1663,64 @@ cost distribution and states the tail it did not look at:
   a test item is invisible to the scheduler, and a report that shows N sub-cases does not mean
   the runner sees N items.**
 
-### §7.0.1 Local quick: wait for a window, never shrink the closing gate
+### §7.0.1 Local quick: execute correctness immediately, never shrink the closing gate
 
-`quick` supplies local closing evidence that the change did not break the application. Its
-requested test layers and pool filters do not change with load. `inner` is the fast iteration
-scope; `full` and `pr` retain their broader sweeps without this quick-only safety net.
+`quick` supplies local closing evidence that the change did not break the application.
+It runs **without load windows or load probes**, at any machine load: build, install,
+CTest, fast E2E and GUI correctness execute in order (configure first if needed).
+Load never skips a layer, reduces a pool, relaxes a threshold or changes a verdict.
+`inner` remains the fast iteration scope; `full` and `pr`, including the real-timing
+pool, retain their existing execution semantics.
 
-The runner has only three load rules:
+**Why no window.** Correctness is not a throughput measurement. The former load-window
+mechanism (#672) repeatedly delayed closing without contributing correctness evidence.
+The subsequent determinization audit classified all 21 observed failure signatures as
+load-independent product properties whose tests had timing-dependent premises, and
+repaired those premises (#673). Load can expose a test defect; it cannot excuse one.
+Waiting for quiet belongs to explicit performance measurements, not this correctness gate.
+The runner removes the probe entirely rather than maintaining an unused load classifier.
+The former `--window-budget`, `--quiet-seconds` and `--probe-interval` options are removed;
+passing one is an explicit usage error (exit 2), not an ignored scheduling request.
 
-1. **Wait, then execute.** Before CTest, fast E2E and GUI correctness, observe sustained low
-   load. Each wait has a **600 s** budget, requires **120 s** continuously low, and samples
-   every **5 s**. Each new layer and the single retry get their own window; a window is not a
-   promise about future load. No tests are interrupted or reclassified by an in-run surge.
-2. **No window means pause.** Busy or unreadable samples reset the quiet interval. Exhausting
-   the budget yields `RESULT: SUSPENDED`, exit **2**, with the observations retained. Later
-   requested layers are not executed; this is incomplete evidence, never a smaller passing pool.
-3. **One retry, no attribution.** A nonzero test-layer exit retains its original log, waits for
-   a new window, then runs the **identical complete layer command once**. Green permits the
-   remaining requested layers to run; red again, or no retry window, suspends. There is no
-   flake vocabulary, signature matching, failure classification, or build-graph independence
-   proof. The verbatim failure logs are input to test repair, not evidence that the failure
-   was caused by load. Cancellation/interruption, including child exit 125, does not consume
-   a test retry: it suspends with a rerun-required note.
+**Retry and incomplete evidence.** A nonzero CTest, fast E2E or GUI-correctness exit
+retains its original raw log, then immediately runs the **identical complete layer command
+once**, with no partial-result reuse. A green retry permits the remaining requested layers
+to run; a second red is `FAIL`/exit **1** and stops later local layers. There is no
+load-based attribution, signature exemption or qualified green state. Record any newly
+observed failure signature in the correctness census and repair its test premises; never
+restore a load exemption to obtain PASS.
 
-**Why these defaults.** A single low sample can be a gap between build jobs, not a usable
-window. Two minutes spans multiple such gaps; 5 s sampling supplies 25 observations across
-that interval without continuously spawning probes. Ten minutes allows several candidate
-quiet intervals while bounding an unattended wait. These are operational choices, not timing
-calibration or a proof of test determinism. Positive integer CLI options `--window-budget`,
-`--quiet-seconds` and `--probe-interval` make deliberate alternative schedules explicit in the
-invocation; the quiet interval cannot exceed the budget. They never override an observation.
+Cancellation/interruption or an execution-environment fault is incomplete evidence:
+`SUSPENDED`/exit **2**, with a rerun-required note, not PASS or a correctness FAIL.
+Child exit 125 (the helper's infrastructure sentinel), 130 and 143 take this path rather
+than consuming a correctness retry. A watchdog/infra termination cannot certify a completed
+test pool; rerun after resolving the interruption. Build, install and precondition failures
+are `FAIL`/exit **1**, without retry or execution of inherited binaries. CLI usage errors
+still exit 2 without a test judgment.
 
-**Probe kernel.** Low means five-minute load average below logical CPU count, aggregate
-external CPU below **50% of total logical capacity**, and no other `gui_test` process. The
-load average catches sustained pressure; the CPU snapshot catches fresh competing work before
-that average catches up, reserving half the logical capacity rather than waiting for total
-saturation. Sum **all** external process CPU, not only individually saturated processes. The
-list of processes at or above 80% of one core is diagnostic only. The probe excludes this
-invocation's owned descendants, not other worktrees. POSIX uses `ps`; Windows uses CIM process
-and formatted CPU counters, excludes PID 0's idle counter, recognizes `.exe` names and records
-that no five-minute load average is available. No orchestration registry is consulted. Probe
-errors are unknown, not idle. These observations cannot certify GPU exclusivity: coordinate
-with the parent session before occupying the GUI pool, even if the OS sample looks quiet.
+A complete requested run is `PASS`/exit **0**. Existing explicit CI/headless GUI exclusions
+and a disabled optional Windows leg remain visible configuration choices; their PASS does
+not certify the omitted GUI or Windows coverage. The optional Windows leg also starts and
+retries without a local load window; its remote protocol, slot ownership and incomplete-
+evidence dispositions remain as specified in §7.11. Coordinate GUI use with the parent
+session before closing validation; this is not an automatic load gate.
 
-**Outcomes and evidence.** A complete requested run is `PASS`/exit **0**. Build, install or
-precondition failures are `FAIL`/exit **1**, with no test retry or execution of inherited
-binaries. An incomplete run is `SUSPENDED`/exit **2**, never acceptance. There are no qualified
-green states. Existing explicit CI/headless GUI exclusions and a disabled optional Windows
-leg remain visible configuration choices; their PASS does not certify the omitted GUI or
-Windows coverage. CLI usage errors still exit 2 without a test judgment.
+**Evidence and ownership.** Each invocation retains per-attempt raw output, command/exit
+metadata and a summary. Default storage is `quick-gate/` under the shared Git common
+directory, so linked worktree removal does not erase it; a source archive uses its own
+`build/quick-gate/` without borrowing an ancestor checkout. `quick --evidence-dir
+<absolute-directory>` selects another ledger. No window JSONL or process snapshots are
+collected. At startup, run directories whose directory modification time is more than
+**seven days** old are pruned best-effort, including in explicitly selected ledgers.
+Pruning failures do not block execution; regular files and symlinks in the runs directory
+are not pruned. Copy evidence needed longer to a separate archival location.
 
-Each invocation retains separate window JSONL, per-attempt raw output, command/exit metadata
-and a summary. Default storage is `quick-gate/` under the shared Git common directory, so linked
-worktree removal does not erase it; a source archive uses its own `build/quick-gate/` without
-borrowing an ancestor checkout. `quick --evidence-dir <absolute-directory>` selects another
-ledger. At startup, run directories whose directory modification time is more than **seven
-days** old are pruned best-effort, including in explicitly selected ledgers. Pruning failures
-do not block execution; regular files and symlinks in the runs directory are not pruned.
-Copy evidence needed longer to a separate archival location. Window JSONL retains every scalar
-observation (including errors); the full raw process snapshot is included only at `ready`,
-`exhausted`, or a quiet-interval reset (a low sample followed by busy/unknown, marked
-`quiet_reset: true`). An unknown sample has no raw snapshot when collection itself failed.
-SIGINT/SIGTERM is forwarded to explicitly awaited owned helpers; helper Popen and
-shell `$!` publication are cancellation critical sections. Worker process groups (Windows:
-owned process trees) are terminated and reaped before the helper finishes. The optional
-Windows leg uses the same pipe-streaming helper; local cancellation does not claim remote
-completion or release of an unconfirmed remote slot. User cancellation means rerun required,
-not a diagnosis of an environment defect. Summary capture and retention recheck the parent's
+SIGINT/SIGTERM is forwarded to explicitly awaited owned helpers; helper Popen and shell
+`$!` publication are cancellation critical sections. Worker process groups (Windows: owned
+process trees) are terminated and reaped before the helper finishes. The optional Windows
+leg uses the same pipe-streaming helper; local cancellation does not claim remote completion
+or release of an unconfirmed remote slot. User cancellation means rerun required, not a
+diagnosis of an environment defect. Summary capture and retention recheck the parent's
 cancellation state; an interrupted snapshot is rebuilt before publication. Once the matching
 summary is retained, terminal publication commits the judgment and exit status together;
 SIGINT/SIGTERM no longer changes that completed judgment.
@@ -1738,10 +1729,8 @@ SIGINT/SIGTERM no longer changes that completed judgment.
 correctness pool, not that whole pool. Local whole `quick` is the closing authority; an
 isolated direct test run diagnoses one failure but is not whole-pool evidence. The scheduled
 reference-machine throughput checks remain the slower drift backstop within their documented
-scope, not a substitute for unexecuted GUI correctness. Correctness tests that fail under load
-need load-independent premises in the tests themselves; performance work belongs in its
-explicit measurement scope. The runner does not repair those premises or change any duration
-budget, test body, pool filter or CI selection.
+scope, not a substitute for unexecuted GUI correctness. This runner change alters no test
+body, pool filter, duration-registry budget (§7.7), headroom observation format or CI selection.
 
 ### §7.1 What each scope costs
 
@@ -2948,13 +2937,13 @@ cold run. Do not disable SAC or substitute CI success for this invocation's evid
 Enabled quick accepts only one well-formed `WIN_LEG_RESULT: PASS` plus exit 0 as completed
 Windows coverage, and appends `(win: PASS)` to the single summary `RESULT:` line. Other
 remote protocol outcomes, missing/duplicate output and transport loss retain their original
-logs. If local execution has not already stopped, quick waits for a local load window and
-retries the same leg once; it does not inspect the failure stage to decide whether to retry.
+logs. If local execution has not already stopped, quick immediately retries the same leg
+once; it does not inspect the failure stage to decide whether to retry.
 An unfinished or second-red leg yields `RESULT: SUSPENDED`, not a skipped green leg. Remote
 `SKIPPED` reasons remain `unreachable`, `busy`, and `lfs-dirty <path>`; these are incomplete
 Windows evidence, not local closing success. Local cancellation also suspends without a
-retry and does not claim remote cancellation or slot reclamation. The local probe does not
-measure remote load; the remote slot/deadline protocol above remains in force.
+retry and does not claim remote cancellation or slot reclamation. There is no local load
+probe; the remote slot/deadline protocol above remains in force.
 
 Non-LFS tracked dirt is permitted but logged as `synced=HEAD (worktree dirty)` — commit before
 closing so local and Windows certify the same tree. `stale-lock-broken` is a recovery note,

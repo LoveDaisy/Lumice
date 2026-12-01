@@ -26,6 +26,12 @@ pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="test.sh ne
 
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    # A venv path can contain spaces; a raw Python shebang cannot quote it.
+    header = f"#!{sys.executable}\n"
+    if text.startswith(header):
+        text = ('#!/bin/sh\n""":"\n'
+                f'exec "{sys.executable}" "$0" "$@"\n'
+                '":"""\n' + text[len(header):])
     path.write_text(text, encoding="utf-8")
 
 
@@ -54,6 +60,7 @@ def tree(tmp_path: Path):
     _write(bin_dir / "ctest", "#!/bin/sh\nprintf 'executed\\n' > sensitive-command-ran\nexit 0\n")
     _write(tmp_path / "load-mode", "idle")
     _write(bin_dir / "ps", "#!/bin/sh\n"
+           'printf "probed\\n" >> ps-probed\n'
            'test "$*" = "-axo pid=,ppid=,pcpu=,comm=" || exit 1\n'
            'if [ "$(cat load-mode)" = busy-cpu ]; then\n'
            "  printf '999999 1 1000000000.0 fixture-busy\\n'\n"
@@ -65,7 +72,10 @@ import sys
 
 if sys.argv[1:2] == ["-"]:
     code = sys.stdin.read()
-    os.getloadavg = lambda: ((1e9,) * 3 if Path("load-mode").read_text() == "busy-load" else (0, 0, 0))
+    def loadavg():
+        Path("load-probed").touch()
+        return (1e9,) * 3 if Path("load-mode").read_text() == "busy-load" else (0, 0, 0)
+    os.getloadavg = loadavg
     sys.argv = sys.argv[1:]
     exec(compile(code, "<sandbox-stdin>", "exec"))
 else:
@@ -119,9 +129,7 @@ def _collect(root: Path, env: dict, *args: str) -> set[str]:
 
 def _run(tree, scope="pr"):
     root, env = tree
-    schedule = (["--quiet-seconds", "1", "--window-budget", "5", "--probe-interval", "1"]
-                if scope == "quick" else [])
-    result = subprocess.run(["bash", "scripts/test.sh", scope, *schedule], cwd=root, env=env,
+    result = subprocess.run(["bash", "scripts/test.sh", scope], cwd=root, env=env,
                             capture_output=True, text=True, timeout=30)
     log = root / "calls.jsonl"
     calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -190,29 +198,126 @@ def test_non_pr_scopes_do_not_require_performance_root(tree, scope):
 
 
 @pytest.mark.parametrize("load_axis", ["busy-cpu", "busy-load"])
-def test_busy_quick_waits_then_suspends_without_running_sensitive_command(tree, load_axis):
-    root, _ = tree
+def test_busy_quick_runs_all_layers_without_probing_or_waiting(tree, load_axis):
+    root, env = tree
+    env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
     _write(root / "load-mode", load_axis)
+    gui = root / "build/Release/static/bin/gui_test"
+    _write(gui, "#!/bin/sh\nprintf '%s\\n' \"$*\" > gui-command\n")
+    gui.chmod(0o755)
+    result, calls = _run(tree, "quick")
+    assert result.returncode == 0, result.stdout + result.stderr
+    judgments = [line for line in result.stdout.splitlines() if line.startswith("RESULT:")]
+    assert judgments == ["RESULT: PASS"], result.stdout
+    assert (root / "sensitive-command-ran").exists()
+    assert len(calls) == 1 and calls[0]["argv"] == ["-n", "auto"]
+    assert "--fixed-dt --filter" in (root / "gui-command").read_text()
+    run, = (root / "build/quick-gate/runs").iterdir()
+    layers = ["build", "install", "ctest", "fast-e2e", "gui-correctness"]
+    offsets = []
+    for layer in layers:
+        metadata = json.loads((run / f"{layer}.attempt-1.command.json").read_text())
+        assert metadata["rc"] == 0
+        assert (run / f"{layer}.attempt-1.log").exists()
+        offsets.append(result.stdout.index(f"[PASS] {layer}"))
+    assert offsets == sorted(offsets)
+    assert not list(run.glob("*.window.jsonl"))
+    assert not (root / "ps-probed").exists()
+    assert not (root / "load-probed").exists()
+    assert "WINDOW" not in result.stdout
+    assert (run / "summary.txt").read_text().endswith("RESULT: PASS\n")
+
+
+@pytest.mark.parametrize("layer,command", [
+    ("ctest", "bin/ctest"), ("fast-e2e", "bin/pytest"),
+    ("gui-correctness", "build/Release/static/bin/gui_test"),
+])
+@pytest.mark.parametrize("recovers", [False, True])
+def test_quick_retries_the_identical_complete_red_layer_once(tree, layer, command, recovers):
+    root, env = tree
+    env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
+    gui = root / "build/Release/static/bin/gui_test"
+    _write(gui, "#!/bin/sh\nexit 0\n")
+    gui.chmod(0o755)
+    stub = root / command
+    _write(stub, f"#!{sys.executable}\n" + '''from pathlib import Path
+import sys
+counter = Path("red-invocations")
+count = int(counter.read_text()) + 1 if counter.exists() else 1
+counter.write_text(str(count))
+print(f"complete-layer invocation={count}", flush=True)
+''' + f"sys.exit(0 if {recovers!r} and count == 2 else 9)\n")
+    stub.chmod(0o755)
+    result, _ = _run(tree, "quick")
+    assert result.returncode == (0 if recovers else 1), result.stdout + result.stderr
+    assert f"RESULT: {'PASS' if recovers else 'FAIL'}" in result.stdout
+    assert "SUSPENDED" not in result.stdout and "WINDOW" not in result.stdout
+    assert (root / "red-invocations").read_text() == "2"
+    run, = (root / "build/quick-gate/runs").iterdir()
+    attempts = [json.loads((run / f"{layer}.attempt-{n}.command.json").read_text()) for n in (1, 2)]
+    assert attempts[0]["argv"] == attempts[1]["argv"]
+    assert attempts[0]["rc"] == 9 and attempts[1]["rc"] == (0 if recovers else 9)
+    for n in (1, 2):
+        assert f"complete-layer invocation={n}" in (run / f"{layer}.attempt-{n}.log").read_text()
+    assert not list(run.glob("*.attempt-3.*"))
+    if recovers:
+        assert "[PASS] gui-correctness" in result.stdout
+    else:
+        next_layer = {"ctest": "fast-e2e", "fast-e2e": "gui-correctness"}.get(layer)
+        if next_layer:
+            assert not (run / f"{next_layer}.attempt-1.command.json").exists()
+
+
+@pytest.mark.parametrize("kind", ["build", "install", "precondition"])
+def test_quick_build_and_precondition_red_is_fail_without_retry(tree, kind):
+    root, _ = tree
+    if kind == "precondition":
+        _write(root / "pyproject.toml", "# missing addopts\n")
+    else:
+        _write(root / "bin/cmake", '#!/bin/sh\n'
+               f'if [ "$1" = "--{kind}" ]; then exit 9; fi\nexit 0\n')
+    result, calls = _run(tree, "quick")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "RESULT: FAIL" in result.stdout
+    assert not calls and not (root / "sensitive-command-ran").exists()
+    run, = (root / "build/quick-gate/runs").iterdir()
+    assert not list(run.glob("*.attempt-2.*"))
+
+
+@pytest.mark.parametrize("code", [125, 130, 143, None])
+def test_quick_interruption_or_infra_is_incomplete_not_red_or_pass(tree, code):
+    root, env = tree
+    layer = "ctest" if code is not None else "gui-correctness"
+    command = root / ("bin/ctest" if code is not None else "build/Release/static/bin/gui_test")
+    if code is None:
+        env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
+    _write(command, f"#!/bin/sh\nexit {code}\n" if code is not None
+           else "#!/nonexistent-quick-fixture-interpreter\n")
+    command.chmod(0o755)
     result, calls = _run(tree, "quick")
     assert result.returncode == 2, result.stdout + result.stderr
-    judgments = [line for line in result.stdout.splitlines() if line.startswith("RESULT:")]
-    assert len(judgments) == 1 and judgments[0].startswith("RESULT: SUSPENDED"), result.stdout
-    assert "WINDOW ctest.before: wait" in result.stdout
-    assert "[SUSPENDED] ctest" in result.stdout
-    assert not (root / "sensitive-command-ran").exists()
-    assert not calls
+    assert "RESULT: SUSPENDED" in result.stdout and "rerun required" in result.stdout
+    assert "RESULT: FAIL" not in result.stdout and "RESULT: PASS" not in result.stdout
+    if code is not None:
+        assert not calls
     run, = (root / "build/quick-gate/runs").iterdir()
-    samples = [json.loads(line) for line in (run / "ctest.before.window.jsonl").read_text().splitlines()]
-    assert len(samples) >= 2 and all(sample["busy"] is True for sample in samples)
-    assert samples[-1]["decision"] == "exhausted" and samples[-1]["elapsed"] >= 5
-    assert all("process_snapshot" not in sample for sample in samples[:-1])
-    if load_axis == "busy-cpu":
-        assert "fixture-busy" in samples[-1]["process_snapshot"]
-        assert samples[-1]["load5"] == 0
+    assert not list(run.glob("*.attempt-2.*"))
+    assert (run / f"{layer}.attempt-1.log").exists()
+    if code is None:
+        assert "No such file" in json.loads((run / f"{layer}.attempt-1.infra.json").read_text())["error"]
     else:
-        assert samples[-1]["load5"] == 1e9
-        assert "fixture-idle" in samples[-1]["process_snapshot"]
-    assert (run / "summary.txt").read_text().endswith(judgments[0] + "\n")
+        assert json.loads((run / f"{layer}.attempt-1.command.json").read_text())["rc"] == code
+
+
+@pytest.mark.parametrize("option", ["--window-budget", "--quiet-seconds", "--probe-interval"])
+def test_removed_window_options_are_rejected_explicitly(tree, option):
+    root, env = tree
+    result = subprocess.run(["bash", "scripts/test.sh", "quick", option, "1"], cwd=root, env=env,
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 2
+    assert f"{option} was removed" in result.stderr
+    assert "RESULT:" not in result.stdout
+    assert not (root / "build/quick-gate").exists()
 
 
 def test_testpaths_uses_toml_semantics_not_line_layout(tree):

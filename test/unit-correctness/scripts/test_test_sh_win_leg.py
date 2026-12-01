@@ -34,27 +34,11 @@ def tree(tmp_path):
     _write(tmp_path, "bin/cmake", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/ctest", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/pytest", "#!/bin/sh\nexit 0\n")
-    _write(tmp_path, "bin/ps", "#!/bin/sh\n"
-           'test "$*" = "-axo pid=,ppid=,pcpu=,comm=" || exit 1\n'
-           "printf '999999 1 0.0 fixture-idle\\n'\n")
-    _write(tmp_path, "bin/python3", f"#!{sys.executable}\n" + '''import os
-import sys
-
-if sys.argv[1:2] == ["-"]:
-    code = sys.stdin.read()
-    os.getloadavg = lambda: (0, 0, 0)
-    sys.argv = sys.argv[1:]
-    exec(compile(code, "<sandbox-stdin>", "exec"))
-else:
-    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-''')
+    _write(tmp_path, "bin/python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
     # Keep GUI out of this contract without CI=1 (which explicitly disables win).
     env = dict(os.environ, PATH=str(tmp_path / "bin") + os.pathsep + os.environ["PATH"],
                CI="", LUMICE_SKIP_GUI_TESTS="1", LUMICE_WIN_QUICK_LEG="1")
     return tmp_path, env
-
-
-QUICK_SCHEDULE = ["--quiet-seconds", "1", "--window-budget", "5", "--probe-interval", "1"]
 
 
 def _run(tree, marker="PASS", code=0, scope="quick"):
@@ -62,8 +46,7 @@ def _run(tree, marker="PASS", code=0, scope="quick"):
     _write(root, "scripts/win_quick_leg.sh",
            f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> win-invocations\n"
            f"printf 'WIN_LEG_RESULT: %s\\n' '{marker}'\nexit {code}\n")
-    schedule = QUICK_SCHEDULE if scope == "quick" else []
-    result = subprocess.run(["bash", "scripts/test.sh", scope, *schedule], cwd=root, env=env,
+    result = subprocess.run(["bash", "scripts/test.sh", scope], cwd=root, env=env,
                             text=True, capture_output=True, timeout=15)
     summaries = [line for line in result.stdout.splitlines() if line.startswith("RESULT:")]
     assert len(summaries) == 1, result.stdout + result.stderr
@@ -97,8 +80,7 @@ def test_status_and_exit_mapping(tree, marker, code, summary, exit_code):
         attempts = [json.loads((run / f"win-quick-leg.attempt-{n}.command.json").read_text())
                     for n in (1, 2)]
         assert attempts[0]["argv"] == attempts[1]["argv"]
-        samples = [json.loads(row) for row in (run / "win-quick-leg.retry.window.jsonl").read_text().splitlines()]
-        assert samples[-1]["decision"] == "ready" and samples[-1]["sustained_low"] >= 1
+        assert not list(run.glob("*.window.jsonl"))
     assert "[PASS] fast-e2e" in result.stdout
 
 
@@ -106,11 +88,12 @@ def test_status_and_exit_mapping(tree, marker, code, summary, exit_code):
 def test_missing_or_duplicate_marker_is_red(tree, content):
     root, env = tree
     _write(root, "scripts/win_quick_leg.sh", content + "\n")
-    result = subprocess.run(["bash", "scripts/test.sh", "quick", *QUICK_SCHEDULE], cwd=root, env=env,
+    result = subprocess.run(["bash", "scripts/test.sh", "quick"], cwd=root, env=env,
                             text=True, capture_output=True, timeout=15)
     assert result.returncode == 2, result.stdout + result.stderr
     assert result.stdout.count("RESULT: SUSPENDED") == 1
-    assert "win-quick-leg.retry: ready" in result.stdout
+    assert "original logs retained; retrying once" in result.stdout
+    assert "WINDOW" not in result.stdout
     run, = (root / "build/quick-gate/runs").iterdir()
     assert (run / "win-quick-leg.attempt-2.command.json").exists()
 
@@ -147,7 +130,7 @@ printf '%s\\n' "$1" > win-entered
 while [ ! -f local-entered ]; do sleep 0.05; done
 printf 'WIN_LEG_RESULT: PASS\\n'
 """)
-    result = subprocess.run(["bash", "scripts/test.sh", "quick", *QUICK_SCHEDULE], cwd=root, env=env,
+    result = subprocess.run(["bash", "scripts/test.sh", "quick"], cwd=root, env=env,
                             text=True, capture_output=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
     labels = (root / "win-entered").read_text().strip()
