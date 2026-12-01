@@ -858,6 +858,7 @@ int main(int argc, char** argv) {
   ImGuiTestEngine_InstallDefaultCrashHandler();
 
   // Register and queue all tests
+  RegisterComponentTests(engine);
   RegisterViewDisplayControlTests(engine);
   RegisterExportPreviewTests(engine);
   RegisterScreenshotExportOptionsTests(engine);

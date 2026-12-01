@@ -1,0 +1,392 @@
+#include "gui/components/controls.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "gui/analyze_region_wheel.hpp"
+#include "gui/field_editor_registry.hpp"
+#include "gui/panels.hpp"
+#include "gui/theme.hpp"
+#include "gui/tooltip.hpp"
+#include "imgui_internal.h"
+#include "util/fatal.hpp"
+
+namespace lumice::gui {
+
+float ToolbarGroupButtonWidth(std::initializer_list<const char*> labels) {
+  float widest = 0.0f;
+  for (const char* label : labels) {
+    widest = std::max(widest, ImGui::CalcTextSize(label, nullptr, true).x);
+  }
+  return widest + ImGui::GetStyle().FramePadding.x * 2.0f;
+}
+
+namespace components {
+namespace {
+
+bool Contains(CanvasRect rect, ImVec2 p) {
+  return p.x >= rect.min.x && p.y >= rect.min.y && p.x < rect.max.x && p.y < rect.max.y;
+}
+
+bool Finite(ImVec2 p) {
+  return std::isfinite(p.x) && std::isfinite(p.y);
+}
+
+bool Admitted(const InputRoute& route) {
+  if (!route.eligible) {
+    return false;
+  }
+  if (route.kind == RouteKind::kOther) {
+    return true;
+  }
+  return route.field && route.field->Enabled() &&
+         (route.kind != RouteKind::kRoll || route.field->Key() == "renderer.roll");
+}
+
+// Screen-space Liang-Barsky clipping in double. Exact zero is the parallel-axis case, not a
+// tolerance on a physical degeneracy. Picking and painting consume these SAME clipped endpoints.
+bool ClipLine(CanvasRect clip, ImVec2& a, ImVec2& b) {
+  if (!Finite(a) || !Finite(b)) {
+    return false;
+  }
+  const double dx = static_cast<double>(b.x) - a.x, dy = static_cast<double>(b.y) - a.y;
+  const double p[] = { -dx, dx, -dy, dy };
+  const double q[] = { a.x - static_cast<double>(clip.min.x), static_cast<double>(clip.max.x) - a.x,
+                       a.y - static_cast<double>(clip.min.y), static_cast<double>(clip.max.y) - a.y };
+  double lo = 0, hi = 1;
+  for (int i = 0; i < 4; ++i) {
+    if (p[i] == 0) {
+      if (q[i] < 0) {
+        return false;
+      }
+    } else if (p[i] < 0) {
+      lo = std::max(lo, q[i] / p[i]);
+    } else {
+      hi = std::min(hi, q[i] / p[i]);
+    }
+  }
+  if (lo > hi) {
+    return false;
+  }
+  b = ImVec2(static_cast<float>(a.x + hi * dx), static_cast<float>(a.y + hi * dy));
+  a = ImVec2(static_cast<float>(a.x + lo * dx), static_cast<float>(a.y + lo * dy));
+  return true;
+}
+
+}  // namespace
+
+void RowCells::Row(const char* key, const std::function<void(RowCells&)>& body) {
+  ImGui::PushID(key);
+  ImGui::TableNextRow();
+  body(*this);
+  ImGui::PopID();
+}
+
+void RowCells::Cell(const char* column, const std::function<void()>& body) {
+  for (size_t i = 0; i < columns_.size; ++i) {
+    if (std::string(columns_.data[i].key) == column) {
+      if (ImGui::TableSetColumnIndex(static_cast<int>(i))) {
+        ImGui::PushID(column);
+        body();
+        ImGui::PopID();
+      }
+      return;
+    }
+  }
+  FatalAbort("Record cell names an undeclared column");
+}
+
+void RowCells::Text(const char* column, const char* text) {
+  Cell(column, [&] {
+    float alignment = 0;
+    for (const Column& c : columns_) {
+      if (std::string(c.key) == column) {
+        alignment = c.alignment;
+      }
+    }
+    const float spare = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(text).x;
+    if (spare > 0 && alignment > 0) {
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + spare * std::clamp(alignment, 0.0f, 1.0f));
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(text);
+  });
+}
+
+bool RowCells::Select(const char* column, const char* caption, bool selected) {
+  bool clicked = false;
+  Cell(column, [&] { clicked = ImGui::Selectable((std::string(caption) + "###select").c_str(), selected); });
+  return clicked;
+}
+
+void RowCells::Detail(const char* column, const char* caption, const std::function<void()>& body) {
+  Cell(column, [&] {
+    if (ImGui::TreeNode("detail", "%s", caption)) {
+      body();
+      ImGui::TreePop();
+    }
+  });
+}
+
+void DrawRecords(const char* id, Rows<Column> columns, TableLayout layout,
+                 const std::function<void(RowCells&)>& draw_rows) {
+  if (!columns.size) {
+    return;
+  }
+  const bool scroll = layout.scroll_height > 0;
+  const auto flags =
+      ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | (scroll ? ImGuiTableFlags_ScrollY : 0);
+  if (ImGui::BeginTable(id, static_cast<int>(columns.size), flags, ImVec2(0, UiPx(layout.scroll_height)))) {
+    for (const Column& column : columns) {
+      const float width = (column.width_policy & ImGuiTableColumnFlags_WidthFixed) ? UiPx(column.width) : column.width;
+      ImGui::TableSetupColumn((std::string(column.heading) + "###" + column.key).c_str(), column.width_policy, width);
+    }
+    if (scroll && layout.header) {
+      ImGui::TableSetupScrollFreeze(0, 1);
+    }
+    if (layout.header) {
+      ImGui::TableHeadersRow();
+    }
+    RowCells rows(columns);
+    draw_rows(rows);
+    ImGui::EndTable();
+  }
+}
+
+std::optional<LayerEdit> DrawLayerSwitches(RowCells& row, const char* key, LayerSwitch graphics, LayerSwitch labels) {
+  std::optional<LayerEdit> edit;
+  const LayerSwitch inputs[] = { graphics, labels };
+  for (int i = 0; i < 2; ++i) {
+    const LayerSwitch& input = inputs[i];
+    if (input.state == SwitchState::kAbsent) {
+      continue;
+    }
+    row.Cell(input.column, [&] {
+      ImGui::PushID(key);
+      ImGui::PushID(i == 0 ? "graphics" : "labels");
+      if (input.state == SwitchState::kUnavailable) {
+        ImGui::TextDisabled("Unavailable");
+        ImGui::TextWrapped("%s", input.reason ? input.reason : "Not available for this layer");
+      } else {
+        bool value = input.state == SwitchState::kOn;
+        if (TriStateCheckbox("##switch", &value, input.state == SwitchState::kMixed)) {
+          edit = LayerEdit{ i == 0 ? LayerEdit::Slot::kGraphics : LayerEdit::Slot::kLabels, value };
+        }
+      }
+      ImGui::PopID();
+      ImGui::PopID();
+    });
+  }
+  return edit;
+}
+
+FieldBinding BindField(const char* key, const GuiState& input) {
+  const auto* entry = FindFieldEditor(key);
+  if (!entry || entry->kind != FieldEditorKind::kFloatSlider || !entry->label) {
+    FatalAbort("Registered scalar requires a labelled float registry entry");
+  }
+  const auto c = ConstraintFor(key, input);
+  FieldBinding binding;
+  binding.key_ = key;
+  binding.label_ = LabelFor(key);
+  binding.enabled_ = c.enabled;
+  binding.reason_ = c.disabled_reason;
+  binding.note_ = c.inactive_note;
+  binding.min_ = static_cast<float>(c.min_value);
+  binding.max_ = static_cast<float>(c.max_value);
+  binding.format_ = c.fmt;
+  binding.scale_ = static_cast<int>(c.scale);
+  return binding;
+}
+
+std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value) {
+  ImGui::PushID(id);
+  ImGui::BeginDisabled(!field.enabled_);
+  ImGui::BeginGroup();
+  // Preclamp the borrowed display copy: SliderWithInput's unconditional clamp is not a user edit.
+  float shown = std::isfinite(value) ? std::clamp(value, field.min_, field.max_) : field.min_;
+  const bool edited = SliderWithInput((field.label_ + "###scalar").c_str(), &shown, field.min_, field.max_,
+                                      field.format_, static_cast<SliderScale>(field.scale_));
+  ImGui::EndGroup();
+  ImGui::EndDisabled();
+  const char* note = field.enabled_ ? field.note_ : field.reason_;
+  if (note && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    SetWrappedTooltip("%s", note);
+  }
+  ImGui::PopID();
+  return edited && field.enabled_ && std::isfinite(shown) ? std::optional<float>(shown) : std::nullopt;
+}
+
+CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes& routes, PressCapture& capture) {
+  const ImGuiID canvas = ImGui::GetID(id);
+  const ImVec2 saved = ImGui::GetCursorScreenPos();
+  ImGui::SetCursorScreenPos(rect.min);
+  ImGui::InvisibleButton(
+      id, ImVec2(std::max(1.0f, rect.max.x - rect.min.x), std::max(1.0f, rect.max.y - rect.min.y)),
+      ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+  const bool hovered = ImGui::IsItemHovered();
+  ImGui::SetCursorScreenPos(saved);  // never grow/shrink the host's stable canvas
+  const ImGuiIO& io = ImGui::GetIO();
+  const ImVec2 position = io.MousePos;
+  bool down[ImGuiMouseButton_COUNT], clicked[ImGuiMouseButton_COUNT];
+  bool any_down = false;
+  for (int b = 0; b < ImGuiMouseButton_COUNT; ++b) {
+    down[b] = io.MouseDown[b];
+    clicked[b] = ImGui::IsMouseClicked(b);
+    any_down |= down[b];
+  }
+  const bool cancel = routes.cancel || !routes.host_available || ImGui::IsKeyPressed(ImGuiKey_Escape);
+  const bool wheel_standing = AnalyzeRegionWheelStanding();
+  if (routes.wheel_owner) {
+    AnalyzeRegionWheelClaim(hovered && routes.host_available && !cancel, routes.wheel_owner);
+  }
+  auto event = [&](CanvasPhase phase, const std::string& action, ImVec2 delta = ImVec2{}) {
+    return CanvasEvent{ phase, action, position, delta, 0, false };
+  };
+  if (!capture.action.empty()) {
+    const InputRoute* active = nullptr;
+    for (const InputRoute& route : routes.ordered) {
+      if (capture.action == route.key) {
+        active = &route;
+        break;
+      }
+    }
+    if (cancel || capture.canvas != canvas || !active || !Admitted(*active)) {
+      const auto cancelled = event(CanvasPhase::kCancel, capture.action);
+      capture.action.clear();
+      capture.suppressed = any_down;
+      return cancelled;
+    }
+    const ImVec2 total(position.x - capture.origin.x, position.y - capture.origin.y);
+    const float threshold = UiPx(3.0f);
+    capture.moved |= total.x * total.x + total.y * total.y > threshold * threshold;
+    if (!down[capture.button]) {
+      auto released = event(CanvasPhase::kRelease, capture.action);
+      released.stationary_release = !capture.moved && Contains(rect, position);
+      capture.action.clear();
+      return released;
+    }
+    const ImVec2 delta(position.x - capture.last.x, position.y - capture.last.y);
+    capture.last = position;
+    return event(CanvasPhase::kHeld, capture.action, delta);
+  }
+  if (cancel) {
+    capture.suppressed |= any_down;
+  }
+  if (capture.suppressed) {
+    if (!any_down) {
+      capture.suppressed = false;
+    }
+    return {};
+  }
+  if (hovered && !cancel) {
+    for (const InputRoute& route : routes.ordered) {
+      if (route.button >= 0 && route.button < ImGuiMouseButton_COUNT && clicked[route.button] &&
+          (io.KeyMods & route.modifiers) == route.modifiers && Contains(route.hit, position) && Admitted(route)) {
+        capture = { route.key, canvas, route.button, position, position, false, false };
+        return event(CanvasPhase::kPress, capture.action);
+      }
+    }
+    if (routes.wheel_owner && routes.wheel_action && wheel_standing && io.MouseWheel != 0) {
+      auto wheel = event(CanvasPhase::kWheel, routes.wheel_action);
+      wheel.wheel = io.MouseWheel;
+      return wheel;
+    }
+  }
+  return {};
+}
+
+std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events,
+                                    const CurveCursor& cursor, PickRequest pick) {
+  ImDrawList* ink = ImGui::GetWindowDrawList();
+  ink->PushClipRect(clip.min, clip.max, true);
+  // Include the window/child scissor, not just the host's nominal canvas, in hit geometry.
+  clip = { ink->GetClipRectMin(), ink->GetClipRectMax() };
+  const ImU32 base = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+  const ImU32 accent = ImGui::ColorConvertFloat4ToU32(AccentColor());
+  const float radius = UiPx(5.0f);
+  float best = radius * radius;
+  std::optional<NodeHit> hit;
+  auto consider = [&](ImVec2 a, ImVec2 b, const std::optional<NodeHit>& source) {
+    if (!pick.admitted || !source || !Contains(clip, pick.position)) {
+      return;
+    }
+    // ImLineClosestPoint divides by |b-a|² for an exact point image.
+    const ImVec2 closest = (a.x == b.x && a.y == b.y) ? a : ImLineClosestPoint(a, b, pick.position);
+    const float dx = closest.x - pick.position.x, dy = closest.y - pick.position.y;
+    const float distance = dx * dx + dy * dy;
+    if (distance <= best) {
+      best = distance;
+      hit = source;
+    }
+  };
+  for (const ScreenRun& run : runs) {
+    for (size_t i = 0; i < run.nodes.size; ++i) {
+      const auto& node = run.nodes.data[i];
+      const bool selected = node.source && cursor.selected && *node.source == *cursor.selected;
+      if (run.point_image && Finite(node.position) && Contains(clip, node.position)) {
+        ink->AddCircle(node.position, UiPx(selected ? 5.0f : 3.0f), selected ? accent : base, 0, UiPx(1.5f));
+        consider(node.position, node.position, node.source);
+      } else if (!run.point_image && i > 0) {
+        ImVec2 a = run.nodes.data[i - 1].position, b = node.position;
+        if (ClipLine(clip, a, b)) {
+          ink->AddLine(a, b, selected ? accent : base, UiPx(selected ? 2.5f : 1.5f));
+          consider(a, b, node.source);
+        }
+      }
+      if (selected && Finite(node.position)) {
+        ink->AddCircle(node.position, UiPx(5.0f), accent, 0, UiPx(1.5f));
+      }
+    }
+  }
+  for (const EventMark& mark : events) {
+    if (Finite(mark.position)) {
+      const float r = UiPx(3.0f);
+      ink->AddQuad(ImVec2(mark.position.x, mark.position.y - r), ImVec2(mark.position.x + r, mark.position.y),
+                   ImVec2(mark.position.x, mark.position.y + r), ImVec2(mark.position.x - r, mark.position.y), base);
+    }
+  }
+  ink->PopClipRect();
+  return hit;
+}
+
+std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout) {
+  ImGui::PushID(id);
+  std::optional<std::string> edit;
+  for (size_t i = 0; i < commands.size; ++i) {
+    const Command& command = commands.data[i];
+    if (i) {
+      ImGui::SameLine(0, command.role == Command::Role::kChoice ? 0 : -1);
+    }
+    ImGui::PushID(command.key);
+    const bool selected = command.role == Command::Role::kChoice && command.selected;
+    if (selected) {
+      PushCurrentSegmentStyle();
+    }
+    ImGui::BeginDisabled(!command.available);
+    const std::string caption = !layout.show_text && command.icon ? command.icon : command.caption;
+    const std::string label = caption + "###command";
+    const float width = layout.slot_width > 0 ? layout.slot_width : ToolbarGroupButtonWidth({ caption.c_str() });
+    if (ImGui::Button(label.c_str(), ImVec2(width, ImGui::GetFrameHeight())) && !selected) {
+      edit = command.key;
+    }
+    ImGui::EndDisabled();
+    if (selected) {
+      ImGui::PopStyleColor(4);
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      if (!command.available && command.reason) {
+        SetWrappedTooltip("%s", command.reason);
+      } else if (!layout.show_text && command.icon) {
+        SetWrappedTooltip("%s", command.caption);
+      }
+    }
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+  return edit;
+}
+
+}  // namespace components
+}  // namespace lumice::gui

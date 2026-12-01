@@ -2463,8 +2463,8 @@ jobs:
       # cadence and not that one's (it is PR/main-only and waits on a compile).
       # They are excluded from pyproject's testpaths for the same reason, so
       # they have to be named explicitly here.
-      - name: Unit tests for the policy gates
-        run: python3 -m pytest test/unit-correctness/scripts -q
+      - name: Unit tests for the policy gates (including bare-ImGui)
+        run: python3 -m pytest test/unit-correctness/scripts -q -m ''
 
   # Diff-scoped siblings of the policy gate above: they ask what THIS PR added
   # rather than what state the tree is in, and need a merge-base, which is
@@ -2484,9 +2484,11 @@ jobs:
   #      diff's actual added TU count — see check_new_test_tus.py).
   #   5. Bare near/far identifiers added by this PR must not be erased by the
   #      empty macros in Windows headers (see check_near_far_macros.py).
+  #   6. Direct ImGui calls obey the registered component/legacy zones and
+  #      strict substrate (doc/gui/gui-components.md §3).
   #
-  # Only newly added lines/entities are gated; pre-existing content by itself
-  # never blocks anyone.
+  # Newly added lines/entities are gated; a policy-zone change additionally
+  # checks the entire destination, even with no source diff.
   new-refs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -2514,6 +2516,11 @@ jobs:
         run: |
           base=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD)
           python3 scripts/check_new_test_tus.py --range "$base..HEAD"
+
+      - name: Bare-ImGui check (postimage and policy zones vs merge-base)
+        run: |
+          base=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD)
+          python3 scripts/check_bare_imgui.py --range "$base..HEAD"
 
       - name: Near-far macro check (added lines vs merge-base)
         run: |
