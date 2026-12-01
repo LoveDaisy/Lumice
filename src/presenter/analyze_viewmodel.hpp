@@ -27,6 +27,7 @@ const char* SkeletonName(Skeleton family);
 enum class CurveLayer { kFamily, kCaustic, kCollapsed, kFiber, kCount };
 const char* EventName(int kind);
 const char* CurveName(int kind);
+const char* TirName(int status);
 
 struct CurveEvent {
   LUMICE_AnalyzeEvent value{};

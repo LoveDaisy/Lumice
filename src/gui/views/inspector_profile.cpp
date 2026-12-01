@@ -2,6 +2,7 @@
 
 namespace lumice::gui::views {
 namespace {
+constexpr float kProfileFooter = 44, kPlotTop = 28, kPlotBottom = 20, kPlotMinHeight = 80;
 double Value(const presenter::ProfileSummary& profile, int metric, int wavelength = -1, bool caustic = false) {
   const auto& optics = wavelength >= 0 && wavelength < static_cast<int>(profile.wavelengths.size()) ?
                            profile.wavelengths[wavelength] :
@@ -41,6 +42,13 @@ int ProfileCurveIndex(const InspectorFrame& frame) {
   return -1;
 }
 }  // namespace
+
+float InspectorProfileMinHeight() {
+  const float gap = ImGui::GetStyle().ItemSpacing.y;
+  // Three command rows, the canvas title, footer, axis insets and a usable plot.
+  return 3 * (ImGui::GetFrameHeight() + gap) + ImGui::GetTextLineHeight() + gap +
+         UiPx(kProfileFooter + kPlotTop + kPlotBottom + kPlotMinHeight);
+}
 
 void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
   const comp::Command sources[]{ { "arc", "Arc", nullptr, true, nullptr, comp::Command::Role::kChoice,
@@ -92,7 +100,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const char* quantity =
       frame.display.metric == 3 ? (caustic ? "Lateral curvature beta" : "1/J") : names[frame.display.metric];
   const std::string title = std::string(presenter::CurveName(curve.kind)) + " / " + quantity;
-  const auto rect = Canvas(title.c_str(), UiPx(44));
+  const auto rect = Canvas(title.c_str(), UiPx(kProfileFooter));
   CanvasBackground(rect);
   const auto found = frame.data.profiles.find(index);
   if (found == frame.data.profiles.end()) {
@@ -143,8 +151,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   if (y_max <= y_min) {
     y_max = y_min + std::max(1.0, std::abs(y_min) * 0.05);
   }
-  const comp::CanvasRect plot{ Plus(rect.min, ImVec2(UiPx(56), UiPx(28))),
-                               Plus(rect.max, ImVec2(-UiPx(12), -UiPx(20))) };
+  const comp::CanvasRect plot{ Plus(rect.min, ImVec2(UiPx(56), UiPx(kPlotTop))),
+                               Plus(rect.max, ImVec2(-UiPx(12), -UiPx(kPlotBottom))) };
   if (Width(plot) <= 1 || Height(plot) <= 1) {
     CanvasText(rect, "Resize this pane to inspect the profile.");
     ReserveCanvas(rect);
@@ -213,10 +221,9 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   comp::DrawCurveInk(plot, { runs.data(), runs.size() }, { marks.data(), marks.size() }, cursor, {});
   if (frame.display.metric == 2 && !frame.input.wavelength_indices.empty()) {
     const int last = static_cast<int>(frame.input.wavelength_indices.size()) - 1;
-    for (int wave : { 0, last }) {
-      if (wave == last && last == 0) {
-        continue;
-      }
+    const int comparison_count = last == 0 ? 1 : 2;
+    for (int comparison = 0; comparison < comparison_count; ++comparison) {
+      const int wave = comparison == 0 ? 0 : last;
       const ImU32 color = wave == 0 ? kComparisonOrange : kComparisonBlue;
       for (const auto& segment : curve.segments) {
         for (int i = segment.start_idx + 1; i <= segment.end_idx && i < static_cast<int>(data.nodes.size()); ++i) {

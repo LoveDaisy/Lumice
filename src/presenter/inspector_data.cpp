@@ -1,6 +1,5 @@
 #include "presenter/inspector_data.hpp"
 
-#include <memory>
 #include <utility>
 
 namespace lumice {
@@ -11,12 +10,6 @@ bool InspectorCurveSelectable(const Curve& curve) {
 }
 
 namespace {
-template <class T, void (*Destroy)(T**)>
-struct Release {
-  void operator()(T* p) const { Destroy(&p); }
-};
-using Path = std::unique_ptr<LUMICE_AnalyzePath, Release<LUMICE_AnalyzePath, LUMICE_AnalyzePathDestroy>>;
-using Density = std::unique_ptr<LUMICE_AnalyzeDensity, Release<LUMICE_AnalyzeDensity, LUMICE_AnalyzeDensityDestroy>>;
 struct Context {
   Path path;
   Density density;
@@ -182,7 +175,7 @@ NodeDetails QueryNodeDetails(const InspectorInput& input, const CurveSet& curves
 }
 
 LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& curves, int index,
-                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out, bool chromatic) {
+                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out) {
   out = {};  // failed replacements never leave an old curve's successful payload
   const MemberTrace* member = nullptr;
   LUMICE_AnalyzeCurve source{};
@@ -219,10 +212,6 @@ LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& 
       details.profile = std::move(profiles[i]);
     }
     Blur(context, input, source.nodes[i], source.kind, details);
-    if (chromatic) {
-      Chromatic(context, input, source.nodes[i], source.kind, manifold, static_cast<int>(member->faces.size()),
-                details);
-    }
     if (out.error == LUMICE_OK && details.error != LUMICE_OK) {
       out.error = details.error;
     }

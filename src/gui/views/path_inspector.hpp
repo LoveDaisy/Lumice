@@ -21,6 +21,7 @@ struct InspectorFrame {
 void DrawPathInspector(AnalyzeRuntime& runtime);
 void DrawInspectorSky(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
 void DrawInspectorCrystal(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
+float InspectorProfileMinHeight();
 void DrawInspectorProfile(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
 void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits);
 

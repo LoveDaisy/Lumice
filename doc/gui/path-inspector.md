@@ -79,7 +79,10 @@ of accumulating hidden branches indefinitely.
 
 Auto chooses Wide at 1,200 design units; manual Wide/Compact overrides are
 T-session. Wide uses sky/u/Split plus crystal above profile/readouts. Compact has
-three upper and two lower tabs with an approximately 65/35 vertical split.
+three upper and two lower tabs. The nominal 65/35 vertical split yields to content
+minima at short heights: the lower pane reserves its live-font controls, title,
+footer and axis insets plus an 80-design-unit scrub area; the upper canvas retains
+160 design units. Below both minima the two panes shrink proportionally.
 Neither layout nor tabs modify query identity, selected node, real density or
 result ownership. Layer hiding removes ink/hit targets but retains the cursor.
 Camera motion and metric/display choices likewise do not query the engine.

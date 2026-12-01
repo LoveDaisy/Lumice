@@ -64,8 +64,16 @@ void Compact(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdit
     edits.push_back(ModeEdit(InspectorEdit::Kind::kUpperTab, *command == "sky" ? 0 : *command == "sphere" ? 1 : 2));
   }
   const auto origin = ImGui::GetCursorScreenPos(), available = ImGui::GetContentRegionAvail();
-  const float gap = ImGui::GetStyle().ItemSpacing.y;
-  const float top = std::max(1.0f, (available.y - gap) * 0.65f);
+  const auto& style = ImGui::GetStyle();
+  const float gap = style.ItemSpacing.y;
+  const float usable = std::max(1.0f, available.y - gap);
+  // The profile owns its chrome/plot budget; add only this host's tab and child chrome.
+  const float lower_min =
+      InspectorProfileMinHeight() + ImGui::GetFrameHeight() + gap + 2 * (style.WindowPadding.y + style.ChildBorderSize);
+  const float upper_min = UiPx(160);
+  const float bottom = usable >= lower_min + upper_min ? std::clamp(usable * 0.35f, lower_min, usable - upper_min) :
+                                                         usable * lower_min / (lower_min + upper_min);
+  const float top = usable - bottom;
   Pane("compact_upper", origin, ImVec2(available.x, top), [&] {
     if (frame.display.upper_tab == 0) {
       DrawInspectorSky(frame, runtime.sky_press, edits);

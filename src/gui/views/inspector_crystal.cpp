@@ -151,7 +151,7 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
         text += i == 0 ? ": entry" : i + 1 == ray.contact_count ? ": exit" : ": reflection";
         if (frame.data.selected.profile && i < static_cast<int>(frame.data.selected.profile->main.interfaces.size())) {
           text += " / ";
-          text += TirName(frame.data.selected.profile->main.interfaces[i].tir);
+          text += presenter::TirName(frame.data.selected.profile->main.interfaces[i].tir);
         }
         ink->AddText(Plus(point, ImVec2(UiPx(5), UiPx(5))), ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
       }

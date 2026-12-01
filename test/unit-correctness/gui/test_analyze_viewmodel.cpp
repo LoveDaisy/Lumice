@@ -312,7 +312,10 @@ TEST(AnalyzeViewModel, ProfileAndChromaticSummariesRetainTheExistingColumnApexAn
   ASSERT_EQ(details.nodes.size(), summaries.size());
   ASSERT_TRUE(details.decomposition.has_value());
   EXPECT_FALSE(details.nodes[chosen_node].expansion.has_value());
-  EXPECT_TRUE(details.nodes[chosen_node].chromatic.empty());  // no all-node corrector by default
+  // Curve-wide queries never run local chromatic correctors; selection owns them.
+  for (const auto& detail : details.nodes) {
+    EXPECT_TRUE(detail.chromatic.empty());
+  }
   ASSERT_TRUE(details.nodes[chosen_node].profile.has_value());
   const auto& profiled = *details.nodes[chosen_node].profile;
   ASSERT_EQ(profiled.wavelengths.size(), 2u);

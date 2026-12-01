@@ -109,10 +109,6 @@ inline const presenter::Curve* SelectedCurve(const InspectorFrame& frame) {
              &curves[selection->curve] :
              nullptr;
 }
-inline const char* TirName(int status) {
-  constexpr const char* names[]{ "unavailable", "partial reflection", "critical", "TIR", "not internal" };
-  return status >= 0 && status < 5 ? names[status] : "unknown TIR status";
-}
 inline void Readout(const char* key, const char* heading, const std::string& value) {
   const comp::Column columns[]{ { "quantity", "Quantity" }, { "value", "Value" } };
   comp::DrawRecords(key, { columns, 2 }, { false }, [&](comp::RowCells& rows) {

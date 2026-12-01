@@ -90,7 +90,7 @@ void Optics(const presenter::OpticsSummary& optics, const char* key) {
       const std::string id = std::to_string(i);
       rows.Row(id.c_str(), [&](comp::RowCells& row) {
         row.Text("face", id.c_str());
-        row.Text("state", face.reached ? TirName(face.tir) : "not reached");
+        row.Text("state", face.reached ? presenter::TirName(face.tir) : "not reached");
         row.Text("factor", face.factor_available ? Number(face.factor).c_str() : "unavailable");
         row.Detail("state", "Incidence / discriminant", [&] {
           ImGui::Text("incidence %s rad; disc %s", Number(face.incidence).c_str(), Number(face.discriminant).c_str());

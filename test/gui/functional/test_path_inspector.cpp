@@ -48,9 +48,66 @@ void StartInspector(ImGuiTestContext* ctx) {
   ResetTestState();
   g_inspector = {};
   g_inspector.runtime = std::make_unique<gui::AnalyzeRuntime>();
-  g_inspector.runtime->Open(fixture::InspectorPrism());
+  auto input = fixture::InspectorPrism();
+  input.wavelength_indices.resize(1);
+  g_inspector.runtime->Open(std::move(input));
   ctx->Yield(2);
   ctx->SetRef("Inspector test");
+}
+// The single comparison must contribute both a legend stroke and actual curve
+// ink away from that legend; merely expanding the axis does not count as drawing.
+bool SingleComparisonDrawn(ImGuiTestContext* ctx) {
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  if (!plot.Window) {
+    return false;
+  }
+  int legend = 0, curve = 0, blue = 0;
+  for (const auto& vertex : plot.Window->DrawList->VtxBuffer) {
+    blue += vertex.col == views::kComparisonBlue;
+    if (vertex.col != views::kComparisonOrange) {
+      continue;
+    }
+    legend += vertex.pos.x < plot.RectFull.Min.x + gui::UiPx(32) && vertex.pos.y < plot.RectFull.Min.y + gui::UiPx(24);
+    curve += vertex.pos.x > plot.RectFull.Min.x + gui::UiPx(160);
+  }
+  return legend > 0 && curve > 0 && blue == 0;
+}
+
+bool ScrubCompact(ImGuiTestContext* ctx, ImVec2 size, float from, float to) {
+  auto& runtime = *g_inspector.runtime;
+  const auto previous = runtime.Model().Selection().arc;
+  const auto revision = runtime.Revision();
+  g_inspector.size = size;
+  ctx->Yield(3);
+  if (!previous || !ctx->ItemExists("**/profile_scrub")) {
+    return false;
+  }
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  ctx->LogInfo("Compact %.0fx%.0f: plot %.0fx%.0f; fully visible=%d", size.x, size.y, plot.RectFull.GetWidth(),
+               plot.RectFull.GetHeight(), plot.Window && plot.Window->ClipRect.Contains(plot.RectFull));
+  // A submitted but clipped/sliver-sized item is not an operable profile.
+  if (!plot.Window || plot.RectFull.GetHeight() < gui::UiPx(80) || plot.RectFull.GetWidth() < gui::UiPx(160) ||
+      !plot.Window->ClipRect.Contains(plot.RectFull)) {
+    return false;
+  }
+  ctx->MouseMoveToPos(ImVec2(plot.RectFull.Min.x + plot.RectFull.GetWidth() * from, plot.RectFull.GetCenter().y));
+  ctx->MouseDown(0);
+  ctx->Yield(2);
+  ctx->MouseMoveToPos(ImVec2(plot.RectFull.Min.x + plot.RectFull.GetWidth() * to, plot.RectFull.GetCenter().y));
+  ctx->Yield(2);
+  ctx->MouseUp(0);
+  if (!WaitInspector(ctx)) {
+    return false;
+  }
+  const auto selected = runtime.Model().Selection().arc;
+  const auto details = runtime.Snapshot().detail_selection;
+  if (!selected || selected->node == previous->node || runtime.Revision() <= revision || !details ||
+      details->curve != selected->curve || details->node != selected->node) {
+    return false;
+  }
+  const auto& node = runtime.Model().Curves().curves[selected->curve].nodes[selected->node];
+  const std::array<double, 3> sky{ node.sky[0], node.sky[1], node.sky[2] };
+  return runtime.Model().Selection().sky && *runtime.Model().Selection().sky == sky;
 }
 }  // namespace
 
@@ -73,6 +130,12 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(ctx->ItemExists("**/profile_scrub"));
     IM_CHECK(ctx->ItemExists("**/crystal_orbit"));
     IM_CHECK(CaptureInspector(ctx, "inspector_wide.png"));
+    IM_CHECK_EQ(runtime.Input().wavelength_indices.size(), 1u);
+    ctx->ItemClick("**/metric/transmission/###command");
+    ctx->Yield(2);
+    IM_CHECK(SingleComparisonDrawn(ctx));
+    ctx->ItemClick("**/metric/rho/###command");
+    ctx->Yield(2);
 
     // Actual curve ink is the hit target. Screen-space coordinates are derived
     // from the native sky and the submitted canvas, never copied from a screenshot.
@@ -105,7 +168,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->MouseUp(0);
     IM_CHECK(WaitInspector(ctx));
     IM_CHECK(runtime.Revision() > initial_revision);
-    const auto scrubbed = *runtime.Model().Selection().arc;
+    auto scrubbed = *runtime.Model().Selection().arc;
     IM_CHECK(runtime.Snapshot().detail_selection.has_value());
     IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, scrubbed.node);
     const auto& selected_node = runtime.Model().Curves().curves[scrubbed.curve].nodes[scrubbed.node];
@@ -113,13 +176,19 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ((*runtime.Model().Selection().sky)[1], selected_node.sky[1]);
     IM_CHECK_EQ((*runtime.Model().Selection().sky)[2], selected_node.sky[2]);
 
-    const auto revision = runtime.Revision();
+    auto revision = runtime.Revision();
     ctx->ItemClick("layout/compact/###command");
     ctx->Yield(2);
     IM_CHECK_EQ(static_cast<int>(runtime.Display().layout), static_cast<int>(gui::InspectorLayout::kCompact));
     IM_CHECK_EQ(runtime.Revision(), revision);
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
-    g_inspector.size = ImVec2(1000, 640);
+    // Exercise the actual Compact target sizes, not only the Wide profile before
+    // a resize. Both must retain an unclipped, >=80-unit plot and a working drag.
+    IM_CHECK(ScrubCompact(ctx, ImVec2(1024, 640), 0.15f, 0.3f));
+    IM_CHECK(ScrubCompact(ctx, ImVec2(1280, 720), 0.6f, 0.7f));
+    scrubbed = *runtime.Model().Selection().arc;
+    revision = runtime.Revision();
+    g_inspector.size = ImVec2(1024, 640);
     ctx->Yield(3);
     IM_CHECK(CaptureInspector(ctx, "inspector_compact_sky.png"));
     ctx->ItemClick("upper_tabs/sphere/###command");

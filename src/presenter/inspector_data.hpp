@@ -1,10 +1,19 @@
 #ifndef LUMICE_PRESENTER_INSPECTOR_DATA_HPP_
 #define LUMICE_PRESENTER_INSPECTOR_DATA_HPP_
 
+#include <memory>
+
 #include "presenter/analyze_viewmodel.hpp"
 
 namespace lumice {
 namespace presenter {
+
+template <class T, void (*Destroy)(T**)>
+struct Release {
+  void operator()(T* p) const { Destroy(&p); }
+};
+using Path = std::unique_ptr<LUMICE_AnalyzePath, Release<LUMICE_AnalyzePath, LUMICE_AnalyzePathDestroy>>;
+using Density = std::unique_ptr<LUMICE_AnalyzeDensity, Release<LUMICE_AnalyzeDensity, LUMICE_AnalyzeDensityDestroy>>;
 
 // Incomplete Fiber branches are diagnostics, not ordinary selectable components.
 bool InspectorCurveSelectable(const Curve& curve);
@@ -52,10 +61,9 @@ LUMICE_ErrorCode QueryInspectorDecomposition(const InspectorInput& input, LUMICE
 NodeDetails QueryNodeDetails(const InspectorInput& input, const CurveSet& curves, int curve, int node,
                              const LUMICE_AnalyzeManifold& manifold, const ProfileSummary* profile = nullptr);
 // One path/density/wavelength set and one exact ProfileCurve call per curve.
-// Expansion is selected-node only. Chromatic is also selected-node by default;
-// opt in explicitly to expensive local correctors at every native node.
+// Expansion and chromatic correctors are selected-node only.
 LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& curves, int index,
-                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out, bool chromatic = false);
+                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out);
 
 }  // namespace presenter
 }  // namespace lumice

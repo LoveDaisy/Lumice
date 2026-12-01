@@ -41,20 +41,6 @@ CurveLayer Layer(int kind) {
       return CurveLayer::kFamily;
   }
 }
-const char* TirName(int status) {
-  switch (status) {
-    case 1:
-      return "partial reflection";
-    case 2:
-      return "critical reflection";
-    case 3:
-      return "total internal reflection";
-    case 4:
-      return "not an internal reflection";
-    default:
-      return "unavailable";
-  }
-}
 const char* GeometryName(int status) {
   switch (status) {
     case 0:
@@ -125,6 +111,21 @@ OpticsSummary SummarizeOptics(const LUMICE_AnalyzeOptics& optics) {
   return out;
 }
 }  // namespace
+
+const char* TirName(int status) {
+  switch (status) {
+    case 1:
+      return "partial reflection";
+    case 2:
+      return "critical reflection";
+    case 3:
+      return "total internal reflection";
+    case 4:
+      return "not an internal reflection";
+    default:
+      return "unavailable";
+  }
+}
 
 SkeletonChoice RecommendSkeleton(const LUMICE_AnalyzeAxisLaw& law) {
   // Deliberately conservative, threshold-free preset hint, NOT a concentration

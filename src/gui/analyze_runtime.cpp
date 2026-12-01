@@ -28,14 +28,6 @@ LUMICE_CrystalParam MeshShape(const LUMICE_AnalyzeCrystal& shape) {
   }
   return out;
 }
-struct PathOwner {
-  LUMICE_AnalyzePath* value = nullptr;
-  ~PathOwner() { LUMICE_AnalyzePathDestroy(&value); }
-};
-struct DensityOwner {
-  LUMICE_AnalyzeDensity* value = nullptr;
-  ~DensityOwner() { LUMICE_AnalyzeDensityDestroy(&value); }
-};
 presenter::CurveSet WithoutFibers(presenter::CurveSet curves) {
   curves.curves.erase(std::remove_if(curves.curves.begin(), curves.curves.end(),
                                      [](const auto& curve) { return curve.layer == presenter::CurveLayer::kFiber; }),
@@ -232,15 +224,18 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
     LUMICE_GetCrystalMesh(&ensemble, 0, &next->mesh);
     if (!stopped()) {
-      PathOwner path;
-      DensityOwner density;
+      LUMICE_AnalyzePath* raw_path = nullptr;
       auto error = LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), static_cast<int>(input.faces.size()),
-                                            input.refractive_index, &path.value);
+                                            input.refractive_index, &raw_path);
+      presenter::Path path(raw_path);
+      presenter::Density density;
       if (error == LUMICE_OK) {
-        error = LUMICE_AnalyzeDensityCreate(&input.law, &density.value);
+        LUMICE_AnalyzeDensity* raw_density = nullptr;
+        error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
+        density.reset(raw_density);
       }
       if (error == LUMICE_OK) {
-        error = next->raster.map.Query(path.value, density.value, input.sun, 16384, InspectorSkyPixels(),
+        error = next->raster.map.Query(path.get(), density.get(), input.sun, 16384, InspectorSkyPixels(),
                                        ticket->Control());
       }
       next->raster.error = error;
@@ -261,10 +256,11 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
                         LUMICE_ERR_INVALID_VALUE;
     if (out.error == LUMICE_OK && !stopped()) {
       // PointPayload needs the real density, never an invented flat law.
-      DensityOwner density;
-      out.error = LUMICE_AnalyzeDensityCreate(&input.law, &density.value);
+      LUMICE_AnalyzeDensity* raw_density = nullptr;
+      out.error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
+      presenter::Density density(raw_density);
       if (out.error == LUMICE_OK) {
-        out.error = presenter::ProfilePointPayload(fiber, input.shape, input.refractive_index, density.value,
+        out.error = presenter::ProfilePointPayload(fiber, input.shape, input.refractive_index, density.get(),
                                                    input.sun.data(), next->point);
       }
       auto combined = WithoutFibers(model.Curves());
@@ -281,15 +277,16 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
   }
   if (work == Work::kTerrain && !stopped()) {
-    PathOwner path;
+    LUMICE_AnalyzePath* raw_path = nullptr;
     out.error = LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), static_cast<int>(input.faces.size()),
-                                         input.refractive_index, &path.value);
+                                         input.refractive_index, &raw_path);
+    presenter::Path path(raw_path);
     if (out.error == LUMICE_OK) {
       LUMICE_AnalyzeCriticalOptions options{};
       LUMICE_AnalyzeCriticalDefaults(&options);
       options.should_stop = presenter::QueryTicket::ShouldStop;
       options.stop_context = ticket.get();
-      out.error = presenter::QueryTerrain(path.value, next->terrain, &options);
+      out.error = presenter::QueryTerrain(path.get(), next->terrain, &options);
     }
   }
   next->selected = {};
