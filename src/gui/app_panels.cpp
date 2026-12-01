@@ -20,6 +20,7 @@
 #include "gui/app.hpp"
 #include "gui/aspect_ratio_rules.hpp"
 #include "gui/color_window.hpp"
+#include "gui/components/controls.hpp"
 #include "gui/composite_exposure_push.hpp"
 #include "gui/config_summary_window.hpp"
 #include "gui/copyable_text.hpp"
@@ -389,16 +390,6 @@ void ToolbarGroupSeparator(float window_width) {
   ImGui::SameLine(0.0f, style.ItemSpacing.x + TopBarGroupGapRightExtraPx(spare));
 }
 
-// One width for every button of a top-bar group: the widest label plus the frame padding. A group
-// whose buttons share a width reads as one control, and a slot whose label changes (Run / Stop /
-// Stopping...) keeps its rectangle, so nothing to its right moves.
-float ToolbarGroupButtonWidth(std::initializer_list<const char*> labels) {
-  float widest = 0.0f;
-  for (const char* label : labels) {
-    widest = std::max(widest, ImGui::CalcTextSize(label, nullptr, /*hide_text_after_double_hash=*/true).x);
-  }
-  return widest + ImGui::GetStyle().FramePadding.x * 2.0f;
-}
 // Both expressions hash to the same identity, including while SaveMenu is open during a resize.
 struct ToolbarCommand {
   const char* full;

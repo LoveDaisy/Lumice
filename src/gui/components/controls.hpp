@@ -1,0 +1,178 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <initializer_list>
+#include <optional>
+#include <string>
+
+#include "imgui.h"
+
+namespace lumice::gui {
+struct GuiState;
+
+namespace components {
+
+// All arrays and callbacks are borrowed for this draw only. Keys are stable within the parent
+// scope; captions, display order and transient addresses are not identities.
+template <typename T>
+struct Rows {
+  const T* data = nullptr;
+  size_t size = 0;
+  const T* begin() const { return data; }
+  const T* end() const { return size ? data + size : data; }
+};
+
+struct Column {
+  const char* key;
+  const char* heading;
+  ImGuiTableColumnFlags width_policy = ImGuiTableColumnFlags_WidthStretch;
+  float width = 0;      // fixed widths in design units; stretch widths are weights
+  float alignment = 0;  // 0 = left, 1 = right (text cells)
+};
+struct TableLayout {
+  bool header = true;
+  float scroll_height = 0;  // design units; zero fits content
+};
+
+class RowCells {
+ public:
+  // Exactly one traversal, supplied by the host. Cell submission honors the table's column mask.
+  void Row(const char* key, const std::function<void(RowCells&)>& body);
+  void Cell(const char* column, const std::function<void()>& body);
+  void Text(const char* column, const char* text);
+  bool Select(const char* column, const char* caption, bool selected);
+  void Detail(const char* column, const char* caption, const std::function<void()>& body);
+
+ private:
+  friend void DrawRecords(const char*, Rows<Column>, TableLayout, const std::function<void(RowCells&)>&);
+  explicit RowCells(Rows<Column> columns) : columns_(columns) {}
+  Rows<Column> columns_;
+};
+void DrawRecords(const char* id, Rows<Column> columns, TableLayout layout,
+                 const std::function<void(RowCells&)>& draw_rows);
+
+enum class SwitchState { kAbsent, kUnavailable, kOff, kOn, kMixed };
+struct LayerSwitch {
+  const char* column;
+  SwitchState state = SwitchState::kAbsent;
+  const char* reason = nullptr;  // persistent text for unavailable slots
+};
+struct LayerEdit {
+  enum class Slot { kGraphics, kLabels } slot;
+  bool proposed;
+};
+std::optional<LayerEdit> DrawLayerSwitches(RowCells& row, const char* key, LayerSwitch graphics, LayerSwitch labels);
+
+// Only BindField can construct this adapter. It snapshots the correct edited input's registry
+// entry each frame; no literal-bounds or boolean-admission constructor is available.
+class FieldBinding {
+ public:
+  bool Enabled() const { return enabled_; }
+  const std::string& Key() const { return key_; }
+
+ private:
+  friend FieldBinding BindField(const char*, const GuiState&);
+  friend std::optional<float> DrawScalar(const char*, const FieldBinding&, float);
+  FieldBinding() = default;
+  std::string key_;
+  std::string label_;
+  const char* reason_ = nullptr;
+  const char* note_ = nullptr;
+  const char* format_ = nullptr;
+  float min_ = 0, max_ = 0;
+  int scale_ = 0;
+  bool enabled_ = false;
+};
+FieldBinding BindField(const char* key, const GuiState& input);
+std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value);
+
+// Rectangles, positions and deltas are already ImGui/GLFW window coordinates, not framebuffer
+// pixels. Only design hit sizes are scaled by the component.
+struct CanvasRect {
+  ImVec2 min, max;
+};
+enum class RouteKind { kOther, kRegisteredField, kRoll };
+struct InputRoute {
+  const char* key;
+  CanvasRect hit;
+  ImGuiMouseButton button = ImGuiMouseButton_Left;
+  ImGuiKeyChord modifiers = 0;
+  bool eligible = true;
+  RouteKind kind = RouteKind::kOther;
+  const FieldBinding* field = nullptr;
+};
+struct InputRoutes {
+  Rows<InputRoute> ordered;
+  ImGuiID wheel_owner = 0;  // existing Analyze* / MainPicture / RenderPicture owner
+  const char* wheel_action = nullptr;
+  bool host_available = true;
+  bool cancel = false;  // document/lifetime cancellation, supplied even on the boundary frame
+};
+struct PressCapture {
+  std::string action;  // host-owned T-session latch, never a borrowed route/callback
+  ImGuiID canvas = 0;
+  ImGuiMouseButton button = ImGuiMouseButton_Left;
+  ImVec2 origin{}, last{};
+  bool moved = false;
+  bool suppressed = false;
+};
+enum class CanvasPhase { kNone, kPress, kHeld, kRelease, kCancel, kWheel };
+struct CanvasEvent {
+  CanvasPhase phase = CanvasPhase::kNone;
+  std::string action;
+  ImVec2 position{}, delta{};
+  float wheel = 0;
+  bool stationary_release = false;
+};
+CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes& routes, PressCapture& capture);
+
+struct NodeHit {
+  uint64_t curve = 0;
+  size_t node = 0;
+  bool operator==(const NodeHit& other) const { return curve == other.curve && node == other.node; }
+};
+struct ScreenNode {
+  ImVec2 position;
+  // A segment ending here has this source identity, even if its visible start was clipped.
+  std::optional<NodeHit> source;
+};
+struct ScreenRun {
+  Rows<ScreenNode> nodes;
+  bool point_image = false;  // distinct glyph, not an invented short arc
+};
+struct EventMark {
+  ImVec2 position;
+};
+struct CurveCursor {
+  std::optional<NodeHit> selected;
+};
+struct PickRequest {
+  bool admitted = false;  // stationary release from the canvas router
+  ImVec2 position{};
+};
+std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events,
+                                    const CurveCursor& cursor, PickRequest pick);
+
+struct Command {
+  const char* key;
+  const char* caption;
+  const char* icon = nullptr;
+  bool available = true;
+  const char* reason = nullptr;
+  enum class Role { kAction, kChoice } role = Role::kAction;
+  bool selected = false;
+};
+struct CommandLayout {
+  bool show_text = true;  // toolbar host supplies its existing strip sizing decision
+  float slot_width = 0;   // already scaled; zero sizes to contents
+};
+std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout = {});
+
+}  // namespace components
+
+// The toolbar and component command groups share this owner (moved from app_panels.cpp).
+float ToolbarGroupButtonWidth(std::initializer_list<const char*> labels);
+
+}  // namespace lumice::gui

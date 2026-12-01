@@ -1,0 +1,272 @@
+// Component fixtures use real frames and synthesized input, without adopting any product view.
+#include <limits>
+
+#include "gui/components/controls.hpp"
+#include "gui/gui_state.hpp"
+#include "gui/theme.hpp"
+#include "test_gui_shared.hpp"
+
+namespace {
+namespace comp = lumice::gui::components;
+
+struct Probe {
+  int mode = 0;
+  gui::GuiState input;
+  float scalar = 10000;
+  int scalar_edits = 0, switches = 0, commands = 0, row_clicks = 0;
+  bool layer = false, mixed = true, unavailable = false, explicit_choice = true;
+  bool cancel = false, alt_route = false;
+  bool stationary = false;
+  comp::PressCapture capture;
+  comp::CanvasEvent last;
+  int presses = 0, cancellations = 0, releases = 0;
+  ImVec2 origin{}, hit_position{};
+  std::optional<comp::NodeHit> hit;
+  bool pick = false;
+  int visits = 0;
+};
+Probe g;
+
+ImVec2 At(float x, float y) {
+  return ImVec2(g.origin.x + gui::UiPx(x), g.origin.y + gui::UiPx(y));
+}
+
+void DrawProbe(ImGuiTestContext*) {
+  ImGui::SetNextWindowPos(ImVec2(420, 120), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(gui::UiPx(550), gui::UiPx(420)), ImGuiCond_Always);
+  ImGui::Begin("Component probe", nullptr, ImGuiWindowFlags_NoSavedSettings);
+  if (g.mode == 0) {
+    const comp::Column columns[] = { { "name", "Layer" }, { "graphics", "Graphics" }, { "labels", "Labels" } };
+    g.visits = 0;
+    comp::DrawRecords("records", { columns, 3 }, {}, [&](comp::RowCells& rows) {
+      ++g.visits;
+      rows.Row("layer", [&](comp::RowCells& row) {
+        row.Text("name", "Physical layer");
+        const auto state = g.unavailable ? comp::SwitchState::kUnavailable :
+                           g.mixed       ? comp::SwitchState::kMixed :
+                           g.layer       ? comp::SwitchState::kOn :
+                                           comp::SwitchState::kOff;
+        const auto edit = comp::DrawLayerSwitches(row, "visibility", { "graphics", state, "No payload" },
+                                                  { "labels", comp::SwitchState::kAbsent });
+        if (edit) {
+          ++g.switches;
+          g.layer = edit->proposed;
+          g.mixed = false;
+        }
+      });
+      rows.Row("other", [&](comp::RowCells& row) { row.Text("name", "Other (not a result)"); });
+      rows.Row("result", [&](comp::RowCells& row) {
+        if (row.Select("name", "Selectable", false)) {
+          ++g.row_clicks;
+        }
+      });
+    });
+  } else if (g.mode == 1) {
+    const auto binding = comp::BindField("renderer.roll", g.input);
+    if (auto edit = comp::DrawScalar("roll", binding, g.scalar)) {
+      g.scalar = *edit;
+      ++g.scalar_edits;
+    }
+  } else if (g.mode == 2) {
+    const comp::Command commands[] = { { "explicit", "Explicit", nullptr, true, nullptr, comp::Command::Role::kChoice,
+                                         g.explicit_choice },
+                                       { "follow", "Follow", "F", true, nullptr, comp::Command::Role::kAction, false },
+                                       { "export", "Export", nullptr, false, "No result" } };
+    if (auto command = comp::DrawCommands("commands", { commands, 3 })) {
+      ++g.commands;
+      g.explicit_choice = *command != "follow";
+    }
+  } else if (g.mode == 3) {
+    g.origin = ImGui::GetCursorScreenPos();
+    const comp::CanvasRect rect{ g.origin, At(480, 240) };
+    const auto binding = comp::BindField("renderer.roll", g.input);
+    const comp::InputRoute actions[] = { { "explicit-pick", rect, ImGuiMouseButton_Left, ImGuiMod_Alt, g.alt_route },
+                                         { "roll", rect, ImGuiMouseButton_Left, 0, true, comp::RouteKind::kRoll,
+                                           &binding } };
+    comp::InputRoutes routes{ { actions, 2 } };
+    routes.cancel = g.cancel;
+    const auto event = comp::RouteCanvasInput("canvas", rect, routes, g.capture);
+    if (event.phase != comp::CanvasPhase::kNone) {
+      g.last = event;
+    }
+    g.presses += event.phase == comp::CanvasPhase::kPress;
+    g.cancellations += event.phase == comp::CanvasPhase::kCancel;
+    if (event.phase == comp::CanvasPhase::kRelease) {
+      ++g.releases;
+      g.stationary = event.stationary_release;
+    }
+    ImGui::Dummy(ImVec2(gui::UiPx(480), gui::UiPx(240)));
+  } else {
+    g.origin = ImGui::GetCursorScreenPos();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const comp::ScreenNode nodes[] = { { At(-50, 50), comp::NodeHit{ 7, 2 } },
+                                       { At(100, 50), comp::NodeHit{ 7, 9 } },
+                                       { ImVec2(nan, nan), std::nullopt },
+                                       { At(200, 50), comp::NodeHit{ 7, 12 } } };
+    const comp::ScreenNode point[] = { { At(100, 150), comp::NodeHit{ 8, 17 } } };
+    const comp::ScreenRun runs[] = { { { nodes, 4 } }, { { point, 1 }, true } };
+    const comp::EventMark marks[] = { { At(300, 150) } };
+    const comp::CanvasRect rect{ g.origin, At(400, 200) };
+    g.hit = comp::DrawCurveInk(rect, { runs, 2 }, { marks, 1 }, {}, { g.pick, g.hit_position });
+    ImGui::Dummy(ImVec2(gui::UiPx(400), gui::UiPx(200)));
+  }
+  ImGui::End();
+}
+
+void Start(ImGuiTestContext* ctx, int mode) {
+  ResetTestState();
+  g = Probe{};
+  g.mode = mode;
+  g.input.renderer.lens_type = gui::kLensTypeLinear;
+  ctx->Yield(3);
+  ctx->SetRef("Component probe");
+}
+
+}  // namespace
+
+void RegisterComponentTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "records_and_switches_borrow_values_and_emit_only_edits");
+    t->GuiFunc = DrawProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Start(ctx, 0);
+      IM_CHECK_EQ(g.visits, 1);
+      IM_CHECK_EQ(g.switches, 0);
+      IM_CHECK(!g.layer);
+      ctx->ItemClick("records/layer/graphics/visibility/graphics/##switch");
+      ctx->Yield(2);
+      IM_CHECK(g.layer);
+      IM_CHECK_EQ(g.switches, 1);
+      ctx->Yield(3);
+      IM_CHECK_EQ(g.switches, 1);
+      ctx->ItemClick("records/result/name/###select");
+      IM_CHECK_EQ(g.row_clicks, 1);
+      const int last_switch = ctx->ItemInfo("records/layer/graphics/visibility/graphics/##switch").TimestampMain;
+      g.unavailable = true;
+      ctx->Yield(2);
+      // The test engine retains item records after disappearance: no fresh submission is the ruler.
+      IM_CHECK_EQ(ctx->ItemInfo("records/layer/graphics/visibility/graphics/##switch").TimestampMain, last_switch);
+      IM_CHECK(!ctx->ItemExists("records/layer/labels/visibility/labels/##switch"));
+      IM_CHECK_EQ(g.switches, 1);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "scalar_does_not_publish_display_clamps_and_obeys_edited_copy");
+    t->GuiFunc = DrawProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Start(ctx, 1);
+      IM_CHECK_EQ(g.scalar, 10000);
+      IM_CHECK_EQ(g.scalar_edits, 0);
+      g.scalar = 12;
+      g.input.renderer.lens_type = gui::kLensTypeGlobe;
+      ctx->Yield(2);
+      IM_CHECK(!comp::BindField("renderer.roll", g.input).Enabled());
+      ctx->ItemClick("roll/**/##Roll###scalar_slider");
+      ctx->Yield(2);
+      IM_CHECK_EQ(g.scalar, 12);
+      IM_CHECK_EQ(g.scalar_edits, 0);
+      g.input.renderer.lens_type = gui::kLensTypeLinear;
+      ctx->Yield(2);
+      IM_CHECK(comp::BindField("renderer.roll", g.input).Enabled());
+      ctx->ItemInputValue("roll/**/##Roll###scalar_input", 23.0f);
+      ctx->Yield(2);
+      IM_CHECK_EQ(g.scalar, 23);
+      IM_CHECK_GE(g.scalar_edits, 1);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "command_choice_reselect_is_noop_follow_is_an_action");
+    t->GuiFunc = DrawProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Start(ctx, 2);
+      ctx->ItemClick("commands/explicit/###command");
+      IM_CHECK_EQ(g.commands, 0);
+      ctx->ItemClick("commands/export/###command");
+      IM_CHECK_EQ(g.commands, 0);
+      ctx->ItemClick("commands/follow/###command");
+      IM_CHECK_EQ(g.commands, 1);
+      IM_CHECK(!g.explicit_choice);
+      ctx->ItemClick("commands/follow/###command");
+      IM_CHECK_EQ(g.commands, 2);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "canvas_admission_capture_and_cancellation");
+    t->GuiFunc = DrawProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Start(ctx, 3);
+      g.input.renderer.lens_type = gui::kLensTypeGlobe;
+      ctx->Yield(2);
+      ctx->MouseMoveToPos(At(120, 100));
+      ctx->MouseClick(0);
+      IM_CHECK(g.capture.action.empty());
+      IM_CHECK_EQ(g.presses, 0);
+      g.input.renderer.lens_type = gui::kLensTypeLinear;
+      ctx->Yield(2);
+      ctx->MouseDown(0);
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(g.capture.action.c_str(), "roll");
+      g.alt_route = true;
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->MouseMoveToPos(At(200, 100));
+      IM_CHECK_STR_EQ(g.capture.action.c_str(), "roll");
+      g.input.renderer.lens_type = gui::kLensTypeGlobe;
+      ctx->Yield(2);
+      IM_CHECK(g.capture.action.empty());
+      IM_CHECK_EQ(g.cancellations, 1);
+      g.input.renderer.lens_type = gui::kLensTypeLinear;
+      ctx->Yield(2);
+      IM_CHECK_EQ(g.presses, 1);
+      ctx->MouseUp(0);
+      ctx->KeyUp(ImGuiMod_Alt);
+      ctx->Yield(2);
+      ctx->MouseClick(0);
+      IM_CHECK_EQ(g.releases, 1);
+      IM_CHECK(g.stationary);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(At(250, 100));
+      ctx->MouseUp(0);
+      IM_CHECK(!g.stationary);
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->MouseDown(0);
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(g.capture.action.c_str(), "explicit-pick");
+      g.cancel = true;
+      ctx->Yield(2);
+      IM_CHECK(g.capture.action.empty());
+      g.cancel = false;
+      ctx->Yield(2);
+      IM_CHECK(g.capture.suppressed);
+      ctx->MouseUp(0);
+      ctx->KeyUp(ImGuiMod_Alt);
+      ctx->Yield(2);
+      IM_CHECK(!g.capture.suppressed);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "ink_picks_only_visible_source_bound_geometry");
+    t->GuiFunc = DrawProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Start(ctx, 4);
+      g.pick = true;
+      g.hit_position = At(10, 50);
+      ctx->Yield(2);
+      IM_CHECK(g.hit.has_value());
+      IM_CHECK_EQ(g.hit->curve, 7u);
+      IM_CHECK_EQ(g.hit->node, 9u);
+      g.hit_position = At(150, 50);  // finite points separated by missing data are NOT connected
+      ctx->Yield(2);
+      IM_CHECK(!g.hit);
+      g.hit_position = At(100, 150);
+      ctx->Yield(2);
+      IM_CHECK(g.hit.has_value());
+      IM_CHECK_EQ(g.hit->node, 17u);
+      g.hit_position = At(300, 150);  // exact event pose is not a selectable node
+      ctx->Yield(2);
+      IM_CHECK(!g.hit);
+      g.hit_position = At(-10, 50);  // clipped part of a real segment is not a hit target
+      ctx->Yield(2);
+      IM_CHECK(!g.hit);
+    };
+  }
+}
