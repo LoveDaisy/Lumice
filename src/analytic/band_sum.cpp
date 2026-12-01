@@ -387,34 +387,38 @@ PointMass ComputeMass(const std::vector<SampleEvent>& events, int n, const doubl
     }
   }
   static const PanelRule rule;
-  auto mass = [&](int panels) {
+  auto mass = [&](int panels, const auto& average) {
     double sum = 0.0;
     for (size_t i = 0; i < events.size(); i++) {
       if (stop.Poll(i)) {
         return static_cast<double>(math::kNaN);
       }
-      if constexpr (full) {
-        sum +=
-            events[i].weight * AxisPsiAverage(events[i].event.u, sun, world, density, knots, rule, panels, flags, stop);
-      } else {
-        sum += events[i].weight * PsiAverage(twists[i], density, rule, panels);
-      }
+      sum += events[i].weight * average(i, panels);
     }
     return sum / static_cast<double>(n);
   };
-  double previous = mass(kPsiInitialPanels);
-  for (int panels = 2 * kPsiInitialPanels; panels <= kPsiMaximumPanels; panels *= 2) {
-    const double current = mass(panels);
-    out.m = current;
-    out.error = std::fabs(current - previous);
-    if (full && (!std::isfinite(current) || stop.stopped)) {
-      break;
+  auto refine = [&](const auto& average) {
+    double previous = mass(kPsiInitialPanels, average);
+    for (int panels = 2 * kPsiInitialPanels; panels <= kPsiMaximumPanels; panels *= 2) {
+      const double current = mass(panels, average);
+      out.m = current;
+      out.error = std::fabs(current - previous);
+      if (full && (!std::isfinite(current) || stop.stopped)) {
+        break;
+      }
+      if (out.error <= kPsiRelativeChange * std::fabs(current)) {
+        converged = true;
+        break;
+      }
+      previous = current;
     }
-    if (out.error <= kPsiRelativeChange * std::fabs(current)) {
-      converged = true;
-      break;
-    }
-    previous = current;
+  };
+  if constexpr (full) {
+    refine([&](size_t i, int panels) {
+      return AxisPsiAverage(events[i].event.u, sun, world, density, knots, rule, panels, flags, stop);
+    });
+  } else {
+    refine([&](size_t i, int panels) { return PsiAverage(twists[i], density, rule, panels); });
   }
   return out;
 }
