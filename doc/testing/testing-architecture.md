@@ -1693,7 +1693,10 @@ restore a load exemption to obtain PASS.
 Cancellation/interruption or an execution-environment fault is incomplete evidence:
 `SUSPENDED`/exit **2**, with a rerun-required note, not PASS or a correctness FAIL.
 Child exit 125 (the helper's infrastructure sentinel), 130 and 143 take this path rather
-than consuming a correctness retry. A watchdog/infra termination cannot certify a completed
+than consuming a correctness retry. Timeout/SIGKILL exits (124/137), CTest's `***Timeout`
+and GUI `[Watchdog]` abort/emergency-exit records also mark the attempt incomplete; a mere
+watchdog warning does not excuse a red. The command metadata preserves the actual child exit
+and the incomplete reason separately. A watchdog/infra termination cannot certify a completed
 test pool; rerun after resolving the interruption. Build, install and precondition failures
 are `FAIL`/exit **1**, without retry or execution of inherited binaries. CLI usage errors
 still exit 2 without a test judgment.

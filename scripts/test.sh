@@ -274,10 +274,22 @@ def run(directory, name, argv):
             rc = child.wait()
             if rc < 0:
                 rc = 128 - rc
+        # Watchdog termination is not a completed correctness verdict. Retain
+        # the worker's actual exit separately from the helper's infra sentinel.
+        incomplete = "timeout or SIGKILL" if rc in (124, 137) else None
+        if name.startswith(("ctest.", "gui-correctness.")):
+            with (directory / (name + ".log")).open("rb") as output:
+                for line in output:
+                    if (name.startswith("ctest.") and b"***Timeout" in line
+                            or name.startswith("gui-correctness.") and b"[Watchdog]" in line
+                            and (b"aborting." in line or b"Emergency process exit" in line)):
+                        incomplete = "test watchdog interrupted execution"
+                        break
         save(directory / (name + ".command.json"),
-             {"argv": argv, "pid": child.pid, "rc": rc, "seconds": time.monotonic() - start})
+             {"argv": argv, "pid": child.pid, "rc": rc, "seconds": time.monotonic() - start,
+              "incomplete": incomplete})
         completed = True
-        return rc
+        return 125 if incomplete else rc
     except RunCancelled as error:
         cancelled = error.signum
         return 125

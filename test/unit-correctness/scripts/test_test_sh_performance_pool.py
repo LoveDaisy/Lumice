@@ -284,7 +284,7 @@ def test_quick_build_and_precondition_red_is_fail_without_retry(tree, kind):
     assert not list(run.glob("*.attempt-2.*"))
 
 
-@pytest.mark.parametrize("code", [125, 130, 143, None])
+@pytest.mark.parametrize("code", [124, 125, 130, 137, 143, None])
 def test_quick_interruption_or_infra_is_incomplete_not_red_or_pass(tree, code):
     root, env = tree
     layer = "ctest" if code is not None else "gui-correctness"
@@ -307,6 +307,31 @@ def test_quick_interruption_or_infra_is_incomplete_not_red_or_pass(tree, code):
         assert "No such file" in json.loads((run / f"{layer}.attempt-1.infra.json").read_text())["error"]
     else:
         assert json.loads((run / f"{layer}.attempt-1.command.json").read_text())["rc"] == code
+
+
+@pytest.mark.parametrize("layer,message,suspended", [
+    ("gui-correctness", "[Watchdog] Running time (real clock) for 'fixture' is >60 seconds, aborting.", True),
+    ("gui-correctness", "[Watchdog] Emergency process exit as the test didn't return: 'fixture'.", True),
+    ("ctest", "1/8 Test #1: fixture ***Timeout 60.00 sec", True),
+    ("gui-correctness", "[Watchdog] Running time for 'fixture' may be excessive.", False),
+])
+def test_watchdog_kill_is_incomplete_but_warning_does_not_excuse_red(tree, layer, message, suspended):
+    root, env = tree
+    env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
+    gui = root / "build/Release/static/bin/gui_test"
+    _write(gui, "#!/bin/sh\nexit 0\n")
+    gui.chmod(0o755)
+    command = root / "bin/ctest" if layer == "ctest" else gui
+    _write(command, f"#!{sys.executable}\nprint({message!r})\nraise SystemExit(1)\n")
+    command.chmod(0o755)
+    result, _ = _run(tree, "quick")
+    assert result.returncode == (2 if suspended else 1), result.stdout + result.stderr
+    assert f"RESULT: {'SUSPENDED' if suspended else 'FAIL'}" in result.stdout
+    run, = (root / "build/quick-gate/runs").iterdir()
+    metadata = json.loads((run / f"{layer}.attempt-1.command.json").read_text())
+    assert metadata["rc"] == 1
+    assert bool(metadata["incomplete"]) == suspended
+    assert (run / f"{layer}.attempt-2.log").exists() != suspended
 
 
 @pytest.mark.parametrize("option", ["--window-budget", "--quiet-seconds", "--probe-interval"])
