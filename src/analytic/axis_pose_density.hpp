@@ -143,6 +143,11 @@ class AxisPoseDensity {
   AxisDensityValue AzimuthFactor(double azimuth, bool flipped = false) const;
   AxisDensityValue RollFactor(double roll, bool flipped = false) const;
 
+  // Chart landmarks for twist quadrature (azimuth, latitude, roll): compact support edges,
+  // cusps, and finite-scale peaks with their tails. Angular entries are modulo pi (both leaves).
+  std::array<std::vector<double>, 3> TwistKnots() const;
+  bool HasPinnedAxis() const;
+  bool IsUniform() const;  // Haar probability, not merely uniform on an angular subinterval.
   bool ReadsAzimuth() const;
   bool ReadsRoll() const;
   double LatitudeNormalizer() const { return normalization_; }

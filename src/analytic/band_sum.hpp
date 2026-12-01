@@ -18,6 +18,7 @@
 // (section 6). Everything is double with gradual underflow (K_rho_pos counts subnormal
 // contributions; a caller running on a thread with flush-to-zero set gets smaller counts).
 
+#include <cstdint>
 #include <vector>
 
 #include "analytic/discovery.hpp"
@@ -25,6 +26,9 @@
 #include "analytic/quantity_types.hpp"
 
 namespace lumice::analytic {
+
+class AxisPoseDensity;
+inline constexpr int kPollBandEstimate = 8;  // Axis-density post-sampling work, including twist panels
 
 // The pixel table of section 2.3: per pixel its centre direction, four corner directions in cyclic
 // order (either orientation) and its solid angle (read by the point mass only). World unit
@@ -59,8 +63,8 @@ struct PixelValue {
 struct BandSumOutput {
   bool rank_zero = false;
   // Honesty under a stop: the lattice prefix that actually ran (== n when nothing stopped).
-  // Values over a truncated lattice are partial sums of that prefix — consumers must read
-  // `truncated` and never present them as the full-lattice estimate.
+  // The legacy PoseDensity entry retains partial prefix sums; the AxisPoseDensity entry
+  // never publishes a partial raster, even when the stop came after the lattice finished.
   int completed_samples = 0;
   bool truncated = false;
   std::vector<PixelValue> pixels;
@@ -71,6 +75,9 @@ struct BandSumOutput {
   int point_mass_pixel = -1;  // the first pixel in table order that contains s; -1 if none does
   // The number of kept events (w > 0) of the sample, both ranks.
   int kept_count = 0;
+  bool pinned = false;
+  bool m_converged = false;    // Complete rank zero: lattice mean or met twist doubling criterion.
+  uint32_t density_flags = 0;  // Union of AxisDensityFlag values from evaluated poses.
 };
 
 // Section 4.1: x lies in the spherical quadrilateral of cyclic `corners` (12 doubles) — its dot with
@@ -96,12 +103,18 @@ PointMass RankZeroMass(const std::vector<SampleEvent>& events, int n, const doub
 void PlacePointMass(double m, const double incident[3], const PixelTable& pixels, std::vector<PixelValue>* out,
                     int* point_mass_pixel);
 
-// Layer 2: the whole call. `slots` resolved (2..kMaxFaceCount), `incident` a world unit vector, `n`
+// Layer 2: the whole call. `slots` resolved (1..kMaxFaceCount), `incident` a world unit vector, `n`
 // the lattice size (>= 1), the pixel directions unit. A path with no kept event is not an error: every
 // pixel is 0 (or, for rank 0, m = 0).
 BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots, int slot_count,
                       double refractive_index, const double incident[3], int n, const PixelTable& pixels,
                       const PoseDensity& density, const DiscoveryStop* stop = nullptr);
+
+// Any pinned coordinate refuses this full-dimensional estimator before sampling (no pixels).
+// A stop sets truncated and likewise publishes no pixels or mass, including during twist refinement.
+BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots, int slot_count,
+                      double refractive_index, const double incident[3], int n, const PixelTable& pixels,
+                      const AxisPoseDensity& density, const DiscoveryStop* stop = nullptr);
 
 }  // namespace lumice::analytic
 

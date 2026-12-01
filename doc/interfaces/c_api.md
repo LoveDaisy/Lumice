@@ -46,7 +46,9 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 468        // ABI version, encoded major*100 + minor (v4.68)
+#define LUMICE_API_VERSION 469        // ABI version, encoded major*100 + minor (v4.69)
+// v4.69 adds AnalyzeBandSum / AnalyzeGetBandMap: deterministic literal-path sky brightness,
+// with distinct pinned-law and cancellation outcomes instead of a fabricated raster.
 // v4.68 adds AnalyzeCriticalDefaults / AnalyzePathCriticalPoints / AnalyzeGetCriticalPoints,
 // AnalyzeControlCreate/Cancel/Destroy, and the Family1D/CausticLocus/LinkFiber Controlled variants.
 // Existing symbols and layouts are unchanged; new borrows belong to their frozen result.

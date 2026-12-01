@@ -529,6 +529,45 @@ double AxisZenithPoleRawMoment(const AxisDistribution& d, bool north_pole) {
   return second / total * scale * scale;
 }
 
+std::array<std::vector<double>, 3> AxisPoseDensity::TwistKnots() const {
+  std::array<std::vector<double>, 3> out;
+  const Distribution axes[] = { distribution_.azimuth_dist, distribution_.latitude_dist, distribution_.roll_dist };
+  for (int i = 0; i < 3; ++i) {
+    const auto& d = axes[i];
+    if (Uniform(d)) {
+      continue;
+    }
+    const bool zigzag = d.type == DistributionType::kZigzag;
+    const double extent = d.spread * (zigzag                                 ? 1.0 :
+                                      d.type == DistributionType::kUniform   ? 0.5 :
+                                      d.type == DistributionType::kLaplacian ? 40.0 :
+                                                                               12.0);
+    for (double raw : { d.center - extent, static_cast<double>(d.center), d.center + extent }) {
+      const double x = (zigzag ? std::abs(raw) : raw) * kDeg;
+      out[i].push_back(i == 1 ? Fold(x).latitude : Wrap(x));
+    }
+    if (zigzag) {
+      out[i].push_back(0);  // rectification corner
+    }
+  }
+  return out;
+}
+
+bool AxisPoseDensity::HasPinnedAxis() const {
+  return distribution_.azimuth_dist.type == DistributionType::kNoRandom ||
+         distribution_.latitude_dist.type == DistributionType::kNoRandom ||
+         distribution_.roll_dist.type == DistributionType::kNoRandom;
+}
+
+bool AxisPoseDensity::IsUniform() const {
+  const auto& lat = distribution_.latitude_dist;
+  // Either two complete fold leaves, or one whole pole-to-pole leaf. Both have constant
+  // area-weighted folded latitude density relative to the Haar latitude marginal.
+  return !ReadsAzimuth() && !ReadsRoll() &&
+         (Uniform(lat) || (lat.type == DistributionType::kUniform && lat.spread == 180 &&
+                           std::remainder(static_cast<double>(lat.center), 180.0) == 0));
+}
+
 bool AxisPoseDensity::ReadsAzimuth() const {
   return !Uniform(distribution_.azimuth_dist);
 }
