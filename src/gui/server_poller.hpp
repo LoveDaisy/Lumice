@@ -154,9 +154,9 @@ struct PreviewSnapshot {
   // Analysis Run"). Read off the SAME frame as everything above, materialized only when its
   // snapshot_generation differs from the last one materialized, and otherwise carried forward
   // like `payload` — so the main thread sees one immutable object per new result and dedups on
-  // its generation (AdoptAnalysisPayloadIfNew, analysis_panel.hpp). Identity and echo fields
+  // its generation (AdoptAnalysisSnapshot). Identity and echo fields
   // only — the entries are the main thread's to read, under the symmetry it chooses
-  // (RefreshAnalysisEntries). Null until the first analysis frame; kept across a later render
+  // (presenter::AnalysisList::RefreshEntries). Null until the first analysis frame; kept across a later render
   // commit, whose frames carry no histogram, so the list stays readable while the user re-runs
   // the scene they just edited from it.
   std::shared_ptr<const presenter::AnalysisListPayload> analysis;
@@ -390,7 +390,7 @@ class ServerPoller {
   std::mutex publish_mutex_;
   std::atomic<uint64_t> texture_serial_{ 0 };  // Monotonic texture serial source (producer side)
   uint64_t last_generation_{ 0 };              // Tracks snapshot generation to detect new data
-  // Same role for the analysis result: the generation of the last AnalysisPayload materialized.
+  // Same role for the analysis result: the generation of the last analysis-list payload materialized.
   // Its own cursor, not last_generation_: that one is advanced by the texture path, which an
   // analysis frame never takes (no xyz buffer), and the two must not gate each other.
   uint64_t last_analysis_generation_{ 0 };

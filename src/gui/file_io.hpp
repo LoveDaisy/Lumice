@@ -324,8 +324,7 @@ bool ExportPreviewPng(const std::filesystem::path& path, PreviewRenderer& render
 // Export configuration as JSON (CLI-compatible format)
 bool ExportConfigJson(const std::filesystem::path& path, const std::string& json_str);
 
-// Export the analysis panel's result list as CSV. The text is built by BuildAnalysisResultsCsv
-// (analysis_panel.hpp) — this only puts it on disk, the same two-step shape as ExportConfigJson.
+// Write the presenter's frozen AnalysisList CSV; this function owns only the disk write.
 [[nodiscard]] bool ExportAnalysisResultsCsv(const std::filesystem::path& path, const std::string& csv);
 
 // Write the diagnostics report JSON to `path`. Same on-disk contract as

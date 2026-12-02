@@ -5,8 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
-#include <sstream>
 
 #include "gui/analyze_runtime.hpp"
 #include "gui/app.hpp"
@@ -15,8 +13,11 @@
 #include "gui/panels.hpp"
 #include "gui/panorama_viewport.hpp"
 #include "gui/preview_coordinates.hpp"
+#include "gui/ray_num_domain.hpp"
+#include "gui/raypath_segments.hpp"
 #include "gui/sim_state_rules.hpp"
 #include "gui/theme.hpp"
+#include "gui/tooltip.hpp"
 #include "gui/view_look_at.hpp"
 #include "gui/views/path_inspector.hpp"
 #include "include/lumice_render.h"
@@ -25,6 +26,7 @@
 namespace lumice::gui {
 namespace {
 AnalyzeRuntime g_inspector;
+float g_inspector_scale = 0;
 components::PressCapture g_picture_press;
 
 presenter::AnalysisDocumentValue DocumentValue(const GuiState& state) {
@@ -103,7 +105,8 @@ void DrawDiscoveryControls(GuiState& state) {
   if (Checkbox("Until stopped", &infinite)) {
     list.SetBudget(budget, infinite);
   }
-  if (!infinite && SliderWithInput("Rays (M)", &budget, 0.1f, 1000.0f, "%.1f")) {
+  if (!infinite && SliderWithInput("Rays (M)", &budget, kRayNumMinMillions, kRayNumMaxMillions, kRayNumSliderFmt,
+                                   kRayNumSliderScale)) {
     list.SetBudget(budget, false);
   }
   if (state.analysis_run_in_progress) {
@@ -112,6 +115,7 @@ void DrawDiscoveryControls(GuiState& state) {
 }
 
 void DrawCrystalList(GuiState& state) {
+  const auto pick_source_at_entry = state.pick_link_source;
   const components::Column columns[]{ { "crystal", "Scene crystals" } };
   components::DrawRecords("scene_crystals", { columns, 1 }, {}, [&](components::RowCells& rows) {
     for (int l = 0; l < static_cast<int>(state.layers.size()); ++l) {
@@ -133,6 +137,7 @@ void DrawCrystalList(GuiState& state) {
     }
   });
   ProcessEditRequest(state);
+  ReopenEditorOnPickCompletion(state, pick_source_at_entry);
 }
 
 void DrawAnalysisList(GuiState& state) {
@@ -140,6 +145,11 @@ void DrawAnalysisList(GuiState& state) {
   auto& list = session.list;
   list.RefreshEntries(g_server);
   ImGui::TextUnformatted("AnalysisList");
+  InfoIcon("analysis_measure",
+           "Energy and cumulative shares use the captured result and selected cone rings. "
+           "+/- is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction. "
+           "Inspector opens the selected representative literal path at nominal shape parameters, n=1.31, "
+           "and the captured axis law, not a sum over the P/B/D class or a random shape ensemble.");
   std::uint8_t symmetry = list.Parameters().symmetry;
   const char* labels[]{ "P", "B", "D" };
   for (int bit = 0; bit < 3; ++bit) {
@@ -158,10 +168,9 @@ void DrawAnalysisList(GuiState& state) {
   if (components::DrawCommands("analysis_export", { export_action, 1 })) {
     const auto path = ShowExportCsvDialog();
     if (!path.empty()) {
-      std::ofstream output(path, std::ios::binary);
-      output << list.Csv("current session");
-      session.message = output ? "CSV exported." : "CSV export failed. Check the destination.";
-      if (!output) {
+      const bool exported = ExportAnalysisResultsCsv(path, list.Csv("current session"));
+      session.message = exported ? "CSV exported." : "CSV export failed. Check the destination.";
+      if (!exported) {
         GUI_LOG_WARNING("[Analyze] CSV export failed: {}", path.string());
       }
     }
@@ -173,8 +182,20 @@ void DrawAnalysisList(GuiState& state) {
     ImGui::TextWrapped("No analysis yet. Choose a region and press Run Analyze.");
     return;
   }
-  if (!SceneMatches(state)) {
-    ImGui::TextWrapped("Scene changed since this result. Run Analyze again to refresh it.");
+  const bool captured_point = payload->info.roi_mode == LUMICE_RAYPATH_ROI_CONE;
+  ImGui::Text("Captured: %s | %s", captured_point ? "Point cone" : "Whole sky",
+              SymmetryBitsLabel(payload->entries_symmetry).c_str());
+  const auto& parameters = list.Parameters();
+  bool roi_changed = captured_point != (parameters.region == presenter::AnalysisRegion::kPoint);
+  if (captured_point && parameters.cone_center_valid) {
+    double dot = 0;
+    for (int i = 0; i < 3; ++i) {
+      dot += static_cast<double>(parameters.cone_center[i]) * payload->analyzed_cone_center[i];
+    }
+    roi_changed = roi_changed || dot < 1 - 1e-6;
+  }
+  if (!SceneMatches(state) || roi_changed) {
+    ImGui::TextWrapped("Scene or ROI changed. This table retains the captured result; Run Analyze to refresh it.");
   }
   if (payload->entries_symmetry != list.Parameters().symmetry) {
     ImGui::TextWrapped("Symmetry reread unavailable; the table and CSV retain the last successful reduction.");
@@ -191,15 +212,27 @@ void DrawAnalysisList(GuiState& state) {
     }
     for (size_t step = 0; step < order.size(); ++step) {
       const auto& entry = payload->entries[order[(start + step) % order.size()]];
-      if (std::string(entry.display).find(session.search.data()) != std::string::npos) {
+      if (list.Display().display_energy[order[(start + step) % order.size()]] > 0 &&
+          std::string(entry.display).find(session.search.data()) != std::string::npos) {
         list.Select(std::string(entry.display));
         session.scroll_to = entry.display;
         break;
       }
     }
   }
-  const float footer = ImGui::GetFrameHeight() * 2 + ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y * 4;
-  const float table_h = std::max(UiPx(48), ImGui::GetContentRegionAvail().y - footer);
+  const std::string summary_key = std::to_string(payload->info.snapshot_generation) + ":" +
+                                  std::to_string(payload->entries_symmetry) + ":" + list.Selection().value_or("");
+  if (summary_key != session.summary_key) {
+    session.summary = AnalysisSelectionSummary(state);
+    session.summary_key = summary_key;
+  }
+  const float gap = ImGui::GetStyle().ItemSpacing.y;
+  const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+  const float summary_h = ImGui::CalcTextSize(session.summary.c_str(), nullptr, false, width).y;
+  const float message_h =
+      session.message.empty() ? 0 : ImGui::CalcTextSize(session.message.c_str(), nullptr, false, width).y + gap;
+  const float footer = ImGui::GetFrameHeight() + summary_h + message_h + gap * 2;
+  const float table_h = std::max(1.0f, ImGui::GetContentRegionAvail().y - footer);
   const components::Column columns[]{
     { "path", "Raypath" },
     { "share", "Energy %", ImGuiTableColumnFlags_WidthFixed, 84, 1 },
@@ -212,6 +245,9 @@ void DrawAnalysisList(GuiState& state) {
         for (size_t r = 0; r < display.display_order.size(); ++r) {
           const int i = display.display_order[r];
           const auto& entry = payload->entries[i];
+          if (!(display.display_energy[i] > 0)) {
+            continue;
+          }
           const bool scroll = session.scroll_to && *session.scroll_to == entry.display;
           rows.Row(
               entry.display,
@@ -225,22 +261,22 @@ void DrawAnalysisList(GuiState& state) {
                 row.Text("share", number);
                 std::snprintf(number, sizeof(number), "%.3f", display.display_cumulative_pct[r]);
                 row.Text("sum", number);
-                std::snprintf(number, sizeof(number), "%.3f",
-                              display.display_total > 0 ? entry.error_bound / display.display_total * 100 : 0);
-                row.Text("error", number);
+                row.Text("error", RaypathAnalysisUncertainty(entry).c_str());
               },
               scroll);
         }
-        rows.Row("other", [&](components::RowCells& row) {
-          row.Text("path", "Other (bounded record)");
-          char number[64];
-          std::snprintf(number, sizeof(number), "%.3f", list.OtherPct());
-          row.Text("share", number);
-          row.Text("sum", "100.000");
-        });
+        if (payload->info.other_energy > 0 || payload->info.other_count > 0) {
+          rows.Row("other", [&](components::RowCells& row) {
+            row.Text("path", kRaypathAnalysisOtherRowLabel);
+            char number[64];
+            std::snprintf(number, sizeof(number), "%.3f", list.OtherPct());
+            row.Text("share", number);
+            row.Text("sum", display.display_total > 0 ? "100.000" : "0.000");
+          });
+        }
       });
   session.scroll_to.reset();
-  ImGui::TextWrapped("%s", AnalysisSelectionSummary(state).c_str());
+  ImGui::TextWrapped("%s", session.summary.c_str());
   std::string reason;
   const bool inspectable = AnalysisInspectorInput(state, reason).has_value();
   const auto document = DocumentValue(state);
@@ -288,7 +324,18 @@ void DrawRoi(const LUMICE_AnnotationView& view, const components::CanvasRect& re
     value /= norm;
   }
   const std::array<double, 3> v{ n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0] };
-  const double radius = p.display_radius_deg * 3.141592653589793 / 180;
+  const auto request = g_state.analysis.list.BuildRequest();
+  const auto payload = g_state.analysis.list.Payload();
+  const bool captured_cone =
+      payload && payload->info.roi_mode == LUMICE_RAYPATH_ROI_CONE && payload->info.cone_ring_count > 0;
+  const int count = captured_cone ? payload->info.cone_ring_count : request.cone_ring_count;
+  const double full_radius = captured_cone ? payload->info.cone_radius_rad : request.cone_radius_rad;
+  if (count <= 0) {
+    return;
+  }
+  const int rings =
+      RingsWithinRadius(p.display_radius_deg, static_cast<float>(full_radius * 180 / 3.141592653589793), count);
+  const double radius = full_radius * rings / count;
   std::optional<ImVec2> previous;
   for (int i = 0; i <= 128; ++i) {
     const double angle = i * 2 * 3.141592653589793 / 128;
@@ -344,9 +391,12 @@ void DrawMainPicture(GLFWwindow* window) {
                                g_panorama_vp.anchors);
   const components::CanvasRect rect{ min, { min.x + size.x, min.y + size.y } };
   const bool point = g_state.analysis.list.Parameters().region == presenter::AnalysisRegion::kPoint;
+  const bool explicit_pick = g_state.angular_dist_picker.armed ||
+                             g_state.angular_dist_picker.swallow_drag_until_release || g_bg_pick.active ||
+                             g_bg_pick.swallow_drag_until_release;
   const components::InputRoute routes[]{
-    { "roi", rect, ImGuiMouseButton_Left, 0, point },
-    { "orbit", rect, ImGuiMouseButton_Right, 0, !LensIsFullSky(g_state.renderer.lens_type) },
+    { "roi", rect, ImGuiMouseButton_Left, 0, point && !explicit_pick },
+    { "orbit", rect, ImGuiMouseButton_Right, 0, !explicit_pick && !LensIsFullSky(g_state.renderer.lens_type) },
   };
   const auto event = components::RouteCanvasInput("mc_picture", rect, { { routes, 2 } }, g_picture_press);
   const auto view = PreviewAnnotationView(g_state, gl.vp_w, gl.vp_h);
@@ -376,7 +426,8 @@ void ResetAnalyzeWorkspace(bool revert) {
   } else {
     g_inspector.Reset();
   }
-  g_picture_press = {};
+  g_picture_press.suppressed = g_picture_press.suppressed || !g_picture_press.action.empty();
+  g_picture_press.action.clear();
 }
 
 void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& request) {
@@ -398,6 +449,7 @@ void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& 
   std::copy(request.cone_center, request.cone_center + 3, state.analysis.analyzed_cone_center.begin());
   state.analysis_result.analyzed_scene = GuiState::AnalysisSceneIdentity::From(state);
   state.analysis.message.clear();
+  state.analysis.summary_key.clear();
   state.analysis.scroll_to.reset();
 }
 
@@ -448,8 +500,8 @@ std::optional<presenter::InspectorInput> AnalysisInspectorInput(const GuiState& 
     return LUMICE_AnalyzeDistribution{ distribution.type, distribution.center, distribution.spread };
   };
   input.law = { convert(wire.azimuth), convert(wire.zenith), convert(wire.roll) };
-  float sun[3];
-  AltAzToDir(state.analysis.frozen_sun_altitude, 0, sun);
+  double sun[3];
+  AltAzToDir(static_cast<double>(state.analysis.frozen_sun_altitude), 0.0, sun);
   std::copy(sun, sun + 3, input.sun.begin());
   reason.clear();
   return input;
@@ -467,9 +519,9 @@ std::string AnalysisSelectionSummary(const GuiState& state) {
     return "Path decomposition unavailable (error " + std::to_string(static_cast<int>(error)) + ").";
   }
   char text[192];
-  std::snprintf(text, sizeof(text), "Wedge %.3f deg | slab %s | %s | nominal shape, n=%.3f",
+  std::snprintf(text, sizeof(text), "Wedge %.3f deg | slab %s | %s",
                 decomposition.wedge_angle * 180 / 3.141592653589793, decomposition.slab ? "yes" : "no",
-                presenter::SkeletonName(presenter::RecommendSkeleton(input->law).family), input->refractive_index);
+                presenter::SkeletonName(presenter::RecommendSkeleton(input->law).family));
   return text;
 }
 
@@ -505,7 +557,7 @@ bool ExcludeAnalysisSelection(GuiState& state) {
     filter.sym_b = (value.symmetry & 2) != 0;
     filter.sym_d = (value.symmetry & 4) != 0;
     for (const auto& row : value.rows) {
-      filter.param.emplace_back(row);
+      filter.param.push_back({ row, ParseSummandText(row) });
     }
     filters.push_back(std::move(filter));
   }
@@ -530,6 +582,8 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
   if (!state.analysis.inspector_open) {
     return;
   }
+  ImGui::SetNextWindowSize(ImVec2(UiPx(1100), UiPx(740)),
+                           WindowResizeCondForScale(g_inspector_scale, ImGuiCond_FirstUseEver));
   if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open)) {
     views::DrawPathInspector(g_inspector);
   }
@@ -537,11 +591,14 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
 }
 
 void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
+  CancelPickLinkOnEscape(g_state);
   const float top = UiPx(kTopBarHeight);
   const float content_h = std::max(UiPx(120), height - top - UiPx(kStatusBarHeight));
   const float left_w = std::min(UiPx(300), width * 0.35f);
   const float right_w = std::max(UiPx(1), width - left_w);
-  const float picture_h = content_h * 0.56f;
+  const float list_min = ImGui::GetFrameHeight() * 7 + ImGui::GetTextLineHeight() * 7 + UiPx(36);
+  const float list_h = std::min(content_h - UiPx(140), std::max(content_h * 0.44f, list_min));
+  const float picture_h = content_h - list_h;
   constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
   SetNextPanelGeometry(0, top, left_w, content_h);

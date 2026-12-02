@@ -1896,15 +1896,6 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // would otherwise survive into the next document, with the next click adding a ring to a list
   // the user never aimed at.
   state.angular_dist_picker.armed = false;
-  // A main-picture press names the old interaction, even if a baked Open or Revert keeps a
-  // picture continuously present. Stop its writes without making the held press reusable.
-  using PressOwner = GuiState::AnalyzeWorkspaceSession::PanoramaPressOwner;
-  if (state.workspace.panorama_press_owner != PressOwner::kNone) {
-    state.workspace.panorama_press_owner = PressOwner::kCancelled;
-  }
-  if (state.workspace.map_press_owner != PressOwner::kNone) {
-    state.workspace.map_press_owner = PressOwner::kCancelled;
-  }
   // And the duplicate flash, for the same reason: it names an entry of the document these reasons
   // replace or restore (Revert included — ApplyTo above restores fields, it does not touch session
   // state), so a fade armed by the previous document must not light a card of the new one.

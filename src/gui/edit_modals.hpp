@@ -16,8 +16,8 @@ struct GuiState;
 struct EntryCard;
 struct FilterConfig;
 
-// The filter pool's two write primitives, shared by the edit modal's OK path and the analysis
-// panel's "Exclude this raypath" (analysis_panel.cpp) so a filter reaches the pool one way.
+// The edit modal's filter-pool write primitives. Analyze v2 instead applies the
+// presenter's complete document-value edit, including all linked filter slots.
 //
 // PropagateFilterIdToLinked: after `entry`'s filter_id changed from `old_filter_id` to
 // `new_filter_id`, move every other entry that was linked with it — same crystal_id, same

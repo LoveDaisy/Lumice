@@ -418,7 +418,7 @@ TEST(ViewLookAtNames, TheHorizonSeriesIsNamedRelativeToTheSunAndIsNotAMarker) {
 
 // ---------------------------------------------------------------------------------------------
 // The gate and the bounds the menu borrows from the Az/El sliders. What the panel does with them
-// is a frame-level claim and lives in test/gui/functional/test_view_display_controls.cpp; what is
+// is a separate frame-level claim, not covered by this registry suite; what is
 // asserted here is that the registry actually HAS what the panel reads — in particular a reason
 // string to put in the disabled tooltip, which no gui_test case can see (SetTooltip draws through
 // TextUnformatted, id == 0, invisible to the test engine's item registry).

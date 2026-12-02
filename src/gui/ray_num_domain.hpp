@@ -3,8 +3,8 @@
 
 // The Rays(M) slider's domain: its range, its display format and the scale its slider traverses.
 // One definition for the TWO controls that draw it — the document's sim.ray_num_millions row
-// (field_editor_registry.cpp, rendered by panels.cpp) and the raypath-analysis panel's own
-// session-tier budget (analysis_panel.cpp). The two rows deliberately read different fields under
+// (field_editor_registry.cpp, rendered by panels.cpp) and the Analyze workspace's own
+// session-tier budget (analyze_workspace.cpp). The two rows deliberately read different fields under
 // different enable gates and are not rendered by a shared helper; what they must not do is disagree
 // on what a ray budget can be, and the way to make that structurally impossible is for neither of
 // them to hold a literal.

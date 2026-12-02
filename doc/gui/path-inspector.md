@@ -1,8 +1,9 @@
 # Path Inspector module
 
-The Inspector is an independent Analyze v2 consumer. It is not installed in the
-workspace menu yet. A host owns `gui::AnalyzeRuntime`, calls `Open` with a literal
-path input, and calls `views::DrawPathInspector` inside an ImGui window. Closing a
+The Inspector is an independent Analyze v2 consumer, hosted by the MC discovery
+workspace through its explicit **Inspect Path** action. A host owns
+`gui::AnalyzeRuntime`, calls `Open` with a literal path input, and calls
+`views::DrawPathInspector` inside an ImGui window. Closing a
 window need not destroy the runtime; a document/path replacement calls `Open` or
 `Reset`. No scene fields, dirty bits, analysis-list rows or old panel state are
 owned by this module.

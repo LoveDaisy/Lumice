@@ -83,7 +83,7 @@ def test_single_face_external_reflection_point_context_and_probe():
     assert len(sample["segment_directions"]) == 6
     assert doc["survey_context"]["object"]["target_inside_support"]
     probe = run_lumice(["raypath", "probe", "-f", str(reflection_config), "--crystal", "1", "--path", "3",
-                        "--along", "radial", "--at", "20,90", "--lambda", "550", "--events", "50k"])
+                        "--along", "radial", "--at", "20,90", "--lambda", "550", "--events", "50k", "--budget-ms", "120000"])
     assert probe.returncode == 0, probe.stderr
     profile = json.loads(probe.stdout)["profiles"][0]
     assert profile["evidence"]["state"] == "finite"

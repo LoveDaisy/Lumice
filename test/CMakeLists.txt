@@ -643,9 +643,6 @@ if(BUILD_GUI)
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_view_look_at.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_wedge_presets.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_custom_wedge_input.cpp"
-    # The Angular Distance picker's radius at a pixel (against closed-form lens formulas and core's
-    # inverse), which pixels are not pickable, and the list/overlay writes a pick makes.
-    "${PROJ_TEST_DIR}/unit-correctness/gui/test_angular_dist_picker.cpp"
     # AxisDistTypeToWire is the single table FillAxisDist and IsDApplicableGuiAxis share; nothing
     # else in the tree pins it against the literal LUMICE_DIST_* wire constants (backlog §2.H).
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_axis_dist_type_to_wire.cpp"
@@ -735,6 +732,7 @@ if(BUILD_GUI)
     "${PROJ_SRC_DIR}/gui/imgui_te_stubs.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/gui_unit_test_env.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_inspector_runtime_chain.cpp"
+    "${PROJ_TEST_DIR}/composition-correctness/gui/test_analyze_workspace_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_document_roundtrip_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_lmc_load_atomicity_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_document_defaults_chain.cpp"

@@ -10,8 +10,7 @@
 //
 // The questions that DO need a frame are asked elsewhere and are not restated here: whether the
 // background image actually reaches the shader and the exported pixels is
-// test/gui/functional/test_background_overlay.cpp, whether the "screen too small" warning is drawn
-// is test/gui/functional/test_view_display_controls.cpp, and whether either field survives a
+// test/gui/functional/test_background_overlay.cpp, and whether either field survives a
 // document round trip is composition-correctness/gui/test_document_roundtrip_chain.cpp.
 
 #include <gtest/gtest.h>

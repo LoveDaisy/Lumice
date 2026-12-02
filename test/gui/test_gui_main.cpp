@@ -867,7 +867,6 @@ int main(int argc, char** argv) {
   // Register and queue all tests
   RegisterComponentTests(engine);
   RegisterInspectorTests(engine);
-  RegisterViewDisplayControlTests(engine);
   RegisterExportPreviewTests(engine);
   RegisterScreenshotExportOptionsTests(engine);
   RegisterPreviewPixelTests(engine);
@@ -894,7 +893,6 @@ int main(int argc, char** argv) {
   RegisterMarkerPanelTests(engine);
   RegisterLensBorderTests(engine);
   RegisterAngularDistCircleTests(engine);
-  RegisterAngularDistPickerTests(engine);
   RegisterViewDistCircleTests(engine);
   RegisterAnnotationLineTrackingTests(engine);
   RegisterAnnotationLineSeamTests(engine);

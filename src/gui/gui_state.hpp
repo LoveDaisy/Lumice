@@ -1783,6 +1783,7 @@ struct GuiState {
     std::array<char, 256> search{};
     std::optional<std::string> scroll_to;
     std::string message;
+    std::string summary_key, summary;  // frozen-selection cache, not another query result owner
     bool inspector_open = false;
   };
   RaypathAnalysisSession analysis;
@@ -1829,8 +1830,7 @@ struct GuiState {
   AngularDistPicker angular_dist_picker;
 
   // The scene an analysis result DESCRIBES, as DoAnalyze saw it — the identity the panel's
-  // freshness line compares the live document against each frame (ComputeAnalysisListFreshness,
-  // sim_state_rules.hpp; the one consumer is analysis_panel.cpp's banner). Exactly the fields that
+  // freshness line compares against the live document each frame. Exactly the fields that
   // change which raypaths exist and how much energy each carries: crystals / layers / filters /
   // sun / sim, plus the resim projection of the renderer (sim_resolution_index, the one render
   // field that reaches the simulation). Every T-view field is absent — the analysis is over the
@@ -1871,7 +1871,7 @@ struct GuiState {
   };
   AnalysisResultView analysis_result;
   // DERIVED each frame from analysis.started and the poller's lifecycle observation
-  // (DeriveAnalysisInProgress, analysis_panel.hpp). Gates the top bar's Run / New / Open the
+  // (presenter::AnalysisListInProgress). Gates the top bar's Run / New / Open the
   // same way IsBusy does, and the panel's own Analyze button.
   bool analysis_run_in_progress = false;
   // DERIVED each frame from the poller's session_kind observation (SyncFromPoller): the server's

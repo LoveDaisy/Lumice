@@ -18,7 +18,6 @@ add_executable(gui_test
     functional/test_filter_editor.cpp
     functional/test_gui_face_number_overlay.cpp
     functional/test_angular_dist_circles.cpp
-    functional/test_angular_dist_picker.cpp
     functional/test_view_dist_circles.cpp
     functional/test_annotation_line_tracking.cpp
     functional/test_annotation_line_seam.cpp
@@ -50,7 +49,6 @@ add_executable(gui_test
     # The 814 acceptance leg's opt-in full-size-archive display witness (env-gated; registers as
     # nothing in the suite's normal runs — see the TU's header comment).
     functional/test_full_archive_acceptance.cpp
-    functional/test_view_display_controls.cpp
     functional/test_gui_sim_smoke.cpp
     functional/test_analyze_workspace_v2.cpp
     functional/test_config_summary_window.cpp

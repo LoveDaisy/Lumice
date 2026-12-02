@@ -167,9 +167,9 @@ ImGuiWindow* TopmostRootWindow() {
 // The modal's buffers are re-synced with the pool every frame as a per-field three-way merge
 // (edit_modals.cpp PullBuffersFromPool; doc/gui/gui-state-governance.md §11). The cases below write the
 // pool DIRECTLY from the test coroutine, which runs between frames — the same place in the frame
-// order as the analysis window's Exclude, which runs before RenderEditModals within a frame — so
+// order as the Analyze workspace's Exclude, which runs before RenderEditModals within a frame — so
 // what they drive is the merge itself, not any one writer. The Exclude button's own end-to-end
-// cases live in test_raypath_analysis_panel.cpp.
+// cases live in test_analyze_workspace_v2.cpp.
 
 // The pool filter bound to entry 0, which the cases below seed with SeedOutFilter.
 gui::FilterConfig& EntryFilter() {

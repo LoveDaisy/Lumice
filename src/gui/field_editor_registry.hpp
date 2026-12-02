@@ -50,10 +50,7 @@
 //   2. the renderer invariants in app_panels.cpp (RenderPreviewPanel) run every frame, panel open
 //      or not — this is a popup, not a replacement for the frame. Setting roll and THEN switching
 //      to a full-sky lens does not smuggle the pair through: roll is forced back to 0 on the next
-//      frame, before any Save can see it. Pinned directly (not just by this comment) by
-//      `view_display_controls/which_view_sliders_apply_depends_on_the_lens` in
-//      test/gui/functional/test_view_display_controls.cpp, which sets a non-zero roll under every
-//      entry of kFullSkyLensTypes and asserts the next frame zeroes it. That invariant is also why
+//      frame, before any Save can see it. That invariant is also why
 //      the frame-forced half of population 1 must stay disabled: the same writer would erase the
 //      Settings panel's edit the frame after Save reported it.
 // Point 1 is the rule; point 2 is why a mistake in point 1 still cannot produce the bad state —

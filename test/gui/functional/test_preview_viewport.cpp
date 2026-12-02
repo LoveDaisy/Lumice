@@ -15,8 +15,8 @@
 // own and not the gain law's.
 //
 // Deliberately NOT here, with where each lives instead. The gain law itself is asserted against the
-// projection pipeline in unit-correctness/gui/test_preview_renderer.cpp; which view controls are
-// greyed per lens is functional/test_view_display_controls.cpp; what the preview's pixels look like
+// projection pipeline in unit-correctness/gui/test_preview_renderer.cpp. Per-lens control gating
+// is outside this suite; its former dedicated GUI suite is retired. What the preview's pixels look like
 // is visual/test_preview_pixels.cpp and the committed lens-projection reference group.
 //
 // What a user sees when these break: a view that snaps back to level whenever they let go, a drag

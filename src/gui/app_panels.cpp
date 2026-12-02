@@ -1008,10 +1008,8 @@ void RenderLeftPanel(float window_height) {
 
   // Pick-mode: Esc cancels (read here before any ImGui::Begin so the key event
   // isn't consumed by inner widgets first).
-  bool pick_active_at_entry = g_state.pick_link_source.has_value();
-  if (pick_active_at_entry && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-    g_state.pick_link_source.reset();
-  }
+  CancelPickLinkOnEscape(g_state);
+  const bool pick_active_at_entry = g_state.pick_link_source.has_value();
   // Remember whether pick was active at the start of this frame so we can
   // detect "pick just completed" at the bottom and re-open the modal.
   std::optional<GuiState::EntryRef> pick_source_at_entry =

@@ -15,7 +15,7 @@
 // Deliberately NOT here: the control's placement arithmetic, which is a pure function asserted
 // without a frame in unit-correctness/gui/test_gui_widget_rules.cpp; the tooltip TEXT, which is
 // drawn through ImGui::SetTooltip (TextUnformatted with id 0, invisible to the test engine's item
-// registry — the limit test_view_display_controls.cpp records for its own tooltips), so the gate's
+// registry), so the gate's
 // reason is asserted on the function the tooltip prints; and the idle/hover opacity, a feel value
 // with no ruler, judged on screenshots.
 

@@ -2375,6 +2375,12 @@ PickLinkRowState PickLinkRowStateFor(const GuiState& state, int layer_idx, int e
   return PickLinkRowState::kValidTarget;
 }
 
+void CancelPickLinkOnEscape(GuiState& state) {
+  if (state.pick_link_source && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    state.pick_link_source.reset();
+  }
+}
+
 bool CompletePickLinkAtRow(GuiState& state, int layer_idx, int entry_idx) {
   if (PickLinkRowStateFor(state, layer_idx, entry_idx) != PickLinkRowState::kValidTarget) {
     return false;

@@ -868,7 +868,7 @@ std::string FormatQueryActiveSegment(bool queries_outstanding);
 // their display state — see 345.4 read/write split contract).
 void ToggleCompositePreview(GuiState& state);
 
-// The frame's main-area panels — the Render-mode trio, or the Analyze workspace's four columns,
+// The frame's main-area panels — the Render-mode trio, or the Analyze workspace's discovery panels,
 // by GuiState::workspace. ONE implementation for the app's frame loop (main.cpp) and the gui_test
 // harness's frame loop (test_gui_main.cpp) alike: the panel sequence used to live as two copies,
 // and the workspace branch is exactly the kind of change a second copy silently never sees.
@@ -950,7 +950,7 @@ void RenderTopBar(float window_width);
 void RenderLeftPanel(float window_height);
 void RenderRightPanel(GLFWwindow* window, float window_width, float window_height);
 void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_height);
-// The Analyze workspace's four-column shell (analyze_workspace.cpp): the frame's layout when
+// The Analyze workspace's discovery shell (analyze_workspace.cpp): the frame's layout when
 // GuiState::workspace says Analyze, drawn instead of the three Render-mode panels. Same scene
 // document, same editors — a different arrangement of them. Called only through
 // RenderWorkspacePanels.

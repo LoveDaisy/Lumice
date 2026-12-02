@@ -1,5 +1,8 @@
 # Raypath view：共享相机与冻结结果显示
 
+> **历史设计（Analyze v2 切换后退役）**：本文的旧 GUI 文件、双窗导航和 §6–8「现役」措辞均指 v1 时点，
+> 不再是新工作区/Inspector 的要求；技术取证与被否决方向仍保留。现役边界见 [v2 交互合同](analyze-interaction-contract.md)。
+
 > 状态：**共享相机＋单一全天空冻结结果；2026-11-08 owner 决定移除显式细化整链**。
 > 既往明示压力域成本证据保留在 §10，不能冒充本次拆除后的新测量；最终观感仍由人判断。
 > Raypath view 与主图同源镜头、同交互、双向输入；纯观察只重投影全天空原格，Cancel/Retry 只控制当前全天空计算。
@@ -625,7 +628,7 @@ Fit / Full sky 两只共享预设按钮已退役（2026-11-13 owner 裁定：两
 
 ### 7.5 空间与资源边界
 
-- 沿 [analyze-interaction-contract.md](analyze-interaction-contract.md) §1/§6/§15 的三观察层、D3自由窗及稳定操作/
+- 沿 [archived v1 interaction contract](../archive/analyze-interaction-contract-2026-11-04.md) §1/§6/§15 的三观察层、D3自由窗及稳定操作/
   状态/报告分工，不重做shell。Refine与Retry/Cancel共用Raypath view内的固定质量动作槽，λ、Fit/Full sky、天空点
   与caliber留既有伴读区域；不进入共享顶栏，也不改变其自适应表达（[gui-visual-language.md](gui-visual-language.md) §4.8）。
   状态位始终预留，waiting/partial/覆盖提示不能插新行推挤画布。源选择/标尺/覆盖详细说明在既有信息滚动区，
@@ -637,7 +640,7 @@ Fit / Full sky 两只共享预设按钮已退役（2026-11-13 owner 裁定：两
   资源预算96MiB的口径见§4.9；CPU颜色 staging用完可释放，GL源仅随数据/标尺变，观察不能每帧重上传源。
 - GUI只include其engine capability headers，原map C能力已包含域、frame、原列、质量与寿命，不增ABI、不新增库，
   不从GUI直连analytic。显示投影的现有GLSL/CPU镜像须与主图共源或继续由既有parity闸约束，不复制旧圆盘相机。
-- 显式Pose导航已落地：[analyze-interaction-contract.md](analyze-interaction-contract.md) §7/§8 的Raypath view
+- 显式Pose导航已落地：[archived v1 interaction contract](../archive/analyze-interaction-contract-2026-11-04.md) §7/§8 的Raypath view
   稳定操作区Pose & trace按钮与主窗Selection头部的两只命名按钮（§16.3 as-built），打开同一个窗口；设点/点类不自动开Pose窗，绘图前置不阻断开窗。
   本设计沿用这些入口，不新增入口、不代签导航可发现性或用户上手验收。
 

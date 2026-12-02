@@ -2,6 +2,8 @@
 
 # Raypath Analysis
 
+> **Historical GUI v1 guide.** The layout, automatic class overview and two inspection windows below are retired, not current GUI instructions. Analyze v2 keeps MC discovery, ROI and AnalysisList with one explicit Inspect Path entry into a shared-cursor Inspector. See the [current interaction contract](../gui/analyze-interaction-contract.md) and [Inspector module](../gui/path-inspector.md). CLI/old C API material is not retired by this GUI cutover.
+
 The Raypath Analysis window answers "which raypaths make the light in this region of the sky, and how much does each contribute". Unlike the main preview, it does not render a picture — it runs a dedicated, non-rendering pass that groups every outgoing ray by its full raypath and reports each group's share of the total energy.
 
 > **The document must have shown a picture once; it need not match.** Analyze submits the document as it is on the panels — the same scene a Run would render — so it works on a freshly opened `.lmc` that carries its rendered picture, and on a document you have edited since the last run (the picture on screen is then of the previous configuration, and a line under the button says so; the list always describes the configured scene). What it does not do is analyse a scene you have never seen rendered: on a new document, a JSON import, or an `.lmc` saved without its picture, Analyze and the **Point** region choice stay disabled — with a tooltip saying to press Run once — until the first Run. Apart from that, the only thing that keeps the button disabled is a run in progress.

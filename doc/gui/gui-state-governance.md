@@ -1,5 +1,9 @@
 # 设计：GUI 状态治理（染色 / 仿真前端状态的统一转换模型）
 
+> **Analyze v2 适用边界**：旧 Raypath view/Pose & trace、survey 会话、旧面板字段与旧 GUI 测试的实例是历史记录，
+> 不再陈述当前 Analyze 实现。§10 的旧 Analysis 字段表不要求兼容保留；通用 field→tier、文档转换与副本合并规则继续有效。
+> 当前工作区/Inspector 所有权见 [v2 交互合同](analyze-interaction-contract.md)。
+
 > 状态：**设计推理 + as-built 治理记录**（2026-07-11 起持续回写）。§1–§7 保留实施前诊断、目标模型与拆解理由；其中 A–D 已落地修复，不得按“当前 bug”读取。§8–§12 记录当前用户默认值、Scene 双投影、面板派生态、视图副本重同步与 UI scale 机制。改动 GUI 状态转换 / 染色 display 通道 / 文档切换重置 / 仿真生命周期显示联动前先读。
 > 关联：`doc/gui/gui-preview-lifecycle-architecture.md`（epoch / 四时钟 / I1–I7，本文的 sim 生命周期地基）、`doc/gui/gui-custom-spectrum-and-raypath-color.md` §4.0（re-sim vs display-time 分流铁律，本文形式化的对象）。
 

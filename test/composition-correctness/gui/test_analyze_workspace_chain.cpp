@@ -1,0 +1,556 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "gui/analyze_runtime.hpp"
+#include "gui/analyze_workspace.hpp"
+#include "gui/file_io.hpp"
+#include "gui/gui_state.hpp"
+#include "gui/raypath_segments.hpp"
+#include "include/lumice_scene.h"
+
+namespace {
+namespace gui = lumice::gui;
+namespace pres = lumice::presenter;
+constexpr double kPi = 3.14159265358979323846;
+
+LUMICE_RaypathHistogramEntry PathRow(const char* label = "C0:3-5", int core = 0,
+                                     std::initializer_list<int> faces = { 3, 5 }) {
+  LUMICE_RaypathHistogramEntry row{};
+  std::snprintf(row.display, sizeof(row.display), "%s", label);
+  row.chain_len = 1;
+  row.chain[0].crystal_id = core;
+  row.chain[0].segment_len = static_cast<int>(faces.size());
+  std::copy(faces.begin(), faces.end(), row.chain[0].segment);
+  row.energy = 60;
+  row.count = 100;
+  row.error_bound = 5;
+  return row;
+}
+
+std::shared_ptr<pres::AnalysisListPayload> Result(std::vector<LUMICE_RaypathHistogramEntry> rows = { PathRow() },
+                                                  unsigned long long generation = 12) {
+  auto payload = std::make_shared<pres::AnalysisListPayload>();
+  payload->info.present = 1;
+  payload->info.roi_mode = LUMICE_RAYPATH_ROI_FULL_SKY;
+  payload->info.snapshot_generation = generation;
+  payload->info.entry_count = static_cast<int>(rows.size());
+  payload->entries_symmetry = 7;
+  payload->entries = std::move(rows);
+  return payload;
+}
+
+// First-reference ids intentionally disagree with pool ids, and a pool crystal is
+// unused. Both frozen inspection and the document write must traverse this map.
+gui::GuiState Scene() {
+  gui::GuiState state;
+  gui::CrystalConfig unused;
+  unused.name = "Unreferenced";
+  unused.height = 9;
+  gui::CrystalConfig column;
+  column.name = "Second referenced";
+  column.height = 2.5f;
+  gui::CrystalConfig plate;
+  plate.name = "First referenced";
+  plate.height = { gui::ShapeDistType::kGauss, 0.35f, 0.08f };
+  plate.azimuth = { gui::AxisDistType::kUniform, 15, 360 };
+  plate.zenith = { gui::AxisDistType::kGauss, 0, 0 };
+  plate.roll = { gui::AxisDistType::kUniform, -10, 360 };
+  plate.axis_preset = gui::AxisPreset::kPlate;
+  for (int i = 0; i < 6; ++i) {
+    plate.face_distance[i] = { gui::ShapeDistType::kGauss, 1.0f + i * 0.02f, 0.05f };
+  }
+  state.crystals = { unused, column, plate };
+  state.layers = { gui::Layer{ 0.2f, { gui::EntryCard{ 2 }, gui::EntryCard{ 1 } } },
+                   gui::Layer{ 0, { gui::EntryCard{ 2 } } } };
+  state.sun.altitude = 23;
+  state.filters.clear();
+  return state;
+}
+
+bool Capture(gui::GuiState& state, const std::shared_ptr<const pres::AnalysisListPayload>& payload = Result()) {
+  gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest());
+  state.analysis.started = false;
+  return gui::AdoptAnalysisSnapshot(state, payload) && state.analysis.list.ApplyRead(state.analysis.list.Payload());
+}
+
+gui::FilterConfig Filter(const char* name, int action, std::initializer_list<const char*> rows) {
+  gui::FilterConfig filter;
+  filter.name = name;
+  filter.action = action;
+  for (const auto* row : rows) {
+    filter.param.push_back({ row, gui::ParseSummandText(row) });
+  }
+  return filter;
+}
+
+std::string ExportedJson(const gui::GuiState& state) {
+  const auto scene = gui::BuildScene(state, gui::SceneIntent::kJsonExport);
+  if (!scene) {
+    return {};
+  }
+  size_t required = 0;
+  if (LUMICE_SceneToJson(scene.get(), nullptr, 0, &required) != LUMICE_OK || required == 0) {
+    return {};
+  }
+  std::vector<char> buffer(required + 1);
+  if (LUMICE_SceneToJson(scene.get(), buffer.data(), buffer.size(), &required) != LUMICE_OK) {
+    return {};
+  }
+  return buffer.data();
+}
+
+double CsvMetadataNumber(const std::string& csv, const std::string& key) {
+  const std::string prefix = "# " + key + ": ";
+  const auto position = csv.find(prefix);
+  EXPECT_NE(position, std::string::npos);
+  return position == std::string::npos ? std::numeric_limits<double>::quiet_NaN() :
+                                         std::stod(csv.substr(position + prefix.size()));
+}
+
+class AnalyzeWorkspaceChain : public ::testing::Test {
+ protected:
+  void TearDown() override { gui::ResetAnalyzeWorkspace(false); }
+};
+
+TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeNotLivePoolSlot) {
+  auto state = Scene();
+  const auto nominal = state.crystals[2];
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_EQ(state.analysis.frozen_core_to_pool.at(0), 2);
+  ASSERT_EQ(state.analysis.frozen_core_to_pool.at(1), 1);
+  EXPECT_EQ(state.analysis.frozen_core_to_pool.size(), 2u);
+
+  // Mutating/replacing the document after a result must not silently inspect
+  // a different crystal with the same current slot number.
+  state.crystals = { gui::CrystalConfig{} };
+  state.layers = { gui::Layer{ 0, { gui::EntryCard{ 0 } } } };
+  state.sun.altitude = -45;
+  std::string reason = "old refusal";
+  const auto input = gui::AnalysisInspectorInput(state, reason);
+  ASSERT_TRUE(input) << reason;
+  EXPECT_TRUE(reason.empty());
+  EXPECT_EQ(input->faces, std::vector<int>({ 3, 5 }));
+  EXPECT_EQ(input->shape.kind, 0);
+  EXPECT_DOUBLE_EQ(input->shape.height, static_cast<double>(nominal.height.center));
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_DOUBLE_EQ(input->shape.face_distance[i], static_cast<double>(nominal.face_distance[i].center));
+  }
+  EXPECT_EQ(input->law.azimuth.type, LUMICE_DIST_UNIFORM);
+  EXPECT_DOUBLE_EQ(input->law.azimuth.center, 15);
+  EXPECT_DOUBLE_EQ(input->law.azimuth.spread, 360);
+  EXPECT_EQ(input->law.latitude.type, LUMICE_DIST_GAUSS);
+  EXPECT_DOUBLE_EQ(input->law.latitude.center, 0);
+  EXPECT_DOUBLE_EQ(input->law.latitude.spread, 0);
+  EXPECT_DOUBLE_EQ(input->law.roll.center, -10);
+  EXPECT_DOUBLE_EQ(input->law.roll.spread, 360);
+  EXPECT_NEAR(input->sun[0], -std::cos(23 * kPi / 180), 1e-14);
+  EXPECT_NEAR(input->sun[1], 0, 1e-14);
+  EXPECT_NEAR(input->sun[2], -std::sin(23 * kPi / 180), 1e-14);
+  EXPECT_DOUBLE_EQ(input->refractive_index, 1.31);
+  EXPECT_TRUE(input->wavelength_indices.empty());
+}
+
+TEST_F(AnalyzeWorkspaceChain, PyramidHandoffKeepsBothWedgesAndTheActualAxisLaw) {
+  auto state = Scene();
+  auto& pyramid = state.crystals[2];
+  pyramid.type = gui::CrystalType::kPyramid;
+  pyramid.height = 8;  // not the pyramid's prism height
+  pyramid.prism_h = { gui::ShapeDistType::kGauss, 0.7f, 0.1f };
+  pyramid.upper_h = 0.22f;
+  pyramid.lower_h = 0.31f;
+  pyramid.upper_alpha = 28;
+  pyramid.lower_alpha = 35;
+  pyramid.azimuth = { gui::AxisDistType::kGauss, 18, 4 };
+  pyramid.zenith = { gui::AxisDistType::kGauss, 82, 2 };
+  pyramid.roll = { gui::AxisDistType::kGauss, -7, 3 };
+  const auto expected = pyramid;
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  state.crystals[2] = gui::CrystalConfig{};
+  std::string reason;
+  const auto input = gui::AnalysisInspectorInput(state, reason);
+  ASSERT_TRUE(input) << reason;
+  EXPECT_EQ(input->shape.kind, 1);
+  EXPECT_DOUBLE_EQ(input->shape.height, static_cast<double>(expected.prism_h.center));
+  EXPECT_DOUBLE_EQ(input->shape.upper_h, static_cast<double>(expected.upper_h.center));
+  EXPECT_DOUBLE_EQ(input->shape.lower_h, static_cast<double>(expected.lower_h.center));
+  EXPECT_DOUBLE_EQ(input->shape.upper_wedge_deg, 28);
+  EXPECT_DOUBLE_EQ(input->shape.lower_wedge_deg, 35);
+  EXPECT_DOUBLE_EQ(input->law.azimuth.center, 18);
+  EXPECT_DOUBLE_EQ(input->law.azimuth.spread, 4);
+  EXPECT_DOUBLE_EQ(input->law.latitude.center, 82);
+  EXPECT_DOUBLE_EQ(input->law.latitude.spread, 2);
+  EXPECT_DOUBLE_EQ(input->law.roll.center, -7);
+  EXPECT_DOUBLE_EQ(input->law.roll.spread, 3);
+  EXPECT_FALSE(state.analysis.inspector_open);
+}
+
+TEST_F(AnalyzeWorkspaceChain, InvalidCaptureMappingRefusesRatherThanFallingBackToCurrentCrystal) {
+  auto state = Scene();
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  std::string reason;
+  state.analysis.frozen_core_to_pool.erase(0);
+  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
+  EXPECT_NE(reason.find("captured crystal"), std::string::npos);
+  EXPECT_FALSE(gui::OpenAnalysisInspector(state));
+  EXPECT_FALSE(state.analysis.inspector_open);
+  const auto revision = gui::WorkspaceInspector().Revision();
+  state.analysis.frozen_core_to_pool[0] = -1;
+  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
+  state.analysis.frozen_core_to_pool[0] = 99;
+  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
+  EXPECT_FALSE(gui::OpenAnalysisInspector(state));
+  EXPECT_EQ(gui::WorkspaceInspector().Revision(), revision);
+  EXPECT_TRUE(state.filters.empty());
+}
+
+TEST_F(AnalyzeWorkspaceChain, ChainIdentityKeepsEveryLayerButNeitherActionPretendsItIsOnePath) {
+  auto state = Scene();
+  auto row = PathRow("C0:3-5 -> C1:1-2");
+  row.chain_len = 2;
+  row.chain[1] = PathRow("unused", 1, { 1, 2 }).chain[0];
+  ASSERT_TRUE(Capture(state, Result({ row })));
+  state.analysis.list.Select(row.display);
+  const auto chain = state.analysis.list.SelectedChain();
+  ASSERT_TRUE(chain);
+  ASSERT_EQ(chain->chain.size(), 2u);
+  EXPECT_EQ(chain->chain[0].crystal_id, 0);
+  EXPECT_EQ(chain->chain[0].faces, std::vector<int>({ 3, 5 }));
+  EXPECT_EQ(chain->chain[1].crystal_id, 1);
+  EXPECT_EQ(chain->chain[1].faces, std::vector<int>({ 1, 2 }));
+  std::string reason;
+  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
+  EXPECT_NE(reason.find("multiple-scattering"), std::string::npos);
+  const auto layers = state.layers;
+  EXPECT_FALSE(gui::ExcludeAnalysisSelection(state));
+  EXPECT_FALSE(gui::OpenAnalysisInspector(state));
+  EXPECT_EQ(state.layers, layers);
+  EXPECT_TRUE(state.filters.empty());
+  EXPECT_FALSE(state.analysis.inspector_open);
+}
+
+TEST_F(AnalyzeWorkspaceChain, CaptureResetsOldResultButRetainsExplicitDiscoveryParametersAndCenter) {
+  auto state = Scene();
+  ASSERT_TRUE(Capture(state));
+  auto& list = state.analysis.list;
+  list.Select("C0:3-5");
+  list.SetRegion(pres::AnalysisRegion::kPoint);
+  list.SetConeCenter({ 0.5f, 0.5f, -0.70710677f }, true);
+  list.SetDisplayRadius(3.5f);
+  list.SetReadSymmetry(5);
+  list.SetBudget(0.375f, false);
+  const auto request = list.BuildRequest();
+  state.analysis.message = "old write result";
+  state.analysis.scroll_to = "C0:3-5";
+  gui::CaptureAnalysisScene(state, request);
+  EXPECT_TRUE(state.analysis.started);
+  EXPECT_FALSE(list.Payload());
+  EXPECT_FALSE(list.Selection());
+  EXPECT_TRUE(state.analysis.message.empty());
+  EXPECT_FALSE(state.analysis.scroll_to);
+  EXPECT_EQ(list.Parameters().region, pres::AnalysisRegion::kPoint);
+  EXPECT_TRUE(list.Parameters().cone_center_valid);
+  EXPECT_EQ(list.Parameters().cone_center, (std::array<float, 3>{ 0.5f, 0.5f, -0.70710677f }));
+  EXPECT_FLOAT_EQ(list.Parameters().display_radius_deg, 3.5f);
+  EXPECT_EQ(list.Parameters().symmetry, 5);
+  EXPECT_FLOAT_EQ(list.Parameters().ray_num_millions, 0.375f);
+  EXPECT_EQ(request.ray_num, 375000);
+  EXPECT_EQ(request.cone_ring_count, 30);
+  EXPECT_NEAR(request.cone_radius_rad, 15 * kPi / 180, 1e-7);
+
+  auto payload = Result();
+  payload->entries_symmetry = 5;
+  payload->analyzed_cone_center = { 1, 0, 0 };  // frame-side value is not authoritative
+  ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, payload));
+  ASSERT_TRUE(list.Payload());
+  EXPECT_NE(list.Payload().get(), payload.get());
+  EXPECT_EQ(list.Payload()->analyzed_cone_center, state.analysis.analyzed_cone_center);
+  list.SetConeCenter({ 0, 1, 0 }, true);
+  EXPECT_EQ(list.Payload()->analyzed_cone_center, (std::array<float, 3>{ 0.5f, 0.5f, -0.70710677f }));
+  const auto held = list.Payload();
+  EXPECT_FALSE(gui::AdoptAnalysisSnapshot(state, nullptr));
+  EXPECT_FALSE(gui::AdoptAnalysisSnapshot(state, payload));
+  EXPECT_EQ(list.Payload(), held);
+}
+
+TEST_F(AnalyzeWorkspaceChain, InspectCommandOwnsTheHandshakeNotSelectionOrSummaryEvaluation) {
+  auto state = Scene();
+  // A symmetric C01 scene gives the compact algebra summary a nonrandom oracle.
+  for (auto& distance : state.crystals[2].face_distance) {
+    distance = 1;
+  }
+  ASSERT_TRUE(Capture(state));
+  const auto initial = gui::WorkspaceInspector().Revision();
+  state.analysis.list.Select("C0:3-5");
+  const auto summary = gui::AnalysisSelectionSummary(state);
+  EXPECT_NE(summary.find("Wedge 60.000 deg"), std::string::npos);
+  EXPECT_NE(summary.find("slab no"), std::string::npos);
+  EXPECT_FALSE(state.analysis.inspector_open);
+  EXPECT_FALSE(gui::WorkspaceInspector().Busy());
+  EXPECT_EQ(gui::WorkspaceInspector().Revision(), initial);
+  ASSERT_TRUE(gui::OpenAnalysisInspector(state));
+  EXPECT_TRUE(state.analysis.inspector_open);
+  EXPECT_TRUE(gui::WorkspaceInspector().Busy());  // pending, before any worker pump
+  EXPECT_GT(gui::WorkspaceInspector().Revision(), initial);
+  EXPECT_EQ(gui::WorkspaceInspector().Input().faces, std::vector<int>({ 3, 5 }));
+  const auto opened = gui::WorkspaceInspector().Revision();
+  state.analysis.list.Select("nonexistent row");
+  EXPECT_FALSE(gui::OpenAnalysisInspector(state));
+  EXPECT_EQ(gui::WorkspaceInspector().Revision(), opened);
+  EXPECT_EQ(gui::WorkspaceInspector().Input().faces, std::vector<int>({ 3, 5 }));
+  EXPECT_NE(state.analysis.message.find("Select a raypath"), std::string::npos);
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExcludeTouchesAllReferencesToMappedCrystalAndProducesParsedSerializableRows) {
+  auto state = Scene();
+  state.layers[0].entries[0].proportion = 17;
+  state.layers[1].entries[0].enabled = false;
+  const auto crystals = state.crystals;
+  const auto sun = state.sun.altitude;
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  state.dirty = false;
+  state.committed_epoch = 9;
+  state.display_epoch_floor = 2;
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  ASSERT_EQ(state.filters.size(), 1u);
+  EXPECT_EQ(state.filters[0].action, 1);
+  EXPECT_FALSE(state.filters[0].param.empty());
+  for (const auto& row : state.filters[0].param) {
+    EXPECT_FALSE(row.text.empty());
+    EXPECT_FALSE(row.factors.empty()) << row.text;
+  }
+  EXPECT_EQ(state.layers[0].entries[0].filter_id, 0);
+  EXPECT_EQ(state.layers[1].entries[0].filter_id, 0);
+  EXPECT_FALSE(state.layers[0].entries[1].filter_id);
+  EXPECT_FLOAT_EQ(state.layers[0].entries[0].proportion, 17);
+  EXPECT_FALSE(state.layers[1].entries[0].enabled);
+  EXPECT_FLOAT_EQ(state.layers[0].probability, 0.2f);
+  EXPECT_EQ(state.crystals, crystals);
+  EXPECT_EQ(state.sun.altitude, sun);
+  EXPECT_TRUE(state.dirty);
+  EXPECT_EQ(state.display_epoch_floor, 9u);
+  EXPECT_NE(state.analysis.message.find("Run Analyze again"), std::string::npos);
+  // A text-only row with an empty parse cache looks correct in the editor but
+  // disappears when the same document crosses the real scene builder.
+  const auto json = ExportedJson(state);
+  ASSERT_FALSE(json.empty());
+  EXPECT_NE(json.find("filter_out"), std::string::npos);
+  EXPECT_NE(json.find("raypath"), std::string::npos);
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExcludeAppendsToExistingOutAndCreatesOneSharedOutForUnfilteredReferences) {
+  auto state = Scene();
+  state.filters = { Filter("Existing out", 1, { "1-2", "entry:1 & len:2" }), Filter("Unrelated in", 0, { "3-7" }) };
+  state.filters[0].sym_p = false;
+  state.filters[0].sym_b = true;
+  state.filters[0].sym_d = false;
+  state.layers[0].entries[0].filter_id = 0;
+  state.layers[0].entries[1].filter_id = 1;
+  const auto unrelated = state.filters[1];
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  ASSERT_EQ(state.filters.size(), 3u);
+  EXPECT_EQ(state.filters[1], unrelated);
+  EXPECT_EQ(state.filters[0].name, "Existing out");
+  EXPECT_FALSE(state.filters[0].sym_p);
+  EXPECT_TRUE(state.filters[0].sym_b);
+  EXPECT_FALSE(state.filters[0].sym_d);
+  ASSERT_EQ(state.filters[0].param.size(), 3u);
+  EXPECT_EQ(state.filters[0].param[0].text, "1-2");
+  EXPECT_EQ(state.filters[0].param[1].text, "entry:1 & len:2");
+  EXPECT_EQ(state.filters[0].param[2].text, "3-5");
+  EXPECT_FALSE(state.filters[0].param[2].factors.empty());
+  EXPECT_EQ(state.layers[0].entries[0].filter_id, 0);
+  EXPECT_EQ(state.layers[0].entries[1].filter_id, 1);
+  EXPECT_EQ(state.layers[1].entries[0].filter_id, 2);
+  EXPECT_EQ(state.filters[2].action, 1);
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExistingOutExclusionIsIdempotentAndDoesNotDirtyAnUnchangedDocument) {
+  auto state = Scene();
+  state.filters = { Filter("Already excluded", 1, { "3-5", "1-2" }) };
+  state.layers[0].entries[0].filter_id = 0;
+  state.layers[1].entries[0].filter_id = 0;
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  const auto filters = state.filters;
+  const auto layers = state.layers;
+  state.dirty = false;
+  state.committed_epoch = 8;
+  state.display_epoch_floor = 2;
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  EXPECT_EQ(state.filters, filters);
+  EXPECT_EQ(state.layers, layers);
+  EXPECT_FALSE(state.dirty);
+  EXPECT_EQ(state.display_epoch_floor, 2u);
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  EXPECT_EQ(state.filters, filters);
+  EXPECT_FALSE(state.dirty);
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExcludeRefusalDoesNotPartiallyWriteAnInFilteredOrChangedScene) {
+  auto state = Scene();
+  state.filters = { Filter("Keep path", 0, { "1-2" }) };
+  state.layers[1].entries[0].filter_id = 0;
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  const auto filters = state.filters;
+  const auto layers = state.layers;
+  state.dirty = false;
+  EXPECT_FALSE(gui::ExcludeAnalysisSelection(state));
+  EXPECT_NE(state.analysis.message.find("In filter"), std::string::npos);
+  EXPECT_EQ(state.filters, filters);
+  EXPECT_EQ(state.layers, layers);
+  EXPECT_FALSE(state.dirty);
+
+  state.filters[0].action = 1;
+  // Removing the In obstacle still cannot authorize writing into a scene that
+  // differs from the one that produced this histogram.
+  const auto edited = state.filters;
+  EXPECT_FALSE(gui::ExcludeAnalysisSelection(state));
+  EXPECT_NE(state.analysis.message.find("scene changed"), std::string::npos);
+  EXPECT_EQ(state.filters, edited);
+  EXPECT_EQ(state.layers, layers);
+  EXPECT_FALSE(state.dirty);
+}
+
+TEST_F(AnalyzeWorkspaceChain, ViewEditsDoNotMakeTheMeasuredDocumentStaleButPhysicalEditsDo) {
+  auto state = Scene();
+  ASSERT_TRUE(Capture(state));
+  ASSERT_TRUE(state.analysis_result.analyzed_scene);
+  const auto& measured = *state.analysis_result.analyzed_scene;
+  state.renderer.fov = 72;
+  state.renderer.elevation = 15;
+  state.renderer.azimuth = 38;
+  state.analysis.list.SetReadSymmetry(0);
+  state.analysis.list.SetRegion(pres::AnalysisRegion::kPoint);
+  state.analysis.list.SetConeCenter({ 0, 1, 0 }, true);
+  state.analysis.list.SetDisplayRadius(1.5f);
+  EXPECT_TRUE(measured.Matches(state));
+  state.sun.altitude += 1;
+  EXPECT_FALSE(measured.Matches(state));
+  state.sun.altitude -= 1;
+  EXPECT_TRUE(measured.Matches(state));
+  state.layers[0].entries[0].proportion += 1;
+  EXPECT_FALSE(measured.Matches(state));
+  state.layers[0].entries[0].proportion -= 1;
+  EXPECT_TRUE(measured.Matches(state));
+  state.crystals[2].height.center += 0.1f;
+  EXPECT_FALSE(measured.Matches(state));
+}
+
+TEST_F(AnalyzeWorkspaceChain, CsvAccountsForTheBoundedOtherBucketAndBothKindsOfUncertainty) {
+  auto state = Scene();
+  auto high = PathRow("C0:3-5");
+  auto low = PathRow("C1:1-2", 1, { 1, 2 });
+  low.energy = 30;
+  low.count = 25;
+  low.error_bound = 0;
+  auto payload = Result({ low, high });
+  payload->info.other_energy = 10;
+  payload->info.other_count = 7;
+  payload->info.truncated_chain_count = 4;
+  ASSERT_TRUE(Capture(state, payload));
+  const auto& list = state.analysis.list;
+  EXPECT_DOUBLE_EQ(list.Display().display_total, 100);
+  EXPECT_EQ(list.Display().display_order, std::vector<int>({ 1, 0 }));
+  EXPECT_EQ(list.Display().display_cumulative_pct, std::vector<double>({ 60, 90 }));
+  EXPECT_DOUBLE_EQ(list.OtherPct(), 10);
+  const std::string csv = list.Csv("test-export");
+  EXPECT_NE(csv.find("# exported_at: test-export\n"), std::string::npos);
+  EXPECT_NE(csv.find("# region: whole sky\n"), std::string::npos);
+  EXPECT_NE(csv.find("# symmetry: P|B|D\n"), std::string::npos);
+  EXPECT_NE(csv.find("# total_rays: 132\n"), std::string::npos);
+  EXPECT_NE(csv.find("# total_energy: 100\n"), std::string::npos);
+  EXPECT_NE(csv.find("# record_full_hits: 4\n"), std::string::npos);
+  EXPECT_NE(csv.find("Raypath,Energy,Cumulative %,+/-\n"), std::string::npos);
+  EXPECT_NE(csv.find("C0:3-5,60.0000,60.0000,10.00 (-8.33)\n"), std::string::npos);
+  EXPECT_NE(csv.find("C1:1-2,30.0000,90.0000,20.00\n"), std::string::npos);
+  EXPECT_NE(csv.find("other (not recorded),10.0000,100.0000,-\n"), std::string::npos);
+  EXPECT_LT(csv.find("C0:3-5,"), csv.find("C1:1-2,"));
+  EXPECT_FALSE(state.analysis.list.SelectedChain());
+  EXPECT_FALSE(state.analysis.inspector_open);
+}
+
+TEST_F(AnalyzeWorkspaceChain, ConeProjectionCsvUsesCapturedCenterAndRecordedRingsNotTheLivePick) {
+  auto state = Scene();
+  auto first = PathRow("C0:3-5");
+  auto second = PathRow("C0:3-7", 0, { 3, 7 });
+  first.ring_count = second.ring_count = 30;
+  first.energy = 60;
+  second.energy = 80;
+  first.ring_energy[0] = 20;
+  first.ring_energy[8] = 40;
+  second.ring_energy[0] = 5;
+  second.ring_energy[8] = 75;
+  auto payload = Result({ first, second });
+  payload->info.roi_mode = LUMICE_RAYPATH_ROI_CONE;
+  payload->info.cone_ring_count = 30;
+  payload->info.cone_radius_rad = static_cast<float>(15 * kPi / 180);
+  payload->info.other_energy = 5;
+  payload->info.other_count = 3;
+  auto& list = state.analysis.list;
+  list.SetRegion(pres::AnalysisRegion::kPoint);
+  list.SetConeCenter({ -1, 0, 0 }, true);
+  list.SetDisplayRadius(0.5f);
+  ASSERT_TRUE(Capture(state, payload));
+  const auto held = list.Payload();
+  EXPECT_DOUBLE_EQ(list.Display().display_total, 30);
+  EXPECT_EQ(list.Display().display_order.front(), 0);
+  auto narrow = list.Csv("cone");
+  EXPECT_DOUBLE_EQ(CsvMetadataNumber(narrow, "cone_centre_altitude_deg"), 0);
+  EXPECT_DOUBLE_EQ(CsvMetadataNumber(narrow, "cone_centre_azimuth_deg"), 0);
+  EXPECT_NE(narrow.find("# cone_rings_summed: 1 / 30"), std::string::npos);
+  EXPECT_NE(narrow.find("C0:3-5,66.6667,66.6667,"), std::string::npos);
+  list.SetConeCenter({ 0, -1, 0 }, true);
+  list.SetDisplayRadius(15);
+  const auto wide = list.Csv("cone");
+  EXPECT_DOUBLE_EQ(CsvMetadataNumber(wide, "cone_centre_azimuth_deg"), 0);
+  EXPECT_NE(wide.find("# cone_rings_summed: 30 / 30"), std::string::npos);
+  EXPECT_DOUBLE_EQ(list.Display().display_total, 145);
+  EXPECT_EQ(list.Display().display_order.front(), 1);
+  EXPECT_EQ(list.Payload(), held);
+  EXPECT_FALSE(state.analysis.started);
+  EXPECT_FALSE(state.analysis.inspector_open);
+}
+
+TEST_F(AnalyzeWorkspaceChain, SameGenerationRereadPreservesLiteralSelectionButNewGenerationWithdrawsIt) {
+  auto state = Scene();
+  ASSERT_TRUE(Capture(state));
+  auto& list = state.analysis.list;
+  list.Select("C0:3-5");
+  auto reread = Result();
+  reread->entries_symmetry = 0;
+  list.SetReadSymmetry(0);
+  ASSERT_TRUE(list.ApplyRead(reread));
+  ASSERT_TRUE(list.SelectedChain());
+  EXPECT_EQ(list.SelectedChain()->symmetry, 0);
+  EXPECT_EQ(list.SelectedChain()->chain[0].faces, std::vector<int>({ 3, 5 }));
+  auto without_selected = Result({ PathRow("C0:3-7", 0, { 3, 7 }) });
+  without_selected->entries_symmetry = 0;
+  ASSERT_TRUE(list.ApplyRead(without_selected));
+  EXPECT_TRUE(list.Selection());
+  EXPECT_FALSE(list.SelectedEntry());
+  std::string reason;
+  EXPECT_FALSE(gui::AnalysisInspectorInput(state, reason));
+  EXPECT_FALSE(gui::OpenAnalysisInspector(state));
+  ASSERT_TRUE(gui::AdoptAnalysisSnapshot(state, Result({}, 13)));
+  EXPECT_FALSE(list.Selection());
+  EXPECT_FALSE(list.SelectedChain());
+  EXPECT_TRUE(list.Payload()->entries.empty());
+  EXPECT_FALSE(gui::ExcludeAnalysisSelection(state));
+  EXPECT_TRUE(state.filters.empty());
+}
+}  // namespace

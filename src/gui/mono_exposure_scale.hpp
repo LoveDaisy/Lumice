@@ -122,8 +122,7 @@ inline MonoExposure ComputeMonoExposure(int ev_mode, const MonoExposureInput& in
 // values either can take (a two-digit manual stop count, now that the slider reaches +16). The
 // first draft of the relative one spelled out "manual"/"effective" and measured 308px, so it drew
 // clipped — a readout whose whole purpose is to stop a number being implicit, with the number cut
-// off. test_view_display_controls pins that it is not clipped; measure before lengthening either
-// string.
+// off. Measure the live Display group before lengthening either string.
 inline std::string FormatMonoEvReadout(MonoEvMode mode, float exposure_offset, float ev_auto) {
   char buf[128];
   if (mode == MonoEvMode::kAbsolute) {

@@ -239,10 +239,10 @@ The preview is also the camera's pointing surface. Dragging with the **left** bu
 
 ![Render Preview with halo](../figs/gui_screenshot_example_04.jpg)
 
-The **Raypath view** map shares this same camera: a drag/wheel or shared Fit/Full-sky preset
-in either picture affects both. A class selection calculates one full-sky map; observation only
-reprojects its frozen cells. **Cancel/Retry** controls that full-sky request, **Alt/Option+click**
-sets a sky point, and the report shows original resolution and partial status. See [the analysis manual](../user-manual/06-raypath-analysis.md#7-the-raypath-view-the-class-reference-map).
+Analyze v2 uses the main MC picture for discovery and ROI selection. Choose a path
+in AnalysisList and use **Inspect Path** for the separate, shared-cursor Inspector.
+The former class-map window and its coupled camera are retired; see the
+[current interaction boundary](analyze-interaction-contract.md) and [Inspector guide](path-inspector.md).
 
 ## Popup Editor
 

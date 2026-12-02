@@ -1,5 +1,9 @@
 # 光路分析 —— 功能总篇与路线图
 
+> **Analyze v2 边界补注**：本文 GUI v1 路线、自动诊断摘要与两浮窗的交付/待办记录保留为历史，不再是新 GUI 待办。
+> 现役 MC 工作区与单窗 Inspector 由 [v2 交互合同](../gui/analyze-interaction-contract.md) 承载。
+> 本次 GUI 切换不自行退役本文所述旧引擎、CLI 或 C API。
+
 > Status：**路线图**（2026-10-29 更新：§1 状态表、§5.1.8 报告段与交互层段、§6 对齐当前生产状态——
 > 诊断 CLI 五命令面全落地（`analyze` 既有 + `raypath survey`/`point`/`probe`/`report`）、三个设计
 > 缺口全部关闭、typed 结果架构已合入（PR #547，[`typed-results.md`](typed-results.md)）、4.7.5 已
@@ -413,8 +417,8 @@ of One Bit Set」定义的两种口径中的一种，而不是同一口径的两
 
 #### 5.1.8 产品形态
 
-> **现役入口（2026-11-07）**：工作区/ROI/窗口交互归[Analyze交互合同](../gui/analyze-interaction-contract.md)，
-> 共享相机、冻结full/latest detail、显式质量与原格读取归[共享相机合同](../gui/raypath-view-camera.md) §6–8。
+> **历史 GUI v1 入口（2026-11-07）**：当时的工作区/ROI/窗口交互见[归档交互合同](../archive/analyze-interaction-contract-2026-11-04.md)，
+> 共享相机、冻结full/latest detail、显式质量与原格读取的历史见[共享相机记录](../gui/raypath-view-camera.md) §6–8。
 > 下述D1–D9保留原型裁定时点；其中独立圆盘、裸点选、auto-Fit、手势重算及吸附不是现役合同或todo，
 > 已由共享取景＋显式Refine＋真实方向拾取替代。ROI与天空点的独立归属仍保留；不要从历史形态重建第二相机。
 

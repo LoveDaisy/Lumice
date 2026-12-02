@@ -392,7 +392,7 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
     // Show As row (the display mode is greyed under print again, and the page mirrors the gate),
     // while BOTH ground rows stay — the two ground colours are stored settings with no
     // applicability gate (the panel's swatch keeps its own view rule — one at a time, decided
-    // locally by the tone — and that swap is test_view_display_controls.cpp's). Driven through the
+    // locally by the tone; that swap is outside this case). Driven through the
     // state rather than the combo so the case is about the page, not about finding a combo.
     ImGuiTest* t = IM_REGISTER_TEST(engine, "config_summary", "print_mode_swaps_sky_color_for_paper_color");
     t->TestFunc = [](ImGuiTestContext* ctx) {

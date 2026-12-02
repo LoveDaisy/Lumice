@@ -1,5 +1,9 @@
 # Raypath Analysis Panel — 设计记录（as-built）
 
+> **GUI 历史边界（Analyze v2）**：本文旧面板、survey/map/point 泵、两浮窗及其「当前/现行」描述均保留为 v1 历史，
+> 不是现役 GUI 要求。引擎/旧 C API 机制不因 GUI 切换而删除。当前工作区与单窗 Inspector 见
+> [v2 交互合同](../gui/analyze-interaction-contract.md)；下面旧合同的节号指向归档版本。
+
 > Status：**as-built**（2026-09-11，五个子任务全部落地：子任务 1 本文 + backlog 拆分 / 子任务 2
 > core 链 id 携带 / 子任务 3 server 直方图 consumer / 子任务 4 C API v4.29 / 子任务 5 GUI 面板，
 > C API 追加到 v4.30），已随 PR #347 合入 `main`。
@@ -15,7 +19,7 @@
 > 「光路分析」整体路线见 [`raypath-analysis.md`](raypath-analysis.md)。
 >
 > **2026-11-04 重排（scrum analyze-gui-rework 755.2）**：上述「四列布局」退役为**固定左栏＋主视图
-> 列＋右列**骨架（`doc/gui/analyze-interaction-contract.md` §2/§4）——左栏 300 固定（晶体/场景编辑
+> 列＋右列**骨架（`doc/archive/analyze-interaction-contract-2026-11-04.md` §2/§4）——左栏 300 固定（晶体/场景编辑
 > 不变）；主视图列＝上方大主图（场景全景，机制不变）＋下方**过渡深度带**（地图/3D/globe 三区的临时
 > 宿主，随各自独立窗落地而清退；带内响应式：并排或垂直堆叠＋带内滚动）；右列＝上份额列表（机制不变）
 > ＋下诊断区（选中类身份＋survey 四态＋点块；未选中时为入口引导＋运行状态＋观察摘要的空态，§9.1）。
@@ -44,7 +48,7 @@
 > `ApplyCameraWheelZoom`（每单位正向减 FOV 5°、1°/镜头上限、full-sky no-op、不解除 Look At Lock），
 > 沿既有帧首 claim 防原生滚动双消费；照片/地图/3D 的局部手势不变。有效中心停止默认放置，布局或
 > 相机变化不改天空方向；只改显示/会话，不 dirty/不起跑，结果漂移仍提示显式 Analyze。完整现行合同
-> 见 `doc/gui/analyze-interaction-contract.md` §5.2；下文有日期的旧控件记录保留为历史。
+> 见 `doc/archive/analyze-interaction-contract-2026-11-04.md` §5.2；下文有日期的旧控件记录保留为历史。
 >
 > **2026-11-05 地图区迁独立窗（scrum analyze-gui-rework 755.4，raypath-detail-window）**：深度带的
 > 地图格整体迁入显式打开的 **Raypath view 窗**（`RenderAnalyzeRaypathViewWindow`，宿主
@@ -52,7 +56,7 @@
 > 图例），类行点击开窗、T-session 开合旗标（`analyze_raypath_view_open`）、窗在 Render 工作区也泵
 > （`PumpAnalyzeQueries` 共享入口）。深度带退为两格（3D/globe），overlay 三件套（kind 标记、单位置
 > 组织悬停、等偏折圆诚实标注）随迁落地；容器与开窗合同见
-> [`analyze-interaction-contract.md`](../gui/analyze-interaction-contract.md) §6/§8 的 as-built 节。
+> [`archived v1 interaction contract`](../archive/analyze-interaction-contract-2026-11-04.md) §6/§8 的 as-built 节。
 > 机制层（查询/采纳/取消/新鲜度）零变化。
 >
 > **2026-11-05 姿态面迁独立窗（同 scrum 755.5，pose-trace-window）**：深度带余下两格（3D/globe）
@@ -64,18 +68,18 @@
 > 占满主列。诊断区的点摘要块保留**答案与证据**（四态＋Cancel、caliber、rank-0 质量、无分量
 > reach＋discovery 注、分量证据清单——分量行改纯证据行，选择交互唯一 owner 是窗内 globe combo）；
 > 当前样本因素归窗内 `##AnalyzePoseCurve` 的滚动区（756；曲线本体见
-> [`analyze-interaction-contract.md`](../gui/analyze-interaction-contract.md) §7 的 Contribution
+> [`archived v1 interaction contract`](../archive/analyze-interaction-contract-2026-11-04.md) §7 的 Contribution
 > Curve 行与 `doc/raypath/fiber-arclength-payload-audit.md` 的消费合同）。帧泵上提至
 > `RenderWorkspacePanels` 入口（每 GUI 帧驱动，
 > 窗开合只是显示态）。容器与开窗合同见
-> [`analyze-interaction-contract.md`](../gui/analyze-interaction-contract.md) §7/§8 的 as-built 节。
+> [`archived v1 interaction contract`](../archive/analyze-interaction-contract-2026-11-04.md) §7/§8 的 as-built 节。
 > 机制层（查询/采纳/取消/新鲜度）零变化。
 >
 > **2026-11-06 稳定空间修订**：请求控件不再按结果/消息或上帧自然高分空间。主图空态保留完整
 > 承载区，直接引导顶栏 Run；Point 控制集合决定宽单行/窄双行，两 ROI 同档同高。列表搜索/对称先于
 > 独立新鲜度状态视口，空结果保留表格份额与底部动作；地图先操作后报告；Pose 三图保留结构，
 > 说明/图例/partial/拒答进入各自内滚报告。查询/物理语义与采纳门未变。现行空间权威见
-> `doc/gui/analyze-interaction-contract.md` §15；上文带日期的旧形态记录不是当前排版配方。
+> `doc/archive/analyze-interaction-contract-2026-11-04.md` §15；上文带日期的旧形态记录不是当前排版配方。
 >
 > 本文是 (i)「识别」已交付形态的机制记录；「光路分析」整体为什么拆成 (i)/(ii)、(ii) 为什么搁置、
 > (i) 路线接下来往哪走，见功能总篇 [`raypath-analysis.md`](raypath-analysis.md)。

@@ -72,22 +72,6 @@ inline bool HasEverShownPicture(RunIntent intent) {
   return intent != RunIntent::kNone;
 }
 
-// The panel's Analyze button. An analysis submits the document on the panels itself
-// (DoAnalyze builds the scene the way DoRun does and hands it to LUMICE_StartRaypathAnalysis), so
-// it needs no picture that MATCHES: a loaded .lmc that was never run and an edited (kModified)
-// document both analyse — the list describes the document as it was when Analyze was pressed
-// (AnalysisPictureNotice below says when the picture on screen is not of that document;
-// ComputeAnalysisListFreshness says when the document has since moved away from it). What it
-// does need, besides a backend with nothing in flight (the C API's mutual exclusion, surfaced as
-// a disabled button rather than as an error line after the click), is a document that has shown
-// a picture at least once: analysing a scene the user has never seen rendered reads as a request
-// out of nowhere, so a fresh / New / JSON-imported / blank-.lmc document waits for its first Run.
-// The Point region radio reads the same predicate, so the two cannot disagree on
-// what "no picture yet" means.
-inline bool CanStartAnalysis(bool has_server, GuiState::SimState state, bool analysis_in_progress, RunIntent intent) {
-  return has_server && !IsBackendBusy(state, analysis_in_progress) && HasEverShownPicture(intent);
-}
-
 // The top bar's Continue button (LUMICE_ContinueRender: trace more rays into the picture on
 // screen instead of starting over). Why it cannot run now, as the first reason that applies, or
 // kNone. One function answers both "enabled?" (CanContinue) and "why not?" (the tooltip), so the
@@ -151,25 +135,6 @@ inline const char* ContinueBlockerTooltip(ContinueBlocker blocker) {
     case ContinueBlocker::kConfigChanged:
       return "The configuration changed since the last run, so more rays would not match the picture.\n"
              "Press Run to start over with the new configuration, or Revert the changes.";
-  }
-  return nullptr;
-}
-
-// The panel's notice that the picture on screen is not of the document on the panels — the text
-// to show, or nullptr when there is nothing to say. Two cases and they cannot both hold: an
-// intent of kNone (fresh / New / a JSON import / an .lmc with no baked picture) means no picture
-// of this document was ever made, and it reconciles to kIdle, which dirty never lifts to
-// kModified; kModified means there is a picture, of the configuration before the edit. A notice,
-// not a refusal — though the kNone case is now also the one CanStartAnalysis refuses
-// (HasEverShownPicture), so that line is read beside a disabled button. It says nothing about the
-// LIST — whether the list still describes the document is a different question, answered by
-// ComputeAnalysisListFreshness below from a comparison this function does not have.
-inline const char* AnalysisPictureNotice(RunIntent intent, GuiState::SimState state) {
-  if (intent == RunIntent::kNone) {
-    return "No rendered image for this document yet \xe2\x80\x94 press Run once before analysing.";
-  }
-  if (IsModified(state)) {
-    return "Image is from a previous configuration.";
   }
   return nullptr;
 }

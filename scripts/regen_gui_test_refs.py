@@ -319,16 +319,7 @@ def _run_plan(groups: list[ReferenceGroup], explicit: int | None) -> dict[str, i
 # name via a plain text/regex read, matching how it reads scripts/test.sh — instead of having
 # to import this module (and its numpy/PIL dependency graph) just to reach one string.
 SUITE_FILTER_EXPR = (
-    "-perf_test,-revert_repushes_server_display_state,"
-    "-zorder_priority_persists_across_rerun,-gpu_color_class_overflow,"
-    "-run_after_analysis_renders_gpu,-survey_overview_shows_dispersion_and_profile,"
-    "-map_region_shows_the_class_map_and_takes_the_pick,"
-    "-point_inspector_shows_the_point_fiber_and_the_path,-refined_payload_sample_follows_curve_globe_and_trace,"
-    "-analyze_full_chain_one_session,-internal_reflection_trace_from_the_real_consumer,"
-    "-refused_class_names_the_refusal_and_keeps_the_witness,-refused_class_blockades_nothing,"
-    "-narrow_column_clipped_rows_keep_their_entities,-analyze_result_carries_across_scale_tiers,"
-    "-profile_rows_highlight_and_draw_on_the_map,-support_edge_layers_share_one_stroke_and_gate_independently,"
-    "-inner_edge_object_selects_from_text_and_arc"
+    "-perf_test,-revert_repushes_server_display_state,-zorder_priority_persists_across_rerun"
 )
 # --no-user-config trails SUITE_FILTER_EXPR, matching scripts/test.sh. A reference image is the
 # one artifact where reading the generating machine's personal defaults would be permanent: the
