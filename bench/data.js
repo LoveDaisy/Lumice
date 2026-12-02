@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796174455511,
+  "lastUpdate": 1796174457447,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "204775d4b7b287915b6fe3941773c1eb8df34d19",
-          "message": "Merge pull request #547 from LoveDaisy/feat/raypath-typed-architecture\n\nrefactor(raypath): complete typed-first query and C API architecture",
-          "timestamp": "2026-10-27T02:50:35+08:00",
-          "tree_id": "3a08be3734802675a46cfc191fef7514cdae32c2",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/204775d4b7b287915b6fe3941773c1eb8df34d19"
-        },
-        "date": 1793040878851,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "696685bc25d5ef49575143b12f37744b2519944d",
           "message": "Merge pull request #548 from LoveDaisy/feat/crystal-card-text-hit-overlap\n\nFix crystal card text probes stealing button clicks",
           "timestamp": "2026-10-27T22:36:07+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fe8bb619a75178eb9d4a8cfc8d836c3dca6f06a7",
+          "message": "Merge pull request #684 from LoveDaisy/goal/port-locked-e2e-python-environment-to-main\n\nPort locked e2e Python environment to main",
+          "timestamp": "2026-12-02T09:12:42+08:00",
+          "tree_id": "264d02cdf265e34b635d7eba2b801a64f5ab5783",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/fe8bb619a75178eb9d4a8cfc8d836c3dca6f06a7"
+        },
+        "date": 1796174457059,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 96.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.4,
             "unit": "%"
           }
         ]
