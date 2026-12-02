@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796242891406,
+  "lastUpdate": 1796242895241,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "f64a77d8de746d0479d5ec85665e23b629b57fea",
-          "message": "Merge pull request #554 from LoveDaisy/feat/analyze-panel-clip-fix\n\nfix(analyze): three scroll regions clipped their headers — measured reserves, a table that absorbs, and an 8pt strip ImGui secretly sized to 32pt",
-          "timestamp": "2026-10-31T18:04:58+08:00",
-          "tree_id": "440d8445970baae5ba4c237d591750c937060670",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/f64a77d8de746d0479d5ec85665e23b629b57fea"
-        },
-        "date": 1793441348151,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 108.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "0cda0c24a2505274ce88b5c332db83b11bf9e08b",
           "message": "Merge pull request #555 from LoveDaisy/feat/ray3d-orbit-grab-fix\n\nfix(gui): the ray3d orbit basis had pitch and yaw slots transposed — axes swapped and the drag metaphor scrambled",
           "timestamp": "2026-10-31T18:30:37+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b550e4ad4f4280c9efd14443f1b27c2a15af60ef",
+          "message": "Merge pull request #695 from LoveDaisy/goal/redesign-path-inspector-with-red-layout-1d-curve\n\nRedesign Path Inspector with red layout, 1D curve, and 3D crystal frames",
+          "timestamp": "2026-12-03T04:14:10+08:00",
+          "tree_id": "055aa3d180a526bf55daac41a4bb52e15a2ee4a6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b550e4ad4f4280c9efd14443f1b27c2a15af60ef"
+        },
+        "date": 1796242893741,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 76.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.8,
             "unit": "%"
           }
         ]
