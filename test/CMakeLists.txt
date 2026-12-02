@@ -196,8 +196,8 @@ add_executable(unit_correctness_test
   "${PROJ_TEST_DIR}/unit-correctness/util/test_logger_default_console_sink_removable.cpp"
   # The (altitude, azimuth) <-> travel-direction convention and the raypath-analysis display
   # order / CSV formatter, both header-only under src/util/ so the GUI and the CLI print one
-  # result the same way. The CSV cases hold the same byte-exact expectations the GUI-side cases
-  # in unit-correctness/gui/test_analysis_panel_logic.cpp hold, on the same entries.
+  # result the same way. The CSV cases independently pin the formatter's bytes; the v2
+  # workspace composition tests cover the presenter-to-document handoff.
   "${PROJ_TEST_DIR}/unit-correctness/util/test_sky_direction.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/util/test_raypath_analysis_display.cpp"
   # gui/
