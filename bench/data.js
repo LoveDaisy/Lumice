@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796197467974,
+  "lastUpdate": 1796197470875,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "82acb1c7506066de7efea14f2991f45b483e0e0a",
-          "message": "Merge pull request #550 from LoveDaisy/feat/raypath-docs-promotion\n\ndocs(raypath): promote diagnostic pipeline design and refresh the roadmap",
-          "timestamp": "2026-10-30T01:21:16+08:00",
-          "tree_id": "f2649338d9f7df1cc633beb6c3fe07372356de44",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/82acb1c7506066de7efea14f2991f45b483e0e0a"
-        },
-        "date": 1793294739615,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 96.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "b370f17aca80a388068584dd0e209daaf92dc0ba",
           "message": "Merge pull request #551 from LoveDaisy/feat/analyze-gui-v1\n\nfeat: Analyze GUI v1 — class reference maps, representative rays, layered overview, dispersion, map & point inspection",
           "timestamp": "2026-10-31T08:49:46+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "94303ce87b9b78f9a2c39aedab15fb1919a481e5",
+          "message": "Merge pull request #687 from LoveDaisy/goal/harden-test-environment-spaced-paths-cmake-pytes\n\nHarden test environment: spaced paths, CMake pytest, composite OOM",
+          "timestamp": "2026-12-02T15:37:37+08:00",
+          "tree_id": "f65633a6e86f191179a6d5f247603cdf292b9dca",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/94303ce87b9b78f9a2c39aedab15fb1919a481e5"
+        },
+        "date": 1796197470308,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 98.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94,
             "unit": "%"
           }
         ]
