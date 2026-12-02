@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796171177119,
+  "lastUpdate": 1796171179968,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "f6b77fdab11fb6bc88f63fcb794f68de73f690ea",
-          "message": "Merge pull request #545 from LoveDaisy/feat/raypath-warm-structure-scope\n\nfix(raypath): scope warm numeric facts to their producing wavelength",
-          "timestamp": "2026-10-24T15:57:44+08:00",
-          "tree_id": "4f5fec9f158d5d80e6cdc8ff173a351e2c42d8c7",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/f6b77fdab11fb6bc88f63fcb794f68de73f690ea"
-        },
-        "date": 1792828985155,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 86.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "204775d4b7b287915b6fe3941773c1eb8df34d19",
           "message": "Merge pull request #547 from LoveDaisy/feat/raypath-typed-architecture\n\nrefactor(raypath): complete typed-first query and C API architecture",
           "timestamp": "2026-10-27T02:50:35+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c1453022b574e8089c05a0be9ebcb799e91d5c47",
+          "message": "Merge pull request #683 from LoveDaisy/goal/quick\n\nquick 闸零等窗:正确性层移除负载窗口机制",
+          "timestamp": "2026-12-02T08:18:22+08:00",
+          "tree_id": "3112dbba6c67862e74c85f233adf261eff0e3452",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/c1453022b574e8089c05a0be9ebcb799e91d5c47"
+        },
+        "date": 1796171179397,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 78.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.2,
             "unit": "%"
           }
         ]
