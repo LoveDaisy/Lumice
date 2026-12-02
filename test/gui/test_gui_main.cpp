@@ -506,10 +506,12 @@ void InitSynthTexture() {
 // engine is still inside RunTest's tail yields with the test context still set — a slow-but-
 // passing test (guard raised mid-run, total past the baseline kill) would be corrupted into
 // Error by its own tail, and any failed test gets spurious warning/kill lines after its own
-// first error. The crossing compare is immune to that shape (the crossing already happened,
-// under the raised value, or never happened), and it keeps mid-run raises honored: the
-// lens/parity guards raise at their wait site, and the crossing fires when the elapsed reaches
-// the raised value. One documented consequence, written down rather than discovered: a threshold
+// first error. Crossing comparisons alone do not protect the tail if a blocking TestFunc spans
+// the restored threshold between ticks. RunTest stamps EndTime after TestFunc returns and before
+// its result-tail yields; that completed window is excluded below. A mere Error status is NOT
+// completion: a failed TestFunc may still be stuck and must retain emergency-exit protection.
+// Mid-run raises remain honored: the lens/parity guards raise at their wait site, and the
+// crossing fires when elapsed reaches the raised value. One documented consequence: a threshold
 // set BELOW the already-elapsed time never fires here (the crossing was missed) — the same
 // behavior as the engine, and the reason the reset-detection leg pins the per-test window via a
 // warning crossing's presence rather than a kill.
@@ -526,6 +528,12 @@ struct FixedDtWatchdog {
       prev_elapsed_s = 0.0;
     }
     if (running == nullptr) {
+      return;
+    }
+    // EndTime belongs to this invocation only once it reaches StartTime (an older run's stamp
+    // can remain in Output). RunTest publishes it before its two result-tail yields, whereas an
+    // active-test assertion/watchdog Error does not publish it and keeps hang protection armed.
+    if (running->Output.EndTime >= running->Output.StartTime) {
       return;
     }
     if (ImOsIsDebuggerPresent()) {
