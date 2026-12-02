@@ -12,8 +12,9 @@
 #include <vector>
 
 #include "IconsFontAwesome6.h"
-#include "gui/analysis_panel.hpp"
 #include "gui/analyze_region_wheel.hpp"
+#include "gui/analyze_runtime.hpp"
+#include "gui/analyze_workspace.hpp"
 #include "gui/angular_dist_picker.hpp"
 #include "gui/angular_dist_rules.hpp"
 #include "gui/annotation_anchors.hpp"
@@ -34,6 +35,7 @@
 #include "gui/mono_exposure_scale.hpp"
 #include "gui/overlay_labels.hpp"
 #include "gui/panels.hpp"
+#include "gui/preview_coordinates.hpp"
 #include "gui/preview_display_mode_control.hpp"
 #include "gui/preview_renderer.hpp"  // ComputeBgUvTransform / kBgModifierName / SampleBgColorAtScreenPos
 #include "gui/semantic_colors.hpp"
@@ -3314,8 +3316,7 @@ void RenderStatusBar(float window_width, float window_height) {
   // Accent, same reading as "Simulating..." above: the one thing on screen that is live right
   // now. The drawn string is reported to the wait-feedback field — the status bar runs in every
   // frame, so its field is always this frame's truth, workspace aside.
-  const std::string query_segment = FormatQueryActiveSegment(g_survey_executor.QueryOutstanding());
-  g_state.analysis.wait_feedback_texts.status_bar_query_segment = query_segment;
+  const std::string query_segment = FormatQueryActiveSegment(WorkspaceInspector().Busy());
   if (!query_segment.empty()) {
     ImGui::SameLine();
     ImGui::TextColored(AccentColor(), "%s", query_segment.c_str());

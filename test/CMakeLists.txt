@@ -643,21 +643,6 @@ if(BUILD_GUI)
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_view_look_at.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_wedge_presets.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_custom_wedge_input.cpp"
-    # The Raypath Analysis panel's logic: adoption gate, ring sums, click arithmetic, the exclude
-    # closure — every proposition the panel makes that is not an ImGui call.
-    "${PROJ_TEST_DIR}/unit-correctness/gui/test_analysis_panel_logic.cpp"
-    # The map view's pure rules and its pump: the projection held to independent sky anchors,
-    # the window spans derived by hand, the Fit/norm/colour statuses, and the lifecycle over a
-    # real executor (742.5).
-    "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_map_view.cpp"
-    # The point view's pure rules and its two pumps (742.6): the request derivation through the
-    # one named conversion, the u-globe projection on hand-derived anchors, the factor lines'
-    # named-unavailable states, and the point/trace lifecycle over a real executor (the C01 halo
-    # point is the live anchor; the trace follows the sample and dies with the point).
-    "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_point_view.cpp"
-    # The class overview's model rules (742.4): the identity arm's read-back on a real survey
-    # document, and the shared text/state vocabulary.
-    "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_overview_model.cpp"
     # The Angular Distance picker's radius at a pixel (against closed-form lens formulas and core's
     # inverse), which pixels are not pickable, and the list/overlay writes a pick makes.
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_angular_dist_picker.cpp"
@@ -789,30 +774,10 @@ if(BUILD_GUI)
     # gated per family apart from the lines.
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_screenshot_export_label_sets.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_absolute_ev_additivity_chain.cpp"
-    # Analysis result -> Exclude -> filter pool -> exported core JSON: the closure the Raypath
-    # Analysis panel promises the CLI, asserted on the JSON the export hands over.
-    "${PROJ_TEST_DIR}/composition-correctness/gui/test_raypath_analysis_filter_exclude_chain.cpp"
-    # Exclude -> the filter pool and the session memory -> a later result without the chain ->
-    # the greyed rows the list derives from the filters -> Include again back through the pool
-    # primitives, read by the reconciler as the document edit it is.
-    "${PROJ_TEST_DIR}/composition-correctness/gui/test_raypath_analysis_excluded_rows_chain.cpp"
-    # The Analyze-time scene snapshot -> the core->pool map -> the row label: every row's crystal
-    # prefix spells the crystal card's pool number across a drag-reorder and a card delete (the
-    # two edits that move the scene's insertion-order ids), and the greyed rows spell the live
-    # document's.
-    "${PROJ_TEST_DIR}/composition-correctness/gui/test_raypath_analysis_row_label_chain.cpp"
-    # Analyze -> (edit, Run | Revert) -> the list-freshness banner's verdict: the one comparison
-    # both lifecycle paths are meant to reach, asserted through the real DoAnalyze / DoRun /
-    # DoRevert against a live server.
-    "${PROJ_TEST_DIR}/composition-correctness/gui/test_analysis_freshness_chain.cpp"
     # Main-window layer delete -> NotifyLayerDeleted -> the Colors panel's reading of every ref:
     # a ref must still name the same physical layer (or read as deleted), pinned on the index AND
     # the layer's identity, because the panel's own two checks pass on the wrong layer.
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_color_ref_layer_delete_chain.cpp"
-    # The survey engine's arms -> the typed readers -> the class overview's model (742.4): the
-    # C01 dispersion anchored to the closed-form minimum from the document's own quantities, the
-    # refused-support document's coexisting independent facts, and the family ladder's levels —
-    # the arms whose documents cost real engine legs, hence this tier.
     # Startup server construction -> the calibration run on a background thread -> the first Run
     # and the poller: the server the calibration warmed up is the one the Run uses, and the run
     # stays off the screen because every wake/destroy path joins it first.

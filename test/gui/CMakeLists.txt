@@ -52,8 +52,7 @@ add_executable(gui_test
     functional/test_full_archive_acceptance.cpp
     functional/test_view_display_controls.cpp
     functional/test_gui_sim_smoke.cpp
-    functional/test_raypath_analysis_panel.cpp
-    functional/test_frozen_map_view.cpp
+    functional/test_analyze_workspace_v2.cpp
     functional/test_config_summary_window.cpp
     functional/test_fixed_dt_clock_contract.cpp
     visual/test_preview_pixels.cpp

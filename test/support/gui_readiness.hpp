@@ -3,7 +3,6 @@
 
 #include <memory>
 
-#include "gui/analyze_survey.hpp"
 #include "gui/server_poller.hpp"
 #include "imgui_te_context.h"
 
@@ -38,22 +37,6 @@ inline bool ConsumedPreviewPayload(const std::shared_ptr<const gui::PreviewSnaps
          snapshot->payload->payload_epoch == epoch && snapshot->payload->texture_ray_count == expected_rays &&
          snapshot->texture_serial != 0 && snapshot->texture_serial == consumed_serial;
 }
-
-// Presentation correctness needs a complete document, not a prefix chosen by machine speed.
-// Only test scopes disable the executor's numerical deadline; the real worker, cancellation,
-// identity/adoption gates and drawing all remain in use. Production never constructs this guard.
-class ScopedDeadlineFreeQueries {
- public:
-  explicit ScopedDeadlineFreeQueries(gui::SurveyExecutor& executor) : executor_(executor) {
-    executor_.SetQueryDeadlineDisabledForTest(true);
-  }
-  ~ScopedDeadlineFreeQueries() { executor_.SetQueryDeadlineDisabledForTest(false); }
-  ScopedDeadlineFreeQueries(const ScopedDeadlineFreeQueries&) = delete;
-  ScopedDeadlineFreeQueries& operator=(const ScopedDeadlineFreeQueries&) = delete;
-
- private:
-  gui::SurveyExecutor& executor_;
-};
 
 }  // namespace lumice::test
 

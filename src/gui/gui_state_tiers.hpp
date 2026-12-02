@@ -209,26 +209,6 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     // state — one struct, one row, the same grain `analysis` registers at. Never persisted or
     // dirty. New/successful Open preserve mode only; other members reset. Revert keeps them.
     { "workspace",                  FieldTier::kSession,    false },
-    // The Raypath view window's open state (analyze-interaction-contract.md §8): T-session
-    // display state like color_window_open — which panels are open is not document state.
-    // Revert keeps it; New/successful Open reset it with the incoming GuiState. D3, the
-    // window's own reference-map | info split ratio, rides beside it at the
-    // same tier (the split's identity, written only by its drag).
-    { "analyze_raypath_view_open",  FieldTier::kSession,    false },
-    { "analyze_raypath_view_info_ratio", FieldTier::kSession, false },
-    // The Pose & trace window's session rows (755.5, extended by the §16.4 relayout): the open
-    // flag (which panels are open is not document state — the same reason as
-    // analyze_raypath_view_open) and the window's four split ratios — D4 (3D | right column,
-    // width), D5 (left column's 3D | curve, height), D6 (right column's globe | factors,
-    // height — the boundary the row splitter has always written) and D7 (the curve region's
-    // canvas | companion, height; the 0.0f sentinel means never dragged). Layout choices of
-    // this session, written only by their drags. Never persisted; New/successful Open reset
-    // them with the incoming GuiState; Revert keeps them.
-    { "analyze_pose_view_open",     FieldTier::kSession,    false },
-    { "analyze_pose_view_right_ratio", FieldTier::kSession, false },
-    { "analyze_pose_view_globe_ratio", FieldTier::kSession, false },
-    { "analyze_pose_view_left_row_ratio", FieldTier::kSession, false },
-    { "analyze_pose_view_curve_canvas_ratio", FieldTier::kSession, false },
     { "look_at",                    FieldTier::kSession,    false },
     // An Angular Distance pick in flight (armed + which family) — a gesture, not the document.
     { "angular_dist_picker",        FieldTier::kSession,    false },
@@ -277,12 +257,6 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     // analysis.started + the lifecycle observation, both written by SyncFromPoller.
     "analysis_result",
     "analysis_run_in_progress",
-    // The analysis staleness facts (AnalysisFreshness), derived once per frame at
-    // RenderWorkspacePanels' entry — ComputeAnalysisFreshness over AnalysisFreshnessFor's
-    // mapping — and read by the five fixed faces (the drift band, the list banner, the status
-    // viewport's picture notice, the two floating windows' staleness hints). A per-frame
-    // re-derivation owns no state between frames, so it never enters snapshot/diff.
-    "analysis_freshness",
     // The server's session kind as the poller last observed it (Continue's gate), written by
     // SyncFromPoller.
     "server_session_is_analysis",

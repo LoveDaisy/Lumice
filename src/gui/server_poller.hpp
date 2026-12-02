@@ -8,9 +8,9 @@
 #include <mutex>
 #include <thread>
 
-#include "gui/analysis_result.hpp"
 #include "include/lumice_base.h"
 #include "include/lumice_engine.h"
+#include "presenter/analysis_list.hpp"
 
 namespace lumice::gui {
 
@@ -159,7 +159,7 @@ struct PreviewSnapshot {
   // (RefreshAnalysisEntries). Null until the first analysis frame; kept across a later render
   // commit, whose frames carry no histogram, so the list stays readable while the user re-runs
   // the scene they just edited from it.
-  std::shared_ptr<const AnalysisPayload> analysis;
+  std::shared_ptr<const presenter::AnalysisListPayload> analysis;
 };
 
 // The self-pause predicate (invariant I3a). Pure: no locks, no member access, no server calls —

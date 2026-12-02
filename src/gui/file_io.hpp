@@ -119,6 +119,7 @@ ScenePtr BuildScene(const GuiState& state, SceneIntent intent, FilterOverflowInf
 // (LUMICE_RaypathChainSegment::crystal_id) and needs the pool slot it came from. Injective by
 // construction (each value is the map's size at insertion), so the reverse lookup is unique.
 std::map<int, int> ComputeCrystalPoolToCoreIdMap(const GuiState& state);
+std::map<int, int> ComputeCrystalPoolToCoreIdMap(const std::vector<Layer>& layers);
 
 // Format a human-readable locator ("filter \"NAME\", Layer L / Entry E", or just
 // "Layer L / Entry E" when the filter is unnamed) from a FilterOverflowInfo, using 1-based

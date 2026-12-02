@@ -15,10 +15,6 @@
 #include <variant>
 #include <vector>
 
-#include "gui/analysis_result.hpp"
-#include "gui/analyze_map_view.hpp"
-#include "gui/analyze_row_hover.hpp"
-#include "gui/analyze_survey.hpp"
 #include "gui/crystal_renderer.hpp"
 #include "gui/gui_constants.hpp"
 #include "gui/view_look_at_types.hpp"
@@ -26,6 +22,7 @@
 #include "include/lumice_engine.h"  // LUMICE_RayCount (64-bit ray-count type)
 #include "include/lumice_render.h"  // LUMICE_RayCount (64-bit ray-count type)
 #include "include/lumice_scene.h"   // LUMICE_RayCount (64-bit ray-count type)
+#include "presenter/analysis_list.hpp"
 #include "util/contrast_headroom.hpp"
 
 namespace lumice::gui {
@@ -1395,33 +1392,6 @@ inline constexpr const char* kAngularDistSectionOpenKey = "overlay_angular_dist_
 // alias when the current key is absent; nothing writes it, so a re-saved document migrates.
 inline constexpr const char* kLegacyAngularDistSectionOpenKey = "overlay_view_dist_section_open";
 
-// The analysis staleness facts, one derived state: the three things
-// the fixed faces say about "the analysis result on show no longer describes the document" —
-// the cone centre's drift from the analysed one, the list's freshness against the live scene, and
-// the picture notice. The pure aggregate (ComputeAnalysisFreshness, sim_state_rules.hpp) derives
-// it ONCE per frame into GuiState::analysis_freshness at RenderWorkspacePanels' entry — the one
-// point every GUI frame passes through, ahead of all five consumers (the main view's drift band,
-// the list banner, the status viewport's picture notice, and the Raypath view / Pose & trace
-// windows' staleness hints); the faces read the field instead of re-deriving (the sim_state I2
-// shape). The struct lives here rather than beside the aggregate because the field holds it by
-// value, and sim_state_rules.hpp already includes this header — the reverse edge would cycle.
-//
-// The list freshness enum rides with the struct for the same reason (the aggregate returns it);
-// its values mean: kNone — no result on show (before the first Analyze, or while one is in
-// flight after DoAnalyze cleared the previous view); kFresh — the document still matches the
-// scene the result was captured from; kStale — it does not, whichever way it got there (an edit,
-// a Run that committed one, a Revert that restored the previous commit).
-enum class AnalysisListFreshness { kNone, kFresh, kStale };
-
-struct AnalysisFreshness {
-  // The live cone centre has moved off the direction the held CONE result was computed with.
-  bool cone_center_drifted = false;
-  // The list on show's freshness against the live document.
-  AnalysisListFreshness list = AnalysisListFreshness::kNone;
-  // The picture notice text (the on-screen render vs the document), or nullptr when silent.
-  const char* picture_notice = nullptr;
-};
-
 struct GuiState {
   // ID-pool model (restored from pre-card-redesign): EntryCard holds indices
   // into these pools. Editing a pool slot is observed by every entry sharing
@@ -1800,356 +1770,28 @@ struct GuiState {
   // restores that document under it.
   bool config_summary_window_open = false;
 
-  // The "Raypath Analysis" window (analysis_panel.cpp, doc/raypath/raypath-analysis-panel.md). ONE
-  // session-tier field rather than eight: everything in it is the tool's own state — which window
-  // is open, which region the user pointed at, which row they selected — none of it is part of the
-  // document (not serialized, not in ConfigSnapshot, not diffed for dirty) and none of it reaches
-  // the sim commit. The analysis REQUEST is built from these at the moment Analyze is pressed;
-  // the RESULT lives in `analysis_result` below, which is derived (poller-fed), not session.
+  // Analyze v2 discovery state. The presenter owns list interpretation; this adapter holds
+  // only run intent and the immutable scene values that give a selected literal path meaning.
+  // Session-only: never serialized, dirty-diffed, or restored from ConfigSnapshot.
   struct RaypathAnalysisSession {
-    // LUMICE_RAYPATH_ROI_* verbatim — the wire values are the GUI values, no second enum to keep
-    // aligned (the RadioButton row indexes this int directly, exactly as AxisDistType's does).
-    int roi_mode = LUMICE_RAYPATH_ROI_FULL_SKY;
-    // CONE mode: the direction light travels toward the cone's centre, valid only while
-    // cone_center_valid. The ONE representation of the centre — where it sits on the picture is
-    // projected from it every frame (analysis_panel.cpp ProjectConeCenterMarker, through
-    // LUMICE_ProjectDirection), never cached as a pixel, so a view drag moves the marker with the
-    // picture and the direction the server judges by is the direction the marker shows.
-    bool cone_center_valid = false;
-    float cone_center_dir[3] = { 0.0f, 0.0f, 0.0f };
-    // Whether the centre on hand is the mode's own default placement (the view's middle pixel,
-    // EnsureDefaultConeCenter) rather than something the user set. The default is re-placed when
-    // the picture rectangle it was computed on changes size — the operation bar's height rides
-    // one frame behind the mode switches that grow it, so the middle of frame N is not the
-    // middle of frame N+1 — but ONLY during the placement's own bounded convergence window
-    // (cone_center_default_frame, kAnalyzeConeCenterConvergenceFrames): after those few frames
-    // the direction is the region's, and no layout, view or observation change re-derives it.
-    // The invariant is the placement lifecycle's, not an enumeration of the entries that might
-    // otherwise move it. An acceptance (DoAnalyze) or a camera press freezes the flag ahead of
-    // the window's expiry as well; a user-picked or user-dragged centre is never moved by
-    // anything but the user (sky-direction state, AC4).
-    bool cone_center_is_default = false;
-    // The picture publication's size the current default was placed on, and the frame of the
-    // FIRST placement — a size compensation re-places the direction but never refreshes the
-    // frame, so the convergence window ends a fixed few frames after the default was born,
-    // however long a resize chain runs. Meaningful only while cone_center_is_default.
-    int cone_center_default_vp_w = 0;
-    int cone_center_default_vp_h = 0;
-    int cone_center_default_frame = -1;
-    // The centre the analysis on show was REQUESTED with — a copy DoAnalyze takes of
-    // cone_center_dir at the moment it builds the request (the result itself does not carry it:
-    // LUMICE_RaypathAnalysisInfo has no cone field). Compared against cone_center_dir at display
-    // time to say "the centre has moved since this result; press Analyze" — a hint, never an
-    // automatic re-run.
-    float analyzed_cone_center_dir[3] = { 0.0f, 0.0f, 0.0f };
-    // Display-time angular radius in degrees: which of the request's rings the list sums over.
-    // Dragging it re-sorts the list from the ring energies already on hand and starts no run.
-    float cone_radius_deg = kAnalysisConeDefaultRadiusDeg;
-    // The analysis run's own ray budget (LUMICE_RaypathAnalysisRequest::infinite / ray_num,
-    // v4.32), decoupled from the document's sim.ray_num_millions / sim.infinite and in the same
-    // representation. Seeded from the document's current values the first time the window is
-    // shown (EnsureDefaultAnalysisRayBudget, analysis_panel.hpp); from then on it is the user's
-    // own, and nothing re-syncs it to a later document edit. The two initializers below are
-    // placeholders for the un-seeded state only — they carry no product meaning, and no code
-    // path reads them before the seed.
-    float ray_num_millions = 5.0f;
-    bool infinite = false;
-    bool ray_budget_initialized = false;
-    // The P/B/D symmetry the list is reduced under — a DISPLAY-time choice (v4.33): the run
-    // records every chain unreduced, and every read of the result asks the server to reduce and
-    // merge under these bits (analysis_panel.hpp RefreshAnalysisEntries), so toggling one re-reads
-    // the result on hand and starts no run. Default all on: the P|B|D every analysis used to be
-    // recorded under.
-    bool symmetry_p = true;
-    bool symmetry_b = true;
-    bool symmetry_d = true;
-    // The selected row, by the chain's display text — the canonical key of a merged row (unique
-    // within one result at one symmetry, since the text is the chain) — rather than by index: a
-    // re-sort of the display order moves the row, not the selection, and a re-read under another
-    // symmetry keeps the selection iff the same chain is still a row (a merged-away chain is a
-    // cleared selection, by definition). Reset to nullopt when a new result is adopted.
-    std::optional<std::string> selected_entry;
-    // What the entries on show were last read as: the result's snapshot_generation and the
-    // symmetry bits, so RefreshAnalysisEntries re-reads only when one of them changes. Explicit
-    // "never read yet" rather than a sentinel value in either field.
-    bool fetched_once = false;
-    unsigned long long fetched_generation = 0;
-    uint8_t fetched_symmetry = 0;
-    // Reconcile INPUT, the analysis-side twin of `run_intent`: set by DoAnalyze, cleared by DoRun
-    // (the server is a render session again) and by every document switch. Read each frame by
-    // SyncFromPoller, which derives `analysis_run_in_progress` from it and the poller's
-    // lifecycle observation — the same "intent + observation -> display state" shape sim_state
-    // has, kept off the SimState enum so its five values and their tests stay as they are.
+    presenter::AnalysisList list;
     bool started = false;
-    // What the list showed for a chain at the moment "Exclude this raypath" wrote it into an Out
-    // filter — the ONE piece of the greyed "excluded" rows (analysis_panel.hpp
-    // ComputeExcludedRaypathRows) that cannot be re-derived: once the filter takes, the chain is
-    // gone from every later result, so its last share is remembered here or nowhere. Everything
-    // else about those rows is derived each frame from the document's filters and the result on
-    // show. Session tier like the rest of this struct: the memory is about a result of THIS scene,
-    // and the whole-struct reset ResetFrontendState makes for every document switch clears it
-    // (Revert keeps it, as it keeps the result). Not in the document — the .lmc carries the
-    // filter, which is the exclusion itself; a percentage seen once in one session is not.
-    struct ExcludedRaypathMemory {
-      double share_pct = 0.0;     // energy / display_total * 100 as the row read when excluded
-      uint8_t symmetry_bits = 0;  // analysis_result.entries_symmetry then: the share is only
-                                  // comparable to a list reduced under the same bits
-      uint64_t seq = 0;           // ++excluded_seq at that click, for newest-first ordering
-    };
-    // Keyed by (crystal pool slot, the filter row's raypath token, e.g. "3-5") — the token as the
-    // filter carries it, not the list's display text. Two reasons. The pool slot: two crystals
-    // in two single-crystal layers can each exclude "3-5", and the two memories must not clobber
-    // each other. The token rather than the display: the "C<id>(" prefix a display text carries
-    // is a property of the LAYER (how many entries it holds), which the user can change after
-    // the click, and the memory is about the chain, which does not change.
-    std::map<std::pair<int, std::string>, ExcludedRaypathMemory> excluded_memory;
-    uint64_t excluded_seq = 0;
-    // The background survey query's session state (742.3 R6): the current intent (the request id
-    // the executor owes an answer for), the selection it was issued for, the cancel latch, and
-    // the gate-passed outcome (a completed typed result or the engine's named refusal). All of
-    // it is the tool's own bookkeeping about one background query of THIS scene — the same tier
-    // rule as every field above, and the whole-struct reset above clears it exactly where the
-    // selection it belongs to dies (document switches; Revert keeps it with the kept selection).
-    SurveyQuerySession survey;
-    // The map face's session state (742.5): the same tier and the same per-reason rules, over
-    // the reference-map query — intent/key (selection + view + wavelength), the Revert latch,
-    // and the adopted outcome (a picture kept across view supersession, dropped with the
-    // selection). The display view, the sky-point intent and the explicit wavelength are the
-    // session's other three members: the view is the display's own disk state driving the
-    // requests, the intent is the user's sky target (independent of any class or ROI state),
-    // and the wavelength is the user's explicit-λ choice (0 = the engine's reference). The
-    // intent and the wavelength survive a re-Analyze — a named sky direction and a chosen
-    // wavelength carry no analysis generation; only the sessions do.
-    MapQuerySession map;
-    SkyPointIntent sky_point;
-    double map_wavelength_nm = 0.0;
-    // The point face's session state (742.6): the same tier and the same per-reason rules as the
-    // survey/map sessions above, over the sky-point query — intent/key (selection + sky point +
-    // the shared λ), the cancel latch, and the adopted outcome (DROPPED when the key changes: a
-    // newer sky point's answer must not linger under the new target). The ray face's session
-    // rides beside it: one representative-ray query for the CURRENT point sample, keyed by the
-    // point adoption + component + sample (a stale pose's polyline never draws — AC4). The
-    // display cursor (component/sample/playback/camera) is the point view's own state; playback
-    // writes the sample index and nothing else (AC3).
-    PointQuerySession point;
-    RayTraceSession trace;
-    PointViewState point_view;
-    // The 3D trace's per-segment Fresnel ratio labels, exactly as drawn this frame (the
-    // draw-list carries no strings; the positions come from the submitted primitives, the
-    // content from here). Parallel to the polyline's segments — empty string = no label drawn
-    // (the toggle off, a behind-eye segment, a segment with nothing on the canvas, or a
-    // non-drawn state). ray3d_fresnel_label_rects rides beside it, 5 floats per segment —
-    // the submitted text rect (min x, min y, max x, max y) and the placement kind (0 = the
-    // default offset, 1 = shifted by the collision ladder, 2 = the collision ladder's leader
-    // fallback) — the gui_test layer's per-label readability evidence (rects pairwise apart,
-    // ink inside). Cleared at the 3D region's submission entry — the same discipline as
-    // Ray3DFrameInfo's valid flag — and written only by the drawn arm; the pose window closed
-    // leaves it stale like every window-closed field. Per-frame render feedback for the gui_test
-    // layer, never read by production logic.
-    std::vector<std::string> ray3d_fresnel_labels;
-    std::vector<float> ray3d_fresnel_label_rects;
-    // The wait displays' render feedback (analyze_survey.hpp WaitFeedbackTexts): what each wait
-    // site drew this frame, for the gui_test layer to read (ImGui text has no ID to address).
-    // Cleared at the Analyze workspace's frame entry; the render sites are the only writers.
-    WaitFeedbackTexts wait_feedback_texts;
-    // The reference profile's hover standing (§16.1.3's extension): which of the class answer's
-    // three profile reading rows the pointer stood on — the profile device's read, written by the
-    // class-answer render path and consumed by the canvas the NEXT frame. Reset by three seams:
-    // the absent branch, the closed early-return and the Begin-false branch. Session tier: never
-    // persisted, not in ConfigSnapshot or the dirty diff, Revert keeps it. Verdict, Position and
-    // ratio rows keep their highlight feedback local and never enter this identity.
-    // WRITERS (the audit set): RenderAnalyzeMapRegion's ##MapReport class-answer host (the
-    // overwrite, and the absent branch's reset); RenderAnalyzeRaypathViewWindow's closed-window
-    // seams (both the closed early-return and the Begin-false branch). No other write path by
-    // construction. READER: the canvas's profile device draw (analyze_map_view.cpp
-    // DrawSurveyOverlays).
-    SurveyProfileHover profile_row_hover = SurveyProfileHover::kNone;
-    // The class answer's first-class inner-edge object selection (817.2): the C01 presentation's
-    // session pick, made from the class answer's text entry or the map's visible arc. Bound to
-    // the ADOPTED identity it was made under — the document handle (weak, so the selection never
-    // pins a replaced document's memory) and the intent id — so a class switch, a new generation
-    // or a lost document reads inactive without any explicit clear; a window close/open keeps
-    // it. Display-session state like every field here: never persisted, not in ConfigSnapshot or
-    // the dirty diff, it writes no query and no sky point. The map region and the class-answer
-    // host are the only writers (through SelectInnerEdgeObject), InnerEdgeSelectionActive the
-    // only reader.
-    bool inner_edge_selected = false;
-    std::weak_ptr<const LUMICE_PathSurvey> inner_edge_document;
-    SurveyQueryId inner_edge_id;
-    // One-shot scroll/expand request: the map-side commit asks the class answer's entry scrolled
-    // into view. Set by the map region's click path, consumed (cleared) by the interactive
-    // host's render — the single reader. Cleared with the session like every field here.
-    bool inner_edge_scroll_hint = false;
-    // The family curve selection (task arc-recovery-engine): the picked ordered curve and the
-    // event identity the click named (chain point / point-image run / cusp candidate), bound to
-    // the ADOPTED identity it was made under — the same three-part binding as the inner-edge
-    // selection above, so a class switch, a new generation or a lost document reads inactive
-    // without an explicit clear; a window close/open or a camera change keeps it. `sources` is
-    // every curve that shared the commit click (the overlapping-source cycle the readout's
-    // switcher walks; `source_slot` positions within it), so the user can pick another curve's
-    // witness at the same sky position without re-clicking. The witness facts render from the
-    // adopted document's own curve readers — nothing here snapshots or re-derives them.
-    // Display-session state like every field here: never persisted, writes no query and no sky
-    // point; the map region is the only writer (SelectFamilyCurve / CycleFamilyCurveSource /
-    // ClearFamilyCurveSelection), FamilyCurveSelectionActive the only reader.
-    bool family_curve_selected = false;
-    std::weak_ptr<const LUMICE_PathSurvey> family_curve_document;
-    SurveyQueryId family_curve_id;
-    int family_curve_index = -1;
-    int family_curve_pick_kind = 0;  // FamilyCurvePickKind as int (0 point, 1 point-image, 2 cusp)
-    int family_curve_point_index = -1;
-    int family_curve_segment_index = -1;
-    int family_curve_cusp_index = -1;
-    int family_curve_segment_form = -1;  // the picked point's own segment form (the kernel's
-                                         // evidence grade; the readout names an unknown stretch
-                                         // instead of passing it off as a certified fold arc)
-    // Every curve that shared the commit click, each with ITS OWN pick at that position (the
-    // event the click hit on that curve — never a rewritten default): the overlap cycle walks
-    // these picks, so switching sources keeps the clicked sky position and event identity
-    // (the plan's same-pick-position multi-source contract).
-    std::vector<FamilyCurvePick> family_curve_source_picks;
-    int family_curve_source_slot = 0;
-    // The map canvas's press provenance, snapshotted while a press is held: the workspace frame
-    // entry resets map_press_owner to kNone on every release frame BEFORE the map region renders,
-    // so the release cannot read the owner it needs — this int does. Written by the map region
-    // on press/held frames, read and cleared by it on the release frame; the stationary-click
-    // structure selection fires only for a plain camera press. Frame-transient interaction
-    // state, session tier (a document switch clears it with the session).
-    int map_canvas_press_owner = 0;  // PanoramaPressOwner as int; 0 = kNone
-    // The same press's drag latch: set on any held frame where IsMouseDragging (the camera
-    // orbit's own predicate) reads true, read and cleared on the release frame. The latch, not
-    // the release-time delta, is the stationary judgement — GetMouseDragDelta returns the LAST
-    // position's offset, so an out-and-back drag (past the threshold, back to the press point,
-    // release) reads zero and would masquerade as a stationary click.
-    bool map_canvas_dragged_beyond_threshold = false;
-    // The sun the frozen scene binding was built with, captured at DoAnalyze (the GUI's sun is
-    // always due north). The map request's window geometry derives from the sun the ENGINE will
-    // evaluate against — the executor's frozen scene, not the live document, which the user may
-    // have edited since. The anchor chain's last resort reads this, never the live sun.
-    bool frozen_sun_valid = false;
-    float frozen_sun_altitude = 20.0f;
-    // The frozen sun's DISC diameter (degrees), captured at DoAnalyze beside the altitude — the
-    // same freeze, for the inner-edge object's point-sun premise: the whole-sky "light begins
-    // outside" claim holds for the point sun the survey algebra certifies against, and a GUI
-    // default sun carries a 0.5° disc whose light begins before the certified bound (the
-    // certificate is the single-direction minimum, the disc spreads the start inward). The
-    // engine's own default is 0 (a point source); the GUI's editor spells 0 as the point source.
-    float frozen_sun_diameter_deg = 0.0f;
-    // The crystal configs the frozen scene binding was built from, captured at DoAnalyze — the
-    // same freeze as the sun above, for the same reason: the point inspector's 3D mesh must be
-    // the geometry the trace ran against, and a post-Analyze edit of the live document must not
-    // rebuild it into a shape the polyline no longer lies inside (AC4). Indexed by the pool slot
-    // the snapshot's own core->pool map names (both sides captured at DoAnalyze, so the
-    // numbering is one system's). Cleared with the session by the same per-reason rules.
     std::vector<CrystalConfig> frozen_crystals;
-
-    // The inner-edge object's frozen point-sun premise, read off the freeze captures above.
-    // Inline, trivial, read-only: the session is the only premise store (never the live
-    // document — a post-Analyze diameter edit is a staleness fact, not this premise).
-    bool FrozenPointSunPremise() const { return frozen_sun_valid && frozen_sun_diameter_deg <= 0.0f; }
+    std::map<int, int> frozen_core_to_pool;
+    float frozen_sun_altitude = 20.0f;
+    std::array<float, 3> analyzed_cone_center{};
+    std::array<char, 256> search{};
+    std::optional<std::string> scroll_to;
+    std::string message;
+    bool inspector_open = false;
   };
   RaypathAnalysisSession analysis;
 
-  // Which workspace the shell shows. Session intent: New and successful Open preserve only
-  // this mode at the command's document-replacement boundary; Revert never captures or restores
-  // it. Never persisted in a document, user defaults or ConfigSnapshot; a cold start is Render.
-  // Switching workspaces is pure view: it never dirties, commits or cancels queries, and both
-  // workspaces edit the same scene document. Other workspace members keep their own reset rules.
-  //
-  // The workspace's own session state grows inside AnalyzeWorkspaceSession rather than beside
-  // it, so the tier table stays at one row, like the analysis tool's session.
   enum class WorkspaceMode { kRender, kAnalyze };
   struct AnalyzeWorkspaceSession {
     WorkspaceMode mode = WorkspaceMode::kRender;
-    // D1: the right column's share of the span right of the fixed left column — what the
-    // `##AnalyzeColumnSplitter` drags. Ratio semantics (doc/gui/analyze-interaction-contract.md
-    // §4.2): the split's identity, not a pixel width — the frame derives pixels from it and clamps
-    // those at the content floors (gui_constants.hpp), while the stored value changes only by
-    // dragging. No query result, selection change or content change ever writes it (manual
-    // priority — the first result included), and restoring the window size restores the split.
-    // Session memory like every field here: never persisted, never in the document or
-    // ConfigSnapshot; New and successful Open reset the ratios, Revert keeps them.
-    float right_column_ratio = kAnalyzeRightColumnDefaultRatio;
-    // D2: the share list's share of the right column's height — what the
-    // `##AnalyzeRightRowsSplitter` drags. Same semantics and tier as D1 above; no automatic
-    // rewrite path exists (a first result changes neither ratio, contract §9.3).
-    float right_list_ratio = kAnalyzeRightListDefaultRatio;
-    // Chosen only at mouse-down on the main picture, held until release. Cancellation stops
-    // writes but keeps the press consumed, even if its host disappears and comes back.
-    enum class PanoramaPressOwner { kNone, kCamera, kMarker, kDirectPoint, kExplicitPick, kCancelled };
-    PanoramaPressOwner panorama_press_owner = PanoramaPressOwner::kNone;
-    PanoramaPressOwner map_press_owner = PanoramaPressOwner::kNone;
   };
   AnalyzeWorkspaceSession workspace;
-
-  // The Raypath view window's open state (analyze-interaction-contract.md §6, §8 ownership
-  // declaration): the class-map window the share list's class rows open (the content shortcut)
-  // and the main window's Selection header opens with its named button (§16.3). T-session
-  // display state, `left_panel_collapsed`'s family — not document state, never persisted, never
-  // in ConfigSnapshot or the dirty diff. New and successful Open reset it with the incoming
-  // GuiState; Revert keeps it. Workspace mode retention does not retain window-open flags.
-  // The window's own geometry (size, position, the D3 split) is ImGui window storage: session
-  // memory inside the process, outside GuiState entirely.
-  bool analyze_raypath_view_open = false;
-  // D3 — the Raypath view window's reference-map | info split (contract §4.2): the INFO
-  // region's share of the window's content width, what the window's own splitter drags. Ratio
-  // semantics like the workspace splitters (AnalyzeWorkspaceSession's fields): the split's
-  // identity, not a pixel width — the frame derives pixels and clamps them at the two floors
-  // (the info floor and the map floor, gui_constants.hpp), while the stored value changes only
-  // by dragging. No query result, selection change or content change ever writes it (manual
-  // priority, §9.3). Session tier like the open flag above: never persisted; New/successful
-  // Open reset it, Revert keeps it. The window stores it here (not in ImGui
-  // storage) so the tier table carries one row for the window's session state.
-  float analyze_raypath_view_info_ratio = 0.30f;
-
-  // The Pose & trace window's open state (analyze-interaction-contract.md §7, §8 ownership
-  // declaration): the pose/trace window the main window's Selection header opens with its named
-  // button, alongside the Raypath view window's own in-place Pose & trace button. The sky-point
-  // and wavelength writers must not open it (the user's explicit negative requirement).
-  // T-session display state, `analyze_raypath_view_open`'s family — not document state, never
-  // persisted, never in ConfigSnapshot or the dirty diff. Revert keeps it; New and successful
-  // Open reset it with the incoming GuiState.
-  // WRITERS (the audit set, per the assignment-site enumeration): the Selection header's
-  // `Pose & trace` button (RenderAnalyzeEntryActions, analyze_workspace.cpp), the Raypath view
-  // window's in-place Pose & trace button (analyze_map_view.cpp), the window's own title bar X
-  // through `p_open`, and document replacement — no other write path exists by construction.
-  bool analyze_pose_view_open = false;
-  // D4 — the Pose & trace window's 3D | right-column split (contract §4.2): the RIGHT column's
-  // share of the window's content width. Ratio semantics like the Raypath view's D3 field
-  // above: the split's identity, not a pixel width — the frame derives pixels and clamps them
-  // at the two floors (the 3D floor and the right-column floor, gui_constants.hpp), while the
-  // stored value changes only by dragging. No query result, selection change or content change
-  // ever writes it (manual priority, §9.3). Session tier: never persisted; New/successful Open
-  // reset it, Revert keeps it — closing and reopening the
-  // window keeps the user's split within this process.
-  float analyze_pose_view_right_ratio = 0.333f;
-  // D6 — the Pose & trace window's right column's globe | factors split (contract §16.4): the
-  // globe region's share of the column's height. The boundary the pose window's row splitter
-  // has always written; the §16.4 relayout renames the LOWER side (curve → factors region) and
-  // the stored semantics follow the globe — the field keeps meaning "the globe region's height
-  // share", never a 3D share (the contract's explicit no-silent-remeaning rule). Same
-  // independence and tier as the D4 field above (dragging D6 never touches D4 and vice versa).
-  // The default sits INSIDE the clamp band at the default window (the band's ceiling is the
-  // factors region's floor); the §16.4.1 suggested value refreshes the factory state only —
-  // the ratio is session display state, so no user data migrates.
-  float analyze_pose_view_globe_ratio = 0.55f;
-  // D5 — the Pose & trace window's LEFT column's 3D | curve split (contract §16.4): the 3D
-  // region's share of the left column's height. A new session field for the relayout's new
-  // boundary — same semantics, independence and tier as D4/D6 above: the split's identity,
-  // written only by its drag, clamped at the two floors every frame (the 3D floor and the
-  // curve region's floor, gui_constants.hpp); no query result, selection change or content
-  // change ever writes it (manual priority, §9.3). Dragging D5 never touches D4/D6/D7.
-  float analyze_pose_view_left_row_ratio = 0.45f;
-  // D7 — the Pose & trace window's curve region's canvas | companion split (contract §16.4):
-  // the canvas's share of the curve region's split span. The sentinel 0.0f means "never
-  // dragged": the companion then holds its fixed line quota and the canvas eats the whole
-  // delta (the resize strategy's elastic|quota pair — the quota is a fixed budget, never
-  // content height, §15). A drag writes the dragged share (> 0 by construction — the canvas's
-  // real-slice floor keeps a written share positive), and from then on the stored share
-  // governs the split, clamped at the two floors: user intent overrides the strategy, the
-  // resize-strategy contract's override rule. Same session tier and manual-priority discipline
-  // as the other three pose ratios; dragging D7 never touches D4/D5/D6.
-  float analyze_pose_view_curve_canvas_ratio = kPoseViewCurveCanvasRatioUndragged;
 
   // The Angular Distance section's "pick a radius on the preview" mode (angular_dist_picker.hpp).
   // While armed, the preview's left click belongs to the pick — camera orbit and zoom, the
@@ -2222,55 +1864,12 @@ struct GuiState {
     bool Matches(const GuiState& state) const;
   };
 
-  // DERIVED: the analysis result on show and the display-time projection of it. Written by
-  // SyncFromPoller (adoption of a new payload) and by the panel (re-sort on the radius slider),
-  // never by a widget writing a document field. Kept apart from PreviewSnapshot / the texture
-  // payload on purpose: the two arrive on different clocks and are consumed by different code,
-  // and a struct that carries two lifetimes is the shape doc/gui/gui-preview-lifecycle-architecture.md
-  // warns against.
+  // Frozen document identity only. Histogram values, sorting, selection and symmetry
+  // belong exclusively to analysis.list.
   struct AnalysisResultView {
-    std::shared_ptr<const AnalysisPayload> payload;
-    // The scene the result describes, captured by DoAnalyze from the same GuiState it built the
-    // request's scene from (nothing writes the state between the two reads). Compared against the
-    // live state each frame, so a Run that commits an edit or a Revert that restores the previous
-    // commit both read as stale by the same comparison, with neither needing to say so itself —
-    // and an edit that is later undone by hand reads as fresh again. Nullopt only before the
-    // first Analyze of a document: ResetFrontendState clears the whole view on a document switch,
-    // and keeps it across Revert (the result is kept there on purpose — a stale list the user can
-    // still exclude from is the panel's main path — and the comparison above is what flags it).
     std::optional<AnalysisSceneIdentity> analyzed_scene;
-    // The symmetry bits payload->entries are reduced under — what the list actually shows, as
-    // opposed to analysis.symmetry_* (what the user asks for). Equal whenever the last
-    // RefreshAnalysisEntries could read the frame; they part when the server has left the
-    // analysis session (a render was started) and the result on show can no longer be re-read,
-    // in which case the panel says so and the Exclude filter follows THIS value, since it is the
-    // reduction the selected row was counted under.
-    uint8_t entries_symmetry = 0;
-    // Per entry (same index as payload->entries): the energy the list shows — the sum of the rings
-    // inside the slider's radius in CONE mode, `energy` itself otherwise.
-    std::vector<double> display_energy;
-    // Row order: indices into payload->entries, display_energy descending. The entries themselves
-    // are never moved.
-    std::vector<int> display_order;
-    // Per ROW (same index as display_order, not as entries): the running Σ of display_energy down
-    // the list as a percentage of display_total — the "Cumulative %" column. Monotone, and the
-    // last row reaches 100 minus the other bucket's share (which the fixed "other" line closes).
-    std::vector<double> display_cumulative_pct;
-    // Σ display_energy + the payload's other_energy — the percentage columns' denominator. The
-    // other bucket is not ring-split (it is not a chain), so in CONE mode it enters whole whatever
-    // the slider says: the "other" line's share is the bucket's share of the record, not of the
-    // radius on show.
-    double display_total = 0.0;
-    int display_ring_count = 0;  // rings summed in CONE mode (what the slider resolved to)
   };
   AnalysisResultView analysis_result;
-  // The analysis staleness facts, derived ONCE per frame: written at
-  // RenderWorkspacePanels' entry — AnalysisFreshnessFor maps GuiState to the aggregate's scalars,
-  // ComputeAnalysisFreshness (sim_state_rules.hpp) computes the struct — ahead of every consumer,
-  // so all five faces read the same frame's verdict. Display-inert by contract: the derivation
-  // writes this field and nothing else. Registered in kDerivedFieldsExcludeList: a per-frame
-  // re-derivation owns no state between frames, so it never enters snapshot/diff.
-  AnalysisFreshness analysis_freshness;
   // DERIVED each frame from analysis.started and the poller's lifecycle observation
   // (DeriveAnalysisInProgress, analysis_panel.hpp). Gates the top bar's Run / New / Open the
   // same way IsBusy does, and the panel's own Analyze button.

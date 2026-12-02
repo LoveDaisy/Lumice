@@ -14,13 +14,13 @@
 #include <optional>
 #include <vector>
 
-#include "gui/analysis_panel.hpp"  // PreviewAnnotationView
 #include "gui/angular_dist_picker.hpp"
 #include "gui/angular_dist_rules.hpp"
 #include "gui/annotation_anchors.hpp"  // GuiSunWorldDir
 #include "gui/gui_constants.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/overlay_labels.hpp"
+#include "gui/preview_coordinates.hpp"  // PreviewAnnotationView
 #include "gui/preview_renderer.hpp"
 #include "include/lumice_base.h"
 #include "include/lumice_render.h"

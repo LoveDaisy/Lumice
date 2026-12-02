@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "gui/analyze_survey.hpp"
+#include "gui/analyze_workspace.hpp"
 #include "gui/annotation_anchors.hpp"
 #include "gui/crystal_preview.hpp"
 #include "gui/crystal_renderer.hpp"
@@ -19,6 +19,7 @@
 #include "gui/gui_state.hpp"
 #include "gui/log_sink.hpp"
 #include "gui/overlay_labels.hpp"
+#include "gui/preview_coordinates.hpp"
 #include "gui/preview_renderer.hpp"
 #include "gui/screenshot_export_options.hpp"
 #include "gui/server_poller.hpp"
@@ -144,7 +145,7 @@ extern LUMICE_Server* g_server;
 extern ServerPoller g_server_poller;
 extern PreviewViewport g_preview_vp;
 extern PanoramaViewport g_panorama_vp;
-extern SurveyExecutor g_survey_executor;
+
 extern BgColorPickState g_bg_pick;
 
 // Cancels the preview's in-flight roll press, if one is running. Called by ResetFrontendState

@@ -22,13 +22,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <unordered_set>
 
 #include "core/camera_rotation.hpp"
 #include "core/lens_proj_build.hpp"
-#include "gui/analysis_panel.hpp"
-#include "gui/analyze_map_view.hpp"
 #include "gui/app.hpp"  // AnnotationViewInputFor
 #include "gui/gui_state.hpp"
 #include "gui/overlay_labels.hpp"
@@ -160,7 +159,8 @@ TEST(FrozenMapStorageChain, ActualMaximumSourceOwnersHaveBoundedCapacity) {
   const std::string path = std::string(LUMICE_E2E_CONFIG_DIR) + "/raypath_feature_random_regular.json";
   ASSERT_EQ(LUMICE_SceneFromJsonFile(path.c_str(), &raw_scene), LUMICE_OK);
   std::unique_ptr<LUMICE_Scene, decltype(&LUMICE_SceneDestroy)> scene(raw_scene, LUMICE_SceneDestroy);
-  std::vector<MapHandle> sources;
+  using MapOwner = std::unique_ptr<LUMICE_PathMap, decltype(&LUMICE_PathMapDestroy)>;
+  std::vector<MapOwner> sources;
   nlohmann::json rows = nlohmann::json::array();
   size_t total = 0;
   for (int slot = 0; slot < 3; ++slot) {
@@ -173,7 +173,7 @@ TEST(FrozenMapStorageChain, ActualMaximumSourceOwnersHaveBoundedCapacity) {
         ADD_FAILURE() << error;
         return false;
       }
-      sources.emplace_back(raw, MapDeleter{});
+      sources.emplace_back(raw, &LUMICE_PathMapDestroy);
       LUMICE_PathMapPixels pixels{};
       pixels.struct_size = sizeof(pixels);
       EXPECT_EQ(LUMICE_PathMapGetPixels(raw, &pixels), LUMICE_PATH_READ_OK);

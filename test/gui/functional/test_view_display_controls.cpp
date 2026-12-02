@@ -46,11 +46,7 @@
 #include <vector>
 
 #include "IconsFontAwesome6.h"  // the sky eyedropper's label is an icon glyph, and its "##" id folds it in
-#include "gui/analyze_map_view.hpp"
-#include "gui/analyze_overview.hpp"
-#include "gui/analyze_survey.hpp"
-#include "gui/analyze_ui_widgets.hpp"
-#include "gui/app.hpp"  // g_state / g_server / g_preview_vp / DoRun — the exposure-mode case
+#include "gui/app.hpp"          // g_state / g_server / g_preview_vp / DoRun — the exposure-mode case
 #include "gui/defaults_diff.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gui_state.hpp"
@@ -363,119 +359,7 @@ void PickLens(ImGuiTestContext* ctx, int lens) {
 
 void RegisterViewDisplayControlTests(ImGuiTestEngine* engine) {
   {
-    ImGuiTest* t =
-        IM_REGISTER_TEST(engine, "view_display_controls", "survey_object_tooltip_keeps_rows_and_full_reason");
-    static gui::SurveyObjectRow row;
-    static bool draw = false;
-    t->GuiFunc = [](ImGuiTestContext*) {
-      if (!draw) {
-        return;
-      }
-      ImGui::SetNextWindowPos(ImVec2(40.0f, 80.0f), ImGuiCond_Always);
-      ImGui::Begin("Survey tooltip host");
-      ImGui::Button("Located object", ImVec2(gui::UiPx(180.0f), gui::UiPx(60.0f)));
-      if (ImGui::IsItemHovered()) {
-        gui::RenderSurveyObjectTooltip({ &row, &row }, "object");
-      }
-      ImGui::End();
-    };
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      const ScopedTooltipUiScale scale(ctx);
-      struct Clear {
-        ~Clear() { draw = false; }
-      } clear;
-      // A model-level fixture, not a fabricated physics result or an engine acquisition.
-      row = {};
-      row.kind_name = "family";
-      row.state_name = "refused";
-      row.position_available = true;
-      row.position_altitude_deg = 12.5;
-      row.position_azimuth_deg = 30.25;
-      row.family_level = 2;
-      row.blur_deg = 0.5;
-      row.reason =
-          "The located family retains its position and evidence fields even when this part of the "
-          "calculation is refused. The complete reason must remain readable beside the grouped "
-          "object count, without dropping this final explanation.";
-      draw = true;
-      ctx->Yield(3);
-      std::string rendered;
-      IM_CHECK(ObserveTooltip(ctx, ctx->ItemInfo("//Survey tooltip host/Located object").RectFull.GetCenter(),
-                              row.reason.c_str(), true, "survey-object-tooltip.png", &rendered));
-      IM_CHECK(rendered.find("Survey objects") != std::string::npos);
-      IM_CHECK(rendered.find("2 objects") != std::string::npos);
-      IM_CHECK(rendered.find("×2 identical") != std::string::npos);
-      IM_CHECK(rendered.find("alt 12.50° az 30.25° · level 2 · blur 0.50°") != std::string::npos);
-    };
-  }
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "view_display_controls", "truncated_status_tooltip_uses_the_shared_bound");
-    static std::string status;
-    t->GuiFunc = [](ImGuiTestContext*) {
-      if (status.empty()) {
-        return;
-      }
-      ImGui::SetNextWindowPos(ImVec2(30.0f, 80.0f), ImGuiCond_Always);
-      ImGui::SetNextWindowSize(ImVec2(gui::UiPx(480.0f), gui::UiPx(140.0f)), ImGuiCond_Always);
-      ImGui::Begin("Tooltip status host");
-      const auto layout = gui::ReserveAnalyzeStatusBar();
-      ImGui::Dummy(layout.body_size);
-      gui::RenderAnalyzeStatusBar(layout, status);
-      ImGui::End();
-    };
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      const ScopedTooltipUiScale scale(ctx);
-      struct Clear {
-        ~Clear() { status.clear(); }
-      } clear;
-      gui::InflightPoll poll;
-      poll.in_flight = true;
-      poll.face = gui::QueryFace::kMap;
-      poll.stage = LUMICE_PATH_POLL_STAGE_SURVEY_ASSEMBLY;
-      status = "Waiting — " + gui::MapWaitLineFor({}, true, 1234.5, poll);
-      const auto exercise = [&](float multiplier) -> bool {
-        gui::SetUiScaleMultiplierImmediate(multiplier);
-        ctx->Yield(4);
-        ImGuiWindow* bar = nullptr;
-        for (ImGuiWindow* window : GImGui->Windows) {
-          if (window->Active && std::strstr(window->Name, "Tooltip status host/") != nullptr &&
-              std::strstr(window->Name, "##QueryStatusBar") != nullptr) {
-            bar = window;
-          }
-        }
-        IM_CHECK_RETV(bar != nullptr, false);
-        IM_CHECK_RETV(ImGui::CalcTextSize(status.c_str()).x > bar->WorkRect.GetWidth(), false);
-        IM_CHECK_RETV(ObserveTooltip(ctx, bar->Rect().GetCenter(), status.c_str(), true,
-                                     multiplier == 1.0f ? "status-tooltip-1x.png" : "status-tooltip-15x.png"),
-                      false);
-        return true;
-      };
-      IM_CHECK(exercise(1.0f));
-      IM_CHECK(exercise(1.5f));
-    };
-  }
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "view_display_controls", "map_cursor_tooltip_bounds_its_explanation");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      const ScopedTooltipUiScale scale(ctx);
-      gui::SelectLensType(gui::g_state, gui::kLensTypeGlobe);
-      gui::g_state.renderer.front = false;
-      gui::g_state.renderer.visible = gui::kVisibleFull;
-      gui::g_state.renderer.globe_back_fade = 1.0f;
-      gui::g_state.analyze_raypath_view_open = true;
-      ctx->Yield(4);
-      const auto canvas = ctx->ItemInfo("**/##map_canvas");
-      IM_CHECK(canvas.ID != 0);
-      IM_CHECK(ObserveTooltip(ctx, canvas.RectFull.GetCenter(), "Far-side hint — separate direction, not a sum", true,
-                              "map-cursor-tooltip.png"));
-      ctx->WindowClose("//Raypath view");
-    };
-  }
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "view_display_controls", "retained_display_tooltips_wrap_in_both_hosts");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "view_display_controls", "retained_display_tooltips_wrap");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedTooltipUiScale scale(ctx);
@@ -489,15 +373,10 @@ void RegisterViewDisplayControlTests(ImGuiTestEngine* engine) {
           "above or below physical, and two scenes at the same EV are directly comparable.\n\n"
           "Switching only changes how the pixels already simulated are converted. It does not "
           "re-run the simulation.";
-      const auto exercise = [&](float multiplier, bool analyze) -> bool {
+      const auto exercise = [&](float multiplier) -> bool {
         gui::SetUiScaleMultiplierImmediate(multiplier);
-        gui::g_state.workspace.mode =
-            analyze ? gui::GuiState::WorkspaceMode::kAnalyze : gui::GuiState::WorkspaceMode::kRender;
         ctx->Yield(4);
-        const std::string host = analyze ? "//##AnalyzeLeftPanel" : "//##RightPanel";
-        if (analyze) {
-          ctx->ItemOpen((host + "/Display").c_str());
-        }
+        const std::string host = "//##RightPanel";
         const std::string anchor = host + "/EV Anchor##display";
         ctx->ScrollToItem(anchor.c_str(), ImGuiAxis_Y);
         ctx->Yield(3);
@@ -514,11 +393,8 @@ void RegisterViewDisplayControlTests(ImGuiTestEngine* engine) {
         IM_CHECK_RETV(gui::g_state.renderer.ev_mode == 1, false);
         return true;
       };
-      IM_CHECK(exercise(1.0f, false));
-      IM_CHECK(exercise(1.5f, false));
-      IM_CHECK(exercise(1.0f, true));
-      IM_CHECK(exercise(1.5f, true));
-      gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kRender;
+      IM_CHECK(exercise(1.0f));
+      IM_CHECK(exercise(1.5f));
       gui::SetUiScaleMultiplierImmediate(1.0f);
       ctx->Yield(4);
       IM_CHECK(ObserveTooltip(ctx, ctx->ItemInfo("##TopBar/###toolbar_new").RectFull.GetCenter(),
@@ -1676,15 +1552,9 @@ void RegisterViewDisplayControlTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       const auto epoch = gui::g_state.committed_epoch;
       const auto run = gui::g_state.run_intent;
-      const auto survey = gui::g_state.analysis.survey.intent_id;
-      const auto map = gui::g_state.analysis.map.intent_id;
-      const auto point = gui::g_state.analysis.point.intent_id;
-      const auto trace = gui::g_state.analysis.trace.intent_id;
       const auto inert = [&]() {
         return !gui::g_state.dirty && gui::g_state.committed_epoch == epoch && gui::g_state.run_intent == run &&
-               !gui::g_state.analysis.started && !gui::g_state.analysis_run_in_progress &&
-               gui::g_state.analysis.survey.intent_id == survey && gui::g_state.analysis.map.intent_id == map &&
-               gui::g_state.analysis.point.intent_id == point && gui::g_state.analysis.trace.intent_id == trace;
+               !gui::g_state.analysis.started && !gui::g_state.analysis_run_in_progress;
       };
       IM_CHECK_EQ(gui::g_state.look_at.target, gui::LookAtId::kNone);
       IM_CHECK(LookAtPreviewShown(ctx, "None"));

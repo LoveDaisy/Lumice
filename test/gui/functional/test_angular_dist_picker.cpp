@@ -23,11 +23,11 @@
 #include <vector>
 
 #include "IconsFontAwesome6.h"
-#include "gui/analysis_panel.hpp"      // PreviewAnnotationView, CanvasPixel
 #include "gui/annotation_anchors.hpp"  // GuiSunWorldDir
 #include "gui/app.hpp"
 #include "gui/gui_constants.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/preview_coordinates.hpp"  // PreviewAnnotationView, CanvasPixel
 #include "include/lumice_base.h"
 #include "include/lumice_render.h"
 #include "test_gui_shared.hpp"

@@ -4,6 +4,7 @@
 #include "gui/components/controls.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/theme.hpp"
+#include "imgui_internal.h"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -24,6 +25,12 @@ struct Probe {
   std::optional<comp::NodeHit> hit;
   bool pick = false;
   int visits = 0;
+  char search[64]{};
+  float search_width = 500;
+  int search_edits = 0, find_next = 0;
+  int reveal_row = -1, observed_row = 0;
+  float scroll = 0, parent_scroll = 0, viewport_top = 0, viewport_bottom = 0;
+  ImVec2 row_top{}, row_bottom{};
 };
 Probe g;
 
@@ -96,6 +103,33 @@ void DrawProbe(ImGuiTestContext*) {
       g.stationary = event.stationary_release;
     }
     ImGui::Dummy(ImVec2(gui::UiPx(480), gui::UiPx(240)));
+  } else if (g.mode == 5) {
+    const auto edit = comp::DrawSearchField("search", g.search, sizeof(g.search), gui::UiPx(g.search_width));
+    g.search_edits += edit.edited;
+    g.find_next += edit.find_next;
+  } else if (g.mode == 6) {
+    g.parent_scroll = ImGui::GetScrollY();
+    const comp::Column columns[] = { { "name", "Path" } };
+    comp::DrawRecords("scrolling", { columns, 1 }, { true, 160 }, [&](comp::RowCells& rows) {
+      const ImGuiWindow* window = ImGui::GetCurrentWindow();
+      g.scroll = ImGui::GetScrollY();
+      g.viewport_top = window->InnerRect.Min.y + window->DecoInnerSizeY1;
+      g.viewport_bottom = window->InnerRect.Max.y;
+      for (int i = 0; i < 60; ++i) {
+        const std::string key = "path-" + std::to_string(i);
+        rows.Row(
+            key.c_str(),
+            [&](comp::RowCells& row) {
+              row.Text("name", key.c_str());
+              if (i == g.observed_row) {
+                g.row_top = ImGui::GetItemRectMin();
+                g.row_bottom = ImGui::GetItemRectMax();
+              }
+            },
+            i == g.reveal_row);
+      }
+    });
+    g.reveal_row = -1;
   } else {
     g.origin = ImGui::GetCursorScreenPos();
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -241,6 +275,65 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       ctx->KeyUp(ImGuiMod_Alt);
       ctx->Yield(2);
       IM_CHECK(!g.capture.suppressed);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "search_resizes_without_losing_identity_text_or_edit_focus");
+    t->GuiFunc = DrawProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Start(ctx, 5);
+      const ImGuiID id = ctx->ItemInfo("search/###search").ID;
+      ctx->ItemClick("search/###search");
+      ctx->KeyChars("1-3");
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(g.search, "1-3");
+      IM_CHECK_GT(g.search_edits, 0);
+      IM_CHECK_EQ(g.find_next, 0);
+      g.search_width = 150;
+      ctx->Yield(2);
+      IM_CHECK_EQ(ctx->ItemInfo("search/###search").ID, id);
+      ctx->KeyChars("-4");  // no refocus after the full/narrow transition
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(g.search, "1-3-4");
+      const int edits = g.search_edits;
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK_EQ(g.find_next, 1);
+      IM_CHECK_EQ(g.search_edits, edits);
+      g.search_width = 500;
+      ctx->Yield(2);
+      IM_CHECK_EQ(ctx->ItemInfo("search/###search").ID, id);
+      IM_CHECK_STR_EQ(g.search, "1-3-4");
+      IM_CHECK_EQ(g.find_next, 1);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "record_reveal_uses_table_scroll_coordinates_in_both_directions");
+    t->GuiFunc = DrawProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Start(ctx, 6);
+      IM_CHECK_EQ(g.scroll, 0);
+      g.reveal_row = g.observed_row = 30;
+      ctx->Yield(3);
+      IM_CHECK_GT(g.scroll, 0);
+      IM_CHECK_GE(g.row_top.y, g.viewport_top);
+      IM_CHECK_LE(g.row_bottom.y, g.viewport_bottom);
+      const float first_scroll = g.scroll;
+      g.reveal_row = g.observed_row = 20;
+      ctx->Yield(3);  // reveal above while already scrolled: do not add the existing offset twice
+      IM_CHECK_LT(g.scroll, first_scroll);
+      IM_CHECK_GE(g.row_top.y, g.viewport_top);
+      IM_CHECK_LE(g.row_bottom.y, g.viewport_bottom);
+      g.reveal_row = g.observed_row = 45;
+      ctx->Yield(3);
+      IM_CHECK_GT(g.scroll, first_scroll);
+      IM_CHECK_GE(g.row_top.y, g.viewport_top);
+      IM_CHECK_LE(g.row_bottom.y, g.viewport_bottom);
+      const float last_scroll = g.scroll;
+      g.reveal_row = 45;
+      ctx->Yield(3);
+      IM_CHECK_EQ(g.scroll, last_scroll);  // already visible is not recentered
+      IM_CHECK_EQ(g.parent_scroll, 0);
     };
   }
   {

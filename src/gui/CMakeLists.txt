@@ -66,17 +66,12 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/views/inspector_crystal.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_profile.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_readouts.cpp
+    ${PROJ_SRC_DIR}/presenter/analysis_list.cpp
     ${PROJ_SRC_DIR}/presenter/analyze_viewmodel.cpp
     ${PROJ_SRC_DIR}/presenter/analyze_session.cpp
     ${PROJ_SRC_DIR}/presenter/inspector_data.cpp
     ${PROJ_SRC_DIR}/gui/analyze_workspace.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_map_view.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_map_renderer.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_overview.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_point_view.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_survey.cpp
     ${PROJ_SRC_DIR}/gui/annotation_anchors.cpp
-    ${PROJ_SRC_DIR}/gui/analysis_panel.cpp
     ${PROJ_SRC_DIR}/gui/angular_dist_picker.cpp
     ${PROJ_SRC_DIR}/gui/app_panels.cpp
     ${PROJ_SRC_DIR}/gui/color_window.cpp
