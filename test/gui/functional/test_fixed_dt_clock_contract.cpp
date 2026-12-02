@@ -44,6 +44,10 @@
 //   6. fixed_dt_watchdog_double_cross_probe — the crossing matrix's same-tick cell (warning and
 //      kill-test crossed by one tick both emit their lines):
 //      gui_test --fixed-dt --filter fixed_dt_watchdog_double_cross_probe --no-user-config
+// Standalone positive probe (also exact-filter-only):
+//   fixed_dt_watchdog_guard_restore_tail_probe blocks the frame pump under a raised budget,
+//   then restores the baseline on return. A completed test must stay Success through RunTest's
+//   tail yields, even when the next watchdog tick spans the restored baseline.
 
 #include <cctype>
 #include <cfloat>
@@ -51,6 +55,7 @@
 #include <cstddef>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #include "imgui.h"
 #include "imgui_te_context.h"
@@ -204,6 +209,22 @@ void WatchdogDoubleCrossProbe(ImGuiTestContext* ctx) {
   IM_CHECK_EQ(ctx->Test->Output.Status, ImGuiTestStatus_Error);
 }
 
+// Standalone positive probe: a blocked frame spans the restored baseline only AFTER TestFunc
+// returns. The engine's result-tail yields must not turn an already successful test into Error.
+// Exact-filter registration keeps the pool's identities and ordinary watchdog budgets unchanged.
+void WatchdogGuardRestoreTailProbe(ImGuiTestContext* ctx) {
+  ctx->EngineIO->ConfigWatchdogWarning = FLT_MAX;
+  ctx->EngineIO->ConfigWatchdogKillTest = 1.0f;
+  {
+    ScopedWatchdogThreshold guard(ctx->EngineIO, /*warn_s=*/FLT_MAX, /*kill_s=*/5.0f);
+    ctx->Yield();
+    // Deliberately block the frame pump, as the parity CLI child does. This is fault injection,
+    // not a readiness wait: no watchdog tick can record the baseline crossing inside the block.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    IM_CHECK_EQ(ctx->Test->Output.Status, ImGuiTestStatus_Running);
+  }
+}
+
 }  // namespace
 
 void RegisterFixedDtClockContractTests(ImGuiTestEngine* engine, const char* filter, bool fixed_dt_mode) {
@@ -223,6 +244,10 @@ void RegisterFixedDtClockContractTests(ImGuiTestEngine* engine, const char* filt
   // The probes exist only under a filter naming them in full: a deliberately-failing case must
   // never ride a pool run or a substring-filtered enumeration (expected-red probes are
   // standalone, outer-captured).
+  if (FilterEqualsProbeName(filter, "fixed_dt_watchdog_guard_restore_tail_probe")) {
+    t = IM_REGISTER_TEST(engine, "harness_contract", "fixed_dt_watchdog_guard_restore_tail_probe");
+    t->TestFunc = WatchdogGuardRestoreTailProbe;
+  }
   if (FilterEqualsProbeName(filter, "fixed_dt_watchdog_selfkill_probe")) {
     t = IM_REGISTER_TEST(engine, "harness_contract", "fixed_dt_watchdog_selfkill_probe");
     t->TestFunc = WatchdogSelfKillProbe;
