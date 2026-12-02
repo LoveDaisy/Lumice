@@ -175,7 +175,7 @@
       "job": "local-quick",
       "phase": "gui-correctness",
       "max_seconds": 180,
-      "reason": "Engineering target for the entire unchanged correctness pool with four isolated processes and exact native-manifest/result accounting, not a new correctness veto. A serial 775-case sample took 761.90s; parallelism removes serial execution without deleting cases. Report actual shard and merge times even when this target is missed."
+      "reason": "Engineering target for the entire unchanged correctness pool with four isolated processes and exact native-manifest/result accounting, not a new correctness veto. A serial 775-case predecessor sample took 761.90s; the current 776-case direct sample took 730.54s and the complete four-shard sample took 496.59s, missing this target without changing it. Parallelism does not delete cases. Report actual shard and merge times even when this target is missed."
     },
     {
       "job": "local-quick",

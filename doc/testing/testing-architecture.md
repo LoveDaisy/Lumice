@@ -1830,6 +1830,27 @@ not current quick membership.
 Hot quick targets ≤300s, GUI target ≈180s; actual samples must report build/install,
 each shard and merge overhead, and distinguish cold trees.
 
+**Sharding measurement (2026-12-02, development Mac).** The direct original queue
+command passed 776/776 in **730.54s**. With the same native harness, four case-balanced
+processes passed the
+**identical 776 identity/result pairs**, with no missing, extra or changed result:
+
+| Shard | Cases | Wall seconds |
+|---|---:|---:|
+| 0 | 194 | 406.27 |
+| 1 | 196 | 344.99 |
+| 2 | 193 | 496.31 |
+| 3 | 193 | 212.67 |
+
+Whole coordinator wall was **496.59s**, including **0.28s** beyond the longest worker
+(discovery, spawn and reconciliation). The first part overlapped script-unit verification;
+this is not a quiet-machine calibration. It proves complete result equivalence, **not the
+180s GUI / 300s hot-closing targets**, which this sample missed. An eight-process trial
+returned **incomplete** (watchdog aborts, plus recorded test errors), so its 445.17s cannot
+be advertised as a successful speedup; no watchdog or case threshold was relaxed. Default
+concurrency remains four. Targets stay unchanged, and frozen closing reports its own actual
+build/install/GUI decomposition separately rather than relabeling this sample.
+
 **Historical local sample: 2026-10-03**, commit `65f093bd`, one unmodified
 `./scripts/test.sh pr` run on the development Mac bound to the **Metal reference machine**
 role in `doc/testing/machines.md` — Apple silicon, macOS ARM64, 12 logical cores (8 performance),
@@ -2847,7 +2868,7 @@ coarse by
 design: a face can miss, and the complementary quick + PR CI closing evidence catches what
 it misses before merging. An
 inner `RESULT: PASS` means "the layers this diff's faces picked passed", not "the change is
-done" — every task still ends at a green `quick`, and §7.3's budget rule for that spend is
+done" — every task still needs green `quick` and PR CI, and §7.3's budget rule for that spend is
 unchanged. The build layer runs plain `cmake --build`, deliberately not `build.sh`: the product
 builder explicitly sets `BUILD_TEST=OFF`. Test configuration and incremental test compilation
 belong to test.sh, so inner and the closing quick can reuse a warm test tree without re-entering
