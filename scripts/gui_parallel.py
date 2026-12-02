@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Run the whole native GUI selection in isolated processes and account for every result.
 
-The binary owns discovery/filtering. Category namespaces stay together and retain
-registration order, including the clock-contract pair with an intentional predecessor.
+The binary owns discovery/filtering. Ordinary cases are balanced individually;
+the clock-contract namespace stays together because it has an intentional predecessor.
 Each invocation (including a complete-layer retry) receives a fresh evidence tree.
 """
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
 from contextlib import ExitStack
 import json
 import os
@@ -31,12 +30,20 @@ def save(path, value):
 
 
 def partition(names, jobs):
-    groups = defaultdict(list)
+    groups = []
+    clock_contract = []
     for name in names:
-        groups[name.split("/", 1)[0]].append(name)
+        if name.split("/", 1)[0] == "harness_contract":
+            clock_contract.append(name)
+        else:
+            groups.append([name])
+    if clock_contract:
+        groups.append(clock_contract)
     shards = [[] for _ in range(min(jobs, len(groups)))]
-    # Largest namespace first, stable ties. Queue order is restored below.
-    for group in sorted(groups.values(), key=len, reverse=True):
+    # Only the clock-contract namespace has intentional inter-case state: its
+    # reset leg must follow the warning leg in the same process. Ordinary cases
+    # balance individually; a namespace can contain most of the suite's work.
+    for group in groups:
         min(shards, key=len).extend(group)
     order = {name: i for i, name in enumerate(names)}
     return [sorted(shard, key=order.__getitem__) for shard in shards]

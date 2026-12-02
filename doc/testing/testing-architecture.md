@@ -1687,9 +1687,10 @@ Neither a GUI-only PASS nor a headless quick PASS substitutes for PR CI.
 **Parallel pool.** `scripts/gui_parallel.py` defaults to four concurrent processes.
 The unchanged `--fixed-dt --filter ... --no-user-config` invocation owns pool selection.
 Native `gui_test --list-tests <file>` applies the engine's actual registration/filter
-semantics; the coordinator assigns whole category namespaces, largest count first,
-to the least populated shard and preserves registration order inside each shard.
-This keeps intentional predecessor-dependent harness cases together. Workers receive
+semantics; the coordinator assigns cases to the least populated shard and preserves
+registration order inside each shard. Only `harness_contract` stays together: its
+clock-reset leg intentionally follows the warning leg in one process. Whole-category
+balancing is insufficient: one measured category alone took 436s. Workers receive
 exact `category/name` manifests (`--run-tests`), narrowing the same original filter,
 rather than generated substring filters (the engine's anchored matcher is not exact).
 No source-text census or positive category allowlist can silently omit new cases.

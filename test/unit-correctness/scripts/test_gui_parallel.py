@@ -22,7 +22,7 @@ SPEC.loader.exec_module(RUNNER)
 def native(tmp_path):
     binary = tmp_path / "gui fixture"
     binary.write_text('#!/bin/sh\n""":"\n'
-                      f'exec "{sys.executable}" "$0" "$@"\n' + '\x22:\x22\x22\x22\n' + r'''
+                      f'exec "{sys.executable}" "$0" "$@"\n' + '":"""\n' + r'''
 import os
 from pathlib import Path
 import subprocess
@@ -84,7 +84,7 @@ def invoke(native, tmp_path, jobs=4, mode=""):
     return result, directory
 
 
-def test_parallel_union_equals_single_process_and_namespaces_stay_ordered(native, tmp_path):
+def test_parallel_union_equals_single_process_and_preserves_registration_order(native, tmp_path):
     serial, first = invoke(native, tmp_path, jobs=1)
     parallel, second = invoke(native, tmp_path)
     assert serial.returncode == parallel.returncode == 0, serial.stdout + parallel.stdout
@@ -95,12 +95,21 @@ def test_parallel_union_equals_single_process_and_namespaces_stay_ordered(native
     assert len(merged["shards"]) == 4
     assigned = [name for shard in merged["shards"] for name in shard["assigned"]]
     assert len(assigned) == len(set(assigned)) == len(merged["selected"])
-    for i in range(8):
-        assert sum(f"namespace{i}/case0" in shard["assigned"] for shard in merged["shards"]) == 1
-        shard, = [shard for shard in merged["shards"] if f"namespace{i}/case0" in shard["assigned"]]
-        assert [name for name in shard["assigned"] if name.startswith(f"namespace{i}/")] == [
-            f"namespace{i}/case{j}" for j in range(3)]
+    order = {name: index for index, name in enumerate(merged["selected"])}
+    for shard in merged["shards"]:
+        assert shard["assigned"] == sorted(shard["assigned"], key=order.__getitem__)
+    assert max(len(shard["assigned"]) for shard in merged["shards"]) == 6
     assert all(shard["seconds"] >= 0 for shard in merged["shards"])
+
+
+def test_clock_contract_predecessor_pair_stays_in_one_process():
+    names = [f"ordinary/case{i}" for i in range(20)]
+    contract = ["harness_contract/warning", "harness_contract/reset"]
+    names[9:9] = contract
+    shards = RUNNER.partition(names, 4)
+    owner, = [shard for shard in shards if contract[0] in shard]
+    assert [name for name in owner if name in contract] == contract
+    assert set().union(*map(set, shards)) == set(names)
 
 
 def test_negative_control_is_attributed_and_makes_union_red(native, tmp_path):
