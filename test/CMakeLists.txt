@@ -826,10 +826,10 @@ endif()
 # label that `ctest -L "unit-correctness|composition-correctness|parity|golden-analytic"` selects.
 # Where these two actually run, which is not where a reader assumes:
 #
-# This find_program gates the whole block, and no CI job that configures with BUILD_TEST=ON
-# installs pytest — not the four build-matrix jobs, and not the two CUDA compile jobs that
-# joined them. So on those runners PYTEST_EXECUTABLE is not found, the if() body does not
-# execute, and neither test is ever REGISTERED. The build-matrix ctest step reports "out of 3";
+# The selected Python interpreter's pytest module gates the whole block, and no CI job that
+# configures with BUILD_TEST=ON installs pytest — not the build-matrix jobs, and not the two CUDA
+# compile jobs that joined them. So on those runners the module probe fails, the if() body does
+# not execute, and neither test is ever REGISTERED. The build-matrix ctest step reports "out of 3";
 # the same selector locally reports 5. The two missing ones are exactly CudaMultiMsParity and
 # CudaRandomGeometryParity.
 #
@@ -857,10 +857,17 @@ endif()
 # Two things would flip this: a CI runner that actually has a CUDA device (then these should run,
 # not just register), or `e2e-test` ceasing to collect test/parity-cross-backend (then the import
 # coverage above disappears and this paragraph is void).
-find_program(PYTEST_EXECUTABLE NAMES pytest pytest3 HINTS ENV PATH)
-if(PYTEST_EXECUTABLE)
+# Probe on every configure: neither a stale PATH-resolved executable nor a cached success for
+# another interpreter can establish that this interpreter has pytest.
+option(LUMICE_REGISTER_CUDA_PYTEST "Register CUDA parity tests when the selected Python has pytest" ON)
+if(LUMICE_REGISTER_CUDA_PYTEST)
+  execute_process(COMMAND "${Python3_EXECUTABLE}" -m pytest --version
+    RESULT_VARIABLE _pytest_probe_result
+    OUTPUT_QUIET ERROR_QUIET)
+endif()
+if(LUMICE_REGISTER_CUDA_PYTEST AND "${_pytest_probe_result}" STREQUAL "0")
   add_test(NAME "CudaMultiMsParity"
-    COMMAND ${PYTEST_EXECUTABLE} -v -m slow
+    COMMAND "${Python3_EXECUTABLE}" -m pytest -v -m slow
       "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_cuda_multi_ms_parity.py"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties("CudaMultiMsParity" PROPERTIES
@@ -871,7 +878,7 @@ if(PYTEST_EXECUTABLE)
   # `ctest -R CudaRandomGeometryParity`; on Mac / no-CUDA hosts the body
   # self-skips at pytest collection time.
   add_test(NAME "CudaRandomGeometryParity"
-    COMMAND ${PYTEST_EXECUTABLE} -v -m slow
+    COMMAND "${Python3_EXECUTABLE}" -m pytest -v -m slow
       "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_cuda_random_geometry_parity.py"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties("CudaRandomGeometryParity" PROPERTIES

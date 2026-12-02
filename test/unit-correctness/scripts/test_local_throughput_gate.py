@@ -12,6 +12,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -797,6 +798,16 @@ def test_ubsan_diagnostic_stats_counts_and_locates():
     count, first, location = g.ubsan_diagnostic_stats("SUMMARY: UndefinedBehaviorSanitizer\n")
     assert count == 1 and "SUMMARY" in first and location == ""
     assert g.ubsan_diagnostic_stats("nothing here\n") == (0, "", "")
+
+
+@pytest.mark.parametrize("prefix", ["/work/Ice Halo Simulation/", "C:/work/Ice Halo Simulation/"])
+@pytest.mark.parametrize("suffix", ["", " (inlined from other header.h:999:3:)"])
+def test_ubsan_diagnostic_location_keeps_spaces_in_the_source_path(prefix, suffix):
+    diagnostic = prefix + UBSAN_DIAG + suffix
+    count, first, location = g.ubsan_diagnostic_stats(diagnostic)
+    assert count == 1
+    assert first == diagnostic[:200]
+    assert location == prefix + "src/core/shared/projection_shared.h:368"
 
 
 def test_fold_ubsan_probe_results_fail_first():
@@ -1842,12 +1853,13 @@ def test_remote_wait_phase_still_reads_one_final_state_on_plain_budget(tmp_path,
     phase completing inside the last window is still read. Real subprocess
     probe: the markers land mid-sleep, the poll after reads them (a budget-
     capped ssh timeout would die at zero seconds and lose them)."""
-    out_dir = tmp_path / "results" / "t"
+    remote_root = tmp_path / "remote path with spaces"
+    out_dir = remote_root / "results" / "t"
     out_dir.mkdir(parents=True)
     args = argparse.Namespace(dry_run=False, cooldown_timeout=0.0, cooldown_poll=0.0,
                               threshold_override=None, pytest_timeout=10,
                               idle_retry_backoff_seconds=3600.0, idle_retry_max_backoffs=2,
-                              remote="remote-host", remote_dir=str(tmp_path),
+                              remote="remote-host", remote_dir=str(remote_root),
                               ssh_connect_timeout=5, remote_build_timeout=99.0,
                               remote_poll=0.2, cpm_cache=str(tmp_path / "cpm"),
                               work_dir=str(tmp_path / "work"))
@@ -1855,7 +1867,8 @@ def test_remote_wait_phase_still_reads_one_final_state_on_plain_budget(tmp_path,
                 thresholds=g.IdleThresholds(), synthetic=False)   # real clock, real sleep
     # the markers land 25ms in — inside the 50ms budget, during the 200ms poll
     subprocess.Popen(["bash", "-c",
-                      f"(sleep 0.025; echo 0 > {out_dir}/build.exit; touch {out_dir}/build.done) &"])
+                      f"(sleep 0.025; echo 0 > {shlex.quote(str(out_dir / 'build.exit'))}; "
+                      f"touch {shlex.quote(str(out_dir / 'build.done'))}) &"])
 
     def local_probe(cmd, **kw):
         return subprocess.run(["bash", "-c", cmd[-1]], capture_output=True, text=True,
@@ -2147,12 +2160,14 @@ def test_stop_cannot_reach_a_worker_group_it_was_never_given(tmp_path, monkeypat
     """The red side of the worker-group record: a timeout-spawned worker in an
     unrecorded group survives a stop that only knows the entry shell's — the
     stop reports success over what it can see while the work completes."""
+    tmp_path = tmp_path / "remote path with spaces"
+    tmp_path.mkdir()
     work = tmp_path / "results" / "t"
     work.mkdir(parents=True)
     marker = tmp_path / "red-worker-done.txt"
     worker = IGNORING_WORKER.format(sleep=3, marker=str(marker))
-    prog = (f'echo $$ > {work}/pytest.pid; '
-            f'timeout 30 {sys.executable} -c {worker!r} > /dev/null 2>&1')
+    prog = (f"echo $$ > {shlex.quote(str(work / 'pytest.pid'))}; "
+            f'timeout 30 {shlex.quote(sys.executable)} -c {shlex.quote(worker)} > /dev/null 2>&1')
     # Same reviewed Popen shape as the stop-kills sandbox above; the stop's
     # zombie-aware verification reads the unreaped session leader as ended work.
     subprocess.Popen(["bash", "-c", prog], start_new_session=True,
@@ -2172,6 +2187,8 @@ def test_stop_reports_unverifiable_state_instead_of_success(tmp_path, monkeypatc
     """No pid file and no done marker: the phase's state cannot be confirmed —
     non-zero exit and False, never a silent success; a done marker is the one
     clean nothing-to-stop."""
+    tmp_path = tmp_path / "remote path with spaces"
+    tmp_path.mkdir()
     ctx = make_ctx(tmp_path)
     ctx.args.remote_dir = str(tmp_path)
     route_stop_locally(monkeypatch, ctx, tmp_path)
@@ -2186,6 +2203,8 @@ def test_stop_does_not_count_another_phase_pid_as_its_own(tmp_path, monkeypatch)
     stop for pytest in a directory holding only build.pid reports unverifiable
     (exit 4) — never a borrowed 'stopped' while the pytest phase may still
     start."""
+    tmp_path = tmp_path / "remote path with spaces"
+    tmp_path.mkdir()
     (tmp_path / "results" / "t").mkdir(parents=True)
     (tmp_path / "results" / "t" / "build.pid").write_text("99999999")
     (tmp_path / "results" / "t" / "build.done").write_text("")

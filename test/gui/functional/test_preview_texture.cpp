@@ -621,6 +621,41 @@ void SeedFiniteRun(float millions) {
   gui::g_state.renderer.sim_resolution_index = 0;
 }
 
+// Live ray totals can reach the budget before the final render frame is materialized. After
+// drain, acquire that final generation, then require the poller AND the upload cursor to catch
+// up. Quiet frames (or a complete ray count on an older frame) are not a completion handshake.
+bool AwaitConsumedTerminalPreview(ImGuiTestContext* ctx, unsigned long long expected_rays) {
+  if (!lumice::test::AwaitGuiReady(ctx, [] {
+        LUMICE_DrainResult drain{};
+        return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kRunCompleted &&
+               LUMICE_GetDrainStatus(gui::g_server, &drain) == LUMICE_OK &&
+               drain.current_epoch == gui::g_state.committed_epoch && drain.drained_epoch == drain.current_epoch;
+      })) {
+    return false;
+  }
+  LUMICE_ResultFrame* raw_frame = nullptr;
+  if (LUMICE_AcquireResultFrame(gui::g_server, &raw_frame) != LUMICE_OK) {
+    return false;
+  }
+  const std::unique_ptr<LUMICE_ResultFrame, decltype(&LUMICE_ReleaseResultFrame)> final_frame(
+      raw_frame, LUMICE_ReleaseResultFrame);
+  LUMICE_RawXyzResult final_xyz[2]{};
+  if (LUMICE_FrameGetRawXyz(final_frame.get(), final_xyz, 1) != LUMICE_OK || final_xyz[0].xyz_buffer == nullptr) {
+    return false;
+  }
+  return lumice::test::AwaitGuiReady(ctx, [&] {
+    const auto snap = gui::g_server_poller.LoadSnapshot();
+    if (!lumice::test::ConsumedPreviewPayload(snap, gui::g_state.committed_epoch,
+                                              gui::g_state.last_uploaded_texture_serial, expected_rays) ||
+        !snap->payload->frame) {
+      return false;
+    }
+    LUMICE_RawXyzResult uploaded_xyz[2]{};
+    return LUMICE_FrameGetRawXyz(snap->payload->frame.get(), uploaded_xyz, 1) == LUMICE_OK &&
+           uploaded_xyz[0].snapshot_generation >= final_xyz[0].snapshot_generation;
+  });
+}
+
 // An unbounded source for the explicit newer-payload handshake: a finite run can complete in
 // one frame on a fast GPU, leaving no newer frame for a second save to pick up.
 void SeedInfiniteRun() {
@@ -2028,11 +2063,7 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
                            FailFirstNThenPass(gui::UploadResult::Stage::kTexImage, /*fail_count=*/2, kGlOutOfMemory));
       SeedFiniteRun(/*millions=*/0.1f);
       gui::DoRun(/*user_initiated=*/true);
-      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [] {
-        return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kRunCompleted &&
-               lumice::test::ConsumedPreviewPayload(gui::g_server_poller.LoadSnapshot(), gui::g_state.committed_epoch,
-                                                    gui::g_state.last_uploaded_texture_serial, ExpectedSimRayNum(0.1f));
-      }));
+      IM_CHECK(AwaitConsumedTerminalPreview(ctx, ExpectedSimRayNum(0.1f)));
       IM_CHECK_EQ(gui::g_preview.GetTextureWidth(), 512);
       IM_CHECK_EQ(gui::g_preview.GetTextureHeight(), 256);
       const std::vector<unsigned char> live_frame = CapturePreviewFullFrame(ctx);
@@ -2158,9 +2189,9 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
 
       SeedFiniteRun(/*millions=*/0.1f);
       gui::DoRun(/*user_initiated=*/true);
-      // The composite lands first (the composite-producing fact the fork depends on), visibly in
-      // the display mode record.
-      IM_CHECK(WaitForSimRestartAtLeast(ctx, /*baseline_upload_count=*/0, /*timeout_ms=*/20000));
+      // Consume the terminal composite before changing modes: a late terminal upload must not
+      // race the retry's frozen upload-count baseline.
+      IM_CHECK(AwaitConsumedTerminalPreview(ctx, ExpectedSimRayNum(0.1f)));
       IM_CHECK(gui::g_state.last_uploaded_as_composite);
       IM_CHECK(gui::g_preview.GetTextureMode() == gui::PreviewRenderer::TextureMode::kSrgbRadiance);
 
@@ -2170,13 +2201,6 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       SetFaultAndWait(ctx, static_cast<int>(gui::UploadResult::Stage::kTexImage), kGlInvalidValue);
       gui::g_state.renderer.display_mode = LUMICE_DISPLAY_MODE_CHANNEL_BR;
       IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.upload_latched; }, 20));
-      IM_CHECK(DriveUntil(
-          ctx,
-          [] {
-            return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kRunCompleted;
-          },
-          20));
-      ctx->Yield(2);
 
       // The retry re-attempts the spectrum. The commit is read INSIDE the retry request, before
       // the next SyncFromPoller runs, so no normal sync can re-fire the mode-change branch and
@@ -2190,12 +2214,10 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(g_fault.retry_snap_as_composite.load(), 0);
       IM_CHECK_EQ(g_fault.retry_snap_upload_count.load(), before_retry + 1);
 
-      // Settle the run's tail, then the frozen terminal frame must stay silent: the committed
-      // mode matches the effective preference, so no mode-change re-upload of the same serial.
-      ctx->Yield(10);
-      const unsigned long long settled = gui::g_state.texture_upload_count;
+      // The terminal frame was consumed before the mode switch. A retry must commit the
+      // effective preference without a later sync correcting or re-uploading the same serial.
       ctx->Yield(5);
-      IM_CHECK_EQ(gui::g_state.texture_upload_count, settled);
+      IM_CHECK_EQ(gui::g_state.texture_upload_count, before_retry + 1);
       IM_CHECK(gui::g_preview.GetTextureMode() == gui::PreviewRenderer::TextureMode::kXyz);
       IM_CHECK(!gui::g_state.last_uploaded_as_composite);
       IM_CHECK(gui::g_preview.GetTextureWidth() == 1024);
@@ -2512,29 +2534,12 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitForSimRestartAtLeast(ctx, /*baseline_upload_count=*/0, /*timeout_ms=*/20000));
       IM_CHECK(gui::g_state.last_uploaded_as_composite);
       IM_CHECK(gui::g_preview.GetTextureMode() == gui::PreviewRenderer::TextureMode::kSrgbRadiance);
-      IM_CHECK(DriveUntil(
-          ctx,
-          [] {
-            return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kRunCompleted;
-          },
-          20));
-      // Arm the fault FIRST, then settle INSIDE the armed window: the terminal frame's own
-      // acceptance lags kDone by machine timing, and the baselines below must describe a
-      // quiescent document or the commit assertions would race it. The fault only consumes at
-      // renderbuffer storage — a poll sync never touches it.
+      IM_CHECK(AwaitConsumedTerminalPreview(ctx, ExpectedSimRayNum(0.1f)));
+      IM_CHECK(gui::g_state.last_uploaded_as_composite);
+      IM_CHECK(gui::g_preview.GetTextureMode() == gui::PreviewRenderer::TextureMode::kSrgbRadiance);
+      // The complete terminal composite is consumed before the baseline. Adjacent quiet frames
+      // do not prove this: the poller's final payload may arrive after both of them.
       SetStorageFaultAndWait(ctx, 1);
-      unsigned long long settled_count = 0;
-      IM_CHECK(DriveUntil(
-          ctx,
-          [&settled_count] {
-            const unsigned long long now = gui::g_state.texture_upload_count;
-            if (now != settled_count && now > 0) {
-              settled_count = now;
-              return false;
-            }
-            return now > 0;
-          },
-          10));
 
       const unsigned long long serial_before = gui::g_state.last_uploaded_texture_serial;
       const unsigned long long count_before = gui::g_state.texture_upload_count;
@@ -2554,12 +2559,9 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_preview.GetTextureWidth(), disp_w_before);
       IM_CHECK_EQ(gui::g_preview.GetTextureHeight(), disp_h_before);
 
-      // Frozen terminal frame: the settled syncs must not re-upload — the mode record already
-      // matches the effective preference, so nothing corrects or re-fires.
-      ctx->Yield(10);
-      const unsigned long long settled = gui::g_state.texture_upload_count;
+      // The terminal frame was already consumed: ordinary syncs must not re-upload it.
       ctx->Yield(5);
-      IM_CHECK_EQ(gui::g_state.texture_upload_count, settled);
+      IM_CHECK_EQ(gui::g_state.texture_upload_count, count_before + 1);
       IM_CHECK(gui::g_preview.GetTextureMode() == gui::PreviewRenderer::TextureMode::kSrgbRadiance);
       IM_CHECK(gui::g_state.last_uploaded_as_composite);
     };
@@ -3304,13 +3306,7 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       // the live frame becomes the save source.
       SeedFiniteRun(/*millions=*/0.1f);
       gui::DoRun(/*user_initiated=*/true);
-      IM_CHECK(DriveUntil(
-          ctx,
-          [] {
-            return gui::g_state.sim_state == SimState::kDone && gui::g_state.run_intent == RunIntent::kRunCompleted;
-          },
-          20));
-      ctx->Yield(2);
+      IM_CHECK(AwaitConsumedTerminalPreview(ctx, ExpectedSimRayNum(0.1f)));
       IM_CHECK_EQ(gui::g_preview.GetTextureWidth(), 1024);
       if (gui::g_preview.CpuMirrorCapacityBytesForTest() != 0u) {
         IM_ERRORF("%s", "the accepted live frame retired the file source's mirror storage");

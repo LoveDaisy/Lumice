@@ -83,6 +83,19 @@ def test_cmake_add_test_without_marker_is_flagged(tree: Path) -> None:
     assert out[0].line == 2  # reported at the add_test( line, not the target line
 
 
+@pytest.mark.parametrize("marker", ["", "-m slow"])
+def test_cmake_python_module_launcher_requires_its_own_marker(tree: Path, marker: str) -> None:
+    out = _cmake(
+        tree,
+        'add_test(NAME "CudaMultiMsParity"\n'
+        f'  COMMAND "${{Python3_EXECUTABLE}}" -m pytest -v {marker}\n'
+        '    "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_cuda_multi_ms_parity.py")\n',
+    )
+    assert len(out) == (0 if marker else 1)
+    if out:
+        assert out[0].rule == RULE
+
+
 def test_shell_bare_pytest_with_py_target_is_flagged(tree: Path) -> None:
     out = _shell(tree, 'pytest -v "test/regression-sentinel/test_something.py"\n')
     assert len(out) == 1

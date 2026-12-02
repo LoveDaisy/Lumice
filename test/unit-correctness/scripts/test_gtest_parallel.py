@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from _script_fixtures import python_script
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 import gtest_parallel as parallel  # noqa: E402
 
@@ -90,8 +92,7 @@ def test_duplicate_execution_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize("external_filter", [False, True])
 def test_failed_run_cannot_publish_listing_xml(tmp_path: Path, external_filter: bool) -> None:
     binary = tmp_path / "fake_gtest"
-    binary.write_text(
-        "#!/usr/bin/env python3\n"
+    binary.write_text(python_script(
         "import os, sys\n"
         "from pathlib import Path\n"
         "if '--gtest_list_tests' in sys.argv:\n"
@@ -102,7 +103,7 @@ def test_failed_run_cannot_publish_listing_xml(tmp_path: Path, external_filter: 
         "    if 'GTEST_OUTPUT' in os.environ:\n"
         "        Path(os.environ['GTEST_OUTPUT'][4:]).write_text('<partial/>')\n"
         "    sys.exit(3)\n"
-    )
+    ))
     binary.chmod(0o755)
     output = tmp_path / "report.xml"
     output.write_text("old green")
@@ -121,15 +122,14 @@ def test_failed_run_cannot_publish_listing_xml(tmp_path: Path, external_filter: 
 @pytest.mark.parametrize("count", [1, 0])
 def test_colorized_native_summary_keeps_xml_and_empty_guards(tmp_path: Path, count: int) -> None:
     binary = tmp_path / "color_gtest"
-    binary.write_text(
-        "#!/usr/bin/env python3\n"
+    binary.write_text(python_script(
         "import os\n"
         "from pathlib import Path\n"
         "count = " + str(count) + "\n"
         "cases = '<testcase classname=\"Sample\" name=\"Case\" status=\"run\" result=\"completed\" time=\"0.001\"/>' if count else ''\n"
         "Path(os.environ['GTEST_OUTPUT'][4:]).write_text(f'<testsuites tests=\"{count}\"><testsuite name=\"Sample\" tests=\"{count}\">{cases}</testsuite></testsuites>')\n"
         "print(f'\\x1b[0;32m[==========] \\x1b[m{count} test from 1 test suite ran.')\n"
-    )
+    ))
     binary.chmod(0o755)
     output = tmp_path / "report.xml"
     env = dict(os.environ, GTEST_COLOR="yes", GTEST_FILTER="Sample.Case", GTEST_OUTPUT=f"xml:{output}")
@@ -201,8 +201,7 @@ def test_unknown_capacity_and_small_selection_stay_serial(monkeypatch: pytest.Mo
 def test_cancel_reaps_owned_child(tmp_path: Path, during_listing: bool) -> None:
     marker = tmp_path / "child.pid"
     binary = tmp_path / "fake_gtest"
-    binary.write_text(
-        "#!/usr/bin/env python3\n"
+    binary.write_text(python_script(
         "import os, sys, time\n"
         "from pathlib import Path\n"
         f"if ('--gtest_list_tests' in sys.argv) != {during_listing!r}:\n"
@@ -210,7 +209,7 @@ def test_cancel_reaps_owned_child(tmp_path: Path, during_listing: bool) -> None:
         "    sys.exit(0)\n"
         f"Path({str(marker)!r}).write_text(str(os.getpid()))\n"
         "time.sleep(30)\n"
-    )
+    ))
     binary.chmod(0o755)
     output = tmp_path / "report.xml"
     output.write_text("stale")
