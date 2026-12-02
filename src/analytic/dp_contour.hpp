@@ -1,45 +1,13 @@
 #ifndef LUMICE_ANALYTIC_DP_CONTOUR_HPP_
 #define LUMICE_ANALYTIC_DP_CONTOUR_HPP_
 
-// The contour layer (scrum 660.5): quadrature weights on the critical-set CURVE objects the
-// earlier layers produce, and the producers that turn a fixed chain + a pose family into the
-// M1/M2 feedstock the measure layer (scrum 661, src/raypath/detail/measure/) consumes.
-// Deliberately NOT ported here (the task's scope line): LI phase2's level-set extraction, the
-// coarea band and its 1/(8 pi^2) line integral — the whole-image rendering orchestration that
-// feeds on them is excluded, and no contract consumer eats a level-set-at-delta.
-//
-// Three groups:
-//   1. Declared quadrature rules for curves: parameter weights (the periodic midpoint grid of a
-//      closed orbit; the trapezoid of an open arc; the kink-cut variant) and the chord-measure
-//      line integral. Every rule ships its NAME and its declared convergence order; the
-//      two-grid refinement difference |I_N - I_2N| is the declared error tier. The kink positions
-//      are STRUCTURAL (a WalkerCorner, a KinkArc's first point) — never probed numerically.
-//   2. The orbit fiber-stream producer: one member (fixed face sequence) of a family whose
-//      sigma->0 support runs one circle about its family axis, sampled on a periodic midpoint
-//      grid of Rz(theta) R0 poses. Every point carries A and T SEPARATELY (the corridor entry
-//      measure; the path power with every internal reflectance) and the TRUE body-frame sun
-//      direction u = R^T s_hat — the two pre-registered integration gaps of the measure contract
-//      (an adapter that only has the merged w = A*T cannot discriminate an empty corridor from a
-//      TIR gate; a placeholder u is quadrature-legal but certificate-dead) are closed at the
-//      producer, by construction.
-//   3. The restricted family curve (the contract's canonical closed kind-1 curve: the family's
-//      latitude circle with per-wavelength D_P re-sampled by n-continuation) and the kind-2/kind-3
-//      chain mappings (BoundaryWalkRecord / KinkCurve -> chain shape; pure transport, no
-//      recomputation).
-//
-// Output structs are field-compatible ANALYTIC-side mirrors of the measure contract's value
-// types (FiberSampleStream, CriticalSetCurve, WeightSingularChain — src/raypath/detail/measure/
-// measure_geometry_contract.hpp). The layer direction forbids including the contract here
-// (analytic is below raypath, cmake/lumice_layers.cmake + the layer-inversion rule), so the
-// routing enums are mirrored with parallel names and the DOCKING TEST maps value-for-value —
-// drift on either side goes red there. A production adapter (about thirty lines) is deliberately
-// not written yet: no production consumer exists (the B report line is not started), and the
-// docking test carries the mapping until one does (the trigger is recorded in the task's
-// progress, not here).
-//
-// Internal header of the analytic kernel: nothing here is part of the C ABI (the v8 surface is
-// 660.6's). Dependency direction: dp_contour -> dp_boundary / dp_weight_kink / dp_focus /
-// dp_field / entry_measure / path_evaluation, all read-only.
+// Analytic quadrature rules, orbit streams and curve mappings. Curves carry their own parameter
+// weights, geometry and separate area/transmission factors. The producer tests compare these
+// values directly against analytic examples and independently assembled path/corridor reads.
+// These are standalone internal value types, not an external measure-layer compatibility promise.
+// No cross-layer adapter or docking-test drift guard is provided.
+// Dependency direction: dp_contour -> dp_boundary / dp_weight_kink / dp_focus /
+// dp_field / entry_measure / path_evaluation.
 
 #include <string>
 #include <vector>
@@ -94,9 +62,7 @@ std::vector<double> SampleCurveWeights(CurveRule rule, const std::vector<double>
 
 // The chord-measure line integral over a polyline on the sphere:
 //   I = sum_i (f_i + f_{i+1}) / 2 * |u_{i+1} - u_i|   (closed curves wrap; `u` is 3N packed).
-// This is the SAME declared rule the measure layer froze for its weight profile
-// (weight_profile.hpp: the trapezoid line integral of rho_u over the curve's own polyline) —
-// one rule, two sides of the layer boundary, pinned to the same closed forms by the tests.
+// The rule integrates this polyline, not a reconstruction of an underlying smooth curve.
 // `f` is N values; sizes must match. NaN-free for finite inputs.
 double ChordLineIntegral(const std::vector<double>& u, const std::vector<double>& f, bool closed);
 
@@ -104,19 +70,11 @@ double ChordLineIntegral(const std::vector<double>& u, const std::vector<double>
 // consumer integrates twice and reports the difference as the error band.
 double RefinementErrorEstimate(double integral_n, double integral_2n);
 
-// ---- the routing-enum mirrors (measure contract, field-compatible) ---------------------------------------
-
-// Mirrors of the measure contract's MeasureBinding / FiberSampleStream::EvidenceForm /
-// ExistenceState (layer direction forbids the include; the docking test maps value-for-value and
-// fails on drift). Values and order match the contract's exactly.
-
+// Stream classifications are declared in analytic/support_types.hpp.
 
 // ---- the orbit fiber-stream producer (M1 feedstock) ------------------------------------------------------
 
-// One point of the orbit stream: the contract's FiberSample fields plus the world-frame outgoing
-// (contract-neutral; the target-assignment and family-collapse anchors read it — the fold
-// identity makes it theta-independent on a member's valid arc).
-
+// Orbit points carry separate area/transmission factors and body/world-frame directions.
 
 // One member's spin integral feedstock: a periodic midpoint grid of grid points over the
 // Rz(theta) R0 poses, R0 the identity when the family axis is +e3 (the plate family — the
@@ -124,9 +82,8 @@ double RefinementErrorEstimate(double integral_n, double integral_2n);
 // Every pose: EvaluatePath (T, outgoing) + Corridor::Evaluate (A) + u = R^T s_hat. A and T
 // depend on the pose through u alone (the reduction theorem), so the R0 choice moves no value;
 // the world-frame outgoing is evaluated at the actual posed rotation.
-// `sun_hat` points AT the sun; the incident propagation is -sun_hat. The degeneracy threshold
-// matches the measure layer's kDegenerateSunGeometry form (|s_z| > 1 - 1e-12,
-// declared_density.hpp) so the two layers call the same geometry collapsed.
+// `sun_hat` points AT the sun; incident propagation is -sun_hat. The orbit is collapsed when
+// s_x^2 + s_y^2 < 2e-12, the producer's squared pole-distance tolerance.
 // Input domain: `grid` must be >= 1 (the sample count is cast to size_t — a non-positive value
 // wraps and fails far from this signature; a non-positive grid is a caller bug, not a verdict).
 OrbitFiberStream MakeOrbitFiberStream(const FaceNormalTable& normals, const FacePolygonTable& polygons,
@@ -135,7 +92,7 @@ OrbitFiberStream MakeOrbitFiberStream(const FaceNormalTable& normals, const Face
 
 // ---- the restricted family curve (the canonical closed kind-1 curve) ------------------------------------
 
-// Field-compatible with the contract's CriticalSetCurve. The family's latitude circle: the
+// The family's latitude circle: the
 // circle of u about the family axis at the sun's polar angle, with D_P sampled along it at the
 // base index (`d_p`, the exit-Snell closure routing of 660.3 — RoutedDeviation, the single
 // authority) and re-sampled per wavelength (`critical_d_p` row k at `indices[k]`, the 660.4
@@ -174,8 +131,7 @@ RestrictedFamilyCurve MakeRestrictedFamilyCurve(const FaceNormalTable& normals, 
 
 // ---- kind-2 / kind-3 chain mapping -----------------------------------------------------------------------
 
-// Field-compatible with the contract's WeightSingularChain, plus the D_P values the same-source
-// roundtrip reads (the contract chain carries no value field).
+// A mapped chain carries its geometry and source D_P values without recomputation.
 struct ChainCurve {
   bool is_gate_boundary = false;  // kind-2 (from a boundary walk) vs kind-3 (kink arcs)
   CurveExistence existence = CurveExistence::kComputed;
@@ -190,11 +146,10 @@ struct ChainCurve {
 
 // The mapping table (every decision in one place — a different verdict changes THIS, not the
 // data): WalkStatus kOk -> kComputed; EVERY other value -> kWalkTruncated (a walk refusal is a
-// truncation of the walk; the contract's kEscaped is a partition-layer vocabulary this producer
-// never emits) with `message` carried in `note`. `param` is cumulative chord arclength — the
-// WeightProfileSample::s convention; kind-2/3 curves have no source parameterization of their
-// own, this is the declared one. `event` is -1 everywhere in v1: schema1's pinned event words
-// are ray-chain semantics and no LI authority maps them onto curve points — not invented here.
+// truncation of the walk) with `message` carried in `note`. `param` is cumulative chord arclength — the
+// parameter convention here; kind-2/3 curves have no source parameterization of their
+// own, this is the declared one. `event` is -1 everywhere: these points carry no ray-chain
+// event semantics.
 // `closed` is the walk's own closure certificate (kOk closes the loop). The record's u and
 // values are COPIED — same source, no recomputation; a status != kOk with a non-empty record
 // cannot arise from WalkBoundary (its mechanical invariant), and the mapping trusts the status
@@ -213,7 +168,7 @@ ChainCurve ChainFromBoundaryPieces(const BoundaryWalkRecord& record, WalkStatus 
 // were a real chord — per-component differences are faithful, ACROSS components the absolute
 // values are not comparable (each later arc's params carry the accumulated jumps before it). A
 // consumer must re-split at the kink marks and read within-segment differences (the declared
-// consumption for the B2 production adapter).
+// within-segment consumption).
 ChainCurve ChainFromKinkArcs(const KinkCurve& curve);
 
 }  // namespace lumice::analytic

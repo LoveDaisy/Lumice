@@ -84,9 +84,8 @@ Status BuildFaceNormals(const LUMICE_ANALYTIC_Crystal& crystal, FaceNormalTable*
 // The crystal as the kernel's own C++ callers pass it: the fields of LUMICE_ANALYTIC_Crystal with the
 // same meaning, units and validation (doc/interfaces/analytic-api.md section 4.1). It exists because outside
 // src/analytic/ the published prefix may not be spelled (scripts/check_policies.py,
-// analytic-symbol-scope), so an in-tree caller such as the single-path analysis module
-// (src/raypath/) cannot fill the C struct; the overload below converts and forwards, so there is
-// still one BuildFaceNormals.
+// analytic-symbol-scope). C++ callers such as path_intrinsic.cpp and the Analyze bridge use
+// CrystalShape; the overload below converts and forwards to the same BuildFaceNormals.
 
 
 Status BuildFaceNormals(const CrystalShape& shape, FaceNormalTable* out, FacePolygonTable* polygons = nullptr);

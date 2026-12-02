@@ -3,8 +3,7 @@
 
 // Whether a face sequence is rank 0: every pose sends the light on along the incident direction, so
 // the path's whole contribution is a point mass in the sun direction (LI docs/band-sum-contract.md
-// section 5, geometry.halo_map_rank). The one criterion of this library and of the single-path
-// analysis module (src/raypath/), which reads it for its point-mass outcome.
+// section 5, geometry.halo_map_rank). BandSum uses this criterion for its point-mass outcome.
 //
 // The test is on the geometry, not on sampled poses: the fold matrix M = S_(m_k) ... S_(m_1) of the
 // internal faces (S_n = I - 2 n n^T over each internal face's outward normal; the identity without

@@ -75,15 +75,13 @@ inline void DirToAltAz(const double dir[3], double* alt_deg, double* az_deg) {
 //   altitude = asin(-z)          -> z = -sin(alt)
 //   azimuth  = atan2(y, x) - 180 -> x = -cos(alt)cos(az), y = -cos(alt)sin(az)
 // Equivalently: the NEGATION of the point's position vector (cos·cos az, cos·sin az, +sin alt).
-// This is the fill for every light-travel-convention consumer — the cone centre above, the
-// single-path `target_direction`, the sun's own `incident_direction` (scene_to_analytic.cpp's
-// SunIncidentDirection) — NOT a "pointing at the sky point" vector. A caller who wants the
+// The CLI's cone centre and the GUI Point-mode sun fill use this propagation direction,
+// NOT a "pointing at the sky point" vector. A caller who wants the
 // position vector (a pointing/toward vector, e.g. to compare against directions a ray heads
 // toward) wants the negation of this function's output.
 // The same formula the annotation overlay's altitude curves use (core/annotation_overlay.cpp).
 // One formula for both precisions: the float overload is what the C API's cone centre and the GUI
-// use; the double one feeds liblumice_analytic's kernel, which rejects a direction that is not unit
-// to 1e-10 — a float-rounded one is not.
+// use; the double overload supplies the GUI Point-mode input.sun array before the Analyze query.
 template <class T>
 inline void AltAzToDirT(T alt_deg, T az_deg, T dir[3]) {
   const T deg2rad = static_cast<T>(3.14159265358979323846) / static_cast<T>(180);
