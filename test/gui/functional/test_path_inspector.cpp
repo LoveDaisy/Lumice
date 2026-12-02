@@ -153,6 +153,29 @@ bool GapIsEmpty(ImGuiTestContext* ctx) {
   }
   return true;
 }
+bool FiberHasProfileSegments(ImGuiTestContext* ctx) {
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  if (!plot.Window) {
+    return false;
+  }
+  const auto& draw = *plot.Window->DrawList;
+  const auto geometry_rgb = IM_COL32(210, 142, 5, 0);
+  for (int i = 0; i + 2 < draw.IdxBuffer.Size; i += 3) {
+    float lo = plot.RectFull.Max.x, hi = plot.RectFull.Min.x;
+    bool geometry = true;
+    for (int j = 0; j < 3; ++j) {
+      const auto& vertex = draw.VtxBuffer[draw.IdxBuffer[i + j]];
+      geometry &= (vertex.col & 0x00ffffffu) == geometry_rgb && plot.RectFull.Contains(vertex.pos);
+      lo = std::min(lo, vertex.pos.x);
+      hi = std::max(hi, vertex.pos.x);
+    }
+    // A real native interval spans more than a singleton glyph's diameter.
+    if (geometry && hi - lo > gui::UiPx(8)) {
+      return true;
+    }
+  }
+  return false;
+}
 std::vector<ImVec2> MeshInk(ImGuiTestContext* ctx) {
   const auto canvas = ctx->ItemInfo("**/crystal_orbit");
   std::vector<ImVec2> result;
@@ -493,6 +516,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->ItemClick(ImHashStr("###choice", 0, ImHashStr(key.c_str(), 0, fiber_popup->ID)));
     ctx->Yield(2);
     IM_CHECK_EQ(runtime.Model().Selection().arc->curve, fiber_selection->curve);
+    IM_CHECK(FiberHasProfileSegments(ctx));
     IM_CHECK(CaptureInspector(ctx, "inspector_fiber.png"));
     // No background work or Inspector window is leaked into the next case.
     g_inspector.runtime.reset();

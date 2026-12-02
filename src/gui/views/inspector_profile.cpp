@@ -268,7 +268,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
         if (!Finite(b)) {
           continue;
         }
-        if (segment.kind == 1 || segment.start_idx == segment.end_idx) {
+        // Point-image is a sky-projection classification, not a break in native SO(3) arclength.
+        if (segment.start_idx == segment.end_idx) {
           ink->AddCircle(b, UiPx(3), colors[s]);
         } else if (i > segment.start_idx) {
           const auto a = project(curve.nodes[i - 1].arclength, value(i - 1, s));
