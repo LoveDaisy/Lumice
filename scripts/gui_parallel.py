@@ -160,7 +160,10 @@ def execute(args, native_args, directory, children):
         rc = children.wait(child)
     save(discovery / "command.json", {"argv": command, "rc": rc})
     if rc:
-        raise Incomplete(f"native discovery exit={rc}; see {discovery}")
+        if interrupted(rc, discovery / "output.log"):
+            raise Incomplete(f"native discovery interrupted exit={rc}; see {discovery}")
+        print(f"GUI discovery failed exit={rc}; see {discovery}", flush=True)
+        return 1
     names = read_names(manifest)
     shards = partition(names, args.jobs)
     results = {}

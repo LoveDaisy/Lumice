@@ -35,6 +35,10 @@ def value(flag):
 names = [f"namespace{i}/case{j}" for i in range(8) for j in range(3)]
 mode = os.environ.get("GUI_FIXTURE_MODE", "")
 if "--list-tests" in args:
+    if mode == "discovery-red":
+        sys.exit(9)
+    if mode == "discovery-interruption":
+        sys.exit(130)
     value("--list-tests").write_text("\n".join(names) + "\n")
     sys.exit(0)
 selected = value("--run-tests").read_text().splitlines()
@@ -126,6 +130,14 @@ def test_negative_control_is_attributed_and_makes_union_red(native, tmp_path):
     assert owner["rc"] == 1
     assert sum(shard["rc"] != 0 for shard in report["shards"]) == 1
     assert not report["incomplete"]
+
+
+@pytest.mark.parametrize("mode,expected", [("discovery-red", 1), ("discovery-interruption", 125)])
+def test_discovery_preserves_red_versus_interruption(native, tmp_path, mode, expected):
+    result, directory = invoke(native, tmp_path, mode=mode)
+    assert result.returncode == expected, result.stdout + result.stderr
+    assert (directory / "incomplete.json").exists() == (expected == 125)
+    assert not list(directory.glob("shard-*"))
 
 
 @pytest.mark.parametrize("mode", ["ordinary-crash", "red-without-report"])
