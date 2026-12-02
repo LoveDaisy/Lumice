@@ -920,9 +920,8 @@ bool RenderDisplayModeControl();
 void RenderViewControlsGroup(GuiState& state);
 // Render-only eyedropper: `host_bg_pick` says whether this face's picture carries the
 // photo-sampling consumer the button arms (g_bg_pick). Only the Render preview does — the
-// Analyze main view has no sampling gesture and no Esc/photo-gone exit for the mode — so the
-// shared group must not offer the entry there: an armed mode with no consumer is a mode the
-// user can enter and not leave.
+// Analyze main view has no photo-sampling gesture, so the shared group must not offer that
+// entry there: shared pick cancellation/locks do not make it a photo-sampling host.
 void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick);
 void RenderOverlayControlsGroup(GuiState& state);
 
@@ -932,6 +931,8 @@ void RenderOverlayControlsGroup(GuiState& state);
 // sizes are the DEVICE pixels the gain is computed against.
 // Camera wheel's one rule for both picture hosts: positive notches narrow FOV by 5 degrees,
 // lens bounds apply, full-sky is a no-op. Zoom preserves Look At Lock.
+void ReconcilePicturePickModes();
+bool PictureCameraGesturesLocked(const GuiState& state);
 void ApplyCameraWheelZoom(GuiState& state, float wheel);
 void ApplyCameraOrbitDrag(GuiState& state, const ImVec2& delta_pt, int vp_w_px, int vp_h_px);
 

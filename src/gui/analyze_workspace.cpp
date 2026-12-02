@@ -9,6 +9,7 @@
 #include "gui/analyze_runtime.hpp"
 #include "gui/app.hpp"
 #include "gui/components/controls.hpp"
+#include "gui/components/picture_input.hpp"
 #include "gui/gui_logger.hpp"
 #include "gui/panels.hpp"
 #include "gui/panorama_viewport.hpp"
@@ -95,14 +96,25 @@ void DrawDiscoveryControls(GuiState& state) {
   };
   if (const auto action = components::DrawCommands("discovery_region", { regions, 2 })) {
     list.SetRegion(*action == "point" ? presenter::AnalysisRegion::kPoint : presenter::AnalysisRegion::kWholeSky);
+    if (list.Parameters().region == presenter::AnalysisRegion::kPoint && !list.Parameters().cone_center_valid) {
+      // Initialize a sky direction once, independent of the panel's settling geometry.
+      const auto view = PreviewAnnotationView(state, 512, 512);
+      std::array<float, 3> direction{};
+      int valid = 0;
+      if (LUMICE_UnprojectPixel(&view, 256, 256, direction.data(), &valid) != LUMICE_OK || !valid) {
+        double sun[3];
+        AltAzToDir(static_cast<double>(state.sun.altitude), 0.0, sun);
+        std::copy(sun, sun + 3, direction.begin());
+      }
+      list.SetConeCenter(direction, true);
+    }
   }
-  if (point) {
+  if (list.Parameters().region == presenter::AnalysisRegion::kPoint) {
     float radius = list.Parameters().display_radius_deg;
     if (SliderWithInput("Radius", &radius, 0.25f, 15.0f, "%.2f deg")) {
       list.SetDisplayRadius(radius);
     }
-    ImGui::TextWrapped(
-        "Click the MC image to place the cone. Its radius filters the recorded rings without rerunning.");
+    ImGui::TextWrapped("Drag the cone marker or Alt/Option+click the image to place it.");
   }
   float budget = list.Parameters().ray_num_millions;
   bool infinite = list.Parameters().infinite;
@@ -362,11 +374,14 @@ void DrawRoi(const LUMICE_AnnotationView& view, const components::CanvasRect& re
 }
 
 void DrawMainPicture(GLFWwindow* window) {
+  ReconcilePicturePickModes();
   UpdateLockedLookAt(g_state);
   ClampRendererViewInvariants(g_state.renderer);
   const auto min = ImGui::GetCursorScreenPos();
   const auto size = ImGui::GetContentRegionAvail();
   if (!g_preview.HasTexture() || size.x <= 0 || size.y <= 0) {
+    g_picture_press.suppressed = g_picture_press.suppressed || !g_picture_press.action.empty();
+    g_picture_press.action.clear();
     ImGui::TextWrapped(
         "No MC image yet. Use Run in the top bar to render the scene, then Run Analyze to discover paths.");
     return;
@@ -375,9 +390,10 @@ void DrawMainPicture(GLFWwindow* window) {
   glfwGetFramebufferSize(window, &fb_w, &fb_h);
   int window_w = 0, window_h = 0;
   glfwGetWindowSize(window, &window_w, &window_h);
-  const auto gl = PanoramaChildRectToGlViewport(
-      { min.x, min.y, size.x, size.y }, { ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y },
-      { static_cast<float>(window_w), static_cast<float>(window_h), fb_w, fb_h });
+  const auto origin = components::PictureViewportOrigin();
+  const auto gl =
+      PanoramaChildRectToGlViewport({ min.x, min.y, size.x, size.y }, { origin.x, origin.y },
+                                    { static_cast<float>(window_w), static_cast<float>(window_h), fb_w, fb_h });
   g_panorama_vp.active = true;
   g_panorama_vp.vp_x = gl.vp_x;
   g_panorama_vp.vp_y = gl.vp_y;
@@ -394,27 +410,42 @@ void DrawMainPicture(GLFWwindow* window) {
                                g_panorama_vp.anchors);
   const components::CanvasRect rect{ min, { min.x + size.x, min.y + size.y } };
   const bool point = g_state.analysis.list.Parameters().region == presenter::AnalysisRegion::kPoint;
-  const bool explicit_pick = g_state.angular_dist_picker.armed ||
-                             g_state.angular_dist_picker.swallow_drag_until_release || g_bg_pick.active ||
-                             g_bg_pick.swallow_drag_until_release;
-  const components::InputRoute routes[]{
-    { "roi", rect, ImGuiMouseButton_Left, 0, point && !explicit_pick },
-    { "orbit", rect, ImGuiMouseButton_Right, 0, !explicit_pick && !LensIsFullSky(g_state.renderer.lens_type) },
-  };
-  const auto event = components::RouteCanvasInput("mc_picture", rect, { { routes, 2 } }, g_picture_press);
   const auto view = PreviewAnnotationView(g_state, gl.vp_w, gl.vp_h);
-  if (event.action == "roi" && event.stationary_release) {
-    const auto pixel = PreviewPointToCanvasPixel(event.position.x - min.x, event.position.y - min.y, gl.dpi_scale_x,
-                                                 gl.dpi_scale_y, gl.vp_w, gl.vp_h);
-    if (pixel) {
-      std::array<float, 3> direction{};
-      int valid = 0;
-      if (LUMICE_UnprojectPixel(&view, pixel->px, pixel->py, direction.data(), &valid) == LUMICE_OK && valid) {
-        g_state.analysis.list.SetConeCenter(direction, true);
-      }
+  auto pick_cone = [&](ImVec2 position) {
+    const auto pixel = PreviewPointToCanvasPixel(position.x - min.x, position.y - min.y, gl.dpi_scale_x, gl.dpi_scale_y,
+                                                 gl.vp_w, gl.vp_h);
+    std::array<float, 3> direction{};
+    int valid = 0;
+    if (pixel && LUMICE_UnprojectPixel(&view, pixel->px, pixel->py, direction.data(), &valid) == LUMICE_OK && valid) {
+      g_state.analysis.list.SetConeCenter(direction, true);
     }
+  };
+  if (point && !g_state.analysis.list.Parameters().cone_center_valid) {
+    pick_cone({ min.x + size.x / 2, min.y + size.y / 2 });
+  }
+  std::optional<ImVec2> marker;
+  const auto& parameters = g_state.analysis.list.Parameters();
+  float x = 0, y = 0;
+  int valid = 0;
+  if (point && parameters.cone_center_valid &&
+      LUMICE_ProjectDirection(&view, parameters.cone_center.data(), &x, &y, &valid) == LUMICE_OK && valid) {
+    marker = ImVec2(min.x + x / gl.dpi_scale_x, min.y + y / gl.dpi_scale_y);
+  }
+  const auto input = components::RoutePictureInput(rect, marker, point, PictureCameraGesturesLocked(g_state),
+                                                   g_state.angular_dist_picker.armed && !g_bg_pick.active,
+                                                   !LensIsFullSky(g_state.renderer.lens_type), g_picture_press);
+  const auto& event = input.event;
+  if ((event.action == "direct" && event.phase == components::CanvasPhase::kPress) ||
+      (event.action == "marker" && event.phase == components::CanvasPhase::kHeld)) {
+    pick_cone(event.position);
   } else if (event.action == "orbit" && event.phase == components::CanvasPhase::kHeld) {
     ApplyCameraOrbitDrag(g_state, event.delta, gl.vp_w, gl.vp_h);
+  } else if (event.phase == components::CanvasPhase::kWheel) {
+    ApplyCameraWheelZoom(g_state, event.wheel);
+  }
+  if (input.angular_pick_hover) {
+    ApplyAngularDistPickGesture(g_state, g_panorama_vp.params, ImVec2(input.cursor.x - min.x, input.cursor.y - min.y),
+                                gl.dpi_scale_x, gl.dpi_scale_y, gl.vp_w, gl.vp_h);
   }
   DrawRoi(view, rect, gl.dpi_scale_x, gl.dpi_scale_y);
 }
@@ -596,8 +627,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
   if (!state.analysis.inspector_open) {
     return;
   }
-  ImGui::SetNextWindowSize(ImVec2(UiPx(1100), UiPx(740)),
-                           WindowResizeCondForScale(g_inspector_scale, ImGuiCond_FirstUseEver));
+  components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);
   if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open)) {
     views::DrawPathInspector(g_inspector);
   }
@@ -608,29 +638,48 @@ void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
   CancelPickLinkOnEscape(g_state);
   const float top = UiPx(kTopBarHeight);
   const float content_h = std::max(UiPx(120), height - top - UiPx(kStatusBarHeight));
-  const float left_w = std::min(UiPx(300), width * 0.35f);
-  const float right_w = std::max(UiPx(1), width - left_w);
-  const float list_min = ImGui::GetFrameHeight() * 7 + ImGui::GetTextLineHeight() * 7 + UiPx(36);
-  const float list_h = std::min(content_h - UiPx(140), std::max(content_h * 0.44f, list_min));
-  const float picture_h = content_h - list_h;
+  // Store only the user's preferred design width, not a second copy of derived geometry.
+  static float list_width = 400;
+  const float left_w = std::min(UiPx(kLeftPanelWidth), width * 0.32f);
+  const float divider_w = UiPx(6);
+  const float available = std::max(1.0f, width - left_w - divider_w);
+  const float list_min = std::min(UiPx(340), available * 0.55f);
+  const float list_max = std::max(list_min, available - std::min(UiPx(240), available * 0.4f));
+  float right_w = std::clamp(UiPx(list_width), list_min, list_max);
+  float middle_w = available - right_w;
   constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
+  const float divider_x = components::DrawWorkspaceSplitter(
+      left_w + middle_w, top, divider_w, content_h, left_w + available - list_max, left_w + available - list_min);
+  if (std::abs(divider_x - left_w - middle_w) > 0.01f) {
+    middle_w = divider_x - left_w;
+    right_w = available - middle_w;
+    list_width = right_w / CurrentUiScale();
+  }
   SetNextPanelGeometry(0, top, left_w, content_h);
   ImGui::Begin("##AnalyzeLeftPanel", nullptr, flags);
-  DrawDiscoveryControls(g_state);
-  ImGui::Separator();
   DrawCrystalList(g_state);
   RenderSunControls(g_state);
   RenderViewControlsGroup(g_state);
+  ImGui::Separator();
+  ImGui::TextUnformatted("Display");
+  RenderDisplayTimeControlsGroup(g_state, /*host_bg_pick=*/false);
+  ImGui::Separator();
+  ImGui::TextUnformatted("Overlays");
+  RenderOverlayControlsGroup(g_state);
   ImGui::End();
 
-  SetNextPanelGeometry(left_w, top, right_w, picture_h);
-  ImGui::Begin("##AnalyzePanorama", nullptr, flags | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+  SetNextPanelGeometry(left_w, top, middle_w, content_h);
+  ImGui::Begin(
+      "##AnalyzePanorama", nullptr,
+      flags | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   DrawMainPicture(window);
   ImGui::End();
 
-  SetNextPanelGeometry(left_w, top + picture_h, right_w, content_h - picture_h);
+  SetNextPanelGeometry(left_w + middle_w + divider_w, top, right_w, content_h);
   ImGui::Begin("##AnalyzeShareList", nullptr, flags | ImGuiWindowFlags_NoScrollbar);
+  DrawDiscoveryControls(g_state);
+  ImGui::Separator();
   DrawAnalysisList(g_state);
   ImGui::End();
 }

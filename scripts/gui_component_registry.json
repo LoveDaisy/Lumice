@@ -1,12 +1,14 @@
 {
   "components": [
     "src/gui/components/controls.cpp",
-    "src/gui/components/controls.hpp"
+    "src/gui/components/controls.hpp",
+    "src/gui/components/object_orbit.cpp",
+    "src/gui/components/object_orbit.hpp",
+    "src/gui/components/picture_input.cpp",
+    "src/gui/components/picture_input.hpp"
   ],
   "legacy": [
     "src/gui/analyze_region_wheel.hpp",
-    "src/gui/analyze_workspace.cpp",
-    "src/gui/analyze_workspace.hpp",
     "src/gui/angular_dist_picker.cpp",
     "src/gui/angular_dist_picker.hpp",
     "src/gui/angular_dist_rules.hpp",

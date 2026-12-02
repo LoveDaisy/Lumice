@@ -76,6 +76,8 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/app_panels.cpp
     ${PROJ_SRC_DIR}/gui/color_window.cpp
     ${PROJ_SRC_DIR}/gui/components/controls.cpp
+    ${PROJ_SRC_DIR}/gui/components/object_orbit.cpp
+    ${PROJ_SRC_DIR}/gui/components/picture_input.cpp
     ${PROJ_SRC_DIR}/gui/config_summary.cpp
     ${PROJ_SRC_DIR}/gui/config_summary_window.cpp
     ${PROJ_SRC_DIR}/gui/crystal_preview.cpp

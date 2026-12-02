@@ -1,0 +1,52 @@
+#include "gui/components/object_orbit.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "gui/theme.hpp"
+
+namespace lumice::gui::components {
+
+ObjectOrbitView ApplyObjectOrbit(ObjectOrbitView view, const ObjectOrbitEdit& edit) {
+  switch (edit.kind) {
+    case ObjectOrbitEdit::Kind::kDrag:
+      if (std::isfinite(edit.horizontal) && std::isfinite(edit.vertical)) {
+        view.yaw -= edit.horizontal;
+        view.pitch =
+            std::clamp(view.pitch + edit.vertical, -ObjectOrbitView::kPitchLimit, ObjectOrbitView::kPitchLimit);
+      }
+      break;
+    case ObjectOrbitEdit::Kind::kZoom:
+      if (std::isfinite(edit.zoom_factor) && edit.zoom_factor > 0) {
+        view.zoom = std::clamp(view.zoom * edit.zoom_factor, 0.2, 5.0);
+      }
+      break;
+    case ObjectOrbitEdit::Kind::kReset:
+      view = {};
+      break;
+    case ObjectOrbitEdit::Kind::kNone:
+      break;
+  }
+  return view;
+}
+
+ObjectOrbitEdit RouteObjectOrbitInput(const char* id, CanvasRect rect, PressCapture& press, ImGuiID wheel_owner) {
+  const InputRoute route{ "orbit", rect };
+  InputRoutes routes{ { &route, 1 }, wheel_owner, "zoom" };
+  const auto event = RouteCanvasInput(id, rect, routes, press);
+  if (event.phase == CanvasPhase::kPress && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    // Reset consumes the second press through release; it must not immediately orbit again.
+    press.action.clear();
+    press.suppressed = true;
+    return { ObjectOrbitEdit::Kind::kReset };
+  }
+  if (event.phase == CanvasPhase::kHeld) {
+    return { ObjectOrbitEdit::Kind::kDrag, event.delta.x / UiPx(180), event.delta.y / UiPx(180) };
+  }
+  if (event.phase == CanvasPhase::kWheel) {
+    return { ObjectOrbitEdit::Kind::kZoom, 0, 0, std::pow(1.2, -event.wheel) };
+  }
+  return {};
+}
+
+}  // namespace lumice::gui::components

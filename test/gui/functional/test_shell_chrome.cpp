@@ -1531,11 +1531,11 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
         const ImVec2 drag_from(pano->Pos.x + pano->Size.x * 0.30f, pano->Pos.y + pano->Size.y * 0.60f);
         ctx->MouseMoveToPos(drag_from);
         ctx->Yield(2);
-        ctx->MouseDown(ImGuiMouseButton_Right);
+        ctx->MouseDown(ImGuiMouseButton_Left);
         ctx->Yield(2);
         ctx->MouseMoveToPos(ImVec2(drag_from.x + 120.0f, drag_from.y - 90.0f));
         ctx->Yield(3);
-        ctx->MouseUp(ImGuiMouseButton_Right);
+        ctx->MouseUp(ImGuiMouseButton_Left);
         ctx->Yield(3);
         IM_CHECK_NE(gui::g_state.renderer.azimuth, az_before);
         IM_CHECK_NE(gui::g_state.renderer.elevation, el_before);

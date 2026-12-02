@@ -1,3 +1,4 @@
+#include "gui/analyze_region_wheel.hpp"
 #include "gui/crystal_renderer.hpp"
 #include "gui/views/inspector_drawing.hpp"
 
@@ -27,11 +28,15 @@ struct Projection3D {
 void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
   const auto rect = Canvas("3D Crystal & Ray Trace / body-to-world pose", UiPx(40));
   CanvasBackground(rect);
-  const comp::InputRoute route{ "orbit", rect };
-  const auto event = comp::RouteCanvasInput("crystal_orbit", rect, { { &route, 1 } }, press);
-  if (event.phase == comp::CanvasPhase::kHeld) {
-    auto edit = ModeEdit(InspectorEdit::Kind::kOrbit, 0);
-    edit.vector = { event.delta.x / UiPx(180), event.delta.y / UiPx(180), 0 };
+  const auto orbit = comp::RouteObjectOrbitInput("crystal_orbit", rect, press, AnalyzeRay3DWheelOwnerId());
+  if (orbit.kind != comp::ObjectOrbitEdit::Kind::kNone) {
+    auto edit = ModeEdit(orbit.kind == comp::ObjectOrbitEdit::Kind::kReset ? InspectorEdit::Kind::kResetCamera :
+                         orbit.kind == comp::ObjectOrbitEdit::Kind::kZoom  ? InspectorEdit::Kind::kZoom :
+                                                                             InspectorEdit::Kind::kOrbit,
+                         0);
+    edit.vector = orbit.kind == comp::ObjectOrbitEdit::Kind::kZoom ?
+                      std::array<double, 3>{ orbit.zoom_factor, 0, 0 } :
+                      std::array<double, 3>{ orbit.horizontal, orbit.vertical, 0 };
     edits.push_back(edit);
   }
   const auto* curve = SelectedCurve(frame);
