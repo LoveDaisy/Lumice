@@ -137,7 +137,8 @@ class Children:
 
 
 def interrupted(rc, log):
-    if rc in (124, 125, 130, 137, 143) or rc < 0:
+    normalized = 128 - rc if rc < 0 else rc
+    if normalized in (124, 125, 130, 137, 143):
         return True
     return any("[Watchdog]" in line and ("aborting." in line or "Emergency process exit" in line)
                for line in log.read_text(encoding="utf-8", errors="replace").splitlines())
@@ -179,6 +180,7 @@ def execute(args, native_args, directory, children):
             child = children.start(argv, shard, output)
             workers.append((child, shard, assigned, argv))
         incomplete = []
+        failed_reports = []
         red = False
         for index, (child, shard, assigned, argv) in enumerate(workers):
             rc = children.wait(child)
@@ -189,17 +191,25 @@ def execute(args, native_args, directory, children):
             metadata.append(entry)
             save(shard / "command.json", entry)
             print(f"GUI shard {index}: exit={rc}, cases={len(assigned)}, observed={seconds:.2f}s; {shard}", flush=True)
-            if interrupted(rc, shard / "output.log"):
+            is_interrupted = interrupted(rc, shard / "output.log")
+            if is_interrupted:
                 incomplete.append(f"shard {index}: interrupted exit={rc}")
             try:
                 actual = read_results(shard / "results.xml", assigned)
                 results.update(actual)
                 red = red or rc != 0 or "Error" in actual.values()
             except (OSError, ET.ParseError, ValueError, Incomplete) as error:
-                incomplete.append(str(error))
+                if rc != 0 and not is_interrupted:
+                    # Preserve quick's ordinary red/crash verdict even when the
+                    # failing process did not export XML. Only explicit infra,
+                    # cancellation and watchdog evidence bypasses its retry.
+                    red = True
+                    failed_reports.append(f"shard {index}: exit={rc}; {error}")
+                else:
+                    incomplete.append(str(error))
         save(directory / "results.json", {"selected": names, "results": results, "shards": metadata,
                                            "seconds": time.monotonic() - start,
-                                           "incomplete": incomplete})
+                                           "incomplete": incomplete, "failed_reports": failed_reports})
         if incomplete:
             raise Incomplete("; ".join(incomplete))
     passed = sum(value == "Success" for value in results.values())

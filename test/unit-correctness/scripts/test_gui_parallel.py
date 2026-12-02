@@ -38,6 +38,11 @@ if "--list-tests" in args:
     value("--list-tests").write_text("\n".join(names) + "\n")
     sys.exit(0)
 selected = value("--run-tests").read_text().splitlines()
+if mode == "ordinary-crash":
+    import signal
+    os.kill(os.getpid(), signal.SIGUSR1)
+if mode == "red-without-report":
+    sys.exit(9)
 if mode == "cancel":
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     Path("pids.json").write_text(__import__("json").dumps([os.getpid(), child.pid]))
@@ -121,6 +126,18 @@ def test_negative_control_is_attributed_and_makes_union_red(native, tmp_path):
     assert owner["rc"] == 1
     assert sum(shard["rc"] != 0 for shard in report["shards"]) == 1
     assert not report["incomplete"]
+
+
+@pytest.mark.parametrize("mode", ["ordinary-crash", "red-without-report"])
+def test_ordinary_worker_red_keeps_retry_verdict_even_without_xml(native, tmp_path, mode):
+    if mode == "ordinary-crash" and os.name == "nt":
+        pytest.skip("POSIX signal verdict")
+    result, directory = invoke(native, tmp_path, mode=mode)
+    assert result.returncode == 1, result.stdout + result.stderr
+    report = json.loads((directory / "results.json").read_text())
+    assert len(report["failed_reports"]) == 4
+    assert not report["incomplete"]
+    assert not (directory / "incomplete.json").exists()
 
 
 @pytest.mark.parametrize("mode", ["missing", "running", "extra", "malformed", "watchdog"])

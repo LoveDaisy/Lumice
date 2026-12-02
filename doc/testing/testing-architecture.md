@@ -1701,8 +1701,11 @@ is no writable reference cache. JUnit includes unselected registrations as `Unkn
 the merger accounts for actual `Success`/`Error` identities, not XML's registration
 count. Every assigned identity must appear exactly once with a terminal result, each
 shard's executed set must equal its assignment, and the union must equal native
-discovery. Missing/unfinished/malformed reports are incomplete evidence, never green;
-a completed test error or nonzero completed worker exit is red. A fresh evidence tree
+discovery. Missing/unfinished/malformed reports cannot certify green. With a successful
+worker exit they are incomplete evidence; an ordinary nonzero exit or crash stays red
+even if it prevented report export, preserving the complete-layer retry. Explicit
+infra/cancellation/watchdog interruption takes precedence and remains incomplete.
+A fresh evidence tree
 is created on every whole-layer attempt. `--jobs N` on the coordinator is available
 for measured comparisons; it changes execution, not selection.
 
