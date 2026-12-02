@@ -426,5 +426,85 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
   return edit;
 }
 
+float DrawPaneSplitter(const char* id, CanvasRect rect, bool vertical, float extent, float minimum, float maximum) {
+  const auto saved = ImGui::GetCursorScreenPos();
+  ImGui::SetCursorScreenPos(rect.min);
+  ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, rect.max.x - rect.min.x), std::max(1.0f, rect.max.y - rect.min.y)));
+  const bool active = ImGui::IsItemActive(), hovered = ImGui::IsItemHovered();
+  if (active || hovered) {
+    ImGui::SetMouseCursor(vertical ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
+  }
+  if (active) {
+    extent += vertical ? ImGui::GetIO().MouseDelta.x : ImGui::GetIO().MouseDelta.y;
+  }
+  ImGui::GetWindowDrawList()->AddRectFilled(rect.min, rect.max,
+                                            ImGui::GetColorU32(active  ? ImGuiCol_SeparatorActive :
+                                                               hovered ? ImGuiCol_SeparatorHovered :
+                                                                         ImGuiCol_Separator));
+  ImGui::SetCursorScreenPos(saved);
+  return std::clamp(extent, minimum, std::max(minimum, maximum));
+}
+
+std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Command> choices, float width) {
+  std::optional<int> edit;
+  ImGui::PushID(id);
+  ImGui::SetNextItemWidth(width);
+  if (ImGui::BeginCombo("###selector", preview)) {
+    for (int i = 0; i < static_cast<int>(choices.size); ++i) {
+      const auto& choice = choices.data[i];
+      ImGui::PushID(choice.key);
+      ImGui::BeginDisabled(!choice.available);
+      const std::string label = std::string(choice.caption) + "###choice";
+      if (ImGui::Selectable(label.c_str(), choice.selected)) {
+        edit = i;
+      }
+      ImGui::EndDisabled();
+      ImGui::PopID();
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::PopID();
+  return edit;
+}
+
+bool DrawDisclosure(const char* id, const char* caption) {
+  const std::string label = std::string(caption) + "###" + id;
+  return ImGui::CollapsingHeader(label.c_str());
+}
+
+std::optional<ImVec2> CanvasHover() {
+  return ImGui::IsItemHovered() ? std::optional<ImVec2>(ImGui::GetIO().MousePos) : std::nullopt;
+}
+
+std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors) {
+  std::optional<int> edit;
+  ImGui::PushID(id);
+  for (int i = 0; i < static_cast<int>(factors.size); ++i) {
+    if (i) {
+      ImGui::SameLine();
+    }
+    auto command = factors.data[i];
+    const bool visible = command.selected;
+    command.role = Command::Role::kAction;
+    const std::string caption = std::string(visible ? "" : "off: ") + command.caption;
+    command.caption = caption.c_str();
+    if (DrawCommands(command.key, { &command, 1 })) {
+      edit = i;
+    }
+    const auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+    if (i < static_cast<int>(colors.size)) {
+      ImGui::GetWindowDrawList()->AddLine(
+          ImVec2(lo.x + UiPx(4), hi.y - UiPx(2)), ImVec2(hi.x - UiPx(4), hi.y - UiPx(2)),
+          visible ? colors.data[i] : ImGui::GetColorU32(ImGuiCol_TextDisabled), UiPx(2));
+    }
+  }
+  ImGui::PopID();
+  return edit;
+}
+
+void DrawValueTooltip(const std::string& text) {
+  SetWrappedTooltip("%s", text.c_str());
+}
+
 }  // namespace components
 }  // namespace lumice::gui

@@ -178,6 +178,14 @@ struct CommandLayout {
 };
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout = {});
 
+// Inspector composition primitives: values remain host-owned; all dimensions are window pixels.
+float DrawPaneSplitter(const char* id, CanvasRect rect, bool vertical, float extent, float minimum, float maximum);
+std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Command> choices, float width);
+bool DrawDisclosure(const char* id, const char* caption);
+std::optional<ImVec2> CanvasHover();  // immediately after RouteCanvasInput; respects the submitted item clip
+std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors);
+void DrawValueTooltip(const std::string& text);
+
 }  // namespace components
 
 // The toolbar and component command groups share this owner (moved from app_panels.cpp).
