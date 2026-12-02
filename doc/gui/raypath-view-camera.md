@@ -1,14 +1,14 @@
 # Raypath view：共享相机与冻结结果显示
 
 > **历史设计（Analyze v2 切换后退役）**：本文的旧 GUI 文件、双窗导航和 §6–8「现役」措辞均指 v1 时点，
-> 不再是新工作区/Inspector 的要求；技术取证与被否决方向仍保留。现役边界见 [v2 交互合同](analyze-interaction-contract.md)。
+> 不再是新工作区/Inspector 的要求；其旧引擎、C API 与 `raypath` CLI 也已退役。技术取证与被否决方向仍保留。现役边界见 [v2 交互合同](analyze-interaction-contract.md)。
 
 > 状态：**共享相机＋单一全天空冻结结果；2026-11-08 owner 决定移除显式细化整链**。
 > 既往明示压力域成本证据保留在 §10，不能冒充本次拆除后的新测量；最终观感仍由人判断。
 > Raypath view 与主图同源镜头、同交互、双向输入；纯观察只重投影全天空原格，Cancel/Retry 只控制当前全天空计算。
 > §1–4 保留 `c1149fe20` 的历史源码、失败候选与设计阶段实证，不能读作当前源码或当前性能。
 > §6–8 承载唯一现役合同；§10 区分当前机制/正确性证据与尚未签证的成本范围。
-> 当前引擎数量与寿命仍归 [reference-map.md](../raypath/reference-map.md)，无新增生产 C ABI。
+> 当时的引擎数量与寿命记录见已归档 [reference-map.md](../archive/reference-map.md)，不代表现役 v2 C ABI。
 
 ## 1. 历史触发链
 
@@ -56,7 +56,7 @@
 | 同基线/同域 [20,24]×[-4,4]，n=2M | 20000 格 1694.6 ms → 80000 格 1947.5 ms | 该区间增加四倍格子仅 +15%；不是任意视域/密度下的复杂度保证 |
 | `9010247ae`，M1 Max Release，C01 12 成员、550 nm | 全天 180×360：2M 3196 ms / 500k 840 ms；2°窄窗 200×200：2M 1614 ms / 500k 428 ms；含极 auto-Fit 窗 45.5°、182×1440：500k 2221 ms | 真实 GUI 档含极窗已到 2.2 s；不能把「窄窗亚秒」外推给该窗或定向密度 |
 
-前两组与持久规范 [reference-map.md](../raypath/reference-map.md) 的常数依据相同。
+前两组与持久规范 [reference-map.md](../archive/reference-map.md) 的常数依据相同。
 后组原始记录没有独立阶段计时与事件存储峰值；这些缺项不能用「事件构造主导」的总结代替。
 旧结果的 closed-form 内缘检查为：1°全天格的首非空中心 21.5°，细窗首非空中心 21.91°，
 均与 C01 约 21.92° 的最小偏折边相容。此证据支持细窗**确实增加分辨能力**，不是旧图放大。
@@ -72,7 +72,7 @@
 
 结构证据：`src/raypath/results/reference_map.hpp:64–76` 是最终数值载荷，
 `src/analytic/discovery.hpp:335–349` 是更上游事件；两者不应混称「全天结果」。
-`MapResult` 冻结与读取仍须服从 [typed-results.md](../raypath/typed-results.md) 的只读完成值原则，
+`MapResult` 冻结与读取仍须服从 [typed-results.md](../archive/typed-results.md) 的只读完成值原则，
 不能把第一次 getter 的列拷贝扩成隐式补算。
 
 ## 4. 表示判别：已证边界与未决路线
@@ -409,7 +409,7 @@ ps 合计 CPU≤200% 准入（167.0% / 168.5%）；不干预其他进程。每�
 capacity）；不是实测RSS，也不含物理worker的events/PixelTable与其他引擎资源。无限类历史、无限细图拼接没有预算。
 
 **特殊态证明边界。** rank-0/mixed、完整前缀、拒答等物理事实沿现有 `ReferenceMap` / `MapCApi` 测试与
-[reference-map.md](../raypath/reference-map.md)；本轮未新增物理 fixture。另有具名合成消费模型逐轴拒绝不同
+[reference-map.md](../archive/reference-map.md)；本轮未新增物理 fixture。另有具名合成消费模型逐轴拒绝不同
 scene/class/λ/n/frame/成员前缀，检查纯观察零请求、捕获域不追相机、取消/迟到不采纳、未知/奇点不变零与
 点质量原 `m/Omega` 不因屏幕面积变化。它证明合同自洽，不冒称未来 GUI 已实施。混合类保留两臂，点质量只画
 天空位置标记，原格密度仍绑定原 Omega，不能从当前屏幕面积造一个新值。
@@ -437,13 +437,13 @@ scene/class/λ/n/frame/成员前缀，检查纯观察零请求、捕获域不追
 太阳/对跖附近的 band 奇点不能插值桥接。rank-0 保留质量 m、方法/误差及天空位置；显示用独立标记。
 原格的 per-sr 值只解释为原 `m/Omega`，Omega 不随屏幕像素变；不能乘新屏幕面积制造新统计值。
 屏外质量也不等于质量为零。混合类不能只画质量而丢带状臂。
-这些语义由 [reference-map.md](../raypath/reference-map.md) 的 Units/Execution 节承载，不能在 shader 里另造物理口径。
+这些语义由 [reference-map.md](../archive/reference-map.md) 的 Units/Execution 节承载，不能在 shader 里另造物理口径。
 
 冻结数量继续归 engine/raypath，GUI 只通过 engine capability C API 消费；
 不能从 GUI include `analytic/`/`raypath/detail/`，也不为一幅产品图另开库或绕过产品 API 直连 analytic
 公开库。依据是 [analytic-api.md](../interfaces/analytic-api.md) §2 及项目 GUI 边界。
 只读结果必须持有自身完成数据，borrowed 指针的有效期不能依赖已销毁的 Workspace/Scene，
-参考 [typed-results.md](../raypath/typed-results.md) 的 Completion/Ownership 及
+参考 [typed-results.md](../archive/typed-results.md) 的 Completion/Ownership 及
 [capi-lifecycle-architecture.md](../interfaces/capi-lifecycle-architecture.md) §9 的独立持有原则。
 保留/构造表示是显式执行，不放到 getter/序列化/换相机时隐式启动；此处没有新增 ABI 声明。
 

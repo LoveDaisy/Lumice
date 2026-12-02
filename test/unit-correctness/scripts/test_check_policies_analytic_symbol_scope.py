@@ -26,10 +26,10 @@ import check_policies  # noqa: E402
 RULE = "analytic-symbol-scope"
 CORE = "include/lumice_analytic_core.h"
 UMBRELLA = "include/lumice_analytic.h"
-# The engine family: the seven capability headers. Every one of them is scanned, so the red case
+# The engine family: the six capability headers. Every one of them is scanned, so the red case
 # below runs over each.
 ENGINE_HEADERS = [
-    f"include/lumice_{c}.h" for c in ("base", "scene", "render", "editor", "engine", "raypath", "analyze")
+    f"include/lumice_{c}.h" for c in ("base", "scene", "render", "editor", "engine", "analyze")
 ]
 ENGINE = "include/lumice_engine.h"
 DECL = REPO / "cmake" / "export_surfaces.cmake"
@@ -119,7 +119,7 @@ def test_analytic_header_naming_another_surface_is_flagged(src_root: Path, heade
 # --- must stay green: code calling the capability, and prose ----------------
 
 
-@pytest.mark.parametrize("name", ["gui/panel.cpp", "server/c_api_engine.cpp", "main.cpp", "raypath/x.hpp"])
+@pytest.mark.parametrize("name", ["gui/panel.cpp", "server/c_api_engine.cpp", "main.cpp", "analytic/x.hpp"])
 def test_code_calling_an_analytic_function_is_not_flagged(src_root: Path, name: str) -> None:
     """Red under the rule's directory-allowlist form; the engine libraries now export the
     capability (lumice_analytic_core.h), so a shell or a bridge may call it."""
@@ -213,7 +213,6 @@ def test_real_declaration_is_the_expected_partition() -> None:
         "src/include/lumice_render.h",
         "src/include/lumice_editor.h",
         "src/include/lumice_engine.h",
-        "src/include/lumice_raypath.h",
         "src/include/lumice_analyze.h",
         "src/include/lumice_analytic_core.h",
     ]

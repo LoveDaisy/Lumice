@@ -2795,7 +2795,7 @@ path refuses the whole run (exit 2, nothing executed) naming `quick` as the mini
 | Face | Trigger | Test layers |
 |---|---|---|
 | gui | `src/gui/**`, `test/gui/**` | ctest four labels + gui_test correctness pool |
-| raypath | layer `raypath`/`analytic` (map) | selected `unit_correctness_test` suites (raypath+analytic), through the shared native-sharding entry |
+| analytic | layer `analytic` (map) | selected `unit_correctness_test` analytic suites, through the shared native-sharding entry |
 | core | other `src/**` (map) | ctest four labels |
 | shell | `src/main.cpp`, `src/launcher/**` | fast e2e + `ctest -L unit-correctness` |
 | build-system | root `CMakeLists.txt`, `cmake/**` | ctest four labels (more, never less) |
@@ -2862,7 +2862,7 @@ suites included, matched in their registered `Prefix/Suite.` form, because a bar
 selects nothing for a `TEST_P` suite and whole-run accounting is structurally blind to that partial
 miss. A TU that yields no suite falls back to the whole binary — running more, never less.
 `--selfcheck` proves the parser's detection power against every `test/unit-correctness`
-raypath/analytic TU and, against the built binary, that `test_li_parity.cpp`'s ten `TEST_P`
+analytic TU and, against the built binary, that `test_li_parity.cpp`'s ten `TEST_P`
 suites arrive selected in the `Prefix/Suite.` form.
 
 **inner is not a closing gate, and the docs say so three times** (the test-scope table in
@@ -2877,6 +2877,10 @@ builder explicitly sets `BUILD_TEST=OFF`. Test configuration and incremental tes
 belong to test.sh, so inner and the closing quick can reuse a warm test tree without re-entering
 the product builder. A source-layer derivation needs the configure-time layer map; an earlier
 product build or quick run supplies it.
+
+The legacy raypath layer and its tests are retired; the active targeted face is
+`analytic`. The dated measurements below preserve the old suite shape, not current
+coverage obligations or a measurement of the retained suite.
 
 **What a face costs (dated sample, this machine).** 2026-10-23, commit `266fbaf0`, the
 development Mac (M2 Max, 12 cores — the machine bound to the Metal reference role in

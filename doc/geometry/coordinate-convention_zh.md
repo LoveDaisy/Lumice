@@ -517,7 +517,7 @@ float32 里舍入到 `wx == −1.0f` 的 segment——地平太阳场景下的�
 dual-fisheye 帧总能量与全天空 analysis total 一致到 float 求和噪声（参考场景 256×128
 与 1024×512 双分辨率实测；raypath histogram consumer 套件的恒等 pin 与 cone 对表工具
 均已无 escape flag 常绿）。与渲染臂 dual 分母比较的 `mc_evidence` 注意事项就此项
-解除（见 `doc/raypath/raypath-cli-output.md` §7.5）。
+解除（历史字段记录见 `doc/archive/raypath-cli-output.md` §7.5）。
 
 **互检规则。** 图像↔analysis 份额唯一合法的比较是**同域**：两侧同取 cone ROI
 （analysis 的 `--roi cone`，与图像经同一投影的逆映射在锥内像素上的积分）。矩形

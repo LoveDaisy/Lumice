@@ -19,7 +19,7 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 | `lumice_render.h` | 渲染参数、标注、投影 |
 | `lumice_editor.h` | 编辑器支撑：键名、合法性检查、晶体网格、光路文本校验、Miller 指数转换 |
 | `lumice_engine.h` | 服务器生命周期、提交场景、结果帧、光路分析运行、后端选择 |
-| `lumice_raypath.h` | 四类光路结果的 typed 读取面、workspace/warm/cancel 句柄与可选 JSON 输出 |
+| `lumice_analyze.h` | Analyze v2 字面光路数学、姿态密度、原生曲线、Fiber、BandSum 与冻结结果读取 |
 
 ```c
 #include "lumice_engine.h"  // 同时包含 lumice_base.h、lumice_render.h、lumice_scene.h
@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 469        // ABI 版本，编码为 major*100 + minor（v4.69）
+#define LUMICE_API_VERSION 470        // ABI 版本，编码为 major*100 + minor（v4.70）
+// v4.70 removes the retired lumice_raypath.h capability and its symbols (breaking).
 // v4.69 增加 AnalyzeBandSum / AnalyzeGetBandMap：确定性单光路全天亮度，区分钉死轴与取消，无伪栅格。
 // v4.68 增加 AnalyzeCriticalDefaults / AnalyzePathCriticalPoints / AnalyzeGetCriticalPoints、
 // AnalyzeControlCreate/Cancel/Destroy 及 Family1D/CausticLocus/LinkFiber 的 Controlled 入口。
@@ -62,134 +63,35 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 static_assert(LUMICE_API_VERSION >= 439, "Lumice header too old for this integration");
 ```
 
-公开符号集增加或结构体布局发生 BREAKING 变更时都会 bump。`lumice_base.h` 刻意不包含
+公开符号集增加、删除或结构体布局发生 BREAKING 变更时都会 bump。`lumice_base.h` 刻意不包含
 `lumice_api_version.h`：宏**值**变化会使其包含闭包内全部 TU 的编译缓存条目失效，把 define 挡在
 `lumice_base.h` 的宽闭包之外，bump 就只需重编文本上使用该宏的文件。凡引用 `LUMICE_API_VERSION`
 处请直接包含 `lumice_api_version.h`。
 
-### 类型化光路结果
+### Analyze v2：字面光路查询
 
-四个既有 `LUMICE_Analyze*` 入口保留；每个结果句柄持有一份不可变的 typed 值，`*ToJson`
-只是从该值派生并缓存的可选表示。typed getter 不解析 JSON，也不启动物理计算。
-`LUMICE_PathWorkspaceCreate` 在创建时捕获 Scene，四个同步 `LUMICE_PathWorkspaceQuery*` 入口
-不再接受另一份活 Scene。Scene/Workspace 销毁或后续 query 不影响已经取得的结果。
+`lumice_analyze.h` 是现役确定性解析能力头，直接暴露字面光路数学，不捕获场景、展开物理类或执行旧诊断路由。
+与之独立，`lumice_engine.h` 的 MC 光路统计运行仍保留（`LUMICE_StartRaypathAnalysis` 等），供 GUI 发现列表与 `Lumice analyze` 使用。
 
-`LUMICE_PathWarmDataFromSurvey` / `LUMICE_PathWarmDataFromPoint` 从结果提取独立持有的复用数据；
-`LUMICE_PathWarmDataFromJson` 是旧 warm 文本的显式导入入口。新 query 对携带 warm 文本的请求
-具名拒绝，文本与 typed warm 同时给出也不暗选其一。`LUMICE_PathCancelToken` 可从另一线程
-单向请求取消。正数 `deadline_ms` 在入口解析为一次绝对截止，0 表示新路径不设截止；执行结局
-区分协作式截止与显式取消。既有 Analyze 入口的预算语义不变。v4.61 起取消令牌还能答一次
-poll 式活性快照：`LUMICE_PathCancelTokenPoll` 把「最近一次 poll 所处的引擎阶段
-（`LUMICE_PathPollStage`）+ 单调 tick 计数」拷入调用方定尺的 `LUMICE_PathPollSnapshot`——
-无回调、无推送。语义 = 阶段 + 活性：poll 计数计的是轮询事件，不是剩余工作量，因此该面
-没有进度百分比、也没有 done 值。新令牌读 NONE/0（零在飞）。快照停走是在飞查询停滞或被
-取消，不是完成——「已落定」是调用方的知识，只有它看得见查询函数返回。读已销毁的令牌未定义：
-销毁前停止轮询。阶段是粗粒度的（引擎内部站点折叠进所属腿），跨查询复用同一令牌会累计
-tick 并覆写阶段——按查询一枚令牌。过小 `struct_size` 拒绝且零写入；更大的未来尾部接受。四个 `raypath` CLI 分析命令
-现走 workspace query，warm 文本在查询前显式导入，只对完成的句柄编码，不解析输出作业务判断。
-CLI 的正数预算现在约束整个 workspace 查询；旧 C 调用仍保持逐腿窗口和旧零值/默认值合同。
-point 的 Workspace 查询还会读取请求中已发布 extent 覆盖的 `interrupted` 指针；旧前缀不得越界读取。
+- `LUMICE_AnalyzePathCreate` / `LUMICE_AnalyzePathDecompose` 创建并分解单条字面光路；`EvaluateU`、`Recover`、`Boundary`、`Kinks` 与 `CriticalPoints` 查询其方向场、有限晶体轨迹和结构。
+- `LUMICE_AnalyzeManifoldFamily` 提供参考姿态流形；`LUMICE_AnalyzeDensityCreate` 另行持有真实轴分布。改变参考骨架不会改变真实密度，密度相对于归一化 Haar 概率（固定支撑上只计自由坐标）。
+- `LUMICE_AnalyzeTraceFamily1D` / `TraceCausticLocus`、`LinkFiber`、`Profile`、`ExpandNode`、`ComputeChromaticShift` 与 `SkyBlur` 等使用原生结果身份和节点，不把旧 survey/report 文档转成新模型。
+- `LUMICE_AnalyzeBandSum` 计算调用者提供的球面像元上的单条字面光路亮度，单位为单位入射辐照度下的 power/sr，不是物理类汇总或显示曝光。`AnalyzeGetBandMap` 区分 pinned、truncated、不可用像元与 rank-zero 总光量及其收敛信息，不能把它们画成黑图或宣称统计收敛。
 
-v4.62 在 `LUMICE_SinglePathRequest` 和 `LUMICE_PathProbeRequest` 尾部追加
-`context_symmetry_bits_plus_one`：0 为物理 P|B|D context（旧尺寸和零初始化的既有默认），
-1 为 literal 请求链，其余值拒绝。Workspace 和 legacy Analyze 仍接受旧的已发布完整请求尺寸；
-Workspace 拒绝未发布的中间尺寸。Point fiber 本身始终为 literal，Probe profile 仍是代表成员量，
-不按类成员数暗乘。GUI 将选中行的口径传给 Point：P/B/D 全选为物理类，其余组合为该行 literal
-代表链。Pose 仍不请求 context 块，但该身份同样用于自动 solver starts 的准入。
-Workspace 只在共享准入通过后注入自动 warm 候选；不兼容自动候选视为 miss，不误拒查询。
-显式 warm 不被自动槽覆盖，失配仍严格拒绝。逐事实数值资格、结果/warm 独立寿命保持不变，
-没有新增导出符号。
+路径上的调用须外部串行化。创建/查询只在调用期间借用输入；每个返回结果拥有独立的不可变快照，释放输入路径、密度或上游结果不会使它失效。
+getter 可重叠读取；借用数组和字符串只活到所属结果的 `LUMICE_AnalyzeResultDestroy`，销毁前须结束全部读取。
+`Destroy` 接收拥有句柄的指针槽、清空该槽，对同一槽 NULL-safe/idempotent；复制别名不产生另一份所有权。
+输出句柄槽初始必须为 NULL。数值拒答、NaN、密度 flags 与覆盖不完整都是数据，不等于调用失败或空物理支撑。
 
-v4.64 把点面的闭式密度事实以 log 空间发布——纯追加、只读构造。`LUMICE_SinglePathRequest`
-尾部追加 `ratio_reference_faces`/`ratio_reference_face_count`（仅新完整 extent 读取；NULL 与
-旧 extent 行为逐字保持）：另一成员的单层面序列。存在时，`LUMICE_PathPointGetSampleDensity`
-逐样本报告同一声明测度在代数搬运对应姿态处的 log 密度及 `log_ratio`。搬运走引擎元素代数
-（第一个在把请求成员映到参考的同时其天空作用固定目标点的元素；proper 元素必然固定，镜面
-仅当点落在太阳竖直面内时固定——会移动天空点的载体以 `invalid_argument` 拒绝：同点比率
-不存在），对应关系逐点复核世界射线恒等与参考有限走廊两面：参考有限几何拒绝的姿态让该样本
-的参考字段保持 NaN，不给出貌似合理的数。`log_rho` 本身在深尾保持有限 log（线性 `rho` 在此下溢为
-read-as-zero 0）；−inf 表示离支撑或 Dirac 切片，绝非无光，也没有阈值规定多小算小。同号无穷
-相减读 NaN（不可比——双方均离支撑，或双方都在已声明的发散端点），异号无穷保留带号答案，
-单侧离支撑保留带号无穷。`LUMICE_PathPointGetInterpretivePose` 给出
-恢复集的确定性闭式密度 argmax（平局取首；不宣称全局最大；不可用=本次搜索尚未找到，非不存在）。
-新结构 `LUMICE_PathPointDensity` 与 `LUMICE_PathPointInterpretive` 加入读取面；既有 reader
-结构零增长，既有符号与行为不变。局部类答案面仍是唯一新增查询形态：这些是单成员自身点结果
-的事实，不是变换原语。
+`LUMICE_AnalyzeControlCreate` / `Cancel` / `Destroy` 提供单向取消；只有声明 controlled/control 参数的查询使用它。
+CriticalPoints 使用自己的 callback 取消形态，其余有限查询不自动变成可取消。完整签名、单位和状态见 `src/include/lumice_analyze.h`。
+GUI 消费与共享游标边界见 [Analyze 交互合同](../gui/analyze-interaction-contract.md) 和 [Path Inspector](../gui/path-inspector.md)。
 
-v4.65 加入解释点答案面——纯追加。`LUMICE_InterpretivePointRequest`、不透明的
-`LUMICE_InterpretivePoint`、`LUMICE_PathWorkspaceQueryInterpretivePoint`、
-`LUMICE_InterpretivePointDestroy` 与三个读者（`GetClasses` / `GetPoint` / `GetSelection`）。
-这是局部类答案所喂的引擎侧链：行 scope + 天空方向 → 该点的类 → 解释类 → 所选成员自己的点
-载荷，resolution 与每个成员求值在同一个 query deadline 内结算（options 携带点链自己的
-deadline/cancel/warm/include_context 语义）。选择是「谁解释此次点击」的发现事实，与类身份
-无关：类按固定代表序求值，第一个解释姿态带正线性权重（rho > 0——深尾保持有限 log 但线性
-形式精确读零）的成员胜出；胜者之后的类本轮不再搜索，未找到时 selected_class = -1 并附首个
-类代表自己的载荷（「本次搜索尚未找到」，完备性措辞）。非空 `fixed_member`（必须是行成员，
-否则拒绝）跳过选择：该成员按原样求值，保留自己的几何与 log 密度事实，绝不自动换成员。类面
-与点面都是既有读者作用于借用句柄，不复制读者族，变换原语不出引擎。既有符号与结构布局不变。
+**v4.70 为破坏性删除。** `lumice_raypath.h`、旧 `LUMICE_PathWorkspace*` / `LUMICE_PathWarmData*` / `LUMICE_PathCancelToken*`、survey/point/probe/report/map 与旧 representative-ray 入口及读取器全部退役。
+没有 shim、别名、旧 JSON schema 兼容面或 `raypath` CLI；`lumice_analyze.h` 不是旧请求/结果的替代拼写。
+MC `analyze`、`render`、`benchmark`、过滤、染色与独立 analytic 库导出面保留。
 
-四种结果各有 `GetInfo` 与按语义块命名的 indexed getter。调用方把输出记录的 `struct_size`
-设为编译时的完整 extent：已发布的完整 extent 或更大的未来尾部可接受；未发布的中间尺寸与
-过小尺寸被拒绝，未知尾部不写。可增长的复杂记录逐项读取，而不是把当前库的 struct stride
-强加给旧调用方。同质标量数组与 UTF-8 `{data,length}` 字符串从结果只读借用，至该结果
-Destroy 为止；字符串以 NUL 结尾，长度不含终止符。活结果上的只读 getter/`ToJson`
-可以并发，但 Destroy 必须等待所有读取与借用指针使用结束。缺失值由 available/evidence
-显式标记；非法索引与 variant kind 返回具名读取状态，不把默认零当结果。
-有语义的整数字段均使用能力头内具名的 `LUMICE_PATH_*` 常量：0 表示未识别或不可用；
-`along` 与 field-equation 是以 0 起始的既有值域，未识别值用 -1。bridge 将内部枚举
-逐项映射到公开数值，内部枚举调序不得静默改变 C 合同。`PathSurveyGetScope.member_kind`
-只读取已完成结果的 quantity context；若该事实缺席，则返回 unknown tag（0），不从请求位推断物理成员范围。
-
-**v4.60** 是纯追加、构造上只读。新增代表光线——`LUMICE_RepresentativeRayRequest`、不透明的
-`LUMICE_RepresentativeRay`、`LUMICE_AnalyzeRepresentativeRay`、
-`LUMICE_PathWorkspaceQueryRepresentativeRay`、`LUMICE_RepresentativeRayDestroy`，以及
-`LUMICE_PathRayContact` / `LUMICE_PathRayLeg` 行类型与三个 typed reader
-（`LUMICE_RepresentativeRayGetInfo` / `GetContacts` / `GetLegs`）。一个具体成员（晶体+面序）
-在显式姿态与波长上的合法走廊，恢复成一条可绘制路径：入口点、逐个内部反射点、出口点、
-每段的世界系方向与逐接口透射率——绑定请求的成员/姿态/波长，不是类总路径。姿态被走廊门、
-光学链或恢复 containment 拒绝时，具名拒答随结果携带（refused 态、`Info` 的 reason、
-实测走廊量作证据），不是错误、更不是近似轨迹；此时轨迹 reader 返回 NOT_AVAILABLE。
-无预算字段、无可取消：查询是一次同步单发求值（一次走廊求值 + 一次链求值 +
-O(面数×角点) 几何）。workspace 入口接受共享 options 形状但不轮询其中任何字段；
-非空 warm 选项与地图面同样被拒。无 `ToJson` 面；既有符号与结构体零变化。
-
-**v4.59** 是纯追加、构造上只读。新增类参考图——`LUMICE_PathMapRequest`、不透明的
-`LUMICE_PathMap`、`LUMICE_AnalyzePathMap`、`LUMICE_PathWorkspaceQueryMap`、
-`LUMICE_PathMapDestroy`，以及 `LUMICE_PATH_MAP_{DEFAULT,MAX}_BUDGET_MS`、
-`LUMICE_PATH_MAP_MAX_PIXELS`、`LUMICE_PATH_MAP_PIXEL_*` 状态域与五个 typed reader
-（Info / Quantity / Evidence / 批量 Pixels / PointMass）。图是整个物理类在单一参考波长下的
-band-sum 网格（命名的全天窗口或以天空点为中心的窗口）：每个解析出的成员在同一格点上求值，
-band 成员的 per-sr 值逐成员累加，rank-0 成员进入点质量臂——不是代表成员图乘成员数。
-无 `ToJson` 面。停止时保留已完成成员前缀并报告 `truncated`；`measure_not_expressible`
-作为具名拒答随结果携带，绝不以零图替代。workspace 入口不接受 warm 数据。
-既有符号与结构体零变化。
-
-**v4.54** 是纯追加。新增光路 survey——带 `struct_size` 头的 `LUMICE_PathSurveyRequest`、不透明的
-`LUMICE_PathSurvey`、`LUMICE_AnalyzePathSurvey`、`LUMICE_PathSurveyToJson`（与
-`LUMICE_SceneToJson` 同一缓冲区契约）、`LUMICE_PathSurveyDestroy`，以及
-`LUMICE_PATH_SURVEY_MAX_BUDGET_MS`。survey 在代数层路由一个单层光路类：全体成员都带 kernel 的
-rank-0 恒等证书时，整类坍缩为太阳处的一个 `source_image` 对象并早停；否则如实输出 T0 事实、
-T1/T2 对象类目记为 unevaluated。JSON 是新的 schema 族 `lumice.path-survey`，schema_version 4
-（`raypath-cli-output.md` §9）；与 schema-1/3 文档不共享字段。既有符号与结构体零变化。
-
-**v4.53** 将无 target 的 `lumice.path-feature-report` 文档升级为 schema 3：结构对象、support、
-features、未归因结构、MC 证据与 coverage 分层表达；schema 2 读者必须拒读 schema 3。请求结构体以及
-v4.50 的 target/fiber/warm schema 1 接口不变。字段见 `raypath-cli-output.md` §7。
-
-**v4.52** 在 `LUMICE_PathFeatureReportRequest` 尾部追加完整的预算、观察与层选择字段组；v4.51
-前缀在新默认值下仍可使用。报告 JSON 升为 schema 2，记录实际产品输入与光谱、有界数值发现、
-actual/candidate/unfinished 分离、partial work 和显式的不支持多晶体结果；其数值能力与 analytic API 7
-共享。target/fiber/warm 的 schema 1 字段和计算均不变。
-
-**v4.51** 是纯追加。新增不接受天空 target 的路径级 feature report：
-`LUMICE_PathFeatureReportRequest`、不透明的 `LUMICE_PathFeatureReport`、
-`LUMICE_AnalyzePathFeatureReport`、`LUMICE_PathFeatureReportToJson`、
-`LUMICE_PathFeatureReportDestroy`，以及采样数、波长数和组合工作量上限。请求按具体物理 L2 成员与离散波长计算
-有限晶体 `A*T`，结果使用独立的 `lumice.path-feature-report` schema；v4.50 的目标点请求、JSON 与
-warm-start 合约没有增加字段。字段和 coverage 边界见 `raypath-cli-output.md` §7。
-
-**v4.50** 是纯追加。新增单光路分析：带 `struct_size` 头的 `LUMICE_SinglePathRequest`、不透明的 `LUMICE_SinglePathResult`、`LUMICE_AnalyzeSinglePath(scene, request, &out, err_buf, err_size)`、`LUMICE_SinglePathResultToJson`（与 `LUMICE_SceneToJson` 同一缓冲区契约）、`LUMICE_SinglePathResultDestroy`，以及 `LUMICE_SINGLE_PATH_MAX_SAMPLE_COUNT`。v4.50 当时只能经 JSON 读取结果；上文的 typed getter
-是后续追加的。行为：`LUMICE_SetLogLevel(NULL, level)` 现在设置引擎全局日志级别（原为什么都不做），供不建 server 的调用方使用。
+### 留存能力的版本记录
 
 **v4.49** 是纯追加加一处行为恢复。新增 `LUMICE_CouldFilterMatchFace(crystal, face, symmetry)`——考虑 filter 自身 P/B/D 的 `LUMICE_CouldCrystalHaveFace`（没有面积的面仍可经由 filter 对称重新编号到的面匹配）——以及 `LUMICE_ExpandRaypathClass(crystal, faces, n, symmetry, semantics, out, &count)`，按两种含义之一（`LUMICE_SYMMETRY_SEMANTICS_LABEL` / `LUMICE_SYMMETRY_SEMANTICS_PHYSICAL`）给出一条光路在一组对称位下的等价类（至多 `LUMICE_MAX_RAYPATH_CLASS_MEMBERS` 个成员）。行为：**filter** 的 P/B/D 恢复为标号等价，与 v4.46 及以前相同——P、B 不论晶体形状与取向都生效，D 不变。下文 v4.47、v4.48 所述的收窄现在只适用于光路分析列表的分组；`LUMICE_GetCrystalSymmetry` 与 `LUMICE_IsPApplicable` / `LUMICE_IsBApplicable` 含义不变，服务于该分组与 filter 编辑器的提示（见 `raypath-symmetry.zh.md` §1.1）。没有结构体变化。
 

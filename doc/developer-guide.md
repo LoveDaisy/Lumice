@@ -52,7 +52,7 @@ For the complete current option text, run `./scripts/build.sh -h` rather than co
 The engine layer order is defined once in `cmake/lumice_layers.cmake`:
 
 ```text
-foundation → analytic → scene → view → sim → render → engine → raypath → capi
+foundation → analytic → scene → view → sim → render → engine → capi → presenter
 ```
 
 Every engine file under `src/` belongs to that manifest. A file may include its own or a lower layer. `scripts/check_policies.py` rejects unowned files, missing manifest entries, and new upward dependencies.
@@ -64,7 +64,7 @@ Major directories:
 | `src/config/` | JSON parsing and scene/config data |
 | `src/core/` | geometry, optics, simulator, buffers, projection, backends |
 | `src/server/` | session orchestration, consumers, results, C bridges |
-| `src/raypath/` | raypath reports and single-path analysis |
+| `src/presenter/` | Analyze v2 identity, result interpretation and selection |
 | `src/analytic/` | the published analytic capability |
 | `src/include/` | public C capability headers |
 | `src/gui/` | interactive application shell |
@@ -77,12 +77,12 @@ There is no umbrella header. Include the capability that declares what you use:
 
 ```text
 lumice_base.h  lumice_scene.h  lumice_render.h
-lumice_editor.h  lumice_engine.h  lumice_raypath.h
+lumice_editor.h  lumice_engine.h  lumice_analyze.h
 ```
 
 The GUI may include these engine capability headers, but it may not include `core/`, `config/`, or the analytic-family public headers. A helper shared by GUI and engine belongs in `src/util/` only when it is pure, stateless, and carries no simulation/configuration semantics.
 
-`src/raypath/detail/` is internal to the raypath module and its tests. The engine-facing raypath headers are the documented public module surface.
+Analyze v2 queries literal paths through `lumice_analyze.h`; GUI code does not include analytic internals. The old raypath module and `raypath` CLI are retired; MC `analyze`, filtering and coloring remain.
 
 ## 4. Style and diagnostics
 
@@ -127,7 +127,7 @@ Before editing a subsystem, read the relevant design document from `doc/README.m
 - GPU paths: `backends/seam-design.md` plus the backend lifecycle documents;
 - exposure/display: `rendering/ev-pipeline-architecture.md`;
 - GUI state: `gui/gui-state-governance.md`;
-- raypath analysis: `raypath/raypath-analysis.md` and `raypath/raypath-analysis-panel.md`;
+- Analyze v2: `gui/analyze-interaction-contract.md`, `gui/path-inspector.md` and `interfaces/c_api.md`;
 - tests: `testing/testing-architecture.md`.
 
 For a new engine source file:

@@ -95,8 +95,7 @@ _Static_assert(sizeof(LUMICE_RayCount) >= 8, "LUMICE_RayCount must be 64-bit (Wi
 
 // =============== Logging ===============
 // Sets `server`'s loggers and the engine-wide (global) logger to `level`. `server` may be NULL
-// (v4.50): then only the engine-wide level is set — for a caller that uses no server at all, such
-// as one that only calls LUMICE_AnalyzeSinglePath.
+// (v4.50): then only the engine-wide level is set, for a caller that uses no server at all.
 LUMICE_API void LUMICE_SetLogLevel(LUMICE_Server* server, LUMICE_LogLevel level);
 
 // Log callback: receives all Core log messages. Called from Core logging threads.

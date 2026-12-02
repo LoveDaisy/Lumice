@@ -2,6 +2,12 @@
 
 # The Element Algebra: D6h Members, Three Views, and Local Classes
 
+> **Retained algebra; historical consumption examples.** Crystal elements, label/pose/sky
+> actions and retention predicates remain relevant to filtering and physical grouping. The
+> former local-class and point-density-ratio product wiring below is historical: the old
+> raypath module and C surface are retired, not interfaces Analyze v2 must restore. See the
+> [current Analyze boundary](../gui/analyze-interaction-contract.md).
+
 This document records the engine's per-element symmetry algebra — the closed-form derivation of
 every D6h group member's three views (label permutation, pose compensation, sky action), the
 per-element measure-retention conditions and how each reduces to the existing per-bit family
@@ -218,8 +224,8 @@ refused rather than silently answered: same-point ratios do not exist across a m
 - Retention predicates are stated per element for the repo's distribution families; a new
   distribution type extends the conjunct tables (the per-bit predicates' own switch statements),
   not this document's algebra.
-- The local-class DEFINITION and its orbit/naming machinery live one layer up (the raypath
-  module); this document and `CrystalElement` provide the per-element facts those layers consume.
+- The former local-class definition and orbit/naming machinery belonged to the retired
+  raypath module. That historical consumer is not part of this algebra's contract.
 - No claim here is a sampling statement: every formula is closed-form and every test above the
   grid/witness level is pure algebra.
 

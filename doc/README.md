@@ -46,19 +46,23 @@ GUI usage, state ownership, lifecycle, layout history, and visual language:
 - [GUI visual language](gui/gui-visual-language.md)
 - [GUI layout architecture and disposition](gui/gui-layout-architecture.md)
 
-### Raypath
+### Raypath and Analyze
 
-Raypath representation, filtering and symmetry, analysis products, report schemas, and diagnostic research:
+Retained MC path discovery, literal-path Analyze v2, filtering and symmetry:
 
+- [Analyze interaction contract](gui/analyze-interaction-contract.md)
+- [Path Inspector](gui/path-inspector.md)
 - [Raypath and ray-segment architecture](raypath/raypath-rayseg-architecture.md)
 - [Filter architecture](raypath/filter-architecture.md) ([中文](raypath/filter-architecture_zh.md))
 - [Raypath symmetry](raypath/raypath-symmetry.md) ([中文](raypath/raypath-symmetry.zh.md))
-- [Raypath analysis](raypath/raypath-analysis.md)
-- [Raypath analysis panel](raypath/raypath-analysis-panel.md)
-- [Raypath CLI output](raypath/raypath-cli-output.md)
-- [Schema 3 layered design](raypath/raypath-schema3-layered-design.md)
-- [Feature-diagnostic acceptance](raypath/raypath-feature-diagnostic-acceptance.md)
-- [Feature-diagnostic discovery research](raypath/feature-diagnostic-discovery-research.md)
+- [Crystal element algebra](raypath/raypath-elements.md) ([中文](raypath/raypath-elements.zh.md))
+- [Raypath analysis history](raypath/raypath-analysis.md) (not the current API contract)
+
+The legacy raypath module, `lumice_raypath.h`, restricted-family rank primitive and
+`raypath` CLI are retired. Their [diagnostic design](archive/diagnostic-pipeline.md),
+[typed results](archive/typed-results.md), [CLI schemas](archive/raypath-cli-output.md)
+and related records in `archive/` are historical evidence, not active requirements.
+The retained CLI is `Lumice analyze`; deterministic v2 queries use `lumice_analyze.h`.
 
 ### Rendering
 

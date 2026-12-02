@@ -1,11 +1,6 @@
-// The contour layer (src/analytic/dp_contour.hpp, scrum 660.5): the declared curve-quadrature
-// rules on analytic examples (great-circle arc length, latitude-circle perimeter and its zonal
-// load, trigonometric exactness and spectral decay, kink cuts), the orbit fiber-stream producer
-// (bit-parity with the handwritten grid it productizes, u fidelity, the A/T split, the pole-sun
-// degeneracy), the restricted family curve (the C11 plate family's pinned circle), and the
-// kind-2/kind-3 chain mappings. The docking to the measure layer (scrum 661's contract) lives in
-// test/unit-correctness/raypath/test_contour_contract_docking.cpp; this file owns the geometry
-// side's own anchors.
+// Analytic contour quadrature, orbit-stream and curve-mapping anchors: closed forms, bit-parity
+// with an independently assembled spin grid, u fidelity, separate A/T factors, pole-sun
+// degeneracy and source-value transport. No external adapter or docking coverage is claimed.
 //
 // symmetry_semantics: none.
 
@@ -38,7 +33,7 @@ struct Tables {
 };
 
 // The C12 rhombic plate (LI HexPrism(a=1, h=2) at the engine scale: fd = [1.5, 1, 1, 1.5, 1, 1],
-// height 1 — the construction test_fiber_quadrature.cpp verified equivalent to LI's).
+// height 1).
 Tables RhombicPlate() {
   Tables t;
   CrystalShape shape;
@@ -433,8 +428,8 @@ TEST(DPContour, SeamStepClosesThePeriodThroughCircleStep) {
 // ---- the orbit producer -----------------------------------------------------------------------------------
 
 TEST(DPContour, OrbitStreamMatchesTheHandwrittenGrid) {
-  // Bit-parity with the handwritten spin grid it productizes (661's EvaluateMember arithmetic,
-  // a39 to the letter): same crystal, member, index, sun, grid — every field, bitwise.
+  // Bit-parity with the handwritten spin grid below: the same crystal, member, index, sun and
+  // grid, comparing every produced field bitwise.
   const Tables t = RhombicPlate();
   const std::vector<int> faces = { 1, 3, 4, 2 };
   int slots[kMaxFaceCount];
@@ -451,7 +446,7 @@ TEST(DPContour, OrbitStreamMatchesTheHandwrittenGrid) {
   EXPECT_FALSE(stream.spin_degenerate);
   EXPECT_EQ(stream.grid, grid);
 
-  // The handwritten path, expression for expression (test_fiber_quadrature.cpp's EvaluateMember).
+  // Independently assemble the spin poses, path outputs and corridor factors for comparison.
   Corridor corridor(t.normals, t.polys, slots, count);
   const double incident[3] = { -sun[0], -sun[1], -sun[2] };
   std::vector<double> segments((static_cast<size_t>(count) + 1) * 3), transmittances(count);
@@ -521,9 +516,8 @@ TEST(DPContour, OrbitStreamNaturalZeroAreaSamplesOnTheBlueMember) {
   // with A == 0 and T > 0 — the corridor closed (no line of that internal direction crosses
   // every polygon) while the direction-level chain stays valid. The mirrored darkness
   // (T == 0 with A > 0) does not occur on these orbits — the corridor's exit-critical gate
-  // mirrors the path's exit-Snell gate, so the two die together; the certificate's
-  // discrimination of the two darknesses is pinned by the synthesized control in the docking
-  // test (test_contour_contract_docking.cpp), which is where a negative control belongs.
+  // mirrors the path's exit-Snell gate, so the two die together. This case checks the natural
+  // zero-area witness only; it does not certify an independent opposite-darkness control.
   const Tables t = RhombicPlate();
   const std::vector<int> faces = { 1, 3, 5, 2 };
   int slots[kMaxFaceCount];

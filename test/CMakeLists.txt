@@ -279,7 +279,6 @@ add_executable(unit_correctness_test
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_focus.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_chromatic.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_dp_contour.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/analytic/test_family_rank.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_caustic_continuation.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_path_intrinsic.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_curve_profile.cpp"
@@ -299,93 +298,11 @@ add_executable(unit_correctness_test
   # legacy CPU backend (doc/testing/testing-architecture.md section 3, step 5), and this target already
   # links the analytic kernels.
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_li_parity.cpp"
-  # raypath/: the single-path analysis module (scene config -> the analytic kernel above -> fibers,
-  # per-pose detail, the sun-direction grid, its JSON form, its lumice_raypath.h entry point), from the
-  # lumice_raypath_obj OBJECT library linked below — the same objects liblumice carries.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_single_path_analysis.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_single_path_json.cpp"
-  # The representative-ray face: the typed assembly over the corridor and chain, its refusal
-  # matrix (on the analytic suite's own pin poses), the point-result pose source, the request
-  # refusals and the completion boundary.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_representative_ray.cpp"
-  # The budget owner: the legacy windows' zero rules, the unified query deadline's resolve-once
-  # and clamp-forever, and the per-face runtime reads (one resolution per leg per query).
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_query_control.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_workspace.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_single_path_c_api.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_input_assembly.cpp"
-  # schema3 measure layer: the geometry<->measure contract, the declared densities, the
-  # visibility certificate, the fiber quadrature with the LI #51 tint anchors, the weight
-  # profile primitive.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_measure_geometry_contract.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_declared_density.cpp"
-  # The local-class resolution: the three acceptance scenarios' partitions, transports and
-  # sky-action semantics as exact sets (pure algebra, no sampling).
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_local_class.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_visibility_certificate.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_fiber_quadrature.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_contour_contract_docking.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_weight_profile.cpp"
-  # schema3 report core (666.1): the object record's data layer — the bucket-derivation grid,
-  # the fail-closed arms, the open-enum registered tables.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_structure_object.cpp"
-  # schema3 report core (666.1): the geometry adapter — walk-status/existence mapping per kernel
-  # value, the contract conversions, the regime slug table (G3 evidence), the beta partition
-  # anchors, the G5 u-fidelity verification.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_geometry_source.cpp"
-  # schema3 report core (666.2): the mc_evidence block — the v2 observation record demoted
-  # wholesale (the carry invariants), the migration ledger reconciled against the real
-  # serializer emission, the maximal-record round-trip (no silent drop).
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_mc_evidence.cpp"
-  # schema3 report core (666.2): the no_related_feature dual-form ruling — rule A outranks B,
-  # the four B conditions each break on their own leg, the kArea gate beside them, and the
-  # zero-signal predicate at its single home.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_no_related_feature.cpp"
-  # schema3 report (666.3): the v3 serializer — the ledger-reconciled emission (top-level homes
-  # both ways, the 34-field record checklist on a maximal record), the derived-bucket segments,
-  # the outcome grammar and unconditional ruling, the non-finite spellings, the self-description.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_path_feature_report_json_v3.cpp"
-  # The path survey: the schema-4 document family — the evidence-state vocabulary (four-value
-  # closed enum + the default finite-with-coverage rule) and the six-kind object registry, on
-  # hand-built documents.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_json_v4.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_assembly.cpp"
-  # The survey's canonical probe: the profile reader on synthetic shapes (edge bin vs peak
-  # reading stay two things), and the small-sample real assembly whose edge bin contains the
-  # closed-form minimum deviation.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_probe.cpp"
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_probe_analysis.cpp"
-  # The class reference map (the map face): the class-vs-member reconciliation and the
-  # representative-xN negative control, the rank-0 mass arm (C15) and the constructed mixed
-  # class, determinism and view recomputation, the stop prefix and the refusal matrix, the
-  # singular-cell honesty, the caliber/coverage document, the closed-form inner-edge anchor
-  # with the probe-consistency leg, and the workspace face's slot reuse and cancel.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_reference_map.cpp"
-  # The representative ray's C bridge (v4.60): the request/readers happy path on a pinned legal
-  # pose, the named refusal riding the result, the request refusals and reader size contracts,
-  # and the workspace face with the cross-destroy lifetime and the standalone agreement.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_representative_ray_c_api.cpp"
-  # The survey's weight-tint leg: the kernel's point-mass-at-empty-pixel-table contract, the
-  # leg's blue-over-red mechanism pin, its determinism, the fixed-pose refusal, and the
-  # identity document's negative assertions (no positional dispersion, no diagnose, no probes).
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_tint.cpp"
-  # The survey's witness leg: the declared-source lattice's positive event hung on the refused
-  # support card (the refused+finite coexistence), the ladder's existence stability, the
-  # fail-closed shapes and the negative controls.
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_witness.cpp"
-  # The survey's TIR share leg: the kept-event weight share on all-internal-TIR poses per
-  # lambda (the k=1 aggregate/row identity, the no-internal-interface refusal, the member
-  # negative control, the determinism, and the arm-scope wiring).
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_survey_tir_share.cpp"
-  # The physical P gating's source B pinned to the fold mechanism: the flip-probability matrix,
-  # the declared density's half-turn periodicity (bit-level), and the half-turn-relabeled optical
-  # witness on the production sampler/evaluator/corridor pieces (the corpus audit, promoted).
-  "${PROJ_TEST_DIR}/unit-correctness/raypath/test_lowitz_gluing_mechanism.cpp")
+)
 target_include_directories(unit_correctness_test
   PRIVATE ${PROJ_TEST_DIR})
 target_compile_definitions(unit_correctness_test PRIVATE
-  LUMICE_DIAGNOSTIC_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-diagnostics"
-  LUMICE_WARM_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-warm")
+  LUMICE_DIAGNOSTIC_FIXTURE_DIR="${PROJ_TEST_DIR}/fixtures/raypath-diagnostics")
 # The standalone presenter has no dependency on the GUI target; build it in this
 # native unit target on every platform, including BUILD_GUI=OFF configurations.
 # The live GUI will register the same source when its thin rendering layer adopts it.
@@ -401,7 +318,7 @@ target_sources(unit_correctness_test PRIVATE
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_analyze_viewmodel.cpp")
 # The Analyze C API tests need its bridge objects as well as the analytic kernel.
 target_link_libraries(unit_correctness_test
-  PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_obj lumice_foundation_obj lumice_analytic_kernel lumice_raypath_obj lumice_analyze_capi_obj)
+  PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_obj lumice_foundation_obj lumice_analytic_kernel lumice_analyze_capi_obj)
 # The configure-time tier, for test_c_api_engine_isa_level.cpp to hold the engine's run-time
 # answer against. A test-side definition rather than a read of the engine's own
 # LUMICE_ISA_LEVEL_STR: that macro is PRIVATE to lumice_obj on purpose (root CMakeLists.txt,
@@ -558,9 +475,7 @@ set_tests_properties("LumiceGoldenAnalyticTest" PROPERTIES LABELS "golden-analyt
 # test engine: a windowless home for the gui subsystem's pure-logic cases. Its sources sit in the
 # same test/unit-correctness/gui/ directory as unit_correctness_test's, and it carries the same
 # LABEL — the split is a LINK boundary (these cases call into file_io.cpp / user_defaults.cpp,
-# and — since the background survey query's lifecycle tests, 742.3 — into the engine's raypath
-# face through lumice_analytic_kernel + lumice_raypath_obj, which is what makes those tests
-# drive real queries headlessly instead of a mock), not a layer or subsystem boundary. Sharing
+# and the Analyze v2 C bridge), not a layer or subsystem boundary. Sharing
 # the label is what lets the existing
 # `ctest -L "unit-correctness|composition-correctness|parity|golden-analytic"` selector in CI and scripts/test.sh pick it
 # up with no change. See doc/testing/testing-architecture.md §5 for why this is a second target rather
@@ -698,7 +613,7 @@ if(BUILD_GUI)
   # gui_test does NOT need this exemption — it links plain `lumice` (see test/gui/CMakeLists.txt).
   target_link_libraries(gui_unit_test
     PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_gui_obj lumice_obj lumice_foundation_obj
-            lumice_analytic_kernel lumice_raypath_obj lumice_analyze_capi_obj)
+            lumice_analytic_kernel lumice_analyze_capi_obj)
   set_target_properties(gui_unit_test PROPERTIES
     BUILD_RPATH "$<TARGET_FILE_DIR:GTest::gtest>")
 
@@ -793,14 +708,10 @@ if(BUILD_GUI)
   # `lumice_obj`, not `lumice` — the same named exemption gui_unit_test documents above: a
   # composition chain that cross-checks the GUI against core's own primitives needs the internal
   # symbols that liblumice.dylib's -fvisibility=hidden does not export.
-  # `lumice_raypath_obj` + `lumice_analytic_kernel` for the same reason: the survey executor and
-  # the document-reset paths in the GUI call the raypath C API (LUMICE_PathWorkspace*/
-  # PathCancelToken*) whose definitions live in the raypath layer's object library, and the
-  # raypath layer's own assembly pulls in analytic-kernel symbols — object libraries propagate
-  # neither, so gui_unit_test has carried both explicitly for the same visibility reason.
+  # The Analyze bridge and kernel objects provide the retained v2 query definitions.
   target_link_libraries(composition_correctness_test
     PRIVATE GTest::gtest ${CMAKE_THREAD_LIBS_INIT} lumice_gui_obj lumice_obj lumice_foundation_obj
-            lumice_analytic_kernel lumice_raypath_obj lumice_analyze_capi_obj)
+            lumice_analytic_kernel lumice_analyze_capi_obj)
   set_target_properties(composition_correctness_test PROPERTIES
     BUILD_RPATH "$<TARGET_FILE_DIR:GTest::gtest>")
 

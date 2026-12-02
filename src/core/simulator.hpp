@@ -108,7 +108,7 @@ struct SimBatch {
 // of that scene (SimBatch::ray_alloc_online_). Both scene publishers bind one —
 // a render commit and an analysis submission — off the same scene field; the
 // analysis starts cold on every submission where the render may carry its tally
-// across a recommit (doc/raypath/raypath-analysis-panel.md §10).
+// across a recommit (doc/archive/raypath-analysis-panel.md §10).
 //
 // Two operations, both thread-safe, both O(entries):
 //   Load()       — the snapshot to deal the NEXT batch by. Never null: the
@@ -192,7 +192,7 @@ class Simulator {
   // and the worker thread reaching CreateBackend does not read as "fell back".
   bool BackendActive() const { return backend_active_.load(std::memory_order_acquire); }
 
-  // Raypath-analysis mode for the next Run() entry (doc/raypath/raypath-analysis-panel.md
+  // Raypath-analysis mode for the next Run() entry (doc/archive/raypath-analysis-panel.md
   // §3). While `enabled`, the legacy CPU path allocates the per-ray chain-id
   // column, interns every layer traversal into this Simulator's own
   // ChainIdInterningTable (cleared at Run() entry — one Run() is one analysis

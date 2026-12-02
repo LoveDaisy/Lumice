@@ -55,8 +55,8 @@ void SunDirectionDeg(double altitude_deg, double azimuth_deg, double out[3]) {
   out[2] = std::sin(alt);
 }
 
-// The deviation grid, at the point query's own cell-centre layout (SunSphereGrid's stated
-// convention): latitude (elevation) rows from −90, longitude columns from −180, u the body-frame
+// The test's cell-centred deviation grid: latitude (elevation) rows from −90 and longitude
+// columns from −180, u the body-frame
 // sun direction, D via TracePathChain at the identity pose (the one definition the grid reads).
 struct GridProbe {
   analytic::FaceNormalTable table;

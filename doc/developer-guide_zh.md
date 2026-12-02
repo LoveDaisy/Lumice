@@ -52,7 +52,7 @@ Lumice 是 C++17 + CMake + Ninja 项目。常规开发机需要：
 引擎层次只在 `cmake/lumice_layers.cmake` 定义一次：
 
 ```text
-foundation → analytic → scene → view → sim → render → engine → raypath → capi
+foundation → analytic → scene → view → sim → render → engine → capi → presenter
 ```
 
 `src/` 下每个引擎文件都归该 manifest 所有，只能 include 本层或更低层。`scripts/check_policies.py` 拒绝无归属文件、失效 manifest 项和新增向上依赖。
@@ -64,7 +64,7 @@ foundation → analytic → scene → view → sim → render → engine → ray
 | `src/config/` | JSON 解析与 scene/config 数据 |
 | `src/core/` | 几何、光学、simulator、buffer、投影与 backend |
 | `src/server/` | session 编排、consumer、结果与 C bridge |
-| `src/raypath/` | 光路报告与单光路分析 |
+| `src/presenter/` | Analyze v2 身份、结果解释与选择 |
 | `src/analytic/` | 对外 analytic 能力 |
 | `src/include/` | 公开 C 能力头 |
 | `src/gui/` | 交互式应用壳 |
@@ -77,12 +77,12 @@ foundation → analytic → scene → view → sim → render → engine → ray
 
 ```text
 lumice_base.h  lumice_scene.h  lumice_render.h
-lumice_editor.h  lumice_engine.h  lumice_raypath.h
+lumice_editor.h  lumice_engine.h  lumice_analyze.h
 ```
 
 GUI 可以 include 这些引擎能力头，但不得 include `core/`、`config/` 或 analytic family 的公开头。只有纯、无状态且不携带仿真/配置语义的共用 helper 才放进 `src/util/`。
 
-`src/raypath/detail/` 只供 raypath 模块及其测试使用；engine-facing 光路头以已登记模块 surface 为准。
+Analyze v2 通过 `lumice_analyze.h` 查询字面光路；GUI 不直接包含解析核内部头。旧 raypath 模块与 `raypath` CLI 已退役，MC `analyze`、过滤与染色保留。
 
 ## 4. 风格与诊断
 
@@ -127,7 +127,7 @@ CLI 产品输出走 stdout，诊断日志走 stderr。
 - GPU 路：`backends/seam-design.md` 与 backend lifecycle 文档；
 - 曝光/显示：`rendering/ev-pipeline-architecture.md`；
 - GUI 状态：`gui/gui-state-governance.md`；
-- 光路分析：`raypath/raypath-analysis.md`、`raypath/raypath-analysis-panel.md`；
+- Analyze v2：`gui/analyze-interaction-contract.md`、`gui/path-inspector.md` 与 `interfaces/c_api_zh.md`；
 - 测试：`testing/testing-architecture_zh.md`。
 
 新增引擎源码文件：

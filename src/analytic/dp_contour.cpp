@@ -11,11 +11,8 @@ namespace lumice::analytic {
 
 namespace {
 
-// The orbit-collapse threshold, algebraically equal to the measure layer's declared form
-// (declared_density.hpp's kDegenerateSunGeometry: |s_z| > 1 - 1e-12): that inequality IS
-// 1 - s_z^2 < 2e-12 (up to the 1e-24 tail), NOT < 1e-12 — the constant below is the squared
-// form's exact value so both layers call the same geometry collapsed. One side moving must
-// update the other; the paths in this comment are the retrieval anchor.
+// Squared pole-distance tolerance for the orbit-collapse predicate. For a unit sun vector,
+// s_x^2 + s_y^2 = 1 - s_z^2; 2e-12 is the first-order squared form of |s_z| > 1 - 1e-12.
 constexpr double kSunPoleOneMinus = 2e-12;
 
 // The minimal rotation taking `axis` to +e3 (Rodrigues about normalize(axis x e3)); the identity
@@ -62,8 +59,8 @@ void SpinPose(double theta, const double r0[9], double pose[9]) {
   }
 }
 
-// Cumulative chord arclength of a packed 3N polyline (s_0 = 0; no wrap — the WeightProfileSample
-// convention: the wrap chord, when a closed rule reads it, belongs to that rule, not to `param`).
+// Cumulative chord arclength of a packed 3N polyline, starting at zero. The wrap chord, when a
+// closed quadrature rule reads it, belongs to that rule, not to `param`.
 void ChordParameters(const std::vector<double>& u, std::vector<double>* param) {
   const size_t count = u.size() / 3;
   param->assign(count, 0.0);

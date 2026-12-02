@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "analytic/family_rank.hpp"
+#include "analytic/euler_pose.hpp"
 #include "analytic/path_chain.hpp"
 #include "analytic/sky_blur_field.hpp"
 #include "core/random.hpp"

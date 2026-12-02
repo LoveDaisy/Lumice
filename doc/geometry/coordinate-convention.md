@@ -804,7 +804,7 @@ scene at both 256x128 and 1024x512 (the identity pins in the raypath
 histogram consumer suite and the cone cross-check tool both hold without an
 escape flag). The `mc_evidence` caveat that inherited this under-count
 against render-arm dual denominators is lifted for this item (see
-`doc/raypath/raypath-cli-output.md` §7.5).
+the historical `doc/archive/raypath-cli-output.md` §7.5).
 
 **Cross-check rule.** The only legal image↔analysis share comparison is
 same-domain: a cone ROI computed on both sides (the analysis `--roi cone`, and

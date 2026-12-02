@@ -46,19 +46,22 @@ GUI 使用、状态归属、生命周期、布局历史与视觉语言：
 - [GUI 视觉语言](gui/gui-visual-language.md)
 - [GUI 布局架构与处置记录](gui/gui-layout-architecture.md)
 
-### 光路
+### 光路与 Analyze
 
-光路表达、过滤与对称、分析产品、报告 schema 与诊断研究：
+保留的 MC 光路发现、字面光路 Analyze v2、过滤与对称：
 
-- [光路与光段架构](raypath/raypath-rayseg-architecture.md)
-- [Filter 架构](raypath/filter-architecture_zh.md)（[English](raypath/filter-architecture.md)）
+- [Analyze 交互合同](gui/analyze-interaction-contract.md)
+- [Path Inspector](gui/path-inspector.md)
+- [光路与光线段架构](raypath/raypath-rayseg-architecture.md)
+- [过滤器架构](raypath/filter-architecture_zh.md)（[English](raypath/filter-architecture.md)）
 - [光路对称](raypath/raypath-symmetry.zh.md)（[English](raypath/raypath-symmetry.md)）
-- [光路分析](raypath/raypath-analysis.md)
-- [光路分析面板](raypath/raypath-analysis-panel.md)
-- [光路 CLI 输出](raypath/raypath-cli-output.md)
-- [Schema 3 分层设计](raypath/raypath-schema3-layered-design.md)
-- [特征诊断验收](raypath/raypath-feature-diagnostic-acceptance.md)
-- [特征诊断发现研究](raypath/feature-diagnostic-discovery-research.md)
+- [晶体元素代数](raypath/raypath-elements.zh.md)（[English](raypath/raypath-elements.md)）
+- [光路分析历史](raypath/raypath-analysis.md)（不是现役 API 合同）
+
+旧 raypath 模块、`lumice_raypath.h`、受限族 rank 原语与 `raypath` CLI 已退役。
+[诊断设计](archive/diagnostic-pipeline.md)、[typed 结果](archive/typed-results.md)、
+[CLI schema](archive/raypath-cli-output.md) 及 `archive/` 下相关记录仅承载历史证据，
+不是现役要求。保留的 CLI 是 `Lumice analyze`；确定性 v2 查询使用 `lumice_analyze.h`。
 
 ### 渲染
 

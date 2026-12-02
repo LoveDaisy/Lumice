@@ -1,29 +1,14 @@
 #ifndef LUMICE_ANALYTIC_STOP_HPP_
 #define LUMICE_ANALYTIC_STOP_HPP_
 
-// The cooperative stop authority shared by every long loop in the analytic kernels and the
-// raypath query faces above them: a one-way, thread-safe cancellation token with a poll
-// ledger, and the reason vocabulary every stop point reports. One judgment object — the
-// kernels' deadline + this token + the legacy volatile flag fold into a single Stopped()/Why()
-// the loops read, so no polling site re-derives "should I stop" from its own inputs.
+// Shared cooperative cancellation for the analytic kernels and Analyze query faces: a one-way,
+// thread-safe token with a raw poll ledger. A loop observes cancellation at its next poll; this
+// header introduces no dependency on frontend bridges. There is no reset.
 //
-// The token is one-way by construction (no reset — an ABA between two queries sharing a token
-// is unrepresentable), lock-free to read, and safe to RequestCancel from any thread while a
-// borrower loop is inside a poll-free region; the loop observes the request at its next poll.
-// It lives at this layer so the kernels can consume it without depending on raypath.
-//
-// The poll ledger (NotePoll/PollCount) is the coverage evidence and the handshake basis: a
-// stop point is real exactly when its site's counter moves during a run, and a test that
-// waits for a counter to move has proof the loop entered before it cancels — no sleeps, no
-// pre-armed flags. Sites are small dense ints; this header owns the range split (kernels
-// below 16, raypath 16 and up) and each module declares its own constants.
-//
-// The liveness snapshot (LastPolledSite/TotalPolls) rides the same NotePoll writes: the last
-// site polled and the total poll count across all sites. It is evidence, not ordering — a
-// reader may see the tick count move before the last-site store lands, so the pair is "the
-// last known state", never an atomic phase transition. LastPolledSite is the data source of
-// the poll-stage snapshot the raypath layer curates (query_control.hpp's StageOfSite); it
-// never clears, so a pause between polls reads as the last reached stage, not as idle.
+// NotePoll/PollCount let tests wait until a loop has actually polled before requesting cancel.
+// Sites are small dense ints: kernels use ids below 16; the remaining ids are reserved for callers.
+// LastPolledSite/TotalPolls are raw liveness evidence, not an atomic stage transition or progress
+// percentage. The last site does not clear during a pause, and no site-to-stage mapping lives here.
 
 #include <atomic>
 #include <cassert>
@@ -54,8 +39,7 @@ class StopToken {
 
   // The liveness snapshot (read from any thread): the last polled site (-1 before the first
   // poll — never a valid site id, so "no poll yet" and "site 0" stay distinct) and the total
-  // poll count across all sites. The stage grouping over these two reads is the raypath
-  // layer's curation (query_control.hpp), not this header's concern.
+  // poll count across all sites. These are raw liveness reads, not a named-stage API.
   int LastPolledSite() const { return last_site_.load(std::memory_order_relaxed); }
   long TotalPolls() const { return total_polls_.load(std::memory_order_relaxed); }
 

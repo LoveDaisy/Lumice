@@ -119,7 +119,7 @@ class TestCli(LumiceTestCase):
         """Every help page describes `-v`/`-d` with the level each flag actually sets.
 
         The two rows are one shared fragment (`kHelpLogAndHelpOptions`, src/main.cpp)
-        printed by all five pages, so this pins fragment text x every consuming page.
+        printed by all four pages, so this pins fragment text x every consuming page.
         The assertions are whole lines, not keywords: column width, wording or the
         level word moving at all turns this red. `trace level logging` is named
         explicitly -- it is the drift this test exists for (`-v` sets LUMICE_LOG_VERBOSE,
@@ -131,7 +131,7 @@ class TestCli(LumiceTestCase):
         """
         v_row = "  -v                 Verbose output (verbose-level logging)"
         d_row = "  -d                 Debug output (debug level logging)"
-        for args in (["-h"], ["render", "-h"], ["benchmark", "-h"], ["analyze", "-h"], ["raypath", "-h"]):
+        for args in (["-h"], ["render", "-h"], ["benchmark", "-h"], ["analyze", "-h"]):
             result = self.run_lumice(args)
             self.assertEqual(result.returncode, 0, f"{args}: rc={result.returncode}, stderr={result.stderr}")
             self.assertIn(v_row, result.stdout, f"{args}: the -v row no longer says verbose level")

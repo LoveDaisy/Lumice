@@ -10,7 +10,7 @@
 //   * the SKY view against the sun's vertical plane restated (proper elements fix every sky
 //     direction; improper ones fix exactly the sun's vertical plane).
 // The pose convention restated here is the engine's: row-major body -> world,
-// R = Rz(azimuth - 180) Ry(-zenith) Rz(roll) (single_path_analysis.hpp's contract).
+// R = Rz(azimuth - 180) Ry(-zenith) Rz(roll), the convention in analytic/euler_pose.hpp.
 
 #include <gtest/gtest.h>
 

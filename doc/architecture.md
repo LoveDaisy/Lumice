@@ -53,8 +53,8 @@ From lowest to highest:
 | `sim` | simulator, ray generation, CPU/Metal/CUDA trace backends |
 | `render` | consumers, exposure, composition, result types |
 | `engine` | server orchestration and engine capability |
-| `raypath` | path-analysis and report assembly |
 | `capi` | remaining public C bridges and package surface |
+| `presenter` | Analyze v2 identity, result interpretation and selection models |
 
 A source may include its own layer or a lower layer. Existing exceptions are enumerated in `cmake/lumice_layer_allowlist.txt`, which only shrinks.
 
@@ -119,14 +119,13 @@ Render accumulation is linear XYZ. The relative mono exposure anchor is measured
 
 See `rendering/accumulator-consumer-architecture.md` and `rendering/ev-pipeline-architecture.md` for the authoritative formulas and ownership.
 
-### Raypath products
+### Raypath and Analyze v2
 
-There are two distinct products:
+- `Lumice analyze` and the GUI MC discovery workspace retain CPU path statistics, ROI, physical P/B/D grouping, CSV and Exclude.
+- Deterministic literal-path queries belong to `src/analytic/` and `lumice_analyze.h`; `src/presenter/` owns interpretation and selection, and the GUI runtime owns cancellation and stale-result adoption fences.
+- The former raypath module, `raypath` CLI, workspace/typed C surface and restricted-family rank routing are retired without compatibility shells.
 
-- `analyze`: a dedicated CPU Monte Carlo session that ranks complete raypath chains in a sky ROI;
-- `raypath`: deterministic single-path fiber/feature analysis and JSON reporting implemented by `src/raypath/` over the analytic capability.
-
-The raypath module exposes only its documented public headers to the engine; `src/raypath/detail/` remains internal. See `raypath/raypath-analysis.md` and `raypath/raypath-cli-output.md`.
+See the current [Analyze interaction contract](gui/analyze-interaction-contract.md), [Inspector](gui/path-inspector.md) and [C API](interfaces/c_api.md). Raypath filtering, coloring and MC chain recording are not retired.
 
 ## 5. Public surfaces and packages
 
@@ -137,7 +136,7 @@ There is no umbrella `lumice.h`. Engine capabilities are split across:
 - `lumice_render.h`
 - `lumice_editor.h`
 - `lumice_engine.h`
-- `lumice_raypath.h`
+- `lumice_analyze.h`
 
 The analytic capability uses `lumice_analytic_core.h`; the standalone analytic library adds `lumice_analytic.h` for library management.
 

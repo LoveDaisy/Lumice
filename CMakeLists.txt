@@ -1061,7 +1061,6 @@ set(lumice_analytic_kernel_src
   "${PROJ_SRC_DIR}/analytic/dp_chromatic.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_focus.cpp"
   "${PROJ_SRC_DIR}/analytic/dp_contour.cpp"
-  "${PROJ_SRC_DIR}/analytic/family_rank.cpp"
   "${PROJ_SRC_DIR}/analytic/caustic_events.cpp"
   "${PROJ_SRC_DIR}/analytic/family_1d_continuation.cpp"
   "${PROJ_SRC_DIR}/analytic/caustic_2d_continuation.cpp"
@@ -1086,70 +1085,7 @@ add_library(lumice_analytic_kernel OBJECT ${lumice_analytic_kernel_src})
 target_link_libraries(lumice_analytic_kernel PUBLIC lumice_foundation_obj)
 lumice_apply_engine_compile_options(lumice_analytic_kernel)
 
-# The single-path analysis module (src/raypath/: scene config -> the kernel above -> fibers,
-# per-pose detail, the sun-direction grid, its JSON form) and its lumice_raypath.h entry point. Linked
-# into liblumice and liblumice_testapi — the shells reach it only through lumice_raypath.h — and NOT into
-# liblumice_analytic, whose surface is the kernel alone; that is why it sits outside lumice_obj.
-add_library(lumice_raypath_obj OBJECT
-  "${PROJ_SRC_DIR}/raypath/path_feature_report.cpp"
-  "${PROJ_SRC_DIR}/raypath/query_control.cpp"
-  "${PROJ_SRC_DIR}/raypath/prepared_geometry.cpp"
-  "${PROJ_SRC_DIR}/raypath/workspace.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/diagnostic_sampler.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/feature_discovery.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/input_assembly.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/physical_member_scope.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/local_class.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/structure/axis.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/schema3/mc_attribution.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/schema3/mc_evidence.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/schema3/no_related_feature.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/schema3/report_assembly.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/schema3/structure_object.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/schema3/structure_enumeration.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/structure/support.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/path_feature_report_json.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/measure/declared_density.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/measure/fiber_quadrature.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/measure/measure_geometry_contract.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/measure/visibility_certificate.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/measure/weight_profile.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/config_fingerprint.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_assembly.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/structure/class_support.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/structure/family.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_family.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_mc_ess.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_json.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/quantity/probe_line.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/quantity/reference_map.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/quantity/tint.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/quantity/tir_share.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/quantity/mc_ess.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_probe.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_t1.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_tir_share.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_tint.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/quantity/witness.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/survey/survey_witness.cpp"
-  "${PROJ_SRC_DIR}/raypath/scene_to_analytic.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/input_scope.cpp"
-  "${PROJ_SRC_DIR}/raypath/detail/measure_scope.cpp"
-  "${PROJ_SRC_DIR}/raypath/survey_reuse.cpp"
-  "${PROJ_SRC_DIR}/raypath/domain/error.cpp"
-  "${PROJ_SRC_DIR}/raypath/domain/input_metadata.cpp"
-  "${PROJ_SRC_DIR}/raypath/single_path_analysis.cpp"
-  "${PROJ_SRC_DIR}/raypath/single_path_json.cpp"
-  "${PROJ_SRC_DIR}/raypath/probe_analysis.cpp"
-  "${PROJ_SRC_DIR}/raypath/map_analysis.cpp"
-  "${PROJ_SRC_DIR}/raypath/representative_ray.cpp"
-  "${PROJ_SRC_DIR}/raypath/probe_json.cpp"
-  "${PROJ_SRC_DIR}/raypath/survey_report.cpp"
-  "${PROJ_SRC_DIR}/server/c_api_raypath.cpp")
-target_link_libraries(lumice_raypath_obj PUBLIC lumice_analytic_kernel lumice_obj)
-lumice_apply_engine_compile_options(lumice_raypath_obj)
-
-# The Analyze v2 C bridge (lumice_analyze.h). Like the single-path bridge, it calls
+# The Analyze v2 C bridge (lumice_analyze.h). It calls
 # lumice::analytic:: symbols and must stay outside lumice_obj, which carries no analytic
 # references. Linked into liblumice and liblumice_testapi, not liblumice_analytic.
 add_library(lumice_analyze_capi_obj OBJECT "${PROJ_SRC_DIR}/server/c_api_analyze.cpp")
@@ -1217,9 +1153,9 @@ endfunction()
 
 # Library target — static or shared per BUILD_SHARED_LIBS; reuses lumice_obj objects.
 add_library(lumice)
-# The single-path module and the kernel under it are linked by name, both of them: an OBJECT
-# library's objects go only into a target that links it directly, never transitively.
-target_link_libraries(lumice PUBLIC lumice_obj PRIVATE lumice_foundation_obj lumice_raypath_obj lumice_analytic_kernel lumice_analyze_capi_obj)
+# The Analyze bridge and its kernel are linked by name: an OBJECT library's objects
+# go only into a target that links it directly, never transitively.
+target_link_libraries(lumice PUBLIC lumice_obj PRIVATE lumice_foundation_obj lumice_analytic_kernel lumice_analyze_capi_obj)
 if(NOT MSVC)
   target_link_options(lumice PUBLIC
     $<$<CONFIG:MinSizeRel>:$<$<CXX_COMPILER_ID:AppleClang,Clang>:-dead_strip>>
@@ -1284,7 +1220,7 @@ if(BUILD_SHARED_LIBS)
   add_library(lumice_testapi SHARED
     "${PROJ_TEST_DIR}/support/lumice_test_api.cpp")
   # PRIVATE: nothing links against this target — it is only ever dlopen'ed by ctypes.
-  target_link_libraries(lumice_testapi PRIVATE lumice_obj lumice_foundation_obj lumice_raypath_obj lumice_analytic_kernel lumice_analyze_capi_obj)
+  target_link_libraries(lumice_testapi PRIVATE lumice_obj lumice_foundation_obj lumice_analytic_kernel lumice_analyze_capi_obj)
   if(NOT MSVC)
     # Same compile discipline as lumice_obj: hidden unless marked (LUMICE_TEST_API here).
     target_compile_options(lumice_testapi PRIVATE

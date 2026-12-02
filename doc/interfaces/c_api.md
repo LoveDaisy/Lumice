@@ -20,7 +20,7 @@ declaring what you use. There is no umbrella header.
 | `lumice_render.h` | Renderer parameters, annotation, projection |
 | `lumice_editor.h` | Editor support: key names, legality checks, crystal mesh, raypath text validation, Miller conversion |
 | `lumice_engine.h` | Server lifecycle, committing a scene, result frames, raypath analysis run, trace backend selection |
-| `lumice_raypath.h` | Four typed raypath result views, workspace/warm/cancel handles, and optional JSON output |
+| `lumice_analyze.h` | Analyze v2 literal-path mathematics, pose density, native curves, Fiber, BandSum and frozen result readers |
 
 ```c
 #include "lumice_engine.h"  // includes lumice_base.h, lumice_render.h and lumice_scene.h
@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 469        // ABI version, encoded major*100 + minor (v4.69)
+#define LUMICE_API_VERSION 470        // ABI version, encoded major*100 + minor (v4.70)
+// v4.70 removes the retired lumice_raypath.h capability and its symbols (breaking).
 // v4.69 adds AnalyzeBandSum / AnalyzeGetBandMap: deterministic literal-path sky brightness,
 // with distinct pinned-law and cancellation outcomes instead of a fabricated raster.
 // v4.68 adds AnalyzeCriticalDefaults / AnalyzePathCriticalPoints / AnalyzeGetCriticalPoints,
@@ -65,197 +66,59 @@ mismatch instead of hitting silent UB from a struct-layout drift, e.g.:
 static_assert(LUMICE_API_VERSION >= 440, "Lumice header too old for this integration");
 ```
 
-It is bumped when the public symbol set grows and on every BREAKING struct-layout change.
+It is bumped when the public symbol set grows or shrinks and on every BREAKING struct-layout change.
 `lumice_base.h` does not include `lumice_api_version.h`: a macro VALUE change invalidates the
 compile-cache entry of every TU in the includer's closure, so keeping the define out of
 `lumice_base.h`'s wide closure makes a bump recompile only the files that textually use the
 macro. Include `lumice_api_version.h` directly wherever you reference `LUMICE_API_VERSION`.
 
-### Typed raypath results
+### Analyze v2 literal-path queries
 
-The four `LUMICE_Analyze*` entries remain available. Each result handle owns one immutable typed
-value; `*ToJson` derives and memoizes an optional representation of that value. A typed getter
-never parses JSON or starts a computation. `LUMICE_PathWorkspaceCreate` captures the Scene when
-created, and its four synchronous `LUMICE_PathWorkspaceQuery*` calls take no live Scene. A result
-remains readable after the Scene or Workspace is destroyed and after subsequent queries.
+`lumice_analyze.h` is the active deterministic analysis capability. It exposes literal-path
+mathematics, not scene capture, physical-class expansion or the former diagnostic router.
+Separately, the MC analysis run in `lumice_engine.h` (`LUMICE_StartRaypathAnalysis` and its
+readers) remains available to the GUI discovery list and `Lumice analyze`.
 
-`LUMICE_PathWarmDataFromSurvey` and `LUMICE_PathWarmDataFromPoint` extract independently owned
-facts from a result; `LUMICE_PathWarmDataFromJson` explicitly imports legacy warm text. The new
-query path refuses a request carrying warm text, including one that also supplies typed warm data;
-there is no implicit preference. A `LUMICE_PathCancelToken` is one-way and may be requested from
-another thread. The query options' positive `deadline_ms` resolves one absolute deadline at entry;
-zero means no deadline on the new path. Execution outcomes distinguish a cooperative deadline
-stop from an explicit cancellation. The old Analyze entries retain their published budget behavior.
-From v4.61 the token also answers a poll-style liveness snapshot: `LUMICE_PathCancelTokenPoll`
-copies the last engine phase a poll ran in (`LUMICE_PathPollStage`) plus a monotonic tick count
-into a caller-sized `LUMICE_PathPollSnapshot` — no callback, no push. Stage and activity only:
-poll counts count polling events, never remaining work, so the face has no progress percentage
-and no done value. A fresh token reads NONE/0 (idle). A snapshot that stops changing is a stalled
-or cancelled query, not a completed one — "settled" is the caller's knowledge, since only the
-caller sees the query function return. Reading a destroyed token is undefined: stop polling
-before destroy. Stages are coarse (the engine's internal sites fold into the leg they belong
-to), and a token reused across queries accumulates ticks and overwrites the stage — use one
-token per query. A smaller `struct_size` is refused with nothing written; a larger future tail
-is accepted.
-The four `raypath` CLI analysis commands use workspace queries with explicit warm import and
-serialize only their completed handles; they do not parse their own output to make decisions.
-The CLI's positive budget now bounds the whole workspace query, while old C callers retain
-per-leg legacy windows and the old zero/default behavior. A point Workspace query also honors
-its request's `interrupted` pointer when the request extent contains that field; an older prefix
-cannot be read past its boundary.
+- `LUMICE_AnalyzePathCreate` / `LUMICE_AnalyzePathDecompose` construct and decompose one literal
+  path. `EvaluateU`, `Recover`, `Boundary`, `Kinks` and `CriticalPoints` query its direction
+  field, finite-crystal trajectory and structure.
+- `LUMICE_AnalyzeManifoldFamily` describes a reference pose manifold;
+  `LUMICE_AnalyzeDensityCreate` separately captures the actual axis law. A skeleton change does
+  not change that density, which is relative to normalized Haar probability (free coordinates
+  only on pinned supports).
+- `LUMICE_AnalyzeTraceFamily1D` / `TraceCausticLocus`, `LinkFiber`, `Profile`, `ExpandNode`,
+  `ComputeChromaticShift` and `SkyBlur` retain native result/node identities; they do not
+  adapt the old survey/report documents into a new model.
+- `LUMICE_AnalyzeBandSum` evaluates one literal path on caller-supplied spherical pixels in
+  power/sr per unit incident irradiance, not a physical-class sum or display exposure.
+  `AnalyzeGetBandMap` distinguishes pinned, truncated and unavailable raster values and retains
+  rank-zero total power and convergence facts. None is a fabricated black map or a statistical
+  convergence certificate.
 
-From v4.62, `LUMICE_SinglePathRequest` and `LUMICE_PathProbeRequest` append
-`context_symmetry_bits_plus_one`: 0 selects the physical P|B|D context (also the old-extent
-and zero-initialized default), 1 selects the literal requested sequence; other values are
-invalid. Older published complete request extents remain accepted by Workspace queries and
-legacy Analyze calls. Intermediate Workspace extents are rejected. The Point fiber itself
-always remains literal, and Probe profiles remain representative-member quantities.
-The GUI carries the selected row's scope to Point: all P/B/D checked uses physical context
-identity, every other combination uses the row's literal representative. Pose still requests
-no context block, but this identity also governs admission of automatic solver starts.
-A Workspace only injects an automatic warm candidate after shared admission succeeds;
-incompatible candidates are misses, not query errors. Explicit warm input is never replaced
-by the automatic slot, and incompatible explicit input still fails admission. The per-fact
-numeric qualification and independent result/warm lifetimes are unchanged. No export was added.
+Calls on a path must be externally serialized. Create/query calls borrow inputs only during
+that call; every returned result owns an immutable snapshot independent of the input path,
+density and source-result lifetimes. Getters may overlap. Borrowed arrays and strings are
+read-only and valid until their result's `LUMICE_AnalyzeResultDestroy`; finish all reads first.
+Destroy takes the owning pointer slot, clears it and is NULL-safe/idempotent on that slot.
+Copied aliases do not acquire ownership. Output handle slots must initially be NULL.
+Numerical refusal, NaNs, density flags and incomplete coverage are data, not call failures or
+proof of empty physical support.
 
-From v4.64, the point face publishes its closed-form density facts in log space — a pure
-append, read-only by construction. `LUMICE_SinglePathRequest` appends
-`ratio_reference_faces`/`ratio_reference_face_count` (read only on the new complete extent;
-NULL and older extents keep the exact previous behavior): another member's single-layer face
-sequence. When present, `LUMICE_PathPointGetSampleDensity` reports, per recovered sample, the
-same declared measure's log density at the algebraically transported corresponding pose and
-`log_ratio` against it. The transport is the engine's element algebra (the first element whose
-sky action fixes the target point while mapping the requested member onto the reference; a
-proper element always fixes it, a mirror only while the point sits in the sun's vertical plane —
-a carrier that would move the sky point is refused as `invalid_argument`: no same-sky-point
-ratio exists), and the correspondence is re-verified per point against the world-ray identity
-AND the reference's finite corridor: a pose the reference's finite geometry refuses leaves that
-sample's reference fields NaN rather than a plausible number.
-`log_rho` itself keeps a deep tail's finite log where the linear `rho` underflows to a
-read-as-zero 0; −inf means off-support or a Dirac slot's slice, never darkness, and no
-threshold decides how small is small. Like infinities read NaN (incomparable — both sides
-off-support, or both at a declared endpoint's divergence), opposite infinities keep their
-signed answer, a one-sided off-support keeps its signed infinity. `LUMICE_PathPointGetInterpretivePose` names
-the recovered set's deterministic closed-form density argmax (first among ties; claims no
-global maximum; unavailable = this search has not found one, not that none exists). New
-structs `LUMICE_PathPointDensity` and `LUMICE_PathPointInterpretive` join the readers; no
-existing reader struct grew and no existing symbol or behavior changed. The local-class
-answer face stays the only new query form: these are facts about one member's own point
-result, not transform primitives.
+`LUMICE_AnalyzeControlCreate` / `Cancel` / `Destroy` provide one-way cancellation for queries
+whose declarations accept controlled/control inputs. CriticalPoints has its own callback stop
+shape; other finite queries do not implicitly become cancellable. Exact signatures, units and
+statuses are in `src/include/lumice_analyze.h`. GUI consumption and shared-cursor ownership
+belong to the [Analyze interaction contract](../gui/analyze-interaction-contract.md) and
+[Path Inspector](../gui/path-inspector.md).
 
-From v4.65, the interpretive-point answer face joins as a pure append —
-`LUMICE_InterpretivePointRequest`, the opaque `LUMICE_InterpretivePoint`,
-`LUMICE_PathWorkspaceQueryInterpretivePoint`, `LUMICE_InterpretivePointDestroy`, and three
-readers (`LUMICE_InterpretivePointGetClasses` / `GetPoint` / `GetSelection`). It is the
-engine-side chain the local-class answer feeds: row scope + sky direction -> the row's classes
-at that point -> the interpretive class -> the selected member's own point payload, with
-resolution and every member evaluation settled within ONE query deadline (the options carry
-the point chain's own deadline/cancel/warm/include_context semantics). Selection is a
-discovery fact about who interprets the click, never about class identity: classes are
-evaluated in their fixed representative order and the first member whose interpretive pose
-carries positive linear weight (rho > 0 — a deep tail keeps its finite log but reads exactly
-zero in the linear form) wins; classes after the winner are not searched this run, and a
-search finding none reports selected_class = -1 with the FIRST class's representative's own
-payload attached ("this search has not found one", the completeness wording). A non-empty
-`fixed_member` (a row member, refused otherwise) skips the selection: that member is evaluated
-verbatim, its own geometry and log density facts intact, never auto-swapped. The class and
-point faces are the existing readers on borrowed handles, so no reader family is duplicated
-and no transformation primitive leaves the engine. No existing symbol or struct layout
-changed.
+**v4.70 is a breaking removal.** `lumice_raypath.h`, the former `LUMICE_PathWorkspace*`,
+`LUMICE_PathWarmData*`, `LUMICE_PathCancelToken*`, survey/point/probe/report/map and old
+representative-ray entries/readers are retired. There are no shims, aliases, legacy JSON schema
+compatibility surface or `raypath` CLI. `lumice_analyze.h` is not a renamed old request/result
+protocol. MC `analyze`, `render`, `benchmark`, filtering, coloring and the standalone analytic
+library's export surface remain.
 
-Each result family has `GetInfo` plus named semantic-block and indexed getters. The caller sets an
-output record's `struct_size` to its compiled extent. A published complete extent or a larger
-future tail is accepted; an unpublished intermediate or undersized extent is rejected without
-writing beyond the caller's buffer. Growing record arrays use indexed reads, not a library-sized
-stride. Homogeneous scalar arrays and UTF-8 `{data,length}` strings are read-only borrows from the
-result, valid until its Destroy; strings are NUL-terminated and `length` excludes the terminator.
-Read-only getters and `ToJson` may run concurrently on a live result, but Destroy must wait for
-all reads and borrowed-pointer uses. Missing values carry an explicit availability or evidence
-state; invalid indices and variant kinds have named read statuses rather than a plausible zero.
-Semantic integer fields use named `LUMICE_PATH_*` constants in the capability header: zero means
-unrecognized or unavailable, except the zero-based `along` and field-equation domains, whose
-unrecognized value is -1. The bridge maps each internal enum explicitly, so reordering an
-internal enum cannot silently change the published C number. `PathSurveyGetScope.member_kind`
-reads the completed result's quantity context; if that context is absent, it returns the
-unknown tag (0), not a physical member scope inferred from request bits.
-
-**v4.60** is a pure append, read-only by construction. Added the representative ray —
-`LUMICE_RepresentativeRayRequest`, the opaque `LUMICE_RepresentativeRay`,
-`LUMICE_AnalyzeRepresentativeRay`, `LUMICE_PathWorkspaceQueryRepresentativeRay` and
-`LUMICE_RepresentativeRayDestroy`, plus the `LUMICE_PathRayContact` / `LUMICE_PathRayLeg` row
-types and three typed readers (`LUMICE_RepresentativeRayGetInfo` / `GetContacts` / `GetLegs`).
-One concrete member's (crystal + face sequence) legal corridor at one explicit pose and
-wavelength, recovered as a drawable path: the entry point, every internal reflection point, the
-exit point, and the world-frame direction of every leg, with per-interface transmittances —
-bound to the request's member/pose/wavelength, never a class-total path. A pose the corridor's
-gates, the optical chain or the recovery's containment refuses is a named refusal riding the
-result (state refused, `Info`'s reason, the measured corridor quantities as evidence), never an
-error and never an approximate trajectory; the trajectory readers answer NOT_AVAILABLE then.
-There is no budget field and nothing to cancel: the query is one synchronous single-shot
-evaluation (one corridor evaluation, one chain evaluation, O(faces x corners) of geometry). The
-workspace entry accepts the shared options shape and polls none of it; a non-null warm option is
-refused like the map's. No `ToJson` face; no existing symbol or struct layout changed.
-
-**v4.63** appends `symmetry_bits_plus_one` to `LUMICE_PathMapRequest`, the survey request's
-member encoding generalized to the map's two entries. Zero and the older complete extent keep
-the all-members class the map has always evaluated; 1..8 select the concrete P/B/D member set
-the band-sum evaluates member-by-member. An extent that does not carry the field is never read
-for it; values outside [0, 8] are refused. The reference map's caliber, lattice and readers are
-unchanged. No symbols added; existing request prefixes retain their layout and behavior.
-
-**v4.59** is a pure append, read-only by construction. Added the class reference map —
-`LUMICE_PathMapRequest`, the opaque `LUMICE_PathMap`, `LUMICE_AnalyzePathMap`,
-`LUMICE_PathWorkspaceQueryMap` and `LUMICE_PathMapDestroy`, plus
-`LUMICE_PATH_MAP_{DEFAULT,MAX}_BUDGET_MS`, `LUMICE_PATH_MAP_MAX_PIXELS` and the
-`LUMICE_PATH_MAP_PIXEL_*` status domain. The map is the whole physical class's
-single-reference-lambda band-sum grid over an explicit view (a named all-sky window or one
-centred on a sky point): every resolved member is evaluated on one lattice, band members' per-sr
-values sum member-by-member, and rank-0 members sum into a point-mass arm — never a
-representative's map times the member count. Five typed readers (`LUMICE_PathMapGetInfo` /
-`GetQuantity` / `GetEvidence` / `GetPixels` / `GetPointMass`) borrow handle-owned storage
-(`GetPixels` projects its columns once, so every read returns the same pointers); there is no
-`ToJson` face. A stop keeps the completed member prefix and reports `truncated`;
-`measure_not_expressible` rides the result as a named refusal, never a zero map. The workspace
-entry takes no warm data. No existing symbol or struct layout changed.
-
-**v4.54** is a pure append. Added the path survey — `LUMICE_PathSurveyRequest` (with a
-`struct_size` head), the opaque `LUMICE_PathSurvey`, `LUMICE_AnalyzePathSurvey`,
-`LUMICE_PathSurveyToJson` (the `LUMICE_SceneToJson` buffer contract) and
-`LUMICE_PathSurveyDestroy`, plus `LUMICE_PATH_SURVEY_MAX_BUDGET_MS`. The survey routes one
-single-layer raypath class at the algebra layer: a class whose every member carries the kernel's
-rank-0 identity certificate collapses to one `source_image` object at the sun and the
-configurational analysis stops; otherwise the T0 facts ship with the T1/T2 object kinds
-unevaluated. The JSON is a new schema family, `lumice.path-survey` schema_version 4
-(`raypath-cli-output.md` §9); it shares no fields with the schema-1/3 documents. No existing
-symbol or struct changed.
-
-**v4.53** changes the target-free `lumice.path-feature-report` document to schema 3: structural
-objects, support, features, unattributed structures, MC evidence, and coverage are now separate
-layers. A schema-2 reader must reject schema 3. The request struct and the v4.50 target/fiber/warm
-schema-1 surface are unchanged. See `raypath-cli-output.md` §7.
-
-**v4.52** appends one complete budget/observation/layer-selection group to
-`LUMICE_PathFeatureReportRequest`; a v4.51 prefix still works with the new defaults. The report's
-JSON contract becomes schema 2: actual product input and spectrum, bounded numerical discovery,
-separate actual/candidate/unfinished records, partial work and explicit unsupported multi-crystal
-outcomes. Its numerical capability is shared with analytic API 7; the two version counters remain
-independent. No target-point/fiber/warm field or calculation changes. See `raypath-cli-output.md` §7.
-
-**v4.51** was a pure append (its schema-1 detector semantics are superseded by v4.52). Added the target-free path feature report:
-`LUMICE_PathFeatureReportRequest`, the opaque `LUMICE_PathFeatureReport`,
-`LUMICE_AnalyzePathFeatureReport`, `LUMICE_PathFeatureReportToJson`, and
-`LUMICE_PathFeatureReportDestroy`, plus sample-, wavelength-count, and combined-work bounds. It evaluates
-finite-crystal `A*T` by concrete physical-L2 member and discrete wavelength and uses the separate
-`lumice.path-feature-report` JSON schema. The v4.50 target request, JSON, and warm-start contract
-acquire no fields. See `raypath-cli-output.md` section 7.
-
-**v4.50** is a pure append. Added: single-path analysis — `LUMICE_SinglePathRequest` (with a
-`struct_size` head), the opaque `LUMICE_SinglePathResult`, `LUMICE_AnalyzeSinglePath(scene, request,
-&out, err_buf, err_size)`, `LUMICE_SinglePathResultToJson` (the `LUMICE_SceneToJson` buffer contract)
-and `LUMICE_SinglePathResultDestroy`, plus `LUMICE_SINGLE_PATH_MAX_SAMPLE_COUNT`. At v4.50,
-JSON was the only result reader; the typed getters documented above were added later.
-Behavior: `LUMICE_SetLogLevel(NULL, level)` now sets the engine-wide log level (it used to do
-nothing), for a caller with no server.
+### Retained capability version history
 
 **v4.49** is a pure append plus a behavior restoration. Added: `LUMICE_CouldFilterMatchFace(crystal,
 face, symmetry)` — `LUMICE_CouldCrystalHaveFace` with the filter's own P/B/D taken into account
@@ -269,7 +132,7 @@ applies to the raypath-analysis list's grouping only; `LUMICE_GetCrystalSymmetry
 `LUMICE_IsPApplicable` / `LUMICE_IsBApplicable` keep their meaning and feed that grouping and the
 filter editor's hints (see `raypath-symmetry.md` §1.1). No struct changed.
 
-**v4.48 is the latest such break.** `LUMICE_CrystalSymmetry` gains trailing `p_effective` and
+**v4.48 was a struct-layout break.** `LUMICE_CrystalSymmetry` gains trailing `p_effective` and
 `b_effective` after `d_effective` (sizeof 16 → 24); `LUMICE_GetCrystalSymmetry` writes the whole
 struct, so recompile. Added alongside: `LUMICE_IsPApplicable(roll type, roll full range)` and
 `LUMICE_IsBApplicable(azimuth type, azimuth full range, zenith type, zenith centre, zenith full
@@ -1244,7 +1107,8 @@ slow), the call returns `LUMICE_ERR_SERVER` instead of proceeding and dropping t
 
 ### Raypath Analysis Run
 
-The other kind of run a server can carry (v4.29; design in `raypath-analysis-panel.md`): no
+The other kind of run a server can carry (v4.29; current usage in the
+[Analyze guide](../user-manual/06-raypath-analysis.md)): no
 image, a histogram of complete raypath chains with the energy each delivered into a region of
 interest, sorted by energy. It shares the render run's lifecycle — the same
 `LUMICE_GetSimLifecycle` / `LUMICE_GetDrainStatus` / `LUMICE_AcquireResultFrame` — and the two

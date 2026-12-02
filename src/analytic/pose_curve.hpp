@@ -15,7 +15,7 @@
 #include <cmath>
 #include <vector>
 
-#include "analytic/family_rank.hpp"
+#include "analytic/euler_pose.hpp"
 #include "analytic/fiber_continuation.hpp"
 #include "analytic/path_evaluation.hpp"
 #include "analytic/so3.hpp"
@@ -24,7 +24,7 @@
 namespace lumice::analytic {
 
 // Production Euler chart R(az, zenith, roll) = Rz(az - pi) Ry(-zenith) Rz(roll) and sky read
-// ImageAltAzDeg are owned by family_rank.hpp (the single authority: EulerPose / EulerPoseDeg /
+// ImageAltAzDeg are owned by euler_pose.hpp (the single authority: EulerPose / EulerPoseDeg /
 // ImageAltAzDeg). This header provides only the genuinely new inverses and thin sky-direction
 // wrappers over those authorities.
 
@@ -58,7 +58,7 @@ inline void PoseToEulerRad(const double pose[9], double param[3]) {
 }
 
 // Converts a unit sky direction (sky = -outgoing) to altitude and azimuth in degrees, forwarding
-// to family_rank.hpp's ImageAltAzDeg authority.
+// to euler_pose.hpp's ImageAltAzDeg authority.
 inline void SkyToAltAzDeg(const double sky[3], double* alt_deg, double* az_deg) {
   const double outgoing[3] = { -sky[0], -sky[1], -sky[2] };
   ImageAltAzDeg(outgoing, alt_deg, az_deg);
@@ -213,22 +213,6 @@ struct PoseManifold {
     m.axes[kAxisAzimuth] = PoseAxis::FreeRad(0.0, 2.0 * math::kPiD, true);
     m.axes[kAxisZenith] = PoseAxis::PinnedDeg(zenith_deg);
     m.axes[kAxisRoll] = PoseAxis::FreeRad(0.0, 2.0 * math::kPiD, true);
-    return m;
-  }
-
-  // Maps a RestrictedFamilySpec (family_rank.hpp) onto a full-range PoseManifold: kFixed ->
-  // PinnedDeg(center_deg), kFree -> full periodic [0, 2*pi) for azimuth/roll or [0, pi] for zenith.
-  static PoseManifold FromRestrictedFamilySpec(const RestrictedFamilySpec& spec) {
-    PoseManifold m;
-    m.axes[kAxisAzimuth] = (spec.azimuth.mode == FamilyDimensionMode::kFixed) ?
-                               PoseAxis::PinnedDeg(spec.azimuth.center_deg) :
-                               PoseAxis::FreeRad(0.0, 2.0 * math::kPiD, true);
-    m.axes[kAxisZenith] = (spec.zenith.mode == FamilyDimensionMode::kFixed) ?
-                              PoseAxis::PinnedDeg(spec.zenith.center_deg) :
-                              PoseAxis::FreeRad(0.0, math::kPiD, false);
-    m.axes[kAxisRoll] = (spec.roll.mode == FamilyDimensionMode::kFixed) ?
-                            PoseAxis::PinnedDeg(spec.roll.center_deg) :
-                            PoseAxis::FreeRad(0.0, 2.0 * math::kPiD, true);
     return m;
   }
 };

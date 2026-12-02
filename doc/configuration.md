@@ -523,7 +523,7 @@ The scene configuration defines the simulation scene, including the light source
 > starts it over. The log reports the running shares at each doubling of the dealt count
 > (`RayAllocationOnline: layer L entry E: p=… q=… rays=…`) and once more, as
 > `RayAllocationOnline(final)`, when the run stops. The same field governs both scene
-> publishers: a raypath analysis session (`doc/raypath/raypath-analysis-panel.md` §10) reads it too
+> publishers: an MC path-discovery session (`Lumice analyze` and the GUI AnalysisList) reads it too
 > and, when it is `adaptive`, binds the same online tally — with one difference in what it
 > starts from: an analysis starts cold on every submission and never carries a tally forward,
 > where a render commit keeps its tally across the unchanged-input recommits described above.

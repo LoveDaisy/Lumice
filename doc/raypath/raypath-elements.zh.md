@@ -2,6 +2,10 @@
 
 # 元素代数：D6h 群成员、三视图与局部类
 
+> **保留的代数，历史消费示例。** 本文的晶体元素、标号/姿态/天空作用与保持判据继续服务
+> 过滤和物理分组。下文局部类与点密度比的旧产品接线只作历史说明；旧 raypath 模块与 C 面
+> 已退役，不是 Analyze v2 必须恢复的接口。现役边界见 [Analyze 合同](../gui/analyze-interaction-contract.md)。
+
 本文记录引擎的逐元素对称代数——每个 D6h 群成员三视图（标签置换、姿态补偿、天空作用）的闭式推导、逐元素测度保持条件及其到既有逐位族判据的归约，以及它们服务的局部类定义。生产接口是 `src/core/crystal.hpp` 的 `CrystalElement`；三视图测试（`test/unit-correctness/core/test_crystal_element.cpp`）与光学见证（`test/unit-correctness/analytic/test_element_optical_views.cpp`）钉住本文每一条公式。
 
 读者：触碰 `CrystalElement`、局部类解析或姿态补偿的贡献者。逐位 P/B/D 语言见 [raypath-symmetry.md](raypath-symmetry.zh.md)；本文是它下面的一层。
@@ -109,7 +113,7 @@ D6h 有 24 个元素；引擎以五族命名（`CrystalElement::Family`），记
 ## 8. 本层不主张什么
 
 - 保持判据按元素、对本仓库的分布族陈述；新的分布类型扩展合取支表（逐位判据自己的 switch），不改本文代数。
-- 局部类**定义**与轨道/命名机制在上一层（raypath 模块）；本文与 `CrystalElement` 提供那些层消费的逐元素事实。
+- 原局部类**定义**与轨道/命名机制属于已退役 raypath 模块；该历史消费者不构成本文代数的接口合同。
 - 本文没有采样陈述：每条公式都是闭式，网格/见证层之上的测试都是纯代数。
 
 ---
