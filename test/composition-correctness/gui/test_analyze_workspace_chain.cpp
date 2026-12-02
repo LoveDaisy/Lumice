@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -309,6 +310,71 @@ TEST_F(AnalyzeWorkspaceChain, InspectCommandOwnsTheHandshakeNotSelectionOrSummar
   EXPECT_EQ(gui::WorkspaceInspector().Revision(), opened);
   EXPECT_EQ(gui::WorkspaceInspector().Input().faces, std::vector<int>({ 3, 5 }));
   EXPECT_NE(state.analysis.message.find("Select a raypath"), std::string::npos);
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExcludePreservesAnotherCrystalsImportedMatchAllOut) {
+  auto original = Scene();
+  for (auto& crystal : original.crystals) {
+    crystal.height = crystal.height.center;
+    for (auto& distance : crystal.face_distance) {
+      distance = distance.center;
+    }
+  }
+  gui::FilterConfig wildcard;
+  wildcard.name = "Reject every ray from the other crystal";
+  wildcard.action = 1;
+  wildcard.SetRaypath(gui::RaypathParams{});
+  original.filters = { wildcard };
+  original.layers[0].entries[1].filter_id = 0;
+  const auto imported_json = ExportedJson(original);
+  ASSERT_FALSE(imported_json.empty());
+  gui::GuiState state;
+  ASSERT_TRUE(gui::DeserializeFromJson(imported_json, state));
+  ASSERT_TRUE(state.layers[0].entries[1].filter_id);
+  const auto slot = *state.layers[0].entries[1].filter_id;
+  ASSERT_EQ(state.filters[slot].param.size(), 1u);
+  ASSERT_EQ(state.filters[slot].param[0].factors.size(), 1u);
+  ASSERT_TRUE(state.filters[slot].param[0].text.empty());
+  const auto before = nlohmann::json::parse(ExportedJson(state));
+  ASSERT_EQ(before["filter"][0]["type"], "none");
+  ASSERT_EQ(before["filter"][0]["action"], "filter_out");
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  const auto after = nlohmann::json::parse(ExportedJson(state));
+  EXPECT_EQ(after["scene"]["scattering"][0]["entries"][1], before["scene"]["scattering"][0]["entries"][1]);
+  EXPECT_EQ(after["filter"][0], before["filter"][0]);
+  ASSERT_EQ(state.filters[slot].param[0].factors.size(), 1u);
+  EXPECT_TRUE(std::get<gui::RaypathParams>(state.filters[slot].param[0].factors[0]).raypath_text.empty());
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExcludeAppendsWithoutNarrowingTheTargetsExistingMatchAllOut) {
+  auto state = Scene();
+  gui::FilterConfig wildcard;
+  wildcard.name = "Already rejects every target ray";
+  wildcard.action = 1;
+  wildcard.SetRaypath(gui::RaypathParams{});
+  state.filters = { wildcard };
+  state.layers[0].entries[0].filter_id = 0;
+  state.layers[1].entries[0].filter_id = 0;
+  const auto before = nlohmann::json::parse(ExportedJson(state));
+  ASSERT_EQ(before["filter"][0]["type"], "none");
+  ASSERT_EQ(before["filter"][0]["action"], "filter_out");
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  const auto after = nlohmann::json::parse(ExportedJson(state));
+  // The target's OR must still reach the match-all term. Merely comparing FilterConfig
+  // text would accept a blank row whose zero factors silently remove that predicate.
+  ASSERT_EQ(after["filter"].size(), 3u) << after.dump();
+  EXPECT_EQ(after["filter"][0]["type"], "none");
+  const auto root_id = after["scene"]["scattering"][0]["entries"][0]["filter"].get<int>();
+  EXPECT_EQ(after["filter"][root_id]["action"], "filter_out");
+  EXPECT_EQ(after["filter"][root_id]["composition"], nlohmann::json({ 0, 1 }));
+  EXPECT_EQ(after["scene"]["scattering"][0]["entries"][1], before["scene"]["scattering"][0]["entries"][1]);
+  ASSERT_EQ(state.filters[0].param.size(), 2u);
+  EXPECT_EQ(state.filters[0].param[0].factors.size(), 1u);
+  EXPECT_FALSE(state.filters[0].param[1].factors.empty());
 }
 
 TEST_F(AnalyzeWorkspaceChain, ExcludeTouchesAllReferencesToMappedCrystalAndProducesParsedSerializableRows) {

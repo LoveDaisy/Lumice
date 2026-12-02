@@ -14,6 +14,7 @@
 
 #include "gui/analyze_runtime.hpp"
 #include "gui/analyze_workspace.hpp"
+#include "gui/angular_dist_picker.hpp"
 #include "gui/panorama_viewport.hpp"
 #include "gui/preview_coordinates.hpp"
 #include "gui/raypath_segments.hpp"
@@ -40,11 +41,19 @@ constexpr const char* kPoint = "discovery_region/point/###command";
 struct WorkspaceProbe {
   bool upload_picture = false;
   bool capture_text = false;
+  bool picker_latch_on_release = false;
   std::string text;
 };
 WorkspaceProbe g_probe;
 
 void DrawFixture(ImGuiTestContext*) {
+  if (g_probe.picker_latch_on_release && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    // Submit a completed Render pick's release latch immediately before the real
+    // toolbar processes the workspace-switch release. It must not outlive its host.
+    gui::g_state.angular_dist_picker.swallow_drag_until_release = true;
+    gui::g_state.angular_dist_picker.swallow_button = ImGuiMouseButton_Left;
+    g_probe.picker_latch_on_release = false;
+  }
   if (g_probe.upload_picture) {
     InitSynthTexture();
     gui::g_preview.UploadTexture(g_synth_tex.data(), kSynthTexW, kSynthTexH);
@@ -655,6 +664,66 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), revision);
       IM_CHECK(gui::g_state.filters.empty());
       IM_CHECK(!gui::g_state.layers[0].entries[0].filter_id);
+    };
+  }
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "render_picker_cannot_block_analyze_after_toolbar_switch");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup;
+      IM_CHECK(StartServer(ctx));
+      gui::g_state.renderer.lens_type = gui::kLensTypeFisheyeEqualArea;
+      gui::g_state.renderer.fov = 120;
+      g_probe.upload_picture = true;
+      ctx->Yield(3);
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick("Render");
+      ctx->Yield(2);
+      gui::ArmAngularDistPicker(gui::g_state, gui::AngularDistFamily::kSun);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.angular_dist_picker.armed);
+      ctx->ItemClick("Analyze");
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.angular_dist_picker.armed);
+      IM_CHECK(!gui::g_state.angular_dist_picker.swallow_drag_until_release);
+      ctx->SetRef(kLeft);
+      ctx->ItemClick(kPoint);
+      IM_CHECK(!Enabled(ctx, kRun));
+      ctx->SetRef("//##AnalyzePanorama");
+      const auto center = ctx->ItemInfo("mc_picture").RectFull.GetCenter();
+      ctx->MouseMoveToPos(center);
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center_valid);
+      ctx->SetRef(kLeft);
+      IM_CHECK(Enabled(ctx, kRun));
+      const float azimuth = gui::g_state.renderer.azimuth;
+      ctx->MouseMoveToPos(center);
+      ctx->MouseDown(ImGuiMouseButton_Right);
+      ctx->MouseMoveToPos(ImVec2(center.x + 90, center.y - 25));
+      ctx->Yield(2);
+      ctx->MouseUp(ImGuiMouseButton_Right);
+      ctx->Yield(2);
+      IM_CHECK_NE(gui::g_state.renderer.azimuth, azimuth);
+      // Also cover a completed pick whose armed bit is already off: its release
+      // latch must be cleared by the same real toolbar transition.
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick("Render");
+      ctx->Yield(2);
+      g_probe.picker_latch_on_release = true;
+      ctx->ItemClick("Analyze");
+      ctx->Yield(2);
+      IM_CHECK(!g_probe.picker_latch_on_release);
+      IM_CHECK(!gui::g_state.angular_dist_picker.armed);
+      IM_CHECK(!gui::g_state.angular_dist_picker.swallow_drag_until_release);
+      gui::g_state.analysis.list.SetConeCenter({}, false);
+      ctx->SetRef("//##AnalyzePanorama");
+      ctx->MouseMoveToPos(ctx->ItemInfo("mc_picture").RectFull.GetCenter());
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center_valid);
     };
   }
   {
