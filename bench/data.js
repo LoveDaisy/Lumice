@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796246069897,
+  "lastUpdate": 1796246072839,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "0cda0c24a2505274ce88b5c332db83b11bf9e08b",
-          "message": "Merge pull request #555 from LoveDaisy/feat/ray3d-orbit-grab-fix\n\nfix(gui): the ray3d orbit basis had pitch and yaw slots transposed — axes swapped and the drag metaphor scrambled",
-          "timestamp": "2026-10-31T18:30:37+08:00",
-          "tree_id": "9a32ca08414fc7310da15fb49a95dcd6668e8f8e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/0cda0c24a2505274ce88b5c332db83b11bf9e08b"
-        },
-        "date": 1793442969466,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 104.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "284c9455d369800eb8b70405d488abe377dbf75c",
           "message": "Merge pull request #556 from LoveDaisy/feat/analyze-wait-feedback-a\n\nfeat(analyze): the wait says how long it has waited — per-face elapsed lines, a status-bar Analyzing segment, row activity dots",
           "timestamp": "2026-10-31T19:08:56+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e4efb2f0d19d1c9c17723947960b0be385b58805",
+          "message": "Merge pull request #696 from LoveDaisy/goal/implement-interactive-3d-u-sphere-globe-in-path\n\nImplement interactive 3D u-Sphere Globe in Path Inspector",
+          "timestamp": "2026-12-03T05:02:37+08:00",
+          "tree_id": "45a1bd33391eeba6852e15bcfe3e5af4abcc003a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e4efb2f0d19d1c9c17723947960b0be385b58805"
+        },
+        "date": 1796246072270,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.8,
             "unit": "%"
           }
         ]
