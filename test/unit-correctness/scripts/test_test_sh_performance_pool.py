@@ -56,8 +56,29 @@ def tree(tmp_path: Path):
     _write(tmp_path / "test/e2e/__init__.py", "")
     _write(tmp_path / "liblumice_testapi.so", "")
     bin_dir = tmp_path / "bin"
-    _write(bin_dir / "cmake", "#!/bin/sh\nexit 0\n")
+    _write(bin_dir / "cmake", '#!/bin/sh\nprintf "%s\\n" "$*" >> build-commands\nexit 0\n')
     _write(bin_dir / "ctest", "#!/bin/sh\nprintf 'executed\\n' > sensitive-command-ran\nexit 0\n")
+    # The runner's sharding is covered independently; exercise only orchestration here.
+    _write(tmp_path / "scripts/gui_parallel.py", '''import subprocess
+import sys
+
+args = sys.argv[1:]
+if args[:1] == ["--output-root"]:
+    args = args[2:]
+try:
+    raise SystemExit(subprocess.call(args))
+except OSError as error:
+    print(error, file=sys.stderr)
+    raise SystemExit(125)
+''')
+    gui = tmp_path / "build/Release/static/bin/gui_test"
+    _write(gui, f"#!{sys.executable}\n" + '''import json
+from pathlib import Path
+import sys
+
+Path("gui-command").write_text(json.dumps(sys.argv[1:]))
+''')
+    gui.chmod(0o755)
     _write(tmp_path / "load-mode", "idle")
     _write(bin_dir / "ps", "#!/bin/sh\n"
            'printf "probed\\n" >> ps-probed\n'
@@ -194,26 +215,39 @@ def test_non_pr_scopes_do_not_require_performance_root(tree, scope):
     result, calls = _run(tree, scope)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "RESULT: PASS" in result.stdout
-    assert len(calls) == 1
+    assert len(calls) == (0 if scope == "quick" else 1)
 
 
+@pytest.mark.parametrize("scope", ["quick", "gui"])
 @pytest.mark.parametrize("load_axis", ["busy-cpu", "busy-load"])
-def test_busy_quick_runs_all_layers_without_probing_or_waiting(tree, load_axis):
+def test_busy_quick_and_gui_run_without_probing_or_waiting(tree, scope, load_axis):
     root, env = tree
     env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
     _write(root / "load-mode", load_axis)
-    gui = root / "build/Release/static/bin/gui_test"
-    _write(gui, "#!/bin/sh\nprintf '%s\\n' \"$*\" > gui-command\n")
-    gui.chmod(0o755)
-    result, calls = _run(tree, "quick")
+    result, calls = _run(tree, scope)
     assert result.returncode == 0, result.stdout + result.stderr
     judgments = [line for line in result.stdout.splitlines() if line.startswith("RESULT:")]
     assert judgments == ["RESULT: PASS"], result.stdout
-    assert (root / "sensitive-command-ran").exists()
-    assert len(calls) == 1 and calls[0]["argv"] == ["-n", "auto"]
-    assert "--fixed-dt --filter" in (root / "gui-command").read_text()
+    assert not (root / "sensitive-command-ran").exists()
+    assert not calls
+    gui_args = json.loads((root / "gui-command").read_text())
+    assert gui_args[:2] == ["--fixed-dt", "--filter"]
+    assert gui_args[2].startswith("-perf_test,")
+    assert gui_args[3:] == ["--no-user-config"]
     run, = (root / "build/quick-gate/runs").iterdir()
-    layers = ["build", "install", "ctest", "fast-e2e", "gui-correctness"]
+    layers = ["build", "install", "gui-correctness"] if scope == "quick" else ["gui-correctness"]
+    if scope == "gui":
+        assert not (root / "build-commands").exists()
+        assert not (run / "configure.attempt-1.command.json").exists()
+        for layer in ("build", "install"):
+            assert not (run / f"{layer}.attempt-1.command.json").exists()
+    for layer in ("ctest", "fast-e2e", "win-quick-leg"):
+        assert not (run / f"{layer}.attempt-1.command.json").exists()
+    gui_metadata = json.loads((run / "gui-correctness.attempt-1.command.json").read_text())
+    assert gui_metadata["argv"] == [
+        "python3", "scripts/gui_parallel.py", "--output-root", str(run),
+        "build/Release/static/bin/gui_test", *gui_args,
+    ]
     offsets = []
     for layer in layers:
         metadata = json.loads((run / f"{layer}.attempt-1.command.json").read_text())
@@ -228,18 +262,13 @@ def test_busy_quick_runs_all_layers_without_probing_or_waiting(tree, load_axis):
     assert (run / "summary.txt").read_text().endswith("RESULT: PASS\n")
 
 
-@pytest.mark.parametrize("layer,command", [
-    ("ctest", "bin/ctest"), ("fast-e2e", "bin/pytest"),
-    ("gui-correctness", "build/Release/static/bin/gui_test"),
-])
+@pytest.mark.parametrize("scope", ["quick", "gui"])
 @pytest.mark.parametrize("recovers", [False, True])
-def test_quick_retries_the_identical_complete_red_layer_once(tree, layer, command, recovers):
+def test_quick_and_gui_retry_the_identical_complete_red_layer_once(tree, scope, recovers):
     root, env = tree
     env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
-    gui = root / "build/Release/static/bin/gui_test"
-    _write(gui, "#!/bin/sh\nexit 0\n")
-    gui.chmod(0o755)
-    stub = root / command
+    layer = "gui-correctness"
+    stub = root / "build/Release/static/bin/gui_test"
     _write(stub, f"#!{sys.executable}\n" + '''from pathlib import Path
 import sys
 counter = Path("red-invocations")
@@ -248,7 +277,7 @@ counter.write_text(str(count))
 print(f"complete-layer invocation={count}", flush=True)
 ''' + f"sys.exit(0 if {recovers!r} and count == 2 else 9)\n")
     stub.chmod(0o755)
-    result, _ = _run(tree, "quick")
+    result, _ = _run(tree, scope)
     assert result.returncode == (0 if recovers else 1), result.stdout + result.stderr
     assert f"RESULT: {'PASS' if recovers else 'FAIL'}" in result.stdout
     assert "SUSPENDED" not in result.stdout and "WINDOW" not in result.stdout
@@ -262,17 +291,29 @@ print(f"complete-layer invocation={count}", flush=True)
     assert not list(run.glob("*.attempt-3.*"))
     if recovers:
         assert "[PASS] gui-correctness" in result.stdout
+
+
+@pytest.mark.parametrize("scope", ["quick", "gui"])
+@pytest.mark.parametrize("config", [None, "# missing addopts\n", "invalid [ TOML\n"])
+def test_quick_and_gui_do_not_require_pytest_configuration(tree, scope, config):
+    root, env = tree
+    env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
+    if config is None:
+        (root / "pyproject.toml").unlink()
     else:
-        next_layer = {"ctest": "fast-e2e", "fast-e2e": "gui-correctness"}.get(layer)
-        if next_layer:
-            assert not (run / f"{next_layer}.attempt-1.command.json").exists()
+        _write(root / "pyproject.toml", config)
+    result, calls = _run(tree, scope)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RESULT: PASS" in result.stdout
+    assert (root / "gui-command").exists()
+    assert not calls and not (root / "sensitive-command-ran").exists()
 
 
 @pytest.mark.parametrize("kind", ["build", "install", "precondition"])
 def test_quick_build_and_precondition_red_is_fail_without_retry(tree, kind):
     root, _ = tree
     if kind == "precondition":
-        _write(root / "pyproject.toml", "# missing addopts\n")
+        _write(root / "build/cmake_build/static/CMakeCache.txt", "CMAKE_BUILD_TYPE:STRING=\n")
     else:
         _write(root / "bin/cmake", '#!/bin/sh\n'
                f'if [ "$1" = "--{kind}" ]; then exit 9; fi\nexit 0\n')
@@ -284,47 +325,44 @@ def test_quick_build_and_precondition_red_is_fail_without_retry(tree, kind):
     assert not list(run.glob("*.attempt-2.*"))
 
 
+@pytest.mark.parametrize("scope", ["quick", "gui"])
 @pytest.mark.parametrize("code", [124, 125, 130, 137, 143, None])
-def test_quick_interruption_or_infra_is_incomplete_not_red_or_pass(tree, code):
+def test_quick_and_gui_interruption_or_infra_is_incomplete_not_red_or_pass(tree, scope, code):
     root, env = tree
-    layer = "ctest" if code is not None else "gui-correctness"
-    command = root / ("bin/ctest" if code is not None else "build/Release/static/bin/gui_test")
-    if code is None:
-        env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
+    env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
+    layer = "gui-correctness"
+    command = root / "build/Release/static/bin/gui_test"
     _write(command, f"#!/bin/sh\nexit {code}\n" if code is not None
            else "#!/nonexistent-quick-fixture-interpreter\n")
     command.chmod(0o755)
-    result, calls = _run(tree, "quick")
+    result, calls = _run(tree, scope)
     assert result.returncode == 2, result.stdout + result.stderr
     assert "RESULT: SUSPENDED" in result.stdout and "rerun required" in result.stdout
     assert "RESULT: FAIL" not in result.stdout and "RESULT: PASS" not in result.stdout
-    if code is not None:
-        assert not calls
+    assert not calls
     run, = (root / "build/quick-gate/runs").iterdir()
     assert not list(run.glob("*.attempt-2.*"))
     assert (run / f"{layer}.attempt-1.log").exists()
+    metadata = json.loads((run / f"{layer}.attempt-1.command.json").read_text())
+    assert metadata["rc"] == (125 if code is None else code)
     if code is None:
-        assert "No such file" in json.loads((run / f"{layer}.attempt-1.infra.json").read_text())["error"]
-    else:
-        assert json.loads((run / f"{layer}.attempt-1.command.json").read_text())["rc"] == code
+        assert "No such file" in (run / f"{layer}.attempt-1.log").read_text()
 
 
-@pytest.mark.parametrize("layer,message,suspended", [
-    ("gui-correctness", "[Watchdog] Running time (real clock) for 'fixture' is >60 seconds, aborting.", True),
-    ("gui-correctness", "[Watchdog] Emergency process exit as the test didn't return: 'fixture'.", True),
-    ("ctest", "1/8 Test #1: fixture ***Timeout 60.00 sec", True),
-    ("gui-correctness", "[Watchdog] Running time for 'fixture' may be excessive.", False),
+@pytest.mark.parametrize("scope", ["quick", "gui"])
+@pytest.mark.parametrize("message,suspended", [
+    ("[Watchdog] Running time (real clock) for 'fixture' is >60 seconds, aborting.", True),
+    ("[Watchdog] Emergency process exit as the test didn't return: 'fixture'.", True),
+    ("[Watchdog] Running time for 'fixture' may be excessive.", False),
 ])
-def test_watchdog_kill_is_incomplete_but_warning_does_not_excuse_red(tree, layer, message, suspended):
+def test_watchdog_kill_is_incomplete_but_warning_does_not_excuse_red(tree, scope, message, suspended):
     root, env = tree
     env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
-    gui = root / "build/Release/static/bin/gui_test"
-    _write(gui, "#!/bin/sh\nexit 0\n")
-    gui.chmod(0o755)
-    command = root / "bin/ctest" if layer == "ctest" else gui
+    layer = "gui-correctness"
+    command = root / "build/Release/static/bin/gui_test"
     _write(command, f"#!{sys.executable}\nprint({message!r})\nraise SystemExit(1)\n")
     command.chmod(0o755)
-    result, _ = _run(tree, "quick")
+    result, _ = _run(tree, scope)
     assert result.returncode == (2 if suspended else 1), result.stdout + result.stderr
     assert f"RESULT: {'SUSPENDED' if suspended else 'FAIL'}" in result.stdout
     run, = (root / "build/quick-gate/runs").iterdir()

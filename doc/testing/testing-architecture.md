@@ -1663,14 +1663,47 @@ cost distribution and states the tail it did not look at:
   a test item is invisible to the scheduler, and a report that shows N sub-cases does not mean
   the runner sees N items.**
 
-### §7.0.1 Local quick: execute correctness immediately, never shrink the closing gate
+### §7.0.1 Local quick: build + whole GUI correctness, complementary to PR CI
 
-`quick` supplies local closing evidence that the change did not break the application.
-It runs **without load windows or load probes**, at any machine load: build, install,
-CTest, fast E2E and GUI correctness execute in order (configure first if needed).
+`quick` runs **without load windows or load probes**, at any machine load: build,
+install and the **whole GUI correctness pool**, in that order (configure first if needed).
+Only the product installation dependencies and `gui_test` are built. CTest and fast E2E
+are not local quick layers: CI already covers them, alongside the platform compilation,
+slow E2E, policy and format checks. Removing their duplicate local execution does not
+remove tests or alter CI. `full` retains build/install, CTest, fast E2E and both serial
+GUI pools; `pr` and diff-derived `inner` also keep their existing semantics.
 Load never skips a layer, reduces a pool, relaxes a threshold or changes a verdict.
-`inner` remains the fast iteration scope; `full` and `pr`, including the real-timing
-pool, retain their existing execution semantics.
+
+**Closing and delivery order.** Closing evidence is **PR CI green AND local whole GUI
+correctness green**, both for the frozen revision. After frozen local verification,
+push and complete one PR CI run **before handing off to review**. Intermediate branch
+pushes before opening a PR do not trigger the existing workflow (`push` admits only
+`main`/`release/**`); an open PR still triggers `pull_request` on subsequent pushes.
+This is a delivery convention, not a change to the workflow or orchestration engine.
+`./scripts/test.sh gui [--evidence-dir <absolute-directory>]` is the independent,
+GUI-only evidence entry: it does not build or install, and requires a current binary.
+Neither a GUI-only PASS nor a headless quick PASS substitutes for PR CI.
+
+**Parallel pool.** `scripts/gui_parallel.py` defaults to four concurrent processes.
+The unchanged `--fixed-dt --filter ... --no-user-config` invocation owns pool selection.
+Native `gui_test --list-tests <file>` applies the engine's actual registration/filter
+semantics; the coordinator assigns whole category namespaces, largest count first,
+to the least populated shard and preserves registration order inside each shard.
+This keeps intentional predecessor-dependent harness cases together. Workers receive
+exact `category/name` manifests (`--run-tests`), narrowing the same original filter,
+rather than generated substring filters (the engine's anchored matcher is not exact).
+No source-text census or positive category allowlist can silently omit new cases.
+
+Each process has a private working directory, platform temp root, export directory,
+JUnit and raw log. Reference images and thresholds are read-only shared inputs; there
+is no writable reference cache. JUnit includes unselected registrations as `Unknown`:
+the merger accounts for actual `Success`/`Error` identities, not XML's registration
+count. Every assigned identity must appear exactly once with a terminal result, each
+shard's executed set must equal its assignment, and the union must equal native
+discovery. Missing/unfinished/malformed reports are incomplete evidence, never green;
+a completed test error or nonzero completed worker exit is red. A fresh evidence tree
+is created on every whole-layer attempt. `--jobs N` on the coordinator is available
+for measured comparisons; it changes execution, not selection.
 
 **Why no window.** Correctness is not a throughput measurement. The former load-window
 mechanism (#672) repeatedly delayed closing without contributing correctness evidence.
@@ -1682,7 +1715,7 @@ The runner removes the probe entirely rather than maintaining an unused load cla
 The former `--window-budget`, `--quiet-seconds` and `--probe-interval` options are removed;
 passing one is an explicit usage error (exit 2), not an ignored scheduling request.
 
-**Retry and incomplete evidence.** A nonzero CTest, fast E2E or GUI-correctness exit
+**Retry and incomplete evidence.** A nonzero GUI-correctness exit in `quick` or `gui`
 retains its original raw log, then immediately runs the **identical complete layer command
 once**, with no partial-result reuse. A green retry permits the remaining requested layers
 to run; a second red is `FAIL`/exit **1** and stops later local layers. There is no
@@ -1729,11 +1762,16 @@ summary is retained, terminal publication commits the judgment and exit status t
 SIGINT/SIGTERM no longer changes that completed judgment.
 
 **Authority and limits.** CI runs only `modal_layout,defaults_panel_layout` from the GUI
-correctness pool, not that whole pool. Local whole `quick` is the closing authority; an
-isolated direct test run diagnoses one failure but is not whole-pool evidence. The scheduled
-reference-machine throughput checks remain the slower drift backstop within their documented
-scope, not a substitute for unexecuted GUI correctness. This runner change alters no test
-body, pool filter, duration-registry budget (§7.7), headroom observation format or CI selection.
+correctness pool, not that whole pool. The local whole GUI pool is the complementary
+GUI closing authority; an isolated direct case run is not whole-pool evidence. The
+scheduled reference-machine throughput checks remain the slower drift backstop within
+their documented scope, not a substitute for unexecuted GUI correctness. This change
+alters no test body, pool filter, CI selection or §7.7 headroom output format. The registry's
+`local-quick` phase account names only `build-install` and `gui-correctness`, plus their
+aggregate; there was no local account before this change (the old `ctest`/`e2e` budgets
+belong to CI and remain untouched). Its 180s GUI / 300s hot-closing figures are engineering
+targets recorded with evidence, not new correctness vetoes; cold builds are reported
+separately. No local duration-check invocation turns an exceeded target into PASS or FAIL.
 
 ### §7.1 What each scope costs
 
@@ -1777,7 +1815,21 @@ The two slow node-id sets must be disjoint and their union must equal bare
 runs phase 2 even after a phase-1 failure, and retains the first failing pool's code in the
 layer summary. `quick`/`full` do not depend on the performance-root precondition.
 
-**Local.** Latest sample: **2026-10-03**, commit `65f093bd`, one unmodified
+**Current local scope (2026-12-02).** The measurement table that follows is historical,
+not current quick membership.
+
+| Scope | Current requested layers | GUI execution |
+|---|---|---|
+| `quick` | build + install + whole GUI correctness; opt-in Windows leg unchanged | four isolated processes |
+| `gui` | whole GUI correctness only, requires current binaries | four isolated processes |
+| `full` | build + install + CTest + fast E2E + GUI correctness + real-timing | original serial pools |
+| `pr` | full + shared freshness + slow correctness/performance | original serial pools |
+| `inner` | diff-derived layers, checkers and format | unchanged derived behavior |
+
+Hot quick targets ≤300s, GUI target ≈180s; actual samples must report build/install,
+each shard and merge overhead, and distinguish cold trees.
+
+**Historical local sample: 2026-10-03**, commit `65f093bd`, one unmodified
 `./scripts/test.sh pr` run on the development Mac bound to the **Metal reference machine**
 role in `doc/testing/machines.md` — Apple silicon, macOS ARM64, 12 logical cores (8 performance),
 Python 3.11.5 / pytest 8.4.1. Static GUI/test build was ready; shared flavor was absent;
@@ -2138,27 +2190,25 @@ figure does not hinge on which granularity is chosen.
 
 ### §7.2 What each scope catches that the one below it cannot
 
-The three local scopes are strictly nested (`quick` ⊂ `full` ⊂ `pr`), so each answer below is about
+`full` adds CTest, fast E2E and real-timing GUI coverage to quick's local GUI evidence;
+`pr` adds shared-library and slow E2E coverage. Execution is no longer a literal nesting
+(quick shards GUI, full/pr retain serial GUI). Each answer below concerns
 the increment. The answers are mechanisms, not directory lists — the point of each scope is a class
 of defect the cheaper scope is *structurally* unable to report, not merely a set of files it skips.
 
-**`quick` → `full`: wall-clock-dependent behaviour.** `quick` runs `gui_test` with `--fixed-dt`,
-which injects a deterministic 1/60s frame delta. Six cases depend on real elapsed time: the two
-in the `perf_test` category (main-loop FPS and rays-per-second), an accumulation gated on a
-wall-clock deadline rather than a frame count, a background thread that only advances between real
-`ctx->Yield()` calls, and two more of the same shape. `scripts/test.sh` names them twice — once as
-a negative filter (one category, four case names) for the correctness pool, once as the positive
-filter for the real-timing pool — which is the mechanical statement of what `quick` withholds.
-Under `--fixed-dt` those cases are not skipped; they are **starved**, and a starved assertion
-produces a *wrong answer*, not a missing one. That is why they are a separate pool rather than a
-slower part of the same one, and it is the reason a green `quick` is **not evidence** about this
-class: the scope did not fail to reach the question, it answered it from a state that cannot be
-right. The increment costs 11s — about 6% on top of
-`quick`, the cheapest step in this whole table.
+**`quick` → `full`: native/CLI checks and wall-clock-dependent behaviour.** CTest and
+fast E2E add local native/CLI evidence already supplied independently by PR CI; these
+are no longer duplicated by quick. Quick's GUI layer uses `--fixed-dt`, injecting a
+1/60s frame delta. The excluded real-timing cases need real scheduling intervals for
+worker progress, GPU accumulation or deadline-driven behavior. The two unchanged filter
+literals in `scripts/test.sh` are authoritative; full/pr continue to run both pools
+serially. Fixed-dt would starve those cases, not supply valid evidence about them. The
+dated 11s real-timing sample in §7.1 is historical, not the current total full increment.
 
 **`full` → `pr`: the shared-library route, and the `slow` set.** Two distinct additions.
-*(a)* Everything marked `@pytest.mark.slow` is excluded from `quick` and `full` structurally, by
-`pyproject.toml`'s `addopts = ["-m", "not slow"]` — the cross-backend parity batteries, the
+*(a)* Everything marked `@pytest.mark.slow` is excluded from `full` structurally by
+`pyproject.toml`'s `addopts = ["-m", "not slow"]`; quick has no pytest layer at all. The
+cross-backend parity batteries, the
 throughput gates, and the issue-repro sentinels (§6's "do not touch" list) are all in there. *(b)*
 More importantly, `pr` is the **only** local scope in which the library is loaded as a library:
 those tests drive the library through `ctypes` (`test/e2e/capi_runner.py`), so the export surface,
@@ -2793,7 +2843,8 @@ suites arrive selected in the `Prefix/Suite.` form.
 **inner is not a closing gate, and the docs say so three times** (the test-scope table in
 `AGENTS.md`, the local command-notes file the plan generator quotes, and here). The faces are
 coarse by
-design: a face can miss, and whatever it misses is caught by quick before anything merges. An
+design: a face can miss, and the complementary quick + PR CI closing evidence catches what
+it misses before merging. An
 inner `RESULT: PASS` means "the layers this diff's faces picked passed", not "the change is
 done" — every task still ends at a green `quick`, and §7.3's budget rule for that spend is
 unchanged. The build layer runs plain `cmake --build`, deliberately not `build.sh`: the product

@@ -21,8 +21,9 @@ Core conventions: namespace `lumice`; source layout `.hpp`/`.cpp`; build CMake +
 
 # Tests — scripts/test.sh is the recommended entry; see the test-scope table under "Testing and Platform Notes".
 LUMICE_SKIP_GUI_TESTS=1 ./scripts/test.sh quick         # headless: build tests, skip GUI execution
-./scripts/test.sh quick                   # builds tests; ctest + fast e2e + gui_test correctness pool
-./scripts/test.sh full                    # quick + gui_test real-timing pool
+./scripts/test.sh quick                   # build + install + parallel full GUI correctness pool
+./scripts/test.sh gui                     # GUI correctness evidence only; requires current binaries
+./scripts/test.sh full                    # build + install + ctest + fast e2e + both serial GUI pools
 ./scripts/test.sh pr                      # full + shared-lib freshness + slow e2e (before opening a PR)
 pytest -v                                 # fast e2e only, direct — pinned by pyproject.toml addopts (matches CI)
 pytest -v -m ''                           # full e2e set — the addopts pin's escape hatch
@@ -214,8 +215,13 @@ fails the check.
   headroom notice and the cross-line `ctest_headroom_tracker.py` aggregation behind
   `benchmark-summary`) is observation only — read that §7.7 subsection before touching duration-check
   output formats, the tracker, or anything that would break the two shared old notice formats.
-- E2E split essentials: `./scripts/test.sh <quick|full|pr|inner>` is the recommended entry point for a
-  local run (one call, a single per-layer summary ending in one `RESULT:` line). `quick` runs
+- E2E split essentials: `./scripts/test.sh <quick|gui|full|pr|inner>` is the recommended entry point for a
+  local run (one call, a single per-layer summary ending in one `RESULT:` line). `quick` builds and
+  installs the products plus `gui_test`, then runs the whole GUI correctness pool in four isolated
+  processes; `gui` runs only that pool against current binaries. CTest and fast E2E remain in CI and
+  full/pr, not local quick. Closing is **PR CI green AND local whole GUI pool green** on the frozen
+  revision: finish frozen local verification, push and complete PR CI once before review. Pre-PR
+  branch pushes do not trigger CI; later pushes to an open PR do. `quick` and `gui` run
   correctness immediately at any load, without load probes or windows. A test-layer red preserves
   its log and retries the identical whole layer exactly once; another red is `FAIL` (exit 1).
   Cancellation/interruption/infra faults yield incomplete evidence, `SUSPENDED` (exit 2), requiring
@@ -248,10 +254,10 @@ fails the check.
   mapped faces pick the test layers (a raypath edit runs the raypath/analytic gtest suites
   through the same native-sharding entry as CTest; a docs-only diff runs no build at all), plus the four
   diff-scoped checkers and `format.sh --check` on every run. It is deliberately coarse and
-  prints its derivation chain — **iteration = inner, closing = quick**: whatever a face misses
-  is caught by the quick gate before anything merges, so an inner `RESULT: PASS` never closes
-  a task. Compiled layers in `inner`, and every `quick`/`full`/`pr`, incrementally build the
-  static test targets with plain `cmake --build` and refresh the install tree before execution.
+  prints its derivation chain — **iteration = inner, closing = quick + PR CI**: whatever a face
+  misses is caught by the complementary closing evidence before merging, so inner PASS never
+  closes a task. Compiled layers in `inner`, and every `quick`/`full`/`pr`, incrementally build the
+  required static targets with plain `cmake --build` and refresh the install tree before execution.
   `test.sh` configures `BUILD_TEST=ON`/`BUILD_GUI=ON` when necessary; no pre-build is required for
   quick/full/pr. A source-layer `inner` derivation needs the configure-time layer map (a prior
   product build or quick run supplies it). `build.sh` is never re-entered for static tests:

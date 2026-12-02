@@ -2,9 +2,9 @@
 #
 # test.sh — one entry point for the local test scopes.
 #
-#   quick : ctest + fast e2e + gui_test correctness pool + optional Windows leg
-#           (the closing gate; Windows runs concurrently, not in full/pr/inner)
-#   full  : quick + gui_test real-timing pool
+#   quick : build + install + parallel gui_test correctness pool (+ opt-in Windows)
+#   gui   : standalone parallel GUI correctness evidence, no build/install
+#   full  : build + install + ctest + fast e2e + both serial gui_test pools
 #   pr    : full + shared-lib freshness + slow e2e (the CI e2e-slow shape)
 #   inner : iteration-time fast path — derives the layers from the current diff
 #
@@ -351,15 +351,14 @@ QUICK_PYTHON
 
 usage() {
   echo "Usage:"
-  echo "  ./scripts/test.sh <quick|full|pr|inner>"
+  echo "  ./scripts/test.sh <quick|gui|full|pr|inner>"
   echo "  ./scripts/test.sh quick [--evidence-dir <absolute-directory>]"
   echo ""
   echo "SCOPES:"
-  echo "  quick:  ctest (unit-correctness|composition-correctness|parity|golden-analytic)"
-  echo "          + fast e2e (pytest -n auto)"
-  echo "          + gui_test correctness pool (--fixed-dt)"
+  echo "  quick:  build + install + parallel gui_test correctness pool (--fixed-dt)"
   echo "          + optional native Windows build/ctest leg, in parallel (quick only)"
-  echo "  full:   quick + gui_test real-timing pool"
+  echo "  gui:    standalone parallel correctness pool; requires an already built gui_test"
+  echo "  full:   build + install + ctest + fast e2e + serial correctness/real-timing GUI"
   echo "  pr:     full + shared-lib freshness check + slow e2e"
   echo "  inner:  iteration-time fast path — reads the current diff (merge-base..worktree),"
   echo "          derives the affected test layers, and runs only those plus the four"
@@ -397,10 +396,10 @@ usage() {
 
 die() {
   printf 'test.sh: %s\n' "$1" >&2
-  if [[ ${SCOPE:-} == quick && -n ${QUICK_RUN} ]]; then
+  if [[ ( ${SCOPE:-} == quick || ${SCOPE:-} == gui ) && -n ${QUICK_RUN} ]]; then
     record_layer precondition FAIL 0 "$1"
     finish_win_leg
-    print_summary quick
+    print_summary "${SCOPE}"
     exit $?
   fi
   exit "${EXIT_USAGE}"
@@ -438,7 +437,7 @@ annotate_last_layer() {
 run_layer() { # name command...
   local name=$1
   shift
-  if [[ ${SCOPE:-} == quick ]]; then
+  if [[ ( ${SCOPE:-} == quick || ${SCOPE:-} == gui ) ]]; then
     quick_run_layer "${name}" "$@"
     return $?
   fi
@@ -552,7 +551,7 @@ print_summary_body() { # scope
 
   local win_suffix=""
   if [[ -n ${WIN_SUMMARY} ]]; then win_suffix=" (win: ${WIN_SUMMARY})"; fi
-  if [[ ${suspended} -ne 0 || ( $1 == quick && ${QUICK_CANCELLED} -ne 0 ) ]]; then
+  if [[ ${suspended} -ne 0 || ( ( $1 == quick || $1 == gui ) && ${QUICK_CANCELLED} -ne 0 ) ]]; then
     printf 'RESULT: SUSPENDED (rerun required; logs=%s)%s\n' "${QUICK_RUN}" "${win_suffix}"
     return 2
   fi
@@ -565,7 +564,7 @@ print_summary_body() { # scope
 }
 
 print_summary() {
-  if [[ $1 != quick ]]; then print_summary_body "$@"; return $?; fi
+  if [[ $1 != quick && $1 != gui ]]; then print_summary_body "$@"; return $?; fi
   local text rc cancelled
   while :; do
     cancelled=${QUICK_CANCELLED}
@@ -694,8 +693,12 @@ run_gui_layer() { # name fixed|real
     printf '\n========== [FAIL] %s: %s not found ==========\n' "${name}" "${GUI_TEST_BIN}"
     return 1
   fi
+  local gui_command=()
+  if [[ ${SCOPE} == quick || ${SCOPE} == gui ]]; then
+    gui_command=(python3 scripts/gui_parallel.py --output-root "${QUICK_RUN}")
+  fi
   if [[ ${pool} == fixed ]]; then
-    run_layer "${name}" "$GUI_TEST_BIN" --fixed-dt --filter "-perf_test,-revert_repushes_server_display_state,-zorder_priority_persists_across_rerun,-gpu_color_class_overflow,-run_after_analysis_renders_gpu,-survey_overview_shows_dispersion_and_profile,-map_region_shows_the_class_map_and_takes_the_pick,-point_inspector_shows_the_point_fiber_and_the_path,-refined_payload_sample_follows_curve_globe_and_trace,-analyze_full_chain_one_session,-internal_reflection_trace_from_the_real_consumer,-refused_class_names_the_refusal_and_keeps_the_witness,-refused_class_blockades_nothing,-narrow_column_clipped_rows_keep_their_entities,-analyze_result_carries_across_scale_tiers,-profile_rows_highlight_and_draw_on_the_map,-support_edge_layers_share_one_stroke_and_gate_independently,-inner_edge_object_selects_from_text_and_arc" --no-user-config
+    run_layer "${name}" ${gui_command[@]+"${gui_command[@]}"} "$GUI_TEST_BIN" --fixed-dt --filter "-perf_test,-revert_repushes_server_display_state,-zorder_priority_persists_across_rerun,-gpu_color_class_overflow,-run_after_analysis_renders_gpu,-survey_overview_shows_dispersion_and_profile,-map_region_shows_the_class_map_and_takes_the_pick,-point_inspector_shows_the_point_fiber_and_the_path,-refined_payload_sample_follows_curve_globe_and_trace,-analyze_full_chain_one_session,-internal_reflection_trace_from_the_real_consumer,-refused_class_names_the_refusal_and_keeps_the_witness,-refused_class_blockades_nothing,-narrow_column_clipped_rows_keep_their_entities,-analyze_result_carries_across_scale_tiers,-profile_rows_highlight_and_draw_on_the_map,-support_edge_layers_share_one_stroke_and_gate_independently,-inner_edge_object_selects_from_text_and_arc" --no-user-config
   else
     run_layer "${name}" "$GUI_TEST_BIN" --filter "perf_test,revert_repushes_server_display_state,zorder_priority_persists_across_rerun,gpu_color_class_overflow,run_after_analysis_renders_gpu,survey_overview_shows_dispersion_and_profile,verdict_anchor_hover_and_toggle_on_the_map,support_edge_layers_share_one_stroke_and_gate_independently,map_region_shows_the_class_map_and_takes_the_pick,point_inspector_shows_the_point_fiber_and_the_path,refined_payload_sample_follows_curve_globe_and_trace,analyze_full_chain_one_session,internal_reflection_trace_from_the_real_consumer,refused_class_names_the_refusal_and_keeps_the_witness,refused_class_blockades_nothing,narrow_column_clipped_rows_keep_their_entities,analyze_result_carries_across_scale_tiers,profile_rows_highlight_and_draw_on_the_map,inner_edge_object_selects_from_text_and_arc" --no-user-config
   fi
@@ -720,10 +723,15 @@ build_static_tests() {
   # this build can pass while CTest later reports a missing executable.
   # Lumice/GUI are the static install dependencies: e2e's loader prefers the
   # install tree, so compiling tests alone would leave a stale CLI there.
-  run_layer build cmake --build build/cmake_build/static --parallel --target \
-    Lumice LumiceGUI unit_correctness_test capi_header_self_containment_test \
-    parity_test golden_analytic_test gui_unit_test composition_correctness_test gui_test \
-    || return $?
+  if [[ ${SCOPE} == quick ]]; then
+    run_layer build cmake --build build/cmake_build/static --parallel --target Lumice LumiceGUI gui_test \
+      || return $?
+  else
+    run_layer build cmake --build build/cmake_build/static --parallel --target \
+      Lumice LumiceGUI unit_correctness_test capi_header_self_containment_test \
+      parity_test golden_analytic_test gui_unit_test composition_correctness_test gui_test \
+      || return $?
+  fi
   run_layer install cmake --install build/cmake_build/static
 }
 
@@ -1079,7 +1087,7 @@ fi
 SCOPE=$1
 INNER_FILES=()
 case "${SCOPE}" in
-  quick|full|pr) ;;
+  quick|gui|full|pr) ;;
   inner)
     shift
     if [[ $# -gt 0 ]]; then
@@ -1105,7 +1113,7 @@ if [[ ${SCOPE} == inner ]]; then
   exit $?
 fi
 
-if [[ ${SCOPE} == quick ]]; then
+if [[ ${SCOPE} == quick || ${SCOPE} == gui ]]; then
   shift
   while [[ $# -gt 0 ]]; do
     [[ $# -ge 2 ]] || die "quick: option needs a value: $1"
@@ -1130,7 +1138,12 @@ if [[ $# -gt 1 ]]; then
 fi
 
 detect_build_type
-check_pytest_addopts
+if [[ ${SCOPE} == gui ]]; then
+  run_gui_layer gui-correctness fixed
+  print_summary gui
+  exit $?
+fi
+if [[ ${SCOPE} != quick ]]; then check_pytest_addopts; fi
 # Resolve before any layer runs, so a
 # read failure costs nothing already spent. Only the pr scope consults it.
 if [[ ${SCOPE} == pr ]]; then
@@ -1147,8 +1160,6 @@ if ! build_static_tests; then
   exit $?
 fi
 if [[ ${SCOPE} == quick ]]; then
-  if [[ ${QUICK_STOP} -eq 0 ]]; then layer_ctest; fi
-  if [[ ${QUICK_STOP} -eq 0 ]]; then layer_fast_e2e || QUICK_STOP=1; fi
   if [[ ${QUICK_STOP} -eq 0 ]]; then run_gui_layer gui-correctness fixed || QUICK_STOP=1; fi
 else
   layer_ctest

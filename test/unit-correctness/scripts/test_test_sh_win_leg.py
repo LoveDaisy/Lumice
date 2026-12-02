@@ -1,6 +1,6 @@
 """The real quick orchestrator owns status aggregation and parallelism.
 
-Use a file rendezvous rather than elapsed-time thresholds: the local ctest stub
+Use a file rendezvous rather than elapsed-time thresholds: the local build stub
 cannot finish until the Windows child has observed it running, and vice versa.
 No SSH or simulator is used by these orchestration tests.
 """
@@ -35,6 +35,18 @@ def tree(tmp_path):
     _write(tmp_path, "bin/ctest", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/pytest", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    _write(tmp_path, "scripts/gui_parallel.py", '''import subprocess
+import sys
+
+args = sys.argv[1:]
+if args[:1] == ["--output-root"]:
+    args = args[2:]
+try:
+    raise SystemExit(subprocess.call(args))
+except OSError as error:
+    print(error, file=sys.stderr)
+    raise SystemExit(125)
+''')
     # Keep GUI out of this contract without CI=1 (which explicitly disables win).
     env = dict(os.environ, PATH=str(tmp_path / "bin") + os.pathsep + os.environ["PATH"],
                CI="", LUMICE_SKIP_GUI_TESTS="1", LUMICE_WIN_QUICK_LEG="1")
@@ -81,7 +93,11 @@ def test_status_and_exit_mapping(tree, marker, code, summary, exit_code):
                     for n in (1, 2)]
         assert attempts[0]["argv"] == attempts[1]["argv"]
         assert not list(run.glob("*.window.jsonl"))
-    assert "[PASS] fast-e2e" in result.stdout
+    assert "[PASS] build" in result.stdout
+    assert "[PASS] install" in result.stdout
+    assert "[PASS] fast-e2e" not in result.stdout
+    assert not (run / "ctest.attempt-1.command.json").exists()
+    assert not (run / "fast-e2e.attempt-1.command.json").exists()
 
 
 @pytest.mark.parametrize("content", ["exit 9", "printf 'WIN_LEG_RESULT: PASS\\nWIN_LEG_RESULT: PASS\\n'"])
@@ -110,20 +126,23 @@ def test_disabled_leg_keeps_result_shape(tree, setting, ci):
     assert not (root / "build/win_quick_leg.last.log").exists()
 
 
-def test_full_scope_does_not_start_windows_leg(tree):
-    result, line = _run(tree, "FAIL stage=build reason=must-not-run", 1, scope="full")
+@pytest.mark.parametrize("scope", ["full", "gui"])
+def test_non_quick_scopes_do_not_start_windows_leg(tree, scope):
+    result, line = _run(tree, "FAIL stage=build reason=must-not-run", 1, scope=scope)
     assert result.returncode == 0
     assert line == "RESULT: PASS"
     assert "win-quick-leg" not in result.stdout
 
 
-def test_leg_is_parallel_and_uses_the_same_ctest_labels(tree):
+def test_leg_is_parallel_with_local_build_and_keeps_ctest_labels(tree):
     root, env = tree
     # Each child records its entry, then waits on the other. Sequential execution
     # cannot satisfy the handshake and is killed by subprocess.run's bound.
-    _write(root, "bin/ctest", """#!/bin/sh
-printf '%s\\n' "$*" > local-entered
-while [ ! -f win-entered ]; do sleep 0.05; done
+    _write(root, "bin/cmake", """#!/bin/sh
+if [ "$1" = --build ]; then
+    printf '%s\\n' "$*" > local-entered
+    while [ ! -f win-entered ]; do sleep 0.05; done
+fi
 """)
     _write(root, "scripts/win_quick_leg.sh", """#!/bin/sh
 printf '%s\\n' "$1" > win-entered
@@ -134,7 +153,8 @@ printf 'WIN_LEG_RESULT: PASS\\n'
                             text=True, capture_output=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
     labels = (root / "win-entered").read_text().strip()
-    assert labels in (root / "local-entered").read_text()
+    assert labels == "unit-correctness|composition-correctness|parity|golden-analytic"
+    assert (root / "local-entered").read_text().startswith("--build ")
     assert "(win: PASS)" in result.stdout
 
 

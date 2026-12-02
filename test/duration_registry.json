@@ -166,6 +166,25 @@
   ],
   "phase_budgets": [
     {
+      "job": "local-quick",
+      "phase": "build-install",
+      "max_seconds": 120,
+      "reason": "Hot-revision engineering target, not a correctness gate: 300s closing target minus the 180s GUI target. Includes incremental configure/build/install when needed; cold builds are recorded separately. Local quick has no ctest or fast-e2e phase; those remain covered by the unchanged CI accounts. Local measurements are retained as command evidence, not fed into the CI duration checker."
+    },
+    {
+      "job": "local-quick",
+      "phase": "gui-correctness",
+      "max_seconds": 180,
+      "reason": "Engineering target for the entire unchanged correctness pool with four isolated processes and exact native-manifest/result accounting, not a new correctness veto. A serial 775-case sample took 761.90s; parallelism removes serial execution without deleting cases. Report actual shard and merge times even when this target is missed."
+    },
+    {
+      "job": "local-quick",
+      "phase": "build-install+gui-correctness",
+      "members": ["build-install", "gui-correctness"],
+      "max_seconds": 300,
+      "reason": "Owner's expected hot-tree local closing time; observational local account only, not wired as a CI or correctness gate. Build/install plus whole GUI correctness are the only mandatory local phases. PR CI green is the independent complementary closing evidence; optional Windows time is reported separately. No CI budget or duration-check output format changes."
+    },
+    {
       "job": "Ubuntu x86_64",
       "phase": "build",
       "max_seconds": 1800,
