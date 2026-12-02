@@ -6,7 +6,7 @@
 #include <optional>
 #include <string>
 
-#include "gui/components/controls.hpp"
+#include "gui/components/object_orbit.hpp"
 #include "presenter/inspector_data.hpp"
 
 namespace lumice::gui {
@@ -21,7 +21,9 @@ struct InspectorDisplay {
   int upper_tab = 0, lower_tab = 0, metric = 0;
   InspectorProfile profile = InspectorProfile::kArc;
   bool brightness = true, blur = true, chromatic = true, terrain = false;
-  double camera_yaw = 0.45, camera_pitch = -0.35, camera_zoom = 1;
+  double camera_yaw = components::ObjectOrbitView::kDefaultYaw;
+  double camera_pitch = components::ObjectOrbitView::kDefaultPitch;
+  double camera_zoom = components::ObjectOrbitView::kDefaultZoom;
 };
 struct InspectorRaster {
   static constexpr int kWidth = 72, kHeight = 36;
@@ -62,6 +64,7 @@ struct InspectorEdit {
     kMetric,
     kOrbit,
     kZoom,
+    kResetCamera,
     kCancel,
     kRetry
   } kind = Kind::kNone;

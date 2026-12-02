@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "IconsFontAwesome6.h"
 #include "gui/analyze_runtime.hpp"
 #include "gui/analyze_workspace.hpp"
 #include "gui/angular_dist_picker.hpp"
@@ -286,10 +287,11 @@ bool LayoutFits(ImGuiTestContext* ctx) {
   ctx->LogInfo("workspace layout: left %.0fx%.0f picture %.0fx%.0f list %.0fx%.0f", left->Size.x, left->Size.y,
                picture->Size.x, picture->Size.y, list->Size.x, list->Size.y);
   const float tolerance = 1.0f;
-  return left_rect.Max.x <= picture_rect.Min.x + tolerance && left_rect.Max.x <= list_rect.Min.x + tolerance &&
-         picture_rect.Max.y <= list_rect.Min.y + tolerance && display.Contains(left_rect) &&
+  return left_rect.Max.x <= picture_rect.Min.x + tolerance && picture_rect.Max.x <= list_rect.Min.x + tolerance &&
+         std::abs(picture_rect.Min.y - list_rect.Min.y) <= tolerance &&
+         std::abs(picture_rect.Max.y - list_rect.Max.y) <= tolerance && display.Contains(left_rect) &&
          display.Contains(picture_rect) && display.Contains(list_rect) && picture->Size.y > gui::UiPx(100) &&
-         list->Size.y > gui::UiPx(100);
+         picture->Size.x > gui::UiPx(100) && list->Size.x > gui::UiPx(180);
 }
 
 bool FinishedAnalysis() {
@@ -366,10 +368,37 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(Enabled(ctx, kExclude));
       IM_CHECK(!gui::g_state.analysis.inspector_open);
       IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), before);
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       IM_CHECK(FullyVisible(ctx, kRun));
       IM_CHECK(FullyVisible(ctx, kPoint));
+      const float original_width = ActiveWindow("##AnalyzeShareList")->Size.x;
+      ctx->SetRef("//##AnalyzeDivider");
+      const auto divider = ctx->ItemInfo("splitter").RectFull.GetCenter();
+      ctx->MouseMoveToPos(divider);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(divider.x - 45, divider.y));
+      ctx->MouseUp(0);
+      ctx->Yield(3);
+      IM_CHECK(ActiveWindow("##AnalyzeShareList")->Size.x > original_width + 20);
+      IM_CHECK(LayoutFits(ctx));
+      auto drag_divider_to = [&](float x) {
+        ctx->MouseMoveToPos(ctx->ItemInfo("splitter").RectFull.GetCenter());
+        ctx->MouseDown(0);
+        ctx->MouseMoveToPos(ImVec2(x, divider.y));
+        ctx->MouseUp(0);
+        ctx->Yield(3);
+      };
+      drag_divider_to(1);
+      IM_CHECK(LayoutFits(ctx));
+      IM_CHECK(ActiveWindow("##AnalyzePanorama")->Size.x >= gui::UiPx(239));
+      drag_divider_to(ImGui::GetIO().DisplaySize.x - 1);
+      IM_CHECK(LayoutFits(ctx));
+      IM_CHECK(ActiveWindow("##AnalyzeShareList")->Size.x >= gui::UiPx(339));
+      drag_divider_to(divider.x);
+      ctx->SetRef(kLeft);
       IM_CHECK(FullyVisible(ctx, "**/0:0/crystal/###select"));
+      IM_CHECK(ctx->ItemExists("**/##EV##display_input"));
+      IM_CHECK(ctx->ItemExists("//##AnalyzeLeftPanel/Mode##display_tone"));
       IM_CHECK(CaptureWorkspace(ctx, "analyze_workspace_wide.png"));
     };
   }
@@ -393,7 +422,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.list.Selection());
       IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5"));
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       ctx->ItemClick(kPoint);
       ctx->Yield(2);
       IM_CHECK(FullyVisible(ctx, "**/##Radius_input"));
@@ -688,23 +717,23 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.angular_dist_picker.armed);
       IM_CHECK(!gui::g_state.angular_dist_picker.swallow_drag_until_release);
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       ctx->ItemClick(kPoint);
-      IM_CHECK(!Enabled(ctx, kRun));
+      IM_CHECK(Enabled(ctx, kRun));
       ctx->SetRef("//##AnalyzePanorama");
       const auto center = ctx->ItemInfo("mc_picture").RectFull.GetCenter();
       ctx->MouseMoveToPos(center);
       ctx->MouseClick(ImGuiMouseButton_Left);
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center_valid);
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       IM_CHECK(Enabled(ctx, kRun));
       const float azimuth = gui::g_state.renderer.azimuth;
-      ctx->MouseMoveToPos(center);
-      ctx->MouseDown(ImGuiMouseButton_Right);
+      ctx->MouseMoveToPos(ImVec2(center.x - 60, center.y));
+      ctx->MouseDown(ImGuiMouseButton_Left);
       ctx->MouseMoveToPos(ImVec2(center.x + 90, center.y - 25));
       ctx->Yield(2);
-      ctx->MouseUp(ImGuiMouseButton_Right);
+      ctx->MouseUp(ImGuiMouseButton_Left);
       ctx->Yield(2);
       IM_CHECK_NE(gui::g_state.renderer.azimuth, azimuth);
       // Also cover a completed pick whose armed bit is already off: its release
@@ -728,7 +757,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   }
   {
     auto* test =
-        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "roi_click_picks_sky_but_drag_cancel_and_whole_sky_do_not");
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "roi_marker_alt_place_and_camera_gestures_respect_pick_locks");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
@@ -738,10 +767,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       gui::g_state.renderer.fov = 120;
       g_probe.upload_picture = true;
       ctx->Yield(3);
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       ctx->ItemClick(kPoint);
       ctx->Yield(2);
-      IM_CHECK(!Enabled(ctx, kRun));
+      IM_CHECK(Enabled(ctx, kRun));
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center_valid);
       ctx->SetRef("//##AnalyzePanorama");
       IM_CHECK(ctx->ItemExists("mc_picture"));
       const auto canvas = ctx->ItemInfo("mc_picture");
@@ -757,33 +787,109 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(LUMICE_UnprojectPixel(&view, pixel->px, pixel->py, expected.data(), &valid), LUMICE_OK);
       IM_CHECK(valid);
       ctx->MouseMoveToPos(center);
+      ctx->KeyDown(ImGuiMod_Alt);
       ctx->MouseClick(0);
+      ctx->KeyUp(ImGuiMod_Alt);
       ctx->Yield(2);
       const auto selected = gui::g_state.analysis.list.Parameters().cone_center;
       IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center_valid);
       IM_CHECK(std::abs(selected[0] - expected[0]) < 1e-5);
       IM_CHECK(std::abs(selected[1] - expected[1]) < 1e-5);
       IM_CHECK(std::abs(selected[2] - expected[2]) < 1e-5);
+      const float azimuth = gui::g_state.renderer.azimuth;
       ctx->MouseMoveToPos(center);
+      ctx->Yield(2);
+      IM_CHECK_EQ(ImGui::GetMouseCursor(), ImGuiMouseCursor_Hand);
       ctx->MouseDown(0);
       ctx->MouseMoveToPos(ImVec2(center.x + 35, center.y + 12));
-      ctx->MouseUp(0);
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == selected);
-      ctx->MouseMoveToPos(center);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center != selected);
+      IM_CHECK_EQ(gui::g_state.renderer.azimuth, azimuth);
+      ctx->MouseUp(0);
+      const auto moved = gui::g_state.analysis.list.Parameters().cone_center;
+      // Off-marker left drag belongs to the camera, never to a cone placement.
+      ctx->MouseMoveToPos(ImVec2(center.x - 65, center.y));
       ctx->MouseDown(0);
-      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->MouseMoveToPos(ImVec2(center.x - 30, center.y - 20));
       ctx->MouseUp(0);
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == selected);
+      IM_CHECK_NE(gui::g_state.renderer.azimuth, azimuth);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == moved);
+      const float fov = gui::g_state.renderer.fov;
+      ctx->MouseWheel(ImVec2(0, 1));
+      ctx->Yield(3);
+      IM_CHECK_EQ(gui::g_state.renderer.fov, fov - 5);
+      IM_CHECK_EQ(gui::g_panorama_vp.params.view_proj.fov, fov - 5);
+      // An explicit angle pick owns even an Alt press, and its remaining drag/wheel.
+      // Arm through the actual Analyze-hosted overlay controls, not a test-only state setter.
       ctx->SetRef(kLeft);
-      IM_CHECK(Enabled(ctx, kRun));
+      ctx->ItemClick("**/Angular Distance from...##angular_dist");
+      ctx->ItemClick("**/###sun_circles_fold");
+      ctx->Yield(2);
+      ctx->ItemClick("**/" ICON_FA_CROSSHAIRS "##pick_circle");
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.angular_dist_picker.armed);
+      ctx->SetRef("//##AnalyzePanorama");
+      ctx->MouseMoveToPos(ImVec2(center.x + 20, center.y - 15));
+      ctx->Yield(2);
+      const float before_pick_azimuth = gui::g_state.renderer.azimuth;
+      const float before_pick_fov = gui::g_state.renderer.fov;
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->MouseDown(0);
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.angular_dist_picker.armed);
+      IM_CHECK(gui::g_state.angular_dist_picker.swallow_drag_until_release);
+      ctx->MouseMoveToPos(center);
+      ctx->MouseWheel(ImVec2(0, 1));
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.renderer.azimuth, before_pick_azimuth);
+      IM_CHECK_EQ(gui::g_state.renderer.fov, before_pick_fov);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == moved);
+      ctx->MouseUp(0);
+      ctx->KeyUp(ImGuiMod_Alt);
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.angular_dist_picker.swallow_drag_until_release);
+      // A background pick lock suppresses the same camera routes.
+      ctx->MouseDown(0);
+      gui::g_bg_pick.swallow_drag_until_release = true;
+      ctx->MouseMoveToPos(ImVec2(center.x - 25, center.y));
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.renderer.azimuth, before_pick_azimuth);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      // Full-sky retains direct placement/marker drag while camera and wheel are inert.
+      gui::g_state.renderer.lens_type = gui::kLensTypeRectangular;
+      ctx->Yield(2);
+      const float full_fov = gui::g_state.renderer.fov;
+      ctx->MouseMoveToPos(center);
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->MouseClick(0);
+      ctx->KeyUp(ImGuiMod_Alt);
+      ctx->Yield(2);
+      const auto full_center = gui::g_state.analysis.list.Parameters().cone_center;
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(center.x + 20, center.y));
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center != full_center);
+      const auto full_moved = gui::g_state.analysis.list.Parameters().cone_center;
+      ctx->MouseMoveToPos(ImVec2(center.x - 60, center.y));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(center.x - 30, center.y));
+      ctx->MouseUp(0);
+      ctx->MouseWheel(ImVec2(0, 1));
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.renderer.fov, full_fov);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == full_moved);
+      ctx->SetRef(kList);
       ctx->ItemClick(kWhole);
       ctx->SetRef("//##AnalyzePanorama");
-      ctx->MouseMoveToPos(ImVec2(center.x + 40, center.y));
+      ctx->MouseMoveToPos(center);
+      ctx->KeyDown(ImGuiMod_Alt);
       ctx->MouseClick(0);
+      ctx->KeyUp(ImGuiMod_Alt);
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == selected);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == full_moved);
       IM_CHECK(!gui::g_state.analysis.started);
     };
   }
@@ -815,7 +921,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto revision = gui::WorkspaceInspector().Revision();
       IM_CHECK_EQ(list.Display().display_order.front(), 0);
       IM_CHECK_EQ(list.Display().display_total, 50);
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       ctx->ItemInputValue("**/##Radius_input", 15.0f);
       ctx->Yield(2);
       IM_CHECK_EQ(list.Parameters().display_radius_deg, 15);
@@ -881,11 +987,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto held = list.Payload();
       const auto before = list.Csv("captured");
       ctx->ItemClick(RowRef("C0:3-5").c_str());
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       ctx->ItemClick(kPoint);
       ctx->Yield(2);
       IM_CHECK(list.Parameters().region == pres::AnalysisRegion::kPoint);
-      IM_CHECK(!list.Parameters().cone_center_valid);
+      IM_CHECK(list.Parameters().cone_center_valid);
       IM_CHECK(!Enabled(ctx, kRun));
       ctx->ItemInputValue("**/##Radius_input", 4.5f);
       ctx->Yield(2);
@@ -917,7 +1023,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       SeedMappedScene();
       IM_CHECK(StartServer(ctx));
       gui::g_state.analysis.list.SetBudget(0.125f, false);
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       IM_CHECK(Enabled(ctx, kRun));
       ctx->ItemClick(kRun);
       IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
@@ -960,7 +1066,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const WorkspaceCleanup cleanup;
       SeedMappedScene();
       IM_CHECK(StartServer(ctx));
-      ctx->SetRef(kLeft);
+      ctx->SetRef(kList);
       ctx->ItemClick("Until stopped");
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.list.Parameters().infinite);

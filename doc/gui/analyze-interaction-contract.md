@@ -17,6 +17,16 @@ selected sky region?
 - The main image is the MC simulation preview, with Whole sky / Point cone ROI.
   Point selection and cone-radius visualization refer to sky directions, not
   window pixels. Camera/layout changes do not silently redefine the ROI.
+- Three columns retain Render's spatial roles: scene crystals, Sun and View/Display
+  on the left; a full-height MC picture in the middle; Discovery controls,
+  scrollable AnalysisList and selection actions on the right. A bounded vertical
+  divider resizes the right column without collapsing the picture.
+- Main-picture camera gestures share Render's orbit, wheel-zoom and Angular
+  Distance pick owners. Left-drag orbits and the wheel changes FOV except under
+  full-sky lenses. Explicit Angular Distance/background picks and their held-press
+  locks suppress camera/ROI edits. In Point cone mode, a missing center is seeded
+  once; dragging its marker moves it continuously, while Alt/Option+click places
+  it directly. Ordinary off-marker left-drag remains a camera gesture, not ROI.
 - AnalysisList is the sole interpreter of result identity, energy share,
   cumulative share, uncertainty, P/B/D grouping, CSV rows and Exclude eligibility.
   Host search locates a displayed row and selects it through that presenter;

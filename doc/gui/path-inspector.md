@@ -57,7 +57,10 @@ No Monte Carlo reference image is supplied by the current independent host.
   `CrystalRenderer::ComputeMvp`; no former panel interaction or copy is involved.
   Refused recovery never produces an approximate replacement ray. Face contacts
   identify entry/exit/reflection and available TIR state. Camera orbit/zoom is
-  independent T-session display state.
+  independent T-session display state. The shared `components/object_orbit` owner
+  makes the near surface follow left-drag motion, clamps pitch clear of the poles,
+  zooms the camera stand-off with the wheel, and restores yaw/pitch/zoom defaults
+  on double-click. These inputs do not change the exact physical pose or cursor.
 - **1D Physical Profile** switches between native forward curves and returned
   Fiber branches. Each quantity has one axis: log density, area, transmission,
   or the applicable geometric factor. Native parameter/SO(3) arclength is named

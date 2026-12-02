@@ -215,17 +215,84 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::abs(runtime.Display().camera_zoom - stand_off) < 1e-12);
     IM_CHECK_EQ(runtime.Revision(), revision);
 
-    // Camera is T-session; orbit does not alter the physical pose or trigger a query.
+    // Camera is T-session; all four drag directions follow the visible near
+    // surface, not an inside-out sky camera. No gesture changes the physical cursor.
     const auto crystal = ctx->ItemInfo("**/crystal_orbit");
-    const auto yaw = runtime.Display().camera_yaw;
+    auto drag_crystal = [&](ImVec2 delta) {
+      const auto center = crystal.RectFull.GetCenter();
+      ctx->MouseMoveToPos(center);
+      ctx->MouseDown(0);
+      ctx->Yield(2);
+      ctx->MouseMoveToPos(ImVec2(center.x + delta.x, center.y + delta.y));
+      ctx->Yield(2);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+    };
+    auto yaw = runtime.Display().camera_yaw;
+    auto pitch = runtime.Display().camera_pitch;
+    drag_crystal(ImVec2(40, 0));
+    IM_CHECK(runtime.Display().camera_yaw < yaw);
+    IM_CHECK_EQ(runtime.Display().camera_pitch, pitch);
+    yaw = runtime.Display().camera_yaw;
+    drag_crystal(ImVec2(-40, 0));
+    IM_CHECK(runtime.Display().camera_yaw > yaw);
+    IM_CHECK_EQ(runtime.Display().camera_pitch, pitch);
+    yaw = runtime.Display().camera_yaw;
+    drag_crystal(ImVec2(0, 40));
+    IM_CHECK_EQ(runtime.Display().camera_yaw, yaw);
+    IM_CHECK(runtime.Display().camera_pitch > pitch);
+    pitch = runtime.Display().camera_pitch;
+    drag_crystal(ImVec2(0, -40));
+    IM_CHECK_EQ(runtime.Display().camera_yaw, yaw);
+    IM_CHECK(runtime.Display().camera_pitch < pitch);
+
     ctx->MouseMoveToPos(crystal.RectFull.GetCenter());
-    ctx->MouseDown(0);
+    ctx->Yield(2);  // establish the canvas's manual wheel claim before dispatch
+    const auto before_wheel = runtime.Display().camera_zoom;
+    ctx->MouseWheelY(1);
     ctx->Yield(2);
-    ctx->MouseMoveToPos(ImVec2(crystal.RectFull.GetCenter().x + 40, crystal.RectFull.GetCenter().y + 20));
+    IM_CHECK(runtime.Display().camera_zoom < before_wheel);
+    const auto zoomed = runtime.Display().camera_zoom;
+    ctx->MouseWheelY(-1);
     ctx->Yield(2);
-    ctx->MouseUp(0);
+    IM_CHECK(runtime.Display().camera_zoom > zoomed);
+    IM_CHECK(std::abs(runtime.Display().camera_zoom - before_wheel) < 1e-12);
+
+    // Set up near each pole, then drive a real canvas drag beyond it.
+    auto near_pole = views::ModeEdit(Kind::kOrbit, 0);
+    near_pole.vector[1] = 1.49 - runtime.Display().camera_pitch;
+    runtime.Apply(near_pole);
+    drag_crystal(ImVec2(0, 40));
+    IM_CHECK_EQ(runtime.Display().camera_pitch, 1.5);
+    near_pole.vector[1] = -1.49 - runtime.Display().camera_pitch;
+    runtime.Apply(near_pole);
+    drag_crystal(ImVec2(0, -40));
+    IM_CHECK_EQ(runtime.Display().camera_pitch, -1.5);
+
+    // The title is outside the canvas: neither wheel nor double-click there
+    // may edit the object camera, even though they are in the same child window.
+    const auto outside = ImVec2(crystal.RectFull.GetCenter().x, crystal.RectFull.Min.y - gui::UiPx(8));
+    const auto unchanged = runtime.Display();
+    ctx->MouseMoveToPos(outside);
     ctx->Yield(2);
-    IM_CHECK(runtime.Display().camera_yaw != yaw);
+    ctx->MouseWheelY(1);
+    ctx->MouseDoubleClick(0);
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Display().camera_yaw, unchanged.camera_yaw);
+    IM_CHECK_EQ(runtime.Display().camera_pitch, unchanged.camera_pitch);
+    IM_CHECK_EQ(runtime.Display().camera_zoom, unchanged.camera_zoom);
+
+    // Reset restores the same defaults as a fresh Inspector, not just orientation.
+    ctx->MouseMoveToPos(crystal.RectFull.GetCenter());
+    ctx->Yield(2);
+    ctx->MouseWheelY(1);
+    ctx->Yield(2);
+    IM_CHECK(runtime.Display().camera_zoom != 1);
+    ctx->MouseDoubleClick(0);
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Display().camera_yaw, 0.45);
+    IM_CHECK_EQ(runtime.Display().camera_pitch, -0.35);
+    IM_CHECK_EQ(runtime.Display().camera_zoom, 1);
     IM_CHECK_EQ(runtime.Revision(), revision);
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
 

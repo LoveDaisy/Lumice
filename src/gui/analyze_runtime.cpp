@@ -411,12 +411,24 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       display_.chromatic = edit.enabled;
       break;
     case Kind::kOrbit:
-      display_.camera_yaw += edit.vector[0];
-      display_.camera_pitch = std::clamp(display_.camera_pitch + edit.vector[1], -1.5, 1.5);
-      break;
     case Kind::kZoom:
-      display_.camera_zoom = std::clamp(display_.camera_zoom * edit.vector[0], 0.2, 5.0);
+    case Kind::kResetCamera: {
+      components::ObjectOrbitEdit orbit;
+      if (edit.kind == Kind::kOrbit) {
+        orbit = { components::ObjectOrbitEdit::Kind::kDrag, edit.vector[0], edit.vector[1] };
+      } else if (edit.kind == Kind::kZoom) {
+        orbit.kind = components::ObjectOrbitEdit::Kind::kZoom;
+        orbit.zoom_factor = edit.vector[0];
+      } else {
+        orbit.kind = components::ObjectOrbitEdit::Kind::kReset;
+      }
+      const auto view =
+          components::ApplyObjectOrbit({ display_.camera_yaw, display_.camera_pitch, display_.camera_zoom }, orbit);
+      display_.camera_yaw = view.yaw;
+      display_.camera_pitch = view.pitch;
+      display_.camera_zoom = view.zoom;
       break;
+    }
     case Kind::kCancel:
       Cancel();
       break;

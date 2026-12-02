@@ -2875,7 +2875,7 @@ void ResetPreviewRollDrag() {
   g_roll_drag = RollDragGesture{};
 }
 
-void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_height) {
+void ReconcilePicturePickModes() {
   // Eyedropper mode: two ways out that must be taken before anything else this frame reads the
   // flag. Esc is read ahead of ImGui::Begin for the same reason the entry-link picker in the left
   // panel reads it there — an inner widget would otherwise consume the key first. The second is
@@ -2906,6 +2906,15 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
       !ImGui::IsMouseDown(g_state.angular_dist_picker.swallow_button)) {
     g_state.angular_dist_picker.swallow_drag_until_release = false;
   }
+}
+
+bool PictureCameraGesturesLocked(const GuiState& state) {
+  return g_bg_pick.active || g_bg_pick.swallow_drag_until_release || state.angular_dist_picker.armed ||
+         state.angular_dist_picker.swallow_drag_until_release;
+}
+
+void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_height) {
+  ReconcilePicturePickModes();
   // The roll drag ends with the press that owns it, wherever the release happens; and the picture
   // going away under it (a document switch, a texture cleared) ends it too — a gesture whose
   // surface disappeared mid-press must not resume when the picture comes back while the button is
@@ -3038,8 +3047,7 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
       const ImVec2 vp_origin = ImGui::GetWindowPos();
       // An armed Angular Distance pick owns the click outright: the user is aiming a ring.
       const bool angular_pick = g_state.angular_dist_picker.armed;
-      const bool gestures_locked = g_bg_pick.active || g_bg_pick.swallow_drag_until_release || angular_pick ||
-                                   g_state.angular_dist_picker.swallow_drag_until_release;
+      const bool gestures_locked = PictureCameraGesturesLocked(g_state);
       // Same predicate the eyedropper button is enabled by, and deliberately not a second copy of
       // the expression: "there is a photo on screen to act on" is one question, whether the act is
       // dragging it or sampling it.
