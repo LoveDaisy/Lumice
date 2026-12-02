@@ -3,9 +3,8 @@
 
 #include <cstddef>
 
-#include "include/lumice_engine.h"            // LUMICE_MAX_ANNOTATION_CIRCLES (kMaxAnnotationCircles invariant below)
-#include "include/lumice_render.h"            // LUMICE_MAX_ANNOTATION_CIRCLES (kMaxAnnotationCircles invariant below)
-#include "util/raypath_analysis_display.hpp"  // kRaypathAnalysisConeRingCount (kAnalysisConeRingCount below)
+#include "include/lumice_engine.h"  // LUMICE_MAX_ANNOTATION_CIRCLES (kMaxAnnotationCircles invariant below)
+#include "include/lumice_render.h"  // LUMICE_MAX_ANNOTATION_CIRCLES (kMaxAnnotationCircles invariant below)
 
 namespace lumice::gui {
 
@@ -48,166 +47,6 @@ constexpr float kLeftPanelWidth = 400.0f;
 constexpr float kRightPanelWidth = 300.0f;
 constexpr float kTopBarHeight = 40.0f;
 constexpr float kStatusBarHeight = 28.0f;
-// The Analyze workspace's split geometry (analyze_workspace.cpp; the fixed-left-column +
-// main-view + right-column skeleton of doc/gui/analyze-interaction-contract.md §2/§4). The left
-// column keeps its fixed width; every other split is stored as a ratio on the session
-// (GuiState::AnalyzeWorkspaceSession) and derives its pixels per frame — the constants below are
-// the pixel floors those derivations clamp against, not widths anyone stores. All values are 1x
-// logical px read through UiPx() and carry the contract's render-level calibration duty (§11:
-// suggestions measured from font metrics, to be re-measured against the live CalcTextSize /
-// GetFrameHeight; last calibrated 2026-11-04 against the Roboto Medium 15px theme — FramePadding
-// 6/3, ItemSpacing 8/3 — the same source the contract's §11 table used). The Render workspace
-// keeps kLeftPanelWidth/kRightPanelWidth; the two workspaces' layouts are independent.
-constexpr float kAnalyzeLeftPanelWidth = 300.0f;
-// D1: the right column's content floor — the share list's widest fixed row (the search box's full
-// form, contract §11 R2) stays complete above it; below it the panel switches to its narrow-column
-// forms (analysis_panel.cpp).
-constexpr float kAnalyzeRightColMinWidth = 260.0f;
-// D1: the main view's soft floor (§4.2) — the picture keeps a usable width while the right column
-// takes what it asks for; the first two rungs of the contract's clamp order.
-constexpr float kAnalyzeMainViewMinWidth = 360.0f;
-// D1's default: the contract's ≈380 px right column folded to a ratio of the span right of the
-// fixed left column at the default window, so the stored default IS the split it describes.
-constexpr float kAnalyzeRightColumnDefaultRatio =
-    380.0f / (static_cast<float>(kInitWindowWidth) - kAnalyzeLeftPanelWidth);
-// D2: the share list's height floor — the panel's fixed head (the pick and freshness banners,
-// the symmetry row, the separator, the search row) plus the table's header row, one data row and
-// the button row. The window itself never scrolls (the result table is its one scrolling
-// region), so this floor is what keeps every control reachable at the smallest list height.
-// Measured 2026-11-04 for the head that then also carried the request controls — those moved to
-// the main view's operation bar (contract §2.2), so the floor is now conservative: shorter head,
-// same reserve. Re-derived value owes a calibration pass (§11), not a correctness fix.
-constexpr float kAnalyzeShareListMinHeight = 250.0f;
-// The default cone centre's convergence window, in frames: how long after its placement the
-// default may follow the picture rectangle's size (the operation bar's height settles a frame
-// or two after the mode switch that grows it — the one re-place the mechanism exists for).
-// After the window, the direction is the region's: no layout, view or observation change
-// re-derives an effective ROI. Frames, not milliseconds — the count is deterministic under the
-// test harness's fixed-dt clock.
-constexpr int kAnalyzeConeCenterConvergenceFrames = 8;
-// D2: the diagnostics region's height floor — the double-entry header's budget (contract §16.3):
-// the title row, the entry button pair at its vertical tier (two full-height rows — the worst
-// layout the header can take), the row gaps, the window padding and one visible first line of
-// the scroll region, with headroom. A same-row layout renders one button row, but the floor
-// covers the vertical tier so state changes never resize the header. The invariant the number
-// serves: both entry buttons fully reachable and the scroll region's first line visible at the
-// smallest permitted diagnostics height (the derivation's itemized account and its live-frame
-// calibration are contract §16.3's as-built record).
-constexpr float kAnalyzeDetailsMinHeight = 110.0f;
-// D2's default: the contract's list ≈45% of the right column's height.
-constexpr float kAnalyzeRightListDefaultRatio = 0.45f;
-// (The depth band's per-cell floors kAnalyzeDepthGlobeMinSize / kAnalyzeDepth3DMinSize retired
-// with the band in 755.5 — the 3D / globe regions are the Pose & trace window's, floored by the
-// kPoseView* constants above. The map cell's floor had already retired with its window in 755.4.)
-
-// D3 — the Raypath view window's reference-map | info split (contract §4.2, the window's own
-// splitter). The floors are the contract's suggested values with the rendering-level duty
-// this window's implementation piece owns: the info region's floor keeps the λ track plus the
-// wrapped sky-point row's wrap ladder alive (the input row may wrap rather than clip), and the
-// map region's floor keeps the square canvas at the code floor it already had in the band
-// (64 px) with headroom — below that the ③ proportional fallback shares the span and both
-// regions take their internal scrolls.
-constexpr float kRaypathViewInfoMinSize = 200.0f;
-constexpr float kRaypathViewMapMinSize = 160.0f;
-// The window-level minimum the contract's narrowest face (§11 R3) names: SetNextWindowSizeConstraints
-// re-clamps the live size at every Begin — including the frames of the user's own border drag — so
-// this bound is the smallest size the user can reach, not a size only the tests can set. The split
-// floors above were verified AT this window size; the constraint is what keeps the user inside the
-// domain those floors were proven over (below it, the D3 fallback formula would shrink the info
-// region under the input rows' wrap ladder and the canvas under its 64 px code floor).
-constexpr float kRaypathViewMinWidth = 480.0f;
-constexpr float kRaypathViewMinHeight = 360.0f;
-// The Pose & trace window's window-level minimum (contract §11 R4's narrowest face, re-anchored
-// by the §16.4 relayout): the LEFT column now carries the curve region's full form beside the 3D
-// region's, and the right column's floors dropped with the factors region — 640x420 was the
-// pre-curve window's narrowest face, 640x680 the curve-in-right-column one; the constraint below
-// is the smallest size the user can reach and the domain the D4/D5 floors were verified over
-// (the ③ fallback below the floors' reach compresses the left column's split proportionally and
-// the curve region retreats down its own degrade ladder, by design).
-constexpr float kPoseViewMinWidth = 640.0f;
-constexpr float kPoseViewMinHeight = 680.0f;
-// D4 — the Pose & trace window's split floors (contract §16.4: right column ≥ 220, left
-// column ≥ 300 — the §16.4.1 suggested value, wider than the 3D-only 240 to keep the curve
-// region's horizontal domain readable; both carry the render-level calibration duty). The
-// right floor is the globe region's fixed interaction stack at its narrow wrap form; the left
-// floor now serves BOTH left-column regions (the 3D canvas and the curve's width). The
-// window's minimum width (above) is the existence proof that both floors fit the narrowest
-// legal window; the derivation clamps BOTH sides at every frame (§3 of the task plan: either
-// side may be the one pushed toward its bound).
-constexpr float kPoseViewRightFloor = 220.0f;
-constexpr float kPoseViewLeftFloor = 300.0f;
-// D6's established full-region floors remain conservative interaction bounds after moving
-// variable titles/legends into reports. The lower member of the right column is now the
-// factors region (§16.4 — a scrollable text face, not the curve), so its floor drops to the
-// §16.4.1 suggested 140: title + short status + a scrollable 4-line window + padding. The
-// globe floor keeps the calibrated full-form stack (§16.4.1: not lowered because the curve
-// moved out). Keep the user's split semantics: clamp above the joint floors, proportionally
-// compress below them. Report content never changes these bounds.
-constexpr float kPoseViewGlobeFloor = 221.0f;
-constexpr float kPoseViewFactorsFloor = 140.0f;
-// D5's stored split floors, not the full-content requirements of either region. The default
-// 144pt report and three-line companion were revalidated at both window sizes and all UI tiers.
-// At the minimum window the fixed footer leaves less than the floor sum: the existing
-// proportional fallback applies, rather than the pre-footer calibration's ~3pt drag room.
-constexpr float kPoseViewLeft3dFloor = 300.0f;
-constexpr float kPoseViewCurveFloor = 330.0f;
-// D7 — the curve region's canvas | companion split: the canvas share's "never dragged" sentinel
-// (gui_state.hpp's analyze_pose_view_curve_canvas_ratio). A drag always writes a positive share
-// — the canvas's real-slice floor keeps the derived value above zero — so 0.0f unambiguously
-// means the resize strategy's undragged state (companion at its fixed quota, canvas eats the
-// delta), never a user's split.
-constexpr float kPoseViewCurveCanvasRatioUndragged = 0.0f;
-// Fixed content budgets, independent of result state. At the default window the three curve
-// lines occupy 51/77/102px at 1x/1.5x/2x; their 54/81/108px quotas leave only line spacing.
-// Narrow wraps/partial notes scroll, and a D7 drag always takes priority over this quota.
-constexpr float kPoseViewCurveCanvasFloor = 40.0f;
-constexpr float kPoseViewCurveCompanionFloor = 32.0f;
-// The companion's line quota (2026-11-25: 3 -> 4 — the interpretive-pose opening line joined
-// the fixed stack beside the one-line dual-axis caliber fact; the legend's five entries stay
-// default-readable, the contract's AC4 default-readable rule, not below the fold. The quota
-// tracks the content: the same four wrapped lines at every UI tier, the quota case pins it).
-constexpr int kPoseViewCurveCompanionLines = 4;
-// The two analysis windows' title display spellings, the ONE source for every consumer of those
-// spellings: the windows' own Begin calls, the Raypath view window's in-place Pose button (the
-// constant plus the button's `###pose_open` addressing suffix), and the main window's Selection
-// header entry buttons (contract §16.3 — the header buttons and the windows must not be able to
-// drift apart in what they are called). The map button's narrow-column wrap form derives from the
-// constant mechanically (the LAST space becomes the line break — the unambiguous rule for the
-// only multi-space spelling); it never re-spells the words.
-constexpr const char* kRaypathViewWindowTitle = "Raypath view";
-constexpr const char* kPoseViewWindowTitle = "Pose & trace";
-// The information-layering fold groups (contract §16.1), one spelling per group — every
-// CollapsingHeader that opens one of these groups draws its constant, so no two hosts can
-// re-spell themselves apart (a56). The four answer hosts no longer share the generic
-// "Physics details" / "Calculation details" pair (four same-named pairs confused them with
-// each other); each host names its non-diagnostic evidence group and its dev-diagnostics
-// group instead. The evidence groups render in every state; of the diagnostics groups, the
-// Class/Point/Map diagnostics groups render only while LUMICE_ANALYZE_DEBUG_DETAILS is set
-// (env::AnalyzeDebugDetails) — the env gate sits BEFORE the CollapsingHeader call, so a closed
-// env submits neither header nor body, and the storage's old expansion state survives behind
-// the absent header for env-on to restore within the same session. The pose host's diagnostics
-// group renders in every state too: its deviation-grid toggle is a user-facing control, not a
-// dev diagnostic, so no env rides it. No flag carries `DefaultOpen`: a group is closed by
-// default, its expansion state lives in the host window's ImGui storage (session-sticky,
-// reset by restart — io.IniFilename is null, so nothing persists across processes), and each
-// window's storage is its own, so the windows' groups count independently without any
-// GuiState field.
-constexpr const char* kSurveyClassEvidenceLabel = "Class evidence";
-constexpr const char* kSurveyClassDiagnosticsLabel = "Class diagnostics";
-constexpr const char* kPointEvidenceLabel = "Point evidence";
-constexpr const char* kPointDiagnosticsLabel = "Point diagnostics";
-constexpr const char* kMapCaliberPremisesLabel = "Map quantity & premises";
-constexpr const char* kMapCaliberDiagnosticsLabel = "Map diagnostics";
-constexpr const char* kPosePerFaceEnergyLabel = "Per-face energy";
-constexpr const char* kPoseFactorsLabel = "Pose factors";
-constexpr const char* kPoseDiagnosticsLabel = "Pose diagnostics";
-constexpr const char* kMapLegendExplanationsLabel = "Legend explanations";
-// The split strips' thickness (the workspace dividers' 8 pt recipe, shared by the pose window's
-// two splitters).
-constexpr float kAnalyzeSplitterSize = 8.0f;
-// (The depth band's height rung kAnalyzeDepthBandMinHeightPt and its form-switch hysteresis
-// kAnalyzeDepthBandFormHysteresisPt retired with the band in 755.5.)
-
 // Display brightness baseline, mirroring lumice::kNormScale (core/color_util.hpp). The GUI needs
 // it because absolute exposure mode is computed client-side (mono_exposure_scale.hpp) rather than
 // read back from the server, and reproducing RenderConsumer::ExposureScale's absolute branch
@@ -356,41 +195,10 @@ constexpr float kDefaultCrystalZoom = 1.4f;
 // world coordinates while the camera position stays put.
 constexpr float kCameraTiltDeg = 15.0f;
 
-// Raypath analysis panel (analysis_panel.cpp, doc/raypath/raypath-analysis-panel.md). The CONE request
-// the panel sends is always the FULL cone below, split into kAnalysisConeRingCount equal rings;
-// the angular-radius slider then decides, at display time, how many of those rings the list sums
-// over — so dragging it never starts a run. Its default is the panel's opening radius and its
-// range is [one ring, the whole cone]. Engineering values, not rulings: a wider or finer cone is a
-// change to these three numbers and nothing else.
-constexpr float kAnalysisConeMaxRadiusDeg = 15.0f;
-// The ring count is the CLI's too (util/raypath_analysis_display.hpp): one number, so a CONE
-// request from either consumer is split the same way.
-constexpr int kAnalysisConeRingCount = lumice::kRaypathAnalysisConeRingCount;  // 0.5 degrees per ring
-constexpr float kAnalysisConeDefaultRadiusDeg = 2.0f;
-static_assert(kAnalysisConeRingCount >= 1 && kAnalysisConeRingCount <= LUMICE_MAX_RAYPATH_CONE_RINGS,
-              "the cone ring count must be a request the C API accepts (it rejects, not truncates)");
-static_assert(kAnalysisConeDefaultRadiusDeg > 0.0f && kAnalysisConeDefaultRadiusDeg <= kAnalysisConeMaxRadiusDeg,
-              "the default radius must lie inside the cone the request asks for");
-
-// The Analyze operation bar's Rays(M) slider track, in logical points: the width the bar's slot
-// budget reserves for the track proper (SliderWithInput lays the pair out inside it, the label
-// column on top of it). gui_test's operation-boundary case asserts the rendered track at this
-// value +-5 pt and the two-row template at the widths this demand produces, so a change here is
-// a re-calibration, not a tweak. It must stay far above the pair's 40 pt usable-track floor: at
-// ordinary bar widths the floor must never arm — it only catches widths the bar genuinely
-// cannot hold.
-constexpr float kAnalysisRayBudgetTrackPt = 120.0f;
-static_assert(kAnalysisRayBudgetTrackPt >= 100.0f, "the track stays well above the 40 pt usable-track floor");
-// The cone-centre marker's grab radius on the preview, in logical points around the projected
-// centre: inside it the cursor is a hand and a press drags the marker instead of orbiting the
-// camera. A feel value, not a ruling — there is no proxy to measure it by, so it is one number in
-// one place.
-constexpr float kAnalysisConeMarkerHitRadiusPt = 12.0f;
-
 // The roll drag's dead zone, in logical points around the actual render viewport's centre: inside
 // it the cursor's direction around the centre is not measured, so a press near the centre never
-// spins the view and crossing the centre can never read as a ~180 degree jump. A feel value like
-// the marker radius above — "big enough to rest a cursor on", chosen at 16 pt (one UI scale unit)
+// spins the view and crossing the centre can never read as a ~180 degree jump. A feel value
+// chosen at 16 pt (one UI scale unit)
 // and read through UiPx(); there is deliberately no settings surface for it.
 constexpr float kRollDragDeadZonePt = 16.0f;
 

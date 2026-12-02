@@ -2,6 +2,8 @@
 
 # 光路分析
 
+> **GUI v1 历史指南**：下文旧排版、自动类级概览与两个检视窗已退役，不是当前 GUI 操作要求。Analyze v2 保留 MC 发现、ROI 与 AnalysisList，通过单一 Inspect Path 入口进入共用游标的 Inspector。现役说明见 [v2 交互合同](../gui/analyze-interaction-contract.md) 与 [Inspector 模块](../gui/path-inspector.md)。CLI/旧 C API 不因本次 GUI 切换退役。
+
 「Raypath Analysis」窗口回答的问题是：「天空某个区域的光，是由哪些光路做出来的，各占多少」。
 与主预览不同，它不产出画面——点击 Analyze 会发起一轮**专用、不渲染**的运行，按完整光路给每条
 光线分组，并报告每一组占总能量的比例。

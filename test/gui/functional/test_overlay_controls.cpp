@@ -26,8 +26,8 @@
 //
 // Deliberately NOT here, with where each lives instead. Where the labels are PLACED around the sky
 // is unit-correctness/gui/test_overlay_labels.cpp; the overlay colours reaching the renderer is
-// composition-correctness/gui/test_document_roundtrip_chain.cpp; the View and Display groups above
-// this one are functional/test_view_display_controls.cpp.
+// composition-correctness/gui/test_document_roundtrip_chain.cpp. View and Display groups are
+// outside this suite; their former dedicated GUI suite is retired.
 //
 // One proposition is recorded rather than covered: that overlay labels are drawn on the preview
 // window's own draw list, and are therefore OCCLUDED by a modal rather than floating over it (P39).

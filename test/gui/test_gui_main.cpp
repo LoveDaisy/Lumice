@@ -26,8 +26,7 @@
 #include "gui/gl_common.h"
 
 #define IMGUI_DEFINE_MATH_OPERATORS
-#include "gui/analysis_panel.hpp"
-#include "gui/analyze_point_view.hpp"
+#include "gui/analyze_workspace.hpp"
 #include "gui/app.hpp"
 #include "gui/color_window.hpp"
 #include "gui/config_summary_test_hooks.hpp"
@@ -802,7 +801,7 @@ int main(int argc, char** argv) {
   // Initialize GUI state
   gui::g_state = gui::InitDefaultState();
 
-  if (!gui::g_preview.Init() || !gui::InitMapView()) {
+  if (!gui::g_preview.Init()) {
     fprintf(stderr, "Failed to initialize picture renderers\n");
     return 1;
   }
@@ -868,7 +867,6 @@ int main(int argc, char** argv) {
   // Register and queue all tests
   RegisterComponentTests(engine);
   RegisterInspectorTests(engine);
-  RegisterViewDisplayControlTests(engine);
   RegisterExportPreviewTests(engine);
   RegisterScreenshotExportOptionsTests(engine);
   RegisterPreviewPixelTests(engine);
@@ -895,7 +893,6 @@ int main(int argc, char** argv) {
   RegisterMarkerPanelTests(engine);
   RegisterLensBorderTests(engine);
   RegisterAngularDistCircleTests(engine);
-  RegisterAngularDistPickerTests(engine);
   RegisterViewDistCircleTests(engine);
   RegisterAnnotationLineTrackingTests(engine);
   RegisterAnnotationLineSeamTests(engine);
@@ -909,8 +906,7 @@ int main(int argc, char** argv) {
   RegisterPreviewAnimationTests(engine);
   RegisterCaptureHarnessTests(engine);
   RegisterSimE2eSmokeTests(engine);
-  RegisterRaypathAnalysisPanelTests(engine);
-  RegisterFrozenMapTests(engine);
+  RegisterAnalyzeWorkspaceV2Tests(engine);
   RegisterDefaultsPanelTests(engine);
   RegisterDefaultsPanelLayoutTests(engine);
   RegisterConfigSummaryWindowTests(engine);
@@ -1170,15 +1166,7 @@ int main(int argc, char** argv) {
     // The Summary window, mirrored from src/gui/main.cpp like the Colors window above; a no-op
     // while config_summary_window_open is false.
     gui::RenderConfigSummaryWindow(gui::g_state);
-    // The Raypath view window (contract §6), mirrored from src/gui/main.cpp like the Colors
-    // and Summary windows above — a floating window absent from this loop is zero-covered by
-    // every harness-side test. A no-op while analyze_raypath_view_open is false.
-    gui::RenderAnalyzeRaypathViewWindow(gui::g_state);
-    // The Pose & trace window (contract §7), the same mirroring rule one line above: absent
-    // from this loop its widgets are zero-covered. A no-op while analyze_pose_view_open is
-    // false. Both run before the status bar, whose query segment rides the same wait-feedback
-    // fields these windows' regions write.
-    gui::RenderAnalyzePoseViewWindow(gui::g_state);
+    gui::RenderAnalyzeInspectorWindow(gui::g_state);
     gui::RenderStatusBar(layout_width, layout_height);
     // Intentional deviation from plan (which suggested nullptr): the test
     // harness owns a real GLFW window (hidden in CI), so passing it yields
@@ -1365,8 +1353,7 @@ int main(int argc, char** argv) {
   // static g_server_poller dtor's worker-join hangs at process exit — gui_test runs every test,
   // prints the summary, then never returns.
   gui::JoinPendingStop();
-  gui::g_survey_executor.ShutdownAndJoin();  // same reason as the app's exit path: the worker
-                                             // joins before the engine-side cleanup below
+  gui::ResetAnalyzeWorkspace(false);
   gui::g_server_poller.Stop();
 
   ImGuiTestEngine_Stop(engine);

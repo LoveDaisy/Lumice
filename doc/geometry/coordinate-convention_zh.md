@@ -254,6 +254,8 @@ lat = asin(−c.y)       = asin(g_z)
 
 ### 9.7 光路 3D 轨道相机（GUI 内部）
 
+> 旧 v1 相机推导：下文 `analyze_point_view` 文件锚点已退役，不规定 v2 Inspector 相机。现役宿主/视图归属见 [path-inspector.md](../gui/path-inspector.md)。
+
 Analyze 工作区的光路 3D 视图（point inspector 的轨迹区）使用一个自己的小型正交轨道相机。
 本节钉住它的约定——以及由于这是第三台声明约定的 GUI 相机——它们共享的拖曳隐喻。
 

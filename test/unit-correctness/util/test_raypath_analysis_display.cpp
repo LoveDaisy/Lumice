@@ -6,16 +6,12 @@
 
 #include "util/raypath_analysis_display.hpp"
 
-// The single CSV / display-order implementation both the GUI's Export CSV and the CLI's `analyze`
-// print through (src/util/raypath_analysis_display.hpp). The expectations below are the SAME bytes
-// the GUI-side cases in test/unit-correctness/gui/test_analysis_panel_logic.cpp hold
-// BuildAnalysisResultsCsv to, on the same entries: that pair is the mechanical statement that
-// lifting the formatter out of the GUI changed nothing, and that the CLI — which calls this
-// function on entries it read itself — writes what the GUI would have exported.
+// Independent byte expectations for the shared GUI / CLI display projection and CSV
+// formatter. Workspace composition tests separately cover presenter lifetime and handoff.
 
 namespace {
 
-// Mirror of the GUI test's MakePayload: `n` single-crystal entries whose energies are NOT in
+// Synthetic `n` single-crystal entries whose energies are NOT in
 // descending order (the C API would deliver them sorted; the sort has to be proven here, not
 // assumed). Entry i: crystal 0, faces (i+1)-(i+2), energy given, count 100*(i+1), and with rings
 // all of the energy in ring (i mod ring_count).

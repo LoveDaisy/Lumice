@@ -72,22 +72,6 @@ inline bool HasEverShownPicture(RunIntent intent) {
   return intent != RunIntent::kNone;
 }
 
-// The panel's Analyze button. An analysis submits the document on the panels itself
-// (DoAnalyze builds the scene the way DoRun does and hands it to LUMICE_StartRaypathAnalysis), so
-// it needs no picture that MATCHES: a loaded .lmc that was never run and an edited (kModified)
-// document both analyse — the list describes the document as it was when Analyze was pressed
-// (AnalysisPictureNotice below says when the picture on screen is not of that document;
-// ComputeAnalysisListFreshness says when the document has since moved away from it). What it
-// does need, besides a backend with nothing in flight (the C API's mutual exclusion, surfaced as
-// a disabled button rather than as an error line after the click), is a document that has shown
-// a picture at least once: analysing a scene the user has never seen rendered reads as a request
-// out of nowhere, so a fresh / New / JSON-imported / blank-.lmc document waits for its first Run.
-// The Point region radio reads the same predicate, so the two cannot disagree on
-// what "no picture yet" means.
-inline bool CanStartAnalysis(bool has_server, GuiState::SimState state, bool analysis_in_progress, RunIntent intent) {
-  return has_server && !IsBackendBusy(state, analysis_in_progress) && HasEverShownPicture(intent);
-}
-
 // The top bar's Continue button (LUMICE_ContinueRender: trace more rays into the picture on
 // screen instead of starting over). Why it cannot run now, as the first reason that applies, or
 // kNone. One function answers both "enabled?" (CanContinue) and "why not?" (the tooltip), so the
@@ -153,73 +137,6 @@ inline const char* ContinueBlockerTooltip(ContinueBlocker blocker) {
              "Press Run to start over with the new configuration, or Revert the changes.";
   }
   return nullptr;
-}
-
-// The panel's notice that the picture on screen is not of the document on the panels — the text
-// to show, or nullptr when there is nothing to say. Two cases and they cannot both hold: an
-// intent of kNone (fresh / New / a JSON import / an .lmc with no baked picture) means no picture
-// of this document was ever made, and it reconciles to kIdle, which dirty never lifts to
-// kModified; kModified means there is a picture, of the configuration before the edit. A notice,
-// not a refusal — though the kNone case is now also the one CanStartAnalysis refuses
-// (HasEverShownPicture), so that line is read beside a disabled button. It says nothing about the
-// LIST — whether the list still describes the document is a different question, answered by
-// ComputeAnalysisListFreshness below from a comparison this function does not have.
-inline const char* AnalysisPictureNotice(RunIntent intent, GuiState::SimState state) {
-  if (intent == RunIntent::kNone) {
-    return "No rendered image for this document yet \xe2\x80\x94 press Run once before analysing.";
-  }
-  if (IsModified(state)) {
-    return "Image is from a previous configuration.";
-  }
-  return nullptr;
-}
-
-// The list freshness enum lives in gui_state.hpp beside the AnalysisFreshness struct it is a
-// member of (the field holds it by value, and the reverse include would cycle).
-
-// Whether the analysis list on show still describes the document on the panels. The enum's three
-// values are documented at the definition; the comparison's callers compute both inputs —
-// `has_result` = analysis_result.payload != nullptr, `scene_still_matches` =
-// analysis_result.analyzed_scene && analyzed_scene->Matches(state) — so this stays a function of
-// two bools a test can enumerate, like everything else in this file.
-inline AnalysisListFreshness ComputeAnalysisListFreshness(bool has_result, bool scene_still_matches) {
-  if (!has_result) {
-    return AnalysisListFreshness::kNone;
-  }
-  return scene_still_matches ? AnalysisListFreshness::kFresh : AnalysisListFreshness::kStale;
-}
-
-// Two unit directions with a dot product at or above this are "the same centre" for the moved-
-// since-the-result fact: 1e-6 in the dot is ~0.08 degrees, an order of magnitude past the float
-// noise of one LUMICE_UnprojectPixel round trip and far under anything a drag produces.
-constexpr float kConeCenterSameDirDot = 1.0f - 1e-6f;
-
-// The drift comparison's pure core: the dot-product test the GuiState adapter
-// (ConeCenterDriftedFromResult, analysis_panel.cpp) and the aggregate below share. The roi /
-// validity guards stay at the adapters — here the two directions are taken at face value.
-inline bool ConeCenterDirDrifted(const float live_center[3], const float analyzed_center[3]) {
-  const float dot =
-      live_center[0] * analyzed_center[0] + live_center[1] * analyzed_center[1] + live_center[2] * analyzed_center[2];
-  return dot < kConeCenterSameDirDot;
-}
-
-// The analysis staleness facts, derived as one value: the three
-// facts the fixed faces state about the result on show — the cone centre's drift, the list's
-// freshness, the picture notice — computed together so no face re-derives its own. The GuiState
-// →scalar mapping is AnalysisFreshnessFor's (analysis_panel.cpp), the ONE adapter the per-frame
-// derivation and ConeCenterDriftedFromResult's legacy tests share; this function is the pure
-// core a unit test can enumerate. Each fact reuses the predicate that has always owned it —
-// ConeCenterDirDrifted above, ComputeAnalysisListFreshness and AnalysisPictureNotice.
-inline AnalysisFreshness ComputeAnalysisFreshness(bool has_result, bool result_is_cone_roi, bool cone_center_valid,
-                                                  const float* live_center, const float* analyzed_center,
-                                                  bool scene_still_matches, RunIntent intent,
-                                                  GuiState::SimState state) {
-  AnalysisFreshness facts;
-  facts.cone_center_drifted =
-      has_result && result_is_cone_roi && cone_center_valid && ConeCenterDirDrifted(live_center, analyzed_center);
-  facts.list = ComputeAnalysisListFreshness(has_result, scene_still_matches);
-  facts.picture_notice = AnalysisPictureNotice(intent, state);
-  return facts;
 }
 
 }  // namespace lumice::gui

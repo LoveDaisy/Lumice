@@ -119,6 +119,7 @@ ScenePtr BuildScene(const GuiState& state, SceneIntent intent, FilterOverflowInf
 // (LUMICE_RaypathChainSegment::crystal_id) and needs the pool slot it came from. Injective by
 // construction (each value is the map's size at insertion), so the reverse lookup is unique.
 std::map<int, int> ComputeCrystalPoolToCoreIdMap(const GuiState& state);
+std::map<int, int> ComputeCrystalPoolToCoreIdMap(const std::vector<Layer>& layers);
 
 // Format a human-readable locator ("filter \"NAME\", Layer L / Entry E", or just
 // "Layer L / Entry E" when the filter is unnamed) from a FilterOverflowInfo, using 1-based
@@ -323,8 +324,7 @@ bool ExportPreviewPng(const std::filesystem::path& path, PreviewRenderer& render
 // Export configuration as JSON (CLI-compatible format)
 bool ExportConfigJson(const std::filesystem::path& path, const std::string& json_str);
 
-// Export the analysis panel's result list as CSV. The text is built by BuildAnalysisResultsCsv
-// (analysis_panel.hpp) — this only puts it on disk, the same two-step shape as ExportConfigJson.
+// Write the presenter's frozen AnalysisList CSV; this function owns only the disk write.
 [[nodiscard]] bool ExportAnalysisResultsCsv(const std::filesystem::path& path, const std::string& csv);
 
 // Write the diagnostics report JSON to `path`. Same on-disk contract as

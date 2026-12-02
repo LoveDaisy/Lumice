@@ -62,15 +62,9 @@ int UiPxI(int logical_px);
 // so the two behave identically there. Every later call at an unchanged scale returns
 // `first_use_cond` as intended.
 //
-// Exhaustive audit of every SetNextWindowSize()/SetNextWindowSizeConstraints() call in src/gui/
-// (`grep -rn "SetNextWindowSize" src/gui/*.cpp`, cross-checked against every
-// BeginPopupModal/ImGui::Begin() call so a window with no explicit size call is not missed
-// either). Four windows use this function: defaults_panel.cpp,
-// analysis_panel.cpp, color_window.cpp, analyze_map_view.cpp (the Raypath view) — all four are
-// non-modal-in-effect floating windows whose
-// ImGui-tracked size is set only on the appearing/first-use frame and can otherwise stay open
-// indefinitely. Every remaining SetNextWindow* call in src/gui/ is exempt, for one of two
-// independently-immune mechanisms, neither of which this function is needed for:
+// Floating windows such as Settings and Colors use this helper when their ImGui-tracked size
+// would otherwise remain at the old scale after the appearing/first-use frame. Other callers
+// can derive live geometry through the mechanisms below; this is not an exhaustive window audit:
 //   - ImGuiWindowFlags_AlwaysAutoResize with no explicit width/height passed via SetNextWindowSize
 //     (or with height passed as 0, which ImGui never treats as "set by API" — see imgui.cpp's
 //     window_size_*_set_by_api): the window's SizeFull is recomputed from its own content's ideal
@@ -89,11 +83,7 @@ int UiPxI(int logical_px);
 //     (secondary_window_sizing.hpp's HeightFollowsContentState). edit_modals.cpp's "Edit Entry"
 //     modal has the same two mechanisms and also calls this function — not for its cond, but to
 //     learn that the scale changed, which sends a height the user dragged back to following the
-//     content (its measurement is at the old scale). analyze_map_view.cpp's Raypath view window
-//     (the fourth user of WindowResizeCondForScale) is also covered by this mechanism: its
-//     SetNextWindowSizeConstraints(min 480x360, FLT_MAX) re-derives the floor from UiPx() every
-//     frame and clamps at every Begin, which is what makes the contract's narrowest face the
-//     user's reachable boundary rather than a test-only size.
+//     content (its measurement is at the old scale).
 //   - The five fixed chrome panels (TopBar/LeftPanel/RightPanel/PreviewPanel/StatusBar/LogPanel,
 //     app_panels.cpp via the local SetNextPanelGeometry helper) call SetNextWindowSize with no
 //     Cond argument at all, which ImGui treats as Always — and they do so unconditionally on every

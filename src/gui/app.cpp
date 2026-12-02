@@ -18,7 +18,7 @@
 #include <thread>
 #include <vector>
 
-#include "gui/analysis_panel.hpp"
+#include "gui/analyze_workspace.hpp"
 #include "gui/aspect_ratio_rules.hpp"
 #include "gui/diagnostics_platform.hpp"
 #include "gui/diagnostics_report.hpp"
@@ -37,6 +37,11 @@
 #include "util/result_frame.hpp"
 
 namespace lumice::gui {
+
+LUMICE_AnnotationView PreviewAnnotationView(const GuiState& state, int width, int height) {
+  return BuildAnnotationView(MakeAnnotationViewKey(AnnotationViewInputFor(state, state.renderer), width, height));
+}
+
 
 using SimState = GuiState::SimState;
 
@@ -68,7 +73,7 @@ void SetUiScaleMultiplierImmediate(float multiplier) {
 }
 PreviewViewport g_preview_vp;
 PanoramaViewport g_panorama_vp;
-SurveyExecutor g_survey_executor;
+
 BgColorPickState g_bg_pick;
 
 // Async Stop plumbing (blueprint §5/§8, 1.6). DoStop offloads the blocking teardown sequence
@@ -1891,15 +1896,6 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // would otherwise survive into the next document, with the next click adding a ring to a list
   // the user never aimed at.
   state.angular_dist_picker.armed = false;
-  // A main-picture press names the old interaction, even if a baked Open or Revert keeps a
-  // picture continuously present. Stop its writes without making the held press reusable.
-  using PressOwner = GuiState::AnalyzeWorkspaceSession::PanoramaPressOwner;
-  if (state.workspace.panorama_press_owner != PressOwner::kNone) {
-    state.workspace.panorama_press_owner = PressOwner::kCancelled;
-  }
-  if (state.workspace.map_press_owner != PressOwner::kNone) {
-    state.workspace.map_press_owner = PressOwner::kCancelled;
-  }
   // And the duplicate flash, for the same reason: it names an entry of the document these reasons
   // replace or restore (Revert included — ApplyTo above restores fields, it does not touch session
   // state), so a fade armed by the previous document must not light a card of the new one.
@@ -2104,46 +2100,12 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // The payload Save reads goes with it: it belonged to the previous document's picture, and
   // whatever this document shows next either came from a file (mirrored above, no payload) or
   // will come from a fresh upload that retains its own.
-  // The analysis tool's state is about the scene that was on screen: its picked centre, its
-  // selection and its list mean nothing for another document. Revert keeps all of it: the scene
-  // is the same one.
+  ResetAnalyzeWorkspace(reason == FrontendResetReason::kRevert);
   if (reason != FrontendResetReason::kRevert) {
-    // The executor's frozen scene binding goes with the document: the worker destroys it on its
-    // own thread — never under a query, because any in-flight one is cancelled first and its
-    // outcome dies with the intent the reset below clears.
-    g_survey_executor.ReleaseScene();
     state.analysis = GuiState::RaypathAnalysisSession{};
-    // The list's search text has this struct's lifetime but is not a member of it (an ImGui type
-    // cannot enter gui_state.hpp), so the whole-struct reset above does not reach it.
-    ClearAnalysisSearchFilter();
     state.analysis_result = GuiState::AnalysisResultView{};
     state.analysis_run_in_progress = false;
-    // And the poller's carried copy, or the cleared view would adopt it back next frame.
     g_server_poller.InvalidateAnalysisResult();
-  } else {
-    // Revert keeps the analysis state (the committed scene is the same one), so the frozen
-    // binding stays with the kept selection and result; only an OUTSTANDING query is withdrawn
-    // — R6's Revert row, now per face (the executor's slots split). The withdrawal carries the
-    // same latch the cancel button sets (the engine answers a cancel with a partial-but-OK
-    // document, and the gate must drop it), but each face latches only when THAT face has
-    // something out (computing or queued): latching a face whose answer already arrived would
-    // turn an intact, adopted result into a false "cancelled".
-    if (g_survey_executor.QueryOutstanding(QueryFace::kSurvey)) {
-      g_survey_executor.CancelInFlight(QueryFace::kSurvey);
-      state.analysis.survey.cancelled_for_key = true;
-    }
-    if (g_survey_executor.QueryOutstanding(QueryFace::kMap)) {
-      g_survey_executor.CancelInFlight(QueryFace::kMap);
-      state.analysis.map.cancelled_for_key = true;
-    }
-    if (g_survey_executor.QueryOutstanding(QueryFace::kPoint)) {
-      g_survey_executor.CancelInFlight(QueryFace::kPoint);
-      state.analysis.point.cancelled_for_key = true;
-    }
-    if (g_survey_executor.QueryOutstanding(QueryFace::kRay)) {
-      g_survey_executor.CancelInFlight(QueryFace::kRay);
-      state.analysis.trace.cancelled_for_key = true;
-    }
   }
 
   // crystal_mesh_hash reset — as-built: only DoNew clears it (Open branches don't touch it;
@@ -3051,44 +3013,15 @@ bool DoAnalyze() {
   // the In frame mode whose assembly read the preview's frame retired with the free-camera
   // main view (the interaction contract §5.3's removal record; the CLI/C API contract and the
   // engine behind it are untouched).
-  const LUMICE_RaypathAnalysisRequest req = BuildAnalysisRequest(g_state);
+  g_state.analysis.list.SeedBudget(g_state.sim.ray_num_millions, g_state.sim.infinite);
+  const LUMICE_RaypathAnalysisRequest req = g_state.analysis.list.BuildRequest();
   const LUMICE_ErrorCode err = LUMICE_StartRaypathAnalysis(g_server, scene.get(), &req);
   if (err != LUMICE_OK) {
     GUI_LOG_WARNING("[GUI] DoAnalyze: LUMICE_StartRaypathAnalysis failed with error code {} (roi_mode={})",
                     static_cast<int>(err), req.roi_mode);
     return false;
   }
-  // Intent + an empty view: the previous result must not sit under this run's list, and the
-  // held generation stays as it was — the run's first snapshot carries a larger one (the
-  // counter only grows), so the first result is adopted without any reset of the cursor.
-  g_state.analysis.started = true;
-  // The region is accepted: a centre still marked "default" becomes this analysis's direction,
-  // and nothing but the user moves it from here — no layout change or camera orbit re-places an
-  // effective ROI (the sky-direction contract).
-  g_state.analysis.cone_center_is_default = false;
-  g_state.analysis.selected_entry.reset();
-  // The survey query's bookkeeping dies with the selection it was issued for (R6's re-Analyze
-  // row: cancel what is out, void the old generation's attribution — a late result of the old
-  // generation fails the gate because the intent no longer exists — and drop the adopted
-  // outcome with the cleared selection). The executor's frozen scene is replaced below, so no
-  // new query can bind to the old one either.
-  g_state.analysis.survey = SurveyQuerySession{};
-  // The sun the scene being frozen carries (BuildCommitSceneOrWarn just read it from this same
-  // state): the map window geometry's anchor of last resort — same source as the binding. The
-  // crystal configs ride along for the same reason: the point inspector's 3D mesh is the
-  // geometry the trace ran against, not the live document's.
-  g_state.analysis.frozen_sun_valid = true;
-  g_state.analysis.frozen_sun_altitude = g_state.sun.altitude;
-  g_state.analysis.frozen_sun_diameter_deg = g_state.sun.diameter;
-  g_state.analysis.frozen_crystals = g_state.crystals;
-  g_survey_executor.SetScene(std::move(scene));
-  // What this run was asked about, for the "centre has moved" hint: the request's own copy, so
-  // it is the value the server received and not a re-read of the session field.
-  std::copy(req.cone_center, req.cone_center + 3, g_state.analysis.analyzed_cone_center_dir);
-  g_state.analysis_result = GuiState::AnalysisResultView{};
-  // The scene this run describes: the same g_state BuildCommitSceneOrWarn just read, nothing
-  // having written it in between. The panel compares the live document against it each frame.
-  g_state.analysis_result.analyzed_scene = GuiState::AnalysisSceneIdentity::From(g_state);
+  CaptureAnalysisScene(g_state, req);
   // The poller's snapshot still carries the previous result forward, and with the view just
   // cleared (held generation 0) the next SyncFromPoller would adopt it as new. Drop it there too.
   g_server_poller.InvalidateAnalysisResult();
@@ -3553,7 +3486,8 @@ void SyncFromPoller() {
   // runs — the picture is still the render's, and sim_state says so.
   {
     const bool prev_in_progress = g_state.analysis_run_in_progress;
-    g_state.analysis_run_in_progress = DeriveAnalysisInProgress(g_state.analysis.started, snap.get());
+    g_state.analysis_run_in_progress = presenter::AnalysisListInProgress(
+        g_state.analysis.started, snap && snap->valid ? std::optional<int>{ snap->lifecycle } : std::nullopt);
     if (snap && snap->valid) {
       g_state.server_session_is_analysis = snap->session_kind == LUMICE_SESSION_ANALYSIS;
     }
@@ -3564,11 +3498,9 @@ void SyncFromPoller() {
     // result already on show is what every poll after the last snapshot carries).
     // The poller's payload names the result; its entries are read here, on this thread, under
     // the panel's symmetry — in the same frame as the adoption, so the list is never a frame late.
-    if (snap && AdoptAnalysisPayloadIfNew(g_state, snap->analysis)) {
-      RefreshAnalysisEntries(g_state, g_server);
-      GUI_LOG_VERBOSE("[GUI] SyncFromPoller: analysis result adopted ({} entries, gen={})",
-                      g_state.analysis_result.payload->entries.size(),
-                      g_state.analysis_result.payload->snapshot_generation);
+    if (snap && AdoptAnalysisSnapshot(g_state, snap->analysis)) {
+      g_state.analysis.list.RefreshEntries(g_server);
+      GUI_LOG_VERBOSE("[GUI] SyncFromPoller: analysis result adopted");
     }
   }
 

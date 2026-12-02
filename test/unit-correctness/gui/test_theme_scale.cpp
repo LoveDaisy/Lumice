@@ -349,7 +349,7 @@ TEST(WindowResizeEvents, NoOpWithoutCallbacksCannotExemptManualInputEvenBeforeSe
   EXPECT_TRUE(events.FinishEventPoll());
 }
 
-// WindowResizeCondForScale — the shared rule behind defaults_panel.cpp/analysis_panel.cpp/
+// WindowResizeCondForScale — the shared rule behind defaults_panel.cpp/analyze_workspace.cpp/
 // color_window.cpp re-applying SetNextWindowSize on a scale change even though the window is
 // already open (the regression a Major code-review finding caught: fixed only in defaults_panel,
 // leaving the other two panels pinned at their old pixel size while their UiPx()-derived content

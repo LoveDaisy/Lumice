@@ -476,8 +476,8 @@ TEST(VisibleMaskGuiParity, FrontClipEmptiesTheGlobeOnBothSides) {
 //   (azimuth AND elevation AND roll), the same rotation every other lens consumes. GUI keeps a
 //   FIXED all-sky texture, because every pose transform on that side is the front end's job (the
 //   preview shader resamples the texture; `needs_view_transform = false` for this lens, and
-//   RenderPreviewPanel pins the pose of every full-sky lens to zero every frame — asserted in
-//   test/gui/functional/test_view_display_controls.cpp).
+//   RenderPreviewPanel pins the pose of every full-sky lens to zero every frame; that panel
+//   behavior is not asserted by this pure parity suite).
 //
 // Which is why they can differ without either being wrong: the GUI never renders this lens at a
 // non-zero pose at all, so the configurations where the two answers differ are configurations the

@@ -210,9 +210,9 @@ Render Preview 上的辅助线，以一张表格呈现——每条辅助线回�
 
 ![Render Preview 渲染示例](../figs/gui_screenshot_example_04.jpg)
 
-**Raypath view** 地图与这里共用一份相机：任一图的拖动/滚轮都影响两图。
-选类计算一次全天空图，观察只重投影冻结原格；**Cancel/Retry** 控制该全天空请求，天空点用 **Alt/Option＋单击**，原分辨率与 partial 在报告中读取。
-详见[光路分析手册](../user-manual/06-raypath-analysis_zh.md#7-光路视图类参考图)。
+Analyze v2 在 MC 主图上发现光路、选择 ROI。AnalysisList 选中光路后，经 **Inspect Path** 打开共用游标的
+独立 Inspector。旧类级地图窗及其耦合相机已退役；见[现役交互边界](analyze-interaction-contract.md)
+与 [Inspector 模块](path-inspector.md)。
 
 ## Popup Editor（编辑弹窗）
 

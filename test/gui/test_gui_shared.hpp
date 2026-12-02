@@ -720,7 +720,6 @@ struct ScopedPopups {
 
 // ========== Register function declarations ==========
 
-void RegisterViewDisplayControlTests(ImGuiTestEngine* engine);
 void RegisterExportPreviewTests(ImGuiTestEngine* engine);
 void RegisterScreenshotExportOptionsTests(ImGuiTestEngine* engine);
 void RegisterPreviewPixelTests(ImGuiTestEngine* engine);
@@ -747,7 +746,6 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine);
 void RegisterMarkerPanelTests(ImGuiTestEngine* engine);
 void RegisterLensBorderTests(ImGuiTestEngine* engine);
 void RegisterAngularDistCircleTests(ImGuiTestEngine* engine);
-void RegisterAngularDistPickerTests(ImGuiTestEngine* engine);
 void RegisterViewDistCircleTests(ImGuiTestEngine* engine);
 void RegisterAnnotationLineTrackingTests(ImGuiTestEngine* engine);
 void RegisterAnnotationLineSeamTests(ImGuiTestEngine* engine);
@@ -761,8 +759,7 @@ void RegisterStatusBarTests(ImGuiTestEngine* engine);
 void RegisterPreviewAnimationTests(ImGuiTestEngine* engine);
 void RegisterCaptureHarnessTests(ImGuiTestEngine* engine);
 void RegisterSimE2eSmokeTests(ImGuiTestEngine* engine);
-void RegisterRaypathAnalysisPanelTests(ImGuiTestEngine* engine);
-void RegisterFrozenMapTests(ImGuiTestEngine* engine);
+void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine);
 void RegisterLensProjectionTests(ImGuiTestEngine* engine);
 void RegisterModalLayoutTests(ImGuiTestEngine* engine);
 void RegisterDefaultsPanelTests(ImGuiTestEngine* engine);

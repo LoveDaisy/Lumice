@@ -18,7 +18,6 @@ add_executable(gui_test
     functional/test_filter_editor.cpp
     functional/test_gui_face_number_overlay.cpp
     functional/test_angular_dist_circles.cpp
-    functional/test_angular_dist_picker.cpp
     functional/test_view_dist_circles.cpp
     functional/test_annotation_line_tracking.cpp
     functional/test_annotation_line_seam.cpp
@@ -50,10 +49,8 @@ add_executable(gui_test
     # The 814 acceptance leg's opt-in full-size-archive display witness (env-gated; registers as
     # nothing in the suite's normal runs — see the TU's header comment).
     functional/test_full_archive_acceptance.cpp
-    functional/test_view_display_controls.cpp
     functional/test_gui_sim_smoke.cpp
-    functional/test_raypath_analysis_panel.cpp
-    functional/test_frozen_map_view.cpp
+    functional/test_analyze_workspace_v2.cpp
     functional/test_config_summary_window.cpp
     functional/test_fixed_dt_clock_contract.cpp
     visual/test_preview_pixels.cpp
@@ -75,13 +72,7 @@ add_executable(gui_test
     ${IMGUI_TE_DIR}/imgui_te_ui.cpp
     ${IMGUI_TE_DIR}/imgui_te_perftool.cpp
     ${IMGUI_TE_DIR}/imgui_capture_tool.cpp
-    # Same reason LumiceGUI compiles util/env_knobs.cpp into itself (see
-    # src/gui/CMakeLists.txt): this target links `lumice` only — no foundation objects —
-    # so the GUI TUs' env::AnalyzeDebugDetails() consumption has to be satisfied by an
-    # object on this target's own link line in the shared flavor. gui_unit_test, the
-    # third lumice_gui_obj consumer, must NOT grow this file: it links
-    # lumice_foundation_obj by name, and a second copy would be a duplicate definition.
-    ${PROJ_SRC_DIR}/util/env_knobs.cpp)
+)
 
 # ${PROJ_TEST_DIR} (the test/ root) is on the list so gui_test can reach the target-agnostic
 # helpers under test/support/ by their "support/..." path — the same spelling gui_unit_test uses,

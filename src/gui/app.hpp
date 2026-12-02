@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "gui/analyze_survey.hpp"
+#include "gui/analyze_workspace.hpp"
 #include "gui/annotation_anchors.hpp"
 #include "gui/crystal_preview.hpp"
 #include "gui/crystal_renderer.hpp"
@@ -19,6 +19,7 @@
 #include "gui/gui_state.hpp"
 #include "gui/log_sink.hpp"
 #include "gui/overlay_labels.hpp"
+#include "gui/preview_coordinates.hpp"
 #include "gui/preview_renderer.hpp"
 #include "gui/screenshot_export_options.hpp"
 #include "gui/server_poller.hpp"
@@ -144,7 +145,7 @@ extern LUMICE_Server* g_server;
 extern ServerPoller g_server_poller;
 extern PreviewViewport g_preview_vp;
 extern PanoramaViewport g_panorama_vp;
-extern SurveyExecutor g_survey_executor;
+
 extern BgColorPickState g_bg_pick;
 
 // Cancels the preview's in-flight roll press, if one is running. Called by ResetFrontendState
@@ -600,7 +601,7 @@ bool DocumentContinuable(const GuiState& state);
 // and the log line are raised here (with DoRun's `user_initiated` reopen rule), and the caller
 // submits nothing. Exposed so the composition layer can pin that the two callers share it.
 ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated);
-// Start a raypath analysis run on the document on the panels (doc/raypath/raypath-analysis-panel.md),
+// Start an MC discovery run on the document (doc/gui/analyze-interaction-contract.md),
 // with the ROI GuiState::analysis describes: the scene BuildCommitSceneOrWarn builds — the same
 // one DoRun would commit — is handed to LUMICE_StartRaypathAnalysis, so no Run has to precede
 // it and an edited document analyses as edited. Same poller, same lifecycle as a render run;
@@ -608,8 +609,8 @@ ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated);
 // render's intent, committed_epoch and last_committed_state are untouched, so sim_state and the
 // picture on screen stay what they were (ReconcileSimState keys on the GUI's own epoch, which
 // only DoRun advances; the server's epoch moving under the analysis does not reach it). Returns
-// whether the server accepted the request; the caller has already gated on CanStartAnalysis, so
-// a refusal here is logged as the surprise it is rather than shown as a modal.
+// whether the server accepted the request. The v2 discovery controls gate backend busy state
+// and Point-cone validity, not the presence of a rendered image; a server refusal is logged.
 bool DoAnalyze();
 void DoRevert();
 // The Display panel's Load Bg flow, and the defaults panel's bg_path cell (deferred). Returns
@@ -867,7 +868,7 @@ std::string FormatQueryActiveSegment(bool queries_outstanding);
 // their display state — see 345.4 read/write split contract).
 void ToggleCompositePreview(GuiState& state);
 
-// The frame's main-area panels — the Render-mode trio, or the Analyze workspace's four columns,
+// The frame's main-area panels — the Render-mode trio, or the Analyze workspace's discovery panels,
 // by GuiState::workspace. ONE implementation for the app's frame loop (main.cpp) and the gui_test
 // harness's frame loop (test_gui_main.cpp) alike: the panel sequence used to live as two copies,
 // and the workspace branch is exactly the kind of change a second copy silently never sees.
@@ -949,7 +950,7 @@ void RenderTopBar(float window_width);
 void RenderLeftPanel(float window_height);
 void RenderRightPanel(GLFWwindow* window, float window_width, float window_height);
 void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_height);
-// The Analyze workspace's four-column shell (analyze_workspace.cpp): the frame's layout when
+// The Analyze workspace's discovery shell (analyze_workspace.cpp): the frame's layout when
 // GuiState::workspace says Analyze, drawn instead of the three Render-mode panels. Same scene
 // document, same editors — a different arrangement of them. Called only through
 // RenderWorkspacePanels.

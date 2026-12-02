@@ -362,6 +362,8 @@ azimuth, and differ with a vertical component under elevation or roll.
 
 ### 9.8 Raypath 3D Orbit Camera (GUI-internal)
 
+> Historical v1 camera derivation. The `analyze_point_view` file anchors below are retired; they do not specify the v2 Inspector camera. Current host/view ownership is in [path-inspector.md](../gui/path-inspector.md).
+
 The Analyze workspace's raypath 3D view (the point inspector's trace region)
 uses a small orthographic orbit camera of its own. This section pins its
 convention, and — because this is the third GUI camera to state one — the drag

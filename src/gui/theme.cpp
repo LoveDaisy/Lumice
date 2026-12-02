@@ -33,8 +33,8 @@ float g_layout_scale = 1.0f;
 // codepoints — the en/em dashes, the curly quotes, the single angle quotes U+2039/U+203A, the
 // bullet and the ellipsis among them — so a block-wide range lands the glyphs the panels use
 // instead of the "?" fallback they drew until now. The Arrows block (U+2190-U+21FF) is NOT
-// added: that same cmap has none of it, so U+2192 would still rasterise to nothing, which is why
-// the analysis list draws its chain joiner with an icon (JoinerForDisplay, analysis_panel.cpp).
+// added: that same cmap has none of it, so U+2192 would still rasterise to nothing. Use a
+// supported glyph or icon instead of assuming that Unicode arrows are available.
 constexpr ImWchar kGeneralPunctuationRange[] = { 0x2000, 0x206F, 0 };
 
 // The body font's glyph ranges. ImGui reads the array lazily, at io.Fonts->Build() — after

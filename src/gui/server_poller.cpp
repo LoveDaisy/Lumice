@@ -554,16 +554,13 @@ void ServerPoller::PollOnce() {
   // reduction is a read parameter, and a display-time choice the poller does not hold), so the
   // payload published here carries none. The symmetry passed to the Info call is irrelevant to
   // every field read below (only entry_count depends on it, and it is not read).
-  std::shared_ptr<const AnalysisPayload> new_analysis;
+  std::shared_ptr<const presenter::AnalysisListPayload> new_analysis;
   {
     LUMICE_RaypathAnalysisInfo info{};
     if (LUMICE_FrameGetRaypathAnalysisInfo(frame.get(), 0, &info) == LUMICE_OK && info.present != 0 &&
         info.snapshot_generation != last_analysis_generation_) {
-      auto payload = std::make_shared<AnalysisPayload>();
-      payload->snapshot_generation = info.snapshot_generation;
-      payload->roi_mode = info.roi_mode;
-      payload->cone_ring_count = info.cone_ring_count;
-      payload->cone_radius_rad = info.cone_radius_rad;
+      auto payload = std::make_shared<presenter::AnalysisListPayload>();
+      payload->info = info;
       last_analysis_generation_ = info.snapshot_generation;
       new_analysis = std::move(payload);
       GUI_LOG_VERBOSE("[Poller] analysis result: roi_mode={}, gen={}", info.roi_mode, info.snapshot_generation);

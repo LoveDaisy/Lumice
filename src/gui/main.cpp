@@ -16,9 +16,7 @@
 #include <string_view>
 #include <thread>
 
-#include "gui/analysis_panel.hpp"
-#include "gui/analyze_map_view.hpp"
-#include "gui/analyze_point_view.hpp"
+#include "gui/analyze_workspace.hpp"
 #include "gui/app.hpp"
 #include "gui/color_window.hpp"
 #include "gui/config_summary_window.hpp"
@@ -44,7 +42,6 @@
 #if defined(LUMICE_ENGINE_DELAY_LOADED)
 #include "launcher/win_engine_loader.h"
 #endif
-#include "util/env_knobs.hpp"  // LUMICE_ANALYZE_DEBUG_DETAILS — the Analyze diagnostics knob
 #include "util/path_utils.hpp"
 
 namespace gui = lumice::gui;
@@ -353,19 +350,8 @@ int main(int argc, char** argv) {
     gui::g_state.core_log_level = static_cast<int>(core_level);
   }
 
-  // LUMICE_ANALYZE_DEBUG_DETAILS (doc/env-var-policy.md §2 A-class): the Analyze GUI's four
-  // diagnostics fold groups render only while this is set. The knob's value is re-read every
-  // render by the gate sites (env_knobs.hpp explains why this one logs nothing there); this
-  // startup line is the once-only enable record, issued on the GUI logger lane so it reaches
-  // the panel ring buffer, the console and the file sink a GUI user actually greps — and it
-  // fires here, after the sinks exist and whether or not an Analyze window is ever opened.
-  // The level parse above ran first, so this INFO respects the level the user asked for.
-  if (lumice::env::AnalyzeDebugDetails()) {
-    GUI_LOG_INFO("[GUI] env override: LUMICE_ANALYZE_DEBUG_DETAILS=1 (Analyze diagnostics groups visible)");
-  }
-
   // Compile display programs at GL startup, never on an observation/adoption frame.
-  if (!gui::g_preview.Init() || !gui::InitMapView()) {
+  if (!gui::g_preview.Init()) {
     GUI_LOG_ERROR("Failed to initialize picture renderers");
     return 1;
   }
@@ -507,15 +493,7 @@ int main(int argc, char** argv) {
     gui::RenderLogPanel(layout_width, layout_height);
     gui::RenderColorWindow(gui::g_state, gui::g_server);
     gui::RenderConfigSummaryWindow(gui::g_state);
-    // The Raypath view floating window (contract §6): mirrored in test_gui_main.cpp the same
-    // frame — a floating window committed in one frame loop but not the other leaves its
-    // ImGui-level widgets zero-covered by that side's tests. Before the status bar: the
-    // window's map face writes the wait-feedback texts the status bar's query segment reads.
-    gui::RenderAnalyzeRaypathViewWindow(gui::g_state);
-    // The Pose & trace floating window (contract §7), the same mirroring rule one line below
-    // its sibling: its footer writes the fiber wait-feedback field on the Render frames
-    // it is the sole render site for. A no-op while analyze_pose_view_open is false.
-    gui::RenderAnalyzePoseViewWindow(gui::g_state);
+    gui::RenderAnalyzeInspectorWindow(gui::g_state);
     gui::RenderStatusBar(layout_width, layout_height);
     gui::RenderEditModals(gui::g_state, window);
     gui::RenderSpectrumModal(gui::g_state);
@@ -593,14 +571,12 @@ int main(int argc, char** argv) {
   }
 
   // Cleanup
-  gui::JoinPendingCalibration();             // R1: a calibration still running (quit within its first ~200ms)
-  gui::JoinPendingStop();                    // R1: drain any in-flight async Stop before tearing down the server
-  gui::g_survey_executor.ShutdownAndJoin();  // the worker destroys its scene binding before the
-                                             // engine-side global cleanup below
-  gui::g_server_poller.Stop();               // Stop poller before destroying server
+  gui::JoinPendingCalibration();  // R1: a calibration still running (quit within its first ~200ms)
+  gui::JoinPendingStop();         // R1: drain any in-flight async Stop before tearing down the server
+  gui::ResetAnalyzeWorkspace(false);
+  gui::g_server_poller.Stop();  // Stop poller before destroying server
   gui::g_crystal_renderer.Destroy();
   gui::g_preview.Destroy();
-  gui::ShutdownMapView();         // the map region's GL texture, while the context lives
   gui::DestroyPreviewFrameFbo();  // the preview path's persistent FBO, owned by export_fbo_renderer.cpp
   LUMICE_DestroyServer(gui::g_server);
   gui::g_server = nullptr;

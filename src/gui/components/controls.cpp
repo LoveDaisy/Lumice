@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 
+#include "IconsFontAwesome6.h"
 #include "gui/analyze_region_wheel.hpp"
 #include "gui/field_editor_registry.hpp"
 #include "gui/panels.hpp"
@@ -76,10 +77,21 @@ bool ClipLine(CanvasRect clip, ImVec2& a, ImVec2& b) {
 
 }  // namespace
 
-void RowCells::Row(const char* key, const std::function<void(RowCells&)>& body) {
+void RowCells::Row(const char* key, const std::function<void(RowCells&)>& body, bool scroll_into_view) {
   ImGui::PushID(key);
   ImGui::TableNextRow();
   body(*this);
+  if (scroll_into_view) {
+    ImGuiTable* table = ImGui::GetCurrentTable();
+    ImGui::TableEndRow(table);  // include the final cell's height, even when its items are clipped
+    if (table->Flags & ImGuiTableFlags_ScrollY) {
+      // Row bounds are screen coordinates, already shifted by the table child's current scroll.
+      // ScrollToRectEx accounts for that offset and the frozen header exactly once.
+      const ImRect rect(table->WorkRect.Min.x, table->RowPosY1, table->WorkRect.Max.x, table->RowPosY2);
+      ImGui::ScrollToRectEx(table->InnerWindow, rect,
+                            ImGuiScrollFlags_KeepVisibleEdgeY | ImGuiScrollFlags_NoScrollParent);
+    }
+  }
   ImGui::PopID();
 }
 
@@ -152,6 +164,23 @@ void DrawRecords(const char* id, Rows<Column> columns, TableLayout layout,
     draw_rows(rows);
     ImGui::EndTable();
   }
+}
+
+SearchEdit DrawSearchField(const char* id, char* buffer, size_t capacity, float width) {
+  ImGui::PushID(id);
+  const char* caption = ICON_FA_MAGNIFYING_GLASS " Search";
+  const float input_width = UiPx(240.0f);
+  const bool narrow = width < input_width + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(caption).x;
+  const std::string label = std::string(narrow ? "" : caption) + "###search";
+  ImGui::SetNextItemWidth(narrow ? std::max(1.0f, width) : input_width);
+  const bool submitted =
+      ImGui::InputTextWithHint(label.c_str(), "Search", buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
+  const bool edited = ImGui::IsItemEdited();
+  if (narrow && ImGui::IsItemHovered()) {
+    SetWrappedTooltip("Search");
+  }
+  ImGui::PopID();
+  return { edited, submitted };
 }
 
 std::optional<LayerEdit> DrawLayerSwitches(RowCells& row, const char* key, LayerSwitch graphics, LayerSwitch labels) {

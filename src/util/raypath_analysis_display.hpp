@@ -2,7 +2,7 @@
 
 // The display-time projection of a raypath-analysis result and its CSV form — the ONE
 // implementation both consumers of LUMICE_FrameGetRaypathAnalysis print through: the GUI's
-// Raypath Analysis window (src/gui/analysis_panel.cpp, its list and its Export CSV button) and
+// Analyze workspace AnalysisList (including Export CSV) and
 // the CLI's `analyze` subcommand (src/main.cpp). Same entries in, same bytes out, so a file the
 // CLI writes and a file the GUI exports for the same run agree by construction rather than by
 // two implementations being kept in step.
@@ -13,9 +13,7 @@
 // `lumice_obj`, and the shared build's -fvisibility=hidden leaves a .cpp definition here with no
 // exported symbol for them to reach (src/gui/color_space.hpp records the same lesson).
 //
-// What is deliberately NOT here: the GUI's AnalysisResultView (it holds this projection beside
-// the payload so a slider drag never touches the data a running analysis is compared against),
-// its selection, and the "no result" branch of its export — the CLI always has a real result.
+// List lifetime and selection belong to the presenter, not to these stateless projections.
 
 #include <algorithm>
 #include <cmath>
@@ -233,25 +231,29 @@ inline std::string Energy(double v) {
 // embeds the takeover figure in parentheses exactly as the table cell does, so a row that took
 // over an evicted slot still carries that information in its one cell. The per-row hit count is
 // not a column; the run-level total_rays line in the head is the one ray count the file carries.
-// One raypath row of the CSV below, without its newline: the entry's display text (quoted per
-// RFC 4180 when it has to be), its Energy share of `total`, its cumulative share, and the +/-
-// cell with the takeover figure in parentheses when the row has one. Split out of the CSV builder
-// so the GUI's "Copy row" (analysis_panel.cpp) is this same call on the same numbers, not a
-// second spelling of the columns; the CSV's own loop is the other caller. `energy` is the row's
-// display energy (after the cone's ring sum), `cumulative_pct` the value the table's column shows.
+// Relative Monte Carlo counting uncertainty and bounded-record takeover, shared by the
+// table and CSV. The takeover bound is separate from the sampling estimate, never hidden.
+inline std::string RaypathAnalysisUncertainty(const LUMICE_RaypathHistogramEntry& entry) {
+  using raypath_analysis_display_detail::Fmt;
+  const double relative = entry.count > 0 ? 1.0 / std::sqrt(static_cast<double>(entry.count)) : 1.0;
+  std::string text = Fmt("%.2f", relative * 100.0);
+  if (entry.error_bound > 0.0 && entry.energy > 0.0) {
+    text += " (-" + Fmt("%.2f", entry.error_bound / entry.energy * 100.0) + ")";
+  }
+  return text;
+}
+
+// A CSV row uses the same displayed ring energies, order, denominator and uncertainty
+// as the table. CSV percentages retain additional decimals for downstream tools.
 inline std::string FormatRaypathAnalysisCsvRow(const LUMICE_RaypathHistogramEntry& e, double energy,
                                                double cumulative_pct, double total) {
   using raypath_analysis_display_detail::EscapeCsvField;
   using raypath_analysis_display_detail::Fmt;
   using raypath_analysis_display_detail::Pct;
-  const double rel = e.count > 0 ? 1.0 / std::sqrt(static_cast<double>(e.count)) : 1.0;
   std::string out = EscapeCsvField(e.display);
   out += ',' + Pct(total > 0.0 ? energy / total * 100.0 : 0.0);
   out += ',' + Pct(cumulative_pct);
-  out += ',' + Fmt("%.2f", rel * 100.0);
-  if (e.error_bound > 0.0 && e.energy > 0.0) {
-    out += " (-" + Fmt("%.2f", e.error_bound / e.energy * 100.0) + ")";
-  }
+  out += ',' + RaypathAnalysisUncertainty(e);
   return out;
 }
 

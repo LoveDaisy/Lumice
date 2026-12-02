@@ -37,9 +37,8 @@ TEST(SkyDirection, AltAzToDirPinsTheConvention) {
   ExpectDir(30.0f, 0.0f, -std::sqrt(3.0f) / 2.0f, 0.0f, -0.5f);
 }
 
-// The direction the existing GUI test already reads back: +x is altitude 0 from azimuth 180 (the
-// value test_analysis_panel_logic.cpp's cone CSV expectation carries as "-0.00" / "-180.00" —
-// -180 and 180 are the same azimuth, and the wrap chooses the (-180, 180] side).
+// +x is altitude zero from azimuth 180. Signed zero is immaterial, and -180/180
+// name the same azimuth; the conversion's wrap convention chooses one representation.
 TEST(SkyDirection, DirToAltAzPinsTheConvention) {
   float alt = 0.0f;
   float az = 0.0f;

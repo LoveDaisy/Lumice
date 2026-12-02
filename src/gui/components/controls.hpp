@@ -39,7 +39,8 @@ struct TableLayout {
 class RowCells {
  public:
   // Exactly one traversal, supplied by the host. Cell submission honors the table's column mask.
-  void Row(const char* key, const std::function<void(RowCells&)>& body);
+  // One-shot host request; reveal the completed row in this table, not a scrolling ancestor.
+  void Row(const char* key, const std::function<void(RowCells&)>& body, bool scroll_into_view = false);
   void Cell(const char* column, const std::function<void()>& body);
   void Text(const char* column, const char* text);
   bool Select(const char* column, const char* caption, bool selected);
@@ -52,6 +53,13 @@ class RowCells {
 };
 void DrawRecords(const char* id, Rows<Column> columns, TableLayout layout,
                  const std::function<void(RowCells&)>& draw_rows);
+
+struct SearchEdit {
+  bool edited = false;
+  bool find_next = false;  // Enter submitted; matching, selection and wrapping belong to the host
+};
+// Width is the already-scaled available row width. Buffer storage stays with the host.
+SearchEdit DrawSearchField(const char* id, char* buffer, size_t capacity, float width);
 
 enum class SwitchState { kAbsent, kUnavailable, kOff, kOn, kMixed };
 struct LayerSwitch {

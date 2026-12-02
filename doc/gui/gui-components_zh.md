@@ -4,7 +4,9 @@
 
 Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根因：同一种图层开关缺少共享形态，同一次字段编辑有两条准入路径。组件层按至少一年的服务期设计。远期若考虑系统 WebView + React，替换范围是整个产品。此次沿用既有面板位置、共同编辑字段的邻接关系及已裁定的窗口形态。区域、手势和更新关系归交互合同，外观归视觉语言（下文简称 VL）。[布局架构 §§0、5、8](gui-layout-architecture.md) · [Analyze 交互合同](analyze-interaction-contract.md) · [视觉语言](gui-visual-language.md)
 
-## 1. 控件形态盘点
+## 1. 历史控件形态盘点
+
+本节是切换前基线的历史普查；旧文件、窗口及控件的记录不构成 v2 保留义务。现役交互边界见 §5.3。
 
 基线 `e94f68283`。以 `git ls-files src/gui` 的 132 条路径为母集，含资源、构建、GL 绘制、状态、后台工作与 I/O；在实现和头文件里查控件提交、本地辅助函数、键鼠输入、绘图、字段约束与原生对话框，再沿调用处核定用户动作。单数 `ImGui::` 会漏掉共享 overlay 和原生文件选择器。表内位置相对 `src/gui/`，**N 是该行列出的行为变体数**。同一表面可以同时承载记录行和拾取手势。证据来自源码，外观终裁留给实机对拍。
 
@@ -96,6 +98,8 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 | I7 · 三维 | `point_query_required` 时请求或等待真实天空点，交给点查路径。禁止为 dim=3 编出前向轨迹、虚假关联或伪装成成功的空图。真实返回的 fiber 仍可绘制。 |
 | I8 · 名称与光学 | 事件名和曲线名经 `EventName`/`CurveName`，展示 presenter 的摘要。`internal_index == -1` 指位置色散，`>=1` 指特定的一次内部 TIR 转折；两者和离散波长采样分别展示。 |
 
-**5.3 切换前置与待裁定事项。** 待相应 presenter 契约可用，接入分析列表身份/寿命、Whole sky/Point ROI、CSV 行、Exclude、停止握手、MC 归因，以及点载荷消费和临界点地形。基线头尚未提供全部能力。保持不可用、部分结果与拒绝的原因可见，先对集成后的 presenter 核验，再退役旧路径。CLI 退役另行决定。
+**5.3 V2 交互边界。** 现役 [Analyze 交互合同](analyze-interaction-contract.md) 负责主工作区与 Inspector 边界；§1 历史普查不要求切换保留旧行为。主工作区仅负责 MC 发现与筛选：共享场景条目、Analyze Run/Stop、Whole sky/Point cone ROI，以及 AnalysisList 的能量/累积占比、误差界、P/B/D、搜索、CSV 和 Exclude。选中光路只显示紧凑身份摘要与一个明确的 Inspect Path 入口，不重建自动诊断卡片树。
 
-涉及以下两处的实施须先明确处置。其一，当前 GUI 指南仍描述 Globe 可写存值，发布线修复和共享准入契约要求拒绝。移植与修改既有指南另行处理。其二，状态治理 §2 描述六组历史 overlay；当前 `analyze_map_view.cpp:2772` 还有 Fold arcs，而 presenter 有四个**曲线层**。复用同样的开关格即可，各组与各层之间没有已定义的一一映射。哪些旧控件随切换保留，预期外观变化是否获准，均留给相应产品裁决。[GUI 指南](gui-guide.md) · [状态治理](gui-state-governance.md)
+AnalysisList 身份、结果寿命、分组与搜索导航归 presenter/宿主；§§2.7–2.8 只绘搜索框并揭示指定记录。CSV 与 Exclude 是宿主语义命令，不是表格单元格的文件操作或组件自持的场景修改。异步查询采纳、取消与停止握手归 runtime。不可用、partial、拒答与截断答案保持原因可见，不能编造成功空图。
+
+Path Inspector 的 Sky Map、u-Sphere 槽位、Crystal3D、Physical Profile、Controls/Readouts 共用一个绑定结果的 arc/sky 游标。Wide/Compact 不产生第二游标、查询或图层存储。四个原生曲线层不是旧 overlay 组的兼容映射。新路径只消费 presenter 与 v2 能力面（I1）；旧诊断卡片、载荷/refiner 约定与两个独立检视窗不构成保留义务。组件边界不裁定物理解释或预期外观。

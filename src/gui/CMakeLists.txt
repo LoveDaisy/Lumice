@@ -66,17 +66,12 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/views/inspector_crystal.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_profile.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_readouts.cpp
+    ${PROJ_SRC_DIR}/presenter/analysis_list.cpp
     ${PROJ_SRC_DIR}/presenter/analyze_viewmodel.cpp
     ${PROJ_SRC_DIR}/presenter/analyze_session.cpp
     ${PROJ_SRC_DIR}/presenter/inspector_data.cpp
     ${PROJ_SRC_DIR}/gui/analyze_workspace.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_map_view.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_map_renderer.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_overview.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_point_view.cpp
-    ${PROJ_SRC_DIR}/gui/analyze_survey.cpp
     ${PROJ_SRC_DIR}/gui/annotation_anchors.cpp
-    ${PROJ_SRC_DIR}/gui/analysis_panel.cpp
     ${PROJ_SRC_DIR}/gui/angular_dist_picker.cpp
     ${PROJ_SRC_DIR}/gui/app_panels.cpp
     ${PROJ_SRC_DIR}/gui/color_window.cpp
@@ -171,20 +166,9 @@ if(NOT MSVC)
 endif()
 
 # Main executable (links stubs for test engine hooks — no-ops in production)
-# util/env_knobs.cpp is compiled into the shell binary itself: GUI TUs consume
-# env::AnalyzeDebugDetails() directly (env-var-policy.md — pure display knob, re-read
-# per call, never cached), and src/util/ is outside the gui C-API prohibition. But the
-# registry is a *compiled* foundation TU: in the shared flavor LumiceGUI links only
-# liblumice.so, whose Release build hides every internal symbol (-fvisibility=hidden,
-# export surface = the capability-header whitelist), so the shell cannot take the
-# symbol from the library the way the static archive allowed. Compiling the registry
-# into the executable keeps the single source implementation; the library's own copy
-# stays hidden for engine-internal callers, and in the static flavor the archive
-# member is never pulled because the explicit object already defines the symbols.
 add_executable(LumiceGUI
     ${PROJ_SRC_DIR}/gui/main.cpp
-    ${PROJ_SRC_DIR}/gui/imgui_te_stubs.cpp
-    ${PROJ_SRC_DIR}/util/env_knobs.cpp)
+    ${PROJ_SRC_DIR}/gui/imgui_te_stubs.cpp)
 # `lumice` (shared: the dylib; static: the archive) — the product keeps reaching core
 # through the C API only.
 target_link_libraries(LumiceGUI PRIVATE lumice_gui_obj lumice)

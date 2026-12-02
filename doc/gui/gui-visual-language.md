@@ -330,13 +330,11 @@ Settings 每次打开都重置到默认尺寸（`ImGuiCond_Appearing`），Summa
 | Settings | `defaults_panel.cpp` | 半可变 | 宽钉 760；默认 760×680，最小高度 464，新增 app 偏好行自带 24px 高度预算（staged 模式行占两行：勾选行 + 常显弃用说明）；参考图按现有规程同步 |
 | Summary | `config_summary_window.cpp` | 半可变 | 宽钉 1200；出现时贴合内容、上限 min(900, 工作区)，之后高可拉到工作区 |
 | Colors | `color_window.cpp` | 自由 | `ImGuiCond_FirstUseEver` 给默认尺寸，之后 ImGui 自己记 |
-| Raypath view | `analyze_map_view.cpp`（`RenderAnalyzeRaypathViewWindow`） | 自由 | `ImGuiCond_FirstUseEver` 给默认 900×560（钳到视口内），双轴可拉，窗级最小 480×360（`SetNextWindowSizeConstraints` 逐帧钳制——§11 R3 的最窄合同是用户可达边界），之后 ImGui 自己记；窗内 D3 分隔（图 | 信息）存会话比例（`GuiState::analyze_raypath_view_info_ratio`），两下限钳制；容器与开窗合同见 [`analyze-interaction-contract.md`](analyze-interaction-contract.md) §6/§8 |
-| Pose & trace | `analyze_point_view.cpp`（`RenderAnalyzePoseViewWindow`，755.5） | 自由 | `ImGuiCond_FirstUseEver` 给默认 960×720（钳到视口内；756 随 D5 曲线区上调，原 960×620），双轴可拉，窗级最小 640×680（§11 R4 的最窄合同是用户可达边界；756 随 D5 两区全形上调，原 640×420），之后 ImGui 自己记；窗内 D4（3D | 右列）与 D5（globe | 曲线）各存会话比例（`GuiState::analyze_pose_view_right_ratio` / `analyze_pose_view_globe_ratio`，D5 默认 0.45——落在钳制带内），双侧下限钳制、独立不联动；容器与开窗合同见 [`analyze-interaction-contract.md`](analyze-interaction-contract.md) §7/§8 |
+| Path Inspector | `analyze_workspace.cpp` / `views/path_inspector.cpp` | 自由 | 显式 Inspect Path 入口；内部 Wide/Compact 共享游标与结果，内容稳定性见 [Inspector 模块](path-inspector.md) 与 [v2 交互合同](analyze-interaction-contract.md) |
 
-> Raypath Analysis 自 742 起并入 Analyze 工作区（`RenderAnalysisPanelBody` 宿主工作区份额列表区，
-> 不再是浮窗），上表原「Raypath Analysis / Colors」自由档行对其不再适用。工作区独立窗口的
-> Raypath view 已于 755.4 落地并按其自由档归档如上；姿态/轨迹窗（合同 §7）已于 755.5 落地并按
-> 其自由档归档如上。
+> 旧 Raypath view / Pose & trace 的尺寸、D3–D5 分隔与双窗开合是历史设计，完整记录见
+> [归档交互合同](../archive/analyze-interaction-contract-2026-11-04.md) §6–8，不是 v2 尺寸或布局下限。
+> 旧 Raypath Analysis 浮窗已退役；现役列表由 MC 工作区承载。
 
 ### 9.3 与 `gui-layout-architecture.md` §8 的边界：可拉尺寸不是重排
 
@@ -392,16 +390,12 @@ InputText 缓冲之外的第四个：Size）。
 
 ### 9.6 图形工作区的内容稳定性
 
-Analyze 的具体空间合同见 `analyze-interaction-contract.md` §15。窗口尺寸与内部内容预算是两件事：
-保留自由档外窗及既有下限，不用增大外窗来遮盖瞬态文字推动画布的缺陷。画布/操作/状态报告先按
-可见几何分份额，再填入查询状态；曲线/诊断的长正文在自身报告内滚，不影响主要锚点。
-Pose 的 Ray3D/globe 无下方成功态报告或配额，图例在画布、实际姿态在因素区；当前错误/拒答/partial
-等事实归既有固定底栏，正常与失败共用同一画布预算。
-两个分析浮窗另有同一机制的全宽常驻单行查询底栏（28pt，沿用主窗尺度、主窗实现不改）：
-先从可见 client 扣底栏再分正文；长等待/错误省略、hover 全文，健康只显示状态词。它不因文本变高，
-也不用增大自由档窗口下限换空间；No selection 完整引导在空地图画布居中，不挤进底栏。
-主图操作带按完整控制足迹定档（新序 Whole sky/Point、Radius、Analyze/Stop、Infinite rays｜Rays(M)；
-Whole sky 下 Radius 灰掉、仍占同档槽位），两 ROI 同档同高；只有用户 resize/分隔/倍率可以改变档位。
+当前 Analyze 空间边界见 [v2 交互合同](analyze-interaction-contract.md) 与 [Inspector 模块](path-inspector.md)。
+窗口尺寸与内部内容预算是两件事：先分配画布、操作与状态区域，再填查询结果；等待、partial、拒答和长正文
+不能反复推挤主要画布锚点。Wide/Compact 重排不创建另一份查询或游标。
+
+旧双窗固定底栏、Pose 两图去报告及主图操作带的具体尺寸/分档保留在
+[归档交互合同](../archive/analyze-interaction-contract-2026-11-04.md) §15，属于旧布局实例而非 v2 保留义务。
 
 ### 9.7 响应式分档惯例
 

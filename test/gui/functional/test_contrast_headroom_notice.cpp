@@ -33,8 +33,7 @@ namespace gui = lumice::gui;
 namespace {
 
 // The buttons are the notice's addressable half. The warning line itself is an ImGui::TextColored,
-// which is submitted with id == 0 and so never enters the test engine's item registry — the same
-// property the aspect-clamp warning's comment in test_view_display_controls.cpp records. Here that
+// which is submitted with id == 0 and so never enters the test engine's item registry. Here that
 // costs nothing, because the button beside it appears under exactly the same condition and is the
 // part a user acts on; the two labels also name which arm fired, so they are not interchangeable.
 constexpr const char* kSwitchToPrint = "//##RightPanel/Switch to Print##display_headroom_fix";

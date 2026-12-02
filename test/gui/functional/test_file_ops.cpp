@@ -548,7 +548,6 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("##TopBar/Analyze");
       ctx->Yield(2);
       gui::g_state.current_file_path = GuiTestTempPath("new_discards_this.lmc");
-      gui::g_state.workspace.right_column_ratio = 0.45f;
       gui::g_state.layers[0].entries.push_back(gui::EntryCard{});
       gui::g_state.dirty = true;
       ctx->Yield();
@@ -561,9 +560,8 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::g_state.dirty);
       IM_CHECK(gui::g_state.current_file_path.empty());
       IM_CHECK_EQ(gui::g_state.workspace.mode, gui::GuiState::WorkspaceMode::kAnalyze);
-      IM_CHECK_EQ(gui::g_state.workspace.right_column_ratio, gui::kAnalyzeRightColumnDefaultRatio);
       IM_CHECK_EQ(static_cast<int>(gui::g_state.layers[0].entries.size()), 1);
-      const ImGuiTestItemInfo fresh = ctx->ItemInfo("**/Layer 1, entry 1: Crystal##crys_0_0");
+      const ImGuiTestItemInfo fresh = ctx->ItemInfo("//##AnalyzeLeftPanel/scene_crystals/0:0/crystal/###select");
       IM_CHECK_NE(fresh.ID, 0u);
       IM_CHECK_EQ(static_cast<int>(gui::g_pending_action), static_cast<int>(gui::PendingAction::kNone));
     };
@@ -926,7 +924,6 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("##TopBar/Analyze");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.workspace.mode, gui::GuiState::WorkspaceMode::kAnalyze);
-      gui::g_state.workspace.right_column_ratio = 0.45f;
 
       gui::DoOpen(path);  // CPU-only on this branch; the GL blank is consumed by the next render
       ExpectPreviousDocumentGone(ctx, serial);
@@ -934,7 +931,6 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_state.current_file_path.empty());
       IM_CHECK(gui::g_state.dirty);
       IM_CHECK_EQ(gui::g_state.workspace.mode, gui::GuiState::WorkspaceMode::kAnalyze);
-      IM_CHECK_EQ(gui::g_state.workspace.right_column_ratio, gui::kAnalyzeRightColumnDefaultRatio);
       IM_CHECK(WorkspaceHostActive(ctx, "##AnalyzeShareList"));
 
       std::remove(path.c_str());
@@ -1138,8 +1134,8 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // Cancellation and failures must not call the successful document-reset path. The window,
-  // split and selected sky point distinguish retaining mode from restoring a whole workspace.
+  // Cancellation and failures must not call the successful document-reset path. Selection and
+  // the list's cone centre distinguish retaining mode from restoring a whole workspace.
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "file_ops", "cancelled_and_failed_open_keep_workspace_and_document");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -1149,9 +1145,8 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       gui::g_state.sun.altitude = 42.0f;
       gui::g_state.current_file_path = GuiTestTempPath("kept_document.lmc");
-      gui::g_state.analysis.selected_entry = "kept selection";
-      gui::g_state.analysis.sky_point.valid = true;
-      gui::g_state.workspace.right_column_ratio = 0.45f;
+      gui::g_state.analysis.list.Select("kept selection");
+      gui::g_state.analysis.list.SetConeCenter({ 0.0f, 0.0f, -1.0f }, true);
       gui::DoOpen(std::filesystem::path{});  // native-dialog cancellation's production boundary
       gui::DoOpen(GuiTestTempPath("missing_config.json"));
       const ScopedDocumentFile json_file("broken_mode.json");
@@ -1170,9 +1165,8 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.workspace.mode, gui::GuiState::WorkspaceMode::kAnalyze);
       IM_CHECK_EQ(gui::g_state.sun.altitude, 42.0f);
       IM_CHECK(gui::g_state.current_file_path == GuiTestTempPath("kept_document.lmc"));
-      IM_CHECK_EQ(gui::g_state.analysis.selected_entry, std::string("kept selection"));
-      IM_CHECK(gui::g_state.analysis.sky_point.valid);
-      IM_CHECK_EQ(gui::g_state.workspace.right_column_ratio, 0.45f);
+      IM_CHECK_EQ(gui::g_state.analysis.list.Selection(), std::string("kept selection"));
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center_valid);
       gui::DoRevert();  // no baseline: the whole command is a no-op
       IM_CHECK_EQ(gui::g_state.sun.altitude, 42.0f);
       IM_CHECK_EQ(gui::g_state.workspace.mode, gui::GuiState::WorkspaceMode::kAnalyze);
@@ -1183,9 +1177,8 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.sun.altitude, 42.0f);
       IM_CHECK_EQ(gui::g_state.workspace.mode, gui::GuiState::WorkspaceMode::kAnalyze);
       IM_CHECK(gui::g_state.current_file_path == GuiTestTempPath("kept_document.lmc"));
-      IM_CHECK_EQ(gui::g_state.analysis.selected_entry, std::string("kept selection"));
-      IM_CHECK(gui::g_state.analysis.sky_point.valid);
-      IM_CHECK_EQ(gui::g_state.workspace.right_column_ratio, 0.45f);
+      IM_CHECK_EQ(gui::g_state.analysis.list.Selection(), std::string("kept selection"));
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center_valid);
       IM_CHECK(WorkspaceHostActive(ctx, "##AnalyzeShareList"));
     };
   }

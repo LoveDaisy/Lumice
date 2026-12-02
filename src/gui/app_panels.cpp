@@ -12,8 +12,9 @@
 #include <vector>
 
 #include "IconsFontAwesome6.h"
-#include "gui/analysis_panel.hpp"
 #include "gui/analyze_region_wheel.hpp"
+#include "gui/analyze_runtime.hpp"
+#include "gui/analyze_workspace.hpp"
 #include "gui/angular_dist_picker.hpp"
 #include "gui/angular_dist_rules.hpp"
 #include "gui/annotation_anchors.hpp"
@@ -34,6 +35,7 @@
 #include "gui/mono_exposure_scale.hpp"
 #include "gui/overlay_labels.hpp"
 #include "gui/panels.hpp"
+#include "gui/preview_coordinates.hpp"
 #include "gui/preview_display_mode_control.hpp"
 #include "gui/preview_renderer.hpp"  // ComputeBgUvTransform / kBgModifierName / SampleBgColorAtScreenPos
 #include "gui/semantic_colors.hpp"
@@ -828,13 +830,12 @@ void RenderTopBar(float window_width) {
     }
     if (ImGui::Button("Analyze", ImVec2(cell_width, 0)) && !analyze) {
       g_state.workspace.mode = GuiState::WorkspaceMode::kAnalyze;
-      // The eyedropper is a Render-workspace mode (armed from the Display group, reading the
-      // preview's photo geometry); the Analyze main view does not host it, so leaving the mode
-      // armed across the switch would swallow the main view's next click for nothing — the same
-      // rule the Render button above applies to the cone pick. The Angular Distance pick, by
-      // contrast, is hosted over BOTH pictures, so it keeps its armed state across the switch.
+      // Neither Render picker has a host in Analyze v2. Cancel both the armed
+      // intent and a completed pick's release latch at this host-loss boundary.
       g_bg_pick.active = false;
       g_bg_pick.swallow_drag_until_release = false;
+      g_state.angular_dist_picker.armed = false;
+      g_state.angular_dist_picker.swallow_drag_until_release = false;
     }
     if (analyze) {
       ImGui::PopStyleColor(4);
@@ -1006,10 +1007,8 @@ void RenderLeftPanel(float window_height) {
 
   // Pick-mode: Esc cancels (read here before any ImGui::Begin so the key event
   // isn't consumed by inner widgets first).
-  bool pick_active_at_entry = g_state.pick_link_source.has_value();
-  if (pick_active_at_entry && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-    g_state.pick_link_source.reset();
-  }
+  CancelPickLinkOnEscape(g_state);
+  const bool pick_active_at_entry = g_state.pick_link_source.has_value();
   // Remember whether pick was active at the start of this frame so we can
   // detect "pick just completed" at the bottom and re-open the modal.
   std::optional<GuiState::EntryRef> pick_source_at_entry =
@@ -3314,8 +3313,7 @@ void RenderStatusBar(float window_width, float window_height) {
   // Accent, same reading as "Simulating..." above: the one thing on screen that is live right
   // now. The drawn string is reported to the wait-feedback field — the status bar runs in every
   // frame, so its field is always this frame's truth, workspace aside.
-  const std::string query_segment = FormatQueryActiveSegment(g_survey_executor.QueryOutstanding());
-  g_state.analysis.wait_feedback_texts.status_bar_query_segment = query_segment;
+  const std::string query_segment = FormatQueryActiveSegment(WorkspaceInspector().Busy());
   if (!query_segment.empty()) {
     ImGui::SameLine();
     ImGui::TextColored(AccentColor(), "%s", query_segment.c_str());
