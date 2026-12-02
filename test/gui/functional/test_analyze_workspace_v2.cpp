@@ -21,6 +21,7 @@
 #include "gui/raypath_segments.hpp"
 #include "gui/server_poller.hpp"
 #include "gui/theme.hpp"
+#include "gui/views/inspector_drawing.hpp"
 #include "imgui_internal.h"
 #include "include/lumice_engine.h"
 #include "include/lumice_render.h"
@@ -428,6 +429,45 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Selection().arc);
       IM_CHECK(runtime.Revision() > before_pick);
+      IM_CHECK(runtime.Input().wavelength_indices == std::vector<double>({ 1.307, 1.317 }));
+      IM_CHECK_EQ(runtime.Snapshot().selected.error, LUMICE_OK);
+      const auto& corrections = runtime.Snapshot().selected.chromatic;
+      IM_CHECK(std::any_of(corrections.begin(), corrections.end(), [](const auto& shift) {
+        return shift.internal_index == -1 && shift.error == LUMICE_OK && shift.raw && shift.raw->available;
+      }));
+      // Inspect the real main-picture draw list: these strokes are emitted only by
+      // the red-circle / blue-square correctors, not by the GL MC or BandSum raster.
+      auto corrector_ink = [&] {
+        std::array<int, 2> counts{};
+        for (const auto& vertex : ActiveWindow("##AnalyzePanorama")->DrawList->VtxBuffer) {
+          if (canvas.Contains(vertex.pos)) {
+            counts[0] += vertex.col == gui::views::kComparisonOrange;
+            counts[1] += vertex.col == gui::views::kComparisonBlue;
+          }
+        }
+        return counts;
+      };
+      ctx->Yield(2);
+      const auto ink_on = corrector_ink();
+      IM_CHECK(ink_on[0] > 0 && ink_on[1] > 0);
+      const auto correction_revision = runtime.Revision();
+      auto toggle_dispersion = [&] {
+        ctx->SetRef("//##AnalyzePanorama");
+        ctx->ItemClick("Path Overlays");
+        ctx->SetRef("//$FOCUSED");
+        ctx->ItemClick("chromatic/chromatic/###command");
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->Yield(2);
+        ctx->SetRef("//##AnalyzePanorama");
+      };
+      toggle_dispersion();
+      IM_CHECK(!runtime.Display().chromatic);
+      IM_CHECK_EQ(corrector_ink()[0], 0);
+      IM_CHECK_EQ(corrector_ink()[1], 0);
+      toggle_dispersion();
+      IM_CHECK(runtime.Display().chromatic);
+      IM_CHECK(corrector_ink() == ink_on);
+      IM_CHECK_EQ(runtime.Revision(), correction_revision);
       // Find actual empty sky, not a pixel outside the selected projection's domain.
       std::optional<ImVec2> empty;
       for (int y = 1; y < 8 && !empty; ++y) {

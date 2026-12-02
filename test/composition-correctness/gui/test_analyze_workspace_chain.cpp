@@ -158,7 +158,7 @@ TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeN
   EXPECT_NEAR(input->sun[1], 0, 1e-14);
   EXPECT_NEAR(input->sun[2], -std::sin(23 * kPi / 180), 1e-14);
   EXPECT_DOUBLE_EQ(input->refractive_index, 1.31);
-  EXPECT_TRUE(input->wavelength_indices.empty());
+  EXPECT_EQ(input->wavelength_indices, std::vector<double>({ 1.307, 1.317 }));
 }
 
 TEST_F(AnalyzeWorkspaceChain, PyramidHandoffKeepsBothWedgesAndTheActualAxisLaw) {

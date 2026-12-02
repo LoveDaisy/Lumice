@@ -42,6 +42,10 @@ word, refractive index, source direction, actual axis law and optional explicit
 comparison indices. The reference skeleton changes the display manifold, never
 that actual density. The Inspector queries one literal path, not a label-class
 or physical-class sum. Workspace discovery remains a separate responsibility.
+The workspace supplies explicit red/blue endpoint comparison indices 1.307 / 1.317
+around the nominal 1.31 trace, following the analytic chromatic calibration pair.
+Corrector glyphs compare those two indices; they do not integrate or reweight the
+captured MC spectrum, and are not a claim about its sampled wavelength endpoints.
 
 The BandSum raster uses a fixed 72 x 36 equal-area grid in longitude and
 sin(latitude), with exact cell solid angles, and 16,384 deterministic lattice

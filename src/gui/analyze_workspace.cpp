@@ -222,7 +222,8 @@ void DrawAnalysisList(GuiState& state) {
            "Energy and cumulative shares use the captured result and selected cone rings. "
            "+/- is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction. "
            "Inspector opens the selected representative literal path at nominal shape parameters, n=1.31, "
-           "and the captured axis law, not a sum over the P/B/D class or a random shape ensemble.");
+           "and the captured axis law, not a sum over the P/B/D class or a random shape ensemble. "
+           "Dispersion compares explicit red/blue n=1.307/1.317, not the MC spectrum's weighting.");
   std::uint8_t symmetry = list.Parameters().symmetry;
   const char* labels[]{ "P", "B", "D" };
   for (int bit = 0; bit < 3; ++bit) {
@@ -649,6 +650,8 @@ std::optional<presenter::InspectorInput> AnalysisInspectorInput(const GuiState& 
   double sun[3];
   AltAzToDir(static_cast<double>(state.analysis.frozen_sun_altitude), 0.0, sun);
   std::copy(sun, sun + 3, input.sun.begin());
+  // Explicit red/blue endpoint comparison, not a reweighting of the captured MC spectrum.
+  input.wavelength_indices = { 1.307, 1.317 };
   reason.clear();
   return input;
 }
