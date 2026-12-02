@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796228037062,
+  "lastUpdate": 1796228040494,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a92d037c5dc3459b9668540e36cc255c65b8c7b2",
-          "message": "Merge pull request #552 from LoveDaisy/feat/realtime-legs-placement\n\ntest: reclaim the one analyze CI row that actually pays wall-clock — real-timing legs never ran in PR ctest",
-          "timestamp": "2026-10-31T13:23:32+08:00",
-          "tree_id": "ad4451ec4d84a542a8ea46928ecb4229d88297e5",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a92d037c5dc3459b9668540e36cc255c65b8c7b2"
-        },
-        "date": 1793424426407,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 87,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "71ee8904b6b1a70d8ea0b90f1c3ae44e0108792f",
           "message": "Merge pull request #553 from LoveDaisy/feat/panorama-drift-fix\n\nfix(gui): the analyze panorama published OS-screen coords as framebuffer coords — texture drifted with the window",
           "timestamp": "2026-10-31T15:01:13+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 96.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "499b5d08ccbc4981fe24a5abc7d727675814b41c",
+          "message": "Merge pull request #689 from LoveDaisy/goal/restore-analyze-3-column-layout-main-camera-gest\n\nRestore Analyze 3-column layout, main camera gestures, and shared 3D orbit",
+          "timestamp": "2026-12-03T00:02:19+08:00",
+          "tree_id": "cc4bef361d52016146cec455662926ddc1b1322e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/499b5d08ccbc4981fe24a5abc7d727675814b41c"
+        },
+        "date": 1796228039606,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 86.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.5,
             "unit": "%"
           }
         ]
