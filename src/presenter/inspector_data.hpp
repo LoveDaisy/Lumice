@@ -53,6 +53,58 @@ struct CurveDetails {
   std::vector<NodeDetails> nodes;  // original source indices; no display resampling
 };
 
+using SpherePoint = std::array<double, 3>;
+struct SphereBoundaryPiece {
+  int margin = 0, great_circle = 0;
+  SpherePoint circle_normal{};
+  std::vector<SpherePoint> points;
+  std::vector<double> values;
+  std::vector<int> coincident;
+};
+struct SphereCorner {
+  SpherePoint position{};
+  double value = 0, residual = 0;
+  int incoming = 0, outgoing = 0;
+  std::vector<int> margins, tangent, transversal, coincident;
+};
+struct SphereKinkArc {
+  std::vector<SpherePoint> points;
+  std::vector<double> values;
+  int closed = 0;
+  std::array<int, 2> end_gates{};
+};
+struct SphereKink {
+  int step = 0, margin = 0, coverage = 0, status = 0, failed_seeds = 0;
+  std::string note;
+  std::vector<SphereKinkArc> arcs;
+};
+struct SphereContour {
+  double level = 0;  // radians; independent short polylines, never joined across gaps
+  std::vector<SpherePoint> points;
+};
+struct SphereData {
+  LUMICE_ErrorCode error = LUMICE_OK;
+  std::vector<std::string> notes;
+  bool cancelled = false;
+  SpherePoint entry_normal{}, default_target{};
+  int boundary_status = -1;  // -1 not available; otherwise the API's walker status
+  std::string boundary_message;
+  std::vector<SphereBoundaryPiece> boundary_pieces;
+  std::vector<SphereCorner> corners;
+  std::vector<LUMICE_AnalyzeExtremum> extrema;
+  std::vector<SphereKink> kinks;
+  int critical_status = -1, critical_coverage_certified = 0;
+  std::vector<LUMICE_AnalyzeCriticalPoint> critical_points;
+  bool constant_field = false;
+  double constant_value = 0;
+  // Describes coarse sampling, not a completeness certificate or a zero-field claim.
+  std::string contour_status = "Contours unavailable";
+  std::vector<SphereContour> contours;
+};
+// Owns every copied result; cancellation is polled between queries, grid rows and
+// contour levels, and passed into the critical search's cooperative callback.
+SphereData QueryInspectorSphere(const InspectorInput& input, QueryTicket* ticket = nullptr);
+
 // Uses input.faces when there is no selection. Selected queries instead use the
 // literal member's faces and retained source_curve, not the input's class label.
 LUMICE_ErrorCode QueryInspectorDecomposition(const InspectorInput& input, LUMICE_AnalyzeDecomposition& out);

@@ -24,6 +24,10 @@ TEST(InspectorRuntimeChain, NativeCursorProfilesAndDisplayOnlyEditsKeepTheQueryI
   ASSERT_TRUE(runtime.Snapshot().selected.profile);
   ASSERT_TRUE(runtime.Snapshot().selected.expansion);
   EXPECT_EQ(runtime.Snapshot().selected.profile->wavelengths.size(), 2u);
+  ASSERT_TRUE(runtime.Snapshot().sphere);
+  EXPECT_EQ(runtime.Snapshot().sphere->error, LUMICE_OK);
+  EXPECT_EQ(runtime.Snapshot().sphere->boundary_status, 0);
+  const auto sphere = runtime.Snapshot().sphere;
   EXPECT_FALSE(runtime.Snapshot().raster.requested);
   EXPECT_FALSE(runtime.Snapshot().raster.map.View());
   EXPECT_NE(runtime.BandSumStatus().find("not requested"), std::string::npos);
@@ -44,7 +48,8 @@ TEST(InspectorRuntimeChain, NativeCursorProfilesAndDisplayOnlyEditsKeepTheQueryI
   }
 
   const auto revision = runtime.Revision();
-  for (auto kind : { Kind::kInfo, Kind::kCrystalFrame, Kind::kRange, Kind::kRgb, Kind::kFactor }) {
+  for (auto kind : { Kind::kInfo, Kind::kCrystalFrame, Kind::kRange, Kind::kRgb, Kind::kFactor, Kind::kSphereContours,
+                     Kind::kSphereTir, Kind::kSphereTrajectory, Kind::kSphereReset }) {
     runtime.Apply(fixture::InspectorCommand(kind, 1));
     EXPECT_EQ(runtime.Revision(), revision);
     EXPECT_FALSE(runtime.Busy());
@@ -74,7 +79,8 @@ TEST(InspectorRuntimeChain, NativeCursorProfilesAndDisplayOnlyEditsKeepTheQueryI
   EXPECT_EQ(runtime.Model().Selection().arc->node, node);
   const auto after = runtime.Revision();
   runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, first.curve, node));
-  EXPECT_EQ(runtime.Revision(), after);  // stationary held scrub is not a new query
+  EXPECT_EQ(runtime.Revision(), after);          // stationary held scrub is not a new query
+  EXPECT_EQ(runtime.Snapshot().sphere, sphere);  // cursor and raster work never re-query the sphere
 }
 
 TEST(InspectorRuntimeChain, CancelReplaceAndResetNeverAdoptTheWithdrawnWorker) {
@@ -105,6 +111,7 @@ TEST(InspectorRuntimeChain, CancelReplaceAndResetNeverAdoptTheWithdrawnWorker) {
   EXPECT_TRUE(runtime.Model().Curves().members.empty());
   EXPECT_TRUE(runtime.Snapshot().profiles.empty());
   EXPECT_TRUE(runtime.Snapshot().terrain.empty());
+  EXPECT_FALSE(runtime.Snapshot().sphere);
 }
 
 TEST(InspectorRuntimeChain, SameEffectiveSkeletonOverrideSurvivesInFlightCompletionWithoutChangingDensity) {
@@ -390,36 +397,90 @@ TEST(InspectorRuntimeChain, CacheKeysEveryInputValueAndEffectiveSkeletonWithoutL
   EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
 }
 
-TEST(InspectorRuntimeChain, EightEntryLruSeparatesGenerationsAndResetClearsIt) {
+TEST(InspectorRuntimeChain, EightEntryLruIsClearedByNewGenerationAndReset) {
   gui::AnalyzeRuntime runtime;
-  const auto input = fixture::InspectorPrism();
-  runtime.Open(input, 0);
+  const auto input = [](int key) {
+    auto value = fixture::InspectorPrism();
+    value.refractive_index += key * 0.001;
+    return value;
+  };
+  runtime.Open(input(0), 7);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_FALSE(runtime.Model().Curves().members.empty());
   const auto source = runtime.Model().Curves().members[0].source;
-  for (int generation = 1; generation < 8; ++generation) {
-    runtime.Open(input, generation);
-    EXPECT_TRUE(runtime.Model().Curves().members.empty());
+  const auto sphere = runtime.Snapshot().sphere;
+  ASSERT_TRUE(sphere);
+  for (int key = 1; key < 8; ++key) {
+    runtime.Open(input(key), 7);
+    EXPECT_FALSE(runtime.Snapshot().sphere);
     if (!fixture::DrainInspector(runtime)) {
-      ADD_FAILURE() << "Generation trace failed to drain";
+      ADD_FAILURE() << "Path trace failed to drain";
       return;
     }
   }
-  runtime.Open(input, 0);  // touch oldest; generation 1 is now the eviction candidate
+  runtime.Open(input(0), 7);  // touch oldest; path 1 is now the eviction candidate
   EXPECT_FALSE(runtime.Busy());
+  EXPECT_EQ(runtime.Snapshot().sphere, sphere);
   EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
-  runtime.Open(input, 8);
+  runtime.Open(input(8), 7);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
-  runtime.Open(input, 0);
+  runtime.Open(input(0), 7);
   EXPECT_FALSE(runtime.Busy());
-  EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
-  runtime.Open(input, 1);
-  EXPECT_TRUE(runtime.Model().Curves().members.empty());
+  EXPECT_EQ(runtime.Snapshot().sphere, sphere);
+  runtime.Open(input(1), 7);
+  EXPECT_FALSE(runtime.Snapshot().sphere);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  runtime.Open(input(0), 8);
+  EXPECT_FALSE(runtime.Snapshot().sphere);
+  runtime.Open(input(0), 7);  // returning to an old generation cannot resurrect its cache
+  EXPECT_FALSE(runtime.Snapshot().sphere);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_NE(runtime.Snapshot().sphere, sphere);
   runtime.Reset();
-  runtime.Open(input, 0);
+  EXPECT_FALSE(runtime.Snapshot().sphere);
+  runtime.Open(input(0), 7);
   EXPECT_TRUE(runtime.Model().Curves().members.empty());
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   EXPECT_NE(runtime.Model().Curves().members[0].source, source);
+}
+
+TEST(InspectorRuntimeChain, SphereAdoptionIsEpochFencedAndCannotRewindANewerCursor) {
+  gui::AnalyzeRuntime runtime;
+  runtime.Open(fixture::InspectorPrism());
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  while (!runtime.Model().Selection().arc && runtime.Busy() && std::chrono::steady_clock::now() < deadline) {
+    runtime.Poll();
+    std::this_thread::yield();
+  }
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  const int curve = runtime.Model().Selection().arc->curve;
+  ASSERT_GT(runtime.Model().Curves().curves[curve].nodes.size(), 2u);
+  int node = 0;
+  while (!runtime.Snapshot().sphere && std::chrono::steady_clock::now() < deadline) {
+    node = 1 - node;
+    runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, curve, node));
+    runtime.Poll();
+    std::this_thread::yield();
+  }
+  ASSERT_TRUE(runtime.Snapshot().sphere);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, node);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().detail_selection);
+  EXPECT_EQ(runtime.Snapshot().detail_selection->node, node);
+  const auto old_sphere = runtime.Snapshot().sphere;
+  auto replacement = fixture::InspectorPrism();
+  replacement.faces = { 1, 2 };
+  runtime.Apply(fixture::InspectorCommand(Kind::kRetry));
+  runtime.Open(replacement);
+  EXPECT_FALSE(runtime.Snapshot().sphere);
+  EXPECT_DOUBLE_EQ(runtime.Display().sphere_yaw, 0);
+  EXPECT_DOUBLE_EQ(runtime.Display().sphere_pitch, 0);
+  EXPECT_DOUBLE_EQ(runtime.Display().sphere_zoom, 1);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().sphere);
+  EXPECT_NE(runtime.Snapshot().sphere, old_sphere);
+  EXPECT_TRUE(runtime.Snapshot().sphere->constant_field);
+  EXPECT_TRUE(runtime.Snapshot().sphere->contours.empty());
 }
 
 TEST(InspectorRuntimeChain, RasterGridHasUnitDirectionsAndFullSkyArea) {

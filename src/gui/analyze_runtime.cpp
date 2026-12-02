@@ -123,13 +123,13 @@ void AnalyzeRuntime::Reset() {
   cache_.clear();
   model_ = {};
   snapshot_ = std::make_shared<InspectorSnapshot>();
-  crystal_press = profile_press = {};
+  crystal_press = profile_press = sphere_press = {};
   status_ = "No path. Open a literal path to inspect it.";
 }
 void AnalyzeRuntime::SaveCache() {
   if (!ready_ || pending_ ||
-      (worker_.valid() && worker_epoch_ == epoch_ && active_work_ != Work::kBandSum &&
-       active_work_ != Work::kTerrain)) {
+      (worker_.valid() && worker_epoch_ == epoch_ && active_work_ != Work::kBandSum && active_work_ != Work::kTerrain &&
+       active_work_ != Work::kSphere)) {
     return;
   }
   const auto skeleton = model_.EffectiveSkeleton();
@@ -153,7 +153,9 @@ void AnalyzeRuntime::Activate() {
   cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
   model_.Adopt({});
   snapshot_ = std::make_shared<InspectorSnapshot>();
-  crystal_press = profile_press = {};
+  crystal_press = profile_press = sphere_press = {};
+  display_.sphere_yaw = display_.sphere_pitch = 0;
+  display_.sphere_zoom = 1;
   const auto found = std::find_if(cache_.begin(), cache_.end(), [&](const auto& entry) {
     return entry.generation == generation_ && SameSkeleton(entry.skeleton, model_.EffectiveSkeleton()) &&
            SameInput(entry.input, input_);
@@ -179,6 +181,9 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
     return;
   }
   SaveCache();
+  if (generation != generation_) {
+    cache_.clear();
+  }
   input_ = std::move(input);
   generation_ = generation;
   model_.SetRecommendation(input_.law);
@@ -270,7 +275,8 @@ void AnalyzeRuntime::Request(Work work) {
     ready_ = band_complete_ = terrain_complete_ = false;
   }
   // Cursor work coalesces behind orthogonal work, never cancelling/starving BandSum.
-  if (ticket_ && (work == Work::kTrace || (active_work_ != Work::kBandSum && active_work_ != Work::kTerrain))) {
+  if (ticket_ && (work == Work::kTrace || (active_work_ != Work::kBandSum && active_work_ != Work::kTerrain &&
+                                           active_work_ != Work::kSphere))) {
     ticket_->RequestStop();
   }
   ++revision_;
@@ -291,6 +297,8 @@ void AnalyzeRuntime::Start() {
   if (pending_ == Work::kTrace) {
     work = Work::kTrace;
     pending_.reset();
+  } else if (ready_ && !snapshot_->sphere) {
+    work = Work::kSphere;
   } else if (ready_ && band_sum_enabled_ && !band_complete_) {
     work = Work::kBandSum;
   } else if (pending_) {
@@ -318,7 +326,8 @@ void AnalyzeRuntime::Poll() {
   if (!worker_.valid() || worker_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
     return;
   }
-  const bool orthogonal = active_work_ == Work::kBandSum || active_work_ == Work::kTerrain;
+  const bool orthogonal =
+      active_work_ == Work::kBandSum || active_work_ == Work::kTerrain || active_work_ == Work::kSphere;
   const bool current = worker_epoch_ == epoch_ && !presenter::QueryTicket::ShouldStop(ticket_.get());
   try {
     const auto result = worker_.get();
@@ -329,6 +338,8 @@ void AnalyzeRuntime::Poll() {
         if (result->work == Work::kBandSum) {
           snapshot_->raster = std::move(result->snapshot->raster);
           band_complete_ = true;
+        } else if (result->work == Work::kSphere) {
+          snapshot_->sphere = std::move(result->snapshot->sphere);
         } else {
           snapshot_->terrain = std::move(result->snapshot->terrain);
           terrain_complete_ = true;
@@ -354,6 +365,12 @@ void AnalyzeRuntime::Poll() {
         snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
         snapshot_->raster.error = LUMICE_ERR_UNKNOWN;
         band_complete_ = true;
+      } else if (active_work_ == Work::kSphere) {
+        auto sphere = std::make_shared<presenter::SphereData>();
+        sphere->error = LUMICE_ERR_UNKNOWN;
+        sphere->notes.push_back(status_);
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        snapshot_->sphere = std::move(sphere);
       } else if (active_work_ == Work::kTerrain) {
         terrain_complete_ = true;
       }
@@ -452,6 +469,9 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       next->note = next->point.text;
     }
   }
+  if (work == Work::kSphere && !stopped()) {
+    next->sphere = std::make_shared<presenter::SphereData>(presenter::QueryInspectorSphere(input, ticket.get()));
+  }
   if (work == Work::kTerrain && !stopped()) {
     LUMICE_AnalyzePath* raw_path = nullptr;
     out.error = LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), static_cast<int>(input.faces.size()),
@@ -465,7 +485,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       out.error = presenter::QueryTerrain(path.get(), next->terrain, &options);
     }
   }
-  if (work == Work::kTerrain || work == Work::kBandSum) {
+  if (work == Work::kTerrain || work == Work::kBandSum || work == Work::kSphere) {
     out.snapshot = std::move(next);
     return out;
   }
@@ -501,8 +521,8 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
   if (edit.kind == Kind::kInfo || edit.kind == Kind::kSplit || edit.kind == Kind::kProfile) {
-    crystal_press = profile_press = {};
-    crystal_press.suppressed = profile_press.suppressed = true;
+    crystal_press = profile_press = sphere_press = {};
+    crystal_press.suppressed = profile_press.suppressed = sphere_press.suppressed = true;
   }
   switch (edit.kind) {
     case Kind::kArcNode: {
@@ -615,6 +635,35 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       display_.camera_yaw = view.yaw;
       display_.camera_pitch = view.pitch;
       display_.camera_zoom = view.zoom;
+      break;
+    }
+    case Kind::kSphereContours:
+      display_.sphere_contours = edit.enabled;
+      break;
+    case Kind::kSphereTir:
+      display_.sphere_tir = edit.enabled;
+      break;
+    case Kind::kSphereTrajectory:
+      display_.sphere_trajectory = edit.enabled;
+      break;
+    case Kind::kSphereOrbit:
+    case Kind::kSphereZoom:
+    case Kind::kSphereReset: {
+      components::ObjectOrbitEdit orbit;
+      if (edit.kind == Kind::kSphereOrbit) {
+        orbit = { components::ObjectOrbitEdit::Kind::kDrag, edit.vector[0], edit.vector[1] };
+      } else if (edit.kind == Kind::kSphereZoom) {
+        orbit.kind = components::ObjectOrbitEdit::Kind::kZoom;
+        orbit.zoom_factor = edit.vector[0];
+      }
+      // Reset to the path-derived frame, not ObjectOrbit's crystal camera default.
+      const auto view =
+          edit.kind == Kind::kSphereReset ?
+              components::ObjectOrbitView{ 0, 0, 1 } :
+              components::ApplyObjectOrbit({ display_.sphere_yaw, display_.sphere_pitch, display_.sphere_zoom }, orbit);
+      display_.sphere_yaw = view.yaw;
+      display_.sphere_pitch = view.pitch;
+      display_.sphere_zoom = view.zoom;
       break;
     }
     case Kind::kCancel:

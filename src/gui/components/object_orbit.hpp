@@ -26,6 +26,9 @@ ObjectOrbitView ApplyObjectOrbit(ObjectOrbitView view, const ObjectOrbitEdit& ed
 
 // Reuses canvas capture/cancellation and the existing manual wheel-region owner.
 // The host retains the capture, applies edits, and supplies an established wheel owner ID.
-ObjectOrbitEdit RouteObjectOrbitInput(const char* id, CanvasRect rect, PressCapture& press, ImGuiID wheel_owner);
+// Optional event exposes the same admitted stationary release for source-node picking;
+// it does not sample input twice or reclassify a drag as a click.
+ObjectOrbitEdit RouteObjectOrbitInput(const char* id, CanvasRect rect, PressCapture& press, ImGuiID wheel_owner,
+                                      CanvasEvent* routed_event = nullptr);
 
 }  // namespace lumice::gui::components

@@ -30,10 +30,14 @@ ObjectOrbitView ApplyObjectOrbit(ObjectOrbitView view, const ObjectOrbitEdit& ed
   return view;
 }
 
-ObjectOrbitEdit RouteObjectOrbitInput(const char* id, CanvasRect rect, PressCapture& press, ImGuiID wheel_owner) {
+ObjectOrbitEdit RouteObjectOrbitInput(const char* id, CanvasRect rect, PressCapture& press, ImGuiID wheel_owner,
+                                      CanvasEvent* routed_event) {
   const InputRoute route{ "orbit", rect };
   InputRoutes routes{ { &route, 1 }, wheel_owner, "zoom" };
   const auto event = RouteCanvasInput(id, rect, routes, press);
+  if (routed_event) {
+    *routed_event = event;
+  }
   if (event.phase == CanvasPhase::kPress && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
     // Reset consumes the second press through release; it must not immediately orbit again.
     press.action.clear();

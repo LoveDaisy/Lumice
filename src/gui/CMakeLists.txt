@@ -63,6 +63,7 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/analyze_runtime.cpp
     ${PROJ_SRC_DIR}/gui/views/path_inspector.cpp
     ${PROJ_SRC_DIR}/gui/views/analyze_sky.cpp
+    ${PROJ_SRC_DIR}/gui/views/inspector_sphere.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_crystal.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_profile.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_readouts.cpp

@@ -25,6 +25,9 @@ struct InspectorDisplay {
   double camera_yaw = components::ObjectOrbitView::kDefaultYaw;
   double camera_pitch = components::ObjectOrbitView::kDefaultPitch;
   double camera_zoom = components::ObjectOrbitView::kDefaultZoom;
+  // Sphere angles orbit in the path's default-target frame, including polar targets.
+  double sphere_yaw = 0, sphere_pitch = 0, sphere_zoom = 1;
+  bool sphere_contours = true, sphere_tir = true, sphere_trajectory = true;
 };
 struct InspectorRaster {
   static constexpr int kWidth = 72, kHeight = 36;
@@ -38,13 +41,14 @@ struct InspectorSnapshot {
   presenter::NodeDetails selected;
   std::optional<presenter::NodeSelection> detail_selection;
   std::optional<LUMICE_AnalyzeDecomposition> decomposition;
+  std::shared_ptr<const presenter::SphereData> sphere;
   std::vector<presenter::Claim> terrain;
   InspectorRaster raster;
   LUMICE_CrystalMesh mesh{};
   std::string note;
 };
 
-// Draw adapters emit these commands; none of the four views mutates a model or runs a query.
+// Draw adapters emit these commands; no view mutates a model or runs a query.
 struct InspectorEdit {
   enum class Kind {
     kNone,
@@ -67,6 +71,12 @@ struct InspectorEdit {
     kOrbit,
     kZoom,
     kResetCamera,
+    kSphereOrbit,
+    kSphereZoom,
+    kSphereReset,
+    kSphereContours,
+    kSphereTir,
+    kSphereTrajectory,
     kCancel,
     kRetry
   } kind = Kind::kNone;
@@ -103,10 +113,10 @@ class AnalyzeRuntime {
   std::uint64_t Revision() const { return revision_; }
 
   // Input latches belong to the host, not to the stateless views or immutable result.
-  components::PressCapture crystal_press, profile_press;
+  components::PressCapture crystal_press, profile_press, sphere_press;
 
  private:
-  enum class Work { kTrace, kSelection, kFiber, kTerrain, kBandSum };
+  enum class Work { kTrace, kSelection, kFiber, kTerrain, kBandSum, kSphere };
   struct Completion;
   struct CacheEntry {
     presenter::InspectorInput input;

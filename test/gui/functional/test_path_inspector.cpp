@@ -13,6 +13,7 @@ struct InspectorProbe {
   std::unique_ptr<gui::AnalyzeRuntime> runtime;
   ImVec2 size{ 1520, 840 };
   bool synthetic_profile = false;
+  std::shared_ptr<const lumice::presenter::SphereData> sphere_override;
 };
 InspectorProbe g_inspector;
 
@@ -24,7 +25,17 @@ void DrawInspectorProbe(ImGuiTestContext*) {
   ImGui::SetNextWindowSize(g_inspector.size, ImGuiCond_Always);
   ImGui::Begin("Inspector test", nullptr, ImGuiWindowFlags_NoSavedSettings);
   auto& runtime = *g_inspector.runtime;
-  if (g_inspector.synthetic_profile) {
+  if (g_inspector.sphere_override) {
+    auto data = runtime.Snapshot();
+    data.sphere = g_inspector.sphere_override;
+    const views::InspectorFrame frame{ runtime.Model(),   runtime.Input(),  data,
+                                       runtime.Display(), runtime.Status(), runtime.Busy() };
+    views::InspectorEdits edits;
+    views::DrawInspectorSphere(frame, runtime.sphere_press, edits);
+    for (const auto& edit : edits) {
+      runtime.Apply(edit);
+    }
+  } else if (g_inspector.synthetic_profile) {
     auto data = runtime.Snapshot();
     for (auto& [index, details] : data.profiles) {
       for (size_t i = 0; i < details.nodes.size(); ++i) {
@@ -216,6 +227,77 @@ bool DragDivider(ImGuiTestContext* ctx, const char* id, ImVec2 delta, int ratio)
   ctx->MouseUp(0);
   ctx->Yield(2);
   return std::abs(g_inspector.runtime->Display().splits[ratio] - before) > 0.01;
+}
+
+// Independent default-frame projection: only used after a real double-click reset.
+ImVec2 SpherePosition(ImGuiTestContext* ctx, const double* u, double& depth) {
+  const auto sphere = ctx->ItemInfo("**/sphere_orbit").RectFull;
+  const auto& target = g_inspector.runtime->Snapshot().sphere->default_target;
+  const int axis = static_cast<int>(
+      std::min_element(target.begin(), target.end(), [](double a, double b) { return std::abs(a) < std::abs(b); }) -
+      target.begin());
+  std::array<double, 3> right{}, up{};
+  right[(axis + 1) % 3] = -target[(axis + 2) % 3];
+  right[(axis + 2) % 3] = target[(axis + 1) % 3];
+  const double norm = std::hypot(right[0], right[1], right[2]);
+  for (auto& v : right) {
+    v /= norm;
+  }
+  for (int j = 0; j < 3; ++j) {
+    up[j] = target[(j + 1) % 3] * right[(j + 2) % 3] - target[(j + 2) % 3] * right[(j + 1) % 3];
+  }
+  double x = 0, y = 0;
+  depth = 0;
+  for (int j = 0; j < 3; ++j) {
+    x += right[j] * u[j];
+    y += up[j] * u[j];
+    depth += target[j] * u[j];
+  }
+  const float radius = 0.40f * std::min(sphere.GetWidth(), sphere.GetHeight());
+  return ImVec2(sphere.GetCenter().x + radius * x, sphere.GetCenter().y - radius * y);
+}
+int SphereInk(ImGuiTestContext* ctx, ImU32 color) {
+  const auto sphere = ctx->ItemInfo("**/sphere_orbit");
+  int count = 0;
+  for (const auto& vertex : sphere.Window->DrawList->VtxBuffer) {
+    if (vertex.col == color && sphere.RectFull.Contains(vertex.pos)) {
+      ++count;
+    }
+  }
+  return count;
+}
+bool SphereCursor(ImGuiTestContext* ctx, ImVec2 center) {
+  const auto sphere = ctx->ItemInfo("**/sphere_orbit");
+  const auto& draw = *sphere.Window->DrawList;
+  const auto text = ImGui::GetColorU32(ImGuiCol_Text);
+  // The filled cursor covers a disk, unlike a dense polyline whose vertices can
+  // coincidentally lie on the marker's radius. Inspect opaque triangle coverage.
+  for (int direction = 0; direction < 8; ++direction) {
+    const double angle = direction * 3.14159265358979323846 / 4;
+    const ImVec2 p(center.x + gui::UiPx(2) * std::cos(angle), center.y + gui::UiPx(2) * std::sin(angle));
+    bool covered = false;
+    for (int i = 0; i + 2 < draw.IdxBuffer.Size; i += 3) {
+      const auto& a = draw.VtxBuffer[draw.IdxBuffer[i]];
+      const auto& b = draw.VtxBuffer[draw.IdxBuffer[i + 1]];
+      const auto& c = draw.VtxBuffer[draw.IdxBuffer[i + 2]];
+      if (a.col != text || b.col != text || c.col != text) {
+        continue;
+      }
+      const auto side = [](ImVec2 a, ImVec2 b, ImVec2 p) {
+        return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+      };
+      const float area = side(a.pos, b.pos, c.pos);
+      if (std::abs(area) > 1e-5f && side(a.pos, b.pos, p) * area >= 0 && side(b.pos, c.pos, p) * area >= 0 &&
+          side(c.pos, a.pos, p) * area >= 0) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool ScrubSized(ImGuiTestContext* ctx, ImVec2 size, float from, float to) {
@@ -521,5 +603,187 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     // No background work or Inspector window is leaked into the next case.
     g_inspector.runtime.reset();
     ctx->Yield(2);
+  };
+
+  test = IM_REGISTER_TEST(engine, "path_inspector", "sphere_orbit_native_cursor_layers_and_front_back_ink");
+  test->GuiFunc = DrawInspectorProbe;
+  test->TestFunc = [](ImGuiTestContext* ctx) {
+    StartInspector(ctx);
+    struct Cleanup {
+      ~Cleanup() { g_inspector = {}; }
+    } cleanup;
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    auto& runtime = *g_inspector.runtime;
+    IM_CHECK(runtime.Snapshot().sphere != nullptr);
+    IM_CHECK(runtime.Model().Selection().arc.has_value());
+    const auto initial = *runtime.Model().Selection().arc;
+    const auto revision = runtime.Revision();
+    const auto crystal = runtime.Display();
+    const auto canvas = ctx->ItemInfo("**/sphere_orbit");
+    IM_CHECK(canvas.Window != nullptr);
+    auto drag = [&](ImVec2 delta) {
+      const auto center = canvas.RectFull.GetCenter();
+      ctx->MouseMoveToPos(center);
+      ctx->MouseDown(0);
+      ctx->Yield(2);
+      ctx->MouseMoveToPos(ImVec2(center.x + delta.x, center.y + delta.y));
+      ctx->Yield(2);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+    };
+    drag(ImVec2(40, 0));
+    IM_CHECK(runtime.Display().sphere_yaw < 0);
+    IM_CHECK_EQ(runtime.Display().sphere_pitch, 0);
+    const auto yaw = runtime.Display().sphere_yaw;
+    drag(ImVec2(-40, 0));
+    IM_CHECK(runtime.Display().sphere_yaw > yaw);
+    drag(ImVec2(0, 40));
+    IM_CHECK(runtime.Display().sphere_pitch > 0);
+    const auto pitch = runtime.Display().sphere_pitch;
+    drag(ImVec2(0, -40));
+    IM_CHECK(runtime.Display().sphere_pitch < pitch);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, initial.node);
+    IM_CHECK_EQ(runtime.Revision(), revision);
+    ctx->MouseMoveToPos(canvas.RectFull.GetCenter());
+    ctx->Yield(2);
+    ctx->MouseWheelY(1);
+    ctx->Yield(2);
+    const auto zoom = runtime.Display().sphere_zoom;
+    IM_CHECK(zoom < 1);
+    IM_CHECK_EQ(runtime.Display().camera_zoom, crystal.camera_zoom);
+    ctx->MouseWheelY(-1);
+    ctx->Yield(2);
+    IM_CHECK(runtime.Display().sphere_zoom > zoom);
+    IM_CHECK(std::abs(runtime.Display().sphere_zoom - 1) < 1e-12);
+    ctx->MouseMoveToPos(ctx->ItemInfo("**/crystal_orbit").RectFull.GetCenter());
+    ctx->Yield(2);
+    ctx->MouseWheelY(1);
+    ctx->Yield(2);
+    IM_CHECK(runtime.Display().camera_zoom < crystal.camera_zoom);
+    IM_CHECK(std::abs(runtime.Display().sphere_zoom - 1) < 1e-12);
+    drag(ImVec2(35, 25));
+    // Keep the reset's first ordinary click off the trajectory. A click on a
+    // native node is itself an admitted pick, before the second click resets.
+    const auto reset_position = ImVec2(canvas.RectFull.Min.x + gui::UiPx(12), canvas.RectFull.Min.y + gui::UiPx(12));
+    ctx->MouseMoveToPos(reset_position);
+    ctx->Yield(2);
+    ctx->MouseWheelY(1);
+    ctx->Yield(2);
+    ctx->MouseDoubleClick(0);
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Display().sphere_yaw, 0);
+    IM_CHECK_EQ(runtime.Display().sphere_pitch, 0);
+    IM_CHECK_EQ(runtime.Display().sphere_zoom, 1);
+    IM_CHECK_EQ(runtime.Display().camera_yaw, crystal.camera_yaw);
+    IM_CHECK_EQ(runtime.Display().camera_pitch, crystal.camera_pitch);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, initial.node);
+    IM_CHECK_EQ(runtime.Revision(), revision);
+
+    // Pick two well-separated native front nodes in an independently projected
+    // default target frame. Real stationary release must select the second node.
+    const auto& curve = runtime.Model().Curves().curves[initial.curve];
+    int first = -1, second = -1;
+    ImVec2 first_pos{}, second_pos{};
+    for (int i = 0; i < static_cast<int>(curve.nodes.size()); ++i) {
+      double depth = 0;
+      const auto position = SpherePosition(ctx, curve.nodes[i].u, depth);
+      if (depth > 0.15 && first < 0) {
+        first = i;
+        first_pos = position;
+      } else if (depth > 0.15 && std::hypot(position.x - first_pos.x, position.y - first_pos.y) > gui::UiPx(30)) {
+        second = i;
+        second_pos = position;
+        break;
+      }
+    }
+    IM_CHECK(first >= 0 && second >= 0);
+    auto select = views::ModeEdit(Kind::kArcNode, initial.curve);
+    select.node = first;
+    runtime.Apply(select);
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK(SphereCursor(ctx, first_pos));
+    const auto profile = ctx->ItemInfo("**/profile_scrub").RectFull;
+    ctx->MouseMoveToPos(ImVec2(profile.Min.x + profile.GetWidth() * .75f, profile.GetCenter().y));
+    ctx->MouseClick(0);
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    const auto scrubbed = *runtime.Model().Selection().arc;
+    IM_CHECK(scrubbed.node != first);
+    double scrub_depth = 0;
+    const auto scrub_position =
+        SpherePosition(ctx, runtime.Model().Curves().curves[scrubbed.curve].nodes[scrubbed.node].u, scrub_depth);
+    IM_CHECK(scrub_depth > 0 && SphereCursor(ctx, scrub_position));
+    ctx->MouseMoveToPos(second_pos);
+    ctx->MouseClick(0);
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, second);
+    IM_CHECK(SphereCursor(ctx, second_pos));
+    IM_CHECK(!SphereCursor(ctx, first_pos));
+    IM_CHECK(CaptureInspector(ctx, "inspector_sphere_globe.png"));
+    ctx->ItemClick("**/sphere_layers/trajectory/###command");
+    ctx->Yield(2);
+    IM_CHECK(!runtime.Display().sphere_trajectory);
+    IM_CHECK(!SphereCursor(ctx, second_pos));
+
+    // A polar target and controlled front/back primitives make clipping and
+    // layer switches falsifiable without depending on the solver's scene shape.
+    auto data = std::make_shared<lumice::presenter::SphereData>();
+    data->default_target = data->entry_normal = { 0, 0, 1 };
+    data->boundary_status = 0;
+    data->corners.push_back({ data->default_target });
+    const std::vector<lumice::presenter::SpherePoint> front{ { .3, 0, std::sqrt(.91) }, { 0, .3, std::sqrt(.91) } };
+    auto back = front;
+    for (auto& p : back) {
+      p[2] = -p[2];
+    }
+    data->contours.push_back({ 1, front });
+    lumice::presenter::SphereKink kink;
+    kink.arcs.push_back({ front, { 1, 1 }, 0, { -1, -1 } });
+    data->kinks.push_back(kink);
+    g_inspector.sphere_override = data;
+    ctx->Yield(3);
+    const auto polar = ctx->ItemInfo("**/sphere_orbit");
+    int polar_vertices = 0;
+    bool polar_centered = true;
+    for (const auto& vertex : polar.Window->DrawList->VtxBuffer) {
+      if (vertex.col == views::kComparisonBlue && polar.RectFull.Contains(vertex.pos)) {
+        ++polar_vertices;
+        polar_centered &= std::abs(vertex.pos.x - polar.RectFull.GetCenter().x) < gui::UiPx(7) &&
+                          std::abs(vertex.pos.y - polar.RectFull.GetCenter().y) < gui::UiPx(7);
+      }
+    }
+    IM_CHECK(polar_vertices > 0 && polar_centered);
+    const auto gray = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const auto orange = views::kComparisonOrange;
+    const int with_contours = SphereInk(ctx, gray);
+    IM_CHECK(SphereInk(ctx, orange) > 0);
+    ctx->ItemClick("**/sphere_layers/contours/###command");
+    ctx->Yield(2);
+    const int without_contours = SphereInk(ctx, gray);
+    IM_CHECK(with_contours > without_contours);
+    ctx->ItemClick("**/sphere_layers/tir/###command");
+    ctx->Yield(2);
+    IM_CHECK_EQ(SphereInk(ctx, orange), 0);
+    data = std::make_shared<lumice::presenter::SphereData>(*data);
+    data->contours[0].points = back;
+    data->kinks[0].arcs[0].points = back;
+    g_inspector.sphere_override = data;
+    ctx->ItemClick("**/sphere_layers/contours/###command");
+    ctx->ItemClick("**/sphere_layers/tir/###command");
+    ctx->Yield(2);
+    IM_CHECK_EQ(SphereInk(ctx, gray), without_contours);
+    IM_CHECK_EQ(SphereInk(ctx, orange), 0);
+    // Reflecting the back-only primitives to the front adds ink at the same
+    // projection; omission of either layer entirely cannot satisfy this control.
+    data = std::make_shared<lumice::presenter::SphereData>(*data);
+    data->contours[0].points = front;
+    data->kinks[0].arcs[0].points = front;
+    g_inspector.sphere_override = data;
+    ctx->Yield(2);
+    IM_CHECK(SphereInk(ctx, gray) > without_contours);
+    IM_CHECK(SphereInk(ctx, orange) > 0);
   };
 }

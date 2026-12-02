@@ -547,4 +547,140 @@ TEST(AnalyzeViewModel, CursorTransitionsUseOneSkyPointAndTheSelectedLiteralMembe
   EXPECT_TRUE(model.Curves().curves.empty());
   EXPECT_FALSE(model.Selection().sky.has_value());
 }
+TEST(AnalyzeViewModel, SphereOwnsBoundaryTerrainAndFeasibleContourSegments) {
+  vm::InspectorInput input;
+  input.shape = Shape();
+  input.faces = { 3, 5 };
+  auto sphere = vm::QueryInspectorSphere(input);
+  ASSERT_EQ(sphere.error, LUMICE_OK);
+  ASSERT_EQ(sphere.boundary_status, 0);
+  ASSERT_FALSE(sphere.boundary_pieces.empty());
+  ASSERT_FALSE(sphere.corners.empty());
+  ASSERT_FALSE(sphere.extrema.empty());
+  EXPECT_FALSE(sphere.constant_field);
+  EXPECT_EQ(sphere.critical_coverage_certified, 0);
+  ASSERT_FALSE(sphere.critical_points.empty());
+  // Independent 60-degree prism minimum; the returned classification remains
+  // multistart evidence, not a completeness claim.
+  EXPECT_EQ(sphere.critical_points[0].kind, 0);
+  EXPECT_NEAR(sphere.critical_points[0].value, 2 * std::asin(kN / 2) - kPi / 3, 1e-9);
+  vm::SpherePoint centroid{};
+  for (const auto& piece : sphere.boundary_pieces) {
+    EXPECT_EQ(piece.points.size(), piece.values.size());
+    for (const auto& u : piece.points) {
+      for (int j = 0; j < 3; ++j) {
+        centroid[j] += u[j];
+      }
+    }
+  }
+  const double norm = std::hypot(centroid[0], centroid[1], centroid[2]);
+  for (int j = 0; j < 3; ++j) {
+    EXPECT_NEAR(sphere.default_target[j], centroid[j] / norm, 1e-12);
+  }
+  // Query temporaries have already died. A moved/copied payload retains geometry
+  // and each corner's variable-size classifications, not dangling result borrows.
+  const auto retained = sphere;
+  sphere = {};
+  auto path = MakePath();
+  LUMICE_AnalyzeResult* raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathBoundary(path.get(), &raw), LUMICE_OK);
+  auto result = vm::TakeResult(raw);
+  LUMICE_AnalyzeBoundary boundary{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundary(result.get(), &boundary), LUMICE_OK);
+  ASSERT_EQ(retained.corners.size(), static_cast<std::size_t>(boundary.corner_count));
+  const auto& corner = boundary.corners[0];
+  EXPECT_EQ(retained.corners[0].margins, std::vector<int>(corner.margins, corner.margins + corner.margin_count));
+  EXPECT_DOUBLE_EQ(retained.corners[0].residual, corner.residual);
+  EXPECT_DOUBLE_EQ(retained.extrema[0].value, boundary.extrema[0].value);
+  ASSERT_FALSE(retained.contours.empty());
+  EXPECT_NE(retained.contour_status.find("uncertified"), std::string::npos);
+  int invalid_points = 0;
+  double worst_level_error = 0;
+  for (const auto& contour : retained.contours) {
+    if (contour.points.size() != 2) {
+      ++invalid_points;
+      continue;
+    }
+    vm::SpherePoint midpoint{};
+    for (int j = 0; j < 3; ++j) {
+      midpoint[j] = contour.points[0][j] + contour.points[1][j];
+    }
+    const double length = std::hypot(midpoint[0], midpoint[1], midpoint[2]);
+    for (double& v : midpoint) {
+      v /= length;
+    }
+    for (const auto& u : { contour.points[0], midpoint, contour.points[1] }) {
+      LUMICE_AnalyzeFieldSample field{};
+      const auto error = LUMICE_AnalyzePathEvaluateU(path.get(), u.data(), &field, nullptr);
+      invalid_points += error != LUMICE_OK || field.location != 0 || !std::isfinite(field.d_value);
+      EXPECT_NEAR(std::hypot(u[0], u[1], u[2]), 1, 1e-12);
+      if (u != midpoint) {
+        worst_level_error = std::max(worst_level_error, std::abs(field.d_value - contour.level));
+      }
+    }
+  }
+  EXPECT_EQ(invalid_points, 0);
+  EXPECT_LT(worst_level_error, 0.002);  // ten bisections of a coarse spherical edge
+}
+
+TEST(AnalyzeViewModel, SphereKeepsTirStepCoverageAndConstantSlabHonest) {
+  vm::InspectorInput input;
+  input.shape = Shape();
+  for (const auto& faces : { std::vector<int>{ 3, 1, 5 }, std::vector<int>{ 3, 7, 5 } }) {
+    input.faces = faces;
+    const auto sphere = vm::QueryInspectorSphere(input);
+    EXPECT_EQ(sphere.error, LUMICE_OK);
+    if (sphere.kinks.size() != 1) {
+      ADD_FAILURE() << "Expected the one internal TIR turn";
+      continue;
+    }
+    const auto& kink = sphere.kinks[0];
+    EXPECT_EQ(kink.step, 1);
+    EXPECT_EQ(kink.margin, 3);
+    EXPECT_EQ(kink.coverage, faces[1] == 1 ? 0 : 1);
+    EXPECT_EQ(kink.status, 0);
+    EXPECT_FALSE(kink.arcs.empty());
+    for (const auto& arc : kink.arcs) {
+      EXPECT_EQ(arc.points.size(), arc.values.size());
+      EXPECT_FALSE(arc.points.empty());
+    }
+  }
+  input.faces = { 3, 6 };
+  const auto constant = vm::QueryInspectorSphere(input);
+  EXPECT_EQ(constant.error, LUMICE_OK);
+  EXPECT_TRUE(constant.constant_field);
+  EXPECT_DOUBLE_EQ(constant.constant_value, 0);
+  EXPECT_EQ(constant.critical_coverage_certified, 1);
+  EXPECT_TRUE(constant.critical_points.empty());
+  EXPECT_TRUE(constant.contours.empty());
+  EXPECT_NE(constant.contour_status.find("Constant"), std::string::npos);
+}
+
+TEST(AnalyzeViewModel, SphereRefusalUsesEntryNormalAndCancellationNeverInventsGeometry) {
+  vm::InspectorInput input;
+  input.shape = Shape();
+  input.faces = { 3, 5 };
+  input.refractive_index = 3;  // 2 asin(1/n) < 60 degrees: the prism domain is empty.
+  const auto refused = vm::QueryInspectorSphere(input);
+  EXPECT_NE(refused.boundary_status, 0);
+  EXPECT_FALSE(refused.boundary_message.empty());
+  EXPECT_TRUE(refused.boundary_pieces.empty());
+  EXPECT_TRUE(refused.contours.empty());
+  EXPECT_FALSE(refused.constant_field);
+  EXPECT_EQ(refused.default_target, refused.entry_normal);
+  EXPECT_NEAR(std::hypot(refused.entry_normal[0], refused.entry_normal[1], refused.entry_normal[2]), 1, 1e-12);
+  vm::QueryTicket ticket;
+  ticket.RequestStop();
+  const auto cancelled = vm::QueryInspectorSphere(input, &ticket);
+  EXPECT_TRUE(cancelled.cancelled);
+  EXPECT_TRUE(cancelled.boundary_pieces.empty());
+  EXPECT_TRUE(cancelled.contours.empty());
+  EXPECT_EQ(cancelled.critical_status, -1);
+  input.faces.clear();
+  const auto invalid = vm::QueryInspectorSphere(input);
+  EXPECT_NE(invalid.error, LUMICE_OK);
+  EXPECT_FALSE(invalid.notes.empty());
+  EXPECT_EQ(invalid.boundary_status, -1);
+  EXPECT_TRUE(invalid.critical_points.empty());
+}
 }  // namespace
