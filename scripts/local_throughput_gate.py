@@ -634,7 +634,7 @@ def classify_gui_pool(exit_code: Optional[int], junit_xml: Optional[str], log_te
 # which never carry the marker. GoogleTest prints each executed case's
 # ``[ RUN      ] Suite.Name`` before its ``[       OK ]`` / ``[  FAILED  ]``.
 
-_UBSAN_DIAG_LOCATION_RE = re.compile(r"^([^:\s]+\.\w+):(\d+):\d+:")
+_UBSAN_DIAG_LOCATION_RE = re.compile(r"^(.+?\.\w+):(\d+):\d+:")
 
 
 def ubsan_diagnostic_stats(log_text: str) -> Tuple[int, str, str]:
@@ -1650,7 +1650,7 @@ touch "$OUT/{phase}.done"
 
 def remote_start_phase(ctx: Ctx, phase: str, sha: str, rdir: str) -> bool:
     script = remote_phase_script(ctx, phase, sha, rdir)
-    out = f"{ctx.args.remote_dir}/results/{rdir}"
+    out = shlex.quote(f"{ctx.args.remote_dir}/results/{rdir}")
     # The braces matter: a bare trailing `&` backgrounds the whole && list, and a
     # background job's stdin is /dev/null — `cat` then writes an empty script.
     remote_cmd = (f"mkdir -p {out} && cat > {out}/{phase}.sh && "
@@ -1671,7 +1671,7 @@ def remote_wait_phase(ctx: Ctx, phase: str, rdir: str, budget_s: float,
     as before the wall existed: the poll runs first, the budget is checked
     after, and the ssh keeps its full 60s — a phase completing inside the last
     window is still read instead of dying on a zero-second timeout."""
-    out = f"{ctx.args.remote_dir}/results/{rdir}"
+    out = shlex.quote(f"{ctx.args.remote_dir}/results/{rdir}")
     budget_deadline = time.monotonic() + budget_s
     while True:
         if ctx.args.dry_run:
@@ -1715,7 +1715,7 @@ def remote_stop_phase(ctx: Ctx, phase: str, rdir: str) -> bool:
     work ended, not that a signal was sent. No pid file and no done marker
     means the phase's state cannot be confirmed: reported as unverifiable,
     never as success."""
-    out = f"{ctx.args.remote_dir}/results/{rdir}"
+    out = shlex.quote(f"{ctx.args.remote_dir}/results/{rdir}")
     done_file = f"{out}/{phase}.done"
     # Group liveness is zombie-aware: a killed-but-unreaped member is terminated
     # work. Linux's kill(-pgid, 0) still counts a zombie, so the plain probe
@@ -1767,7 +1767,7 @@ def remote_sync_source(ctx: Ctx, sha: str) -> Optional[str]:
     """Push the commit into a persistent repo on the remote (only changed files get new
     mtimes, so the remote build stays incremental), and top up its CPM source cache."""
     rrepo = f"{ctx.args.remote_dir}/repo"
-    rc = run_logged(ctx, ssh_argv(ctx, f"mkdir -p {rrepo} && cd {rrepo} && "
+    rc = run_logged(ctx, ssh_argv(ctx, f"mkdir -p {shlex.quote(rrepo)} && cd {shlex.quote(rrepo)} && "
                                   f"(test -d .git || git init -q) && git config receive.denyCurrentBranch ignore"),
                     ctx.run_dir / "cuda-ssh.log", timeout=timeout_before_deadline(ctx, 120))
     if rc != 0:
@@ -1849,7 +1849,7 @@ def run_cuda(ctx: Ctx, sha: str, resume_rdir: Optional[str] = None) -> dict:
         if not ok:
             return {**rec, **busy_skip("post-build re-check", reasons)}
         if ctx.synthetic and not ctx.args.dry_run:
-            out = f"{ctx.args.remote_dir}/results/{rdir}"
+            out = shlex.quote(f"{ctx.args.remote_dir}/results/{rdir}")
             run_logged(ctx, ssh_argv(ctx, f"cat > {out}/{OVERRIDE_PLUGIN_NAME}.py"),
                        ctx.run_dir / "cuda-ssh.log",
                        timeout=timeout_before_deadline(ctx, 60), stdin_text=OVERRIDE_PLUGIN_SOURCE)

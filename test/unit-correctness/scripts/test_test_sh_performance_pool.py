@@ -19,6 +19,8 @@ import sys
 
 import pytest
 
+from _script_fixtures import python_script
+
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "test.sh"
 ROOTS = ["test/e2e-correctness", "test/performance", "test/extra correctness"]
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="test.sh needs bash")
@@ -26,12 +28,6 @@ pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="test.sh ne
 
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # A venv path can contain spaces; a raw Python shebang cannot quote it.
-    header = f"#!{sys.executable}\n"
-    if text.startswith(header):
-        text = ('#!/bin/sh\n""":"\n'
-                f'exec "{sys.executable}" "$0" "$@"\n'
-                '":"""\n' + text[len(header):])
     path.write_text(text, encoding="utf-8")
 
 
@@ -72,12 +68,12 @@ except OSError as error:
     raise SystemExit(125)
 ''')
     gui = tmp_path / "build/Release/static/bin/gui_test"
-    _write(gui, f"#!{sys.executable}\n" + '''import json
+    _write(gui, python_script('''import json
 from pathlib import Path
 import sys
 
 Path("gui-command").write_text(json.dumps(sys.argv[1:]))
-''')
+'''))
     gui.chmod(0o755)
     _write(tmp_path / "load-mode", "idle")
     _write(bin_dir / "ps", "#!/bin/sh\n"
@@ -87,7 +83,7 @@ Path("gui-command").write_text(json.dumps(sys.argv[1:]))
            "  printf '999999 1 1000000000.0 fixture-busy\\n'\n"
            "else printf '999999 1 0.0 fixture-idle\\n'; fi\n")
     # Pin the interpreter and control the non-command load5 dependency too.
-    _write(bin_dir / "python3", f"#!{sys.executable}\n" + '''import os
+    _write(bin_dir / "python3", python_script('''import os
 from pathlib import Path
 import sys
 
@@ -101,8 +97,8 @@ if sys.argv[1:2] == ["-"]:
     exec(compile(code, "<sandbox-stdin>", "exec"))
 else:
     os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-''')
-    _write(bin_dir / "pytest", f"#!{sys.executable}\n" + '''import json
+'''))
+    _write(bin_dir / "pytest", python_script('''import json
 from pathlib import Path
 import subprocess
 import sys
@@ -128,7 +124,7 @@ with log.open("a") as out:
 overrides = Path("exit-codes.json")
 codes = json.loads(overrides.read_text()) if overrides.exists() else {}
 sys.exit(result.returncode or codes.get(str(index), 0))
-''')
+'''))
     for path in bin_dir.iterdir():
         path.chmod(0o755)
     env = {key: value for key, value in os.environ.items()
@@ -269,13 +265,13 @@ def test_quick_and_gui_retry_the_identical_complete_red_layer_once(tree, scope, 
     env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
     layer = "gui-correctness"
     stub = root / "build/Release/static/bin/gui_test"
-    _write(stub, f"#!{sys.executable}\n" + '''from pathlib import Path
+    _write(stub, python_script('''from pathlib import Path
 import sys
 counter = Path("red-invocations")
 count = int(counter.read_text()) + 1 if counter.exists() else 1
 counter.write_text(str(count))
 print(f"complete-layer invocation={count}", flush=True)
-''' + f"sys.exit(0 if {recovers!r} and count == 2 else 9)\n")
+''' + f"sys.exit(0 if {recovers!r} and count == 2 else 9)\n"))
     stub.chmod(0o755)
     result, _ = _run(tree, scope)
     assert result.returncode == (0 if recovers else 1), result.stdout + result.stderr
@@ -360,7 +356,7 @@ def test_watchdog_kill_is_incomplete_but_warning_does_not_excuse_red(tree, scope
     env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
     layer = "gui-correctness"
     command = root / "build/Release/static/bin/gui_test"
-    _write(command, f"#!{sys.executable}\nprint({message!r})\nraise SystemExit(1)\n")
+    _write(command, python_script(f"print({message!r})\nraise SystemExit(1)\n"))
     command.chmod(0o755)
     result, _ = _run(tree, scope)
     assert result.returncode == (2 if suspended else 1), result.stdout + result.stderr

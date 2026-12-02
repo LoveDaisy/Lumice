@@ -25,6 +25,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from _script_fixtures import python_script
+
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
@@ -499,8 +501,7 @@ def test_state_merge_takes_the_max_cursor_and_drops_legacy_pending(tmp_path):
 
 # --- fake gh plumbing for the end-to-end harvest -------------------------------------
 
-FAKE_GH = r'''#!/usr/bin/env python3
-import os, re, sys, time, urllib.parse
+FAKE_GH = r'''import os, re, sys, time, urllib.parse
 root = os.environ["HEADROOM_FAKE_GH_DIR"]
 args = sys.argv[1:]
 assert args[:1] == ["api"], args
@@ -581,7 +582,7 @@ def setup_fake_gh(
     root = tmp_path / "fakegh"
     root.mkdir()
     bin_path = tmp_path / "fake-gh-bin"
-    bin_path.write_text(FAKE_GH)
+    bin_path.write_text(python_script(FAKE_GH))
     bin_path.chmod(0o755)
     env = {
         "HEADROOM_FAKE_GH_DIR": str(root),

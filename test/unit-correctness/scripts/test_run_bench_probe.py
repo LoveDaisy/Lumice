@@ -17,6 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from _script_fixtures import python_script
+
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 PROBE = SCRIPTS / "run_bench_probe.py"
 
@@ -37,7 +39,6 @@ def write_fake_binary(tmp_path: Path, lines: list[str], *, exit_code: int = 0,
     """A fake Lumice that prints `lines` on stdout and optionally asserts the
     ray budget of the config it was handed (proving the derivation wiring)."""
     statements = [
-        "#!/usr/bin/env python3",
         "import json, sys",
         "args = sys.argv[1:]",
         "assert args[:2] == ['benchmark', '-f'], args",
@@ -51,7 +52,7 @@ def write_fake_binary(tmp_path: Path, lines: list[str], *, exit_code: int = 0,
     statements += [f"print({line!r})" for line in lines]
     statements.append(f"sys.exit({exit_code})")
     path = tmp_path / "fake_lumice.py"
-    path.write_text("\n".join(statements) + "\n", encoding="utf-8")
+    path.write_text(python_script("\n".join(statements) + "\n"), encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return path
 

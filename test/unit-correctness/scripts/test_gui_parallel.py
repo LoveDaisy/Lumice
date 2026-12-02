@@ -12,17 +12,35 @@ import time
 
 import pytest
 
+from _script_fixtures import python_script
+
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts/gui_parallel.py"
 SPEC = importlib.util.spec_from_file_location("gui_parallel", SCRIPT)
 RUNNER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RUNNER)
 
 
+@pytest.mark.parametrize("direct", [False, True])
+def test_python_fixture_preserves_spaced_interpreter_and_arguments(tmp_path, monkeypatch, direct):
+    interpreter = tmp_path / "python space's $literal" / "python"
+    interpreter.parent.mkdir()
+    interpreter.symlink_to(sys.executable)
+    binary = tmp_path / "fixture space's $literal"
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "executable", str(interpreter))
+        binary.write_text(python_script("import json, sys\nprint(json.dumps(sys.argv[1:]))\n"))
+    binary.chmod(0o755)
+    arguments = ["argument with spaces", "quote's $literal"]
+    command = [str(binary)] if direct else [sys.executable, str(binary)]
+    result = subprocess.run([*command, *arguments], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == arguments
+
+
 @pytest.fixture
 def native(tmp_path):
     binary = tmp_path / "gui fixture"
-    binary.write_text('#!/bin/sh\n""":"\n'
-                      f'exec "{sys.executable}" "$0" "$@"\n' + '":"""\n' + r'''
+    binary.write_text(python_script(r'''
 import os
 from pathlib import Path
 import subprocess
@@ -77,7 +95,7 @@ value("--export-junit").write_bytes(ET.tostring(root))
 if mode == "malformed":
     value("--export-junit").write_text("<broken")
 sys.exit(1 if mode == "failure" and "namespace3/case1" in selected else 0)
-''')
+'''))
     binary.chmod(0o755)
     return binary
 

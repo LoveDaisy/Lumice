@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 import pytest
 
+from _script_fixtures import python_script
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 import test_inner  # noqa: E402
 
@@ -100,13 +102,12 @@ def test_cancel_during_suite_reconciliation_reaps_listing_child(tmp_path: Path) 
     working_dir.mkdir(parents=True)
     marker = tmp_path / "listing.pid"
     binary = tmp_path / "slow_gtest"
-    binary.write_text(
-        "#!/usr/bin/env python3\n"
+    binary.write_text(python_script(
         "import os, time\n"
         "from pathlib import Path\n"
         f"Path({str(marker)!r}).write_text(str(os.getpid()))\n"
         "time.sleep(30)\n"
-    )
+    ))
     binary.chmod(0o755)
     script = (
         "import sys; from pathlib import Path; "
@@ -151,15 +152,14 @@ def test_direct_preflight_failure_clears_old_xml_and_cannot_publish_listing(
     binary = tmp_path / "build/Release/static/bin/unit_correctness_test"
     binary.parent.mkdir(parents=True)
     report = tmp_path / "previous.xml"
-    binary.write_text(
-        "#!/usr/bin/env python3\n"
+    binary.write_text(python_script(
         "import os, sys\n"
         "from pathlib import Path\n"
         "if 'GTEST_OUTPUT' in os.environ:\n"
         "    Path(os.environ['GTEST_OUTPUT'][4:]).write_text('<listing-only/>')\n"
         f"print('Known.\\n  Case')\n"
         f"sys.exit({7 if listing_fails else 0})\n"
-    )
+    ))
     binary.chmod(0o755)
     plan_file = tmp_path / "plan.json"
     plan_file.write_text(json.dumps({
@@ -185,15 +185,14 @@ def test_direct_preflight_cancel_removes_old_xml_and_reaps_listing(tmp_path: Pat
     marker = tmp_path / "child.pid"
     report = tmp_path / "previous.xml"
     report.write_text("<old-green/>")
-    binary.write_text(
-        "#!/usr/bin/env python3\n"
+    binary.write_text(python_script(
         "import os, time\n"
         "from pathlib import Path\n"
         f"Path({str(marker)!r}).write_text(str(os.getpid()))\n"
         "if 'GTEST_OUTPUT' in os.environ:\n"
         "    Path(os.environ['GTEST_OUTPUT'][4:]).write_text('<listing-only/>')\n"
         "time.sleep(30)\n"
-    )
+    ))
     binary.chmod(0o755)
     plan_file = tmp_path / "plan.json"
     plan_file.write_text(json.dumps({

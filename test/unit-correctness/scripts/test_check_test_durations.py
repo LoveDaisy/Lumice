@@ -1068,9 +1068,11 @@ def test_skipped():
 
 def run_probe(tmp_path: Path, *extra: str) -> subprocess.CompletedProcess:
     (tmp_path / "test_probe.py").write_text(PROBE, encoding="utf-8")
+    # An in-repo basetemp must not inherit the enclosing pytest config or nodeid root.
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(SCRIPTS)}
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "duration_report_plugin",
+        [sys.executable, "-m", "pytest", "-c", "pytest.ini", "-q", "-p", "no:cacheprovider", "-p", "duration_report_plugin",
          *extra, "test_probe.py"],
         cwd=tmp_path, env=env, capture_output=True, text=True, check=False,
     )
@@ -1129,9 +1131,10 @@ def test_plugin_leaves_a_parseable_report_behind_when_the_session_is_killed(tmp_
     # every report, so a SIGKILL mid-session must leave the finished tests'
     # entries behind, in a complete (atomically replaced) file.
     (tmp_path / "test_kill_probe.py").write_text(KILL_PROBE, encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(SCRIPTS)}
     proc = subprocess.Popen(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "duration_report_plugin",
+        [sys.executable, "-m", "pytest", "-c", "pytest.ini", "-q", "-p", "no:cacheprovider", "-p", "duration_report_plugin",
          "--duration-report=out.json", "test_kill_probe.py"],
         cwd=tmp_path, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
