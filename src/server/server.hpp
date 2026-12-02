@@ -183,7 +183,7 @@ class Server {
 
   /**
    * @brief Start an ANALYSIS run — the other kind of run this server's one lifecycle
-   *        carries (doc/raypath/raypath-analysis-panel.md §3): no image, a histogram of
+   *        carries (doc/archive/raypath-analysis-panel.md §3): no image, a histogram of
    *        complete raypath chains over the committed scene.
    * @details Same Stop → rebuild consumers → Start sequence as CommitConfig, on the
    *          scene already committed; only the consumer set differs (a

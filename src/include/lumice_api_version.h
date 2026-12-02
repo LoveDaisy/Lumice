@@ -481,7 +481,7 @@
 // LUMICE_SinglePathResult (opaque), LUMICE_AnalyzeSinglePath, LUMICE_SinglePathResultToJson and
 // LUMICE_SinglePathResultDestroy: the fiber, per-pose detail and sun-direction sphere of ONE
 // single-layer raypath of one crystal entry over one sky point (doc/raypath/raypath-analysis.md section
-// 5.1.8; the `Lumice raypath` subcommand; output fields in doc/raypath/raypath-cli-output.md). No existing
+// 5.1.8; the `Lumice raypath` subcommand; output fields in doc/archive/raypath-cli-output.md). No existing
 // symbol or struct changed. ADDED alongside: LUMICE_SINGLE_PATH_MAX_SAMPLE_COUNT.
 // BEHAVIOR (v4.50): LUMICE_SetLogLevel accepts a NULL server and then
 // sets the engine-wide log level (it used to do nothing), since a single-path caller has no server.
@@ -502,7 +502,7 @@
 // single-layer raypath class at the algebra layer: an all-members rank-0 class collapses to one
 // source_image object at the sun and stops; otherwise the T0 facts ship and the T1/T2 kinds
 // ride unevaluated. New JSON schema "lumice.path-survey", schema_version 4
-// (doc/raypath/raypath-cli-output.md §9). No existing symbol or struct changed.
+// (doc/archive/raypath-cli-output.md §9). No existing symbol or struct changed.
 // ADDED (v4.55): the survey's opt-in MC region ESS leg, a pure append —
 // LUMICE_PathSurveyRequest gains the struct_size-gated trailing mc_ess_draws (0 = the leg does
 // not run; positive at most LUMICE_PATH_SURVEY_MAX_MC_ESS_DRAWS), and
@@ -525,7 +525,7 @@
 // one of four along forms, sharing the survey's built-in radial probe's implementation (one
 // implementation, two triggers). The radial form consumes the point query's --warm contract
 // (the same gates; a matching scope reuses the warm document's radial samples). New JSON schema
-// "lumice.path-probe", schema_version 5 (doc/raypath/raypath-cli-output.md §10). No existing
+// "lumice.path-probe", schema_version 5 (doc/archive/raypath-cli-output.md §10). No existing
 // symbol or struct layout changed.
 // CHANGED (against v4.57, no macro bump — zero ABI delta, semantics only): LUMICE_GetCrystalSymmetry's
 // p_effective now reports the physical analysis grouping's own derivation (the retained P rotation

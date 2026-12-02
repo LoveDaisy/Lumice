@@ -186,7 +186,7 @@ from a Release, non-CUDA, baseline-ISA configure. The mechanisms, as built with 
   `liblumice_analytic` exports the management two. A consumer's `#include <lumice_analytic.h>`
   and every symbol, type and layout are unchanged by it.
 - **Export surfaces**: which headers each library's list is generated from is declared once, in
-  `cmake/export_surfaces.cmake` — engine = the seven capability headers (including
+  `cmake/export_surfaces.cmake` — engine = the six capability headers (including
   `lumice_analyze.h`) + core, `liblumice_testapi` = engine + `test/support/lumice_test_api.h`,
   `liblumice_analytic` = `lumice_analytic.h` + core. The Analyze C surface is an engine capability
   for GUI ViewModel and presentation consumers, not an analytic library-management surface:

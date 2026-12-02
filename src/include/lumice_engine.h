@@ -540,7 +540,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_ContinueRender(LUMICE_Server* server, int inf
                                                   LUMICE_RayCount additional_ray_num);
 
 // =============== Raypath Analysis Run ===============
-// The other kind of run a server can carry (doc/raypath/raypath-analysis-panel.md): no image, a
+// The other kind of run a server can carry (doc/archive/raypath-analysis-panel.md): no image, a
 // histogram of COMPLETE raypath chains — which crystal, and which face sequence through it,
 // on every scattering layer a ray traversed — with the energy each chain delivered into a
 // region of interest, sorted by that energy. Same lifecycle as a render run, one request
@@ -572,7 +572,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_ContinueRender(LUMICE_Server* server, int inf
 //      after the previous commit would have.
 //
 // CPU, always. The chain ids the histogram is built from exist on the legacy CPU path only
-// (v1 — doc/raypath/raypath-analysis-panel.md §2 ruling 1), so the analysis run forces that route
+// (v1 — doc/archive/raypath-analysis-panel.md §2 ruling 1), so the analysis run forces that route
 // for its duration, ahead of BOTH LUMICE_SetPreferredBackend and the LUMICE_TRACE_BACKEND
 // environment override. It is a session property, not a fallback: the preference is left
 // as it was and the next render honours it; LUMICE_GetBackendFallbackFlag stays 0; and
