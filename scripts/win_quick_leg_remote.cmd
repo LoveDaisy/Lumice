@@ -19,7 +19,7 @@ cmake -S . -B build\cmake_build\static -G Ninja ^
  -DBUILD_BENCH=OFF -DBUILD_SHARED_LIBS=OFF -DLUMICE_CUDA_ENABLED=OFF ^
  -DLUMICE_IPO=OFF -DPython3_EXECUTABLE="%LOCALAPPDATA%\Programs\Python\Python312\python.exe" ^
  -DCMAKE_INSTALL_PREFIX="%WS%\build\cmake_install\static" ^
- -DPYTEST_EXECUTABLE:FILEPATH=OFF
+ -DLUMICE_REGISTER_CUDA_PYTEST=OFF
 if errorlevel 1 goto build_fail
 cmake --build build\cmake_build\static
 if errorlevel 1 goto build_fail

@@ -1641,7 +1641,7 @@ def check_user_defaults_single_write_path() -> list[Violation]:
 #   MISS 1 — a target given as a DIRECTORY (or no target at all) is never
 #   flagged, even if that whole directory is slow-only. No such call site exists
 #   in the repo today; accepted, not overlooked.
-#   MISS 2 — launcher forms other than the three in PYTEST_TOKEN_RE below.
+#   MISS 2 — launcher forms other than those in PYTEST_TOKEN_RE below.
 #   MISS 3 — Markdown outside a ``` fence, and `~~~` fences (see the scanner).
 #   MISS 4 — a backslash continuation with no whitespace on either side of the
 #   break. `_join_line_continuations` folds those exactly as a shell does, i.e.
@@ -1671,9 +1671,9 @@ def check_user_defaults_single_write_path() -> list[Violation]:
 # PYTEST_INVOCATION_MARKER_ALLOWED below.
 PYTEST_INVOCATION_RULE = "pytest-invocation-marker"
 
-# The launcher spellings actually observed in this repo: bare `pytest`, CMake's
-# resolved `${PYTEST_EXECUTABLE}`, and `python -m pytest` (including the Windows
-# `C:\...\python.exe -m pytest` form used by the win-builder recipe).
+# The launcher spellings actually observed in this repo: bare `pytest`, the legacy
+# `${PYTEST_EXECUTABLE}`, CMake's `"${Python3_EXECUTABLE}" -m pytest`, and
+# `python -m pytest` (including the Windows `C:\...\python.exe -m pytest` form).
 #
 # Known gap, stated rather than discovered later: this list is OBSERVED, not
 # exhaustive. A wrapper form — `poetry run pytest`, `uv run pytest`, `tox`, a
@@ -1691,7 +1691,8 @@ PYTEST_INVOCATION_RULE = "pytest-invocation-marker"
 # demands the literal `pytest` right after `-m`, so `-mslow` and friends are
 # not launchers and fall through to the other alternatives.
 PYTEST_TOKEN_RE = re.compile(
-    r"\bpytest\b"
+    r'"?\$\{Python3_EXECUTABLE\}"?\s+-m\s*pytest\b'
+    r"|\bpytest\b"
     r"|\$\{PYTEST_EXECUTABLE\}"
     r"|\bpython[\w.]*\s+-m\s*pytest\b"
 )

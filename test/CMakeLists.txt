@@ -859,10 +859,13 @@ endif()
 # coverage above disappears and this paragraph is void).
 # Probe on every configure: neither a stale PATH-resolved executable nor a cached success for
 # another interpreter can establish that this interpreter has pytest.
-execute_process(COMMAND "${Python3_EXECUTABLE}" -m pytest --version
-  RESULT_VARIABLE _pytest_probe_result
-  OUTPUT_QUIET ERROR_QUIET)
-if("${_pytest_probe_result}" STREQUAL "0")
+option(LUMICE_REGISTER_CUDA_PYTEST "Register CUDA parity tests when the selected Python has pytest" ON)
+if(LUMICE_REGISTER_CUDA_PYTEST)
+  execute_process(COMMAND "${Python3_EXECUTABLE}" -m pytest --version
+    RESULT_VARIABLE _pytest_probe_result
+    OUTPUT_QUIET ERROR_QUIET)
+endif()
+if(LUMICE_REGISTER_CUDA_PYTEST AND "${_pytest_probe_result}" STREQUAL "0")
   add_test(NAME "CudaMultiMsParity"
     COMMAND "${Python3_EXECUTABLE}" -m pytest -v -m slow
       "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_cuda_multi_ms_parity.py"
