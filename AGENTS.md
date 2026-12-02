@@ -4,7 +4,7 @@
 
 Lumice is a C++17 ice halo ray-tracing simulator. It reproduces halo patterns by tracing light through ice crystals and supports CLI, GUI, unit tests, E2E tests, and performance-oriented workflows.
 
-Core conventions: namespace `lumice`; source layout `.hpp`/`.cpp`; build CMake + Ninja; dependencies CPM.cmake; public API boundary = the engine's capability headers `src/include/lumice_{base,scene,render,editor,engine,raypath}.h` (one per capability, no umbrella header).
+Core conventions: namespace `lumice`; source layout `.hpp`/`.cpp`; build CMake + Ninja; dependencies CPM.cmake; public API boundary = the engine's capability headers `src/include/lumice_{base,scene,render,editor,engine,analyze}.h` (one per capability, no umbrella header).
 
 ## Common Commands
 
@@ -67,14 +67,14 @@ into it).
 
 - `src/config/`: configuration parsing and simulation config data
 - `src/core/`: math, optics, simulator, filters, buffers, ray paths
-- `src/raypath/`: the raypath analysis module — module surface rules live in `src/raypath/AGENTS.md`
+- `src/presenter/`: framework-free Analyze v2 identity, interpretation and selection models
 - `src/gui/`: GUI app, panels, preview, file IO, poller
 - `src/server/`: server-side render, consumer, stats, C API bridge
 - `src/util/`: logger, threading, queue, arguments, color data
 - `src/analytic/`: the published analytic library `liblumice_analytic` (design in
   `doc/interfaces/analytic-api.md`); which headers each shared library exports is declared once
   in `cmake/export_surfaces.cmake`.
-- `src/include/`: the C API, one header per capability — `lumice_{base,scene,render,editor,engine,raypath}.h`
+- `src/include/`: the C API, one header per capability — `lumice_{base,scene,render,editor,engine,analyze}.h`
   (no umbrella header) plus `lumice_analytic{,_core}.h`, bridged by `src/server/c_api_<capability>.cpp`.
   The one non-capability leaf, `lumice_api_version.h`, solely owns `LUMICE_API_VERSION` and is included
   only by the few TUs that textually use the macro — a value change would invalidate the whole
@@ -83,7 +83,7 @@ into it).
 
 Layers: `cmake/lumice_layers.cmake` assigns every file under `src/` (the shell — `gui/`, `launcher/`,
 `main.cpp` — aside) to one of nine layers, lowest first: foundation, analytic, scene, view, sim,
-render, engine, raypath, capi. It is the single statement of the layering, read by both sides: CMake
+render, engine, capi, presenter. It is the single statement of the layering, read by both sides: CMake
 builds `lumice_foundation_obj` from its foundation list (`liblumice_analytic` links foundation and
 the analytic kernel only, `doc/interfaces/analytic-api.md` §2.1), and `scripts/check_policies.py`'s
 `layer-inversion` rule rejects any `#include` that points at a higher layer, any `src/` file the
@@ -139,11 +139,6 @@ fails the check.
   prevent. So: a rule BOTH renderers must obey, expressible without a core or config type, belongs
   in `src/util/`. Anything that needs to see a `RenderConfig`, a `SimData` or a crystal does not,
   and still goes through the C API.
-- Raypath typed dependency boundary: `scripts/check_policies.py`'s `raypath-typed-boundary`
-  checks public value and query-facade include closures (quoted and angle-bracket in-tree),
-  the bridge's direct `detail/` includes, and codec-to-query header dependencies. Its
-  narrow scope and runtime proof limits are in `doc/raypath/typed-results.md` (Dependency
-  boundary); module ownership lives in `src/raypath/AGENTS.md`.
 - Environment variables: before adding any new `std::getenv`, apply the decision gate in
   `doc/env-var-policy.md`. User-facing behavior switches must go through CLI/config/API,
   not env vars (env causes silent per-machine drift). Env is fine for dev/experiment knobs
@@ -251,7 +246,7 @@ fails the check.
   `inner` derives its layers from the current diff (`merge-base main..worktree`, or
   `--files <paths>`): changed `src/` files go through the configure-time layer map (generated
   from `cmake/lumice_layers.cmake` — the one manifest, no second path→layer table), and the
-  mapped faces pick the test layers (a raypath edit runs the raypath/analytic gtest suites
+  mapped faces pick the test layers (an analytic edit runs the analytic gtest suites
   through the same native-sharding entry as CTest; a docs-only diff runs no build at all), plus the four
   diff-scoped checkers and `format.sh --check` on every run. It is deliberately coarse and
   prints its derivation chain — **iteration = inner, closing = quick + PR CI**: whatever a face
@@ -377,7 +372,7 @@ fails the check.
 
 ## Documentation Index (`doc/`)
 
-Valuable design/architecture docs live in `doc/` (tracked); most have a `_zh`/`.zh.md` Chinese sibling. Each entry below is the trigger map — the doc itself is the sole content authority, this index carries no summaries. Subsystem operating rules live next to the code: `test/AGENTS.md` (test tree) and `src/raypath/AGENTS.md` (raypath module surface).
+Valuable design/architecture docs live in `doc/` (tracked); most have a `_zh`/`.zh.md` Chinese sibling. Each entry below is the trigger map — the doc itself is the sole content authority, this index carries no summaries. Subsystem operating rules for the test tree live in `test/AGENTS.md`.
 
 - **Overview / guides**: `README.md`, `architecture.md`, `developer-guide.md`, `gui-guide.md`, `configuration.md`
 - **Core / rendering architecture**: `accumulator-consumer-architecture.md`, `raypath-rayseg-architecture.md`, `coordinate-convention.md`, `crystal-orientation-sampling.md`, `ev-pipeline-architecture.md`, `adaptive-brightness.md`, `filter-architecture.md`
@@ -398,19 +393,11 @@ Valuable design/architecture docs live in `doc/` (tracked); most have a `_zh`/`.
   - `raypath-view-camera.md` — historical shared-camera/frozen-map design for the retired v1 GUI, including rescan/reprojection evidence and rejected alternatives. Consult for historical rationale, not current Inspector behavior.
   - `analyze-interaction-contract.md` — current Analyze v2 boundary: MC discovery/ROI/AnalysisList, compact path identity and explicit Inspect Path, one shared-cursor Inspector, ownership and retirement rules. Read before analyze-workspace or Inspector integration changes. The former detailed v1 contract is preserved in `doc/archive/analyze-interaction-contract-2026-11-04.md`, not an active compatibility requirement.
   - `gui-custom-spectrum-and-raypath-color.md` — custom discrete spectrum (landed) + per-raypath colour marking blueprint + §4.8 composite redesign. Read before spectrum / raypath-colour work / `component_compositor.cpp`.
-- **Raypath analysis**:
-  - `raypath-analysis.md` — v1 feature-roadmap history, repo positioning and legacy CLI/typed architecture; its old GUI roadmap is not the v2 backlog. Stripping remains shelved by owner decision (**not a todo**). Current workspace behavior belongs to the v2 interaction contract.
-  - `raypath-analysis-panel.md` — historical v1 panel record (dedicated-stat-run form, chain ids, ROI and Exclude). Consult for legacy engine/C API mechanism; the retired GUI pumps/windows are not current integration requirements.
-  - `representative-ray.md` — the representative-ray face: the corridor authority's recovery (unfolded-line intersection + affine fold-back + independent containment verification), the refusal vocabulary, the C surface (v4.60) and the 742.6 consumption contract. Read before representative-ray work / C ray readers / recovery invariants.
-  - `feature-diagnostic-discovery-research.md` — generic feature-discovery research history + product-landing record. Read before designing feature discovery / attribution / their shared interfaces; research history is not the current API's acceptance.
-  - `cases/raypath-analysis-cases.md` — the census of canonical test scenes (append-only numbering). Take test scenes from here, not ad hoc.
-  - `raypath-cli-output.md` — the `Lumice raypath` subcommand family's JSON field reference (target schema1 / report schema3 / survey schema4 / probe schema5). Read before output fields / subcommand options / that C entry.
-  - `raypath-schema3-layered-design.md` — the schema3 layered-design record. Read before schema3 report semantics / geometry-layer enums / MC evidence / `src/analytic/` module-C surface.
-  - `typed-results.md` — typed result ownership, shared structure/quantity services, identity-bound references and the field migration ledger. Read before modifying result types / claim payloads / typed completion / result-to-JSON assembly.
-  - `reference-map.md` — the class reference map (v4.59): class-sum evaluation, view mapping convention, units, stop/refusal honesty, the measured constants. Read before map-face work / GUI map consumption (742.5).
-  - `gap1-family-routing.md` — the measure-to-family routing (label-free routing, the fixed/narrow/wide concentration trichotomy, the freezing ladder with the per-object survival filter, the Lumice-born restricted-family rank primitive `src/analytic/family_rank.hpp`). Read before family routing / ladder levels / freeze decisions / restricted-family rank or fold semantics / widening the routing's v1 refusal domain.
-  - `diagnostic-pipeline.md` — the promoted design authority for the diagnostic pipeline: the 5+1 result-object space (five configurational objects + the orthogonal chromatic layer), the T0–T3 routing cascade, the L0–L2 interaction mapping, evidence semantics (four-value states / MC annotations / band-sum as the L1 engine), owner object-space rulings, and the survey·point·probe surface semantics. Read before diagnostic object/routing/evidence-semantics work, before survey/point/probe surface-semantics questions, and before GUI layered-diagnostic interaction design.
-  - `fiber-arclength-payload-audit.md` — the fiber arclength/factor payload audit (snapshot over main `9930c9a89`): per-stage assembly evidence, increment/closure/arc-zero conventions, the three-layer availability matrix, the scoped sufficiency verdict (the existing payload suffices for angle-Lebesgue factor curves; a measure-consistent plate curve has no existing payload — owner adjudication item), and the consumption contract. Read before factor-curve work / point-payload consumption / arc or closed arclength-axis questions / plate-scene rho interpretation.
+- **Raypath and Analyze**:
+  - `raypath-analysis.md` — retained feature-roadmap and research history, not the current API or GUI backlog. Stripping remains shelved by owner decision (**not a todo**).
+  - `cases/raypath-analysis-cases.md` — append-only census of canonical physical scenes; historical schema/test references do not require reinstating the retired stack.
+  - `gui/analyze-interaction-contract.md` and `gui/path-inspector.md` — current MC discovery, AnalysisList and literal-path Inspector contracts. Deterministic Analyze v2 queries use `lumice_analyze.h` over `src/analytic/`; `src/presenter/` owns result interpretation.
+  - `archive/` — legacy survey/point/probe/report, typed workspace, class reference map, representative-ray and family-routing records. Historical evidence only; the old raypath module, capability header and CLI are retired, without compatibility shells.
 - **print mode**: `print-mode-subtractive-ink.md` — the single design authority for the print display mode. Read before print-mode field chain / operator / colour-channel exclusivity / headroom warnings.
 - **C API**: `c_api.md`; `capi-lifecycle-architecture.md` §9 — result lifetime and ownership invariants (read before result lifetime / `DoSnapshot` publishing / C API borrow contracts); `api-layering-and-product-lines.md` (read before shipping dynamic libraries / new product lines / adding or moving C API functions across headers / re-raising a repo split); `analytic-api.md` (read before new library targets / export lists / log takeover / packaging / the first parsing module).
 - **GPU / Metal route** (read these before touching the GPU path):

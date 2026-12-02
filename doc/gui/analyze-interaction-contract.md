@@ -81,7 +81,7 @@ diagnostic cards, old raster/refiner conventions and layout-detail tests retire
 as a product surface, without migration or compatibility shells. Archived prose
 records why that design existed; it does not constrain the new workspace.
 
-This GUI cutover does not by itself remove the old engine, C API or CLI. Their
-separate retirement must not be inferred from missing GUI consumers. Nor does
-writing this contract certify implemented behavior, aesthetic acceptance or a
-successful build/test run.
+The old raypath engine module, C capability and `raypath` CLI are now retired
+without compatibility shells. MC `analyze`, filtering, coloring and the v2 analytic
+kernels remain. Archived contracts are historical evidence, not active requirements.
+Writing this contract does not certify aesthetic acceptance or a successful test run.

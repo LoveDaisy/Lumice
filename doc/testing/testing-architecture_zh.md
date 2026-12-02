@@ -1325,8 +1325,8 @@ pending 队列钉住的 run 一次性以**永久** `run-abandoned` gap 销账—
 的 `src/` 文件 fail-loud（先补 manifest 再重建，重建即自愈）；无法归类的路径整个拒绝（exit 2），
 指名 `quick` 是最小可跑集。推导链逐文件打印（`路径 → 规则 → 面`），错误推导当场可见。
 
-**面表 v1（粗粒度）**：gui→ctest 四标签+gui correctness 池；raypath/analytic→经共用原生入口
-选择 `unit_correctness_test`（raypath+analytic 套件过滤）；core→ctest 四
+**面表 v1（粗粒度）**：gui→ctest 四标签+gui correctness 池；analytic→经共用原生入口
+选择 `unit_correctness_test`（analytic 套件过滤）；core→ctest 四
 标签；shell（main/launcher）→fast e2e+`ctest -L unit-correctness`；构建系统（根 CMakeLists、
 cmake/**）→ctest 四标签（多跑不少跑）；scripts→仅恒跑层；test-only 按根目录子表；docs→无构建层
 仅恒跑层；kernel 模式（`*.cu`/`*.metal`/`src/core/shared/**`）独立于面追加 parity 层；未知→exit 2。
@@ -1363,7 +1363,7 @@ gTest 共用入口以原生枚举和完整 XML 对账拒绝空选、漏例（pas
 逐套件对账（参数化套件按注册的
 `Prefix/Suite.` 形态匹配——裸 `Suite.*` 臂对 `TEST_P` 套件选不中任何实例，总数守护对这种部分漏选
 结构性失明）。解析不出套件的 TU 回退整二进制——多跑不少跑。`--selfcheck` 对
-`test/unit-correctness` 全部 raypath/analytic TU 断言解析非空，并对实机构证 `test_li_parity.cpp`
+`test/unit-correctness` 全部 analytic TU 断言解析非空，并对实机构证 `test_li_parity.cpp`
 的十个 `TEST_P` 套件以 `Prefix/Suite.` 形态入选。
 
 **inner 不是收口闸**——本句在 `AGENTS.md` 表行、plan 生成器引用的本地命令笔记与英文版 §7.10 三处
@@ -1371,6 +1371,9 @@ gTest 共用入口以原生枚举和完整 XML 对账拒绝空选、漏例（pas
 层过了」，不是「改动完成」。构建层用裸 `cmake --build`，绝不经 `build.sh`（产品构建显式
 关闭 `BUILD_TEST`）。test.sh 负责测试配置与增量构建；docs-only 仍不构建。源码层推导依赖
 configure 生成的 layer map，先前产品构建或 quick 可提供它。
+
+旧 raypath 层及其测试已退役；现役定向面是 `analytic`。下列历史测量保留当时的套件形状，
+不是现役覆盖义务，也不是留存套件的新测量。
 
 **一个面的代价（dated sample，2026-10-23，开发 Mac/M2 Max，commit `266fbaf0`，无并发，构建层除外）**：
 test TU 面 ~40s（unit-gtest 10 例 24s）；raypath 面测试层 248s（883 例 175s + composition 73s）；

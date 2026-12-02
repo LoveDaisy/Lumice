@@ -1,5 +1,11 @@
 # The Class Reference Map
 
+> **Archived — legacy raypath stack retired (2026-12-02).** This document preserves historical
+> design and evidence for the removed raypath module, C API or CLI; its present-tense claims
+> and open items are not active contracts or backlog. Retained MC discovery and Analyze v2
+> are described by the [current interaction contract](../gui/analyze-interaction-contract.md),
+> [Path Inspector](../gui/path-inspector.md) and [C API reference](../interfaces/c_api.md).
+
 The engine-side reference map delivered for the analyze GUI's single-path view (scrum 742.1):
 the whole physical class's single-reference-lambda band-sum grid over an explicit view, published
 through the raypath C API (`lumice_raypath.h`, v4.59). This file is the durable record of the

@@ -1,14 +1,19 @@
 # 光路分析 —— 功能总篇与路线图
 
-> **Analyze v2 边界补注**：本文 GUI v1 路线、自动诊断摘要与两浮窗的交付/待办记录保留为历史，不再是新 GUI 待办。
-> 现役 MC 工作区与单窗 Inspector 由 [v2 交互合同](../gui/analyze-interaction-contract.md) 承载。
-> 本次 GUI 切换不自行退役本文所述旧引擎、CLI 或 C API。
+> **历史路线图与退役边界（2026-12-02）**：保留下文的功能拆分、研究定位、既往交付与测量记录，
+> 不把其中旧「现役/下一步」措辞当作当前要求。旧 `src/raypath/`、`lumice_raypath.h`、
+> `family_rank` 与 `raypath` survey/point/probe/report CLI 已整体退役，不提供兼容壳。
+> 正向 MC 发现（`Lumice analyze`）、过滤、染色与 Analyze v2 保留；确定性字面光路查询归属
+> `src/analytic/` + `lumice_analyze.h`，解释/选择归属 `src/presenter/`。
+> 当前工作区与单窗 Inspector 以 [v2 交互合同](../gui/analyze-interaction-contract.md)、
+> [Inspector 模块](../gui/path-inspector.md) 和 [C API](../interfaces/c_api.md) 为准。
+> 下文链接到 `archive/` 的旧诊断设计与字段合同只承载历史，不是 v2 待办。
 
 > Status：**路线图**（2026-10-29 更新：§1 状态表、§5.1.8 报告段与交互层段、§6 对齐当前生产状态——
 > 诊断 CLI 五命令面全落地（`analyze` 既有 + `raypath survey`/`point`/`probe`/`report`）、三个设计
-> 缺口全部关闭、typed 结果架构已合入（PR #547，[`typed-results.md`](typed-results.md)）、4.7.5 已
+> 缺口全部关闭、typed 结果架构已合入（PR #547，[`typed-results.md`](../archive/typed-results.md)）、4.7.5 已
 > 发布（PR #544）；诊断管线的设计权威已提升为
-> [`diagnostic-pipeline.md`](diagnostic-pipeline.md)；GUI 工作区消费 v1 已交付待用户上手
+> [`diagnostic-pipeline.md`](../archive/diagnostic-pipeline.md)；GUI 工作区消费 v1 已交付待用户上手
 > （2026-11-06 状态：Analyze 工作区 + 两浮窗的组织重构与组合验收已交付，独立 Contribution
 > Curve 仍为后续）。此前 2026-10-14 更新：§1 状态表、§5.1.2/§5.1.6/§5.1.7、§5.1.8 报告段与 §6 对齐
 > 当前生产状态——schema 3 报告已取代 schema 2 的发现层、`liblumice_analytic` 三波模块 A/B/C 已
@@ -21,7 +26,7 @@
 > | 文档 | 读者 | 内容 |
 > |---|---|---|
 > | 本文 | 要决定下一步做什么的人 | 为什么这么拆 + 走到哪了 + 往哪走 |
-> | [`raypath-analysis-panel.md`](raypath-analysis-panel.md) | 改代码的人 | (i) 已交付形态的机制记录（链 id 携带、interning、有界记录、C API 演进……） |
+> | [`raypath-analysis-panel.md`](../archive/raypath-analysis-panel.md) | 改代码的人 | (i) 已交付形态的机制记录（链 id 携带、interning、有界记录、C API 演进……） |
 > | [`user-manual/06-raypath-analysis_zh.md`](../user-manual/06-raypath-analysis_zh.md)（[English](../user-manual/06-raypath-analysis.md)） | 用户 | 怎么用 |
 >
 > 同一内容只有一份权威：本文引用另两篇的地方只给摘要和链接，不复制正文。
@@ -42,10 +47,10 @@
 
 | 方向 | 状态 | 依赖的地基能力 | 详见 |
 |---|---|---|---|
-| **(i) 识别**：列出一个区域里各光路成分与占比 | ✅ 已交付（PR #347） | 完整链 id、专用分析运行、CPU 路 | §3；[`raypath-analysis-panel.md`](raypath-analysis-panel.md) |
+| **(i) 识别**：列出一个区域里各光路成分与占比 | ✅ 已交付（PR #347） | 完整链 id、专用分析运行、CPU 路 | §3；[`raypath-analysis-panel.md`](../archive/raypath-analysis-panel.md) |
 | **(ii) 剥离**：在渲染图上即时开关某个桶 | ⏸ 搁置（owner 2026-08-26 裁定） | 每桶真实辐射量（内存墙所在） | §4 |
-| **选定光路后的三功能**：① 光路详情（fiber） ② 单光路全天图（产品形态见 §5.1.8） ③ 预设点 | 🟡 计算面与 CLI 消费面已全交付（2026-10-29 状态）：诊断 CLI 五命令面承载 ①–③ 的计算与查询——`raypath survey`（PR #508 起，对象卡片 + band-sum 地图）/ `point`（PR #538，fiber 因素分解）/ `probe`（PR #539，剖面）/ `report`（schema 3）；typed 结果架构已合入（PR #547，[`typed-results.md`](typed-results.md)）；**GUI 工作区消费 v1 已交付待用户上手**（2026-11-06 状态：类级概览/参考图地图/点文档交互与 755 组织重构均已交付，组合验收完成），全天图工作区与全域完备枚举仍未交付；设计权威见 [`diagnostic-pipeline.md`](diagnostic-pipeline.md) | 已交付部分：Lumice C++ 单光路反解 / fiber、实际产品输入/物理 L2、几何层枚举与共享数值 API、CLI 五命令面；后续：工作区联动 | §5.1 |
-| (i) 面板的四个机制级升级点 | 🔜 各有触发条件，未触发 | 同 (i) | §5.2；[`raypath-analysis-panel.md`](raypath-analysis-panel.md) §8 |
+| **选定光路后的三功能**：① 光路详情（fiber） ② 单光路全天图（产品形态见 §5.1.8） ③ 预设点 | 🟡 计算面与 CLI 消费面已全交付（2026-10-29 状态）：诊断 CLI 五命令面承载 ①–③ 的计算与查询——`raypath survey`（PR #508 起，对象卡片 + band-sum 地图）/ `point`（PR #538，fiber 因素分解）/ `probe`（PR #539，剖面）/ `report`（schema 3）；typed 结果架构已合入（PR #547，[`typed-results.md`](../archive/typed-results.md)）；**GUI 工作区消费 v1 已交付待用户上手**（2026-11-06 状态：类级概览/参考图地图/点文档交互与 755 组织重构均已交付，组合验收完成），全天图工作区与全域完备枚举仍未交付；设计权威见 [`diagnostic-pipeline.md`](../archive/diagnostic-pipeline.md) | 已交付部分：Lumice C++ 单光路反解 / fiber、实际产品输入/物理 L2、几何层枚举与共享数值 API、CLI 五命令面；后续：工作区联动 | §5.1 |
+| (i) 面板的四个机制级升级点 | 🔜 各有触发条件，未触发 | 同 (i) | §5.2；[`raypath-analysis-panel.md`](../archive/raypath-analysis-panel.md) §8 |
 
 ## 2. 拆分决策：(i) 识别 vs (ii) 剥离
 
@@ -82,7 +87,7 @@
 consumer（按链 id 聚合，而不是按像素渲染）跑一次，一次拿到所有桶的排序。
 
 v1 的四条裁决（CPU 路且显式声明、完整链、锥形 ROI、按总能量降序）、诚实边界与后续修复，
-都在 [`raypath-analysis-panel.md`](raypath-analysis-panel.md)（§2 裁决、§6 诚实边界）；
+都在 [`raypath-analysis-panel.md`](../archive/raypath-analysis-panel.md)（§2 裁决、§6 诚实边界）；
 用户侧怎么用见 [用户手册](../user-manual/06-raypath-analysis_zh.md)。本文不复述。
 
 ## 4. (ii) 剥离：为什么搁置
@@ -275,7 +280,7 @@ report 在其固定输入下进一步确认太阳侧约 22° 的普通最小偏�
 
 空结果也不构成机制结论。`reach.target_in_range: true`、空 `components` 或
 `discovery.complete: true` 各自都不能单独证明有限晶体不放行，或已完全枚举全部分量；各自能说明
-什么、不能说明什么以 [`raypath-cli-output.md`](raypath-cli-output.md) §3.6、§3.8–§3.9 为准。
+什么、不能说明什么以 [`raypath-cli-output.md`](../archive/raypath-cli-output.md) §3.6、§3.8–§3.9 为准。
 
 #### 5.1.4 已否决：存储回放路线
 
@@ -481,7 +486,7 @@ Analyze 后出现与主窗口同级大小的界面，不是嵌在预览旁的一
 > `3-5-6-7`、锥晶 `13-15-26-28` 上成立（|R·u+s| ≤ 3e-15，|out−T| ≤ 4.5e-12）。退化的不是「等值线=纤维」，
 > 而是「纤维 ∩ 姿态族」：纬线不变的光路（如 `3-6-4-8`）等值线是纬线圈、纤维是被有效域截断的圆弧，
 > 片晶族可整族落到天空一点。逐点核验用的是 `raypath` 输出的 `points[*].sun_in_crystal` 与 `outgoing_direction`；
-> 字段层面的读法见 `doc/raypath/raypath-cli-output.md` §3.10。柱晶 / Parry / Lowitz 族只在 `3-5` 上验过（与纤维交于位姿空间的离散点，
+> 字段层面的读法见 `doc/archive/raypath-cli-output.md` §3.10。柱晶 / Parry / Lowitz 族只在 `3-5` 上验过（与纤维交于位姿空间的离散点，
 > 判据在位姿空间，u 球投影带必要非充分）；LI 另发现 Parry 族对折叠矩阵为 `S_x` 的光路（如 `1-6-2`）也会整族坍缩。
 > **与 LI 的对照（LI PR #43，`fa8dadd`，两条链路实现互不共享）**：D4 在三类晶体上一致成立；退化判定一致（LI 的机械判据：
 > c 轴约束族、楔角 0、折叠矩阵与绕 c 轴旋转可交换，`focusing.family_pinned`）；「有等值线而无纤维」一致（LI `gated_out`
@@ -563,7 +568,7 @@ Analyze 窗口正式排期即满足 §5.1.6 移植触发的第一个条件（「
 
 > 一期「选定光路之后」的计算已由 `Lumice raypath` 子命令与 `src/raypath/` 的 typed 分析模块
 > 提供。CLI 经 Workspace query 得到冻结结果，再调用同一 JSON codec；GUI 可经 C typed getter
-> 读取同一结果，无须解析 JSON（字段合同见 `doc/raypath/raypath-cli-output.md`，用法见
+> 读取同一结果，无须解析 JSON（字段合同见 `doc/archive/raypath-cli-output.md`，用法见
 > `doc/user-manual/03-cli-quickstart.md`）。
 
 `Lumice raypath report` 与 `LUMICE_AnalyzePathFeatureReport` 提供不带 target 的有界单晶体诊断。
@@ -580,20 +585,20 @@ area epsilon、光学门、声明源边和数值终止分别保留；对象词�
 多晶体链返回unsupported，单晶体内部多次反射仍支持；旧target/fiber/warm保持原接口与schema 1。
 analytic API 7/8 让独立安装树客户端消费相同数值（§4.7 诊断数值、§4.8 u-S² 场层），但产品分级和
 唯一JSON仍在engine/raypath。
-范围、字段与迁移以 [`raypath-cli-output.md`](raypath-cli-output.md) §7 为准；分层决策见
-[`raypath-schema3-layered-design.md`](raypath-schema3-layered-design.md)。
+范围、字段与迁移以 [`raypath-cli-output.md`](../archive/raypath-cli-output.md) §7 为准；分层决策见
+[`raypath-schema3-layered-design.md`](../archive/raypath-schema3-layered-design.md)。
 
 **五命令消费面（2026-10-29 as-built）**：`report`（schema 3）之外，`raypath survey`（PR #508 起，
 schema 4 对象卡片 + 证据态 + 规范探针）、`raypath point`（PR #538，schema 1 只追加的天空点因素
 分解 + `--warm` 索引契约）与 `raypath probe`（PR #539，schema 5 四 `--along` 剖面 + 暗区分解）
 把「点选光路普查 / 点选天空点分解 / 画线剖面」三类查询做成了命令面；`analyze` 维持 L0 既有形态。
-命令族与三层交互的设计权威 = [`diagnostic-pipeline.md`](diagnostic-pipeline.md)；字段合同见
-[`raypath-cli-output.md`](raypath-cli-output.md) §2/§5/§9/§10。warm 查询的正确性前置：跨 λ
+命令族与三层交互的设计权威 = [`diagnostic-pipeline.md`](../archive/diagnostic-pipeline.md)；字段合同见
+[`raypath-cli-output.md`](../archive/raypath-cli-output.md) §2/§5/§9/§10。warm 查询的正确性前置：跨 λ
 warm 曾沿旧 δ 支撑给当前点误发 `certified` 包含关系，已由 PR #545 修复（结构包含与读数检查分离
 判定）。
 
 **历史固定案例验收（2026-10-01）**保存在
-[`raypath-feature-diagnostic-acceptance.md`](raypath-feature-diagnostic-acceptance.md)。它的物理观察有明确输入，
+[`raypath-feature-diagnostic-acceptance.md`](../archive/raypath-feature-diagnostic-acceptance.md)。它的物理观察有明确输入，
 但旧schema-1 detector的功能表与无条件visibility声明不再是当前产品合同，不能据旧报告推断一般场景。
 
 **GUI 工作区消费（v1 已合入交付；feature-report 联动仍未交付，2026-11-06 状态）**：分层诊断
@@ -601,7 +606,7 @@ warm 曾沿旧 δ 支撑给当前点误发 `certified` 包含关系，已由 PR 
 GUI 现消费 engine typed survey / 参考图地图 / 点文档交互面，而 **feature report 仍不被 GUI
 消费**，也不得把「亮度分布 + 多个位置化特征 + 对应机制」的联动以 HTML 原型或目标点 fiber 查询冒充交付。
 三层交互映射（L0 列表 / L1 普查 / L2 查询）与探针共享库的设计权威见
-[`diagnostic-pipeline.md`](diagnostic-pipeline.md) §4；CLI 侧的对应消费面（survey / point /
+[`diagnostic-pipeline.md`](../archive/diagnostic-pipeline.md) §4；CLI 侧的对应消费面（survey / point /
 probe）已交付（见上）。界面应显示报告的 scope/evidence/coverage 与 unfinished 原因，用户选择
 具体 sky direction 后获取 fiber 详情——该查询语义现由 `point` / `probe` 承载。
 
@@ -781,7 +786,7 @@ fiber / 晶体内光路 / 逐段 Fresnel 能量为真实光线追迹，光路相
 ### 5.2 (i) 面板的四个机制级升级点
 
 这四项与 (i) 的实现细节绑在一起，正文与各自的触发条件都在
-[`raypath-analysis-panel.md`](raypath-analysis-panel.md) §8，这里只列名字：
+[`raypath-analysis-panel.md`](../archive/raypath-analysis-panel.md) §8，这里只列名字：
 
 | 升级点 | 一句话触发条件 |
 |---|---|
@@ -808,7 +813,7 @@ parity，是多子任务量级。单核时代（GPU 偏好 server 上分析曾�
 可缓存）——**这块地基的计算侧与 CLI 消费面均已存在**（2026-10-29 状态）：带求和（模块 B，
 API v6）与 u-S² 场层（模块 C 的已发布半集，API v8）都已在 `liblumice_analytic` as-built；其上
 的 CLI 消费面全落地（survey / point / probe / report，§5.1.8），typed 结果与 C typed getter 已
-合入（PR #547，[`typed-results.md`](typed-results.md)）。尚未到位的是 GUI 工作区的消费接线
+合入（PR #547，[`typed-results.md`](../archive/typed-results.md)）。尚未到位的是 GUI 工作区的消费接线
 （进行中，§5.1.8），以及模块 C 未发布的那一半（ Jet2 双曲对偶与等值线
 求积/轨道产线的进程内半集，`analytic-api.md` §9 条目 16）。计算落点按模块成熟度决定移植时机，
 以及两仓按角色划分、共享判据见 §5.1.6。
@@ -821,7 +826,7 @@ API v6）与 u-S² 场层（模块 C 的已发布半集，API v8）都已在 `li
 
 内部文档：
 
-- [`raypath-analysis-panel.md`](raypath-analysis-panel.md) —— (i) 已交付形态的机制记录
+- [`raypath-analysis-panel.md`](../archive/raypath-analysis-panel.md) —— (i) 已交付形态的机制记录
 - [`user-manual/06-raypath-analysis_zh.md`](../user-manual/06-raypath-analysis_zh.md) —— 用户手册
 - [`gui-custom-spectrum-and-raypath-color.md`](../gui/gui-custom-spectrum-and-raypath-color.md) —— 光路染色（per-ray component 掩码，§4.1 提到的 64 位预算的出处）
 - [`raypath-symmetry.md`](raypath-symmetry.md) —— 光路的对称性约化

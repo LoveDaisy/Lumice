@@ -46,7 +46,7 @@ by the single function `DeriveSymmetryGating`); nothing infers it.
   physical class — a quantity its energy share describes — so a row merges two paths only when the
   crystal's shape (§2a) **and** its orientation ensemble (§2b) make them equivalent. The list's
   reduction (`server/raypath_histogram_consumer.cpp`) and the chain ids it reads use this meaning.
-  See `raypath-analysis-panel.md` §7.
+  See the current [Analyze interaction contract](../gui/analyze-interaction-contract.md).
 
 The baseline a filter's own behaviour is judged against is the v4.7.0 matching set
 (`test/e2e-correctness/test_filter_label_symmetry.py`): when changing the symmetry semantics or

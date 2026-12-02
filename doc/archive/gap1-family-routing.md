@@ -1,5 +1,11 @@
 # 缺口①：测度→族路由 — 设计文档
 
+> **Archived — legacy raypath stack retired (2026-12-02).** This document preserves historical
+> design and evidence for the removed raypath module, C API or CLI; its present-tense claims
+> and open items are not active contracts or backlog. Retained MC discovery and Analyze v2
+> are described by the [current interaction contract](../gui/analyze-interaction-contract.md),
+> [Path Inspector](../gui/path-inspector.md) and [C API reference](../interfaces/c_api.md).
+
 > 状态：**已提升设计文档**（2026-10-20，随 715.1 受限族 rank 原语落地提升；原 2026-10-18 设计笔记的三轮
 > 收敛记录与 §7 裁定记录保留原文）。rank 原语的规格权威即本文 §5：实现 =
 > `src/analytic/family_rank.hpp`（Lumice-born，in-process；登记 =

@@ -232,7 +232,7 @@ as-built，见 `analytic-api.md`；本节写作时的「已立项、尚未推进
 ### 9.1 两个正交维度
 
 - **代码怎么切**：按层与能力切。层次的单一声明是 `cmake/lumice_layers.cmake`（foundation →
-  analytic → scene → view → sim → render → engine → raypath → capi 九层，由低到高），
+  analytic → scene → view → sim → render → engine → capi → presenter 九层，由低到高），
   `scripts/check_policies.py` 的 `layer-inversion` 规则拒绝任何指向更高层的 `#include`、
   清单不认识的 `src/` 文件、以及指向不存在文件的清单项；存量逆层边只剩
   `cmake/lumice_layer_allowlist.txt` 里的记录，该文件只减不增。
@@ -254,9 +254,9 @@ includer 只包含自己用到的能力头。这个头集合不对外发布，�
 | `lumice_render.h` | 渲染参数、标注、投影 | L1 中变动最快的一块（§8 的 11 天 13 次），现在单独成头 |
 | `lumice_editor.h` | 编辑器支撑：键名、合法性、mesh、`LUMICE_ValidateRaypathText` 等 | L2 与仿真执行分开 |
 | `lumice_engine.h` | 服务器生命周期、提交场景、结果帧、光路分析运行、后端选择 | 引擎的执行面 |
-| `lumice_raypath.h` | 单光路分析入口，结果为不透明句柄 + JSON | 第二产品核心的接入面 |
+| `lumice_analyze.h` | v2 字面光路数学、密度、原生曲线、Fiber 与 BandSum | 解析能力的引擎面，不承担旧类级路由 |
 
-依赖只有一个方向：`base` ← `scene` ← `render` ← `engine`，`editor` 与 `raypath` 各自向下。
+依赖只有一个方向：`base` ← `scene` ← `render` ← `engine`，`editor` 与 `analyze` 各自向下。
 每个头都有「单独编译、C 与 C++ 各一次」的自含性测试。`src/gui/` 只许包含这些引擎能力头
 （`gui-api-boundary` 规则），白名单由 `cmake/export_surfaces.cmake` 推导，不另写一份。
 
@@ -267,10 +267,10 @@ L0 引擎（几何、求交、折射、采样）仍然**没有**独立的 C 出�
 
 ### 9.3 C 桥按头拆开，桥属于 capi 层
 
-原 `src/server/c_api.cpp`（4679 行）已按头拆为 `c_api_{scene,editor,crystal_mesh,render,engine,raypath}.cpp`
-六个桥并删除，内部头也按层拆开。`c_api_raypath.cpp` 原名 `c_api_single_path.cpp`，曾编进
-`lumice_raypath_obj` 却依赖 `server/` 的内部类型，现在归位 raypath 层；`ParseConfigManager`
-只剩一个名字，`MapErrorCode` 改为 `lumice::capi::ToCApiErrorCode`（inline、不再外部链接）。
+原 `src/server/c_api.cpp` 已按能力拆开并删除。当前桥包括 scene、editor、crystal_mesh、render、
+engine 与 analyze；`c_api_analyze.cpp` 单独编入 Analyze 桥对象目标，不把解析符号引用塞回通用
+`lumice_obj`。旧 raypath 桥与专用模块对象目标已删除。`ParseConfigManager` 只保留一个名字，
+`MapErrorCode` 归为 `lumice::capi::ToCApiErrorCode`。以 CMake 与导出 surface 声明为构建真源。
 
 ### 9.4 三个打包各自导出什么
 
@@ -279,11 +279,11 @@ L0 引擎（几何、求交、折射、采样）仍然**没有**独立的 C 出�
 测试（`test_export_symbol_scope.py`）与 release 共用它；release 对 Linux 与 Windows 的 ISA 双份
 引擎逐文件核对。
 
-| 打包 | 链接 | 导出（函数个数） |
+| 打包 | 链接 | 导出（以头文件为准） |
 |---|---|---|
-| `liblumice`（Windows 为 `lumice-engine.<tier>.dll`） | `lumice_obj` + foundation + raypath + 解析核 | 六个能力头 + `lumice_analytic_core.h`（116） |
-| `liblumice_testapi` | 同上，同一批对象 | 引擎全集 + `LUMICE_TEST_*` 钩子（118） |
-| `liblumice_analytic` | 只有 foundation + 解析核 | `lumice_analytic.h` 加 `lumice_analytic_core.h`（31） |
+| `liblumice`（Windows 为 `lumice-engine.<tier>.dll`） | `lumice_obj` + foundation + 解析核 + Analyze 桥 | 六个能力头 + `lumice_analytic_core.h` |
+| `liblumice_testapi` | 同上，同一批对象 | 引擎全集 + `LUMICE_TEST_*` 钩子 |
+| `liblumice_analytic` | 只有 foundation + 解析核 | `lumice_analytic.h` 加 `lumice_analytic_core.h` |
 
 要点：
 
@@ -301,10 +301,10 @@ L0 引擎（几何、求交、折射、采样）仍然**没有**独立的 C 出�
 
 ### 9.5 结果形态与版本号：两条已定结论
 
-- **结果的对外形态 = JSON 文档 + `schema_version`**（例：`LUMICE_SinglePathResultToJson`，
-  字段参考 `raypath-cli-output.md`）。它与 §2 批评的「返回配置键名的函数」不是一回事：
-  后者是编辑器与序列化格式之间的契约，前者是引擎对调用者的结果契约，字段只追加，
-  不改 ABI。类型化读取器可以以后追加，不与 JSON 冲突。
+- **现役 Analyze v2 结果是不可变 typed 快照**：`lumice_analyze.h` 的 getter 借用所属结果的数据，
+  输入路径/密度可先释放；销毁结果前须结束所有读取。路径调用由外部串行化。它不复用旧
+  workspace、warm 或 JSON schema；`lumice_raypath.h` 与 `raypath` CLI 的协议已破坏性移除，
+  没有兼容壳。MC `analyze` CSV、场景 JSON 和独立 analytic ABI 不因此退役。
 - **`LUMICE_API_VERSION` 与 `LUMICE_ANALYTIC_API_VERSION` 不统一**：它们量的是不同的东西
   （引擎 ABI 的变动速率比解析接口快一个数量级，见 `analytic-api.md` §8.1），一个消费者
   不应把另一个的变动读成自己的版本变化。

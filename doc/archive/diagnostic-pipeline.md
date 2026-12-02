@@ -1,9 +1,15 @@
 # 诊断管线 —— 对象空间、路由与证据语义
 
+> **Archived — legacy raypath stack retired (2026-12-02).** This document preserves historical
+> design and evidence for the removed raypath module, C API or CLI; its present-tense claims
+> and open items are not active contracts or backlog. Retained MC discovery and Analyze v2
+> are described by the [current interaction contract](../gui/analyze-interaction-contract.md),
+> [Path Inspector](../gui/path-inspector.md) and [C API reference](../interfaces/c_api.md).
+
 > 状态：**已提升设计文档**（2026-10-29）。内容自 2026-10-17/18 的结构先行诊断管线设计收敛
 > （六个主题，owner 逐主题确认，确认日期随语义保留在各节）重写提炼：机制、判据与语义本体是
 > 交付物，设计过程与排期记录不在本文。交付状态一律 as-built 措辞；「走到哪、往哪走」的路线图
-> 见 [`raypath-analysis.md`](raypath-analysis.md)，字段合同见
+> 见 [`raypath-analysis.md`](../raypath/raypath-analysis.md)，字段合同见
 > [`raypath-cli-output.md`](raypath-cli-output.md)，typed 结果架构见
 > [`typed-results.md`](typed-results.md)。
 
@@ -16,11 +22,11 @@
 
 | 想知道 | 去哪 |
 |---|---|
-| 光路分析为什么拆两半、产品路线走到哪 | [`raypath-analysis.md`](raypath-analysis.md)（路线图） |
+| 光路分析为什么拆两半、产品路线走到哪 | [`raypath-analysis.md`](../raypath/raypath-analysis.md)（路线图） |
 | 某个 CLI 输出字段什么意思（schema1/3/4/5） | [`raypath-cli-output.md`](raypath-cli-output.md) |
 | typed 结果、查询执行、C ABI 边界 | [`typed-results.md`](typed-results.md)（as-built） |
 | 测度→族路由语义、冻结阶梯、rank 原语 | [`gap1-family-routing.md`](gap1-family-routing.md) |
-| 对称口径（标号 / 物理两种等价、逐元素子群） | [`raypath-symmetry.md`](raypath-symmetry.md) |
+| 对称口径（标号 / 物理两种等价、逐元素子群） | [`raypath-symmetry.md`](../raypath/raypath-symmetry.md) |
 | C01–C18 各 case 的定义、配置与人工终态 | [`doc/cases/raypath-analysis-cases.md`](../cases/raypath-analysis-cases.md) |
 | schema3 几何层 / MC 佐证层分层设计 | [`raypath-schema3-layered-design.md`](raypath-schema3-layered-design.md) |
 | L0 分析面板（链 id、能量份额）机制记录 | [`raypath-analysis-panel.md`](raypath-analysis-panel.md) |
@@ -93,8 +99,8 @@
 够用）；对象设计把它推广到二维支撑集，恰好覆盖受限族（C10/C16）区域。
 
 支撑集（及一切口径敏感的对象）须带**口径字段**（字面成员 / L1 / L2 / filter 并集，记号承
-[`raypath-analysis.md`](raypath-analysis.md) §5.1.6：L1 = 标号等价、L2 = 物理等价；区分的概念
-权威 = [`raypath-symmetry.md`](raypath-symmetry.md) §1.1「Two Meanings of One Bit Set」）——C12
+[`raypath-analysis.md`](../raypath/raypath-analysis.md) §5.1.6：L1 = 标号等价、L2 = 物理等价；区分的概念
+权威 = [`raypath-symmetry.md`](../raypath/raypath-symmetry.md) §1.1「Two Meanings of One Bit Set」）——C12
 兄弟链 tint 的口径分歧是先例；`--literal` 的字面收窄语义见
 [`raypath-cli-output.md`](raypath-cli-output.md) §2。注意本篇 §4 的 L0/L1/L2 是**交互层**编号
 （列表/普查/查询），与对称口径的 L1/L2 记号无关。

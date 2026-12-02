@@ -1,5 +1,11 @@
 # Typed raypath results
 
+> **Archived — legacy raypath stack retired (2026-12-02).** This document preserves historical
+> design and evidence for the removed raypath module, C API or CLI; its present-tense claims
+> and open items are not active contracts or backlog. Retained MC discovery and Analyze v2
+> are described by the [current interaction contract](../gui/analyze-interaction-contract.md),
+> [Path Inspector](../gui/path-inspector.md) and [C API reference](../interfaces/c_api.md).
+
 The four query products are completed values, not execution workspaces. Their public
 headers are `point_result.hpp`, `probe_result.hpp`, `survey_result.hpp`, and
 `feature_report_result.hpp` under `src/raypath/`. Each owns immutable data through

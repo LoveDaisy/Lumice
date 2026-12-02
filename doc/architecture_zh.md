@@ -53,8 +53,8 @@ JSON / GUI 文档
 | `sim` | simulator、光线生成、CPU/Metal/CUDA trace backend |
 | `render` | consumer、曝光、合成、结果类型 |
 | `engine` | server 编排与 engine 能力 |
-| `raypath` | 单光路分析与报告装配 |
 | `capi` | 其余公开 C bridge 与打包 surface |
+| `presenter` | Analyze v2 的身份、结果解释与选择模型 |
 
 源码只能 include 本层或更低层。存量例外列在只减不增的 `cmake/lumice_layer_allowlist.txt`。
 
@@ -119,14 +119,13 @@ worker 通过 server 队列发布 `SimData` batch。payload 会随路由成为 l
 
 权威公式与 owner 见 `rendering/accumulator-consumer-architecture.md` 和 `rendering/ev-pipeline-architecture.md`。
 
-### 光路产品
+### 光路与 Analyze v2
 
-两种产品彼此不同：
+- `Lumice analyze` 与 GUI 的 MC 发现工作区保留 CPU 光路统计、ROI、物理 P/B/D 分组、CSV 与 Exclude。
+- 字面光路的确定性查询由 `src/analytic/` 与 `lumice_analyze.h` 承载，`src/presenter/` 负责结果解释与选择，GUI runtime 负责取消和过期结果隔离。
+- 原 raypath 模块、`raypath` CLI、旧 workspace/typed C 面与受限族 rank 路由已退役，不提供兼容壳。
 
-- `analyze`：专用 CPU Monte Carlo session，按天空 ROI 排完整光路链的能量；
-- `raypath`：由 `src/raypath/` 基于 analytic 能力实现的确定性单光路 fiber / feature 分析与 JSON 报告。
-
-光路模块只向 engine 暴露已登记的公开头；`src/raypath/detail/` 保持内部实现。见 `raypath/raypath-analysis.md` 与 `raypath/raypath-cli-output.md`。
+现役边界见 [Analyze 交互合同](gui/analyze-interaction-contract.md)、[Inspector](gui/path-inspector.md) 与 [C API](interfaces/c_api_zh.md)。光路过滤、染色与 MC 链记录不属于退役范围。
 
 ## 5. 公开 surface 与打包
 
@@ -137,7 +136,7 @@ worker 通过 server 队列发布 `SimData` batch。payload 会随路由成为 l
 - `lumice_render.h`
 - `lumice_editor.h`
 - `lumice_engine.h`
-- `lumice_raypath.h`
+- `lumice_analyze.h`
 
 analytic 计算能力使用 `lumice_analytic_core.h`；独立 analytic 库另以 `lumice_analytic.h` 提供库管理函数。
 

@@ -1,5 +1,11 @@
 # The schema3 layered design: geometry objects on u-S² and the demoted MC layer
 
+> **Archived — legacy raypath stack retired (2026-12-02).** This document preserves historical
+> design and evidence for the removed raypath module, C API or CLI; its present-tense claims
+> and open items are not active contracts or backlog. Retained MC discovery and Analyze v2
+> are described by the [current interaction contract](../gui/analyze-interaction-contract.md),
+> [Path Inspector](../gui/path-inspector.md) and [C API reference](../interfaces/c_api.md).
+
 > Status: **as-built design record** (schema3 report, shipped across the `feat/schema3-report`
 > increments — measure layer PR #475, geometry port API v8, report core + serialization, and the
 > e2e wiring). This is the durable home of the layering decision that used to live only in the

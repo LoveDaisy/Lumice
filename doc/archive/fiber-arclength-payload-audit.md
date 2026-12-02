@@ -1,5 +1,11 @@
 # Fiber arclength and factor payload audit
 
+> **Archived — legacy raypath stack retired (2026-12-02).** This document preserves historical
+> design and evidence for the removed raypath module, C API or CLI; its present-tense claims
+> and open items are not active contracts or backlog. Retained MC discovery and Analyze v2
+> are described by the [current interaction contract](../gui/analyze-interaction-contract.md),
+> [Path Inspector](../gui/path-inspector.md) and [C API reference](../interfaces/c_api.md).
+
 > Status: audit snapshot over main `9930c9a89` (2026-11-04). Line anchors below bind to that
 > commit; re-verify by symbol name after the code moves. This note is the durable conclusion of
 > the payload probe authorized by the 756 issue's owner-action item; its consumers are the 756
@@ -229,7 +235,7 @@ nor the integral is a defect; treating either as missing data would be.
 5. **Components are the only curve source**: `incomplete[]` has no points; `point_mass` and
    empty-outcome documents have no curve at all (the rank-0 orbit branch answers a different
    question — §4; refusals are honest empties — distinguish them via `reach`, per
-   `doc/raypath/raypath-cli-output.md`).
+   `doc/archive/raypath-cli-output.md`).
 
 ## 6. Scope of this audit
 

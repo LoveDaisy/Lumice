@@ -1,5 +1,11 @@
 # Raypath Feature Diagnostic Acceptance Record
 
+> **Archived — legacy raypath stack retired (2026-12-02).** This document preserves historical
+> design and evidence for the removed raypath module, C API or CLI; its present-tense claims
+> and open items are not active contracts or backlog. Retained MC discovery and Analyze v2
+> are described by the [current interaction contract](../gui/analyze-interaction-contract.md),
+> [Path Inspector](../gui/path-inspector.md) and [C API reference](../interfaces/c_api.md).
+
 > Historical schema-1 fixed-detector acceptance (recorded 2026-10-02), not the current product
 > contract. Two successors have since replaced that dispatcher and its unconditional visibility
 > claims: schema 2's MC discovery layer first, and now **schema 3** — the geometry-layer report

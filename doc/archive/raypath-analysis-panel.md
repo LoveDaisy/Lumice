@@ -1,5 +1,11 @@
 # Raypath Analysis Panel — 设计记录（as-built）
 
+> **Archived — legacy raypath stack retired (2026-12-02).** This document preserves historical
+> design and evidence for the removed raypath module, C API or CLI; its present-tense claims
+> and open items are not active contracts or backlog. Retained MC discovery and Analyze v2
+> are described by the [current interaction contract](../gui/analyze-interaction-contract.md),
+> [Path Inspector](../gui/path-inspector.md) and [C API reference](../interfaces/c_api.md).
+
 > **GUI 历史边界（Analyze v2）**：本文旧面板、survey/map/point 泵、两浮窗及其「当前/现行」描述均保留为 v1 历史，
 > 不是现役 GUI 要求。引擎/旧 C API 机制不因 GUI 切换而删除。当前工作区与单窗 Inspector 见
 > [v2 交互合同](../gui/analyze-interaction-contract.md)；下面旧合同的节号指向归档版本。
@@ -16,7 +22,7 @@
 > 是工作区的类级概览：选中一行后，`SurveyExecutor`（`analyze_survey.cpp`）在后台以该行的
 > Analyze 时快照身份发起 engine typed survey（R6 生命周期：冻结场景绑定、单 worker、取消、
 > 期限、按 (代，序号) 采纳），右列显示 waiting / cancelled / 具名拒答 / 完成摘要四态。
-> 「光路分析」整体路线见 [`raypath-analysis.md`](raypath-analysis.md)。
+> 「光路分析」整体路线见 [`raypath-analysis.md`](../raypath/raypath-analysis.md)。
 >
 > **2026-11-04 重排（scrum analyze-gui-rework 755.2）**：上述「四列布局」退役为**固定左栏＋主视图
 > 列＋右列**骨架（`doc/archive/analyze-interaction-contract-2026-11-04.md` §2/§4）——左栏 300 固定（晶体/场景编辑
@@ -56,7 +62,7 @@
 > 图例），类行点击开窗、T-session 开合旗标（`analyze_raypath_view_open`）、窗在 Render 工作区也泵
 > （`PumpAnalyzeQueries` 共享入口）。深度带退为两格（3D/globe），overlay 三件套（kind 标记、单位置
 > 组织悬停、等偏折圆诚实标注）随迁落地；容器与开窗合同见
-> [`archived v1 interaction contract`](../archive/analyze-interaction-contract-2026-11-04.md) §6/§8 的 as-built 节。
+> [`archived v1 interaction contract`](analyze-interaction-contract-2026-11-04.md) §6/§8 的 as-built 节。
 > 机制层（查询/采纳/取消/新鲜度）零变化。
 >
 > **2026-11-05 姿态面迁独立窗（同 scrum 755.5，pose-trace-window）**：深度带余下两格（3D/globe）
@@ -68,11 +74,11 @@
 > 占满主列。诊断区的点摘要块保留**答案与证据**（四态＋Cancel、caliber、rank-0 质量、无分量
 > reach＋discovery 注、分量证据清单——分量行改纯证据行，选择交互唯一 owner 是窗内 globe combo）；
 > 当前样本因素归窗内 `##AnalyzePoseCurve` 的滚动区（756；曲线本体见
-> [`archived v1 interaction contract`](../archive/analyze-interaction-contract-2026-11-04.md) §7 的 Contribution
-> Curve 行与 `doc/raypath/fiber-arclength-payload-audit.md` 的消费合同）。帧泵上提至
+> [`archived v1 interaction contract`](analyze-interaction-contract-2026-11-04.md) §7 的 Contribution
+> Curve 行与 `doc/archive/fiber-arclength-payload-audit.md` 的消费合同）。帧泵上提至
 > `RenderWorkspacePanels` 入口（每 GUI 帧驱动，
 > 窗开合只是显示态）。容器与开窗合同见
-> [`archived v1 interaction contract`](../archive/analyze-interaction-contract-2026-11-04.md) §7/§8 的 as-built 节。
+> [`archived v1 interaction contract`](analyze-interaction-contract-2026-11-04.md) §7/§8 的 as-built 节。
 > 机制层（查询/采纳/取消/新鲜度）零变化。
 >
 > **2026-11-06 稳定空间修订**：请求控件不再按结果/消息或上帧自然高分空间。主图空态保留完整
@@ -82,7 +88,7 @@
 > `doc/archive/analyze-interaction-contract-2026-11-04.md` §15；上文带日期的旧形态记录不是当前排版配方。
 >
 > 本文是 (i)「识别」已交付形态的机制记录；「光路分析」整体为什么拆成 (i)/(ii)、(ii) 为什么搁置、
-> (i) 路线接下来往哪走，见功能总篇 [`raypath-analysis.md`](raypath-analysis.md)。
+> (i) 路线接下来往哪走，见功能总篇 [`raypath-analysis.md`](../raypath/raypath-analysis.md)。
 > 本文档结构与 §1/§2 的裁决叙事保持设计阶段原文，§3–§5、§7 的机制描述、§6 诚实边界、§8 开放
 > 设计点均已回写为实现后的状态（章节相对设计阶段草稿有重排：新增 §7「结果条目的可打印字符串」
 > 为独立顶层小节，原「开放设计点清单」相应后移为 §8）；被下游子任务证伪的 assistant 推断保留
@@ -146,7 +152,7 @@
 需要每像素一个主贡献者 id；(ii) **剥离**——回答「关掉这道亮的，看下面压着什么」，
 需要每个分桶（晶体 / filter 组合）的真实辐射量，成本与桶数 N 线性、且是 W×H 的一整张图。
 (ii) 的五条实现路线已经挂起：内存墙不是通道装了几个分量造成的，而是「为每个桶预分配
-一条全分辨率通道」这个**形态**本身（规模量级见 [`raypath-analysis.md`](raypath-analysis.md) §4.1）。
+一条全分辨率通道」这个**形态**本身（规模量级见 [`raypath-analysis.md`](../raypath/raypath-analysis.md) §4.1）。
 挂起时留下的开放问题是产品问题，不是实现问题：用户到底要多大的 K？有了某种替代方案后，
 是否还需要「实时开关」这个具体解法？
 
@@ -418,7 +424,7 @@ GUI 把 ROI 放 session tier 不进文档是同一个判断。展示层派生（
 （锥 ROI 两侧同取；CLI 侧 `scripts/raypath_cone_crosscheck.py` 是先例）。每 family 的落域定义、
 单鱼眼角落语义，以及 dual-fisheye 折叠边界丢失的已修复记录（原「帧分母已知口径债」；
 切点集归边 bin，修复后 dual 帧总能量回归全天空恒等）见
-`doc/geometry/coordinate-convention.md` §13 与 `doc/raypath/raypath-cli-output.md` §7.5。
+`doc/geometry/coordinate-convention.md` §13 与 `doc/archive/raypath-cli-output.md` §7.5。
 
 ### 3.5 累加器字段
 
@@ -649,7 +655,7 @@ CLI report 与现有 Analyze 能量列表是两条独立入口。
   「与已知答案一致」——随机 seed 下没有已知答案可比。
 - **ROI 圈随视角错位**（2026-09-12 前的已知限制，仅记在 `GuiState::analysis` 的代码注释与
   `doc/user-manual/06-raypath-analysis{,_zh}.md` 的「已知限制」小节里，本设计文档从未记录这条限制——
-  全部历史版本无此措辞，可用 `git log --all -p -- doc/raypath/raypath-analysis-panel.md` 核实）——**已修复**：
+  全部历史版本无此措辞，可用 `git log --all -p -- doc/archive/raypath-analysis-panel.md` 核实）——**已修复**：
   锥心从「点击时缓存的画布像素」改为每帧从方向正投影的 marker（见 §2 第 3 条 2026-09-12 更新），
   ROI 圈与 marker 同步重投影，不会再与转动后的画面脱节；用户手册的对应「已知限制」小节已删除。
 - **相邻重复面链是已知追迹边缘噪声，不在记录层拦截**（2026-09-20 裁定，文档路线）——`--symmetry none`
@@ -779,7 +785,7 @@ B——2026-09-12 更新把 symmetry 搬到读取侧而结构性消失，完整�
 (ii)「每桶真实辐射量、随即时开关变化」的五条实现路线**仍然搁置**，本形态不解除这个搁置；它改变的
 是重启前要问用户的那个问题——从「你需要多大的 K」变成「有了分析面板 + 排除后重跑，还需要即时
 开关吗」。五条路线的规模事实、被否决方向、重启条件与探针，完整记录在
-[`raypath-analysis.md`](raypath-analysis.md) §4。
+[`raypath-analysis.md`](../raypath/raypath-analysis.md) §4。
 
 ## 10. 与光线分配策略变化的交互面
 
