@@ -23,10 +23,39 @@ struct Projection3D {
                                  static_cast<float>((1 - clip[1] / clip[3]) * Height(rect) / 2)));
   }
 };
+
+void DrawFrameCompass(comp::CanvasRect rect, const float view[16], bool world_frame) {
+  const float extent = UiPx(40), length = UiPx(24);
+  if (Width(rect) < 2 * extent || Height(rect) < 2 * extent) {
+    return;
+  }
+  auto* ink = ImGui::GetWindowDrawList();
+  const ImVec2 origin(rect.max.x - extent, rect.max.y - extent);
+  ink->AddCircleFilled(origin, extent - UiPx(2), ImGui::GetColorU32(ImGuiCol_FrameBg));
+  std::array<int, 3> axes{ 0, 1, 2 };
+  std::sort(axes.begin(), axes.end(), [&](int a, int b) { return view[a * 4 + 2] < view[b * 4 + 2]; });
+  const char* world_names[]{ "X", "Y", "Z" };
+  const char* crystal_names[]{ "x", "y", "c" };
+  // Unit axes of the active display frame: apply only the camera, never the crystal pose.
+  for (int axis : axes) {
+    const auto end = Plus(origin, ImVec2(length * view[axis * 4], -length * view[axis * 4 + 1]));
+    ink->AddLine(origin, end, ImGui::GetColorU32(ImGuiCol_TextDisabled), UiPx(1));
+    ink->AddCircleFilled(end, UiPx(2), ImGui::GetColorU32(ImGuiCol_Text));
+    ink->AddText(Plus(end, ImVec2(UiPx(4), -ImGui::GetTextLineHeight() / 2)), ImGui::GetColorU32(ImGuiCol_Text),
+                 world_frame ? world_names[axis] : crystal_names[axis]);
+  }
+}
 }  // namespace
 
 void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
-  const auto rect = Canvas("3D Crystal & Ray Trace / body-to-world pose", UiPx(40));
+  const bool world_frame = frame.display.crystal_frame == 0;
+  const comp::Command frames[]{ { "world", "World", nullptr, true, nullptr, comp::Command::Role::kChoice, world_frame },
+                                { "crystal", "Crystal", nullptr, true, nullptr, comp::Command::Role::kChoice,
+                                  !world_frame } };
+  if (auto command = comp::DrawCommands("crystal_frame", { frames, 2 })) {
+    edits.push_back(ModeEdit(InspectorEdit::Kind::kCrystalFrame, *command == "world" ? 0 : 1));
+  }
+  const auto rect = Canvas("3D Crystal & Ray Trace", UiPx(40));
   CanvasBackground(rect);
   const auto orbit = comp::RouteObjectOrbitInput("crystal_orbit", rect, press, AnalyzeRay3DWheelOwnerId());
   if (orbit.kind != comp::ObjectOrbitEdit::Kind::kNone) {
@@ -66,9 +95,12 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     return;
   }
   float rotation[16]{};
+  // Mesh vertices and AnalyzeExpandNode contacts/directions are all in the body frame.
+  // The row-major pose maps body to world; Crystal mode leaves that frame unchanged.
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
-      rotation[j * 4 + i] = static_cast<float>(node.pose[i * 3 + j] / radius);
+      const double value = world_frame ? node.pose[i * 3 + j] : (i == j ? 1.0 : 0.0);
+      rotation[j * 4 + i] = static_cast<float>(value / radius);
     }
   }
   rotation[15] = 1;
@@ -116,17 +148,6 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     }
     line(a, b, ImGui::GetColorU32(ImGuiCol_TextDisabled), 1);
   }
-  for (int axis = 0; axis < 3; ++axis) {
-    const double origin[3]{};
-    double end[3]{};
-    end[axis] = radius * 0.7;
-    line(origin, end, ImGui::GetColorU32(ImGuiCol_Border), 1);
-    const auto position = projection.Project(end);
-    const char* names[]{ "x", "y", "c" };
-    if (Finite(position)) {
-      ink->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), names[axis]);
-    }
-  }
   if (CurrentDetails(frame) && frame.data.selected.expansion) {
     const auto& expansion = *frame.data.selected.expansion;
     const auto& ray = expansion.ray;
@@ -152,8 +173,8 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
           continue;
         }
         ink->AddCircleFilled(point, UiPx(3), ImGui::GetColorU32(ImGuiCol_Text));
-        std::string text = "Face " + std::to_string(i < static_cast<int>(faces.size()) ? faces[i] : -1);
-        text += i == 0 ? ": entry" : i + 1 == ray.contact_count ? ": exit" : ": reflection";
+        std::string text = "F" + std::to_string(i < static_cast<int>(faces.size()) ? faces[i] : -1);
+        text += i == 0 ? " entry" : i + 1 == ray.contact_count ? " exit" : " reflection";
         if (frame.data.selected.profile && i < static_cast<int>(frame.data.selected.profile->main.interfaces.size())) {
           text += " / ";
           text += presenter::TirName(frame.data.selected.profile->main.interfaces[i].tir);
@@ -167,6 +188,7 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
   } else {
     CanvasText(rect, "Evaluating selected-node expansion; no previous node's ray is shown.");
   }
+  DrawFrameCompass(rect, view, world_frame);
   ink->PopClipRect();
   ReserveCanvas(rect);
   const comp::Command zoom[]{ { "out", "Zoom -" }, { "in", "Zoom +" } };
@@ -177,6 +199,6 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     edits.push_back(edit);
   }
   ImGui::SameLine();
-  ImGui::TextDisabled("Drag to orbit; crystal and ray share the exact selected pose.");
+  ImGui::TextDisabled("Drag: orbit / Wheel: zoom / Double-click: reset");
 }
 }  // namespace lumice::gui::views

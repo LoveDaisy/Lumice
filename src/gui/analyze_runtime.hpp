@@ -14,11 +14,12 @@
 namespace lumice::gui {
 
 // T-session only. Neither these preferences nor the Inspector's camera enter a scene.
-enum class InspectorLayout { kAuto, kWide, kCompact };
 enum class InspectorProfile { kArc, kFiber };
 struct InspectorDisplay {
-  InspectorLayout layout = InspectorLayout::kAuto;
-  int upper_tab = 0, lower_tab = 0, metric = 0;
+  bool info = true, full_range = false, rgb_transmission = false;
+  unsigned factors = 15;
+  int crystal_frame = 0;                            // 0: world, 1: crystal body
+  std::array<double, 3> splits{ 0.77, 0.32, 0.5 };  // workspace width, curve height, bottom-left width
   InspectorProfile profile = InspectorProfile::kArc;
   bool blur = true, chromatic = true, terrain = false;
   double camera_yaw = components::ObjectOrbitView::kDefaultYaw;
@@ -53,14 +54,16 @@ struct InspectorEdit {
     kSkeleton,
     kFollow,
     kFiber,
-    kLayout,
-    kUpperTab,
-    kLowerTab,
+    kInfo,
+    kSplit,
+    kCrystalFrame,
     kProfile,
     kBlur,
     kChromatic,
     kTerrain,
-    kMetric,
+    kFactor,
+    kRange,
+    kRgb,
     kOrbit,
     kZoom,
     kResetCamera,
@@ -136,7 +139,6 @@ class AnalyzeRuntime {
   std::string status_ = "No path. Open a literal path to inspect it.";
 };
 
-bool InspectorIsWide(InspectorLayout mode, float width_in_design_units);
 std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels();
 
 }  // namespace lumice::gui

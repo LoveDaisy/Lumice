@@ -44,11 +44,8 @@ TEST(InspectorRuntimeChain, NativeCursorProfilesAndDisplayOnlyEditsKeepTheQueryI
   }
 
   const auto revision = runtime.Revision();
-  for (auto layout : { gui::InspectorLayout::kCompact, gui::InspectorLayout::kWide, gui::InspectorLayout::kAuto }) {
-    runtime.Apply(fixture::InspectorCommand(Kind::kLayout, static_cast<int>(layout)));
-    runtime.Apply(fixture::InspectorCommand(Kind::kUpperTab, 1));
-    runtime.Apply(fixture::InspectorCommand(Kind::kLowerTab, 1));
-    runtime.Apply(fixture::InspectorCommand(Kind::kMetric, 2));
+  for (auto kind : { Kind::kInfo, Kind::kCrystalFrame, Kind::kRange, Kind::kRgb, Kind::kFactor }) {
+    runtime.Apply(fixture::InspectorCommand(kind, 1));
     EXPECT_EQ(runtime.Revision(), revision);
     EXPECT_FALSE(runtime.Busy());
     if (!runtime.Model().Selection().arc) {
@@ -238,7 +235,7 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   ASSERT_TRUE(fiber.fiber_branch);
   ASSERT_TRUE(runtime.Model().Curves().members[fiber.member_index].source);
   const auto revision = runtime.Revision();
-  runtime.Apply(fixture::InspectorCommand(Kind::kLayout, static_cast<int>(gui::InspectorLayout::kCompact)));
+  runtime.Apply(fixture::InspectorCommand(Kind::kCrystalFrame, 1));
   EXPECT_EQ(runtime.Revision(), revision);
   EXPECT_EQ(runtime.Model().Selection().arc->curve, fiber_index);
 }
@@ -426,10 +423,6 @@ TEST(InspectorRuntimeChain, EightEntryLruSeparatesGenerationsAndResetClearsIt) {
 }
 
 TEST(InspectorRuntimeChain, RasterGridHasUnitDirectionsAndFullSkyArea) {
-  EXPECT_FALSE(gui::InspectorIsWide(gui::InspectorLayout::kAuto, 1199));
-  EXPECT_TRUE(gui::InspectorIsWide(gui::InspectorLayout::kAuto, 1200));
-  EXPECT_TRUE(gui::InspectorIsWide(gui::InspectorLayout::kWide, 500));
-  EXPECT_FALSE(gui::InspectorIsWide(gui::InspectorLayout::kCompact, 2000));
   const auto pixels = gui::InspectorSkyPixels();
   ASSERT_EQ(pixels.size(), gui::InspectorRaster::kWidth * gui::InspectorRaster::kHeight);
   double area = 0;

@@ -76,32 +76,46 @@ void Coverage(const presenter::Curve& curve) {
                        event.value.detail_index);
   }
 }
-void Optics(const presenter::OpticsSummary& optics, const char* key) {
+void Optics(const presenter::OpticsSummary& optics, const std::vector<int>& faces, const char* key) {
   ImGui::PushID(key);
-  Readout("index", "Refractive index", Number(optics.refractive_index));
-  Readout("area", "A_P",
-          optics.valid && optics.area_status == 0 ? Number(optics.area) :
-                                                    "unavailable; area status=" + std::to_string(optics.area_status));
+  ImGui::Text("n = %s", Number(optics.refractive_index).c_str());
+  Readout("area", "A_P", optics.valid && optics.area_status == 0 ? Number(optics.area) : "unavailable");
   Readout("transmission", "T_P", optics.valid ? Number(optics.transmission) : "unavailable");
-  const comp::Column columns[]{ { "face", "Interface" }, { "state", "Reflection state" }, { "factor", "Factor" } };
-  comp::DrawRecords("interface_optics", { columns, 3 }, {}, [&](comp::RowCells& rows) {
-    for (int i = 0; i < static_cast<int>(optics.interfaces.size()); ++i) {
+  const comp::Column columns[]{ { "face", "Face / interaction" }, { "optics", "Selected optics" } };
+  comp::DrawRecords("interface_optics", { columns, 2 }, {}, [&](comp::RowCells& rows) {
+    for (size_t i = 0; i < optics.interfaces.size(); ++i) {
       const auto& face = optics.interfaces[i];
       const std::string id = std::to_string(i);
+      const char* interaction = i == 0 ? "entry" : i + 1 == faces.size() ? "exit" : "reflection";
+      const std::string label = (i < faces.size() ? std::to_string(faces[i]) : "?") + " / " + interaction;
       rows.Row(id.c_str(), [&](comp::RowCells& row) {
-        row.Text("face", id.c_str());
-        row.Text("state", face.reached ? presenter::TirName(face.tir) : "not reached");
-        row.Text("factor", face.factor_available ? Number(face.factor).c_str() : "unavailable");
-        row.Detail("state", "Incidence / discriminant", [&] {
-          ImGui::Text("incidence %s rad; disc %s", Number(face.incidence).c_str(), Number(face.discriminant).c_str());
+        row.Text("face", label.c_str());
+        row.Cell("optics", [&] {
+          if (!face.reached) {
+            ImGui::TextUnformatted("Not reached");
+            return;
+          }
+          ImGui::Text("Incidence %s", Number(face.incidence * 180 / kInspectorPi, " deg").c_str());
+          if (i > 0 && i + 1 < faces.size()) {
+            ImGui::TextWrapped("%s", presenter::TirName(face.tir));
+          }
+          ImGui::Text("Factor %s", face.factor_available ? Number(face.factor).c_str() : "unavailable");
         });
       });
     }
   });
   if (optics.grazing_accuracy_note) {
-    ImGui::TextWrapped("Near grazing: inspect the optical accuracy qualification.");
+    ImGui::TextWrapped("Near grazing: optical accuracy is qualified.");
   }
   ImGui::PopID();
+}
+void OpticalDiagnostics(const presenter::OpticsSummary& optics) {
+  ImGui::Text("n=%s; valid=%d; area status=%d", Number(optics.refractive_index).c_str(), optics.valid,
+              optics.area_status);
+  for (size_t i = 0; i < optics.interfaces.size(); ++i) {
+    ImGui::Text("Interface %d: discriminant %s", static_cast<int>(i),
+                Number(optics.interfaces[i].discriminant).c_str());
+  }
 }
 }  // namespace
 
@@ -114,126 +128,136 @@ void DrawInspectorOverlayControls(const InspectorFrame& frame, InspectorEdits& e
 }
 
 void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
-  DrawInspectorOverlayControls(frame, edits);
-  const auto* selected_curve = SelectedCurve(frame);
-  const bool can_link = selected_curve && selected_curve->layer != presenter::CurveLayer::kFiber;
-  const comp::Command fiber{ "expand", "Expand selected Fiber", nullptr, can_link, "Select an exact arc node first" };
-  if (comp::DrawCommands("fiber_query", { &fiber, 1 })) {
-    edits.push_back(ModeEdit(InspectorEdit::Kind::kFiber, 0));
+  const auto& curves = frame.model.Curves();
+  const auto* selected = SelectedCurve(frame);
+  const bool has_member =
+      selected && selected->member_index >= 0 && selected->member_index < static_cast<int>(curves.members.size());
+  const auto& faces = has_member ? curves.members[selected->member_index].faces : frame.input.faces;
+  std::string word;
+  for (int face : faces) {
+    word += (word.empty() ? "" : " -> ") + std::to_string(face);
+  }
+  Readout("literal_path", "Literal path", word.empty() ? "unavailable" : word);
+  const bool current = CurrentDetails(frame);
+  const auto& details = frame.data.selected;
+  const auto& decomposition = current && details.decomposition ? details.decomposition : frame.data.decomposition;
+  if (decomposition) {
+    Readout("wedge", "Equivalent wedge", Number(decomposition->wedge_angle * 180 / kInspectorPi, " deg"));
+    Readout("decomposition", "Decomposition",
+            decomposition->identity ? "identity" :
+            decomposition->slab     ? "parallel slab" :
+                                      "wedge");
+  } else {
+    ImGui::TextUnformatted("Path decomposition unavailable.");
   }
   ImGui::Separator();
-  ImGui::TextWrapped("%s", frame.status.c_str());
-  const comp::Command query[]{ { "stop", "Stop", nullptr, frame.busy, "No running query" }, { "retry", "Retry path" } };
-  if (auto command = comp::DrawCommands("query", { query, 2 })) {
-    edits.push_back(ModeEdit(*command == "stop" ? InspectorEdit::Kind::kCancel : InspectorEdit::Kind::kRetry, 0));
-  }
-  const auto& curves = frame.model.Curves();
-  if (curves.point_query_required) {
-    ImGui::TextWrapped("Dimension 3: pick a real sky point. There is no forward locus to invent.");
-  }
-  if (curves.stop_requested) {
-    ImGui::TextWrapped("Stopped trace: unprocessed members are unsearched, not empty-support proofs.");
-  }
-  if (!frame.data.note.empty()) {
-    ImGui::TextWrapped("%s", frame.data.note.c_str());
-  }
-  if (frame.data.decomposition) {
-    const auto& d = *frame.data.decomposition;
-    Readout("wedge", "Equivalent wedge", Number(d.wedge_angle * 180 / kInspectorPi, " deg"));
-    Readout("slab", "Slab / identity", std::to_string(d.slab) + " / " + std::to_string(d.identity));
-    Readout("fold_dot", "Fold dot", Number(d.fold_dot));
-  }
-  if (frame.model.Selection().sky) {
-    const auto& sky = *frame.model.Selection().sky;
-    Readout("sky", "Sky direction", Number(sky[0]) + ", " + Number(sky[1]) + ", " + Number(sky[2]));
-  }
-  const auto* selected = SelectedCurve(frame);
-  if (selected) {
-    Coverage(*selected);
-  }
-  if (!frame.data.point.traces.members.empty()) {
-    ImGui::Text("Fiber diagnostics: %d incomplete branches (not ordinary components)",
-                frame.data.point.incomplete_branches);
-    const comp::Column columns[]{ { "component", "Component" },
-                                  { "integral", "Left integral" },
-                                  { "gaps", "Skipped segments" } };
-    comp::DrawRecords("fiber_components", { columns, 3 }, {}, [&](comp::RowCells& rows) {
-      for (const auto& component : frame.data.point.components) {
-        const std::string key =
-            std::to_string(component.member_index) + "/" + std::to_string(component.component_index);
-        rows.Row(key.c_str(), [&](comp::RowCells& row) {
-          row.Text("component", key.c_str());
-          row.Text("integral", component.integral ? Number(*component.integral).c_str() : "unavailable");
-          row.Text("gaps", std::to_string(component.skipped_segments).c_str());
-        });
-      }
-    });
-  }
-  if (CurrentDetails(frame)) {
-    const auto& details = frame.data.selected;
-    if (details.error != LUMICE_OK) {
-      Readout("detail_error", "Node call error", std::to_string(details.error));
-    }
-    for (const auto& note : details.notes) {
-      ImGui::TextWrapped("%s", note.c_str());
-    }
+  ImGui::TextUnformatted("Selected optical summary");
+  if (current) {
     if (details.profile) {
       const auto& profile = *details.profile;
-      Readout("rho", "log rho", Number(profile.log_rho.value) + "; flags=" + std::to_string(profile.log_rho.flags));
-      Readout("geometry", "Geometry status", std::to_string(profile.geometry.status));
-      Readout("inverse_j", "1/J",
-              profile.geometry.status == 1 ? Number(profile.geometry.inverse_normal_jacobian) : "unavailable");
-      Readout("curvature", "Lateral curvature",
-              profile.geometry.status == 1 ? Number(profile.geometry.lateral_beta) : "unavailable");
-      Optics(profile.main, "main");
-      const comp::Column columns[]{
-        { "n", "Explicit n" }, { "t", "T_P" }, { "area", "A_P" }, { "details", "Interfaces" }
-      };
-      comp::DrawRecords("wavelength_comparison", { columns, 4 }, {}, [&](comp::RowCells& rows) {
-        for (int i = 0; i < static_cast<int>(profile.wavelengths.size()); ++i) {
-          const auto& optics = profile.wavelengths[i];
-          const auto key = std::to_string(i);
-          rows.Row(key.c_str(), [&](comp::RowCells& row) {
-            row.Text("n", Number(optics.refractive_index).c_str());
-            row.Text("t", optics.valid ? Number(optics.transmission).c_str() : "unavailable");
-            row.Text("area", optics.area_status == 0 ? Number(optics.area).c_str() : "unavailable");
-            row.Detail("details", "Per-face optics", [&] { Optics(optics, key.c_str()); });
-          });
+      Readout("rho", "log10 rho", Number(profile.log_rho.value / std::log(10.0)));
+      Optics(profile.main, faces, "main");
+      if (!profile.wavelengths.empty() && comp::DrawDisclosure("comparison_optics", "Comparison-index optics")) {
+        for (size_t i = 0; i < profile.wavelengths.size(); ++i) {
+          Optics(profile.wavelengths[i], faces, std::to_string(i).c_str());
         }
-      });
+      }
     } else {
-      ImGui::TextWrapped("No source-bound profile for this node.");
+      ImGui::TextWrapped("No source-bound optical profile for this node. See Diagnostics.");
     }
     if (details.blur) {
-      Readout("blur_summary", "Sky blur", details.blur->text);
-      Readout("sigma_perp", "sigma_perp",
-              details.blur->perpendicular_deg ? Number(*details.blur->perpendicular_deg, " deg") : "unavailable");
-      Readout("sigma_parallel", "sigma_parallel",
-              details.blur->parallel_deg ? Number(*details.blur->parallel_deg, " deg") : "unavailable");
+      Readout("blur_summary", "Sky blur (1 sigma)", details.blur->text);
+    } else {
+      ImGui::TextUnformatted("Sky blur unavailable. See Diagnostics.");
     }
     for (const auto& chromatic : details.chromatic) {
       const std::string label = chromatic.internal_index == -1 ?
                                     "Position dispersion" :
                                     "TIR separation / turn " + std::to_string(chromatic.internal_index);
       const std::string key = "chromatic_" + std::to_string(chromatic.internal_index);
-      Readout(
-          key.c_str(), label.c_str(),
-          chromatic.summary ? chromatic.summary->text : "unavailable; call error=" + std::to_string(chromatic.error));
+      Readout(key.c_str(), label.c_str(), chromatic.summary ? chromatic.summary->text : "unavailable; see Diagnostics");
+    }
+    if (details.chromatic.empty()) {
+      ImGui::TextUnformatted("Dispersion unavailable. See Diagnostics.");
+    }
+  } else {
+    ImGui::TextWrapped("%s", frame.model.Selection().arc ?
+                                 "Selected-node details pending; previous pose's optics are not reused." :
+                                 "Select a curve node to inspect its optics, blur and dispersion.");
+  }
+  if (comp::DrawDisclosure("terrain_claims", "Terrain Claims")) {
+    Toggle("terrain", "Query D_P(u) critical points", frame.display.terrain, InspectorEdit::Kind::kTerrain, edits);
+    if (frame.display.terrain) {
+      ImGui::TextWrapped("Finite search is not a completeness certificate. Evidence details are in Diagnostics.");
+      if (frame.data.terrain.empty()) {
+        ImGui::TextUnformatted("Critical terrain pending / unavailable.");
+      }
+      for (const auto& claim : frame.data.terrain) {
+        const bool refused =
+            claim.state == presenter::EvidenceState::kRefused || claim.state == presenter::EvidenceState::kUnevaluated;
+        const char* evidence = claim.state == presenter::EvidenceState::kCertified ? "Certified" :
+                               claim.state == presenter::EvidenceState::kFinite    ? "Finite search" :
+                               claim.state == presenter::EvidenceState::kRefused   ? "Refused" :
+                                                                                     "Unevaluated";
+        ImGui::TextWrapped("%s: %s", evidence, (refused ? claim.reason : claim.content).c_str());
+      }
+    }
+  }
+  if (!comp::DrawDisclosure("diagnostics", "Diagnostics")) {
+    return;
+  }
+  ImGui::TextWrapped("%s", frame.status.c_str());
+  if (!frame.data.note.empty()) {
+    ImGui::TextWrapped("%s", frame.data.note.c_str());
+  }
+  if (curves.point_query_required) {
+    ImGui::TextWrapped("Dimension 3: pick a real sky point. There is no forward locus to invent.");
+  }
+  if (curves.stop_requested) {
+    ImGui::TextWrapped("Stopped trace: unprocessed members are unsearched, not empty-support proofs.");
+  }
+  if (decomposition) {
+    Readout("fold_dot", "Fold dot", Number(decomposition->fold_dot));
+  }
+  if (selected) {
+    Coverage(*selected);
+  }
+  if (!frame.data.point.traces.members.empty()) {
+    ImGui::Text("Fiber: %d incomplete branches (not ordinary components)", frame.data.point.incomplete_branches);
+    for (const auto& component : frame.data.point.components) {
+      const std::string integral = component.integral ? Number(*component.integral) : "unavailable";
+      ImGui::TextWrapped("Component %d/%d: left integral %s; skipped segments %d.", component.member_index,
+                         component.component_index, integral.c_str(), component.skipped_segments);
+    }
+  }
+  if (current) {
+    Readout("detail_error", "Node call error", std::to_string(details.error));
+    for (const auto& note : details.notes) {
+      ImGui::TextWrapped("%s", note.c_str());
+    }
+    if (details.profile) {
+      const auto& profile = *details.profile;
+      ImGui::Text("Density flags=%u; geometry status=%d", profile.log_rho.flags, profile.geometry.status);
+      Readout("inverse_j", "1/J",
+              profile.geometry.status == 1 ? Number(profile.geometry.inverse_normal_jacobian) : "unavailable");
+      Readout("curvature", "Lateral curvature",
+              profile.geometry.status == 1 ? Number(profile.geometry.lateral_beta) : "unavailable");
+      OpticalDiagnostics(profile.main);
+      for (const auto& optics : profile.wavelengths) {
+        OpticalDiagnostics(optics);
+      }
+    }
+    for (const auto& chromatic : details.chromatic) {
+      ImGui::Text("Chromatic turn %d: call error=%d", chromatic.internal_index, chromatic.error);
       if (chromatic.raw && chromatic.raw->available) {
         const auto& dx = chromatic.raw->dx;
         ImGui::Text("dx = (%s, %s, %s)", Number(dx[0]).c_str(), Number(dx[1]).c_str(), Number(dx[2]).c_str());
       }
     }
-  } else if (frame.model.Selection().arc) {
-    ImGui::TextWrapped("Selected-node details pending; previous pose's optical readouts are not reused.");
   }
-  Toggle("terrain", "D_P(u) critical-point claims", frame.display.terrain, InspectorEdit::Kind::kTerrain, edits);
   if (frame.display.terrain) {
-    if (frame.data.terrain.empty()) {
-      ImGui::TextWrapped("Critical terrain pending / unavailable.");
-    }
     for (const auto& claim : frame.data.terrain) {
-      ImGui::TextWrapped("%s", presenter::SummarizeClaim(claim).c_str());
+      ImGui::TextWrapped("Method: %s\nCoverage: %s", claim.method.c_str(), claim.coverage.c_str());
     }
   }
 }

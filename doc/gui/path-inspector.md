@@ -79,21 +79,30 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   `CrystalRenderer::ComputeMvp`; no former panel interaction or copy is involved.
   Refused recovery never produces an approximate replacement ray. Face contacts
   identify entry/exit/reflection and available TIR state. Camera orbit/zoom is
-  independent T-session display state. The shared `components/object_orbit` owner
+  independent T-session display state. World displays the pose-rotated crystal
+  against the fixed source direction; Crystal keeps the body fixed while the
+  exact body-frame ray changes with selection. A corner compass shows the active
+  World X/Y/Z or Crystal x/y/c frame through the same orbit camera. The shared `components/object_orbit` owner
   makes the near surface follow left-drag motion, clamps pitch clear of the poles,
   zooms the camera stand-off with the wheel, and restores yaw/pitch/zoom defaults
   on double-click. These inputs do not change the exact physical pose or cursor.
-- **1D Physical Profile** switches between native forward curves and returned
-  Fiber branches. Each quantity has one axis: log density, area, transmission,
-  or the applicable geometric factor. Native parameter/SO(3) arclength is named
-  explicitly; it is not sky arclength. Gaps/non-finite values are not interpolated.
-  Transmission overlays compare the first/last supplied indices against main
-  optics; the readouts retain every supplied index and its per-face optics.
-  Clicking/dragging chooses a native node rather than creating a resampled pose.
-- **Controls & Structured Readouts** owns no physics. It emits skeleton/layer/
-  display/query commands, prints decomposition and current-node summaries, and
-  exposes terrain claims separately from their coverage and stop qualifications.
-  Unsupported/partial/refused values remain present with reasons or status codes.
+- **1D Contribution Curve** compares unnormalized `log10(rho)`, `log10(A_P)`,
+  `log10(T_P)` and `log10(1/J)` (lateral curvature beta on caustics) on **one shared
+  axis**. Natural-log density from the API is converted directly to log10, without
+  exponentiating deep tails. Fit retains the upper twelve decades of the enabled
+  factors; Full includes their entire finite range. All factors use the same scale.
+  Legend chips toggle factors; RGB T_P adds the first/last explicit comparison
+  indices. A labeled selector chooses native arcs or Fiber components; Expand Fiber
+  uses the exact locked arc node. Native Euler/SO(3) arclength is not sky arclength.
+  Missing, non-positive and non-finite factors break ink, never become fake zeros.
+  Exact events remain marked. Hover shows a dashed preview and exact nearest-node
+  factors without editing selection; click/drag locks the nearest native node and
+  updates the shared sky cursor and 3D ray. There is no separate cursor slider.
+- **Text Information** owns no physics. It shows literal decomposition, current-node
+  per-face optics, blur and dispersion. Terrain Claims and Diagnostics start closed;
+  the terrain query is explicitly requested inside its section. Numerical flags,
+  search coverage and branch qualifications live in Diagnostics. Pending or refused
+  selected-node data is never replaced by the previous pose's optical answer.
 
 Hot-seed expansion retains the chosen arc cursor. Independent sky queries use
 full-dimensional Fiber discovery even if the reference skeleton is restricted;
@@ -103,15 +112,19 @@ of accumulating hidden branches indefinitely.
 
 ## Layout and display lifetimes
 
-Auto chooses Wide at 1,200 design units; manual Wide/Compact overrides are
-T-session. Wide retains the u-Sphere slot plus crystal above profile/readouts.
-Compact has u-Sphere / crystal upper tabs and two lower tabs. The nominal 65/35 vertical split yields to content
-minima at short heights: the lower pane reserves its live-font controls, title,
-footer and axis insets plus an 80-design-unit scrub area; the upper canvas retains
-160 design units. Below both minima the two panes shrink proportionally.
-Neither layout nor tabs modify query identity, selected node, real density or
-result ownership. Layer hiding removes ink/hit targets but retains the cursor.
-Camera motion and metric/display choices likewise do not query the engine.
+One unified, draggable layout replaces the old layout modes and tabs. A slim
+header holds the literal path/decomposition, shared reference-skeleton selector,
+Stop/Retry, query status and Info toggle. The left workspace puts the wide curve
+strip above side-by-side u-Sphere placeholder and crystal view. A collapsible
+full-height Text Information sidebar occupies the right. Default ratios are
+77% workspace width, 32% curve height, and equal bottom panes; each of the three
+internal dividers can be dragged. Live-font curve minima and scaled pane minima
+prevent unusable slivers, shrinking proportionally below the combined minimum.
+Collapsed Info gives the entire width to the workspace and retains the sidebar
+ratio for reopening. Ratios, frame mode, camera, legend and range are T-session
+preferences: none changes density, query identity or result ownership. Main-picture
+arc picks select the matching Arc/Fiber profile source automatically. Layer hiding
+removes main-picture ink/hit targets but retains the cursor.
 
 ## Verification placement
 
@@ -119,8 +132,9 @@ Presenter source/optics/status assertions live with the framework-free presenter
 tests. Runtime-to-presenter ownership, supersession, actual BandSum mass and
 cursor chains live in `composition-correctness/gui/test_inspector_runtime_chain.cpp`.
 The GUI smoke in `gui/functional/test_path_inspector.cpp` uses real submitted hit
-rectangles and synthesized scrubs, switches layouts/tabs, exercises orbit,
-and captures Wide and Compact frames. Main-picture picks, ROI/camera arbitration,
+rectangles and synthesized scrubs, exercises all three splitters, Info collapse,
+legend/range/hover and coordinate-frame controls, retains the orbit checks,
+and captures wide and narrow frames. Main-picture picks, ROI/camera arbitration,
 selection gating and the shared Inspector handoff live with the workspace GUI tests;
 renderer tests independently check world-direction raster cells and export isolation. Its captures are evidence for human
 inspection, not an aesthetic approval or refreshed golden-image oracle.

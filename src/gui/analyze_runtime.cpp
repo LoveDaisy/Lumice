@@ -83,10 +83,6 @@ struct AnalyzeRuntime::Completion {
   LUMICE_ErrorCode error = LUMICE_OK;
 };
 
-bool InspectorIsWide(InspectorLayout mode, float width) {
-  return mode == InspectorLayout::kWide || (mode == InspectorLayout::kAuto && width >= 1200);
-}
-
 std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels() {
   std::vector<LUMICE_AnalyzeSkyPixel> pixels;
   constexpr int width = InspectorRaster::kWidth, height = InspectorRaster::kHeight;
@@ -504,17 +500,20 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
 
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
-  if (edit.kind == Kind::kLayout || edit.kind == Kind::kUpperTab || edit.kind == Kind::kLowerTab ||
-      edit.kind == Kind::kProfile) {
+  if (edit.kind == Kind::kInfo || edit.kind == Kind::kSplit || edit.kind == Kind::kProfile) {
     crystal_press = profile_press = {};
     crystal_press.suppressed = profile_press.suppressed = true;
   }
   switch (edit.kind) {
     case Kind::kArcNode: {
       const auto before = model_.Selection().arc;
-      if (model_.SelectArcNode(edit.index, edit.node) &&
-          (!before || before->curve != edit.index || before->node != edit.node || !snapshot_->detail_selection)) {
-        Request(Work::kSelection);
+      if (model_.SelectArcNode(edit.index, edit.node)) {
+        display_.profile = model_.Curves().curves[edit.index].layer == presenter::CurveLayer::kFiber ?
+                               InspectorProfile::kFiber :
+                               InspectorProfile::kArc;
+        if (!before || before->curve != edit.index || before->node != edit.node || !snapshot_->detail_selection) {
+          Request(Work::kSelection);
+        }
       }
       break;
     }
@@ -566,17 +565,29 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         Start();
       }
       break;
-    case Kind::kLayout:
-      display_.layout = static_cast<InspectorLayout>(edit.index);
+    case Kind::kInfo:
+      display_.info = edit.enabled;
       break;
-    case Kind::kUpperTab:
-      display_.upper_tab = edit.index;
+    case Kind::kSplit:
+      for (int i = 0; i < 3; ++i) {
+        if (std::isfinite(edit.vector[i])) {
+          display_.splits[i] = std::clamp(edit.vector[i], 0.05, 0.95);
+        }
+      }
       break;
-    case Kind::kLowerTab:
-      display_.lower_tab = edit.index;
+    case Kind::kCrystalFrame:
+      display_.crystal_frame = std::clamp(edit.index, 0, 1);
       break;
-    case Kind::kMetric:
-      display_.metric = std::clamp(edit.index, 0, 3);
+    case Kind::kFactor:
+      if (edit.index >= 0 && edit.index < 4) {
+        display_.factors ^= 1u << edit.index;
+      }
+      break;
+    case Kind::kRange:
+      display_.full_range = edit.enabled;
+      break;
+    case Kind::kRgb:
+      display_.rgb_transmission = edit.enabled;
       break;
     case Kind::kProfile:
       display_.profile = static_cast<InspectorProfile>(edit.index);
