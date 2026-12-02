@@ -267,12 +267,19 @@ jobs:
         if: matrix.ccache
         run: ccache -z
 
+      - name: Setup Python for GLAD2 (MSVC)
+        if: matrix.msvc && matrix.build_gui == 'ON'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
       # GLAD2 runs the Python code generator at CMake configure time (needs Jinja2).
       - name: Install GLAD2 Python dependencies (MSVC)
         if: matrix.msvc && matrix.build_gui == 'ON'
         shell: pwsh
         run: |
-          python -m pip install jinja2
+          python -m pip install -r test/requirements-e2e.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $pythonDir = Split-Path (Get-Command python).Source
           echo "LUMICE_PYTHON_ARGS=-DPython_EXECUTABLE=$(Get-Command python | Select-Object -ExpandProperty Source)" >> $env:GITHUB_ENV
 
@@ -1435,7 +1442,7 @@ jobs:
         # numpy is imported at module top in several test modules and
         # test/e2e/capi_runner.py (BufferedSimResult dataclass), so pytest
         # collection needs it even when the slow tests themselves are skipped.
-        run: pip install Pillow pytest numpy pytest-xdist
+        run: pip install -r test/requirements-e2e.txt
 
       - name: Run E2E tests
         # `-m "not slow"` excludes shared-lib-based tests which require
@@ -1706,7 +1713,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install Python dependencies
-        run: pip install Pillow pytest numpy pytest-xdist
+        run: pip install -r test/requirements-e2e.txt
 
       - name: Run slow E2E tests
         # CLI-based Darwin slow gates (test_metal_throughput, test_metal_batch_invariance
@@ -2031,7 +2038,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install Python dependencies
-        run: pip install 'pytest<9'
+        run: pip install -r test/requirements-e2e.txt
 
       # A skip is a failure on this leg: the test skips only when it finds no shared build (or,
       # for lumice_analytic, a CUDA configure), and this leg has just built one without CUDA. So
@@ -2446,17 +2453,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
       - name: Policy checks (env knobs / API boundary / using-namespace)
         run: python3 scripts/check_policies.py
 
       - name: Install Python dependencies
-        # Capped at the current major: this job gates every commit, so a pytest
-        # release that changes collection or tokenizer behaviour would block the
-        # repo on a day nobody touched it. Raise the cap deliberately instead.
-        # numpy is the data dependency of the cone-tool inverse-mapping unit
-        # tests below; same cap rationale.
+        # Share test versions with E2E; PyYAML is policy-only and has its sole pin here.
+        # Upgrade deliberately with the full suite and green CI, as for the common lock.
         # Pillow is required by the reference-regeneration driver tested below.
-        run: pip install 'pytest<9' 'numpy<3' 'PyYAML<7' Pillow
+        run: pip install -r test/requirements-e2e.txt PyYAML==6.0.4
 
       # The gates' own unit tests live here rather than in the e2e pytest run:
       # they need no build and must run on every commit, which is this job's

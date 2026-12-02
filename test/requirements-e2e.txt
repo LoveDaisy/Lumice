@@ -1,0 +1,9 @@
+# Python 3.12 test/CI environment; install with python -m pip install -r test/requirements-e2e.txt.
+# Upgrade deliberately: resolve in a fresh venv, update these exact top-level pins,
+# rerun the full test suite, and require green CI before accepting the new lock.
+# Transitive dependencies are intentionally resolved by pip, not pinned here.
+Pillow==13.0.0
+pytest==9.2.0
+numpy==2.5.5
+pytest-xdist==3.8.0
+jinja2==3.1.6

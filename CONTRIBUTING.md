@@ -9,7 +9,18 @@ Thank you for your interest in contributing to Lumice! This guide covers the dev
 - C++17 compiler (GCC 13+, Clang 15+, Apple Clang 15+)
 - CMake 3.14+
 - Ninja build system
-- Python 3.9+ (for E2E tests and version management)
+- Python 3.12 for tests/CI alignment (`.python-version`); dependencies are pinned in
+  [`test/requirements-e2e.txt`](test/requirements-e2e.txt). Create the dedicated test environment once:
+
+  ```bash
+  python3.12 -m venv ~/venvs/lumice && ~/venvs/lumice/bin/python -m pip install -r test/requirements-e2e.txt
+  source ~/venvs/lumice/bin/activate
+  ```
+
+  Reuse this environment while the lock is unchanged. Lock upgrades are deliberate:
+  resolve in a fresh venv, rerun the full test suite, and require green CI before accepting them.
+  This environment is only for tests/CI alignment; tools such as `scripts/version.py`
+  retain their Python 3.9+ minimum.
 
 ### Building
 
