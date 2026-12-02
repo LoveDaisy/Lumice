@@ -13,7 +13,7 @@ owned by this module.
 ## Ownership and query boundaries
 
 - The owner thread alone writes `AnalyzeViewModel`, display preferences and the
-  adopted snapshot. Four draw adapters borrow const values and return commands.
+  adopted snapshot. Draw adapters borrow const values and return commands.
 - One exclusive worker owns query-local paths and density handles. It captures
   its own input/model/snapshot and `QueryTicket`, never a pointer to mutable GUI
   state. C paths therefore never receive overlapping calls.
@@ -25,7 +25,8 @@ owned by this module.
   stop storage. During an ordinary query the GUI keeps pumping frames.
 - An eight-entry session LRU retains literal input, frozen analysis generation,
   effective reference skeleton and completed snapshots. A new analysis capture or
-  document Reset clears it. Trace/decomposition precede optional BandSum; only
+  document Reset clears it. Trace/decomposition precede the independent sphere query
+  and optional BandSum; only
   Path/Blend requests the raster, which remains cached across MC mode visits.
 - Profiles retain member/source-curve/native-node identity. A selected-node ray
   or readout is shown only when its stored selection matches the current cursor;
@@ -33,7 +34,10 @@ owned by this module.
 - Curve-profile, covariance and chromatic calls are finite API operations without
   cancellation parameters. Their worker may finish its current call before it
   observes stop; the revision fence still forbids adoption. Trace, BandSum and
-  Fiber use the controlled API. Terrain uses its distinct callback-shaped stop.
+  Fiber use the controlled API. Terrain and the sphere's critical search use their
+  callback-shaped stop; sphere sampling polls between rows/levels. Boundary/Kinks
+  are finite calls without cancellation parameters. Independent sphere adoption is
+  epoch-fenced and merges only its payload, never an older cursor.
 
 ## Inputs and displayed measure
 
@@ -73,7 +77,25 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   crosshair, independent of Point cone ROI's ring / dot. Explicit pick locks,
   ROI marker drag / Alt-click, camera drag and wheel retain their priorities.
   The former fixed equal-area Inspector canvas is removed.
-- **u-Sphere** is an explicit placeholder, not an empty-support result.
+- **u-Sphere Globe** shows body-source directions on an orthographic unit sphere.
+  The worker copies the C API's feasible boundary pieces, corners/extrema, internal
+  TIR arcs (with step and coverage), and interior critical points. Gray D contours
+  use seven levels on a coarse 36-cell stereographic entry-hemisphere grid with
+  spherical root refinement and feasibility checks; they are display approximations,
+  not completeness certificates. Constant slabs have no invented contour or isolated
+  critical set. Refusal, search-budget and uncertified marched-TIR status remain visible.
+  Solid blue boundary, dashed orange TIR, neutral contours and the active native
+  arc/Fiber trajectory have distinct ink; corners/minima are squares,
+  extrema/maxima triangles, saddles crosses. Hover supplies exact retained values.
+  Back-side physical curves/markers are clipped at the horizon; the graticule is
+  dimmed behind it, and a back-side cursor is explicitly hollow and labeled.
+  Drag/wheel/double-click use the shared object-orbit router, with an independent
+  camera and wheel owner. A path-relative frame centers the normalized boundary
+  centroid (entry normal fallback), including polar targets, on adoption/reset.
+  Contours, TIR and trajectory toggles are display-only. The live u(t) cursor reads
+  the selected native node immediately, without waiting for detail queries;
+  stationary front-side node clicks select that same shared Arc/Fiber cursor.
+  Neither a drag nor a back-side/hidden-trajectory click selects a node.
 - **3D Crystal & Ray Trace** uses the editor mesh, exact selected pose and
   `AnalyzeExpandNode` contacts/directions. Camera/frustum math is reused from
   `CrystalRenderer::ComputeMvp`; no former panel interaction or copy is involved.
@@ -115,7 +137,7 @@ of accumulating hidden branches indefinitely.
 One unified, draggable layout replaces the old layout modes and tabs. A slim
 header holds the literal path/decomposition, shared reference-skeleton selector,
 Stop/Retry, query status and Info toggle. The left workspace puts the wide curve
-strip above side-by-side u-Sphere placeholder and crystal view. A collapsible
+strip above side-by-side u-Sphere Globe and crystal view. A collapsible
 full-height Text Information sidebar occupies the right. Default ratios are
 77% workspace width, 32% curve height, and equal bottom panes; each of the three
 internal dividers can be dragged. Live-font curve minima and scaled pane minima

@@ -2,11 +2,6 @@
 
 namespace lumice::gui::views {
 namespace {
-void SphereSlot() {
-  ImGui::TextUnformatted("u-Sphere");
-  ImGui::Separator();
-  ImGui::TextWrapped("Reserved for the body-incidence globe. No sphere result is implied by this placeholder.");
-}
 void Pane(const char* id, ImVec2 origin, ImVec2 size, const std::function<void()>& draw) {
   ImGui::SetCursorScreenPos(origin);
   if (ImGui::BeginChild(id, ImVec2(std::max(1.0f, size.x), std::max(1.0f, size.y)), ImGuiChildFlags_Borders)) {
@@ -94,7 +89,8 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
       bottom_min, usable_width - bottom_min);
   ratios[2] = sphere / usable_width;
   Pane("profile", origin, ImVec2(left, top), [&] { DrawInspectorProfile(frame, runtime.profile_press, edits); });
-  Pane("sphere", bottom_origin, ImVec2(sphere, bottom), SphereSlot);
+  Pane("sphere", bottom_origin, ImVec2(sphere, bottom),
+       [&] { DrawInspectorSphere(frame, runtime.sphere_press, edits); });
   Pane("crystal", Plus(bottom_origin, ImVec2(sphere + divider, 0)), ImVec2(usable_width - sphere, bottom),
        [&] { DrawInspectorCrystal(frame, runtime.crystal_press, edits); });
   if (std::abs(ratios[0] - frame.display.splits[0]) > 1e-5 || std::abs(ratios[1] - frame.display.splits[1]) > 1e-5 ||

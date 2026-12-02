@@ -23,6 +23,7 @@ void DrawPathInspector(AnalyzeRuntime& runtime);
 void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& view, components::CanvasRect rect,
                     float sx, float sy, components::PickRequest pick, InspectorEdits& edits);
 void DrawInspectorOverlayControls(const InspectorFrame& frame, InspectorEdits& edits);
+void DrawInspectorSphere(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
 void DrawInspectorCrystal(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
 float InspectorProfileMinHeight();
 void DrawInspectorProfile(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);

@@ -1,5 +1,8 @@
 #include "presenter/inspector_data.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 namespace lumice {
@@ -126,6 +129,295 @@ void Chromatic(const Context& context, const InspectorInput& input, const LUMICE
   }
 }
 }  // namespace
+
+namespace {
+template <class T>
+std::vector<T> Copy(const T* data, int count) {
+  return count > 0 ? std::vector<T>(data, data + count) : std::vector<T>{};
+}
+SpherePoint Point(const double* p) {
+  return { p[0], p[1], p[2] };
+}
+std::vector<SpherePoint> Points(const double* data, int count) {
+  std::vector<SpherePoint> out;
+  for (int i = 0; i < count; ++i) {
+    out.push_back(Point(data + 3 * i));
+  }
+  return out;
+}
+bool Unit(SpherePoint& p) {
+  const double length = std::hypot(p[0], p[1], p[2]);
+  // All operands are unit directions or sums thereof; this is dimensionless.
+  if (!std::isfinite(length) || length < 1e-12) {
+    return false;
+  }
+  for (double& value : p) {
+    value /= length;
+  }
+  return true;
+}
+bool Stopped(QueryTicket* ticket, SphereData& out) {
+  if (QueryTicket::ShouldStop(ticket)) {
+    out.cancelled = true;
+    out.contours.clear();
+    out.contour_status = "Contours cancelled";
+  }
+  return out.cancelled;
+}
+void SphereBoundary(const Path& path, SphereData& out) {
+  LUMICE_AnalyzeResult* raw = nullptr;
+  auto error = LUMICE_AnalyzePathBoundary(path.get(), &raw);
+  const auto result = TakeResult(raw);
+  LUMICE_AnalyzeBoundary boundary{};
+  if (error == LUMICE_OK) {
+    error = LUMICE_AnalyzeGetBoundary(result.get(), &boundary);
+  }
+  Record(out, error, "Sphere boundary");
+  if (error != LUMICE_OK) {
+    return;
+  }
+  out.boundary_status = boundary.status;
+  out.boundary_message = boundary.message ? boundary.message : "";
+  if (boundary.status != 0) {
+    return;  // A refused walker is never rendered as a successful partial loop.
+  }
+  SpherePoint centroid{};
+  int point_count = 0;
+  for (int i = 0; i < boundary.piece_count; ++i) {
+    const auto& piece = boundary.pieces[i];
+    out.boundary_pieces.push_back({ piece.margin, piece.great_circle, Point(piece.circle_normal),
+                                    Points(piece.points, piece.point_count), Copy(piece.values, piece.point_count),
+                                    Copy(piece.coincident, piece.coincident_count) });
+    for (const auto& p : out.boundary_pieces.back().points) {
+      ++point_count;
+      for (int j = 0; j < 3; ++j) {
+        centroid[j] += p[j];
+      }
+    }
+  }
+  for (double& value : centroid) {
+    value /= std::max(1, point_count);
+  }
+  if (Unit(centroid)) {
+    out.default_target = centroid;
+  }
+  for (int i = 0; i < boundary.corner_count; ++i) {
+    const auto& c = boundary.corners[i];
+    out.corners.push_back({ Point(c.position), c.value, c.residual, c.incoming, c.outgoing,
+                            Copy(c.margins, c.margin_count), Copy(c.tangent, c.tangent_count),
+                            Copy(c.transversal, c.transversal_count), Copy(c.coincident, c.coincident_count) });
+  }
+  out.extrema = Copy(boundary.extrema, boundary.extremum_count);
+}
+void SphereKinks(const Path& path, SphereData& out) {
+  LUMICE_AnalyzeResult* raw = nullptr;
+  auto error = LUMICE_AnalyzePathKinks(path.get(), &raw);
+  const auto result = TakeResult(raw);
+  const LUMICE_AnalyzeKink* kinks = nullptr;
+  int count = 0;
+  if (error == LUMICE_OK) {
+    error = LUMICE_AnalyzeGetKinks(result.get(), &kinks, &count);
+  }
+  Record(out, error, "Sphere TIR kinks");
+  if (error != LUMICE_OK) {
+    return;
+  }
+  for (int i = 0; i < count; ++i) {
+    const auto& k = kinks[i];
+    SphereKink row{ k.step, k.margin, k.coverage, k.status, k.failed_seeds, k.note ? k.note : "", {} };
+    for (int j = 0; j < k.arc_count; ++j) {
+      const auto& arc = k.arcs[j];
+      row.arcs.push_back({ Points(arc.points, arc.point_count),
+                           Copy(arc.values, arc.point_count),
+                           arc.closed,
+                           { arc.end_gates[0], arc.end_gates[1] } });
+    }
+    out.kinks.push_back(std::move(row));
+  }
+}
+struct SphereSample {
+  SpherePoint u{};
+  double value = std::numeric_limits<double>::quiet_NaN();
+};
+SphereSample EvaluateSphere(const Path& path, SpherePoint u, SphereData& out) {
+  SphereSample sample{ u };
+  LUMICE_AnalyzeFieldSample field{};
+  const auto error = LUMICE_AnalyzePathEvaluateU(path.get(), u.data(), &field, nullptr);
+  // Record a call failure once, not once per grid sample. Exterior is not an error.
+  if (error != LUMICE_OK && out.error == LUMICE_OK) {
+    Record(out, error, "Sphere field");
+  }
+  if (error == LUMICE_OK && field.location == 0 && std::isfinite(field.d_value)) {
+    sample.value = field.d_value;
+  }
+  return sample;
+}
+SpherePoint Blend(const SpherePoint& a, const SpherePoint& b, double t) {
+  SpherePoint p{};
+  for (int i = 0; i < 3; ++i) {
+    p[i] = (1 - t) * a[i] + t * b[i];
+  }
+  Unit(p);  // Same small grid cell, so the two directions cannot be antipodal.
+  return p;
+}
+void ContourTriangle(const Path& path, const std::array<SphereSample, 3>& triangle, double level, SphereData& out) {
+  std::vector<SpherePoint> crossings;
+  for (int i = 0; i < 3; ++i) {
+    auto a = triangle[i], b = triangle[(i + 1) % 3];
+    if (!std::isfinite(a.value) || !std::isfinite(b.value)) {
+      return;
+    }
+    if ((a.value < level) == (b.value < level)) {
+      continue;
+    }
+    // Refine on the sphere rather than interpolate display pixels. A bad midpoint
+    // invalidates this triangle; it must not bridge a hole in the feasible domain.
+    for (int iteration = 0; iteration < 10; ++iteration) {
+      auto mid = EvaluateSphere(path, Blend(a.u, b.u, 0.5), out);
+      if (!std::isfinite(mid.value)) {
+        return;
+      }
+      ((mid.value < level) == (a.value < level) ? a : b) = mid;
+    }
+    crossings.push_back(Blend(a.u, b.u, 0.5));
+  }
+  if (crossings.size() != 2) {
+    return;
+  }
+  for (const auto& u : { crossings[0], Blend(crossings[0], crossings[1], 0.5), crossings[1] }) {
+    if (!std::isfinite(EvaluateSphere(path, u, out).value)) {
+      return;
+    }
+  }
+  out.contours.push_back({ level, std::move(crossings) });
+}
+void SphereContours(const Path& path, QueryTicket* ticket, SphereData& out) {
+  // Stereographic tangent disk: r<1 maps to the open entry hemisphere. A fixed
+  // 36-cell grid is display geometry only, never a coverage/completeness claim.
+  constexpr int kCells = 36, kWidth = kCells + 1;
+  const auto& n = out.entry_normal;
+  const SpherePoint reference = std::abs(n[2]) < 0.9 ? SpherePoint{ 0, 0, 1 } : SpherePoint{ 1, 0, 0 };
+  SpherePoint a{ n[1] * reference[2] - n[2] * reference[1], n[2] * reference[0] - n[0] * reference[2],
+                 n[0] * reference[1] - n[1] * reference[0] };
+  if (!Unit(a)) {
+    return;
+  }
+  const SpherePoint b{ n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0] };
+  std::vector<SphereSample> grid(kWidth * kWidth);
+  double minimum = std::numeric_limits<double>::infinity(), maximum = -minimum;
+  for (int y = 0; y < kWidth; ++y) {
+    if (Stopped(ticket, out)) {
+      return;
+    }
+    for (int x = 0; x < kWidth; ++x) {
+      const double tx = 2.0 * x / kCells - 1, ty = 2.0 * y / kCells - 1, r2 = tx * tx + ty * ty;
+      if (r2 >= 1) {
+        continue;
+      }
+      SpherePoint u{};
+      for (int j = 0; j < 3; ++j) {
+        u[j] = ((1 - r2) * n[j] + 2 * tx * a[j] + 2 * ty * b[j]) / (1 + r2);
+      }
+      const auto sample = EvaluateSphere(path, u, out);
+      grid[y * kWidth + x] = sample;
+      if (std::isfinite(sample.value)) {
+        minimum = std::min(minimum, sample.value);
+        maximum = std::max(maximum, sample.value);
+      }
+    }
+  }
+  if (!std::isfinite(minimum) || maximum - minimum <= 1e-10 * std::max(1.0, std::abs(maximum))) {
+    out.contour_status = "No resolved variation on coarse grid (not a constant-field certificate)";
+    return;
+  }
+  for (int level_index = 1; level_index < 8; ++level_index) {
+    if (Stopped(ticket, out)) {
+      return;
+    }
+    const double level = minimum + (maximum - minimum) * level_index / 8;
+    for (int y = 0; y < kCells; ++y) {
+      if (Stopped(ticket, out)) {
+        return;
+      }
+      for (int x = 0; x < kCells; ++x) {
+        const int i = y * kWidth + x;
+        ContourTriangle(path, { grid[i], grid[i + 1], grid[i + kWidth + 1] }, level, out);
+        ContourTriangle(path, { grid[i], grid[i + kWidth + 1], grid[i + kWidth] }, level, out);
+      }
+    }
+  }
+  out.contour_status = out.error != LUMICE_OK ? "Coarse contours: query errors (see notes)" :
+                       out.contours.empty()   ? "No contours resolved on coarse grid" :
+                                                "Coarse contours (uncertified)";
+}
+}  // namespace
+
+SphereData QueryInspectorSphere(const InspectorInput& input, QueryTicket* ticket) {
+  SphereData out;
+  if (Stopped(ticket, out)) {
+    return out;
+  }
+  Path path;
+  auto error = MakePath(input, input.faces, input.refractive_index, path);
+  Record(out, error, "Sphere path");
+  if (error != LUMICE_OK) {
+    return out;
+  }
+  LUMICE_AnalyzeDecomposition decomposition{};
+  error = LUMICE_AnalyzePathDecompose(path.get(), &decomposition);
+  Record(out, error, "Sphere decomposition");
+  if (error != LUMICE_OK) {
+    return out;
+  }
+  out.entry_normal = Point(decomposition.entry_normal);
+  if (!Unit(out.entry_normal)) {
+    Record(out, LUMICE_ERR_INVALID_VALUE, "Sphere entry normal");
+    return out;
+  }
+  out.default_target = out.entry_normal;
+  SphereBoundary(path, out);
+  if (Stopped(ticket, out)) {
+    return out;
+  }
+  SphereKinks(path, out);
+  if (Stopped(ticket, out)) {
+    return out;
+  }
+  LUMICE_AnalyzeCriticalOptions options{};
+  error = LUMICE_AnalyzeCriticalDefaults(&options);
+  Record(out, error, "Sphere critical defaults");
+  LUMICE_AnalyzeResult* raw = nullptr;
+  if (error == LUMICE_OK) {
+    options.seed_count = 48;
+    options.maximum_evaluations = 6000;
+    options.should_stop = QueryTicket::ShouldStop;
+    options.stop_context = ticket;
+    error = LUMICE_AnalyzePathCriticalPoints(path.get(), &options, &raw);
+  }
+  const auto result = TakeResult(raw);
+  LUMICE_AnalyzeCriticalPoints critical{};
+  if (error == LUMICE_OK) {
+    error = LUMICE_AnalyzeGetCriticalPoints(result.get(), &critical);
+  }
+  Record(out, error, "Sphere critical points");
+  if (error == LUMICE_OK) {
+    out.critical_status = critical.status;
+    out.critical_coverage_certified = critical.coverage_certified;
+    out.critical_points = Copy(critical.points, critical.point_count);
+    out.constant_field = critical.constant_field != 0;
+    out.constant_value = critical.constant_value;
+  }
+  if (Stopped(ticket, out)) {
+    return out;
+  }
+  if (out.constant_field || (decomposition.slab && decomposition.identity)) {
+    out.constant_field = true;
+    out.contour_status = "Constant D_P field: no isolated contours";
+  } else {
+    SphereContours(path, ticket, out);
+  }
+  return out;
+}
 
 LUMICE_ErrorCode QueryInspectorDecomposition(const InspectorInput& input, LUMICE_AnalyzeDecomposition& out) {
   Path path;
