@@ -5,6 +5,7 @@
 > absorption record and seven-case kept-set statement below are historical, not an obligation
 > to restore those tests. Retention rulings for surviving `AnalyzeOverviewModel`,
 > `AnalyzeMapView`, `AnalyzePointView` and `ReferenceArcDraw` cases remain unchanged.
+> Fixture paths below record their historical revisions, not current asset-retention obligations.
 
 The 2026-11-22 CI run [45052003928](https://github.com/LoveDaisy/Lumice/actions/runs/45052003928)
 (SHA `68164ef72`, PR #628) red twice on the Ubuntu x86_64 ctest phase budget — attempt 1

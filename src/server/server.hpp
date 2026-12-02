@@ -27,7 +27,7 @@ struct ConfigManager;
 
 // The one owner of "a JSON document becomes a ConfigManager, or a return code". Every entry point
 // that takes a scene document parses through here — the server's CommitConfig (a render) and
-// StartRaypathAnalysis (an analysis), and the C API's LUMICE_AnalyzeSinglePath — so the four
+// StartRaypathAnalysis (an analysis) — so the four
 // failure shapes map onto the Error vocabulary in exactly one place: nlohmann::json::out_of_range
 // → MissingField, any other json exception → InvalidJson, std::exception → InvalidConfig, anything
 // else → InvalidConfig. `validate` runs inside the same try on the parsed document (CommitConfig

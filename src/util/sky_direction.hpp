@@ -5,8 +5,8 @@
 
 namespace lumice {
 
-// The one convention every direction in the C API uses (lumice_render.h, the marker family and the
-// raypath-analysis cone centre): a unit vector is the direction light TRAVELS, so the sky point
+// The propagation convention used by lumice_render.h, the marker family and the
+// raypath-analysis cone centre: a unit vector is the direction light TRAVELS, so the sky point
 // it comes FROM sits at altitude = asin(-z) (the zenith is z = -1) and its azimuth is measured as
 // the sun's is — the sun at azimuth 0 sits at lon 180, i.e. az = atan2(y, x) - 180.
 //
@@ -23,10 +23,9 @@ namespace lumice {
 //     dot(AltAzToDir(P), w) = cos(angle between P and the displayed point): AltAzToDir(P) is the
 //     CORRECT fill for a cone meant to select what the user names as P. Negating it would select
 //     P's antipode.
-//   - The single-path kernel (LUMICE_AnalyzeSinglePath's `target_direction`, the analytic
-//     kernel's fiber target) consumes the same light-travel convention: it seeks exits whose
-//     propagation equals the vector handed in, and an exit displaying at P propagates along
-//     AltAzToDir(P). The LI parity fixtures carry target vectors in exactly this form.
+//   - The CLI's `--center <alt>,<az>` and the GUI's Point-mode centre both use AltAzToDir(P)
+//     to fill the analysis ROI's propagation direction. An exit displayed at P propagates along
+//     that same vector, so both consumers select the sky point named by the user.
 //
 // Both halves of the conversion live here, in src/util/, because they are the ONE place the
 // GUI's Point-mode centre (analyze_workspace.cpp) and the CLI's `--center <alt>,<az>` agree on
