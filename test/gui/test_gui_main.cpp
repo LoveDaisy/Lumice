@@ -16,6 +16,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <set>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -592,6 +594,8 @@ ScopedWatchdogThreshold::~ScopedWatchdogThreshold() {
 int main(int argc, char** argv) {
   // Parse CLI arguments
   const char* test_filter = nullptr;
+  const char* list_tests_path = nullptr;
+  const char* run_tests_path = nullptr;
   int core_log_level = LUMICE_LOG_INFO;  // Default: INFO
   int gui_log_level = LUMICE_LOG_INFO;
   // --theme-palette contrast swaps in theme.cpp's test palette after the visual language is
@@ -601,6 +605,10 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) {
       test_filter = argv[++i];
+    } else if (strcmp(argv[i], "--list-tests") == 0 && i + 1 < argc) {
+      list_tests_path = argv[++i];
+    } else if (strcmp(argv[i], "--run-tests") == 0 && i + 1 < argc) {
+      run_tests_path = argv[++i];
     } else if (strcmp(argv[i], "--visible") == 0) {
       g_enable_visible = true;
     } else if (strcmp(argv[i], "--vsync") == 0) {
@@ -931,7 +939,53 @@ int main(int argc, char** argv) {
   // watchdog (its time base is already real) and queue without the flag.
   const ImGuiTestRunFlags queue_run_flags =
       g_enable_fixed_dt ? ImGuiTestRunFlags_RunFromGui : static_cast<ImGuiTestRunFlags>(0);
-  ImGuiTestEngine_QueueTests(engine, ImGuiTestGroup_Tests, test_filter, queue_run_flags);
+  bool selection_error = false;
+  if (list_tests_path || run_tests_path) {
+    // Keep registration and filter semantics in the engine. A manifest narrows that
+    // selection by exact identity, never by constructing another substring filter.
+    ImVector<ImGuiTest*> registered_tests;
+    ImGuiTestEngine_GetTestList(engine, &registered_tests);
+    std::set<std::string> requested;
+    if (run_tests_path) {
+      std::ifstream input(run_tests_path);
+      std::string id;
+      while (std::getline(input, id)) {
+        if (id.empty() || !requested.insert(id).second) {
+          selection_error = true;
+        }
+      }
+      selection_error = selection_error || input.bad() || !input.eof() || requested.empty();
+    }
+    std::ofstream output;
+    if (list_tests_path) {
+      output.open(list_tests_path);
+    }
+    std::set<std::string> discovered;
+    for (auto* test : registered_tests) {
+      if (test->Group != ImGuiTestGroup_Tests || (test_filter && !ImGuiTestEngine_PassFilter(test, test_filter))) {
+        continue;
+      }
+      const std::string id = std::string(test->Category) + "/" + test->Name;
+      if (!discovered.insert(id).second || id.find_first_of("\r\n") != std::string::npos) {
+        selection_error = true;
+      }
+      if (list_tests_path) {
+        output << id << '\n';
+      } else if (requested.erase(id)) {
+        ImGuiTestEngine_QueueTest(engine, test, queue_run_flags);
+      }
+    }
+    if (list_tests_path) {
+      output.close();
+      selection_error = selection_error || !output || discovered.empty();
+    }
+    selection_error = selection_error || !requested.empty();
+    if (selection_error) {
+      fprintf(stderr, "[GUI Tests] invalid or incomplete test manifest\n");
+    }
+  } else {
+    ImGuiTestEngine_QueueTests(engine, ImGuiTestGroup_Tests, test_filter, queue_run_flags);
+  }
 
   // Main loop — runs until all tests complete
   bool window_size_reply_pending = false;
@@ -953,7 +1007,7 @@ int main(int argc, char** argv) {
                running->Category, running->Name, detail);
     }
   };
-  while (true) {
+  while (!list_tests_path && !selection_error) {
     glfwPollEvents();
     gui::FinishWindowEventPoll();
     if (window_size_reply_pending) {
@@ -1337,5 +1391,5 @@ int main(int argc, char** argv) {
   // because the audit restored the geometry before any capture read it, so the only place left
   // to fail the run is here. Note this also stops a regen driver's full-suite run — that is the
   // intended order (fix the leak first, then reshoot), not a regen malfunction.
-  return (count_tested == count_success && g_window_basis_audit.leaks_seen == 0) ? 0 : 1;
+  return (!selection_error && count_tested == count_success && g_window_basis_audit.leaks_seen == 0) ? 0 : 1;
 }
