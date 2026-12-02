@@ -215,13 +215,13 @@ fails the check.
   `benchmark-summary`) is observation only — read that §7.7 subsection before touching duration-check
   output formats, the tracker, or anything that would break the two shared old notice formats.
 - E2E split essentials: `./scripts/test.sh <quick|full|pr|inner>` is the recommended entry point for a
-  local run (one call, a single per-layer summary ending in one `RESULT:` line). `quick` waits
-  for sustained low load before native tests, fast E2E and GUI correctness; no window means
-  `SUSPENDED` (exit 2), never a reduced green pool. A test-layer red preserves its log, waits
-  for another window and retries the identical whole layer exactly once; another red suspends.
-  Build/precondition failures remain `FAIL` (exit 1); `PASS` (exit 0) means every requested layer
-  completed successfully. Cancellation requires a rerun, not environment repair. Window defaults,
-  evidence locations and authority limits: `doc/testing/testing-architecture.md` §7.0.1.
+  local run (one call, a single per-layer summary ending in one `RESULT:` line). `quick` runs
+  correctness immediately at any load, without load probes or windows. A test-layer red preserves
+  its log and retries the identical whole layer exactly once; another red is `FAIL` (exit 1).
+  Cancellation/interruption/infra faults yield incomplete evidence, `SUSPENDED` (exit 2), requiring
+  a rerun. Build/precondition failures remain `FAIL` without retry; `PASS` (exit 0) means every
+  requested layer completed successfully. Explicit headless options are unchanged. Evidence
+  locations and authority limits: `doc/testing/testing-architecture.md` §7.0.1.
   `full/pr/inner` retain their execution semantics. `inner` runs a diff-derived subset during
   iteration and is covered by the test-scope table below. Bare `pytest
   -v` runs the fast subset directly — pinned by `pyproject.toml`'s `addopts` (`-m "not slow"`), so

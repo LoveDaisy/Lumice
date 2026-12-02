@@ -17,9 +17,9 @@
 #     just to learn pass/fail. Every layer's status is read straight from `$?`
 #     and reprinted in one summary table with a single RESULT line, so one
 #     invocation is enough to judge the outcome.
-#  2. full/pr/inner keep their no-fail-fast sweep. quick waits for a low-load
-#     window before tests and once more before retrying a red layer exactly once.
-#     No window or a second red suspends the run, never shrinks a passing pool.
+#  2. full/pr/inner keep their no-fail-fast sweep. quick executes immediately at
+#     any load, retries a red test layer exactly once, then reports FAIL if red
+#     again. Only incomplete execution suspends; load never changes the pool.
 #     Build/install failure refuses execution of inherited binaries in all scopes.
 #     Slow e2e is skipped, with its cause in the summary, when the shared library
 #     could not be built.
@@ -45,9 +45,6 @@ QUICK_CANCELLED=0
 QUICK_TOOL_PID=""
 QUICK_SPAWNING=0
 QUICK_PENDING_SIGNAL=""
-QUICK_WINDOW_BUDGET=600
-QUICK_QUIET_SECONDS=120
-QUICK_PROBE_INTERVAL=5
 
 quick_cancel() {
   trap '' INT TERM
@@ -117,26 +114,10 @@ QUICK_PRUNE
   trap 'quick_cancel TERM' TERM
 }
 
-quick_wait_window() {
-  quick_tool window "${QUICK_RUN}" "$1" "${QUICK_WINDOW_BUDGET}" \
-    "${QUICK_QUIET_SECONDS}" "${QUICK_PROBE_INTERVAL}"
-}
-
 quick_run_layer() { # name command...; repeat the identical complete layer at most once
   local name=$1 start=${SECONDS} rc=0 attempt
   shift
   [[ ${QUICK_STOP} -eq 0 ]] || return 2
-  case "${name}" in
-    ctest|fast-e2e|gui-correctness)
-      if ! quick_wait_window "${name}.before"; then
-        local note="no sustained-low-load window; rerun required"
-        if [[ ${QUICK_CANCELLED} -ne 0 ]]; then note="cancelled during execution; rerun required"; fi
-        record_layer "${name}" SUSPENDED "$(( SECONDS - start ))" "${note}"
-        QUICK_STOP=1
-        return 2
-      fi
-      ;;
-  esac
   for attempt in 1 2; do
     rc=0
     quick_tool run "${QUICK_RUN}" "${name}.attempt-${attempt}" "$@" || rc=$?
@@ -152,15 +133,15 @@ quick_run_layer() { # name command...; repeat the identical complete layer at mo
     case "${name}" in
       ctest|fast-e2e|gui-correctness)
         if [[ ${attempt} -eq 1 ]]; then
-          printf 'quick: %s red (exit=%s); logs retained; waiting before the single retry\n' "${name}" "${rc}"
-          if quick_wait_window "${name}.retry"; then continue; fi
+          printf 'quick: %s red (exit=%s); logs retained; retrying the complete layer once\n' "${name}" "${rc}"
+          continue
         fi
-        record_layer "${name}" SUSPENDED "$(( SECONDS - start ))" "red exit=${rc}; retry exhausted or no retry window; logs=${QUICK_RUN}"
+        record_layer "${name}" FAIL "$(( SECONDS - start ))" "red exit=${rc}; retry exhausted; logs=${QUICK_RUN}"
         ;;
       *) record_layer "${name}" FAIL "$(( SECONDS - start ))" "exit=${rc}; logs=${QUICK_RUN}" ;;
     esac
     QUICK_STOP=1
-    return 2
+    return 1
   done
 }
 
@@ -172,9 +153,8 @@ quick_tool() {
   fi
   # Explicitly awaited helper, never a detached fire-and-forget process.
   python3 - "$@" <<'QUICK_PYTHON' &
-# Embedded in test.sh; quick-only process ownership and load-window safety net.
+# Embedded in test.sh; quick-only process ownership and evidence retention.
 import json
-import math
 import os
 from pathlib import Path
 import queue
@@ -189,102 +169,6 @@ WINDOWS = sys.platform == "win32"
 
 def save(path, value):
     Path(path).write_text(json.dumps(value, indent=2) + "\n")
-
-
-def command(*args, encoding=None):
-    return subprocess.check_output(args, text=True, encoding=encoding,
-                                   stderr=subprocess.STDOUT, timeout=10).strip()
-
-
-def process_snapshot():
-    if WINDOWS:
-        # Windows has no loadavg. The formatted counter uses one logical CPU's
-        # percent, like POSIX ps; PID 0 is the idle counter, not external work.
-        script = r'''[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding; $cpu=@{}; Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object {
-$cpu[[int]$_.IDProcess]=[double]$_.PercentProcessorTime }; @(Get-CimInstance Win32_Process | ForEach-Object {
-[pscustomobject]@{pid=[int]$_.ProcessId; ppid=[int]$_.ParentProcessId;
-cpu=$cpu[[int]$_.ProcessId]; name=$_.Name} }) | ConvertTo-Json -Compress'''
-        raw = command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script,
-                      encoding="utf-8")
-        data = json.loads(raw)
-        if not isinstance(data, list) or not data:
-            raise ValueError("empty Windows process snapshot")
-        rows = [(int(p["pid"]), int(p["ppid"]), float(p["cpu"] or 0), p["name"])
-                for p in data if int(p["pid"]) != 0]
-        return raw, rows, None
-    raw = command("ps", "-axo", "pid=,ppid=,pcpu=,comm=")
-    rows = []
-    for line in raw.splitlines():
-        pid, ppid, cpu, name = line.strip().split(None, 3)
-        rows.append((int(pid), int(ppid), float(cpu), name))
-    return raw, rows, os.getloadavg()[1]
-
-
-def probe():
-    raw, rows, load5 = process_snapshot()
-    if not rows or any(not math.isfinite(cpu) or cpu < 0 for _, _, cpu, _ in rows):
-        raise ValueError("invalid process CPU snapshot")
-    if load5 is not None and (not math.isfinite(load5) or load5 < 0):
-        raise ValueError("invalid five-minute load")
-    ours = {os.getpid(), os.getppid()}
-    while True:
-        more = {pid for pid, ppid, _, _ in rows if ppid in ours}
-        if more <= ours:
-            break
-        ours |= more
-    external = [(pid, cpu, name) for pid, _, cpu, name in rows if pid not in ours]
-    cores = os.cpu_count() or 1
-    # Aggregate ALL external work. The >=80% list is diagnostic only: twelve
-    # processes at 75% still occupy nine cores, not zero cores.
-    external_cpu = sum(cpu for _, cpu, _ in external)
-    gui = [pid for pid, _, name in external
-           if Path(name.replace("\\", "/")).name.lower() in {"gui_test", "gui_test.exe"}]
-    return {"time": time.time(), "load5": load5, "cores": cores,
-            "external_cpu": external_cpu, "other_gui": gui,
-            "high_cpu": [{"pid": pid, "cpu": cpu, "command": name}
-                         for pid, cpu, name in external if cpu >= 80],
-            "process_snapshot": raw,
-            "busy": bool(gui or external_cpu >= 50 * cores
-                         or (load5 is not None and load5 >= cores))}
-
-
-def window(directory, name, budget, quiet, interval):
-    start = time.monotonic()
-    deadline = start + budget
-    low_since = None
-    path = Path(directory) / (name + ".window.jsonl")
-    with path.open("a") as out:
-        while True:
-            try:
-                sample = probe()
-            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-                sample = {"time": time.time(), "busy": None, "error": str(error)}
-            now = time.monotonic()
-            quiet_reset = low_since is not None and sample["busy"] is not False
-            if sample["busy"] is False:
-                if low_since is None:
-                    low_since = now
-            else:
-                low_since = None
-            ready = low_since is not None and now - low_since >= quiet
-            sample.update(elapsed=now - start, sustained_low=0 if low_since is None else now - low_since,
-                          decision="ready" if ready and now <= deadline else
-                          "exhausted" if now >= deadline else "wait")
-            if quiet_reset:
-                sample["quiet_reset"] = True
-            # Scalar observations suffice between decisions; retain raw process
-            # evidence only at readiness, exhaustion or a quiet-interval reset.
-            if sample["decision"] == "wait" and not quiet_reset:
-                sample.pop("process_snapshot", None)
-            out.write(json.dumps(sample) + "\n")
-            out.flush()
-            print(f"WINDOW {name}: {sample['decision']} busy={sample['busy']} "
-                  f"low={sample['sustained_low']:.1f}s elapsed={sample['elapsed']:.1f}s", flush=True)
-            if sample["decision"] == "ready":
-                return 0
-            if sample["decision"] == "exhausted":
-                return 125
-            time.sleep(min(interval, max(0, deadline - time.monotonic())))
 
 
 class RunCancelled(Exception):
@@ -390,10 +274,22 @@ def run(directory, name, argv):
             rc = child.wait()
             if rc < 0:
                 rc = 128 - rc
+        # Watchdog termination is not a completed correctness verdict. Retain
+        # the worker's actual exit separately from the helper's infra sentinel.
+        incomplete = "timeout or SIGKILL" if rc in (124, 137) else None
+        if name.startswith(("ctest.", "gui-correctness.")):
+            with (directory / (name + ".log")).open("rb") as output:
+                for line in output:
+                    if (name.startswith("ctest.") and b"***Timeout" in line
+                            or name.startswith("gui-correctness.") and b"[Watchdog]" in line
+                            and (b"aborting." in line or b"Emergency process exit" in line)):
+                        incomplete = "test watchdog interrupted execution"
+                        break
         save(directory / (name + ".command.json"),
-             {"argv": argv, "pid": child.pid, "rc": rc, "seconds": time.monotonic() - start})
+             {"argv": argv, "pid": child.pid, "rc": rc, "seconds": time.monotonic() - start,
+              "incomplete": incomplete})
         completed = True
-        return rc
+        return 125 if incomplete else rc
     except RunCancelled as error:
         cancelled = error.signum
         return 125
@@ -433,12 +329,6 @@ def main():
     try:
         if sys.argv[1] == "run":
             return run(sys.argv[2], sys.argv[3], sys.argv[4:])
-        if sys.argv[1] == "window":
-            def cancel_window(signum, _frame):
-                raise RunCancelled(signum)
-            for signum in (signal.SIGTERM, signal.SIGINT):
-                signal.signal(signum, cancel_window)
-            return window(sys.argv[2], sys.argv[3], *map(float, sys.argv[4:7]))
         raise ValueError("unknown quick helper operation")
     except (RunCancelled, KeyboardInterrupt):
         print("cancelled during execution; rerun required", flush=True)
@@ -463,8 +353,6 @@ usage() {
   echo "Usage:"
   echo "  ./scripts/test.sh <quick|full|pr|inner>"
   echo "  ./scripts/test.sh quick [--evidence-dir <absolute-directory>]"
-  echo "                         [--window-budget <seconds>] [--quiet-seconds <seconds>]"
-  echo "                         [--probe-interval <seconds>]"
   echo ""
   echo "SCOPES:"
   echo "  quick:  ctest (unit-correctness|composition-correctness|parity|golden-analytic)"
@@ -495,19 +383,16 @@ usage() {
   echo "Real-timing on a busy developer machine is best-effort, not a timing calibration."
   echo ""
   echo "QUICK SAFETY NET (full/pr/inner unchanged):"
-  echo "  Before native tests/e2e/GUI: wait for a sustained-low-load window."
-  echo "  Defaults: budget 600s per wait, quiet 120s, sample every 5s."
-  echo "  Busy: load5 >= logical CPUs, ALL external CPU >= half-machine capacity,"
-  echo "  or another gui_test. Unknown samples reset the quiet interval."
-  echo "  Test red: preserve the log, wait for a window, retry the identical layer once."
-  echo "  No window / red again / cancelled execution: SUSPENDED (exit 2), rerun required."
+  echo "  Execute all requested layers immediately, regardless of machine load."
+  echo "  Test red: preserve the log, retry the identical complete layer once."
+  echo "  Red again: FAIL (exit 1). Cancellation/interruption/infra: SUSPENDED (exit 2)."
   echo "  Build/precondition failure: FAIL (exit 1). Complete requested run: PASS (exit 0)."
   echo "  No load-based pool shrinkage, failure attribution or signature matching."
   echo "  Explicit CI/headless GUI exclusions remain visible, not full GUI closure."
   echo "  Evidence defaults to the shared git common directory's quick-gate directory;"
   echo "  source archives use build/quick-gate. Each invocation has separate logs."
   echo "  Run directories older than seven days are pruned best-effort at startup."
-  echo "  Raw process snapshots are retained only at ready/exhausted/quiet-reset edges."
+  echo "  No load probes; --window-budget/--quiet-seconds/--probe-interval are removed."
 }
 
 die() {
@@ -586,13 +471,6 @@ start_win_leg() {
     skip_layer win-quick-leg "not-enabled (set LUMICE_WIN_QUICK_LEG=1 outside CI)"
     return 0
   fi
-  if ! quick_wait_window win-quick-leg.before; then
-    local note="no load window; rerun required"
-    if [[ ${QUICK_CANCELLED} -ne 0 ]]; then note="cancelled during execution; rerun required"; fi
-    record_layer win-quick-leg SUSPENDED 0 "${note}"
-    QUICK_STOP=1
-    return 2
-  fi
   mkdir -p build
   WIN_LOG="${QUICK_RUN}/win-quick-leg.attempt-1.log"
   WIN_START=${SECONDS}
@@ -638,8 +516,7 @@ finish_win_leg() {
       return 0
     fi
     if [[ ${QUICK_STOP} -ne 0 || ${attempt} -eq 2 ]]; then break; fi
-    printf 'quick: Windows leg red; original logs retained; waiting before single retry\n'
-    if ! quick_wait_window win-quick-leg.retry; then break; fi
+    printf 'quick: Windows leg red; original logs retained; retrying once\n'
     WIN_LOG="${QUICK_RUN}/win-quick-leg.attempt-2.log"
     rc=0
     quick_tool run "${QUICK_RUN}" win-quick-leg.attempt-2 bash scripts/win_quick_leg.sh "${QUICK_CTEST_LABELS}" || rc=$?
@@ -1237,17 +1114,11 @@ if [[ ${SCOPE} == quick ]]; then
         [[ $2 == /* ]] || die "quick: --evidence-dir must be absolute"
         QUICK_EVIDENCE_ROOT=$2 ;;
       --window-budget|--quiet-seconds|--probe-interval)
-        [[ $2 =~ ^[1-9][0-9]*$ && ${#2} -le 6 ]] || die "quick: seconds must be a positive integer (at most six digits)"
-        case "$1" in
-          --window-budget) QUICK_WINDOW_BUDGET=$2 ;;
-          --quiet-seconds) QUICK_QUIET_SECONDS=$2 ;;
-          --probe-interval) QUICK_PROBE_INTERVAL=$2 ;;
-        esac ;;
+        die "quick: $1 was removed; correctness layers execute without load windows" ;;
       *) die "quick: unknown option: $1" ;;
     esac
     shift 2
   done
-  [[ ${QUICK_QUIET_SECONDS} -le ${QUICK_WINDOW_BUDGET} ]] || die "quiet interval exceeds wait budget"
   quick_init
 fi
 
