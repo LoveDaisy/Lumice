@@ -9,7 +9,7 @@
 namespace lumice::gui::components {
 
 PictureInput RoutePictureInput(CanvasRect rect, std::optional<ImVec2> marker, bool point, bool locked,
-                               bool angular_pick, bool can_orbit, PressCapture& press) {
+                               bool angular_pick, bool can_orbit, PressCapture& press, bool path_active) {
   const float radius = UiPx(10);
   const CanvasRect marker_hit =
       marker ? CanvasRect{ { marker->x - radius, marker->y - radius }, { marker->x + radius, marker->y + radius } } :
@@ -18,10 +18,11 @@ PictureInput RoutePictureInput(CanvasRect rect, std::optional<ImVec2> marker, bo
     { "explicit", rect, ImGuiMouseButton_Left, 0, locked },
     { "direct", rect, ImGuiMouseButton_Left, ImGuiMod_Alt, point && !locked },
     { "marker", marker_hit, ImGuiMouseButton_Left, 0, point && marker.has_value() && !locked },
+    { "path", rect, ImGuiMouseButton_Left, 0, path_active && !locked && !ImGui::GetIO().KeyAlt },
     { "orbit", rect, ImGuiMouseButton_Left, 0, can_orbit && !locked },
   };
   const auto event = RouteCanvasInput("mc_picture", rect,
-                                      { { routes, 4 }, MainPictureWheelOwnerId(), locked ? nullptr : "zoom" }, press);
+                                      { { routes, 5 }, MainPictureWheelOwnerId(), locked ? nullptr : "zoom" }, press);
   const bool hovered = ImGui::IsItemHovered();
   const auto cursor = ImGui::GetIO().MousePos;
   if (!locked && point &&
@@ -31,7 +32,23 @@ PictureInput RoutePictureInput(CanvasRect rect, std::optional<ImVec2> marker, bo
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     SetWrappedTooltip("Drag the marker to move the cone. Alt/Option+click places it directly.");
   }
-  return { event, hovered && angular_pick && (press.action.empty() || press.action == "explicit"), cursor };
+  return { event, hovered && angular_pick && (press.action.empty() || press.action == "explicit"), cursor,
+           path_active && !locked && event.action == "path" && event.stationary_release };
+}
+
+void DrawPathOverlayMenu(const std::function<void()>& body) {
+  if (ImGui::Button("Path Overlays")) {
+    ImGui::OpenPopup("path_overlays");
+  }
+  if (ImGui::BeginPopup("path_overlays")) {
+    body();
+    ImGui::EndPopup();
+  }
+}
+
+void FocusPathInspector() {
+  ImGui::SetWindowCollapsed("Path Inspector", false);
+  ImGui::SetWindowFocus("Path Inspector");
 }
 
 float DrawWorkspaceSplitter(float x, float y, float width, float height, float min_x, float max_x) {

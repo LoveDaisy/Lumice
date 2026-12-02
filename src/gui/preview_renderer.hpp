@@ -162,6 +162,11 @@ struct Background {
   static Background Disabled() { return {}; }
 };
 
+// Analyze-only display composition, explicitly opted into at each Render() call. Never carried
+// in PreviewParams: screenshot/full-sky exports copy those params and must remain MC-only.
+enum class AnalyzePictureMode { kMC = 0, kPath = 1, kBlend = 2 };
+inline constexpr float kPathRasterUnavailable = -1.0f;
+
 struct PreviewParams {
   SourceFormat source;
   ViewProjection view_proj;
@@ -405,8 +410,18 @@ class PreviewRenderer {
   // client memory and already quantized. Recovery tier 1 for a half file source.
   UploadResult UploadXyzHalfTextureNoStaging(const uint16_t* half_bits, int width, int height, float scale);
 
-  // Render preview into the given viewport region (in framebuffer pixels)
-  void Render(int vp_x, int vp_y, int vp_w, int vp_h, const PreviewParams& params);
+  // Analyze-only, row-major equal-area longitude x sin(latitude) raster: longitude starts at
+  // -pi, row 0 at z=+1. Finite nonnegative values are power/sr; negative/nonfinite cells are
+  // unavailable (zero is valid). Normalized/log-colored independently of MC exposure. Main GL
+  // thread only; no retained CPU copy. Empty input clears. Failed/invalid uploads become unknown,
+  // never the previous path. Returns false on failure; caller owns query status and identity.
+  bool SetPathRaster(const std::vector<double>& values, int width, int height);
+  void ClearPathRaster();
+
+  // Render preview into the given viewport region (in framebuffer pixels). Only Analyze's main
+  // picture opts into Path/Blend; the default keeps Render and every export on the MC path.
+  void Render(int vp_x, int vp_y, int vp_w, int vp_h, const PreviewParams& params,
+              AnalyzePictureMode path_mode = AnalyzePictureMode::kMC);
 
   bool HasTexture() const { return tex_width_ > 0 && tex_height_ > 0; }
   // What texture_ currently holds, i.e. which shader branch the next Render() takes. Read-only;
@@ -597,6 +612,9 @@ class PreviewRenderer {
   unsigned int vao_ = 0;
   unsigned int vbo_ = 0;
   unsigned int texture_ = 0;
+  // Lazily allocated auxiliary raster, never a simulation/source texture or save/export mirror.
+  unsigned int path_texture_ = 0;
+  bool path_raster_valid_ = false;
   int tex_width_ = 0;
   int tex_height_ = 0;
   // CPU-side mirror for .lmc save: exactly one of the two vectors is non-empty, and cpu_tex_mode_

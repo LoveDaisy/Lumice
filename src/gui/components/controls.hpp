@@ -43,7 +43,7 @@ class RowCells {
   void Row(const char* key, const std::function<void(RowCells&)>& body, bool scroll_into_view = false);
   void Cell(const char* column, const std::function<void()>& body);
   void Text(const char* column, const char* text);
-  bool Select(const char* column, const char* caption, bool selected);
+  bool Select(const char* column, const char* caption, bool selected, bool* activated = nullptr);
   void Detail(const char* column, const char* caption, const std::function<void()>& body);
 
  private:

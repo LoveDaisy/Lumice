@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
+
 #include "gui/views/inspector_drawing.hpp"
 #include "support/inspector_fixture.hpp"
 
@@ -22,17 +24,30 @@ TEST(InspectorRuntimeChain, NativeCursorProfilesAndDisplayOnlyEditsKeepTheQueryI
   ASSERT_TRUE(runtime.Snapshot().selected.profile);
   ASSERT_TRUE(runtime.Snapshot().selected.expansion);
   EXPECT_EQ(runtime.Snapshot().selected.profile->wavelengths.size(), 2u);
+  EXPECT_FALSE(runtime.Snapshot().raster.requested);
+  EXPECT_FALSE(runtime.Snapshot().raster.map.View());
+  EXPECT_NE(runtime.BandSumStatus().find("not requested"), std::string::npos);
+  runtime.SetBandSumEnabled(true);
+  EXPECT_TRUE(runtime.Snapshot().raster.requested);
+  EXPECT_NE(runtime.BandSumStatus().find("pending"), std::string::npos);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
   const auto raster = runtime.Snapshot().raster.map.View();
   ASSERT_TRUE(raster);
   EXPECT_TRUE(raster->pinned);
   EXPECT_EQ(raster->pixel_count, 0);
+  EXPECT_NE(runtime.BandSumStatus().find("pinned"), std::string::npos);
+  for (int i = 0; i < 3; ++i) {
+    runtime.SetBandSumEnabled(false);
+    runtime.SetBandSumEnabled(true);
+    EXPECT_FALSE(runtime.Busy());
+    EXPECT_TRUE(runtime.Snapshot().raster.map.View());
+  }
 
   const auto revision = runtime.Revision();
   for (auto layout : { gui::InspectorLayout::kCompact, gui::InspectorLayout::kWide, gui::InspectorLayout::kAuto }) {
     runtime.Apply(fixture::InspectorCommand(Kind::kLayout, static_cast<int>(layout)));
     runtime.Apply(fixture::InspectorCommand(Kind::kUpperTab, 1));
     runtime.Apply(fixture::InspectorCommand(Kind::kLowerTab, 1));
-    runtime.Apply(fixture::InspectorCommand(Kind::kCanvas, 2));
     runtime.Apply(fixture::InspectorCommand(Kind::kMetric, 2));
     EXPECT_EQ(runtime.Revision(), revision);
     EXPECT_FALSE(runtime.Busy());
@@ -82,7 +97,7 @@ TEST(InspectorRuntimeChain, CancelReplaceAndResetNeverAdoptTheWithdrawnWorker) {
   runtime.Apply(fixture::InspectorCommand(Kind::kRetry));
   auto replacement = fixture::InspectorPrism();
   replacement.faces = { 1, 6, 2 };  // C13: a different literal path, not another label of 3-5
-  runtime.Open(replacement);        // cancels + joins the old future before replacing inputs
+  runtime.Open(replacement);        // withdraws the old future without joining on the owner thread
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_FALSE(runtime.Model().Curves().members.empty());
   EXPECT_EQ(runtime.Model().Curves().members[0].faces, replacement.faces);
@@ -97,6 +112,7 @@ TEST(InspectorRuntimeChain, CancelReplaceAndResetNeverAdoptTheWithdrawnWorker) {
 
 TEST(InspectorRuntimeChain, SameEffectiveSkeletonOverrideSurvivesInFlightCompletionWithoutChangingDensity) {
   gui::AnalyzeRuntime runtime;
+  runtime.SetBandSumEnabled(true);
   const auto input = fixture::InspectorPrism();
   runtime.Open(input);
   const auto family = runtime.Model().EffectiveSkeleton().family;
@@ -127,6 +143,7 @@ TEST(InspectorRuntimeChain, SameEffectiveSkeletonOverrideSurvivesInFlightComplet
 
 TEST(InspectorRuntimeChain, ContinuousBandSumAndRankZeroRetainTheirPhysicalPayload) {
   gui::AnalyzeRuntime runtime;
+  runtime.SetBandSumEnabled(true);
   auto input = fixture::InspectorPrism(true);
   input.faces = { 1, 2 };  // C14 geometry with continuous axes: rank zero is NOT empty brightness.
   input.wavelength_indices.clear();
@@ -148,6 +165,16 @@ TEST(InspectorRuntimeChain, ContinuousBandSumAndRankZeroRetainTheirPhysicalPaylo
   }
   EXPECT_NEAR(mass, map->mass, map->mass * 1e-12);
   EXPECT_FALSE(runtime.Model().Selection().arc);
+  runtime.SetBandSumEnabled(false);
+  runtime.SetBandSumEnabled(true);
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_EQ(runtime.Snapshot().raster.map.View()->brightness, map->brightness);
+  runtime.Open(fixture::InspectorPrism());
+  runtime.Open(input);
+  ASSERT_TRUE(runtime.Snapshot().raster.map.View());  // available before the withdrawn future drains
+  EXPECT_EQ(runtime.Snapshot().raster.map.View()->brightness, map->brightness);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Snapshot().raster.map.View()->brightness, map->brightness);
 }
 
 TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSources) {
@@ -218,6 +245,7 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
 
 TEST(InspectorRuntimeChain, SkyPickDuringInitialTraceAndOrthogonalTerrainBothSurvive) {
   gui::AnalyzeRuntime runtime;
+  runtime.SetBandSumEnabled(true);
   runtime.Open(fixture::InspectorPrism());
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_TRUE(runtime.Model().Selection().arc);
@@ -248,7 +276,156 @@ TEST(InspectorRuntimeChain, SkyPickDuringInitialTraceAndOrthogonalTerrainBothSur
   EXPECT_EQ(map->pixel_count, gui::InspectorRaster::kWidth * gui::InspectorRaster::kHeight);
 }
 
-TEST(InspectorRuntimeChain, DrawingProjectionHasIndependentDirectionAndAreaAnchors) {
+TEST(InspectorRuntimeChain, CursorAndTerrainRequestsCannotStarveBandSumOrRewindTheCursor) {
+  gui::AnalyzeRuntime runtime;
+  runtime.Open(fixture::InspectorPrism());
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  const int curve = runtime.Model().Selection().arc->curve;
+  ASSERT_GT(runtime.Model().Curves().curves[curve].nodes.size(), 2u);
+  runtime.SetBandSumEnabled(true);
+  auto terrain = fixture::InspectorCommand(Kind::kTerrain);
+  terrain.enabled = true;
+  runtime.Apply(terrain);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  int node = 0;
+  // Keep issuing newer cursor revisions until the independent raster is adopted.
+  while (!runtime.Snapshot().raster.map.View() && std::chrono::steady_clock::now() < deadline) {
+    node = 1 - node;
+    runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, curve, node));
+    runtime.Poll();
+    std::this_thread::yield();
+  }
+  ASSERT_TRUE(runtime.Snapshot().raster.map.View()) << runtime.BandSumStatus();
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().detail_selection);
+  EXPECT_EQ(runtime.Snapshot().detail_selection->node, node);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, node);
+  EXPECT_FALSE(runtime.Snapshot().terrain.empty());
+}
+
+TEST(InspectorRuntimeChain, SupersessionCoalescesWithoutWaitingAndCancelledIdentityCanResume) {
+  gui::AnalyzeRuntime runtime;
+  auto input = fixture::InspectorPrism();
+  runtime.Open(input);
+  const auto start = std::chrono::steady_clock::now();
+  for (int i = 1; i <= 128; ++i) {
+    runtime.Open(input, i);  // no Poll: all replacements must coalesce behind the one future
+  }
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(500));
+  EXPECT_TRUE(runtime.Model().Curves().members.empty());
+  const auto revision = runtime.Revision();
+  runtime.Open(input, 128);
+  EXPECT_EQ(runtime.Revision(), revision);
+  runtime.Cancel();
+  runtime.Open(input, 128);
+  EXPECT_FALSE(runtime.Cancelled());
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_FALSE(runtime.Model().Curves().members.empty());
+  const auto source = runtime.Model().Curves().members[0].source;
+  runtime.Open(input, 128);
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
+}
+
+TEST(InspectorRuntimeChain, CacheKeysEveryInputValueAndEffectiveSkeletonWithoutLosingPreferences) {
+  gui::AnalyzeRuntime runtime;
+  const auto input = fixture::InspectorPrism();
+  runtime.Open(input, 7);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_FALSE(runtime.Model().Curves().members.empty());
+  const auto source = runtime.Model().Curves().members[0].source;
+  auto layer = fixture::InspectorCommand(Kind::kLayer, static_cast<int>(vm::CurveLayer::kFamily));
+  layer.enabled = false;
+  runtime.Apply(layer);
+  const auto check_miss = [&](const auto& change) {
+    auto changed = input;
+    change(changed);
+    runtime.Open(changed, 7);
+    EXPECT_TRUE(runtime.Model().Curves().members.empty());
+    runtime.Open(input, 7);
+    EXPECT_FALSE(runtime.Model().LayerVisible(vm::CurveLayer::kFamily));
+    ASSERT_FALSE(runtime.Model().Curves().members.empty());
+    EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
+  };
+  check_miss([](auto& in) { in.faces = { 1, 6, 2 }; });
+  check_miss([](auto& in) { in.wavelength_indices.push_back(1.34); });
+  check_miss([](auto& in) { in.shape.kind = 1; });
+  for (int i = 0; i < 15; ++i) {
+    check_miss([&](auto& in) {
+      double* values[]{ &in.shape.height,
+                        &in.shape.upper_h,
+                        &in.shape.lower_h,
+                        &in.shape.upper_wedge_deg,
+                        &in.shape.lower_wedge_deg,
+                        &in.shape.face_distance[0],
+                        &in.shape.face_distance[1],
+                        &in.shape.face_distance[2],
+                        &in.shape.face_distance[3],
+                        &in.shape.face_distance[4],
+                        &in.shape.face_distance[5],
+                        &in.refractive_index,
+                        &in.sun[0],
+                        &in.sun[1],
+                        &in.sun[2] };
+      *values[i] += 0.01;
+    });
+  }
+  for (int i = 0; i < 9; ++i) {
+    check_miss([&](auto& in) {
+      LUMICE_AnalyzeDistribution* axes[]{ &in.law.azimuth, &in.law.latitude, &in.law.roll };
+      auto& axis = *axes[i / 3];
+      if (i % 3 == 0) {
+        axis.type = (axis.type + 1) % 6;
+      } else if (i % 3 == 1) {
+        axis.center += 1;
+      } else {
+        axis.spread += 1;
+      }
+    });
+  }
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  runtime.Apply(fixture::InspectorCommand(Kind::kSkeleton, static_cast<int>(vm::Skeleton::kRandom)));
+  EXPECT_TRUE(runtime.Model().Curves().members.empty());
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  runtime.Apply(fixture::InspectorCommand(Kind::kFollow));
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
+}
+
+TEST(InspectorRuntimeChain, EightEntryLruSeparatesGenerationsAndResetClearsIt) {
+  gui::AnalyzeRuntime runtime;
+  const auto input = fixture::InspectorPrism();
+  runtime.Open(input, 0);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_FALSE(runtime.Model().Curves().members.empty());
+  const auto source = runtime.Model().Curves().members[0].source;
+  for (int generation = 1; generation < 8; ++generation) {
+    runtime.Open(input, generation);
+    EXPECT_TRUE(runtime.Model().Curves().members.empty());
+    if (!fixture::DrainInspector(runtime)) {
+      ADD_FAILURE() << "Generation trace failed to drain";
+      return;
+    }
+  }
+  runtime.Open(input, 0);  // touch oldest; generation 1 is now the eviction candidate
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
+  runtime.Open(input, 8);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  runtime.Open(input, 0);
+  EXPECT_FALSE(runtime.Busy());
+  EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
+  runtime.Open(input, 1);
+  EXPECT_TRUE(runtime.Model().Curves().members.empty());
+  runtime.Reset();
+  runtime.Open(input, 0);
+  EXPECT_TRUE(runtime.Model().Curves().members.empty());
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_NE(runtime.Model().Curves().members[0].source, source);
+}
+
+TEST(InspectorRuntimeChain, RasterGridHasUnitDirectionsAndFullSkyArea) {
   EXPECT_FALSE(gui::InspectorIsWide(gui::InspectorLayout::kAuto, 1199));
   EXPECT_TRUE(gui::InspectorIsWide(gui::InspectorLayout::kAuto, 1200));
   EXPECT_TRUE(gui::InspectorIsWide(gui::InspectorLayout::kWide, 500));
@@ -263,22 +440,5 @@ TEST(InspectorRuntimeChain, DrawingProjectionHasIndependentDirectionAndAreaAncho
     EXPECT_NEAR(v[0] * v[0] + v[1] * v[1] + v[2] * v[2], 1, 1e-12);
   }
   EXPECT_NEAR(area, 4 * 3.14159265358979323846, 1e-11);
-  const gui::components::CanvasRect rect{ ImVec2(10, 20), ImVec2(810, 420) };
-  const double positive_x[]{ 1, 0, 0 }, positive_y[]{ 0, 1, 0 }, positive_z[]{ 0, 0, 1 };
-  auto x = gui::views::SkyProject(rect, positive_x);
-  EXPECT_FLOAT_EQ(x.x, 410);
-  EXPECT_FLOAT_EQ(x.y, 220);
-  auto y = gui::views::SkyProject(rect, positive_y);
-  EXPECT_FLOAT_EQ(y.x, 610);
-  EXPECT_FLOAT_EQ(y.y, 220);
-  auto z = gui::views::SkyProject(rect, positive_z);
-  EXPECT_FLOAT_EQ(z.y, 20);
-  for (const auto& pixel : pixels) {
-    const auto point = gui::views::SkyProject(rect, pixel.centre);
-    const auto recovered = gui::views::SkyUnproject(rect, point);
-    for (int i = 0; i < 3; ++i) {
-      EXPECT_NEAR(recovered[i], pixel.centre[i], 1e-6);
-    }
-  }
 }
 }  // namespace

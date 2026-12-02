@@ -343,6 +343,151 @@ bool SameRowsAsFrame(std::uint8_t symmetry) {
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "main_sky_picks_are_single_path_gated_and_share_inspector");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup;
+      SeedMappedScene();
+      // Use a supported finite-width density so the host must deliver a real raster,
+      // not merely cache a refusal from the zero-width Gaussian fixture.
+      gui::g_state.crystals[1].zenith.std = 0.1f;
+      auto chain = Entry("C0:3-5 -> C1:1-2", 20);
+      chain.chain_len = 2;
+      chain.chain[1] = Entry("unused", 0, 0, 1, { 1, 2 }).chain[0];
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80), chain })));
+      g_probe.upload_picture = true;
+      gui::g_state.renderer.lens_type = gui::kLensTypeRectangular;
+      ctx->Yield(3);
+      auto& runtime = gui::WorkspaceInspector();
+      const auto none_revision = runtime.Revision();
+      ctx->SetRef("//##AnalyzePanorama");
+      ctx->MouseMoveToPos(ctx->ItemInfo("mc_picture").RectFull.GetCenter());
+      ctx->MouseClick(0);
+      ctx->Yield(2);
+      IM_CHECK_EQ(runtime.Revision(), none_revision);
+      IM_CHECK(!runtime.Model().Selection().sky);
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(gui::AnalysisPathPreviewActive());
+      IM_CHECK(!runtime.Snapshot().raster.requested);
+      ctx->SetRef("//##AnalyzePanorama");
+      const auto trace_source = runtime.Model().Curves().members.front().source;
+      ctx->ItemClick("path_display/path/###command");
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.Snapshot().raster.requested);
+      ctx->LogInfo("BandSum status: %s", runtime.BandSumStatus().c_str());
+      IM_CHECK_EQ(runtime.Snapshot().raster.error, LUMICE_OK);
+      IM_CHECK(runtime.Snapshot().raster.map.View());
+      IM_CHECK_EQ(static_cast<int>(gui::AnalyzeMainPictureMode()), static_cast<int>(gui::AnalyzePictureMode::kPath));
+      const auto raster = runtime.Snapshot().raster.map.View();
+      IM_CHECK(!raster->pinned && !raster->truncated);
+      IM_CHECK_EQ(raster->pixel_count, gui::InspectorRaster::kWidth * gui::InspectorRaster::kHeight);
+      const auto raster_source = raster->brightness;
+      IM_CHECK(raster_source != nullptr);
+      const auto raster_error = runtime.Snapshot().raster.error;
+      ctx->ItemClick("path_display/mc/###command");
+      ctx->ItemClick("path_display/blend/###command");
+      ctx->Yield(2);
+      IM_CHECK(!runtime.Busy());
+      const auto reused = runtime.Snapshot().raster.map.View();
+      IM_CHECK_EQ(reused ? reused->brightness : nullptr, raster_source);
+      IM_CHECK_EQ(runtime.Snapshot().raster.error, raster_error);
+      IM_CHECK(runtime.Model().Curves().members.front().source == trace_source);
+      ctx->ItemClick("path_display/mc/###command");
+      ctx->Yield(2);
+      const auto canvas = ctx->ItemInfo("mc_picture").RectFull;
+      const auto& vp = gui::g_panorama_vp;
+      const auto view = gui::PreviewAnnotationView(gui::g_state, vp.vp_w, vp.vp_h);
+      auto project = [&](const double* sky) {
+        const float direction[]{ static_cast<float>(sky[0]), static_cast<float>(sky[1]), static_cast<float>(sky[2]) };
+        float x = 0, y = 0;
+        int valid = 0;
+        LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
+        return valid ? ImVec2(canvas.Min.x + x / vp.dpi_scale_x, canvas.Min.y + y / vp.dpi_scale_y) : ImVec2(-1, -1);
+      };
+      std::optional<ImVec2> arc;
+      for (const auto& curve : runtime.Model().Curves().curves) {
+        for (size_t n = curve.nodes.size() / 2; n < curve.nodes.size(); ++n) {
+          const auto point = project(curve.nodes[n].sky);
+          if (canvas.Contains(point) && point.y < canvas.Max.y - gui::UiPx(45)) {
+            arc = point;
+            break;
+          }
+        }
+        if (arc) {
+          break;
+        }
+      }
+      IM_CHECK(arc);
+      const auto before_pick = runtime.Revision();
+      ctx->MouseMoveToPos(*arc);
+      ctx->MouseClick(0);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.Model().Selection().arc);
+      IM_CHECK(runtime.Revision() > before_pick);
+      // Find actual empty sky, not a pixel outside the selected projection's domain.
+      std::optional<ImVec2> empty;
+      for (int y = 1; y < 8 && !empty; ++y) {
+        for (int x = 1; x < 8 && !empty; ++x) {
+          const ImVec2 point{ canvas.Min.x + canvas.GetWidth() * x / 8, canvas.Min.y + canvas.GetHeight() * y / 8 };
+          float direction[3];
+          int valid = 0;
+          LUMICE_UnprojectPixel(&view, static_cast<int>((point.x - canvas.Min.x) * vp.dpi_scale_x),
+                                static_cast<int>((point.y - canvas.Min.y) * vp.dpi_scale_y), direction, &valid);
+          bool clear = valid != 0;
+          for (const auto& curve : runtime.Model().Curves().curves) {
+            for (const auto& node : curve.nodes) {
+              const auto p = project(node.sky);
+              clear &= std::hypot(p.x - point.x, p.y - point.y) > gui::UiPx(20);
+            }
+          }
+          if (clear) {
+            empty = point;
+          }
+        }
+      }
+      IM_CHECK(empty);
+      ctx->MouseMoveToPos(*empty);
+      ctx->MouseClick(0);
+      ctx->Yield(2);
+      IM_CHECK(!runtime.Model().Selection().arc);
+      IM_CHECK(runtime.Model().Selection().sky);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      const auto fiber_sky = runtime.Model().Selection().sky;
+      gui::g_state.analysis.list.SetRegion(pres::AnalysisRegion::kPoint);
+      gui::g_state.analysis.list.SetConeCenter({ 1, 0, 0 }, true);
+      ctx->Yield(2);
+      IM_CHECK(runtime.Model().Selection().sky == fiber_sky);
+      IM_CHECK(CaptureWorkspace(ctx, "analyze_main_fiber_and_roi.png"));
+      ctx->SetRef(kList);
+      const auto revision = runtime.Revision();
+      ctx->ItemClick(kInspect);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.inspector_open);
+      IM_CHECK_EQ(runtime.Revision(), revision);
+      IM_CHECK(runtime.Model().Selection().sky == fiber_sky);
+      gui::g_state.analysis.inspector_open = false;
+      ctx->Yield(2);
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef(chain.display).c_str());
+      ctx->Yield(2);
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      const auto disabled_revision = runtime.Revision();
+      ctx->SetRef("//##AnalyzePanorama");
+      ctx->MouseMoveToPos(*empty);
+      ctx->MouseClick(0);
+      ctx->Yield(2);
+      IM_CHECK_EQ(runtime.Revision(), disabled_revision);
+      IM_CHECK(runtime.Model().Selection().sky == fiber_sky);
+      gui::g_state.analysis.list.Select(std::nullopt);
+      ctx->Yield(2);
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2",
                                   "wide_layout_has_operable_discovery_list_and_explicit_inspect");
     test->GuiFunc = DrawFixture;
@@ -367,7 +512,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(Enabled(ctx, kInspect));
       IM_CHECK(Enabled(ctx, kExclude));
       IM_CHECK(!gui::g_state.analysis.inspector_open);
-      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), before);
+      IM_CHECK(gui::WorkspaceInspector().Revision() > before);
+      IM_CHECK(gui::AnalysisPathPreviewActive());
       ctx->SetRef(kList);
       IM_CHECK(FullyVisible(ctx, kRun));
       IM_CHECK(FullyVisible(ctx, kPoint));
@@ -624,7 +770,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   }
   {
     auto* test =
-        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "inspect_click_is_the_only_handshake_and_uses_frozen_inputs");
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "selection_previews_and_inspect_reuses_frozen_inputs");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
@@ -637,7 +783,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       ctx->Yield(3);
       IM_CHECK(!state.analysis.inspector_open);
-      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), revision);
+      IM_CHECK(gui::WorkspaceInspector().Revision() > revision);
+      const auto selected_revision = gui::WorkspaceInspector().Revision();
       state.crystals[1].height = 2.25f;
       state.crystals[1].zenith.mean = 90;
       state.sun.altitude = 50;
@@ -649,20 +796,27 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(ActiveWindow("Path Inspector") != nullptr);
       IM_CHECK(runtime.Input().faces == std::vector<int>({ 3, 5 }));
       IM_CHECK(std::abs(runtime.Input().shape.height - 0.35) < 1e-6);
-      IM_CHECK_EQ(runtime.Input().law.latitude.center, 0);
+      IM_CHECK_EQ(runtime.Input().law.latitude.center, 90);
       IM_CHECK(std::abs(runtime.Input().sun[2] + std::sin(20.0 * 3.141592653589793 / 180)) < 1e-6);
-      IM_CHECK(runtime.Revision() > revision);
+      IM_CHECK_EQ(runtime.Revision(), selected_revision);
       const auto opened = runtime.Revision();
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef("C1:1-2").c_str());
       ctx->Yield(2);
-      IM_CHECK_EQ(runtime.Revision(), opened);
-      IM_CHECK(runtime.Input().faces == std::vector<int>({ 3, 5 }));
+      IM_CHECK(runtime.Revision() > opened);
+      IM_CHECK(runtime.Input().faces == std::vector<int>({ 1, 2 }));
+      const auto switched = runtime.Revision();
       ctx->ItemClick(kInspect);
       ctx->Yield(2);
       IM_CHECK(runtime.Input().faces == std::vector<int>({ 1, 2 }));
       IM_CHECK_EQ(runtime.Input().shape.height, 1.5);
-      IM_CHECK(runtime.Revision() > opened);
+      IM_CHECK_EQ(runtime.Revision(), switched);
+      state.analysis.inspector_open = false;
+      ctx->Yield(2);
+      ctx->ItemDoubleClick(RowRef("C1:1-2").c_str());
+      ctx->Yield(2);
+      IM_CHECK(state.analysis.inspector_open);
+      IM_CHECK_EQ(runtime.Revision(), switched);
       IM_CHECK(!state.analysis.started);
     };
   }
@@ -763,6 +917,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup;
       IM_CHECK(StartServer(ctx));
+      SeedMappedScene();
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
+      const auto path_revision = gui::WorkspaceInspector().Revision();
       gui::g_state.renderer.lens_type = gui::kLensTypeFisheyeEqualArea;
       gui::g_state.renderer.fov = 120;
       g_probe.upload_picture = true;
@@ -890,6 +1049,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->KeyUp(ImGuiMod_Alt);
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == full_moved);
+      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), path_revision);
       IM_CHECK(!gui::g_state.analysis.started);
     };
   }

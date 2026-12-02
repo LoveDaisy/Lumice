@@ -126,9 +126,18 @@ void RowCells::Text(const char* column, const char* text) {
   });
 }
 
-bool RowCells::Select(const char* column, const char* caption, bool selected) {
+bool RowCells::Select(const char* column, const char* caption, bool selected, bool* activated) {
   bool clicked = false;
-  Cell(column, [&] { clicked = ImGui::Selectable((std::string(caption) + "###select").c_str(), selected); });
+  if (activated) {
+    *activated = false;
+  }
+  Cell(column, [&] {
+    clicked = ImGui::Selectable((std::string(caption) + "###select").c_str(), selected,
+                                activated ? ImGuiSelectableFlags_AllowDoubleClick : 0);
+    if (activated && clicked) {
+      *activated = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+    }
+  });
   return clicked;
 }
 

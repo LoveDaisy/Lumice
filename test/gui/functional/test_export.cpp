@@ -468,9 +468,122 @@ double DriveRepeatAndComparePsnr(ImGuiTestContext* ctx, int preset_lens, bool wi
   return ComputePsnrRgba(first, g_req.rgba);
 }
 
+// Scalar-map composition needs a real GL frame: analytic RGB cell values and exact export
+// identity are the oracle, not a whole-image similarity score that can hide a shifted cell.
+struct PathRasterProbe {
+  bool requested = false, done = false, upload_ok = false, mapping_ok = true;
+  bool hatch_ok = false, blend_ok = false, pending_ok = false, export_unchanged = false;
+} g_path_raster_probe;
+
+void RunPathRasterProbe() {
+  auto& probe = g_path_raster_probe;
+  probe.requested = false;
+  probe.done = true;
+  gui::PreviewRenderer renderer;
+  if (!renderer.Init()) {
+    return;
+  }
+  const unsigned char grey[] = { 200, 200, 200 };
+  const bool mc_ok = renderer.UploadTexture(grey, 1, 1).ok;
+  gui::PreviewParams params;
+  params.view_proj.fov = 60;
+  params.view_proj.azimuth = 225;  // Camera forward: longitude +45 degrees, z=+0.5.
+  params.view_proj.elevation = -30;
+  const auto before = gui::RenderExportToRgba(renderer, params, 65, 65);
+  probe.upload_ok = mc_ok && renderer.SetPathRaster({ -1, 0, 4, 0, 0, 0, 0, 0 }, 4, 2);
+  GLint previous_fbo = 0, previous_rbo = 0, viewport[4];
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
+  glGetIntegerv(GL_RENDERBUFFER_BINDING, &previous_rbo);
+  glGetIntegerv(GL_VIEWPORT, viewport);
+  const bool scissor = glIsEnabled(GL_SCISSOR_TEST), blend = glIsEnabled(GL_BLEND);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_BLEND);
+  GLuint fbo = 0, rbo = 0;
+  glGenFramebuffers(1, &fbo);
+  glGenRenderbuffers(1, &rbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  glBindRenderbuffer(GL_RENDERBUFFER, rbo);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 65, 65);
+  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rbo);
+  std::vector<unsigned char> pixels;
+  auto render = [&](gui::AnalyzePictureMode mode) {
+    renderer.Render(0, 0, 65, 65, params, mode);
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+           gui::ReadbackGlRegionToRgba(0, 0, 65, 65, pixels);
+  };
+  auto rgb = [&](int x, int r, int g, int b, int y = 32) {
+    if (pixels.size() != 65 * 65 * 4) {
+      return false;
+    }
+    const size_t p = (y * 65 + x) * 4;
+    // Only RGBA8 quantization slack, not a spatial/image-error allowance.
+    return std::abs(int(pixels[p]) - r) <= 1 && std::abs(int(pixels[p + 1]) - g) <= 1 &&
+           std::abs(int(pixels[p + 2]) - b) <= 1;
+  };
+  for (int lens : { gui::kLensTypeLinear, gui::kLensTypeFisheyeEqualArea }) {
+    params.view_proj.lens_type = lens;
+    params.view_proj.azimuth = 225;
+    params.view_proj.elevation = -30;
+    probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 69, 139, 208);
+    params.view_proj.elevation = 30;  // Same longitude, other equal-area row: valid zero.
+    probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 9, 19, 28);
+  }
+  // Rectangular is world-fixed: at 65x65 its longitude +45 / z=+0.5 cell is near (8,37),
+  // independent of camera rotation. Opposite latitude stays a valid zero.
+  params.view_proj.lens_type = gui::kLensTypeRectangular;
+  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(8, 69, 139, 208, 37) && rgb(8, 9, 19, 28, 27);
+  params.view_proj.lens_type = gui::kLensTypeLinear;
+  params.view_proj.elevation = -30;
+  params.view_proj.azimuth = 45;  // Longitude -135: unavailable, unlike the valid-zero row.
+  probe.hatch_ok = render(gui::AnalyzePictureMode::kPath) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
+  params.view_proj.azimuth = 315;  // Longitude +135: valid zero over a dim MC reference.
+  probe.blend_ok = render(gui::AnalyzePictureMode::kBlend) && rgb(32, 57, 64, 71);
+  renderer.ClearPathRaster();
+  probe.pending_ok = render(gui::AnalyzePictureMode::kPath) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
+  probe.pending_ok &= render(gui::AnalyzePictureMode::kBlend) && rgb(32, 65, 65, 65) && rgb(38, 102, 102, 102);
+  // Reinstall ink and draw Path immediately before the default screenshot/export call.
+  probe.upload_ok &= renderer.SetPathRaster({ 4 }, 1, 1);
+  render(gui::AnalyzePictureMode::kPath);
+  params.view_proj.azimuth = 225;
+  const auto after = gui::RenderExportToRgba(renderer, params, 65, 65);
+  probe.export_unchanged = !before.empty() && before == after;
+  glBindFramebuffer(GL_FRAMEBUFFER, previous_fbo);
+  glBindRenderbuffer(GL_RENDERBUFFER, previous_rbo);
+  glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+  if (scissor) {
+    glEnable(GL_SCISSOR_TEST);
+  }
+  if (blend) {
+    glEnable(GL_BLEND);
+  }
+  glDeleteRenderbuffers(1, &rbo);
+  glDeleteFramebuffers(1, &fbo);
+  renderer.Destroy();
+}
+
 }  // namespace
 
 void RegisterExportPreviewTests(ImGuiTestEngine* engine) {
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "export", "analyze_path_raster_is_directional_and_export_opt_in");
+    t->GuiFunc = [](ImGuiTestContext*) {
+      if (g_path_raster_probe.requested) {
+        RunPathRasterProbe();
+      }
+    };
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      g_path_raster_probe = {};
+      g_path_raster_probe.requested = true;
+      ctx->Yield(2);
+      IM_CHECK(g_path_raster_probe.done);
+      IM_CHECK(g_path_raster_probe.upload_ok);
+      IM_CHECK(g_path_raster_probe.mapping_ok);
+      IM_CHECK(g_path_raster_probe.hatch_ok);
+      IM_CHECK(g_path_raster_probe.blend_ok);
+      IM_CHECK(g_path_raster_probe.pending_ok);
+      IM_CHECK(g_path_raster_probe.export_unchanged);
+    };
+  }
   // -------------------------------------------------------------------------------------------
   // The Screenshot command, end to end through the file system.
   // -------------------------------------------------------------------------------------------

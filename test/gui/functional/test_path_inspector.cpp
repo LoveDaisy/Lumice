@@ -124,9 +124,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(runtime.Model().Selection().arc.has_value());
     IM_CHECK(runtime.Snapshot().selected.expansion.has_value());
     IM_CHECK(runtime.Snapshot().selected.profile.has_value());
-    const auto first = *runtime.Model().Selection().arc;
     const auto initial_revision = runtime.Revision();
-    IM_CHECK(ctx->ItemExists("**/sky_pick"));
+    IM_CHECK(!ctx->ItemExists("**/sky_pick"));
     IM_CHECK(ctx->ItemExists("**/profile_scrub"));
     IM_CHECK(ctx->ItemExists("**/crystal_orbit"));
     IM_CHECK(CaptureInspector(ctx, "inspector_wide.png"));
@@ -136,24 +135,6 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(SingleComparisonDrawn(ctx));
     ctx->ItemClick("**/metric/rho/###command");
     ctx->Yield(2);
-
-    // Actual curve ink is the hit target. Screen-space coordinates are derived
-    // from the native sky and the submitted canvas, never copied from a screenshot.
-    const auto& curve = runtime.Model().Curves().curves[first.curve];
-    IM_CHECK(!curve.segments.empty());
-    const int native =
-        curve.segments.front().start_idx + (curve.segments.front().end_idx - curve.segments.front().start_idx) / 2;
-    const auto item = ctx->ItemInfo("**/sky_pick");
-    const auto point = views::SkyProject({ item.RectFull.Min, item.RectFull.Max }, curve.nodes[native].sky);
-    ctx->MouseMoveToPos(point);
-    ctx->MouseClick(0);
-    ctx->Yield(2);
-    IM_CHECK(runtime.Model().Selection().arc.has_value());
-    IM_CHECK(WaitInspector(ctx));
-    const auto picked = *runtime.Model().Selection().arc;
-    IM_CHECK(runtime.Snapshot().detail_selection.has_value());
-    IM_CHECK_EQ(runtime.Snapshot().detail_selection->curve, picked.curve);
-    IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, picked.node);
 
     // Profile scrub is another writer of the same native-node cursor, not a
     // second fractional sample selection. Crystal and readouts consume it next frame.
@@ -193,7 +174,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(CaptureInspector(ctx, "inspector_compact_sky.png"));
     ctx->ItemClick("upper_tabs/sphere/###command");
     ctx->Yield(2);
-    IM_CHECK_EQ(runtime.Display().upper_tab, 1);
+    IM_CHECK_EQ(runtime.Display().upper_tab, 0);
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
     ctx->ItemClick("upper_tabs/crystal/###command");
     ctx->Yield(2);
@@ -301,11 +282,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
     IM_CHECK_EQ(runtime.Revision(), revision);
-    ctx->ItemClick("**/main_canvas/split/###command");
-    ctx->Yield(2);
-    IM_CHECK_EQ(static_cast<int>(runtime.Display().canvas), static_cast<int>(gui::InspectorCanvas::kSplit));
-    IM_CHECK(CaptureInspector(ctx, "inspector_wide_split.png"));
-    IM_CHECK_EQ(runtime.Revision(), revision);
+    IM_CHECK(!ctx->ItemExists("**/sky_pick"));
+    IM_CHECK(CaptureInspector(ctx, "inspector_wide_sphere.png"));
     // No background work or Inspector window is leaked into the next case.
     g_inspector.runtime.reset();
     ctx->Yield(2);

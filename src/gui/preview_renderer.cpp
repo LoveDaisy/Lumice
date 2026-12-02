@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 #include "gui/forward_projection.hpp"
 #include "gui/gl_common.h"
@@ -58,6 +59,9 @@ static const char* kFragmentShader = R"glsl(
 in vec2 v_ndc;               // NDC position [-1, 1]
 
 uniform sampler2D u_texture;
+uniform sampler2D u_path_texture;
+uniform int u_path_mode;       // AnalyzePictureMode: 0=MC, 1=Path, 2=Blend
+uniform int u_path_valid;      // absent/pending/refused raster: hatch, not black
 uniform vec2 u_resolution;   // viewport size in pixels
 uniform int u_lens_type;     // 0=linear, 1-3=fisheye, 4-6=dual fisheye, 7=rectangular, 8=fisheye_orthographic, 9=dual_fisheye_orthographic, 10=globe
 uniform float u_fov;         // full FOV in degrees
@@ -1038,6 +1042,26 @@ vec3 overlayLensBorder(vec3 color, vec2 pos, float half_fov) {
 R"glsl(
 out vec4 frag_color;
 
+vec3 pathRasterColor(vec3 sky, vec2 pos) {
+  float value = -1.0;
+  if (u_path_valid != 0) {
+    // InspectorSkyPixels' native world frame, not the dual-fisheye MC texture's UVs.
+    float longitude = (sky.x == 0.0 && sky.y == 0.0) ? 0.0 : atan(sky.y, sky.x);
+    vec2 uv = vec2(fract(longitude / (2.0 * PI) + 0.5), clamp((1.0 - sky.z) * 0.5, 0.0, 1.0));
+    value = texture(u_path_texture, uv).r;  // NEAREST: never interpolate through unavailable cells
+  }
+  if (value < 0.0) {
+    float stripe = step(5.0, mod(pos.x + pos.y, 10.0));
+    return vec3(mix(0.08, 0.27, stripe));
+  }
+  // Same one-hue relative-log transfer as the Inspector. Input is already normalized to its
+  // own maximum; neither lens vignetting nor MC exposure turns this diagnostic into radiance.
+  float level = log(1.0 + 100.0 * value) / log(101.0);
+  float c = (28.0 + 180.0 * level) / 255.0;
+  return vec3(c / 3.0, c * 2.0 / 3.0, c);
+}
+)glsl"
+R"glsl(
 void main() {
   vec2 pos = v_ndc * u_resolution * 0.5;  // Convert NDC [-1,1] to pixel offset from center (y-up)
   float half_fov = u_fov * 0.5 * PI / 180.0;
@@ -1271,6 +1295,14 @@ void main() {
     final_color = bg_color * (1.0 - u_overlay_alpha) + final_color * u_overlay_alpha;
   }
 
+  // The scalar map belongs to the near sky direction only, not the globe's radiance far-side
+  // sum. Compose after MC display/photo conversion but before annotations, without changing
+  // any exposure or physical brightness. Missing maps still draw unknown ink in both modes.
+  if (u_path_mode != 0 && result.w >= 0.5 && pixel_visible) {
+    vec3 path_color = pathRasterColor(world_dir, pos);
+    final_color = u_path_mode == 2 ? final_color * 0.25 + path_color * 0.75 : path_color;
+  }
+
   // Auxiliary line overlay (on top of everything, only where some direction of this pixel passes
   // the clips — see overlayAuxLines for which side's curves each flag admits)
   if (result.w >= 0.5 && (pixel_visible || far_pixel_visible)) {
@@ -1486,7 +1518,93 @@ bool PreviewRenderer::Init() {
   return true;
 }
 
+void PreviewRenderer::ClearPathRaster() {
+  path_raster_valid_ = false;
+  if (path_texture_) {
+    glDeleteTextures(1, &path_texture_);
+    path_texture_ = 0;
+    --s_live_gl_objects_for_test_;
+  }
+}
+
+bool PreviewRenderer::SetPathRaster(const std::vector<double>& values, int width, int height) {
+  path_raster_valid_ = false;  // A replacement intent must never display the previous path.
+  if (values.empty()) {
+    ClearPathRaster();
+    return true;
+  }
+  if (!shader_program_ || width <= 0 || height <= 0 ||
+      static_cast<size_t>(width) * static_cast<size_t>(height) != values.size()) {
+    return false;
+  }
+  std::vector<float> normalized;
+  try {
+    normalized.resize(values.size());
+  } catch (const std::bad_alloc&) {
+    GUI_LOG_ERROR("[GL] Path raster CPU allocation failed");
+    return false;
+  }
+  double maximum = 0.0;
+  for (double value : values) {
+    if (std::isfinite(value)) {
+      maximum = std::max(maximum, value);
+    }
+  }
+  for (size_t i = 0; i < values.size(); ++i) {
+    const double value = values[i];
+    normalized[i] = !std::isfinite(value) || value < 0 ? kPathRasterUnavailable :
+                    maximum > 0                        ? static_cast<float>(value / maximum) :
+                                                         0.0f;
+  }
+
+  // Client-memory upload, independent of the MC staging PBO and the caller's pixel-store state.
+  GLint previous_texture = 0, previous_pbo = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_pbo);
+  constexpr GLenum kUnpackFields[] = { GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS,
+                                       GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SWAP_BYTES };
+  GLint previous_unpack[5];
+  for (size_t i = 0; i < 5; ++i) {
+    glGetIntegerv(kUnpackFields[i], &previous_unpack[i]);
+    glPixelStorei(kUnpackFields[i], i == 0 ? 4 : 0);
+  }
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+  if (!path_texture_) {
+    glGenTextures(1, &path_texture_);
+    if (path_texture_) {
+      ++s_live_gl_objects_for_test_;
+    }
+  }
+  GLint stored_w = 0, stored_h = 0, stored_format = 0;
+  if (path_texture_) {
+    glBindTexture(GL_TEXTURE_2D, path_texture_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, width, height, 0, GL_RED, GL_FLOAT, normalized.data());
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &stored_w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &stored_h);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &stored_format);
+  }
+  const GLenum error = glGetError();
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, static_cast<GLuint>(previous_pbo));
+  for (size_t i = 0; i < 5; ++i) {
+    glPixelStorei(kUnpackFields[i], previous_unpack[i]);
+  }
+  path_raster_valid_ = error == GL_NO_ERROR && stored_w == width && stored_h == height && stored_format == GL_R32F;
+  if (!path_raster_valid_) {
+    GUI_LOG_ERROR("[GL] Path raster upload failed: gl_error=0x{:04X} request={}x{}", error, width, height);
+    if (error == GL_OUT_OF_MEMORY) {
+      RevokeDisplayForContextOom();
+    }
+  }
+  return path_raster_valid_;
+}
+
 void PreviewRenderer::Destroy() {
+  ClearPathRaster();
   for (int i = 0; i < 2; ++i) {
     if (pbo_fence_[i] != nullptr) {
       glDeleteSync(static_cast<GLsync>(pbo_fence_[i]));
@@ -1818,6 +1936,9 @@ void PreviewRenderer::TearDownPboSlot(int slot) {
 }
 
 UploadResult PreviewRenderer::ConservativeRevoke(UploadResult::Stage stage, int gl_error, int req_w, int req_h) {
+  if (gl_error == GL_OUT_OF_MEMORY) {
+    path_raster_valid_ = false;  // The auxiliary texture shares the same undefined GL context.
+  }
   UploadResult r;
   r.ok = false;
   r.stage = stage;
@@ -2842,7 +2963,8 @@ static void UploadCircleLevels(unsigned int program, const char* deg_uniform_fir
   glUniform1i(glGetUniformLocation(program, count_uniform), count);
 }
 
-void PreviewRenderer::Render(int vp_x, int vp_y, int vp_w, int vp_h, const PreviewParams& params) {
+void PreviewRenderer::Render(int vp_x, int vp_y, int vp_w, int vp_h, const PreviewParams& params,
+                             AnalyzePictureMode path_mode) {
   // The far-side variant only while it has something to draw; see kFragmentShader.
   const bool globe_back_fade = params.view_proj.lens_type == kLensTypeGlobe && params.view_proj.globe_back_fade > 0.0f;
   const unsigned int program = globe_back_fade ? globe_back_fade_program_ : shader_program_;
@@ -2869,11 +2991,20 @@ void PreviewRenderer::Render(int vp_x, int vp_y, int vp_w, int vp_h, const Previ
   glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
   GLint prev_viewport[4];
   glGetIntegerv(GL_VIEWPORT, prev_viewport);
+  GLint previous_active_texture = 0, previous_path_binding = 0;
+  glGetIntegerv(GL_ACTIVE_TEXTURE, &previous_active_texture);
+  glActiveTexture(GL_TEXTURE2);
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_path_binding);
+  // Keep every sampler on a complete texture even when the unknown-raster gate skips its fetch.
+  glBindTexture(GL_TEXTURE_2D, path_raster_valid_ ? path_texture_ : texture_);
 
   glViewport(vp_x, vp_y, vp_w, vp_h);
   glUseProgram(program);
 
   // Set uniforms
+  glUniform1i(glGetUniformLocation(program, "u_path_texture"), 2);
+  glUniform1i(glGetUniformLocation(program, "u_path_mode"), static_cast<int>(path_mode));
+  glUniform1i(glGetUniformLocation(program, "u_path_valid"), path_raster_valid_ ? 1 : 0);
   glUniform2f(glGetUniformLocation(program, "u_resolution"), static_cast<float>(vp_w), static_cast<float>(vp_h));
   glUniform1i(glGetUniformLocation(program, "u_lens_type"), params.view_proj.lens_type);
   glUniform1f(glGetUniformLocation(program, "u_fov"), params.view_proj.fov);
@@ -2981,6 +3112,9 @@ void PreviewRenderer::Render(int vp_x, int vp_y, int vp_w, int vp_h, const Previ
   glDrawArrays(GL_TRIANGLES, 0, 6);
 
   // Restore state
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_path_binding));
+  glActiveTexture(static_cast<GLenum>(previous_active_texture));
   glBindVertexArray(static_cast<GLuint>(prev_vao));
   glUseProgram(static_cast<GLuint>(prev_program));
   glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);

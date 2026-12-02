@@ -149,7 +149,8 @@ TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeN
   EXPECT_DOUBLE_EQ(input->law.azimuth.center, 15);
   EXPECT_DOUBLE_EQ(input->law.azimuth.spread, 360);
   EXPECT_EQ(input->law.latitude.type, LUMICE_DIST_GAUSS);
-  EXPECT_DOUBLE_EQ(input->law.latitude.center, 0);
+  // The analytic capability uses latitude = 90 degrees - scene-wire zenith.
+  EXPECT_DOUBLE_EQ(input->law.latitude.center, 90);
   EXPECT_DOUBLE_EQ(input->law.latitude.spread, 0);
   EXPECT_DOUBLE_EQ(input->law.roll.center, -10);
   EXPECT_DOUBLE_EQ(input->law.roll.spread, 360);
@@ -188,7 +189,7 @@ TEST_F(AnalyzeWorkspaceChain, PyramidHandoffKeepsBothWedgesAndTheActualAxisLaw) 
   EXPECT_DOUBLE_EQ(input->shape.lower_wedge_deg, 35);
   EXPECT_DOUBLE_EQ(input->law.azimuth.center, 18);
   EXPECT_DOUBLE_EQ(input->law.azimuth.spread, 4);
-  EXPECT_DOUBLE_EQ(input->law.latitude.center, 82);
+  EXPECT_DOUBLE_EQ(input->law.latitude.center, 8);
   EXPECT_DOUBLE_EQ(input->law.latitude.spread, 2);
   EXPECT_DOUBLE_EQ(input->law.roll.center, -7);
   EXPECT_DOUBLE_EQ(input->law.roll.spread, 3);
