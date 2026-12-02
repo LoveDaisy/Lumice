@@ -1,0 +1,195 @@
+#include "gui/views/inspector_drawing.hpp"
+#include "include/lumice_render.h"
+
+namespace lumice::gui::views {
+namespace {
+struct SkyProjection {
+  const LUMICE_AnnotationView& view;
+  comp::CanvasRect rect;
+  float sx, sy;
+  ImVec2 operator()(const double* sky) const {
+    const float direction[]{ static_cast<float>(sky[0]), static_cast<float>(sky[1]), static_cast<float>(sky[2]) };
+    float x = 0, y = 0;
+    int valid = 0;
+    if (LUMICE_ProjectDirection(&view, direction, &x, &y, &valid) != LUMICE_OK || !valid) {
+      return { NAN, NAN };
+    }
+    return { rect.min.x + x / sx, rect.min.y + y / sy };
+  }
+  bool Connected(ImVec2 a, ImVec2 b) const {
+    if (!Finite(a) || !Finite(b) || std::abs(a.x - b.x) > Width(rect) / 2 || std::abs(a.y - b.y) > Height(rect) / 2) {
+      return false;
+    }
+    // Dual fisheye charts never join across their hemisphere boundary, even at
+    // the touching disc rims where the screen-space jump can be arbitrarily small.
+    const bool dual = (view.lens_type >= LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA &&
+                       view.lens_type <= LUMICE_LENS_TYPE_DUAL_FISHEYE_STEREOGRAPHIC) ||
+                      view.lens_type == LUMICE_LENS_TYPE_DUAL_FISHEYE_ORTHOGRAPHIC;
+    const float middle = (rect.min.x + rect.max.x) / 2;
+    return !dual || (a.x < middle) == (b.x < middle);
+  }
+};
+
+void BlurEnvelope(const InspectorFrame& frame, int index, const presenter::Curve& curve, const SkyProjection& project) {
+  const auto profile = frame.data.profiles.find(index);
+  if (!frame.display.blur || profile == frame.data.profiles.end()) {
+    return;
+  }
+  const auto& nodes = profile->second.nodes;
+  auto* ink = ImGui::GetWindowDrawList();
+  for (const auto& segment : curve.segments) {
+    ImVec2 previous_upper{}, previous_lower{};
+    int previous_index = -2;
+    for (int i = segment.start_idx + 1; i <= segment.end_idx; ++i) {
+      if (i <= 0 || i >= static_cast<int>(curve.nodes.size()) || i >= static_cast<int>(nodes.size()) ||
+          !nodes[i].raw_blur || !nodes[i].raw_blur->projection_available || nodes[i].raw_blur->status != 0) {
+        continue;
+      }
+      const auto& u = curve.nodes[i - 1].sky;
+      const auto& v = curve.nodes[i].sky;
+      if (!project.Connected(project(u), project(v))) {
+        continue;
+      }
+      // Unit-sphere great-circle normal; the tolerance is dimensionless.
+      const double normal[]{ u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] };
+      const double norm = std::hypot(normal[0], std::hypot(normal[1], normal[2]));
+      const double sigma = nodes[i].raw_blur->sigma_perp;
+      if (norm < 1e-10 || !std::isfinite(sigma) || sigma < 0) {
+        continue;
+      }
+      double upper[3], lower[3];
+      for (int j = 0; j < 3; ++j) {
+        upper[j] = v[j] * std::cos(sigma) + normal[j] / norm * std::sin(sigma);
+        lower[j] = v[j] * std::cos(sigma) - normal[j] / norm * std::sin(sigma);
+      }
+      auto up = project(upper), down = project(lower);
+      if (!project.Connected(up, down)) {
+        continue;
+      }
+      if (previous_index == i - 1) {
+        if ((up.x - down.x) * (previous_upper.x - previous_lower.x) +
+                (up.y - down.y) * (previous_upper.y - previous_lower.y) <
+            0) {
+          std::swap(up, down);
+        }
+        if (project.Connected(up, previous_upper) && project.Connected(down, previous_lower)) {
+          ink->AddQuadFilled(previous_upper, up, down, previous_lower, IM_COL32(51, 140, 237, 50));
+        }
+      }
+      previous_upper = up;
+      previous_lower = down;
+      previous_index = i;
+    }
+  }
+}
+
+void Chromatic(const InspectorFrame& frame, const SkyProjection& project) {
+  if (!frame.display.chromatic || !CurrentDetails(frame)) {
+    return;
+  }
+  auto* ink = ImGui::GetWindowDrawList();
+  for (const auto& shift : frame.data.selected.chromatic) {
+    if (!shift.raw || !shift.raw->available) {
+      continue;
+    }
+    const auto red = project(shift.raw->red.node.sky), blue = project(shift.raw->blue.node.sky);
+    if (!project.Connected(red, blue)) {
+      continue;
+    }
+    ink->AddLine(red, blue, ImGui::GetColorU32(ImGuiCol_Text), UiPx(1));
+    ink->AddCircle(red, UiPx(4), kComparisonOrange, 0, UiPx(2));
+    ink->AddRect(Plus(blue, ImVec2(-UiPx(4), -UiPx(4))), Plus(blue, ImVec2(UiPx(4), UiPx(4))), kComparisonBlue);
+    const std::string label =
+        shift.internal_index < 0 ? "Position dispersion" : "TIR turn " + std::to_string(shift.internal_index);
+    ink->AddText(Plus(blue, ImVec2(UiPx(6), 0)), ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+  }
+}
+}  // namespace
+
+void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& view, comp::CanvasRect rect, float sx,
+                    float sy, comp::PickRequest pick, InspectorEdits& edits) {
+  const SkyProjection project{ view, rect, sx, sy };
+  auto* ink = ImGui::GetWindowDrawList();
+  ink->PushClipRect(rect.min, rect.max, true);
+  const auto selection = frame.model.Selection().arc;
+  comp::CurveCursor cursor;
+  if (selection) {
+    cursor.selected = comp::NodeHit{ static_cast<uint64_t>(selection->curve), static_cast<size_t>(selection->node) };
+  }
+  std::optional<comp::NodeHit> hit;
+  const auto& curves = frame.model.Curves().curves;
+  for (int c = 0; c < static_cast<int>(curves.size()); ++c) {
+    const auto& curve = curves[c];
+    if (!frame.model.LayerVisible(curve.layer) || !presenter::InspectorCurveSelectable(curve)) {
+      continue;
+    }
+    BlurEnvelope(frame, c, curve, project);
+    std::vector<std::vector<comp::ScreenNode>> storage;
+    std::vector<bool> point_images;
+    for (const auto& segment : curve.segments) {
+      const bool point_image = segment.kind == 1 || curve.layer == presenter::CurveLayer::kFiber;
+      storage.emplace_back();
+      point_images.push_back(point_image);
+      for (int n = std::max(0, segment.start_idx); n <= segment.end_idx && n < static_cast<int>(curve.nodes.size());
+           ++n) {
+        if (curve.layer == presenter::CurveLayer::kFiber &&
+            n != (selection && selection->curve == c ? selection->node : segment.start_idx)) {
+          continue;
+        }
+        const auto point = project(curve.nodes[n].sky);
+        if (!Finite(point) || (!storage.back().empty() && !project.Connected(storage.back().back().position, point))) {
+          storage.emplace_back();
+          point_images.push_back(point_image);
+        }
+        if (Finite(point)) {
+          storage.back().push_back({ point, comp::NodeHit{ static_cast<uint64_t>(c), static_cast<size_t>(n) } });
+        }
+      }
+    }
+    std::vector<comp::ScreenRun> runs;
+    for (size_t i = 0; i < storage.size(); ++i) {
+      runs.push_back({ { storage[i].data(), storage[i].size() }, point_images[i] });
+    }
+    std::vector<comp::EventMark> marks;
+    for (const auto& mark : curve.events) {
+      marks.push_back({ project(mark.value.sky) });
+    }
+    if (auto result =
+            comp::DrawCurveInk(rect, { runs.data(), runs.size() }, { marks.data(), marks.size() }, cursor, pick)) {
+      hit = result;
+    }
+  }
+  Chromatic(frame, project);
+  // Independent Fiber sky cursor is a diamond + crosshair, never the cone's ring/dot.
+  const bool fiber_cursor = !selection || curves[selection->curve].layer == presenter::CurveLayer::kFiber;
+  if (fiber_cursor && frame.model.Selection().sky) {
+    const auto point = project(frame.model.Selection().sky->data());
+    if (Finite(point)) {
+      const float r = UiPx(7);
+      const auto color = ImGui::GetColorU32(ImGuiCol_Text);
+      ink->AddQuad({ point.x, point.y - r }, { point.x + r, point.y }, { point.x, point.y + r },
+                   { point.x - r, point.y }, color, UiPx(1.5f));
+      ink->AddLine({ point.x - r * 1.5f, point.y }, { point.x + r * 1.5f, point.y }, color);
+      ink->AddLine({ point.x, point.y - r * 1.5f }, { point.x, point.y + r * 1.5f }, color);
+    }
+  }
+  ink->PopClipRect();
+  if (pick.admitted) {
+    if (hit) {
+      auto edit = ModeEdit(InspectorEdit::Kind::kArcNode, static_cast<int>(hit->curve));
+      edit.node = static_cast<int>(hit->node);
+      edits.push_back(edit);
+    } else {
+      const int x = static_cast<int>((pick.position.x - rect.min.x) * sx);
+      const int y = static_cast<int>((pick.position.y - rect.min.y) * sy);
+      float direction[3];
+      int valid = 0;
+      if (LUMICE_UnprojectPixel(&view, x, y, direction, &valid) == LUMICE_OK && valid) {
+        auto edit = ModeEdit(InspectorEdit::Kind::kSkyPoint, 0);
+        std::copy(direction, direction + 3, edit.vector.begin());
+        edits.push_back(edit);
+      }
+    }
+  }
+}
+}  // namespace lumice::gui::views

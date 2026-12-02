@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "gui/analyze_runtime.hpp"
+#include "include/lumice_render.h"
 
 namespace lumice::gui::views {
 using InspectorEdits = std::vector<InspectorEdit>;
@@ -19,7 +20,9 @@ struct InspectorFrame {
 // Call in an existing ImGui window. No workspace entry or global runtime is installed.
 // Pump/adopt before drawing; all edits apply after every borrowed view has returned.
 void DrawPathInspector(AnalyzeRuntime& runtime);
-void DrawInspectorSky(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
+void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& view, components::CanvasRect rect,
+                    float sx, float sy, components::PickRequest pick, InspectorEdits& edits);
+void DrawInspectorOverlayControls(const InspectorFrame& frame, InspectorEdits& edits);
 void DrawInspectorCrystal(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
 float InspectorProfileMinHeight();
 void DrawInspectorProfile(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);

@@ -105,14 +105,16 @@ void Optics(const presenter::OpticsSummary& optics, const char* key) {
 }
 }  // namespace
 
-void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
+void DrawInspectorOverlayControls(const InspectorFrame& frame, InspectorEdits& edits) {
   SkeletonControls(frame, edits);
   Layers(frame, edits);
-  Toggle("brightness", "BandSum", frame.display.brightness, InspectorEdit::Kind::kBrightness, edits);
-  ImGui::SameLine();
   Toggle("blur", "Blur", frame.display.blur, InspectorEdit::Kind::kBlur, edits);
   ImGui::SameLine();
   Toggle("chromatic", "Dispersion", frame.display.chromatic, InspectorEdit::Kind::kChromatic, edits);
+}
+
+void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
+  DrawInspectorOverlayControls(frame, edits);
   const auto* selected_curve = SelectedCurve(frame);
   const bool can_link = selected_curve && selected_curve->layer != presenter::CurveLayer::kFiber;
   const comp::Command fiber{ "expand", "Expand selected Fiber", nullptr, can_link, "Select an exact arc node first" };

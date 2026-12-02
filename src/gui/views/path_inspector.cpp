@@ -19,34 +19,12 @@ void Pane(const char* id, ImVec2 origin, ImVec2 size, const std::function<void()
   }
   ImGui::EndChild();
 }
-void MainCanvas(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits& edits) {
-  const comp::Command commands[]{ { "sky", "Sky Map", nullptr, true, nullptr, comp::Command::Role::kChoice,
-                                    frame.display.canvas == InspectorCanvas::kSky },
-                                  { "sphere", "u-Sphere", nullptr, true, nullptr, comp::Command::Role::kChoice,
-                                    frame.display.canvas == InspectorCanvas::kSphere },
-                                  { "split", "Split", nullptr, true, nullptr, comp::Command::Role::kChoice,
-                                    frame.display.canvas == InspectorCanvas::kSplit } };
-  if (auto command = comp::DrawCommands("main_canvas", { commands, 3 })) {
-    edits.push_back(ModeEdit(InspectorEdit::Kind::kCanvas, *command == "sky" ? 0 : *command == "sphere" ? 1 : 2));
-  }
-  if (frame.display.canvas == InspectorCanvas::kSky) {
-    DrawInspectorSky(frame, runtime.sky_press, edits);
-  } else if (frame.display.canvas == InspectorCanvas::kSphere) {
-    SphereSlot();
-  } else {
-    const auto origin = ImGui::GetCursorScreenPos(), size = ImGui::GetContentRegionAvail();
-    const float gap = ImGui::GetStyle().ItemSpacing.x;
-    const float half = std::max(1.0f, (size.x - gap) / 2);
-    Pane("sky_half", origin, ImVec2(half, size.y), [&] { DrawInspectorSky(frame, runtime.sky_press, edits); });
-    Pane("sphere_half", Plus(origin, ImVec2(half + gap, 0)), ImVec2(half, size.y), SphereSlot);
-  }
-}
 void Wide(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits& edits) {
   const auto origin = ImGui::GetCursorScreenPos(), available = ImGui::GetContentRegionAvail();
   const auto gap = ImGui::GetStyle().ItemSpacing;
   const float left = (available.x - gap.x) * 0.62f, right = available.x - gap.x - left;
   const float top = (available.y - gap.y) * 0.60f, bottom = available.y - gap.y - top;
-  Pane("sky", origin, ImVec2(left, top), [&] { MainCanvas(frame, runtime, edits); });
+  Pane("sphere", origin, ImVec2(left, top), SphereSlot);
   Pane("crystal", Plus(origin, ImVec2(left + gap.x, 0)), ImVec2(right, top),
        [&] { DrawInspectorCrystal(frame, runtime.crystal_press, edits); });
   Pane("profile", Plus(origin, ImVec2(0, top + gap.y)), ImVec2(left, bottom),
@@ -56,12 +34,11 @@ void Wide(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits& 
 }
 void Compact(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits& edits) {
   const comp::Command upper[]{
-    { "sky", "Sky Map", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.upper_tab == 0 },
-    { "sphere", "u-Sphere", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.upper_tab == 1 },
-    { "crystal", "3D Crystal", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.upper_tab == 2 }
+    { "sphere", "u-Sphere", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.upper_tab == 0 },
+    { "crystal", "3D Crystal", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.upper_tab == 1 }
   };
-  if (auto command = comp::DrawCommands("upper_tabs", { upper, 3 })) {
-    edits.push_back(ModeEdit(InspectorEdit::Kind::kUpperTab, *command == "sky" ? 0 : *command == "sphere" ? 1 : 2));
+  if (auto command = comp::DrawCommands("upper_tabs", { upper, 2 })) {
+    edits.push_back(ModeEdit(InspectorEdit::Kind::kUpperTab, *command == "sphere" ? 0 : 1));
   }
   const auto origin = ImGui::GetCursorScreenPos(), available = ImGui::GetContentRegionAvail();
   const auto& style = ImGui::GetStyle();
@@ -76,8 +53,6 @@ void Compact(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdit
   const float top = usable - bottom;
   Pane("compact_upper", origin, ImVec2(available.x, top), [&] {
     if (frame.display.upper_tab == 0) {
-      DrawInspectorSky(frame, runtime.sky_press, edits);
-    } else if (frame.display.upper_tab == 1) {
       SphereSlot();
     } else {
       DrawInspectorCrystal(frame, runtime.crystal_press, edits);

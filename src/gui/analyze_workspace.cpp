@@ -33,6 +33,63 @@ constexpr double kConeCenterSameDirDot = 1.0 - 1e-6;
 AnalyzeRuntime g_inspector;
 float g_inspector_scale = 0;
 components::PressCapture g_picture_press;
+std::uint64_t g_analysis_generation = 0;
+std::string g_path_key;
+bool g_path_active = false, g_inspector_focus = false;
+AnalyzePictureMode g_path_mode = AnalyzePictureMode::kMC;
+const void* g_uploaded_raster = nullptr;
+bool g_raster_dirty = true;
+
+void SyncPathPreview(GuiState& state) {
+  const auto key = state.analysis.list.Selection().value_or("");
+  if (key == g_path_key) {
+    return;
+  }
+  g_path_key = key;
+  g_raster_dirty = true;
+  // A held gesture cannot become a pick on another path after a row change.
+  g_picture_press.suppressed |= !g_picture_press.action.empty();
+  g_picture_press.action.clear();
+  std::string reason;
+  const auto input = AnalysisInspectorInput(state, reason);
+  g_path_active = input.has_value();
+  if (input) {
+    g_inspector.Open(*input, g_analysis_generation);
+    g_inspector.SetBandSumEnabled(g_path_mode != AnalyzePictureMode::kMC);
+  } else {
+    g_inspector.Cancel();
+  }
+}
+
+views::InspectorFrame PathFrame() {
+  return { g_inspector.Model(),   g_inspector.Input(),  g_inspector.Snapshot(),
+           g_inspector.Display(), g_inspector.Status(), g_inspector.Busy() };
+}
+
+void DrawPathControls() {
+  views::InspectorEdits edits;
+  const components::Command modes[]{ { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kChoice,
+                                       g_path_mode == AnalyzePictureMode::kMC },
+                                     { "path", "Path", nullptr, true, nullptr, components::Command::Role::kChoice,
+                                       g_path_mode == AnalyzePictureMode::kPath },
+                                     { "blend", "Blend", nullptr, true, nullptr, components::Command::Role::kChoice,
+                                       g_path_mode == AnalyzePictureMode::kBlend } };
+  if (const auto mode = components::DrawCommands("path_display", { modes, 3 })) {
+    g_path_mode = *mode == "mc"   ? AnalyzePictureMode::kMC :
+                  *mode == "path" ? AnalyzePictureMode::kPath :
+                                    AnalyzePictureMode::kBlend;
+    g_inspector.SetBandSumEnabled(g_path_mode != AnalyzePictureMode::kMC);
+  }
+  ImGui::SameLine();
+  components::DrawPathOverlayMenu([&] { views::DrawInspectorOverlayControls(PathFrame(), edits); });
+  for (const auto& edit : edits) {
+    g_inspector.Apply(edit);
+  }
+  if (g_path_mode != AnalyzePictureMode::kMC) {
+    ImGui::TextWrapped("%s", g_inspector.BandSumStatus().c_str());
+  }
+}
+
 
 presenter::AnalysisDocumentValue DocumentValue(const GuiState& state) {
   presenter::AnalysisDocumentValue out;
@@ -165,7 +222,8 @@ void DrawAnalysisList(GuiState& state) {
            "Energy and cumulative shares use the captured result and selected cone rings. "
            "+/- is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction. "
            "Inspector opens the selected representative literal path at nominal shape parameters, n=1.31, "
-           "and the captured axis law, not a sum over the P/B/D class or a random shape ensemble.");
+           "and the captured axis law, not a sum over the P/B/D class or a random shape ensemble. "
+           "Dispersion compares explicit red/blue n=1.307/1.317, not the MC spectrum's weighting.");
   std::uint8_t symmetry = list.Parameters().symmetry;
   const char* labels[]{ "P", "B", "D" };
   for (int bit = 0; bit < 3; ++bit) {
@@ -268,8 +326,13 @@ void DrawAnalysisList(GuiState& state) {
           rows.Row(
               entry.display,
               [&](components::RowCells& row) {
-                if (row.Select("path", entry.display, list.Selection() && *list.Selection() == entry.display)) {
+                bool activated = false;
+                if (row.Select("path", entry.display, list.Selection() && *list.Selection() == entry.display,
+                               &activated)) {
                   list.Select(std::string(entry.display));
+                  if (activated) {
+                    OpenAnalysisInspector(state);
+                  }
                 }
                 char number[64];
                 std::snprintf(number, sizeof(number), "%.3f",
@@ -377,9 +440,12 @@ void DrawMainPicture(GLFWwindow* window) {
   ReconcilePicturePickModes();
   UpdateLockedLookAt(g_state);
   ClampRendererViewInvariants(g_state.renderer);
+  if (g_path_active) {
+    DrawPathControls();
+  }
   const auto min = ImGui::GetCursorScreenPos();
   const auto size = ImGui::GetContentRegionAvail();
-  if (!g_preview.HasTexture() || size.x <= 0 || size.y <= 0) {
+  if ((!g_preview.HasTexture() && !g_path_active) || size.x <= 0 || size.y <= 0) {
     g_picture_press.suppressed = g_picture_press.suppressed || !g_picture_press.action.empty();
     g_picture_press.action.clear();
     ImGui::TextWrapped(
@@ -431,14 +497,29 @@ void DrawMainPicture(GLFWwindow* window) {
       LUMICE_ProjectDirection(&view, parameters.cone_center.data(), &x, &y, &valid) == LUMICE_OK && valid) {
     marker = ImVec2(min.x + x / gl.dpi_scale_x, min.y + y / gl.dpi_scale_y);
   }
-  const auto input = components::RoutePictureInput(rect, marker, point, PictureCameraGesturesLocked(g_state),
-                                                   g_state.angular_dist_picker.armed && !g_bg_pick.active,
-                                                   !LensIsFullSky(g_state.renderer.lens_type), g_picture_press);
+  if (g_path_active) {
+    const auto map = g_inspector.Snapshot().raster.map.View();
+    const void* raster_id = map ? map->brightness : nullptr;
+    if (g_raster_dirty || raster_id != g_uploaded_raster) {
+      g_preview.ClearPathRaster();
+      if (map && !map->pinned && !map->truncated && g_inspector.Snapshot().raster.error == LUMICE_OK) {
+        const std::vector<double> pixels(map->brightness, map->brightness + map->pixel_count);
+        g_preview.SetPathRaster(pixels, InspectorRaster::kWidth, InspectorRaster::kHeight);
+      }
+      g_uploaded_raster = raster_id;
+      g_raster_dirty = false;
+    }
+  }
+  const auto input = components::RoutePictureInput(
+      rect, marker, point, PictureCameraGesturesLocked(g_state), g_state.angular_dist_picker.armed && !g_bg_pick.active,
+      !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active);
   const auto& event = input.event;
   if ((event.action == "direct" && event.phase == components::CanvasPhase::kPress) ||
       (event.action == "marker" && event.phase == components::CanvasPhase::kHeld)) {
     pick_cone(event.position);
-  } else if (event.action == "orbit" && event.phase == components::CanvasPhase::kHeld) {
+  } else if ((event.action == "orbit" ||
+              (event.action == "path" && g_picture_press.moved && !LensIsFullSky(g_state.renderer.lens_type))) &&
+             event.phase == components::CanvasPhase::kHeld) {
     ApplyCameraOrbitDrag(g_state, event.delta, gl.vp_w, gl.vp_h);
   } else if (event.phase == components::CanvasPhase::kWheel) {
     ApplyCameraWheelZoom(g_state, event.wheel);
@@ -447,6 +528,22 @@ void DrawMainPicture(GLFWwindow* window) {
     ApplyAngularDistPickGesture(g_state, g_panorama_vp.params, ImVec2(input.cursor.x - min.x, input.cursor.y - min.y),
                                 gl.dpi_scale_x, gl.dpi_scale_y, gl.vp_w, gl.vp_h);
   }
+  if (g_path_active) {
+    views::InspectorEdits edits;
+    views::DrawAnalyzeSky(PathFrame(), view, rect, gl.dpi_scale_x, gl.dpi_scale_y, { input.path_pick, input.cursor },
+                          edits);
+    for (const auto& edit : edits) {
+      g_inspector.Apply(edit);
+    }
+    const std::string hint = g_path_key + "  |  Click arc / sky: Fiber  |  Drag: orbit  |  Alt-click: cone";
+    auto* ink = ImGui::GetWindowDrawList();
+    ink->PushClipRect(rect.min, rect.max, true);
+    const ImVec2 pos{ rect.min.x + UiPx(8), rect.max.y - UiPx(40) };
+    ink->AddRectFilled(pos, { rect.max.x - UiPx(8), rect.max.y - UiPx(4) }, IM_COL32(0, 0, 0, 150), UiPx(3));
+    ink->AddText(nullptr, 0, { pos.x + UiPx(4), pos.y + UiPx(2) }, ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                 hint.c_str(), nullptr, std::max(1.0f, size.x - UiPx(24)));
+    ink->PopClipRect();
+  }
   DrawRoi(view, rect, gl.dpi_scale_x, gl.dpi_scale_y);
 }
 }  // namespace
@@ -454,7 +551,19 @@ void DrawMainPicture(GLFWwindow* window) {
 AnalyzeRuntime& WorkspaceInspector() {
   return g_inspector;
 }
+AnalyzePictureMode AnalyzeMainPictureMode() {
+  return g_path_active && g_state.workspace.mode == GuiState::WorkspaceMode::kAnalyze ? g_path_mode :
+                                                                                        AnalyzePictureMode::kMC;
+}
+bool AnalysisPathPreviewActive() {
+  return g_path_active;
+}
 void ResetAnalyzeWorkspace(bool revert) {
+  g_path_key.clear();
+  g_path_active = g_inspector_focus = false;
+  g_path_mode = AnalyzePictureMode::kMC;
+  g_uploaded_raster = nullptr;
+  g_raster_dirty = true;
   if (revert) {
     g_inspector.Cancel();
   } else {
@@ -465,6 +574,8 @@ void ResetAnalyzeWorkspace(bool revert) {
 }
 
 void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& request) {
+  ResetAnalyzeWorkspace(false);
+  ++g_analysis_generation;
   const auto parameters = state.analysis.list.Parameters();
   state.analysis.list = {};
   auto& list = state.analysis.list;
@@ -534,9 +645,13 @@ std::optional<presenter::InspectorInput> AnalysisInspectorInput(const GuiState& 
     return LUMICE_AnalyzeDistribution{ distribution.type, distribution.center, distribution.spread };
   };
   input.law = { convert(wire.azimuth), convert(wire.zenith), convert(wire.roll) };
+  // Scene wire angles are zenith; the analytic capability explicitly consumes latitude.
+  input.law.latitude.center = 90.0f - wire.zenith.center;
   double sun[3];
   AltAzToDir(static_cast<double>(state.analysis.frozen_sun_altitude), 0.0, sun);
   std::copy(sun, sun + 3, input.sun.begin());
+  // Explicit red/blue endpoint comparison, not a reweighting of the captured MC spectrum.
+  input.wavelength_indices = { 1.307, 1.317 };
   reason.clear();
   return input;
 }
@@ -566,8 +681,9 @@ bool OpenAnalysisInspector(GuiState& state) {
     state.analysis.message = reason;
     return false;
   }
-  g_inspector.Open(*input);
+  SyncPathPreview(state);
   state.analysis.inspector_open = true;
+  g_inspector_focus = true;
   return true;
 }
 
@@ -628,6 +744,10 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
     return;
   }
   components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);
+  if (g_inspector_focus) {
+    components::FocusPathInspector();
+    g_inspector_focus = false;
+  }
   if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open)) {
     views::DrawPathInspector(g_inspector);
   }
@@ -635,6 +755,8 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
 }
 
 void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
+  SyncPathPreview(g_state);
+  g_inspector.Poll();
   CancelPickLinkOnEscape(g_state);
   const float top = UiPx(kTopBarHeight);
   const float content_h = std::max(UiPx(120), height - top - UiPx(kStatusBarHeight));
@@ -681,6 +803,7 @@ void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
   DrawDiscoveryControls(g_state);
   ImGui::Separator();
   DrawAnalysisList(g_state);
+  SyncPathPreview(g_state);
   ImGui::End();
 }
 

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <exception>
+#include <tuple>
 #include <utility>
 
 namespace lumice::gui {
@@ -37,6 +39,32 @@ presenter::CurveSet WithoutFibers(presenter::CurveSet curves) {
     curves.members.resize(1);
   }
   return curves;
+}
+bool SameInput(const presenter::InspectorInput& a, const presenter::InspectorInput& b) {
+  const auto shape = [](const auto& s) {
+    return std::tie(s.kind, s.height, s.upper_h, s.lower_h, s.upper_wedge_deg, s.lower_wedge_deg);
+  };
+  const auto axis = [](const auto& d) { return std::tie(d.type, d.center, d.spread); };
+  return shape(a.shape) == shape(b.shape) &&
+         std::equal(std::begin(a.shape.face_distance), std::end(a.shape.face_distance), b.shape.face_distance) &&
+         axis(a.law.azimuth) == axis(b.law.azimuth) && axis(a.law.latitude) == axis(b.law.latitude) &&
+         axis(a.law.roll) == axis(b.law.roll) && a.faces == b.faces && a.refractive_index == b.refractive_index &&
+         a.sun == b.sun && a.wavelength_indices == b.wavelength_indices;
+}
+bool SameSkeleton(presenter::SkeletonChoice a, presenter::SkeletonChoice b) {
+  return a.family == b.family && a.roll_rad == b.roll_rad;
+}
+void CopyPreferences(presenter::AnalyzeViewModel& to, const presenter::AnalyzeViewModel& from) {
+  for (int i = 0; i < static_cast<int>(presenter::CurveLayer::kCount); ++i) {
+    const auto layer = static_cast<presenter::CurveLayer>(i);
+    to.SetLayerVisible(layer, from.LayerVisible(layer));
+  }
+  if (from.HasSkeletonOverride()) {
+    const auto choice = from.EffectiveSkeleton();
+    to.ChooseSkeleton(choice.family, choice.roll_rad);
+  } else {
+    to.FollowRecommendation();
+  }
 }
 void RestoreSelection(presenter::AnalyzeViewModel& model, const presenter::Cursor& selection) {
   if (selection.arc) {
@@ -94,18 +122,136 @@ void AnalyzeRuntime::Reset() {
   ticket_.reset();
   pending_.reset();
   ++revision_;
-  opened_ = cancelled_ = false;
+  ++epoch_;
+  opened_ = cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
+  cache_.clear();
   model_ = {};
   snapshot_ = std::make_shared<InspectorSnapshot>();
-  sky_press = crystal_press = profile_press = {};
+  crystal_press = profile_press = {};
   status_ = "No path. Open a literal path to inspect it.";
 }
-void AnalyzeRuntime::Open(presenter::InspectorInput input) {
-  Reset();
+void AnalyzeRuntime::SaveCache() {
+  if (!ready_ || pending_ ||
+      (worker_.valid() && worker_epoch_ == epoch_ && active_work_ != Work::kBandSum &&
+       active_work_ != Work::kTerrain)) {
+    return;
+  }
+  const auto skeleton = model_.EffectiveSkeleton();
+  cache_.remove_if([&](const auto& entry) {
+    return entry.generation == generation_ && SameSkeleton(entry.skeleton, skeleton) && SameInput(entry.input, input_);
+  });
+  cache_.push_front(
+      { input_, generation_, skeleton, model_, snapshot_, band_complete_, terrain_complete_,
+        status_.rfind("Query failed:", 0) == 0 ? status_ : "Ready (cached; finite searches; inspect coverage)" });
+  if (cache_.size() > 8) {
+    cache_.pop_back();
+  }
+}
+void AnalyzeRuntime::Activate() {
+  if (ticket_) {
+    ticket_->RequestStop();
+  }
+  ++revision_;
+  ++epoch_;
+  pending_.reset();
+  cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
+  model_.Adopt({});
+  snapshot_ = std::make_shared<InspectorSnapshot>();
+  crystal_press = profile_press = {};
+  const auto found = std::find_if(cache_.begin(), cache_.end(), [&](const auto& entry) {
+    return entry.generation == generation_ && SameSkeleton(entry.skeleton, model_.EffectiveSkeleton()) &&
+           SameInput(entry.input, input_);
+  });
+  if (found != cache_.end()) {
+    auto restored = found->model;
+    CopyPreferences(restored, model_);
+    model_ = std::move(restored);
+    snapshot_ = found->snapshot;
+    band_complete_ = found->band_complete;
+    terrain_complete_ = found->terrain_complete;
+    status_ = found->status;
+    ready_ = true;
+    cache_.splice(cache_.begin(), cache_, found);
+  } else {
+    pending_ = Work::kTrace;
+    status_ = "Query pending";
+  }
+  SetBandSumEnabled(band_sum_enabled_);
+}
+void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generation) {
+  if (opened_ && !cancelled_ && generation == generation_ && SameInput(input_, input)) {
+    return;
+  }
+  SaveCache();
   input_ = std::move(input);
+  generation_ = generation;
   model_.SetRecommendation(input_.law);
   opened_ = true;
-  Request(Work::kTrace);
+  Activate();  // retain the old future; Poll drains it before starting the latest intent
+}
+void AnalyzeRuntime::SetBandSumEnabled(bool enabled) {
+  band_sum_enabled_ = enabled;
+  if (enabled && opened_ && !cancelled_ && !snapshot_->raster.requested) {
+    snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+    snapshot_->raster.requested = true;
+  }
+  if (!worker_.valid()) {
+    Start();
+  }
+}
+std::string AnalyzeRuntime::BandSumStatus() const {
+  const auto& raster = snapshot_->raster;
+  if (!raster.requested) {
+    return "BandSum not requested (MC mode)";
+  }
+  if (!band_complete_) {
+    if (cancelled_) {
+      return "BandSum stopped";
+    }
+    if (!ready_ && !Busy()) {
+      return "BandSum unavailable: " + status_;
+    }
+    return band_sum_enabled_ ? "BandSum pending" : "BandSum deferred (MC mode)";
+  }
+  if (raster.error != LUMICE_OK) {
+    return "BandSum refused: C API error " + std::to_string(raster.error);
+  }
+  const auto map = raster.map.View();
+  if (!map) {
+    return "BandSum unavailable";
+  }
+  if (map->pinned) {
+    return "BandSum pinned: exact curves, no 2D raster";
+  }
+  if (map->truncated) {
+    return "BandSum truncated: no completed raster asserted";
+  }
+  double maximum = 0;
+  int unavailable = 0;
+  for (int i = 0; i < map->pixel_count; ++i) {
+    const double value = map->brightness[i];
+    if (std::isfinite(value) && value >= 0) {
+      maximum = std::max(maximum, value);
+    } else {
+      ++unavailable;
+    }
+  }
+  const auto number = [](double value) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.6g", value);
+    return std::string(text);
+  };
+  std::string status = "BandSum: log-relative 0 .. " + number(maximum) + " power/sr; " +
+                       std::to_string(map->completed_samples) + " samples; " + std::to_string(unavailable) +
+                       " unavailable (hatched)";
+  if (map->rank_zero) {
+    status += "; point-image power " + number(map->mass) + "; refinement change " + number(map->mass_error) +
+              (map->mass_converged ? "; criterion met (not an error bound)" : "; not converged");
+  }
+  if (map->density_flags) {
+    status += "; density flags " + std::to_string(map->density_flags);
+  }
+  return status;
 }
 void AnalyzeRuntime::Cancel() {
   if (ticket_) {
@@ -120,14 +266,18 @@ void AnalyzeRuntime::Request(Work work) {
   if (!opened_) {
     return;
   }
-  if (model_.Curves().members.empty()) {
+  if (!ready_) {
     work = Work::kTrace;
   }
-  if (ticket_) {
+  if (work == Work::kTrace) {
+    ++epoch_;
+    ready_ = band_complete_ = terrain_complete_ = false;
+  }
+  // Cursor work coalesces behind orthogonal work, never cancelling/starving BandSum.
+  if (ticket_ && (work == Work::kTrace || (active_work_ != Work::kBandSum && active_work_ != Work::kTerrain))) {
     ticket_->RequestStop();
   }
   ++revision_;
-  // A cursor change while a new skeleton trace is pending cannot discard that trace.
   if (!pending_ || *pending_ != Work::kTrace || work == Work::kTrace) {
     pending_ = work;
   }
@@ -138,13 +288,27 @@ void AnalyzeRuntime::Request(Work work) {
   }
 }
 void AnalyzeRuntime::Start() {
-  if (!pending_) {
+  if (!opened_ || cancelled_ || worker_.valid()) {
+    return;
+  }
+  Work work;
+  if (pending_ == Work::kTrace) {
+    work = Work::kTrace;
+    pending_.reset();
+  } else if (ready_ && band_sum_enabled_ && !band_complete_) {
+    work = Work::kBandSum;
+  } else if (pending_) {
+    work = *pending_;
+    pending_.reset();
+  } else if (ready_ && display_.terrain && !terrain_complete_) {
+    work = Work::kTerrain;
+  } else {
     return;
   }
   ticket_ = std::make_shared<presenter::QueryTicket>();
   ticket_->sequence = revision_;
-  const auto work = *pending_;
-  pending_.reset();
+  active_work_ = work;
+  worker_epoch_ = epoch_;
   const auto input = input_;
   const auto model = model_;
   const auto previous = snapshot_;
@@ -158,31 +322,46 @@ void AnalyzeRuntime::Poll() {
   if (!worker_.valid() || worker_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
     return;
   }
+  const bool orthogonal = active_work_ == Work::kBandSum || active_work_ == Work::kTerrain;
+  const bool current = worker_epoch_ == epoch_ && !presenter::QueryTicket::ShouldStop(ticket_.get());
   try {
     const auto result = worker_.get();
-    if (result->revision == revision_ && !presenter::QueryTicket::ShouldStop(ticket_.get())) {
-      // Visibility is display-only and may have changed while the worker ran.
-      for (int i = 0; i < static_cast<int>(presenter::CurveLayer::kCount); ++i) {
-        const auto layer = static_cast<presenter::CurveLayer>(i);
-        result->model.SetLayerVisible(layer, model_.LayerVisible(layer));
-      }
-      if (model_.HasSkeletonOverride()) {
-        const auto choice = model_.EffectiveSkeleton();
-        result->model.ChooseSkeleton(choice.family, choice.roll_rad);
+    if (current && (orthogonal || result->revision == revision_)) {
+      if (orthogonal) {
+        // The worker's cursor may be obsolete; merge only its independent payload.
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        if (result->work == Work::kBandSum) {
+          snapshot_->raster = std::move(result->snapshot->raster);
+          band_complete_ = true;
+        } else {
+          snapshot_->terrain = std::move(result->snapshot->terrain);
+          terrain_complete_ = true;
+        }
       } else {
-        result->model.FollowRecommendation();
+        CopyPreferences(result->model, model_);
+        model_ = std::move(result->model);
+        snapshot_ = result->snapshot;
+        snapshot_->raster.requested |= band_sum_enabled_;
+        if (result->work == Work::kTrace) {
+          ready_ = result->error == LUMICE_OK;
+          snapshot_->raster.requested = band_sum_enabled_;
+        }
       }
-      model_ = std::move(result->model);
-      snapshot_ = result->snapshot;
       status_ = result->error == LUMICE_OK ? "Ready (finite searches; inspect coverage)" :
                                              "Query failed: C API error " + std::to_string(result->error);
-      if (result->work != Work::kTerrain && result->error == LUMICE_OK && display_.terrain &&
-          snapshot_->terrain.empty() && !pending_) {
-        Request(Work::kTerrain);
-      }
+      SaveCache();
     }
   } catch (const std::exception& error) {
-    status_ = std::string("Query failed: ") + error.what();
+    if (current) {
+      status_ = std::string("Query failed: ") + error.what();
+      if (active_work_ == Work::kBandSum) {
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        snapshot_->raster.error = LUMICE_ERR_UNKNOWN;
+        band_complete_ = true;
+      } else if (active_work_ == Work::kTerrain) {
+        terrain_complete_ = true;
+      }
+    }
   }
   Start();
 }
@@ -223,23 +402,24 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       next->decomposition = decomposition;
     }
     LUMICE_GetCrystalMesh(&ensemble, 0, &next->mesh);
-    if (!stopped()) {
-      LUMICE_AnalyzePath* raw_path = nullptr;
-      auto error = LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), static_cast<int>(input.faces.size()),
-                                            input.refractive_index, &raw_path);
-      presenter::Path path(raw_path);
-      presenter::Density density;
-      if (error == LUMICE_OK) {
-        LUMICE_AnalyzeDensity* raw_density = nullptr;
-        error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
-        density.reset(raw_density);
-      }
-      if (error == LUMICE_OK) {
-        error = next->raster.map.Query(path.get(), density.get(), input.sun, 16384, InspectorSkyPixels(),
-                                       ticket->Control());
-      }
-      next->raster.error = error;
+  }
+  if (work == Work::kBandSum && !stopped()) {
+    next->raster.requested = true;
+    LUMICE_AnalyzePath* raw_path = nullptr;
+    auto error = LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), static_cast<int>(input.faces.size()),
+                                          input.refractive_index, &raw_path);
+    presenter::Path path(raw_path);
+    presenter::Density density;
+    if (error == LUMICE_OK) {
+      LUMICE_AnalyzeDensity* raw_density = nullptr;
+      error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
+      density.reset(raw_density);
     }
+    if (error == LUMICE_OK) {
+      error =
+          next->raster.map.Query(path.get(), density.get(), input.sun, 16384, InspectorSkyPixels(), ticket->Control());
+    }
+    next->raster.error = out.error = error;
   }
   if ((work == Work::kFiber || standalone_after_trace) && !stopped() && out.error == LUMICE_OK) {
     presenter::CurveSet fiber;
@@ -289,6 +469,10 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       out.error = presenter::QueryTerrain(path.get(), next->terrain, &options);
     }
   }
+  if (work == Work::kTerrain || work == Work::kBandSum) {
+    out.snapshot = std::move(next);
+    return out;
+  }
   next->selected = {};
   next->detail_selection.reset();
   if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
@@ -320,10 +504,10 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
 
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
-  if (edit.kind == Kind::kLayout || edit.kind == Kind::kCanvas || edit.kind == Kind::kUpperTab ||
-      edit.kind == Kind::kLowerTab || edit.kind == Kind::kProfile) {
-    sky_press = crystal_press = profile_press = {};
-    sky_press.suppressed = crystal_press.suppressed = profile_press.suppressed = true;
+  if (edit.kind == Kind::kLayout || edit.kind == Kind::kUpperTab || edit.kind == Kind::kLowerTab ||
+      edit.kind == Kind::kProfile) {
+    crystal_press = profile_press = {};
+    crystal_press.suppressed = profile_press.suppressed = true;
   }
   switch (edit.kind) {
     case Kind::kArcNode: {
@@ -357,15 +541,15 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kSkeleton:
     case Kind::kFollow: {
       const auto before = model_.EffectiveSkeleton();
+      SaveCache();
       if (edit.kind == Kind::kFollow) {
         model_.FollowRecommendation();
       } else {
         model_.ChooseSkeleton(static_cast<presenter::Skeleton>(edit.index));
       }
       const auto after = model_.EffectiveSkeleton();
-      if (before.family != after.family || before.roll_rad != after.roll_rad) {
-        snapshot_ = std::make_shared<InspectorSnapshot>();
-        Request(Work::kTrace);
+      if (!SameSkeleton(before, after)) {
+        Activate();
       }
       break;
     }
@@ -377,17 +561,13 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       break;
     case Kind::kTerrain:
       display_.terrain = edit.enabled;
-      // Terrain is orthogonal to a pending cursor/Fiber query. Let that query
-      // adopt first; Poll schedules terrain afterward instead of cancelling it.
-      if (edit.enabled && snapshot_->terrain.empty() && !Busy()) {
-        Request(Work::kTerrain);
+      // Orthogonal work is scheduled after trace/BandSum, without cancelling a cursor.
+      if (!worker_.valid()) {
+        Start();
       }
       break;
     case Kind::kLayout:
       display_.layout = static_cast<InspectorLayout>(edit.index);
-      break;
-    case Kind::kCanvas:
-      display_.canvas = static_cast<InspectorCanvas>(edit.index);
       break;
     case Kind::kUpperTab:
       display_.upper_tab = edit.index;
@@ -400,9 +580,6 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       break;
     case Kind::kProfile:
       display_.profile = static_cast<InspectorProfile>(edit.index);
-      break;
-    case Kind::kBrightness:
-      display_.brightness = edit.enabled;
       break;
     case Kind::kBlur:
       display_.blur = edit.enabled;

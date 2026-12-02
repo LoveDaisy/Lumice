@@ -14,7 +14,10 @@ selected sky region?
   editable scene. Scene changes and Exclude write through the document owner.
 - Analyze Run/Stop is explicit. The host owns the MC discovery run and stop
   handshake. Display changes, row selection and Inspector opening are not Run.
-- The main image is the MC simulation preview, with Whole sky / Point cone ROI.
+- The main image is the MC simulation preview, with Whole sky / Point cone ROI,
+  plus the selected single-crystal path's Sky Map. MC (default), Path and Blend
+  choose the main-picture background; Path Overlays controls native curve layers,
+  blur, dispersion and the runtime's reference skeleton.
   Point selection and cone-radius visualization refer to sky directions, not
   window pixels. Camera/layout changes do not silently redefine the ROI.
 - Three columns retain Render's spatial roles: scene crystals, Sun and View/Display
@@ -35,8 +38,16 @@ selected sky region?
   the presenter's rows through host file I/O, not a second table formatter.
 - A selected path has a compact identity summary: algebraic decomposition,
   equivalent wedge angle, slab status and recommended skeleton when available.
-  One explicit **Inspect Path** action opens the Inspector for that literal path.
+  Selecting a single-crystal row asynchronously activates its main-picture path
+  preview. **Inspect Path** or double-click opens/focuses the diagnostic window on
+  that same runtime, without restarting an identical query. Multiple scattering
+  or no selection hides path ink and disables ordinary arc/Fiber clicks.
   Selection is not an automatic diagnostic-report tree.
+- A stationary ordinary click on visible path ink selects its native arc node;
+  empty sky queries a standalone Fiber and shows a diamond/crosshair, independent
+  of the cone ROI. Dragging remains orbit, Alt-click/marker drag remains cone ROI,
+  and explicit Angular Distance/background locks take priority over all of them.
+  Path/Blend are screen-only: screenshots, full-sky export and Render remain MC.
 - Pending, stale, stopped, partial and unavailable results remain distinguishable.
   A result's scene/path identity must not be relabeled as the current input merely
   because a later edit or selection happened.
@@ -53,8 +64,8 @@ owns detailed runtime, measure and display-lifetime rules.
   class sum. Replacing the document/path invalidates the previous intent.
 - One result-bound arc/sky cursor drives all views. Arc selection keeps the real
   native member and node; an independent sky selection does not invent a seed.
-- The five view roles are Sky Map, u-Sphere, Crystal & Ray Trace, Physical Profile
-  and Controls/Structured Readouts. The u-Sphere slot may honestly identify its
+- Sky Map lives solely on the workspace main picture. The Inspector retains
+  u-Sphere, Crystal & Ray Trace, Physical Profile and Controls/Structured Readouts. The u-Sphere slot may honestly identify its
   unimplemented state; it must not impersonate empty physical support.
 - Four native curve layers are Family / Caustic / Collapsed / Fiber. Hiding a
   layer removes its ink and hit targets, not the shared cursor. These layers are

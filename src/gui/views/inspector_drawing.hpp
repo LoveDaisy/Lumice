@@ -82,21 +82,6 @@ inline void ReserveCanvas(comp::CanvasRect rect) {
   ImGui::SetCursorScreenPos(rect.min);
   ImGui::Dummy(ImVec2(Width(rect), Height(rect)));
 }
-inline ImVec2 SkyProject(comp::CanvasRect rect, const double* sky) {
-  if (!std::isfinite(sky[0]) || !std::isfinite(sky[1]) || !std::isfinite(sky[2])) {
-    const float nan = std::numeric_limits<float>::quiet_NaN();
-    return ImVec2(nan, nan);
-  }
-  const double azimuth = std::atan2(sky[1], sky[0]);
-  return Plus(rect.min, ImVec2(static_cast<float>((azimuth + kInspectorPi) / (2 * kInspectorPi) * Width(rect)),
-                               static_cast<float>((1 - std::clamp(sky[2], -1.0, 1.0)) / 2 * Height(rect))));
-}
-inline std::array<double, 3> SkyUnproject(comp::CanvasRect rect, ImVec2 point) {
-  const double azimuth = (point.x - rect.min.x) / Width(rect) * 2 * kInspectorPi - kInspectorPi;
-  const double z = std::clamp(1.0 - 2 * (point.y - rect.min.y) / Height(rect), -1.0, 1.0);
-  const double radius = std::sqrt(std::max(0.0, 1 - z * z));
-  return { radius * std::cos(azimuth), radius * std::sin(azimuth), z };
-}
 inline bool CurrentDetails(const InspectorFrame& frame) {
   const auto selection = frame.model.Selection().arc;
   const auto details = frame.data.detail_selection;
