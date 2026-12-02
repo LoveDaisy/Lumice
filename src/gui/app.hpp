@@ -601,7 +601,7 @@ bool DocumentContinuable(const GuiState& state);
 // and the log line are raised here (with DoRun's `user_initiated` reopen rule), and the caller
 // submits nothing. Exposed so the composition layer can pin that the two callers share it.
 ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated);
-// Start a raypath analysis run on the document on the panels (doc/raypath/raypath-analysis-panel.md),
+// Start an MC discovery run on the document (doc/gui/analyze-interaction-contract.md),
 // with the ROI GuiState::analysis describes: the scene BuildCommitSceneOrWarn builds — the same
 // one DoRun would commit — is handed to LUMICE_StartRaypathAnalysis, so no Run has to precede
 // it and an edited document analyses as edited. Same poller, same lifecycle as a render run;
@@ -609,8 +609,8 @@ ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated);
 // render's intent, committed_epoch and last_committed_state are untouched, so sim_state and the
 // picture on screen stay what they were (ReconcileSimState keys on the GUI's own epoch, which
 // only DoRun advances; the server's epoch moving under the analysis does not reach it). Returns
-// whether the server accepted the request; the caller has already gated on CanStartAnalysis, so
-// a refusal here is logged as the surprise it is rather than shown as a modal.
+// whether the server accepted the request. The v2 discovery controls gate backend busy state
+// and Point-cone validity, not the presence of a rendered image; a server refusal is logged.
 bool DoAnalyze();
 void DoRevert();
 // The Display panel's Load Bg flow, and the defaults panel's bg_path cell (deferred). Returns

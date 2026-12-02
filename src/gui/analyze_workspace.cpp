@@ -25,6 +25,10 @@
 
 namespace lumice::gui {
 namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegreesPerRadian = 180.0 / kPi;
+// About 0.08 degrees: comfortably beyond float noise from one unproject round trip.
+constexpr double kConeCenterSameDirDot = 1.0 - 1e-6;
 AnalyzeRuntime g_inspector;
 float g_inspector_scale = 0;
 components::PressCapture g_picture_press;
@@ -192,7 +196,7 @@ void DrawAnalysisList(GuiState& state) {
     for (int i = 0; i < 3; ++i) {
       dot += static_cast<double>(parameters.cone_center[i]) * payload->analyzed_cone_center[i];
     }
-    roi_changed = roi_changed || dot < 1 - 1e-6;
+    roi_changed = roi_changed || dot < kConeCenterSameDirDot;
   }
   if (!SceneMatches(state) || roi_changed) {
     ImGui::TextWrapped("Scene or ROI changed. This table retains the captured result; Run Analyze to refresh it.");
@@ -333,12 +337,11 @@ void DrawRoi(const LUMICE_AnnotationView& view, const components::CanvasRect& re
   if (count <= 0) {
     return;
   }
-  const int rings =
-      RingsWithinRadius(p.display_radius_deg, static_cast<float>(full_radius * 180 / 3.141592653589793), count);
+  const int rings = RingsWithinRadius(p.display_radius_deg, static_cast<float>(full_radius * kDegreesPerRadian), count);
   const double radius = full_radius * rings / count;
   std::optional<ImVec2> previous;
   for (int i = 0; i <= 128; ++i) {
-    const double angle = i * 2 * 3.141592653589793 / 128;
+    const double angle = i * 2 * kPi / 128;
     float direction[3];
     for (int c = 0; c < 3; ++c) {
       direction[c] = static_cast<float>(std::cos(radius) * n[c] +
@@ -519,8 +522,8 @@ std::string AnalysisSelectionSummary(const GuiState& state) {
     return "Path decomposition unavailable (error " + std::to_string(static_cast<int>(error)) + ").";
   }
   char text[192];
-  std::snprintf(text, sizeof(text), "Wedge %.3f deg | slab %s | %s",
-                decomposition.wedge_angle * 180 / 3.141592653589793, decomposition.slab ? "yes" : "no",
+  std::snprintf(text, sizeof(text), "Wedge %.3f deg | slab %s | %s", decomposition.wedge_angle * kDegreesPerRadian,
+                decomposition.slab ? "yes" : "no",
                 presenter::SkeletonName(presenter::RecommendSkeleton(input->law).family));
   return text;
 }
@@ -549,15 +552,26 @@ bool ExcludeAnalysisSelection(GuiState& state) {
   }
   // Preserve all non-filter document values. Decode only the presenter's changed filter rows.
   std::vector<FilterConfig> filters;
-  for (const auto& value : document.filters) {
+  filters.reserve(document.filters.size());
+  for (size_t slot = 0; slot < document.filters.size(); ++slot) {
+    const auto& value = document.filters[slot];
     FilterConfig filter;
     filter.name = value.name;
     filter.action = value.action;
     filter.sym_p = (value.symmetry & 1) != 0;
     filter.sym_b = (value.symmetry & 2) != 0;
     filter.sym_d = (value.symmetry & 4) != 0;
-    for (const auto& row : value.rows) {
-      filter.param.push_back({ row, ParseSummandText(row) });
+    for (size_t row = 0; row < value.rows.size(); ++row) {
+      // Exclude appends rows without reordering the existing prefix. Text alone is
+      // not a complete row encoding: an empty-text wildcard has one factor, whereas
+      // an editor blank has none. Retain the complete unchanged row, including that
+      // distinction, and parse only genuinely added or changed text.
+      if (slot < state.filters.size() && row < state.filters[slot].param.size() &&
+          state.filters[slot].param[row].text == value.rows[row]) {
+        filter.param.push_back(state.filters[slot].param[row]);
+      } else {
+        filter.param.push_back({ value.rows[row], ParseSummandText(value.rows[row]) });
+      }
     }
     filters.push_back(std::move(filter));
   }

@@ -29,7 +29,7 @@ namespace lumice {
 //     AltAzToDir(P). The LI parity fixtures carry target vectors in exactly this form.
 //
 // Both halves of the conversion live here, in src/util/, because they are the ONE place the
-// GUI's Point-mode centre (analysis_panel.cpp) and the CLI's `--center <alt>,<az>` agree on
+// GUI's Point-mode centre (analyze_workspace.cpp) and the CLI's `--center <alt>,<az>` agree on
 // what "altitude 43, azimuth 0" means. Pure and stateless, no core or config type in sight —
 // the shape AGENTS.md admits under src/util/ — so both sides read it without a second copy,
 // and `inline` so the shared build's hidden visibility has no symbol to hide.

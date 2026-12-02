@@ -976,10 +976,11 @@ inline std::string FormatEntryExitFactorText(const EntryExitParams& ep) {
   return out;
 }
 
-// One OR-row of an AND-of-factors clause. `text` is the canonical form (small
-// AND grammar defined in raypath_segments.hpp); `factors` is a parse cache
-// derived from `text` and is intentionally excluded from operator== (mirrors
-// the RaypathParams::raypath_text convention where the parsed form is a view).
+// One OR-row of an AND-of-factors clause. Most factors are a parse cache of the
+// small AND grammar in `text`, but empty text has TWO model meanings: an editor
+// blank has zero factors; an imported match-all has one empty RaypathParams.
+// Preserve unchanged rows as full values when adapting through a text-only view.
+// operator== intentionally compares editor text, not proof of equivalent filtering.
 struct SummandText {
   std::string text;
   std::vector<Factor> factors;

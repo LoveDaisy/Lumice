@@ -326,10 +326,11 @@ TEST_F(AnalyzeWorkspaceChain, ExcludePreservesAnotherCrystalsImportedMatchAllOut
   wildcard.SetRaypath(gui::RaypathParams{});
   original.filters = { wildcard };
   original.layers[0].entries[1].filter_id = 0;
-  const auto imported_json = ExportedJson(original);
-  ASSERT_FALSE(imported_json.empty());
+  auto imported_json = nlohmann::json::parse(ExportedJson(original));
+  // Grid import is intentionally unsupported; it is unrelated to this filter round trip.
+  imported_json["render"][0].erase("grid");
   gui::GuiState state;
-  ASSERT_TRUE(gui::DeserializeFromJson(imported_json, state));
+  ASSERT_TRUE(gui::DeserializeFromJson(imported_json.dump(), state));
   ASSERT_TRUE(state.layers[0].entries[1].filter_id);
   const auto slot = *state.layers[0].entries[1].filter_id;
   ASSERT_EQ(state.filters[slot].param.size(), 1u);
@@ -342,8 +343,19 @@ TEST_F(AnalyzeWorkspaceChain, ExcludePreservesAnotherCrystalsImportedMatchAllOut
   state.analysis.list.Select("C0:3-5");
   ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
   const auto after = nlohmann::json::parse(ExportedJson(state));
-  EXPECT_EQ(after["scene"]["scattering"][0]["entries"][1], before["scene"]["scattering"][0]["entries"][1]);
-  EXPECT_EQ(after["filter"][0], before["filter"][0]);
+  auto before_entry = before["scene"]["scattering"][0]["entries"][1];
+  auto after_entry = after["scene"]["scattering"][0]["entries"][1];
+  ASSERT_TRUE(after_entry.contains("filter")) << after.dump();
+  auto before_filter = before["filter"][before_entry["filter"].get<int>()];
+  auto after_filter = after["filter"][after_entry["filter"].get<int>()];
+  // Scene handles are assigned in first-reference order: the new A filter may
+  // renumber B's handle. Compare B's resolved rule, not that incidental handle.
+  before_entry.erase("filter");
+  after_entry.erase("filter");
+  before_filter.erase("id");
+  after_filter.erase("id");
+  EXPECT_EQ(after_entry, before_entry);
+  EXPECT_EQ(after_filter, before_filter);
   ASSERT_EQ(state.filters[slot].param[0].factors.size(), 1u);
   EXPECT_TRUE(std::get<gui::RaypathParams>(state.filters[slot].param[0].factors[0]).raypath_text.empty());
 }

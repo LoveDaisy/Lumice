@@ -830,13 +830,12 @@ void RenderTopBar(float window_width) {
     }
     if (ImGui::Button("Analyze", ImVec2(cell_width, 0)) && !analyze) {
       g_state.workspace.mode = GuiState::WorkspaceMode::kAnalyze;
-      // The eyedropper is a Render-workspace mode (armed from the Display group, reading the
-      // preview's photo geometry); the Analyze main view does not host it, so leaving the mode
-      // armed across the switch would swallow the main view's next click for nothing — the same
-      // rule the Render button above applies to the cone pick. The Angular Distance pick, by
-      // contrast, is hosted over BOTH pictures, so it keeps its armed state across the switch.
+      // Neither Render picker has a host in Analyze v2. Cancel both the armed
+      // intent and a completed pick's release latch at this host-loss boundary.
       g_bg_pick.active = false;
       g_bg_pick.swallow_drag_until_release = false;
+      g_state.angular_dist_picker.armed = false;
+      g_state.angular_dist_picker.swallow_drag_until_release = false;
     }
     if (analyze) {
       ImGui::PopStyleColor(4);
