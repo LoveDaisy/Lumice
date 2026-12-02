@@ -454,7 +454,8 @@ std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Comman
       const auto& choice = choices.data[i];
       ImGui::PushID(choice.key);
       ImGui::BeginDisabled(!choice.available);
-      if (ImGui::Selectable(choice.caption, choice.selected)) {
+      const std::string label = std::string(choice.caption) + "###choice";
+      if (ImGui::Selectable(label.c_str(), choice.selected)) {
         edit = i;
       }
       ImGui::EndDisabled();

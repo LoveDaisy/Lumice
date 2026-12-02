@@ -175,7 +175,8 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
         ink->AddCircleFilled(point, UiPx(3), ImGui::GetColorU32(ImGuiCol_Text));
         std::string text = "F" + std::to_string(i < static_cast<int>(faces.size()) ? faces[i] : -1);
         text += i == 0 ? " entry" : i + 1 == ray.contact_count ? " exit" : " reflection";
-        if (frame.data.selected.profile && i < static_cast<int>(frame.data.selected.profile->main.interfaces.size())) {
+        if (i > 0 && i + 1 < ray.contact_count && frame.data.selected.profile &&
+            i < static_cast<int>(frame.data.selected.profile->main.interfaces.size())) {
           text += " / ";
           text += presenter::TirName(frame.data.selected.profile->main.interfaces[i].tir);
         }

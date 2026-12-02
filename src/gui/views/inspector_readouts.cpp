@@ -166,7 +166,8 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
       ImGui::TextWrapped("No source-bound optical profile for this node. See Diagnostics.");
     }
     if (details.blur) {
-      Readout("blur_summary", "Sky blur (1 sigma)", details.blur->text);
+      ImGui::TextUnformatted("Sky blur (1 sigma)");
+      ImGui::TextWrapped("%s", details.blur->text.c_str());
     } else {
       ImGui::TextUnformatted("Sky blur unavailable. See Diagnostics.");
     }
@@ -175,7 +176,10 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
                                     "Position dispersion" :
                                     "TIR separation / turn " + std::to_string(chromatic.internal_index);
       const std::string key = "chromatic_" + std::to_string(chromatic.internal_index);
-      Readout(key.c_str(), label.c_str(), chromatic.summary ? chromatic.summary->text : "unavailable; see Diagnostics");
+      ImGui::PushID(key.c_str());
+      ImGui::TextWrapped("%s: %s", label.c_str(),
+                         chromatic.summary ? chromatic.summary->text.c_str() : "unavailable; see Diagnostics");
+      ImGui::PopID();
     }
     if (details.chromatic.empty()) {
       ImGui::TextUnformatted("Dispersion unavailable. See Diagnostics.");

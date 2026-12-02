@@ -45,7 +45,9 @@ void DrawInspectorProbe(ImGuiTestContext*) {
     views::InspectorEdits edits;
     const views::InspectorFrame frame{ runtime.Model(),   runtime.Input(),  data,
                                        runtime.Display(), runtime.Status(), runtime.Busy() };
+    ImGui::BeginChild("profile", ImVec2(0, 0), ImGuiChildFlags_Borders);
     views::DrawInspectorProfile(frame, runtime.profile_press, edits);
+    ImGui::EndChild();
     for (const auto& edit : edits) {
       runtime.Apply(edit);
     }
@@ -112,7 +114,44 @@ bool FactorAt(ImGuiTestContext* ctx, ImU32 color, double fraction) {
       ++count;
     }
   }
-  return count > 8 && std::abs(sum / count - (plot.RectFull.Min.y + fraction * plot.RectFull.GetHeight())) < 0.1;
+  // ImDrawList::AddLine applies its documented half-pixel stroke alignment.
+  const double expected = plot.RectFull.Min.y + fraction * plot.RectFull.GetHeight() + 0.5;
+  ctx->LogInfo("Factor %08x: vertices=%d; y=%g; expected=%g; window=%s", color, count, count ? sum / count : -1,
+               expected, plot.Window->Name);
+  return count > 8 && std::abs(sum / count - expected) < 0.1;
+}
+bool GapIsEmpty(ImGuiTestContext* ctx) {
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  if (!plot.Window) {
+    return false;
+  }
+  const auto& runtime = *g_inspector.runtime;
+  const auto selected = *runtime.Model().Selection().arc;
+  const auto& curve = runtime.Model().Curves().curves[selected.curve];
+  const auto n = curve.nodes.size();
+  if (n < 12) {
+    return false;
+  }
+  const double first = curve.nodes.front().arclength, span = curve.nodes.back().arclength - first;
+  const float left = plot.RectFull.Min.x + plot.RectFull.GetWidth() * (curve.nodes[n / 3 + 2].arclength - first) / span;
+  const float right =
+      plot.RectFull.Min.x + plot.RectFull.GetWidth() * (curve.nodes[2 * n / 3 - 2].arclength - first) / span;
+  const auto& draw = *plot.Window->DrawList;
+  const auto rgb = IM_COL32(0, 168, 136, 0);
+  for (int i = 0; i + 2 < draw.IdxBuffer.Size; i += 3) {
+    float lo = plot.RectFull.Max.x, hi = plot.RectFull.Min.x;
+    bool factor = true;
+    for (int j = 0; j < 3; ++j) {
+      const auto& vertex = draw.VtxBuffer[draw.IdxBuffer[i + j]];
+      factor &= (vertex.col & 0x00ffffffu) == rgb;
+      lo = std::min(lo, vertex.pos.x);
+      hi = std::max(hi, vertex.pos.x);
+    }
+    if (factor && ((lo < left && hi > right) || (lo > left && hi < right))) {
+      return false;
+    }
+  }
+  return true;
 }
 std::vector<ImVec2> MeshInk(ImGuiTestContext* ctx) {
   const auto canvas = ctx->ItemInfo("**/crystal_orbit");
@@ -216,7 +255,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(ProfileInk(ctx, IM_COL32(51, 140, 237, 255)) > 8);
     IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
     IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
-    IM_CHECK(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)) > 8);
+    // A restricted Family1D has no inverse-J geometry payload; no fake curve is drawn.
+    IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)), 0);
     ctx->ItemClick("**/rgb_tp/rgb_tp/###command");
     ctx->Yield(2);
     IM_CHECK(ProfileInk(ctx, IM_COL32(235, 98, 99, 255)) > 8);
@@ -238,13 +278,21 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->Yield(3);
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, locked.node);
     IM_CHECK_EQ(runtime.Revision(), initial_revision);
-    IM_CHECK(ctx->ItemExists("**/profile_branch/###selector"));
+    // BeginCombo submits a real item but no named test-engine ItemInfo hook.
+    const auto branch_id = ImHashStr("###selector", 0, ImHashStr("profile_branch", 0, hover_plot.Window->ID));
+    IM_CHECK(ctx->ItemInfo(branch_id).Window != nullptr);
+    ctx->ItemClick(branch_id);
+    ctx->Yield(2);
+    const auto* combo = ImGui::FindWindowByName("##Combo_00");
+    IM_CHECK(combo && combo->Active);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(2);
     IM_CHECK(!ctx->ItemExists("layout/auto/###command"));
     IM_CHECK(!ctx->ItemExists("**/terrain/terrain/###command"));
-    ctx->ItemClick("**/terrain_claims");
+    ctx->ItemClick("**/###terrain_claims");
     ctx->Yield(2);
     IM_CHECK(ctx->ItemExists("**/terrain/terrain/###command"));
-    ctx->ItemClick("**/terrain_claims");
+    ctx->ItemClick("**/###terrain_claims");
     ctx->Yield(2);
 
     // An independent controlled input audits the scale, not just the presence of colored ink.
@@ -257,11 +305,12 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(FactorAt(ctx, IM_COL32(231, 102, 36, 255), 1.0 / 14));
     IM_CHECK(FactorAt(ctx, IM_COL32(0, 168, 136, 255), 2.0 / 14));
     IM_CHECK(FactorAt(ctx, IM_COL32(210, 142, 5, 255), 3.0 / 14));
-    ctx->ItemClick("profile_range/full/###command");
+    IM_CHECK(GapIsEmpty(ctx));
+    ctx->ItemClick("**/profile_range/full/###command");
     ctx->Yield(2);
     IM_CHECK(FactorAt(ctx, IM_COL32(51, 140, 237, 255), 209.0 / 219));
     IM_CHECK(FactorAt(ctx, IM_COL32(231, 102, 36, 255), 10.0 / 219));
-    ctx->ItemClick("profile_range/fit/###command");
+    ctx->ItemClick("**/profile_range/fit/###command");
     ctx->Yield(2);
     g_inspector.synthetic_profile = false;
     ctx->Yield(3);
@@ -293,7 +342,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(DragDivider(ctx, "sphere_crystal_split", ImVec2(60, 0), 2));
     const auto crystal_rect = ctx->ItemInfo("**/crystal_orbit").RectFull;
     const auto plot_rect = ctx->ItemInfo("**/profile_scrub").RectFull;
-    const auto sidebar = ctx->ItemInfo("**/diagnostics");
+    const auto sidebar = ctx->ItemInfo("**/###diagnostics");
     IM_CHECK(plot_rect.Max.y < crystal_rect.Min.y);
     IM_CHECK(sidebar.Window != nullptr);
     IM_CHECK(crystal_rect.Max.x <= sidebar.Window->Pos.x);
@@ -425,6 +474,26 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Revision(), revision);
     IM_CHECK(!ctx->ItemExists("**/sky_pick"));
     IM_CHECK(CaptureInspector(ctx, "inspector_wide_sphere.png"));
+    ctx->ItemClick("**/fiber_query/expand/###command");
+    IM_CHECK(WaitInspector(ctx));
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
+    ctx->ItemClick("**/profile_source/fiber/###command");
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    const auto fiber_selection = runtime.Model().Selection().arc;
+    IM_CHECK(fiber_selection.has_value());
+    IM_CHECK(runtime.Model().Curves().curves[fiber_selection->curve].layer == lumice::presenter::CurveLayer::kFiber);
+    const auto fiber_plot = ctx->ItemInfo("**/profile_scrub");
+    const auto fiber_combo = ImHashStr("###selector", 0, ImHashStr("profile_branch", 0, fiber_plot.Window->ID));
+    ctx->ItemClick(fiber_combo);
+    ctx->Yield(2);
+    const auto* fiber_popup = ImGui::FindWindowByName("##Combo_00");
+    IM_CHECK(fiber_popup && fiber_popup->Active);
+    const auto key = std::to_string(fiber_selection->curve);
+    ctx->ItemClick(ImHashStr("###choice", 0, ImHashStr(key.c_str(), 0, fiber_popup->ID)));
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->curve, fiber_selection->curve);
+    IM_CHECK(CaptureInspector(ctx, "inspector_fiber.png"));
     // No background work or Inspector window is leaked into the next case.
     g_inspector.runtime.reset();
     ctx->Yield(2);
