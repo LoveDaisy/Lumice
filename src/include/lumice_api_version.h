@@ -622,6 +622,8 @@
 // Existing symbols, layouts and semantics are unchanged.
 // ADDED (v4.69): deterministic single-path BandSum with the Analyze axis law,
 // optional control, and a frozen sky-brightness map. Existing layouts are unchanged.
-#define LUMICE_API_VERSION 469
+// BREAKING (v4.70): retired lumice_raypath.h and all of its legacy path-query symbols
+// are removed. The forward-MC raypath analysis and Analyze v2 capability are unchanged.
+#define LUMICE_API_VERSION 470
 
 #endif  // LUMICE_API_VERSION_H_

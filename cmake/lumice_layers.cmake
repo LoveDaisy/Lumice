@@ -21,7 +21,6 @@ set(LUMICE_LAYER_ORDER
   sim
   render
   engine
-  raypath
   capi
   presenter
 )
@@ -125,8 +124,7 @@ set(LUMICE_LAYER_analytic_FILES
   analytic/entry_measure.cpp
   analytic/entry_measure.hpp
   analytic/family_1d_continuation.cpp
-  analytic/family_rank.cpp
-  analytic/family_rank.hpp
+  analytic/euler_pose.hpp
   analytic/fiber_continuation.cpp
   analytic/diagnostic_types.hpp
   analytic/field_types.hpp
@@ -288,145 +286,6 @@ set(LUMICE_LAYER_engine_FILES
   server/c_api_engine_internal.hpp
   server/server.cpp
   server/server.hpp
-)
-
-set(LUMICE_LAYER_raypath_FILES
-  include/lumice_raypath.h
-  raypath/results/survey_records.hpp
-  raypath/results/probe_line.hpp
-  raypath/results/reference_map.hpp
-  raypath/point_result.hpp
-  raypath/probe_result.hpp
-  raypath/map_result.hpp
-  raypath/map_analysis.hpp
-  raypath/map_analysis.cpp
-  raypath/representative_ray.hpp
-  raypath/representative_ray.cpp
-  raypath/representative_ray_result.hpp
-  raypath/survey_result.hpp
-  raypath/detail/quantity/probe_line.hpp
-  raypath/detail/quantity/probe_line.cpp
-  raypath/detail/quantity/reference_map.hpp
-  raypath/detail/quantity/reference_map.cpp
-  raypath/detail/quantity/tint.hpp
-  raypath/detail/quantity/tint.cpp
-  raypath/detail/quantity/tir_share.hpp
-  raypath/detail/quantity/tir_share.cpp
-  raypath/detail/quantity/mc_ess.hpp
-  raypath/detail/quantity/mc_ess.cpp
-  raypath/detail/quantity/witness.cpp
-  raypath/detail/quantity/witness.hpp
-  raypath/detail/structure/class_support.hpp
-  raypath/detail/structure/class_support.cpp
-  raypath/detail/structure/family.hpp
-  raypath/detail/structure/family.cpp
-  raypath/results/visibility.hpp
-  raypath/results/structure.hpp
-  raypath/results/report_structure.hpp
-  raypath/results/report_records.hpp
-  raypath/results/report_scope.hpp
-  raypath/results/report_enumeration.hpp
-  raypath/results/report_attribution.hpp
-  raypath/feature_report_result.hpp
-  raypath/results/quantity.hpp
-  raypath/domain/object_kind.hpp
-  raypath/domain/outcome.hpp
-  raypath/domain/claim.hpp
-  raypath/domain/result_identity.hpp
-  raypath/domain/scope.hpp
-  raypath/domain/measure.hpp
-  raypath/detail/input_scope.hpp
-  raypath/detail/input_scope.cpp
-  raypath/detail/measure_scope.hpp
-  raypath/detail/measure_scope.cpp
-  raypath/survey_context.hpp
-  raypath/survey_reuse.hpp
-  raypath/survey_reuse.cpp
-  raypath/query_control.hpp
-  raypath/query_control.cpp
-  raypath/prepared_geometry.hpp
-  raypath/prepared_geometry.cpp
-  raypath/workspace.hpp
-  raypath/workspace.cpp
-  raypath/domain/error.cpp
-  raypath/domain/error.hpp
-  raypath/domain/input_metadata.cpp
-  raypath/domain/input_metadata.hpp
-  raypath/path_feature_report.cpp
-  raypath/probe_analysis.cpp
-  raypath/probe_analysis.hpp
-  raypath/probe_json.cpp
-  raypath/probe_json.hpp
-  raypath/survey_report.cpp
-  raypath/survey_report.hpp
-  raypath/detail/diagnostic_sampler.cpp
-  raypath/detail/diagnostic_sampler.hpp
-  raypath/detail/feature_discovery.cpp
-  raypath/detail/feature_discovery.hpp
-  raypath/detail/input_assembly.cpp
-  raypath/detail/input_assembly.hpp
-  raypath/detail/json_values.hpp
-  raypath/domain/evidence.hpp
-  raypath/detail/survey/config_fingerprint.cpp
-  raypath/detail/survey/config_fingerprint.hpp
-  raypath/detail/survey/survey_assembly.cpp
-  raypath/detail/survey/survey_assembly.hpp
-  raypath/detail/survey/survey_mc_ess.cpp
-  raypath/detail/survey/survey_mc_ess.hpp
-  raypath/detail/survey/survey_family.cpp
-  raypath/detail/survey/survey_family.hpp
-  raypath/detail/survey/survey_json.cpp
-  raypath/detail/survey/survey_probe.cpp
-  raypath/detail/survey/survey_probe.hpp
-  raypath/detail/survey/survey_t1.cpp
-  raypath/detail/survey/survey_t1.hpp
-  raypath/detail/survey/survey_tir_share.cpp
-  raypath/detail/survey/survey_tir_share.hpp
-  raypath/detail/survey/survey_tint.cpp
-  raypath/detail/survey/survey_tint.hpp
-  raypath/detail/survey/survey_witness.cpp
-  raypath/detail/survey/survey_witness.hpp
-  raypath/detail/measure/declared_density.cpp
-  raypath/detail/measure/declared_density.hpp
-  raypath/detail/measure/fiber_quadrature.cpp
-  raypath/detail/measure/fiber_quadrature.hpp
-  raypath/detail/measure/measure_geometry_contract.cpp
-  raypath/domain/measure_geometry.hpp
-  raypath/detail/measure/visibility_certificate.cpp
-  raypath/detail/measure/visibility_certificate.hpp
-  raypath/detail/measure/weight_profile.cpp
-  raypath/detail/measure/weight_profile.hpp
-  raypath/local_class.hpp
-  raypath/detail/local_class.cpp
-  raypath/detail/local_class.hpp
-  raypath/detail/physical_member_scope.cpp
-  raypath/detail/physical_member_scope.hpp
-  raypath/detail/structure/axis.cpp
-  raypath/detail/structure/axis.hpp
-  raypath/detail/schema3/mc_attribution.cpp
-  raypath/detail/schema3/mc_attribution.hpp
-  raypath/detail/schema3/mc_evidence.cpp
-  raypath/detail/schema3/mc_evidence.hpp
-  raypath/detail/schema3/no_related_feature.cpp
-  raypath/detail/schema3/no_related_feature.hpp
-  raypath/detail/schema3/report_assembly.cpp
-  raypath/detail/schema3/report_assembly.hpp
-  raypath/detail/schema3/structure_object.cpp
-  raypath/detail/schema3/structure_enumeration.cpp
-  raypath/detail/schema3/structure_enumeration.hpp
-  raypath/detail/structure/support.cpp
-  raypath/detail/structure/support.hpp
-  raypath/path_feature_report.hpp
-  raypath/detail/path_feature_report.hpp
-  raypath/detail/path_feature_report_json.cpp
-  raypath/scene_to_analytic.cpp
-  raypath/scene_to_analytic.hpp
-  raypath/single_path_analysis.cpp
-  raypath/single_path_analysis.hpp
-  raypath/single_path_json.cpp
-  raypath/single_path_json.hpp
-  server/c_api_raypath.cpp
-  server/c_api_map_storage.hpp
 )
 
 set(LUMICE_LAYER_capi_FILES

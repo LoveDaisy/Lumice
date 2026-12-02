@@ -10,7 +10,7 @@
 
 #include "analytic/caustic_continuation.hpp"
 #include "analytic/entry_measure.hpp"
-#include "analytic/family_rank.hpp"
+#include "analytic/euler_pose.hpp"
 #include "analytic/fiber_continuation.hpp"
 #include "analytic/jet.hpp"
 #include "analytic/path_chain.hpp"
@@ -74,7 +74,7 @@ bool IndependentSignedJacobian2D(const FaceNormalTable& table, const int* slots,
     }
   }
   Jet<2> pose[9];
-  EulerPose(ang[0], ang[1], ang[2], pose);  // family_rank.hpp's independent EulerPose via so3::Exp
+  EulerPose(ang[0], ang[1], ang[2], pose);  // euler_pose.hpp's independent EulerPose via so3::Exp
   const Jet<2> incident[3] = { Jet<2>(-sun_dir[0]), Jet<2>(-sun_dir[1]), Jet<2>(-sun_dir[2]) };
   Jet<2> outgoing[3];
   ChainInterfaceDiagnostics<Jet<2>> diag;
@@ -139,7 +139,7 @@ double AngleDiffDeg(double a_deg, double b_deg) {
 // =================================================================================================
 
 TEST(CausticContinuation, EulerChartRoundTripAndPoseManifoldConstructors) {
-  // Verify EulerPose (family_rank.hpp's single authority) round-trips through PoseToEulerRad
+  // Verify EulerPose (euler_pose.hpp's single authority) round-trips through PoseToEulerRad
   // across generic poses and Euler poles.
   const double test_angles[][3] = {
     { 0.0, 0.0, 0.0 }, { 37.5, 59.75, 142.25 }, { 237.7, 90.0, 0.0 }, { 315.0, 135.0, 270.0 }, { 120.0, 180.0, 0.0 },
@@ -186,17 +186,6 @@ TEST(CausticContinuation, EulerChartRoundTripAndPoseManifoldConstructors) {
   EXPECT_TRUE(spin.IsValid());
   EXPECT_EQ(spin.Dimension(), 2);
   EXPECT_NEAR(spin.axes[PoseManifold::kAxisZenith].value, 35.0 * kDegToRad, 1e-15);
-
-  // RestrictedFamilySpec -> PoseManifold adapter preserves fixed centers and free ranges.
-  RestrictedFamilySpec rspec;
-  rspec.zenith = { FamilyDimensionMode::kFixed, 90.0 };
-  rspec.azimuth = { FamilyDimensionMode::kFree, 0.0 };
-  rspec.roll = { FamilyDimensionMode::kFixed, 12.5 };
-  const PoseManifold mapped = PoseManifold::FromRestrictedFamilySpec(rspec);
-  EXPECT_TRUE(mapped.IsValid());
-  EXPECT_EQ(mapped.Dimension(), 1);
-  EXPECT_NEAR(mapped.axes[PoseManifold::kAxisZenith].value, 90.0 * kDegToRad, 1e-15);
-  EXPECT_NEAR(mapped.axes[PoseManifold::kAxisRoll].value, 12.5 * kDegToRad, 1e-15);
 }
 
 TEST(CausticContinuation, PoseCurveFromFiberAdaptsTraceResult) {

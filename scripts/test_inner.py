@@ -81,7 +81,7 @@ TEST_ROOT_RULES: list[tuple[str, str, list[str]]] = [
 
 FACE_LAYERS: dict[str, list[str]] = {
     "gui": ["ctest", "gui-correctness"],
-    "raypath": ["unit-gtest"],
+    "analytic": ["unit-gtest"],
     "core": ["ctest"],
     "shell": ["fast-e2e", "ctest-unit-correctness"],
     "build-system": ["ctest"],
@@ -328,8 +328,8 @@ class Faces:
                     f"to cmake/lumice_layers.cmake and run ./scripts/test.sh quick "
                     f"first, then inner"
                 )
-            if layer in ("raypath", "analytic"):
-                return "raypath", f"layer:{layer}", FACE_LAYERS["raypath"]
+            if layer == "analytic":
+                return "analytic", f"layer:{layer}", FACE_LAYERS["analytic"]
             return "core", f"layer:{layer}", FACE_LAYERS["core"]
         for label, prefix, face_layers in TEST_ROOT_RULES:
             if rel.startswith(prefix):
@@ -420,15 +420,14 @@ def derive(files: list[str], base: str, from_diff: bool) -> tuple[dict, list[tup
     filter_str = None
     suites_payload = None
     if "unit-gtest" in requested_layers:
-        raypath_face = any(face == "raypath" for _, _, face in per_file)
+        analytic_face = any(face == "analytic" for _, _, face in per_file)
         tu_face = any(face == "test-unit-tu" for _, _, face in per_file)
         tus: list[str] = []
-        if raypath_face:
-            for sub in ("raypath", "analytic"):
-                tus += sorted(
-                    str(p.relative_to(REPO))
-                    for p in (REPO / UNIT_TU_PREFIX / sub).glob("*.cpp")
-                )
+        if analytic_face:
+            tus += sorted(
+                str(p.relative_to(REPO))
+                for p in (REPO / UNIT_TU_PREFIX / "analytic").glob("*.cpp")
+            )
         if tu_face:
             candidates = {
                 f for f in files
@@ -740,9 +739,10 @@ def cmd_gtest(args: argparse.Namespace) -> int:
 
 def selfcheck() -> int:
     """Detection-power checks for the suite parser and the reconciliation guard."""
-    tus: list[str] = []
-    for sub in ("raypath", "analytic"):
-        tus += sorted(str(p.relative_to(REPO)) for p in (REPO / UNIT_TU_PREFIX / sub).glob("*.cpp"))
+    tus = sorted(
+        str(p.relative_to(REPO))
+        for p in (REPO / UNIT_TU_PREFIX / "analytic").glob("*.cpp")
+    )
     ok = True
     plain_all: set[str] = set()
     param_all: dict[str, set[str]] = {}
@@ -756,7 +756,7 @@ def selfcheck() -> int:
             param_all.setdefault(suite, set()).update(prefixes)
     if ok:
         print(
-            f"[ok] all {len(tus)} unit-correctness/raypath+analytic TUs parse non-empty "
+            f"[ok] all {len(tus)} unit-correctness/analytic TUs parse non-empty "
             f"({len(plain_all)} plain + {len(param_all)} parameterized suites)"
         )
 

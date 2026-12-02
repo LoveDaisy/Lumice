@@ -24,6 +24,22 @@ def plan(*files: str) -> dict:
     return result
 
 
+def test_analytic_source_selects_analytic_unit_suites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(test_inner, "REPO", tmp_path)
+    monkeypatch.setattr(test_inner, "load_layer_map", lambda: {"src/analytic/kernel.hpp": "analytic"})
+    analytic = tmp_path / test_inner.UNIT_TU_PREFIX / "analytic"
+    analytic.mkdir(parents=True)
+    (analytic / "test_plain.cpp").write_text("TEST(AnalyticPlain, Case) {}\n")
+    (analytic / "test_param.cpp").write_text(
+        "TEST_P(AnalyticParam, Case) {}\nINSTANTIATE_TEST_SUITE_P(Samples, AnalyticParam, Values(1));\n"
+    )
+    result, rows = test_inner.derive(["src/analytic/kernel.hpp"], "main", False)
+    assert rows == [("src/analytic/kernel.hpp", "layer:analytic", "analytic")]
+    assert result["layers"] == ["unit-gtest", "checkers", "format"]
+    assert result["gtest_filter"] == "AnalyticPlain.*:AnalyticParam.*:*/AnalyticParam.*"
+    assert result["gtest_suites"] == {"plain": ["AnalyticPlain"], "param": {"AnalyticParam": ["Samples"]}}
+
+
 def test_mixed_faces_keep_original_selection_but_execute_parent_once() -> None:
     result = plan(
         "test/fixtures/v3_config.json",
