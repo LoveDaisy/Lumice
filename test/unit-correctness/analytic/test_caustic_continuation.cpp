@@ -784,6 +784,16 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
   double area_roughness = 0.0;
   for (const auto& curve : result.curves) {
     EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+    // Check every edge, including cutoff-adjacent and sub-microradian endpoint steps.
+    // A small continuation step is not permission to teleport along the collapsed fiber.
+    for (size_t i = 1; i < curve.nodes.size(); ++i) {
+      const auto& a = curve.nodes[i - 1];
+      const auto& b = curve.nodes[i];
+      const double dt = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
+      const double df = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
+      EXPECT_LE(std::fabs(df), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
+      EXPECT_LE(so3::AngleBetween(a.u, b.u), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
+    }
     for (const auto& segment : curve.segments) {
       for (int j = segment.start_idx + 1; j < segment.end_idx; ++j) {
         const auto& a = curve.nodes[static_cast<size_t>(j - 1)];
@@ -791,9 +801,6 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         const auto& c = curve.nodes[static_cast<size_t>(j + 1)];
         const double dt0 = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
         const double dt1 = AngleDiffDeg(c.param[0] * kRadToDeg, b.param[0] * kRadToDeg) * kDegToRad;
-        if (std::fabs(dt0) < 1e-6 || std::fabs(dt1) < 1e-6) {
-          continue;
-        }
         double du0[3], du1[3];
         for (int k = 0; k < 3; ++k) {
           du0[k] = b.u[k] - a.u[k];
@@ -805,6 +812,10 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         const bool crosses_apex = to_apex * dt0 >= 0.0 && std::fabs(to_apex) <= std::fabs(dt0 + dt1);
         if (!crosses_apex && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
           max_turn = std::max(max_turn, so3::AngleBetween(du0, du1));
+        }
+        // Only divisions need a numerical floor; geometry above still inspects every step.
+        if (std::fabs(dt0) < 1e-10 || std::fabs(dt1) < 1e-10) {
+          continue;
         }
         double velocity_change[3];
         for (int k = 0; k < 3; ++k) {
