@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -788,6 +789,7 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
     double max_turn = 0.0;
     double max_nonstationary_turn = 0.0;
     int cutoffs = 0;
+    int area_alternations = 0;
     const bool transition_scene = periodic_mirror && (altitude == 25.0 || altitude == 50.0);
     double max_u_velocity_change = 0.0;
     double max_fiber_bend = 0.0;
@@ -804,6 +806,7 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
           EXPECT_LT(so3::AngleBetween(curve.nodes.front().tangent, curve.nodes.back().tangent), 0.2);
         }
       }
+      double previous_area_curvature = 0.0;
       // Check every edge, including cutoff-adjacent and sub-microradian endpoint steps.
       // A small continuation step is not permission to teleport along the collapsed fiber.
       for (size_t i = 1; i < curve.nodes.size(); ++i) {
@@ -811,7 +814,7 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         const auto& b = curve.nodes[i];
         const double dt = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
         const double df = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
-        if (!periodic_mirror || (grid_n == 36 && !transition_scene)) {
+        if (!periodic_mirror || grid_n == 36) {
           EXPECT_LE(std::fabs(df), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
           EXPECT_LE(so3::AngleBetween(a.u, b.u), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
         } else if (std::fabs(dt) < 1e-4) {
@@ -822,6 +825,17 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         }
         if (i + 1 < curve.nodes.size()) {
           const auto& c = curve.nodes[i + 1];
+          const double dt1 = std::fabs(AngleDiffDeg(c.param[0] * kRadToDeg, b.param[0] * kRadToDeg) * kDegToRad);
+          if (transition_scene && std::fabs(dt) > 1e-10 && dt1 > 1e-10) {
+            auto area = [&](const PoseCurveNode& node) {
+              const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
+              return corridor.Evaluate(body, 1.31).value;
+            };
+            const double ab = area(b);
+            const double curvature = (area(c) - ab) / dt1 - (ab - area(a)) / std::fabs(dt);
+            area_alternations += curvature * previous_area_curvature < 0.0;
+            previous_area_curvature = curvature;
+          }
           double du0[3], du1[3];
           for (int k = 0; k < 3; ++k) {
             du0[k] = b.u[k] - a.u[k];
@@ -904,6 +918,9 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
     if (transition_scene) {
       // One connected positive-area azimuth interval on this basal mirror family.
       EXPECT_EQ(cutoffs, 2);
+      // Count across cutoff boundaries too: splitting an oscillation into short
+      // OPEN segments must not hide it. Smooth curvature has at most ten changes.
+      EXPECT_LE(area_alternations, 12);
     }
     // Compare normalized second differences, so shorter adaptive steps cannot mask jitter.
     if (!periodic_mirror || (grid_n == 36 && !transition_scene)) {
@@ -995,6 +1012,34 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
   check(1.0, 40.0, true, 24);
   check(0.6, 25.0, true);
   check(1.0, 50.0, true);
+}
+
+TEST(CausticContinuation, CollapsedGrazingEnvelopeConvergesBeforeDeadline) {
+  const PrismFixture f;
+  const int faces[] = { 1, 2, 1 };
+  int slots[3];
+  f.Resolve(faces, 3, slots);
+  double sun[3];
+  AltAzDegToSky(40.0, 0.0, sun);
+  auto manifold = PoseManifold::Column();
+  manifold.axes[1] = PoseAxis::PinnedDeg(40.0);
+  Corridor corridor(f.normals, f.polygons, slots, 3);
+  DiscoveryStop stop;
+  stop.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, manifold, &corridor, {}, &stop);
+  EXPECT_FALSE(result.stop_requested);
+  EXPECT_FALSE(result.coverage.budget_truncated);
+  ASSERT_EQ(result.curves.size(), 1u);
+  const auto& curve = result.curves.front();
+  ASSERT_GT(curve.nodes.size(), 100u);
+  EXPECT_FALSE(curve.coverage.closed);
+  EXPECT_FALSE(curve.coverage.budget_truncated);
+  // Independently measured optical endpoints of the unmodified literal-chain tracer.
+  EXPECT_NEAR(std::remainder(curve.nodes.front().param[0], 2 * kPi), -3.12143863666, 1e-7);
+  EXPECT_NEAR(std::remainder(curve.nodes.back().param[0], 2 * kPi), 3.12143863641, 1e-7);
+  EXPECT_EQ(std::count_if(curve.events.begin(), curve.events.end(),
+                          [](const CurveEvent& event) { return event.kind == CurveEventKind::kCorridorCutoff; }),
+            2);
 }
 
 TEST(CausticContinuation, WidePeriodicFiberSectionIsContinuousAndIdempotent) {
