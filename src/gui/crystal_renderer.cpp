@@ -354,34 +354,27 @@ void CrystalRenderer::ComputeModelView(const float model[16], float zoom, const 
   out[14] = -ComputeDist(zoom);
 }
 
+bool CrystalRenderer::FaceFrontFacing(const float point[3], const float normal[3], const float model_view[16]) {
+  float dot = 0;
+  for (int row = 0; row < 3; ++row) {
+    float eye = model_view[12 + row], rotated_normal = 0;
+    for (int col = 0; col < 3; ++col) {
+      eye += model_view[col * 4 + row] * point[col];
+      rotated_normal += model_view[col * 4 + row] * normal[col];
+    }
+    dot += rotated_normal * eye;
+  }
+  // Perspective camera is at the eye-space origin; only positions receive translation.
+  return dot < 0;
+}
+
 bool CrystalRenderer::EdgeFrontFacing(const float* vertices, const int* edge, const float* face_normals,
                                       const float model_view[16]) {
-  float midpoint[3], eye[3]{};
+  float midpoint[3];
   for (int j = 0; j < 3; ++j) {
     midpoint[j] = (vertices[edge[0] * 3 + j] + vertices[edge[1] * 3 + j]) * 0.5f;
   }
-  for (int row = 0; row < 3; ++row) {
-    eye[row] = model_view[12 + row];
-    for (int col = 0; col < 3; ++col) {
-      eye[row] += model_view[col * 4 + row] * midpoint[col];
-    }
-  }
-  // Perspective-correct test: camera is at the eye-space origin. Uniform positive
-  // scale does not change the sign; translation applies to positions, never normals.
-  for (int face = 0; face < 2; ++face) {
-    float dot = 0;
-    for (int row = 0; row < 3; ++row) {
-      float normal = 0;
-      for (int col = 0; col < 3; ++col) {
-        normal += model_view[col * 4 + row] * face_normals[face * 3 + col];
-      }
-      dot += normal * eye[row];
-    }
-    if (dot < 0) {
-      return true;
-    }
-  }
-  return false;
+  return FaceFrontFacing(midpoint, face_normals, model_view) || FaceFrontFacing(midpoint, face_normals + 3, model_view);
 }
 
 void CrystalRenderer::ComputeMvp(const float model_rotation[16], float zoom, int width, int height, float out_mvp[16],

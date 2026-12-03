@@ -190,6 +190,9 @@ TEST(CrystalRenderer, EdgeFacingUsesBothNormalsPerspectiveTranslationAndRotation
   Identity4x4(model);
   Identity4x4(camera);
   lumice::gui::CrystalRenderer::ComputeModelView(model, 1, camera, eye);
+  const float contact[]{ 0, 0, 0 };
+  EXPECT_TRUE(lumice::gui::CrystalRenderer::FaceFrontFacing(contact, front, eye));
+  EXPECT_FALSE(lumice::gui::CrystalRenderer::FaceFrontFacing(contact, back, eye));
   EXPECT_TRUE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, front, eye));
   EXPECT_FALSE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, back, eye));
   EXPECT_TRUE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, silhouette, eye));

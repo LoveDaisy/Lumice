@@ -286,6 +286,19 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   runtime.Apply(fixture::InspectorCommand(Kind::kCrystalFrame, 1));
   EXPECT_EQ(runtime.Revision(), revision);
   EXPECT_EQ(runtime.Model().Selection().arc->curve, fiber_index);
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 0));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kArc);
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, arc.curve);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, middle + 1);
+  // Back is valid even before a seedless sky query finishes or discovers a component.
+  independent.vector = sky;
+  runtime.Apply(independent);
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 0));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kArc);
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, arc.curve);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, middle + 1);
 }
 
 TEST(InspectorRuntimeChain, SkyPickDuringInitialTraceAndOrthogonalTerrainBothSurvive) {

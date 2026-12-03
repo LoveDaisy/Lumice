@@ -122,6 +122,11 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
     edit.enabled = !layers[*command].selected;
     edits.push_back(edit);
   }
+  ImGui::SameLine();
+  const comp::Command reset{ "reset", "Reset" };
+  if (comp::DrawCommands("sphere_reset", { &reset, 1 })) {
+    edits.push_back(ModeEdit(InspectorEdit::Kind::kSphereReset, 0));
+  }
   InfoIcon("sphere_legend",
            "Blue solid: boundary / orange dash: TIR / gray: D contours / text ink: u(t).\n"
            "Squares: corners/minima; triangles: extrema/maxima; crosses: saddles.\n"

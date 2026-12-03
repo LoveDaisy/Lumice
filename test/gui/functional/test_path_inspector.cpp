@@ -2,6 +2,7 @@
 #include <memory>
 
 #include "gui/views/inspector_drawing.hpp"
+#include "gui/viz_palette.hpp"
 #include "support/inspector_fixture.hpp"
 #include "test_gui_shared.hpp"
 
@@ -12,7 +13,7 @@ using Kind = gui::InspectorEdit::Kind;
 struct InspectorProbe {
   std::unique_ptr<gui::AnalyzeRuntime> runtime;
   ImVec2 size{ 1520, 840 };
-  bool synthetic_profile = false;
+  bool synthetic_profile = false, synthetic_crystal = false;
   std::shared_ptr<const lumice::presenter::SphereData> sphere_override;
 };
 InspectorProbe g_inspector;
@@ -25,7 +26,24 @@ void DrawInspectorProbe(ImGuiTestContext*) {
   ImGui::SetNextWindowSize(g_inspector.size, ImGuiCond_Always);
   ImGui::Begin("Inspector test", nullptr, ImGuiWindowFlags_NoSavedSettings);
   auto& runtime = *g_inspector.runtime;
-  if (g_inspector.sphere_override) {
+  if (g_inspector.synthetic_crystal) {
+    auto data = runtime.Snapshot();
+    if (data.selected.profile) {
+      auto& p = *data.selected.profile;
+      p.context_valid = p.main.valid = true;
+      for (auto& interface : p.main.interfaces) {
+        interface.factor = 0.25;
+        interface.reached = interface.factor_available = 1;
+      }
+    }
+    const views::InspectorFrame frame{ runtime.Model(),   runtime.Input(),  data,
+                                       runtime.Display(), runtime.Status(), runtime.Busy() };
+    views::InspectorEdits edits;
+    views::DrawInspectorCrystal(frame, runtime.crystal_press, edits);
+    for (const auto& edit : edits) {
+      runtime.Apply(edit);
+    }
+  } else if (g_inspector.sphere_override) {
     auto data = runtime.Snapshot();
     data.sphere = g_inspector.sphere_override;
     const views::InspectorFrame frame{ runtime.Model(),   runtime.Input(),  data,
@@ -201,6 +219,41 @@ std::vector<ImVec2> MeshInk(ImGuiTestContext* ctx) {
   }
   return result;
 }
+// The three-color fixture has one straight segment per role. Its vertex cloud's
+// principal axis recovers stroke width independently of the view's energy mapping.
+double RayStrokeWidth(ImGuiTestContext* ctx, ImU32 color) {
+  const auto canvas = ctx->ItemInfo("**/crystal_orbit");
+  std::vector<ImVec2> points;
+  ImVec2 center{};
+  for (const auto& v : canvas.Window->DrawList->VtxBuffer) {
+    if (v.col == color && canvas.RectFull.Contains(v.pos)) {
+      points.push_back(v.pos);
+      center.x += v.pos.x;
+      center.y += v.pos.y;
+    }
+  }
+  if (points.empty()) {
+    return 0;
+  }
+  center.x /= points.size();
+  center.y /= points.size();
+  double xx = 0, yy = 0, xy = 0;
+  for (const auto p : points) {
+    const double x = p.x - center.x, y = p.y - center.y;
+    xx += x * x;
+    yy += y * y;
+    xy += x * y;
+  }
+  const double angle = std::atan2(2 * xy, xx - yy) / 2;
+  double lo = 1e10, hi = -lo;
+  for (const auto p : points) {
+    const double distance = -std::sin(angle) * (p.x - center.x) + std::cos(angle) * (p.y - center.y);
+    lo = std::min(lo, distance);
+    hi = std::max(hi, distance);
+  }
+  return hi - lo;
+}
+
 bool SameInk(const std::vector<ImVec2>& a, const std::vector<ImVec2>& b) {
   if (a.empty() || a.size() != b.size()) {
     return false;
@@ -267,7 +320,8 @@ int SphereInk(ImGuiTestContext* ctx, ImU32 color) {
   return count;
 }
 void ToggleSphereOverlay(ImGuiTestContext* ctx, const char* key) {
-  ctx->ItemClick("**/Overlays");
+  const auto canvas = ctx->ItemInfo("**/sphere_orbit");
+  ctx->ItemClick(ImHashStr("Overlays", 0, canvas.Window->ID));
   ctx->SetRef("//$FOCUSED");
   ctx->ItemClick((std::string("###") + key).c_str());
   ctx->KeyPress(ImGuiKey_Escape);
@@ -380,8 +434,10 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(ctx->ItemExists("**/crystal_orbit"));
     IM_CHECK(VerticalLegend(ctx));
     const auto crystal_canvas = ctx->ItemInfo("**/crystal_orbit");
-    const auto zoom_button = ctx->ItemInfo("**/crystal_zoom/in/###command");
-    IM_CHECK(zoom_button.RectFull.Max.y < crystal_canvas.RectFull.Min.y);
+    const auto reset_button = ctx->ItemInfo("**/crystal_reset/reset/###command");
+    IM_CHECK(reset_button.RectFull.Max.y < crystal_canvas.RectFull.Min.y);
+    IM_CHECK(!ctx->ItemExists("**/crystal_zoom/in/###command"));
+    IM_CHECK(!ctx->ItemExists("**/crystal_zoom/out/###command"));
     IM_CHECK(crystal_canvas.RectFull.Max.y > crystal_canvas.Window->InnerRect.Max.y - gui::UiPx(16));
     const auto rear = ImGui::GetColorU32(ImGuiCol_TextDisabled, 0.55f);
     IM_CHECK(std::any_of(
@@ -529,13 +585,25 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     scrubbed = *runtime.Model().Selection().arc;
     revision = runtime.Revision();
 
-    const auto stand_off = runtime.Display().camera_zoom;
-    ctx->ItemClick("**/crystal_zoom/in/###command");
-    ctx->Yield(2);
-    IM_CHECK(runtime.Display().camera_zoom < stand_off);  // pinhole stand-off decreases when zooming in
-    ctx->ItemClick("**/crystal_zoom/out/###command");
-    ctx->Yield(2);
-    IM_CHECK(std::abs(runtime.Display().camera_zoom - stand_off) < 1e-12);
+    IM_CHECK(!runtime.Display().crystal_face_labels);
+    IM_CHECK(runtime.Display().crystal_energy);
+    auto overlay = [&](const char* key) {
+      const auto canvas = ctx->ItemInfo("**/crystal_orbit");
+      ctx->ItemClick(ImHashStr("Overlays", 0, canvas.Window->ID));
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick((std::string("###") + key).c_str());
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->SetRef("Inspector test");
+      ctx->Yield(2);
+    };
+    overlay("faces");
+    IM_CHECK(runtime.Display().crystal_face_labels);
+    IM_CHECK(runtime.Display().crystal_energy);
+    overlay("energy");
+    IM_CHECK(!runtime.Display().crystal_energy);
+    IM_CHECK(runtime.Display().crystal_face_labels);
+    overlay("faces");
+    overlay("energy");
     IM_CHECK_EQ(runtime.Revision(), revision);
 
     // Camera is T-session; all four drag directions follow the visible near
@@ -611,6 +679,16 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->MouseWheelY(1);
     ctx->Yield(2);
     IM_CHECK(runtime.Display().camera_zoom != 1);
+    ctx->ItemClick("**/crystal_reset/reset/###command");
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Display().camera_yaw, 0.45);
+    IM_CHECK_EQ(runtime.Display().camera_pitch, -0.35);
+    IM_CHECK_EQ(runtime.Display().camera_zoom, 1);
+    IM_CHECK_EQ(runtime.Display().sphere_zoom, unchanged.sphere_zoom);
+    IM_CHECK(!runtime.Display().crystal_face_labels);
+    IM_CHECK(runtime.Display().crystal_energy);
+    drag_crystal(ImVec2(25, 30));
+    ctx->MouseMoveToPos(crystal.RectFull.GetCenter());
     ctx->MouseDoubleClick(0);
     ctx->Yield(2);
     IM_CHECK_EQ(runtime.Display().camera_yaw, 0.45);
@@ -626,7 +704,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(!ctx->ItemExists("**/sky_pick"));
     IM_CHECK(CaptureInspector(ctx, "inspector_wide_sphere.png"));
     IM_CHECK(!ctx->ItemExists("**/fiber_query/expand/###command"));
-    ctx->ItemClick("**/profile_source/fiber/###command");
+    ctx->ItemClick("**/profile_context/fiber/###command");
     IM_CHECK(WaitInspector(ctx));
     ctx->Yield(2);
     IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
@@ -658,9 +736,79 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Model().Selection().arc->curve, fiber_selection->curve);
     IM_CHECK(FiberHasProfileSegments(ctx));
     IM_CHECK(CaptureInspector(ctx, "inspector_fiber.png"));
+    const auto source = runtime.Snapshot().point.traces.members.front().source;
+    ctx->ItemClick("**/profile_context/arc/###command");
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kArc);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->curve, scrubbed.curve);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
+    ctx->ItemClick("**/profile_context/fiber/###command");
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK(FiberHasProfileSegments(ctx));
+    IM_CHECK(runtime.Snapshot().point.traces.members.front().source == source);
+    // A 3D Random path has no forward Arc and needs no synthetic return target.
+    runtime.Open(fixture::InspectorPrism(true));
+    IM_CHECK(WaitInspector(ctx));
+    auto sky_point = views::ModeEdit(Kind::kSkyPoint, 0);
+    sky_point.vector = { 0, 1, 0 };
+    runtime.Apply(sky_point);
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
+    IM_CHECK(runtime.Snapshot().fiber_sky == std::make_optional(sky_point.vector));
+    IM_CHECK(!ctx->ItemExists("**/profile_context/arc/###command"));
+    IM_CHECK(CaptureInspector(ctx, "inspector_standalone_fiber.png"));
     // No background work or Inspector window is leaked into the next case.
     g_inspector.runtime.reset();
     ctx->Yield(2);
+  };
+
+  test = IM_REGISTER_TEST(engine, "path_inspector", "crystal_energy_overlay_encodes_cumulative_transmission");
+  test->GuiFunc = DrawInspectorProbe;
+  test->TestFunc = [](ImGuiTestContext* ctx) {
+    StartInspector(ctx);
+    struct Cleanup {
+      ~Cleanup() { g_inspector = {}; }
+    } cleanup;
+    IM_CHECK(WaitInspector(ctx));
+    auto& runtime = *g_inspector.runtime;
+    IM_CHECK(runtime.Snapshot().selected.profile.has_value());
+    IM_CHECK_EQ(runtime.Snapshot().selected.expansion->ray.contact_count, 2);
+    auto zoom_out = views::ModeEdit(Kind::kZoom, 0);
+    zoom_out.vector[0] = 2;
+    runtime.Apply(zoom_out);  // Fit both extended rays inside the single-pane measurement canvas.
+    g_inspector.synthetic_crystal = true;
+    ctx->Yield(3);
+    const auto revision = runtime.Revision();
+    const auto entry = gui::viz::kCrystalEntry, internal = gui::viz::kCrystalInternal, exit = gui::viz::kCrystalExit;
+    const double incident_width = RayStrokeWidth(ctx, entry);
+    const double internal_width = RayStrokeWidth(ctx, internal);
+    const double exit_width = RayStrokeWidth(ctx, exit);
+    ctx->LogInfo("Energy widths: incident=%g internal=%g exit=%g", incident_width, internal_width, exit_width);
+    IM_CHECK(incident_width > internal_width);
+    IM_CHECK(internal_width > exit_width);
+    IM_CHECK(exit_width > 0);
+    IM_CHECK(CaptureInspector(ctx, "inspector_energy_encoding.png"));
+    auto toggle = [&](const char* key) {
+      ctx->ItemClick("Overlays");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick((std::string("###") + key).c_str());
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->SetRef("Inspector test");
+      ctx->Yield(2);
+    };
+    toggle("energy");
+    IM_CHECK(!runtime.Display().crystal_energy);
+    const double uniform = RayStrokeWidth(ctx, entry);
+    IM_CHECK(uniform > 0);
+    IM_CHECK(std::abs(RayStrokeWidth(ctx, internal) - uniform) < 0.01);
+    IM_CHECK(std::abs(RayStrokeWidth(ctx, exit) - uniform) < 0.01);
+    toggle("faces");
+    IM_CHECK(runtime.Display().crystal_face_labels);
+    IM_CHECK(CaptureInspector(ctx, "inspector_face_tags.png"));
+    IM_CHECK_EQ(runtime.Revision(), revision);
   };
 
   test = IM_REGISTER_TEST(engine, "path_inspector", "sphere_orbit_native_cursor_layers_and_front_back_ink");
@@ -730,6 +878,14 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     ctx->MouseWheelY(1);
     ctx->Yield(2);
+    ctx->ItemClick("**/sphere_reset/reset/###command");
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Display().sphere_yaw, 0);
+    IM_CHECK_EQ(runtime.Display().sphere_pitch, 0);
+    IM_CHECK_EQ(runtime.Display().sphere_zoom, 1);
+    IM_CHECK(runtime.Display().camera_zoom < crystal.camera_zoom);
+    drag(ImVec2(25, 20));
+    ctx->MouseMoveToPos(reset_position);
     ctx->MouseDoubleClick(0);
     ctx->Yield(2);
     IM_CHECK_EQ(runtime.Display().sphere_yaw, 0);
