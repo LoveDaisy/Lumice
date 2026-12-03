@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "analytic/caustic_continuation.hpp"
+#include "analytic/caustic_internal.hpp"
 #include "analytic/entry_measure.hpp"
 #include "analytic/euler_pose.hpp"
 #include "analytic/fiber_continuation.hpp"
@@ -784,9 +785,6 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
   for (const auto& curve : result.curves) {
     EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
     for (const auto& segment : curve.segments) {
-      if (!segment.corridor_open) {
-        continue;
-      }
       for (int j = segment.start_idx + 1; j < segment.end_idx; ++j) {
         const auto& a = curve.nodes[static_cast<size_t>(j - 1)];
         const auto& b = curve.nodes[static_cast<size_t>(j)];
@@ -816,6 +814,9 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         const double df0 = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
         const double df1 = AngleDiffDeg(c.param[2] * kRadToDeg, b.param[2] * kRadToDeg) * kDegToRad;
         max_fiber_bend = std::max(max_fiber_bend, std::fabs(std::atan(df1 / dt1) - std::atan(df0 / dt0)));
+        if (!segment.corridor_open) {
+          continue;
+        }
         const double sa[3] = { -a.u[0], -a.u[1], -a.u[2] };
         const double sb[3] = { -b.u[0], -b.u[1], -b.u[2] };
         const double sc[3] = { -c.u[0], -c.u[1], -c.u[2] };
@@ -862,6 +863,63 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
     }
   }
   EXPECT_GT(covered_poses, 100);
+}
+
+TEST(CausticContinuation, WidePeriodicFiberSectionIsContinuousAndIdempotent) {
+  const PoseAxis circle = PoseAxis::FreeRad(0.0, 2.0 * kPi, true);
+  const auto select = [&](double prev, double mid, double width) {
+    return caustic_detail::SelectConnectedFiberSection(prev, mid - 0.5 * width, mid + 0.5 * width, circle);
+  };
+  double f = 0.0;
+  constexpr int kSteps = 256;
+  // A moving 3pi/2 interval crosses the reference antipode without an angular-lift switch.
+  for (int i = 0; i <= kSteps; ++i) {
+    const double t = 2.0 * kPi * i / kSteps;
+    const double next = select(f, t, 1.5 * kPi);
+    EXPECT_LE(std::fabs(next - f), 2.0 * kPi / kSteps + 1e-12);
+    EXPECT_DOUBLE_EQ(select(next, t, 1.5 * kPi), next);
+    f = next;
+  }
+  // Use the one-period return as the new seed, as the tracer does before publishing a loop.
+  const double seed = caustic_detail::DeltaAxis(f, 0.0, circle);
+  f = seed;
+  for (int i = 0; i <= kSteps; ++i) {
+    f = select(f, 2.0 * kPi * i / kSteps, 1.5 * kPi);
+  }
+  EXPECT_NEAR(caustic_detail::DeltaAxis(f, seed, circle), 0.0, 1e-12);
+  // No movement as an almost-full component opens into a whole circle, nor on reselection.
+  EXPECT_NEAR(select(0.1, 0.3, 2.0 * kPi - 1e-8), 0.1, 1e-12);
+  EXPECT_NEAR(select(0.1, 0.3, 2.0 * kPi), 0.1, 1e-12);
+}
+
+TEST(CausticContinuation, CollapsedFullRollCircleKeepsCanonicalReference) {
+  const PrismFixture f;
+  const int faces[] = { 2 };
+  int slot;
+  f.Resolve(faces, 1, &slot);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  Corridor corridor(f.normals, f.polygons, &slot, 1);
+  const auto check = [&](bool periodic) {
+    PoseManifold manifold = PoseManifold::Column();
+    manifold.axes[0] = PoseAxis::FreeDeg(120.0, 240.0, false);
+    manifold.axes[2] = PoseAxis::FreeDeg(-180.0, 180.0, periodic);
+    const auto result = TraceCausticLocus(f.normals, &slot, 1, 1.31, sun, manifold, &corridor);
+    ASSERT_EQ(result.curves.size(), 1u);
+    const auto& curve = result.curves.front();
+    ASSERT_GT(curve.nodes.size(), 40u);
+    EXPECT_FALSE(result.coverage.budget_truncated);
+    EXPECT_NEAR(curve.nodes.front().param[0], 120.0 * kDegToRad, 1e-10);
+    EXPECT_NEAR(curve.nodes.back().param[0], 240.0 * kDegToRad, 1e-10);
+    const double reference = curve.nodes.front().param[2];
+    for (const auto& node : curve.nodes) {
+      EXPECT_NEAR(AngleDiffDeg(node.param[2] * kRadToDeg, reference * kRadToDeg), 0.0, 1e-7);
+      EXPECT_NEAR(node.param[1], 0.5 * kPi, 1e-14);
+    }
+  };
+  for (bool periodic : { false, true }) {
+    check(periodic);
+  }
 }
 
 // 6. Internal TIR Onset & Finite Corridor Cutoff without Prematurely Terminating Continuation

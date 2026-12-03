@@ -7,6 +7,18 @@
 #include "analytic/so3.hpp"
 
 namespace lumice::analytic {
+namespace caustic_detail {
+
+double SelectConnectedFiberSection(double previous, double lo, double hi, const PoseAxis& axis) {
+  const double mid = 0.5 * (lo + hi);
+  // Use the midpoint until the component exceeds a semicircle. Then continuously widen
+  // a central window: projection leaves a full circle's previous representative unchanged,
+  // without choosing angular lifts at the reference's antipode. Projection is idempotent.
+  const double allowance = axis.periodic ? std::min(0.5 * (hi - lo), std::max(0.0, hi - lo - 0.5 * axis.Span())) : 0.0;
+  return std::clamp(previous, mid - allowance, mid + allowance);
+}
+
+}  // namespace caustic_detail
 namespace {
 
 using caustic_detail::AppendEventsWithinArclength;
@@ -127,19 +139,6 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
                             corridor, eval_corridor);
   };
 
-  double section_reference = 0.0;
-  auto interval_center = [&](double lo, double hi) {
-    const double mid = 0.5 * (lo + hi);
-    if (!fax.periodic || hi - lo <= 0.5 * f_span) {
-      return mid;
-    }
-    // A circle has no distinguished midpoint. Fade to a branch-fixed reference as the last
-    // wall disappears, instead of jumping to/from the antipode of a newly appearing wall.
-    const double ref = std::clamp(mid + DeltaAxis(section_reference, mid, fax), lo, hi);
-    const double weight = std::clamp(2.0 * (1.0 - (hi - lo) / f_span), 0.0, 1.0);
-    return ref + weight * (mid - ref);
-  };
-
   auto find_local_fiber = [&](double t_curr, double f_curr, double t_next, double* f_next_out, Eval1D* e_next_out,
                               int* fail_idx_out) -> bool {
     Eval1D anchor = eval_at(t_next, f_curr, false);
@@ -191,17 +190,13 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       }
       return inside;
     };
-    double lo = wall(-1);
-    double hi = wall(+1);
+    const double lo = wall(-1);
+    const double hi = wall(+1);
     if (CheckStop(stop)) {
       return false;
     }
     const bool full_circle = fax.periodic && hi - lo >= 2.0 * f_span - 1e-9;
-    if (full_circle) {
-      lo = f_anchor - 0.5 * f_span;
-      hi = f_anchor + 0.5 * f_span;
-    }
-    double selected = interval_center(lo, hi);
+    double selected = caustic_detail::SelectConnectedFiberSection(f_curr, lo, hi, fax);
     if (track_corridor) {
       Eval1D open_anchor = eval_at(t_next, f_anchor, true);
       double open_f = f_anchor;
@@ -216,7 +211,9 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
           *score = e.valid ? e.corridor_margin : -1e100;
           return ProbeStatus::kValue;
         };
-        GoldenSectionProbe(lo, hi, true, params.bisection_iters, probe, &open_f);
+        const double peak_lo = full_circle ? f_curr - 0.5 * f_span : lo;
+        const double peak_hi = full_circle ? f_curr + 0.5 * f_span : hi;
+        GoldenSectionProbe(peak_lo, peak_hi, true, params.bisection_iters, probe, &open_f);
         open_anchor = eval_at(t_next, open_f, true);
       }
       selected = open_f;
@@ -224,7 +221,7 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         auto open_wall = [&](int side) {
           double inside = open_f;
           Eval1D inside_eval = open_anchor;
-          const double limit = side < 0 ? lo : hi;
+          const double limit = full_circle ? open_f + side * f_span : (side < 0 ? lo : hi);
           while (side * (limit - inside) > 1e-12 && !CheckStop(stop)) {
             double outside = inside + side * std::min(df, std::fabs(limit - inside));
             const Eval1D e = eval_at(t_next, outside, true);
@@ -259,7 +256,7 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         };
         const double open_lo = open_wall(-1);
         const double open_hi = open_wall(+1);
-        selected = interval_center(open_lo, open_hi);
+        selected = caustic_detail::SelectConnectedFiberSection(f_curr, open_lo, open_hi, fax);
       }
     }
     const Eval1D chosen = eval_at(t_next, selected, track_corridor);
@@ -287,7 +284,7 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     return nd;
   };
 
-  auto trace_half = [&](double t_seed, double f_seed, int dir_sign, bool allow_closure) -> HalfBranch2D {
+  auto trace_half = [&](double t_seed, double f_seed, int dir_sign, bool* completed_lap) -> HalfBranch2D {
     HalfBranch2D half;
     const double sgn = static_cast<double>(dir_sign);
     const double t_limit = vax.periodic ? (t_seed + sgn * v_span) : ((dir_sign > 0) ? vax.max_val : vax.min_val);
@@ -555,7 +552,8 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       CurveEvent ev;
       CopyNodeToEvent(half.nodes.back(), CurveEventKind::kDomainBoundary, vary_ax, &ev);
       half.events.push_back(ev);
-    } else if (allow_closure) {
+    } else if (completed_lap != nullptr) {
+      *completed_lap = true;
       // Returning to the canonical section closes the pose loop itself. Never hide a
       // section mismatch by appending an artificial constant-sky traversal along the fiber.
       half.closed = std::fabs(DeltaAxis(f_seed, f_curr, fax)) <= 1e-9;
@@ -603,16 +601,29 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
 
     // Both halves must start on the same section, rather than relaxing independently from
     // an arbitrary discovery-grid roll and leaving a kink at the stitch.
-    section_reference = f_seed;
     Eval1D seed_eval;
     int seed_fail = -1;
     if (!find_local_fiber(t_seed, f_seed, t_seed, &f_seed, &seed_eval, &seed_fail)) {
+      if (CheckStop(stop)) {
+        out.stop_requested = true;
+        out.coverage.budget_truncated = true;
+        break;
+      }
       continue;
     }
-    const HalfBranch2D forward = trace_half(t_seed, f_seed, +1, true);
+    bool completed_lap = false;
+    HalfBranch2D forward = trace_half(t_seed, f_seed, +1, &completed_lap);
+    if (completed_lap && !forward.closed && !forward.nodes.empty()) {
+      // Central-window projection can transport a wide component's representative over a
+      // period. Its one-lap return value supplies a consistent starting section; retrace it
+      // instead of inserting a fiber-only closure chord or overlapping full traversals.
+      f_seed = forward.nodes.back().param[fiber_ax];
+      completed_lap = false;
+      forward = trace_half(t_seed, f_seed, +1, &completed_lap);
+    }
     HalfBranch2D backward;
     if (!forward.closed && !forward.stop_requested) {
-      backward = trace_half(t_seed, f_seed, -1, false);
+      backward = trace_half(t_seed, f_seed, -1, nullptr);
     }
     out.stop_requested = out.stop_requested || forward.stop_requested || backward.stop_requested;
     PoseCurve c = StitchHalfBranches(forward, backward, PoseCurveKind::kCollapsed2D, grid_n, params.speed_tol, 0);

@@ -78,6 +78,10 @@ inline double DeltaAxis(double a, double b, const PoseAxis& ax) {
   return d;
 }
 
+// Continuous, idempotent selection inside a connected unwrapped fiber interval. Narrow
+// components use their midpoint; a nearly full circle leaves room to keep the previous pose.
+double SelectConnectedFiberSection(double previous, double lo, double hi, const PoseAxis& axis);
+
 inline bool InAxisBounds(double v, const PoseAxis& ax, double eps = 0.0) {
   return ax.periodic || (v >= ax.min_val - eps && v <= ax.max_val + eps);
 }
