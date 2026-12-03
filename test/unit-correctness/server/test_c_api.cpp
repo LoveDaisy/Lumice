@@ -2102,6 +2102,39 @@ TEST(ExpandRaypathClassApi, LowitzAxisPhysicalPBDExpandsToTheFourMemberClass) {
   EXPECT_EQ(n, 6);
 }
 
+TEST(GroupRaypathSkyMembersApi, NamesOnlySuppliedMembersAndRejectsInvalidInputWithoutWriting) {
+  const float regular[6]{ 1, 1, 1, 1, 1, 1 };
+  auto c = SymmetryProbeCrystal(0, regular, 0);
+  c.zenith = { LUMICE_DIST_GAUSS, 90, 1 };
+  c.roll = { LUMICE_DIST_GAUSS, 0, 1 };
+  const int row[]{ 8, 2, 4, 2, 8, 1, 4, 1 };
+  int out[4]{ -1, -1, -1, -1 };
+  ASSERT_EQ(LUMICE_GroupRaypathSkyMembers(&c, row, 2, 4, out), LUMICE_OK);
+  EXPECT_EQ((std::vector<int>(out, out + 4)), (std::vector<int>{ 3, 1, 1, 3 }));
+  // Clamping does not invent the missing lexicographic representative 4-1.
+  ASSERT_EQ(LUMICE_GroupRaypathSkyMembers(&c, row, 2, 3, out), LUMICE_OK);
+  EXPECT_EQ((std::vector<int>(out, out + 3)), (std::vector<int>{ 0, 1, 1 }));
+  const int duplicate[]{ 8, 2, 8, 2 };
+  ASSERT_EQ(LUMICE_GroupRaypathSkyMembers(&c, duplicate, 2, 2, out), LUMICE_OK);
+  EXPECT_EQ(out[0], 0);
+  EXPECT_EQ(out[1], 0);
+  std::fill_n(out, 4, -1);
+  EXPECT_EQ(LUMICE_GroupRaypathSkyMembers(nullptr, row, 2, 4, out), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_GroupRaypathSkyMembers(&c, nullptr, 2, 4, out), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_GroupRaypathSkyMembers(&c, row, 2, 4, nullptr), LUMICE_ERR_NULL_ARG);
+  for (int count : { 0, -1, LUMICE_MAX_RAYPATH_CLASS_MEMBERS + 1 }) {
+    EXPECT_EQ(LUMICE_GroupRaypathSkyMembers(&c, row, 2, count, out), LUMICE_ERR_INVALID_VALUE);
+  }
+  for (int count : { 0, -1, LUMICE_MAX_RAYPATH_SEGMENT_LEN + 1 }) {
+    EXPECT_EQ(LUMICE_GroupRaypathSkyMembers(&c, row, count, 4, out), LUMICE_ERR_INVALID_VALUE);
+  }
+  const int illegal[]{ 4, 1, 9, 1 };
+  EXPECT_EQ(LUMICE_GroupRaypathSkyMembers(&c, illegal, 2, 2, out), LUMICE_ERR_INVALID_VALUE);
+  c.type = 7;
+  EXPECT_EQ(LUMICE_GroupRaypathSkyMembers(&c, row, 2, 4, out), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ((std::vector<int>(out, out + 4)), (std::vector<int>{ -1, -1, -1, -1 }));
+}
+
 TEST(GetCrystalSymmetryApi, RejectsNullAndUnknownType) {
   const float regular[6]{ 1, 1, 1, 1, 1, 1 };
   auto c = SymmetryProbeCrystal(0, regular, 0.0f);

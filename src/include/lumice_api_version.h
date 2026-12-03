@@ -624,6 +624,9 @@
 // optional control, and a frozen sky-brightness map. Existing layouts are unchanged.
 // BREAKING (v4.70): retired lumice_raypath.h and all of its legacy path-query symbols
 // are removed. The forward-MC raypath analysis and Analyze v2 capability are unchanged.
-#define LUMICE_API_VERSION 470
+// ADDED (v4.71): LUMICE_GroupRaypathSkyMembers in lumice_editor.h groups a supplied literal
+// row by the engine's exact retained proper rotations, with representative indices for conserved
+// multiplicity. Legacy P/B/D gates, existing symbols and layouts are unchanged.
+#define LUMICE_API_VERSION 471
 
 #endif  // LUMICE_API_VERSION_H_

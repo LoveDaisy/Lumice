@@ -10,10 +10,6 @@
 #include <sstream>
 #include <utility>
 
-#include "config/crystal_config.hpp"
-#include "core/crystal.hpp"
-#include "server/c_api_scene_internal.hpp"
-
 namespace lumice {
 namespace presenter {
 namespace {
@@ -229,50 +225,23 @@ LUMICE_ErrorCode ExpandSkyDistinctMembers(const LUMICE_CrystalParam& crystal, co
   if (error != LUMICE_OK) {
     return error;
   }
-  CrystalConfig config;
-  try {
-    // Exactly the C API's wire-to-ensemble codec, including sync groups and
-    // zenith-to-latitude conversion; no second set of retention predicates.
-    config = CrystalToJson(crystal, 0).get<CrystalConfig>();
-  } catch (...) {
-    return LUMICE_ERR_INVALID_CONFIG;
-  }
-  const auto shape = std::visit([](const auto& param) { return DeriveGeometricSymmetry(param); }, config.param_);
-  auto elements = DeriveRetainedElements(shape, config.axis_);
-  elements.erase(
-      std::remove_if(elements.begin(), elements.end(),
-                     [&](const CrystalElement& e) {
-                       if (!e.IsProper()) {
-                         return true;
-                       }
-                       // The engine's shape gate permits small scalar roundoff. A sky-map
-                       // quotient requires exact captured parameters, not approximate symmetry.
-                       const auto same = [](const auto& a, const auto& b) {
-                         return a.type == b.type && a.center == b.center && a.spread == b.spread;
-                       };
-                       for (int i = 0; i < 6; ++i) {
-                         if (!same(crystal.face_distance[i], crystal.face_distance[e.ApplyToFace(3 + i) - 3])) {
-                           return true;
-                         }
-                       }
-                       return crystal.type == 1 && e.ApplyToFace(1) == 2 &&
-                              (!same(crystal.upper_h, crystal.lower_h) ||
-                               crystal.upper_wedge_angle != crystal.lower_wedge_angle);
-                     }),
-      elements.end());
-  // P_k and H_a compensate by R*g^T, so world rays AND pose weights
-  // coincide. Improper B/D elements reflect the sky and never justify a merge.
-  std::vector<std::vector<IdType>> row;
+  std::vector<int> flattened;
   for (const auto& word : raw) {
-    row.emplace_back(word.begin(), word.end());
+    flattened.insert(flattened.end(), word.begin(), word.end());
   }
-  std::map<std::vector<IdType>, int> counts;
-  for (const auto& word : row) {
-    ++counts[ReduceRaypathByPeriod(word, elements, kHexagonalFnPeriod, row)];
+  std::vector<int> representatives(raw.size());
+  const auto group_error = LUMICE_GroupRaypathSkyMembers(&crystal, flattened.data(), static_cast<int>(faces.size()),
+                                                         static_cast<int>(raw.size()), representatives.data());
+  if (group_error != LUMICE_OK) {
+    return group_error;
+  }
+  std::map<std::vector<int>, int> counts;
+  for (int index : representatives) {
+    ++counts[raw[index]];
   }
   std::vector<SkyDistinctMember> next;
   for (const auto& entry : counts) {
-    next.push_back({ { entry.first.begin(), entry.first.end() }, entry.second });
+    next.push_back({ entry.first, entry.second });
   }
   members = std::move(next);
   return LUMICE_OK;

@@ -281,6 +281,21 @@ LUMICE_API LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam*
                                                       int face_count, int symmetry, int semantics, int* out_faces,
                                                       int* out_member_count);
 
+// Groups a caller-supplied row of literal paths by exact retained proper crystal rotations
+// (identity sky action), NOT the legacy approximate P/B/D gates. Only rotations preserving both
+// the captured shape scalars exactly and the pose density may merge members; improper sky mirrors
+// never do. Uses the engine's retained-element algebra, clamped to this row: no new paths are added.
+// `member_faces` holds member_count sequences of face_count ints, back to back (e.g. the output of
+// LUMICE_ExpandRaypathClass). Writes member_count representative indices into `out_representatives`:
+// each points to the lexicographically smallest path in its group, first occurrence on duplicates.
+// Count occurrences per representative to obtain multiplicity; their sum is member_count.
+// All pointers must be non-NULL. Unknown crystal type, illegal faces, face_count outside
+// 1..LUMICE_MAX_RAYPATH_SEGMENT_LEN or member_count outside 1..LUMICE_MAX_RAYPATH_CLASS_MEMBERS
+// return LUMICE_ERR_INVALID_VALUE; unusable crystal parameters return LUMICE_ERR_INVALID_CONFIG.
+// Outputs are unchanged on error. Inputs are borrowed only during the call; no handles are created.
+LUMICE_API LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces,
+                                                          int face_count, int member_count, int* out_representatives);
+
 // =============== Raypath Validation ===============
 // Validation state for raypath text input (GUI border color + OK gate).
 typedef enum LUMICE_RaypathValidationState_ {

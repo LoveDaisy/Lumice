@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 470        // ABI version, encoded major*100 + minor (v4.70)
+#define LUMICE_API_VERSION 471        // ABI version, encoded major*100 + minor (v4.71)
+// v4.71 adds GroupRaypathSkyMembers: exact proper-rotation grouping of a supplied literal row.
 // v4.70 removes the retired lumice_raypath.h capability and its symbols (breaking).
 // v4.69 adds AnalyzeBandSum / AnalyzeGetBandMap: deterministic literal-path sky brightness,
 // with distinct pinned-law and cancellation outcomes instead of a fabricated raster.
@@ -71,6 +72,24 @@ It is bumped when the public symbol set grows or shrinks and on every BREAKING s
 compile-cache entry of every TU in the includer's closure, so keeping the define out of
 `lumice_base.h`'s wide closure makes a bump recompile only the files that textually use the
 macro. Include `lumice_api_version.h` directly wherever you reference `LUMICE_API_VERSION`.
+
+### Exact sky-member grouping (v4.71)
+
+`lumice_editor.h` adds one pure query, `LUMICE_GroupRaypathSkyMembers(crystal, member_faces,
+face_count, member_count, out_representatives)`. Supply a row of literal paths as contiguous,
+equal-length face sequences (typically from `LUMICE_ExpandRaypathClass` with physical semantics).
+For each member, the output is the index of its group's lexicographically smallest supplied path;
+duplicate paths use their first occurrence. Count occurrences of each representative to obtain
+conserved integer multiplicities. The row has 1–24 members, each with 1–64 legal faces.
+
+Grouping uses the engine's existing exact retained-element algebra, restricted to **proper**
+rotations preserving pose density and exact captured shape scalars. Improper sky mirrors never
+justify a merge; no intermediate path outside the supplied row participates. This is not the
+legacy P/B/D gates, whose intentional approximation clauses are unchanged. Inputs are borrowed
+only during the call, outputs are caller-owned, and no handles are created. Null pointers return
+`LUMICE_ERR_NULL_ARG`; invalid counts, crystal type or faces return `LUMICE_ERR_INVALID_VALUE`;
+unusable crystal parameters return `LUMICE_ERR_INVALID_CONFIG`. Outputs stay unchanged on error.
+Existing symbols, struct layouts and expansion semantics are unchanged.
 
 ### Analyze v2 literal-path queries
 
