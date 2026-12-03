@@ -266,6 +266,14 @@ int SphereInk(ImGuiTestContext* ctx, ImU32 color) {
   }
   return count;
 }
+void ToggleSphereOverlay(ImGuiTestContext* ctx, const char* key) {
+  ctx->ItemClick("**/Overlays");
+  ctx->SetRef("//$FOCUSED");
+  ctx->ItemClick((std::string("###") + key).c_str());
+  ctx->KeyPress(ImGuiKey_Escape);
+  ctx->SetRef("Inspector test");
+  ctx->Yield(2);
+}
 bool SphereCursor(ImGuiTestContext* ctx, ImVec2 center) {
   const auto sphere = ctx->ItemInfo("**/sphere_orbit");
   const auto& draw = *sphere.Window->DrawList;
@@ -300,6 +308,21 @@ bool SphereCursor(ImGuiTestContext* ctx, ImVec2 center) {
   return true;
 }
 
+bool VerticalLegend(ImGuiTestContext* ctx) {
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  const char* keys[]{ "rho", "area", "transmission", "geometry", "rgb_tp" };
+  float bottom = 0;
+  for (const auto* key : keys) {
+    const auto path = std::string("**/factors/") + key + "/" + key + "/###command";
+    const auto chip = ctx->ItemInfo(path.c_str());
+    if (!chip.Window || chip.RectFull.Min.x <= plot.RectFull.Max.x || chip.RectFull.Min.y < bottom ||
+        !chip.Window->ClipRect.Contains(chip.RectFull)) {
+      return false;
+    }
+    bottom = chip.RectFull.Max.y;
+  }
+  return true;
+}
 bool ScrubSized(ImGuiTestContext* ctx, ImVec2 size, float from, float to) {
   auto& runtime = *g_inspector.runtime;
   const auto previous = runtime.Model().Selection().arc;
@@ -313,8 +336,8 @@ bool ScrubSized(ImGuiTestContext* ctx, ImVec2 size, float from, float to) {
   ctx->LogInfo("Inspector %.0fx%.0f: plot %.0fx%.0f; fully visible=%d", size.x, size.y, plot.RectFull.GetWidth(),
                plot.RectFull.GetHeight(), plot.Window && plot.Window->ClipRect.Contains(plot.RectFull));
   // A submitted but clipped/sliver-sized item is not an operable profile.
-  if (!plot.Window || plot.RectFull.GetHeight() < gui::UiPx(80) || plot.RectFull.GetWidth() < gui::UiPx(160) ||
-      !plot.Window->ClipRect.Contains(plot.RectFull)) {
+  if (!VerticalLegend(ctx) || !plot.Window || plot.RectFull.GetHeight() < gui::UiPx(80) ||
+      plot.RectFull.GetWidth() < gui::UiPx(160) || !plot.Window->ClipRect.Contains(plot.RectFull)) {
     return false;
   }
   ctx->MouseMoveToPos(ImVec2(plot.RectFull.Min.x + plot.RectFull.GetWidth() * from, plot.RectFull.GetCenter().y));
@@ -355,14 +378,37 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(!ctx->ItemExists("**/sky_pick"));
     IM_CHECK(ctx->ItemExists("**/profile_scrub"));
     IM_CHECK(ctx->ItemExists("**/crystal_orbit"));
+    IM_CHECK(VerticalLegend(ctx));
+    const auto crystal_canvas = ctx->ItemInfo("**/crystal_orbit");
+    const auto zoom_button = ctx->ItemInfo("**/crystal_zoom/in/###command");
+    IM_CHECK(zoom_button.RectFull.Max.y < crystal_canvas.RectFull.Min.y);
+    IM_CHECK(crystal_canvas.RectFull.Max.y > crystal_canvas.Window->InnerRect.Max.y - gui::UiPx(16));
+    const auto rear = ImGui::GetColorU32(ImGuiCol_TextDisabled, 0.55f);
+    IM_CHECK(std::any_of(
+        crystal_canvas.Window->DrawList->VtxBuffer.begin(), crystal_canvas.Window->DrawList->VtxBuffer.end(),
+        [&](const auto& vertex) { return vertex.col == rear && crystal_canvas.RectFull.Contains(vertex.pos); }));
     IM_CHECK(CaptureInspector(ctx, "inspector_wide.png"));
+    {
+      struct RestoreScale {
+        ImGuiTestContext* ctx;
+        float previous = gui::g_ui_scale_multiplier;
+        ~RestoreScale() {
+          gui::SetUiScaleMultiplierImmediate(previous);
+          ctx->Yield(3);
+        }
+      } restore{ ctx };
+      gui::SetUiScaleMultiplierImmediate(1.5f);
+      ctx->Yield(3);
+      IM_CHECK(VerticalLegend(ctx));
+      IM_CHECK(CaptureInspector(ctx, "inspector_scale150.png"));
+    }
     IM_CHECK_EQ(runtime.Input().wavelength_indices.size(), 1u);
     IM_CHECK(ProfileInk(ctx, IM_COL32(51, 140, 237, 255)) > 8);
     IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
     IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
     // A restricted Family1D has no inverse-J geometry payload; no fake curve is drawn.
     IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)), 0);
-    ctx->ItemClick("**/rgb_tp/rgb_tp/###command");
+    ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
     ctx->Yield(2);
     IM_CHECK(ProfileInk(ctx, IM_COL32(235, 98, 99, 255)) > 8);
     IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(120, 170, 255, 255)), 0);
@@ -579,10 +625,22 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Revision(), revision);
     IM_CHECK(!ctx->ItemExists("**/sky_pick"));
     IM_CHECK(CaptureInspector(ctx, "inspector_wide_sphere.png"));
-    ctx->ItemClick("**/fiber_query/expand/###command");
-    IM_CHECK(WaitInspector(ctx));
-    IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
+    IM_CHECK(!ctx->ItemExists("**/fiber_query/expand/###command"));
     ctx->ItemClick("**/profile_source/fiber/###command");
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
+    IM_CHECK(runtime.Snapshot().fiber_sky.has_value());
+    IM_CHECK(FiberHasProfileSegments(ctx));
+    IM_CHECK(CaptureInspector(ctx, "inspector_auto_fiber.png"));
+    // The hot seed remains locked until the user explicitly selects a Fiber branch.
+    const auto& native = runtime.Model().Curves().curves;
+    const auto found = std::find_if(native.begin(), native.end(), [](const auto& curve) {
+      return curve.layer == lumice::presenter::CurveLayer::kFiber && lumice::presenter::InspectorCurveSelectable(curve);
+    });
+    IM_CHECK(found != native.end());
+    runtime.Apply(views::ModeEdit(Kind::kArcNode, static_cast<int>(found - native.begin())));
     IM_CHECK(WaitInspector(ctx));
     ctx->Yield(2);
     const auto fiber_selection = runtime.Model().Selection().arc;
@@ -622,6 +680,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     const auto crystal = runtime.Display();
     const auto canvas = ctx->ItemInfo("**/sphere_orbit");
     IM_CHECK(canvas.Window != nullptr);
+    IM_CHECK(canvas.RectFull.Max.y > canvas.Window->InnerRect.Max.y - gui::UiPx(16));
+    IM_CHECK(ctx->ItemExists("**/Overlays"));
     auto drag = [&](ImVec2 delta) {
       const auto center = canvas.RectFull.GetCenter();
       ctx->MouseMoveToPos(center);
@@ -723,7 +783,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(SphereCursor(ctx, second_pos));
     IM_CHECK(!SphereCursor(ctx, first_pos));
     IM_CHECK(CaptureInspector(ctx, "inspector_sphere_globe.png"));
-    ctx->ItemClick("**/sphere_layers/trajectory/###command");
+    ToggleSphereOverlay(ctx, "trajectory");
     ctx->Yield(2);
     IM_CHECK(!runtime.Display().sphere_trajectory);
     IM_CHECK(!SphereCursor(ctx, second_pos));
@@ -760,19 +820,19 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     const auto orange = views::kComparisonOrange;
     const int with_contours = SphereInk(ctx, gray);
     IM_CHECK(SphereInk(ctx, orange) > 0);
-    ctx->ItemClick("**/sphere_layers/contours/###command");
+    ToggleSphereOverlay(ctx, "contours");
     ctx->Yield(2);
     const int without_contours = SphereInk(ctx, gray);
     IM_CHECK(with_contours > without_contours);
-    ctx->ItemClick("**/sphere_layers/tir/###command");
+    ToggleSphereOverlay(ctx, "tir");
     ctx->Yield(2);
     IM_CHECK_EQ(SphereInk(ctx, orange), 0);
     data = std::make_shared<lumice::presenter::SphereData>(*data);
     data->contours[0].points = back;
     data->kinks[0].arcs[0].points = back;
     g_inspector.sphere_override = data;
-    ctx->ItemClick("**/sphere_layers/contours/###command");
-    ctx->ItemClick("**/sphere_layers/tir/###command");
+    ToggleSphereOverlay(ctx, "contours");
+    ToggleSphereOverlay(ctx, "tir");
     ctx->Yield(2);
     IM_CHECK_EQ(SphereInk(ctx, gray), without_contours);
     IM_CHECK_EQ(SphereInk(ctx, orange), 0);

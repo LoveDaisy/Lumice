@@ -38,6 +38,7 @@ struct InspectorRaster {
 struct InspectorSnapshot {
   std::map<int, presenter::CurveDetails> profiles;
   presenter::PointPayload point;
+  std::optional<std::array<double, 3>> fiber_sky;  // Identity of the completed query, including empty results.
   presenter::NodeDetails selected;
   std::optional<presenter::NodeSelection> detail_selection;
   std::optional<LUMICE_AnalyzeDecomposition> decomposition;
@@ -132,6 +133,7 @@ class AnalyzeRuntime {
     std::string status;
   };
   void SaveCache();
+  void ResetPointDerivedSnapshot();
   void Activate();
   void Request(Work work);
   void Start();
@@ -154,6 +156,9 @@ class AnalyzeRuntime {
   std::string status_ = "No path. Open a literal path to inspect it.";
 };
 
+// The worker preloads the same native curve that the profile view will display.
+int InspectorProfileCurveIndex(const presenter::AnalyzeViewModel& model, InspectorProfile profile,
+                               const std::vector<int>& active_faces);
 std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels();
 
 }  // namespace lumice::gui

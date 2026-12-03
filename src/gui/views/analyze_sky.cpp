@@ -180,6 +180,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       auto edit = ModeEdit(InspectorEdit::Kind::kArcNode, static_cast<int>(hit->curve));
       edit.node = static_cast<int>(hit->node);
       edits.push_back(edit);
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kProfile, static_cast<int>(InspectorProfile::kFiber)));
     } else {
       const int x = static_cast<int>((pick.position.x - rect.min.x) * sx);
       const int y = static_cast<int>((pick.position.y - rect.min.y) * sy);

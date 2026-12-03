@@ -845,7 +845,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
     components::FocusPathInspector();
     g_inspector_focus = false;
   }
-  if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open)) {
+  if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open, ImGuiWindowFlags_NoCollapse)) {
     views::DrawPathInspector(g_inspector);
   }
   ImGui::End();

@@ -214,6 +214,25 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
   if (!frame.data.note.empty()) {
     ImGui::TextWrapped("%s", frame.data.note.c_str());
   }
+  ImGui::TextUnformatted("u-Sphere coverage");
+  if (frame.data.sphere) {
+    const auto& data = *frame.data.sphere;
+    ImGui::TextWrapped("%s", data.boundary_status == 0 ? "Boundary ready" : data.boundary_message.c_str());
+    ImGui::TextWrapped("%s", data.contour_status.c_str());
+    ImGui::Text("Critical search status %d; coverage %s", data.critical_status,
+                data.critical_coverage_certified ? "certified" :
+                data.constant_field              ? "constant field" :
+                                                   "uncertified");
+    for (const auto& kink : data.kinks) {
+      ImGui::TextWrapped("TIR step %d: coverage %d; status %d; failed seeds %d; %s", kink.step, kink.coverage,
+                         kink.status, kink.failed_seeds, kink.note.c_str());
+    }
+    for (const auto& note : data.notes) {
+      ImGui::TextWrapped("%s", note.c_str());
+    }
+  } else {
+    ImGui::TextUnformatted(frame.busy ? "Sphere data pending" : "Sphere data unavailable / stopped");
+  }
   if (curves.point_query_required) {
     ImGui::TextWrapped("Dimension 3: pick a real sky point. There is no forward locus to invent.");
   }

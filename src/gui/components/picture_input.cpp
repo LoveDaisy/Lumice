@@ -37,22 +37,8 @@ PictureInput RoutePictureInput(CanvasRect rect, std::optional<ImVec2> marker, bo
 }
 
 void DrawPathOverlayMenu(const std::function<void()>& body, bool enabled) {
-  ImGui::BeginDisabled(!enabled);
-  if (ImGui::Button("Path Overlays")) {
-    ImGui::OpenPopup("path_overlays");
-  }
-  ImGui::EndDisabled();
-  if (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("Select a path on the current analyzed scene to show path overlays.");
-  }
-  if (ImGui::BeginPopup("path_overlays")) {
-    ImGui::BeginDisabled(!enabled);
-    if (enabled) {
-      body();
-    }
-    ImGui::EndDisabled();
-    ImGui::EndPopup();
-  }
+  DrawPopupMenu("path_overlays", "Path Overlays", body, enabled,
+                "Select a path on the current analyzed scene to show path overlays.");
 }
 
 void FocusPathInspector() {

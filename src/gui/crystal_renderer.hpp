@@ -58,6 +58,11 @@ class CrystalRenderer {
   // faces near the horizon.
   static void ComputeEyeRotation(const float model_rotation[16], float out_m_eye[16]);
 
+  // Pure camera/edge math shared with draw-list views; model is a rotation plus uniform scale.
+  static void ComputeModelView(const float model[16], float zoom, const float* view_rotation, float out[16]);
+  static bool EdgeFrontFacing(const float* vertices, const int* edge, const float* face_normals,
+                              const float model_view[16]);
+
   // Get the rendered texture ID for ImGui::Image()
   uintptr_t GetTextureId() const;
 
