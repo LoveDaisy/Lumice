@@ -65,10 +65,11 @@ void BeginWorkspacePicture(const char* name, const WorkspaceShell& shell, ImGuiW
   ImGui::SetNextWindowViewport(vp->ID);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   ImGui::Begin(name, nullptr, flags);
+  // Begin caches host padding; restore the theme before any popup or tooltip begins.
+  ImGui::PopStyleVar();
 }
 void EndWorkspacePicture() {
   ImGui::End();
-  ImGui::PopStyleVar();
 }
 
 void DrawPictureToolbar(const std::function<void(float)>& body) {

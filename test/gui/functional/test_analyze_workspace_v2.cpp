@@ -639,6 +639,18 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::AnalysisPathPreviewActive());
       IM_CHECK(PictureToolbarFits(ctx, true));
       IM_CHECK(PictureIsFullBleed(ctx));
+      const auto help_icon = ctx->ItemInfo("//##AnalyzePanorama/" ICON_FA_CIRCLE_INFO "##analyze_picture_gestures");
+      ctx->MouseMoveToPos(help_icon.RectFull.GetCenter());
+      ctx->Yield(3);
+      ImGuiWindow* help = nullptr;
+      for (auto* window : ImGui::GetCurrentContext()->Windows) {
+        if (window->Active && (window->Flags & ImGuiWindowFlags_Tooltip)) {
+          help = window;
+        }
+      }
+      IM_CHECK(help);
+      IM_CHECK_EQ(help->WindowPadding.x, ImGui::GetStyle().WindowPadding.x);
+      IM_CHECK_EQ(help->WindowPadding.y, ImGui::GetStyle().WindowPadding.y);
       ctx->SetRef(kList);
       IM_CHECK(FullyVisible(ctx, kRun));
       IM_CHECK(FullyVisible(ctx, kPoint));
