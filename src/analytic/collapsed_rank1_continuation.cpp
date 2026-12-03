@@ -840,6 +840,12 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       return StitchHalfBranches(forward, backward, PoseCurveKind::kCollapsed2D, grid_n, params.speed_tol, 0);
     };
     PoseCurve c = trace_pair(track_corridor);
+    double envelope_min = std::numeric_limits<double>::infinity();
+    double envelope_max = -std::numeric_limits<double>::infinity();
+    // At quadratic grazing, scalar bisection/roundoff uncertainty loses half its
+    // bits in the endpoint coordinate, unlike a transverse boundary.
+    const double endpoint_tol =
+        v_span * std::sqrt(std::max(std::ldexp(1.0, -params.bisection_iters), std::numeric_limits<double>::epsilon()));
     for (int plan = 0; track_corridor; ++plan) {
       if (plan >= kMaxPlanRefinements || c.coverage.budget_truncated || forward.stop_requested ||
           backward.stop_requested || CheckStop(stop)) {
@@ -866,14 +872,18 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       for (size_t i = 1; i < backward.nodes.size(); ++i) {
         t += DeltaAxis(backward.nodes[i].param[vary_ax], backward.nodes[i - 1].param[vary_ax], vax);
       }
-      const double t_min = t;
+      const double discovered_min = t;
       for (size_t i = 0; i < c.nodes.size(); ++i) {
         if (i > 0) {
           t += DeltaAxis(c.nodes[i].param[vary_ax], c.nodes[i - 1].param[vary_ax], vax);
         }
         samples.push_back(t);
       }
-      const double t_max = t;
+      // A full lap is the same physical domain in any periodic chart. Otherwise
+      // retain the union: rediscovery cannot erase previously reached valid extent.
+      envelope_min = full_period ? discovered_min : std::min(envelope_min, discovered_min);
+      envelope_max = full_period ? t : std::max(envelope_max, t);
+      const double t_min = envelope_min, t_max = envelope_max;
       const int intervals = std::max(1, static_cast<int>(std::ceil((t_max - t_min) / params.max_step)));
       for (int i = 0; i <= intervals; ++i) {
         samples.push_back(t_min + (t_max - t_min) * i / intervals);
@@ -1086,12 +1096,6 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         break;
       }
       c = trace_pair(false);
-      if (retrace_discontinuity) {
-        t_seed = WrapAxis(refinement_t, vax);
-        f_seed = refinement_f;
-        c = trace_pair(true);
-        continue;
-      }
       double reached_min = t_seed;
       for (size_t i = 1; i < backward.nodes.size(); ++i) {
         reached_min += DeltaAxis(backward.nodes[i].param[vary_ax], backward.nodes[i - 1].param[vary_ax], vax);
@@ -1100,7 +1104,18 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       for (size_t i = 1; i < c.nodes.size(); ++i) {
         reached_max += DeltaAxis(c.nodes[i].param[vary_ax], c.nodes[i - 1].param[vary_ax], vax);
       }
-      if (planned_lap || (reached_min >= t_min - 1e-10 && reached_max <= t_max + 1e-10)) {
+      envelope_min = std::min(envelope_min, reached_min);
+      envelope_max = std::max(envelope_max, reached_max);
+      if (retrace_discontinuity) {
+        const double chart_shift = WrapAxis(refinement_t, vax) - refinement_t;
+        envelope_min += chart_shift;
+        envelope_max += chart_shift;
+        t_seed = WrapAxis(refinement_t, vax);
+        f_seed = refinement_f;
+        c = trace_pair(true);
+        continue;
+      }
+      if (planned_lap || (reached_min >= t_min - endpoint_tol && reached_max <= t_max + endpoint_tol)) {
         break;
       }
       // A changed section may reach farther optically. Discover the extended envelope
