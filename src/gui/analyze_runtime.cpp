@@ -11,12 +11,6 @@
 namespace lumice::gui {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-void Direction(double longitude, double z, double* out) {
-  const double radius = std::sqrt(std::max(0.0, 1 - z * z));
-  out[0] = radius * std::cos(longitude);
-  out[1] = radius * std::sin(longitude);
-  out[2] = z;
-}
 LUMICE_CrystalParam MeshShape(const LUMICE_AnalyzeCrystal& shape) {
   LUMICE_CrystalParam out{};
   out.type = shape.kind;
@@ -147,22 +141,37 @@ int InspectorProfileCurveIndex(const presenter::AnalyzeViewModel& model, Inspect
   return -1;
 }
 
-std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels() {
+std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels(std::vector<int>* raster_indices, bool lower_first) {
   std::vector<LUMICE_AnalyzeSkyPixel> pixels;
-  constexpr int width = InspectorRaster::kWidth, height = InspectorRaster::kHeight;
-  pixels.reserve(width * height);
-  for (int y = 0; y < height; ++y) {
-    const double z0 = 1.0 - 2.0 * y / height, z1 = 1.0 - 2.0 * (y + 1) / height;
-    for (int x = 0; x < width; ++x) {
-      const double a0 = -kPi + 2 * kPi * x / width, a1 = -kPi + 2 * kPi * (x + 1) / width;
-      LUMICE_AnalyzeSkyPixel pixel{};
-      Direction((a0 + a1) / 2, (z0 + z1) / 2, pixel.centre);
-      Direction(a0, z0, pixel.corners[0]);
-      Direction(a1, z0, pixel.corners[1]);
-      Direction(a1, z1, pixel.corners[2]);
-      Direction(a0, z1, pixel.corners[3]);
-      pixel.solid_angle = (a1 - a0) * (z0 - z1);
-      pixels.push_back(pixel);
+  if (raster_indices) {
+    raster_indices->clear();
+  }
+  // Query the sun's own hemisphere first: rank-zero first-containing-cell placement
+  // must not deposit point power in the other sheet's equatorial overlap.
+  for (int hemisphere = 0; hemisphere < 2; ++hemisphere) {
+    for (int y = 0; y < DualFisheyeGrid::kSide; ++y) {
+      for (int local_x = 0; local_x < DualFisheyeGrid::kSide; ++local_x) {
+        const bool lower = (hemisphere != 0) != lower_first;
+        const int x = local_x + (lower ? DualFisheyeGrid::kSide : 0);
+        const double u = (local_x + 0.5 - DualFisheyeGrid::kSide * 0.5) / DualFisheyeGrid::kRadius;
+        const double v = (y + 0.5 - DualFisheyeGrid::kSide * 0.5) / DualFisheyeGrid::kRadius;
+        if (u * u + v * v > DualFisheyeGrid::kDiscMax * DualFisheyeGrid::kDiscMax) {
+          continue;
+        }
+        LUMICE_AnalyzeSkyPixel pixel{};
+        const auto centre = DualFisheyeGrid::Direction(local_x + 0.5, y + 0.5, lower);
+        std::copy(centre.begin(), centre.end(), pixel.centre);
+        constexpr int offsets[4][2]{ { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+        for (int k = 0; k < 4; ++k) {
+          const auto corner = DualFisheyeGrid::Direction(local_x + offsets[k][0], y + offsets[k][1], lower);
+          std::copy(corner.begin(), corner.end(), pixel.corners[k]);
+        }
+        pixel.solid_angle = 2.0 / (DualFisheyeGrid::kRadius * DualFisheyeGrid::kRadius);
+        pixels.push_back(pixel);
+        if (raster_indices) {
+          raster_indices->push_back(y * DualFisheyeGrid::kWidth + x);
+        }
+      }
     }
   }
   return pixels;
@@ -506,8 +515,14 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
     density.reset(raw_density);
     if (error == LUMICE_OK) {
+      std::vector<int> indices;
+      const auto pixels = InspectorSkyPixels(&indices, input.sun[2] < 0);
+      const LUMICE_AnalyzeBandOptions options{ 0.85 * kPi / 180.0, 1 };
       error = next->raster.map.QueryClass(input.shape, WithoutFibers(model.Curves()).members, input.refractive_index,
-                                          density.get(), input.sun, 16384, InspectorSkyPixels(), ticket->Control());
+                                          density.get(), input.sun, 65536, pixels, ticket->Control(), &options);
+      if (error == LUMICE_OK) {
+        next->raster.map.ScatterPixels(indices, InspectorRaster::kWidth * InspectorRaster::kHeight);
+      }
     }
     next->raster.error = out.error = error;
   }

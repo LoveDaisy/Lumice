@@ -451,6 +451,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(raster->pixel_count, gui::InspectorRaster::kWidth * gui::InspectorRaster::kHeight);
       const auto raster_source = raster->brightness;
       IM_CHECK(raster_source != nullptr);
+      if (g_keep_export_png) {
+        IM_CHECK(CaptureWorkspace(ctx, "analyze_bandsum_dual_fisheye.png"));
+      }
       const auto raster_error = runtime.Snapshot().raster.error;
       ctx->ItemClick("path_display/mc/###command");
       ctx->ItemClick("path_display/blend/###command");

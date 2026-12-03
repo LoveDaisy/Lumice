@@ -24,6 +24,7 @@
 #include <optional>
 #include <vector>
 
+#include "gui/analyze_runtime.hpp"
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/gl_capture.hpp"
 #include "gui/gl_common.h"
@@ -490,7 +491,15 @@ void RunPathRasterProbe() {
   params.view_proj.azimuth = 45;  // Camera points at sky longitude +45 degrees, altitude +30.
   params.view_proj.elevation = 30;
   const auto before = gui::RenderExportToRgba(renderer, params, 65, 65);
-  probe.upload_ok = mc_ok && renderer.SetPathRaster({ -1, 0, 4, 0, 0, 0, 0, 0 }, 4, 2);
+  std::vector<double> raster(gui::InspectorRaster::kWidth * gui::InspectorRaster::kHeight, -1.0);
+  std::vector<int> indices;
+  const auto sky_pixels = gui::InspectorSkyPixels(&indices);
+  for (size_t i = 0; i < sky_pixels.size(); ++i) {
+    const auto& sky = sky_pixels[i].centre;
+    raster[indices[i]] = sky[0] < 0 && sky[1] < 0 ? -1.0 : sky[2] > 0 && sky[0] > 0 && sky[1] > 0 ? 4.0 : 0.0;
+  }
+  probe.upload_ok =
+      mc_ok && renderer.SetPathRaster(raster, gui::InspectorRaster::kWidth, gui::InspectorRaster::kHeight);
   GLint previous_fbo = 0, previous_rbo = 0, viewport[4];
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
   glGetIntegerv(GL_RENDERBUFFER_BINDING, &previous_rbo);
@@ -524,20 +533,35 @@ void RunPathRasterProbe() {
     params.view_proj.lens_type = lens;
     params.view_proj.azimuth = 45;
     params.view_proj.elevation = 30;
-    probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 69, 139, 208);
+    probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 255, 232, 140);
     params.view_proj.elevation = -30;  // Lower sky, same longitude: valid zero.
-    probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 9, 19, 28);
+    probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 23, 6, 31);
   }
   // Rectangular is world-fixed: sky longitude +45 / z=+0.5 is near (40,27),
   // above the horizon. The corresponding lower-sky cell at (40,37) is zero.
   params.view_proj.lens_type = gui::kLensTypeRectangular;
-  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(40, 69, 139, 208, 27) && rgb(40, 9, 19, 28, 37);
+  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(40, 255, 232, 140, 27) && rgb(40, 23, 6, 31, 37);
   params.view_proj.lens_type = gui::kLensTypeLinear;
   params.view_proj.elevation = 30;
   params.view_proj.azimuth = 225;  // Sky longitude -135: unavailable, unlike the valid-zero row.
   probe.hatch_ok = render(gui::AnalyzePictureMode::kPath) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
   params.view_proj.azimuth = 135;  // Sky longitude +135: valid zero over a dim MC reference.
-  probe.blend_ok = render(gui::AnalyzePictureMode::kBlend) && rgb(32, 57, 64, 71);
+  probe.blend_ok = render(gui::AnalyzePictureMode::kBlend) && rgb(32, 67, 55, 73);
+  // At the zenith the four taps have equal weights. Three unavailable neighbours
+  // must not dilute the one valid tap; then valid 0 and 1 must interpolate to 0.5.
+  std::fill(raster.begin(), raster.end(), -1.0);
+  const int pole = 63 * gui::InspectorRaster::kWidth + 63;
+  raster[pole] = 4;
+  renderer.SetPathRaster(raster, gui::InspectorRaster::kWidth, gui::InspectorRaster::kHeight);
+  params.view_proj.elevation = 90;
+  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 255, 232, 140);
+  raster[pole + 1] = 0;
+  renderer.SetPathRaster(raster, gui::InspectorRaster::kWidth, gui::InspectorRaster::kHeight);
+  const double level = std::log(51.0) / std::log(101.0), t = 3 * level - 2;
+  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) &&
+                      rgb(32, int(std::lround(255 * (0.95 + 0.05 * t))), int(std::lround(255 * (0.40 + 0.51 * t))),
+                          int(std::lround(255 * (0.08 + 0.47 * t))));
+  params.view_proj.elevation = 30;
   renderer.ClearPathRaster();
   probe.pending_ok = render(gui::AnalyzePictureMode::kPath) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
   probe.pending_ok &= render(gui::AnalyzePictureMode::kBlend) && rgb(32, 65, 65, 65) && rgb(38, 102, 102, 102);

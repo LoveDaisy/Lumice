@@ -57,14 +57,18 @@ class SkyBrightnessMap {
   LUMICE_ErrorCode Query(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeDensity* density,
                          const std::array<double, 3>& sun, int samples,
                          const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
-                         const LUMICE_AnalyzeControl* control = nullptr);
+                         const LUMICE_AnalyzeControl* control = nullptr,
+                         const LUMICE_AnalyzeBandOptions* options = nullptr);
   // Split the deterministic class sample budget evenly (at least one per member).
   // Multiplicity weights power, not the number of lattice samples performed.
   LUMICE_ErrorCode QueryClass(const LUMICE_AnalyzeCrystal& shape, const std::vector<MemberTrace>& members,
                               double refractive_index, const LUMICE_AnalyzeDensity* density,
                               const std::array<double, 3>& sun, int samples,
                               const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
-                              const LUMICE_AnalyzeControl* control = nullptr);
+                              const LUMICE_AnalyzeControl* control = nullptr,
+                              const LUMICE_AnalyzeBandOptions* options = nullptr);
+  // Expand a compact map into an image; absent/non-finite cells become unavailable (-1).
+  void ScatterPixels(const std::vector<int>& indices, int raster_size);
   // Borrow until replacement/destruction of the last map owning this snapshot.
   std::optional<LUMICE_AnalyzeBandMap> View() const;
 

@@ -62,9 +62,14 @@ around the nominal 1.31 trace, following the analytic chromatic calibration pair
 Corrector glyphs compare those two indices; they do not integrate or reweight the
 captured MC spectrum, and are not a claim about its sampled wavelength endpoints.
 
-The BandSum raster uses a fixed 72 x 36 equal-area grid in longitude and
-sin(latitude), with exact cell solid angles, and 16,384 deterministic lattice
-samples shared evenly across representatives (at least one per member). It sums multiplicity-weighted physical brightness and
+The BandSum raster uses a 256 x 128 dual equal-area fisheye atlas (128-square
+hemispheres, radius scale 0.96 with two texels of equator overlap), with
+65,536 deterministic lattice samples shared evenly across representatives (at least
+one per member). A normalized tent band has a minimum half-width of 0.85 degrees,
+independent of raster resolution; its normalization integrates the actual support
+clipped to [0, pi]. This visualization option does not change the strict analytic
+pixel-corner boxcar estimator. CPU workers retain each pixel's event order and
+cooperatively cancel without publishing a partial raster. It sums multiplicity-weighted physical brightness and
 point power, never averages member brightness. Pinned/stopped members prevent a
 completed class-raster claim; unavailable cells propagate through the sum. Its
 display uses a relative logarithmic color transfer; the legend
@@ -74,7 +79,10 @@ answers show their own explanation instead of a false black raster. Rank-zero
 answers additionally retain total power, refinement change and convergence flag.
 The main picture's MC / Path / Blend modes show the MC image, selected physical-class
 brightness, or a dimmed MC reference plus brightness. Raster lookup uses each
-fragment's world direction, independent of lens projection. Unavailable cells
+fragment's world direction, independent of lens projection. Valid-only bilinear
+sampling excludes negative unavailable sentinels before weight normalization; a
+warm plum/crimson/amber/gold relative-log ramp distinguishes brightness from blue
+UI/blur ink. Unavailable cells
 are hatched, including pending/refused rasters; explanatory status remains visible.
 The mode is an explicit on-screen render argument, not an exported scene/view
 field: Render workspace, screenshots and full-sky exports never inherit it.
