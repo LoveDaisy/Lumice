@@ -837,9 +837,14 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
           // EulerPose gives |du_z/dt| = |cos(altitude) sin(zenith) sin(t)|,
           // independently of roll. A nonzero lower bound excludes a stationary u,
           // even if the sky derivative vanishes or the turn exceeds a semicircle.
-          const double uz_speed =
-              std::fabs(std::cos(altitude * kDegToRad) * std::sin(manifold.axes[1].value) * std::sin(b.param[0]));
-          if (periodic_mirror && uz_speed > 0.02 && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
+          const double ta = a.param[0];
+          const double tc = ta + span;
+          const double possible_stationary = kPi * std::ceil(std::min(ta, tc) / kPi);
+          const bool crosses_pole_azimuth = possible_stationary <= std::max(ta, tc);
+          const double uz_speed_floor = std::fabs(std::cos(altitude * kDegToRad) * std::sin(manifold.axes[1].value)) *
+                                        std::min(std::fabs(std::sin(ta)), std::fabs(std::sin(tc)));
+          if (periodic_mirror && !crosses_pole_azimuth && uz_speed_floor > 1e-8 && so3::Norm3(du0) > 1e-8 &&
+              so3::Norm3(du1) > 1e-8) {
             max_nonstationary_turn = std::max(max_nonstationary_turn, so3::AngleBetween(du0, du1));
           }
         }
