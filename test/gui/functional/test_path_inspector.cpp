@@ -632,6 +632,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
     IM_CHECK(runtime.Snapshot().fiber_sky.has_value());
+    IM_CHECK(FiberHasProfileSegments(ctx));
+    IM_CHECK(CaptureInspector(ctx, "inspector_auto_fiber.png"));
     // The hot seed remains locked until the user explicitly selects a Fiber branch.
     const auto& native = runtime.Model().Curves().curves;
     const auto found = std::find_if(native.begin(), native.end(), [](const auto& curve) {

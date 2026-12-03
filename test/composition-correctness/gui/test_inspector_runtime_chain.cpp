@@ -201,6 +201,22 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   ASSERT_TRUE(runtime.Model().Selection().arc);
   EXPECT_EQ(runtime.Model().Selection().arc->curve, arc.curve);
   EXPECT_EQ(runtime.Model().Selection().arc->node, middle);
+  // Query completion must already paint the fallback Fiber, without selecting a branch.
+  const auto& automatic_curves = runtime.Model().Curves().curves;
+  const auto automatic = std::find_if(automatic_curves.begin(), automatic_curves.end(), [](const auto& item) {
+    return item.layer == vm::CurveLayer::kFiber && vm::InspectorCurveSelectable(item);
+  });
+  ASSERT_NE(automatic, automatic_curves.end());
+  const int automatic_index = static_cast<int>(automatic - automatic_curves.begin());
+  const auto automatic_profile = runtime.Snapshot().profiles.find(automatic_index);
+  ASSERT_NE(automatic_profile, runtime.Snapshot().profiles.end());
+  EXPECT_EQ(automatic_profile->second.error, LUMICE_OK);
+  EXPECT_EQ(automatic_profile->second.nodes.size(), automatic->nodes.size());
+  EXPECT_TRUE(
+      std::any_of(automatic_profile->second.nodes.begin(), automatic_profile->second.nodes.end(), [](const auto& node) {
+        return node.profile && node.profile->geometry.status == 1 &&
+               std::isfinite(node.profile->geometry.inverse_normal_jacobian);
+      }));
   const auto first_members = runtime.Model().Curves().members.size();
   ASSERT_FALSE(runtime.Snapshot().point.traces.members.empty());
   const auto first_source = runtime.Snapshot().point.traces.members.front().source;
