@@ -13,6 +13,7 @@
 #include "gui/gui_logger.hpp"
 #include "gui/xyz_half_codec.hpp"
 #include "util/annotation_line_width.hpp"
+#include "util/dual_fisheye_grid.hpp"
 
 namespace lumice::gui {
 
@@ -60,6 +61,7 @@ in vec2 v_ndc;               // NDC position [-1, 1]
 
 uniform sampler2D u_texture;
 uniform sampler2D u_path_texture;
+uniform float u_path_radius_scale;
 uniform int u_path_mode;       // AnalyzePictureMode: 0=MC, 1=Path, 2=Blend
 uniform int u_path_valid;      // absent/pending/refused raster: hatch, not black
 uniform vec2 u_resolution;   // viewport size in pixels
@@ -1045,20 +1047,40 @@ out vec4 frag_color;
 vec3 pathRasterColor(vec3 sky, vec2 pos) {
   float value = -1.0;
   if (u_path_valid != 0) {
-    // InspectorSkyPixels' native world frame, not the dual-fisheye MC texture's UVs.
-    float longitude = (sky.x == 0.0 && sky.y == 0.0) ? 0.0 : atan(sky.y, sky.x);
-    vec2 uv = vec2(fract(longitude / (2.0 * PI) + 0.5), clamp((1.0 - sky.z) * 0.5, 0.0, 1.0));
-    value = texture(u_path_texture, uv).r;  // NEAREST: never interpolate through unavailable cells
+    // DualFisheyeGrid::Project in pixel-edge coordinates, same world sight-line frame.
+    ivec2 size = textureSize(u_path_texture, 0);
+    float side = float(size.y);
+    int offset = sky.z < 0.0 ? size.x / 2 : 0;
+    vec2 xy = vec2(float(offset), 0.0) + side * 0.5 +
+              sky.xy * (side * 0.5 * u_path_radius_scale / sqrt(1.0 + abs(sky.z)));
+    vec2 sample_pos = xy - 0.5;
+    ivec2 base = ivec2(floor(sample_pos));
+    vec2 f = fract(sample_pos);
+    float sum = 0.0, weight = 0.0;
+    for (int j = 0; j < 2; ++j) {
+      for (int i = 0; i < 2; ++i) {
+        ivec2 cell = base + ivec2(i, j);
+        // Never cross the hemisphere boundary or fetch outside texture storage.
+        if (cell.x < offset || cell.x >= offset + max(1, size.x / 2) || cell.y < 0 || cell.y >= size.y) continue;
+        float v = texelFetch(u_path_texture, cell, 0).r;
+        float w = (i == 0 ? 1.0-f.x : f.x) * (j == 0 ? 1.0-f.y : f.y);
+        if (v >= 0.0) { sum += w * v; weight += w; }
+      }
+    }
+    if (weight > 0.0) value = sum / weight;
   }
   if (value < 0.0) {
     float stripe = step(5.0, mod(pos.x + pos.y, 10.0));
     return vec3(mix(0.08, 0.27, stripe));
   }
-  // Same one-hue relative-log transfer as the Inspector. Input is already normalized to its
-  // own maximum; neither lens vignetting nor MC exposure turns this diagnostic into radiance.
-  float level = log(1.0 + 100.0 * value) / log(101.0);
-  float c = (28.0 + 180.0 * level) / 255.0;
-  return vec3(c / 3.0, c * 2.0 / 3.0, c);
+  // Relative-log magnitude, not MC exposure. Warm sequential scientific ink stays
+  // distinct from blue/cyan overlays; each segment increases perceived luminance.
+  float level = clamp(log(1.0 + 100.0 * value) / log(101.0), 0.0, 1.0);
+  vec3 plum = vec3(0.09, 0.025, 0.12), crimson = vec3(0.55, 0.08, 0.22);
+  vec3 amber = vec3(0.95, 0.40, 0.08), gold = vec3(1.0, 0.91, 0.55);
+  return level < 0.333333 ? mix(plum, crimson, level * 3.0) :
+         level < 0.666667 ? mix(crimson, amber, level * 3.0 - 1.0) :
+                            mix(amber, gold, level * 3.0 - 2.0);
 }
 )glsl"
 R"glsl(
@@ -1581,7 +1603,7 @@ bool PreviewRenderer::SetPathRaster(const std::vector<double>& values, int width
     glBindTexture(GL_TEXTURE_2D, path_texture_);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, width, height, 0, GL_RED, GL_FLOAT, normalized.data());
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &stored_w);
@@ -3004,6 +3026,7 @@ void PreviewRenderer::Render(int vp_x, int vp_y, int vp_w, int vp_h, const Previ
 
   // Set uniforms
   glUniform1i(glGetUniformLocation(program, "u_path_texture"), 2);
+  glUniform1f(glGetUniformLocation(program, "u_path_radius_scale"), DualFisheyeGrid::kRadiusScale);
   glUniform1i(glGetUniformLocation(program, "u_path_mode"), static_cast<int>(path_mode));
   glUniform1i(glGetUniformLocation(program, "u_path_valid"), path_raster_valid_ ? 1 : 0);
   glUniform2f(glGetUniformLocation(program, "u_resolution"), static_cast<float>(vp_w), static_cast<float>(vp_h));

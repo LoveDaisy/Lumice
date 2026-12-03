@@ -627,6 +627,8 @@
 // ADDED (v4.71): LUMICE_GroupRaypathSkyMembers in lumice_editor.h groups a supplied literal
 // row by the engine's exact retained proper rotations, with representative indices for conserved
 // multiplicity. Legacy P/B/D gates, existing symbols and layouts are unchanged.
-#define LUMICE_API_VERSION 471
+// ADDED (v4.72): optional decoupled BandSum bandwidth and normalized smooth kernel.
+// Existing strict BandSum symbols, layouts and semantics are unchanged.
+#define LUMICE_API_VERSION 472
 
 #endif  // LUMICE_API_VERSION_H_

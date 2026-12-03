@@ -876,6 +876,25 @@ LUMICE_ErrorCode LUMICE_AnalyzeBandSum(const LUMICE_AnalyzePath* path, const LUM
                                        const double sun[3], int sample_count, const LUMICE_AnalyzeSkyPixel* pixels,
                                        int pixel_count, const LUMICE_AnalyzeControl* control,
                                        LUMICE_AnalyzeResult** out) {
+  return LUMICE_AnalyzeBandSumWithOptions(path, density, sun, sample_count, pixels, pixel_count, nullptr, control, out);
+}
+LUMICE_ErrorCode LUMICE_AnalyzeBandDefaults(LUMICE_AnalyzeBandOptions* out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  *out = {};
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeBandSumWithOptions(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeDensity* density,
+                                                  const double sun[3], int sample_count,
+                                                  const LUMICE_AnalyzeSkyPixel* pixels, int pixel_count,
+                                                  const LUMICE_AnalyzeBandOptions* options,
+                                                  const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out) {
+  if (options && (!std::isfinite(options->min_half_width_rad) || options->min_half_width_rad < 0 ||
+                  options->min_half_width_rad >= 3.14159265358979323846 ||
+                  (options->smooth_kernel != 0 && options->smooth_kernel != 1))) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
   if (!path || !density || !sun || !out || (pixel_count > 0 && !pixels)) {
     return LUMICE_ERR_NULL_ARG;
   }
@@ -918,10 +937,14 @@ LUMICE_ErrorCode LUMICE_AnalyzeBandSum(const LUMICE_AnalyzePath* path, const LUM
       omega.push_back(pixels[p].solid_angle);
     }
     const auto& f = path->value.field();
+    const a::PixelTable grid{ Count(omega.size()), centres.data(), corners.data(), omega.data() };
     const auto band =
-        a::BandSum(path->normals, path->polygons, path->slots.data(), f.SlotCount(), f.RefractiveIndex(), incident,
-                   sample_count, { Count(omega.size()), centres.data(), corners.data(), omega.data() }, density->value,
-                   control ? &stop : nullptr);
+        options ? a::BandSum(path->normals, path->polygons, path->slots.data(), f.SlotCount(), f.RefractiveIndex(),
+                             incident, sample_count, grid, density->value,
+                             a::BandSumOptions{ options->min_half_width_rad, options->smooth_kernel != 0, 0 },
+                             control ? &stop : nullptr) :
+                  a::BandSum(path->normals, path->polygons, path->slots.data(), f.SlotCount(), f.RefractiveIndex(),
+                             incident, sample_count, grid, density->value, control ? &stop : nullptr);
     view.completed_samples = band.completed_samples;
     view.pinned = band.pinned;
     view.truncated = band.truncated;

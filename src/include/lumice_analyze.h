@@ -66,6 +66,22 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeBandSum(const LUMICE_AnalyzePath* path
                                                   const double sun[3], int sample_count,
                                                   const LUMICE_AnalyzeSkyPixel* pixels, int pixel_count,
                                                   const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
+// Optional visualization bandwidth. Defaults are the strict corner boxcar. A positive
+// minimum recentres the band on the pixel; smooth_kernel (0 or 1) selects a tent with
+// exact clipped-support normalization. Rank-zero point power/placement is unchanged.
+// min_half_width_rad must be finite, >=0 and <pi. NULL options means strict defaults.
+typedef struct LUMICE_AnalyzeBandOptions_ {
+  double min_half_width_rad;
+  int smooth_kernel;
+} LUMICE_AnalyzeBandOptions;
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeBandDefaults(LUMICE_AnalyzeBandOptions* out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeBandSumWithOptions(const LUMICE_AnalyzePath* path,
+                                                             const LUMICE_AnalyzeDensity* density, const double sun[3],
+                                                             int sample_count, const LUMICE_AnalyzeSkyPixel* pixels,
+                                                             int pixel_count, const LUMICE_AnalyzeBandOptions* options,
+                                                             const LUMICE_AnalyzeControl* control,
+                                                             LUMICE_AnalyzeResult** out);
+
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetBandMap(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeBandMap* out);
 
 // kind: 0 prism, 1 pyramid. height is the prism section's height. The six face distances

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <limits>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -269,7 +271,8 @@ namespace {
 
 template <class Density>
 void SumEvents(const std::vector<SampleEvent>& events, int n, const double incident[3], const PixelTable& pixels,
-               const Density& density, std::vector<PixelValue>* out, uint32_t& flags, EstimateStop& stop) {
+               const Density& density, std::vector<PixelValue>* out, uint32_t& flags, EstimateStop& stop,
+               const BandSumOptions* options = nullptr) {
   constexpr bool full = std::is_same_v<Density, AxisPoseDensity>;
   const double sun[3] = { -incident[0], -incident[1], -incident[2] };
   auto lower = [&](double d) {
@@ -310,6 +313,19 @@ void SumEvents(const std::vector<SampleEvent>& events, int n, const double incid
       out->push_back(v);
       continue;
     }
+    double half_width = 0, kernel_norm = v.delta_hi - v.delta_lo;
+    if (options && (options->min_half_width_rad > 0 || options->smooth_kernel)) {
+      half_width = std::max(0.5 * kernel_norm, options->min_half_width_rad);
+      v.delta_lo = std::max(0.0, v.delta - half_width);
+      v.delta_hi = std::min(math::kPiD, v.delta + half_width);
+      kernel_norm = v.delta_hi - v.delta_lo;
+      if (options->smooth_kernel && half_width > 0) {
+        // Primitive of 1-|u| on [-1,1]; clipped support keeps the radiance scale.
+        auto primitive = [](double u) { return u - 0.5 * u * std::abs(u); };
+        kernel_norm = half_width *
+                      (primitive((v.delta_hi - v.delta) / half_width) - primitive((v.delta_lo - v.delta) / half_width));
+      }
+    }
     // [delta_lo, delta_hi): searchsorted left at both ends.
     const size_t begin = lower(v.delta_lo), end = lower(v.delta_hi);
     Frame world{};
@@ -339,7 +355,10 @@ void SumEvents(const std::vector<SampleEvent>& events, int n, const double incid
           rho = density.Evaluate(so3::Dot3(w3, r.rows[0]), so3::Dot3(w3, r.rows[1]), so3::Dot3(w3, r.rows[2]));
         }
       }
-      const double c = events[i].weight * rho;
+      const double kernel = options && options->smooth_kernel && half_width > 0 ?
+                                std::max(0.0, 1.0 - std::abs(events[i].event.deviation - v.delta) / half_width) :
+                                1.0;
+      const double c = events[i].weight * rho * kernel;
       sum += c;
       sum_sq += c * c;
       positive += c > 0.0 ? 1 : 0;
@@ -347,9 +366,44 @@ void SumEvents(const std::vector<SampleEvent>& events, int n, const double incid
     v.k = static_cast<int>(end - begin);
     v.k_rho_pos = positive;
     v.k_eff = sum_sq > 0.0 ? sum * sum / sum_sq : 0.0;
-    const double band = v.delta_hi - v.delta_lo;
-    v.value = sum != 0.0 ? sum / (2.0 * math::kPiD * static_cast<double>(n) * band * std::sin(v.delta)) : 0.0;
+    v.value = sum != 0.0 ? sum / (2.0 * math::kPiD * static_cast<double>(n) * kernel_norm * std::sin(v.delta)) : 0.0;
     out->push_back(v);
+  }
+}
+
+// Each task owns its accumulator, flags and stop latch. Futures join even on launch/allocation
+// failure; no task can outlive these borrowed inputs. Uniform density skips all frame/evaluator work.
+void SumParallel(const std::vector<SampleEvent>& events, int n, const double incident[3], const PixelTable& pixels,
+                 const AxisPoseDensity& density, const BandSumOptions& options, std::vector<PixelValue>* out,
+                 uint32_t& flags, EstimateStop& stop) {
+  struct Part {
+    std::vector<PixelValue> pixels;
+    uint32_t flags = 0;
+    EstimateStop stop;
+  };
+  const int available = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+  const int count = std::max(
+      1, std::min({ options.thread_count > 0 ? options.thread_count : available, available, 8, pixels.count }));
+  std::vector<std::future<Part>> tasks;
+  for (int t = 0; t < count; ++t) {
+    const int begin = static_cast<int>(static_cast<int64_t>(pixels.count) * t / count);
+    const int end = static_cast<int>(static_cast<int64_t>(pixels.count) * (t + 1) / count);
+    auto work = [&, begin, end] {
+      Part part;
+      part.stop.stop = stop.stop;
+      const PixelTable slice{ end - begin, pixels.centre + 3 * static_cast<size_t>(begin),
+                              pixels.corners + 12 * static_cast<size_t>(begin), pixels.solid_angle + begin };
+      part.pixels.reserve(end - begin);
+      SumEvents(events, n, incident, slice, density, &part.pixels, part.flags, part.stop, &options);
+      return part;
+    };
+    tasks.push_back(std::async(count == 1 ? std::launch::deferred : std::launch::async, work));
+  }
+  for (auto& task : tasks) {
+    auto part = task.get();
+    flags |= part.flags;
+    stop.stopped |= part.stop.stopped;
+    out->insert(out->end(), part.pixels.begin(), part.pixels.end());
   }
 }
 
@@ -448,7 +502,8 @@ void PlaceMass(double m, const double incident[3], const PixelTable& pixels, std
 template <class Density>
 BandSumOutput ComputeBandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots,
                              int slot_count, double refractive_index, const double incident[3], int n,
-                             const PixelTable& pixels, const Density& density, const DiscoveryStop* stop) {
+                             const PixelTable& pixels, const Density& density, const DiscoveryStop* stop,
+                             const BandSumOptions* options = nullptr) {
   BandSumOutput out;
   EstimateStop post;
   out.rank_zero = IsRankZeroPath(table, slots, slot_count);
@@ -479,7 +534,15 @@ BandSumOutput ComputeBandSum(const FaceNormalTable& table, const FacePolygonTabl
       PlaceMass(mass.m, incident, pixels, &raster, &placement, post);
     }
   } else {
-    SumEvents(events, n, incident, pixels, density, &raster, out.density_flags, post);
+    if constexpr (std::is_same_v<Density, AxisPoseDensity>) {
+      if (options && pixels.count > 0) {
+        SumParallel(events, n, incident, pixels, density, *options, &raster, out.density_flags, post);
+      } else {
+        SumEvents(events, n, incident, pixels, density, &raster, out.density_flags, post);
+      }
+    } else {
+      SumEvents(events, n, incident, pixels, density, &raster, out.density_flags, post);
+    }
   }
   if (post.Poll()) {
     out.truncated = true;
@@ -527,6 +590,13 @@ BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& poly
                       double refractive_index, const double incident[3], int n, const PixelTable& pixels,
                       const AxisPoseDensity& density, const DiscoveryStop* stop) {
   return ComputeBandSum(table, polygons, slots, slot_count, refractive_index, incident, n, pixels, density, stop);
+}
+
+BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots, int slot_count,
+                      double refractive_index, const double incident[3], int n, const PixelTable& pixels,
+                      const AxisPoseDensity& density, const BandSumOptions& options, const DiscoveryStop* stop) {
+  return ComputeBandSum(table, polygons, slots, slot_count, refractive_index, incident, n, pixels, density, stop,
+                        &options);
 }
 
 }  // namespace lumice::analytic

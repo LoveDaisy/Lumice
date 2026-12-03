@@ -10,6 +10,7 @@
 
 #include "gui/components/object_orbit.hpp"
 #include "presenter/inspector_data.hpp"
+#include "util/dual_fisheye_grid.hpp"
 
 namespace lumice::gui {
 
@@ -30,7 +31,7 @@ struct InspectorDisplay {
   bool sphere_contours = true, sphere_tir = true, sphere_trajectory = true;
 };
 struct InspectorRaster {
-  static constexpr int kWidth = 72, kHeight = 36;
+  static constexpr int kWidth = DualFisheyeGrid::kWidth, kHeight = DualFisheyeGrid::kHeight;
   presenter::SkyBrightnessMap map;
   LUMICE_ErrorCode error = LUMICE_OK;
   bool requested = false;
@@ -159,6 +160,7 @@ class AnalyzeRuntime {
 // The worker preloads the same native curve that the profile view will display.
 int InspectorProfileCurveIndex(const presenter::AnalyzeViewModel& model, InspectorProfile profile,
                                const std::vector<int>& active_faces);
-std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels();
+std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels(std::vector<int>* raster_indices = nullptr,
+                                                       bool lower_first = false);
 
 }  // namespace lumice::gui

@@ -82,6 +82,7 @@ set(LUMICE_LAYER_foundation_FILES
   util/contrast_headroom.hpp
   util/cpu_info.cpp
   util/cpu_info.hpp
+  util/dual_fisheye_grid.hpp
   util/env_knobs.cpp
   util/env_knobs.hpp
   util/fatal.hpp

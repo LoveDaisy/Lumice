@@ -162,10 +162,11 @@ TEST(InspectorRuntimeChain, ContinuousBandSumAndRankZeroRetainTheirPhysicalPaylo
   EXPECT_TRUE(std::isfinite(map->mass_error));
   ASSERT_GT(map->point_mass_pixel, -1);
   EXPECT_GT(map->brightness[map->point_mass_pixel], 0);
-  const auto pixels = gui::InspectorSkyPixels();
+  std::vector<int> indices;
+  const auto pixels = gui::InspectorSkyPixels(&indices, input.sun[2] < 0);
   double mass = 0;
-  for (int i = 0; i < map->pixel_count; ++i) {
-    mass += map->brightness[i] * pixels[i].solid_angle;
+  for (size_t i = 0; i < pixels.size(); ++i) {
+    mass += std::max(0.0, map->brightness[indices[i]]) * pixels[i].solid_angle;
   }
   EXPECT_NEAR(mass, map->mass, map->mass * 1e-12);
   EXPECT_FALSE(runtime.Model().Selection().arc);
@@ -604,11 +605,16 @@ TEST(InspectorRuntimeChain, PhysicalMembersShareWeightedRasterButKeepTheirOwnFib
   ASSERT_TRUE(map);
   ASSERT_FALSE(map->pinned);
   ASSERT_FALSE(map->truncated);
-  EXPECT_EQ(map->completed_samples, 16384);
+  EXPECT_EQ(map->completed_samples, 65536);
   LUMICE_AnalyzeDensity* raw_density = nullptr;
   ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&input.law, &raw_density), LUMICE_OK);
   vm::Density density(raw_density);
-  std::vector<double> expected(map->pixel_count, 0);
+  std::vector<int> indices;
+  const auto pixels = gui::InspectorSkyPixels(&indices, input.sun[2] < 0);
+  const LUMICE_AnalyzeBandOptions options{ 0.85 * 3.14159265358979323846 / 180, 1 };
+  std::vector<double> expected(map->pixel_count, -1);
+  for (int index : indices)
+    expected[index] = 0;
   for (const auto& member : runtime.Model().Curves().members) {
     if (member.fiber_info) {
       continue;
@@ -621,18 +627,18 @@ TEST(InspectorRuntimeChain, PhysicalMembersShareWeightedRasterButKeepTheirOwnFib
     }
     vm::Path path(raw);
     vm::SkyBrightnessMap literal;
-    if (literal.Query(path.get(), density.get(), input.sun, 8192, gui::InspectorSkyPixels()) != LUMICE_OK ||
-        !literal.View() || literal.View()->pixel_count != map->pixel_count) {
+    if (literal.Query(path.get(), density.get(), input.sun, 32768, pixels, nullptr, &options) != LUMICE_OK ||
+        !literal.View() || literal.View()->pixel_count != static_cast<int>(pixels.size())) {
       ADD_FAILURE() << "Literal oracle raster unavailable";
       return;
     }
-    for (int pixel = 0; pixel < map->pixel_count; ++pixel) {
-      expected[pixel] += member.multiplicity * literal.View()->brightness[pixel];
+    for (size_t i = 0; i < pixels.size(); ++i) {
+      expected[indices[i]] += member.multiplicity * literal.View()->brightness[i];
     }
   }
   for (int pixel = 0; pixel < map->pixel_count; ++pixel) {
     if (std::isnan(expected[pixel])) {
-      EXPECT_TRUE(std::isnan(map->brightness[pixel]));  // Unavailable in either member stays unavailable.
+      EXPECT_EQ(map->brightness[pixel], -1);  // Unavailable in either member stays unavailable.
     } else {
       EXPECT_DOUBLE_EQ(map->brightness[pixel], expected[pixel]);
     }
@@ -640,16 +646,40 @@ TEST(InspectorRuntimeChain, PhysicalMembersShareWeightedRasterButKeepTheirOwnFib
   EXPECT_EQ(runtime.Model().Curves().members.size(), 4u);  // Two base + two Fiber sources, not truncated.
 }
 
-TEST(InspectorRuntimeChain, RasterGridHasUnitDirectionsAndFullSkyArea) {
-  const auto pixels = gui::InspectorSkyPixels();
-  ASSERT_EQ(pixels.size(), gui::InspectorRaster::kWidth * gui::InspectorRaster::kHeight);
+TEST(InspectorRuntimeChain, RasterGridHasIsotropicPolesOverlapAndRoundTrips) {
+  using Grid = lumice::DualFisheyeGrid;
+  std::vector<int> indices;
+  const auto pixels = gui::InspectorSkyPixels(&indices);
+  EXPECT_LT(pixels.size(), Grid::kWidth * Grid::kHeight);
+  EXPECT_GT(pixels.size(), 24000u);
   double area = 0;
-  for (const auto& pixel : pixels) {
+  for (size_t i = 0; i < pixels.size(); ++i) {
+    const auto& pixel = pixels[i];
     area += pixel.solid_angle;
     EXPECT_GT(pixel.solid_angle, 0);
     const auto& v = pixel.centre;
     EXPECT_NEAR(v[0] * v[0] + v[1] * v[1] + v[2] * v[2], 1, 1e-12);
+    const bool lower = indices[i] % Grid::kWidth >= Grid::kSide;
+    if ((v[2] < 0) == lower) {
+      const auto xy = Grid::Project(v);
+      EXPECT_NEAR(xy[0], indices[i] % Grid::kWidth + 0.5, 1e-11);
+      EXPECT_NEAR(xy[1], indices[i] / Grid::kWidth + 0.5, 1e-11);
+    }
   }
-  EXPECT_NEAR(area, 4 * 3.14159265358979323846, 1e-11);
+  // Overlap is deliberately counted twice, not claimed to be new physical sky area.
+  EXPECT_GT(area, 4 * 3.14159265358979323846);
+  EXPECT_LT(area, 4 * 3.14159265358979323846 * 1.08);
+  const auto pole = Grid::Direction(64, 64, false);
+  const auto x = Grid::Direction(65, 64, false), y = Grid::Direction(64, 65, false);
+  EXPECT_NEAR(x[2], y[2], 1e-15);
+  EXPECT_GT(std::acos(x[2] * pole[2]) * 180 / 3.14159265358979323846, 1.0);
+  EXPECT_LT(std::acos(x[2] * pole[2]) * 180 / 3.14159265358979323846, 1.5);
+  for (double z : { -1e-6, 0., 1e-6 }) {
+    const double sky[]{ std::sqrt(1 - z * z), 0, z };
+    const auto xy = Grid::Project(sky);
+    const auto back = Grid::Direction(xy[0] - (z < 0 ? Grid::kSide : 0), xy[1], z < 0);
+    for (int k = 0; k < 3; ++k)
+      EXPECT_NEAR(back[k], sky[k], 1e-12);
+  }
 }
 }  // namespace

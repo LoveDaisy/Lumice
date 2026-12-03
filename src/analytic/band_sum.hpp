@@ -110,6 +110,19 @@ BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& poly
                       double refractive_index, const double incident[3], int n, const PixelTable& pixels,
                       const PoseDensity& density, const DiscoveryStop* stop = nullptr);
 
+// Additive visualization estimator; zero width + no smoothing retains the corner boxcar.
+// The tent is integrated exactly over its support clipped to [0, pi]. Pixel diagnostics
+// describe this effective band; rank-zero placement is unchanged. threads: 0 auto, 1 serial.
+struct BandSumOptions {
+  double min_half_width_rad = 0.0;
+  bool smooth_kernel = false;
+  int thread_count = 0;
+};
+BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots, int slot_count,
+                      double refractive_index, const double incident[3], int n, const PixelTable& pixels,
+                      const AxisPoseDensity& density, const BandSumOptions& options,
+                      const DiscoveryStop* stop = nullptr);
+
 // Any pinned coordinate refuses this full-dimensional estimator before sampling (no pixels).
 // A stop sets truncated and likewise publishes no pixels or mass, including during twist refinement.
 BandSumOutput BandSum(const FaceNormalTable& table, const FacePolygonTable& polygons, const int* slots, int slot_count,

@@ -279,15 +279,16 @@ AnalyzeResult TakeResult(LUMICE_AnalyzeResult*& result) {
 LUMICE_ErrorCode SkyBrightnessMap::Query(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeDensity* density,
                                          const std::array<double, 3>& sun, int samples,
                                          const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
-                                         const LUMICE_AnalyzeControl* control) {
+                                         const LUMICE_AnalyzeControl* control,
+                                         const LUMICE_AnalyzeBandOptions* options) {
   source_.reset();
   aggregate_.reset();
   if (pixels.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
     return LUMICE_ERR_INVALID_VALUE;
   }
   LUMICE_AnalyzeResult* raw = nullptr;
-  const auto err = LUMICE_AnalyzeBandSum(path, density, sun.data(), samples, pixels.data(),
-                                         static_cast<int>(pixels.size()), control, &raw);
+  const auto err = LUMICE_AnalyzeBandSumWithOptions(path, density, sun.data(), samples, pixels.data(),
+                                                    static_cast<int>(pixels.size()), options, control, &raw);
   if (err == LUMICE_OK) {
     source_ = TakeResult(raw);
   }
@@ -298,7 +299,8 @@ LUMICE_ErrorCode SkyBrightnessMap::QueryClass(const LUMICE_AnalyzeCrystal& shape
                                               const std::vector<MemberTrace>& members, double refractive_index,
                                               const LUMICE_AnalyzeDensity* density, const std::array<double, 3>& sun,
                                               int samples, const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
-                                              const LUMICE_AnalyzeControl* control) {
+                                              const LUMICE_AnalyzeControl* control,
+                                              const LUMICE_AnalyzeBandOptions* options) {
   source_.reset();
   aggregate_.reset();
   if (members.empty() || members.size() > LUMICE_MAX_RAYPATH_CLASS_MEMBERS || pixels.empty() || samples <= 0 ||
@@ -324,7 +326,7 @@ LUMICE_ErrorCode SkyBrightnessMap::QueryClass(const LUMICE_AnalyzeCrystal& shape
     SkyBrightnessMap literal;
     // A fixed class budget prevents a 24-member request multiplying UI latency.
     const int member_samples = std::max(1, samples / static_cast<int>(members.size()));
-    error = literal.Query(path.get(), density, sun, member_samples, pixels, control);
+    error = literal.Query(path.get(), density, sun, member_samples, pixels, control, options);
     if (error != LUMICE_OK) {
       return error;
     }
@@ -363,6 +365,27 @@ LUMICE_ErrorCode SkyBrightnessMap::QueryClass(const LUMICE_AnalyzeCrystal& shape
   sum.brightness = next->brightness.empty() ? nullptr : next->brightness.data();
   aggregate_ = std::move(next);
   return LUMICE_OK;
+}
+
+void SkyBrightnessMap::ScatterPixels(const std::vector<int>& indices, int raster_size) {
+  const auto view = View();
+  if (!view || !view->brightness || view->pixel_count != static_cast<int>(indices.size())) {
+    return;
+  }
+  auto next = std::make_shared<Aggregate>();
+  next->view = *view;
+  next->brightness.assign(raster_size, -1.0);
+  for (size_t i = 0; i < indices.size(); ++i) {
+    const double value = view->brightness[i];
+    next->brightness.at(indices[i]) = std::isfinite(value) && value >= 0 ? value : -1.0;
+  }
+  if (view->point_mass_pixel >= 0) {
+    next->view.point_mass_pixel = indices.at(view->point_mass_pixel);
+  }
+  next->view.pixel_count = raster_size;
+  next->view.brightness = next->brightness.data();
+  source_.reset();
+  aggregate_ = std::move(next);
 }
 
 std::optional<LUMICE_AnalyzeBandMap> SkyBrightnessMap::View() const {
