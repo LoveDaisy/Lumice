@@ -11,7 +11,7 @@ void Pane(const char* id, ImVec2 origin, ImVec2 size, const std::function<void()
 }
 void Header(const InspectorFrame& frame, InspectorEdits& edits) {
   std::string title;
-  for (const auto face : frame.input.faces) {
+  for (const auto face : ActiveMemberFaces(frame)) {
     title += (title.empty() ? "" : "-") + std::to_string(face);
   }
   if (frame.data.decomposition) {
@@ -20,6 +20,49 @@ void Header(const InspectorFrame& frame, InspectorEdits& edits) {
   }
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(title.c_str());
+  const auto& members = frame.model.Curves().members;
+  std::vector<std::string> labels, keys;
+  std::vector<int> indices;
+  double total = 0;
+  bool percentages = !frame.data.member_contributions.empty();
+  for (const auto& value : frame.data.member_contributions) {
+    percentages &= value.has_value();
+    total += value.value_or(0);
+  }
+  percentages &= total > 0 && std::isfinite(total);
+  for (int i = 0; i < static_cast<int>(members.size()); ++i) {
+    if (members[i].fiber_info) {
+      continue;
+    }
+    std::string label;
+    for (int face : members[i].faces) {
+      label += (label.empty() ? "" : "-") + std::to_string(face);
+    }
+    label += " x" + std::to_string(members[i].multiplicity);
+    if (frame.display.profile == InspectorProfile::kFiber) {
+      label += percentages ? " / " + Number(100 * *frame.data.member_contributions[i] / total, "% discovered") :
+                             " / contribution unavailable";
+    }
+    labels.push_back(std::move(label));
+    keys.push_back(std::to_string(i));
+    indices.push_back(i);
+  }
+  if (indices.size() > 1) {
+    std::vector<comp::Command> choices;
+    const char* preview = "Member";
+    for (size_t i = 0; i < indices.size(); ++i) {
+      const bool selected = indices[i] == frame.data.active_member;
+      choices.push_back(
+          { keys[i].c_str(), labels[i].c_str(), nullptr, true, nullptr, comp::Command::Role::kChoice, selected });
+      if (selected) {
+        preview = labels[i].c_str();
+      }
+    }
+    ImGui::SameLine();
+    if (auto choice = comp::DrawSelector("active_member", preview, { choices.data(), choices.size() }, UiPx(210))) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kMember, indices[*choice]));
+    }
+  }
   ImGui::SameLine();
   const char* names[]{ "Follow", "Plate", "Column", "Parry", "Lowitz", "Random" };
   const int families[]{ -1, 1, 2, 3, 4, 0 };

@@ -116,6 +116,24 @@ double CsvMetadataNumber(const std::string& csv, const std::string& key) {
                                          std::stod(csv.substr(position + prefix.size()));
 }
 
+// Trace only the host's literal input, without the runtime's sphere/profile workers.
+LUMICE_ErrorCode TraceSelectedPath(gui::GuiState& state, const char* label, pres::CurveSet& curves) {
+  state.analysis.list.Select(label);
+  std::string reason;
+  const auto input = gui::AnalysisInspectorInput(state, reason);
+  if (!input) {
+    ADD_FAILURE() << reason;
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  pres::AnalyzeViewModel model;
+  model.SetRecommendation(input->law);
+  LUMICE_AnalyzeManifold manifold{};
+  const auto error = model.Manifold(manifold);
+  return error == LUMICE_OK ? pres::TracePhysicalClass(input->ensemble, input->shape, input->faces, 0,
+                                                       input->refractive_index, input->sun.data(), manifold, curves) :
+                              error;
+}
+
 class AnalyzeWorkspaceChain : public ::testing::Test {
  protected:
   void TearDown() override { gui::ResetAnalyzeWorkspace(false); }
@@ -154,11 +172,126 @@ TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeN
   EXPECT_DOUBLE_EQ(input->law.latitude.spread, 0);
   EXPECT_DOUBLE_EQ(input->law.roll.center, -10);
   EXPECT_DOUBLE_EQ(input->law.roll.spread, 360);
-  EXPECT_NEAR(input->sun[0], -std::cos(23 * kPi / 180), 1e-14);
+  // Analytic sun is a source position, not the engine's incoming propagation.
+  EXPECT_NEAR(input->sun[0], std::cos(23 * kPi / 180), 1e-14);
   EXPECT_NEAR(input->sun[1], 0, 1e-14);
-  EXPECT_NEAR(input->sun[2], -std::sin(23 * kPi / 180), 1e-14);
+  EXPECT_NEAR(input->sun[2], std::sin(23 * kPi / 180), 1e-14);
+  EXPECT_EQ(input->symmetry, state.analysis.list.Parameters().symmetry);
+  EXPECT_FLOAT_EQ(input->ensemble.height.center, nominal.height.center);
+  EXPECT_FLOAT_EQ(input->ensemble.height.spread, nominal.height.spread);
+  EXPECT_FLOAT_EQ(input->ensemble.zenith.center, nominal.zenith.mean);
+  EXPECT_FLOAT_EQ(input->ensemble.azimuth.center, nominal.azimuth.mean);
+  EXPECT_FLOAT_EQ(input->ensemble.roll.spread, nominal.roll.std);
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_FLOAT_EQ(input->ensemble.face_distance[i].center, nominal.face_distance[i].center);
+    EXPECT_FLOAT_EQ(input->ensemble.face_distance[i].spread, nominal.face_distance[i].spread);
+  }
   EXPECT_DOUBLE_EQ(input->refractive_index, 1.31);
   EXPECT_EQ(input->wavelength_indices, std::vector<double>({ 1.307, 1.317 }));
+}
+
+TEST_F(AnalyzeWorkspaceChain, ParryLowerSlantedEntriesDoNotBecomeTheUpperSlantedArc) {
+  auto state = Scene();
+  auto& crystal = state.crystals[2];
+  crystal.height = 1;
+  for (auto& distance : crystal.face_distance) {
+    distance = 1;
+  }
+  crystal.axis_preset = gui::AxisPreset::kParry;
+  crystal.zenith = { gui::AxisDistType::kGauss, 90, 0 };
+  crystal.azimuth = { gui::AxisDistType::kUniform, 0, 360 };
+  crystal.roll = { gui::AxisDistType::kGauss, 0, 0 };
+  state.sun.altitude = 20;
+  ASSERT_TRUE(Capture(state, Result({ PathRow("C0:7-1", 0, { 7, 1 }), PathRow("C0:5-2", 0, { 5, 2 }),
+                                      PathRow("C0:8-1", 0, { 8, 1 }), PathRow("C0:4-2", 0, { 4, 2 }) })));
+  // In the Parry pose N3 is vertical. Faces 7/5 are the lower-slanted entries
+  // (normal.z=-1/2); 8/4 are upper-slanted (+1/2). A basal exit has no vertical
+  // normal. Snell therefore gives sky.z = sin(h) +/-
+  // (sqrt(n*n-1+c*c)-c)/2, c=cos(entry incidence), separating the arcs absolutely.
+  // The proper half-turn about N3 maps 7-1 to 5-2, and 8-1 to 4-2: each pair
+  // occupies the same arc, not the opposite slanted-entry support.
+  const double sun_z = std::sin(20 * kPi / 180);
+  for (const auto* label : { "C0:7-1", "C0:5-2", "C0:8-1", "C0:4-2" }) {
+    SCOPED_TRACE(label);
+    pres::CurveSet curves;
+    EXPECT_EQ(TraceSelectedPath(state, label, curves), LUMICE_OK);
+    size_t nodes = 0;
+    const bool lower = std::string(label) == "C0:7-1" || std::string(label) == "C0:5-2";
+    const std::vector<int> mate = std::string(label) == "C0:7-1" ? std::vector<int>{ 5, 2 } :
+                                  std::string(label) == "C0:5-2" ? std::vector<int>{ 7, 1 } :
+                                  std::string(label) == "C0:8-1" ? std::vector<int>{ 4, 2 } :
+                                                                   std::vector<int>{ 8, 1 };
+    std::string reason;
+    const auto input = gui::AnalysisInspectorInput(state, reason);
+    if (!input) {
+      ADD_FAILURE() << reason;
+      return;
+    }
+    LUMICE_AnalyzePath* raw = nullptr;
+    if (LUMICE_AnalyzePathCreate(&input->shape, mate.data(), 2, input->refractive_index, &raw) != LUMICE_OK) {
+      ADD_FAILURE() << "Paired literal path unavailable";
+      return;
+    }
+    pres::Path paired(raw);
+    for (const auto& curve : curves.curves) {
+      for (const auto& node : curve.nodes) {
+        ++nodes;
+        // n=1.31 gives an absolute separation >= (n-1)/2 = 0.155.
+        EXPECT_GT(lower ? sun_z - node.sky[2] : node.sky[2] - sun_z, 0.15);
+        // H_0 = diag(1,-1,-1): exact proper compensation R' = R H_0.
+        // Expand the OTHER literal, not a copied output sky or a nearest-arc proxy.
+        auto transported = node;
+        transported.u[1] *= -1;
+        transported.u[2] *= -1;
+        for (int row = 0; row < 3; ++row) {
+          transported.pose[3 * row + 1] *= -1;
+          transported.pose[3 * row + 2] *= -1;
+        }
+        LUMICE_AnalyzeExpansion expansion{};
+        EXPECT_EQ(LUMICE_AnalyzeExpandNode(paired.get(), &transported, &expansion), LUMICE_OK);
+        if (expansion.direction_count <= 0) {
+          ADD_FAILURE() << "Paired literal did not recover a native ray";
+          return;
+        }
+        for (int row = 0; row < 3; ++row) {
+          double sky = 0;
+          for (int col = 0; col < 3; ++col) {
+            sky -= transported.pose[3 * row + col] * expansion.directions[expansion.direction_count - 1][col];
+          }
+          EXPECT_NEAR(sky, node.sky[row], 1e-10);
+        }
+      }
+    }
+    EXPECT_GT(nodes, 0u);
+  }
+}
+
+TEST_F(AnalyzeWorkspaceChain, PlateBasalEntryOneAppearsInTheUpperSkyAndEntryTwoIsUnlit) {
+  auto state = Scene();
+  auto& crystal = state.crystals[2];
+  crystal.height = 1;
+  for (auto& distance : crystal.face_distance) {
+    distance = 1;
+  }
+  crystal.azimuth.mean = crystal.roll.mean = 0;
+  state.sun.altitude = 20;
+  ASSERT_TRUE(Capture(state, Result({ PathRow("C0:1-3", 0, { 1, 3 }), PathRow("C0:2-3", 0, { 2, 3 }) })));
+  pres::CurveSet upper, unlit;
+  ASSERT_EQ(TraceSelectedPath(state, "C0:1-3", upper), LUMICE_OK);
+  ASSERT_EQ(TraceSelectedPath(state, "C0:2-3", unlit), LUMICE_OK);
+  // Snell at the horizontal top face fixes the outgoing vertical component;
+  // a vertical prism exit cannot change it. This is an absolute sky-position
+  // oracle, not a forward/inverse round trip that also closes with both signs wrong.
+  const double expected_z = std::sqrt(1.31 * 1.31 - 1 + std::pow(std::sin(20 * kPi / 180), 2));
+  size_t nodes = 0;
+  for (const auto& curve : upper.curves) {
+    for (const auto& node : curve.nodes) {
+      ++nodes;
+      EXPECT_NEAR(node.sky[2], expected_z, 1e-10);
+    }
+  }
+  EXPECT_GT(nodes, 0u);
+  EXPECT_TRUE(unlit.curves.empty());  // The sun above the horizon cannot illuminate face 2.
 }
 
 TEST_F(AnalyzeWorkspaceChain, PyramidHandoffKeepsBothWedgesAndTheActualAxisLaw) {

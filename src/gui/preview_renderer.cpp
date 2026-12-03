@@ -1299,7 +1299,8 @@ void main() {
   // sum. Compose after MC display/photo conversion but before annotations, without changing
   // any exposure or physical brightness. Missing maps still draw unknown ink in both modes.
   if (u_path_mode != 0 && result.w >= 0.5 && pixel_visible) {
-    vec3 path_color = pathRasterColor(world_dir, pos);
+    // BandSum cells use analytic sky positions; this fragment carries propagation.
+    vec3 path_color = pathRasterColor(-world_dir, pos);
     final_color = u_path_mode == 2 ? final_color * 0.25 + path_color * 0.75 : path_color;
   }
 

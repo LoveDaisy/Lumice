@@ -89,6 +89,160 @@ TEST(AnalyzeViewModel, PhysicalExpansionKeepsLabelClassesOutAndRetainsThePoleFol
             (std::set<std::vector<int>>{ { 3, 5 }, { 3, 7 }, { 6, 8 }, { 6, 4 } }));
 }
 
+TEST(AnalyzeViewModel, SkyDistinctMembersUseProperRetainedOrbitsAndPreserveRawMultiplicity) {
+  // raypath-elements.md §4/§5: P_k and H_a have identity sky action;
+  // B and D separately mirror the sky, but their retained composite H_0 does not.
+  auto c = Ensemble();
+  c.zenith = { LUMICE_DIST_GAUSS, 90, 1 };
+  c.roll = { LUMICE_DIST_GAUSS, 0, 1 };
+  const auto check = [&](const std::vector<int>& faces, int symmetry, const std::vector<std::vector<int>>& expected,
+                         const std::vector<int>& multiplicities) {
+    std::vector<vm::SkyDistinctMember> members;
+    ASSERT_EQ(vm::ExpandSkyDistinctMembers(c, faces, symmetry, members), LUMICE_OK);
+    ASSERT_EQ(members.size(), expected.size());
+    int total = 0;
+    for (size_t i = 0; i < members.size(); ++i) {
+      EXPECT_EQ(members[i].faces, expected[i]);
+      EXPECT_EQ(members[i].multiplicity, multiplicities[i]);
+      total += members[i].multiplicity;
+    }
+    std::vector<std::vector<int>> raw;
+    ASSERT_EQ(vm::ExpandPhysicalMembers(c, faces, symmetry, raw), LUMICE_OK);
+    EXPECT_EQ(total, static_cast<int>(raw.size()));
+  };
+  check({ 4, 1 }, 2, { { 4, 1 }, { 4, 2 } }, { 1, 1 });
+  check({ 4, 1 }, 4, { { 4, 1 }, { 8, 1 } }, { 1, 1 });
+  check({ 4, 1 }, 6, { { 4, 1 }, { 4, 2 } }, { 2, 2 });
+  check({ 8, 2 }, 0, { { 8, 2 } }, { 1 });
+  c.zenith = { LUMICE_DIST_NO_RANDOM, 0, 0 };
+  c.roll = { LUMICE_DIST_UNIFORM, 0, 360 };
+  check({ 3, 5 }, 5, { { 3, 5 }, { 3, 7 } }, { 6, 6 });
+  c.zenith = { LUMICE_DIST_NO_RANDOM, 90, 0 };
+  check({ 3, 5 }, 7, { { 3, 5 } }, { 12 });
+  c = Ensemble();
+  c.zenith = { LUMICE_DIST_GAUSS, 0, 40 };
+  c.roll = { LUMICE_DIST_GAUSS, 0, 0.3f };
+  check({ 3, 5 }, 7, { { 3, 5 }, { 3, 7 } }, { 2, 2 });  // exact pole-fold P_3 only
+}
+
+TEST(AnalyzeViewModel, SkyDistinctMembersRefuseUnprovenShapeAndPoseMerges) {
+  auto c = Ensemble();
+  c.zenith = { LUMICE_DIST_GAUSS, 90, 1 };
+  c.roll = { LUMICE_DIST_GAUSS, 0, 1 };
+  const auto separate = [&] {
+    std::vector<std::vector<int>> raw;
+    std::vector<vm::SkyDistinctMember> members;
+    ASSERT_EQ(vm::ExpandPhysicalMembers(c, { 4, 1 }, 7, raw), LUMICE_OK);
+    ASSERT_EQ(vm::ExpandSkyDistinctMembers(c, { 4, 1 }, 7, members), LUMICE_OK);
+    std::sort(raw.begin(), raw.end());
+    ASSERT_EQ(members.size(), raw.size());
+    for (size_t i = 0; i < members.size(); ++i) {
+      EXPECT_EQ(members[i].faces, raw[i]);
+      EXPECT_EQ(members[i].multiplicity, 1);
+    }
+  };
+  c.roll.type = LUMICE_DIST_ZIGZAG;  // no proof of roll-reflection invariance
+  separate();
+  c.roll = { LUMICE_DIST_GAUSS, 0.000001f, 1 };
+  separate();  // frozen bit-level D tolerance is not an exact retention proof
+  c.roll.center = 0;
+  c.zenith.center = 90.00001f;
+  separate();  // same distinction for the equator/half-turn
+  c.zenith.center = 90;
+  c.azimuth = { LUMICE_DIST_GAUSS, 0, 1 };
+  separate();
+  c.azimuth = { LUMICE_DIST_UNIFORM, 0, 360 };
+  for (int i = 0; i < 6; ++i) {
+    c.face_distance[i].center = 1 + 0.000001f * i;
+  }
+  separate();  // Approximate geometric gates cannot justify an exact sky-map quotient.
+  for (int i = 0; i < 6; ++i) {
+    c.face_distance[i].center = 1 + 0.03f * i;
+  }
+  separate();  // no prism reflection, hence no H_a, even though B survives
+  std::vector<vm::SkyDistinctMember> members;
+  EXPECT_EQ(vm::ExpandSkyDistinctMembers(c, {}, 7, members), LUMICE_ERR_INVALID_VALUE);
+}
+
+TEST(AnalyzeViewModel, ClassBandMapWeightsLiteralPowerAndRetainsImmutableUnavailableStates) {
+  const LUMICE_AnalyzeAxisLaw law{ { 1, 0, 360 }, { 1, 0, 180 }, { 1, 0, 360 } };
+  LUMICE_AnalyzeDensity* raw_density = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&law, &raw_density), LUMICE_OK);
+  Density density(raw_density);
+  const std::array<double, 3> sun{ 1, 0, 0 };
+  std::vector<LUMICE_AnalyzeSkyPixel> pixels(2);
+  for (int i = 0; i < 2; ++i) {
+    auto& p = pixels[i];
+    p.centre[0] = i == 0 ? 1 : -1;
+    for (int k = 0; k < 4; ++k) {
+      const double y = k == 0 || k == 3 ? -0.05 : 0.05, z = k < 2 ? -0.1 : 0.1;
+      const double length = std::hypot(1., y, z);
+      p.corners[k][0] = p.centre[0] / length;
+      p.corners[k][1] = y / length;
+      p.corners[k][2] = z / length;
+    }
+    p.solid_angle = 4 * std::atan(0.005 / std::hypot(1., 0.05, 0.1));
+  }
+  std::vector<vm::MemberTrace> members(2);
+  members[0].faces = { 3, 6 };
+  members[0].multiplicity = 2;
+  members[1].faces = { 4, 7 };
+  members[1].multiplicity = 3;
+  double mass = 0, error = 0, brightness = 0;
+  const auto add_literal = [&](const vm::MemberTrace& member) {
+    auto path = MakePath(kN, member.faces);
+    vm::SkyBrightnessMap literal;
+    ASSERT_EQ(literal.Query(path.get(), density.get(), sun, 32, pixels), LUMICE_OK);
+    const auto view = literal.View();
+    ASSERT_TRUE(view && view->rank_zero && view->pixel_count == 2);
+    mass += member.multiplicity * view->mass;
+    error += member.multiplicity * view->mass_error;
+    brightness += member.multiplicity * view->brightness[0];
+  };
+  for (const auto& member : members) {
+    add_literal(member);
+  }
+  vm::SkyBrightnessMap map;
+  ASSERT_EQ(map.QueryClass(Shape(), members, kN, density.get(), sun, 64, pixels), LUMICE_OK);
+  const auto frozen = map;
+  auto view = map.View();
+  ASSERT_TRUE(view && view->rank_zero && view->pixel_count == 2);
+  EXPECT_EQ(view->completed_samples, 64);  // Shared class budget; multiplicity is not a sample count.
+  EXPECT_EQ(view->point_mass_pixel, 0);
+  EXPECT_TRUE(view->mass_converged);
+  EXPECT_GT(view->mass, 0);
+  EXPECT_DOUBLE_EQ(view->mass, mass);
+  EXPECT_DOUBLE_EQ(view->mass_error, error);
+  EXPECT_DOUBLE_EQ(view->brightness[0], brightness);
+  EXPECT_DOUBLE_EQ(view->brightness[1], 0);
+  vm::QueryTicket stop;
+  stop.RequestStop();
+  ASSERT_EQ(map.QueryClass(Shape(), members, kN, density.get(), sun, 64, pixels, stop.Control()), LUMICE_OK);
+  view = map.View();
+  ASSERT_TRUE(view);
+  EXPECT_TRUE(view->truncated);
+  EXPECT_EQ(view->pixel_count, 0);
+  EXPECT_EQ(view->brightness, nullptr);
+  EXPECT_TRUE(std::isnan(view->mass));
+  EXPECT_FALSE(view->mass_converged);
+  auto pinned_law = law;
+  pinned_law.roll = { 0, 0, 0 };
+  raw_density = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&pinned_law, &raw_density), LUMICE_OK);
+  Density pinned(raw_density);
+  ASSERT_EQ(map.QueryClass(Shape(), members, kN, pinned.get(), sun, 64, pixels), LUMICE_OK);
+  ASSERT_TRUE(map.View());
+  EXPECT_TRUE(map.View()->pinned);
+  EXPECT_EQ(map.View()->brightness, nullptr);
+  auto path = MakePath();
+  EXPECT_EQ(map.Query(path.get(), density.get(), sun, 0, pixels), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_FALSE(map.View());
+  EXPECT_EQ(map.QueryClass(Shape(), {}, kN, density.get(), sun, 64, pixels), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_FALSE(map.View());
+  ASSERT_TRUE(frozen.View() && frozen.View()->pixel_count == 2);
+  EXPECT_DOUBLE_EQ(frozen.View()->brightness[0], brightness);
+}
+
 TEST(AnalyzeViewModel, SkeletonHintsAreOverridableAndNeverRewriteTheLaw) {
   // Manifold dimensions: spec §2.2A and AnalyzeCapi.FamilyAxesDensityAndPoleCovarianceAnchors.
   struct Row {
@@ -186,7 +340,7 @@ TEST(AnalyzeViewModel, AssemblyPreservesPointImagesEventsAndCoverageWithoutInven
   }
 }
 
-TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsEveryLiteralMembersCurveIdentity) {
+TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsSkyDistinctLiteralCurveIdentity) {
   auto ensemble = Ensemble();
   ensemble.zenith = { LUMICE_DIST_NO_RANDOM, 0, 0 };
   LUMICE_AnalyzeManifold manifold{};
@@ -196,14 +350,14 @@ TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsEveryLiteralMembersCurveIdent
   ASSERT_EQ(LUMICE_AnalyzeTraceDefaults(&options, nullptr), LUMICE_OK);
   options.scan_samples = 72;  // AnalyzeCapi.FamilyAxesDensityAndPoleCovarianceAnchors.
   vm::CurveSet curves;
-  ASSERT_EQ(vm::TracePhysicalClass(ensemble, Shape(), { 3, 5 }, LUMICE_RAYPATH_SYMMETRY_P, kN, sun, manifold, curves,
-                                   &options),
-            LUMICE_OK);
-  ASSERT_EQ(curves.members.size(), 6u);  // §3 P on plate with uniform roll, regular hexagon.
+  ASSERT_EQ(vm::TracePhysicalClass(ensemble, Shape(), { 3, 5 }, 5, kN, sun, manifold, curves, &options), LUMICE_OK);
+  ASSERT_EQ(curves.members.size(), 2u);  // Plate keeps opposite sky images, six rotations each.
+  EXPECT_NE(curves.members[0].source.get(), curves.members[1].source.get());
   ASSERT_FALSE(curves.curves.empty());
   int expected_count = 0;
   for (int mi = 0; mi < static_cast<int>(curves.members.size()); ++mi) {
     const auto& member = curves.members[mi];
+    EXPECT_EQ(member.multiplicity, 6);
     expected_count += member.info.curve_count;
     const auto count = std::count_if(curves.curves.begin(), curves.curves.end(),
                                      [mi](const vm::Curve& curve) { return curve.member_index == mi; });
@@ -222,7 +376,13 @@ TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsEveryLiteralMembersCurveIdent
   ASSERT_EQ(vm::TracePhysicalClass(ensemble, Shape(), { 3, 5 }, 1, kN, sun, manifold, curves), LUMICE_OK);
   EXPECT_TRUE(curves.point_query_required);
   EXPECT_TRUE(curves.curves.empty());
-  EXPECT_EQ(curves.members.size(), 6u);
+  ASSERT_EQ(curves.members.size(), 1u);
+  EXPECT_EQ(curves.members[0].multiplicity, 6);
+  manifold = {};  // dimension zero retains the same identity and weight without tracing
+  ASSERT_EQ(vm::TracePhysicalClass(ensemble, Shape(), { 3, 5 }, 1, kN, sun, manifold, curves), LUMICE_OK);
+  ASSERT_EQ(curves.members.size(), 1u);
+  EXPECT_EQ(curves.members[0].multiplicity, 6);
+  EXPECT_FALSE(curves.members[0].source);
 }
 
 TEST(AnalyzeViewModel, ProfileAndChromaticSummariesRetainTheExistingColumnApexAnchors) {
@@ -492,7 +652,7 @@ TEST(AnalyzeViewModel, CursorTransitionsUseOneSkyPointAndTheSelectedLiteralMembe
     }
   }
   vm::CurveSet curves;
-  curves.members.push_back({ { 3, 5 }, {}, {} });
+  curves.members.push_back({ { 3, 5 }, {}, {}, {}, 6 });
   vm::Curve curve;
   curve.nodes.push_back(node);
   curves.curves.push_back(curve);
@@ -521,6 +681,7 @@ TEST(AnalyzeViewModel, CursorTransitionsUseOneSkyPointAndTheSelectedLiteralMembe
   ASSERT_TRUE(fiber.members[0].fiber_info.has_value());
   EXPECT_EQ(fiber.members[0].fiber_info->hot_seed_admitted, 1);
   EXPECT_EQ(fiber.members[0].faces, curves.members[0].faces);
+  EXPECT_EQ(fiber.members[0].multiplicity, 6);
   ASSERT_FALSE(fiber.curves.empty());
   EXPECT_EQ(fiber.curves[0].layer, vm::CurveLayer::kFiber);
   EXPECT_TRUE(fiber.curves[0].fiber_branch.has_value());

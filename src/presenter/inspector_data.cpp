@@ -12,6 +12,78 @@ bool InspectorCurveSelectable(const Curve& curve) {
          (curve.layer != CurveLayer::kFiber || (curve.fiber_branch && !curve.fiber_branch->incomplete));
 }
 
+FiberFocus RankFiberContributions(const PointPayload& point) {
+  FiberFocus out;
+  out.contributions.resize(point.traces.members.size(), 0.0);
+  std::vector<bool> incomplete(out.contributions.size(), point.traces.stop_requested);
+  for (const auto& curve : point.traces.curves) {
+    if (curve.fiber_branch && curve.fiber_branch->incomplete) {
+      incomplete[curve.member_index] = true;
+    }
+  }
+  for (const auto& component : point.components) {
+    auto& sum = out.contributions[component.member_index];
+    if (component.integral && std::isfinite(*component.integral) && *component.integral >= 0 &&
+        component.skipped_segments == 0) {
+      sum = sum.value_or(0) + *component.integral * point.traces.members[component.member_index].multiplicity;
+    } else {
+      incomplete[component.member_index] = true;
+    }
+  }
+  for (size_t i = 0; i < incomplete.size(); ++i) {
+    if (incomplete[i]) {
+      out.contributions[i].reset();
+    }
+  }
+  int best = -1;
+  for (int i = 0; i < static_cast<int>(point.components.size()); ++i) {
+    const auto& candidate = point.components[i];
+    const auto selectable = std::find_if(point.traces.curves.begin(), point.traces.curves.end(), [&](const auto& c) {
+      return c.member_index == candidate.member_index && c.fiber_branch &&
+             c.fiber_branch->component_index == candidate.component_index && InspectorCurveSelectable(c);
+    });
+    if (selectable == point.traces.curves.end()) {
+      continue;
+    }
+    if (best < 0) {
+      best = i;
+      continue;
+    }
+    const auto& previous = point.components[best];
+    const auto member_score = [&](const auto& c) { return out.contributions[c.member_index].value_or(-1); };
+    const auto component_score = [](const auto& c) { return c.integral.value_or(-1); };
+    if (member_score(candidate) > member_score(previous) ||
+        (member_score(candidate) == member_score(previous) && component_score(candidate) > component_score(previous))) {
+      best = i;
+    }
+  }
+  if (best < 0) {
+    return out;
+  }
+  const auto& component = point.components[best];
+  // Select the strongest retained native node, with the seed as deterministic fallback.
+  int sample = component.seed_index;
+  double peak = -1;
+  for (int i = 0; i < static_cast<int>(component.samples.size()); ++i) {
+    if (component.samples[i].product && *component.samples[i].product > peak) {
+      peak = *component.samples[i].product;
+      sample = i;
+    }
+  }
+  const bool backward = sample < component.seed_index;
+  for (int i = 0; i < static_cast<int>(point.traces.curves.size()); ++i) {
+    const auto& curve = point.traces.curves[i];
+    if (curve.member_index == component.member_index && curve.fiber_branch &&
+        curve.fiber_branch->component_index == component.component_index &&
+        static_cast<bool>(curve.fiber_branch->backward) == backward && InspectorCurveSelectable(curve)) {
+      const int node = std::abs(sample - component.seed_index);
+      out.selection = NodeSelection{ i, std::min(node, static_cast<int>(curve.nodes.size()) - 1) };
+      break;
+    }
+  }
+  return out;
+}
+
 namespace {
 struct Context {
   Path path;

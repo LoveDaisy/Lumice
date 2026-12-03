@@ -17,10 +17,19 @@ using Density = std::unique_ptr<LUMICE_AnalyzeDensity, Release<LUMICE_AnalyzeDen
 
 // Incomplete Fiber branches are diagnostics, not ordinary selectable components.
 bool InspectorCurveSelectable(const Curve& curve);
+struct FiberFocus {
+  std::optional<NodeSelection> selection;            // Native curve/node in PointPayload::traces.
+  std::vector<std::optional<double>> contributions;  // Per-member multiplicity-weighted integrals.
+};
+// Finite discovered-component integrals, never node counts or nearest-arc proxies.
+// Missing integrals rank below available ones; ties retain member/component/native order.
+FiberFocus RankFiberContributions(const PointPayload& point);
 
 struct InspectorInput {
   LUMICE_AnalyzeCrystal shape{};
   LUMICE_AnalyzeAxisLaw law{};
+  LUMICE_CrystalParam ensemble{};  // Frozen shape/axis distributions for physical symmetry gating.
+  int symmetry = 0;
   std::vector<int> faces;
   double refractive_index = 1.31;
   std::array<double, 3> sun{};

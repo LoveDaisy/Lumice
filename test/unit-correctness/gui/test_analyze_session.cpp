@@ -12,6 +12,7 @@
 #include "include/lumice_scene.h"
 #include "presenter/analysis_list.hpp"
 #include "presenter/analyze_viewmodel.hpp"
+#include "presenter/inspector_data.hpp"
 
 namespace {
 namespace vm = lumice::presenter;
@@ -527,5 +528,42 @@ TEST(AnalyzeSession, ListRefreshReadsOneRealFrozenFrameAndDoesNotRepollItsGenera
   ASSERT_TRUE(list.RefreshEntries(server.get()));
   EXPECT_EQ(list.Payload()->entries_symmetry, 0);
   EXPECT_FALSE(list.EntriesNeedRefresh());
+}
+TEST(AnalyzeSession, FiberFocusUsesWeightedMemberIntegralsThenComponentPowerNotNodeCount) {
+  vm::PointPayload point;
+  point.traces.members.resize(2);
+  point.traces.members[1].multiplicity = 2;
+  for (int i = 0; i < 3; ++i) {
+    vm::Curve curve;
+    curve.layer = vm::CurveLayer::kFiber;
+    curve.member_index = i == 0 ? 0 : 1;
+    curve.fiber_branch.emplace();
+    curve.fiber_branch->component_index = i;
+    curve.nodes.resize(i == 0 ? 100 : 2);
+    point.traces.curves.push_back(curve);
+    vm::FiberComponent component;
+    component.member_index = curve.member_index;
+    component.component_index = i;
+    component.integral = i == 0 ? 5 : i == 1 ? 2 : 3;
+    component.samples.resize(2);
+    component.samples[1].product = 1;
+    point.components.push_back(component);
+  }
+  auto focus = vm::RankFiberContributions(point);
+  ASSERT_TRUE(focus.selection);
+  EXPECT_EQ(focus.selection->curve, 2);  // Member 1's total 10 beats 5; component 3 beats 2.
+  EXPECT_EQ(focus.selection->node, 1);
+  EXPECT_EQ(focus.contributions[1], 10);
+  point.components[2].skipped_segments = 1;
+  focus = vm::RankFiberContributions(point);
+  EXPECT_FALSE(focus.contributions[1]);  // No false percentage for a partial integral.
+  ASSERT_TRUE(focus.selection);
+  EXPECT_EQ(focus.selection->curve, 0);
+  for (auto& component : point.components) {
+    component.integral.reset();
+  }
+  focus = vm::RankFiberContributions(point);
+  ASSERT_TRUE(focus.selection);
+  EXPECT_EQ(focus.selection->curve, 0);  // Stable fallback, independent of node count.
 }
 }  // namespace

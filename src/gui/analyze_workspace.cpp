@@ -35,6 +35,7 @@ float g_inspector_scale = 0;
 components::PressCapture g_picture_press;
 std::uint64_t g_analysis_generation = 0;
 std::string g_path_key;
+int g_path_symmetry = 0;
 bool g_path_active = false, g_inspector_focus = false;
 AnalyzePictureMode g_path_mode = AnalyzePictureMode::kMC;
 const void* g_uploaded_raster = nullptr;
@@ -42,10 +43,12 @@ bool g_raster_dirty = true;
 
 void SyncPathPreview(GuiState& state) {
   const auto key = state.analysis.list.Selection().value_or("");
-  if (key == g_path_key) {
+  const int symmetry = state.analysis.list.Parameters().symmetry;
+  if (key == g_path_key && symmetry == g_path_symmetry) {
     return;
   }
   g_path_key = key;
+  g_path_symmetry = symmetry;
   g_raster_dirty = true;
   // A held gesture cannot become a pick on another path after a row change.
   g_picture_press.suppressed |= !g_picture_press.action.empty();
@@ -560,6 +563,7 @@ bool AnalysisPathPreviewActive() {
 }
 void ResetAnalyzeWorkspace(bool revert) {
   g_path_key.clear();
+  g_path_symmetry = 0;
   g_path_active = g_inspector_focus = false;
   g_path_mode = AnalyzePictureMode::kMC;
   g_uploaded_raster = nullptr;
@@ -626,9 +630,10 @@ std::optional<presenter::InspectorInput> AnalysisInspectorInput(const GuiState& 
     return std::nullopt;
   }
   const auto& crystal = state.analysis.frozen_crystals[found->second];
-  LUMICE_CrystalParam wire{};
-  FillCrystalParam(crystal, &wire);
   presenter::InspectorInput input;
+  FillCrystalParam(crystal, &input.ensemble);
+  input.symmetry = state.analysis.list.Parameters().symmetry;
+  const auto& wire = input.ensemble;
   input.faces = segment.faces;
   input.shape.kind = wire.type;
   input.shape.height = wire.type == 0 ? wire.height.center : wire.prism_h.center;
@@ -649,7 +654,8 @@ std::optional<presenter::InspectorInput> AnalysisInspectorInput(const GuiState& 
   input.law.latitude.center = 90.0f - wire.zenith.center;
   double sun[3];
   AltAzToDir(static_cast<double>(state.analysis.frozen_sun_altitude), 0.0, sun);
-  std::copy(sun, sun + 3, input.sun.begin());
+  // Analytic source/sky vectors point at the sky; the engine helper returns propagation.
+  std::transform(sun, sun + 3, input.sun.begin(), [](double value) { return -value; });
   // Explicit red/blue endpoint comparison, not a reweighting of the captured MC spectrum.
   input.wavelength_indices = { 1.307, 1.317 };
   reason.clear();

@@ -42,10 +42,21 @@ owned by this module.
 ## Inputs and displayed measure
 
 `presenter::InspectorInput` carries a deterministic crystal shape, literal face
-word, refractive index, source direction, actual axis law and optional explicit
-comparison indices. The reference skeleton changes the display manifold, never
-that actual density. The Inspector queries one literal path, not a label-class
-or physical-class sum. Workspace discovery remains a separate responsibility.
+word, refractive index, toward-source direction, actual axis law, the full captured
+ensemble and requested physical P/B/D bits, and optional comparison indices. Engine
+projection and preview fragments instead use propagation vectors: the host negates
+the sun at entry, sky projection/picking at the bridge, and the path-raster lookup.
+ROI cone directions remain propagation vectors. The reference skeleton changes the
+display manifold, never the actual density.
+
+The physical C API expands the requested class. Only proper shape/pose-measure
+retained rotations merge literal paths into sky-distinct representatives; improper
+mirrors remain separate. Integer multiplicities conserve the raw class count.
+For Parry 4-1, B-only and D-only each retain two singleton representatives;
+B+D retains 4-1 and 4-2 with multiplicity two each. All representatives' curves
+retain literal source provenance and appear together on the main picture. The
+header's member selector drives the native profile, crystal and per-literal cached
+u-Sphere together; a member with no native curve has no invented pose.
 The workspace supplies explicit red/blue endpoint comparison indices 1.307 / 1.317
 around the nominal 1.31 trace, following the analytic chromatic calibration pair.
 Corrector glyphs compare those two indices; they do not integrate or reweight the
@@ -53,12 +64,15 @@ captured MC spectrum, and are not a claim about its sampled wavelength endpoints
 
 The BandSum raster uses a fixed 72 x 36 equal-area grid in longitude and
 sin(latitude), with exact cell solid angles, and 16,384 deterministic lattice
-samples. Its display uses a relative logarithmic color transfer; the legend
+samples shared evenly across representatives (at least one per member). It sums multiplicity-weighted physical brightness and
+point power, never averages member brightness. Pinned/stopped members prevent a
+completed class-raster claim; unavailable cells propagate through the sum. Its
+display uses a relative logarithmic color transfer; the legend
 retains the physical maximum in power per steradian. This is not an exposure or
 convergence certificate. Unavailable cells are hatched. Pinned and truncated
 answers show their own explanation instead of a false black raster. Rank-zero
 answers additionally retain total power, refinement change and convergence flag.
-The main picture's MC / Path / Blend modes show the MC image, single-path
+The main picture's MC / Path / Blend modes show the MC image, selected physical-class
 brightness, or a dimmed MC reference plus brightness. Raster lookup uses each
 fragment's world direction, independent of lens projection. Unavailable cells
 are hatched, including pending/refused rasters; explanatory status remains visible.
@@ -127,9 +141,14 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   selected-node data is never replaced by the previous pose's optical answer.
 
 Hot-seed expansion retains the chosen arc cursor. Independent sky queries use
-full-dimensional Fiber discovery even if the reference skeleton is restricted;
-that sky cursor remains independent until a native Fiber node is selected. A
-replacement Fiber removes prior Fiber curves and their retained sources instead
+full-dimensional Fiber discovery across every sky-distinct member even if the
+reference skeleton is restricted. All discovered components are profiled with the
+actual density. Member totals (including multiplicity), then component integrals,
+rank the automatic native Fiber/node focus; unavailable integrals and ties use
+stable source order. The selected node is a discovered result, never a hot seed
+invented from a nearby arc. Header percentages describe discovered contributions
+only and are unavailable for incomplete integrals. A replacement Fiber removes
+prior Fiber curves and their retained sources instead
 of accumulating hidden branches indefinitely.
 
 ## Layout and display lifetimes

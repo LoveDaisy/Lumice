@@ -487,8 +487,8 @@ void RunPathRasterProbe() {
   const bool mc_ok = renderer.UploadTexture(grey, 1, 1).ok;
   gui::PreviewParams params;
   params.view_proj.fov = 60;
-  params.view_proj.azimuth = 225;  // Camera forward: longitude +45 degrees, z=+0.5.
-  params.view_proj.elevation = -30;
+  params.view_proj.azimuth = 45;  // Camera points at sky longitude +45 degrees, altitude +30.
+  params.view_proj.elevation = 30;
   const auto before = gui::RenderExportToRgba(renderer, params, 65, 65);
   probe.upload_ok = mc_ok && renderer.SetPathRaster({ -1, 0, 4, 0, 0, 0, 0, 0 }, 4, 2);
   GLint previous_fbo = 0, previous_rbo = 0, viewport[4];
@@ -522,21 +522,21 @@ void RunPathRasterProbe() {
   };
   for (int lens : { gui::kLensTypeLinear, gui::kLensTypeFisheyeEqualArea }) {
     params.view_proj.lens_type = lens;
-    params.view_proj.azimuth = 225;
-    params.view_proj.elevation = -30;
+    params.view_proj.azimuth = 45;
+    params.view_proj.elevation = 30;
     probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 69, 139, 208);
-    params.view_proj.elevation = 30;  // Same longitude, other equal-area row: valid zero.
+    params.view_proj.elevation = -30;  // Lower sky, same longitude: valid zero.
     probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 9, 19, 28);
   }
-  // Rectangular is world-fixed: at 65x65 its longitude +45 / z=+0.5 cell is near (8,37),
-  // independent of camera rotation. Opposite latitude stays a valid zero.
+  // Rectangular is world-fixed: sky longitude +45 / z=+0.5 is near (40,27),
+  // above the horizon. The corresponding lower-sky cell at (40,37) is zero.
   params.view_proj.lens_type = gui::kLensTypeRectangular;
-  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(8, 69, 139, 208, 37) && rgb(8, 9, 19, 28, 27);
+  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(40, 69, 139, 208, 27) && rgb(40, 9, 19, 28, 37);
   params.view_proj.lens_type = gui::kLensTypeLinear;
-  params.view_proj.elevation = -30;
-  params.view_proj.azimuth = 45;  // Longitude -135: unavailable, unlike the valid-zero row.
+  params.view_proj.elevation = 30;
+  params.view_proj.azimuth = 225;  // Sky longitude -135: unavailable, unlike the valid-zero row.
   probe.hatch_ok = render(gui::AnalyzePictureMode::kPath) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
-  params.view_proj.azimuth = 315;  // Longitude +135: valid zero over a dim MC reference.
+  params.view_proj.azimuth = 135;  // Sky longitude +135: valid zero over a dim MC reference.
   probe.blend_ok = render(gui::AnalyzePictureMode::kBlend) && rgb(32, 57, 64, 71);
   renderer.ClearPathRaster();
   probe.pending_ok = render(gui::AnalyzePictureMode::kPath) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
@@ -544,7 +544,7 @@ void RunPathRasterProbe() {
   // Reinstall ink and draw Path immediately before the default screenshot/export call.
   probe.upload_ok &= renderer.SetPathRaster({ 4 }, 1, 1);
   render(gui::AnalyzePictureMode::kPath);
-  params.view_proj.azimuth = 225;
+  params.view_proj.azimuth = 45;
   const auto after = gui::RenderExportToRgba(renderer, params, 65, 65);
   probe.export_unchanged = !before.empty() && before == after;
   glBindFramebuffer(GL_FRAMEBUFFER, previous_fbo);

@@ -48,7 +48,8 @@ struct Curve {
 // slot, never on a copied C handle alias.
 using AnalyzeResult = std::shared_ptr<LUMICE_AnalyzeResult>;
 AnalyzeResult TakeResult(LUMICE_AnalyzeResult*& result);
-// Single-path sky layer. A copy shares the frozen raster, not a second pixel buffer.
+struct MemberTrace;
+// A copy shares the frozen raster, not a second pixel buffer.
 // View() is empty before a successful query (including after call failure), but a
 // successful pinned/stopped query has a view: its explanation survives the absent raster.
 class SkyBrightnessMap {
@@ -57,11 +58,23 @@ class SkyBrightnessMap {
                          const std::array<double, 3>& sun, int samples,
                          const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
                          const LUMICE_AnalyzeControl* control = nullptr);
+  // Split the deterministic class sample budget evenly (at least one per member).
+  // Multiplicity weights power, not the number of lattice samples performed.
+  LUMICE_ErrorCode QueryClass(const LUMICE_AnalyzeCrystal& shape, const std::vector<MemberTrace>& members,
+                              double refractive_index, const LUMICE_AnalyzeDensity* density,
+                              const std::array<double, 3>& sun, int samples,
+                              const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
+                              const LUMICE_AnalyzeControl* control = nullptr);
   // Borrow until replacement/destruction of the last map owning this snapshot.
   std::optional<LUMICE_AnalyzeBandMap> View() const;
 
  private:
+  struct Aggregate {
+    LUMICE_AnalyzeBandMap view{};
+    std::vector<double> brightness;
+  };
   AnalyzeResult source_;
+  std::shared_ptr<const Aggregate> aggregate_;
 };
 
 struct MemberTrace {
@@ -69,10 +82,11 @@ struct MemberTrace {
   LUMICE_AnalyzeTraceInfo info{};
   AnalyzeResult source;
   std::optional<LUMICE_AnalyzeFiberInfo> fiber_info;
+  int multiplicity = 1;
 };
 struct CurveSet {
-  // All distinct physical members, even those with no visible curve. Curves retain
-  // provenance: geometrically coincident members are NOT duplicates of their measure.
+  // Sky-distinct representatives, including those with no visible curve. Each
+  // retains its own literal C trace source; multiplicity counts equal-power members.
   std::vector<MemberTrace> members;
   std::vector<Curve> curves;
   int dimension = 0;
@@ -84,11 +98,19 @@ struct CurveSet {
 Curve AssembleCurve(const LUMICE_AnalyzeCurve& source, int member_index, int source_curve);
 LUMICE_ErrorCode ExpandPhysicalMembers(const LUMICE_CrystalParam& crystal, const std::vector<int>& faces, int symmetry,
                                        std::vector<std::vector<int>>& members);
+struct SkyDistinctMember {
+  std::vector<int> faces;
+  int multiplicity = 1;
+};
+// Physical C-API class, quotiented only by shape-and-pose-retained PROPER
+// elements (identity sky action), clamped to the requested class; sorted by faces.
+LUMICE_ErrorCode ExpandSkyDistinctMembers(const LUMICE_CrystalParam& crystal, const std::vector<int>& faces,
+                                          int symmetry, std::vector<SkyDistinctMember>& members);
 // Copies C borrows into draw-ready values and retains their immutable source for
 // later Profile queries. Appends without collapsing coverage or branches.
 LUMICE_ErrorCode AppendTrace(const AnalyzeResult& trace, const std::vector<int>& faces, CurveSet& out,
                              bool fiber = false);
-// All physical members are evaluated as literal paths. Only dim=1/2 have a forward
+// Sky-distinct representatives are evaluated as literal paths. Only dim=1/2 have a forward
 // curve query; dim=3 deliberately asks for a sky point rather than inventing a locus.
 LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const LUMICE_AnalyzeCrystal& shape,
                                     const std::vector<int>& faces, int symmetry, double refractive_index,

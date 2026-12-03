@@ -42,6 +42,9 @@ struct InspectorSnapshot {
   std::optional<presenter::NodeSelection> detail_selection;
   std::optional<LUMICE_AnalyzeDecomposition> decomposition;
   std::shared_ptr<const presenter::SphereData> sphere;
+  std::map<std::vector<int>, std::shared_ptr<const presenter::SphereData>> spheres;
+  int active_member = 0;  // Base sky-distinct representative, never an appended Fiber source.
+  std::vector<std::optional<double>> member_contributions;  // Weighted integrals at the queried sky point.
   std::vector<presenter::Claim> terrain;
   InspectorRaster raster;
   LUMICE_CrystalMesh mesh{};
@@ -53,6 +56,7 @@ struct InspectorEdit {
   enum class Kind {
     kNone,
     kArcNode,
+    kMember,
     kSkyPoint,
     kLayer,
     kSkeleton,
@@ -143,6 +147,7 @@ class AnalyzeRuntime {
   std::optional<Work> pending_;
   std::list<CacheEntry> cache_;  // most recently used first; includes the active ready entry
   Work active_work_ = Work::kTrace;
+  std::vector<int> worker_faces_;
   std::uint64_t revision_ = 0, generation_ = 0, epoch_ = 0, worker_epoch_ = 0;
   bool opened_ = false, cancelled_ = false, ready_ = false;
   bool band_sum_enabled_ = false, band_complete_ = false, terrain_complete_ = false;
