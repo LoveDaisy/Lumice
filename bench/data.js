@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796319745136,
+  "lastUpdate": 1796319748245,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "9930c9a89fd804e79320f1faa457c33a994c3839",
-          "message": "Merge pull request #562 from LoveDaisy/feat/msvc-math-macro-gate\n\nfix(policy): reject MSVC-unsafe math constant macros",
-          "timestamp": "2026-11-03T04:13:23+08:00",
-          "tree_id": "84c5c41207c1680acdcccc3a71c06f77fc6b7652",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/9930c9a89fd804e79320f1faa457c33a994c3839"
-        },
-        "date": 1793650655634,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 92.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 89.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "3aadae00161f1b38193db5fd3c7ac5f4535f59b3",
           "message": "Merge pull request #563 from LoveDaisy/feat/fiber-arclength-payload-probe\n\ndocs(raypath): fiber arclength payload audit for contribution curves",
           "timestamp": "2026-11-04T04:59:13+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "947e728042884c101e483edb560791062d714f7f",
+          "message": "Merge pull request #704 from LoveDaisy/goal/redesign-path-inspector-arc-fiber-context-flow-a\n\nRedesign Path Inspector Arc/Fiber context flow and polish 3D Crystal and u-Sphere panes",
+          "timestamp": "2026-12-04T01:26:28+08:00",
+          "tree_id": "1bf5383fa8abf59b6b0aeb3db69b15d034d62309",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/947e728042884c101e483edb560791062d714f7f"
+        },
+        "date": 1796319747569,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 85.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.7,
             "unit": "%"
           }
         ]
