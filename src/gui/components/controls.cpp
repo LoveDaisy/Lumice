@@ -6,9 +6,12 @@
 
 #include "IconsFontAwesome6.h"
 #include "gui/analyze_region_wheel.hpp"
+#include "gui/destructive_style.hpp"
 #include "gui/field_editor_registry.hpp"
 #include "gui/panels.hpp"
+#include "gui/semantic_colors.hpp"
 #include "gui/theme.hpp"
+#include "gui/toolbar_layout.hpp"
 #include "gui/tooltip.hpp"
 #include "imgui_internal.h"
 #include "util/fatal.hpp"
@@ -336,13 +339,13 @@ CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes&
 }
 
 std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events,
-                                    const CurveCursor& cursor, PickRequest pick) {
+                                    const CurveCursor& cursor, PickRequest pick, CurveInkStyle style) {
   ImDrawList* ink = ImGui::GetWindowDrawList();
   ink->PushClipRect(clip.min, clip.max, true);
   // Include the window/child scissor, not just the host's nominal canvas, in hit geometry.
   clip = { ink->GetClipRectMin(), ink->GetClipRectMax() };
-  const ImU32 base = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-  const ImU32 accent = ImGui::ColorConvertFloat4ToU32(AccentColor());
+  const ImU32 base = style.base ? style.base : ImGui::GetColorU32(ImGuiCol_TextDisabled);
+  const ImU32 accent = style.selected ? style.selected : ImGui::ColorConvertFloat4ToU32(AccentColor());
   const float radius = UiPx(5.0f);
   float best = radius * radius;
   std::optional<NodeHit> hit;
@@ -389,6 +392,15 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
   return hit;
 }
 
+void DrawToolbarSeparator(float window_width) {
+  const auto& style = ImGui::GetStyle();
+  const float gap = UiPx(TopBarGroupGapPt(window_width / CurrentUiScale()));
+  const float spare = gap - (style.ItemSpacing.x * 2 + 1);
+  ImGui::SameLine(0, style.ItemSpacing.x + TopBarGroupGapLeftExtraPx(spare));
+  ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+  ImGui::SameLine(0, style.ItemSpacing.x + TopBarGroupGapRightExtraPx(spare));
+}
+
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout) {
   ImGui::PushID(id);
   std::optional<std::string> edit;
@@ -398,18 +410,29 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
       ImGui::SameLine(0, command.role == Command::Role::kChoice ? 0 : -1);
     }
     ImGui::PushID(command.key);
-    const bool selected = command.role == Command::Role::kChoice && command.selected;
+    const bool selected = command.role != Command::Role::kAction && command.selected;
     if (selected) {
       PushCurrentSegmentStyle();
+    }
+    if (layout.tone == CommandLayout::Tone::kRun) {
+      PushGoodButtonStyle();
+    } else if (layout.tone == CommandLayout::Tone::kStop) {
+      PushDestructiveStyle();
     }
     ImGui::BeginDisabled(!command.available);
     const std::string caption = !layout.show_text && command.icon ? command.icon : command.caption;
     const std::string label = caption + "###command";
     const float width = layout.slot_width > 0 ? layout.slot_width : ToolbarGroupButtonWidth({ caption.c_str() });
-    if (ImGui::Button(label.c_str(), ImVec2(width, ImGui::GetFrameHeight())) && !selected) {
+    if (ImGui::Button(label.c_str(), ImVec2(width, ImGui::GetFrameHeight())) &&
+        (!selected || command.role == Command::Role::kToggle)) {
       edit = command.key;
     }
     ImGui::EndDisabled();
+    if (layout.tone == CommandLayout::Tone::kRun) {
+      PopGoodButtonStyle();
+    } else if (layout.tone == CommandLayout::Tone::kStop) {
+      PopDestructiveStyle();
+    }
     if (selected) {
       ImGui::PopStyleColor(4);
     }
@@ -522,14 +545,17 @@ std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<I
 }
 
 void DrawPopupMenu(const char* id, const char* caption, const std::function<void()>& body, bool enabled,
-                   const char* disabled_reason) {
+                   const char* disabled_reason, const char* notice) {
   ImGui::BeginDisabled(!enabled);
   if (ImGui::Button(caption)) {
     ImGui::OpenPopup(id);
   }
   ImGui::EndDisabled();
-  if (!enabled && disabled_reason && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("%s", disabled_reason);
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    const char* help = enabled ? notice : disabled_reason;
+    if (help) {
+      SetWrappedTooltip("%s", help);
+    }
   }
   if (ImGui::BeginPopup(id)) {
     if (enabled) {
@@ -539,15 +565,23 @@ void DrawPopupMenu(const char* id, const char* caption, const std::function<void
   }
 }
 
-std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers) {
+std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers, const char* caption) {
   std::optional<int> edit;
-  DrawPopupMenu(id, "Overlays", [&] {
+  DrawPopupMenu(id, caption, [&] {
     for (int i = 0; i < static_cast<int>(layers.size); ++i) {
       const auto& layer = layers.data[i];
       bool selected = layer.selected;
       const std::string label = std::string(layer.caption) + "###" + layer.key;
+      ImGui::BeginDisabled(!layer.available);
       if (Checkbox(label.c_str(), &selected)) {
         edit = i;
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        const char* help = !layer.available ? layer.reason : layer.notice;
+        if (help) {
+          SetWrappedTooltip("%s", help);
+        }
       }
     }
   });

@@ -62,7 +62,8 @@ in vec2 v_ndc;               // NDC position [-1, 1]
 uniform sampler2D u_texture;
 uniform sampler2D u_path_texture;
 uniform float u_path_radius_scale;
-uniform int u_path_mode;       // AnalyzePictureMode: 0=MC, 1=Path, 2=Blend
+uniform int u_show_mc;
+uniform int u_show_path_density;
 uniform int u_path_valid;      // absent/pending/refused raster: hatch, not black
 uniform vec2 u_resolution;   // viewport size in pixels
 uniform int u_lens_type;     // 0=linear, 1-3=fisheye, 4-6=dual fisheye, 7=rectangular, 8=fisheye_orthographic, 9=dual_fisheye_orthographic, 10=globe
@@ -1143,7 +1144,7 @@ void main() {
       float back_w = 0.0;
       vec4 back = globeFarDir(pos, half_fov, back_ri, back_w);
       far_pixel_visible = back.w >= 0.5 && dirPassesClip(back.xyz);
-      if (far_pixel_visible && u_sim_valid == 1 && u_tex_mode != kTexModeSrgbComposited) {
+      if (far_pixel_visible && u_show_mc != 0 && u_sim_valid == 1 && u_tex_mode != kTexModeSrgbComposited) {
         has_back = true;
         back_tex = sampleDualFisheye(back.xyz);
         if (u_tex_mode == kTexModeXyz) {
@@ -1173,7 +1174,7 @@ void main() {
         // fetch does not run at all, tex_color stays the zero-energy vec3(0.0), and every branch
         // below behaves exactly as it would for an empty frame (paper under print, black
         // otherwise). See sim_layer_valid_ in the header.
-        if (u_sim_valid == 1) {
+        if (u_show_mc != 0 && u_sim_valid == 1) {
           tex_color = sampleDualFisheye(world_dir);
           if (u_tex_mode == kTexModeXyz) {
             // Undo the float16 storage scale here, once, so every consumer below — the gamut clip,
@@ -1317,13 +1318,19 @@ void main() {
     final_color = bg_color * (1.0 - u_overlay_alpha) + final_color * u_overlay_alpha;
   }
 
+  // MC-off is a dark canvas even under print, channel B-R or a background photo. Reset after
+  // those display conversions, before density and annotations, so none can leak MC ink back in.
+  if (u_show_mc == 0) {
+    final_color = vec3(0.0);
+  }
+
   // The scalar map belongs to the near sky direction only, not the globe's radiance far-side
   // sum. Compose after MC display/photo conversion but before annotations, without changing
-  // any exposure or physical brightness. Missing maps still draw unknown ink in both modes.
-  if (u_path_mode != 0 && result.w >= 0.5 && pixel_visible) {
+  // any exposure or physical brightness. Missing maps still draw unknown ink when enabled.
+  if (u_show_path_density != 0 && result.w >= 0.5 && pixel_visible) {
     // BandSum cells use analytic sky positions; this fragment carries propagation.
     vec3 path_color = pathRasterColor(-world_dir, pos);
-    final_color = u_path_mode == 2 ? final_color * 0.25 + path_color * 0.75 : path_color;
+    final_color = u_show_mc != 0 ? final_color * 0.25 + path_color * 0.75 : path_color;
   }
 
   // Auxiliary line overlay (on top of everything, only where some direction of this pixel passes
@@ -2987,7 +2994,7 @@ static void UploadCircleLevels(unsigned int program, const char* deg_uniform_fir
 }
 
 void PreviewRenderer::Render(int vp_x, int vp_y, int vp_w, int vp_h, const PreviewParams& params,
-                             AnalyzePictureMode path_mode) {
+                             AnalyzeCanvasLayers layers) {
   // The far-side variant only while it has something to draw; see kFragmentShader.
   const bool globe_back_fade = params.view_proj.lens_type == kLensTypeGlobe && params.view_proj.globe_back_fade > 0.0f;
   const unsigned int program = globe_back_fade ? globe_back_fade_program_ : shader_program_;
@@ -3027,7 +3034,8 @@ void PreviewRenderer::Render(int vp_x, int vp_y, int vp_w, int vp_h, const Previ
   // Set uniforms
   glUniform1i(glGetUniformLocation(program, "u_path_texture"), 2);
   glUniform1f(glGetUniformLocation(program, "u_path_radius_scale"), DualFisheyeGrid::kRadiusScale);
-  glUniform1i(glGetUniformLocation(program, "u_path_mode"), static_cast<int>(path_mode));
+  glUniform1i(glGetUniformLocation(program, "u_show_mc"), layers.show_mc ? 1 : 0);
+  glUniform1i(glGetUniformLocation(program, "u_show_path_density"), layers.show_path_density ? 1 : 0);
   glUniform1i(glGetUniformLocation(program, "u_path_valid"), path_raster_valid_ ? 1 : 0);
   glUniform2f(glGetUniformLocation(program, "u_resolution"), static_cast<float>(vp_w), static_cast<float>(vp_h));
   glUniform1i(glGetUniformLocation(program, "u_lens_type"), params.view_proj.lens_type);

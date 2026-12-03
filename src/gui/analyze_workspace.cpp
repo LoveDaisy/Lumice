@@ -20,6 +20,7 @@
 #include "gui/raypath_segments.hpp"
 #include "gui/sim_state_rules.hpp"
 #include "gui/theme.hpp"
+#include "gui/toolbar_layout.hpp"
 #include "gui/tooltip.hpp"
 #include "gui/view_look_at.hpp"
 #include "gui/views/path_inspector.hpp"
@@ -39,7 +40,8 @@ std::uint64_t g_analysis_generation = 0;
 std::string g_path_key;
 int g_path_symmetry = 0;
 bool g_path_active = false, g_inspector_focus = false;
-AnalyzePictureMode g_path_mode = AnalyzePictureMode::kMC;
+AnalyzeCanvasLayers g_canvas_layers;
+bool g_arc_curves = true;
 const void* g_uploaded_raster = nullptr;
 bool g_raster_dirty = true;
 bool g_path_scene_invalidated = false;
@@ -54,7 +56,7 @@ void SyncPathPreview(GuiState& state) {
   if (g_path_scene_invalidated) {
     if (g_path_active) {
       g_path_active = false;
-      g_path_mode = AnalyzePictureMode::kMC;
+      g_canvas_layers = {};
       g_preview.ClearPathRaster();
       g_uploaded_raster = nullptr;
       g_raster_dirty = true;
@@ -95,9 +97,9 @@ void SyncPathPreview(GuiState& state) {
   g_path_active = input.has_value();
   if (input) {
     g_inspector.Open(*input, g_analysis_generation);
-    g_inspector.SetBandSumEnabled(g_path_mode != AnalyzePictureMode::kMC);
+    g_inspector.SetBandSumEnabled(g_canvas_layers.show_path_density);
   } else {
-    g_path_mode = AnalyzePictureMode::kMC;
+    g_canvas_layers = {};
     g_preview.ClearPathRaster();
     g_inspector.Cancel();
   }
@@ -120,39 +122,72 @@ const char* BandSumNotice() {
   if (raster.requested && raster.error != LUMICE_OK) {
     return "Path brightness is unavailable. Inspect Path for details.";
   }
-  if (g_path_mode != AnalyzePictureMode::kMC && !map) {
+  if (g_canvas_layers.show_path_density && !map) {
     return g_inspector.Busy() ? "Path brightness is pending." :
                                 "Path brightness is unavailable. Inspect Path for details.";
   }
   return nullptr;
 }
 
-void DrawPathControls() {
-  views::InspectorEdits edits;
+void SetDensityVisible(bool visible) {
+  g_canvas_layers.show_path_density = visible;
+  g_inspector.SetBandSumEnabled(visible);
+}
+
+void DrawPathControls(bool quick_toggles) {
   const char* reason = g_path_scene_invalidated ? "Scene changed. Run Analyze to refresh the path preview." :
                                                   "Select an inspectable single-crystal path first.";
   const auto notice = g_path_active ? BandSumNotice() : nullptr;
-  const components::Command modes[]{
-    { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kChoice, g_path_mode == AnalyzePictureMode::kMC },
-    { "path", "Path", nullptr, g_path_active, reason, components::Command::Role::kChoice,
-      g_path_mode == AnalyzePictureMode::kPath, notice },
-    { "blend", "Blend", nullptr, g_path_active, reason, components::Command::Role::kChoice,
-      g_path_mode == AnalyzePictureMode::kBlend, notice },
-  };
-  if (const auto mode = components::DrawCommands("path_display", { modes, 3 })) {
-    g_path_mode = *mode == "mc"   ? AnalyzePictureMode::kMC :
-                  *mode == "path" ? AnalyzePictureMode::kPath :
-                                    AnalyzePictureMode::kBlend;
-    g_inspector.SetBandSumEnabled(g_path_mode != AnalyzePictureMode::kMC);
+  if (quick_toggles) {
+    const components::Command toggles[]{
+      { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc },
+      { "path", "Density", nullptr, g_path_active, reason, components::Command::Role::kToggle,
+        g_canvas_layers.show_path_density, notice },
+    };
+    if (const auto toggle = components::DrawCommands("path_display", { toggles, 2 })) {
+      if (*toggle == "mc") {
+        g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
+      } else {
+        SetDensityVisible(!g_canvas_layers.show_path_density);
+      }
+    }
+    ImGui::SameLine();
   }
-  ImGui::SameLine();
-  components::DrawPathOverlayMenu([&] { views::DrawInspectorOverlayControls(PathFrame(), edits); }, g_path_active);
-  for (const auto& edit : edits) {
-    g_inspector.Apply(edit);
+  const auto& display = g_inspector.Display();
+  const components::Command layers[]{
+    { "mc", "MC Image", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc },
+    { "density", "Path Density", nullptr, g_path_active, reason, components::Command::Role::kToggle,
+      g_canvas_layers.show_path_density, notice },
+    { "arcs", "Arc Curves", nullptr, g_path_active, reason, components::Command::Role::kToggle, g_arc_curves },
+    { "blur", "Blur Band", nullptr, g_path_active, reason, components::Command::Role::kToggle, display.blur },
+    { "dispersion", "Dispersion", nullptr, g_path_active, reason, components::Command::Role::kToggle,
+      display.chromatic },
+  };
+  if (const auto changed = components::DrawOverlayMenu("canvas_layers", { layers, 5 }, "Layers###canvas_layers")) {
+    switch (*changed) {
+      case 0:
+        g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
+        break;
+      case 1:
+        SetDensityVisible(!g_canvas_layers.show_path_density);
+        break;
+      case 2:
+        g_arc_curves = !g_arc_curves;
+        break;
+      default: {
+        InspectorEdit edit;
+        edit.kind = *changed == 3 ? InspectorEdit::Kind::kBlur : InspectorEdit::Kind::kChromatic;
+        edit.enabled = !layers[*changed].selected;
+        g_inspector.Apply(edit);
+        break;
+      }
+    }
   }
   InfoIcon("analyze_picture_gestures",
            "Drag to orbit; wheel to zoom. Click an arc to select its node or empty sky for a 3D Fiber. "
-           "Drag the cone marker or Alt/Option+click to position the Point cone ROI.");
+           "Drag the cone marker or Alt/Option+click to position the Point cone ROI. "
+           "Layers are independent; MC + Density uses 25% MC / 75% path brightness. "
+           "Arc Curves follows the active skeleton; override it only in Path Inspector.");
 }
 
 
@@ -208,56 +243,8 @@ const char* ExcludeReason(const GuiState& state, const presenter::AnalysisDocume
   return presenter::AnalysisExcludeReason(state.analysis.list.ExcludeEligibility(document));
 }
 
-void DrawAnalyzeToolbar(GuiState& state, float width) {
+void DrawDiscoveryOptions(GuiState& state) {
   auto& list = state.analysis.list;
-  list.SeedBudget(state.sim.ray_num_millions, state.sim.infinite);
-  const bool busy = IsBackendBusy(state.sim_state, state.analysis_run_in_progress);
-  const bool point = list.Parameters().region == presenter::AnalysisRegion::kPoint;
-  const components::Command run[]{
-    { "run", "Run Analyze", ICON_FA_PLAY, g_server && !busy && (!point || list.Parameters().cone_center_valid),
-      !g_server                                     ? "Render the scene with Run first." :
-      point && !list.Parameters().cone_center_valid ? "Pick a sky point on the MC image first." :
-                                                      "Stop the current run before starting another." },
-    { "stop", "Stop", ICON_FA_STOP, busy },
-  };
-  const float full_width = ToolbarGroupButtonWidth({ "Run Analyze" }) + ToolbarGroupButtonWidth({ "Stop" }) +
-                           ToolbarGroupButtonWidth({ "MC" }) + ToolbarGroupButtonWidth({ "Path" }) +
-                           ToolbarGroupButtonWidth({ "Blend" }) + ToolbarGroupButtonWidth({ "Path Overlays" }) +
-                           ToolbarGroupButtonWidth({ ICON_FA_CIRCLE_INFO }) + UiPx(20);
-  if (const auto action = components::DrawCommands("discovery_run", { run, 2 }, { width >= full_width })) {
-    if (*action == "run") {
-      DoAnalyze();
-    } else {
-      DoStop();
-    }
-  }
-  ImGui::SameLine();
-  DrawPathControls();
-}
-
-void DrawDiscoveryControls(GuiState& state) {
-  auto& list = state.analysis.list;
-  list.SeedBudget(state.sim.ray_num_millions, state.sim.infinite);
-  const bool point = list.Parameters().region == presenter::AnalysisRegion::kPoint;
-  const components::Command regions[]{
-    { "whole", "Whole sky", nullptr, true, nullptr, components::Command::Role::kChoice, !point },
-    { "point", "Point cone", nullptr, true, nullptr, components::Command::Role::kChoice, point },
-  };
-  if (const auto action = components::DrawCommands("discovery_region", { regions, 2 })) {
-    list.SetRegion(*action == "point" ? presenter::AnalysisRegion::kPoint : presenter::AnalysisRegion::kWholeSky);
-    if (list.Parameters().region == presenter::AnalysisRegion::kPoint && !list.Parameters().cone_center_valid) {
-      // Initialize a sky direction once, independent of the panel's settling geometry.
-      const auto view = PreviewAnnotationView(state, 512, 512);
-      std::array<float, 3> direction{};
-      int valid = 0;
-      if (LUMICE_UnprojectPixel(&view, 256, 256, direction.data(), &valid) != LUMICE_OK || !valid) {
-        double sun[3];
-        AltAzToDir(static_cast<double>(state.sun.altitude), 0.0, sun);
-        std::copy(sun, sun + 3, direction.begin());
-      }
-      list.SetConeCenter(direction, true);
-    }
-  }
   if (list.Parameters().region == presenter::AnalysisRegion::kPoint) {
     float radius = list.Parameters().display_radius_deg;
     if (SliderWithInput("Radius", &radius, 0.25f, 15.0f, "%.2f deg")) {
@@ -274,9 +261,67 @@ void DrawDiscoveryControls(GuiState& state) {
                                    kRayNumSliderScale)) {
     list.SetBudget(budget, false);
   }
-  if (state.analysis_run_in_progress) {
-    ImGui::TextUnformatted("Analyzing...");
+}
+
+void DrawAnalyzeToolbar(GuiState& state, float width) {
+  auto& list = state.analysis.list;
+  list.SeedBudget(state.sim.ray_num_millions, state.sim.infinite);
+  const bool busy = IsBackendBusy(state.sim_state, state.analysis_run_in_progress);
+  const bool point = list.Parameters().region == presenter::AnalysisRegion::kPoint;
+  const float spacing = ImGui::GetStyle().ItemSpacing.x;
+  const float separator = UiPx(TopBarGroupGapPt(width / CurrentUiScale()));
+  const float region_full = ToolbarGroupButtonWidth({ "Whole sky", "Point cone" });
+  const float run_full = ToolbarGroupButtonWidth({ "Run Analyze", "Stop" });
+  const float tail = separator + ToolbarGroupButtonWidth({ "Layers" }) + InfoIconAdvance();
+  const float discovery_full = region_full * 2 + ToolbarGroupButtonWidth({ "Options" }) + run_full + spacing * 2;
+  const float quick = ToolbarGroupButtonWidth({ "MC" }) + ToolbarGroupButtonWidth({ "Density" }) + spacing * 2;
+  const bool show_quick = width >= discovery_full + tail + quick;
+  const bool full = width >= discovery_full + tail;
+  const float run_width = full ? run_full : ToolbarGroupButtonWidth({ ICON_FA_PLAY, ICON_FA_STOP });
+  const float options_width = ToolbarGroupButtonWidth({ full ? "Options" : ICON_FA_SLIDERS });
+  const bool full_region = width >= region_full * 2 + options_width + run_width + spacing * 2 + tail;
+  const components::Command regions[]{
+    { "whole", full_region ? "Whole sky" : "Sky", nullptr, true, nullptr, components::Command::Role::kChoice, !point,
+      "Whole sky: discover paths across the entire sky." },
+    { "point", full_region ? "Point cone" : "Cone", nullptr, true, nullptr, components::Command::Role::kChoice, point,
+      "Point cone: discover paths around the selected direction." },
+  };
+  const float region_width = full_region ? region_full : ToolbarGroupButtonWidth({ "Sky", "Cone" });
+  if (const auto action = components::DrawCommands("discovery_region", { regions, 2 }, { true, region_width })) {
+    list.SetRegion(*action == "point" ? presenter::AnalysisRegion::kPoint : presenter::AnalysisRegion::kWholeSky);
+    if (list.Parameters().region == presenter::AnalysisRegion::kPoint && !list.Parameters().cone_center_valid) {
+      const auto view = PreviewAnnotationView(state, 512, 512);
+      std::array<float, 3> direction{};
+      int valid = 0;
+      if (LUMICE_UnprojectPixel(&view, 256, 256, direction.data(), &valid) != LUMICE_OK || !valid) {
+        double sun[3];
+        AltAzToDir(static_cast<double>(state.sun.altitude), 0.0, sun);
+        std::copy(sun, sun + 3, direction.begin());
+      }
+      list.SetConeCenter(direction, true);
+    }
   }
+  ImGui::SameLine();
+  components::DrawPopupMenu(
+      "discovery_options", full ? "Options###discovery_options" : ICON_FA_SLIDERS "###discovery_options",
+      [&] { DrawDiscoveryOptions(state); }, true, nullptr, "ROI radius and Analyze ray budget");
+  ImGui::SameLine();
+  const components::Command run{ busy ? "stop" : "run", busy ? "Stop" : "Run Analyze",
+                                 busy ? ICON_FA_STOP : ICON_FA_PLAY,
+                                 busy || (g_server && (!point || list.Parameters().cone_center_valid)),
+                                 !g_server ? "Render the scene with Run first." :
+                                             "Pick a sky point on the MC image first." };
+  if (components::DrawCommands(
+          "discovery_run", { &run, 1 },
+          { full, run_width, busy ? components::CommandLayout::Tone::kStop : components::CommandLayout::Tone::kRun })) {
+    if (busy) {
+      DoStop();
+    } else {
+      DoAnalyze();
+    }
+  }
+  components::DrawToolbarSeparator(width);
+  DrawPathControls(show_quick);
 }
 
 void DrawCrystalList(GuiState& state) {
@@ -319,6 +364,21 @@ void DrawAnalysisList(GuiState& state) {
            "Inspector opens the selected representative literal path at nominal shape parameters, n=1.31, "
            "and the captured axis law, not a sum over the P/B/D class or a random shape ensemble. "
            "Dispersion compares explicit red/blue n=1.307/1.317, not the MC spectrum's weighting.");
+  std::string reason;
+  const bool inspectable = AnalysisInspectorInput(state, reason).has_value();
+  const auto document = DocumentValue(state);
+  const char* exclude_reason = ExcludeReason(state, document);
+  const components::Command actions[]{
+    { "inspect", "Inspect Path", nullptr, inspectable, reason.c_str() },
+    { "exclude", "Exclude", nullptr, *exclude_reason == '\0', exclude_reason },
+  };
+  if (const auto action = components::DrawCommands("analysis_actions", { actions, 2 })) {
+    if (*action == "inspect") {
+      OpenAnalysisInspector(state);
+    } else {
+      ExcludeAnalysisSelection(state);
+    }
+  }
   std::uint8_t symmetry = list.Parameters().symmetry;
   const char* labels[]{ "P", "B", "D" };
   for (int bit = 0; bit < 3; ++bit) {
@@ -390,7 +450,7 @@ void DrawAnalysisList(GuiState& state) {
   const float summary_h = ImGui::CalcTextSize(session.summary.c_str(), nullptr, false, width).y;
   const float message_h =
       session.message.empty() ? 0 : ImGui::CalcTextSize(session.message.c_str(), nullptr, false, width).y + gap;
-  const float footer = ImGui::GetFrameHeight() + summary_h + message_h + gap * 2;
+  const float footer = summary_h + message_h + gap * 2;
   const float table_h = std::max(1.0f, ImGui::GetContentRegionAvail().y - footer);
   const auto& display = list.Display();
   float error_width = ImGui::CalcTextSize("+/- %").x;
@@ -449,21 +509,6 @@ void DrawAnalysisList(GuiState& state) {
       });
   session.scroll_to.reset();
   ImGui::TextWrapped("%s", session.summary.c_str());
-  std::string reason;
-  const bool inspectable = AnalysisInspectorInput(state, reason).has_value();
-  const auto document = DocumentValue(state);
-  const char* exclude_reason = ExcludeReason(state, document);
-  const components::Command actions[]{
-    { "inspect", "Inspect Path", nullptr, inspectable, reason.c_str() },
-    { "exclude", "Exclude", nullptr, *exclude_reason == '\0', exclude_reason },
-  };
-  if (const auto action = components::DrawCommands("analysis_actions", { actions, 2 })) {
-    if (*action == "inspect") {
-      OpenAnalysisInspector(state);
-    } else {
-      ExcludeAnalysisSelection(state);
-    }
-  }
   if (!session.message.empty()) {
     ImGui::TextWrapped("%s", session.message.c_str());
   }
@@ -621,7 +666,7 @@ void DrawMainPicture(GLFWwindow* window) {
   if (g_path_active) {
     views::InspectorEdits edits;
     views::DrawAnalyzeSky(PathFrame(), view, rect, gl.dpi_scale_x, gl.dpi_scale_y, { input.path_pick, input.cursor },
-                          edits);
+                          edits, g_arc_curves);
     for (const auto& edit : edits) {
       g_inspector.Apply(edit);
     }
@@ -633,9 +678,11 @@ void DrawMainPicture(GLFWwindow* window) {
 AnalyzeRuntime& WorkspaceInspector() {
   return g_inspector;
 }
-AnalyzePictureMode AnalyzeMainPictureMode() {
-  return g_path_active && g_state.workspace.mode == GuiState::WorkspaceMode::kAnalyze ? g_path_mode :
-                                                                                        AnalyzePictureMode::kMC;
+AnalyzeCanvasLayers AnalyzeMainCanvasLayers() {
+  if (g_state.workspace.mode != GuiState::WorkspaceMode::kAnalyze) {
+    return {};
+  }
+  return { g_canvas_layers.show_mc, g_path_active && g_canvas_layers.show_path_density };
 }
 bool AnalysisPathPreviewActive() {
   return g_path_active;
@@ -644,7 +691,8 @@ void ResetAnalyzeWorkspace(bool revert) {
   g_path_key.clear();
   g_path_symmetry = 0;
   g_path_active = g_inspector_focus = g_captured_inspector_requested = false;
-  g_path_mode = AnalyzePictureMode::kMC;
+  g_canvas_layers = {};
+  g_arc_curves = true;
   g_uploaded_raster = nullptr;
   g_raster_dirty = true;
   g_preview.ClearPathRaster();
@@ -900,8 +948,6 @@ void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
   } else {
     SetNextPanelGeometry(shell.RightX(), shell.top, shell.right_width, shell.height);
     ImGui::Begin("##AnalyzeShareList", nullptr, flags | ImGuiWindowFlags_NoScrollbar);
-    DrawDiscoveryControls(g_state);
-    ImGui::Separator();
     DrawAnalysisList(g_state);
     SyncPathPreview(g_state);
     ImGui::End();

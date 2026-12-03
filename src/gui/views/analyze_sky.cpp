@@ -1,4 +1,5 @@
 #include "gui/views/inspector_drawing.hpp"
+#include "gui/viz_palette.hpp"
 #include "include/lumice_render.h"
 
 namespace lumice::gui::views {
@@ -74,7 +75,9 @@ void BlurEnvelope(const InspectorFrame& frame, int index, const presenter::Curve
           std::swap(up, down);
         }
         if (project.Connected(up, previous_upper) && project.Connected(down, previous_lower)) {
-          ink->AddQuadFilled(previous_upper, up, down, previous_lower, IM_COL32(51, 140, 237, 50));
+          ink->AddQuadFilled(previous_upper, up, down, previous_lower, viz::kBlurFill);
+          ink->AddLine(previous_upper, up, viz::kBlurBoundary, UiPx(1));
+          ink->AddLine(previous_lower, down, viz::kBlurBoundary, UiPx(1));
         }
       }
       previous_upper = up;
@@ -97,9 +100,10 @@ void Chromatic(const InspectorFrame& frame, const SkyProjection& project) {
     if (!project.Connected(red, blue)) {
       continue;
     }
-    ink->AddLine(red, blue, ImGui::GetColorU32(ImGuiCol_Text), UiPx(1));
-    ink->AddCircle(red, UiPx(4), kComparisonOrange, 0, UiPx(2));
-    ink->AddRect(Plus(blue, ImVec2(-UiPx(4), -UiPx(4))), Plus(blue, ImVec2(UiPx(4), UiPx(4))), kComparisonBlue);
+    ink->AddLine(red, blue, viz::kDispersionLink, UiPx(1));
+    ink->AddCircle(red, UiPx(4), viz::kDispersionRed, 0, UiPx(2));
+    ink->AddRect(Plus(blue, ImVec2(-UiPx(4), -UiPx(4))), Plus(blue, ImVec2(UiPx(4), UiPx(4))), viz::kDispersionBlue, 0,
+                 0, UiPx(2));
     const std::string label =
         shift.internal_index < 0 ? "Position dispersion" : "TIR turn " + std::to_string(shift.internal_index);
     ink->AddText(Plus(blue, ImVec2(UiPx(6), 0)), ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
@@ -108,7 +112,7 @@ void Chromatic(const InspectorFrame& frame, const SkyProjection& project) {
 }  // namespace
 
 void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& view, comp::CanvasRect rect, float sx,
-                    float sy, comp::PickRequest pick, InspectorEdits& edits) {
+                    float sy, comp::PickRequest pick, InspectorEdits& edits, bool show_arc_curves) {
   const SkyProjection project{ view, rect, sx, sy };
   auto* ink = ImGui::GetWindowDrawList();
   ink->PushClipRect(rect.min, rect.max, true);
@@ -125,6 +129,9 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       continue;
     }
     BlurEnvelope(frame, c, curve, project);
+    if (!show_arc_curves) {
+      continue;
+    }
     std::vector<std::vector<comp::ScreenNode>> storage;
     std::vector<bool> point_images;
     for (const auto& segment : curve.segments) {
@@ -155,19 +162,22 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     for (const auto& mark : curve.events) {
       marks.push_back({ project(mark.value.sky) });
     }
-    if (auto result =
-            comp::DrawCurveInk(rect, { runs.data(), runs.size() }, { marks.data(), marks.size() }, cursor, pick)) {
+    const comp::CurveInkStyle style{ selection && selection->curve == c ? viz::kArcActive : viz::kArc,
+                                     viz::kArcSelected };
+    if (auto result = comp::DrawCurveInk(rect, { runs.data(), runs.size() }, { marks.data(), marks.size() }, cursor,
+                                         pick, style)) {
       hit = result;
     }
   }
   Chromatic(frame, project);
   // Independent Fiber sky cursor is a diamond + crosshair, never the cone's ring/dot.
-  const bool fiber_cursor = !selection || curves[selection->curve].layer == presenter::CurveLayer::kFiber;
+  const bool fiber_cursor =
+      !selection || (show_arc_curves && curves[selection->curve].layer == presenter::CurveLayer::kFiber);
   if (fiber_cursor && frame.model.Selection().sky) {
     const auto point = project(frame.model.Selection().sky->data());
     if (Finite(point)) {
       const float r = UiPx(7);
-      const auto color = ImGui::GetColorU32(ImGuiCol_Text);
+      const auto color = viz::kArcSelected;
       ink->AddQuad({ point.x, point.y - r }, { point.x + r, point.y }, { point.x, point.y + r },
                    { point.x - r, point.y }, color, UiPx(1.5f));
       ink->AddLine({ point.x - r * 1.5f, point.y }, { point.x + r * 1.5f, point.y }, color);

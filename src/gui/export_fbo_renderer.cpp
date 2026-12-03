@@ -133,12 +133,12 @@ void RenderOverlayToFbo(const std::vector<CurveLabelSet>& curve_labels, int dst_
 // it), the on-screen path wants the colour the frame's own glClear already put in that rectangle.
 void RenderFrameContentToBoundFbo(PreviewRenderer& renderer, const PreviewParams& params, int dst_w, int dst_h,
                                   const std::vector<CurveLabelSet>& curve_labels, float dpi_scale_x, float dpi_scale_y,
-                                  const GLfloat clear_rgba[4], AnalyzePictureMode path_mode = AnalyzePictureMode::kMC) {
+                                  const GLfloat clear_rgba[4], AnalyzeCanvasLayers layers = {}) {
   glViewport(0, 0, dst_w, dst_h);
   glClearColor(clear_rgba[0], clear_rgba[1], clear_rgba[2], clear_rgba[3]);
   glClear(GL_COLOR_BUFFER_BIT);
 
-  renderer.Render(0, 0, dst_w, dst_h, params, path_mode);
+  renderer.Render(0, 0, dst_w, dst_h, params, layers);
 
   RenderOverlayToFbo(curve_labels, dst_w, dst_h, dpi_scale_x, dpi_scale_y);
 }
@@ -216,7 +216,7 @@ std::vector<unsigned char> RenderExportToRgba(PreviewRenderer& renderer, const P
 
 void RenderPreviewFrameAndBlit(PreviewRenderer& renderer, const PreviewParams& params, int dst_x, int dst_y, int dst_w,
                                int dst_h, const std::vector<CurveLabelSet>& curve_labels, float dpi_scale_x,
-                               float dpi_scale_y, AnalyzePictureMode path_mode) {
+                               float dpi_scale_y, AnalyzeCanvasLayers layers) {
   // Hard guard, not an optimization: a collapsed preview panel or a minimized window produces a
   // zero extent every frame, and glRenderbufferStorage is undefined for one.
   if (dst_w <= 0 || dst_h <= 0) {
@@ -260,7 +260,7 @@ void RenderPreviewFrameAndBlit(PreviewRenderer& renderer, const PreviewParams& p
 
   glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
   RenderFrameContentToBoundFbo(renderer, params, dst_w, dst_h, curve_labels, dpi_scale_x, dpi_scale_y, prev_clear_color,
-                               path_mode);
+                               layers);
 
   // GL_NEAREST with equal source and destination extents is a straight copy: the FBO is allocated
   // at the viewport's DEVICE pixel size precisely so this stays 1:1 and no resampling softens the
@@ -298,7 +298,7 @@ void RunSharedFrameRenderPass(int display_w, int display_h) {
   if (g_panorama_vp.active) {
     RenderPreviewFrameAndBlit(g_preview, g_panorama_vp.params, g_panorama_vp.vp_x, g_panorama_vp.vp_y,
                               g_panorama_vp.vp_w, g_panorama_vp.vp_h, g_panorama_vp.curve_labels,
-                              g_panorama_vp.dpi_scale_x, g_panorama_vp.dpi_scale_y, AnalyzeMainPictureMode());
+                              g_panorama_vp.dpi_scale_x, g_panorama_vp.dpi_scale_y, AnalyzeMainCanvasLayers());
   }
 
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
