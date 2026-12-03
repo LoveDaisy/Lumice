@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796273634525,
+  "lastUpdate": 1796273637573,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "284c9455d369800eb8b70405d488abe377dbf75c",
-          "message": "Merge pull request #556 from LoveDaisy/feat/analyze-wait-feedback-a\n\nfeat(analyze): the wait says how long it has waited — per-face elapsed lines, a status-bar Analyzing segment, row activity dots",
-          "timestamp": "2026-10-31T19:08:56+08:00",
-          "tree_id": "7d66f431a427bc186d7e1e8075afa021ede499f2",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/284c9455d369800eb8b70405d488abe377dbf75c"
-        },
-        "date": 1793445168319,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 88.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ed0062b7978aff4024c97d61b3eaf193332a0ce7",
           "message": "Merge pull request #557 from LoveDaisy/feat/witness-tir-deadline\n\nfix(survey): the 15s deadline now bites inside the witness and TIR legs — cooperative polls at batch boundaries",
           "timestamp": "2026-10-31T22:25:04+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f2b546988b767b2a6739333f328d26dc27fd2ca1",
+          "message": "Merge pull request #697 from LoveDaisy/goal/fix-analyze-direction-signs-and-wire-p-b-d-symme\n\nFix Analyze direction signs and wire P/B/D symmetry expansion",
+          "timestamp": "2026-12-03T12:40:14+08:00",
+          "tree_id": "34c61bbd9f149c8bc62b408bf017698f9c25ddb5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/f2b546988b767b2a6739333f328d26dc27fd2ca1"
+        },
+        "date": 1796273636900,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 96,
             "unit": "%"
           }
         ]
