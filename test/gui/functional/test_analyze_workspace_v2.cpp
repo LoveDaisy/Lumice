@@ -294,7 +294,8 @@ bool PictureToolbarFits(ImGuiTestContext* ctx, bool path_active) {
     }
     previous_right = item.RectFull.Max.x;
   }
-  return Enabled(ctx, refs[2]) && Enabled(ctx, refs[3]) == path_active && Enabled(ctx, refs[4]) == path_active &&
+  return FullyVisible(ctx, "//##AnalyzePanorama/" ICON_FA_CIRCLE_INFO "##analyze_picture_gestures") &&
+         Enabled(ctx, refs[2]) && Enabled(ctx, refs[3]) == path_active && Enabled(ctx, refs[4]) == path_active &&
          Enabled(ctx, refs[5]) == path_active;
 }
 
@@ -763,6 +764,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::g_state.analysis.inspector_open);
       IM_CHECK(PictureToolbarFits(ctx, true));
       IM_CHECK(PictureIsFullBleed(ctx));
+      IM_CHECK(NumericColumnsFit());
       IM_CHECK(CaptureWorkspace(ctx, "analyze_workspace_scaled.png"));
     };
   }

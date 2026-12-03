@@ -120,7 +120,11 @@ const char* BandSumNotice() {
   if (raster.requested && raster.error != LUMICE_OK) {
     return "Path brightness is unavailable. Inspect Path for details.";
   }
-  return g_path_mode != AnalyzePictureMode::kMC && !map ? "Path brightness is pending." : nullptr;
+  if (g_path_mode != AnalyzePictureMode::kMC && !map) {
+    return g_inspector.Busy() ? "Path brightness is pending." :
+                                "Path brightness is unavailable. Inspect Path for details.";
+  }
+  return nullptr;
 }
 
 void DrawPathControls() {
@@ -305,8 +309,7 @@ void DrawAnalysisList(GuiState& state) {
   auto& session = state.analysis;
   auto& list = session.list;
   list.RefreshEntries(g_server);
-  const auto payload = list.Payload();
-  if (payload && CaptureNeedsRefresh(state, *payload)) {
+  if (const auto captured = list.Payload(); captured && CaptureNeedsRefresh(state, *captured)) {
     components::DrawWorkspaceWarning("Scene or ROI changed. Run Analyze to refresh this captured table.");
   }
   ImGui::TextUnformatted("AnalysisList");
@@ -343,6 +346,8 @@ void DrawAnalysisList(GuiState& state) {
   }
   const auto search = components::DrawSearchField("analysis_search", session.search.data(), session.search.size(),
                                                   ImGui::GetContentRegionAvail().x);
+  // Symmetry edits above can replace the payload and its display order in this frame.
+  const auto payload = list.Payload();
   if (!payload) {
     ImGui::TextWrapped("No analysis yet. Choose a region and press Run Analyze.");
     return;
