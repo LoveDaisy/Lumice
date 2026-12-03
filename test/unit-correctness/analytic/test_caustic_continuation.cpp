@@ -4,11 +4,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <vector>
 
 #include "analytic/caustic_continuation.hpp"
+#include "analytic/caustic_internal.hpp"
 #include "analytic/entry_measure.hpp"
 #include "analytic/euler_pose.hpp"
 #include "analytic/fiber_continuation.hpp"
@@ -763,6 +765,334 @@ TEST(CausticContinuation, ParryAndPlate1DManifoldsAndParhelionStationaryPoint) {
 }
 
 // =================================================================================================
+TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
+  const auto check = [&](double height, double altitude, bool periodic_mirror = false, int grid_n = 36) {
+    SCOPED_TRACE(::testing::Message() << "height=" << height << " sun=" << altitude << " mirror=" << periodic_mirror
+                                      << " grid=" << grid_n);
+    const PrismFixture f(height);
+    const int faces[] = { periodic_mirror ? 1 : 3, periodic_mirror ? 2 : 1, periodic_mirror ? 1 : 6 };
+    int slots[3];
+    f.Resolve(faces, 3, slots);
+    double sun[3];
+    AltAzDegToSky(altitude, 0.0, sun);
+    Corridor corridor(f.normals, f.polygons, slots, 3);
+    PoseManifold manifold = PoseManifold::Column();
+    manifold.axes[1] = PoseAxis::PinnedDeg(periodic_mirror ? 20.0 : 90.0);
+    CausticContinuationParams params;
+    params.seed_grid_n = grid_n;
+    const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, manifold, &corridor, params);
+    EXPECT_EQ(result.coverage.closed, periodic_mirror);
+    ASSERT_EQ(result.generic_rank, 1);
+    ASSERT_FALSE(result.curves.empty());
+    EXPECT_FALSE(result.coverage.budget_truncated);
+    size_t interior_triples = 0;
+    double max_turn = 0.0;
+    double max_nonstationary_turn = 0.0;
+    int cutoffs = 0;
+    int area_alternations = 0;
+    const bool transition_scene = periodic_mirror && (altitude == 25.0 || altitude == 50.0);
+    double max_u_velocity_change = 0.0;
+    double max_fiber_bend = 0.0;
+    double area_variation = 0.0;
+    double area_roughness = 0.0;
+    for (const auto& curve : result.curves) {
+      EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+      for (const auto& event : curve.events) {
+        cutoffs += event.kind == CurveEventKind::kCorridorCutoff;
+      }
+      if (periodic_mirror && curve.nodes.size() > 1) {
+        EXPECT_LT(so3::AngleBetween(curve.nodes.front().u, curve.nodes.back().u), 1e-8);
+        if (grid_n == 36) {
+          EXPECT_LT(so3::AngleBetween(curve.nodes.front().tangent, curve.nodes.back().tangent), 0.2);
+        }
+      }
+      double previous_area_curvature = 0.0;
+      // Check every edge, including cutoff-adjacent and sub-microradian endpoint steps.
+      // A small continuation step is not permission to teleport along the collapsed fiber.
+      for (size_t i = 1; i < curve.nodes.size(); ++i) {
+        const auto& a = curve.nodes[i - 1];
+        const auto& b = curve.nodes[i];
+        const double dt = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
+        const double df = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
+        if (!periodic_mirror || grid_n == 36) {
+          EXPECT_LE(std::fabs(df), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
+          EXPECT_LE(so3::AngleBetween(a.u, b.u), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
+        } else if (std::fabs(dt) < 1e-4) {
+          // These companion grids pin finite teleports, not the other family's
+          // calibrated derivative bound. A narrow but continuous turn is legitimate.
+          EXPECT_LT(std::fabs(df), 0.01) << "edge=" << i;
+          EXPECT_LT(so3::AngleBetween(a.u, b.u), 0.01) << "edge=" << i;
+        }
+        if (i + 1 < curve.nodes.size()) {
+          const auto& c = curve.nodes[i + 1];
+          const double dt1 = std::fabs(AngleDiffDeg(c.param[0] * kRadToDeg, b.param[0] * kRadToDeg) * kDegToRad);
+          if (transition_scene && std::fabs(dt) > 1e-10 && dt1 > 1e-10) {
+            auto area = [&](const PoseCurveNode& node) {
+              const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
+              return corridor.Evaluate(body, 1.31).value;
+            };
+            const double ab = area(b);
+            const double curvature = (area(c) - ab) / dt1 - (ab - area(a)) / std::fabs(dt);
+            area_alternations += curvature * previous_area_curvature < 0.0;
+            previous_area_curvature = curvature;
+          }
+          double du0[3], du1[3];
+          for (int k = 0; k < 3; ++k) {
+            du0[k] = b.u[k] - a.u[k];
+            du1[k] = c.u[k] - b.u[k];
+          }
+          // Only the true stationary u at azimuth pi has an undefined turning angle.
+          const double to_apex = AngleDiffDeg(180.0, a.param[0] * kRadToDeg) * kDegToRad;
+          const double span = AngleDiffDeg(c.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
+          const bool crosses_apex = to_apex * dt >= 0.0 && std::fabs(to_apex) <= std::fabs(span);
+          if (!crosses_apex && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
+            max_turn = std::max(max_turn, so3::AngleBetween(du0, du1));
+          }
+          // EulerPose gives |du_z/dt| = |cos(altitude) sin(zenith) sin(t)|,
+          // independently of roll. A nonzero lower bound excludes a stationary u,
+          // even if the sky derivative vanishes or the turn exceeds a semicircle.
+          const double ta = a.param[0];
+          const double tc = ta + span;
+          const double possible_stationary = kPi * std::ceil(std::min(ta, tc) / kPi);
+          const bool crosses_pole_azimuth = possible_stationary <= std::max(ta, tc);
+          const double uz_speed_floor = std::fabs(std::cos(altitude * kDegToRad) * std::sin(manifold.axes[1].value)) *
+                                        std::min(std::fabs(std::sin(ta)), std::fabs(std::sin(tc)));
+          if (periodic_mirror && !crosses_pole_azimuth && uz_speed_floor > 1e-8 && so3::Norm3(du0) > 1e-8 &&
+              so3::Norm3(du1) > 1e-8) {
+            max_nonstationary_turn = std::max(max_nonstationary_turn, so3::AngleBetween(du0, du1));
+          }
+        }
+      }
+      for (const auto& segment : curve.segments) {
+        for (int j = segment.start_idx + 1; j < segment.end_idx; ++j) {
+          const auto& a = curve.nodes[static_cast<size_t>(j - 1)];
+          const auto& b = curve.nodes[static_cast<size_t>(j)];
+          const auto& c = curve.nodes[static_cast<size_t>(j + 1)];
+          const double dt0 = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
+          const double dt1 = AngleDiffDeg(c.param[0] * kRadToDeg, b.param[0] * kRadToDeg) * kDegToRad;
+          double du0[3], du1[3];
+          for (int k = 0; k < 3; ++k) {
+            du0[k] = b.u[k] - a.u[k];
+            du1[k] = c.u[k] - b.u[k];
+          }
+          // Only divisions need a numerical floor; geometry above still inspects every step.
+          if (std::fabs(dt0) < 1e-10 || std::fabs(dt1) < 1e-10) {
+            continue;
+          }
+          double velocity_change[3];
+          for (int k = 0; k < 3; ++k) {
+            velocity_change[k] = du1[k] / dt1 - du0[k] / dt0;
+          }
+          max_u_velocity_change = std::max(max_u_velocity_change, so3::Norm3(velocity_change));
+          const double df0 = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
+          const double df1 = AngleDiffDeg(c.param[2] * kRadToDeg, b.param[2] * kRadToDeg) * kDegToRad;
+          max_fiber_bend = std::max(max_fiber_bend, std::fabs(std::atan(df1 / dt1) - std::atan(df0 / dt0)));
+          if (!segment.corridor_open) {
+            continue;
+          }
+          const double sa[3] = { -a.u[0], -a.u[1], -a.u[2] };
+          const double sb[3] = { -b.u[0], -b.u[1], -b.u[2] };
+          const double sc[3] = { -c.u[0], -c.u[1], -c.u[2] };
+          const double aa = corridor.Evaluate(sa, 1.31).value;
+          const double ab = corridor.Evaluate(sb, 1.31).value;
+          const double ac = corridor.Evaluate(sc, 1.31).value;
+          const double slope0 = (ab - aa) / std::fabs(dt0);
+          const double slope1 = (ac - ab) / std::fabs(dt1);
+          area_variation += std::fabs(ac - ab);
+          area_roughness += std::fabs(slope1 - slope0) * std::min(std::fabs(dt0), std::fabs(dt1));
+          ++interior_triples;
+        }
+      }
+    }
+    EXPECT_GT(interior_triples, 50u);
+    // The column's apex-specific derivative bounds do not calibrate a different tilted
+    // pose family. Its periodic companion is guarded by the same all-edge and sky checks.
+    if (!periodic_mirror) {
+      EXPECT_LT(max_turn, 0.5);
+      EXPECT_LT(max_u_velocity_change, 0.35);
+      EXPECT_LT(max_fiber_bend, 0.3);
+    }
+    if (periodic_mirror) {
+      EXPECT_LT(max_nonstationary_turn, 0.5);
+    }
+    if (transition_scene) {
+      // One connected positive-area azimuth interval on this basal mirror family.
+      EXPECT_EQ(cutoffs, 2);
+      // Count across cutoff boundaries too: splitting an oscillation into short
+      // OPEN segments must not hide it. Smooth curvature has at most ten changes.
+      EXPECT_LE(area_alternations, 12);
+    }
+    // Compare normalized second differences, so shorter adaptive steps cannot mask jitter.
+    if (!periodic_mirror || (grid_n == 36 && !transition_scene)) {
+      EXPECT_GT(area_variation, 0.1);
+      EXPECT_LT(area_roughness, 0.15 * area_variation);
+    } else {
+      // The additional periodic probes retain their finite-jump/physical-closure and
+      // positive-sky-coverage rulers; area and secant-tangent calibrations above belong
+      // to the original scenes, not every aspect ratio of the tilted mirror family.
+      EXPECT_GT(area_variation, 0.0);
+    }
+
+    // Independent path-chain sampling guards the full sky image, including optically valid
+    // poses whose finite corridor is closed. Smoothing must not discard those arc tails.
+    const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+    std::vector<const PoseCurveNode*> open_nodes;
+    for (const auto& curve : result.curves) {
+      for (const auto& node : curve.nodes) {
+        const double incoming[3] = { -node.u[0], -node.u[1], -node.u[2] };
+        if (corridor.Evaluate(incoming, 1.31).value > 1e-6) {
+          open_nodes.push_back(&node);
+        } else if (transition_scene && corridor.Evaluate(incoming, 1.31).value == 0.0) {
+          // Test the whole optical fiber, not segment labels: a closed representative
+          // must not replace an available positive-area member with the identical sky.
+          double best_area = 0.0;
+          for (int ri = 0; ri < 360; ++ri) {
+            double pose[9], body[3], outgoing[3];
+            EulerPose(node.param[0], manifold.axes[1].value, ri * kDegToRad, pose);
+            const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+            if (TracePathChain<double>(f.normals, slots, 3, 1.31, incident, pose, outgoing, nullptr, nullptr)) {
+              WorldToBody(pose, incident, body);
+              best_area = std::max(best_area, corridor.Evaluate(body, 1.31).value);
+            }
+          }
+          EXPECT_LE(best_area, 1e-6) << "closed representative at t=" << node.param[0];
+        }
+      }
+    }
+    int covered_poses = 0;
+    for (int ai = 0; ai < 72; ++ai) {
+      for (int ri = 0; ri < 36; ++ri) {
+        double pose[9];
+        EulerPoseDeg(5.0 * ai + 2.0, manifold.axes[1].value * kRadToDeg, 10.0 * ri + 5.0, pose);
+        double outgoing[3];
+        if (!TracePathChain<double>(f.normals, slots, 3, 1.31, incident, pose, outgoing, nullptr, nullptr)) {
+          continue;
+        }
+        const double sky[3] = { -outgoing[0], -outgoing[1], -outgoing[2] };
+        double closest = kPi;
+        for (const auto& curve : result.curves) {
+          for (const auto& node : curve.nodes) {
+            closest = std::min(closest, so3::AngleBetween(sky, node.sky));
+          }
+        }
+        EXPECT_LT(closest, 3.0 * kDegToRad) << "az=" << 5 * ai + 2 << " roll=" << 10 * ri + 5;
+        ++covered_poses;
+        double body[3];
+        WorldToBody(pose, incident, body);
+        if (corridor.Evaluate(body, 1.31).value > 1e-6) {
+          double closest_open = kPi;
+          for (const auto* node : open_nodes) {
+            closest_open = std::min(closest_open, so3::AngleBetween(sky, node->sky));
+          }
+          EXPECT_LT(closest_open, 3.0 * kDegToRad) << "open az=" << 5 * ai + 2;
+        }
+      }
+    }
+    EXPECT_GT(covered_poses, 100);
+    if (height == 0.25 && altitude == 30.0) {
+      // Optical sky coverage alone cannot detect replacement of this entire open lobe
+      // by closed representatives. Require actual positive-area poses in its interior.
+      int lobe_nodes = 0;
+      for (const auto& curve : result.curves) {
+        for (const auto& node : curve.nodes) {
+          const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
+          if (node.param[0] > 3.9 && node.param[0] < 4.65 && corridor.Evaluate(body, 1.31).value > 0.01) {
+            ++lobe_nodes;
+          }
+        }
+      }
+      EXPECT_GT(lobe_nodes, 10);
+    }
+  };
+  check(1.0, 20.0);
+  check(0.25, 40.0);
+  check(0.25, 30.0);
+  check(0.5, 40.0, true);
+  check(0.5, 40.0, true, 24);
+  check(1.0, 40.0, true, 24);
+  check(0.6, 25.0, true);
+  check(1.0, 50.0, true);
+}
+
+TEST(CausticContinuation, CollapsedGrazingEnvelopeConvergesBeforeDeadline) {
+  const PrismFixture f;
+  const int faces[] = { 1, 2, 1 };
+  int slots[3];
+  f.Resolve(faces, 3, slots);
+  double sun[3];
+  AltAzDegToSky(40.0, 0.0, sun);
+  auto manifold = PoseManifold::Column();
+  manifold.axes[1] = PoseAxis::PinnedDeg(40.0);
+  Corridor corridor(f.normals, f.polygons, slots, 3);
+  DiscoveryStop stop;
+  stop.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, manifold, &corridor, {}, &stop);
+  EXPECT_FALSE(result.stop_requested);
+  EXPECT_FALSE(result.coverage.budget_truncated);
+  ASSERT_EQ(result.curves.size(), 1u);
+  const auto& curve = result.curves.front();
+  ASSERT_GT(curve.nodes.size(), 100u);
+  EXPECT_FALSE(curve.coverage.closed);
+  EXPECT_FALSE(curve.coverage.budget_truncated);
+  // Independently measured optical endpoints of the unmodified literal-chain tracer.
+  EXPECT_NEAR(std::remainder(curve.nodes.front().param[0], 2 * kPi), -3.12143863666, 1e-7);
+  EXPECT_NEAR(std::remainder(curve.nodes.back().param[0], 2 * kPi), 3.12143863641, 1e-7);
+  EXPECT_EQ(std::count_if(curve.events.begin(), curve.events.end(),
+                          [](const CurveEvent& event) { return event.kind == CurveEventKind::kCorridorCutoff; }),
+            2);
+}
+
+TEST(CausticContinuation, WidePeriodicFiberSectionIsContinuousAndIdempotent) {
+  const PoseAxis circle = PoseAxis::FreeRad(0.0, 2.0 * kPi, true);
+  const auto select = [&](double prev, double mid, double width) {
+    return caustic_detail::SelectConnectedFiberSection(prev, mid - 0.5 * width, mid + 0.5 * width, circle);
+  };
+  double f = 0.0;
+  constexpr int kSteps = 256;
+  // A moving 3pi/2 interval crosses the reference antipode without an angular-lift switch.
+  for (int i = 0; i <= kSteps; ++i) {
+    const double t = 2.0 * kPi * i / kSteps;
+    const double next = select(f, t, 1.5 * kPi);
+    EXPECT_LE(std::fabs(next - f), 2.0 * kPi / kSteps + 1e-12);
+    EXPECT_DOUBLE_EQ(select(next, t, 1.5 * kPi), next);
+    f = next;
+  }
+  // No movement as an almost-full component opens into a whole circle, nor on reselection.
+  EXPECT_NEAR(select(0.1, 0.3, 2.0 * kPi - 1e-8), 0.1, 1e-12);
+  EXPECT_NEAR(select(0.1, 0.3, 2.0 * kPi), 0.1, 1e-12);
+  EXPECT_NEAR(select(0.1, 0.3, 4.0 * kPi), 0.1, 1e-12);
+}
+
+TEST(CausticContinuation, CollapsedFullRollCircleKeepsCanonicalReference) {
+  const PrismFixture f;
+  const int faces[] = { 2 };
+  int slot;
+  f.Resolve(faces, 1, &slot);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  Corridor corridor(f.normals, f.polygons, &slot, 1);
+  const auto check = [&](bool periodic) {
+    PoseManifold manifold = PoseManifold::Column();
+    manifold.axes[0] = PoseAxis::FreeDeg(120.0, 240.0, false);
+    manifold.axes[2] = PoseAxis::FreeDeg(-180.0, 180.0, periodic);
+    const auto result = TraceCausticLocus(f.normals, &slot, 1, 1.31, sun, manifold, &corridor);
+    ASSERT_EQ(result.curves.size(), 1u);
+    const auto& curve = result.curves.front();
+    ASSERT_GT(curve.nodes.size(), 40u);
+    EXPECT_FALSE(result.coverage.budget_truncated);
+    EXPECT_NEAR(curve.nodes.front().param[0], 120.0 * kDegToRad, 1e-10);
+    EXPECT_NEAR(curve.nodes.back().param[0], 240.0 * kDegToRad, 1e-10);
+    const double reference = curve.nodes.front().param[2];
+    for (const auto& node : curve.nodes) {
+      EXPECT_NEAR(AngleDiffDeg(node.param[2] * kRadToDeg, reference * kRadToDeg), 0.0, 1e-7);
+      EXPECT_NEAR(node.param[1], 0.5 * kPi, 1e-14);
+    }
+  };
+  for (bool periodic : { false, true }) {
+    check(periodic);
+  }
+}
+
 // 6. Internal TIR Onset & Finite Corridor Cutoff without Prematurely Terminating Continuation
 // =================================================================================================
 
