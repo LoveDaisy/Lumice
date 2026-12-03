@@ -139,6 +139,11 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
                             corridor, eval_corridor);
   };
 
+  struct FiberGuide {
+    double ta, tb, fa, fb, da, db;
+  };
+  std::vector<FiberGuide> guides;
+
   auto find_local_fiber = [&](double t_curr, double f_curr, double t_next, double* f_next_out, Eval1D* e_next_out,
                               int* fail_idx_out) -> bool {
     Eval1D anchor = eval_at(t_next, f_curr, false);
@@ -167,31 +172,44 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     // Bracket the connected optical component in an unwrapped fiber coordinate, then bisect
     // its walls. Bracketing resolution never quantizes the selected representative.
     const double df = f_span / 64.0;
-    auto wall = [&](int side) {
-      double inside = f_anchor;
-      double margin = anchor.margin.min_effective_margin;
-      const double limit = fax.periodic ? f_anchor + side * f_span : (side < 0 ? fax.min_val : fax.max_val);
+    auto wall = [&](int side, double base, Eval1D inside_eval, double limit, bool open) {
+      double inside = base;
       while (side * (limit - inside) > 1e-12 && !CheckStop(stop)) {
         const double outside = inside + side * std::min(df, std::fabs(limit - inside));
-        const Eval1D e = eval_at(t_next, outside, false);
+        const Eval1D e = eval_at(t_next, outside, open);
         auto fiber_eval = [&](double u, bool corr) { return eval_at(t_next, inside + u * (outside - inside), corr); };
-        double u_invalid = 1.0;
-        const bool gap = FindInteriorOpticalTransition1D(fiber_eval, 0.0, margin, 1.0, e.margin.min_effective_margin,
-                                                         margin_lip * df,
-                                                         /*seek_valid=*/false, &u_invalid);
-        if (!e.valid || gap) {
-          double u_wall = 0.0;
-          int fail = -1;
-          BisectOpticalBoundary1D(fiber_eval, 0.0, gap ? u_invalid : 1.0, params.bisection_iters, &u_wall, &fail);
-          return inside + u_wall * (outside - inside);
+        if (open) {
+          auto eval_corr = [&](double u, bool /*need_margin*/, bool* is_open, double* margin) {
+            const Eval1D em = fiber_eval(u, true);
+            *is_open = em.valid && em.corridor_open;
+            *margin = em.valid ? em.corridor_margin : -1e100;
+            return !CheckStop(stop);
+          };
+          double cuts[2]{};
+          if (FindStepCorridorCrossings(true, inside_eval.corridor_margin, e.valid && e.corridor_open,
+                                        e.corridor_margin, std::fabs(outside - inside), params.bisection_iters,
+                                        eval_corr, cuts) > 0) {
+            return inside + cuts[0] * (outside - inside);
+          }
+        } else {
+          double u_invalid = 1.0;
+          const bool gap = FindInteriorOpticalTransition1D(fiber_eval, 0.0, inside_eval.margin.min_effective_margin,
+                                                           1.0, e.margin.min_effective_margin, margin_lip * df,
+                                                           /*seek_valid=*/false, &u_invalid);
+          if (!e.valid || gap) {
+            double u_wall = 0.0;
+            int fail = -1;
+            BisectOpticalBoundary1D(fiber_eval, 0.0, gap ? u_invalid : 1.0, params.bisection_iters, &u_wall, &fail);
+            return inside + u_wall * (outside - inside);
+          }
         }
         inside = outside;
-        margin = e.margin.min_effective_margin;
+        inside_eval = e;
       }
       return inside;
     };
-    const double lo = wall(-1);
-    const double hi = wall(+1);
+    const double lo = wall(-1, f_anchor, anchor, fax.periodic ? f_anchor - f_span : fax.min_val, false);
+    const double hi = wall(+1, f_anchor, anchor, fax.periodic ? f_anchor + f_span : fax.max_val, false);
     if (CheckStop(stop)) {
       return false;
     }
@@ -201,7 +219,7 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     // is merely a discovery candidate until it actually locates an open component.
     double selected =
         track_corridor ? std::clamp(f_curr, lo, hi) : caustic_detail::SelectConnectedFiberSection(f_curr, lo, hi, fax);
-    if (track_corridor) {
+    if (track_corridor && guides.empty()) {
       Eval1D open_anchor = eval_at(t_next, f_anchor, true);
       double open_f = f_anchor;
       if (!open_anchor.corridor_open) {
@@ -220,46 +238,22 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         open_anchor = eval_at(t_next, open_f, true);
       }
       if (open_anchor.valid && open_anchor.corridor_open) {
-        auto open_wall = [&](int side) {
-          double inside = open_f;
-          Eval1D inside_eval = open_anchor;
-          const double limit = full_circle ? open_f + side * f_span : (side < 0 ? lo : hi);
-          while (side * (limit - inside) > 1e-12 && !CheckStop(stop)) {
-            double outside = inside + side * std::min(df, std::fabs(limit - inside));
-            const Eval1D e = eval_at(t_next, outside, true);
-            if (!e.valid || !e.corridor_open) {
-              for (int it = 0; it < params.bisection_iters && !CheckStop(stop); ++it) {
-                const double mid = 0.5 * (inside + outside);
-                const Eval1D em = eval_at(t_next, mid, true);
-                (em.valid && em.corridor_open ? inside : outside) = mid;
-              }
-              return inside;
-            }
-            if (e.valid && e.corridor_open) {
-              auto eval_corr = [&](double u, bool /*need_margin*/, bool* is_open, double* margin) {
-                if (CheckStop(stop)) {
-                  return false;
-                }
-                const Eval1D em = eval_at(t_next, inside + u * (outside - inside), true);
-                *is_open = em.corridor_open;
-                *margin = em.corridor_margin;
-                return em.valid;
-              };
-              double cuts[2]{};
-              if (FindStepCorridorCrossings(true, inside_eval.corridor_margin, true, e.corridor_margin,
-                                            std::fabs(outside - inside), params.bisection_iters, eval_corr, cuts) > 0) {
-                return inside + cuts[0] * (outside - inside);
-              }
-            }
-            inside = outside;
-            inside_eval = e;
-          }
-          return inside;
-        };
-        const double open_lo = open_wall(-1);
-        const double open_hi = open_wall(+1);
+        const double open_lo = wall(-1, open_f, open_anchor, full_circle ? open_f - f_span : lo, true);
+        const double open_hi = wall(+1, open_f, open_anchor, full_circle ? open_f + f_span : hi, true);
         selected = caustic_detail::SelectConnectedFiberSection(f_curr, open_lo, open_hi, fax);
       }
+    }
+    for (const FiberGuide& g : guides) {
+      const double t = vax.periodic ? 0.5 * (g.ta + g.tb) + DeltaAxis(t_next, 0.5 * (g.ta + g.tb), vax) : t_next;
+      if (t < g.ta || t > g.tb) {
+        continue;
+      }
+      const double dt = g.tb - g.ta;
+      const double u = (t - g.ta) / dt;
+      const double target = (2 * u * u * u - 3 * u * u + 1) * g.fa + (u * u * u - 2 * u * u + u) * dt * g.da +
+                            (-2 * u * u * u + 3 * u * u) * g.fb + (u * u * u - u * u) * dt * g.db;
+      selected = std::clamp(fax.periodic ? f_curr + DeltaAxis(target, f_curr, fax) : target, lo, hi);
+      break;
     }
     const Eval1D chosen = eval_at(t_next, selected, track_corridor);
     if (!chosen.valid || CheckStop(stop)) {
@@ -287,7 +281,7 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
   };
 
   // Only the forward half attempts closure; its non-null out-flag also reports a full lap
-  // to the reseeding policy below. The backward half passes nullptr and cannot close.
+  // to the branch-wide planning below. The backward half passes nullptr and cannot close.
   auto trace_half = [&](double t_seed, double f_seed, int dir_sign, bool* completed_lap) -> HalfBranch2D {
     HalfBranch2D half;
     const double sgn = static_cast<double>(dir_sign);
@@ -603,6 +597,7 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       break;
     }
 
+    guides.clear();
     // Both halves must start on the same section, rather than relaxing independently from
     // an arbitrary discovery-grid roll and leaving a kink at the stitch.
     Eval1D seed_eval;
@@ -615,22 +610,126 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       }
       continue;
     }
-    bool completed_lap = false;
-    HalfBranch2D forward = trace_half(t_seed, f_seed, +1, &completed_lap);
-    if (completed_lap && !forward.closed && !forward.nodes.empty()) {
-      // Central-window projection can transport a wide component's representative over a
-      // period. Its one-lap return value supplies a consistent starting section; retrace it
-      // instead of inserting a fiber-only closure chord or overlapping full traversals.
-      f_seed = forward.nodes.back().param[fiber_ax];
-      completed_lap = false;
+    bool full_period = false;
+    HalfBranch2D forward, backward;
+    auto trace_pair = [&] {
+      bool completed_lap = false;
       forward = trace_half(t_seed, f_seed, +1, &completed_lap);
+      full_period = completed_lap;
+      backward = {};
+      if (!forward.closed && !completed_lap && !forward.stop_requested) {
+        backward = trace_half(t_seed, f_seed, -1, nullptr);
+      }
+      return StitchHalfBranches(forward, backward, PoseCurveKind::kCollapsed2D, grid_n, params.speed_tol, 0);
+    };
+    PoseCurve c = trace_pair();
+    if (track_corridor && !c.coverage.budget_truncated && !forward.stop_requested && !backward.stop_requested) {
+      // Closed spans need both limiting open sections, not a greedy local switch. Fit
+      // one C1 section (periodic for a full lap), then retrace through the event pipeline.
+      struct Knot {
+        double t, f;
+        bool open;
+      };
+      std::vector<Knot> knots;
+      double t = t_seed;
+      for (size_t i = 1; i < backward.nodes.size(); ++i) {
+        t += DeltaAxis(backward.nodes[i].param[vary_ax], backward.nodes[i - 1].param[vary_ax], vax);
+      }
+      for (size_t i = 0; i < c.nodes.size(); ++i) {
+        if (CheckStop(stop)) {
+          out.stop_requested = true;
+          out.coverage.budget_truncated = true;
+          break;
+        }
+        if (i > 0) {
+          t += DeltaAxis(c.nodes[i].param[vary_ax], c.nodes[i - 1].param[vary_ax], vax);
+        }
+        const double f = c.nodes[i].param[fiber_ax];
+        knots.push_back({ t, f, eval_at(t, f, true).corridor_open });
+      }
+      const double t_min = knots.empty() ? t_seed : knots.front().t;
+      const double t_max = knots.empty() ? t_seed : knots.back().t;
+      // Minimum-step jumps are discovery branch switches, not interpolation anchors.
+      // Remove their neighborhoods so a different open component is approached continuously.
+      for (size_t i = 1; i < knots.size() && !CheckStop(stop); ++i) {
+        const double jump = std::fabs(DeltaAxis(knots[i].f, knots[i - 1].f, fax));
+        if (knots[i].t - knots[i - 1].t <= 2 * params.min_step && jump > 0.12) {
+          for (auto& k : knots) {
+            if (std::fabs(k.t - knots[i].t) <= jump) {
+              k.open = false;
+            }
+          }
+        }
+      }
+      if (full_period && knots.size() > 1) {
+        const double jump = std::fabs(DeltaAxis(knots.back().f, knots.front().f, fax));
+        knots.pop_back();
+        for (auto& k : knots) {
+          if (std::fabs(DeltaAxis(k.t, t_seed, vax)) <= jump) {
+            k.open = false;
+          }
+        }
+      }
+      knots.erase(std::remove_if(knots.begin(), knots.end(), [](const Knot& k) { return !k.open; }), knots.end());
+      if (knots.empty()) {
+        knots.push_back({ t_seed, f_seed, true });
+      }
+      for (auto& k : knots) {
+        Eval1D e;
+        int fail = -1;
+        find_local_fiber(k.t, k.f, k.t, &k.f, &e, &fail);
+      }
+      const size_t count = knots.size();
+      auto secant = [&](size_t a, size_t b, double period) {
+        const double dt = knots[b].t - knots[a].t + period;
+        return dt > 1e-10 ? DeltaAxis(knots[b].f, knots[a].f, fax) / dt : 0.0;
+      };
+      auto slope = [&](size_t i) {
+        if (count == 1) {
+          return 0.0;
+        }
+        const double dl = secant(i == 0 ? count - 1 : i - 1, i, i == 0 ? v_span : 0);
+        const double dr = secant(i, (i + 1) % count, i + 1 == count ? v_span : 0);
+        if (!full_period && i == 0) {
+          return dr;
+        }
+        if (!full_period && i + 1 == count) {
+          return dl;
+        }
+        return dl * dr > 0 ? 2 * dl * dr / (dl + dr) : 0.0;
+      };
+      for (size_t i = 0; i < count; ++i) {
+        const size_t j = (i + 1) % count;
+        if (j == 0 && !full_period) {
+          break;
+        }
+        const double tb = knots[j].t + (j == 0 ? v_span : 0);
+        if (tb - knots[i].t > 1e-10) {
+          guides.push_back(
+              { knots[i].t, tb, knots[i].f, knots[i].f + DeltaAxis(knots[j].f, knots[i].f, fax), slope(i), slope(j) });
+        }
+      }
+      if (!full_period) {
+        const auto& a = knots.front();
+        const auto& b = knots.back();
+        const double da = slope(0), db = slope(count - 1);
+        if (a.t - t_min > 1e-10) {
+          guides.push_back({ t_min, a.t, a.f + da * (t_min - a.t), a.f, da, da });
+        }
+        if (t_max - b.t > 1e-10) {
+          guides.push_back({ b.t, t_max, b.f, b.f + db * (t_max - b.t), db, db });
+        }
+      }
+      if (!guides.empty() && !out.stop_requested &&
+          find_local_fiber(t_seed, f_seed, t_seed, &f_seed, &seed_eval, &seed_fail)) {
+        c = trace_pair();
+      }
     }
-    HalfBranch2D backward;
-    if (!forward.closed && !forward.stop_requested) {
-      backward = trace_half(t_seed, f_seed, -1, nullptr);
+    if (CheckStop(stop)) {
+      out.stop_requested = out.coverage.budget_truncated = true;
+      break;
     }
     out.stop_requested = out.stop_requested || forward.stop_requested || backward.stop_requested;
-    PoseCurve c = StitchHalfBranches(forward, backward, PoseCurveKind::kCollapsed2D, grid_n, params.speed_tol, 0);
     if (!c.nodes.empty()) {
       out.coverage.closed = out.coverage.closed || c.coverage.closed;
       out.coverage.budget_truncated = out.coverage.budget_truncated || c.coverage.budget_truncated;
