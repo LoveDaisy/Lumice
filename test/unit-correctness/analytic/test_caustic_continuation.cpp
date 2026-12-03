@@ -763,6 +763,74 @@ TEST(CausticContinuation, ParryAndPlate1DManifoldsAndParhelionStationaryPoint) {
 }
 
 // =================================================================================================
+TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
+  const PrismFixture f;
+  const int faces[] = { 3, 1, 6 };
+  int slots[3];
+  f.Resolve(faces, 3, slots);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  Corridor corridor(f.normals, f.polygons, slots, 3);
+  const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, PoseManifold::Column(), &corridor);
+  ASSERT_EQ(result.generic_rank, 1);
+  ASSERT_FALSE(result.curves.empty());
+  EXPECT_FALSE(result.coverage.budget_truncated);
+  size_t interior_triples = 0;
+  double max_turn = 0.0;
+  double max_fiber_bend = 0.0;
+  double area_variation = 0.0;
+  double area_roughness = 0.0;
+  for (const auto& curve : result.curves) {
+    EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+    for (const auto& segment : curve.segments) {
+      if (!segment.corridor_open) {
+        continue;
+      }
+      double prev_area_slope = 0.0;
+      for (int j = segment.start_idx + 1; j < segment.end_idx; ++j) {
+        const auto& a = curve.nodes[static_cast<size_t>(j - 1)];
+        const auto& b = curve.nodes[static_cast<size_t>(j)];
+        const auto& c = curve.nodes[static_cast<size_t>(j + 1)];
+        const double dt0 = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
+        const double dt1 = AngleDiffDeg(c.param[0] * kRadToDeg, b.param[0] * kRadToDeg) * kDegToRad;
+        if (std::fabs(dt0) < 1e-6 || std::fabs(dt1) < 1e-6) {
+          continue;
+        }
+        double du0[3], du1[3];
+        for (int k = 0; k < 3; ++k) {
+          du0[k] = b.u[k] - a.u[k];
+          du1[k] = c.u[k] - b.u[k];
+        }
+        if (so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
+          max_turn = std::max(max_turn, so3::AngleBetween(du0, du1));
+        }
+        const double df0 = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
+        const double df1 = AngleDiffDeg(c.param[2] * kRadToDeg, b.param[2] * kRadToDeg) * kDegToRad;
+        max_fiber_bend = std::max(max_fiber_bend, std::fabs(std::atan(df1 / dt1) - std::atan(df0 / dt0)));
+        const double sa[3] = { -a.u[0], -a.u[1], -a.u[2] };
+        const double sb[3] = { -b.u[0], -b.u[1], -b.u[2] };
+        const double sc[3] = { -c.u[0], -c.u[1], -c.u[2] };
+        const double aa = corridor.Evaluate(sa, 1.31).value;
+        const double ab = corridor.Evaluate(sb, 1.31).value;
+        const double ac = corridor.Evaluate(sc, 1.31).value;
+        const double slope0 = (ab - aa) / std::fabs(dt0);
+        const double slope1 = (ac - ab) / std::fabs(dt1);
+        area_variation += std::fabs(ac - ab);
+        area_roughness += std::fabs(slope1 - slope0) * std::min(std::fabs(dt0), std::fabs(dt1));
+        prev_area_slope = slope1;
+        ++interior_triples;
+      }
+      (void)prev_area_slope;
+    }
+  }
+  EXPECT_GT(interior_triples, 50u);
+  EXPECT_LT(max_turn, 0.5);
+  EXPECT_LT(max_fiber_bend, 0.3);
+  EXPECT_LT(area_roughness, 0.2 * area_variation);
+  printf("SECTION triples=%zu turn=%g bend=%g rough=%g variation=%g curves=%zu\n", interior_triples, max_turn,
+         max_fiber_bend, area_roughness, area_variation, result.curves.size());
+}
+
 // 6. Internal TIR Onset & Finite Corridor Cutoff without Prematurely Terminating Continuation
 // =================================================================================================
 
