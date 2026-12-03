@@ -793,6 +793,21 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
       const double df = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
       EXPECT_LE(std::fabs(df), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
       EXPECT_LE(so3::AngleBetween(a.u, b.u), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
+      if (i + 1 < curve.nodes.size()) {
+        const auto& c = curve.nodes[i + 1];
+        double du0[3], du1[3];
+        for (int k = 0; k < 3; ++k) {
+          du0[k] = b.u[k] - a.u[k];
+          du1[k] = c.u[k] - b.u[k];
+        }
+        // Only the true stationary u at azimuth pi has an undefined turning angle.
+        const double to_apex = AngleDiffDeg(180.0, a.param[0] * kRadToDeg) * kDegToRad;
+        const double span = AngleDiffDeg(c.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
+        const bool crosses_apex = to_apex * dt >= 0.0 && std::fabs(to_apex) <= std::fabs(span);
+        if (!crosses_apex && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
+          max_turn = std::max(max_turn, so3::AngleBetween(du0, du1));
+        }
+      }
     }
     for (const auto& segment : curve.segments) {
       for (int j = segment.start_idx + 1; j < segment.end_idx; ++j) {
@@ -805,13 +820,6 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         for (int k = 0; k < 3; ++k) {
           du0[k] = b.u[k] - a.u[k];
           du1[k] = c.u[k] - b.u[k];
-        }
-        // The symmetric section has a genuine stationary u at azimuth pi. Its tangent
-        // reverses there; a turning-angle test is meaningful only away from that zero.
-        const double to_apex = AngleDiffDeg(180.0, a.param[0] * kRadToDeg) * kDegToRad;
-        const bool crosses_apex = to_apex * dt0 >= 0.0 && std::fabs(to_apex) <= std::fabs(dt0 + dt1);
-        if (!crosses_apex && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
-          max_turn = std::max(max_turn, so3::AngleBetween(du0, du1));
         }
         // Only divisions need a numerical floor; geometry above still inspects every step.
         if (std::fabs(dt0) < 1e-10 || std::fabs(dt1) < 1e-10) {
@@ -901,6 +909,7 @@ TEST(CausticContinuation, WidePeriodicFiberSectionIsContinuousAndIdempotent) {
   // No movement as an almost-full component opens into a whole circle, nor on reselection.
   EXPECT_NEAR(select(0.1, 0.3, 2.0 * kPi - 1e-8), 0.1, 1e-12);
   EXPECT_NEAR(select(0.1, 0.3, 2.0 * kPi), 0.1, 1e-12);
+  EXPECT_NEAR(select(0.1, 0.3, 4.0 * kPi), 0.1, 1e-12);
 }
 
 TEST(CausticContinuation, CollapsedFullRollCircleKeepsCanonicalReference) {

@@ -196,13 +196,16 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       return false;
     }
     const bool full_circle = fax.periodic && hi - lo >= 2.0 * f_span - 1e-9;
-    double selected = caustic_detail::SelectConnectedFiberSection(f_curr, lo, hi, fax);
+    // A closed corridor does not select a new fiber representative. Keep the limiting
+    // section, projected only if an optical wall moves through it; an overlap extremum
+    // is merely a discovery candidate until it actually locates an open component.
+    double selected =
+        track_corridor ? std::clamp(f_curr, lo, hi) : caustic_detail::SelectConnectedFiberSection(f_curr, lo, hi, fax);
     if (track_corridor) {
       Eval1D open_anchor = eval_at(t_next, f_anchor, true);
       double open_f = f_anchor;
       if (!open_anchor.corridor_open) {
-        // The signed overlap peak remains meaningful after the whole corridor closes;
-        // its location is the limit of a shrinking open interval, unlike an optical midpoint.
+        // Search for an open component, without publishing an arbitrary closed peak.
         auto probe = [&](double fx, double* score) {
           if (CheckStop(stop)) {
             return ProbeStatus::kAbort;
@@ -216,7 +219,6 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         GoldenSectionProbe(peak_lo, peak_hi, true, params.bisection_iters, probe, &open_f);
         open_anchor = eval_at(t_next, open_f, true);
       }
-      selected = open_f;
       if (open_anchor.valid && open_anchor.corridor_open) {
         auto open_wall = [&](int side) {
           double inside = open_f;
@@ -284,6 +286,8 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     return nd;
   };
 
+  // Only the forward half attempts closure; its non-null out-flag also reports a full lap
+  // to the reseeding policy below. The backward half passes nullptr and cannot close.
   auto trace_half = [&](double t_seed, double f_seed, int dir_sign, bool* completed_lap) -> HalfBranch2D {
     HalfBranch2D half;
     const double sgn = static_cast<double>(dir_sign);
