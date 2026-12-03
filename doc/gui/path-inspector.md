@@ -85,8 +85,8 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   Fiber layers, exact event marks, available local one-sigma blur envelopes and
   selected position/TIR chromatic correctors through the main annotation camera.
   Projection discontinuities split ink and hit targets. Stationary ordinary
-  clicks select a real arc node or query an independent sky Fiber (no invented
-  seed). These routes exist only for a selected single-crystal path; no selection
+  clicks query an independent sky Fiber, or hot-seed the exact picked arc node, and
+  immediately show the 3D Fiber profile. These routes exist only for a selected single-crystal path; no selection
   or multiple scattering disables both ink and picking. Fiber uses a diamond /
   crosshair, independent of Point cone ROI's ring / dot. Explicit pick locks,
   ROI marker drag / Alt-click, camera drag and wheel retain their priorities.
@@ -106,7 +106,11 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   Drag/wheel/double-click use the shared object-orbit router, with an independent
   camera and wheel owner. A path-relative frame centers the normalized boundary
   centroid (entry normal fallback), including polar targets, on adoption/reset.
-  Contours, TIR and trajectory toggles are display-only. The live u(t) cursor reads
+  Contours, TIR and trajectory toggles in Overlays are display-only. The body axes
+  occupy an RGB corner compass instead of crossing the globe; the entry normal
+  remains a surface marker. The header info tooltip owns the ink/gesture legend,
+  while Text Information / Diagnostics retains coverage and refusal details.
+  The live u(t) cursor reads
   the selected native node immediately, without waiting for detail queries;
   stationary front-side node clicks select that same shared Arc/Fiber cursor.
   Neither a drag nor a back-side/hidden-trajectory click selects a node.
@@ -118,7 +122,11 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   independent T-session display state. World displays the pose-rotated crystal
   against the fixed source direction; Crystal keeps the body fixed while the
   exact body-frame ray changes with selection. A corner compass shows the active
-  World X/Y/Z or Crystal x/y/c frame through the same orbit camera. The shared `components/object_orbit` owner
+  World X/Y/Z or Crystal x/y/c frame through the same orbit camera. Both compasses
+  use labeled red/green/blue axes. Crystal edges use the same pure eye-space
+  front/back predicate as the editor renderer: front edges are solid, rear edges
+  dim and dashed, drawn directly without an FBO. Zoom controls and gesture help
+  live in the header, leaving the canvas full-height. The shared `components/object_orbit` owner
   makes the near surface follow left-drag motion, clamps pitch clear of the poles,
   zooms the camera stand-off with the wheel, and restores yaw/pitch/zoom defaults
   on double-click. These inputs do not change the exact physical pose or cursor.
@@ -127,9 +135,11 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   axis**. Natural-log density from the API is converted directly to log10, without
   exponentiating deep tails. Fit retains the upper twelve decades of the enabled
   factors; Full includes their entire finite range. All factors use the same scale.
-  Legend chips toggle factors; RGB T_P adds the first/last explicit comparison
-  indices. A labeled selector chooses native arcs or Fiber components; Expand Fiber
-  uses the exact locked arc node. Native Euler/SO(3) arclength is not sky arclength.
+  Right-side vertical legend chips (ρ, A, T, 1/J or curv) toggle factors; RGB T
+  adds the first/last explicit comparison indices. A labeled selector chooses
+  native arcs or Fiber components; switching Arc to 3D Fiber hot-seeds the exact
+  locked arc node unless the same sky point already has a completed Fiber query.
+  Native Euler/SO(3) arclength is not sky arclength.
   Missing, non-positive and non-finite factors break ink, never become fake zeros.
   Exact events remain marked. Hover shows a dashed preview and exact nearest-node
   factors without editing selection; click/drag locks the nearest native node and
@@ -164,7 +174,8 @@ prevent unusable slivers, shrinking proportionally below the combined minimum.
 Collapsed Info gives the entire width to the workspace and retains the sidebar
 ratio for reopening. Ratios, frame mode, camera, legend and range are T-session
 preferences: none changes density, query identity or result ownership. Main-picture
-arc picks select the matching Arc/Fiber profile source automatically. Layer hiding
+picks open the Fiber profile; Inspector scrubs/trajectory picks still select the
+matching Arc/Fiber source. Layer hiding
 removes main-picture ink/hit targets but retains the cursor.
 
 ## Verification placement

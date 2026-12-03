@@ -24,27 +24,6 @@ struct Projection3D {
   }
 };
 
-void DrawFrameCompass(comp::CanvasRect rect, const float view[16], bool world_frame) {
-  const float extent = UiPx(40), length = UiPx(24);
-  if (Width(rect) < 2 * extent || Height(rect) < 2 * extent) {
-    return;
-  }
-  auto* ink = ImGui::GetWindowDrawList();
-  const ImVec2 origin(rect.max.x - extent, rect.max.y - extent);
-  ink->AddCircleFilled(origin, extent - UiPx(2), ImGui::GetColorU32(ImGuiCol_FrameBg));
-  std::array<int, 3> axes{ 0, 1, 2 };
-  std::sort(axes.begin(), axes.end(), [&](int a, int b) { return view[a * 4 + 2] < view[b * 4 + 2]; });
-  const char* world_names[]{ "X", "Y", "Z" };
-  const char* crystal_names[]{ "x", "y", "c" };
-  // Unit axes of the active display frame: apply only the camera, never the crystal pose.
-  for (int axis : axes) {
-    const auto end = Plus(origin, ImVec2(length * view[axis * 4], -length * view[axis * 4 + 1]));
-    ink->AddLine(origin, end, ImGui::GetColorU32(ImGuiCol_TextDisabled), UiPx(1));
-    ink->AddCircleFilled(end, UiPx(2), ImGui::GetColorU32(ImGuiCol_Text));
-    ink->AddText(Plus(end, ImVec2(UiPx(4), -ImGui::GetTextLineHeight() / 2)), ImGui::GetColorU32(ImGuiCol_Text),
-                 world_frame ? world_names[axis] : crystal_names[axis]);
-  }
-}
 }  // namespace
 
 void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
@@ -55,7 +34,18 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
   if (auto command = comp::DrawCommands("crystal_frame", { frames, 2 })) {
     edits.push_back(ModeEdit(InspectorEdit::Kind::kCrystalFrame, *command == "world" ? 0 : 1));
   }
-  const auto rect = Canvas("3D Crystal & Ray Trace", UiPx(40));
+  ImGui::SameLine();
+  const comp::Command zoom[]{ { "out", "Zoom -" }, { "in", "Zoom +" } };
+  if (auto command = comp::DrawCommands("crystal_zoom", { zoom, 2 })) {
+    auto edit = ModeEdit(InspectorEdit::Kind::kZoom, 0);
+    // ComputeMvp's zoom is a camera stand-off: smaller means a larger crystal.
+    edit.vector[0] = *command == "in" ? 1 / 1.2 : 1.2;
+    edits.push_back(edit);
+  }
+  InfoIcon("crystal_gestures",
+           "Drag: orbit / Wheel: zoom / Double-click: reset.\n"
+           "Solid edges face the eye; dim dashed edges are behind the crystal.");
+  const auto rect = Canvas("3D Crystal & Ray Trace");
   CanvasBackground(rect);
   const auto orbit = comp::RouteObjectOrbitInput("crystal_orbit", rect, press, AnalyzeRay3DWheelOwnerId());
   if (orbit.kind != comp::ObjectOrbitEdit::Kind::kNone) {
@@ -136,6 +126,8 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
       ink->AddLine(x, y, color, UiPx(thickness));
     }
   };
+  float model_view[16];
+  CrystalRenderer::ComputeModelView(rotation, static_cast<float>(frame.display.camera_zoom), view, model_view);
   for (int i = 0; i < mesh.edge_count; ++i) {
     double a[3], b[3];
     const int v0 = mesh.edges[i * 2], v1 = mesh.edges[i * 2 + 1];
@@ -146,7 +138,24 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
       a[j] = mesh.vertices[v0 * 3 + j];
       b[j] = mesh.vertices[v1 * 3 + j];
     }
-    line(a, b, ImGui::GetColorU32(ImGuiCol_TextDisabled), 1);
+    const auto x = projection.Project(a), y = projection.Project(b);
+    if (!Finite(x) || !Finite(y)) {
+      continue;
+    }
+    const bool front =
+        CrystalRenderer::EdgeFrontFacing(mesh.vertices, &mesh.edges[i * 2], &mesh.edge_face_normals[i * 6], model_view);
+    const auto color = ImGui::GetColorU32(ImGuiCol_TextDisabled, front ? 1.0f : 0.55f);
+    if (front) {
+      ink->AddLine(x, y, color, UiPx(1));
+    } else {
+      const float length = std::hypot(y.x - x.x, y.y - x.y);
+      for (float distance = 0; distance < length; distance += UiPx(8)) {
+        const auto point = [&](float t) {
+          return ImVec2(x.x + (y.x - x.x) * t / length, x.y + (y.y - x.y) * t / length);
+        };
+        ink->AddLine(point(distance), point(std::min(distance + UiPx(4), length)), color, UiPx(1));
+      }
+    }
   }
   if (CurrentDetails(frame) && frame.data.selected.expansion) {
     const auto& expansion = *frame.data.selected.expansion;
@@ -192,14 +201,5 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
   DrawFrameCompass(rect, view, world_frame);
   ink->PopClipRect();
   ReserveCanvas(rect);
-  const comp::Command zoom[]{ { "out", "Zoom -" }, { "in", "Zoom +" } };
-  if (auto command = comp::DrawCommands("crystal_zoom", { zoom, 2 })) {
-    auto edit = ModeEdit(InspectorEdit::Kind::kZoom, 0);
-    // ComputeMvp's zoom is a camera stand-off: smaller means a larger crystal.
-    edit.vector[0] = *command == "in" ? 1 / 1.2 : 1.2;
-    edits.push_back(edit);
-  }
-  ImGui::SameLine();
-  ImGui::TextDisabled("Drag: orbit / Wheel: zoom / Double-click: reset");
 }
 }  // namespace lumice::gui::views

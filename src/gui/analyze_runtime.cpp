@@ -398,7 +398,7 @@ void AnalyzeRuntime::Poll() {
           terrain_complete_ = false;
           snapshot_->terrain.clear();
         }
-        if (model_.Selection().arc) {
+        if (model_.Selection().arc && result->work == Work::kTrace) {
           display_.profile =
               model_.Curves().curves[model_.Selection().arc->curve].layer == presenter::CurveLayer::kFiber ?
                   InspectorProfile::kFiber :
@@ -539,6 +539,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       }
       next->profiles.clear();
       next->note = next->point.text;
+      next->fiber_sky = out.error == LUMICE_OK ? selection.sky : std::nullopt;
     }
   }
   if (work == Work::kSphere && !stopped()) {
@@ -681,12 +682,14 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       break;
     }
     case Kind::kSkyPoint:
+      display_.profile = InspectorProfile::kFiber;
       model_.Adopt(WithoutFibers(model_.Curves()));
       model_.SelectSkyPoint(edit.vector);
       snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
       snapshot_->selected = {};
       snapshot_->detail_selection.reset();
       snapshot_->point = {};
+      snapshot_->fiber_sky.reset();
       snapshot_->member_contributions.clear();
       snapshot_->note.clear();
       for (auto it = snapshot_->profiles.begin(); it != snapshot_->profiles.end();) {
@@ -719,6 +722,17 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kFiber:
       if (model_.Selection().arc &&
           model_.Curves().curves[model_.Selection().arc->curve].layer != presenter::CurveLayer::kFiber) {
+        const auto selection = model_.Selection();
+        model_.Adopt(WithoutFibers(model_.Curves()));
+        RestoreSelection(model_, selection);
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        snapshot_->point = {};
+        snapshot_->fiber_sky.reset();
+        snapshot_->member_contributions.clear();
+        for (auto it = snapshot_->profiles.begin(); it != snapshot_->profiles.end();) {
+          it = it->first >= static_cast<int>(model_.Curves().curves.size()) ? snapshot_->profiles.erase(it) :
+                                                                              std::next(it);
+        }
         Request(Work::kFiber);
       }
       break;
@@ -753,9 +767,49 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kRgb:
       display_.rgb_transmission = edit.enabled;
       break;
-    case Kind::kProfile:
+    case Kind::kProfile: {
       display_.profile = static_cast<InspectorProfile>(edit.index);
+      if (display_.profile == InspectorProfile::kFiber) {
+        if (model_.Selection().sky && snapshot_->fiber_sky == model_.Selection().sky) {
+          // Reuse only the Fiber of this exact sky point, not an older point's branches.
+          const auto& curves = model_.Curves().curves;
+          const auto faces = ActiveFaces(input_, model_, *snapshot_);
+          for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
+            if (curves[i].layer == presenter::CurveLayer::kFiber &&
+                model_.Curves().members[curves[i].member_index].faces == faces &&
+                presenter::InspectorCurveSelectable(curves[i])) {
+              auto choice = edit;
+              choice.kind = Kind::kArcNode;
+              choice.index = i;
+              choice.node = 0;
+              Apply(choice);
+              break;
+            }
+          }
+        } else {
+          auto query = edit;
+          query.kind = Kind::kFiber;
+          Apply(query);
+        }
+      } else if (model_.Selection().arc &&
+                 model_.Curves().curves[model_.Selection().arc->curve].layer == presenter::CurveLayer::kFiber) {
+        const auto& curves = model_.Curves().curves;
+        const auto faces = ActiveFaces(input_, model_, *snapshot_);
+        for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
+          if (curves[i].layer != presenter::CurveLayer::kFiber &&
+              model_.Curves().members[curves[i].member_index].faces == faces &&
+              presenter::InspectorCurveSelectable(curves[i])) {
+            auto choice = edit;
+            choice.kind = Kind::kArcNode;
+            choice.index = i;
+            choice.node = 0;
+            Apply(choice);
+            break;
+          }
+        }
+      }
       break;
+    }
     case Kind::kBlur:
       display_.blur = edit.enabled;
       break;

@@ -192,12 +192,24 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, arc.curve, middle));
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   const auto sky = *runtime.Model().Selection().sky;
-  runtime.Apply(fixture::InspectorCommand(Kind::kFiber));
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kFiber);
+  EXPECT_TRUE(runtime.Busy());
   ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kFiber);
+  EXPECT_EQ(runtime.Snapshot().fiber_sky, std::make_optional(sky));
   ASSERT_TRUE(runtime.Model().Selection().arc);
   EXPECT_EQ(runtime.Model().Selection().arc->curve, arc.curve);
   EXPECT_EQ(runtime.Model().Selection().arc->node, middle);
   const auto first_members = runtime.Model().Curves().members.size();
+  ASSERT_FALSE(runtime.Snapshot().point.traces.members.empty());
+  const auto first_source = runtime.Snapshot().point.traces.members.front().source;
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 0));
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Model().Curves().members.size(), first_members);
+  EXPECT_EQ(runtime.Snapshot().point.traces.members.front().source, first_source);
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, arc.curve, middle));
   EXPECT_GT(first_members, 1u);
   EXPECT_FALSE(runtime.Snapshot().point.traces.members.empty());
   ASSERT_TRUE(runtime.Snapshot().point.traces.members.front().fiber_info);
@@ -209,6 +221,7 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   auto independent = fixture::InspectorCommand(Kind::kSkyPoint);
   independent.vector = sky;
   runtime.Apply(independent);  // independent even on a restricted reference skeleton
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kFiber);
   EXPECT_TRUE(runtime.Snapshot().point.components.empty());
   EXPECT_TRUE(runtime.Snapshot().point.traces.members.empty());
   for (const auto& pending_curve : runtime.Model().Curves().curves) {
@@ -222,6 +235,16 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   ASSERT_FALSE(runtime.Snapshot().point.traces.members.empty());
   ASSERT_TRUE(runtime.Snapshot().point.traces.members.front().fiber_info);
   EXPECT_FALSE(runtime.Snapshot().point.traces.members.front().fiber_info->hot_seed_admitted);
+
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, arc.curve, middle + 1));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto changed_sky = runtime.Model().Selection().sky;
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
+  EXPECT_TRUE(runtime.Busy());
+  EXPECT_FALSE(runtime.Snapshot().fiber_sky);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Snapshot().fiber_sky, changed_sky);
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kFiber);
 
   int fiber_index = -1;
   const auto& curves = runtime.Model().Curves().curves;

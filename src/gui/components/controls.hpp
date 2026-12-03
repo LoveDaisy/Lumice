@@ -184,7 +184,10 @@ float DrawPaneSplitter(const char* id, CanvasRect rect, bool vertical, float ext
 std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Command> choices, float width);
 bool DrawDisclosure(const char* id, const char* caption);
 std::optional<ImVec2> CanvasHover();  // immediately after RouteCanvasInput; respects the submitted item clip
-std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors);
+std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors, bool vertical = false);
+void DrawPopupMenu(const char* id, const char* caption, const std::function<void()>& body, bool enabled = true,
+                   const char* disabled_reason = nullptr);
+std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers);
 void DrawValueTooltip(const std::string& text);
 
 }  // namespace components

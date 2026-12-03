@@ -179,3 +179,32 @@ TEST(CrystalRenderer, trackball_drag_rotates_about_the_axis_the_component_names)
   check_axis("dx>0 rotates about mesh +y (world +z)", 10.0f, 0.0f, /*about_mesh_x=*/false);
   check_axis("dy>0 rotates about mesh +x (world +x)", 0.0f, 10.0f, /*about_mesh_x=*/true);
 }
+
+TEST(CrystalRenderer, EdgeFacingUsesBothNormalsPerspectiveTranslationAndRotation) {
+  const float vertices[]{ -1, 0, 0, 1, 0, 0 };
+  const int edge[]{ 0, 1 };
+  const float front[]{ 0, 0, 1, 0, 0, 1 }, back[]{ 0, 0, -1, 0, 0, -1 };
+  const float silhouette[]{ 0, 0, -1, 0, 0, 1 };
+  const float tangent[]{ 1, 0, 0, 1, 0, 0 };
+  float model[16], camera[16], eye[16];
+  Identity4x4(model);
+  Identity4x4(camera);
+  lumice::gui::CrystalRenderer::ComputeModelView(model, 1, camera, eye);
+  EXPECT_TRUE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, front, eye));
+  EXPECT_FALSE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, back, eye));
+  EXPECT_TRUE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, silhouette, eye));
+  EXPECT_FALSE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, tangent, eye));
+  // Rotate the whole crystal halfway around Y: the opposite normals now face the eye.
+  model[0] = model[10] = -1;
+  lumice::gui::CrystalRenderer::ComputeModelView(model, 1, camera, eye);
+  EXPECT_FALSE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, front, eye));
+  EXPECT_TRUE(lumice::gui::CrystalRenderer::EdgeFrontFacing(vertices, edge, back, eye));
+  // Perspective, not an orthographic normal-z test: an offset vertical face points
+  // away from the eye despite a normal perpendicular to the viewing axis.
+  Identity4x4(model);
+  lumice::gui::CrystalRenderer::ComputeModelView(model, 1, camera, eye);
+  const float offset[]{ 2, -1, 0, 2, 1, 0 };
+  EXPECT_FALSE(lumice::gui::CrystalRenderer::EdgeFrontFacing(offset, edge, tangent, eye));
+  eye[12] = -3;
+  EXPECT_TRUE(lumice::gui::CrystalRenderer::EdgeFrontFacing(offset, edge, tangent, eye));
+}

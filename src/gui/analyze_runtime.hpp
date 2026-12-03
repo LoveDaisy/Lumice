@@ -38,6 +38,7 @@ struct InspectorRaster {
 struct InspectorSnapshot {
   std::map<int, presenter::CurveDetails> profiles;
   presenter::PointPayload point;
+  std::optional<std::array<double, 3>> fiber_sky;  // Identity of the completed query, including empty results.
   presenter::NodeDetails selected;
   std::optional<presenter::NodeSelection> detail_selection;
   std::optional<LUMICE_AnalyzeDecomposition> decomposition;

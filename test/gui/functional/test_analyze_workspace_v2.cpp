@@ -493,6 +493,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Selection().arc);
       IM_CHECK(runtime.Revision() > before_pick);
+      IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
+      IM_CHECK(runtime.Snapshot().fiber_sky.has_value());
+      IM_CHECK(
+          std::any_of(runtime.Snapshot().point.traces.members.begin(), runtime.Snapshot().point.traces.members.end(),
+                      [](const auto& member) { return member.fiber_info && member.fiber_info->hot_seed_admitted; }));
       IM_CHECK(runtime.Input().wavelength_indices == std::vector<double>({ 1.307, 1.317 }));
       IM_CHECK_EQ(runtime.Snapshot().selected.error, LUMICE_OK);
       const auto& corrections = runtime.Snapshot().selected.chromatic;
@@ -565,6 +570,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->MouseClick(0);
       ctx->Yield(2);
       IM_CHECK(runtime.Model().Selection().sky);
+      IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Selection().sky);
       if (const auto cursor = runtime.Model().Selection().arc) {
@@ -1001,6 +1007,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       auto& runtime = gui::WorkspaceInspector();
       IM_CHECK(state.analysis.inspector_open);
       IM_CHECK(ActiveWindow("Path Inspector") != nullptr);
+      IM_CHECK((ActiveWindow("Path Inspector")->Flags & ImGuiWindowFlags_NoCollapse) != 0);
       IM_CHECK(runtime.Input().faces == std::vector<int>({ 3, 5 }));
       IM_CHECK(std::abs(runtime.Input().shape.height - 0.35) < 1e-6);
       IM_CHECK_EQ(runtime.Input().law.latitude.center, 90);

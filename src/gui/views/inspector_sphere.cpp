@@ -98,46 +98,36 @@ void Reference(const Globe& globe, const presenter::SphereData& data) {
       previous = p;
     }
   }
-  const char* names[]{ "x", "y", "c", "n_a" };
-  for (int axis = 0; axis < 4; ++axis) {
-    Vec p = data.entry_normal;
-    if (axis < 3) {
-      p = {};
-      p[axis] = 1;
-    }
-    const auto end = globe.Project(p);
-    const auto color = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    ink->AddLine(globe.center, end, globe.Depth(p) < 0 ? Dim(color) : color, UiPx(1));
-    ink->AddText(Plus(end, ImVec2(UiPx(4), axis == 3 ? ImGui::GetTextLineHeight() : 0)),
-                 ImGui::GetColorU32(ImGuiCol_Text), names[axis]);
+  const auto end = globe.Project(data.entry_normal);
+  const auto color = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+  if (globe.Depth(data.entry_normal) >= 0) {
+    ink->AddCircle(end, UiPx(3), color, 0, UiPx(1.5));
+    ink->AddText(Plus(end, ImVec2(UiPx(5), UiPx(4))), ImGui::GetColorU32(ImGuiCol_Text), "n_a");
   }
 }
 }  // namespace
 
 void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
-  const bool narrow = ImGui::GetContentRegionAvail().x < UiPx(340);
-  const auto caption = [narrow](const char* full, const char* compact, bool enabled) {
-    return narrow ? std::string(enabled ? "[" : "") + compact + (enabled ? "]" : "") :
-                    std::string(enabled ? "[on] " : "[off] ") + full;
+  const comp::Command layers[]{
+    { "contours", "Contours", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.sphere_contours },
+    { "tir", "TIR", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.sphere_tir },
+    { "trajectory", "Trajectory", nullptr, true, nullptr, comp::Command::Role::kAction,
+      frame.display.sphere_trajectory }
   };
-  const std::array<std::string, 3> captions{ caption("Contours", "D", frame.display.sphere_contours),
-                                             caption("TIR", "T", frame.display.sphere_tir),
-                                             caption("Trajectory", "u", frame.display.sphere_trajectory) };
-  const comp::Command layers[]{ { "contours", captions[0].c_str() },
-                                { "tir", captions[1].c_str() },
-                                { "trajectory", captions[2].c_str() } };
-  if (auto command = comp::DrawCommands("sphere_layers", { layers, 3 })) {
-    const bool contour = *command == "contours", tir = *command == "tir";
-    auto edit = ModeEdit(contour ? InspectorEdit::Kind::kSphereContours :
-                         tir     ? InspectorEdit::Kind::kSphereTir :
-                                   InspectorEdit::Kind::kSphereTrajectory,
+  if (auto command = comp::DrawOverlayMenu("sphere_layers", { layers, 3 })) {
+    auto edit = ModeEdit(*command == 0 ? InspectorEdit::Kind::kSphereContours :
+                         *command == 1 ? InspectorEdit::Kind::kSphereTir :
+                                         InspectorEdit::Kind::kSphereTrajectory,
                          0);
-    edit.enabled = !(contour ? frame.display.sphere_contours :
-                     tir     ? frame.display.sphere_tir :
-                               frame.display.sphere_trajectory);
+    edit.enabled = !layers[*command].selected;
     edits.push_back(edit);
   }
-  const auto rect = Canvas("u-Sphere / body incidence", ImGui::GetTextLineHeight() * 3 + UiPx(10));
+  InfoIcon("sphere_legend",
+           "Blue solid: boundary / orange dash: TIR / gray: D contours / text ink: u(t).\n"
+           "Squares: corners/minima; triangles: extrema/maxima; crosses: saddles.\n"
+           "Drag: orbit / Wheel: zoom / Double-click: reset / Click trajectory node: select.\n"
+           "Contours and finite searches are not completeness certificates. See Text Information / Diagnostics.");
+  const auto rect = Canvas("u-Sphere / body incidence");
   CanvasBackground(rect);
   comp::CanvasEvent event;
   const auto orbit = comp::RouteObjectOrbitInput("sphere_orbit", rect, press, AnalyzeSphereWheelOwnerId(), &event);
@@ -275,29 +265,20 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
       edits.push_back(edit);
     }
   }
+  float view[16]{};
+  for (int axis = 0; axis < 3; ++axis) {
+    view[axis * 4] = static_cast<float>(globe.right[axis]);
+    view[axis * 4 + 1] = static_cast<float>(globe.up[axis]);
+    view[axis * 4 + 2] = static_cast<float>(globe.front[axis]);
+  }
+  DrawFrameCompass(rect, view, false);
+  if (data.boundary_status != 0) {
+    CanvasText(rect, "Boundary refused: " + data.boundary_message);
+  }
   ink->PopClipRect();
   ReserveCanvas(rect);
   if (!tooltip.empty()) {
     comp::DrawValueTooltip(tooltip);
   }
-  ImGui::TextWrapped("Blue solid: boundary / orange dash: TIR / gray: D contours / text ink: u(t)");
-  std::string status = data.boundary_status == 0 ? "Boundary ready" : "Boundary refused: " + data.boundary_message;
-  status += " / " + data.contour_status;
-  if (data.critical_status != 0) {
-    status += " / critical search status " + std::to_string(data.critical_status);
-  }
-  if (!data.critical_coverage_certified && !data.constant_field) {
-    status += " / critical search uncertified";
-  }
-  for (const auto& kink : data.kinks) {
-    if (kink.coverage || kink.status || kink.failed_seeds) {
-      status += " / TIR step " + std::to_string(kink.step) + (kink.coverage ? " UNCERTIFIED" : "") + " status " +
-                std::to_string(kink.status) + ": " + kink.note;
-    }
-  }
-  for (const auto& note : data.notes) {
-    status += " / " + note;
-  }
-  ImGui::TextWrapped("%s", status.c_str());
 }
 }  // namespace lumice::gui::views

@@ -64,8 +64,8 @@ std::array<ImU32, 6> Colors() {
 
 float InspectorProfileMinHeight() {
   const auto gap = ImGui::GetStyle().ItemSpacing.y;
-  return 2 * (ImGui::GetFrameHeight() + gap) + 2 * (ImGui::GetTextLineHeight() + gap) +
-         UiPx(kPlotTop + kPlotBottom + 80);
+  return ImGui::GetFrameHeight() + gap + 2 * (ImGui::GetTextLineHeight() + gap) +
+         std::max(UiPx(kPlotTop + kPlotBottom + 80), 5 * (ImGui::GetFrameHeight() + gap));
 }
 
 void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
@@ -77,21 +77,6 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                                    frame.display.profile == InspectorProfile::kFiber } };
   if (auto edit = comp::DrawCommands("profile_source", { sources, 2 })) {
     edits.push_back(ModeEdit(InspectorEdit::Kind::kProfile, *edit == "arc" ? 0 : 1));
-    for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
-      if ((curves[i].layer == presenter::CurveLayer::kFiber) == (*edit == "fiber") &&
-          ActiveMemberCurve(frame, curves[i]) && presenter::InspectorCurveSelectable(curves[i])) {
-        edits.push_back(ModeEdit(InspectorEdit::Kind::kArcNode, i));
-        break;
-      }
-    }
-  }
-  ImGui::SameLine();
-  const auto* selected = SelectedCurve(frame);
-  const comp::Command expand{ "expand", "Expand Fiber", nullptr,
-                              selected && selected->layer != presenter::CurveLayer::kFiber,
-                              "Select an arc node first" };
-  if (comp::DrawCommands("fiber_query", { &expand, 1 })) {
-    edits.push_back(ModeEdit(InspectorEdit::Kind::kFiber, 0));
   }
   ImGui::SameLine();
   std::vector<std::string> labels, keys;
@@ -133,10 +118,10 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     edits.push_back(edit);
   }
   const bool caustic = index >= 0 && curves[index].kind == LUMICE_ANALYZE_CAUSTIC_2D;
-  const char* names[]{ "log rho", "A_P", "T_P", caustic ? "curvature" : "1/J" };
+  const char* names[]{ "\xCF\x81", "A", "T", caustic ? "curv" : "1/J" };
   const char* factor_keys[]{ "rho", "area", "transmission", "geometry" };
   const auto colors = Colors();
-  comp::Command factors[4];
+  comp::Command factors[5];
   for (int i = 0; i < 4; ++i) {
     factors[i] = { factor_keys[i],
                    names[i],
@@ -146,17 +131,26 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                    comp::Command::Role::kAction,
                    (frame.display.factors & (1u << i)) != 0 };
   }
-  if (auto factor = comp::DrawCurveLegend("factors", { factors, 4 }, { colors.data(), 4 })) {
-    edits.push_back(ModeEdit(InspectorEdit::Kind::kFactor, *factor));
+  factors[4] = {
+    "rgb_tp", "RGB T", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.rgb_transmission
+  };
+  auto rect = Canvas("1D Contribution Curve / log10", ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
+  // Budget the widest OFF chip using the live font, not an assumed UI scale.
+  const float legend_width = ImGui::CalcTextSize("off: RGB T").x + 2 * ImGui::GetStyle().FramePadding.x;
+  const auto legend_origin = ImVec2(rect.max.x - legend_width, rect.min.y);
+  rect.max.x = std::max(rect.min.x + UiPx(32), legend_origin.x - ImGui::GetStyle().ItemSpacing.x);
+  ImGui::SetCursorScreenPos(legend_origin);
+  if (auto factor = comp::DrawCurveLegend("factors", { factors, 5 }, { colors.data(), 4 }, true)) {
+    auto edit = ModeEdit(*factor == 4 ? InspectorEdit::Kind::kRgb : InspectorEdit::Kind::kFactor, *factor);
+    edit.enabled = !frame.display.rgb_transmission;
+    edits.push_back(edit);
   }
-  ImGui::SameLine();
-  Toggle("rgb_tp", "RGB T_P", frame.display.rgb_transmission, InspectorEdit::Kind::kRgb, edits);
-  const auto rect =
-      Canvas("1D Contribution Curve / log10", ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
+  ImGui::SetCursorScreenPos(rect.min);
   CanvasBackground(rect);
   const auto found = frame.data.profiles.find(index);
   if (index < 0 || found == frame.data.profiles.end() || found->second.error != LUMICE_OK) {
-    CanvasText(rect, index < 0 ? "No native curve. Select an arc or query a sky Fiber." :
+    CanvasText(rect, frame.display.profile == InspectorProfile::kFiber && frame.busy ? "3D Fiber pending..." :
+                     index < 0 ? "No native curve. Select an arc or query a sky Fiber." :
                                  "Physical profile pending / unavailable.");
     ReserveCanvas(rect);
     return;
@@ -299,7 +293,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     const auto label_origin = Plus(plot.min, ImVec2(UiPx(8 + (s - 4) * 116), UiPx(16)));
     ink->AddLine(label_origin, Plus(label_origin, ImVec2(UiPx(12), 0)), colors[s], UiPx(2));
     ink->AddText(Plus(label_origin, ImVec2(UiPx(16), -UiPx(7))), ImGui::GetColorU32(ImGuiCol_Text),
-                 s == 4 ? "Red T_P" : "Blue T_P");
+                 s == 4 ? "Red T" : "Blue T");
   }
   for (size_t i = 0; i < curve.events.size(); ++i) {
     const auto& mark = curve.events[i];
@@ -327,8 +321,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
           const int wave = s == 4 ? 0 : last_wave;
           tooltip += "\n" +
                      std::string(s < 4  ? names[s] :
-                                 s == 4 ? "Red T_P" :
-                                          "Blue T_P") +
+                                 s == 4 ? "Red T" :
+                                          "Blue T") +
                      (s >= 4 ? " (n=" + Number(frame.input.wavelength_indices[wave]) + ")" : "") + " = " +
                      Number(Value(*data.nodes[node].profile, s < 4 ? s : 2, s < 4 ? -1 : wave, caustic));
         }

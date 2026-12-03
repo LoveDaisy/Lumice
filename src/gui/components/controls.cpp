@@ -478,11 +478,15 @@ std::optional<ImVec2> CanvasHover() {
   return ImGui::IsItemHovered() ? std::optional<ImVec2>(ImGui::GetIO().MousePos) : std::nullopt;
 }
 
-std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors) {
+std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors, bool vertical) {
   std::optional<int> edit;
   ImGui::PushID(id);
+  const float column_x = ImGui::GetCursorScreenPos().x;
   for (int i = 0; i < static_cast<int>(factors.size); ++i) {
-    if (i) {
+    if (vertical) {
+      ImGui::SetCursorScreenPos(ImVec2(column_x, ImGui::GetCursorScreenPos().y));
+    }
+    if (i && !vertical) {
       ImGui::SameLine();
     }
     auto command = factors.data[i];
@@ -501,6 +505,39 @@ std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<I
     }
   }
   ImGui::PopID();
+  return edit;
+}
+
+void DrawPopupMenu(const char* id, const char* caption, const std::function<void()>& body, bool enabled,
+                   const char* disabled_reason) {
+  ImGui::BeginDisabled(!enabled);
+  if (ImGui::Button(caption)) {
+    ImGui::OpenPopup(id);
+  }
+  ImGui::EndDisabled();
+  if (!enabled && disabled_reason && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    SetWrappedTooltip("%s", disabled_reason);
+  }
+  if (ImGui::BeginPopup(id)) {
+    if (enabled) {
+      body();
+    }
+    ImGui::EndPopup();
+  }
+}
+
+std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers) {
+  std::optional<int> edit;
+  DrawPopupMenu(id, "Overlays", [&] {
+    for (int i = 0; i < static_cast<int>(layers.size); ++i) {
+      const auto& layer = layers.data[i];
+      bool selected = layer.selected;
+      const std::string label = std::string(layer.caption) + "###" + layer.key;
+      if (Checkbox(label.c_str(), &selected)) {
+        edit = i;
+      }
+    }
+  });
   return edit;
 }
 

@@ -349,6 +349,41 @@ static void ResolveEyeRotation(const float model[16], const float* view_rotation
   }
 }
 
+void CrystalRenderer::ComputeModelView(const float model[16], float zoom, const float* view_rotation, float out[16]) {
+  ResolveEyeRotation(model, view_rotation, out);
+  out[14] = -ComputeDist(zoom);
+}
+
+bool CrystalRenderer::EdgeFrontFacing(const float* vertices, const int* edge, const float* face_normals,
+                                      const float model_view[16]) {
+  float midpoint[3], eye[3]{};
+  for (int j = 0; j < 3; ++j) {
+    midpoint[j] = (vertices[edge[0] * 3 + j] + vertices[edge[1] * 3 + j]) * 0.5f;
+  }
+  for (int row = 0; row < 3; ++row) {
+    eye[row] = model_view[12 + row];
+    for (int col = 0; col < 3; ++col) {
+      eye[row] += model_view[col * 4 + row] * midpoint[col];
+    }
+  }
+  // Perspective-correct test: camera is at the eye-space origin. Uniform positive
+  // scale does not change the sign; translation applies to positions, never normals.
+  for (int face = 0; face < 2; ++face) {
+    float dot = 0;
+    for (int row = 0; row < 3; ++row) {
+      float normal = 0;
+      for (int col = 0; col < 3; ++col) {
+        normal += model_view[col * 4 + row] * face_normals[face * 3 + col];
+      }
+      dot += normal * eye[row];
+    }
+    if (dot < 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void CrystalRenderer::ComputeMvp(const float model_rotation[16], float zoom, int width, int height, float out_mvp[16],
                                  const float* view_rotation) {
   // Build perspective projection
@@ -376,8 +411,7 @@ void CrystalRenderer::ComputeMvp(const float model_rotation[16], float zoom, int
   // coordinates. Mouse-drag mutates the model matrix (left-multiplied by
   // world-axis Rodrigues), so the camera stays put.
   float view[16];
-  ResolveEyeRotation(model_rotation, view_rotation, view);  // 3x3 rotation; translation=0
-  view[14] = -dist;                                         // append camera-back translation
+  ComputeModelView(model_rotation, zoom, view_rotation, view);
 
   // MVP = proj * view
   for (int i = 0; i < 4; i++) {
@@ -421,12 +455,10 @@ void CrystalRenderer::Render(const float rotation[16], float zoom, CrystalStyle 
   // Translation (0, 0, -dist) is appended only for midpoint computation;
   // the shader uniform stays a pure rotation since dFdx/dFdy are
   // translation-invariant.
-  float dist = ComputeDist(zoom);
   float m_eye[16];
   ResolveEyeRotation(rotation, view_rotation, m_eye);  // 3x3 rotation, translation=0
   float view[16];
-  std::memcpy(view, m_eye, 16 * sizeof(float));
-  view[14] = -dist;  // append camera-back translation for eye-space midpoint
+  ComputeModelView(rotation, zoom, view_rotation, view);
 
   // Classify edges: front vs back using perspective-correct face normal test.
   // In eye space, camera is at origin. A face is front-facing if dot(n_eye, -p_eye) > 0,
@@ -440,34 +472,7 @@ void CrystalRenderer::Render(const float rotation[16], float zoom, CrystalStyle 
     int v0 = all_edges_[i * 2 + 0];
     int v1 = all_edges_[i * 2 + 1];
 
-    // Compute edge midpoint in object space
-    float mx = (vertices_[v0 * 3 + 0] + vertices_[v1 * 3 + 0]) * 0.5f;
-    float my = (vertices_[v0 * 3 + 1] + vertices_[v1 * 3 + 1]) * 0.5f;
-    float mz = (vertices_[v0 * 3 + 2] + vertices_[v1 * 3 + 2]) * 0.5f;
-
-    // Transform midpoint to eye space using view (4x4, V_rot · model with
-    // T(0,0,-dist) appended in column 3 — see view setup above).
-    float px = view[0] * mx + view[4] * my + view[8] * mz + view[12];
-    float py = view[1] * mx + view[5] * my + view[9] * mz + view[13];
-    float pz = view[2] * mx + view[6] * my + view[10] * mz + view[14];
-
-    const float* n0 = &edge_face_normals_[i * 6 + 0];
-    const float* n1 = &edge_face_normals_[i * 6 + 3];
-
-    // Rotate normals to eye space using m_eye (V_rot · model). 3x3 only; direction
-    // vectors do not consume the translation column.
-    float rn0x = m_eye[0] * n0[0] + m_eye[4] * n0[1] + m_eye[8] * n0[2];
-    float rn0y = m_eye[1] * n0[0] + m_eye[5] * n0[1] + m_eye[9] * n0[2];
-    float rn0z = m_eye[2] * n0[0] + m_eye[6] * n0[1] + m_eye[10] * n0[2];
-    float rn1x = m_eye[0] * n1[0] + m_eye[4] * n1[1] + m_eye[8] * n1[2];
-    float rn1y = m_eye[1] * n1[0] + m_eye[5] * n1[1] + m_eye[9] * n1[2];
-    float rn1z = m_eye[2] * n1[0] + m_eye[6] * n1[1] + m_eye[10] * n1[2];
-
-    // Front-facing test: dot(n_eye, -p_eye) > 0, i.e. dot(n_eye, p_eye) < 0
-    bool face0_front = (rn0x * px + rn0y * py + rn0z * pz) < 0.0f;
-    bool face1_front = (rn1x * px + rn1y * py + rn1z * pz) < 0.0f;
-
-    if (face0_front || face1_front) {
+    if (EdgeFrontFacing(vertices_.data(), &all_edges_[i * 2], &edge_face_normals_[i * 6], view)) {
       front_edges.push_back(v0);
       front_edges.push_back(v1);
     } else {
