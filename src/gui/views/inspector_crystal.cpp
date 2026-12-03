@@ -148,13 +148,7 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     if (front) {
       ink->AddLine(x, y, color, UiPx(1));
     } else {
-      const float length = std::hypot(y.x - x.x, y.y - x.y);
-      for (float distance = 0; distance < length; distance += UiPx(8)) {
-        const auto point = [&](float t) {
-          return ImVec2(x.x + (y.x - x.x) * t / length, x.y + (y.y - x.y) * t / length);
-        };
-        ink->AddLine(point(distance), point(std::min(distance + UiPx(4), length)), color, UiPx(1));
-      }
+      comp::DrawDashedCanvasLine(rect, x, y, color, UiPx(1));
     }
   }
   if (CurrentDetails(frame) && frame.data.selected.expansion) {

@@ -474,6 +474,19 @@ bool DrawDisclosure(const char* id, const char* caption) {
   return ImGui::CollapsingHeader(label.c_str());
 }
 
+void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness) {
+  // Clip before tessellation: perspective endpoints near the eye may be arbitrarily
+  // far offscreen. Work must scale with the visible canvas, not projected length.
+  if (!ClipLine(clip, a, b)) {
+    return;
+  }
+  const float length = std::hypot(b.x - a.x, b.y - a.y);
+  for (float distance = 0; distance < length; distance += UiPx(8)) {
+    const auto point = [&](float t) { return ImVec2(a.x + (b.x - a.x) * t / length, a.y + (b.y - a.y) * t / length); };
+    ImGui::GetWindowDrawList()->AddLine(point(distance), point(std::min(distance + UiPx(4), length)), color, thickness);
+  }
+}
+
 std::optional<ImVec2> CanvasHover() {
   return ImGui::IsItemHovered() ? std::optional<ImVec2>(ImGui::GetIO().MousePos) : std::nullopt;
 }

@@ -729,6 +729,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         snapshot_->point = {};
         snapshot_->fiber_sky.reset();
         snapshot_->member_contributions.clear();
+        snapshot_->note.clear();
         for (auto it = snapshot_->profiles.begin(); it != snapshot_->profiles.end();) {
           it = it->first >= static_cast<int>(model_.Curves().curves.size()) ? snapshot_->profiles.erase(it) :
                                                                               std::next(it);

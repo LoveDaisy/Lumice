@@ -24,6 +24,7 @@ struct Probe {
   ImVec2 origin{}, hit_position{};
   std::optional<comp::NodeHit> hit;
   bool pick = false;
+  int dash_vertices = 0, clipped_dash_vertices = 0;
   int visits = 0;
   char search[64]{};
   float search_width = 500;
@@ -142,6 +143,13 @@ void DrawProbe(ImGuiTestContext*) {
     const comp::EventMark marks[] = { { At(300, 150) } };
     const comp::CanvasRect rect{ g.origin, At(400, 200) };
     g.hit = comp::DrawCurveInk(rect, { runs, 2 }, { marks, 1 }, {}, { g.pick, g.hit_position });
+    auto* ink = ImGui::GetWindowDrawList();
+    const int before = ink->VtxBuffer.Size;
+    comp::DrawDashedCanvasLine(rect, At(-1e6f, 180), At(1e6f, 180), IM_COL32_WHITE, gui::UiPx(1));
+    g.dash_vertices = ink->VtxBuffer.Size - before;
+    comp::DrawDashedCanvasLine(rect, At(-1e6f, -10), At(1e6f, -10), IM_COL32_WHITE, gui::UiPx(1));
+    comp::DrawDashedCanvasLine(rect, At(10, 10), At(10, 10), IM_COL32_WHITE, gui::UiPx(1));
+    g.clipped_dash_vertices = ink->VtxBuffer.Size - before - g.dash_vertices;
     ImGui::Dummy(ImVec2(gui::UiPx(400), gui::UiPx(200)));
   }
   ImGui::End();
@@ -341,6 +349,8 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
     t->GuiFunc = DrawProbe;
     t->TestFunc = [](ImGuiTestContext* ctx) {
       Start(ctx, 4);
+      IM_CHECK(g.dash_vertices > 8 && g.dash_vertices < 1000);
+      IM_CHECK_EQ(g.clipped_dash_vertices, 0);
       g.pick = true;
       g.hit_position = At(10, 50);
       ctx->Yield(2);

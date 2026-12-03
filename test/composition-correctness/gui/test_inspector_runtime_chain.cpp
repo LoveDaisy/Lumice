@@ -242,6 +242,7 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
   EXPECT_TRUE(runtime.Busy());
   EXPECT_FALSE(runtime.Snapshot().fiber_sky);
+  EXPECT_TRUE(runtime.Snapshot().note.empty());
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   EXPECT_EQ(runtime.Snapshot().fiber_sky, changed_sky);
   EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kFiber);
