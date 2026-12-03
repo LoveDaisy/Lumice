@@ -5,7 +5,9 @@
     "src/gui/components/object_orbit.cpp",
     "src/gui/components/object_orbit.hpp",
     "src/gui/components/picture_input.cpp",
-    "src/gui/components/picture_input.hpp"
+    "src/gui/components/picture_input.hpp",
+    "src/gui/components/workspace_shell.cpp",
+    "src/gui/components/workspace_shell.hpp"
   ],
   "legacy": [
     "src/gui/analyze_region_wheel.hpp",

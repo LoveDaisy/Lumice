@@ -22,6 +22,7 @@
 #include "gui/aspect_ratio_rules.hpp"
 #include "gui/color_window.hpp"
 #include "gui/components/controls.hpp"
+#include "gui/components/workspace_shell.hpp"
 #include "gui/composite_exposure_push.hpp"
 #include "gui/config_summary_window.hpp"
 #include "gui/copyable_text.hpp"
@@ -936,8 +937,6 @@ void RenderTopBar(float window_width) {
 }
 
 namespace {
-constexpr float kCollapseBtnSize = 20.0f;
-
 // The eyedropper's live swatch, in ImGui points. Offset down-right of the hotspot so the cursor
 // glyph does not sit on top of the colour it is reporting.
 constexpr float kBgPickSwatchOffsetPt = 16.0f;
@@ -948,60 +947,16 @@ constexpr float kBgPickSwatchSizePt = 24.0f;
 // shows. To the right of the arrow, level with its lower half.
 constexpr float kAngularDistPickReadoutOffsetXPt = 22.0f;
 constexpr float kAngularDistPickReadoutOffsetYPt = 12.0f;
-
-// Draw a collapse/expand button as a foreground overlay using ImGui theme colors.
-// Returns true if clicked. Coordinates are viewport-local; under multi-viewport
-// the main-viewport origin is applied to reach absolute screen space used by
-// ForegroundDrawList and io.MousePos.
-bool OverlayButton(const char* label, float local_x, float local_y) {
-  const float btn_size = UiPx(kCollapseBtnSize);
-  ImVec2 pos = MainVpPos(local_x, local_y);
-  ImVec2 max(pos.x + btn_size, pos.y + btn_size);
-
-  ImDrawList* fg = ImGui::GetForegroundDrawList();
-  ImGuiIO& io = ImGui::GetIO();
-  // The collapse strip is drawn directly to ForegroundDrawList without a Begin(), so no
-  // ImGui window exists to gate against. Fall back to WantCaptureMouse, which is set by
-  // NewFrame() when any real ImGui window (e.g. Colors) sits under the cursor. This
-  // prevents click-through when a floating window covers the strip
-  // (task-color-window-mouse-capture).
-  bool hovered = !io.WantCaptureMouse &&
-                 (io.MousePos.x >= pos.x && io.MousePos.x <= max.x && io.MousePos.y >= pos.y && io.MousePos.y <= max.y);
-  bool clicked = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-
-  ImU32 bg_col = ImGui::GetColorU32(clicked ? ImGuiCol_ButtonActive :
-                                    hovered ? ImGuiCol_ButtonHovered :
-                                              ImGuiCol_Button);
-  fg->AddRectFilled(pos, max, bg_col, UiPx(3.0f));
-
-  ImVec2 text_size = ImGui::CalcTextSize(label);
-  float tx = pos.x + (btn_size - text_size.x) * 0.5f;
-  float ty = pos.y + (btn_size - text_size.y) * 0.5f;
-  fg->AddText(ImVec2(tx, ty), ImGui::GetColorU32(ImGuiCol_Text), label);
-
-  return clicked;
-}
-
-// Draw the collapsed strip background + expand button via foreground draw list.
-// No ImGui window needed — avoids WindowMinSize issues. Coordinates are
-// viewport-local (see OverlayButton comment).
-void RenderCollapsedStrip(const char* btn_label, float strip_x, float strip_y, float strip_h, bool* collapsed) {
-  ImDrawList* fg = ImGui::GetForegroundDrawList();
-  ImVec2 strip_min = MainVpPos(strip_x, strip_y);
-  ImVec2 strip_max = MainVpPos(strip_x + UiPx(kCollapseBtnSize), strip_y + strip_h);
-  fg->AddRectFilled(strip_min, strip_max, ImGui::GetColorU32(ImGuiCol_WindowBg));
-  float btn_y = strip_y + (strip_h - UiPx(kCollapseBtnSize)) * 0.5f;
-  if (OverlayButton(btn_label, strip_x, btn_y)) {
-    *collapsed = false;
-  }
-}
 }  // namespace
 
 void RenderLeftPanel(float window_height) {
-  float panel_height = window_height - UiPx(kTopBarHeight) - UiPx(kStatusBarHeight);
+  const auto shell =
+      components::ComputeWorkspaceShell(ImGui::GetMainViewport()->Size.x, window_height, kLeftPanelWidth,
+                                        kRightPanelWidth, g_state.left_panel_collapsed, g_state.right_panel_collapsed);
+  const float panel_height = shell.height;
 
   if (g_state.left_panel_collapsed) {
-    RenderCollapsedStrip(ICON_FA_CHEVRON_RIGHT, 0, UiPx(kTopBarHeight), panel_height, &g_state.left_panel_collapsed);
+    components::RenderCollapsedStrip(ICON_FA_CHEVRON_RIGHT, 0, shell.top, panel_height, &g_state.left_panel_collapsed);
     return;
   }
 
@@ -1014,7 +969,7 @@ void RenderLeftPanel(float window_height) {
   std::optional<GuiState::EntryRef> pick_source_at_entry =
       pick_active_at_entry ? g_state.pick_link_source : std::nullopt;
 
-  SetNextPanelGeometry(0, UiPx(kTopBarHeight), UiPx(kLeftPanelWidth), panel_height);
+  SetNextPanelGeometry(0, shell.top, shell.left_width, panel_height);
   ImGui::Begin("##LeftPanel", nullptr,
                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
@@ -2162,16 +2117,17 @@ void RenderCircleAngleEditorPopup(AngularDistFamily family, bool allow_pick) {
 }
 
 void RenderRightPanel(GLFWwindow* window, float window_width, float window_height) {
-  float panel_height = window_height - UiPx(kTopBarHeight) - UiPx(kStatusBarHeight);
+  const auto shell = components::ComputeWorkspaceShell(window_width, window_height, kLeftPanelWidth, kRightPanelWidth,
+                                                       g_state.left_panel_collapsed, g_state.right_panel_collapsed);
+  const float panel_height = shell.height;
 
   if (g_state.right_panel_collapsed) {
-    RenderCollapsedStrip(ICON_FA_CHEVRON_LEFT, window_width - UiPx(kCollapseBtnSize), UiPx(kTopBarHeight), panel_height,
-                         &g_state.right_panel_collapsed);
+    components::RenderCollapsedStrip(ICON_FA_CHEVRON_LEFT, shell.RightX(), shell.top, panel_height,
+                                     &g_state.right_panel_collapsed);
     return;
   }
 
-  float panel_x = window_width - UiPx(kRightPanelWidth);
-  SetNextPanelGeometry(panel_x, UiPx(kTopBarHeight), UiPx(kRightPanelWidth), panel_height);
+  SetNextPanelGeometry(shell.RightX(), shell.top, shell.right_width, panel_height);
   ImGui::Begin("##RightPanel", nullptr,
                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus);
@@ -2923,12 +2879,12 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
     g_roll_drag = RollDragGesture{};
   }
 
-  float left_w = UiPx(g_state.left_panel_collapsed ? kCollapseBtnSize : kLeftPanelWidth);
-  float right_w = UiPx(g_state.right_panel_collapsed ? kCollapseBtnSize : kRightPanelWidth);
-  float panel_x = left_w;
-  float panel_width = window_width - left_w - right_w;
-  float panel_height = window_height - UiPx(kTopBarHeight) - UiPx(kStatusBarHeight);
-  SetNextPanelGeometry(panel_x, UiPx(kTopBarHeight), panel_width, panel_height);
+  const auto shell = components::ComputeWorkspaceShell(window_width, window_height, kLeftPanelWidth, kRightPanelWidth,
+                                                       g_state.left_panel_collapsed, g_state.right_panel_collapsed);
+  const float panel_x = shell.MiddleX();
+  const float panel_width = shell.middle_width;
+  const float panel_height = shell.height;
+  SetNextPanelGeometry(panel_x, shell.top, panel_width, panel_height);
   ImGui::Begin("##PreviewPanel", nullptr,
                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground |

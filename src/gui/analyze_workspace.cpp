@@ -6,10 +6,12 @@
 #include <cmath>
 #include <cstdio>
 
+#include "IconsFontAwesome6.h"
 #include "gui/analyze_runtime.hpp"
 #include "gui/app.hpp"
 #include "gui/components/controls.hpp"
 #include "gui/components/picture_input.hpp"
+#include "gui/components/workspace_shell.hpp"
 #include "gui/gui_logger.hpp"
 #include "gui/panels.hpp"
 #include "gui/panorama_viewport.hpp"
@@ -40,8 +42,43 @@ bool g_path_active = false, g_inspector_focus = false;
 AnalyzePictureMode g_path_mode = AnalyzePictureMode::kMC;
 const void* g_uploaded_raster = nullptr;
 bool g_raster_dirty = true;
+bool g_path_scene_invalidated = false;
+bool g_captured_inspector_requested = false;
+
+bool SceneMatches(const GuiState& state);
 
 void SyncPathPreview(GuiState& state) {
+  if (state.analysis_result.analyzed_scene && !SceneMatches(state)) {
+    g_path_scene_invalidated = true;
+  }
+  if (g_path_scene_invalidated) {
+    if (g_path_active) {
+      g_path_active = false;
+      g_path_mode = AnalyzePictureMode::kMC;
+      g_preview.ClearPathRaster();
+      g_uploaded_raster = nullptr;
+      g_raster_dirty = true;
+      g_inspector.Cancel();
+      g_picture_press.suppressed |= !g_picture_press.action.empty();
+      g_picture_press.action.clear();
+    }
+    if (g_captured_inspector_requested && state.analysis.inspector_open) {
+      const auto key = state.analysis.list.Selection().value_or("");
+      const int symmetry = state.analysis.list.Parameters().symmetry;
+      if (key != g_path_key || symmetry != g_path_symmetry) {
+        g_path_key = key;
+        g_path_symmetry = symmetry;
+        std::string reason;
+        if (const auto input = AnalysisInspectorInput(state, reason)) {
+          g_inspector.Open(*input, g_analysis_generation);
+          g_inspector.SetBandSumEnabled(false);
+        } else {
+          g_inspector.Cancel();
+        }
+      }
+    }
+    return;
+  }
   const auto key = state.analysis.list.Selection().value_or("");
   const int symmetry = state.analysis.list.Parameters().symmetry;
   if (key == g_path_key && symmetry == g_path_symmetry) {
@@ -60,6 +97,8 @@ void SyncPathPreview(GuiState& state) {
     g_inspector.Open(*input, g_analysis_generation);
     g_inspector.SetBandSumEnabled(g_path_mode != AnalyzePictureMode::kMC);
   } else {
+    g_path_mode = AnalyzePictureMode::kMC;
+    g_preview.ClearPathRaster();
     g_inspector.Cancel();
   }
 }
@@ -69,14 +108,37 @@ views::InspectorFrame PathFrame() {
            g_inspector.Display(), g_inspector.Status(), g_inspector.Busy() };
 }
 
+const char* BandSumNotice() {
+  const auto& raster = g_inspector.Snapshot().raster;
+  const auto map = raster.map.View();
+  if (map && map->pinned) {
+    return "Path brightness is pinned; no raster is available. Inspect Path for details.";
+  }
+  if (map && map->truncated) {
+    return "Path brightness is truncated; no raster is available. Inspect Path for details.";
+  }
+  if (raster.requested && raster.error != LUMICE_OK) {
+    return "Path brightness is unavailable. Inspect Path for details.";
+  }
+  if (g_path_mode != AnalyzePictureMode::kMC && !map) {
+    return g_inspector.Busy() ? "Path brightness is pending." :
+                                "Path brightness is unavailable. Inspect Path for details.";
+  }
+  return nullptr;
+}
+
 void DrawPathControls() {
   views::InspectorEdits edits;
-  const components::Command modes[]{ { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kChoice,
-                                       g_path_mode == AnalyzePictureMode::kMC },
-                                     { "path", "Path", nullptr, true, nullptr, components::Command::Role::kChoice,
-                                       g_path_mode == AnalyzePictureMode::kPath },
-                                     { "blend", "Blend", nullptr, true, nullptr, components::Command::Role::kChoice,
-                                       g_path_mode == AnalyzePictureMode::kBlend } };
+  const char* reason = g_path_scene_invalidated ? "Scene changed. Run Analyze to refresh the path preview." :
+                                                  "Select an inspectable single-crystal path first.";
+  const auto notice = g_path_active ? BandSumNotice() : nullptr;
+  const components::Command modes[]{
+    { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kChoice, g_path_mode == AnalyzePictureMode::kMC },
+    { "path", "Path", nullptr, g_path_active, reason, components::Command::Role::kChoice,
+      g_path_mode == AnalyzePictureMode::kPath, notice },
+    { "blend", "Blend", nullptr, g_path_active, reason, components::Command::Role::kChoice,
+      g_path_mode == AnalyzePictureMode::kBlend, notice },
+  };
   if (const auto mode = components::DrawCommands("path_display", { modes, 3 })) {
     g_path_mode = *mode == "mc"   ? AnalyzePictureMode::kMC :
                   *mode == "path" ? AnalyzePictureMode::kPath :
@@ -84,13 +146,13 @@ void DrawPathControls() {
     g_inspector.SetBandSumEnabled(g_path_mode != AnalyzePictureMode::kMC);
   }
   ImGui::SameLine();
-  components::DrawPathOverlayMenu([&] { views::DrawInspectorOverlayControls(PathFrame(), edits); });
+  components::DrawPathOverlayMenu([&] { views::DrawInspectorOverlayControls(PathFrame(), edits); }, g_path_active);
   for (const auto& edit : edits) {
     g_inspector.Apply(edit);
   }
-  if (g_path_mode != AnalyzePictureMode::kMC) {
-    ImGui::TextWrapped("%s", g_inspector.BandSumStatus().c_str());
-  }
+  InfoIcon("analyze_picture_gestures",
+           "Drag to orbit; wheel to zoom. Click an arc to select its node or empty sky for a 3D Fiber. "
+           "Drag the cone marker or Alt/Option+click to position the Point cone ROI.");
 }
 
 
@@ -125,6 +187,20 @@ bool SceneMatches(const GuiState& state) {
   return state.analysis_result.analyzed_scene && state.analysis_result.analyzed_scene->Matches(state);
 }
 
+bool CaptureNeedsRefresh(const GuiState& state, const presenter::AnalysisListPayload& payload) {
+  const auto& parameters = state.analysis.list.Parameters();
+  const bool captured_point = payload.info.roi_mode == LUMICE_RAYPATH_ROI_CONE;
+  bool roi_changed = captured_point != (parameters.region == presenter::AnalysisRegion::kPoint);
+  if (captured_point && parameters.cone_center_valid) {
+    double dot = 0;
+    for (int i = 0; i < 3; ++i) {
+      dot += static_cast<double>(parameters.cone_center[i]) * payload.analyzed_cone_center[i];
+    }
+    roi_changed = roi_changed || dot < kConeCenterSameDirDot;
+  }
+  return g_path_scene_invalidated || !SceneMatches(state) || roi_changed;
+}
+
 const char* ExcludeReason(const GuiState& state, const presenter::AnalysisDocumentValue& document) {
   if (!SceneMatches(state)) {
     return "The scene changed. Run Analyze again before writing an exclusion.";
@@ -132,24 +208,37 @@ const char* ExcludeReason(const GuiState& state, const presenter::AnalysisDocume
   return presenter::AnalysisExcludeReason(state.analysis.list.ExcludeEligibility(document));
 }
 
-void DrawDiscoveryControls(GuiState& state) {
+void DrawAnalyzeToolbar(GuiState& state, float width) {
   auto& list = state.analysis.list;
   list.SeedBudget(state.sim.ray_num_millions, state.sim.infinite);
   const bool busy = IsBackendBusy(state.sim_state, state.analysis_run_in_progress);
   const bool point = list.Parameters().region == presenter::AnalysisRegion::kPoint;
   const components::Command run[]{
-    { "run", "Run Analyze", nullptr, g_server && !busy && (!point || list.Parameters().cone_center_valid),
+    { "run", "Run Analyze", ICON_FA_PLAY, g_server && !busy && (!point || list.Parameters().cone_center_valid),
+      !g_server                                     ? "Render the scene with Run first." :
       point && !list.Parameters().cone_center_valid ? "Pick a sky point on the MC image first." :
                                                       "Stop the current run before starting another." },
-    { "stop", "Stop", nullptr, busy },
+    { "stop", "Stop", ICON_FA_STOP, busy },
   };
-  if (const auto action = components::DrawCommands("discovery_run", { run, 2 })) {
+  const float full_width = ToolbarGroupButtonWidth({ "Run Analyze" }) + ToolbarGroupButtonWidth({ "Stop" }) +
+                           ToolbarGroupButtonWidth({ "MC" }) + ToolbarGroupButtonWidth({ "Path" }) +
+                           ToolbarGroupButtonWidth({ "Blend" }) + ToolbarGroupButtonWidth({ "Path Overlays" }) +
+                           ToolbarGroupButtonWidth({ ICON_FA_CIRCLE_INFO }) + UiPx(20);
+  if (const auto action = components::DrawCommands("discovery_run", { run, 2 }, { width >= full_width })) {
     if (*action == "run") {
       DoAnalyze();
     } else {
       DoStop();
     }
   }
+  ImGui::SameLine();
+  DrawPathControls();
+}
+
+void DrawDiscoveryControls(GuiState& state) {
+  auto& list = state.analysis.list;
+  list.SeedBudget(state.sim.ray_num_millions, state.sim.infinite);
+  const bool point = list.Parameters().region == presenter::AnalysisRegion::kPoint;
   const components::Command regions[]{
     { "whole", "Whole sky", nullptr, true, nullptr, components::Command::Role::kChoice, !point },
     { "point", "Point cone", nullptr, true, nullptr, components::Command::Role::kChoice, point },
@@ -220,6 +309,9 @@ void DrawAnalysisList(GuiState& state) {
   auto& session = state.analysis;
   auto& list = session.list;
   list.RefreshEntries(g_server);
+  if (const auto captured = list.Payload(); captured && CaptureNeedsRefresh(state, *captured)) {
+    components::DrawWorkspaceWarning("Scene or ROI changed. Run Analyze to refresh this captured table.");
+  }
   ImGui::TextUnformatted("AnalysisList");
   InfoIcon("analysis_measure",
            "Energy and cumulative shares use the captured result and selected cone rings. "
@@ -254,6 +346,7 @@ void DrawAnalysisList(GuiState& state) {
   }
   const auto search = components::DrawSearchField("analysis_search", session.search.data(), session.search.size(),
                                                   ImGui::GetContentRegionAvail().x);
+  // Symmetry edits above can replace the payload and its display order in this frame.
   const auto payload = list.Payload();
   if (!payload) {
     ImGui::TextWrapped("No analysis yet. Choose a region and press Run Analyze.");
@@ -262,18 +355,7 @@ void DrawAnalysisList(GuiState& state) {
   const bool captured_point = payload->info.roi_mode == LUMICE_RAYPATH_ROI_CONE;
   ImGui::Text("Captured: %s | %s", captured_point ? "Point cone" : "Whole sky",
               SymmetryBitsLabel(payload->entries_symmetry).c_str());
-  const auto& parameters = list.Parameters();
-  bool roi_changed = captured_point != (parameters.region == presenter::AnalysisRegion::kPoint);
-  if (captured_point && parameters.cone_center_valid) {
-    double dot = 0;
-    for (int i = 0; i < 3; ++i) {
-      dot += static_cast<double>(parameters.cone_center[i]) * payload->analyzed_cone_center[i];
-    }
-    roi_changed = roi_changed || dot < kConeCenterSameDirDot;
-  }
-  if (!SceneMatches(state) || roi_changed) {
-    ImGui::TextWrapped("Scene or ROI changed. This table retains the captured result; Run Analyze to refresh it.");
-  }
+
   if (payload->entries_symmetry != list.Parameters().symmetry) {
     ImGui::TextWrapped("Symmetry reread unavailable; the table and CSV retain the last successful reduction.");
   }
@@ -310,13 +392,21 @@ void DrawAnalysisList(GuiState& state) {
       session.message.empty() ? 0 : ImGui::CalcTextSize(session.message.c_str(), nullptr, false, width).y + gap;
   const float footer = ImGui::GetFrameHeight() + summary_h + message_h + gap * 2;
   const float table_h = std::max(1.0f, ImGui::GetContentRegionAvail().y - footer);
-  const components::Column columns[]{
-    { "path", "Raypath" },
-    { "share", "Energy %", ImGuiTableColumnFlags_WidthFixed, 84, 1 },
-    { "sum", "Cumulative %", ImGuiTableColumnFlags_WidthFixed, 104, 1 },
-    { "error", "+/- %", ImGuiTableColumnFlags_WidthFixed, 76, 1 },
-  };
   const auto& display = list.Display();
+  float error_width = ImGui::CalcTextSize("+/- %").x;
+  for (size_t i = 0; i < payload->entries.size(); ++i) {
+    if (display.display_energy[i] > 0) {
+      error_width =
+          std::max(error_width, ImGui::CalcTextSize(RaypathAnalysisUncertainty(payload->entries[i]).c_str()).x);
+    }
+  }
+  const components::Column columns[]{
+    { "path", "Raypath", ImGuiTableColumnFlags_WidthStretch },
+    { "share", "E %", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("100.000").x / CurrentUiScale(), 1 },
+    { "sum", "Cum. %", ImGuiTableColumnFlags_WidthFixed,
+      std::max(ImGui::CalcTextSize("100.000").x, ImGui::CalcTextSize("Cum. %").x) / CurrentUiScale(), 1 },
+    { "error", "+/- %", ImGuiTableColumnFlags_WidthFixed, error_width / CurrentUiScale(), 1 },
+  };
   components::DrawRecords(
       "analysis_records", { columns, 4 }, { true, table_h / CurrentUiScale() }, [&](components::RowCells& rows) {
         for (size_t r = 0; r < display.display_order.size(); ++r) {
@@ -443,9 +533,6 @@ void DrawMainPicture(GLFWwindow* window) {
   ReconcilePicturePickModes();
   UpdateLockedLookAt(g_state);
   ClampRendererViewInvariants(g_state.renderer);
-  if (g_path_active) {
-    DrawPathControls();
-  }
   const auto min = ImGui::GetCursorScreenPos();
   const auto size = ImGui::GetContentRegionAvail();
   if ((!g_preview.HasTexture() && !g_path_active) || size.x <= 0 || size.y <= 0) {
@@ -538,14 +625,6 @@ void DrawMainPicture(GLFWwindow* window) {
     for (const auto& edit : edits) {
       g_inspector.Apply(edit);
     }
-    const std::string hint = g_path_key + "  |  Click arc / sky: Fiber  |  Drag: orbit  |  Alt-click: cone";
-    auto* ink = ImGui::GetWindowDrawList();
-    ink->PushClipRect(rect.min, rect.max, true);
-    const ImVec2 pos{ rect.min.x + UiPx(8), rect.max.y - UiPx(40) };
-    ink->AddRectFilled(pos, { rect.max.x - UiPx(8), rect.max.y - UiPx(4) }, IM_COL32(0, 0, 0, 150), UiPx(3));
-    ink->AddText(nullptr, 0, { pos.x + UiPx(4), pos.y + UiPx(2) }, ImGui::GetColorU32(ImGuiCol_TextDisabled),
-                 hint.c_str(), nullptr, std::max(1.0f, size.x - UiPx(24)));
-    ink->PopClipRect();
   }
   DrawRoi(view, rect, gl.dpi_scale_x, gl.dpi_scale_y);
 }
@@ -564,10 +643,14 @@ bool AnalysisPathPreviewActive() {
 void ResetAnalyzeWorkspace(bool revert) {
   g_path_key.clear();
   g_path_symmetry = 0;
-  g_path_active = g_inspector_focus = false;
+  g_path_active = g_inspector_focus = g_captured_inspector_requested = false;
   g_path_mode = AnalyzePictureMode::kMC;
   g_uploaded_raster = nullptr;
   g_raster_dirty = true;
+  g_preview.ClearPathRaster();
+  if (!revert) {
+    g_path_scene_invalidated = false;
+  }
   if (revert) {
     g_inspector.Cancel();
   } else {
@@ -688,6 +771,14 @@ bool OpenAnalysisInspector(GuiState& state) {
     return false;
   }
   SyncPathPreview(state);
+  // Explicit inspection may read captured inputs, but never reinstates stale main-picture ink.
+  if (!g_path_active) {
+    g_captured_inspector_requested = true;
+    g_path_key = state.analysis.list.Selection().value_or("");
+    g_path_symmetry = state.analysis.list.Parameters().symmetry;
+    g_inspector.Open(*input, g_analysis_generation);
+    g_inspector.SetBandSumEnabled(false);
+  }
   state.analysis.inspector_open = true;
   g_inspector_focus = true;
   return true;
@@ -764,56 +855,68 @@ void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
   SyncPathPreview(g_state);
   g_inspector.Poll();
   CancelPickLinkOnEscape(g_state);
-  const float top = UiPx(kTopBarHeight);
-  const float content_h = std::max(UiPx(120), height - top - UiPx(kStatusBarHeight));
-  // Store only the user's preferred design width, not a second copy of derived geometry.
-  static float list_width = 400;
-  const float left_w = std::min(UiPx(kLeftPanelWidth), width * 0.32f);
-  const float divider_w = UiPx(6);
-  const float available = std::max(1.0f, width - left_w - divider_w);
-  const float list_min = std::min(UiPx(340), available * 0.55f);
-  const float list_max = std::max(list_min, available - std::min(UiPx(240), available * 0.4f));
-  float right_w = std::clamp(UiPx(list_width), list_min, list_max);
-  float middle_w = available - right_w;
+  // Store only the user's preferred design width; the shell owns all collapse geometry.
+  static float list_width = 330;
+  auto shell = components::ComputeWorkspaceShell(width, height, kRightPanelWidth, list_width,
+                                                 g_state.left_panel_collapsed, g_state.right_panel_collapsed, 6);
+  if (!g_state.right_panel_collapsed) {
+    const float available = width - shell.left_width - shell.divider_width;
+    const float list_min = std::min(UiPx(270), available * 0.55f);
+    const float list_max = std::max(list_min, available - std::min(UiPx(300), available * 0.4f));
+    shell = components::ComputeWorkspaceShell(width, height, kRightPanelWidth,
+                                              std::clamp(UiPx(list_width), list_min, list_max) / CurrentUiScale(),
+                                              g_state.left_panel_collapsed, false, 6);
+    const float divider_x = components::DrawWorkspaceSplitter(
+        shell.MiddleX() + shell.middle_width, shell.top, shell.divider_width, shell.height,
+        shell.left_width + available - list_max, shell.left_width + available - list_min);
+    if (std::abs(divider_x - shell.left_width - shell.middle_width) > 0.01f) {
+      list_width = (width - divider_x - shell.divider_width) / CurrentUiScale();
+      shell = components::ComputeWorkspaceShell(width, height, kRightPanelWidth, list_width,
+                                                g_state.left_panel_collapsed, false, 6);
+    }
+  }
   constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
-  const float divider_x = components::DrawWorkspaceSplitter(
-      left_w + middle_w, top, divider_w, content_h, left_w + available - list_max, left_w + available - list_min);
-  if (std::abs(divider_x - left_w - middle_w) > 0.01f) {
-    middle_w = divider_x - left_w;
-    right_w = available - middle_w;
-    list_width = right_w / CurrentUiScale();
+  if (g_state.left_panel_collapsed) {
+    components::RenderCollapsedStrip(ICON_FA_CHEVRON_RIGHT, 0, shell.top, shell.height, &g_state.left_panel_collapsed);
+  } else {
+    SetNextPanelGeometry(0, shell.top, shell.left_width, shell.height);
+    ImGui::Begin("##AnalyzeLeftPanel", nullptr, flags);
+    DrawCrystalList(g_state);
+    RenderSunControls(g_state);
+    RenderViewControlsGroup(g_state);
+    ImGui::Separator();
+    ImGui::TextUnformatted("Display");
+    RenderDisplayTimeControlsGroup(g_state, /*host_bg_pick=*/false);
+    ImGui::Separator();
+    ImGui::TextUnformatted("Overlays");
+    RenderOverlayControlsGroup(g_state);
+    ImGui::End();
   }
-  SetNextPanelGeometry(0, top, left_w, content_h);
-  ImGui::Begin("##AnalyzeLeftPanel", nullptr, flags);
-  DrawCrystalList(g_state);
-  RenderSunControls(g_state);
-  RenderViewControlsGroup(g_state);
-  ImGui::Separator();
-  ImGui::TextUnformatted("Display");
-  RenderDisplayTimeControlsGroup(g_state, /*host_bg_pick=*/false);
-  ImGui::Separator();
-  ImGui::TextUnformatted("Overlays");
-  RenderOverlayControlsGroup(g_state);
-  ImGui::End();
 
-  SetNextPanelGeometry(left_w, top, middle_w, content_h);
-  ImGui::Begin(
-      "##AnalyzePanorama", nullptr,
-      flags | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-  DrawMainPicture(window);
-  ImGui::End();
-
-  SetNextPanelGeometry(left_w + middle_w + divider_w, top, right_w, content_h);
-  ImGui::Begin("##AnalyzeShareList", nullptr, flags | ImGuiWindowFlags_NoScrollbar);
-  DrawDiscoveryControls(g_state);
-  ImGui::Separator();
-  DrawAnalysisList(g_state);
+  if (g_state.right_panel_collapsed) {
+    components::RenderCollapsedStrip(ICON_FA_CHEVRON_LEFT, shell.RightX(), shell.top, shell.height,
+                                     &g_state.right_panel_collapsed);
+  } else {
+    SetNextPanelGeometry(shell.RightX(), shell.top, shell.right_width, shell.height);
+    ImGui::Begin("##AnalyzeShareList", nullptr, flags | ImGuiWindowFlags_NoScrollbar);
+    DrawDiscoveryControls(g_state);
+    ImGui::Separator();
+    DrawAnalysisList(g_state);
+    SyncPathPreview(g_state);
+    ImGui::End();
+  }
   SyncPathPreview(g_state);
-  ImGui::End();
+  components::BeginWorkspacePicture(
+      "##AnalyzePanorama", shell,
+      flags | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+  components::DrawPictureToolbar([&](float available) { DrawAnalyzeToolbar(g_state, available); });
+  DrawMainPicture(window);
+  components::EndWorkspacePicture();
 }
 
 void RenderWorkspacePanels(GLFWwindow* window, float width, float height) {
+  SyncPathPreview(g_state);
   g_preview_vp.active = false;
   g_preview_vp.curve_labels.clear();
   g_panorama_vp.active = false;

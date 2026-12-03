@@ -171,6 +171,7 @@ struct Command {
   const char* reason = nullptr;
   enum class Role { kAction, kChoice } role = Role::kAction;
   bool selected = false;
+  const char* notice = nullptr;  // transient status of an available action/choice
 };
 struct CommandLayout {
   bool show_text = true;  // toolbar host supplies its existing strip sizing decision
