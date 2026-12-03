@@ -1273,7 +1273,12 @@ jobs:
   # main.
   shared-gui-test-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The cap must fit the PR leg, not the warm main leg: ccache saves below are
+    # main-only, so PR legs run at a measured ~35% hit rate (~20.5 min of real build;
+    # two attempts on PR #698 were killed at an identical 20m16s, the second one ninja
+    # edge 610/611). With the 1.28x cross-runner variance documented on the statistics
+    # step, the PR-leg worst case is ~26 min; 30 covers it and stays a real backstop.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
