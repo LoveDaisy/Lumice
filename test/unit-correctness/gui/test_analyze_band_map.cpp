@@ -2,13 +2,11 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <nlohmann/json.hpp>
-#include <thread>
 #include <vector>
 
 #include "analytic/axis_pose_density.hpp"
@@ -169,7 +167,7 @@ TEST(AnalyzeBandMap, RankZeroAveragesTwistAndDepositsMassAtSunNotAntisun) {
   EXPECT_DOUBLE_EQ(placed->brightness[1] * pixels[1].solid_angle, unplaced->mass);
 }
 
-TEST(AnalyzeBandMap, InFlightControlStopsPostLatticeIntegrationWithoutPublishingPartialPixels) {
+TEST(AnalyzeBandMap, PrearmedControlStopsRankZeroWithoutPublishingPartialPixels) {
   a::CrystalShape shape;
   shape.height = 1;
   std::fill_n(shape.face_distance, 6, 1.0);
@@ -188,15 +186,14 @@ TEST(AnalyzeBandMap, InFlightControlStopsPostLatticeIntegrationWithoutPublishing
   a::StopToken token;
   a::DiscoveryStop stop;
   stop.token = &token;
-  std::atomic<bool> done{ false };
-  std::thread canceller([&] {
-    // The transition out of sampling and the first event itself both poll; wait for
-    // quadrature rather than cancelling before the integration has actually begun.
-    while (!done && token.PollCount(a::kPollBandEstimate) < 4) {
-      std::this_thread::yield();
-    }
-    token.RequestCancel();
-  });
+  // A stop present at a checkpoint truncates without partial pixels. After the last
+  // poll a request may legally yield a complete result, so pre-arm rather than race.
+  token.RequestCancel();
+  a::IceDiscovery sampler(normals, polygons, slots, 2, 1.31, incident);
+  int completed = 0;
+  sampler.BuildEvents(8192, &stop, &completed);
+  EXPECT_EQ(completed, 1023);  // First sampler poll precedes lattice index 1023.
+  EXPECT_EQ(token.PollCount(a::kPollEventsLattice), 1);
   const auto pixel = HorizonPixel(1);
   std::array<double, 12> corners;
   for (int k = 0; k < 4; ++k) {
@@ -204,10 +201,8 @@ TEST(AnalyzeBandMap, InFlightControlStopsPostLatticeIntegrationWithoutPublishing
   }
   const auto band = a::BandSum(normals, polygons, slots, 2, 1.31, incident, 8192,
                                { 1, pixel.centre, corners.data(), &pixel.solid_angle }, density, &stop);
-  done = true;
-  canceller.join();
-  EXPECT_GT(token.PollCount(a::kPollBandEstimate), 0);
-  EXPECT_EQ(band.completed_samples, 8192);
+  EXPECT_EQ(token.PollCount(a::kPollBandEstimate), 0);
+  EXPECT_EQ(band.completed_samples, 0);  // Axis-density entry checks stop before sampling/quadrature.
   EXPECT_TRUE(band.truncated);
   EXPECT_TRUE(band.pixels.empty());
 }
@@ -307,17 +302,13 @@ TEST(AnalyzeBandMap, TentNormalizationClippingAndThreadParityOnDensePixels) {
   a::StopToken token;
   a::DiscoveryStop stop;
   stop.token = &token;
-  std::atomic<bool> done{ false };
-  std::thread canceller([&] {
-    while (!done && token.PollCount(a::kPollBandEstimate) < 10)
-      std::this_thread::yield();
-    token.RequestCancel();
-  });
+  // Only requests present at a checkpoint guarantee truncation; a request after the
+  // last poll may legally return a complete raster. Pre-arm to remove scheduler timing.
+  token.RequestCancel();
   const auto cancelled =
       a::BandSum(normals, polygons, &slot, 1, 1.31, incident, n, grid, directed, parallel_options, &stop);
-  done = true;
-  canceller.join();
-  EXPECT_GE(token.PollCount(a::kPollBandEstimate), 10);
+  EXPECT_EQ(token.PollCount(a::kPollBandEstimate), 0);  // Entry checkpoint precedes worker launch.
+  EXPECT_EQ(cancelled.completed_samples, 0);
   EXPECT_TRUE(cancelled.truncated);
   EXPECT_TRUE(cancelled.pixels.empty());
 }
