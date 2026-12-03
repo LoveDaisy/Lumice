@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -90,17 +91,24 @@ bool IsSkyCoveredByCurves(const double sky[3], const std::vector<PoseCurve>& cur
   return false;
 }
 
-bool IsVaryCoordCoveredByCurves(double t_val, int vary_ax, const PoseAxis& vax, const std::vector<PoseCurve>& curves) {
+bool IsVaryCoordCoveredByCurves(double t_val, int vary_ax, const PoseAxis& vax, const std::vector<PoseCurve>& curves,
+                                bool open_only = false) {
   const double t_wrap = WrapAxis(t_val, vax);
   for (const PoseCurve& c : curves) {
-    if (c.coverage.closed && vax.periodic) {
+    if (!open_only && c.coverage.closed && vax.periodic) {
       return true;
     }
     const size_t n = c.nodes.size();
-    if (n == 1 && std::fabs(DeltaAxis(t_wrap, c.nodes[0].param[vary_ax], vax)) <= 1e-6) {
+    if (n == 1 && (!open_only || (!c.segments.empty() && c.segments.front().corridor_open)) &&
+        std::fabs(DeltaAxis(t_wrap, c.nodes[0].param[vary_ax], vax)) <= 1e-6) {
       return true;
     }
     for (size_t i = 0; i + 1 < n; i++) {
+      if (open_only && std::none_of(c.segments.begin(), c.segments.end(), [&](const CurveSegment& s) {
+            return s.corridor_open && static_cast<int>(i) >= s.start_idx && static_cast<int>(i + 1) <= s.end_idx;
+          })) {
+        continue;
+      }
       const double ta = c.nodes[i].param[vary_ax];
       const double seg = DeltaAxis(c.nodes[i + 1].param[vary_ax], ta, vax);
       const double off = DeltaAxis(t_wrap, ta, vax);
@@ -129,6 +137,8 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
   const double margin_lip = MarginLip(ctx.refractive_index);
   const double v_span = vax.Span();
   const double f_span = fax.Span();
+  constexpr int kFiberBrackets = 64;
+  constexpr double kMaxFiberStep = 0.12;
   const double rank1_stationary_tol = MakeFamily1DParams(params).stationary_tol;
 
   auto eval_at = [&](double t_vary, double f_val, bool eval_corridor) {
@@ -143,9 +153,36 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     double ta, tb, fa, fb, da, db;
   };
   std::vector<FiberGuide> guides;
+  auto guide_target = [&](double t_next, double previous) {
+    for (const FiberGuide& g : guides) {
+      const double t = vax.periodic ? 0.5 * (g.ta + g.tb) + DeltaAxis(t_next, 0.5 * (g.ta + g.tb), vax) : t_next;
+      if (t < g.ta || t > g.tb) {
+        continue;
+      }
+      const double dt = g.tb - g.ta;
+      const double u = (t - g.ta) / dt;
+      const double target = (2 * u * u * u - 3 * u * u + 1) * g.fa + (u * u * u - 2 * u * u + u) * dt * g.da +
+                            (-2 * u * u * u + 3 * u * u) * g.fb + (u * u * u - u * u) * dt * g.db;
+      return fax.periodic ? previous + DeltaAxis(target, previous, fax) : target;
+    }
+    return previous;
+  };
 
+  auto project_section = [&](double value, double lo, double hi) {
+    if (fax.periodic && (value < lo || value > hi)) {
+      const double equivalent = value + std::ceil((lo - value) / f_span) * f_span;
+      if (equivalent <= hi) {
+        value = equivalent;
+      }
+    }
+    return std::clamp(value, lo, hi);
+  };
+  struct FiberSection {
+    double lo, hi, center;
+    bool open;
+  };
   auto find_local_fiber = [&](double t_curr, double f_curr, double t_next, double* f_next_out, Eval1D* e_next_out,
-                              int* fail_idx_out) -> bool {
+                              int* fail_idx_out, std::vector<FiberSection>* sections = nullptr) -> bool {
     Eval1D anchor = eval_at(t_next, f_curr, false);
     *fail_idx_out = anchor.margin.failing_index;
     double f_anchor = f_curr;
@@ -171,7 +208,7 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
 
     // Bracket the connected optical component in an unwrapped fiber coordinate, then bisect
     // its walls. Bracketing resolution never quantizes the selected representative.
-    const double df = f_span / 64.0;
+    const double df = f_span / kFiberBrackets;
     auto wall = [&](int side, double base, Eval1D inside_eval, double limit, bool open) {
       double inside = base;
       while (side * (limit - inside) > 1e-12 && !CheckStop(stop)) {
@@ -189,7 +226,14 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
           if (FindStepCorridorCrossings(true, inside_eval.corridor_margin, e.valid && e.corridor_open,
                                         e.corridor_margin, std::fabs(outside - inside), params.bisection_iters,
                                         eval_corr, cuts) > 0) {
-            return inside + cuts[0] * (outside - inside);
+            double outer = inside + cuts[0] * (outside - inside);
+            double inner = inside;
+            for (int it = 0; it < params.bisection_iters && !CheckStop(stop); ++it) {
+              const double mid = 0.5 * (inner + outer);
+              const auto em = eval_at(t_next, mid, true);
+              (em.valid && em.corridor_open ? inner : outer) = mid;
+            }
+            return inner;
           }
         } else {
           double u_invalid = 1.0;
@@ -219,10 +263,20 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     // is merely a discovery candidate until it actually locates an open component.
     double selected =
         track_corridor ? std::clamp(f_curr, lo, hi) : caustic_detail::SelectConnectedFiberSection(f_curr, lo, hi, fax);
-    if (track_corridor && guides.empty()) {
-      Eval1D open_anchor = eval_at(t_next, f_anchor, true);
-      double open_f = f_anchor;
+    // Retrace-only targets are preferences, never exemptions from the component law below.
+    selected = project_section(guide_target(t_next, selected), lo, hi);
+    std::vector<double> candidates;
+    if (track_corridor) {
+      double open_f = t_curr == t_next ? selected : f_anchor;
+      Eval1D open_anchor = eval_at(t_next, open_f, true);
       if (!open_anchor.corridor_open) {
+        open_f = selected;
+        open_anchor = eval_at(t_next, open_f, true);
+      }
+      if (open_anchor.valid && open_anchor.corridor_open) {
+        candidates.push_back(open_f);
+      }
+      if (!open_anchor.corridor_open || sections != nullptr) {
         // Search for an open component, without publishing an arbitrary closed peak.
         auto probe = [&](double fx, double* score) {
           if (CheckStop(stop)) {
@@ -232,28 +286,83 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
           *score = e.valid ? e.corridor_margin : -1e100;
           return ProbeStatus::kValue;
         };
-        const double peak_lo = full_circle ? f_curr - 0.5 * f_span : lo;
-        const double peak_hi = full_circle ? f_curr + 0.5 * f_span : hi;
-        GoldenSectionProbe(peak_lo, peak_hi, true, params.bisection_iters, probe, &open_f);
+        // Overlap is multi-modal (for example, six roll components of a basal path).
+        // Refine each bracketed local peak and prefer the nearest actual OPEN component;
+        // a sample/peak is a discovery anchor, never the published representative.
+        const double peak_lo = full_circle ? selected - 0.5 * f_span : lo;
+        const double peak_hi = full_circle ? selected + 0.5 * f_span : hi;
+        double best_distance = candidates.empty() ? std::numeric_limits<double>::infinity() : 0.0;
+        std::vector<double> scores(kFiberBrackets + 1);
+        for (int i = 0; i <= kFiberBrackets && !CheckStop(stop); ++i) {
+          const double f = peak_lo + (peak_hi - peak_lo) * i / kFiberBrackets;
+          const auto e = eval_at(t_next, f, true);
+          scores[static_cast<size_t>(i)] = e.valid ? e.corridor_margin : -1e100;
+          if (e.valid && e.corridor_open) {
+            if (sections != nullptr) {
+              candidates.push_back(f);
+            }
+            if (std::fabs(f - selected) < best_distance) {
+              open_f = f;
+              best_distance = std::fabs(f - selected);
+            }
+          }
+        }
+        for (int i = 0; i <= kFiberBrackets && !CheckStop(stop); ++i) {
+          if ((i > 0 && scores[static_cast<size_t>(i)] < scores[static_cast<size_t>(i - 1)]) ||
+              (i < kFiberBrackets && scores[static_cast<size_t>(i)] < scores[static_cast<size_t>(i + 1)])) {
+            continue;
+          }
+          double f = selected;
+          GoldenSectionProbe(peak_lo + (peak_hi - peak_lo) * std::max(0, i - 1) / kFiberBrackets,
+                             peak_lo + (peak_hi - peak_lo) * std::min(kFiberBrackets, i + 1) / kFiberBrackets, true,
+                             params.bisection_iters, probe, &f);
+          const auto e = eval_at(t_next, f, true);
+          if (e.valid && e.corridor_open) {
+            if (sections != nullptr) {
+              candidates.push_back(f);
+            }
+            if (std::fabs(f - selected) < best_distance) {
+              open_f = f;
+              best_distance = std::fabs(f - selected);
+            }
+          }
+        }
         open_anchor = eval_at(t_next, open_f, true);
       }
       if (open_anchor.valid && open_anchor.corridor_open) {
         const double open_lo = wall(-1, open_f, open_anchor, full_circle ? open_f - f_span : lo, true);
         const double open_hi = wall(+1, open_f, open_anchor, full_circle ? open_f + f_span : hi, true);
-        selected = caustic_detail::SelectConnectedFiberSection(f_curr, open_lo, open_hi, fax);
+        if (guides.empty()) {
+          selected = caustic_detail::SelectConnectedFiberSection(selected, open_lo, open_hi, fax);
+        } else {
+          const double projected = project_section(selected, open_lo, open_hi);
+          selected = projected;
+        }
       }
     }
-    for (const FiberGuide& g : guides) {
-      const double t = vax.periodic ? 0.5 * (g.ta + g.tb) + DeltaAxis(t_next, 0.5 * (g.ta + g.tb), vax) : t_next;
-      if (t < g.ta || t > g.tb) {
-        continue;
+    if (sections != nullptr) {
+      sections->clear();
+      for (double fx : candidates) {
+        if (std::any_of(sections->begin(), sections->end(), [&](const FiberSection& section) {
+              const double f = fax.periodic ? section.center + DeltaAxis(fx, section.center, fax) : fx;
+              return f >= section.lo && f <= section.hi;
+            })) {
+          continue;
+        }
+        const auto e = eval_at(t_next, fx, true);
+        const double a = wall(-1, fx, e, full_circle ? fx - f_span : lo, true);
+        const double b = wall(+1, fx, e, full_circle ? fx + f_span : hi, true);
+        if (fax.periodic && b - a >= 2 * f_span - 1e-9) {
+          sections->assign(
+              1, { -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), selected, true });
+          break;
+        }
+        sections->push_back({ a, b, 0.5 * (a + b), true });
       }
-      const double dt = g.tb - g.ta;
-      const double u = (t - g.ta) / dt;
-      const double target = (2 * u * u * u - 3 * u * u + 1) * g.fa + (u * u * u - 2 * u * u + u) * dt * g.da +
-                            (-2 * u * u * u + 3 * u * u) * g.fb + (u * u * u - u * u) * dt * g.db;
-      selected = std::clamp(fax.periodic ? f_curr + DeltaAxis(target, f_curr, fax) : target, lo, hi);
-      break;
+      if (sections->empty()) {
+        sections->push_back({ full_circle ? -std::numeric_limits<double>::infinity() : lo,
+                              full_circle ? std::numeric_limits<double>::infinity() : hi, selected, false });
+      }
     }
     const Eval1D chosen = eval_at(t_next, selected, track_corridor);
     if (!chosen.valid || CheckStop(stop)) {
@@ -280,9 +389,13 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     return nd;
   };
 
+  bool retrace_discontinuity = false;
+  double refinement_t = 0.0, refinement_f = 0.0;
+
   // Only the forward half attempts closure; its non-null out-flag also reports a full lap
   // to the branch-wide planning below. The backward half passes nullptr and cannot close.
-  auto trace_half = [&](double t_seed, double f_seed, int dir_sign, bool* completed_lap) -> HalfBranch2D {
+  auto trace_half = [&](double t_seed, double f_seed, int dir_sign, bool* completed_lap,
+                        bool planning) -> HalfBranch2D {
     HalfBranch2D half;
     const double sgn = static_cast<double>(dir_sign);
     const double t_limit = vax.periodic ? (t_seed + sgn * v_span) : ((dir_sign > 0) ? vax.max_val : vax.min_val);
@@ -350,11 +463,29 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         bool need_shrink = !ok;
         if (ok) {
           const double sky_step = so3::AngleBetween(e_curr.sky, e_next.sky);
-          if (std::fabs(f_next - f_curr) > 0.12 || sky_step > params.max_turning_angle) {
+          if (std::fabs(f_next - f_curr) > kMaxFiberStep || sky_step > params.max_turning_angle) {
             need_shrink = true;
           } else if (e_curr.sky_speed > params.speed_tol && e_next.sky_speed > params.speed_tol) {
             const double d_angle = so3::AngleBetween(e_curr.dx, e_next.dx);
             need_shrink = (d_angle > params.max_turning_angle && d_angle < 2.5);
+          }
+          if (!planning && !need_shrink) {
+            double f_mid = f_curr;
+            Eval1D e_mid;
+            int mid_fail = -1;
+            if (!find_local_fiber(t_curr, f_curr, 0.5 * (t_curr + t_next), &f_mid, &e_mid, &mid_fail)) {
+              need_shrink = true;
+            } else {
+              double left[3], right[3];
+              for (int k = 0; k < 3; ++k) {
+                left[k] = e_mid.u[k] - e_curr.u[k];
+                right[k] = e_next.u[k] - e_mid.u[k];
+              }
+              if (so3::Norm3(left) > params.speed_tol && so3::Norm3(right) > params.speed_tol) {
+                const double turn = so3::AngleBetween(left, right);
+                need_shrink = turn > params.max_turning_angle && turn < 2.5;
+              }
+            }
           }
         }
         if (!need_shrink) {
@@ -370,6 +501,14 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         half.budget_truncated = true;
         return half;
       }
+      if (!planning && ok && std::fabs(f_next - f_curr) > kMaxFiberStep) {
+        // A finite jump surviving minimum-step reduction is a failed plan, not a
+        // successful continuation step. Re-plan from its valid OPEN representative.
+        retrace_discontinuity = true;
+        refinement_t = t_next;
+        refinement_f = f_next;
+        return half;
+      }
       // Guard against float64 ULP stagnation when |t_curr| is large enough that t_curr + sgn*step == t_curr.
       if (sgn * (t_next - t_curr) <= 1e-13) {
         half.budget_truncated = true;
@@ -381,6 +520,42 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         const double df_s = f_tgt - f_curr;
         const double ds = std::hypot(dt_s, df_s);
         if (ds <= 1e-13) {
+          return;
+        }
+        if (planning) {
+          // A provisional chord can close before the fiber itself closes. Harvest the
+          // envelope's limiting OPEN section, not that chord's earlier cutoff pose.
+          double planned_length = ds;
+          if (e_curr.corridor_open != e_tgt.corridor_open) {
+            double t_open = e_curr.corridor_open ? t_curr : t_tgt;
+            double t_closed = e_curr.corridor_open ? t_tgt : t_curr;
+            double f_open = e_curr.corridor_open ? f_curr : f_tgt;
+            Eval1D e_open = e_curr.corridor_open ? e_curr : e_tgt;
+            for (int it = 0; it < params.bisection_iters && !CheckStop(stop); ++it) {
+              const double t_mid = 0.5 * (t_open + t_closed);
+              double f_mid = f_open;
+              Eval1D e_mid;
+              int fail = -1;
+              if (find_local_fiber(t_open, f_open, t_mid, &f_mid, &e_mid, &fail) && e_mid.corridor_open &&
+                  std::fabs(DeltaAxis(f_mid, f_open, fax)) <= kMaxFiberStep) {
+                t_open = t_mid;
+                f_open = f_mid;
+                e_open = e_mid;
+              } else {
+                t_closed = t_mid;
+              }
+            }
+            const double to_limit = std::hypot(t_open - t_curr, f_open - f_curr);
+            if (to_limit > 1e-13) {
+              push_nd(e_open, t_open - t_curr, f_open - f_curr, arclen + to_limit, true);
+              planned_length = to_limit + std::hypot(t_tgt - t_open, f_tgt - f_open);
+            }
+          }
+          arclen += planned_length;
+          push_nd(e_tgt, dt_s, df_s, arclen, e_tgt.corridor_open);
+          t_curr = t_tgt;
+          f_curr = f_tgt;
+          e_curr = e_tgt;
           return;
         }
         auto seg_eval = [&](double u_par, bool eval_corr) {
@@ -530,9 +705,11 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       };
       const double ds_chord = std::hypot(t_next - t_curr, f_next - f_curr);
       double u_inv = 1.0;
-      if (FindInteriorOpticalTransition1D(chord_eval, 0.0, e_curr.margin.min_effective_margin, 1.0,
-                                          e_next.margin.min_effective_margin, margin_lip * ds_chord,
-                                          /*seek_valid=*/false, &u_inv)) {
+      // Discovery records valid section endpoints, not their unsmoothed connecting chord.
+      // Only the publishing retrace may terminate at a chord's interior optical boundary.
+      if (!planning && FindInteriorOpticalTransition1D(chord_eval, 0.0, e_curr.margin.min_effective_margin, 1.0,
+                                                       e_next.margin.min_effective_margin, margin_lip * ds_chord,
+                                                       /*seek_valid=*/false, &u_inv)) {
         double u_bnd = 0.0;
         int bnd_fail = -1;
         const Eval1D e_bnd = BisectOpticalBoundary1D(chord_eval, 0.0, u_inv, params.bisection_iters, &u_bnd, &bnd_fail);
@@ -585,19 +762,21 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     }
     const double q0 = GridCoord(cs.i, grid_n, ctx.manifold.axes[ctx.ax0]);
     const double q1 = GridCoord(cs.j, grid_n, ctx.manifold.axes[ctx.ax1]);
-    const double t_seed = (vary_ax == ctx.ax0) ? q0 : q1;
+    double t_seed = (vary_ax == ctx.ax0) ? q0 : q1;
     double f_seed = (fiber_ax == ctx.ax0) ? q0 : q1;
     const Eval2DJet1& cell = grid[static_cast<size_t>(cs.i * grid_n + cs.j)];
-    if (IsVaryCoordCoveredByCurves(t_seed, vary_ax, vax, out.curves) ||
-        IsSkyCoveredByCurves(cell.sky, out.curves, 0.015)) {
+    const bool covered = IsVaryCoordCoveredByCurves(t_seed, vary_ax, vax, out.curves) ||
+                         IsSkyCoveredByCurves(cell.sky, out.curves, 0.015);
+    if (covered && (!track_corridor || IsVaryCoordCoveredByCurves(t_seed, vary_ax, vax, out.curves, true))) {
       continue;
     }
-    if (static_cast<int>(out.curves.size()) >= params.max_curves) {
-      out.coverage.budget_truncated = true;
-      break;
-    }
-
     guides.clear();
+    // A periodic component that reaches the domain cut has one grid-independent
+    // planning phase. Do not let a different discovery lattice choose its seam.
+    if (out.curves.empty() && vax.periodic && eval_at(vax.min_val, fax.min_val, false).valid) {
+      t_seed = vax.min_val;
+      f_seed = fax.min_val;
+    }
     // Both halves must start on the same section, rather than relaxing independently from
     // an arbitrary discovery-grid roll and leaving a kink at the stitch.
     Eval1D seed_eval;
@@ -610,120 +789,239 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       }
       continue;
     }
+    // Optical/sky coverage cannot suppress an unrepresented open section of this fiber.
+    if (covered && !seed_eval.corridor_open) {
+      continue;
+    }
+    if (static_cast<int>(out.curves.size()) >= params.max_curves) {
+      out.coverage.budget_truncated = true;
+      break;
+    }
     bool full_period = false;
     HalfBranch2D forward, backward;
-    auto trace_pair = [&] {
+    auto trace_pair = [&](bool planning) {
+      retrace_discontinuity = false;
       bool completed_lap = false;
-      forward = trace_half(t_seed, f_seed, +1, &completed_lap);
+      forward = trace_half(t_seed, f_seed, +1, &completed_lap, planning);
       full_period = completed_lap;
       backward = {};
-      if (!forward.closed && !completed_lap && !forward.stop_requested) {
-        backward = trace_half(t_seed, f_seed, -1, nullptr);
+      if (!forward.closed && !completed_lap && !forward.stop_requested && !retrace_discontinuity) {
+        backward = trace_half(t_seed, f_seed, -1, nullptr, planning);
       }
       return StitchHalfBranches(forward, backward, PoseCurveKind::kCollapsed2D, grid_n, params.speed_tol, 0);
     };
-    PoseCurve c = trace_pair();
-    if (track_corridor && !c.coverage.budget_truncated && !forward.stop_requested && !backward.stop_requested) {
-      // Closed spans need both limiting open sections, not a greedy local switch. Fit
-      // one C1 section (periodic for a full lap), then retrace through the event pipeline.
+    PoseCurve c = trace_pair(track_corridor);
+    for (int plan = 0; track_corridor; ++plan) {
+      if (plan >= params.max_newton_iters || c.coverage.budget_truncated || forward.stop_requested ||
+          backward.stop_requested || CheckStop(stop)) {
+        // Discovery chords are not a publishable substitute for an unfinished plan.
+        out.coverage.budget_truncated = true;
+        out.stop_requested = forward.stop_requested || backward.stop_requested || CheckStop(stop);
+        c.nodes.clear();
+        break;
+      }
+      guides.clear();
+      // Plan component identity over the branch, not independently at each retrace
+      // point. Whole/closed fibers leave freedom to connect future OPEN intervals.
       struct Knot {
         double t, f;
-        bool open;
       };
-      std::vector<Knot> knots;
+      struct Station {
+        double t;
+        std::vector<FiberSection> sections;
+      };
+      std::vector<double> samples;
       double t = t_seed;
       for (size_t i = 1; i < backward.nodes.size(); ++i) {
         t += DeltaAxis(backward.nodes[i].param[vary_ax], backward.nodes[i - 1].param[vary_ax], vax);
       }
+      const double t_min = t;
       for (size_t i = 0; i < c.nodes.size(); ++i) {
-        if (CheckStop(stop)) {
-          out.stop_requested = true;
-          out.coverage.budget_truncated = true;
-          break;
-        }
         if (i > 0) {
           t += DeltaAxis(c.nodes[i].param[vary_ax], c.nodes[i - 1].param[vary_ax], vax);
         }
-        const double f = c.nodes[i].param[fiber_ax];
-        knots.push_back({ t, f, eval_at(t, f, true).corridor_open });
+        samples.push_back(t);
       }
-      const double t_min = knots.empty() ? t_seed : knots.front().t;
-      const double t_max = knots.empty() ? t_seed : knots.back().t;
-      // Minimum-step jumps are discovery branch switches, not interpolation anchors.
-      // Remove their neighborhoods so a different open component is approached continuously.
-      for (size_t i = 1; i < knots.size() && !CheckStop(stop); ++i) {
-        const double jump = std::fabs(DeltaAxis(knots[i].f, knots[i - 1].f, fax));
-        if (knots[i].t - knots[i - 1].t <= 2 * params.min_step && jump > 0.12) {
-          for (auto& k : knots) {
-            if (std::fabs(k.t - knots[i].t) <= jump) {
-              k.open = false;
+      const double t_max = t;
+      const int intervals = std::max(1, static_cast<int>(std::ceil((t_max - t_min) / params.max_step)));
+      for (int i = 0; i <= intervals; ++i) {
+        samples.push_back(t_min + (t_max - t_min) * i / intervals);
+      }
+      std::sort(samples.begin(), samples.end());
+      std::vector<Station> stations;
+      double previous = f_seed, previous_t = t_min;
+      for (double at : samples) {
+        if (CheckStop(stop)) {
+          break;
+        }
+        if (!stations.empty() && at - stations.back().t <= 1e-10) {
+          continue;
+        }
+        Eval1D e;
+        int fail = -1;
+        std::vector<FiberSection> sections;
+        if (find_local_fiber(previous_t, previous, at, &previous, &e, &fail, &sections)) {
+          stations.push_back({ at, std::move(sections) });
+          previous_t = at;
+        }
+      }
+      if (full_period && stations.size() > 1 && stations.back().t - stations.front().t >= v_span - 1e-10) {
+        stations.pop_back();
+      }
+      // Free fibers impose no roll reference. Collapse them out of the component
+      // graph so an edge's cost uses the full available time between OPEN constraints,
+      // rather than penalizing motion toward arbitrary closed/full-circle centers.
+      stations.erase(std::remove_if(stations.begin(), stations.end(),
+                                    [](const Station& station) {
+                                      return !station.sections.front().open ||
+                                             !std::isfinite(station.sections.front().lo);
+                                    }),
+                     stations.end());
+      if (stations.empty() && !CheckStop(stop)) {
+        stations.push_back({ t_seed,
+                             { { -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+                                 f_seed, false } } });
+      }
+      if (stations.empty() || CheckStop(stop)) {
+        out.coverage.budget_truncated = true;
+        c.nodes.clear();
+        break;
+      }
+      const size_t n = stations.size();
+      double best_cost = std::numeric_limits<double>::infinity();
+      std::vector<int> path(n);
+      const size_t starts = full_period ? stations.front().sections.size() : 1;
+      for (size_t start = 0; start < starts && !CheckStop(stop); ++start) {
+        std::vector<double> costs(stations.front().sections.size(), 0.0);
+        if (full_period) {
+          std::fill(costs.begin(), costs.end(), std::numeric_limits<double>::infinity());
+          costs[start] = 0.0;
+        }
+        std::vector<std::vector<int>> parents(n);
+        for (size_t i = 1; i < n && !CheckStop(stop); ++i) {
+          const double dt = stations[i].t - stations[i - 1].t;
+          std::vector<double> next(stations[i].sections.size(), std::numeric_limits<double>::infinity());
+          parents[i].resize(next.size());
+          for (size_t j = 0; j < next.size(); ++j) {
+            for (size_t k = 0; k < costs.size(); ++k) {
+              const double df = DeltaAxis(stations[i].sections[j].center, stations[i - 1].sections[k].center, fax);
+              const double cost = costs[k] + df * df / dt;
+              if (cost < next[j]) {
+                next[j] = cost;
+                parents[i][j] = static_cast<int>(k);
+              }
+            }
+          }
+          costs = std::move(next);
+        }
+        if (CheckStop(stop)) {
+          break;
+        }
+        for (size_t end = 0; end < costs.size(); ++end) {
+          double cost = costs[end];
+          if (full_period) {
+            const double df =
+                DeltaAxis(stations.front().sections[start].center, stations.back().sections[end].center, fax);
+            cost += df * df / (v_span - stations.back().t + stations.front().t);
+          }
+          if (cost < best_cost) {
+            best_cost = cost;
+            path.back() = static_cast<int>(end);
+            for (size_t i = n - 1; i > 0; --i) {
+              path[i - 1] = parents[i][static_cast<size_t>(path[i])];
             }
           }
         }
       }
-      if (full_period && knots.size() > 1) {
-        const double jump = std::fabs(DeltaAxis(knots.back().f, knots.front().f, fax));
-        knots.pop_back();
-        for (auto& k : knots) {
-          if (std::fabs(DeltaAxis(k.t, t_seed, vax)) <= jump) {
-            k.open = false;
+      if (CheckStop(stop)) {
+        out.stop_requested = out.coverage.budget_truncated = true;
+        c.nodes.clear();
+        break;
+      }
+      std::vector<Knot> knots;
+      for (size_t i = 0; i < n; ++i) {
+        const auto& section = stations[i].sections[static_cast<size_t>(path[i])];
+        if (section.open && std::isfinite(section.lo) && std::isfinite(section.hi)) {
+          knots.push_back({ stations[i].t, section.center });
+        }
+      }
+      // Whole-circle and closed fibers constrain no OPEN representative: interpolate
+      // through them using both limiting sections instead of imposing a local center.
+      if (knots.empty()) {
+        knots.push_back({ t_seed, f_seed });
+      }
+      auto build_guides = [&] {
+        guides.clear();
+        const size_t count = knots.size();
+        auto secant = [&](size_t a, size_t b, double period) {
+          const double dt = knots[b].t - knots[a].t + period;
+          return dt > 1e-10 ? DeltaAxis(knots[b].f, knots[a].f, fax) / dt : 0.0;
+        };
+        auto slope = [&](size_t i) {
+          if (count == 1) {
+            return 0.0;
+          }
+          const double dl = secant(i == 0 ? count - 1 : i - 1, i, i == 0 ? v_span : 0);
+          const double dr = secant(i, (i + 1) % count, i + 1 == count ? v_span : 0);
+          if (!full_period && i == 0) {
+            return dr;
+          }
+          if (!full_period && i + 1 == count) {
+            return dl;
+          }
+          return dl * dr > 0 ? 2 * dl * dr / (dl + dr) : 0.0;
+        };
+        for (size_t i = 0; i < count; ++i) {
+          const size_t j = (i + 1) % count;
+          if (j == 0 && !full_period) {
+            break;
+          }
+          const double tb = knots[j].t + (j == 0 ? v_span : 0);
+          if (tb - knots[i].t > 1e-10) {
+            guides.push_back({ knots[i].t, tb, knots[i].f, knots[i].f + DeltaAxis(knots[j].f, knots[i].f, fax),
+                               slope(i), slope(j) });
           }
         }
-      }
-      knots.erase(std::remove_if(knots.begin(), knots.end(), [](const Knot& k) { return !k.open; }), knots.end());
-      if (knots.empty()) {
-        knots.push_back({ t_seed, f_seed, true });
-      }
-      for (auto& k : knots) {
-        Eval1D e;
-        int fail = -1;
-        find_local_fiber(k.t, k.f, k.t, &k.f, &e, &fail);
-      }
-      const size_t count = knots.size();
-      auto secant = [&](size_t a, size_t b, double period) {
-        const double dt = knots[b].t - knots[a].t + period;
-        return dt > 1e-10 ? DeltaAxis(knots[b].f, knots[a].f, fax) / dt : 0.0;
+        if (!full_period) {
+          const auto& a = knots.front();
+          const auto& b = knots.back();
+          const double da = slope(0), db = slope(count - 1);
+          if (a.t - t_min > 1e-10) {
+            guides.push_back({ t_min, a.t, a.f + da * (t_min - a.t), a.f, da, da });
+          }
+          if (t_max - b.t > 1e-10) {
+            guides.push_back({ b.t, t_max, b.f, b.f + db * (t_max - b.t), db, db });
+          }
+        }
       };
-      auto slope = [&](size_t i) {
-        if (count == 1) {
-          return 0.0;
-        }
-        const double dl = secant(i == 0 ? count - 1 : i - 1, i, i == 0 ? v_span : 0);
-        const double dr = secant(i, (i + 1) % count, i + 1 == count ? v_span : 0);
-        if (!full_period && i == 0) {
-          return dr;
-        }
-        if (!full_period && i + 1 == count) {
-          return dl;
-        }
-        return dl * dr > 0 ? 2 * dl * dr / (dl + dr) : 0.0;
-      };
-      for (size_t i = 0; i < count; ++i) {
-        const size_t j = (i + 1) % count;
-        if (j == 0 && !full_period) {
-          break;
-        }
-        const double tb = knots[j].t + (j == 0 ? v_span : 0);
-        if (tb - knots[i].t > 1e-10) {
-          guides.push_back(
-              { knots[i].t, tb, knots[i].f, knots[i].f + DeltaAxis(knots[j].f, knots[i].f, fax), slope(i), slope(j) });
-        }
+      build_guides();
+      const bool planned_lap = full_period;
+      if (!find_local_fiber(t_seed, f_seed, t_seed, &f_seed, &seed_eval, &seed_fail)) {
+        out.coverage.budget_truncated = true;
+        c.nodes.clear();
+        break;
       }
-      if (!full_period) {
-        const auto& a = knots.front();
-        const auto& b = knots.back();
-        const double da = slope(0), db = slope(count - 1);
-        if (a.t - t_min > 1e-10) {
-          guides.push_back({ t_min, a.t, a.f + da * (t_min - a.t), a.f, da, da });
-        }
-        if (t_max - b.t > 1e-10) {
-          guides.push_back({ b.t, t_max, b.f, b.f + db * (t_max - b.t), db, db });
-        }
+      c = trace_pair(false);
+      if (retrace_discontinuity) {
+        t_seed = WrapAxis(refinement_t, vax);
+        f_seed = refinement_f;
+        c = trace_pair(true);
+        continue;
       }
-      if (!guides.empty() && !out.stop_requested &&
-          find_local_fiber(t_seed, f_seed, t_seed, &f_seed, &seed_eval, &seed_fail)) {
-        c = trace_pair();
+      double reached_min = t_seed;
+      for (size_t i = 1; i < backward.nodes.size(); ++i) {
+        reached_min += DeltaAxis(backward.nodes[i].param[vary_ax], backward.nodes[i - 1].param[vary_ax], vax);
       }
+      double reached_max = reached_min;
+      for (size_t i = 1; i < c.nodes.size(); ++i) {
+        reached_max += DeltaAxis(c.nodes[i].param[vary_ax], c.nodes[i - 1].param[vary_ax], vax);
+      }
+      if (planned_lap || (reached_min >= t_min - 1e-10 && reached_max <= t_max + 1e-10)) {
+        break;
+      }
+      // A changed section may reach farther optically. Discover the extended envelope
+      // and rebuild the field before publishing, never execute beyond a stale plan.
+      c = trace_pair(true);
     }
     if (CheckStop(stop)) {
       out.stop_requested = out.coverage.budget_truncated = true;

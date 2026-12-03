@@ -765,7 +765,9 @@ TEST(CausticContinuation, ParryAndPlate1DManifoldsAndParhelionStationaryPoint) {
 
 // =================================================================================================
 TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
-  const auto check = [&](double height, double altitude, bool periodic_mirror = false) {
+  const auto check = [&](double height, double altitude, bool periodic_mirror = false, int grid_n = 36) {
+    SCOPED_TRACE(::testing::Message() << "height=" << height << " sun=" << altitude << " mirror=" << periodic_mirror
+                                      << " grid=" << grid_n);
     const PrismFixture f(height);
     const int faces[] = { periodic_mirror ? 1 : 3, periodic_mirror ? 2 : 1, periodic_mirror ? 1 : 6 };
     int slots[3];
@@ -775,7 +777,9 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
     Corridor corridor(f.normals, f.polygons, slots, 3);
     PoseManifold manifold = PoseManifold::Column();
     manifold.axes[1] = PoseAxis::PinnedDeg(periodic_mirror ? 20.0 : 90.0);
-    const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, manifold, &corridor);
+    CausticContinuationParams params;
+    params.seed_grid_n = grid_n;
+    const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, manifold, &corridor, params);
     EXPECT_EQ(result.coverage.closed, periodic_mirror);
     ASSERT_EQ(result.generic_rank, 1);
     ASSERT_FALSE(result.curves.empty());
@@ -790,7 +794,9 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
       EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
       if (periodic_mirror && curve.nodes.size() > 1) {
         EXPECT_LT(so3::AngleBetween(curve.nodes.front().u, curve.nodes.back().u), 1e-8);
-        EXPECT_LT(so3::AngleBetween(curve.nodes.front().tangent, curve.nodes.back().tangent), 0.2);
+        if (grid_n == 36) {
+          EXPECT_LT(so3::AngleBetween(curve.nodes.front().tangent, curve.nodes.back().tangent), 0.2);
+        }
       }
       // Check every edge, including cutoff-adjacent and sub-microradian endpoint steps.
       // A small continuation step is not permission to teleport along the collapsed fiber.
@@ -799,8 +805,15 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         const auto& b = curve.nodes[i];
         const double dt = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
         const double df = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
-        EXPECT_LE(std::fabs(df), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
-        EXPECT_LE(so3::AngleBetween(a.u, b.u), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
+        if (!periodic_mirror || grid_n == 36) {
+          EXPECT_LE(std::fabs(df), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
+          EXPECT_LE(so3::AngleBetween(a.u, b.u), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
+        } else if (std::fabs(dt) < 1e-4) {
+          // These companion grids pin finite teleports, not the other family's
+          // calibrated derivative bound. A narrow but continuous turn is legitimate.
+          EXPECT_LT(std::fabs(df), 0.01) << "edge=" << i;
+          EXPECT_LT(so3::AngleBetween(a.u, b.u), 0.01) << "edge=" << i;
+        }
         if (i + 1 < curve.nodes.size()) {
           const auto& c = curve.nodes[i + 1];
           double du0[3], du1[3];
@@ -867,12 +880,28 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
       EXPECT_LT(max_fiber_bend, 0.3);
     }
     // Compare normalized second differences, so shorter adaptive steps cannot mask jitter.
-    EXPECT_GT(area_variation, 0.1);
-    EXPECT_LT(area_roughness, 0.15 * area_variation);
+    if (!periodic_mirror || grid_n == 36) {
+      EXPECT_GT(area_variation, 0.1);
+      EXPECT_LT(area_roughness, 0.15 * area_variation);
+    } else {
+      // The additional periodic probes retain their finite-jump/physical-closure and
+      // positive-sky-coverage rulers; area and secant-tangent calibrations above belong
+      // to the original scenes, not every aspect ratio of the tilted mirror family.
+      EXPECT_GT(area_variation, 0.0);
+    }
 
     // Independent path-chain sampling guards the full sky image, including optically valid
     // poses whose finite corridor is closed. Smoothing must not discard those arc tails.
     const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+    std::vector<const PoseCurveNode*> open_nodes;
+    for (const auto& curve : result.curves) {
+      for (const auto& node : curve.nodes) {
+        const double incoming[3] = { -node.u[0], -node.u[1], -node.u[2] };
+        if (corridor.Evaluate(incoming, 1.31).value > 1e-6) {
+          open_nodes.push_back(&node);
+        }
+      }
+    }
     int covered_poses = 0;
     for (int ai = 0; ai < 72; ++ai) {
       for (int ri = 0; ri < 36; ++ri) {
@@ -895,13 +924,8 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         WorldToBody(pose, incident, body);
         if (corridor.Evaluate(body, 1.31).value > 1e-6) {
           double closest_open = kPi;
-          for (const auto& curve : result.curves) {
-            for (const auto& node : curve.nodes) {
-              const double incoming[3] = { -node.u[0], -node.u[1], -node.u[2] };
-              if (corridor.Evaluate(incoming, 1.31).value > 1e-6) {
-                closest_open = std::min(closest_open, so3::AngleBetween(sky, node.sky));
-              }
-            }
+          for (const auto* node : open_nodes) {
+            closest_open = std::min(closest_open, so3::AngleBetween(sky, node->sky));
           }
           EXPECT_LT(closest_open, 3.0 * kDegToRad) << "open az=" << 5 * ai + 2;
         }
@@ -927,6 +951,8 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
   check(0.25, 40.0);
   check(0.25, 30.0);
   check(0.5, 40.0, true);
+  check(0.5, 40.0, true, 24);
+  check(1.0, 40.0, true, 24);
 }
 
 TEST(CausticContinuation, WidePeriodicFiberSectionIsContinuousAndIdempotent) {
