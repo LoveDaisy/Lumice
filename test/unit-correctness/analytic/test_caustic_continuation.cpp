@@ -891,12 +891,41 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         }
         EXPECT_LT(closest, 3.0 * kDegToRad) << "az=" << 5 * ai + 2 << " roll=" << 10 * ri + 5;
         ++covered_poses;
+        double body[3];
+        WorldToBody(pose, incident, body);
+        if (corridor.Evaluate(body, 1.31).value > 1e-6) {
+          double closest_open = kPi;
+          for (const auto& curve : result.curves) {
+            for (const auto& node : curve.nodes) {
+              const double incoming[3] = { -node.u[0], -node.u[1], -node.u[2] };
+              if (corridor.Evaluate(incoming, 1.31).value > 1e-6) {
+                closest_open = std::min(closest_open, so3::AngleBetween(sky, node.sky));
+              }
+            }
+          }
+          EXPECT_LT(closest_open, 3.0 * kDegToRad) << "open az=" << 5 * ai + 2;
+        }
       }
     }
     EXPECT_GT(covered_poses, 100);
+    if (height == 0.25 && altitude == 30.0) {
+      // Optical sky coverage alone cannot detect replacement of this entire open lobe
+      // by closed representatives. Require actual positive-area poses in its interior.
+      int lobe_nodes = 0;
+      for (const auto& curve : result.curves) {
+        for (const auto& node : curve.nodes) {
+          const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
+          if (node.param[0] > 3.9 && node.param[0] < 4.65 && corridor.Evaluate(body, 1.31).value > 0.01) {
+            ++lobe_nodes;
+          }
+        }
+      }
+      EXPECT_GT(lobe_nodes, 10);
+    }
   };
   check(1.0, 20.0);
   check(0.25, 40.0);
+  check(0.25, 30.0);
   check(0.5, 40.0, true);
 }
 
