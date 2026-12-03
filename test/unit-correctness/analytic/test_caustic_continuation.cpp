@@ -786,12 +786,18 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
     EXPECT_FALSE(result.coverage.budget_truncated);
     size_t interior_triples = 0;
     double max_turn = 0.0;
+    double max_nonstationary_turn = 0.0;
+    int cutoffs = 0;
+    const bool transition_scene = periodic_mirror && (altitude == 25.0 || altitude == 50.0);
     double max_u_velocity_change = 0.0;
     double max_fiber_bend = 0.0;
     double area_variation = 0.0;
     double area_roughness = 0.0;
     for (const auto& curve : result.curves) {
       EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+      for (const auto& event : curve.events) {
+        cutoffs += event.kind == CurveEventKind::kCorridorCutoff;
+      }
       if (periodic_mirror && curve.nodes.size() > 1) {
         EXPECT_LT(so3::AngleBetween(curve.nodes.front().u, curve.nodes.back().u), 1e-8);
         if (grid_n == 36) {
@@ -805,7 +811,7 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         const auto& b = curve.nodes[i];
         const double dt = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
         const double df = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
-        if (!periodic_mirror || grid_n == 36) {
+        if (!periodic_mirror || (grid_n == 36 && !transition_scene)) {
           EXPECT_LE(std::fabs(df), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
           EXPECT_LE(so3::AngleBetween(a.u, b.u), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
         } else if (std::fabs(dt) < 1e-4) {
@@ -827,6 +833,14 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
           const bool crosses_apex = to_apex * dt >= 0.0 && std::fabs(to_apex) <= std::fabs(span);
           if (!crosses_apex && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
             max_turn = std::max(max_turn, so3::AngleBetween(du0, du1));
+          }
+          // EulerPose gives |du_z/dt| = |cos(altitude) sin(zenith) sin(t)|,
+          // independently of roll. A nonzero lower bound excludes a stationary u,
+          // even if the sky derivative vanishes or the turn exceeds a semicircle.
+          const double uz_speed =
+              std::fabs(std::cos(altitude * kDegToRad) * std::sin(manifold.axes[1].value) * std::sin(b.param[0]));
+          if (periodic_mirror && uz_speed > 0.02 && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
+            max_nonstationary_turn = std::max(max_nonstationary_turn, so3::AngleBetween(du0, du1));
           }
         }
       }
@@ -879,8 +893,15 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
       EXPECT_LT(max_u_velocity_change, 0.35);
       EXPECT_LT(max_fiber_bend, 0.3);
     }
+    if (periodic_mirror) {
+      EXPECT_LT(max_nonstationary_turn, 0.5);
+    }
+    if (transition_scene) {
+      // One connected positive-area azimuth interval on this basal mirror family.
+      EXPECT_EQ(cutoffs, 2);
+    }
     // Compare normalized second differences, so shorter adaptive steps cannot mask jitter.
-    if (!periodic_mirror || grid_n == 36) {
+    if (!periodic_mirror || (grid_n == 36 && !transition_scene)) {
       EXPECT_GT(area_variation, 0.1);
       EXPECT_LT(area_roughness, 0.15 * area_variation);
     } else {
@@ -899,6 +920,20 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         const double incoming[3] = { -node.u[0], -node.u[1], -node.u[2] };
         if (corridor.Evaluate(incoming, 1.31).value > 1e-6) {
           open_nodes.push_back(&node);
+        } else if (transition_scene && corridor.Evaluate(incoming, 1.31).value == 0.0) {
+          // Test the whole optical fiber, not segment labels: a closed representative
+          // must not replace an available positive-area member with the identical sky.
+          double best_area = 0.0;
+          for (int ri = 0; ri < 360; ++ri) {
+            double pose[9], body[3], outgoing[3];
+            EulerPose(node.param[0], manifold.axes[1].value, ri * kDegToRad, pose);
+            const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+            if (TracePathChain<double>(f.normals, slots, 3, 1.31, incident, pose, outgoing, nullptr, nullptr)) {
+              WorldToBody(pose, incident, body);
+              best_area = std::max(best_area, corridor.Evaluate(body, 1.31).value);
+            }
+          }
+          EXPECT_LE(best_area, 1e-6) << "closed representative at t=" << node.param[0];
         }
       }
     }
@@ -953,6 +988,8 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
   check(0.5, 40.0, true);
   check(0.5, 40.0, true, 24);
   check(1.0, 40.0, true, 24);
+  check(0.6, 25.0, true);
+  check(1.0, 50.0, true);
 }
 
 TEST(CausticContinuation, WidePeriodicFiberSectionIsContinuousAndIdempotent) {
