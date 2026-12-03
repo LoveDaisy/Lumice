@@ -257,6 +257,7 @@ LUMICE_ErrorCode QuerySkyPoint(const CurveSet& paths, const LUMICE_AnalyzeCrysta
     if (error != LUMICE_OK) {
       return error;
     }
+    next.members.back().multiplicity = member.multiplicity;
     if (next.stop_requested) {
       break;
     }

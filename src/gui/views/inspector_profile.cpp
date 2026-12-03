@@ -42,7 +42,8 @@ int ProfileCurveIndex(const InspectorFrame& frame) {
   }
   const auto& curves = frame.model.Curves().curves;
   for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
-    if ((curves[i].layer == presenter::CurveLayer::kFiber) == fiber && presenter::InspectorCurveSelectable(curves[i])) {
+    if ((curves[i].layer == presenter::CurveLayer::kFiber) == fiber && ActiveMemberCurve(frame, curves[i]) &&
+        presenter::InspectorCurveSelectable(curves[i])) {
       return i;
     }
   }
@@ -78,7 +79,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     edits.push_back(ModeEdit(InspectorEdit::Kind::kProfile, *edit == "arc" ? 0 : 1));
     for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
       if ((curves[i].layer == presenter::CurveLayer::kFiber) == (*edit == "fiber") &&
-          presenter::InspectorCurveSelectable(curves[i])) {
+          ActiveMemberCurve(frame, curves[i]) && presenter::InspectorCurveSelectable(curves[i])) {
         edits.push_back(ModeEdit(InspectorEdit::Kind::kArcNode, i));
         break;
       }
@@ -96,7 +97,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   std::vector<std::string> labels, keys;
   std::vector<int> indices;
   for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
-    if ((curves[i].layer == presenter::CurveLayer::kFiber) != (frame.display.profile == InspectorProfile::kFiber)) {
+    if (!ActiveMemberCurve(frame, curves[i]) ||
+        (curves[i].layer == presenter::CurveLayer::kFiber) != (frame.display.profile == InspectorProfile::kFiber)) {
       continue;
     }
     labels.push_back(std::string(presenter::CurveName(curves[i].kind)) + " #" +

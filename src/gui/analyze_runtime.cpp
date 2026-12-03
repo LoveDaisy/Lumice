@@ -34,10 +34,10 @@ presenter::CurveSet WithoutFibers(presenter::CurveSet curves) {
   curves.curves.erase(std::remove_if(curves.curves.begin(), curves.curves.end(),
                                      [](const auto& curve) { return curve.layer == presenter::CurveLayer::kFiber; }),
                       curves.curves.end());
-  // This runtime traces exactly one literal base member (symmetry=0).
-  if (curves.members.size() > 1) {
-    curves.members.resize(1);
-  }
+  // Fiber queries append owning sources after all base representatives.
+  curves.members.erase(std::remove_if(curves.members.begin(), curves.members.end(),
+                                      [](const auto& member) { return member.fiber_info.has_value(); }),
+                       curves.members.end());
   return curves;
 }
 bool SameInput(const presenter::InspectorInput& a, const presenter::InspectorInput& b) {
@@ -45,7 +45,26 @@ bool SameInput(const presenter::InspectorInput& a, const presenter::InspectorInp
     return std::tie(s.kind, s.height, s.upper_h, s.lower_h, s.upper_wedge_deg, s.lower_wedge_deg);
   };
   const auto axis = [](const auto& d) { return std::tie(d.type, d.center, d.spread); };
-  return shape(a.shape) == shape(b.shape) &&
+  const auto ensemble = [&](const auto& x, const auto& y) {
+    if (std::tie(x.type, x.upper_wedge_angle, x.lower_wedge_angle) !=
+        std::tie(y.type, y.upper_wedge_angle, y.lower_wedge_angle)) {
+      return false;
+    }
+    const LUMICE_Distribution* xs[]{ &x.height, &x.prism_h, &x.upper_h, &x.lower_h, &x.zenith, &x.azimuth, &x.roll };
+    const LUMICE_Distribution* ys[]{ &y.height, &y.prism_h, &y.upper_h, &y.lower_h, &y.zenith, &y.azimuth, &y.roll };
+    for (int i = 0; i < 7; ++i) {
+      if (axis(*xs[i]) != axis(*ys[i])) {
+        return false;
+      }
+    }
+    for (int i = 0; i < 6; ++i) {
+      if (axis(x.face_distance[i]) != axis(y.face_distance[i])) {
+        return false;
+      }
+    }
+    return std::equal(std::begin(x.sync_group), std::end(x.sync_group), y.sync_group);
+  };
+  return a.symmetry == b.symmetry && ensemble(a.ensemble, b.ensemble) && shape(a.shape) == shape(b.shape) &&
          std::equal(std::begin(a.shape.face_distance), std::end(a.shape.face_distance), b.shape.face_distance) &&
          axis(a.law.azimuth) == axis(b.law.azimuth) && axis(a.law.latitude) == axis(b.law.latitude) &&
          axis(a.law.roll) == axis(b.law.roll) && a.faces == b.faces && a.refractive_index == b.refractive_index &&
@@ -66,6 +85,29 @@ void CopyPreferences(presenter::AnalyzeViewModel& to, const presenter::AnalyzeVi
     to.FollowRecommendation();
   }
 }
+const std::vector<int>& ActiveFaces(const presenter::InspectorInput& input, const presenter::AnalyzeViewModel& model,
+                                    const InspectorSnapshot& snapshot) {
+  const auto& members = model.Curves().members;
+  return snapshot.active_member >= 0 && snapshot.active_member < static_cast<int>(members.size()) ?
+             members[snapshot.active_member].faces :
+             input.faces;
+}
+void SetActiveMember(InspectorSnapshot& snapshot, const presenter::AnalyzeViewModel& model, int member) {
+  const auto& members = model.Curves().members;
+  if (member < 0 || member >= static_cast<int>(members.size())) {
+    return;
+  }
+  const auto& faces = members[member].faces;
+  // Fiber sources have their own source handles but share a literal representative.
+  for (int i = 0; i < static_cast<int>(members.size()); ++i) {
+    if (!members[i].fiber_info && members[i].faces == faces) {
+      snapshot.active_member = i;
+      break;
+    }
+  }
+  const auto found = snapshot.spheres.find(faces);
+  snapshot.sphere = found == snapshot.spheres.end() ? nullptr : found->second;
+}
 void RestoreSelection(presenter::AnalyzeViewModel& model, const presenter::Cursor& selection) {
   if (selection.arc) {
     model.SelectArcNode(selection.arc->curve, selection.arc->node);
@@ -81,6 +123,7 @@ struct AnalyzeRuntime::Completion {
   std::uint64_t revision = 0;
   Work work = Work::kTrace;
   LUMICE_ErrorCode error = LUMICE_OK;
+  std::vector<int> member_faces;
 };
 
 std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels() {
@@ -313,6 +356,7 @@ void AnalyzeRuntime::Start() {
   ticket_->sequence = revision_;
   active_work_ = work;
   worker_epoch_ = epoch_;
+  worker_faces_ = ActiveFaces(input_, model_, *snapshot_);
   const auto input = input_;
   const auto model = model_;
   const auto previous = snapshot_;
@@ -339,15 +383,27 @@ void AnalyzeRuntime::Poll() {
           snapshot_->raster = std::move(result->snapshot->raster);
           band_complete_ = true;
         } else if (result->work == Work::kSphere) {
-          snapshot_->sphere = std::move(result->snapshot->sphere);
-        } else {
+          snapshot_->spheres[result->member_faces] = result->snapshot->sphere;
+          SetActiveMember(*snapshot_, model_, snapshot_->active_member);
+        } else if (result->member_faces == ActiveFaces(input_, model_, *snapshot_)) {
           snapshot_->terrain = std::move(result->snapshot->terrain);
           terrain_complete_ = true;
         }
       } else {
+        const auto old_faces = ActiveFaces(input_, model_, *snapshot_);
         CopyPreferences(result->model, model_);
         model_ = std::move(result->model);
         snapshot_ = result->snapshot;
+        if (old_faces != ActiveFaces(input_, model_, *snapshot_)) {
+          terrain_complete_ = false;
+          snapshot_->terrain.clear();
+        }
+        if (model_.Selection().arc) {
+          display_.profile =
+              model_.Curves().curves[model_.Selection().arc->curve].layer == presenter::CurveLayer::kFiber ?
+                  InspectorProfile::kFiber :
+                  InspectorProfile::kArc;
+        }
         snapshot_->raster.requested |= band_sum_enabled_;
         if (result->work == Work::kTrace) {
           ready_ = result->error == LUMICE_OK;
@@ -370,8 +426,9 @@ void AnalyzeRuntime::Poll() {
         sphere->error = LUMICE_ERR_UNKNOWN;
         sphere->notes.push_back(status_);
         snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
-        snapshot_->sphere = std::move(sphere);
-      } else if (active_work_ == Work::kTerrain) {
+        snapshot_->spheres[worker_faces_] = std::move(sphere);
+        SetActiveMember(*snapshot_, model_, snapshot_->active_member);
+      } else if (active_work_ == Work::kTerrain && worker_faces_ == ActiveFaces(input_, model_, *snapshot_)) {
         terrain_complete_ = true;
       }
     }
@@ -391,13 +448,16 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
   LUMICE_AnalyzeManifold manifold{};
   out.error = model.Manifold(manifold);
   const auto stopped = [&] { return presenter::QueryTicket::ShouldStop(ticket.get()) != 0; };
+  out.member_faces = ActiveFaces(input, model, *next);
+  if (work == Work::kSphere || work == Work::kTerrain) {
+    input.faces = out.member_faces;
+  }
   if (work == Work::kTrace && out.error == LUMICE_OK) {
     next = std::make_shared<InspectorSnapshot>();
     presenter::CurveSet curves;
-    const auto ensemble = MeshShape(input.shape);
-    // This Inspector addresses one literal path; class discovery remains in the workspace.
-    out.error = presenter::TracePhysicalClass(ensemble, input.shape, input.faces, 0, input.refractive_index,
-                                              input.sun.data(), manifold, curves, nullptr, nullptr, ticket->Control());
+    out.error =
+        presenter::TracePhysicalClass(input.ensemble, input.shape, input.faces, input.symmetry, input.refractive_index,
+                                      input.sun.data(), manifold, curves, nullptr, nullptr, ticket->Control());
     if (out.error == LUMICE_OK) {
       model.Adopt(std::move(curves));
       for (int i = 0; i < static_cast<int>(model.Curves().curves.size()); ++i) {
@@ -414,23 +474,19 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     if (presenter::QueryInspectorDecomposition(input, decomposition) == LUMICE_OK) {
       next->decomposition = decomposition;
     }
-    LUMICE_GetCrystalMesh(&ensemble, 0, &next->mesh);
+    const auto mesh_shape = MeshShape(input.shape);
+    LUMICE_GetCrystalMesh(&mesh_shape, 0, &next->mesh);
   }
   if (work == Work::kBandSum && !stopped()) {
     next->raster.requested = true;
-    LUMICE_AnalyzePath* raw_path = nullptr;
-    auto error = LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), static_cast<int>(input.faces.size()),
-                                          input.refractive_index, &raw_path);
-    presenter::Path path(raw_path);
+    auto error = LUMICE_OK;
     presenter::Density density;
+    LUMICE_AnalyzeDensity* raw_density = nullptr;
+    error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
+    density.reset(raw_density);
     if (error == LUMICE_OK) {
-      LUMICE_AnalyzeDensity* raw_density = nullptr;
-      error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
-      density.reset(raw_density);
-    }
-    if (error == LUMICE_OK) {
-      error =
-          next->raster.map.Query(path.get(), density.get(), input.sun, 16384, InspectorSkyPixels(), ticket->Control());
+      error = next->raster.map.QueryClass(input.shape, WithoutFibers(model.Curves()).members, input.refractive_index,
+                                          density.get(), input.sun, 16384, InspectorSkyPixels(), ticket->Control());
     }
     next->raster.error = out.error = error;
   }
@@ -438,9 +494,10 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     presenter::CurveSet fiber;
     const auto selection = model.Selection();
     presenter::CurveSet point_paths;
+    point_paths = WithoutFibers(model.Curves());
+    point_paths.curves.clear();
     point_paths.dimension = 3;
     point_paths.point_query_required = true;
-    point_paths.members.push_back({ input.faces, {}, {}, {} });
     out.error =
         selection.arc ? model.LinkSelectedFiber(input.shape, input.refractive_index, input.sun.data(), fiber, nullptr,
                                                 ticket->Control()) :
@@ -449,6 +506,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
                         LUMICE_ERR_INVALID_VALUE;
     if (out.error == LUMICE_OK && !stopped()) {
       // PointPayload needs the real density, never an invented flat law.
+      next->point = {};
       LUMICE_AnalyzeDensity* raw_density = nullptr;
       out.error = LUMICE_AnalyzeDensityCreate(&input.law, &raw_density);
       presenter::Density density(raw_density);
@@ -459,12 +517,26 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       auto combined = WithoutFibers(model.Curves());
       const int offset = static_cast<int>(combined.members.size());
       combined.members.insert(combined.members.end(), fiber.members.begin(), fiber.members.end());
+      const auto focus = presenter::RankFiberContributions(next->point);
+      const int curve_offset = static_cast<int>(combined.curves.size());
       for (auto curve : fiber.curves) {
         curve.member_index += offset;
         combined.curves.push_back(std::move(curve));
       }
       model.Adopt(std::move(combined));
       RestoreSelection(model, selection);
+      if (!selection.arc && focus.selection) {
+        model.SelectArcNode(curve_offset + focus.selection->curve, focus.selection->node);
+      }
+      next->member_contributions.assign(offset, std::nullopt);
+      for (int i = 0; i < static_cast<int>(fiber.members.size()); ++i) {
+        for (int base = 0; base < offset; ++base) {
+          if (model.Curves().members[base].faces == fiber.members[i].faces &&
+              i < static_cast<int>(focus.contributions.size())) {
+            next->member_contributions[base] = focus.contributions[i];
+          }
+        }
+      }
       next->profiles.clear();
       next->note = next->point.text;
     }
@@ -491,6 +563,18 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
   }
   next->selected = {};
   next->detail_selection.reset();
+  if (model.Selection().arc) {
+    SetActiveMember(*next, model, model.Curves().curves[model.Selection().arc->curve].member_index);
+  }
+  auto active_input = input;
+  active_input.faces = ActiveFaces(input, model, *next);
+  if (!next->decomposition || active_input.faces != out.member_faces) {
+    next->decomposition.reset();
+    LUMICE_AnalyzeDecomposition decomposition{};
+    if (presenter::QueryInspectorDecomposition(active_input, decomposition) == LUMICE_OK) {
+      next->decomposition = decomposition;
+    }
+  }
   if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
     const auto selection = *model.Selection().arc;
     LUMICE_AnalyzeManifold detail_manifold = manifold;
@@ -520,6 +604,18 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
 
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
+  const auto activate_member = [&](int member) {
+    const auto old_faces = ActiveFaces(input_, model_, *snapshot_);
+    snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+    SetActiveMember(*snapshot_, model_, member);
+    if (old_faces != ActiveFaces(input_, model_, *snapshot_)) {
+      snapshot_->selected = {};
+      snapshot_->detail_selection.reset();
+      snapshot_->decomposition.reset();
+      snapshot_->terrain.clear();
+      terrain_complete_ = false;
+    }
+  };
   if (edit.kind == Kind::kInfo || edit.kind == Kind::kSplit || edit.kind == Kind::kProfile) {
     crystal_press = profile_press = sphere_press = {};
     crystal_press.suppressed = profile_press.suppressed = sphere_press.suppressed = true;
@@ -528,12 +624,59 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kArcNode: {
       const auto before = model_.Selection().arc;
       if (model_.SelectArcNode(edit.index, edit.node)) {
+        activate_member(model_.Curves().curves[edit.index].member_index);
         display_.profile = model_.Curves().curves[edit.index].layer == presenter::CurveLayer::kFiber ?
                                InspectorProfile::kFiber :
                                InspectorProfile::kArc;
         if (!before || before->curve != edit.index || before->node != edit.node || !snapshot_->detail_selection) {
           Request(Work::kSelection);
         }
+      }
+      break;
+    }
+    case Kind::kMember: {
+      const auto& members = model_.Curves().members;
+      if (edit.index < 0 || edit.index >= static_cast<int>(members.size()) || members[edit.index].fiber_info ||
+          edit.index == snapshot_->active_member) {
+        break;
+      }
+      const auto& faces = members[edit.index].faces;
+      const auto& curves = model_.Curves().curves;
+      int selected = -1;
+      double best = -1;
+      for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
+        const auto& curve = curves[i];
+        if (members[curve.member_index].faces != faces ||
+            (curve.layer == presenter::CurveLayer::kFiber) != (display_.profile == InspectorProfile::kFiber) ||
+            !presenter::InspectorCurveSelectable(curve)) {
+          continue;
+        }
+        double score = 0;
+        for (const auto& component : snapshot_->point.components) {
+          if (curve.fiber_branch && component.component_index == curve.fiber_branch->component_index &&
+              snapshot_->point.traces.members[component.member_index].faces == faces) {
+            score = component.integral.value_or(-1);
+          }
+        }
+        if (selected < 0 || score > best) {
+          selected = i;
+          best = score;
+        }
+      }
+      activate_member(edit.index);
+      if (selected >= 0) {
+        auto choice = edit;
+        choice.kind = Kind::kArcNode;
+        choice.index = selected;
+        choice.node = 0;
+        Apply(choice);
+      } else {
+        const auto sky = model_.Selection().sky;
+        model_.ClearSelection();
+        if (sky) {
+          model_.SelectSkyPoint(*sky);
+        }
+        Request(Work::kSelection);
       }
       break;
     }
@@ -544,6 +687,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       snapshot_->selected = {};
       snapshot_->detail_selection.reset();
       snapshot_->point = {};
+      snapshot_->member_contributions.clear();
       snapshot_->note.clear();
       for (auto it = snapshot_->profiles.begin(); it != snapshot_->profiles.end();) {
         if (it->first >= static_cast<int>(model_.Curves().curves.size())) {

@@ -283,6 +283,66 @@ LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam* crystal, c
   return LUMICE_OK;
 }
 
+LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces,
+                                               int face_count, int member_count, int* out_representatives) {
+  if (!crystal || !member_faces || !out_representatives) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if ((crystal->type != 0 && crystal->type != 1) || face_count < 1 || face_count > static_cast<int>(ns::kMaxHits) ||
+      member_count < 1 || member_count > LUMICE_MAX_RAYPATH_CLASS_MEMBERS) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  ns::CrystalConfig config;
+  try {
+    config = CrystalToJson(*crystal, 0).get<ns::CrystalConfig>();
+  } catch (...) {
+    return LUMICE_ERR_INVALID_CONFIG;
+  }
+  const ns::CrystalKind kind = crystal->type == 0 ? ns::CrystalKind::kPrism : ns::CrystalKind::kPyramid;
+  std::vector<std::vector<ns::IdType>> row;
+  for (int m = 0; m < member_count; ++m) {
+    std::vector<ns::IdType> word;
+    for (int i = 0; i < face_count; ++i) {
+      const int face = member_faces[m * face_count + i];
+      if (!ns::IsLegalFace(kind, face)) {
+        return LUMICE_ERR_INVALID_VALUE;
+      }
+      word.push_back(static_cast<ns::IdType>(face));
+    }
+    row.push_back(std::move(word));
+  }
+  const auto shape = std::visit([](const auto& param) { return ns::DeriveGeometricSymmetry(param); }, config.param_);
+  auto elements = ns::DeriveRetainedElements(shape, config.axis_);
+  elements.erase(
+      std::remove_if(elements.begin(), elements.end(),
+                     [&](const ns::CrystalElement& e) {
+                       if (!e.IsProper()) {
+                         return true;
+                       }
+                       // A sky-map quotient requires exact captured parameters, not the
+                       // geometric gate's tolerance-only symmetry. Preserve that refusal.
+                       const auto same = [](const auto& a, const auto& b) {
+                         return a.type == b.type && a.center == b.center && a.spread == b.spread;
+                       };
+                       for (int i = 0; i < 6; ++i) {
+                         if (!same(crystal->face_distance[i], crystal->face_distance[e.ApplyToFace(3 + i) - 3])) {
+                           return true;
+                         }
+                       }
+                       return crystal->type == 1 && e.ApplyToFace(1) == 2 &&
+                              (!same(crystal->upper_h, crystal->lower_h) ||
+                               crystal->upper_wedge_angle != crystal->lower_wedge_angle);
+                     }),
+      elements.end());
+  std::vector<int> representatives;
+  for (const auto& word : row) {
+    const auto canonical = ns::ReduceRaypathByPeriod(word, elements, ns::kHexagonalFnPeriod, row);
+    representatives.push_back(static_cast<int>(std::find(row.begin(), row.end(), canonical) - row.begin()));
+  }
+  std::copy(representatives.begin(), representatives.end(), out_representatives);
+  return LUMICE_OK;
+}
+
 // =============== Raypath Validation ===============
 LUMICE_ErrorCode LUMICE_ValidateRaypathText(const char* text, LUMICE_CrystalKind kind,
                                             LUMICE_RaypathValidationState* out_state, char* out_msg,

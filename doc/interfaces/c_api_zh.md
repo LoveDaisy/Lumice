@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 470        // ABI 版本，编码为 major*100 + minor（v4.70）
+#define LUMICE_API_VERSION 471        // ABI 版本，编码为 major*100 + minor（v4.71）
+// v4.71 增加 GroupRaypathSkyMembers：按精确保留的正旋转对给定字面光路行分组。
 // v4.70 removes the retired lumice_raypath.h capability and its symbols (breaking).
 // v4.69 增加 AnalyzeBandSum / AnalyzeGetBandMap：确定性单光路全天亮度，区分钉死轴与取消，无伪栅格。
 // v4.68 增加 AnalyzeCriticalDefaults / AnalyzePathCriticalPoints / AnalyzeGetCriticalPoints、
@@ -67,6 +68,19 @@ static_assert(LUMICE_API_VERSION >= 439, "Lumice header too old for this integra
 `lumice_api_version.h`：宏**值**变化会使其包含闭包内全部 TU 的编译缓存条目失效，把 define 挡在
 `lumice_base.h` 的宽闭包之外，bump 就只需重编文本上使用该宏的文件。凡引用 `LUMICE_API_VERSION`
 处请直接包含 `lumice_api_version.h`。
+
+### 精确天空成员分组（v4.71）
+
+`lumice_editor.h` 追加一个纯查询 `LUMICE_GroupRaypathSkyMembers(crystal, member_faces,
+face_count, member_count, out_representatives)`。输入为连续存放、等长的字面光路行，通常来自
+`LUMICE_ExpandRaypathClass` 的物理语义展开。每个输出是该成员所属组中字典序最小的输入光路的索引，
+重复光路取首次出现位置。按代表索引计数即可得到守恒的整数 multiplicity。行含 1–24 个成员，每条含 1–64 个合法面。
+
+分组复用引擎现有的精确保留元素代数，只用同时保持姿态密度和精确捕获形状标量的**正旋转**。
+非正的天空镜像不构成合并依据，行外光路不参与中间轨道遍历。这不是旧 P/B/D 门，其刻意保留的近似条款不变。
+输入仅在调用期间借用，输出归调用者所有，不创建句柄。空指针返回 `LUMICE_ERR_NULL_ARG`；
+无效计数、晶体类型或面号返回 `LUMICE_ERR_INVALID_VALUE`；不可用的晶体参数返回
+`LUMICE_ERR_INVALID_CONFIG`。失败不修改输出；既有符号、结构体布局和展开语义不变。
 
 ### Analyze v2：字面光路查询
 

@@ -21,6 +21,13 @@ inline presenter::InspectorInput InspectorPrism(bool random = false) {
   input.law.latitude = random ? LUMICE_AnalyzeDistribution{ 1, 0, 180 } : LUMICE_AnalyzeDistribution{ 0, 0, 0 };
   input.law.roll = random ? LUMICE_AnalyzeDistribution{ 1, 0, 360 } : LUMICE_AnalyzeDistribution{ 0, 0, 0 };
   input.wavelength_indices = { 1.307, 1.317 };
+  input.ensemble.height.center = 1;
+  for (auto& face : input.ensemble.face_distance) {
+    face.center = 1;
+  }
+  input.ensemble.azimuth = { 1, 0, 360 };
+  input.ensemble.zenith = random ? LUMICE_Distribution{ 1, 90, 180 } : LUMICE_Distribution{ 0, 90, 0 };
+  input.ensemble.roll = random ? LUMICE_Distribution{ 1, 0, 360 } : LUMICE_Distribution{ 0, 0, 0 };
   return input;
 }
 

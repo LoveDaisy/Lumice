@@ -8,7 +8,8 @@ struct SkyProjection {
   comp::CanvasRect rect;
   float sx, sy;
   ImVec2 operator()(const double* sky) const {
-    const float direction[]{ static_cast<float>(sky[0]), static_cast<float>(sky[1]), static_cast<float>(sky[2]) };
+    // Analytic sky positions cross into the renderer's propagation-direction contract.
+    const float direction[]{ -static_cast<float>(sky[0]), -static_cast<float>(sky[1]), -static_cast<float>(sky[2]) };
     float x = 0, y = 0;
     int valid = 0;
     if (LUMICE_ProjectDirection(&view, direction, &x, &y, &valid) != LUMICE_OK || !valid) {
@@ -186,7 +187,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       int valid = 0;
       if (LUMICE_UnprojectPixel(&view, x, y, direction, &valid) == LUMICE_OK && valid) {
         auto edit = ModeEdit(InspectorEdit::Kind::kSkyPoint, 0);
-        std::copy(direction, direction + 3, edit.vector.begin());
+        std::transform(direction, direction + 3, edit.vector.begin(), [](float value) { return -value; });
         edits.push_back(edit);
       }
     }

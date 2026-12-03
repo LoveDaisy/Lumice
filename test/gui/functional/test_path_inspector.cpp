@@ -786,4 +786,54 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(SphereInk(ctx, gray) > without_contours);
     IM_CHECK(SphereInk(ctx, orange) > 0);
   };
+
+  test = IM_REGISTER_TEST(engine, "path_inspector", "active_member_selector_keeps_profile_sphere_and_crystal_together");
+  test->GuiFunc = DrawInspectorProbe;
+  test->TestFunc = [](ImGuiTestContext* ctx) {
+    StartInspector(ctx);
+    struct Cleanup {
+      ~Cleanup() { g_inspector = {}; }
+    } cleanup;
+    auto input = fixture::InspectorPrism();
+    input.faces = { 4, 1 };
+    input.symmetry = 6;
+    auto& runtime = *g_inspector.runtime;
+    runtime.Open(input);
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Model().Curves().members.size(), 2u);
+    IM_CHECK_EQ(runtime.Snapshot().active_member, 0);
+    IM_CHECK(runtime.Snapshot().selected.expansion.has_value());
+    const auto first_sphere = runtime.Snapshot().sphere;
+    const auto choose = [&](int member) {
+      const auto* window = ImGui::FindWindowByName("Inspector test");
+      if (!window) {
+        return false;
+      }
+      ctx->ItemClick(ImHashStr("###selector", 0, ImHashStr("active_member", 0, window->ID)));
+      ctx->Yield(2);
+      const auto* popup = ImGui::FindWindowByName("##Combo_00");
+      if (!popup || !popup->Active) {
+        return false;
+      }
+      const auto key = std::to_string(member);
+      ctx->ItemClick(ImHashStr("###choice", 0, ImHashStr(key.c_str(), 0, popup->ID)));
+      return WaitInspector(ctx);
+    };
+    IM_CHECK(choose(1));
+    ctx->Yield(2);
+    IM_CHECK_EQ(runtime.Snapshot().active_member, 1);
+    IM_CHECK(runtime.Snapshot().sphere && runtime.Snapshot().sphere != first_sphere);
+    IM_CHECK(runtime.Snapshot().selected.expansion.has_value());
+    IM_CHECK(runtime.Snapshot().selected.profile.has_value());
+    const auto selected = *runtime.Model().Selection().arc;
+    IM_CHECK_EQ(runtime.Model().Curves().curves[selected.curve].member_index, 1);
+    IM_CHECK_EQ(runtime.Snapshot().detail_selection->curve, selected.curve);
+    const views::InspectorFrame frame{ runtime.Model(),   runtime.Input(),  runtime.Snapshot(),
+                                       runtime.Display(), runtime.Status(), runtime.Busy() };
+    IM_CHECK(views::ActiveMemberFaces(frame) == std::vector<int>({ 4, 2 }));
+    IM_CHECK(choose(0));
+    IM_CHECK(runtime.Snapshot().sphere == first_sphere);
+    IM_CHECK_EQ(runtime.Snapshot().active_member, 0);
+  };
 }

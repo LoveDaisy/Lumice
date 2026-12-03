@@ -217,8 +217,8 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   EXPECT_FALSE(runtime.Model().Selection().arc);
   EXPECT_EQ(*runtime.Model().Selection().sky, sky);
   ASSERT_TRUE(fixture::DrainInspector(runtime));
-  EXPECT_FALSE(runtime.Model().Selection().arc);
-  EXPECT_FALSE(runtime.Snapshot().detail_selection);
+  ASSERT_TRUE(runtime.Model().Selection().arc);  // Auto-focus is a discovered native Fiber, never an invented seed.
+  ASSERT_TRUE(runtime.Snapshot().detail_selection);
   ASSERT_FALSE(runtime.Snapshot().point.traces.members.empty());
   ASSERT_TRUE(runtime.Snapshot().point.traces.members.front().fiber_info);
   EXPECT_FALSE(runtime.Snapshot().point.traces.members.front().fiber_info->hot_seed_admitted);
@@ -268,9 +268,13 @@ TEST(InspectorRuntimeChain, SkyPickDuringInitialTraceAndOrthogonalTerrainBothSur
   EXPECT_EQ(runtime.Revision(), revision);  // terrain may not cancel the independent point request
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   EXPECT_TRUE(runtime.Model().Curves().point_query_required);
-  EXPECT_FALSE(runtime.Model().Selection().arc);
+  ASSERT_TRUE(runtime.Model().Selection().arc);
   ASSERT_TRUE(runtime.Model().Selection().sky);
-  EXPECT_EQ(*runtime.Model().Selection().sky, sky);
+  double alignment = 0;
+  for (int i = 0; i < 3; ++i) {
+    alignment += (*runtime.Model().Selection().sky)[i] * sky[i];
+  }
+  EXPECT_GT(alignment, 0.99999);
   EXPECT_FALSE(runtime.Snapshot().point.traces.members.empty());
   EXPECT_FALSE(runtime.Snapshot().terrain.empty());
   const auto map = runtime.Snapshot().raster.map.View();
@@ -353,6 +357,10 @@ TEST(InspectorRuntimeChain, CacheKeysEveryInputValueAndEffectiveSkeletonWithoutL
     EXPECT_EQ(runtime.Model().Curves().members[0].source, source);
   };
   check_miss([](auto& in) { in.faces = { 1, 6, 2 }; });
+  check_miss([](auto& in) { in.symmetry = 2; });
+  check_miss([](auto& in) { in.ensemble.zenith.spread += 1; });
+  check_miss([](auto& in) { in.ensemble.face_distance[0].spread += 1; });
+  check_miss([](auto& in) { in.ensemble.sync_group[0] = 1; });
   check_miss([](auto& in) { in.wavelength_indices.push_back(1.34); });
   check_miss([](auto& in) { in.shape.kind = 1; });
   for (int i = 0; i < 15; ++i) {
@@ -481,6 +489,115 @@ TEST(InspectorRuntimeChain, SphereAdoptionIsEpochFencedAndCannotRewindANewerCurs
   EXPECT_NE(runtime.Snapshot().sphere, old_sphere);
   EXPECT_TRUE(runtime.Snapshot().sphere->constant_field);
   EXPECT_TRUE(runtime.Snapshot().sphere->contours.empty());
+}
+
+TEST(InspectorRuntimeChain, PhysicalMembersShareWeightedRasterButKeepTheirOwnFiberCursorAndSphere) {
+  gui::AnalyzeRuntime runtime;
+  auto input = fixture::InspectorPrism();
+  input.faces = { 4, 1 };
+  input.law.latitude = input.law.roll = { 2, 0, 2 };
+  input.ensemble.zenith = { 2, 90, 2 };
+  input.ensemble.roll = { 2, 0, 2 };
+  input.wavelength_indices.clear();
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_EQ(runtime.Model().Curves().members.size(), 1u);
+  const auto literal_source = runtime.Model().Curves().members[0].source;
+  input.symmetry = 6;
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_EQ(runtime.Model().Curves().members.size(), 2u);
+  EXPECT_NE(runtime.Model().Curves().members[0].source, literal_source);
+  EXPECT_EQ(runtime.Model().Curves().members[1].faces, (std::vector<int>{ 4, 2 }));
+  EXPECT_EQ(runtime.Model().Curves().members[1].multiplicity, 2);
+  int side_curve = -1;
+  for (int i = 0; i < static_cast<int>(runtime.Model().Curves().curves.size()); ++i) {
+    const auto& curve = runtime.Model().Curves().curves[i];
+    if (curve.member_index == 1 && curve.nodes.size() > 2) {
+      side_curve = i;
+      break;
+    }
+  }
+  ASSERT_GE(side_curve, 0);
+  const auto& curve = runtime.Model().Curves().curves[side_curve];
+  const auto& seed = curve.nodes[curve.nodes.size() / 2];
+  auto point = fixture::InspectorCommand(Kind::kSkyPoint);
+  point.vector = { seed.sky[0], seed.sky[1], seed.sky[2] };
+  runtime.Apply(point);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_EQ(runtime.Snapshot().point.traces.members.size(), 2u);
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  EXPECT_EQ(runtime.Snapshot().active_member, 1);
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kFiber);
+  const auto selected = *runtime.Model().Selection().arc;
+  EXPECT_EQ(runtime.Model().Curves().members[runtime.Model().Curves().curves[selected.curve].member_index].faces,
+            (std::vector<int>{ 4, 2 }));
+  ASSERT_TRUE(runtime.Snapshot().selected.expansion);
+  ASSERT_TRUE(runtime.Snapshot().selected.profile);
+  ASSERT_TRUE(runtime.Snapshot().sphere);
+  const auto side_sphere = runtime.Snapshot().sphere;
+  EXPECT_EQ(runtime.Snapshot().spheres.at({ 4, 2 }), side_sphere);
+  ASSERT_FALSE(side_sphere->boundary_pieces.empty());
+  for (const auto& piece : side_sphere->boundary_pieces) {
+    for (const auto& u : piece.points) {
+      EXPECT_GT(u[2], 0);  // Exit basal 2 requires downward internal propagation, hence positive body source z.
+    }
+  }
+  runtime.Apply(fixture::InspectorCommand(Kind::kMember, 0));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Snapshot().active_member, 0);
+  ASSERT_TRUE(runtime.Snapshot().sphere);
+  EXPECT_NE(runtime.Snapshot().sphere, side_sphere);
+  for (const auto& piece : runtime.Snapshot().sphere->boundary_pieces) {
+    for (const auto& u : piece.points) {
+      EXPECT_LT(u[2], 0);  // Basal 1 is the opposite body hemisphere, not merely a different cached pointer.
+    }
+  }
+  runtime.Apply(fixture::InspectorCommand(Kind::kMember, 1));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Snapshot().sphere, side_sphere);  // Per-literal reuse, no U_P relabeling.
+  const auto focused = *runtime.Model().Selection().arc;
+  runtime.SetBandSumEnabled(true);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, focused.curve);
+  const auto map = runtime.Snapshot().raster.map.View();
+  ASSERT_TRUE(map);
+  ASSERT_FALSE(map->pinned);
+  ASSERT_FALSE(map->truncated);
+  EXPECT_EQ(map->completed_samples, 16384);
+  LUMICE_AnalyzeDensity* raw_density = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&input.law, &raw_density), LUMICE_OK);
+  vm::Density density(raw_density);
+  std::vector<double> expected(map->pixel_count, 0);
+  for (const auto& member : runtime.Model().Curves().members) {
+    if (member.fiber_info) {
+      continue;
+    }
+    LUMICE_AnalyzePath* raw = nullptr;
+    if (LUMICE_AnalyzePathCreate(&input.shape, member.faces.data(), static_cast<int>(member.faces.size()),
+                                 input.refractive_index, &raw) != LUMICE_OK) {
+      ADD_FAILURE() << "Literal oracle path failed";
+      return;
+    }
+    vm::Path path(raw);
+    vm::SkyBrightnessMap literal;
+    if (literal.Query(path.get(), density.get(), input.sun, 8192, gui::InspectorSkyPixels()) != LUMICE_OK ||
+        !literal.View() || literal.View()->pixel_count != map->pixel_count) {
+      ADD_FAILURE() << "Literal oracle raster unavailable";
+      return;
+    }
+    for (int pixel = 0; pixel < map->pixel_count; ++pixel) {
+      expected[pixel] += member.multiplicity * literal.View()->brightness[pixel];
+    }
+  }
+  for (int pixel = 0; pixel < map->pixel_count; ++pixel) {
+    if (std::isnan(expected[pixel])) {
+      EXPECT_TRUE(std::isnan(map->brightness[pixel]));  // Unavailable in either member stays unavailable.
+    } else {
+      EXPECT_DOUBLE_EQ(map->brightness[pixel], expected[pixel]);
+    }
+  }
+  EXPECT_EQ(runtime.Model().Curves().members.size(), 4u);  // Two base + two Fiber sources, not truncated.
 }
 
 TEST(InspectorRuntimeChain, RasterGridHasUnitDirectionsAndFullSkyArea) {

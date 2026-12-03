@@ -82,6 +82,14 @@ inline void ReserveCanvas(comp::CanvasRect rect) {
   ImGui::SetCursorScreenPos(rect.min);
   ImGui::Dummy(ImVec2(Width(rect), Height(rect)));
 }
+inline const std::vector<int>& ActiveMemberFaces(const InspectorFrame& frame) {
+  const auto& members = frame.model.Curves().members;
+  const int index = frame.data.active_member;
+  return index >= 0 && index < static_cast<int>(members.size()) ? members[index].faces : frame.input.faces;
+}
+inline bool ActiveMemberCurve(const InspectorFrame& frame, const presenter::Curve& curve) {
+  return frame.model.Curves().members[curve.member_index].faces == ActiveMemberFaces(frame);
+}
 inline bool CurrentDetails(const InspectorFrame& frame) {
   const auto selection = frame.model.Selection().arc;
   const auto details = frame.data.detail_selection;

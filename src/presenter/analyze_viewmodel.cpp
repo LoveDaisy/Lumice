@@ -1,9 +1,11 @@
 #include "presenter/analyze_viewmodel.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <utility>
@@ -216,6 +218,35 @@ LUMICE_ErrorCode ExpandPhysicalMembers(const LUMICE_CrystalParam& crystal, const
   return LUMICE_OK;
 }
 
+LUMICE_ErrorCode ExpandSkyDistinctMembers(const LUMICE_CrystalParam& crystal, const std::vector<int>& faces,
+                                          int symmetry, std::vector<SkyDistinctMember>& members) {
+  std::vector<std::vector<int>> raw;
+  const auto error = ExpandPhysicalMembers(crystal, faces, symmetry, raw);
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  std::vector<int> flattened;
+  for (const auto& word : raw) {
+    flattened.insert(flattened.end(), word.begin(), word.end());
+  }
+  std::vector<int> representatives(raw.size());
+  const auto group_error = LUMICE_GroupRaypathSkyMembers(&crystal, flattened.data(), static_cast<int>(faces.size()),
+                                                         static_cast<int>(raw.size()), representatives.data());
+  if (group_error != LUMICE_OK) {
+    return group_error;
+  }
+  std::map<std::vector<int>, int> counts;
+  for (int index : representatives) {
+    ++counts[raw[index]];
+  }
+  std::vector<SkyDistinctMember> next;
+  for (const auto& entry : counts) {
+    next.push_back({ entry.first, entry.second });
+  }
+  members = std::move(next);
+  return LUMICE_OK;
+}
+
 Curve AssembleCurve(const LUMICE_AnalyzeCurve& source, int member_index, int source_curve) {
   Curve curve;
   curve.member_index = member_index;
@@ -250,6 +281,7 @@ LUMICE_ErrorCode SkyBrightnessMap::Query(const LUMICE_AnalyzePath* path, const L
                                          const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
                                          const LUMICE_AnalyzeControl* control) {
   source_.reset();
+  aggregate_.reset();
   if (pixels.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
     return LUMICE_ERR_INVALID_VALUE;
   }
@@ -262,7 +294,81 @@ LUMICE_ErrorCode SkyBrightnessMap::Query(const LUMICE_AnalyzePath* path, const L
   return err;
 }
 
+LUMICE_ErrorCode SkyBrightnessMap::QueryClass(const LUMICE_AnalyzeCrystal& shape,
+                                              const std::vector<MemberTrace>& members, double refractive_index,
+                                              const LUMICE_AnalyzeDensity* density, const std::array<double, 3>& sun,
+                                              int samples, const std::vector<LUMICE_AnalyzeSkyPixel>& pixels,
+                                              const LUMICE_AnalyzeControl* control) {
+  source_.reset();
+  aggregate_.reset();
+  if (members.empty() || members.size() > LUMICE_MAX_RAYPATH_CLASS_MEMBERS || pixels.empty() || samples <= 0 ||
+      pixels.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  auto next = std::make_shared<Aggregate>();
+  auto& sum = next->view;
+  sum.rank_zero = sum.mass_converged = 1;
+  sum.point_mass_pixel = -1;
+  next->brightness.assign(pixels.size(), 0);
+  for (const auto& member : members) {
+    if (member.faces.empty() || member.faces.size() > LUMICE_ANALYZE_MAX_FACES || member.multiplicity < 1) {
+      return LUMICE_ERR_INVALID_VALUE;
+    }
+    LUMICE_AnalyzePath* raw_path = nullptr;
+    auto error = LUMICE_AnalyzePathCreate(&shape, member.faces.data(), static_cast<int>(member.faces.size()),
+                                          refractive_index, &raw_path);
+    Path path(raw_path);
+    if (error != LUMICE_OK) {
+      return error;
+    }
+    SkyBrightnessMap literal;
+    // A fixed class budget prevents a 24-member request multiplying UI latency.
+    const int member_samples = std::max(1, samples / static_cast<int>(members.size()));
+    error = literal.Query(path.get(), density, sun, member_samples, pixels, control);
+    if (error != LUMICE_OK) {
+      return error;
+    }
+    const auto view = literal.View();
+    if (!view) {
+      return LUMICE_ERR_INVALID_VALUE;
+    }
+    sum.completed_samples += view->completed_samples;
+    sum.pinned |= view->pinned;
+    sum.truncated |= view->truncated;
+    sum.rank_zero &= view->rank_zero;
+    sum.mass_converged &= view->mass_converged;
+    sum.density_flags |= view->density_flags;
+    sum.mass += member.multiplicity * view->mass;
+    sum.mass_error += member.multiplicity * view->mass_error;
+    if (view->rank_zero) {
+      sum.point_mass_pixel = view->point_mass_pixel;
+    }
+    if (view->pixel_count == static_cast<int>(pixels.size()) && view->brightness) {
+      for (size_t i = 0; i < pixels.size(); ++i) {
+        next->brightness[i] += member.multiplicity * view->brightness[i];
+      }
+    } else if (!view->pinned && !view->truncated) {
+      sum.truncated = 1;  // never publish a partial class as a complete raster
+    }
+  }
+  if (!sum.rank_zero) {
+    sum.point_mass_pixel = -1;
+  }
+  if (sum.pinned || sum.truncated) {
+    next->brightness.clear();
+    sum.mass = sum.mass_error = std::numeric_limits<double>::quiet_NaN();
+    sum.mass_converged = 0;
+  }
+  sum.pixel_count = static_cast<int>(next->brightness.size());
+  sum.brightness = next->brightness.empty() ? nullptr : next->brightness.data();
+  aggregate_ = std::move(next);
+  return LUMICE_OK;
+}
+
 std::optional<LUMICE_AnalyzeBandMap> SkyBrightnessMap::View() const {
+  if (aggregate_) {
+    return aggregate_->view;
+  }
   LUMICE_AnalyzeBandMap map{};
   if (LUMICE_AnalyzeGetBandMap(source_.get(), &map) != LUMICE_OK) {
     return std::nullopt;
@@ -323,14 +429,15 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
   if (error != LUMICE_OK) {
     return error;
   }
-  std::vector<std::vector<int>> members;
-  error = ExpandPhysicalMembers(ensemble, faces, symmetry, members);
+  std::vector<SkyDistinctMember> members;
+  error = ExpandSkyDistinctMembers(ensemble, faces, symmetry, members);
   if (error != LUMICE_OK) {
     return error;
   }
   next.point_query_required = next.dimension == 3;
   // Dim=0 is a pose, not a 1D curve. Caller can EvaluateU/ExpandNode that pose.
-  for (const auto& word : members) {
+  for (const auto& member : members) {
+    const auto& word = member.faces;
     LUMICE_AnalyzePath* raw_path = nullptr;
     error = LUMICE_AnalyzePathCreate(&shape, word.data(), static_cast<int>(word.size()), refractive_index, &raw_path);
     Path path(raw_path);
@@ -338,7 +445,7 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
       return error;
     }
     if (next.dimension == 0 || next.dimension == 3) {
-      next.members.push_back({ word, {} });
+      next.members.push_back({ word, {}, {}, {}, member.multiplicity });
       continue;
     }
     LUMICE_AnalyzeResult* raw_trace = nullptr;
@@ -354,6 +461,7 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
     if (error != LUMICE_OK) {
       return error;
     }
+    next.members.back().multiplicity = member.multiplicity;
     if (next.stop_requested) {
       break;
     }
@@ -564,6 +672,7 @@ LUMICE_ErrorCode AnalyzeViewModel::LinkSelectedFiber(const LUMICE_AnalyzeCrystal
   next.dimension = 3;
   const auto append_error = AppendTrace(result, word, next, true);
   if (append_error == LUMICE_OK) {
+    next.members.back().multiplicity = curves_.members[curve.member_index].multiplicity;
     out = std::move(next);
   }
   return append_error;

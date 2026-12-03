@@ -403,7 +403,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto& vp = gui::g_panorama_vp;
       const auto view = gui::PreviewAnnotationView(gui::g_state, vp.vp_w, vp.vp_h);
       auto project = [&](const double* sky) {
-        const float direction[]{ static_cast<float>(sky[0]), static_cast<float>(sky[1]), static_cast<float>(sky[2]) };
+        const float direction[]{ -static_cast<float>(sky[0]), -static_cast<float>(sky[1]),
+                                 -static_cast<float>(sky[2]) };
         float x = 0, y = 0;
         int valid = 0;
         LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
@@ -490,13 +491,30 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         }
       }
       IM_CHECK(empty);
+      float picked_propagation[3];
+      int picked_valid = 0;
+      IM_CHECK_EQ(LUMICE_UnprojectPixel(&view, static_cast<int>((empty->x - canvas.Min.x) * vp.dpi_scale_x),
+                                        static_cast<int>((empty->y - canvas.Min.y) * vp.dpi_scale_y),
+                                        picked_propagation, &picked_valid),
+                  LUMICE_OK);
+      IM_CHECK(picked_valid);
       ctx->MouseMoveToPos(*empty);
       ctx->MouseClick(0);
       ctx->Yield(2);
-      IM_CHECK(!runtime.Model().Selection().arc);
       IM_CHECK(runtime.Model().Selection().sky);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.Model().Selection().sky);
+      if (const auto cursor = runtime.Model().Selection().arc) {
+        IM_CHECK(runtime.Model().Curves().curves[cursor->curve].layer == pres::CurveLayer::kFiber);
+      }
+      IM_CHECK(
+          std::all_of(runtime.Model().Curves().members.begin(), runtime.Model().Curves().members.end(),
+                      [](const auto& member) { return !member.fiber_info || !member.fiber_info->hot_seed_admitted; }));
       const auto fiber_sky = runtime.Model().Selection().sky;
+      // Inspector Fiber targets use positions, unlike the unproject/ROI propagation.
+      const double pick_dot = (*fiber_sky)[0] * picked_propagation[0] + (*fiber_sky)[1] * picked_propagation[1] +
+                              (*fiber_sky)[2] * picked_propagation[2];
+      IM_CHECK(pick_dot < -0.99999);
       gui::g_state.analysis.list.SetRegion(pres::AnalysisRegion::kPoint);
       gui::g_state.analysis.list.SetConeCenter({ 1, 0, 0 }, true);
       ctx->Yield(2);
@@ -723,9 +741,18 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
       ctx->Yield(2);
       const auto held = gui::g_state.analysis.list.Payload();
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      ctx->Yield(2);
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK_EQ(runtime.Input().symmetry, 7);
+      const auto selected = gui::g_state.analysis.list.Selection();
+      const auto revision = runtime.Revision();
       ctx->ItemClick("P");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.analysis.list.Parameters().symmetry, 6);
+      IM_CHECK(gui::g_state.analysis.list.Selection() == selected);
+      IM_CHECK(runtime.Revision() > revision);
+      IM_CHECK_EQ(runtime.Input().symmetry, 6);
       IM_CHECK(gui::g_state.analysis.list.Payload() == held);
       IM_CHECK_EQ(gui::g_state.analysis.list.Payload()->entries_symmetry, 7);
       const auto text = RenderedText(ctx);
@@ -734,9 +761,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick("B");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.analysis.list.Parameters().symmetry, 4);
+      IM_CHECK_EQ(runtime.Input().symmetry, 4);
       ctx->ItemClick("D");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.analysis.list.Parameters().symmetry, 0);
+      IM_CHECK_EQ(runtime.Input().symmetry, 0);
       IM_CHECK(gui::g_state.analysis.list.Payload() == held);
       IM_CHECK(!gui::g_state.analysis.started);
     };
@@ -837,7 +866,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.Input().faces == std::vector<int>({ 3, 5 }));
       IM_CHECK(std::abs(runtime.Input().shape.height - 0.35) < 1e-6);
       IM_CHECK_EQ(runtime.Input().law.latitude.center, 90);
-      IM_CHECK(std::abs(runtime.Input().sun[2] + std::sin(20.0 * 3.141592653589793 / 180)) < 1e-6);
+      IM_CHECK(std::abs(runtime.Input().sun[2] - std::sin(20.0 * 3.141592653589793 / 180)) < 1e-6);
       IM_CHECK_EQ(runtime.Revision(), selected_revision);
       const auto opened = runtime.Revision();
       ctx->SetRef(kList);

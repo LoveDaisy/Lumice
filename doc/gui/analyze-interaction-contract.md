@@ -59,9 +59,11 @@ windows. Its runtime owns analytical queries and adoption; it does not own the
 scene document or MC list. The [Inspector module contract](path-inspector.md)
 owns detailed runtime, measure and display-lifetime rules.
 
-- The host passes a literal path and its frozen input identity to the runtime.
-  Class grouping in the MC list is not a claim that the Inspector computes a
-  class sum. Replacing the document/path invalidates the previous intent.
+- The host passes a literal path, full captured ensemble, requested physical P/B/D
+  bits and frozen input identity to the runtime. The Inspector traces sky-distinct
+  representatives and sums their physical brightness with conserving multiplicity;
+  only proven proper shape/pose symmetries justify deduplication. Replacing the
+  document/path/symmetry invalidates the previous intent.
 - One result-bound arc/sky cursor drives all views. Arc selection keeps the real
   native member and node; an independent sky selection does not invent a seed.
 - Sky Map lives solely on the workspace main picture. The Inspector retains
