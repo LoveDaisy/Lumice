@@ -147,6 +147,24 @@ it was thinking of and false of the C struct beside it.
 
 </details>
 
+## [4.7.8] - 2026-12-03
+
+### ⚠️ Breaking Changes
+
+- **Newly saved `.lmc` documents require this version or newer** (#679). Saves now use binary format 7 instead of 6 so older builds reject grouped filter rows rather than silently dropping their predicates. This version still opens older documents. Upgrade every installation that needs to open new saves; keep an older-format original if you must continue using an earlier build.
+
+### GUI
+
+- **Added: the filter editor expands equivalent raypaths into explicit, editable OR rows** (#679). The **Equivalent** button on a path row opens selectable basal-reflection rearrangements and whole-path reversals, skips paths already present in the filter, and inserts the chosen variants below the source while copying its other AND factors. New rows form collapsible groups without changing matching or export semantics. Expansion stops at 64 variants and refuses insertion on overflow; reversal is disabled when unequal endpoints conflict with copied entry/exit constraints. Equivalent means the same halo location or shape, not equal energy; reversal assumes the usual uniform-azimuth/roll ensemble, not arbitrary orientation distributions.
+- **Added: the Edit Entry crystal thumbnail shows the orientation family's degrees of freedom** (#657). A large arrow shows azimuth rotation about world vertical; a smaller arrow shows spin about the crystal axis or swing about the Lowitz diagonal where applicable. Plate shares the azimuth circle, Parry has no small arrow, and the portrait follows the actual axis parameters rather than a stale preset label.
+- **Fixed: Edit Entry keeps its columns, preset chips and button labels readable at enlarged UI scales** (#656). Expanded columns now scale with the window instead of leaving excess right-side whitespace, Compact chip spacing fits the available width so Custom is not clipped, and small-button text retains its descenders.
+- **Fixed: View Reset clears the Look At target as well as its Lock** (#676). Resetting after Zenith or another target restores the current lens's default FOV, azimuth, elevation and roll without retaining follow intent. The target menu now offers **None**, which clears the target without moving the camera; Lock stays disabled until a target is selected.
+- **Fixed: right-drag cannot secretly change roll under Globe** (#650). The gesture now obeys the Roll slider's disabled state, including full-sky lenses, so switching back to a roll-using lens no longer reveals a stored rotation made while Globe appeared flat. Globe's left-drag orbit and zoom are unchanged.
+
+### Engine C API
+
+- **Added: `LUMICE_API_VERSION` 458 → 459 — `LUMICE_ExpandEquivalentRaypathText`** (#679). The editor capability exposes explicit basal-reflection rearrangements and whole-path reversals as deterministic JSON categories, with a shared 64-member limit and an explicit overflow flag rather than a silently complete-looking prefix. Expansion is independent of P/B/D matching and does not filter feasibility or energy. Existing symbols and struct layouts are unchanged.
+
 ## [4.7.7] - 2026-11-24
 
 ### GUI
