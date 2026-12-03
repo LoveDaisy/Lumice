@@ -777,6 +777,7 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
   EXPECT_FALSE(result.coverage.budget_truncated);
   size_t interior_triples = 0;
   double max_turn = 0.0;
+  double max_u_velocity_change = 0.0;
   double max_fiber_bend = 0.0;
   double area_variation = 0.0;
   double area_roughness = 0.0;
@@ -786,7 +787,6 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
       if (!segment.corridor_open) {
         continue;
       }
-      double prev_area_slope = 0.0;
       for (int j = segment.start_idx + 1; j < segment.end_idx; ++j) {
         const auto& a = curve.nodes[static_cast<size_t>(j - 1)];
         const auto& b = curve.nodes[static_cast<size_t>(j)];
@@ -801,9 +801,18 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
           du0[k] = b.u[k] - a.u[k];
           du1[k] = c.u[k] - b.u[k];
         }
-        if (so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
+        // The symmetric section has a genuine stationary u at azimuth pi. Its tangent
+        // reverses there; a turning-angle test is meaningful only away from that zero.
+        const double to_apex = AngleDiffDeg(180.0, a.param[0] * kRadToDeg) * kDegToRad;
+        const bool crosses_apex = to_apex * dt0 >= 0.0 && std::fabs(to_apex) <= std::fabs(dt0 + dt1);
+        if (!crosses_apex && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
           max_turn = std::max(max_turn, so3::AngleBetween(du0, du1));
         }
+        double velocity_change[3];
+        for (int k = 0; k < 3; ++k) {
+          velocity_change[k] = du1[k] / dt1 - du0[k] / dt0;
+        }
+        max_u_velocity_change = std::max(max_u_velocity_change, so3::Norm3(velocity_change));
         const double df0 = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
         const double df1 = AngleDiffDeg(c.param[2] * kRadToDeg, b.param[2] * kRadToDeg) * kDegToRad;
         max_fiber_bend = std::max(max_fiber_bend, std::fabs(std::atan(df1 / dt1) - std::atan(df0 / dt0)));
@@ -817,18 +826,42 @@ TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
         const double slope1 = (ac - ab) / std::fabs(dt1);
         area_variation += std::fabs(ac - ab);
         area_roughness += std::fabs(slope1 - slope0) * std::min(std::fabs(dt0), std::fabs(dt1));
-        prev_area_slope = slope1;
         ++interior_triples;
       }
-      (void)prev_area_slope;
     }
   }
   EXPECT_GT(interior_triples, 50u);
   EXPECT_LT(max_turn, 0.5);
+  EXPECT_LT(max_u_velocity_change, 0.35);
   EXPECT_LT(max_fiber_bend, 0.3);
-  EXPECT_LT(area_roughness, 0.2 * area_variation);
-  printf("SECTION triples=%zu turn=%g bend=%g rough=%g variation=%g curves=%zu\n", interior_triples, max_turn,
-         max_fiber_bend, area_roughness, area_variation, result.curves.size());
+  // Compare normalized second differences, so shorter adaptive steps cannot mask jitter.
+  EXPECT_GT(area_variation, 0.1);
+  EXPECT_LT(area_roughness, 0.15 * area_variation);
+
+  // Independent path-chain sampling guards the full sky image, including optically valid
+  // poses whose finite corridor is closed. Smoothing must not discard those arc tails.
+  const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+  int covered_poses = 0;
+  for (int ai = 0; ai < 72; ++ai) {
+    for (int ri = 0; ri < 36; ++ri) {
+      double pose[9];
+      EulerPoseDeg(5.0 * ai + 2.0, 90.0, 10.0 * ri + 5.0, pose);
+      double outgoing[3];
+      if (!TracePathChain<double>(f.normals, slots, 3, 1.31, incident, pose, outgoing, nullptr, nullptr)) {
+        continue;
+      }
+      const double sky[3] = { -outgoing[0], -outgoing[1], -outgoing[2] };
+      double closest = kPi;
+      for (const auto& curve : result.curves) {
+        for (const auto& node : curve.nodes) {
+          closest = std::min(closest, so3::AngleBetween(sky, node.sky));
+        }
+      }
+      EXPECT_LT(closest, 3.0 * kDegToRad) << "az=" << 5 * ai + 2 << " roll=" << 10 * ri + 5;
+      ++covered_poses;
+    }
+  }
+  EXPECT_GT(covered_poses, 100);
 }
 
 // 6. Internal TIR Onset & Finite Corridor Cutoff without Prematurely Terminating Continuation

@@ -127,81 +127,147 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
                             corridor, eval_corridor);
   };
 
+  double section_reference = 0.0;
+  auto interval_center = [&](double lo, double hi) {
+    const double mid = 0.5 * (lo + hi);
+    if (!fax.periodic || hi - lo <= 0.5 * f_span) {
+      return mid;
+    }
+    // A circle has no distinguished midpoint. Fade to a branch-fixed reference as the last
+    // wall disappears, instead of jumping to/from the antipode of a newly appearing wall.
+    const double ref = std::clamp(mid + DeltaAxis(section_reference, mid, fax), lo, hi);
+    const double weight = std::clamp(2.0 * (1.0 - (hi - lo) / f_span), 0.0, 1.0);
+    return ref + weight * (mid - ref);
+  };
+
   auto find_local_fiber = [&](double t_curr, double f_curr, double t_next, double* f_next_out, Eval1D* e_next_out,
                               int* fail_idx_out) -> bool {
-    const Eval1D e0 = eval_at(t_next, f_curr, track_corridor);
-    *fail_idx_out = e0.margin.failing_index;
-    if (e0.valid && e0.margin.min_effective_margin >= 0.02 && (!track_corridor || e0.corridor_open)) {
-      *f_next_out = f_curr;
-      *e_next_out = e0;
-      return true;
-    }
-
-    const double max_slide = std::min(0.2 * f_span, std::max(0.03, 3.0 * std::fabs(t_next - t_curr)));
-    constexpr int kProbesPerSide = 10;
-    const double df_probe = max_slide / static_cast<double>(kProbesPerSide);
-
-    bool have_best = e0.valid;
-    double best_f = f_curr;
-    Eval1D best_e = e0;
-    double best_score = e0.valid ? e0.margin.min_effective_margin : -1e9;
-    bool best_open = e0.valid && e0.corridor_open;
-
-    for (int side : { -1, +1 }) {
-      bool found_valid_on_side = e0.valid;
-      for (int k = 1; k <= kProbesPerSide; k++) {
-        const double f_cand = f_curr + static_cast<double>(side * k) * df_probe;
-        if (!fax.periodic && (f_cand < fax.min_val || f_cand > fax.max_val)) {
-          break;
+    Eval1D anchor = eval_at(t_next, f_curr, false);
+    *fail_idx_out = anchor.margin.failing_index;
+    double f_anchor = f_curr;
+    if (!anchor.valid) {
+      // Recover a moving component, not a representative on a discrete probe grid. The step
+      // controller retries at smaller dt if the old section no longer reaches this component.
+      const double radius = std::min(0.2 * f_span, std::max(0.03, 3.0 * std::fabs(t_next - t_curr)));
+      const double lo = fax.periodic ? f_curr - radius : std::max(fax.min_val, f_curr - radius);
+      const double hi = fax.periodic ? f_curr + radius : std::min(fax.max_val, f_curr + radius);
+      auto probe = [&](double fx, double* score) {
+        if (CheckStop(stop)) {
+          return ProbeStatus::kAbort;
         }
-        const Eval1D ec = eval_at(t_next, f_cand, track_corridor);
-        if (!ec.valid) {
-          if (found_valid_on_side) {
-            break;
-          }
-          continue;
-        }
-        if (!e0.valid && !eval_at(0.5 * (t_curr + t_next), 0.5 * (f_curr + f_cand), false).valid) {
-          continue;
-        }
-        found_valid_on_side = true;
-        const bool better = !have_best || (track_corridor && ec.corridor_open != best_open ?
-                                               ec.corridor_open :
-                                               ec.margin.min_effective_margin > best_score);
-        if (better) {
-          have_best = true;
-          best_f = f_cand;
-          best_e = ec;
-          best_score = ec.margin.min_effective_margin;
-          best_open = ec.corridor_open;
-        }
+        *score = eval_at(t_next, fx, false).margin.min_effective_margin;
+        return ProbeStatus::kValue;
+      };
+      GoldenSectionProbe(lo, hi, true, params.bisection_iters, probe, &f_anchor);
+      anchor = eval_at(t_next, f_anchor, false);
+      if (!anchor.valid || !eval_at(0.5 * (t_curr + t_next), 0.5 * (f_curr + f_anchor), false).valid) {
+        return false;
       }
     }
-    if (!have_best) {
+
+    // Bracket the connected optical component in an unwrapped fiber coordinate, then bisect
+    // its walls. Bracketing resolution never quantizes the selected representative.
+    const double df = f_span / 64.0;
+    auto wall = [&](int side) {
+      double inside = f_anchor;
+      double margin = anchor.margin.min_effective_margin;
+      const double limit = fax.periodic ? f_anchor + side * f_span : (side < 0 ? fax.min_val : fax.max_val);
+      while (side * (limit - inside) > 1e-12 && !CheckStop(stop)) {
+        const double outside = inside + side * std::min(df, std::fabs(limit - inside));
+        const Eval1D e = eval_at(t_next, outside, false);
+        auto fiber_eval = [&](double u, bool corr) { return eval_at(t_next, inside + u * (outside - inside), corr); };
+        double u_invalid = 1.0;
+        const bool gap = FindInteriorOpticalTransition1D(fiber_eval, 0.0, margin, 1.0, e.margin.min_effective_margin,
+                                                         margin_lip * df,
+                                                         /*seek_valid=*/false, &u_invalid);
+        if (!e.valid || gap) {
+          double u_wall = 0.0;
+          int fail = -1;
+          BisectOpticalBoundary1D(fiber_eval, 0.0, gap ? u_invalid : 1.0, params.bisection_iters, &u_wall, &fail);
+          return inside + u_wall * (outside - inside);
+        }
+        inside = outside;
+        margin = e.margin.min_effective_margin;
+      }
+      return inside;
+    };
+    double lo = wall(-1);
+    double hi = wall(+1);
+    if (CheckStop(stop)) {
       return false;
     }
-
-    if (best_score < 0.05) {
-      double lo = fax.periodic ? (best_f - df_probe) : std::max(fax.min_val, best_f - df_probe);
-      double hi = fax.periodic ? (best_f + df_probe) : std::min(fax.max_val, best_f + df_probe);
-      if (hi - lo > 1e-12) {
-        auto probe = [&](double fx, double* score_out) -> ProbeStatus {
-          *score_out = eval_at(t_next, fx, false).margin.min_effective_margin;
+    const bool full_circle = fax.periodic && hi - lo >= 2.0 * f_span - 1e-9;
+    if (full_circle) {
+      lo = f_anchor - 0.5 * f_span;
+      hi = f_anchor + 0.5 * f_span;
+    }
+    double selected = interval_center(lo, hi);
+    if (track_corridor) {
+      Eval1D open_anchor = eval_at(t_next, f_anchor, true);
+      double open_f = f_anchor;
+      if (!open_anchor.corridor_open) {
+        // The signed overlap peak remains meaningful after the whole corridor closes;
+        // its location is the limit of a shrinking open interval, unlike an optical midpoint.
+        auto probe = [&](double fx, double* score) {
+          if (CheckStop(stop)) {
+            return ProbeStatus::kAbort;
+          }
+          const Eval1D e = eval_at(t_next, fx, true);
+          *score = e.valid ? e.corridor_margin : -1e100;
           return ProbeStatus::kValue;
         };
-        double f_ref = best_f;
-        GoldenSectionProbe(lo, hi, /*maximize=*/true, 10, probe, &f_ref);
-        const Eval1D er = eval_at(t_next, f_ref, track_corridor);
-        const bool mid_ok = e0.valid || eval_at(0.5 * (t_curr + t_next), 0.5 * (f_curr + f_ref), false).valid;
-        if (er.valid && mid_ok && (!track_corridor || er.corridor_open || !best_open) &&
-            er.margin.min_effective_margin > best_score) {
-          best_f = f_ref;
-          best_e = er;
-        }
+        GoldenSectionProbe(lo, hi, true, params.bisection_iters, probe, &open_f);
+        open_anchor = eval_at(t_next, open_f, true);
+      }
+      selected = open_f;
+      if (open_anchor.valid && open_anchor.corridor_open) {
+        auto open_wall = [&](int side) {
+          double inside = open_f;
+          Eval1D inside_eval = open_anchor;
+          const double limit = side < 0 ? lo : hi;
+          while (side * (limit - inside) > 1e-12 && !CheckStop(stop)) {
+            double outside = inside + side * std::min(df, std::fabs(limit - inside));
+            const Eval1D e = eval_at(t_next, outside, true);
+            if (!e.valid || !e.corridor_open) {
+              for (int it = 0; it < params.bisection_iters && !CheckStop(stop); ++it) {
+                const double mid = 0.5 * (inside + outside);
+                const Eval1D em = eval_at(t_next, mid, true);
+                (em.valid && em.corridor_open ? inside : outside) = mid;
+              }
+              return inside;
+            }
+            if (e.valid && e.corridor_open) {
+              auto eval_corr = [&](double u, bool /*need_margin*/, bool* is_open, double* margin) {
+                if (CheckStop(stop)) {
+                  return false;
+                }
+                const Eval1D em = eval_at(t_next, inside + u * (outside - inside), true);
+                *is_open = em.corridor_open;
+                *margin = em.corridor_margin;
+                return em.valid;
+              };
+              double cuts[2]{};
+              if (FindStepCorridorCrossings(true, inside_eval.corridor_margin, true, e.corridor_margin,
+                                            std::fabs(outside - inside), params.bisection_iters, eval_corr, cuts) > 0) {
+                return inside + cuts[0] * (outside - inside);
+              }
+            }
+            inside = outside;
+            inside_eval = e;
+          }
+          return inside;
+        };
+        const double open_lo = open_wall(-1);
+        const double open_hi = open_wall(+1);
+        selected = interval_center(open_lo, open_hi);
       }
     }
-    *f_next_out = best_f;
-    *e_next_out = best_e;
+    const Eval1D chosen = eval_at(t_next, selected, track_corridor);
+    if (!chosen.valid || CheckStop(stop)) {
+      return false;
+    }
+    *f_next_out = selected;
+    *e_next_out = chosen;
     return true;
   };
 
@@ -303,6 +369,11 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         t_next = t_curr + sgn * step;
         ok = find_local_fiber(t_curr, f_curr, t_next, &f_next, &e_next, &fail_idx);
         shrunk = true;
+      }
+      if (CheckStop(stop)) {
+        half.stop_requested = true;
+        half.budget_truncated = true;
+        return half;
       }
       // Guard against float64 ULP stagnation when |t_curr| is large enough that t_curr + sgn*step == t_curr.
       if (sgn * (t_next - t_curr) <= 1e-13) {
@@ -435,6 +506,11 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
         Eval1D e_bnd = e_curr;
         int bnd_fail = fail_idx;
         for (int it = 0; it < params.bisection_iters; it++) {
+          if (CheckStop(stop)) {
+            half.stop_requested = true;
+            half.budget_truncated = true;
+            return half;
+          }
           const double t_m = 0.5 * (t_v + t_i);
           double f_m = f_v;
           Eval1D e_m;
@@ -480,32 +556,9 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       CopyNodeToEvent(half.nodes.back(), CurveEventKind::kDomainBoundary, vary_ax, &ev);
       half.events.push_back(ev);
     } else if (allow_closure) {
-      const double df_close = DeltaAxis(f_seed, f_curr, fax);
-      if (std::fabs(df_close) <= 1e-9) {
-        half.closed = true;
-      } else {
-        const int n_close = std::max(1, static_cast<int>(std::ceil(std::fabs(df_close) / 0.05)));
-        std::vector<Eval1D> close_evals;
-        close_evals.reserve(static_cast<size_t>(n_close));
-        for (int k = 1; k <= n_close; k++) {
-          const Eval1D ek = eval_at(t_seed, f_curr + df_close * static_cast<double>(k) / static_cast<double>(n_close),
-                                    track_corridor);
-          if (!ek.valid) {
-            close_evals.clear();
-            break;
-          }
-          close_evals.push_back(ek);
-        }
-        if (!close_evals.empty()) {
-          const double df_step = df_close / static_cast<double>(n_close);
-          for (const Eval1D& ek : close_evals) {
-            arclen += std::fabs(df_step);
-            push_nd(ek, 0.0, df_step, arclen, e_curr.corridor_open);
-            e_curr = ek;
-          }
-          half.closed = true;
-        }
-      }
+      // Returning to the canonical section closes the pose loop itself. Never hide a
+      // section mismatch by appending an artificial constant-sky traversal along the fiber.
+      half.closed = std::fabs(DeltaAxis(f_seed, f_curr, fax)) <= 1e-9;
     }
     return half;
   };
@@ -537,7 +590,7 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
     const double q0 = GridCoord(cs.i, grid_n, ctx.manifold.axes[ctx.ax0]);
     const double q1 = GridCoord(cs.j, grid_n, ctx.manifold.axes[ctx.ax1]);
     const double t_seed = (vary_ax == ctx.ax0) ? q0 : q1;
-    const double f_seed = (fiber_ax == ctx.ax0) ? q0 : q1;
+    double f_seed = (fiber_ax == ctx.ax0) ? q0 : q1;
     const Eval2DJet1& cell = grid[static_cast<size_t>(cs.i * grid_n + cs.j)];
     if (IsVaryCoordCoveredByCurves(t_seed, vary_ax, vax, out.curves) ||
         IsSkyCoveredByCurves(cell.sky, out.curves, 0.015)) {
@@ -548,6 +601,14 @@ CausticTraceResult TraceContinuousRank1AxisAligned(const Context2D& ctx, int var
       break;
     }
 
+    // Both halves must start on the same section, rather than relaxing independently from
+    // an arbitrary discovery-grid roll and leaving a kink at the stitch.
+    section_reference = f_seed;
+    Eval1D seed_eval;
+    int seed_fail = -1;
+    if (!find_local_fiber(t_seed, f_seed, t_seed, &f_seed, &seed_eval, &seed_fail)) {
+      continue;
+    }
     const HalfBranch2D forward = trace_half(t_seed, f_seed, +1, true);
     HalfBranch2D backward;
     if (!forward.closed && !forward.stop_requested) {
