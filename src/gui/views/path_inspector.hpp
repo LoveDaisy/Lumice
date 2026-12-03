@@ -21,8 +21,8 @@ struct InspectorFrame {
 // Pump/adopt before drawing; all edits apply after every borrowed view has returned.
 void DrawPathInspector(AnalyzeRuntime& runtime);
 void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& view, components::CanvasRect rect,
-                    float sx, float sy, components::PickRequest pick, InspectorEdits& edits);
-void DrawInspectorOverlayControls(const InspectorFrame& frame, InspectorEdits& edits);
+                    float sx, float sy, components::PickRequest pick, InspectorEdits& edits,
+                    bool show_arc_curves = true);
 void DrawInspectorSphere(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
 void DrawInspectorCrystal(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
 float InspectorProfileMinHeight();

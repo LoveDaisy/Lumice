@@ -385,12 +385,7 @@ inline ImVec2 MainVpPos(float x, float y) {
 // miscalibrated target cannot shrink the bar's rhythm below its own base — the gap the theme's
 // ItemSpacing.x already provides.
 void ToolbarGroupSeparator(float window_width) {
-  const ImGuiStyle& style = ImGui::GetStyle();
-  const float gap_px = UiPx(TopBarGroupGapPt(window_width / CurrentUiScale()));
-  const float spare = gap_px - (style.ItemSpacing.x * 2.0f + 1.0f);
-  ImGui::SameLine(0.0f, style.ItemSpacing.x + TopBarGroupGapLeftExtraPx(spare));
-  ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-  ImGui::SameLine(0.0f, style.ItemSpacing.x + TopBarGroupGapRightExtraPx(spare));
+  components::DrawToolbarSeparator(window_width);
 }
 
 // Both expressions hash to the same identity, including while SaveMenu is open during a resize.

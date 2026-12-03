@@ -164,7 +164,10 @@ struct Background {
 
 // Analyze-only display composition, explicitly opted into at each Render() call. Never carried
 // in PreviewParams: screenshot/full-sky exports copy those params and must remain MC-only.
-enum class AnalyzePictureMode { kMC = 0, kPath = 1, kBlend = 2 };
+struct AnalyzeCanvasLayers {
+  bool show_mc = true;
+  bool show_path_density = false;
+};
 inline constexpr float kPathRasterUnavailable = -1.0f;
 
 struct PreviewParams {
@@ -419,9 +422,8 @@ class PreviewRenderer {
   void ClearPathRaster();
 
   // Render preview into the given viewport region (in framebuffer pixels). Only Analyze's main
-  // picture opts into Path/Blend; the default keeps Render and every export on the MC path.
-  void Render(int vp_x, int vp_y, int vp_w, int vp_h, const PreviewParams& params,
-              AnalyzePictureMode path_mode = AnalyzePictureMode::kMC);
+  // picture opts into canvas layers; the default keeps Render and every export on the MC path.
+  void Render(int vp_x, int vp_y, int vp_w, int vp_h, const PreviewParams& params, AnalyzeCanvasLayers layers = {});
 
   bool HasTexture() const { return tex_width_ > 0 && tex_height_ > 0; }
   // What texture_ currently holds, i.e. which shader branch the next Render() takes. Read-only;

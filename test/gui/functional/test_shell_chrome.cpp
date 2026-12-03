@@ -37,8 +37,9 @@
 #include "gui/sim_state_rules.hpp"
 #include "gui/theme.hpp"           // UiPx — the rendered gap reads the rule through the one outlet
 #include "gui/toolbar_layout.hpp"  // TopBarGroupGapPt — the fit pin reads the rule's own function
-#include "gui/user_defaults.hpp"   // kFactoryUiScaleMultiplier — the scale leg restores through it
-#include "test_screenshot.hpp"     // SavePng / StripAlpha — the archived skeleton capture
+#include "gui/tooltip.hpp"
+#include "gui/user_defaults.hpp"  // kFactoryUiScaleMultiplier — the scale leg restores through it
+#include "test_screenshot.hpp"    // SavePng / StripAlpha — the archived skeleton capture
 // imgui_internal.h is normally an anti-pattern. Z-order has no public reading: it is the ORDER of
 // ImGuiContext::Windows, and the two rules relied on here (BringWindowToDisplayFront splices to the
 // back; a window created with NoBringToFrontOnFocus is pushed to the front, i.e. the bottom) are
@@ -294,6 +295,75 @@ int FindToolbarTextBoundary(ImGuiTestContext* ctx, float scale) {
 }  // namespace
 
 void RegisterShellChromeTests(ImGuiTestEngine* engine) {
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "shell_chrome", "analyze_discovery_toolbar_is_stable_and_fits");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedWindowBasis basis(ctx);
+      struct ScaleRestore {
+        ~ScaleRestore() { gui::SetUiScaleMultiplierImmediate(1.0f); }
+      } restore;
+      gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kAnalyze;
+      const char* whole_ref = "//##AnalyzePanorama/discovery_region/whole/###command";
+      const char* point_ref = "//##AnalyzePanorama/discovery_region/point/###command";
+      const char* options_ref = "//##AnalyzePanorama/###discovery_options";
+      const char* run_ref = "//##AnalyzePanorama/discovery_run/run/###command";
+      const char* layers_ref = "//##AnalyzePanorama/###canvas_layers";
+      const auto check = [&](float scale, int width, int height) {
+        gui::SetUiScaleMultiplierImmediate(scale);
+        ApplyWindowBasis(ctx, width, height);
+        ctx->Yield(3);
+        const auto whole = ctx->ItemInfo(whole_ref);
+        const auto point = ctx->ItemInfo(point_ref);
+        const auto options = ctx->ItemInfo(options_ref);
+        const auto run = ctx->ItemInfo(run_ref);
+        const auto layers = ctx->ItemInfo(layers_ref);
+        auto* canvas = ctx->GetWindowByRef("//##AnalyzePanorama");
+        IM_CHECK(canvas != nullptr);
+        IM_CHECK_FLOAT_NEAR(whole.RectFull.GetWidth(), point.RectFull.GetWidth(), 0.01f);
+        IM_CHECK_FLOAT_NEAR(whole.RectFull.Max.x, point.RectFull.Min.x, 0.01f);
+        IM_CHECK_FLOAT_NEAR(whole.RectFull.Min.y, layers.RectFull.Min.y, 0.01f);
+        IM_CHECK_FLOAT_NEAR(whole.RectFull.Min.y, run.RectFull.Min.y, 0.01f);
+        IM_CHECK_GE(whole.RectFull.Min.x, canvas->Pos.x);
+        IM_CHECK_LE(layers.RectFull.Max.x + gui::InfoIconAdvance(), canvas->Pos.x + canvas->Size.x);
+        const auto quick = ctx->ItemInfo("//##AnalyzePanorama/path_display/mc/###command", ImGuiTestOpFlags_NoError);
+        const float next_x = quick.ID ? quick.RectFull.Min.x : layers.RectFull.Min.x;
+        const float rule_x = FindTopBarRuleX(canvas, run.RectFull.Max.x, next_x, run.RectFull.GetHeight());
+        IM_CHECK_GT(rule_x, 0.0f);
+        IM_CHECK_GT(rule_x - run.RectFull.Max.x, next_x - rule_x - 1);
+        IM_CHECK_FLOAT_NEAR(next_x - run.RectFull.Max.x,
+                            gui::UiPx(gui::TopBarGroupGapPt((canvas->Size.x - gui::UiPx(12)) / scale)), 1.0f);
+        ctx->ItemClick(point_ref);
+        ctx->Yield(2);
+        IM_CHECK_EQ(ctx->ItemInfo(options_ref).RectFull.Min.x, options.RectFull.Min.x);
+        IM_CHECK_EQ(ctx->ItemInfo(run_ref).RectFull.Min.x, run.RectFull.Min.x);
+        IM_CHECK_EQ(ctx->ItemInfo(layers_ref).RectFull.Min.x, layers.RectFull.Min.x);
+        ctx->ItemClick(options_ref);
+        ctx->SetRef(ctx->GetWindowByRef("//##AnalyzePanorama"));
+        ctx->Yield(2);
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->ItemClick(whole_ref);
+        ctx->Yield(2);
+        IM_CHECK_EQ(ctx->ItemInfo(options_ref).RectFull.Min.x, options.RectFull.Min.x);
+        IM_CHECK_EQ(ctx->ItemInfo(run_ref).RectFull.Min.x, run.RectFull.Min.x);
+        IM_CHECK_EQ(ctx->ItemInfo(layers_ref).RectFull.Min.x, layers.RectFull.Min.x);
+        const std::string filename = "analyze_toolbar_" + std::to_string(width) + "_scale_" +
+                                     std::to_string(static_cast<int>(scale * 100)) + ".png";
+        ctx->SetRef("");  // The shared capture helper also reads the top bar's root-level items.
+        IM_CHECK(CaptureToolbarEvidence(ctx, filename.c_str()));
+      };
+      for (float scale : { 1.0f, 1.5f }) {
+        check(scale, static_cast<int>(1600 * scale), static_cast<int>(980 * scale));
+        if (ctx->IsError()) {
+          return;
+        }
+        check(scale, static_cast<int>(1024 * scale), static_cast<int>(640 * scale));
+        if (ctx->IsError()) {
+          return;
+        }
+      }
+    };
+  }
   // The discontinuity is the valuable sample: one pixel below/at the real text boundary,
   // then first and settled frames of each business-state change. No state sets the label tier.
   {

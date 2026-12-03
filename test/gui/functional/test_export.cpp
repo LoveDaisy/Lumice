@@ -474,6 +474,7 @@ double DriveRepeatAndComparePsnr(ImGuiTestContext* ctx, int preset_lens, bool wi
 struct PathRasterProbe {
   bool requested = false, done = false, upload_ok = false, mapping_ok = true;
   bool hatch_ok = false, blend_ok = false, pending_ok = false, export_unchanged = false;
+  bool both_off_ok = false, mc_only_ok = false;
 } g_path_raster_probe;
 
 void RunPathRasterProbe() {
@@ -515,8 +516,8 @@ void RunPathRasterProbe() {
   glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 65, 65);
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rbo);
   std::vector<unsigned char> pixels;
-  auto render = [&](gui::AnalyzePictureMode mode) {
-    renderer.Render(0, 0, 65, 65, params, mode);
+  auto render = [&](gui::AnalyzeCanvasLayers layers) {
+    renderer.Render(0, 0, 65, 65, params, layers);
     return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
            gui::ReadbackGlRegionToRgba(0, 0, 65, 65, pixels);
   };
@@ -529,24 +530,31 @@ void RunPathRasterProbe() {
     return std::abs(int(pixels[p]) - r) <= 1 && std::abs(int(pixels[p + 1]) - g) <= 1 &&
            std::abs(int(pixels[p + 2]) - b) <= 1;
   };
+  // Start with resident MC and density textures: disabling a layer must suppress
+  // its ink, not merely rely on an absent upload. Clear to a distinct color first
+  // so the both-off arm cannot pass by leaving the previous framebuffer untouched.
+  glClearColor(1.0f, 0.0f, 1.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  probe.both_off_ok = render({ false, false }) && rgb(32, 0, 0, 0) && rgb(38, 0, 0, 0);
+  probe.mc_only_ok = render({ true, false }) && rgb(32, 200, 200, 200) && pixels == before;
   for (int lens : { gui::kLensTypeLinear, gui::kLensTypeFisheyeEqualArea }) {
     params.view_proj.lens_type = lens;
     params.view_proj.azimuth = 45;
     params.view_proj.elevation = 30;
-    probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 255, 232, 140);
+    probe.mapping_ok &= render({ false, true }) && rgb(32, 255, 232, 140);
     params.view_proj.elevation = -30;  // Lower sky, same longitude: valid zero.
-    probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 23, 6, 31);
+    probe.mapping_ok &= render({ false, true }) && rgb(32, 23, 6, 31);
   }
   // Rectangular is world-fixed: sky longitude +45 / z=+0.5 is near (40,27),
   // above the horizon. The corresponding lower-sky cell at (40,37) is zero.
   params.view_proj.lens_type = gui::kLensTypeRectangular;
-  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(40, 255, 232, 140, 27) && rgb(40, 23, 6, 31, 37);
+  probe.mapping_ok &= render({ false, true }) && rgb(40, 255, 232, 140, 27) && rgb(40, 23, 6, 31, 37);
   params.view_proj.lens_type = gui::kLensTypeLinear;
   params.view_proj.elevation = 30;
   params.view_proj.azimuth = 225;  // Sky longitude -135: unavailable, unlike the valid-zero row.
-  probe.hatch_ok = render(gui::AnalyzePictureMode::kPath) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
+  probe.hatch_ok = render({ false, true }) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
   params.view_proj.azimuth = 135;  // Sky longitude +135: valid zero over a dim MC reference.
-  probe.blend_ok = render(gui::AnalyzePictureMode::kBlend) && rgb(32, 67, 55, 73);
+  probe.blend_ok = render({ true, true }) && rgb(32, 67, 55, 73);
   // At the zenith the four taps have equal weights. Three unavailable neighbours
   // must not dilute the one valid tap; then valid 0 and 1 must interpolate to 0.5.
   std::fill(raster.begin(), raster.end(), -1.0);
@@ -554,20 +562,20 @@ void RunPathRasterProbe() {
   raster[pole] = 4;
   renderer.SetPathRaster(raster, gui::InspectorRaster::kWidth, gui::InspectorRaster::kHeight);
   params.view_proj.elevation = 90;
-  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) && rgb(32, 255, 232, 140);
+  probe.mapping_ok &= render({ false, true }) && rgb(32, 255, 232, 140);
   raster[pole + 1] = 0;
   renderer.SetPathRaster(raster, gui::InspectorRaster::kWidth, gui::InspectorRaster::kHeight);
   const double level = std::log(51.0) / std::log(101.0), t = 3 * level - 2;
-  probe.mapping_ok &= render(gui::AnalyzePictureMode::kPath) &&
+  probe.mapping_ok &= render({ false, true }) &&
                       rgb(32, int(std::lround(255 * (0.95 + 0.05 * t))), int(std::lround(255 * (0.40 + 0.51 * t))),
                           int(std::lround(255 * (0.08 + 0.47 * t))));
   params.view_proj.elevation = 30;
   renderer.ClearPathRaster();
-  probe.pending_ok = render(gui::AnalyzePictureMode::kPath) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
-  probe.pending_ok &= render(gui::AnalyzePictureMode::kBlend) && rgb(32, 65, 65, 65) && rgb(38, 102, 102, 102);
+  probe.pending_ok = render({ false, true }) && rgb(32, 20, 20, 20) && rgb(38, 69, 69, 69);
+  probe.pending_ok &= render({ true, true }) && rgb(32, 65, 65, 65) && rgb(38, 102, 102, 102);
   // Reinstall ink and draw Path immediately before the default screenshot/export call.
   probe.upload_ok &= renderer.SetPathRaster({ 4 }, 1, 1);
-  render(gui::AnalyzePictureMode::kPath);
+  render({ false, true });
   params.view_proj.azimuth = 45;
   const auto after = gui::RenderExportToRgba(renderer, params, 65, 65);
   probe.export_unchanged = !before.empty() && before == after;
@@ -601,6 +609,8 @@ void RegisterExportPreviewTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(g_path_raster_probe.done);
       IM_CHECK(g_path_raster_probe.upload_ok);
+      IM_CHECK(g_path_raster_probe.both_off_ok);
+      IM_CHECK(g_path_raster_probe.mc_only_ok);
       IM_CHECK(g_path_raster_probe.mapping_ok);
       IM_CHECK(g_path_raster_probe.hatch_ok);
       IM_CHECK(g_path_raster_probe.blend_ok);

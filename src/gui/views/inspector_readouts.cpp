@@ -2,64 +2,6 @@
 
 namespace lumice::gui::views {
 namespace {
-void SkeletonControls(const InspectorFrame& frame, InspectorEdits& edits) {
-  ImGui::TextUnformatted("Reference skeleton (does not change the density)");
-  const auto skeleton = frame.model.EffectiveSkeleton().family;
-  const char* keys[]{ "random", "plate", "column", "parry", "lowitz" };
-  const comp::Command follow{ "follow",
-                              "Follow recommendation",
-                              nullptr,
-                              true,
-                              nullptr,
-                              comp::Command::Role::kChoice,
-                              !frame.model.HasSkeletonOverride() };
-  if (comp::DrawCommands("recommendation", { &follow, 1 })) {
-    edits.push_back(ModeEdit(InspectorEdit::Kind::kFollow, 0));
-  }
-  for (int row = 0; row < 2; ++row) {
-    comp::Command choices[3];
-    const int begin = row * 3, count = std::min(3, 5 - begin);
-    for (int j = 0; j < count; ++j) {
-      const auto family = static_cast<presenter::Skeleton>(begin + j);
-      choices[j] = { keys[begin + j],
-                     presenter::SkeletonName(family),
-                     nullptr,
-                     true,
-                     nullptr,
-                     comp::Command::Role::kChoice,
-                     frame.model.HasSkeletonOverride() && skeleton == family };
-    }
-    if (auto command = comp::DrawCommands(row == 0 ? "skeleton_first" : "skeleton_second",
-                                          { choices, static_cast<size_t>(count) })) {
-      for (int i = 0; i < 5; ++i) {
-        if (*command == keys[i]) {
-          edits.push_back(ModeEdit(InspectorEdit::Kind::kSkeleton, i));
-        }
-      }
-    }
-  }
-}
-void Layers(const InspectorFrame& frame, InspectorEdits& edits) {
-  const comp::Column columns[]{ { "layer", "Native curve layer" },
-                                { "graphics", "Visible", ImGuiTableColumnFlags_WidthFixed, 72 } };
-  const char* keys[]{ "family", "caustic", "collapsed", "fiber" };
-  const char* names[]{ "Family", "Caustic", "Collapsed", "Fiber" };
-  comp::DrawRecords("native_layers", { columns, 2 }, {}, [&](comp::RowCells& rows) {
-    for (int i = 0; i < 4; ++i) {
-      rows.Row(keys[i], [&](comp::RowCells& row) {
-        row.Text("layer", names[i]);
-        const auto state = frame.model.LayerVisible(static_cast<presenter::CurveLayer>(i)) ? comp::SwitchState::kOn :
-                                                                                             comp::SwitchState::kOff;
-        if (auto changed = comp::DrawLayerSwitches(row, "visible", { "graphics", state },
-                                                   { "absent", comp::SwitchState::kAbsent })) {
-          auto edit = ModeEdit(InspectorEdit::Kind::kLayer, i);
-          edit.enabled = changed->proposed;
-          edits.push_back(edit);
-        }
-      });
-    }
-  });
-}
 void Coverage(const presenter::Curve& curve) {
   const auto& c = curve.coverage;
   ImGui::TextWrapped("%s: seed grid %d; closed %d; truncated %d; unresolved %d; failed seeds %d.",
@@ -118,14 +60,6 @@ void OpticalDiagnostics(const presenter::OpticsSummary& optics) {
   }
 }
 }  // namespace
-
-void DrawInspectorOverlayControls(const InspectorFrame& frame, InspectorEdits& edits) {
-  SkeletonControls(frame, edits);
-  Layers(frame, edits);
-  Toggle("blur", "Blur", frame.display.blur, InspectorEdit::Kind::kBlur, edits);
-  ImGui::SameLine();
-  Toggle("chromatic", "Dispersion", frame.display.chromatic, InspectorEdit::Kind::kChromatic, edits);
-}
 
 void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
   const auto& curves = frame.model.Curves();

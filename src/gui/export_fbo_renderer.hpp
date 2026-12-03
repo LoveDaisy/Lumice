@@ -73,7 +73,7 @@ std::vector<unsigned char> RenderExportToRgba(PreviewRenderer& renderer, const P
 //     shader does not reach must keep the colour it had before this function existed.
 void RenderPreviewFrameAndBlit(PreviewRenderer& renderer, const PreviewParams& params, int dst_x, int dst_y, int dst_w,
                                int dst_h, const std::vector<CurveLabelSet>& curve_labels, float dpi_scale_x,
-                               float dpi_scale_y, AnalyzePictureMode path_mode = AnalyzePictureMode::kMC);
+                               float dpi_scale_y, AnalyzeCanvasLayers layers = {});
 
 // Run the shared tail of the frame loop — the stretch both the production app (src/gui/main.cpp)
 // and the gui_test harness (test/gui/test_gui_main.cpp) execute identically, from clearing the

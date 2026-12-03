@@ -160,8 +160,11 @@ struct PickRequest {
   bool admitted = false;  // stationary release from the canvas router
   ImVec2 position{};
 };
+struct CurveInkStyle {
+  ImU32 base = 0, selected = 0;  // zero retains the theme ink for existing consumers
+};
 std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events,
-                                    const CurveCursor& cursor, PickRequest pick);
+                                    const CurveCursor& cursor, PickRequest pick, CurveInkStyle style = {});
 
 struct Command {
   const char* key;
@@ -169,14 +172,16 @@ struct Command {
   const char* icon = nullptr;
   bool available = true;
   const char* reason = nullptr;
-  enum class Role { kAction, kChoice } role = Role::kAction;
+  enum class Role { kAction, kChoice, kToggle } role = Role::kAction;
   bool selected = false;
   const char* notice = nullptr;  // transient status of an available action/choice
 };
 struct CommandLayout {
   bool show_text = true;  // toolbar host supplies its existing strip sizing decision
   float slot_width = 0;   // already scaled; zero sizes to contents
+  enum class Tone { kDefault, kRun, kStop } tone = Tone::kDefault;
 };
+void DrawToolbarSeparator(float window_width);
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout = {});
 
 // Inspector composition primitives: values remain host-owned; all dimensions are window pixels.
@@ -187,8 +192,8 @@ void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, floa
 std::optional<ImVec2> CanvasHover();  // immediately after RouteCanvasInput; respects the submitted item clip
 std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors, bool vertical = false);
 void DrawPopupMenu(const char* id, const char* caption, const std::function<void()>& body, bool enabled = true,
-                   const char* disabled_reason = nullptr);
-std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers);
+                   const char* disabled_reason = nullptr, const char* notice = nullptr);
+std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers, const char* caption = "Overlays");
 void DrawValueTooltip(const std::string& text);
 
 }  // namespace components

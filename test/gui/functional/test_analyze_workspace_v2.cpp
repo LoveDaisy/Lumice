@@ -22,7 +22,7 @@
 #include "gui/semantic_colors.hpp"
 #include "gui/server_poller.hpp"
 #include "gui/theme.hpp"
-#include "gui/views/inspector_drawing.hpp"
+#include "gui/viz_palette.hpp"
 #include "imgui_internal.h"
 #include "include/lumice_engine.h"
 #include "include/lumice_render.h"
@@ -38,8 +38,28 @@ constexpr const char* kInspect = "analysis_actions/inspect/###command";
 constexpr const char* kExclude = "analysis_actions/exclude/###command";
 constexpr const char* kRun = "//##AnalyzePanorama/discovery_run/run/###command";
 constexpr const char* kStop = "//##AnalyzePanorama/discovery_run/stop/###command";
-constexpr const char* kWhole = "discovery_region/whole/###command";
-constexpr const char* kPoint = "discovery_region/point/###command";
+constexpr const char* kWhole = "//##AnalyzePanorama/discovery_region/whole/###command";
+constexpr const char* kPoint = "//##AnalyzePanorama/discovery_region/point/###command";
+constexpr const char* kOptions = "//##AnalyzePanorama/###discovery_options";
+constexpr const char* kLayers = "//##AnalyzePanorama/###canvas_layers";
+
+void OpenOptions(ImGuiTestContext* ctx) {
+  ctx->ItemClick(kOptions);
+  ctx->SetRef("//$FOCUSED");
+}
+
+void ClosePopup(ImGuiTestContext* ctx) {
+  ctx->KeyPress(ImGuiKey_Escape);
+  ctx->Yield(2);
+  ctx->SetRef(kList);
+}
+
+void ToggleCanvasLayer(ImGuiTestContext* ctx, const char* id) {
+  ctx->ItemClick(kLayers);
+  ctx->SetRef("//$FOCUSED");
+  ctx->ItemClick((std::string("**/###") + id).c_str());
+  ClosePopup(ctx);
+}
 
 struct WorkspaceProbe {
   bool upload_picture = false;
@@ -274,29 +294,34 @@ std::string RenderedText(ImGuiTestContext* ctx) {
 }
 
 bool PictureToolbarFits(ImGuiTestContext* ctx, bool path_active) {
-  const char* refs[]{ kRun,
-                      kStop,
-                      "//##AnalyzePanorama/path_display/mc/###command",
-                      "//##AnalyzePanorama/path_display/path/###command",
-                      "//##AnalyzePanorama/path_display/blend/###command",
-                      "//##AnalyzePanorama/Path Overlays" };
   const auto* picture = ActiveWindow("##AnalyzePanorama");
   if (!picture) {
     return false;
   }
-  const auto first = ctx->ItemInfo(kRun, ImGuiTestOpFlags_NoError).RectFull;
-  float previous_right = first.Min.x;
-  for (const char* ref : refs) {
+  for (const char* ref : { kWhole, kPoint, kOptions, kLayers }) {
     const auto item = ctx->ItemInfo(ref, ImGuiTestOpFlags_NoError);
-    if (!FullyVisible(ctx, ref) || item.Window != picture || std::abs(item.RectFull.Min.y - first.Min.y) > 1 ||
-        item.RectFull.Min.x < previous_right - 1) {
+    if (!FullyVisible(ctx, ref) || item.Window != picture) {
       return false;
     }
-    previous_right = item.RectFull.Max.x;
   }
-  return FullyVisible(ctx, "//##AnalyzePanorama/" ICON_FA_CIRCLE_INFO "##analyze_picture_gestures") &&
-         Enabled(ctx, refs[2]) && Enabled(ctx, refs[3]) == path_active && Enabled(ctx, refs[4]) == path_active &&
-         Enabled(ctx, refs[5]) == path_active;
+  // Run and Stop share one slot, rather than two permanently submitted buttons.
+  const bool running = ctx->ItemExists(kStop);
+  if (ctx->ItemExists(kRun) == running || !FullyVisible(ctx, running ? kStop : kRun)) {
+    return false;
+  }
+  // Quick raster toggles are optional at narrower widths; Layers stays available.
+  const char* mc = "//##AnalyzePanorama/path_display/mc/###command";
+  const char* density = "//##AnalyzePanorama/path_display/path/###command";
+  if (ctx->ItemExists(mc) != ctx->ItemExists(density)) {
+    return false;
+  }
+  if (ctx->ItemExists(mc) && (!FullyVisible(ctx, mc) || !FullyVisible(ctx, density) || !Enabled(ctx, mc) ||
+                              Enabled(ctx, density) != path_active)) {
+    return false;
+  }
+  return !ctx->ItemExists("//##AnalyzePanorama/path_display/blend/###command") &&
+         !ctx->ItemExists("//##AnalyzePanorama/Path Overlays") &&
+         FullyVisible(ctx, "//##AnalyzePanorama/" ICON_FA_CIRCLE_INFO "##analyze_picture_gestures");
 }
 
 bool PictureIsFullBleed(ImGuiTestContext* ctx) {
@@ -437,15 +462,32 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(gui::AnalysisPathPreviewActive());
       IM_CHECK(!runtime.Snapshot().raster.requested);
+      ctx->ItemClick(kLayers);
+      ctx->SetRef("//$FOCUSED");
+      bool all_layers_checkable = true;
+      for (const char* id : { "mc", "density", "arcs", "blur", "dispersion" }) {
+        const auto item = ctx->ItemInfo((std::string("**/###") + id).c_str());
+        all_layers_checkable &=
+            (item.StatusFlags & ImGuiItemStatusFlags_Checkable) != 0 && !(item.ItemFlags & ImGuiItemFlags_Disabled);
+      }
+      IM_CHECK(all_layers_checkable);
+      const auto layer_text = RenderedText(ctx);
+      IM_CHECK(layer_text.find("Reference skeleton") == std::string::npos);
+      IM_CHECK(layer_text.find("Follow recommendation") == std::string::npos);
+      IM_CHECK(!ctx->ItemExists("**/reference_skeleton/###selector"));
+      IM_CHECK(!ctx->ItemExists("**/skeleton_first/random/###command"));
+      IM_CHECK(!ctx->ItemExists("**/skeleton_second/parry/###command"));
+      ClosePopup(ctx);
       ctx->SetRef("//##AnalyzePanorama");
       const auto trace_source = runtime.Model().Curves().members.front().source;
-      ctx->ItemClick("path_display/path/###command");
+      ToggleCanvasLayer(ctx, "density");
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Snapshot().raster.requested);
       ctx->LogInfo("BandSum status: %s", runtime.BandSumStatus().c_str());
       IM_CHECK_EQ(runtime.Snapshot().raster.error, LUMICE_OK);
       IM_CHECK(runtime.Snapshot().raster.map.View());
-      IM_CHECK_EQ(static_cast<int>(gui::AnalyzeMainPictureMode()), static_cast<int>(gui::AnalyzePictureMode::kPath));
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_path_density);
       const auto raster = runtime.Snapshot().raster.map.View();
       IM_CHECK(!raster->pinned && !raster->truncated);
       IM_CHECK_EQ(raster->pixel_count, gui::InspectorRaster::kWidth * gui::InspectorRaster::kHeight);
@@ -455,16 +497,23 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         IM_CHECK(CaptureWorkspace(ctx, "analyze_bandsum_dual_fisheye.png"));
       }
       const auto raster_error = runtime.Snapshot().raster.error;
-      ctx->ItemClick("path_display/mc/###command");
-      ctx->ItemClick("path_display/blend/###command");
-      ctx->Yield(2);
+      ToggleCanvasLayer(ctx, "mc");
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_path_density);
+      ToggleCanvasLayer(ctx, "density");
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
+      ToggleCanvasLayer(ctx, "mc");
+      ToggleCanvasLayer(ctx, "density");
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_path_density);
       IM_CHECK(!runtime.Busy());
       const auto reused = runtime.Snapshot().raster.map.View();
       IM_CHECK_EQ(reused ? reused->brightness : nullptr, raster_source);
       IM_CHECK_EQ(runtime.Snapshot().raster.error, raster_error);
       IM_CHECK(runtime.Model().Curves().members.front().source == trace_source);
-      ctx->ItemClick("path_display/mc/###command");
-      ctx->Yield(2);
+      ToggleCanvasLayer(ctx, "density");
+      ctx->SetRef("//##AnalyzePanorama");
       const auto canvas = ctx->ItemInfo("mc_picture").RectFull;
       const auto& vp = gui::g_panorama_vp;
       const auto view = gui::PreviewAnnotationView(gui::g_state, vp.vp_w, vp.vp_h);
@@ -523,8 +572,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         std::array<int, 2> counts{};
         for (const auto& vertex : ActiveWindow("##AnalyzePanorama")->DrawList->VtxBuffer) {
           if (canvas.Contains(vertex.pos)) {
-            counts[0] += vertex.col == gui::views::kComparisonOrange;
-            counts[1] += vertex.col == gui::views::kComparisonBlue;
+            counts[0] += vertex.col == gui::viz::kDispersionRed;
+            counts[1] += vertex.col == gui::viz::kDispersionBlue;
           }
         }
         return counts;
@@ -533,20 +582,40 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto ink_on = corrector_ink();
       IM_CHECK(ink_on[0] > 0 && ink_on[1] > 0);
       const auto correction_revision = runtime.Revision();
-      auto toggle_dispersion = [&] {
-        ctx->SetRef("//##AnalyzePanorama");
-        ctx->ItemClick("Path Overlays");
-        ctx->SetRef("//$FOCUSED");
-        ctx->ItemClick("chromatic/chromatic/###command");
-        ctx->KeyPress(ImGuiKey_Escape);
-        ctx->Yield(2);
-        ctx->SetRef("//##AnalyzePanorama");
+      auto arc_ink = [&] {
+        return std::count_if(ActiveWindow("##AnalyzePanorama")->DrawList->VtxBuffer.begin(),
+                             ActiveWindow("##AnalyzePanorama")->DrawList->VtxBuffer.end(), [&](const auto& vertex) {
+                               return canvas.Contains(vertex.pos) &&
+                                      (vertex.col == gui::viz::kArc || vertex.col == gui::viz::kArcActive ||
+                                       vertex.col == gui::viz::kArcSelected);
+                             });
       };
-      toggle_dispersion();
+      std::array<bool, 4> native_layers{};
+      for (int i = 0; i < 4; ++i) {
+        native_layers[i] = runtime.Model().LayerVisible(static_cast<pres::CurveLayer>(i));
+      }
+      const auto arcs_on = arc_ink();
+      IM_CHECK(arcs_on > 0);
+      ToggleCanvasLayer(ctx, "arcs");
+      IM_CHECK_EQ(arc_ink(), 0);
+      IM_CHECK(corrector_ink() == ink_on);
+      bool native_layers_unchanged = true;
+      for (int i = 0; i < 4; ++i) {
+        native_layers_unchanged &= runtime.Model().LayerVisible(static_cast<pres::CurveLayer>(i)) == native_layers[i];
+      }
+      IM_CHECK(native_layers_unchanged);
+      ToggleCanvasLayer(ctx, "arcs");
+      IM_CHECK_EQ(arc_ink(), arcs_on);
+      ToggleCanvasLayer(ctx, "blur");
+      IM_CHECK(!runtime.Display().blur);
+      IM_CHECK_EQ(arc_ink(), arcs_on);
+      ToggleCanvasLayer(ctx, "blur");
+      IM_CHECK(runtime.Display().blur);
+      ToggleCanvasLayer(ctx, "dispersion");
       IM_CHECK(!runtime.Display().chromatic);
       IM_CHECK_EQ(corrector_ink()[0], 0);
       IM_CHECK_EQ(corrector_ink()[1], 0);
-      toggle_dispersion();
+      ToggleCanvasLayer(ctx, "dispersion");
       IM_CHECK(runtime.Display().chromatic);
       IM_CHECK(corrector_ink() == ink_on);
       IM_CHECK_EQ(runtime.Revision(), correction_revision);
@@ -762,7 +831,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef(kList);
       ctx->ItemClick(kPoint);
       ctx->Yield(2);
+      OpenOptions(ctx);
       IM_CHECK(FullyVisible(ctx, "**/##Radius_input"));
+      ClosePopup(ctx);
       IM_CHECK(!Enabled(ctx, kRun));
       IM_CHECK(CaptureWorkspace(ctx, "analyze_workspace_minimum.png"));
     };
@@ -1000,9 +1071,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!state.analysis.inspector_open);
       IM_CHECK(gui::WorkspaceInspector().Revision() > revision);
       ctx->SetRef("//##AnalyzePanorama");
-      ctx->ItemClick("path_display/path/###command");
+      ToggleCanvasLayer(ctx, "density");
       ctx->SetRef(kList);
-      IM_CHECK_EQ(static_cast<int>(gui::AnalyzeMainPictureMode()), static_cast<int>(gui::AnalyzePictureMode::kPath));
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_path_density);
       IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
       const auto selected_revision = gui::WorkspaceInspector().Revision();
       state.crystals[1].height = 2.25f;
@@ -1010,7 +1082,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       state.sun.altitude = 50;
       ctx->Yield(2);
       IM_CHECK(!gui::AnalysisPathPreviewActive());
-      IM_CHECK_EQ(static_cast<int>(gui::AnalyzeMainPictureMode()), static_cast<int>(gui::AnalyzePictureMode::kMC));
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
       IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
       const auto invalidated_revision = gui::WorkspaceInspector().Revision();
       IM_CHECK(invalidated_revision > selected_revision);
@@ -1309,7 +1382,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto revision = gui::WorkspaceInspector().Revision();
       IM_CHECK_EQ(list.Display().display_order.front(), 0);
       IM_CHECK_EQ(list.Display().display_total, 50);
-      ctx->SetRef(kList);
+      OpenOptions(ctx);
       ctx->ItemInputValue("**/##Radius_input", 15.0f);
       ctx->Yield(2);
       IM_CHECK_EQ(list.Parameters().display_radius_deg, 15);
@@ -1320,7 +1393,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::g_state.analysis.started);
       IM_CHECK(!gui::g_state.analysis_run_in_progress);
       ctx->ItemInputValue("**/##Radius_input", 0.5f);
-      ctx->Yield(2);
+      ClosePopup(ctx);
       IM_CHECK_EQ(list.Display().display_total, 50);
       IM_CHECK(list.Payload() == held);
       IM_CHECK(list.Csv("workspace").find("# cone_rings_summed: 1 / 30") != std::string::npos);
@@ -1383,8 +1456,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(list.Parameters().region == pres::AnalysisRegion::kPoint);
       IM_CHECK(list.Parameters().cone_center_valid);
       IM_CHECK(!Enabled(ctx, kRun));
+      OpenOptions(ctx);
       ctx->ItemInputValue("**/##Radius_input", 4.5f);
-      ctx->Yield(2);
+      ClosePopup(ctx);
       const auto pending = RenderedText(ctx);
       IM_CHECK(pending.find("Captured: Whole sky | P|B|D") != std::string::npos);
       IM_CHECK(pending.find("Scene or ROI changed") != std::string::npos);
@@ -1474,7 +1548,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(StaleWarningVisible(ctx));
       IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), cancelled);
-      IM_CHECK_EQ(static_cast<int>(gui::AnalyzeMainPictureMode()), static_cast<int>(gui::AnalyzePictureMode::kMC));
+      IM_CHECK(gui::AnalyzeMainCanvasLayers().show_mc);
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
       ctx->SetRef(kList);
       IM_CHECK(FullyVisible(ctx, RowRef("C0:3-5").c_str()));
       IM_CHECK(Enabled(ctx, kInspect));
@@ -1496,10 +1571,14 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const WorkspaceCleanup cleanup;
       SeedMappedScene();
       IM_CHECK(StartServer(ctx));
-      ctx->SetRef(kList);
+      OpenOptions(ctx);
       ctx->ItemClick("Until stopped");
-      ctx->Yield(2);
+      ClosePopup(ctx);
       IM_CHECK(gui::g_state.analysis.list.Parameters().infinite);
+      IM_CHECK(ctx->ItemExists(kRun));
+      IM_CHECK(!ctx->ItemExists(kStop));
+      const auto run_rect = ctx->ItemInfo(kRun).RectFull;
+      const float layers_x = ctx->ItemInfo(kLayers).RectFull.Min.x;
       ctx->ItemClick(kRun);
       IM_CHECK(WaitFor(
           ctx,
@@ -1509,8 +1588,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
                    LUMICE_GetSimRayCount(gui::g_server, &rays) == LUMICE_OK && rays > 0;
           },
           45));
-      IM_CHECK(!Enabled(ctx, kRun));
-      IM_CHECK(Enabled(ctx, kStop));
+      // ItemInfo retains a disappeared item for two frames. Backend progress and
+      // submitted chrome have separate clocks; wait for the visible slot itself.
+      IM_CHECK(WaitFor(ctx, [&] { return Enabled(ctx, kStop) && !ctx->ItemExists(kRun); }));
+      const auto stop_rect = ctx->ItemInfo(kStop).RectFull;
+      IM_CHECK_EQ(stop_rect.Min.x, run_rect.Min.x);
+      IM_CHECK_EQ(stop_rect.GetWidth(), run_rect.GetWidth());
+      IM_CHECK_EQ(ctx->ItemInfo(kLayers).RectFull.Min.x, layers_x);
       ctx->ItemClick(kStop);
       IM_CHECK(WaitFor(ctx, [] { return !gui::g_stop_inflight.load(); }, 45));
       gui::JoinPendingStop();
@@ -1519,7 +1603,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::g_state.analysis_run_in_progress);
       IM_CHECK(gui::g_state.analysis.list.Payload());
       IM_CHECK(!gui::g_state.analysis.list.Payload()->entries.empty());
-      IM_CHECK(Enabled(ctx, kRun));
+      IM_CHECK(WaitFor(ctx, [&] { return Enabled(ctx, kRun) && !ctx->ItemExists(kStop); }));
       const auto held = gui::g_state.analysis.list.Payload();
       ctx->Yield(4);
       IM_CHECK(gui::g_state.analysis.list.Payload() == held);

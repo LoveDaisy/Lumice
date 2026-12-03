@@ -1,0 +1,26 @@
+#pragma once
+
+#include <imgui.h>
+
+namespace lumice::gui::viz {
+
+// Scientific ink is independent of widget accents and status colors.
+// Arc state also uses line weight / a cursor ring; dispersion uses circle / square.
+inline constexpr ImU32 kArc = IM_COL32(243, 246, 247, 255);
+inline constexpr ImU32 kArcActive = IM_COL32(231, 197, 106, 255);
+inline constexpr ImU32 kArcSelected = IM_COL32(255, 242, 206, 255);
+
+// Recessive uncertainty envelope, distinct from the warm path-density raster.
+inline constexpr ImU32 kBlurFill = IM_COL32(105, 163, 166, 38);
+inline constexpr ImU32 kBlurBoundary = IM_COL32(132, 185, 187, 105);
+
+inline constexpr ImU32 kDispersionRed = IM_COL32(244, 109, 98, 255);
+inline constexpr ImU32 kDispersionBlue = IM_COL32(66, 159, 245, 255);
+inline constexpr ImU32 kDispersionLink = IM_COL32(213, 222, 228, 150);
+
+// Reserved for crystal ray segments; the Inspector adopts these independently.
+inline constexpr ImU32 kCrystalEntry = IM_COL32(231, 197, 106, 255);
+inline constexpr ImU32 kCrystalInternal = IM_COL32(85, 185, 216, 255);
+inline constexpr ImU32 kCrystalExit = IM_COL32(244, 137, 119, 255);
+
+}  // namespace lumice::gui::viz

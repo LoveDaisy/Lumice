@@ -14,15 +14,18 @@ selected sky region?
   editable scene. Scene changes and Exclude write through the document owner.
 - Analyze Run/Stop is explicit. The host owns the MC discovery run and stop
   handshake. Display changes, row selection and Inspector opening are not Run.
-- The main image is the MC simulation preview, with Whole sky / Point cone ROI,
-  plus the selected single-crystal path's Sky Map. MC (default), Path and Blend
-  choose the main-picture background; Path Overlays controls native curve layers,
-  blur, dispersion and the runtime's reference skeleton.
+- The main canvas has independent MC Image (default on), Path Density (on-demand
+  BandSum), Arc Curves, Blur Band and Dispersion layers. MC and Density together
+  use a 25% / 75% blend; both off leaves dark sky with the enabled vector layers.
+  Arc Curves is a main-canvas master, preserving native layer preferences and the
+  shared cursor. Reference skeleton overrides live only in Path Inspector's header;
+  the main canvas follows that active skeleton.
   Point selection and cone-radius visualization refer to sky directions, not
   window pixels. Camera/layout changes do not silently redefine the ROI.
 - Three columns retain Render's spatial roles: scene crystals, Sun and View/Display
-  on the left; a full-height MC picture in the middle; Discovery controls,
-  scrollable AnalysisList and selection actions on the right. A bounded vertical
+  on the left; a full-height MC picture in the middle; scrollable AnalysisList and
+  selection actions on the right. Discovery controls live above the middle canvas.
+  A bounded vertical
   divider resizes the right column without collapsing the picture.
 - Main-picture camera gestures share Render's orbit, wheel-zoom and Angular
   Distance pick owners. Left-drag orbits and the wheel changes FOV except under
@@ -47,12 +50,17 @@ selected sky region?
   empty sky queries a standalone Fiber and shows a diamond/crosshair, independent
   of the cone ROI. Dragging remains orbit, Alt-click/marker drag remains cone ROI,
   and explicit Angular Distance/background locks take priority over all of them.
-  Path/Blend are screen-only: screenshots, full-sky export and Render remain MC.
+  Density is screen-only: screenshots, full-sky export and Render remain MC.
 - Both workspaces share the collapsible three-column shell and restore strips. Analyze's
   left column uses the Render right-controls width (300 design pixels); its right list
   starts at 330 and resizes down to 270. A permanent compact toolbar above the full-bleed
-  picture owns Run Analyze/Stop, MC/Path/Blend, Path Overlays and gesture help. No selected
-  inspectable path means MC selected and Path/Blend unavailable, not a disappearing toolbar.
+  picture owns flush Whole sky / Point cone selection, an ROI/ray-budget popover,
+  a semantic Run Analyze/Stop slot, layer toggles and gesture help. Width tiers
+  keep ROI changes stationary, compacting captions and moving redundant quick
+  toggles into Layers when necessary. No inspectable path disables Density and
+  path-vector controls with a reason, never the MC checkbox or discovery toolbar.
+  Inspect Path and Exclude sit above the table controls; double-click still opens
+  Inspector. Scientific ink is defined in `src/gui/viz_palette.hpp`, not UI accents.
 - A live scene mismatch cancels the main-picture path preview and clears its raster back
   to MC until another explicit Analyze capture. Run MC does not refresh that identity.
   The captured table remains readable with a warning-color/icon refresh banner, independently

@@ -276,7 +276,7 @@ void AnalyzeRuntime::SetBandSumEnabled(bool enabled) {
 std::string AnalyzeRuntime::BandSumStatus() const {
   const auto& raster = snapshot_->raster;
   if (!raster.requested) {
-    return "BandSum not requested (MC mode)";
+    return "BandSum not requested (Path Density off)";
   }
   if (!band_complete_) {
     if (cancelled_) {
@@ -285,7 +285,7 @@ std::string AnalyzeRuntime::BandSumStatus() const {
     if (!ready_ && !Busy()) {
       return "BandSum unavailable: " + status_;
     }
-    return band_sum_enabled_ ? "BandSum pending" : "BandSum deferred (MC mode)";
+    return band_sum_enabled_ ? "BandSum pending" : "BandSum deferred (Path Density off)";
   }
   if (raster.error != LUMICE_OK) {
     return "BandSum refused: C API error " + std::to_string(raster.error);
