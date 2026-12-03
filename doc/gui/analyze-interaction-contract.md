@@ -48,6 +48,17 @@ selected sky region?
   of the cone ROI. Dragging remains orbit, Alt-click/marker drag remains cone ROI,
   and explicit Angular Distance/background locks take priority over all of them.
   Path/Blend are screen-only: screenshots, full-sky export and Render remain MC.
+- Both workspaces share the collapsible three-column shell and restore strips. Analyze's
+  left column uses the Render right-controls width (300 design pixels); its right list
+  starts at 330 and resizes down to 270. A permanent compact toolbar above the full-bleed
+  picture owns Run Analyze/Stop, MC/Path/Blend, Path Overlays and gesture help. No selected
+  inspectable path means MC selected and Path/Blend unavailable, not a disappearing toolbar.
+- A live scene mismatch cancels the main-picture path preview and clears its raster back
+  to MC until another explicit Analyze capture. Run MC does not refresh that identity.
+  The captured table remains readable with a warning-color/icon refresh banner, independently
+  of the MC dirty indicator. Explicit Inspect Path may reopen frozen inputs without
+  reinstating stale main-picture ink. ROI mismatch also warns without relabeling the capture;
+  adjusting displayed cone rings remains a read of the captured measurement.
 - Pending, stale, stopped, partial and unavailable results remain distinguishable.
   A result's scene/path identity must not be relabeled as the current input merely
   because a later edit or selection happened.

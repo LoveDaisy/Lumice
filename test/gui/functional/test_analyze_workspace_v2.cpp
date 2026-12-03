@@ -19,6 +19,7 @@
 #include "gui/panorama_viewport.hpp"
 #include "gui/preview_coordinates.hpp"
 #include "gui/raypath_segments.hpp"
+#include "gui/semantic_colors.hpp"
 #include "gui/server_poller.hpp"
 #include "gui/theme.hpp"
 #include "gui/views/inspector_drawing.hpp"
@@ -35,8 +36,8 @@ constexpr const char* kLeft = "//##AnalyzeLeftPanel";
 constexpr const char* kSearch = "analysis_search/###search";
 constexpr const char* kInspect = "analysis_actions/inspect/###command";
 constexpr const char* kExclude = "analysis_actions/exclude/###command";
-constexpr const char* kRun = "discovery_run/run/###command";
-constexpr const char* kStop = "discovery_run/stop/###command";
+constexpr const char* kRun = "//##AnalyzePanorama/discovery_run/run/###command";
+constexpr const char* kStop = "//##AnalyzePanorama/discovery_run/stop/###command";
 constexpr const char* kWhole = "discovery_region/whole/###command";
 constexpr const char* kPoint = "discovery_region/point/###command";
 
@@ -272,6 +273,67 @@ std::string RenderedText(ImGuiTestContext* ctx) {
   return normalized;
 }
 
+bool PictureToolbarFits(ImGuiTestContext* ctx, bool path_active) {
+  const char* refs[]{ kRun,
+                      kStop,
+                      "//##AnalyzePanorama/path_display/mc/###command",
+                      "//##AnalyzePanorama/path_display/path/###command",
+                      "//##AnalyzePanorama/path_display/blend/###command",
+                      "//##AnalyzePanorama/Path Overlays" };
+  const auto* picture = ActiveWindow("##AnalyzePanorama");
+  if (!picture) {
+    return false;
+  }
+  const auto first = ctx->ItemInfo(kRun, ImGuiTestOpFlags_NoError).RectFull;
+  float previous_right = first.Min.x;
+  for (const char* ref : refs) {
+    const auto item = ctx->ItemInfo(ref, ImGuiTestOpFlags_NoError);
+    if (!FullyVisible(ctx, ref) || item.Window != picture || std::abs(item.RectFull.Min.y - first.Min.y) > 1 ||
+        item.RectFull.Min.x < previous_right - 1) {
+      return false;
+    }
+    previous_right = item.RectFull.Max.x;
+  }
+  return Enabled(ctx, refs[2]) && Enabled(ctx, refs[3]) == path_active && Enabled(ctx, refs[4]) == path_active &&
+         Enabled(ctx, refs[5]) == path_active;
+}
+
+bool PictureIsFullBleed(ImGuiTestContext* ctx) {
+  const auto item = ctx->ItemInfo("//##AnalyzePanorama/mc_picture", ImGuiTestOpFlags_NoError);
+  const auto* picture = ActiveWindow("##AnalyzePanorama");
+  return item.ID && picture && std::abs(item.RectFull.Min.x - picture->Pos.x) <= 1 &&
+         std::abs(item.RectFull.Max.x - picture->Pos.x - picture->Size.x) <= 1 &&
+         std::abs(item.RectFull.Max.y - picture->Pos.y - picture->Size.y) <= 1;
+}
+
+bool StaleWarningVisible(ImGuiTestContext* ctx) {
+  const auto text = RenderedText(ctx);
+  const auto* list = ActiveWindow("##AnalyzeShareList");
+  const auto warning = ImGui::ColorConvertFloat4ToU32(gui::WarningTextColor());
+  return list && text.find("Scene or ROI changed") != std::string::npos &&
+         text.find(ICON_FA_TRIANGLE_EXCLAMATION) != std::string::npos &&
+         std::any_of(list->DrawList->VtxBuffer.begin(), list->DrawList->VtxBuffer.end(),
+                     [&](const auto& vertex) { return vertex.col == warning; });
+}
+
+bool NumericColumnsFit() {
+  auto* host = ActiveWindow("##AnalyzeShareList");
+  const auto* table = host ? ImGui::TableFindByID(host->GetID("analysis_records")) : nullptr;
+  if (!table || table->ColumnsCount != 4 || !(table->Columns[0].Flags & ImGuiTableColumnFlags_WidthStretch)) {
+    return false;
+  }
+  for (int i = 1; i < 4; ++i) {
+    const auto& column = table->Columns[i];
+    const float content_end = std::max(column.ContentMaxXHeadersIdeal, column.ContentMaxXUnfrozen);
+    const float slack = column.WorkMaxX - content_end;
+    if (!(column.Flags & ImGuiTableColumnFlags_WidthFixed) || slack < -1 ||
+        slack > 2 * ImGui::GetStyle().CellPadding.x + 2) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool LayoutFits(ImGuiTestContext* ctx) {
   auto* left = ActiveWindow("##AnalyzeLeftPanel");
   auto* picture = ActiveWindow("##AnalyzePanorama");
@@ -292,7 +354,7 @@ bool LayoutFits(ImGuiTestContext* ctx) {
          std::abs(picture_rect.Min.y - list_rect.Min.y) <= tolerance &&
          std::abs(picture_rect.Max.y - list_rect.Max.y) <= tolerance && display.Contains(left_rect) &&
          display.Contains(picture_rect) && display.Contains(list_rect) && picture->Size.y > gui::UiPx(100) &&
-         picture->Size.x > gui::UiPx(100) && list->Size.x > gui::UiPx(180);
+         picture->Size.x >= gui::UiPx(239) && list->Size.x >= gui::UiPx(269);
 }
 
 bool FinishedAnalysis() {
@@ -557,6 +619,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       g_probe.upload_picture = true;
       ctx->Yield(3);
       IM_CHECK(LayoutFits(ctx));
+      IM_CHECK(PictureToolbarFits(ctx, false));
+      IM_CHECK(std::abs(ActiveWindow("##AnalyzeLeftPanel")->Size.x - gui::UiPx(300)) <= 1);
       IM_CHECK(FullyVisible(ctx, kSearch));
       IM_CHECK(FullyVisible(ctx, kInspect));
       IM_CHECK(FullyVisible(ctx, kExclude));
@@ -572,10 +636,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::g_state.analysis.inspector_open);
       IM_CHECK(gui::WorkspaceInspector().Revision() > before);
       IM_CHECK(gui::AnalysisPathPreviewActive());
+      IM_CHECK(PictureToolbarFits(ctx, true));
+      IM_CHECK(PictureIsFullBleed(ctx));
       ctx->SetRef(kList);
       IM_CHECK(FullyVisible(ctx, kRun));
       IM_CHECK(FullyVisible(ctx, kPoint));
       const float original_width = ActiveWindow("##AnalyzeShareList")->Size.x;
+      IM_CHECK(std::abs(original_width - gui::UiPx(330)) <= 1);
       ctx->SetRef("//##AnalyzeDivider");
       const auto divider = ctx->ItemInfo("splitter").RectFull.GetCenter();
       ctx->MouseMoveToPos(divider);
@@ -597,13 +664,43 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(ActiveWindow("##AnalyzePanorama")->Size.x >= gui::UiPx(239));
       drag_divider_to(ImGui::GetIO().DisplaySize.x - 1);
       IM_CHECK(LayoutFits(ctx));
-      IM_CHECK(ActiveWindow("##AnalyzeShareList")->Size.x >= gui::UiPx(339));
+      IM_CHECK(ActiveWindow("##AnalyzeShareList")->Size.x >= gui::UiPx(269));
       drag_divider_to(divider.x);
       ctx->SetRef(kLeft);
       IM_CHECK(FullyVisible(ctx, "**/0:0/crystal/###select"));
       IM_CHECK(ctx->ItemExists("**/##EV##display_input"));
       IM_CHECK(ctx->ItemExists("//##AnalyzeLeftPanel/Mode##display_tone"));
       IM_CHECK(CaptureWorkspace(ctx, "analyze_workspace_wide.png"));
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick(ICON_FA_CHEVRON_LEFT "##left_panel_toggle");
+      ctx->ItemClick(ICON_FA_CHEVRON_RIGHT "##right_panel_toggle");
+      ctx->Yield(3);
+      IM_CHECK(gui::g_state.left_panel_collapsed && gui::g_state.right_panel_collapsed);
+      IM_CHECK(!ActiveWindow("##AnalyzeLeftPanel") && !ActiveWindow("##AnalyzeShareList"));
+      IM_CHECK(!ActiveWindow("##AnalyzeDivider"));
+      auto* picture = ActiveWindow("##AnalyzePanorama");
+      IM_CHECK(picture);
+      const auto* vp = ImGui::GetMainViewport();
+      IM_CHECK(std::abs(picture->Pos.x - vp->Pos.x - gui::UiPx(20)) <= 1);
+      IM_CHECK(std::abs(picture->Size.x - vp->Size.x + gui::UiPx(40)) <= 1);
+      IM_CHECK(PictureIsFullBleed(ctx));
+      // Foreground-only strips have no item IDs. Hit the same 20px, vertically
+      // centered restore targets as Render, rather than flipping state directly.
+      const float center_y = vp->Pos.y + gui::UiPx(gui::kTopBarHeight) +
+                             (vp->Size.y - gui::UiPx(gui::kTopBarHeight + gui::kStatusBarHeight)) * 0.5f;
+      ctx->MouseMoveToPos(ImVec2(vp->Pos.x + gui::UiPx(10), center_y));
+      ctx->Yield(2);
+      ctx->MouseClick(0);
+      ctx->Yield(3);
+      IM_CHECK(!gui::g_state.left_panel_collapsed);
+      IM_CHECK(ActiveWindow("##AnalyzeLeftPanel"));
+      ctx->MouseMoveToPos(ImVec2(vp->Pos.x + vp->Size.x - gui::UiPx(10), center_y));
+      ctx->Yield(2);
+      ctx->MouseClick(0);
+      ctx->Yield(3);
+      IM_CHECK(!gui::g_state.right_panel_collapsed);
+      IM_CHECK(LayoutFits(ctx));
+      IM_CHECK(ActiveWindow("##AnalyzeDivider"));
     };
   }
   {
@@ -615,8 +712,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const ScopedWindowBasis window_basis(ctx);
       SeedMappedScene();
       IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 90) }, 10)));
+      g_probe.upload_picture = true;
       IM_CHECK(Resize(ctx, gui::kMinWindowWidth, gui::kMinWindowHeight));
       IM_CHECK(LayoutFits(ctx));
+      IM_CHECK(PictureToolbarFits(ctx, false));
+      IM_CHECK(PictureIsFullBleed(ctx));
       ctx->SetRef(kList);
       IM_CHECK(FullyVisible(ctx, kSearch));
       IM_CHECK(FullyVisible(ctx, RowRef("C0:3-5").c_str()));
@@ -626,6 +726,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.list.Selection());
       IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5"));
+      IM_CHECK(PictureToolbarFits(ctx, true));
       ctx->SetRef(kList);
       ctx->ItemClick(kPoint);
       ctx->Yield(2);
@@ -645,10 +746,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const ScopedUiScale scale(ctx);
       SeedMappedScene();
       IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80) }, 20)));
+      g_probe.upload_picture = true;
       gui::SetUiScaleMultiplierImmediate(1.5f);
       IM_CHECK(WaitFor(ctx, [] { return !gui::g_ui_scale_dirty; }, 5));
       ctx->Yield(3);
       IM_CHECK(LayoutFits(ctx));
+      IM_CHECK(PictureToolbarFits(ctx, false));
+      IM_CHECK(std::abs(ActiveWindow("##AnalyzeLeftPanel")->Size.x - gui::UiPx(300)) <= 1);
       IM_CHECK(FullyVisible(ctx, kSearch));
       IM_CHECK(FullyVisible(ctx, kInspect));
       IM_CHECK(FullyVisible(ctx, kExclude));
@@ -657,6 +761,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_state.analysis.list.Selection());
       IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5"));
       IM_CHECK(!gui::g_state.analysis.inspector_open);
+      IM_CHECK(PictureToolbarFits(ctx, true));
+      IM_CHECK(PictureIsFullBleed(ctx));
       IM_CHECK(CaptureWorkspace(ctx, "analyze_workspace_scaled.png"));
     };
   }
@@ -672,8 +778,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       const std::string text = RenderedText(ctx);
       ctx->LogInfo("submitted workspace text: %s", text.c_str());
-      IM_CHECK(text.find("Energy %") != std::string::npos);
-      IM_CHECK(text.find("Cumulative %") != std::string::npos);
+      IM_CHECK(text.find("E %") != std::string::npos);
+      IM_CHECK(text.find("Cum. %") != std::string::npos);
+      IM_CHECK(text.find("+/- %") != std::string::npos);
+      IM_CHECK(NumericColumnsFit());
       IM_CHECK(text.find("| C0:3-5 | 60.000 | 60.000 | 10.00 (-8.33) |") != std::string::npos);
       IM_CHECK(text.find("| C1:1-2 | 30.000 | 90.000 | 10.00 (-6.67) |") != std::string::npos);
       IM_CHECK(text.find("| other (not recorded) | 10.000 | 100.000 |") != std::string::npos);
@@ -684,6 +792,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       // No native file picker is opened by an automated test. The same list's
       // serialized result is checked against independent arithmetic in composition.
       IM_CHECK(gui::g_state.analysis.list.Csv("workspace").find("# total_energy: 100") != std::string::npos);
+      // A different live uncertainty must resize the fixed column, not clip or
+      // reserve a hypothetical worst-case string at the expense of Raypath.
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100, 90) }, 0, 12)));
+      ctx->Yield(3);
+      IM_CHECK(NumericColumnsFit());
     };
   }
   {
@@ -853,11 +966,22 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK(!state.analysis.inspector_open);
       IM_CHECK(gui::WorkspaceInspector().Revision() > revision);
+      ctx->SetRef("//##AnalyzePanorama");
+      ctx->ItemClick("path_display/path/###command");
+      ctx->SetRef(kList);
+      IM_CHECK_EQ(static_cast<int>(gui::AnalyzeMainPictureMode()), static_cast<int>(gui::AnalyzePictureMode::kPath));
+      IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
       const auto selected_revision = gui::WorkspaceInspector().Revision();
       state.crystals[1].height = 2.25f;
       state.crystals[1].zenith.mean = 90;
       state.sun.altitude = 50;
       ctx->Yield(2);
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK_EQ(static_cast<int>(gui::AnalyzeMainPictureMode()), static_cast<int>(gui::AnalyzePictureMode::kMC));
+      IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
+      const auto invalidated_revision = gui::WorkspaceInspector().Revision();
+      IM_CHECK(invalidated_revision > selected_revision);
+      IM_CHECK(PictureToolbarFits(ctx, false));
       ctx->ItemClick(kInspect);
       ctx->Yield(3);
       auto& runtime = gui::WorkspaceInspector();
@@ -867,7 +991,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(std::abs(runtime.Input().shape.height - 0.35) < 1e-6);
       IM_CHECK_EQ(runtime.Input().law.latitude.center, 90);
       IM_CHECK(std::abs(runtime.Input().sun[2] - std::sin(20.0 * 3.141592653589793 / 180)) < 1e-6);
-      IM_CHECK_EQ(runtime.Revision(), selected_revision);
+      IM_CHECK(runtime.Revision() > invalidated_revision);
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
       const auto opened = runtime.Revision();
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef("C1:1-2").c_str());
@@ -1216,6 +1341,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto held = list.Payload();
       const auto before = list.Csv("captured");
       ctx->ItemClick(RowRef("C0:3-5").c_str());
+      const auto path_revision = gui::WorkspaceInspector().Revision();
+      IM_CHECK(gui::AnalysisPathPreviewActive());
       ctx->SetRef(kList);
       ctx->ItemClick(kPoint);
       ctx->Yield(2);
@@ -1229,6 +1356,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(pending.find("Scene or ROI changed") != std::string::npos);
       IM_CHECK(list.Payload() == held);
       IM_CHECK(list.Csv("captured") == before);
+      IM_CHECK(gui::AnalysisPathPreviewActive());
+      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), path_revision);
       IM_CHECK(!gui::g_state.analysis.started);
       IM_CHECK(!gui::g_state.analysis.inspector_open);
       ctx->ItemClick(kWhole);
@@ -1285,6 +1414,44 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(LUMICE_GetSimRayCount(gui::g_server, &rays_after), LUMICE_OK);
       IM_CHECK_EQ(rays_after, rays_before);
       IM_CHECK(!gui::g_state.analysis_run_in_progress);
+      // Reuse this server lifecycle for stale capture -> real MC -> fresh Analyze.
+      // The lightweight captured fixture supplies a known inspectable literal row.
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) }, 0, generation)));
+      ctx->Yield(3);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      IM_CHECK(gui::AnalysisPathPreviewActive());
+      const auto captured = list.Payload();
+      const auto csv = list.Csv("stale");
+      gui::g_state.sun.altitude += 5;
+      ctx->Yield(3);
+      IM_CHECK(StaleWarningVisible(ctx));
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(PictureToolbarFits(ctx, false));
+      IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
+      const auto cancelled = gui::WorkspaceInspector().Revision();
+      gui::g_state.sim.infinite = false;
+      gui::g_state.sim.ray_num_millions = 0.125f;
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick(ICON_FA_PLAY " Run");
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
+      IM_CHECK(!gui::g_state.server_session_is_analysis);
+      IM_CHECK(list.Payload() == captured);
+      IM_CHECK(list.Csv("stale") == csv);
+      IM_CHECK(StaleWarningVisible(ctx));
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), cancelled);
+      IM_CHECK_EQ(static_cast<int>(gui::AnalyzeMainPictureMode()), static_cast<int>(gui::AnalyzePictureMode::kMC));
+      ctx->SetRef(kList);
+      IM_CHECK(FullyVisible(ctx, RowRef("C0:3-5").c_str()));
+      IM_CHECK(Enabled(ctx, kInspect));
+      // Neither MC's new frame nor selecting the captured row revives overlays.
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      ctx->ItemClick(kRun);
+      IM_CHECK(WaitFor(ctx, FinishedAnalysis, 45));
+      IM_CHECK(list.Payload() != captured);
+      IM_CHECK(RenderedText(ctx).find("Scene or ROI changed") == std::string::npos);
+      IM_CHECK(SameRowsAsFrame(7));
     };
   }
   {

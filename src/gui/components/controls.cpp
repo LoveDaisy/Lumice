@@ -416,6 +416,8 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
       if (!command.available && command.reason) {
         SetWrappedTooltip("%s", command.reason);
+      } else if (command.notice) {
+        SetWrappedTooltip("%s", command.notice);
       } else if (!layout.show_text && command.icon) {
         SetWrappedTooltip("%s", command.caption);
       }
