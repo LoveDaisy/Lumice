@@ -133,6 +133,7 @@ class AnalyzeRuntime {
     std::string status;
   };
   void SaveCache();
+  void ResetPointDerivedSnapshot();
   void Activate();
   void Request(Work work);
   void Start();
@@ -155,6 +156,9 @@ class AnalyzeRuntime {
   std::string status_ = "No path. Open a literal path to inspect it.";
 };
 
+// The worker preloads the same native curve that the profile view will display.
+int InspectorProfileCurveIndex(const presenter::AnalyzeViewModel& model, InspectorProfile profile,
+                               const std::vector<int>& active_faces);
 std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels();
 
 }  // namespace lumice::gui

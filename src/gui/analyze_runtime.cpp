@@ -126,6 +126,27 @@ struct AnalyzeRuntime::Completion {
   std::vector<int> member_faces;
 };
 
+int InspectorProfileCurveIndex(const presenter::AnalyzeViewModel& model, InspectorProfile profile,
+                               const std::vector<int>& active_faces) {
+  const auto& paths = model.Curves();
+  const bool fiber = profile == InspectorProfile::kFiber;
+  const auto matches = [&](int index) {
+    const auto& curve = paths.curves[index];
+    return (curve.layer == presenter::CurveLayer::kFiber) == fiber && presenter::InspectorCurveSelectable(curve);
+  };
+  const auto selected = model.Selection().arc;
+  if (selected && selected->curve >= 0 && selected->curve < static_cast<int>(paths.curves.size()) &&
+      matches(selected->curve)) {
+    return selected->curve;
+  }
+  for (int i = 0; i < static_cast<int>(paths.curves.size()); ++i) {
+    if (matches(i) && paths.members[paths.curves[i].member_index].faces == active_faces) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 std::vector<LUMICE_AnalyzeSkyPixel> InspectorSkyPixels() {
   std::vector<LUMICE_AnalyzeSkyPixel> pixels;
   constexpr int width = InspectorRaster::kWidth, height = InspectorRaster::kHeight;
@@ -576,17 +597,32 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       next->decomposition = decomposition;
     }
   }
+  const auto curve_manifold = [&](int index) {
+    auto result = manifold;
+    if (model.Curves().curves[index].layer == presenter::CurveLayer::kFiber) {
+      LUMICE_AnalyzeManifoldFamily(0, 0, &result);
+    }
+    return result;
+  };
+  const auto load_profile = [&](int index) {
+    if (!next->profiles.count(index)) {
+      presenter::CurveDetails details;
+      presenter::QueryCurveDetails(input, model.Curves(), index, curve_manifold(index), details);
+      next->profiles.emplace(index, std::move(details));
+    }
+  };
+  if ((work == Work::kFiber || standalone_after_trace) && !stopped() && out.error == LUMICE_OK) {
+    // A hot seed keeps the Arc cursor, but the profile pane immediately displays a
+    // native Fiber. Load that one curve using SO(3), not the restricted seed manifold.
+    const int index = InspectorProfileCurveIndex(model, InspectorProfile::kFiber, active_input.faces);
+    if (index >= 0) {
+      load_profile(index);
+    }
+  }
   if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
     const auto selection = *model.Selection().arc;
-    LUMICE_AnalyzeManifold detail_manifold = manifold;
-    if (model.Curves().curves[selection.curve].layer == presenter::CurveLayer::kFiber) {
-      LUMICE_AnalyzeManifoldFamily(0, 0, &detail_manifold);
-    }
-    if (!next->profiles.count(selection.curve)) {
-      presenter::CurveDetails details;
-      presenter::QueryCurveDetails(input, model.Curves(), selection.curve, detail_manifold, details);
-      next->profiles.emplace(selection.curve, std::move(details));
-    }
+    const auto detail_manifold = curve_manifold(selection.curve);
+    load_profile(selection.curve);
     const auto& profile = next->profiles.at(selection.curve).nodes;
     const presenter::ProfileSummary* summary =
         selection.node >= 0 && selection.node < static_cast<int>(profile.size()) && profile[selection.node].profile ?
@@ -601,6 +637,17 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
   out.model = std::move(model);
   out.snapshot = std::move(next);
   return out;
+}
+
+void AnalyzeRuntime::ResetPointDerivedSnapshot() {
+  snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+  snapshot_->point = {};
+  snapshot_->fiber_sky.reset();
+  snapshot_->member_contributions.clear();
+  snapshot_->note.clear();
+  for (auto it = snapshot_->profiles.begin(); it != snapshot_->profiles.end();) {
+    it = it->first >= static_cast<int>(model_.Curves().curves.size()) ? snapshot_->profiles.erase(it) : std::next(it);
+  }
 }
 
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
@@ -685,20 +732,9 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       display_.profile = InspectorProfile::kFiber;
       model_.Adopt(WithoutFibers(model_.Curves()));
       model_.SelectSkyPoint(edit.vector);
-      snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+      ResetPointDerivedSnapshot();
       snapshot_->selected = {};
       snapshot_->detail_selection.reset();
-      snapshot_->point = {};
-      snapshot_->fiber_sky.reset();
-      snapshot_->member_contributions.clear();
-      snapshot_->note.clear();
-      for (auto it = snapshot_->profiles.begin(); it != snapshot_->profiles.end();) {
-        if (it->first >= static_cast<int>(model_.Curves().curves.size())) {
-          it = snapshot_->profiles.erase(it);
-        } else {
-          ++it;
-        }
-      }
       Request(Work::kFiber);
       break;
     case Kind::kLayer:
@@ -725,15 +761,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         const auto selection = model_.Selection();
         model_.Adopt(WithoutFibers(model_.Curves()));
         RestoreSelection(model_, selection);
-        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
-        snapshot_->point = {};
-        snapshot_->fiber_sky.reset();
-        snapshot_->member_contributions.clear();
-        snapshot_->note.clear();
-        for (auto it = snapshot_->profiles.begin(); it != snapshot_->profiles.end();) {
-          it = it->first >= static_cast<int>(model_.Curves().curves.size()) ? snapshot_->profiles.erase(it) :
-                                                                              std::next(it);
-        }
+        ResetPointDerivedSnapshot();
         Request(Work::kFiber);
       }
       break;

@@ -33,22 +33,6 @@ double LogValue(const presenter::ProfileSummary& profile, int metric, int wave, 
          value > 0 && std::isfinite(value) ? std::log10(value) :
                                              std::numeric_limits<double>::quiet_NaN();
 }
-int ProfileCurveIndex(const InspectorFrame& frame) {
-  const auto* selected = SelectedCurve(frame);
-  const bool fiber = frame.display.profile == InspectorProfile::kFiber;
-  if (selected && presenter::InspectorCurveSelectable(*selected) &&
-      (selected->layer == presenter::CurveLayer::kFiber) == fiber) {
-    return frame.model.Selection().arc->curve;
-  }
-  const auto& curves = frame.model.Curves().curves;
-  for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
-    if ((curves[i].layer == presenter::CurveLayer::kFiber) == fiber && ActiveMemberCurve(frame, curves[i]) &&
-        presenter::InspectorCurveSelectable(curves[i])) {
-      return i;
-    }
-  }
-  return -1;
-}
 std::array<ImU32, 6> Colors() {
   const auto bg = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
   const bool light = bg.x + bg.y + bg.z > 1.5f;
@@ -69,7 +53,7 @@ float InspectorProfileMinHeight() {
 }
 
 void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
-  const int index = ProfileCurveIndex(frame);
+  const int index = InspectorProfileCurveIndex(frame.model, frame.display.profile, ActiveMemberFaces(frame));
   const auto& curves = frame.model.Curves().curves;
   const comp::Command sources[]{ { "arc", "Arc", nullptr, true, nullptr, comp::Command::Role::kChoice,
                                    frame.display.profile == InspectorProfile::kArc },

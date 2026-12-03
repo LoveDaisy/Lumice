@@ -449,12 +449,9 @@ void CrystalRenderer::Render(const float rotation[16], float zoom, CrystalStyle 
   float mvp[16] = {};
   ComputeMvp(rotation, zoom, width_, height_, mvp, view_rotation);
 
-  // Compose model->eye rotation (V_rot · model). Used below for edge
-  // classification (eye-space midpoint + normal) and as u_rotation for the
-  // face shader (which derives v_eye_pos and the eye-space normal via dFdx).
-  // Translation (0, 0, -dist) is appended only for midpoint computation;
-  // the shader uniform stays a pure rotation since dFdx/dFdy are
-  // translation-invariant.
+  // The shaded-face u_rotation uniform consumes this pure model->eye rotation;
+  // dFdx/dFdy-derived normals are translation-invariant. Edge classification uses
+  // EdgeFrontFacing(view), with camera translation supplied by ComputeModelView.
   float m_eye[16];
   ResolveEyeRotation(rotation, view_rotation, m_eye);  // 3x3 rotation, translation=0
   float view[16];
