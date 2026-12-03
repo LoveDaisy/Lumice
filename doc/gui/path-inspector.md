@@ -93,8 +93,9 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   Fiber layers, exact event marks, available local one-sigma blur envelopes and
   selected position/TIR chromatic correctors through the main annotation camera.
   Projection discontinuities split ink and hit targets. Stationary ordinary
-  clicks query an independent sky Fiber, or hot-seed the exact picked arc node, and
-  immediately show the 3D Fiber profile. These routes exist only for a selected single-crystal path; no selection
+  clicks select the exact picked arc node and keep the Arc profile. Empty-sky
+  clicks query an independent sky Fiber and enter its coordinate-labeled context.
+  These routes exist only for a selected single-crystal path; no selection
   or multiple scattering disables both ink and picking. Fiber uses a diamond /
   crosshair, independent of Point cone ROI's ring / dot. Explicit pick locks,
   ROI marker drag / Alt-click, camera drag and wheel retain their priorities.
@@ -114,7 +115,7 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   Drag/wheel/double-click use the shared object-orbit router, with an independent
   camera and wheel owner. A path-relative frame centers the normalized boundary
   centroid (entry normal fallback), including polar targets, on adoption/reset.
-  Contours, TIR and trajectory toggles in Overlays are display-only. The body axes
+  The target frame is restored by Reset or double-click. Contours, TIR and trajectory toggles in Overlays are display-only. The body axes
   occupy an RGB corner compass instead of crossing the globe; the entry normal
   remains a surface marker. The header info tooltip owns the ink/gesture legend,
   while Text Information / Diagnostics retains coverage and refusal details.
@@ -125,15 +126,23 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
 - **3D Crystal & Ray Trace** uses the editor mesh, exact selected pose and
   `AnalyzeExpandNode` contacts/directions. Camera/frustum math is reused from
   `CrystalRenderer::ComputeMvp`; no former panel interaction or copy is involved.
-  Refused recovery never produces an approximate replacement ray. Face contacts
-  identify entry/exit/reflection and available TIR state. Camera orbit/zoom is
+  Refused recovery never produces an approximate replacement ray. Contacts are
+  filled on camera-facing faces and hollow on rear faces, using the same
+  perspective-correct normal test as edge rendering. Overlays independently toggles
+  concise, collision-suppressed face tags (off by default) and Energy % (on).
+  Energy starts at 100% incident and multiplies the available reached-interface
+  factors cumulatively; percentages and 1–3.5 px segment widths encode that fraction.
+  Unavailable factors omit energy text and use the uniform standard width; disabling
+  Energy % also restores uniform width. Entry, internal and exit rays use their
+  dedicated scientific palette colors. Full interface optics stay in Text Information.
+  Camera orbit/zoom is
   independent T-session display state. World displays the pose-rotated crystal
   against the fixed source direction; Crystal keeps the body fixed while the
   exact body-frame ray changes with selection. A corner compass shows the active
   World X/Y/Z or Crystal x/y/c frame through the same orbit camera. Both compasses
   use labeled red/green/blue axes. Crystal edges use the same pure eye-space
   front/back predicate as the editor renderer: front edges are solid, rear edges
-  dim and dashed, drawn directly without an FBO. Zoom controls and gesture help
+  dim and dashed, drawn directly without an FBO. Reset, Overlays and gesture help
   live in the header, leaving the canvas full-height. The shared `components/object_orbit` owner
   makes the near surface follow left-drag motion, clamps pitch clear of the poles,
   zooms the camera stand-off with the wheel, and restores yaw/pitch/zoom defaults
@@ -145,8 +154,12 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   factors; Full includes their entire finite range. All factors use the same scale.
   Right-side vertical legend chips (ρ, A, T, 1/J or curv) toggle factors; RGB T
   adds the first/last explicit comparison indices. A labeled selector chooses
-  native arcs or Fiber components; switching Arc to 3D Fiber hot-seeds the exact
-  locked arc node unless the same sky point already has a completed Fiber query.
+  native arcs or Fiber components. Arc context offers **Inspect Fiber**, hot-seeding
+  the exact locked node unless that same sky point already has a completed query.
+  Fiber context labels the queried altitude/azimuth independently of subsequent native
+  node scrubs. **Back to Arc** restores the last arc node of this path/skeleton and
+  active member, falling back to an available arc when there is no retained node.
+  A 3D Random path has no Back action and works as standalone sky-point Fiber.
   Native Euler/SO(3) arclength is not sky arclength.
   Missing, non-positive and non-finite factors break ink, never become fake zeros.
   Exact events remain marked. Hover shows a dashed preview and exact nearest-node
@@ -182,8 +195,8 @@ prevent unusable slivers, shrinking proportionally below the combined minimum.
 Collapsed Info gives the entire width to the workspace and retains the sidebar
 ratio for reopening. Ratios, frame mode, camera, legend and range are T-session
 preferences: none changes density, query identity or result ownership. Main-picture
-picks open the Fiber profile; Inspector scrubs/trajectory picks still select the
-matching Arc/Fiber source. Layer hiding
+arc picks keep Arc context; independent sky picks open Fiber context. Inspector
+scrubs/trajectory picks still select the matching Arc/Fiber source. Layer hiding
 removes main-picture ink/hit targets but retains the cursor.
 
 ## Verification placement

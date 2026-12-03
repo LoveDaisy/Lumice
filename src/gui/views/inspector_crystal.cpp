@@ -1,6 +1,7 @@
 #include "gui/analyze_region_wheel.hpp"
 #include "gui/crystal_renderer.hpp"
 #include "gui/views/inspector_drawing.hpp"
+#include "gui/viz_palette.hpp"
 
 namespace lumice::gui::views {
 namespace {
@@ -28,6 +29,10 @@ struct Projection3D {
 
 void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
   const bool world_frame = frame.display.crystal_frame == 0;
+  const float header_width = ToolbarGroupButtonWidth({ "World" }) + ToolbarGroupButtonWidth({ "Crystal" }) +
+                             ToolbarGroupButtonWidth({ "Reset" }) + ToolbarGroupButtonWidth({ "Overlays" }) +
+                             3 * ImGui::GetStyle().ItemSpacing.x + UiPx(24);
+  const bool wide_header = ImGui::GetContentRegionAvail().x >= header_width;
   const comp::Command frames[]{ { "world", "World", nullptr, true, nullptr, comp::Command::Role::kChoice, world_frame },
                                 { "crystal", "Crystal", nullptr, true, nullptr, comp::Command::Role::kChoice,
                                   !world_frame } };
@@ -35,11 +40,21 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     edits.push_back(ModeEdit(InspectorEdit::Kind::kCrystalFrame, *command == "world" ? 0 : 1));
   }
   ImGui::SameLine();
-  const comp::Command zoom[]{ { "out", "Zoom -" }, { "in", "Zoom +" } };
-  if (auto command = comp::DrawCommands("crystal_zoom", { zoom, 2 })) {
-    auto edit = ModeEdit(InspectorEdit::Kind::kZoom, 0);
-    // ComputeMvp's zoom is a camera stand-off: smaller means a larger crystal.
-    edit.vector[0] = *command == "in" ? 1 / 1.2 : 1.2;
+  const comp::Command reset{ "reset", "Reset" };
+  if (comp::DrawCommands("crystal_reset", { &reset, 1 })) {
+    edits.push_back(ModeEdit(InspectorEdit::Kind::kResetCamera, 0));
+  }
+  if (wide_header) {
+    ImGui::SameLine();
+  }
+  const comp::Command overlays[]{
+    { "faces", "Face labels", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.crystal_face_labels },
+    { "energy", "Energy %", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.crystal_energy }
+  };
+  if (auto choice = comp::DrawOverlayMenu("crystal_layers", { overlays, 2 })) {
+    auto edit =
+        ModeEdit(*choice == 0 ? InspectorEdit::Kind::kCrystalFaceLabels : InspectorEdit::Kind::kCrystalEnergy, 0);
+    edit.enabled = !overlays[*choice].selected;
     edits.push_back(edit);
   }
   InfoIcon("crystal_gestures",
@@ -120,10 +135,35 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
                               projection.mvp, view);
   auto* ink = ImGui::GetWindowDrawList();
   ink->PushClipRect(rect.min, rect.max, true);
-  auto line = [&](const double* a, const double* b, ImU32 color, float thickness) {
+  std::vector<comp::CanvasRect> labels;
+  const auto label = [&](ImVec2 anchor, const std::string& text) {
+    const auto size = ImGui::CalcTextSize(text.c_str());
+    for (int row = 0; row < 4; ++row) {
+      const auto pos = Plus(anchor, ImVec2(UiPx(5), UiPx(5) + row * (size.y + UiPx(3))));
+      const comp::CanvasRect box{ pos, Plus(pos, size) };
+      if (!Contains(rect, box.min) || !Contains(rect, box.max) ||
+          std::any_of(labels.begin(), labels.end(), [&](const auto& other) {
+            return box.min.x < other.max.x + UiPx(3) && box.max.x + UiPx(3) > other.min.x &&
+                   box.min.y < other.max.y + UiPx(3) && box.max.y + UiPx(3) > other.min.y;
+          })) {
+        continue;
+      }
+      ink->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+      labels.push_back(box);
+      break;  // Dense or clipped labels are omitted; full optics remain in Text Information.
+    }
+  };
+  auto line = [&](const double* a, const double* b, ImU32 color, double energy) {
     const auto x = projection.Project(a), y = projection.Project(b);
     if (Finite(x) && Finite(y)) {
+      const bool encoded = frame.display.crystal_energy && std::isfinite(energy);
+      const float thickness = encoded ? 1.0 + 2.5 * std::sqrt(std::clamp(energy, 0.0, 1.0)) : 2.0;
       ink->AddLine(x, y, color, UiPx(thickness));
+      if (encoded) {
+        char text[24];
+        std::snprintf(text, sizeof(text), "%.1f%%", energy * 100);
+        label(ImVec2((x.x + y.x) / 2, (x.y + y.y) / 2), text);
+      }
     }
   };
   float model_view[16];
@@ -155,8 +195,24 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     const auto& expansion = *frame.data.selected.expansion;
     const auto& ray = expansion.ray;
     if (ray.status == 0 && ray.contact_count > 0) {
+      const auto* profile = frame.data.selected.profile ? &*frame.data.selected.profile : nullptr;
+      double energy = 1;
+      std::vector<double> energies{ energy };
+      for (int i = 0; i < ray.contact_count; ++i) {
+        if (profile && profile->context_valid && profile->main.valid &&
+            i < static_cast<int>(profile->main.interfaces.size())) {
+          const auto& interface = profile->main.interfaces[i];
+          energy = interface.reached && interface.factor_available && std::isfinite(interface.factor) &&
+                           interface.factor >= 0 && interface.factor <= 1 ?
+                       energy * interface.factor :
+                       std::numeric_limits<double>::quiet_NaN();
+        } else {
+          energy = std::numeric_limits<double>::quiet_NaN();
+        }
+        energies.push_back(energy);
+      }
       for (int i = 1; i < ray.contact_count; ++i) {
-        line(ray.contacts[i - 1], ray.contacts[i], kComparisonBlue, 2);
+        line(ray.contacts[i - 1], ray.contacts[i], viz::kCrystalInternal, energies[i]);
       }
       if (expansion.direction_count > 0) {
         double incident[3], outgoing[3];
@@ -165,8 +221,8 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
           outgoing[j] =
               ray.contacts[ray.contact_count - 1][j] + expansion.directions[expansion.direction_count - 1][j] * radius;
         }
-        line(incident, ray.contacts[0], kComparisonOrange, 2);
-        line(ray.contacts[ray.contact_count - 1], outgoing, kComparisonOrange, 2);
+        line(incident, ray.contacts[0], viz::kCrystalEntry, energies.front());
+        line(ray.contacts[ray.contact_count - 1], outgoing, viz::kCrystalExit, energies.back());
       }
       const auto& members = frame.model.Curves().members;
       const auto& faces = members[curve->member_index].faces;
@@ -175,15 +231,24 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
         if (!Finite(point)) {
           continue;
         }
-        ink->AddCircleFilled(point, UiPx(3), ImGui::GetColorU32(ImGuiCol_Text));
-        std::string text = "F" + std::to_string(i < static_cast<int>(faces.size()) ? faces[i] : -1);
-        text += i == 0 ? " entry" : i + 1 == ray.contact_count ? " exit" : " reflection";
-        if (i > 0 && i + 1 < ray.contact_count && frame.data.selected.profile &&
-            i < static_cast<int>(frame.data.selected.profile->main.interfaces.size())) {
-          text += " / ";
-          text += presenter::TirName(frame.data.selected.profile->main.interfaces[i].tir);
+        const int face = i < static_cast<int>(faces.size()) ? faces[i] : -1;
+        const float contact[]{ static_cast<float>(ray.contacts[i][0]), static_cast<float>(ray.contacts[i][1]),
+                               static_cast<float>(ray.contacts[i][2]) };
+        bool front = false;
+        for (int f = 0; f < mesh.face_count; ++f) {
+          if (mesh.face_numbers_by_face[f] == face) {
+            front = CrystalRenderer::FaceFrontFacing(contact, &mesh.face_normals[f * 3], model_view);
+            break;
+          }
         }
-        ink->AddText(Plus(point, ImVec2(UiPx(5), UiPx(5))), ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+        if (front) {
+          ink->AddCircleFilled(point, UiPx(3), ImGui::GetColorU32(ImGuiCol_Text));
+        } else {
+          ink->AddCircle(point, UiPx(3), ImGui::GetColorU32(ImGuiCol_Text), 0, UiPx(1));
+        }
+        if (frame.display.crystal_face_labels) {
+          label(point, "F" + std::to_string(face));
+        }
       }
     } else {
       CanvasText(rect, "Exact recovery refused: status=" + std::to_string(ray.status) +

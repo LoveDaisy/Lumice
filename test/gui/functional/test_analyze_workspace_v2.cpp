@@ -545,21 +545,14 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Selection().arc);
       IM_CHECK(runtime.Revision() > before_pick);
-      IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
-      IM_CHECK(runtime.Snapshot().fiber_sky.has_value());
-      const auto& automatic_curves = runtime.Model().Curves().curves;
-      const auto automatic = std::find_if(automatic_curves.begin(), automatic_curves.end(), [](const auto& curve) {
-        return curve.layer == pres::CurveLayer::kFiber && pres::InspectorCurveSelectable(curve);
-      });
-      IM_CHECK(automatic != automatic_curves.end());
-      const auto automatic_profile =
-          runtime.Snapshot().profiles.find(static_cast<int>(automatic - automatic_curves.begin()));
-      IM_CHECK(automatic_profile != runtime.Snapshot().profiles.end());
-      IM_CHECK_EQ(automatic_profile->second.error, LUMICE_OK);
-      IM_CHECK_EQ(automatic_profile->second.nodes.size(), automatic->nodes.size());
-      IM_CHECK(
-          std::any_of(runtime.Snapshot().point.traces.members.begin(), runtime.Snapshot().point.traces.members.end(),
-                      [](const auto& member) { return member.fiber_info && member.fiber_info->hot_seed_admitted; }));
+      IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kArc);
+      IM_CHECK(!runtime.Snapshot().fiber_sky.has_value());
+      IM_CHECK(runtime.Snapshot().point.traces.members.empty());
+      const auto selected = *runtime.Model().Selection().arc;
+      IM_CHECK(runtime.Model().Curves().curves[selected.curve].layer != pres::CurveLayer::kFiber);
+      IM_CHECK(runtime.Snapshot().detail_selection.has_value());
+      IM_CHECK_EQ(runtime.Snapshot().detail_selection->curve, selected.curve);
+      IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, selected.node);
       IM_CHECK(runtime.Input().wavelength_indices == std::vector<double>({ 1.307, 1.317 }));
       IM_CHECK_EQ(runtime.Snapshot().selected.error, LUMICE_OK);
       const auto& corrections = runtime.Snapshot().selected.chromatic;

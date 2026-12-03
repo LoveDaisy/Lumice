@@ -196,6 +196,7 @@ void AnalyzeRuntime::Reset() {
   cache_.clear();
   model_ = {};
   snapshot_ = std::make_shared<InspectorSnapshot>();
+  arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
   status_ = "No path. Open a literal path to inspect it.";
 }
@@ -226,6 +227,7 @@ void AnalyzeRuntime::Activate() {
   cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
   model_.Adopt({});
   snapshot_ = std::make_shared<InspectorSnapshot>();
+  arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
   display_.sphere_yaw = display_.sphere_pitch = 0;
   display_.sphere_zoom = 1;
@@ -691,6 +693,9 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         display_.profile = model_.Curves().curves[edit.index].layer == presenter::CurveLayer::kFiber ?
                                InspectorProfile::kFiber :
                                InspectorProfile::kArc;
+        if (display_.profile == InspectorProfile::kArc) {
+          arc_context_ = model_.Selection().arc;
+        }
         if (!before || before->curve != edit.index || before->node != edit.node || !snapshot_->detail_selection) {
           Request(Work::kSelection);
         }
@@ -800,6 +805,12 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kCrystalFrame:
       display_.crystal_frame = std::clamp(edit.index, 0, 1);
       break;
+    case Kind::kCrystalFaceLabels:
+      display_.crystal_face_labels = edit.enabled;
+      break;
+    case Kind::kCrystalEnergy:
+      display_.crystal_energy = edit.enabled;
+      break;
     case Kind::kFactor:
       if (edit.index >= 0 && edit.index < 4) {
         display_.factors ^= 1u << edit.index;
@@ -814,6 +825,10 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kProfile: {
       display_.profile = static_cast<InspectorProfile>(edit.index);
       if (display_.profile == InspectorProfile::kFiber) {
+        const auto selected = model_.Selection().arc;
+        if (selected && model_.Curves().curves[selected->curve].layer != presenter::CurveLayer::kFiber) {
+          arc_context_ = selected;
+        }
         if (model_.Selection().sky && snapshot_->fiber_sky == model_.Selection().sky) {
           // Reuse only the Fiber of this exact sky point, not an older point's branches.
           const auto& curves = model_.Curves().curves;
@@ -835,20 +850,21 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
           query.kind = Kind::kFiber;
           Apply(query);
         }
-      } else if (model_.Selection().arc &&
-                 model_.Curves().curves[model_.Selection().arc->curve].layer == presenter::CurveLayer::kFiber) {
-        const auto& curves = model_.Curves().curves;
+      } else {
         const auto faces = ActiveFaces(input_, model_, *snapshot_);
-        for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
-          if (curves[i].layer != presenter::CurveLayer::kFiber &&
-              model_.Curves().members[curves[i].member_index].faces == faces &&
-              presenter::InspectorCurveSelectable(curves[i])) {
-            auto choice = edit;
-            choice.kind = Kind::kArcNode;
-            choice.index = i;
-            choice.node = 0;
-            Apply(choice);
-            break;
+        const int fallback = InspectorProfileCurveIndex(model_, InspectorProfile::kArc, faces);
+        const auto& curves = model_.Curves().curves;
+        const bool retained = arc_context_ && arc_context_->curve < static_cast<int>(curves.size()) &&
+                              model_.Curves().members[curves[arc_context_->curve].member_index].faces == faces;
+        if (retained || fallback >= 0) {
+          auto choice = edit;
+          choice.kind = Kind::kArcNode;
+          choice.index = retained ? arc_context_->curve : fallback;
+          choice.node = retained ? arc_context_->node : 0;
+          Apply(choice);
+          // Returning during a pending sky query must also fence its automatic Fiber focus.
+          if (active_work_ == Work::kFiber && Busy()) {
+            Request(Work::kSelection);
           }
         }
       }

@@ -29,6 +29,7 @@ struct InspectorDisplay {
   // Sphere angles orbit in the path's default-target frame, including polar targets.
   double sphere_yaw = 0, sphere_pitch = 0, sphere_zoom = 1;
   bool sphere_contours = true, sphere_tir = true, sphere_trajectory = true;
+  bool crystal_face_labels = false, crystal_energy = true;
 };
 struct InspectorRaster {
   static constexpr int kWidth = DualFisheyeGrid::kWidth, kHeight = DualFisheyeGrid::kHeight;
@@ -67,6 +68,8 @@ struct InspectorEdit {
     kInfo,
     kSplit,
     kCrystalFrame,
+    kCrystalFaceLabels,
+    kCrystalEnergy,
     kProfile,
     kBlur,
     kChromatic,
@@ -144,6 +147,7 @@ class AnalyzeRuntime {
   presenter::InspectorInput input_;
   presenter::AnalyzeViewModel model_;
   InspectorDisplay display_;
+  std::optional<presenter::NodeSelection> arc_context_;  // Return address within this path/skeleton epoch.
   std::shared_ptr<InspectorSnapshot> snapshot_ = std::make_shared<InspectorSnapshot>();
   std::future<std::shared_ptr<Completion>> worker_;
   std::shared_ptr<presenter::QueryTicket> ticket_;

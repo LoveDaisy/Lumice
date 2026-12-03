@@ -48,21 +48,35 @@ std::array<ImU32, 6> Colors() {
 
 float InspectorProfileMinHeight() {
   const auto gap = ImGui::GetStyle().ItemSpacing.y;
-  return ImGui::GetFrameHeight() + gap + 2 * (ImGui::GetTextLineHeight() + gap) +
+  return 2 * (ImGui::GetFrameHeight() + gap) + 2 * (ImGui::GetTextLineHeight() + gap) +
          std::max(UiPx(kPlotTop + kPlotBottom + 80), 5 * (ImGui::GetFrameHeight() + gap));
 }
 
 void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
   const int index = InspectorProfileCurveIndex(frame.model, frame.display.profile, ActiveMemberFaces(frame));
   const auto& curves = frame.model.Curves().curves;
-  const comp::Command sources[]{ { "arc", "Arc", nullptr, true, nullptr, comp::Command::Role::kChoice,
-                                   frame.display.profile == InspectorProfile::kArc },
-                                 { "fiber", "3D Fiber", nullptr, true, nullptr, comp::Command::Role::kChoice,
-                                   frame.display.profile == InspectorProfile::kFiber } };
-  if (auto edit = comp::DrawCommands("profile_source", { sources, 2 })) {
-    edits.push_back(ModeEdit(InspectorEdit::Kind::kProfile, *edit == "arc" ? 0 : 1));
+  const bool fiber = frame.display.profile == InspectorProfile::kFiber;
+  const bool has_arc = InspectorProfileCurveIndex(frame.model, InspectorProfile::kArc, ActiveMemberFaces(frame)) >= 0;
+  const auto sky = frame.data.fiber_sky ? frame.data.fiber_sky : frame.model.Selection().sky;
+  ImGui::AlignTextToFramePadding();
+  if (fiber && sky) {
+    const auto& p = *sky;
+    const double alt = std::atan2(p[2], std::hypot(p[0], p[1])) * 180 / kInspectorPi;
+    const double az = std::atan2(p[1], p[0]) * 180 / kInspectorPi;
+    ImGui::Text("3D Fiber @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0", alt, az);
+  } else {
+    ImGui::TextUnformatted(fiber ? "3D Fiber / select a sky point" : "Arc");
   }
-  ImGui::SameLine();
+  if (!fiber || has_arc) {
+    ImGui::SameLine();
+    const auto* selected = SelectedCurve(frame);
+    const comp::Command transition{ fiber ? "arc" : "fiber", fiber ? "Back to Arc" : "Inspect Fiber", nullptr,
+                                    fiber || (selected && selected->layer != presenter::CurveLayer::kFiber &&
+                                              presenter::InspectorCurveSelectable(*selected)) };
+    if (comp::DrawCommands("profile_context", { &transition, 1 })) {
+      edits.push_back(ModeEdit(InspectorEdit::Kind::kProfile, fiber ? 0 : 1));
+    }
+  }
   std::vector<std::string> labels, keys;
   std::vector<int> indices;
   for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
