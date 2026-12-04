@@ -432,6 +432,104 @@ bool SameRowsAsFrame(std::uint8_t symmetry) {
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   {
+    auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "diffuse_sky_fiber_repicks_preserve_discovery_scope");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup;
+      SeedMappedScene();
+      gui::g_state.crystals[1] = gui::CrystalConfig{};
+      // Canonical full-area Random law, matching the native Inspector fixture.
+      gui::g_state.crystals[1].zenith = { gui::AxisDistType::kUniform, 90, 180 };
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80) })));
+      const auto payload = gui::g_state.analysis.list.Payload();
+      g_probe.upload_picture = true;
+      gui::g_state.renderer.lens_type = gui::kLensTypeRectangular;
+      ctx->Yield(3);
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->ItemClick(kInspect);
+      ctx->Yield(2);
+      IM_CHECK(runtime.Model().Curves().point_query_required);
+      const auto unqueried = RenderedText(ctx);
+      IM_CHECK(CaptureWorkspace(ctx, "inspector_unqueried.png"));
+      IM_CHECK(unqueried.find("Select an arc or click a sky point to query a Fiber") != std::string::npos);
+      gui::g_state.analysis.inspector_open = false;
+      ctx->Yield(2);
+      auto pick = [&](double alt, double az) {
+        ctx->SetRef("//##AnalyzePanorama");
+        const auto canvas = ctx->ItemInfo("mc_picture").RectFull;
+        const auto& vp = gui::g_panorama_vp;
+        const auto view = gui::PreviewAnnotationView(gui::g_state, vp.vp_w, vp.vp_h);
+        const double rad = 3.14159265358979323846 / 180;
+        const float direction[]{ -static_cast<float>(std::cos(alt * rad) * std::cos(az * rad)),
+                                 -static_cast<float>(std::cos(alt * rad) * std::sin(az * rad)),
+                                 -static_cast<float>(std::sin(alt * rad)) };
+        float x = 0, y = 0;
+        int valid = 0;
+        if (LUMICE_ProjectDirection(&view, direction, &x, &y, &valid) != LUMICE_OK || !valid) {
+          return false;
+        }
+        const ImVec2 position(canvas.Min.x + x / vp.dpi_scale_x, canvas.Min.y + y / vp.dpi_scale_y);
+        if (!canvas.Contains(position)) {
+          return false;
+        }
+        const auto before_pick = runtime.Revision();
+        ctx->MouseMoveToPos(position);
+        ctx->MouseClick(0);
+        ctx->Yield(2);
+        return runtime.Revision() > before_pick;
+      };
+      IM_CHECK(pick(46.8, -13.6));
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      const auto picked = runtime.Model().Selection().sky;
+      ctx->LogInfo("Random point result: %s sky=(%g,%g,%g) sun=(%g,%g,%g), members=%d curves=%d",
+                   runtime.Status().c_str(), picked ? (*picked)[0] : 0, picked ? (*picked)[1] : 0,
+                   picked ? (*picked)[2] : 0, runtime.Input().sun[0], runtime.Input().sun[1], runtime.Input().sun[2],
+                   static_cast<int>(runtime.Snapshot().point.traces.members.size()),
+                   static_cast<int>(runtime.Snapshot().point.traces.curves.size()));
+      IM_CHECK(runtime.Model().Selection().arc.has_value());
+      IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].layer ==
+               pres::CurveLayer::kFiber);
+      const auto first_sky = runtime.Snapshot().fiber_sky;
+      IM_CHECK(first_sky.has_value());
+      IM_CHECK(gui::g_state.analysis.list.Parameters().region == pres::AnalysisRegion::kWholeSky);
+      IM_CHECK(gui::g_state.analysis.list.Payload() == payload);
+      ctx->ItemClick(kPoint);
+      gui::g_state.analysis.list.SetConeCenter({ -1, 0, 0 }, true);
+      ctx->Yield(2);
+      const auto scope = gui::g_state.analysis.list.Parameters();
+      const auto revision = runtime.Revision();
+      IM_CHECK(pick(48, -16));
+      IM_CHECK(runtime.Revision() > revision);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(runtime.Snapshot().fiber_sky != first_sky);
+      IM_CHECK(runtime.Model().Selection().arc.has_value());
+      IM_CHECK(gui::g_state.analysis.list.Parameters().region == scope.region);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == scope.cone_center);
+      IM_CHECK_EQ(gui::g_state.analysis.list.Parameters().display_radius_deg, scope.display_radius_deg);
+      IM_CHECK(gui::g_state.analysis.list.Payload() == payload);
+      IM_CHECK(pick(0, 90));
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(runtime.Snapshot().fiber_sky.has_value());
+      IM_CHECK(runtime.Snapshot().point.traces.curves.empty());
+      IM_CHECK(!runtime.Model().Selection().arc);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == scope.cone_center);
+      IM_CHECK(gui::g_state.analysis.list.Payload() == payload);
+      ctx->SetRef(kList);
+      ctx->ItemClick(kInspect);
+      ctx->Yield(2);
+      const auto empty = RenderedText(ctx);
+      IM_CHECK(empty.find("No Fiber branch found in finite search") != std::string::npos);
+      IM_CHECK(empty.find("Select an arc or click a sky point") == std::string::npos);
+      IM_CHECK(empty.find("querying...") == std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "inspector_finite_empty.png"));
+    };
+  }
+
+  {
     auto* test =
         IM_REGISTER_TEST(engine, "analyze_workspace_v2", "main_sky_picks_are_single_path_gated_and_share_inspector");
     test->GuiFunc = DrawFixture;

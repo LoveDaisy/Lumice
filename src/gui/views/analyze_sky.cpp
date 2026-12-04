@@ -198,7 +198,15 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       if (LUMICE_UnprojectPixel(&view, x, y, direction, &valid) == LUMICE_OK && valid) {
         auto edit = ModeEdit(InspectorEdit::Kind::kSkyPoint, 0);
         std::transform(direction, direction + 3, edit.vector.begin(), [](float value) { return -value; });
-        edits.push_back(edit);
+        // Unprojection is float; the analytic sky-point contract requires a unit
+        // direction in double precision, not a float-rounded vector cast to double.
+        const double norm = std::hypot(edit.vector[0], edit.vector[1], edit.vector[2]);
+        if (std::isfinite(norm) && norm > std::numeric_limits<double>::min()) {
+          for (auto& value : edit.vector) {
+            value /= norm;
+          }
+          edits.push_back(edit);
+        }
       }
     }
   }

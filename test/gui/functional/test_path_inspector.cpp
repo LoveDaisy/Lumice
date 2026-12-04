@@ -13,7 +13,8 @@ using Kind = gui::InspectorEdit::Kind;
 struct InspectorProbe {
   std::unique_ptr<gui::AnalyzeRuntime> runtime;
   ImVec2 size{ 1520, 840 };
-  bool synthetic_profile = false, synthetic_crystal = false;
+  bool synthetic_profile = false, synthetic_crystal = false, capture_text = false;
+  std::string text;
   std::shared_ptr<const lumice::presenter::SphereData> sphere_override;
 };
 InspectorProbe g_inspector;
@@ -81,7 +82,14 @@ void DrawInspectorProbe(ImGuiTestContext*) {
       runtime.Apply(edit);
     }
   } else {
+    if (g_inspector.capture_text) {
+      ImGui::LogToBuffer();
+    }
     views::DrawPathInspector(runtime);
+    if (g_inspector.capture_text) {
+      g_inspector.text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+      ImGui::LogFinish();
+    }
   }
   ImGui::End();
 }
@@ -103,6 +111,29 @@ bool CaptureInspector(ImGuiTestContext* ctx, const char* name) {
   }
   return lumice::test::SavePng(GuiTestTempPath(name).string().c_str(), g_fullframe_capture.pixels.data(),
                                g_fullframe_capture.width, g_fullframe_capture.height, 4);
+}
+std::string InspectorText(ImGuiTestContext* ctx) {
+  g_inspector.capture_text = true;
+  ctx->Yield(2);
+  g_inspector.capture_text = false;
+  return g_inspector.text;
+}
+bool ProfileCursor(ImGuiTestContext* ctx) {
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  const auto& runtime = *g_inspector.runtime;
+  const auto selected = *runtime.Model().Selection().arc;
+  const auto& curve = runtime.Model().Curves().curves[selected.curve];
+  const double fraction = (curve.nodes[selected.node].arclength - curve.nodes.front().arclength) /
+                          (curve.nodes.back().arclength - curve.nodes.front().arclength);
+  const double x = plot.RectFull.Min.x + fraction * plot.RectFull.GetWidth() + 0.5;
+  bool top = false, bottom = false;
+  for (const auto& v : plot.Window->DrawList->VtxBuffer) {
+    if (v.col == ImGui::GetColorU32(ImGuiCol_Text) && std::abs(v.pos.x - x) < gui::UiPx(2)) {
+      top |= std::abs(v.pos.y - plot.RectFull.Min.y) < gui::UiPx(2);
+      bottom |= std::abs(v.pos.y - plot.RectFull.Max.y) < gui::UiPx(2);
+    }
+  }
+  return top && bottom;
 }
 void StartInspector(ImGuiTestContext* ctx) {
   ResetTestState();
@@ -708,22 +739,48 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(WaitInspector(ctx));
     ctx->Yield(2);
     IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
-    IM_CHECK_EQ(runtime.Model().Selection().arc->node, scrubbed.node);
     IM_CHECK(runtime.Snapshot().fiber_sky.has_value());
     IM_CHECK(FiberHasProfileSegments(ctx));
-    IM_CHECK(CaptureInspector(ctx, "inspector_auto_fiber.png"));
-    // The hot seed remains locked until the user explicitly selects a Fiber branch.
-    const auto& native = runtime.Model().Curves().curves;
-    const auto found = std::find_if(native.begin(), native.end(), [](const auto& curve) {
-      return curve.layer == lumice::presenter::CurveLayer::kFiber && lumice::presenter::InspectorCurveSelectable(curve);
-    });
-    IM_CHECK(found != native.end());
-    runtime.Apply(views::ModeEdit(Kind::kArcNode, static_cast<int>(found - native.begin())));
-    IM_CHECK(WaitInspector(ctx));
-    ctx->Yield(2);
+    // No plot click or programmatic selection may repair the first-click handoff.
     const auto fiber_selection = runtime.Model().Selection().arc;
     IM_CHECK(fiber_selection.has_value());
-    IM_CHECK(runtime.Model().Curves().curves[fiber_selection->curve].layer == lumice::presenter::CurveLayer::kFiber);
+    const auto& focused = runtime.Model().Curves().curves[fiber_selection->curve];
+    IM_CHECK(focused.layer == lumice::presenter::CurveLayer::kFiber);
+    IM_CHECK(focused.fiber_branch.has_value());
+    const auto& hot = runtime.Model().Curves().members[focused.member_index].fiber_info;
+    IM_CHECK(hot && hot->hot_seed_admitted);
+    IM_CHECK_EQ(focused.fiber_branch->component_index, hot->hot_component);
+    IM_CHECK_EQ(fiber_selection->node, 0);
+    IM_CHECK_EQ(runtime.Snapshot().detail_selection->curve, fiber_selection->curve);
+    IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, fiber_selection->node);
+    IM_CHECK(runtime.Snapshot().selected.expansion.has_value());
+    IM_CHECK(ProfileCursor(ctx));
+    double depth = 0;
+    const auto sphere_position = SpherePosition(ctx, focused.nodes[fiber_selection->node].u, depth);
+    IM_CHECK(depth > 0 && SphereCursor(ctx, sphere_position));
+    const auto fiber_text = InspectorText(ctx);
+    IM_CHECK(fiber_text.find("Profile factors / log10") != std::string::npos);
+    IM_CHECK(fiber_text.find("SO(3) arclength [rad]") != std::string::npos);
+    IM_CHECK(fiber_text.find("Euler pose [rad]") != std::string::npos);
+    IM_CHECK(CaptureInspector(ctx, "inspector_auto_fiber.png"));
+    const auto fixed_sky = *runtime.Snapshot().fiber_sky;
+    const auto pose_before =
+        std::array<double, 3>{ focused.nodes[0].param[0], focused.nodes[0].param[1], focused.nodes[0].param[2] };
+    const auto mesh_before = MeshInk(ctx);
+    IM_CHECK(ScrubSized(ctx, ImVec2(1520, 840), 0.15f, 0.65f));
+    const auto fiber_scrub = *runtime.Model().Selection().arc;
+    const auto& moved = runtime.Model().Curves().curves[fiber_scrub.curve].nodes[fiber_scrub.node];
+    double sky_error = 0, pose_delta = 0;
+    for (int j = 0; j < 3; ++j) {
+      sky_error += std::pow(moved.sky[j] - fixed_sky[j], 2);
+      pose_delta += std::abs(moved.param[j] - pose_before[j]);
+    }
+    IM_CHECK(sky_error < 1e-8 && pose_delta > 1e-3);
+    IM_CHECK(runtime.Snapshot().fiber_sky == std::make_optional(fixed_sky));
+    IM_CHECK(ProfileCursor(ctx));
+    IM_CHECK(!SameInk(mesh_before, MeshInk(ctx)));
+    IM_CHECK(InspectorText(ctx) != fiber_text);
+    IM_CHECK(CaptureInspector(ctx, "inspector_fiber_scrub.png"));
     const auto fiber_plot = ctx->ItemInfo("**/profile_scrub");
     const auto fiber_combo = ImHashStr("###selector", 0, ImHashStr("profile_branch", 0, fiber_plot.Window->ID));
     ctx->ItemClick(fiber_combo);
@@ -748,6 +805,21 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     IM_CHECK(FiberHasProfileSegments(ctx));
     IM_CHECK(runtime.Snapshot().point.traces.members.front().source == source);
+    ctx->ItemClick("**/profile_context/arc/###command");
+    IM_CHECK(WaitInspector(ctx));
+    IM_CHECK(ScrubSized(ctx, ImVec2(1520, 840), 0.25f, 0.35f));
+    const auto return_cursor = *runtime.Model().Selection().arc;
+    ctx->ItemClick("**/profile_context/fiber/###command");
+    IM_CHECK(runtime.Busy());
+    ctx->ItemClick("**/profile_context/arc/###command");
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kArc);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->curve, return_cursor.curve);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, return_cursor.node);
+    IM_CHECK_EQ(runtime.Snapshot().detail_selection->curve, return_cursor.curve);
+    IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, return_cursor.node);
+    IM_CHECK(ProfileCursor(ctx));
     // A 3D Random path has no forward Arc and needs no synthetic return target.
     runtime.Open(fixture::InspectorPrism(true));
     IM_CHECK(WaitInspector(ctx));

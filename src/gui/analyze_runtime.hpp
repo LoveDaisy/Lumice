@@ -143,7 +143,7 @@ class AnalyzeRuntime {
   void Start();
   static Completion Compute(presenter::InspectorInput input, presenter::AnalyzeViewModel model,
                             std::shared_ptr<const InspectorSnapshot> previous, Work work,
-                            std::shared_ptr<presenter::QueryTicket> ticket);
+                            std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber);
   presenter::InspectorInput input_;
   presenter::AnalyzeViewModel model_;
   InspectorDisplay display_;

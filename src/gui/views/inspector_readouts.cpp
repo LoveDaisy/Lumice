@@ -84,6 +84,13 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
   } else {
     ImGui::TextUnformatted("Path decomposition unavailable.");
   }
+  if (selected && frame.model.Selection().arc) {
+    const auto cursor = *frame.model.Selection().arc;
+    const auto& node = selected->nodes[cursor.node];
+    Readout("native_node", "Native node", std::to_string(cursor.curve) + " / " + std::to_string(cursor.node));
+    Readout("pose", "Euler pose [rad]",
+            Number(node.param[0]) + ", " + Number(node.param[1]) + ", " + Number(node.param[2]));
+  }
   ImGui::Separator();
   ImGui::TextUnformatted("Selected optical summary");
   if (current) {

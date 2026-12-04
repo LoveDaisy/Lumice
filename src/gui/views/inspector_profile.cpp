@@ -56,14 +56,17 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const int index = InspectorProfileCurveIndex(frame.model, frame.display.profile, ActiveMemberFaces(frame));
   const auto& curves = frame.model.Curves().curves;
   const bool fiber = frame.display.profile == InspectorProfile::kFiber;
-  const bool has_arc = InspectorProfileCurveIndex(frame.model, InspectorProfile::kArc, ActiveMemberFaces(frame)) >= 0;
+  const bool has_arc = std::any_of(curves.begin(), curves.end(), [](const auto& curve) {
+    return curve.layer != presenter::CurveLayer::kFiber && presenter::InspectorCurveSelectable(curve);
+  });
   const auto sky = frame.data.fiber_sky ? frame.data.fiber_sky : frame.model.Selection().sky;
   ImGui::AlignTextToFramePadding();
   if (fiber && sky) {
     const auto& p = *sky;
     const double alt = std::atan2(p[2], std::hypot(p[0], p[1])) * 180 / kInspectorPi;
     const double az = std::atan2(p[1], p[0]) * 180 / kInspectorPi;
-    ImGui::Text("3D Fiber @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0", alt, az);
+    ImGui::Text("3D Fiber @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0%s", alt, az,
+                !frame.data.fiber_sky && frame.busy ? " / querying..." : "");
   } else {
     ImGui::TextUnformatted(fiber ? "3D Fiber / select a sky point" : "Arc");
   }
@@ -119,6 +122,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const char* names[]{ "\xCF\x81", "A", "T", caustic ? "curv" : "1/J" };
   const char* factor_keys[]{ "rho", "area", "transmission", "geometry" };
   const auto colors = Colors();
+  const char* help[]{ "Orientation density (log10 rho)", "Path entry area A", "Path transmission T",
+                      caustic ? "Lateral caustic curvature" : "Inverse normal Jacobian 1/J" };
   comp::Command factors[5];
   for (int i = 0; i < 4; ++i) {
     factors[i] = { factor_keys[i],
@@ -127,12 +132,13 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                    true,
                    nullptr,
                    comp::Command::Role::kAction,
-                   (frame.display.factors & (1u << i)) != 0 };
+                   (frame.display.factors & (1u << i)) != 0,
+                   help[i] };
   }
   factors[4] = {
     "rgb_tp", "RGB T", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.rgb_transmission
   };
-  auto rect = Canvas("1D Contribution Curve / log10", ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
+  auto rect = Canvas("Profile factors / log10", ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
   // Budget the widest OFF chip using the live font, not an assumed UI scale.
   const float legend_width = ImGui::CalcTextSize("off: RGB T").x + 2 * ImGui::GetStyle().FramePadding.x;
   const auto legend_origin = ImVec2(rect.max.x - legend_width, rect.min.y);
@@ -147,14 +153,24 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   CanvasBackground(rect);
   const auto found = frame.data.profiles.find(index);
   if (index < 0 || found == frame.data.profiles.end() || found->second.error != LUMICE_OK) {
-    CanvasText(rect, frame.display.profile == InspectorProfile::kFiber && frame.busy ? "3D Fiber pending..." :
-                     index < 0 ? "No native curve. Select an arc or query a sky Fiber." :
-                                 "Physical profile pending / unavailable.");
+    const char* message = "Physical profile pending / unavailable.";
+    if (fiber && index < 0) {
+      message = !sky                  ? "Select an arc or click a sky point to query a Fiber." :
+                !frame.data.fiber_sky ? (frame.busy ? "Querying Fiber..." : "Fiber query stopped / unavailable.") :
+                frame.data.point.traces.curves.empty() ? "No Fiber branch found in finite search." :
+                                                         "No selectable Fiber branch. See Diagnostics.";
+    } else if (index < 0) {
+      message = "No native arc. Click a sky point to query a Fiber.";
+    }
+    ImGui::SetCursorScreenPos(Plus(rect.min, ImVec2(UiPx(8), UiPx(8))));
+    ImGui::TextWrapped("%s", message);
     ReserveCanvas(rect);
     return;
   }
   const auto& curve = curves[index];
   const auto& data = found->second;
+  const char* coordinate =
+      curve.layer == presenter::CurveLayer::kFiber ? "SO(3) arclength [rad]" : "Euler arclength [rad]";
   double x_min = std::numeric_limits<double>::infinity(), x_max = -x_min;
   std::vector<double> values;
   const int last_wave = static_cast<int>(frame.input.wavelength_indices.size()) - 1;
@@ -309,8 +325,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     const int node = nearest(hover->x);
     if (node >= 0) {
       const double target = x_min + (hover->x - plot.min.x) / Width(plot) * (x_max - x_min);
-      std::string tooltip = "Arclength " + Number(target, " rad") + "\nNative #" + std::to_string(node) + " at " +
-                            Number(curve.nodes[node].arclength, " rad");
+      std::string tooltip = std::string(coordinate) + ": " + Number(target) + "\nNative #" + std::to_string(node) +
+                            " at " + Number(curve.nodes[node].arclength, " rad");
       if (node < static_cast<int>(data.nodes.size()) && data.nodes[node].profile) {
         for (int s = 0; s < series_count; ++s) {
           if (!enabled(s)) {
@@ -318,7 +334,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
           }
           const int wave = s == 4 ? 0 : last_wave;
           tooltip += "\n" +
-                     std::string(s < 4  ? names[s] :
+                     std::string(s == 0 ? "log10 rho" :
+                                 s < 4  ? names[s] :
                                  s == 4 ? "Red T" :
                                           "Blue T") +
                      (s >= 4 ? " (n=" + Number(frame.input.wavelength_indices[wave]) + ")" : "") + " = " +
@@ -331,8 +348,6 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     }
   }
   ReserveCanvas(rect);
-  ImGui::TextDisabled("Native %s arclength [rad]; gaps stay empty.%s",
-                      curve.layer == presenter::CurveLayer::kFiber ? "SO(3)" : "Euler",
-                      frame.display.full_range ? "" : " Fit: upper 12 decades.");
+  ImGui::TextDisabled("%s; gaps stay empty.%s", coordinate, frame.display.full_range ? "" : " Fit: upper 12 decades.");
 }
 }  // namespace lumice::gui::views
