@@ -169,7 +169,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
           const auto point = project(e.node.sky);
           const bool active = HighlightedEvent(frame) == &e;
           marks.push_back({ point, SpectralColor(e.wavelength_index, frame.input.wavelength_indices.size()),
-                            e.wavelength_index == 0 ? 1 : 2, active });
+                            SpectralGlyph(e.wavelength_index, frame.input.wavelength_indices.size()), active });
           if (active && Finite(point)) {
             ink->AddText(Plus(point, ImVec2(UiPx(14), UiPx(4))), ImGui::GetColorU32(ImGuiCol_Text),
                          SpectralLabel(e, frame.input.wavelength_indices.size()).c_str());

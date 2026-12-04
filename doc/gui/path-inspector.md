@@ -196,7 +196,11 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   chromatic position retracing. RGB adds red/blue `<AT>` (or weighted line density)
   on Collapsed Arc and red/blue single-pose `AT(f)` on Q² Fiber. Worker-owned
   comparison summaries and TIR roots retain native branch/member identity;
-  controlled operations share the query ticket and revision fence.
+  controlled operations share the query ticket and revision fence. Spectral roots,
+  comparison kink searches and comparison-fiber integration are lazy: RGB enables
+  them, while weighted density alone evaluates only the reference fiber. Each
+  adoption/cache activation reconciles current display intent with retained payloads,
+  including RGB enabled during an initial query; warm toggles reuse completed work.
   The profile's wavelength lanes retain coincident marks. Hover previews their
   face, index, transition direction and pose/shared-fiber/witness attribution;
   repeated clicks cycle coincident identities and lock the nearest native node.

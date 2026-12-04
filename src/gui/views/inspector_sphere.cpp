@@ -231,7 +231,7 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
   }
   if (frame.display.sphere_tir && (frame.display.rgb_transmission || active_event)) {
     for (int wave = 0; wave < static_cast<int>(data.wavelength_kinks.size()); ++wave) {
-      if (wave != 0 && wave != static_cast<int>(data.wavelength_kinks.size()) - 1 &&
+      if (wave != 0 && wave != static_cast<int>(frame.input.wavelength_indices.size()) - 1 &&
           (!active_event || active_event->wavelength_index != wave)) {
         continue;
       }
@@ -243,7 +243,7 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
         }
         for (const auto& arc : kink.arcs) {
           for (size_t i = 1; i < arc.points.size(); i += 2) {
-            globe.Line(arc.points[i - 1], arc.points[i], SpectralColor(wave, data.wavelength_kinks.size()),
+            globe.Line(arc.points[i - 1], arc.points[i], SpectralColor(wave, frame.input.wavelength_indices.size()),
                        active ? 4 : 2);
           }
         }
@@ -252,13 +252,15 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
     if (active_event) {
       const Vec p{ active_event->node.u[0], active_event->node.u[1], active_event->node.u[2] };
       const auto position = globe.Project(p);
-      const auto color = SpectralColor(active_event->wavelength_index, data.wavelength_kinks.size());
+      const auto color = SpectralColor(active_event->wavelength_index, frame.input.wavelength_indices.size());
       if (globe.Depth(p) >= 0) {
-        const comp::EventMark mark{ position, color, active_event->wavelength_index == 0 ? 1 : 2, true };
+        const comp::EventMark mark{
+          position, color, SpectralGlyph(active_event->wavelength_index, frame.input.wavelength_indices.size()), true
+        };
         comp::DrawCurveInk(rect, {}, { &mark, 1 }, {}, {});
       }
       CanvasText(rect,
-                 SpectralLabel(*active_event, data.wavelength_kinks.size()) +
+                 SpectralLabel(*active_event, frame.input.wavelength_indices.size()) +
                      (globe.Depth(p) < 0 ? " / crossing on back" : " / fixed reference curve"),
                  30);
     }

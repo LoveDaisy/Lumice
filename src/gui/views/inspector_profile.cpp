@@ -212,11 +212,12 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   auto wave = [&](int s) { return s < base_count ? -1 : (s - base_count) % wave_count == 0 ? 0 : last_wave; };
   auto color = [&](int s) { return s < base_count ? colors[s] : SpectralColor(wave(s), last_wave + 1); };
   auto label = [&](int s) {
-    return std::string(wave(s) == 0 ? "Red " : "Blue ") + (collapsed      ? (family_fiber                    ? "AT" :
-                                                                             frame.display.collapsed_density ? "density" :
-                                                                                                               "<AT>") :
-                                                           metric(s) == 1 ? "A (dash)" :
-                                                                            "T");
+    return std::string(SpectralName(wave(s), frame.input.wavelength_indices.size())) + " " +
+           (collapsed      ? (family_fiber                    ? "AT" :
+                              frame.display.collapsed_density ? "density" :
+                                                                "<AT>") :
+            metric(s) == 1 ? "A (dash)" :
+                             "T");
   };
   auto enabled = [&](int s) { return collapsed || (frame.display.factors & (1u << metric(s))); };
   auto value = [&](int node, int series) {
@@ -385,7 +386,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
       // Wavelength lanes retain coincident events rather than merging their attribution.
       const auto p = project(e.node.arclength, y_max);
       const ImVec2 position(p.x, plot.min.y + UiPx(7 + 12 * (e.wavelength_index < 0 ? 0 : e.wavelength_index % 2)));
-      marks.push_back({ position, SpectralColor(e.wavelength_index, last_wave + 1), e.wavelength_index == 0 ? 1 : 2,
+      marks.push_back({ position, SpectralColor(e.wavelength_index, last_wave + 1),
+                        SpectralGlyph(e.wavelength_index, frame.input.wavelength_indices.size()),
                         HighlightedEvent(frame) == &e });
       if (hover && std::hypot(hover->x - position.x, hover->y - position.y) < UiPx(8)) {
         hovered_event = i;

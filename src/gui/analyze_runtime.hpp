@@ -149,9 +149,11 @@ class AnalyzeRuntime {
   void Activate();
   void Request(Work work);
   void Start();
+  bool NeedsEnrichment() const;
   static Completion Compute(presenter::InspectorInput input, presenter::AnalyzeViewModel model,
                             std::shared_ptr<const InspectorSnapshot> previous, Work work,
-                            std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber, bool enrich_collapsed);
+                            std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber, bool enrich_collapsed,
+                            bool spectral);
   presenter::InspectorInput input_;
   presenter::AnalyzeViewModel model_;
   InspectorDisplay display_;

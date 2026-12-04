@@ -102,9 +102,7 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
       for (size_t i = 0; i < section->wavelength_integrals.size(); ++i) {
         const auto& s = section->wavelength_integrals[i];
         ImGui::Text("%s fiber-integrated <AT> = %s",
-                    i == 0                                        ? "Red" :
-                    i + 1 == section->wavelength_integrals.size() ? "Blue" :
-                                                                    "Comparison",
+                    SpectralName(static_cast<int>(i), frame.input.wavelength_indices.size()),
                     s.available && !s.budget_truncated ? Number(s.integral).c_str() : "unavailable / incomplete");
       }
     }
@@ -133,10 +131,7 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
         ImGui::TextUnformatted("Single-pose comparison (not fiber-integrated)");
         for (size_t i = 0; i < profile.wavelengths.size(); ++i) {
           const auto& o = profile.wavelengths[i];
-          ImGui::Text("%s n=%s: A=%s / T=%s",
-                      i == 0                              ? "Red" :
-                      i + 1 == profile.wavelengths.size() ? "Blue" :
-                                                            "Comparison",
+          ImGui::Text("%s n=%s: A=%s / T=%s", SpectralName(static_cast<int>(i), frame.input.wavelength_indices.size()),
                       Number(o.refractive_index).c_str(), o.AreaAvailable() ? Number(o.area).c_str() : "unavailable",
                       o.valid ? Number(o.transmission).c_str() : "unavailable");
         }

@@ -12,6 +12,57 @@ namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
 
+TEST(InspectorRuntimeChain, SpectralEnrichmentFollowsCurrentIntentAcrossTraceAndQ2Adoption) {
+  auto input = fixture::InspectorPrism(true);
+  input.faces = { 3, 1, 6 };
+  input.law.latitude = { 0, 0, 0.1f };
+  input.ensemble.zenith = { 0, 90, 0.1f };
+  auto rgb = fixture::InspectorCommand(Kind::kRgb);
+  rgb.enabled = true;
+  gui::AnalyzeRuntime early;
+  early.Open(input);
+  early.Apply(rgb);  // Initial trace still has no adopted selection.
+  ASSERT_TRUE(fixture::DrainInspector(early));
+  const auto& profile = early.Snapshot().profiles.at(early.Model().Selection().arc->curve);
+  EXPECT_TRUE(profile.collapsed_spectral_complete);
+  EXPECT_EQ(profile.spectral_integrals.size(), profile.nodes.size());
+  EXPECT_EQ(profile.spectral_events.size(), 4u);
+  EXPECT_EQ(early.Snapshot().sphere->wavelength_kinks.size(), 2u);
+
+  gui::AnalyzeRuntime late;
+  late.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(late));
+  EXPECT_TRUE(late.Snapshot().sphere->wavelength_kinks.empty());
+  EXPECT_FALSE(late.Snapshot().profiles.at(0).spectral_requested);
+  auto density = fixture::InspectorCommand(Kind::kCollapsedDensity);
+  density.enabled = true;
+  late.Apply(density);
+  ASSERT_TRUE(fixture::DrainInspector(late));
+  EXPECT_TRUE(late.Snapshot().profiles.at(0).collapsed_density_complete);
+  EXPECT_TRUE(late.Snapshot().profiles.at(0).spectral_integrals.empty());
+  late.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
+  ASSERT_TRUE(fixture::DrainInspector(late));
+  EXPECT_TRUE(late.Snapshot().collapsed->wavelength_integrals.empty());
+  const auto selected = *late.Model().Selection().arc;
+  const double coordinate = late.Model().Curves().curves[selected.curve].nodes[selected.node].arclength;
+  late.Apply(rgb);
+  ASSERT_TRUE(fixture::DrainInspector(late));
+  const auto cursor = *late.Model().Selection().arc;
+  const auto& curve = late.Model().Curves().curves[cursor.curve];
+  EXPECT_TRUE(curve.collapsed_fiber);
+  EXPECT_NEAR(curve.nodes[cursor.node].arclength, coordinate, 1e-10);
+  ASSERT_TRUE(late.Snapshot().selected.profile);
+  EXPECT_EQ(late.Snapshot().selected.profile->wavelengths.size(), 2u);
+  EXPECT_FALSE(late.Snapshot().profiles.at(0).collapsed_spectral_complete);
+  const auto sphere = late.Snapshot().sphere;
+  late.Apply(fixture::InspectorCommand(Kind::kRgb));
+  late.Apply(rgb);
+  EXPECT_FALSE(late.Busy());
+  EXPECT_EQ(late.Snapshot().sphere, sphere);  // Warm toggles do not repeat a search.
+  EXPECT_STREQ(gui::views::SpectralName(1, 3), "Comparison");
+  EXPECT_EQ(gui::views::SpectralGlyph(1, 3), gui::components::EventKind::kDiamond);
+}
+
 TEST(InspectorRuntimeChain, SpectralFiniteCorridorMatchesIndependentGeometry) {
   auto input = fixture::InspectorPrism();
   input.shape.height = input.ensemble.height.center = 0.2;

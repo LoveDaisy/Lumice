@@ -383,11 +383,11 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
   }
   for (const EventMark& mark : events) {
     if (Finite(mark.position)) {
-      const float r = UiPx(mark.kind == 0 ? 3.0f : 4.0f);
+      const float r = UiPx(mark.kind == EventKind::kDiamond ? 3.0f : 4.0f);
       const auto color = mark.color ? mark.color : base;
-      if (mark.kind == 1) {
+      if (mark.kind == EventKind::kCircle) {
         ink->AddCircle(mark.position, r, color, 0, UiPx(2));
-      } else if (mark.kind == 2) {
+      } else if (mark.kind == EventKind::kSquare) {
         ink->AddRect(ImVec2(mark.position.x - r, mark.position.y - r), ImVec2(mark.position.x + r, mark.position.y + r),
                      color, 0, 0, UiPx(2));
       } else {

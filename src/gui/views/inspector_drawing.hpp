@@ -145,12 +145,16 @@ inline ImU32 SpectralColor(int wave, size_t count) {
          wave == static_cast<int>(count) - 1 ? viz::kDispersionBlue :
                                                kComparisonOrange;
 }
+inline const char* SpectralName(int wave, size_t count) {
+  return wave < 0 ? "Reference" : wave == 0 ? "Red" : wave == static_cast<int>(count) - 1 ? "Blue" : "Comparison";
+}
+inline comp::EventKind SpectralGlyph(int wave, size_t count) {
+  return wave == 0                                        ? comp::EventKind::kCircle :
+         wave >= 0 && wave == static_cast<int>(count) - 1 ? comp::EventKind::kSquare :
+                                                            comp::EventKind::kDiamond;
+}
 inline std::string SpectralLabel(const LUMICE_AnalyzeSpectralTirEvent& event, size_t count) {
-  return "Face F" + std::to_string(event.face_id) + " / " +
-         (event.wavelength_index < 0                            ? "Reference" :
-          event.wavelength_index == 0                           ? "Red" :
-          event.wavelength_index == static_cast<int>(count) - 1 ? "Blue" :
-                                                                  "Comparison") +
+  return "Face F" + std::to_string(event.face_id) + " / " + SpectralName(event.wavelength_index, count) +
          " (n=" + Number(event.refractive_index) + ") / " +
          (event.transition_direction == 0 ? "TIR -> Partial" : "Partial -> TIR") + " / " +
          (event.attribution == 1 ? "shared fiber (numerical)" :

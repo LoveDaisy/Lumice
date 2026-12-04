@@ -273,7 +273,7 @@ FactorSample AssembleFactorSample(int original_index, double arclength_rad, cons
   row.profile = profile;
   row.log_rho = profile.log_rho.value;
   if (profile.context_valid && profile.main.valid) {
-    if (profile.main.area_status == 0 && std::isfinite(profile.main.area)) {
+    if (profile.main.AreaAvailable() && std::isfinite(profile.main.area)) {
       row.area = profile.main.area;
     }
     if (std::isfinite(profile.main.transmission)) {
