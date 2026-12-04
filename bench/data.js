@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796384319653,
+  "lastUpdate": 1796384322633,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5b630fe90d2117f664e2d37c0c201b6409149997",
-          "message": "Merge pull request #566 from LoveDaisy/feat/analyze-fiber-contribution-curve\n\nfeat(gui): contribution curve — named factors and product over true SO(3) arclength",
-          "timestamp": "2026-11-06T12:10:06+08:00",
-          "tree_id": "58873d41ff72f12c505e1cf4e4be4662d61ef2c7",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5b630fe90d2117f664e2d37c0c201b6409149997"
-        },
-        "date": 1793938440631,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 89.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "9e6d278e623a50ba610259478331d5ee90c34408",
           "message": "Merge pull request #567 from LoveDaisy/feat/analysis-pump-sky-intent-pickup\n\ntest(gui): the map wait streaks, the Set input asserts, and broken preconditions fail fast",
           "timestamp": "2026-11-06T13:55:02+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e242faeed6e94eadc55e5641416d1da33c4c2d0c",
+          "message": "Merge pull request #708 from LoveDaisy/goal/add-multi-wavelength-along-curve-tir-root-findin\n\nfeat(analyze): spectral TIR events and collapsed fiber integrals",
+          "timestamp": "2026-12-04T19:25:33+08:00",
+          "tree_id": "05db90aca957cda8387ca10f779cce50090f5b34",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e242faeed6e94eadc55e5641416d1da33c4c2d0c"
+        },
+        "date": 1796384321939,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.3,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.4,
             "unit": "%"
           }
         ]
