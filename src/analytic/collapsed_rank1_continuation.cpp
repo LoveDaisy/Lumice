@@ -284,6 +284,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   const auto& ctx = chart.ctx;
   std::map<double, FiberValue> cache;
   double best = -1;
+  double max_corridor_margin = -std::numeric_limits<double>::infinity();
   double chosen = std::clamp(previous, lo, hi);
   Eval1D fallback, best_optical;
   OpticalMarginVerdict optical_envelope;
@@ -334,6 +335,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         v.integrand = v.weight * v.eval.fiber_measure;
         v.eval.corridor_open = v.area > 0;
         v.eval.corridor_margin = corridor->OverlapMargin(body, ctx.refractive_index);
+        max_corridor_margin = std::max(max_corridor_margin, v.eval.corridor_margin);
       }
       if (density && v.eval.valid) {
         std::array<double, 9> r;
@@ -427,12 +429,12 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     out.witness.margin = optical_envelope;
     return out;
   }
-  // Density support/peak landmarks must seed quadrature: two zero Simpson
+  // Density support/peak landmarks must seed quadrature: two zero quadrature
   // estimates do not detect a narrow compact-support law between their nodes.
   if (density) {
     const auto landmarks = density->TwistKnots();
     for (int axis : { chart.fiber_axis, chart.base_axis }) {
-      if (axis != chart.fiber_axis && !chart.pole) {
+      if (axis != chart.fiber_axis && !chart.pole && chart.affine && chart.coefficient == 0) {
         continue;
       }
       const auto& axis_domain = ctx.manifold.axes[axis];
@@ -449,8 +451,43 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
           const double angle = landmark + (first + j) * math::kPiD;
           double f = angle;
           if (axis != chart.fiber_axis) {
-            const double cb = chart.base_axis == 0 ? 1.0 : chart.sign;
-            const double cf = chart.fiber_axis == 0 ? 1.0 : chart.sign;
+            if (!chart.pole && !chart.affine) {
+              // Pull coordinate-density landmarks back through a curved fiber,
+              // rather than assuming only the displayed null coordinate varies.
+              auto residual = [&](double fx) {
+                const auto& e = at(fx).eval;
+                return e.valid ? caustic_detail::DeltaAxis(e.param[axis], angle, axis_domain) :
+                                 std::numeric_limits<double>::quiet_NaN();
+              };
+              for (int cell = 0; cell < kCells && !CheckStop(stop); ++cell) {
+                double a = lo + cell * df, b = a + df;
+                const double ra = residual(a), rb = residual(b);
+                if (!std::isfinite(ra) || !std::isfinite(rb)) {
+                  continue;
+                }
+                if (ra == 0) {
+                  knots.push_back(a);
+                }
+                if ((ra > 0) == (rb > 0)) {
+                  continue;
+                }
+                for (int it = 0; it < 40 && !CheckStop(stop); ++it) {
+                  const double mid = 0.5 * (a + b), rm = residual(mid);
+                  if (!std::isfinite(rm)) {
+                    break;
+                  }
+                  ((rm > 0) == (ra > 0) ? a : b) = mid;
+                }
+                const double crossing = 0.5 * (a + b);
+                // Reject the opposite angular cut, which is not a density knot.
+                if (std::fabs(residual(crossing)) < 1e-8) {
+                  knots.push_back(crossing);
+                }
+              }
+              continue;
+            }
+            const double cb = chart.pole ? (chart.base_axis == 0 ? 1.0 : chart.sign) : 1.0;
+            const double cf = chart.pole ? (chart.fiber_axis == 0 ? 1.0 : chart.sign) : chart.coefficient;
             f = (t - cb * angle) / cf;
           }
           if (f > lo && f < hi) {
@@ -655,7 +692,9 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     }
   }
   out.witness.corridor_open = out.summary.corridor_open;
-  out.witness.corridor_margin = best > 0 ? best : max_margin;
+  // Event localization consumes the geometric overlap margin, never AT (whose
+  // units and shape scaling do not satisfy a corridor-margin Lipschitz bound).
+  out.witness.corridor_margin = std::isfinite(max_corridor_margin) ? max_corridor_margin : max_margin;
   out.witness.fiber = out.summary;
   return out;
 }
@@ -781,6 +820,9 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
       }
       const auto chromatic = EvaluateCurveProfile(samples, path, density, manifold, sun, { wavelength });
       sample.profile.wavelengths.push_back(chromatic.nodes.front().wavelengths.front());
+    }
+    if (!v.eval.valid) {
+      sample.profile.context_valid = false;  // published sky is unavailable, prefix diagnostics still survive
     }
     sample.coordinate = v.f;
     sample.weight = v.weight;
