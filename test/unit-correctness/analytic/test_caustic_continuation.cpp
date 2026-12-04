@@ -1107,6 +1107,117 @@ TEST(CausticContinuation, CollapsedBasalReflectionHasClosedFormPlateau) {
   EXPECT_FALSE(stopped.summary.available);
 }
 
+PoseCurveNode OpticalFiberNode(const PathIntrinsic& path, const double sun[3], const std::array<double, 3>& param) {
+  PoseCurveNode node;
+  std::copy(param.begin(), param.end(), node.param);
+  EulerPose(param[0], param[1], param[2], node.pose);
+  WorldToBody(node.pose, sun, node.u);
+  double directions[3 * (kMaxFaceCount + 1)]{}, factors[kMaxFaceCount]{};
+  PathOutputs optical{};
+  optical.segment_directions = directions;
+  optical.interface_transmittances = factors;
+  const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+  const auto& field = path.field();
+  EXPECT_TRUE(EvaluatePath(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), incident,
+                           node.pose, &optical));
+  for (int k = 0; k < 3; ++k) {
+    node.sky[k] = -optical.outgoing_direction[k];
+  }
+  return node;
+}
+
+TEST(CausticContinuation, CollapsedFiberIrregularChartIsIncomplete) {
+  // A parallel slab has a rank-zero image everywhere: force chart construction
+  // without any regular transverse direction, rather than relying on a rare narrow strip.
+  const PathIntrinsic path(FiberPrism(1.0), { 1, 2 }, 1.31);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  const auto base = OpticalFiberNode(path, sun, { 0.0, kPi / 2, 0.0 });
+  const auto fiber = EvaluateCollapsedFiber(path, FiberDensity(), PoseManifold::Column(), sun, base);
+  EXPECT_FALSE(fiber.summary.available);
+  EXPECT_TRUE(fiber.summary.budget_truncated);
+  EXPECT_EQ(fiber.witness_index, -1);
+  EXPECT_TRUE(fiber.samples.empty());
+}
+
+TEST(CausticContinuation, CollapsedFiberComparisonWavelengthsPreserveOrder) {
+  const PathIntrinsic main(FiberPrism(1.0), { 1 }, 1.31);
+  const PathIntrinsic red(FiberPrism(1.0), { 1 }, 1.33);
+  const PathIntrinsic blue(FiberPrism(1.0), { 1 }, 1.35);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  const auto base = OpticalFiberNode(main, sun, { 0.5, kPi / 2, 0.0 });
+  const auto check = [&](const std::vector<const PathIntrinsic*>& comparisons) {
+    const auto fiber = EvaluateCollapsedFiber(main, FiberDensity(), PoseManifold::Column(), sun, base, comparisons);
+    ASSERT_TRUE(fiber.summary.available);
+    ASSERT_FALSE(fiber.samples.empty());
+    const auto expected = comparisons.empty() ? std::vector<const PathIntrinsic*>{ &main } : comparisons;
+    for (const auto& sample : fiber.samples) {
+      EXPECT_TRUE(sample.profile.context_valid);
+      if (sample.profile.wavelengths.size() != expected.size()) {
+        ADD_FAILURE() << "Expected " << expected.size() << " wavelengths, got " << sample.profile.wavelengths.size();
+        continue;
+      }
+      EXPECT_DOUBLE_EQ(sample.profile.main.refractive_index, 1.31);
+      for (size_t i = 0; i < expected.size(); ++i) {
+        const auto& value = sample.profile.wavelengths[i];
+        const double n = expected[i]->field().RefractiveIndex();
+        EXPECT_DOUBLE_EQ(value.refractive_index, n);
+        // Independent air/ice Fresnel formula for the basal external reflection.
+        const double c = std::cos(20.0 * kDegToRad) * std::cos(base.param[0]);
+        const double ct = std::sqrt(1.0 - (1.0 - c * c) / (n * n));
+        const double rs = (c - n * ct) / (c + n * ct);
+        const double rp = (n * c - ct) / (n * c + ct);
+        EXPECT_TRUE(value.valid);
+        EXPECT_NEAR(value.transmission, 0.5 * (rs * rs + rp * rp), 1e-12);
+      }
+    }
+  };
+  check({});
+  check({ &red });
+  check({ &blue, &red });
+}
+
+TEST(CausticContinuation, CollapsedBoundedPoleFiberKeepsComparisonContext) {
+  const PathIntrinsic main(FiberPrism(1.0), { 3 }, 1.31);
+  const PathIntrinsic comparison(FiberPrism(1.0), { 3 }, 1.33);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  auto manifold = PoseManifold::Column();
+  manifold.axes[0] = PoseAxis::FreeDeg(40.001, 80.0);
+  manifold.axes[1] = PoseAxis::PinnedDeg(0.0);
+  manifold.axes[2] = PoseAxis::FreeDeg(0.0, 180.0);
+  const auto base = OpticalFiberNode(main, sun, { 60 * kDegToRad, 0.0, 60 * kDegToRad });
+  // Check generated bounds before adding comparisons so the broken implementation
+  // fails here instead of dereferencing its empty chromatic vector.
+  const auto achromatic = EvaluateCollapsedFiber(main, FiberDensity(), manifold, sun, base);
+  ASSERT_TRUE(achromatic.summary.available);
+  bool admitted = true;
+  for (const auto& sample : achromatic.samples) {
+    EXPECT_GE(sample.node.param[0], manifold.axes[0].min_val);
+    EXPECT_LE(sample.node.param[0], manifold.axes[0].max_val);
+    EXPECT_GE(sample.node.param[2], manifold.axes[2].min_val);
+    EXPECT_LE(sample.node.param[2], manifold.axes[2].max_val);
+    EXPECT_TRUE(sample.profile.context_valid);
+    admitted = admitted && sample.profile.context_valid;
+  }
+  ASSERT_TRUE(admitted);
+  const auto fiber = EvaluateCollapsedFiber(main, FiberDensity(), manifold, sun, base, { &comparison });
+  EXPECT_TRUE(fiber.summary.available);
+  EXPECT_FALSE(fiber.summary.budget_truncated);
+  ASSERT_GE(fiber.witness_index, 0);
+  for (const auto& sample : fiber.samples) {
+    EXPECT_TRUE(sample.profile.context_valid);
+    if (sample.profile.wavelengths.size() != 1u) {
+      ADD_FAILURE() << "Expected one comparison wavelength";
+      continue;
+    }
+    EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].refractive_index, 1.33);
+    EXPECT_TRUE(sample.profile.wavelengths[0].valid);
+  }
+  EXPECT_NEAR(fiber.summary.integral, achromatic.summary.integral, 1e-12);
+}
+
 TEST(CausticContinuation, CollapsedGrazingEnvelopeConvergesBeforeDeadline) {
   const PrismFixture f;
   const int faces[] = { 1, 2, 1 };
