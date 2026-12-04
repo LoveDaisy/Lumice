@@ -104,6 +104,27 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
                                   const std::vector<const PathIntrinsic*>& wavelengths = {},
                                   const CurveProfileOptions& options = {});
 
+struct CollapsedFiberSample {
+  PoseCurveNode node;
+  CurveProfileNode profile;
+  double coordinate = 0.0;
+  double weight = 0.0;
+  bool corridor_open = false;
+};
+struct CollapsedFiber {
+  CollapsedFiberSummary summary;
+  std::vector<CollapsedFiberSample> samples;
+  std::vector<std::array<double, 2>> open_intervals;
+  int witness_index = -1;
+};
+// Full 1D level fiber through base, not a 3D sky-fiber query. base.tangent identifies
+// the transverse coordinate; its witness parameter supplies the soft tie reference.
+// Results own samples, including quadrature/edge/peak refinement evaluations.
+CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseDensity& density,
+                                      const PoseManifold& manifold, const double sun[3], const PoseCurveNode& base,
+                                      const std::vector<const PathIntrinsic*>& wavelengths = {},
+                                      const DiscoveryStop* stop = nullptr);
+
 struct ProfileExpansion {
   RecoveryStatus status = RecoveryStatus::kNotEvaluated;
   EntryMeasure area;

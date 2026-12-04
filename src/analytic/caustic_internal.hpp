@@ -78,11 +78,6 @@ inline double DeltaAxis(double a, double b, const PoseAxis& ax) {
   return d;
 }
 
-// Continuous, idempotent selection inside a connected unwrapped fiber interval. Narrow
-// components use their midpoint; a nearly full circle leaves room to keep the previous pose.
-// Full-circle wall searches may supply a double cover; it also retains the previous pose.
-double SelectConnectedFiberSection(double previous, double lo, double hi, const PoseAxis& axis);
-
 inline bool InAxisBounds(double v, const PoseAxis& ax, double eps = 0.0) {
   return ax.periodic || (v >= ax.min_val - eps && v <= ax.max_val + eps);
 }
@@ -138,6 +133,8 @@ struct Eval1D {
   double internal_disc[kMaxFaceCount]{};
   bool corridor_open = true;
   double corridor_margin = 1.0;
+  CollapsedFiberSummary fiber;
+  double fiber_measure = 1.0;
 };
 
 struct Eval2DJet1 {
@@ -242,7 +239,7 @@ void BuildSegments(const std::vector<PoseCurveNode>& nodes, const std::vector<bo
 // family_1d_continuation.cpp
 Eval1D Evaluate1DAlongTangent(const FaceNormalTable& table, const int* slots, int slot_count, double refractive_index,
                               const double sun_dir[3], const double param_rad[3], const double tangent_dir[3],
-                              Corridor* corridor, bool eval_corridor);
+                              Corridor* corridor, bool eval_corridor, bool require_margin = true);
 Eval1D Evaluate1DAtPose(const FaceNormalTable& table, const int* slots, int slot_count, double refractive_index,
                         const double sun_dir[3], const double param_rad[3], int vary_ax, Corridor* corridor,
                         bool eval_corridor);

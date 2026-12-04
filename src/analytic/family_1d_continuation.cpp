@@ -411,7 +411,7 @@ void Trace1DIntervalResumingGaps(FunctionRef<Eval1D(double, bool)> eval_fn, int 
 
 Eval1D Evaluate1DAlongTangent(const FaceNormalTable& table, const int* slots, int slot_count, double refractive_index,
                               const double sun_dir[3], const double param_rad[3], const double tangent_dir[3],
-                              Corridor* corridor, bool eval_corridor) {
+                              Corridor* corridor, bool eval_corridor, bool require_margin) {
   Eval1D out;
   so3::Copy3(param_rad, out.param);
   so3::Copy3(tangent_dir, out.tangent);
@@ -436,7 +436,7 @@ Eval1D Evaluate1DAlongTangent(const FaceNormalTable& table, const int* slots, in
   const bool chain_ok = TracePathChain<Jet<1>, ChainEvaluation::kFirstFailure>(
       table, slots, slot_count, Jet<1>(refractive_index), incident, pose_j, outgoing, nullptr, &domain, &diag);
   out.margin = ClassifyChainMargins(chain_ok, domain, slot_count);
-  if (!out.margin.valid) {
+  if (!chain_ok || (require_margin && !out.margin.valid)) {
     return out;
   }
   for (int i = 0; i < 3; i++) {
@@ -477,6 +477,7 @@ PoseCurveNode NodeFromEval1D(const Eval1D& e, double arclength) {
   node.sky_speed = e.sky_speed;
   node.sigma1 = e.sky_speed;
   node.arclength = arclength;
+  node.fiber = e.fiber;
   return node;
 }
 

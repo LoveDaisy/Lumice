@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "analytic/euler_pose.hpp"
@@ -239,6 +241,26 @@ enum class CurveEventKind {
   kLocusSingularity,
 };
 
+// Full collapsed-fiber quantities, independent of the displayed dominant crystal.
+// Unavailable density or a stationary image leaves the associated values NaN.
+struct CollapsedFiberSummary {
+  bool available = false;
+  bool corridor_open = false;
+  bool witness_open = false;
+  bool is_plateau = false;
+  bool budget_truncated = false;
+  int open_lobe_count = 0;
+  int evaluations = 0;
+  double integral = 0.0;
+  double average = 0.0;
+  double weighted_integral = std::numeric_limits<double>::quiet_NaN();
+  double line_density = std::numeric_limits<double>::quiet_NaN();
+  uint32_t density_flags = 0;
+  bool has_chart = false;
+  double chart_param[3]{};  // transverse chart origin, not the witness pose
+  double base_coordinate = 0;
+};
+
 struct PoseCurveNode {
   double param[3]{};    // Euler coordinates (azimuth, zenith, roll) in radians
   double pose[9]{};     // row-major body -> world rotation
@@ -249,6 +271,7 @@ struct PoseCurveNode {
   double sigma1 = 0.0;
   double sigma2 = 0.0;
   double arclength = 0.0;
+  CollapsedFiberSummary fiber;
 };
 
 struct CurveSegment {

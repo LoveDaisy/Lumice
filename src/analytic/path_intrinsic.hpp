@@ -61,6 +61,9 @@ class PathIntrinsic {
   // A_P and recovery use the same cached corridor. Diagnostics passed to recovery must come from
   // EvaluateAreaU on this path and direction, just as Corridor's own recovery contract requires.
   EntryMeasure EvaluateAreaU(const double u[3], CorridorDiagnostics* diagnostics = nullptr) const;
+  // Borrowed clipping scratch for composed analytic fiber evaluation; the same
+  // synchronization and lifetime rules as EvaluateAreaU apply.
+  Corridor& corridor() const { return corridor_; }
   RecoveryStatus RecoverRepresentativePath(const CorridorDiagnostics& diagnostics, RepresentativePath* out) const;
 
  private:
