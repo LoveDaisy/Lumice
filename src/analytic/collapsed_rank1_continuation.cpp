@@ -921,15 +921,16 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
     if (curve.kind == PoseCurveKind::kCollapsed2D) {
       chart = std::make_unique<FiberChart>(ctx, a.fiber.has_chart ? a.fiber.chart_param : a.param, stop);
     }
+    double fiber_coordinate = 0;
     auto node_at = [&](double x) {
       PoseCurveNode node;
       if (chart) {
         const double ta = a.fiber.has_chart ? a.fiber.base_coordinate : chart->Base(a.param);
         const double tb = b.fiber.has_chart ? b.fiber.base_coordinate : chart->Base(b.param);
-        const auto e = chart->At(ta + x * (tb - ta), a.param[chart->fiber_axis], nullptr, false);
-        node = NodeFromEval1D(e, 0);
+        const double t = ta + x * (tb - ta);
+        node = NodeFromEval1D(chart->At(t, fiber_coordinate, nullptr, false), 0);
         node.fiber.has_chart = true;
-        node.fiber.base_coordinate = ta + x * (tb - ta);
+        node.fiber.base_coordinate = t;
       } else if (curve.kind == PoseCurveKind::kSkyFiber) {
         double relative[9], rotation[9], delta[3];
         so3::MatTMul(a.pose, b.pose, relative);
@@ -939,6 +940,7 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
         }
         so3::Exp(delta, rotation);
         so3::MatMul(a.pose, rotation, node.pose);
+        PoseToEulerRad(node.pose, node.param);
       } else {
         const double h = x * x * (3 - 2 * x);
         for (int k = 0; k < 3; ++k) {
@@ -958,11 +960,20 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
       node.arclength = a.arclength + x * length;
       return node;
     };
+    // Scan fixed sections, not a discontinuously changing witness. The lattice is
+    // independent of endpoint representatives; retain those too for narrow reachable lobes.
+    std::vector<double> sections{ 0 };
+    if (chart) {
+      sections = { a.param[chart->fiber_axis], b.param[chart->fiber_axis] };
+      const auto& axis = manifold.axes[chart->fiber_axis];
+      for (int j = 0; j <= 16; ++j) {
+        sections.push_back(axis.min_val + axis.Span() * j / 16);
+      }
+      std::sort(sections.begin(), sections.end());
+      sections.erase(std::unique(sections.begin(), sections.end()), sections.end());
+    }
     for (size_t wi = 0; wi < paths.size() && !CheckStop(stop); ++wi) {
       const auto& spectral = *paths[wi];
-      double da[kMaxFaceCount], db[kMaxFaceCount];
-      diagnostics(spectral, node_at(0), da);
-      diagnostics(spectral, node_at(1), db);
       auto evaluate = [&](double x, int k, double* d) {
         double values[kMaxFaceCount];
         diagnostics(spectral, node_at(x), values);
@@ -970,8 +981,9 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
         return !CheckStop(stop) && std::isfinite(*d);
       };
       auto emit = [&](double x, int k) {
-        double left, right;
-        if (!evaluate(x - 1e-7, k, &left) || !evaluate(x + 1e-7, k, &right) || (left > 0) == (right > 0)) {
+        double left, right, center;
+        if (!evaluate(x, k, &center) || std::abs(center) > 1e-10 || !evaluate(x - 1e-7, k, &left) ||
+            !evaluate(x + 1e-7, k, &right) || (left > 0) == (right > 0)) {
           return;
         }
         SpectralTirEvent event;
@@ -985,6 +997,14 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
         event.refractive_index = spectral.field().RefractiveIndex();
         event.transition_direction =
             left < right ? SpectralTirDirection::kTotalToPartial : SpectralTirDirection::kPartialToTotal;
+        const bool duplicate = std::any_of(result.events.begin(), result.events.end(), [&](const auto& previous) {
+          return previous.wavelength_index == event.wavelength_index && previous.internal_step_index == k &&
+                 std::abs(previous.node.arclength - event.node.arclength) <=
+                     128 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(event.node.arclength));
+        });
+        if (duplicate) {
+          return;
+        }
         if (chart) {
           event.attribution = SpectralTirAttribution::kWitnessOnly;
           const auto bounds = chart->Bounds(event.node.fiber.base_coordinate);
@@ -1003,17 +1023,44 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
             event.attribution = SpectralTirAttribution::kSharedFiber;
           }
         }
-        const bool duplicate = std::any_of(result.events.begin(), result.events.end(), [&](const auto& previous) {
-          return previous.wavelength_index == event.wavelength_index && previous.internal_step_index == k &&
-                 std::abs(previous.node.arclength - event.node.arclength) <=
-                     128 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(event.node.arclength));
-        });
-        if (!CheckStop(stop) && !duplicate) {
+        if (!CheckStop(stop)) {
           result.events.push_back(event);
         }
       };
-      caustic_detail::DetectStepTirOnsets(field.SlotCount(), da, db, length,
-                                          MarginLip(spectral.field().RefractiveIndex()), 48, evaluate, emit);
+      for (double section : sections) {
+        fiber_coordinate = section;
+        for (int k = 1; k < field.SlotCount() - 1 && !CheckStop(stop); ++k) {
+          // The generic solver requires finite endpoints. Isolate each reachable
+          // subinterval separately; NaN is not the negative side of a TIR crossing.
+          auto scan = [&](auto&& self, double lo, double hi, double dl, double dh, int depth) -> void {
+            double dm;
+            evaluate((lo + hi) / 2, k, &dm);
+            if (CheckStop(stop) || (!std::isfinite(dl) && !std::isfinite(dm) && !std::isfinite(dh))) {
+              return;
+            }
+            if (!std::isfinite(dl) || !std::isfinite(dm) || !std::isfinite(dh)) {
+              if (depth < 12) {
+                self(self, lo, (lo + hi) / 2, dl, dm, depth + 1);
+                self(self, (lo + hi) / 2, hi, dm, dh, depth + 1);
+              }
+              return;
+            }
+            double da[kMaxFaceCount], db[kMaxFaceCount];
+            std::fill_n(da, kMaxFaceCount, std::numeric_limits<double>::infinity());
+            std::fill_n(db, kMaxFaceCount, std::numeric_limits<double>::infinity());
+            da[k] = dl;
+            db[k] = dh;
+            auto eval = [&](double x, int step, double* d) { return evaluate(lo + x * (hi - lo), step, d); };
+            auto found = [&](double x, int step) { emit(lo + x * (hi - lo), step); };
+            caustic_detail::DetectStepTirOnsets(field.SlotCount(), da, db, length * (hi - lo),
+                                                MarginLip(spectral.field().RefractiveIndex()), 48, eval, found);
+          };
+          double dl, dh;
+          evaluate(0, k, &dl);
+          evaluate(1, k, &dh);
+          scan(scan, 0, 1, dl, dh, 0);
+        }
+      }
     }
   }
   result.stop_requested = CheckStop(stop);

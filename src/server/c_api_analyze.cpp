@@ -391,6 +391,7 @@ struct LUMICE_AnalyzeResult_ {
     for (const auto& interval : collapsed.open_intervals) {
       collapsed_intervals.insert(collapsed_intervals.end(), interval.begin(), interval.end());
     }
+    // Collapsed sample getters index profile_views directly: keep this prefix before profile.nodes.
     for (const auto& sample : collapsed.samples) {
       profile_nodes.emplace_back(sample.profile);
     }

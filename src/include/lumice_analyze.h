@@ -413,6 +413,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetProfile(const LUMICE_AnalyzeResult*
                                                      LUMICE_AnalyzeCoverage* coverage);
 
 // Fixed reference curve, NOT chromatic retracing; comparison shape/order as Profile.
+// These spectral queries ship Controlled-only; control=NULL is the uncontrolled behavior.
 // Empty list scans main (index -1). Partial events survive stop; no completeness claim.
 // Attribution: 0 curve pose, 1 shared reference fiber (numerical evidence), 2 witness only.
 // Direction: 0 total->partial, 1 partial->total along increasing traced arclength.

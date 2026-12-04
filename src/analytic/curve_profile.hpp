@@ -148,6 +148,10 @@ struct SpectralTirResult {
 // Fixed reference curve, not a chromatic locus corrector. Euler Hermite interpolation
 // (SO(3) geodesics for sky fibers); collapsed nodes use their reference level chart,
 // never interpolation across jumping witnesses. Arclength retains the traced coordinate.
+// Collapsed scanning uses fixed sections (17 domain probes plus endpoint representatives),
+// with finite-discriminant intervals isolated to depth 12. Narrow hidden windows can be missed.
+// Roots are post-hoc interpolant roots, not necessarily the tracer's main-index onset positions;
+// events lacking a reference-index sky are omitted. No event-completeness certificate is implied.
 // Shared-fiber attribution is numerical evidence: 129 reachable fiber probes, |d|<=1e-8.
 // Empty comparison list scans main (index -1). Partial results survive cooperative stop.
 SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path, const PoseManifold& manifold,
