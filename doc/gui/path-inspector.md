@@ -184,6 +184,7 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   **Inspect Fiber** enters **Family fiber (Q^2)** at its native witness sample,
   plotting single-crystal AT against the fiber angle in radians. Scrubbing holds
   the sky target while moving the crystal and u-dot through the full cross-section.
+  Its coordinate title follows that Q² cursor, never a retained SO(3) query's target.
   The explicit domain selector switches to **Full SO(3) Fiber**, retaining the
   independent full-dimensional discovery behavior. **Back to Arc** restores the
   exact saved base branch/node, including while a domain query is pending.

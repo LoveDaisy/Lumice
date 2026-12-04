@@ -61,14 +61,15 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const bool has_arc = std::any_of(curves.begin(), curves.end(), [](const auto& curve) {
     return curve.layer != presenter::CurveLayer::kFiber && presenter::InspectorCurveSelectable(curve);
   });
-  const auto sky = frame.data.fiber_sky ? frame.data.fiber_sky : frame.model.Selection().sky;
+  // fiber_sky identifies the completed SO(3) query, not the current Q^2 section.
+  const auto sky = !family_fiber && frame.data.fiber_sky ? frame.data.fiber_sky : frame.model.Selection().sky;
   ImGui::AlignTextToFramePadding();
   if (fiber && sky) {
     const auto& p = *sky;
     const double alt = std::atan2(p[2], std::hypot(p[0], p[1])) * 180 / kInspectorPi;
     const double az = std::atan2(p[1], p[0]) * 180 / kInspectorPi;
     ImGui::Text("%s @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0%s", family_fiber ? "Family fiber (Q^2)" : "Full SO(3) Fiber",
-                alt, az, !frame.data.fiber_sky && frame.busy ? " / querying..." : "");
+                alt, az, !family_fiber && !frame.data.fiber_sky && frame.busy ? " / querying..." : "");
   } else {
     ImGui::TextUnformatted(fiber ? "3D Fiber / select a sky point" : "Arc");
   }
