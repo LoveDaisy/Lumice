@@ -152,8 +152,12 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   axis**. Natural-log density from the API is converted directly to log10, without
   exponentiating deep tails. Fit retains the upper twelve decades of the enabled
   factors; Full includes their entire finite range. All factors use the same scale.
-  Right-side vertical legend chips (ρ, A, T, 1/J or curv) toggle factors; RGB T
-  adds the first/last explicit comparison indices. A labeled selector chooses
+  Right-side vertical legend chips (ρ, A, T, 1/J or curv) toggle factors; **RGB**
+  compares the first/last explicit indices for each enabled A (dashed) and T (solid).
+  Red circles and blue squares retain wavelength identity without color alone.
+  A missing/non-positive log factor breaks ink; zero A remains explicit in the
+  tooltip and single-pose comparison readout, never a claim of whole-sky extinction.
+  A labeled selector chooses
   native arcs or Fiber components. Arc context offers **Inspect Fiber**, hot-seeding
   the exact locked node unless that same sky point already has a completed query.
   Fiber context labels the queried altitude/azimuth independently of subsequent native
@@ -188,6 +192,24 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   The explicit domain selector switches to **Full SO(3) Fiber**, retaining the
   independent full-dimensional discovery behavior. **Back to Arc** restores the
   exact saved base branch/node, including while a domain query is pending.
+- **Spectral events** are roots on the fixed reference curve, not same-seed
+  chromatic position retracing. RGB adds red/blue `<AT>` (or weighted line density)
+  on Collapsed Arc and red/blue single-pose `AT(f)` on Q² Fiber. Worker-owned
+  comparison summaries and TIR roots retain native branch/member identity;
+  controlled operations share the query ticket and revision fence.
+  The profile's wavelength lanes retain coincident marks. Hover previews their
+  face, index, transition direction and pose/shared-fiber/witness attribution;
+  repeated clicks cycle coincident identities and lock the nearest native node.
+  One transient event drives concentric rings at its **exact** sky position and
+  u crossing, with a thicker matching wavelength/step TIR curve on the globe.
+  Back-side crossings are labeled, not projected onto the front. Overlays / TIR
+  still controls sphere ink. Member, branch, skeleton, path or domain changes clear
+  both hover and active event immediately; event selection is never cached.
+  Red/blue dashed globe curves are the comparison paths' actual `C_k(lambda)`;
+  finite/refused kink searches make no completeness claim. The sampled Q² section
+  has no independent root-scan handle and explicitly labels its event scan unavailable.
+  Unsupported caustic retracing stays unavailable in Dispersion; fixed-reference
+  TIR roots neither invent nor replace positional correctors.
 - **Text Information** owns no physics. It shows literal decomposition, current-node
   per-face optics, blur and dispersion. Terrain Claims and Diagnostics start closed;
   the terrain query is explicitly requested inside its section. Numerical flags,

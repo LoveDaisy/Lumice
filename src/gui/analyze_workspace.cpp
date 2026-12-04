@@ -886,6 +886,7 @@ bool ExcludeAnalysisSelection(GuiState& state) {
 void RenderAnalyzeInspectorWindow(GuiState& state) {
   g_inspector.Poll();
   if (!state.analysis.inspector_open) {
+    g_inspector.Apply({ InspectorEdit::Kind::kHoveredEvent, -1 });
     return;
   }
   components::PrepareFloatingWindow(ImVec2(UiPx(1100), UiPx(740)), g_inspector_scale);

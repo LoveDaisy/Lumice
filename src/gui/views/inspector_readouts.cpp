@@ -21,7 +21,7 @@ void Coverage(const presenter::Curve& curve) {
 void Optics(const presenter::OpticsSummary& optics, const std::vector<int>& faces, const char* key) {
   ImGui::PushID(key);
   ImGui::Text("n = %s", Number(optics.refractive_index).c_str());
-  Readout("area", "A_P", optics.valid && optics.area_status == 0 ? Number(optics.area) : "unavailable");
+  Readout("area", "A_P", optics.AreaAvailable() ? Number(optics.area) : "unavailable");
   Readout("transmission", "T_P", optics.valid ? Number(optics.transmission) : "unavailable");
   const comp::Column columns[]{ { "face", "Face / interaction" }, { "optics", "Selected optics" } };
   comp::DrawRecords("interface_optics", { columns, 2 }, {}, [&](comp::RowCells& rows) {
@@ -91,10 +91,23 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
     Readout("pose", "Euler pose [rad]",
             Number(node.param[0]) + ", " + Number(node.param[1]) + ", " + Number(node.param[2]));
   }
+  if (const auto* e = HighlightedEvent(frame)) {
+    ImGui::TextWrapped("%s", SpectralLabel(*e, frame.input.wavelength_indices.size()).c_str());
+  }
   if (const auto* section = CurrentCollapsed(frame)) {
     const auto& summary = section->summary;
     Readout("fiber_integral", "Fiber-integrated <AT>", Number(summary.integral));
     Readout("fiber_density", "Measure-weighted arc density", Number(summary.line_density));
+    if (frame.display.rgb_transmission) {
+      for (size_t i = 0; i < section->wavelength_integrals.size(); ++i) {
+        const auto& s = section->wavelength_integrals[i];
+        ImGui::Text("%s fiber-integrated <AT> = %s",
+                    i == 0                                        ? "Red" :
+                    i + 1 == section->wavelength_integrals.size() ? "Blue" :
+                                                                    "Comparison",
+                    s.available && !s.budget_truncated ? Number(s.integral).c_str() : "unavailable / incomplete");
+      }
+    }
     ImGui::TextWrapped("%s (%d open lobes on fiber)%s",
                        selected && selected->collapsed_fiber ? "Selected fiber crystal" :
                        summary.is_plateau                    ? "Full-circle plateau witness" :
@@ -114,9 +127,19 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
       Optics(profile.main, faces, "main");
       if (CurrentCollapsed(frame)) {
         Readout("single_at", "Single crystal AT",
-                profile.main.valid && profile.main.area_status == 0 ?
-                    Number(profile.main.area * profile.main.transmission) :
-                    "unavailable");
+                profile.main.AreaAvailable() ? Number(profile.main.area * profile.main.transmission) : "unavailable");
+      }
+      if (frame.display.rgb_transmission) {
+        ImGui::TextUnformatted("Single-pose comparison (not fiber-integrated)");
+        for (size_t i = 0; i < profile.wavelengths.size(); ++i) {
+          const auto& o = profile.wavelengths[i];
+          ImGui::Text("%s n=%s: A=%s / T=%s",
+                      i == 0                              ? "Red" :
+                      i + 1 == profile.wavelengths.size() ? "Blue" :
+                                                            "Comparison",
+                      Number(o.refractive_index).c_str(), o.AreaAvailable() ? Number(o.area).c_str() : "unavailable",
+                      o.valid ? Number(o.transmission).c_str() : "unavailable");
+        }
       }
       if (!profile.wavelengths.empty() && comp::DrawDisclosure("comparison_optics", "Comparison-index optics")) {
         for (size_t i = 0; i < profile.wavelengths.size(); ++i) {
@@ -187,6 +210,13 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
     for (const auto& kink : data.kinks) {
       ImGui::TextWrapped("TIR step %d: coverage %d; status %d; failed seeds %d; %s", kink.step, kink.coverage,
                          kink.status, kink.failed_seeds, kink.note.c_str());
+    }
+    for (size_t wave = 0; wave < data.wavelength_kinks.size(); ++wave) {
+      for (const auto& kink : data.wavelength_kinks[wave]) {
+        ImGui::TextWrapped("n=%s TIR step %d: coverage %d; status %d; %s",
+                           Number(frame.input.wavelength_indices[wave]).c_str(), kink.step, kink.coverage, kink.status,
+                           kink.note.c_str());
+      }
     }
     for (const auto& note : data.notes) {
       ImGui::TextWrapped("%s", note.c_str());

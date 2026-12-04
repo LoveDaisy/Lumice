@@ -196,6 +196,7 @@ void AnalyzeRuntime::Reset() {
   cache_.clear();
   model_ = {};
   snapshot_ = std::make_shared<InspectorSnapshot>();
+  display_.active_event = display_.hovered_event = -1;
   arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
   status_ = "No path. Open a literal path to inspect it.";
@@ -227,6 +228,7 @@ void AnalyzeRuntime::Activate() {
   cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
   model_.Adopt({});
   snapshot_ = std::make_shared<InspectorSnapshot>();
+  display_.active_event = display_.hovered_event = -1;
   arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
   display_.sphere_yaw = display_.sphere_pitch = 0;
@@ -248,6 +250,15 @@ void AnalyzeRuntime::Activate() {
   } else {
     pending_ = Work::kTrace;
     status_ = "Query pending";
+  }
+  if (ready_ && (display_.collapsed_density || display_.rgb_transmission) && model_.Selection().arc) {
+    const int ci = model_.Selection().arc->curve;
+    const auto& curve = model_.Curves().curves[ci];
+    const auto profile = snapshot_->profiles.find(ci);
+    if (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber &&
+        (profile == snapshot_->profiles.end() || !profile->second.collapsed_density_complete)) {
+      pending_ = Work::kDensityProfile;
+    }
   }
   SetBandSumEnabled(band_sum_enabled_);
 }
@@ -395,8 +406,9 @@ void AnalyzeRuntime::Start() {
   const auto ticket = ticket_;
   status_ = "Computing literal-path data";
   const bool focus_fiber = display_.profile == InspectorProfile::kFiber;
-  worker_ = std::async(std::launch::async, [input, model, previous, ticket, work, focus_fiber] {
-    return std::make_shared<Completion>(Compute(input, model, previous, work, ticket, focus_fiber));
+  const bool enrich_collapsed = display_.collapsed_density || display_.rgb_transmission;
+  worker_ = std::async(std::launch::async, [input, model, previous, ticket, work, focus_fiber, enrich_collapsed] {
+    return std::make_shared<Completion>(Compute(input, model, previous, work, ticket, focus_fiber, enrich_collapsed));
   });
 }
 void AnalyzeRuntime::Poll() {
@@ -475,7 +487,8 @@ void AnalyzeRuntime::Poll() {
 
 AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput input, presenter::AnalyzeViewModel model,
                                                    std::shared_ptr<const InspectorSnapshot> previous, Work work,
-                                                   std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber) {
+                                                   std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber,
+                                                   bool enrich_collapsed) {
   Completion out;
   out.revision = ticket->sequence;
   out.work = work;
@@ -649,7 +662,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
   const auto load_profile = [&](int index) {
     if (!next->profiles.count(index)) {
       presenter::CurveDetails details;
-      presenter::QueryCurveDetails(input, model.Curves(), index, curve_manifold(index), details);
+      presenter::QueryCurveDetails(input, model.Curves(), index, curve_manifold(index), details, ticket.get());
       next->profiles.emplace(index, std::move(details));
     }
   };
@@ -658,7 +671,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     const auto& curve = model.Curves().curves[origin.curve];
     if (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber) {
       load_profile(origin.curve);
-      if (work == Work::kDensityProfile && !next->profiles.at(origin.curve).collapsed_density_complete) {
+      if (enrich_collapsed && !next->profiles.at(origin.curve).collapsed_density_complete) {
         out.error = presenter::QueryCollapsedLineDensity(input, model.Curves(), origin.curve, manifold,
                                                          next->profiles.at(origin.curve), ticket.get());
       }
@@ -724,6 +737,11 @@ void AnalyzeRuntime::ResetPointDerivedSnapshot() {
 
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
+  if (edit.kind == Kind::kMember || edit.kind == Kind::kSkeleton || edit.kind == Kind::kFollow ||
+      edit.kind == Kind::kSkyPoint || edit.kind == Kind::kProfile || edit.kind == Kind::kFiberDomain ||
+      edit.kind == Kind::kFiber || edit.kind == Kind::kRetry || edit.kind == Kind::kArcNode) {
+    display_.active_event = display_.hovered_event = -1;
+  }
   const auto activate_member = [&](int member) {
     const auto old_faces = ActiveFaces(input_, model_, *snapshot_);
     snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
@@ -890,8 +908,29 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kRange:
       display_.full_range = edit.enabled;
       break;
+    case Kind::kActiveEvent:
+    case Kind::kHoveredEvent: {
+      const auto selection = model_.Selection().arc;
+      const auto found = selection ? snapshot_->profiles.find(selection->curve) : snapshot_->profiles.end();
+      const bool valid = found != snapshot_->profiles.end() && edit.index >= 0 &&
+                         edit.index < static_cast<int>(found->second.spectral_events.size());
+      (edit.kind == Kind::kActiveEvent ? display_.active_event : display_.hovered_event) = valid ? edit.index : -1;
+      break;
+    }
     case Kind::kRgb:
       display_.rgb_transmission = edit.enabled;
+      if (!edit.enabled) {
+        display_.active_event = display_.hovered_event = -1;
+      }
+      if (edit.enabled && model_.Selection().arc) {
+        const int ci = model_.Selection().arc->curve;
+        const auto& curve = model_.Curves().curves[ci];
+        const auto found = snapshot_->profiles.find(ci);
+        if (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber &&
+            (found == snapshot_->profiles.end() || !found->second.collapsed_density_complete)) {
+          Request(Work::kDensityProfile);
+        }
+      }
       break;
     case Kind::kProfile: {
       display_.profile = static_cast<InspectorProfile>(edit.index);

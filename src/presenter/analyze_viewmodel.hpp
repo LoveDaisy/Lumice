@@ -130,6 +130,8 @@ struct OpticsSummary {
   bool grazing_accuracy_note = false;
   double area = 0;
   int area_status = 0;
+  // A confirmed empty finite corridor is zero area, not an optical refusal.
+  bool AreaAvailable() const { return valid && (area_status == 0 || area_status == 3); }
   double transmission = 0;
   std::vector<LUMICE_AnalyzeInterface> interfaces;
   std::string text;

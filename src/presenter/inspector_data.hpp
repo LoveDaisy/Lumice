@@ -62,6 +62,10 @@ struct CurveDetails {
   LUMICE_AnalyzeCoverage coverage{};
   bool collapsed_density_complete = false;
   std::vector<NodeDetails> nodes;  // original source indices; no display resampling
+  std::vector<std::vector<LUMICE_AnalyzeCollapsedSummary>> spectral_integrals;
+  std::vector<LUMICE_AnalyzeSpectralTirEvent> spectral_events;  // Member/branch owned by this profile's curve key.
+  LUMICE_ErrorCode spectral_error = LUMICE_OK;
+  bool spectral_stopped = false;
 };
 
 LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const CurveSet& curves, int curve,
@@ -71,6 +75,7 @@ struct CollapsedSection {
   Curve curve;
   CurveDetails profile;
   LUMICE_AnalyzeCollapsedSummary summary{};
+  std::vector<LUMICE_AnalyzeCollapsedSummary> wavelength_integrals;
   int witness = -1;
   std::vector<double> throughput;
 };
@@ -118,6 +123,7 @@ struct SphereData {
   std::vector<SphereCorner> corners;
   std::vector<LUMICE_AnalyzeExtremum> extrema;
   std::vector<SphereKink> kinks;
+  std::vector<std::vector<SphereKink>> wavelength_kinks;
   int critical_status = -1, critical_coverage_certified = 0;
   std::vector<LUMICE_AnalyzeCriticalPoint> critical_points;
   bool constant_field = false;
@@ -140,7 +146,8 @@ NodeDetails QueryNodeDetails(const InspectorInput& input, const CurveSet& curves
 // One path/density/wavelength set and one exact ProfileCurve call per curve.
 // Expansion and chromatic correctors are selected-node only.
 LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& curves, int index,
-                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out);
+                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out,
+                                   QueryTicket* ticket = nullptr);
 
 }  // namespace presenter
 }  // namespace lumice

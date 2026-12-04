@@ -2,6 +2,7 @@
 
 #include <chrono>
 
+#include "analytic/path_intrinsic.hpp"
 #include "gui/views/inspector_drawing.hpp"
 #include "support/inspector_fixture.hpp"
 
@@ -10,6 +11,46 @@ namespace gui = lumice::gui;
 namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
+
+TEST(InspectorRuntimeChain, SpectralFiniteCorridorMatchesIndependentGeometry) {
+  auto input = fixture::InspectorPrism();
+  input.shape.height = input.ensemble.height.center = 0.2;
+  input.faces = { 3, 5, 7, 4 };
+  input.law.roll = { 0, 44, 0 };
+  input.ensemble.roll = { 0, 44, 0 };
+  input.sun = { 0.5, 0, std::sqrt(0.75) };
+  input.wavelength_indices = { 1.306, 1.317 };
+  gui::AnalyzeRuntime runtime;
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  const int ci = runtime.Model().Selection().arc->curve;
+  const auto& nodes = runtime.Model().Curves().curves[ci].nodes;
+  const auto& profile = runtime.Snapshot().profiles.at(ci);
+  lumice::analytic::CrystalShape shape;
+  shape.height = 0.2;
+  std::fill_n(shape.face_distance, 6, 1.0);
+  lumice::analytic::PathIntrinsic red(shape, input.faces, 1.306), blue(shape, input.faces, 1.317);
+  bool cutoff = false;
+  const auto check = [&](size_t i) {
+    ASSERT_TRUE(profile.nodes[i].profile);
+    const auto& p = *profile.nodes[i].profile;
+    ASSERT_EQ(p.wavelengths.size(), 2u);
+    if (!p.wavelengths[0].valid || !p.wavelengths[1].valid) {
+      return;
+    }
+    // Direct finite clipping, independent of Profile's summarization and GUI transport.
+    const double incident[]{ -nodes[i].u[0], -nodes[i].u[1], -nodes[i].u[2] };
+    const auto r = red.corridor().Evaluate(incident, 1.306), b = blue.corridor().Evaluate(incident, 1.317);
+    EXPECT_NEAR(p.wavelengths[0].area, r.value, 2e-11);
+    EXPECT_NEAR(p.wavelengths[1].area, b.value, 2e-11);
+    cutoff |= r.value > 1e-5 && b.value == 0;
+  };
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    check(i);
+  }
+  EXPECT_TRUE(cutoff);
+}
 
 TEST(InspectorRuntimeChain, NativeCursorProfilesAndDisplayOnlyEditsKeepTheQueryIdentity) {
   gui::AnalyzeRuntime runtime;

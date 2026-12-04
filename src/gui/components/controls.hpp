@@ -152,6 +152,9 @@ struct ScreenRun {
 };
 struct EventMark {
   ImVec2 position;
+  ImU32 color = 0;
+  int kind = 0;  // 0 diamond (legacy), 1 red circle, 2 blue square
+  bool highlighted = false;
 };
 struct CurveCursor {
   std::optional<NodeHit> selected;
