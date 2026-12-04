@@ -2,11 +2,14 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "analytic/caustic_internal.hpp"
 #include "analytic/curve_profile.hpp"
+#include "analytic/path_chain.hpp"
 #include "analytic/so3.hpp"
 
 namespace lumice::analytic {
@@ -99,7 +102,10 @@ struct FiberChart {
         for (int k = 0; k < 3; ++k) {
           residual[k] = f[k] - coefficient * b[k];
         }
-        affine = so3::Norm3(residual) <= 1e-10 * v.sigma1;
+        // Propagate the existing derivative roundoff floor through f - coefficient*b;
+        // grazing Snell conditioning must not reject a numerically affine kernel.
+        affine = so3::Norm3(residual) <= 1e-10 * v.sigma1 + (1 + std::fabs(coefficient)) *
+                                                                NumericalZeroSigmaFloor(v.margin.min_effective_margin);
       }
     }
     aligned = affine && std::fabs(coefficient) <= 1e-12;
@@ -272,7 +278,7 @@ struct FiberScan {
 
 FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor* corridor,
                     const AxisPoseDensity* density, const DiscoveryStop* stop, bool integrate,
-                    bool retain_samples = false) {
+                    bool retain_samples = false, const PathIntrinsic* optical_path = nullptr) {
   FiberScan out;
   chart.unresolved = false;
   if (!chart.regular) {
@@ -292,6 +298,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     return out;
   }
   const auto& ctx = chart.ctx;
+  const double optical_index = optical_path ? optical_path->field().RefractiveIndex() : ctx.refractive_index;
   std::map<double, FiberValue> cache;
   double best = -1;
   double max_corridor_margin = -std::numeric_limits<double>::infinity();
@@ -323,8 +330,8 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         double margins[kMaxDomainMargins]{};
         ChainDomain domain;
         domain.margins = margins;
-        physical = EvaluatePath(ctx.table, ctx.slots, ctx.slot_count, ctx.refractive_index, incident, v.eval.pose,
-                                &optical, &domain);
+        physical =
+            EvaluatePath(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose, &optical, &domain);
         v.eval.margin = ClassifyChainMargins(physical, domain, ctx.slot_count);
         v.eval.valid = physical;
         if (physical) {
@@ -334,17 +341,17 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         }
       } else {
         v.eval = chart.At(t, f, nullptr, false);
-        physical = v.eval.valid && EvaluatePath(ctx.table, ctx.slots, ctx.slot_count, ctx.refractive_index, incident,
-                                                v.eval.pose, &optical);
+        physical = ValidateRotation(v.eval.pose) &&
+                   EvaluatePath(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose, &optical);
       }
       if (physical && integrate && corridor) {
         const double body[3] = { -v.eval.u[0], -v.eval.u[1], -v.eval.u[2] };
-        const auto area = corridor->Evaluate(body, ctx.refractive_index);
+        const auto area = corridor->Evaluate(body, optical_index);
         v.area = area.value;
         v.weight = v.area * optical.fresnel_transmission;
         v.integrand = v.weight * v.eval.fiber_measure;
         v.eval.corridor_open = v.area > 0;
-        v.eval.corridor_margin = corridor->OverlapMargin(body, ctx.refractive_index);
+        v.eval.corridor_margin = corridor->OverlapMargin(body, optical_index);
         max_corridor_margin = std::max(max_corridor_margin, v.eval.corridor_margin);
       }
       if (density && v.eval.valid) {
@@ -642,7 +649,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       const auto& v = at(f);
       const double body[3] = { -v.eval.u[0], -v.eval.u[1], -v.eval.u[2] };
       CorridorDiagnostics diagnostics;
-      const auto area = corridor->Evaluate(body, ctx.refractive_index, &diagnostics);
+      const auto area = corridor->Evaluate(body, optical_index, &diagnostics);
       RepresentativePath ray;
       return area.value > 0 && corridor->RecoverRepresentativePath(diagnostics, &ray) == RecoveryStatus::kOk;
     };
@@ -784,7 +791,7 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
   PoseCurve validation_curve;
   validation_curve.kind = PoseCurveKind::kCollapsed2D;
   validation_curve.nodes.push_back(base);
-  const auto validation = EvaluateCurveProfile(validation_curve, path, density, manifold, sun);
+  const auto validation = EvaluateCurveProfile(validation_curve, path, density, manifold, sun, wavelengths);
   if (!validation.nodes.front().context_valid || !validation.nodes.front().main.valid) {
     return out;
   }
@@ -807,6 +814,12 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
     return out;
   }
   out.summary = scan.summary;
+  for (const auto* wavelength : wavelengths) {
+    out.wavelengths.push_back(
+        ScanFiber(chart, base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param),
+                  base.param[chart.fiber_axis], &wavelength->corridor(), &density, stop, true, false, wavelength)
+            .summary);
+  }
   out.open_intervals = std::move(scan.intervals);
   PoseCurve samples;
   samples.kind = PoseCurveKind::kCollapsed2D;
@@ -861,6 +874,197 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
   }
   out.summary.budget_truncated = out.summary.budget_truncated || CheckStop(stop);
   return out;
+}
+
+SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path, const PoseManifold& manifold,
+                               const double sun[3], const std::vector<const PathIntrinsic*>& wavelengths,
+                               const DiscoveryStop* stop) {
+  // Reuse the profile input contract, including ordered comparison-path validation.
+  PoseCurve empty;
+  empty.kind = curve.kind;
+  const AxisPoseDensity density{ AxisDistribution{} };
+  (void)EvaluateCurveProfile(empty, path, density, manifold, sun, wavelengths);
+  SpectralTirResult result;
+  const auto paths = wavelengths.empty() ? std::vector<const PathIntrinsic*>{ &path } : wavelengths;
+  int axes[3]{};
+  manifold.FreeAxes(axes);
+  const auto& field = path.field();
+  CausticContinuationParams params;
+  const Context2D ctx{ field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), sun, manifold, axes[0],
+                       axes[1],       params };
+  const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+  auto diagnostics = [&](const PathIntrinsic& spectral, const PoseCurveNode& node, double* disc) {
+    std::fill_n(disc, kMaxFaceCount, std::numeric_limits<double>::quiet_NaN());
+    if (CheckStop(stop) || !ValidateRotation(node.pose)) {
+      return false;
+    }
+    ChainInterfaceDiagnostics<double> diag;
+    double outgoing[3];
+    const auto& f = spectral.field();
+    const bool valid = TracePathChain(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), incident, node.pose,
+                                      outgoing, nullptr, nullptr, &diag);
+    for (int k = 1; k < diag.reached && k < f.SlotCount() - 1; ++k) {
+      if (diag.incidence[k] > 0) {
+        disc[k] = diag.discriminant[k];
+      }
+    }
+    return valid;
+  };
+  for (size_t i = 1; i < curve.nodes.size() && !CheckStop(stop); ++i) {
+    const auto& a = curve.nodes[i - 1];
+    const auto& b = curve.nodes[i];
+    const double length = b.arclength - a.arclength;
+    if (!(length > 0) || !std::isfinite(length) || !ValidateRotation(a.pose) || !ValidateRotation(b.pose)) {
+      throw std::invalid_argument("invalid spectral curve edge");
+    }
+    std::unique_ptr<FiberChart> chart;
+    if (curve.kind == PoseCurveKind::kCollapsed2D) {
+      chart = std::make_unique<FiberChart>(ctx, a.fiber.has_chart ? a.fiber.chart_param : a.param, stop);
+    }
+    double fiber_coordinate = 0;
+    auto node_at = [&](double x) {
+      PoseCurveNode node;
+      if (chart) {
+        const double ta = a.fiber.has_chart ? a.fiber.base_coordinate : chart->Base(a.param);
+        const double tb = b.fiber.has_chart ? b.fiber.base_coordinate : chart->Base(b.param);
+        const double t = ta + x * (tb - ta);
+        node = NodeFromEval1D(chart->At(t, fiber_coordinate, nullptr, false), 0);
+        node.fiber.has_chart = true;
+        node.fiber.base_coordinate = t;
+      } else if (curve.kind == PoseCurveKind::kSkyFiber) {
+        double relative[9], rotation[9], delta[3];
+        so3::MatTMul(a.pose, b.pose, relative);
+        so3::Log(relative, delta);
+        for (double& d : delta) {
+          d *= x;
+        }
+        so3::Exp(delta, rotation);
+        so3::MatMul(a.pose, rotation, node.pose);
+        PoseToEulerRad(node.pose, node.param);
+      } else {
+        const double h = x * x * (3 - 2 * x);
+        for (int k = 0; k < 3; ++k) {
+          node.param[k] = a.param[k] + h * caustic_detail::DeltaAxis(b.param[k], a.param[k], manifold.axes[k]) +
+                          length * x * (1 - x) * ((1 - x) * a.tangent[k] - x * b.tangent[k]);
+        }
+        EulerPose(node.param[0], node.param[1], node.param[2], node.pose);
+      }
+      WorldToBody(node.pose, sun, node.u);
+      double outgoing[3];
+      if (TracePathChain(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), incident, node.pose,
+                         outgoing, nullptr, nullptr)) {
+        for (int k = 0; k < 3; ++k) {
+          node.sky[k] = -outgoing[k];
+        }
+      }
+      node.arclength = a.arclength + x * length;
+      return node;
+    };
+    // Scan fixed sections, not a discontinuously changing witness. The lattice is
+    // independent of endpoint representatives; retain those too for narrow reachable lobes.
+    std::vector<double> sections{ 0 };
+    if (chart) {
+      sections = { a.param[chart->fiber_axis], b.param[chart->fiber_axis] };
+      const auto& axis = manifold.axes[chart->fiber_axis];
+      for (int j = 0; j <= 16; ++j) {
+        sections.push_back(axis.min_val + axis.Span() * j / 16);
+      }
+      std::sort(sections.begin(), sections.end());
+      sections.erase(std::unique(sections.begin(), sections.end()), sections.end());
+    }
+    for (size_t wi = 0; wi < paths.size() && !CheckStop(stop); ++wi) {
+      const auto& spectral = *paths[wi];
+      auto evaluate = [&](double x, int k, double* d) {
+        double values[kMaxFaceCount];
+        diagnostics(spectral, node_at(x), values);
+        *d = values[k];
+        return !CheckStop(stop) && std::isfinite(*d);
+      };
+      auto emit = [&](double x, int k) {
+        double left, right, center;
+        if (!evaluate(x, k, &center) || std::abs(center) > 1e-10 || !evaluate(x - 1e-7, k, &left) ||
+            !evaluate(x + 1e-7, k, &right) || (left > 0) == (right > 0)) {
+          return;
+        }
+        SpectralTirEvent event;
+        event.node = node_at(x);
+        if (!ValidateUnitVector(event.node.sky)) {
+          return;
+        }
+        event.internal_step_index = k;
+        event.face_id = spectral.faces()[static_cast<size_t>(k)];
+        event.wavelength_index = wavelengths.empty() ? -1 : static_cast<int>(wi);
+        event.refractive_index = spectral.field().RefractiveIndex();
+        event.transition_direction =
+            left < right ? SpectralTirDirection::kTotalToPartial : SpectralTirDirection::kPartialToTotal;
+        const bool duplicate = std::any_of(result.events.begin(), result.events.end(), [&](const auto& previous) {
+          return previous.wavelength_index == event.wavelength_index && previous.internal_step_index == k &&
+                 std::abs(previous.node.arclength - event.node.arclength) <=
+                     128 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(event.node.arclength));
+        });
+        if (duplicate) {
+          return;
+        }
+        if (chart) {
+          event.attribution = SpectralTirAttribution::kWitnessOnly;
+          const auto bounds = chart->Bounds(event.node.fiber.base_coordinate);
+          int reachable = 0;
+          bool shared = chart->regular;
+          for (int j = 0; j <= 128 && shared && !CheckStop(stop); ++j) {
+            const auto e = chart->At(event.node.fiber.base_coordinate, bounds[0] + (bounds[1] - bounds[0]) * j / 128,
+                                     nullptr, false);
+            double d[kMaxFaceCount];
+            if (diagnostics(spectral, NodeFromEval1D(e, 0), d)) {
+              ++reachable;
+              shared = std::isfinite(d[k]) && std::abs(d[k]) <= 1e-8;
+            }
+          }
+          if (shared && reachable > 1 && !chart->unresolved && !CheckStop(stop)) {
+            event.attribution = SpectralTirAttribution::kSharedFiber;
+          }
+        }
+        if (!CheckStop(stop)) {
+          result.events.push_back(event);
+        }
+      };
+      for (double section : sections) {
+        fiber_coordinate = section;
+        for (int k = 1; k < field.SlotCount() - 1 && !CheckStop(stop); ++k) {
+          // The generic solver requires finite endpoints. Isolate each reachable
+          // subinterval separately; NaN is not the negative side of a TIR crossing.
+          auto scan = [&](auto&& self, double lo, double hi, double dl, double dh, int depth) -> void {
+            double dm;
+            evaluate((lo + hi) / 2, k, &dm);
+            if (CheckStop(stop) || (!std::isfinite(dl) && !std::isfinite(dm) && !std::isfinite(dh))) {
+              return;
+            }
+            if (!std::isfinite(dl) || !std::isfinite(dm) || !std::isfinite(dh)) {
+              if (depth < 12) {
+                self(self, lo, (lo + hi) / 2, dl, dm, depth + 1);
+                self(self, (lo + hi) / 2, hi, dm, dh, depth + 1);
+              }
+              return;
+            }
+            double da[kMaxFaceCount], db[kMaxFaceCount];
+            std::fill_n(da, kMaxFaceCount, std::numeric_limits<double>::infinity());
+            std::fill_n(db, kMaxFaceCount, std::numeric_limits<double>::infinity());
+            da[k] = dl;
+            db[k] = dh;
+            auto eval = [&](double x, int step, double* d) { return evaluate(lo + x * (hi - lo), step, d); };
+            auto found = [&](double x, int step) { emit(lo + x * (hi - lo), step); };
+            caustic_detail::DetectStepTirOnsets(field.SlotCount(), da, db, length * (hi - lo),
+                                                MarginLip(spectral.field().RefractiveIndex()), 48, eval, found);
+          };
+          double dl, dh;
+          evaluate(0, k, &dl);
+          evaluate(1, k, &dh);
+          scan(scan, 0, 1, dl, dh, 0);
+        }
+      }
+    }
+  }
+  result.stop_requested = CheckStop(stop);
+  return result;
 }
 
 CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* slots, int slot_count,

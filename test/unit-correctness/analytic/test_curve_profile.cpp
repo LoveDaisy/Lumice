@@ -47,14 +47,11 @@ struct Fixture {
     EulerPose(param[0], param[1], param[2], node.pose);
     WorldToBody(node.pose, sun, node.u);
     const double incident[3] = { -sun[0], -sun[1], -sun[2] };
-    double directions[3 * (kMaxFaceCount + 1)], factors[kMaxFaceCount];
-    PathOutputs out{};
-    out.segment_directions = directions;
-    out.interface_transmittances = factors;
-    if (EvaluatePath(normals, slots.data(), static_cast<int>(slots.size()), path.field().RefractiveIndex(), incident,
-                     node.pose, &out)) {
+    double outgoing[3];
+    if (TracePathChain(normals, slots.data(), static_cast<int>(slots.size()), path.field().RefractiveIndex(), incident,
+                       node.pose, outgoing, nullptr, nullptr)) {
       for (int i = 0; i < 3; ++i) {
-        node.sky[i] = -out.outgoing_direction[i];
+        node.sky[i] = -outgoing[i];
       }
     } else {
       node.sky[2] = 1.0;
@@ -562,6 +559,141 @@ TEST(CurveProfile, HonestyFlagsDeepTailGrazingAndInvalidInputs) {
                std::invalid_argument);
   const auto invalid = RetraceProfileSeed(f.path, curve.kind, PoseManifold::Parry(), f.sun, curve.nodes[0]);
   EXPECT_EQ(invalid.status, ProfileSolveStatus::kInvalidInput);
+}
+
+void CheckSpectralFiber(const Fixture& f, const PoseCurveNode& base, const PathIntrinsic& red,
+                        const PathIntrinsic& blue, int count, double tolerance) {
+  const auto fiber = EvaluateCollapsedFiber(f.path, Density(), PoseManifold::Column(), f.sun, base, { &red, &blue });
+  ASSERT_EQ(fiber.wavelengths.size(), 2u);
+  for (int wi = 0; wi < 2; ++wi) {
+    const auto& path = wi == 0 ? red : blue;
+    double sum = 0;
+    for (int j = 0; j < count; ++j) {
+      const auto node = f.Node(base.param[0] / kRad, 90, (j + 0.5) * 360 / count);
+      const double incident[3] = { -f.sun[0], -f.sun[1], -f.sun[2] };
+      const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
+      double directions[3 * (kMaxFaceCount + 1)], factors[kMaxFaceCount];
+      PathOutputs optics{};
+      optics.segment_directions = directions;
+      optics.interface_transmittances = factors;
+      if (EvaluatePath(f.normals, f.slots.data(), static_cast<int>(f.slots.size()), path.field().RefractiveIndex(),
+                       incident, node.pose, &optics)) {
+        sum += path.corridor().Evaluate(body, path.field().RefractiveIndex()).value * optics.fresnel_transmission;
+      }
+    }
+    EXPECT_TRUE(fiber.wavelengths[wi].available);
+    EXPECT_FALSE(fiber.wavelengths[wi].budget_truncated);
+    EXPECT_NEAR(fiber.wavelengths[wi].average, sum / count, tolerance);
+    EXPECT_NEAR(fiber.wavelengths[wi].integral, 2 * math::kPiD * sum / count, 10 * tolerance);
+    for (const auto& sample : fiber.samples) {
+      EXPECT_EQ(sample.profile.wavelengths.size(), 2u);
+      if (sample.profile.wavelengths.size() == 2u) {
+        const double body[3] = { -sample.node.u[0], -sample.node.u[1], -sample.node.u[2] };
+        EXPECT_NEAR(sample.profile.wavelengths[wi].area.value,
+                    path.corridor().Evaluate(body, path.field().RefractiveIndex()).value, 1e-12);
+        EXPECT_NEAR(sample.profile.wavelengths[wi].transmission, path.EvaluateU(sample.node.u).t_p, 1e-12);
+      }
+    }
+  }
+}
+
+TEST(CurveProfile, SpectralCollapsedRootsSurviveWitnessDomainExit) {
+  Fixture f({ 3, 1, 6 }, 1, 20, 1.31);
+  const PathIntrinsic red(f.shape, { 3, 1, 6 }, 1.307);
+  const auto manifold = PoseManifold::Column();
+  constexpr double kRoot = 3.602642925347260;
+  for (double roll : { 0.640535835481919, 0.0 }) {
+    PoseCurve curve;
+    curve.kind = PoseCurveKind::kCollapsed2D;
+    curve.nodes = { f.Node((kRoot - 0.1) / kRad, 90, roll / kRad), f.Node((kRoot + 0.1) / kRad, 90, 0) };
+    curve.nodes.back().arclength = 0.2;
+    const auto profile = EvaluateCurveProfile(curve, f.path, Density(), manifold, f.sun);
+    for (const auto& node : profile.nodes) {
+      EXPECT_TRUE(node.context_valid && node.main.valid);
+      EXPECT_GT(node.main.area.value, 0);
+    }
+    EXPECT_FALSE(f.path.EvaluateU(f.Node((kRoot + 0.1) / kRad, 90, 0.640535835481919 / kRad).u).v_p);
+    const auto events = ScanCurveTir(curve, f.path, manifold, f.sun, { &red });
+    EXPECT_EQ(events.events.size(), 1u);
+    for (const auto& event : events.events) {
+      EXPECT_NEAR(event.node.arclength, 0.1, 2e-12);
+      EXPECT_NEAR(event.node.param[0], kRoot, 2e-12);
+      EXPECT_EQ(event.attribution, SpectralTirAttribution::kSharedFiber);
+      const double sc = f.sun[0] * event.node.pose[2] + f.sun[2] * event.node.pose[8];
+      EXPECT_NEAR(1 - 1.307 * 1.307 + sc * sc, 0, 2e-12);
+    }
+  }
+}
+
+TEST(CurveProfile, SpectralColumnCriticalEventsAndFiniteCorridorIntegrals) {
+  Fixture f({ 3, 1, 6 });
+  const PathIntrinsic red(f.shape, { 3, 1, 6 }, IceRefractiveIndex::Get(650));
+  const PathIntrinsic blue(f.shape, { 3, 1, 6 }, IceRefractiveIndex::Get(450));
+  const auto manifold = PoseManifold::Column();
+  const auto density = Density();
+  CausticContinuationParams options;
+  options.seed_grid_n = 8;
+  const auto traced = TraceCausticLocus(f.normals, f.slots.data(), 3, f.path.field().RefractiveIndex(), f.sun, manifold,
+                                        &f.path.corridor(), options);
+  int event_count = 0;
+  for (const auto& curve : traced.curves) {
+    EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+    const auto events = ScanCurveTir(curve, f.path, manifold, f.sun, { &red, &blue });
+    EXPECT_FALSE(events.stop_requested);
+    for (const auto& event : events.events) {
+      ++event_count;
+      const auto& node = event.node;
+      const double n = event.wavelength_index == 0 ? red.field().RefractiveIndex() : blue.field().RefractiveIndex();
+      const double c[3] = { node.pose[2], node.pose[5], node.pose[8] };
+      const double sc = so3::Dot3(f.sun, c);
+      EXPECT_DOUBLE_EQ(event.refractive_index, n);
+      EXPECT_NEAR(1 - n * n + sc * sc, 0, 2e-12);  // independent closed-form oracle
+      const double alpha = std::acos(std::sqrt(n * n - 1) / std::cos(20 * kRad));
+      const double az = std::remainder(node.param[0], 2 * math::kPiD);
+      EXPECT_NEAR(std::abs(az), math::kPiD - alpha, 2e-10);
+      EXPECT_NEAR(node.arclength - curve.nodes.front().arclength,
+                  node.fiber.base_coordinate - curve.nodes.front().fiber.base_coordinate, 2e-9);
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(node.sky[k], f.sun[k] - 2 * sc * c[k], 2e-10);
+      }
+      EXPECT_EQ(event.internal_step_index, 1);
+      EXPECT_EQ(event.face_id, 1);
+      EXPECT_EQ(event.attribution, SpectralTirAttribution::kSharedFiber);
+      EXPECT_EQ(event.transition_direction,
+                std::sin(2 * az) < 0 ? SpectralTirDirection::kTotalToPartial : SpectralTirDirection::kPartialToTotal);
+    }
+  }
+  ASSERT_EQ(event_count, 4);
+  const double red_alpha = std::acos(std::sqrt(std::pow(red.field().RefractiveIndex(), 2) - 1) / std::cos(20 * kRad));
+  const double blue_alpha = std::acos(std::sqrt(std::pow(blue.field().RefractiveIndex(), 2) - 1) / std::cos(20 * kRad));
+  for (double alpha : { red_alpha + 0.005, (red_alpha + blue_alpha) / 2, blue_alpha - 0.005 }) {
+    PoseCurveNode base;
+    bool found = false;
+    for (int ri = 0; ri < 360 && !found; ++ri) {
+      base = f.Node((math::kPiD - alpha) / kRad, 90, ri);
+      found = f.path.EvaluateU(base.u).v_p;
+    }
+    if (!found) {
+      ADD_FAILURE() << "No reference optical pose";
+      continue;
+    }
+    base.tangent[0] = 1;
+    CheckSpectralFiber(f, base, red, blue, 32768, 2e-7);
+    EXPECT_EQ(RetraceProfileSeed(red, PoseCurveKind::kCollapsed2D, manifold, f.sun, base).status,
+              ProfileSolveStatus::kUnsupported);
+  }
+}
+
+TEST(CurveProfile, SpectralFiniteCorridorClosureIsNotAnOpticalRefusal) {
+  Fixture f({ 3, 5, 7, 4 }, 0.2, 60, 1.31);
+  const PathIntrinsic red(f.shape, { 3, 5, 7, 4 }, 1.306), blue(f.shape, { 3, 5, 7, 4 }, 1.317);
+  auto base = f.Node(80, 90, 44);
+  base.tangent[0] = 1;
+  ASSERT_TRUE(red.EvaluateU(base.u).v_p);
+  ASSERT_TRUE(blue.EvaluateU(base.u).v_p);
+  EXPECT_GT(red.EvaluateAreaU(base.u).value, 1e-5);
+  EXPECT_EQ(blue.EvaluateAreaU(base.u).value, 0);
+  CheckSpectralFiber(f, base, red, blue, 65536, 2e-8);
 }
 
 }  // namespace

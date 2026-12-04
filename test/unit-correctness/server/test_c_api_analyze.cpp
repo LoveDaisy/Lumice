@@ -9,6 +9,7 @@
 #include "analytic/path_intrinsic.hpp"
 #include "analytic/pose_curve.hpp"
 #include "include/lumice_analyze.h"
+#include "include/lumice_api_version.h"
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
@@ -29,8 +30,9 @@ struct Releaser {
 using Path = std::unique_ptr<LUMICE_AnalyzePath, Releaser<LUMICE_AnalyzePath, LUMICE_AnalyzePathDestroy>>;
 using Density = std::unique_ptr<LUMICE_AnalyzeDensity, Releaser<LUMICE_AnalyzeDensity, LUMICE_AnalyzeDensityDestroy>>;
 using Result = std::unique_ptr<LUMICE_AnalyzeResult, Releaser<LUMICE_AnalyzeResult, LUMICE_AnalyzeResultDestroy>>;
-Path MakePath(std::initializer_list<int> faces = { 3, 5 }, double n = kN) {
-  const auto crystal = Prism();
+Path MakePath(std::initializer_list<int> faces = { 3, 5 }, double n = kN, double height = 1) {
+  auto crystal = Prism();
+  crystal.height = height;
   LUMICE_AnalyzePath* p = nullptr;
   EXPECT_EQ(LUMICE_AnalyzePathCreate(&crystal, faces.begin(), static_cast<int>(faces.size()), n, &p), LUMICE_OK);
   return Path(p);
@@ -47,6 +49,25 @@ Density MakeDensity(bool pole = false) {
 std::array<double, 3> Sun(double altitude = 20) {
   const double angle = altitude * kPi / 180;
   return { std::cos(angle), 0, std::sin(angle) };
+}
+
+// Expansion directions are body-frame; the hot-seed target is world-frame sky.
+LUMICE_AnalyzeNode FiberSeed(const LUMICE_AnalyzePath* path, const double pose[9], const double sun[3]) {
+  LUMICE_AnalyzeNode node{};
+  std::copy_n(pose, 9, node.pose);
+  lumice::analytic::WorldToBody(pose, sun, node.u);
+  lumice::analytic::PoseToEulerRad(pose, node.param);
+  LUMICE_AnalyzeExpansion expansion{};
+  EXPECT_EQ(LUMICE_AnalyzeExpandNode(path, &node, &expansion), LUMICE_OK);
+  EXPECT_GT(expansion.direction_count, 0);
+  if (expansion.direction_count > 0) {
+    for (int k = 0; k < 3; ++k) {
+      for (int j = 0; j < 3; ++j) {
+        node.sky[k] -= pose[3 * k + j] * expansion.directions[expansion.direction_count - 1][j];
+      }
+    }
+  }
+  return node;
 }
 
 TEST(AnalyzeCapi, LifecycleAndErrorContracts) {
@@ -147,16 +168,21 @@ TEST(AnalyzeCapi, IntrinsicClosedFormRecoveryAndFrozenBoundaryKinks) {
   EXPECT_EQ(LUMICE_AnalyzeGetKinks(k, &kv, &count), LUMICE_OK);
   EXPECT_EQ(count, 0);
   EXPECT_EQ(LUMICE_AnalyzeGetBoundary(k, &bv), LUMICE_ERR_INVALID_VALUE);
-  auto internal = MakePath({ 3, 1, 5 });
-  LUMICE_AnalyzeResult* ik = nullptr;
-  ASSERT_EQ(LUMICE_AnalyzePathKinks(internal.get(), &ik), LUMICE_OK);
-  Result internal_kinks(ik);
-  ASSERT_EQ(LUMICE_AnalyzeGetKinks(ik, &kv, &count), LUMICE_OK);
-  ASSERT_EQ(count, 1);
-  EXPECT_EQ(kv[0].coverage, 0);
-  EXPECT_EQ(kv[0].step, 1);
-  EXPECT_EQ(kv[0].margin, 3);
-  EXPECT_EQ(kv[0].failed_seeds, 0);
+  for (double index : { 1.307, 1.317 }) {
+    auto comparison = MakePath({ 3, 1, 5 }, index);
+    LUMICE_AnalyzeResult* raw = nullptr;
+    EXPECT_EQ(LUMICE_AnalyzePathKinks(comparison.get(), &raw), LUMICE_OK);
+    Result snapshot(raw);
+    EXPECT_EQ(LUMICE_AnalyzeGetKinks(raw, &kv, &count), LUMICE_OK);
+    EXPECT_EQ(count, 1);
+    if (count == 1) {
+      EXPECT_EQ(kv[0].coverage, 0);
+      EXPECT_EQ(kv[0].step, 1);
+      EXPECT_EQ(kv[0].margin, 3);
+      EXPECT_EQ(kv[0].failed_seeds, 0);
+      EXPECT_DOUBLE_EQ(kv[0].refractive_index, index);
+    }
+  }
   LUMICE_AnalyzeResult* released = boundary.release();
   LUMICE_AnalyzeResultDestroy(&released);
   EXPECT_EQ(released, nullptr);
@@ -243,6 +269,7 @@ TEST(AnalyzeCapi, CausticCurveProfileChromaticAndBorrowOwnership) {
   ASSERT_EQ(LUMICE_AnalyzeExpandNode(path.get(), &curve.nodes[chosen], &expansion), LUMICE_OK);
   EXPECT_EQ(expansion.ray.status, 0);
   EXPECT_EQ(expansion.direction_count, 3);
+  EXPECT_DOUBLE_EQ(expansion.directions[LUMICE_ANALYZE_MAX_FACES][2], 0);
   const double before = n.main.interfaces[0].factor;
   // All producers may die; the nested profile borrow remains owned by the profile result.
   path.reset();
@@ -342,27 +369,10 @@ TEST(AnalyzeCapi, FiberHotSeedBudgetPreservesIncompleteBranches) {
   // Fixed positive-corridor pose from PathIntrinsic.CorridorRecoveryRoundTripAndOwnedValueLifetime.
   auto path = MakePath();
   const auto sun = Sun(15);
-  LUMICE_AnalyzeNode node{};
   const double pose[]{ -0.0214067317528861,  -0.6662448270399101, -0.7454257724805471,
                        -0.35598205366005387, 0.7018108832951394,  -0.6170399189359362,
                        0.9342475738837273,   0.252149389313273,   -0.2521946790900098 };
-  std::copy_n(pose, 9, node.pose);
-  lumice::analytic::WorldToBody(pose, sun.data(), node.u);
-  lumice::analytic::PoseToEulerRad(pose, node.param);
-  lumice::analytic::CrystalShape shape;
-  shape.height = 1;
-  std::fill_n(shape.face_distance, 6, 1.0);
-  lumice::analytic::PathIntrinsic native(shape, { 3, 5 }, kN);
-  const auto& f = native.field();
-  const double incident[]{ -sun[0], -sun[1], -sun[2] };
-  double directions[9], factors[2];
-  lumice::analytic::PathOutputs values{};
-  values.segment_directions = directions;
-  values.interface_transmittances = factors;
-  ASSERT_TRUE(lumice::analytic::EvaluatePath(f.table(), f.slots(), 2, kN, incident, pose, &values));
-  for (int i = 0; i < 3; ++i) {
-    node.sky[i] = -values.outgoing_direction[i];
-  }
+  const auto node = FiberSeed(path.get(), pose, sun.data());
   LUMICE_AnalyzeFiberOptions options{};
   ASSERT_EQ(LUMICE_AnalyzeFiberDefaults(&options), LUMICE_OK);
   options.sample_count = 128;
@@ -408,5 +418,131 @@ TEST(AnalyzeCapi, FiberHotSeedBudgetPreservesIncompleteBranches) {
   EXPECT_EQ(summary.coverage.closed, any_closed);
   EXPECT_EQ(summary.coverage.unresolved_singularities, unresolved);
   EXPECT_EQ(summary.coverage.failed_seeds, failed_seeds);
+}
+TEST(AnalyzeCapi, SpectralSkyFiberCoordinatesRoundTrip) {
+  auto path = MakePath({ 3, 5, 7, 4 }, kN, 0.2), blue = MakePath({ 3, 5, 7, 4 }, 1.317, 0.2);
+  auto red = MakePath({ 3, 5, 7, 4 }, 1.306, 0.2);
+  const auto sun = Sun(60);
+  double seed_pose[9];
+  lumice::analytic::EulerPose(80 * kPi / 180, kPi / 2, 44 * kPi / 180, seed_pose);
+  const auto seed = FiberSeed(path.get(), seed_pose, sun.data());
+  LUMICE_AnalyzeFiberOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeFiberDefaults(&options), LUMICE_OK);
+  options.sample_count = 4;
+  options.maximum_steps = 8;
+  LUMICE_AnalyzeResult* raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeLinkFiber(path.get(), sun.data(), &seed, &options, &raw), LUMICE_OK);
+  Result fiber(raw);
+  LUMICE_AnalyzeTraceInfo info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(raw, &info), LUMICE_OK);
+  LUMICE_AnalyzeManifold m{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(0, 0, &m), LUMICE_OK);
+  const LUMICE_AnalyzePath* wavelengths[]{ red.get(), blue.get() };
+  int count = 0;
+  for (int i = 0; i < info.curve_count; ++i) {
+    LUMICE_AnalyzeResult* scan = nullptr;
+    EXPECT_EQ(LUMICE_AnalyzeScanCurveTirControlled(path.get(), raw, i, &m, sun.data(), wavelengths, 2, nullptr, &scan),
+              LUMICE_OK);
+    Result events(scan);
+    LUMICE_AnalyzeSpectralTir view{};
+    EXPECT_EQ(LUMICE_AnalyzeGetSpectralTir(scan, &view), LUMICE_OK);
+    count += view.event_count;
+    for (int j = 0; j < view.event_count; ++j) {
+      const auto& node = view.events[j].node;
+      double pose[9];
+      lumice::analytic::EulerPose(node.param[0], node.param[1], node.param[2], pose);
+      for (int k = 0; k < 9; ++k) {
+        EXPECT_NEAR(pose[k], node.pose[k], 2e-12);
+      }
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(node.sky[k], seed.sky[k], 2e-10);
+      }
+    }
+  }
+  EXPECT_GT(count, 0);
+}
+
+TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
+  EXPECT_GE(LUMICE_API_VERSION, 473);
+  auto path = MakePath({ 3, 1, 6 });
+  auto red = MakePath({ 3, 1, 6 }, 1.307), blue = MakePath({ 3, 1, 6 }, 1.317);
+  auto density = MakeDensity();
+  const auto sun = Sun();
+  const LUMICE_AnalyzePath* wavelengths[]{ red.get(), blue.get() };
+  LUMICE_AnalyzeManifold m{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &m), LUMICE_OK);
+  LUMICE_AnalyzeResult *t = nullptr, *r = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceCausticLocus(path.get(), sun.data(), &m, nullptr, &t), LUMICE_OK);
+  Result trace(t);
+  auto scan = [&](const LUMICE_AnalyzeControl* control) {
+    return LUMICE_AnalyzeScanCurveTirControlled(path.get(), t, 0, &m, sun.data(), wavelengths, 2, control, &r);
+  };
+  ASSERT_EQ(scan(nullptr), LUMICE_OK);
+  Result events(r);
+  LUMICE_AnalyzeSpectralTir tir{};
+  ASSERT_EQ(LUMICE_AnalyzeGetSpectralTir(r, &tir), LUMICE_OK);
+  ASSERT_GT(tir.event_count, 0);
+  const auto& e = tir.events[0];
+  EXPECT_EQ(e.internal_step_index, 1);
+  EXPECT_EQ(e.face_id, 1);
+  ASSERT_TRUE(e.wavelength_index == 0 || e.wavelength_index == 1);
+  EXPECT_DOUBLE_EQ(e.refractive_index, e.wavelength_index == 0 ? 1.307 : 1.317);
+  EXPECT_TRUE(e.transition_direction == 0 || e.transition_direction == 1);
+  EXPECT_EQ(e.attribution, 1);
+  EXPECT_EQ(scan(nullptr), LUMICE_ERR_INVALID_VALUE);
+  r = nullptr;
+  auto other = MakePath();
+  wavelengths[0] = other.get();
+  EXPECT_EQ(scan(nullptr), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(r, nullptr);
+  wavelengths[0] = red.get();
+  LUMICE_AnalyzeControl* control = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeControlCreate(&control), LUMICE_OK);
+  LUMICE_AnalyzeControlCancel(control);
+  ASSERT_EQ(scan(control), LUMICE_OK);
+  Result stopped(r);
+  ASSERT_EQ(LUMICE_AnalyzeGetSpectralTir(r, &tir), LUMICE_OK);
+  EXPECT_EQ(tir.stop_requested, 1);
+  EXPECT_EQ(tir.event_count, 0);
+  EXPECT_EQ(tir.events, nullptr);
+  LUMICE_AnalyzeCurve curve{};
+  ASSERT_EQ(LUMICE_AnalyzeGetCurve(t, 0, &curve), LUMICE_OK);
+  const int base = curve.node_count / 2;
+  auto fiber = [&](int node, const LUMICE_AnalyzeControl* stop) {
+    return LUMICE_AnalyzeEvaluateCollapsedFiberControlled(path.get(), t, 0, node, density.get(), &m, sun.data(),
+                                                          wavelengths, 2, stop, &r);
+  };
+  r = nullptr;
+  EXPECT_EQ(fiber(-1, nullptr), LUMICE_ERR_INVALID_VALUE);
+  ASSERT_EQ(fiber(base, nullptr), LUMICE_OK);
+  Result collapsed(r);
+  LUMICE_AnalyzeCollapsedFiber view{};
+  ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiber(r, &view), LUMICE_OK);
+  ASSERT_EQ(view.wavelength_count, 2);
+  LUMICE_AnalyzeCollapsedSample sample{};
+  sample.coordinate = 123;
+  EXPECT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(r, -1, &sample), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(sample.profile.wavelengths, nullptr);
+  EXPECT_EQ(sample.coordinate, 0);
+  ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(r, view.sample_count / 2, &sample), LUMICE_OK);
+  ASSERT_EQ(sample.profile.wavelength_count, 2);
+  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].refractive_index, 1.307);
+  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[1].refractive_index, 1.317);
+  r = nullptr;
+  ASSERT_EQ(fiber(base, control), LUMICE_OK);
+  Result stopped_fiber(r);
+  ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiber(r, &view), LUMICE_OK);
+  EXPECT_EQ(view.main.budget_truncated, 1);
+  LUMICE_AnalyzeControlDestroy(&control);
+  EXPECT_EQ(LUMICE_AnalyzeGetSpectralTir(r, &tir), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(tir.events, nullptr);
+  EXPECT_EQ(tir.event_count, 0);
+  path.reset();
+  red.reset();
+  blue.reset();
+  density.reset();
+  trace.reset();
+  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].refractive_index, 1.307);
+  EXPECT_EQ(LUMICE_AnalyzeGetSpectralTir(nullptr, &tir), LUMICE_ERR_NULL_ARG);
 }
 }  // namespace

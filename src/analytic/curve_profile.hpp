@@ -113,6 +113,7 @@ struct CollapsedFiberSample {
 };
 struct CollapsedFiber {
   CollapsedFiberSummary summary;
+  std::vector<CollapsedFiberSummary> wavelengths;  // requested order; same reference fiber measure
   std::vector<CollapsedFiberSample> samples;
   std::vector<std::array<double, 2>> open_intervals;
   // -1 when no retained sample matches the witness/fallback (unavailable chart or cancelled expansion).
@@ -130,6 +131,32 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
                                       const PoseManifold& manifold, const double sun[3], const PoseCurveNode& base,
                                       const std::vector<const PathIntrinsic*>& wavelengths = {},
                                       const DiscoveryStop* stop = nullptr);
+
+enum class SpectralTirDirection { kTotalToPartial, kPartialToTotal };
+enum class SpectralTirAttribution { kCurvePose, kSharedFiber, kWitnessOnly };
+struct SpectralTirEvent {
+  PoseCurveNode node;
+  int internal_step_index = -1, face_id = -1, wavelength_index = -1;
+  double refractive_index = 0;
+  SpectralTirDirection transition_direction = SpectralTirDirection::kTotalToPartial;
+  SpectralTirAttribution attribution = SpectralTirAttribution::kCurvePose;
+};
+struct SpectralTirResult {
+  std::vector<SpectralTirEvent> events;
+  bool stop_requested = false;
+};
+// Fixed reference curve, not a chromatic locus corrector. Euler Hermite interpolation
+// (SO(3) geodesics for sky fibers); collapsed nodes use their reference level chart,
+// never interpolation across jumping witnesses. Arclength retains the traced coordinate.
+// Collapsed scanning uses fixed sections (17 domain probes plus endpoint representatives),
+// with finite-discriminant intervals isolated to depth 12. Narrow hidden windows can be missed.
+// Roots are post-hoc interpolant roots, not necessarily the tracer's main-index onset positions;
+// events lacking a reference-index sky are omitted. No event-completeness certificate is implied.
+// Shared-fiber attribution is numerical evidence: 129 reachable fiber probes, |d|<=1e-8.
+// Empty comparison list scans main (index -1). Partial results survive cooperative stop.
+SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path, const PoseManifold& manifold,
+                               const double sun[3], const std::vector<const PathIntrinsic*>& wavelengths = {},
+                               const DiscoveryStop* stop = nullptr);
 
 struct ProfileExpansion {
   RecoveryStatus status = RecoveryStatus::kNotEvaluated;

@@ -629,6 +629,8 @@
 // multiplicity. Legacy P/B/D gates, existing symbols and layouts are unchanged.
 // ADDED (v4.72): optional decoupled BandSum bandwidth and normalized smooth kernel.
 // Existing strict BandSum symbols, layouts and semantics are unchanged.
-#define LUMICE_API_VERSION 472
+// ADDED (v4.73): fixed-curve spectral TIR events and collapsed reference-fiber spectral
+// integrals/sample optics with cooperative control and owned Analyze result snapshots.
+#define LUMICE_API_VERSION 473
 
 #endif  // LUMICE_API_VERSION_H_

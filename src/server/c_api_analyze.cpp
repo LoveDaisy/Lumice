@@ -107,6 +107,17 @@ bool SameShape(const LUMICE_AnalyzePath& x, const LUMICE_AnalyzePath& y) {
          std::equal(std::begin(p.face_distance), std::end(p.face_distance), q.face_distance) &&
          x.value.faces() == y.value.faces();
 }
+std::vector<const a::PathIntrinsic*> Wavelengths(const LUMICE_AnalyzePath& path,
+                                                 const LUMICE_AnalyzePath* const* wavelengths, int count) {
+  std::vector<const a::PathIntrinsic*> result;
+  for (int i = 0; i < count; ++i) {
+    if (!wavelengths[i] || !SameShape(path, *wavelengths[i])) {
+      throw std::invalid_argument("wavelength context");
+    }
+    result.push_back(&wavelengths[i]->value);
+  }
+  return result;
+}
 a::PoseManifold Manifold(const LUMICE_AnalyzeManifold& c) {
   a::PoseManifold m;
   for (int i = 0; i < 3; ++i) {
@@ -127,6 +138,10 @@ LUMICE_AnalyzeCoverage Wire(const a::CurveCoverage& x) {
 }
 LUMICE_AnalyzeArea Wire(const a::EntryMeasure& x) {
   return { x.value, x.area_perp_internal, static_cast<int>(x.status) };
+}
+LUMICE_AnalyzeCollapsedSummary Wire(const a::CollapsedFiberSummary& x) {
+  return { x.available,   x.corridor_open, x.witness_open, x.is_plateau,        x.budget_truncated, x.open_lobe_count,
+           x.evaluations, x.integral,      x.average,      x.weighted_integral, x.line_density,     x.density_flags };
 }
 LUMICE_AnalyzeDensityValue Wire(const a::AxisDensityValue& x) {
   return { x.value, x.flags };
@@ -230,7 +245,12 @@ struct ProfileNodeSnapshot {
 }  // namespace
 
 struct LUMICE_AnalyzeResult_ {
-  enum class Kind { kBoundary, kKinks, kTrace, kProfile, kFiber, kCritical, kBandSum };
+  enum class Kind { kBoundary, kKinks, kTrace, kProfile, kFiber, kCritical, kBandSum, kSpectralTir, kCollapsedFiber };
+  a::SpectralTirResult spectral_tir;
+  std::vector<LUMICE_AnalyzeSpectralTirEvent> spectral_events;
+  a::CollapsedFiber collapsed;
+  std::vector<LUMICE_AnalyzeCollapsedSummary> spectral_summaries;
+  std::vector<double> collapsed_intervals;
   std::vector<double> brightness;
   LUMICE_AnalyzeBandMap band_view{};
   a::DpCriticalResult critical;
@@ -359,6 +379,21 @@ struct LUMICE_AnalyzeResult_ {
         Copy(k.normal, v.normal);
         kink_views.push_back(v);
       }
+    }
+    for (const auto& event : spectral_tir.events) {
+      spectral_events.push_back({ Wire(event.node), event.internal_step_index, event.face_id, event.wavelength_index,
+                                  event.refractive_index, static_cast<int>(event.transition_direction),
+                                  static_cast<int>(event.attribution) });
+    }
+    for (const auto& summary : collapsed.wavelengths) {
+      spectral_summaries.push_back(Wire(summary));
+    }
+    for (const auto& interval : collapsed.open_intervals) {
+      collapsed_intervals.insert(collapsed_intervals.end(), interval.begin(), interval.end());
+    }
+    // Collapsed sample getters index profile_views directly: keep this prefix before profile.nodes.
+    for (const auto& sample : collapsed.samples) {
+      profile_nodes.emplace_back(sample.profile);
     }
     for (const auto& curve : trace.curves) {
       curves.emplace_back(curve);
@@ -993,13 +1028,7 @@ LUMICE_ErrorCode LUMICE_AnalyzeProfile(const LUMICE_AnalyzePath* path, const LUM
     return LUMICE_ERR_INVALID_VALUE;
   }
   return Guard([&] {
-    std::vector<const a::PathIntrinsic*> wl;
-    for (int i = 0; i < wavelength_count; ++i) {
-      if (!wavelengths[i] || !SameShape(*path, *wavelengths[i])) {
-        throw std::invalid_argument("wavelength context");
-      }
-      wl.push_back(&wavelengths[i]->value);
-    }
+    const auto wl = Wavelengths(*path, wavelengths, wavelength_count);
     const a::CurveProfileOptions p =
         options ? a::CurveProfileOptions{ options->context_tolerance, options->grazing_discriminant,
                                           options->rank_relative_tolerance } :
@@ -1024,6 +1053,99 @@ LUMICE_ErrorCode LUMICE_AnalyzeGetProfile(const LUMICE_AnalyzeResult* result, co
   *nodes = Data(result->profile_views);
   *count = static_cast<int>(result->profile_views.size());
   *coverage = Wire(result->profile.coverage);
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeScanCurveTirControlled(const LUMICE_AnalyzePath* path,
+                                                      const LUMICE_AnalyzeResult* curves, int curve_index,
+                                                      const LUMICE_AnalyzeManifold* manifold, const double sun[3],
+                                                      const LUMICE_AnalyzePath* const* wavelengths,
+                                                      int wavelength_count, const LUMICE_AnalyzeControl* control,
+                                                      LUMICE_AnalyzeResult** out) {
+  if (!path || !curves || !manifold || !sun || !out || (wavelength_count > 0 && !wavelengths)) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || wavelength_count < 0 || !HasCurve(curves, curve_index) || !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto wl = Wavelengths(*path, wavelengths, wavelength_count);
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kSpectralTir);
+    r->spectral_tir = a::ScanCurveTir(curves->trace.curves[static_cast<size_t>(curve_index)], path->value,
+                                      Manifold(*manifold), sun, wl, control ? &stop : nullptr);
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetSpectralTir(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeSpectralTir* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kSpectralTir) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = { Data(result->spectral_events), Count(result->spectral_events.size()), result->spectral_tir.stop_requested };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeEvaluateCollapsedFiberControlled(
+    const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeResult* curves, int curve_index, int node_index,
+    const LUMICE_AnalyzeDensity* density, const LUMICE_AnalyzeManifold* manifold, const double sun[3],
+    const LUMICE_AnalyzePath* const* wavelengths, int wavelength_count, const LUMICE_AnalyzeControl* control,
+    LUMICE_AnalyzeResult** out) {
+  if (!path || !curves || !density || !manifold || !sun || !out || (wavelength_count > 0 && !wavelengths)) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || wavelength_count < 0 || !HasCurve(curves, curve_index) || !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto& curve = curves->trace.curves[static_cast<size_t>(curve_index)];
+  if (curve.kind != a::PoseCurveKind::kCollapsed2D || node_index < 0 ||
+      static_cast<size_t>(node_index) >= curve.nodes.size()) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto wl = Wavelengths(*path, wavelengths, wavelength_count);
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kCollapsedFiber);
+    r->collapsed =
+        a::EvaluateCollapsedFiber(path->value, density->value, Manifold(*manifold), sun,
+                                  curve.nodes[static_cast<size_t>(node_index)], wl, control ? &stop : nullptr);
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetCollapsedFiber(const LUMICE_AnalyzeResult* result,
+                                                 LUMICE_AnalyzeCollapsedFiber* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kCollapsedFiber) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = { Wire(result->collapsed.summary),
+           Data(result->spectral_summaries),
+           Count(result->spectral_summaries.size()),
+           Count(result->collapsed.samples.size()),
+           result->collapsed.witness_index,
+           Data(result->collapsed_intervals),
+           Count(result->collapsed.open_intervals.size()) };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetCollapsedFiberSample(const LUMICE_AnalyzeResult* result, int sample_index,
+                                                       LUMICE_AnalyzeCollapsedSample* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kCollapsedFiber || sample_index < 0 ||
+      static_cast<size_t>(sample_index) >= result->collapsed.samples.size()) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto i = static_cast<size_t>(sample_index);
+  const auto& sample = result->collapsed.samples[i];
+  *out = { Wire(sample.node), result->profile_views[i], sample.coordinate, sample.weight, sample.corridor_open };
   return LUMICE_OK;
 }
 LUMICE_ErrorCode LUMICE_AnalyzeExpandNode(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeNode* node,
