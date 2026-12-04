@@ -412,6 +412,56 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetProfile(const LUMICE_AnalyzeResult*
                                                      const LUMICE_AnalyzeProfileNode** nodes, int* count,
                                                      LUMICE_AnalyzeCoverage* coverage);
 
+// Fixed reference curve, NOT chromatic retracing; comparison shape/order as Profile.
+// Empty list scans main (index -1). Partial events survive stop; no completeness claim.
+// Attribution: 0 curve pose, 1 shared reference fiber (numerical evidence), 2 witness only.
+// Direction: 0 total->partial, 1 partial->total along increasing traced arclength.
+typedef struct LUMICE_AnalyzeSpectralTirEvent_ {
+  LUMICE_AnalyzeNode node;
+  int internal_step_index, face_id, wavelength_index;
+  double refractive_index;
+  int transition_direction, attribution;
+} LUMICE_AnalyzeSpectralTirEvent;
+typedef struct LUMICE_AnalyzeSpectralTir_ {
+  const LUMICE_AnalyzeSpectralTirEvent* events;
+  int event_count, stop_requested;
+} LUMICE_AnalyzeSpectralTir;
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeScanCurveTirControlled(
+    const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeResult* curves, int curve_index,
+    const LUMICE_AnalyzeManifold* manifold, const double sun[3], const LUMICE_AnalyzePath* const* wavelengths,
+    int wavelength_count, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetSpectralTir(const LUMICE_AnalyzeResult* result,
+                                                         LUMICE_AnalyzeSpectralTir* out);
+// Native COLLAPSED_2D base node retains its chart; comparisons share reference fiber measure.
+// Unavailable density/speed is NaN; flags/budget_truncated retain refusals/cancellation.
+typedef struct LUMICE_AnalyzeCollapsedSummary_ {
+  int available, corridor_open, witness_open, is_plateau, budget_truncated, open_lobe_count, evaluations;
+  double integral, average, weighted_integral, line_density;
+  unsigned int density_flags;
+} LUMICE_AnalyzeCollapsedSummary;
+typedef struct LUMICE_AnalyzeCollapsedFiber_ {
+  LUMICE_AnalyzeCollapsedSummary main;
+  const LUMICE_AnalyzeCollapsedSummary* wavelengths;
+  int wavelength_count, sample_count, witness_index;
+  const double* open_intervals;  // interval_count x 2, reference fiber coordinates
+  int interval_count;
+} LUMICE_AnalyzeCollapsedFiber;
+typedef struct LUMICE_AnalyzeCollapsedSample_ {
+  LUMICE_AnalyzeNode node;
+  LUMICE_AnalyzeProfileNode profile;
+  double coordinate, weight;
+  int corridor_open;
+} LUMICE_AnalyzeCollapsedSample;
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeEvaluateCollapsedFiberControlled(
+    const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeResult* curves, int curve_index, int node_index,
+    const LUMICE_AnalyzeDensity* density, const LUMICE_AnalyzeManifold* manifold, const double sun[3],
+    const LUMICE_AnalyzePath* const* wavelengths, int wavelength_count, const LUMICE_AnalyzeControl* control,
+    LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetCollapsedFiber(const LUMICE_AnalyzeResult* result,
+                                                            LUMICE_AnalyzeCollapsedFiber* out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetCollapsedFiberSample(const LUMICE_AnalyzeResult* result, int sample_index,
+                                                                  LUMICE_AnalyzeCollapsedSample* out);
+
 typedef struct LUMICE_AnalyzeExpansion_ {
   LUMICE_AnalyzeRay ray;
   double directions[LUMICE_ANALYZE_MAX_FACES + 1][3];  // body propagation: incident, internal legs, outgoing
