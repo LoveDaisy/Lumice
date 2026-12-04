@@ -2,27 +2,27 @@
 
 - Config: threshold `6.0%`, min streak `2`, identity `cfg-bda3694d65f2`
 - Coverage: 2 run(s) processed this harvest, 0 run(s) listed but not processed (already-harvested overlap or budget backlog), 8 new sample/gap record(s), 0 out-of-population run(s) ignored
-- Sample pool: 0 sample(s) and 557 gap(s) across 12 series
+- Sample pool: 0 sample(s) and 561 gap(s) across 12 series
 
 ### Gaps this harvest
 
-- `main/Ubuntu ARM64/ctest` run 2308: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47162413141)
-- `main/Ubuntu x86_64/ctest` run 2308: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47162413141)
-- `main/Windows MSVC x86_64/ctest` run 2308: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47162413141)
-- `main/macOS ARM64/ctest` run 2308: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47162413141)
 - `main/Ubuntu ARM64/ctest` run 2310: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47183748633)
 - `main/Ubuntu x86_64/ctest` run 2310: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47183748633)
 - `main/Windows MSVC x86_64/ctest` run 2310: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47183748633)
 - `main/macOS ARM64/ctest` run 2310: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47183748633)
+- `main/Ubuntu ARM64/ctest` run 2313: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47299408623)
+- `main/Ubuntu x86_64/ctest` run 2313: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47299408623)
+- `main/Windows MSVC x86_64/ctest` run 2313: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47299408623)
+- `main/macOS ARM64/ctest` run 2313: log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway (https://github.com/LoveDaisy/Lumice/actions/runs/47299408623)
 
 ### Series (latest reading; every reading is a log-rounding approximation)
 
 | Line / job / phase | Latest run | T / raw f | implied C | headroom | Status | Streak | Signal |
 |---|---|---|---|---|---|---|---|
-| main/Ubuntu ARM64/ctest | run 2310: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
-| main/Ubuntu x86_64/ctest | run 2310: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
-| main/Windows MSVC x86_64/ctest | run 2310: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
-| main/macOS ARM64/ctest | run 2310: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
+| main/Ubuntu ARM64/ctest | run 2313: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
+| main/Ubuntu x86_64/ctest | run 2313: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
+| main/Windows MSVC x86_64/ctest | run 2313: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
+| main/macOS ARM64/ctest | run 2313: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
 | release:release/4.7.7/Ubuntu ARM64/ctest | run 2171: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
 | release:release/4.7.7/Ubuntu x86_64/ctest | run 2171: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
 | release:release/4.7.7/Windows MSVC x86_64/ctest | run 2171: gap (log-unreadable: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway) | - | - | - | - | 0 | - |
