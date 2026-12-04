@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796374035944,
+  "lastUpdate": 1796374038697,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5f0968259b932181425988ebdb95fc4a422442bb",
-          "message": "Merge pull request #564 from LoveDaisy/feat/analyze-gui-rework\n\nAnalyze GUI rework: task-driven main view, resizable regions, independent windows",
-          "timestamp": "2026-11-06T04:38:13+08:00",
-          "tree_id": "6d70ce4fe8476d0d71d3a15141a3c4e9c8693a71",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5f0968259b932181425988ebdb95fc4a422442bb"
-        },
-        "date": 1793911372561,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "3fa8e2cd61fcb3352f6adf6311731e91e2b30109",
           "message": "Merge pull request #565 from LoveDaisy/feat/executor-ordering-fixture\n\ntest(gui): executor ordering contract arms — supersede refusal, shutdown join, newest-wins",
           "timestamp": "2026-11-06T06:41:41+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "636216cf59475b737a92dc1489ca91ad6aa83086",
+          "message": "Merge pull request #707 from LoveDaisy/goal/refactor-collapsed-rank-1-curves-to-base-space-f\n\nRefactor collapsed rank-1 curves to base-space fiber integration and dominant witness",
+          "timestamp": "2026-12-04T16:39:08+08:00",
+          "tree_id": "0ac7e142ce9965008ab90b91283b61d66783efa4",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/636216cf59475b737a92dc1489ca91ad6aa83086"
+        },
+        "date": 1796374038184,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 93.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.3,
             "unit": "%"
           }
         ]
