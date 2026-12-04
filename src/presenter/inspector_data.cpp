@@ -97,7 +97,8 @@ LUMICE_ErrorCode MakePath(const InspectorInput& input, const std::vector<int>& f
   out.reset(raw);
   return error;
 }
-LUMICE_ErrorCode MakeContext(const InspectorInput& input, const std::vector<int>& faces, Context& out) {
+LUMICE_ErrorCode MakeContext(const InspectorInput& input, const std::vector<int>& faces, Context& out,
+                             bool spectral = true) {
   auto error = MakePath(input, faces, input.refractive_index, out.path);
   if (error != LUMICE_OK) {
     return error;
@@ -105,7 +106,7 @@ LUMICE_ErrorCode MakeContext(const InspectorInput& input, const std::vector<int>
   LUMICE_AnalyzeDensity* raw = nullptr;
   error = LUMICE_AnalyzeDensityCreate(&input.law, &raw);
   out.density.reset(raw);
-  if (error != LUMICE_OK) {
+  if (error != LUMICE_OK || !spectral) {
     return error;
   }
   for (double n : input.wavelength_indices) {
@@ -458,6 +459,7 @@ SphereData QueryInspectorSphere(const InspectorInput& input, QueryTicket* ticket
     return out;
   }
   SphereKinks(path, out);
+
   if (Stopped(ticket, out)) {
     return out;
   }
@@ -495,6 +497,24 @@ SphereData QueryInspectorSphere(const InspectorInput& input, QueryTicket* ticket
     SphereContours(path, ticket, out);
   }
   return out;
+}
+
+void QuerySphereSpectrum(const InspectorInput& input, SphereData& out, QueryTicket* ticket) {
+  out.spectral_requested = true;
+  for (double n : input.wavelength_indices) {
+    if (Stopped(ticket, out)) {
+      return;
+    }
+    Path comparison;
+    SphereData wave;
+    const auto status = MakePath(input, input.faces, n, comparison);
+    Record(out, status, "Comparison sphere path");
+    if (status == LUMICE_OK) {
+      SphereKinks(comparison, wave);
+      Record(out, wave.error, "Comparison sphere TIR");
+    }
+    out.wavelength_kinks.push_back(std::move(wave.kinks));
+  }
 }
 
 LUMICE_ErrorCode QueryInspectorDecomposition(const InspectorInput& input, LUMICE_AnalyzeDecomposition& out) {
@@ -601,18 +621,52 @@ LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& 
   return out.error;
 }
 
+void QueryCurveSpectrum(const InspectorInput& input, const CurveSet& curves, int index,
+                        const LUMICE_AnalyzeManifold& manifold, CurveDetails& out, QueryTicket* ticket) {
+  out.spectral_requested = true;
+  const MemberTrace* member = nullptr;
+  LUMICE_AnalyzeCurve source{};
+  Context context;
+  out.spectral_error = Source(curves, index, member, source);
+  if (out.spectral_error == LUMICE_OK) {
+    out.spectral_error = MakeContext(input, member->faces, context);
+  }
+  if (out.spectral_error != LUMICE_OK) {
+    return;
+  }
+  if (!curves.curves[index].collapsed_fiber) {
+    LUMICE_AnalyzeResult* raw = nullptr;
+    out.spectral_error = LUMICE_AnalyzeScanCurveTirControlled(
+        context.path.get(), member->source.get(), curves.curves[index].source_curve, &manifold, input.sun.data(),
+        context.wavelength_views.data(), static_cast<int>(context.wavelength_views.size()),
+        ticket ? ticket->Control() : nullptr, &raw);
+    const auto result = TakeResult(raw);
+    LUMICE_AnalyzeSpectralTir events{};
+    if (out.spectral_error == LUMICE_OK) {
+      out.spectral_error = LUMICE_AnalyzeGetSpectralTir(result.get(), &events);
+    }
+    if (out.spectral_error == LUMICE_OK) {
+      out.spectral_events = Copy(events.events, events.event_count);
+      out.spectral_stopped = events.stop_requested != 0;
+    }
+  }
+}
+
 LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const CurveSet& curves, int curve,
                                            const LUMICE_AnalyzeManifold& manifold, CurveDetails& out,
-                                           QueryTicket* ticket) {
+                                           QueryTicket* ticket, bool spectral) {
   const MemberTrace* member = nullptr;
   LUMICE_AnalyzeCurve source{};
   auto error = Source(curves, curve, member, source);
   Context context;
   if (error == LUMICE_OK) {
-    error = MakeContext(input, member->faces, context);
+    error = MakeContext(input, member->faces, context, spectral);
   }
   if (error != LUMICE_OK || source.node_count != static_cast<int>(out.nodes.size())) {
     return error != LUMICE_OK ? error : LUMICE_ERR_INVALID_VALUE;
+  }
+  if (spectral) {
+    out.spectral_integrals.resize(source.node_count);
   }
   for (int i = 0; i < source.node_count; ++i) {
     if (QueryTicket::ShouldStop(ticket)) {
@@ -621,7 +675,8 @@ LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const Cu
     LUMICE_AnalyzeResult* raw = nullptr;
     error = LUMICE_AnalyzeEvaluateCollapsedFiberControlled(
         context.path.get(), member->source.get(), curves.curves[curve].source_curve, i, context.density.get(),
-        &manifold, input.sun.data(), nullptr, 0, ticket ? ticket->Control() : nullptr, &raw);
+        &manifold, input.sun.data(), context.wavelength_views.data(), static_cast<int>(context.wavelength_views.size()),
+        ticket ? ticket->Control() : nullptr, &raw);
     const auto result = TakeResult(raw);
     LUMICE_AnalyzeCollapsedFiber fiber{};
     if (error == LUMICE_OK) {
@@ -633,6 +688,9 @@ LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const Cu
     if (!out.nodes[i].collapsed) {
       return LUMICE_ERR_INVALID_VALUE;
     }
+    if (spectral) {
+      out.spectral_integrals[i] = Copy(fiber.wavelengths, fiber.wavelength_count);
+    }
     auto& summary = *out.nodes[i].collapsed;
     // Enrich density only: the retained trace integral/witness remains the base curve's authority.
     summary.weighted_integral = fiber.main.weighted_integral;
@@ -642,25 +700,27 @@ LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const Cu
     summary.density_flags = fiber.main.density_flags;
   }
   out.collapsed_density_complete = true;
+  out.collapsed_spectral_complete = spectral;
   return LUMICE_OK;
 }
 
 LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveSet& curves, int curve, int node,
                                        const LUMICE_AnalyzeManifold& manifold, CollapsedSection& out,
-                                       QueryTicket* ticket) {
+                                       QueryTicket* ticket, bool spectral) {
   out = {};
   const MemberTrace* member = nullptr;
   LUMICE_AnalyzeCurve source{};
   auto error = Source(curves, curve, member, source);
   Context context;
   if (error == LUMICE_OK) {
-    error = MakeContext(input, member->faces, context);
+    error = MakeContext(input, member->faces, context, spectral);
   }
   LUMICE_AnalyzeResult* raw = nullptr;
   if (error == LUMICE_OK) {
     error = LUMICE_AnalyzeEvaluateCollapsedFiberControlled(
         context.path.get(), member->source.get(), curves.curves[curve].source_curve, node, context.density.get(),
-        &manifold, input.sun.data(), nullptr, 0, ticket ? ticket->Control() : nullptr, &raw);
+        &manifold, input.sun.data(), context.wavelength_views.data(), static_cast<int>(context.wavelength_views.size()),
+        ticket ? ticket->Control() : nullptr, &raw);
   }
   const auto result = TakeResult(raw);
   LUMICE_AnalyzeCollapsedFiber fiber{};
@@ -670,7 +730,9 @@ LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveS
   if (error != LUMICE_OK) {
     return error;
   }
+  out.profile.spectral_requested = spectral;
   out.summary = fiber.main;
+  out.wavelength_integrals = Copy(fiber.wavelengths, fiber.wavelength_count);
   out.witness = fiber.witness_index;
   out.curve = curves.curves[curve];
   out.curve.collapsed_fiber = true;

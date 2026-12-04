@@ -162,6 +162,21 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     for (const auto& mark : curve.events) {
       marks.push_back({ project(mark.value.sky) });
     }
+    if (selection && selection->curve == c && frame.display.rgb_transmission) {
+      const auto profile = frame.data.profiles.find(c);
+      if (profile != frame.data.profiles.end()) {
+        for (const auto& e : profile->second.spectral_events) {
+          const auto point = project(e.node.sky);
+          const bool active = HighlightedEvent(frame) == &e;
+          marks.push_back({ point, SpectralColor(e.wavelength_index, frame.input.wavelength_indices.size()),
+                            SpectralGlyph(e.wavelength_index, frame.input.wavelength_indices.size()), active });
+          if (active && Finite(point)) {
+            ink->AddText(Plus(point, ImVec2(UiPx(14), UiPx(4))), ImGui::GetColorU32(ImGuiCol_Text),
+                         SpectralLabel(e, frame.input.wavelength_indices.size()).c_str());
+          }
+        }
+      }
+    }
     const comp::CurveInkStyle style{ selection && selection->curve == c ? viz::kArcActive : viz::kArc,
                                      viz::kArcSelected };
     if (auto result = comp::DrawCurveInk(rect, { runs.data(), runs.size() }, { marks.data(), marks.size() }, cursor,

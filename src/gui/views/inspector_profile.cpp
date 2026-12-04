@@ -5,10 +5,11 @@ namespace {
 constexpr double kLn10 = 2.302585092994045684;
 constexpr float kPlotTop = 18, kPlotBottom = 20;
 double Value(const presenter::ProfileSummary& profile, int metric, int wavelength = -1, bool caustic = false) {
-  const auto& optics = wavelength >= 0 && wavelength < static_cast<int>(profile.wavelengths.size()) ?
-                           profile.wavelengths[wavelength] :
-                           profile.main;
   const double unavailable = std::numeric_limits<double>::quiet_NaN();
+  if (wavelength >= static_cast<int>(profile.wavelengths.size())) {
+    return unavailable;
+  }
+  const auto& optics = wavelength >= 0 ? profile.wavelengths[wavelength] : profile.main;
   if (!profile.context_valid) {
     return unavailable;
   }
@@ -16,7 +17,7 @@ double Value(const presenter::ProfileSummary& profile, int metric, int wavelengt
     case 0:
       return profile.log_rho.value / kLn10;  // The C API carries the natural logarithm; never exponentiate tails.
     case 1:
-      return optics.valid && optics.area_status == 0 ? optics.area : unavailable;
+      return optics.AreaAvailable() ? optics.area : unavailable;
     case 2:
       return optics.valid ? optics.transmission : unavailable;
     case 3:
@@ -156,7 +157,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                    help[i] };
   }
   factors[4] = {
-    "rgb_tp", "RGB T", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.rgb_transmission
+    "rgb_tp", "RGB", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.rgb_transmission
   };
   auto rect = Canvas(collapsed ? (family_fiber                    ? "Single crystal A*T / linear" :
                                   frame.display.collapsed_density ? "Measure-weighted arc line density / linear" :
@@ -168,9 +169,12 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const auto legend_origin = ImVec2(rect.max.x - legend_width, rect.min.y);
   rect.max.x = std::max(rect.min.x + UiPx(32), legend_origin.x - ImGui::GetStyle().ItemSpacing.x);
   ImGui::SetCursorScreenPos(legend_origin);
-  if (!collapsed) {
-    if (auto factor = comp::DrawCurveLegend("factors", { factors, 5 }, { colors.data(), 4 }, true)) {
-      auto edit = ModeEdit(*factor == 4 ? InspectorEdit::Kind::kRgb : InspectorEdit::Kind::kFactor, *factor);
+  {
+    const auto choices =
+        collapsed ? comp::Rows<comp::Command>{ factors + 4, 1 } : comp::Rows<comp::Command>{ factors, 5 };
+    if (auto factor = comp::DrawCurveLegend("factors", choices, { colors.data(), 4 }, true)) {
+      auto edit =
+          ModeEdit(collapsed || *factor == 4 ? InspectorEdit::Kind::kRgb : InspectorEdit::Kind::kFactor, *factor);
       edit.enabled = !frame.display.rgb_transmission;
       edits.push_back(edit);
     }
@@ -201,12 +205,37 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   double x_min = std::numeric_limits<double>::infinity(), x_max = -x_min;
   std::vector<double> values;
   const int last_wave = static_cast<int>(frame.input.wavelength_indices.size()) - 1;
-  const int series_count = collapsed                                        ? 1 :
-                           frame.display.rgb_transmission && last_wave >= 0 ? (last_wave == 0 ? 5 : 6) :
-                                                                              4;
-  auto enabled = [&](int series) { return collapsed || series >= 4 || (frame.display.factors & (1u << series)); };
+  const int wave_count = frame.display.rgb_transmission && last_wave >= 0 ? (last_wave == 0 ? 1 : 2) : 0;
+  const int base_count = collapsed ? 1 : 4;
+  const int series_count = base_count + wave_count * (collapsed ? 1 : 2);
+  auto metric = [&](int s) { return s < base_count ? s : 1 + (s - base_count) / wave_count; };
+  auto wave = [&](int s) { return s < base_count ? -1 : (s - base_count) % wave_count == 0 ? 0 : last_wave; };
+  auto color = [&](int s) { return s < base_count ? colors[s] : SpectralColor(wave(s), last_wave + 1); };
+  auto label = [&](int s) {
+    return std::string(SpectralName(wave(s), frame.input.wavelength_indices.size())) + " " +
+           (collapsed      ? (family_fiber                    ? "AT" :
+                              frame.display.collapsed_density ? "density" :
+                                                                "<AT>") :
+            metric(s) == 1 ? "A (dash)" :
+                             "T");
+  };
+  auto enabled = [&](int s) { return collapsed || (frame.display.factors & (1u << metric(s))); };
   auto value = [&](int node, int series) {
     if (collapsed) {
+      if (series >= base_count) {
+        if (family_fiber && node < static_cast<int>(data.nodes.size()) && data.nodes[node].profile) {
+          const auto& p = *data.nodes[node].profile;
+          return Value(p, 1, wave(series)) * Value(p, 2, wave(series));
+        }
+        if (node < static_cast<int>(data.spectral_integrals.size()) &&
+            wave(series) < static_cast<int>(data.spectral_integrals[node].size())) {
+          const auto& s = data.spectral_integrals[node][wave(series)];
+          if (s.available && !s.budget_truncated) {
+            return frame.display.collapsed_density ? s.line_density : s.integral;
+          }
+        }
+        return std::numeric_limits<double>::quiet_NaN();
+      }
       if (family_fiber && frame.data.collapsed && node < static_cast<int>(frame.data.collapsed->throughput.size())) {
         return frame.data.collapsed->throughput[node];
       }
@@ -219,11 +248,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
       return std::numeric_limits<double>::quiet_NaN();
     }
     return node >= 0 && node < static_cast<int>(data.nodes.size()) && data.nodes[node].profile ?
-               LogValue(*data.nodes[node].profile, series < 4 ? series : 2,
-                        series < 4  ? -1 :
-                        series == 4 ? 0 :
-                                      last_wave,
-                        caustic) :
+               LogValue(*data.nodes[node].profile, metric(series), wave(series), caustic) :
                std::numeric_limits<double>::quiet_NaN();
   };
   for (int i = 0; i < static_cast<int>(curve.nodes.size()); ++i) {
@@ -290,14 +315,6 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     }
     return best;
   };
-  if (event.phase == comp::CanvasPhase::kPress || event.phase == comp::CanvasPhase::kHeld || event.stationary_release) {
-    const int best = nearest(event.position.x);
-    if (best >= 0) {
-      auto edit = ModeEdit(InspectorEdit::Kind::kArcNode, index);
-      edit.node = best;
-      edits.push_back(edit);
-    }
-  }
   auto* ink = ImGui::GetWindowDrawList();
   const auto text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
   ink->PushClipRect(rect.min, rect.max, true);
@@ -319,17 +336,20 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     for (const auto& segment : curve.segments) {
       for (int i = std::max(0, segment.start_idx); i <= segment.end_idx && i < static_cast<int>(curve.nodes.size());
            ++i) {
+        if (!collapsed && s >= base_count && metric(s) == 1 && i % 2) {
+          continue;  // Spectral A is dashed; spectral T is solid.
+        }
         const auto b = project(curve.nodes[i].arclength, value(i, s));
         if (!Finite(b)) {
           continue;
         }
         // Point-image is a sky-projection classification, not a break in native SO(3) arclength.
         if (segment.start_idx == segment.end_idx) {
-          ink->AddCircle(b, UiPx(3), colors[s]);
+          ink->AddCircle(b, UiPx(3), color(s));
         } else if (i > segment.start_idx) {
           const auto a = project(curve.nodes[i - 1].arclength, value(i - 1, s));
           if (Finite(a)) {
-            ink->AddLine(a, b, colors[s], UiPx(2));
+            ink->AddLine(a, b, color(s), UiPx(2));
           }
         }
       }
@@ -348,12 +368,61 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     }
   }
   ink->PopClipRect();
-  for (int s = 4; s < series_count; ++s) {
-    const auto label_origin = Plus(plot.min, ImVec2(UiPx(8 + (s - 4) * 116), UiPx(16)));
-    ink->AddLine(label_origin, Plus(label_origin, ImVec2(UiPx(12), 0)), colors[s], UiPx(2));
-    ink->AddText(Plus(label_origin, ImVec2(UiPx(16), -UiPx(7))), ImGui::GetColorU32(ImGuiCol_Text),
-                 s == 4 ? "Red T" : "Blue T");
+  for (int s = base_count; s < series_count; ++s) {
+    if (!enabled(s)) {
+      continue;
+    }
+    const auto label_origin = Plus(plot.min, ImVec2(UiPx(8 + (s - base_count) * 116), UiPx(24)));
+    ink->AddLine(label_origin, Plus(label_origin, ImVec2(UiPx(12), 0)), color(s), UiPx(2));
+    ink->AddText(Plus(label_origin, ImVec2(UiPx(16), -UiPx(7))), ImGui::GetColorU32(ImGuiCol_Text), label(s).c_str());
   }
+  int hovered_event = -1;
+  std::vector<int> coincident_events;
+  std::string event_tooltip;
+  if (frame.display.rgb_transmission) {
+    std::vector<comp::EventMark> marks;
+    for (int i = 0; i < static_cast<int>(data.spectral_events.size()); ++i) {
+      const auto& e = data.spectral_events[i];
+      // Wavelength lanes retain coincident events rather than merging their attribution.
+      const auto p = project(e.node.arclength, y_max);
+      const ImVec2 position(p.x, plot.min.y + UiPx(7 + 12 * (e.wavelength_index < 0 ? 0 : e.wavelength_index % 2)));
+      marks.push_back({ position, SpectralColor(e.wavelength_index, last_wave + 1),
+                        SpectralGlyph(e.wavelength_index, frame.input.wavelength_indices.size()),
+                        HighlightedEvent(frame) == &e });
+      if (hover && std::hypot(hover->x - position.x, hover->y - position.y) < UiPx(8)) {
+        hovered_event = i;
+        coincident_events.push_back(i);
+        event_tooltip += (event_tooltip.empty() ? "" : "\n") + SpectralLabel(e, last_wave + 1);
+      }
+    }
+    comp::DrawCurveInk(plot, {}, { marks.data(), marks.size() }, {}, {});
+  }
+  if (!coincident_events.empty()) {
+    hovered_event = std::find(coincident_events.begin(), coincident_events.end(), frame.display.active_event) !=
+                            coincident_events.end() ?
+                        frame.display.active_event :
+                        coincident_events.front();
+  }
+  edits.push_back(ModeEdit(InspectorEdit::Kind::kHoveredEvent, hovered_event));
+  if (hovered_event < 0 && (event.phase == comp::CanvasPhase::kPress || event.phase == comp::CanvasPhase::kHeld ||
+                            event.stationary_release)) {
+    auto choice = ModeEdit(InspectorEdit::Kind::kArcNode, index);
+    choice.node = nearest(event.position.x);
+    if (choice.node >= 0) {
+      edits.push_back(choice);
+    }
+  }
+  if (hovered_event >= 0 && event.stationary_release) {
+    const auto previous = std::find(coincident_events.begin(), coincident_events.end(), frame.display.active_event);
+    hovered_event = previous != coincident_events.end() && std::next(previous) != coincident_events.end() ?
+                        *std::next(previous) :
+                        coincident_events.front();
+    auto choice = ModeEdit(InspectorEdit::Kind::kArcNode, index);
+    choice.node = nearest(project(data.spectral_events[hovered_event].node.arclength, y_max).x);
+    edits.push_back(choice);
+    edits.push_back(ModeEdit(InspectorEdit::Kind::kActiveEvent, hovered_event));
+  }
+  float label_end[2]{ rect.min.x, rect.min.x };
   for (size_t i = 0; i < curve.events.size(); ++i) {
     const auto& mark = curve.events[i];
     const float x = project(mark.value.arclength, y_max).x;
@@ -362,8 +431,12 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     }
     ink->AddTriangleFilled(ImVec2(x, plot.min.y), ImVec2(x - UiPx(3), plot.min.y + UiPx(5)),
                            ImVec2(x + UiPx(3), plot.min.y + UiPx(5)), text);
-    // Stagger exact events instead of overwriting coincident labels.
-    ink->AddText(ImVec2(x + UiPx(3), rect.min.y + UiPx((i % 2) * 12)), text, mark.label.c_str());
+    // Keep exact glyphs; suppress colliding prose rather than overprinting it.
+    const float end = x + UiPx(3) + ImGui::CalcTextSize(mark.label.c_str()).x;
+    if (x > label_end[i % 2] && end < plot.max.x) {
+      ink->AddText(ImVec2(x + UiPx(3), rect.min.y + UiPx((i % 2) * 12)), text, mark.label.c_str());
+      label_end[i % 2] = end + UiPx(6);
+    }
   }
   ink->PopClipRect();
   if (hover) {
@@ -382,6 +455,9 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
           tooltip += "\nOpen lobes = " + std::to_string(summary.open_lobe_count) +
                      "\nMeasure-weighted arc density = " + Number(summary.line_density);
         }
+        for (int s = base_count; s < series_count; ++s) {
+          tooltip += "\n" + label(s) + " = " + Number(value(node, s));
+        }
         const bool no_witness = node < static_cast<int>(data.nodes.size()) && data.nodes[node].collapsed &&
                                 !data.nodes[node].collapsed->witness_open;
         tooltip += family_fiber ? "\nSelected fiber crystal's single-pose optics:" :
@@ -399,23 +475,23 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
           if (!enabled(s)) {
             continue;
           }
-          const int wave = s == 4 ? 0 : last_wave;
-          tooltip += "\n" +
-                     std::string(s == 0 ? "log10 rho" :
-                                 s < 4  ? names[s] :
-                                 s == 4 ? "Red T" :
-                                          "Blue T") +
-                     (s >= 4 ? " (n=" + Number(frame.input.wavelength_indices[wave]) + ")" : "") + " = " +
-                     Number(Value(*data.nodes[node].profile, s < 4 ? s : 2, s < 4 ? -1 : wave, caustic));
+          tooltip += "\n" + (s < base_count ? std::string(s == 0 ? "log10 rho" : names[s]) : label(s)) +
+                     (s >= base_count ? " (n=" + Number(frame.input.wavelength_indices[wave(s)]) + ")" : "") + " = " +
+                     Number(Value(*data.nodes[node].profile, metric(s), wave(s), caustic));
         }
       } else {
         tooltip += "\nProfile unavailable";
       }
-      comp::DrawValueTooltip(tooltip);
+      comp::DrawValueTooltip(event_tooltip.empty() ? tooltip + "\nSingle-pose A/T; not a fiber-integrated cutoff." :
+                                                     event_tooltip);
     }
   }
   ReserveCanvas(rect);
   ImGui::TextDisabled("%s; %s", coordinate,
+                      frame.display.rgb_transmission && family_fiber ?
+                          "TIR event scan unavailable on sampled Q^2 section" :
+                      frame.display.rgb_transmission && (data.spectral_error != LUMICE_OK || data.spectral_stopped) ?
+                          "TIR event scan unavailable / stopped" :
                       collapsed                ? "linear throughput; closed corridors = 0" :
                       frame.display.full_range ? "gaps stay empty." :
                                                  "gaps stay empty. Fit: upper 12 decades.");

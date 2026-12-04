@@ -448,6 +448,60 @@ bool ScrubSized(ImGuiTestContext* ctx, ImVec2 size, float from, float to) {
 }  // namespace
 
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "path_inspector", "spectral_finite_corridor_is_single_pose_not_sky_extinction");
+    test->GuiFunc = DrawInspectorProbe;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartInspector(ctx);
+      struct Cleanup {
+        ~Cleanup() { g_inspector.runtime.reset(); }
+      } cleanup;
+      auto& runtime = *g_inspector.runtime;
+      auto input = fixture::InspectorPrism();
+      input.shape.height = input.ensemble.height.center = 0.2;
+      input.faces = { 3, 5, 7, 4 };
+      input.law.roll = { 0, 44, 0 };
+      input.ensemble.roll = { 0, 44, 0 };
+      input.sun = { 0.5, 0, std::sqrt(0.75) };
+      input.wavelength_indices = { 1.306, 1.317 };
+      runtime.Open(input);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.Model().Selection().arc);
+      int ci = runtime.Model().Selection().arc->curve, ni = -1;
+      const auto& nodes = runtime.Snapshot().profiles.at(ci).nodes;
+      for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
+        if (nodes[i].profile && nodes[i].profile->wavelengths.size() == 2) {
+          const auto& p = *nodes[i].profile;
+          if (p.wavelengths[0].valid && p.wavelengths[1].valid && p.wavelengths[0].area > 1e-5 &&
+              p.wavelengths[1].area == 0) {
+            ni = i;
+            break;
+          }
+        }
+      }
+      IM_CHECK(ni >= 0);
+      runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, ci, ni));
+      IM_CHECK(WaitInspector(ctx));
+      ctx->Yield(2);
+      ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+      IM_CHECK(WaitInspector(ctx));
+      ctx->Yield(2);
+      const auto text = InspectorText(ctx);
+      IM_CHECK(text.find("Single-pose comparison (not fiber-integrated)") != std::string::npos);
+      IM_CHECK(text.find("Red n=1.306: A=") != std::string::npos);
+      IM_CHECK(text.find("Blue n=1.317: A=0") != std::string::npos);
+      IM_CHECK(ProfileInk(ctx, gui::viz::kDispersionRed) > 8);
+      IM_CHECK(ProfileInk(ctx, gui::viz::kDispersionBlue) > 8);
+      IM_CHECK(CaptureInspector(ctx, "spectral_finite_corridor.png"));
+      ctx->LogInfo("Finite corridor node az=%g: red A=%g blue A=%g",
+                   runtime.Model().Curves().curves[ci].nodes[ni].param[0],
+                   runtime.Snapshot().selected.profile->wavelengths[0].area,
+                   runtime.Snapshot().selected.profile->wavelengths[1].area);
+      g_inspector.runtime.reset();
+      ctx->Yield(2);
+    };
+  }
   auto* test = IM_REGISTER_TEST(engine, "path_inspector", "native_pick_scrub_and_responsive_layout_share_one_cursor");
   test->GuiFunc = DrawInspectorProbe;
   test->TestFunc = [](ImGuiTestContext* ctx) {
@@ -498,8 +552,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)), 0);
     ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
     ctx->Yield(2);
-    IM_CHECK(ProfileInk(ctx, IM_COL32(235, 98, 99, 255)) > 8);
-    IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(120, 170, 255, 255)), 0);
+    IM_CHECK(ProfileInk(ctx, gui::viz::kDispersionRed) > 8);
+    IM_CHECK_EQ(ProfileInk(ctx, gui::viz::kDispersionBlue), 0);
     ctx->ItemClick("**/profile_range/full/###command");
     ctx->Yield(2);
     IM_CHECK(runtime.Display().full_range);

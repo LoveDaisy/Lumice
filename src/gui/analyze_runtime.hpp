@@ -19,6 +19,7 @@ enum class InspectorProfile { kArc, kFiber };
 struct InspectorDisplay {
   bool info = true, full_range = false, rgb_transmission = false;
   bool collapsed_density = false;
+  int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
   unsigned factors = 15;
   int crystal_frame = 0;                            // 0: world, 1: crystal body
   std::array<double, 3> splits{ 0.77, 0.32, 0.5 };  // workspace width, curve height, bottom-left width
@@ -82,6 +83,8 @@ struct InspectorEdit {
     kFactor,
     kRange,
     kRgb,
+    kActiveEvent,
+    kHoveredEvent,
     kOrbit,
     kZoom,
     kResetCamera,
@@ -146,9 +149,11 @@ class AnalyzeRuntime {
   void Activate();
   void Request(Work work);
   void Start();
+  bool NeedsEnrichment() const;
   static Completion Compute(presenter::InspectorInput input, presenter::AnalyzeViewModel model,
                             std::shared_ptr<const InspectorSnapshot> previous, Work work,
-                            std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber);
+                            std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber, bool enrich_collapsed,
+                            bool spectral);
   presenter::InspectorInput input_;
   presenter::AnalyzeViewModel model_;
   InspectorDisplay display_;

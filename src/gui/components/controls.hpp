@@ -150,8 +150,12 @@ struct ScreenRun {
   Rows<ScreenNode> nodes;
   bool point_image = false;  // distinct glyph, not an invented short arc
 };
+enum class EventKind { kDiamond, kCircle, kSquare };
 struct EventMark {
   ImVec2 position;
+  ImU32 color = 0;
+  EventKind kind = EventKind::kDiamond;
+  bool highlighted = false;
 };
 struct CurveCursor {
   std::optional<NodeHit> selected;

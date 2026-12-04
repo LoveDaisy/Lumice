@@ -383,9 +383,21 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
   }
   for (const EventMark& mark : events) {
     if (Finite(mark.position)) {
-      const float r = UiPx(3.0f);
-      ink->AddQuad(ImVec2(mark.position.x, mark.position.y - r), ImVec2(mark.position.x + r, mark.position.y),
-                   ImVec2(mark.position.x, mark.position.y + r), ImVec2(mark.position.x - r, mark.position.y), base);
+      const float r = UiPx(mark.kind == EventKind::kDiamond ? 3.0f : 4.0f);
+      const auto color = mark.color ? mark.color : base;
+      if (mark.kind == EventKind::kCircle) {
+        ink->AddCircle(mark.position, r, color, 0, UiPx(2));
+      } else if (mark.kind == EventKind::kSquare) {
+        ink->AddRect(ImVec2(mark.position.x - r, mark.position.y - r), ImVec2(mark.position.x + r, mark.position.y + r),
+                     color, 0, 0, UiPx(2));
+      } else {
+        ink->AddQuad(ImVec2(mark.position.x, mark.position.y - r), ImVec2(mark.position.x + r, mark.position.y),
+                     ImVec2(mark.position.x, mark.position.y + r), ImVec2(mark.position.x - r, mark.position.y), color);
+      }
+      if (mark.highlighted) {
+        ink->AddCircle(mark.position, UiPx(9), color, 0, UiPx(2));
+        ink->AddCircle(mark.position, UiPx(12), ImGui::GetColorU32(ImGuiCol_Text), 0, UiPx(1));
+      }
     }
   }
   ink->PopClipRect();

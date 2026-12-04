@@ -432,6 +432,162 @@ bool SameRowsAsFrame(std::uint8_t symmetry) {
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   {
+    auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "spectral_column_events_link_profile_sky_and_sphere");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup;
+      SeedMappedScene();
+      auto& crystal = gui::g_state.crystals[1];
+      crystal.height = 1;
+      crystal.zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
+      crystal.roll = { gui::AxisDistType::kUniform, 0, 360 };
+      crystal.axis_preset = gui::AxisPreset::kColumn;
+      gui::g_state.analysis.list.SetReadSymmetry(7);
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-1-6", 80, 0, 0, { 3, 1, 6 }) })));
+      g_probe.upload_picture = true;
+      gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
+      ctx->Yield(3);
+      ctx->ItemClick(RowRef("C0:3-1-6").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->ItemClick(kInspect);
+      ctx->Yield(3);
+      ctx->SetRef("//Path Inspector");
+      ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->Yield(2);
+      IM_CHECK(runtime.Display().rgb_transmission);
+      IM_CHECK(runtime.Model().Selection().arc);
+      const int ci = runtime.Model().Selection().arc->curve;
+      const auto& profile = runtime.Snapshot().profiles.at(ci);
+      IM_CHECK_EQ(profile.error, LUMICE_OK);
+      IM_CHECK_EQ(profile.spectral_error, LUMICE_OK);
+      IM_CHECK(!profile.spectral_stopped);
+      IM_CHECK_EQ(profile.spectral_events.size(), 4u);
+      bool roots_confirmed = true;
+      for (const auto& root : profile.spectral_events) {
+        const double sc = runtime.Input().sun[0] * root.node.pose[2] + runtime.Input().sun[2] * root.node.pose[8];
+        roots_confirmed &= root.face_id == 1 && root.attribution == 1 &&
+                           std::abs(1 - root.refractive_index * root.refractive_index + sc * sc) < 2e-10;
+        ctx->LogInfo("Face %d wave %d n=%.9g s=%.12g az=%.12g direction=%d attribution=%d", root.face_id,
+                     root.wavelength_index, root.refractive_index, root.node.arclength, root.node.param[0],
+                     root.transition_direction, root.attribution);
+      }
+      IM_CHECK(roots_confirmed);
+      IM_CHECK_EQ(profile.spectral_integrals.size(), profile.nodes.size());
+      IM_CHECK(runtime.Snapshot().sphere && runtime.Snapshot().sphere->wavelength_kinks.size() == 2);
+      const auto e = profile.spectral_events.front();
+      IM_CHECK_EQ(e.face_id, 1);
+      IM_CHECK_EQ(e.attribution, 1);
+      const double sc = runtime.Input().sun[0] * e.node.pose[2] + runtime.Input().sun[2] * e.node.pose[8];
+      IM_CHECK(std::abs(1 - e.refractive_index * e.refractive_index + sc * sc) < 2e-10);
+      const auto plot = ctx->ItemInfo("**/profile_scrub");
+      IM_CHECK(plot.Window && plot.Window->ClipRect.Contains(plot.RectFull));
+      const auto& curve = runtime.Model().Curves().curves[ci];
+      const double fraction = (e.node.arclength - curve.nodes.front().arclength) /
+                              (curve.nodes.back().arclength - curve.nodes.front().arclength);
+      ctx->MouseMoveToPos(ImVec2(plot.RectFull.Min.x + fraction * plot.RectFull.GetWidth(),
+                                 plot.RectFull.Min.y + gui::UiPx(7 + 12 * e.wavelength_index)));
+      ctx->Yield(3);
+      IM_CHECK_EQ(runtime.Display().hovered_event, 0);
+      IM_CHECK(runtime.Display().active_event < 0);
+      ctx->MouseClick(0);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
+      ctx->Yield(3);
+      IM_CHECK_EQ(runtime.Display().active_event, 0);
+      IM_CHECK_EQ(runtime.Display().hovered_event, -1);
+      IM_CHECK(RenderedText(ctx).find("shared fiber (numerical)") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "spectral_column_profile_sphere.png"));
+      // The actual main-picture ink must encircle the API's exact event sky, not the nearest native node.
+      gui::g_state.analysis.inspector_open = false;
+      ctx->Yield(3);
+      const auto canvas = ctx->ItemInfo("//##AnalyzePanorama/mc_picture");
+      const auto& vp = gui::g_panorama_vp;
+      const auto view = gui::PreviewAnnotationView(gui::g_state, vp.vp_w, vp.vp_h);
+      const float direction[]{ -static_cast<float>(e.node.sky[0]), -static_cast<float>(e.node.sky[1]),
+                               -static_cast<float>(e.node.sky[2]) };
+      float x = 0, y = 0;
+      int valid = 0;
+      IM_CHECK_EQ(LUMICE_ProjectDirection(&view, direction, &x, &y, &valid), LUMICE_OK);
+      IM_CHECK(valid && canvas.Window);
+      const ImVec2 center(canvas.RectFull.Min.x + x / vp.dpi_scale_x, canvas.RectFull.Min.y + y / vp.dpi_scale_y);
+      int ring_vertices = 0;
+      const auto color = e.wavelength_index == 0 ? gui::viz::kDispersionRed : gui::viz::kDispersionBlue;
+      for (const auto& v : canvas.Window->DrawList->VtxBuffer) {
+        const double radius = std::hypot(v.pos.x - center.x, v.pos.y - center.y);
+        ring_vertices += v.col == color && std::abs(radius - gui::UiPx(9)) < gui::UiPx(2);
+      }
+      IM_CHECK(ring_vertices > 8);
+      IM_CHECK(CaptureWorkspace(ctx, "spectral_column_exact_sky.png"));
+      gui::g_state.analysis.inspector_open = true;
+      ctx->Yield(3);
+      ctx->SetRef("//Path Inspector");
+      ctx->ItemClick("**/profile_context/fiber/###command");
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->Yield(2);
+      IM_CHECK(runtime.Snapshot().collapsed && runtime.Snapshot().collapsed->wavelength_integrals.size() == 2);
+      IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
+      IM_CHECK(RenderedText(ctx).find("TIR event scan unavailable on sampled Q^2 section") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "spectral_q2_at_unavailable_scan.png"));
+      ctx->ItemClick("**/profile_context/arc/###command");
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK_EQ(runtime.Display().active_event, -1);
+      // Full-roll Column has one sky-distinct representative. Anchor roll to expose real member choices.
+      gui::g_state.analysis.inspector_open = false;
+      gui::g_state.crystals[1].roll = { gui::AxisDistType::kGauss, 20, 5 };
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-1-6", 80, 0, 0, { 3, 1, 6 }) }, 0, 13)));
+      ctx->Yield(3);
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef("C0:3-1-6").c_str());
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(runtime.Model().Curves().members.size() > 1);
+      runtime.Apply({ gui::InspectorEdit::Kind::kActiveEvent, 0 });
+      IM_CHECK_EQ(runtime.Display().active_event, 0);
+      ctx->ItemClick(kInspect);
+      ctx->Yield(2);
+      const auto* inspector = ActiveWindow("Path Inspector");
+      IM_CHECK(inspector);
+      ctx->ItemClick(ImHashStr("###selector", 0, ImHashStr("active_member", 0, inspector->ID)));
+      ctx->Yield(2);
+      const auto* popup = ActiveWindow("##Combo_00");
+      IM_CHECK(popup);
+      ctx->ItemClick(ImHashStr("###choice", 0, ImHashStr("1", 0, popup->ID)));
+      ctx->Yield(2);
+      IM_CHECK_EQ(runtime.Snapshot().active_member, 1);
+      IM_CHECK_EQ(runtime.Display().active_event, -1);
+      IM_CHECK_EQ(runtime.Display().hovered_event, -1);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      gui::g_state.analysis.inspector_open = false;
+      SeedMappedScene();
+      gui::g_state.crystals[1].zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
+      gui::g_state.crystals[1].roll = { gui::AxisDistType::kGauss, 0, 0.1f };
+      gui::g_state.crystals[1].axis_preset = gui::AxisPreset::kParry;
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80) }, 0, 12)));
+      ctx->Yield(3);
+      ctx->SetRef(kList);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(runtime.Model().Selection().arc);
+      const auto arc = *runtime.Model().Selection().arc;
+      runtime.Apply({ gui::InspectorEdit::Kind::kArcNode, arc.curve,
+                      static_cast<int>(runtime.Model().Curves().curves[arc.curve].nodes.size() / 2) });
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      const auto& shifts = runtime.Snapshot().selected.chromatic;
+      const auto position =
+          std::find_if(shifts.begin(), shifts.end(), [](const auto& s) { return s.internal_index < 0; });
+      IM_CHECK(position != shifts.end() && position->raw && position->raw->available);
+      double displacement = 0;
+      for (int j = 0; j < 3; ++j) {
+        displacement += std::pow(position->raw->red.node.sky[j] - position->raw->blue.node.sky[j], 2);
+      }
+      IM_CHECK(displacement > 1e-8);
+      IM_CHECK(runtime.Snapshot().profiles.at(runtime.Model().Selection().arc->curve).spectral_events.empty());
+      IM_CHECK(CaptureWorkspace(ctx, "spectral_tangent35_position_dispersion.png"));
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "diffuse_sky_fiber_repicks_preserve_discovery_scope");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {

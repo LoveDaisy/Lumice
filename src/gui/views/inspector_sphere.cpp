@@ -128,7 +128,8 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
     edits.push_back(ModeEdit(InspectorEdit::Kind::kSphereReset, 0));
   }
   InfoIcon("sphere_legend",
-           "Blue solid: boundary / orange dash: TIR / gray: D contours / text ink: u(t).\n"
+           "Blue solid: boundary / orange dash: reference TIR / gray: D contours / text ink: u(t).\n"
+           "RGB: red/blue dashed TIR; circle/square crossing; thick curve = active event.\n"
            "Squares: corners/minima; triangles: extrema/maxima; crosses: saddles.\n"
            "Drag: orbit / Wheel: zoom / Double-click: reset / Click trajectory node: select.\n"
            "Contours and finite searches are not completeness certificates. See Text Information / Diagnostics.");
@@ -212,6 +213,7 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
              ImGui::GetColorU32(ImGuiCol_Text), std::string("Interior ") + kinds[kind] + " / D=" + Number(point.value));
     }
   }
+  const auto* active_event = HighlightedEvent(frame);
   if (frame.display.sphere_tir) {
     for (const auto& kink : data.kinks) {
       if (kink.status != 0) {
@@ -220,9 +222,47 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
       for (const auto& arc : kink.arcs) {
         // Dashed TIR ink remains distinguishable from the solid boundary without color.
         for (size_t i = 1; i < arc.points.size(); i += 2) {
-          globe.Line(arc.points[i - 1], arc.points[i], kComparisonOrange, 2);
+          const bool active =
+              active_event && active_event->wavelength_index < 0 && active_event->internal_step_index == kink.step;
+          globe.Line(arc.points[i - 1], arc.points[i], kComparisonOrange, active ? 4 : 2);
         }
       }
+    }
+  }
+  if (frame.display.sphere_tir && (frame.display.rgb_transmission || active_event)) {
+    for (int wave = 0; wave < static_cast<int>(data.wavelength_kinks.size()); ++wave) {
+      if (wave != 0 && wave != static_cast<int>(frame.input.wavelength_indices.size()) - 1 &&
+          (!active_event || active_event->wavelength_index != wave)) {
+        continue;
+      }
+      for (const auto& kink : data.wavelength_kinks[wave]) {
+        const bool active =
+            active_event && active_event->wavelength_index == wave && active_event->internal_step_index == kink.step;
+        if (kink.status != 0) {
+          continue;
+        }
+        for (const auto& arc : kink.arcs) {
+          for (size_t i = 1; i < arc.points.size(); i += 2) {
+            globe.Line(arc.points[i - 1], arc.points[i], SpectralColor(wave, frame.input.wavelength_indices.size()),
+                       active ? 4 : 2);
+          }
+        }
+      }
+    }
+    if (active_event) {
+      const Vec p{ active_event->node.u[0], active_event->node.u[1], active_event->node.u[2] };
+      const auto position = globe.Project(p);
+      const auto color = SpectralColor(active_event->wavelength_index, frame.input.wavelength_indices.size());
+      if (globe.Depth(p) >= 0) {
+        const comp::EventMark mark{
+          position, color, SpectralGlyph(active_event->wavelength_index, frame.input.wavelength_indices.size()), true
+        };
+        comp::DrawCurveInk(rect, {}, { &mark, 1 }, {}, {});
+      }
+      CanvasText(rect,
+                 SpectralLabel(*active_event, frame.input.wavelength_indices.size()) +
+                     (globe.Depth(p) < 0 ? " / crossing on back" : " / fixed reference curve"),
+                 30);
     }
   }
   const auto* curve = SelectedCurve(frame);

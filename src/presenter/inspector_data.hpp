@@ -60,23 +60,28 @@ struct CurveDetails {
   std::vector<std::string> notes;
   std::optional<LUMICE_AnalyzeDecomposition> decomposition;
   LUMICE_AnalyzeCoverage coverage{};
-  bool collapsed_density_complete = false;
+  bool collapsed_density_complete = false, collapsed_spectral_complete = false, spectral_requested = false;
   std::vector<NodeDetails> nodes;  // original source indices; no display resampling
+  std::vector<std::vector<LUMICE_AnalyzeCollapsedSummary>> spectral_integrals;
+  std::vector<LUMICE_AnalyzeSpectralTirEvent> spectral_events;  // Member/branch owned by this profile's curve key.
+  LUMICE_ErrorCode spectral_error = LUMICE_OK;
+  bool spectral_stopped = false;
 };
 
 LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const CurveSet& curves, int curve,
                                            const LUMICE_AnalyzeManifold& manifold, CurveDetails& out,
-                                           QueryTicket* ticket);
+                                           QueryTicket* ticket, bool spectral = false);
 struct CollapsedSection {
   Curve curve;
   CurveDetails profile;
   LUMICE_AnalyzeCollapsedSummary summary{};
+  std::vector<LUMICE_AnalyzeCollapsedSummary> wavelength_integrals;
   int witness = -1;
   std::vector<double> throughput;
 };
 LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveSet& curves, int curve, int node,
                                        const LUMICE_AnalyzeManifold& manifold, CollapsedSection& out,
-                                       QueryTicket* ticket = nullptr);
+                                       QueryTicket* ticket = nullptr, bool spectral = false);
 
 using SpherePoint = std::array<double, 3>;
 struct SphereBoundaryPiece {
@@ -110,7 +115,7 @@ struct SphereContour {
 struct SphereData {
   LUMICE_ErrorCode error = LUMICE_OK;
   std::vector<std::string> notes;
-  bool cancelled = false;
+  bool cancelled = false, spectral_requested = false;
   SpherePoint entry_normal{}, default_target{};
   int boundary_status = -1;  // -1 not available; otherwise the API's walker status
   std::string boundary_message;
@@ -118,6 +123,7 @@ struct SphereData {
   std::vector<SphereCorner> corners;
   std::vector<LUMICE_AnalyzeExtremum> extrema;
   std::vector<SphereKink> kinks;
+  std::vector<std::vector<SphereKink>> wavelength_kinks;
   int critical_status = -1, critical_coverage_certified = 0;
   std::vector<LUMICE_AnalyzeCriticalPoint> critical_points;
   bool constant_field = false;
@@ -129,6 +135,9 @@ struct SphereData {
 // Owns every copied result; cancellation is polled between queries, grid rows and
 // contour levels, and passed into the critical search's cooperative callback.
 SphereData QueryInspectorSphere(const InspectorInput& input, QueryTicket* ticket = nullptr);
+void QuerySphereSpectrum(const InspectorInput& input, SphereData& out, QueryTicket* ticket);
+void QueryCurveSpectrum(const InspectorInput& input, const CurveSet& curves, int index,
+                        const LUMICE_AnalyzeManifold& manifold, CurveDetails& out, QueryTicket* ticket);
 
 // Uses input.faces when there is no selection. Selected queries instead use the
 // literal member's faces and retained source_curve, not the input's class label.

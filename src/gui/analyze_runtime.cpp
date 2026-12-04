@@ -196,6 +196,7 @@ void AnalyzeRuntime::Reset() {
   cache_.clear();
   model_ = {};
   snapshot_ = std::make_shared<InspectorSnapshot>();
+  display_.active_event = display_.hovered_event = -1;
   arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
   status_ = "No path. Open a literal path to inspect it.";
@@ -227,6 +228,7 @@ void AnalyzeRuntime::Activate() {
   cancelled_ = ready_ = band_complete_ = terrain_complete_ = false;
   model_.Adopt({});
   snapshot_ = std::make_shared<InspectorSnapshot>();
+  display_.active_event = display_.hovered_event = -1;
   arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
   display_.sphere_yaw = display_.sphere_pitch = 0;
@@ -364,6 +366,23 @@ void AnalyzeRuntime::Request(Work work) {
     Start();
   }
 }
+bool AnalyzeRuntime::NeedsEnrichment() const {
+  const auto selection = model_.Selection().arc;
+  if (!selection || status_.rfind("Query failed:", 0) == 0) {
+    return false;
+  }
+  const auto p = snapshot_->profiles.find(selection->curve);
+  if (p == snapshot_->profiles.end() || p->second.error != LUMICE_OK) {
+    return false;
+  }
+  const auto& curve = model_.Curves().curves[selection->curve];
+  return (display_.rgb_transmission && !p->second.spectral_requested) ||
+         (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber &&
+          ((display_.collapsed_density && !p->second.collapsed_density_complete) ||
+           (display_.rgb_transmission && !p->second.collapsed_spectral_complete))) ||
+         (display_.rgb_transmission && curve.collapsed_fiber && snapshot_->collapsed &&
+          !snapshot_->collapsed->profile.spectral_requested);
+}
 void AnalyzeRuntime::Start() {
   if (!opened_ || cancelled_ || worker_.valid()) {
     return;
@@ -372,13 +391,16 @@ void AnalyzeRuntime::Start() {
   if (pending_ == Work::kTrace) {
     work = Work::kTrace;
     pending_.reset();
-  } else if (ready_ && !snapshot_->sphere) {
+  } else if (ready_ && (!snapshot_->sphere || (display_.rgb_transmission && !snapshot_->sphere->spectral_requested &&
+                                               snapshot_->sphere->error == LUMICE_OK))) {
     work = Work::kSphere;
   } else if (ready_ && band_sum_enabled_ && !band_complete_) {
     work = Work::kBandSum;
   } else if (pending_) {
     work = *pending_;
     pending_.reset();
+  } else if (ready_ && NeedsEnrichment()) {
+    work = Work::kDensityProfile;
   } else if (ready_ && display_.terrain && !terrain_complete_) {
     work = Work::kTerrain;
   } else {
@@ -395,9 +417,13 @@ void AnalyzeRuntime::Start() {
   const auto ticket = ticket_;
   status_ = "Computing literal-path data";
   const bool focus_fiber = display_.profile == InspectorProfile::kFiber;
-  worker_ = std::async(std::launch::async, [input, model, previous, ticket, work, focus_fiber] {
-    return std::make_shared<Completion>(Compute(input, model, previous, work, ticket, focus_fiber));
-  });
+  const bool enrich_collapsed = display_.collapsed_density || display_.rgb_transmission;
+  const bool spectral = display_.rgb_transmission;
+  worker_ =
+      std::async(std::launch::async, [input, model, previous, ticket, work, focus_fiber, enrich_collapsed, spectral] {
+        return std::make_shared<Completion>(
+            Compute(input, model, previous, work, ticket, focus_fiber, enrich_collapsed, spectral));
+      });
 }
 void AnalyzeRuntime::Poll() {
   if (!worker_.valid() || worker_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
@@ -475,7 +501,8 @@ void AnalyzeRuntime::Poll() {
 
 AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput input, presenter::AnalyzeViewModel model,
                                                    std::shared_ptr<const InspectorSnapshot> previous, Work work,
-                                                   std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber) {
+                                                   std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber,
+                                                   bool enrich_collapsed, bool spectral) {
   Completion out;
   out.revision = ticket->sequence;
   out.work = work;
@@ -605,7 +632,13 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
   }
   if (work == Work::kSphere && !stopped()) {
-    next->sphere = std::make_shared<presenter::SphereData>(presenter::QueryInspectorSphere(input, ticket.get()));
+    auto sphere = next->sphere ?
+                      std::make_shared<presenter::SphereData>(*next->sphere) :
+                      std::make_shared<presenter::SphereData>(presenter::QueryInspectorSphere(input, ticket.get()));
+    if (spectral && !sphere->spectral_requested) {
+      presenter::QuerySphereSpectrum(input, *sphere, ticket.get());
+    }
+    next->sphere = std::move(sphere);
   }
   if (work == Work::kTerrain && !stopped()) {
     LUMICE_AnalyzePath* raw_path = nullptr;
@@ -646,37 +679,60 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
     return result;
   };
-  const auto load_profile = [&](int index) {
+  const auto load_profile = [&](int index, bool spectrum = true) {
     if (!next->profiles.count(index)) {
       presenter::CurveDetails details;
       presenter::QueryCurveDetails(input, model.Curves(), index, curve_manifold(index), details);
       next->profiles.emplace(index, std::move(details));
     }
+    auto& details = next->profiles.at(index);
+    if (spectral && spectrum && !details.spectral_requested) {
+      presenter::QueryCurveSpectrum(input, model.Curves(), index, curve_manifold(index), details, ticket.get());
+    }
   };
   if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
-    const auto origin = *model.Selection().arc;
-    const auto& curve = model.Curves().curves[origin.curve];
-    if (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber) {
-      load_profile(origin.curve);
-      if (work == Work::kDensityProfile && !next->profiles.at(origin.curve).collapsed_density_complete) {
+    const auto selected = *model.Selection().arc;
+    const auto& curve = model.Curves().curves[selected.curve];
+    const bool family_fiber = curve.collapsed_fiber;
+    const double coordinate = curve.nodes[selected.node].arclength;
+    const auto origin = family_fiber ? *next->collapsed_origin : selected;
+    if (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D) {
+      const bool base_profile = !family_fiber && work != Work::kFamilyFiber;
+      load_profile(origin.curve, base_profile);
+      const auto& profile = next->profiles.at(origin.curve);
+      if (base_profile && enrich_collapsed &&
+          (!profile.collapsed_density_complete || (spectral && !profile.collapsed_spectral_complete))) {
         out.error = presenter::QueryCollapsedLineDensity(input, model.Curves(), origin.curve, manifold,
-                                                         next->profiles.at(origin.curve), ticket.get());
+                                                         next->profiles.at(origin.curve), ticket.get(), spectral);
       }
-      if (!next->collapsed_origin || next->collapsed_origin->curve != origin.curve ||
-          next->collapsed_origin->node != origin.node) {
+      const bool refresh = !next->collapsed_origin || next->collapsed_origin->curve != origin.curve ||
+                           next->collapsed_origin->node != origin.node ||
+                           (spectral && next->collapsed && !next->collapsed->profile.spectral_requested);
+      if (refresh) {
         auto section = std::make_shared<presenter::CollapsedSection>();
         out.error = presenter::QueryCollapsedSection(input, model.Curves(), origin.curve, origin.node, manifold,
-                                                     *section, ticket.get());
-        next->collapsed = out.error == LUMICE_OK ? section : nullptr;
-        next->collapsed_origin = out.error == LUMICE_OK ? std::optional(origin) : std::nullopt;
+                                                     *section, ticket.get(), spectral);
+        // Refused enrichment must not detach an existing Q² cursor from its native origin.
+        if (out.error == LUMICE_OK) {
+          next->collapsed = std::move(section);
+          next->collapsed_origin = origin;
+        }
       }
-      if (next->collapsed) {
-        if (work == Work::kFamilyFiber && !next->collapsed->curve.nodes.empty()) {
+      if (next->collapsed && out.error == LUMICE_OK) {
+        if ((work == Work::kFamilyFiber || (family_fiber && refresh)) && !next->collapsed->curve.nodes.empty()) {
           auto combined = WithoutFibers(model.Curves());
           const int index = static_cast<int>(combined.curves.size());
           combined.curves.push_back(next->collapsed->curve);
           model.Adopt(std::move(combined));
-          model.SelectArcNode(index, std::max(0, next->collapsed->witness));
+          const auto& nodes = next->collapsed->curve.nodes;
+          const int cursor = family_fiber ? std::min_element(nodes.begin(), nodes.end(),
+                                                             [&](const auto& a, const auto& b) {
+                                                               return std::abs(a.arclength - coordinate) <
+                                                                      std::abs(b.arclength - coordinate);
+                                                             }) -
+                                                nodes.begin() :
+                                            std::max(0, next->collapsed->witness);
+          model.SelectArcNode(index, cursor);
           next->profiles[index] = next->collapsed->profile;
         }
       }
@@ -724,6 +780,11 @@ void AnalyzeRuntime::ResetPointDerivedSnapshot() {
 
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
+  if (edit.kind == Kind::kMember || edit.kind == Kind::kSkeleton || edit.kind == Kind::kFollow ||
+      edit.kind == Kind::kSkyPoint || edit.kind == Kind::kProfile || edit.kind == Kind::kFiberDomain ||
+      edit.kind == Kind::kFiber || edit.kind == Kind::kRetry || edit.kind == Kind::kArcNode) {
+    display_.active_event = display_.hovered_event = -1;
+  }
   const auto activate_member = [&](int member) {
     const auto old_faces = ActiveFaces(input_, model_, *snapshot_);
     snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
@@ -833,8 +894,8 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     }
     case Kind::kCollapsedDensity:
       display_.collapsed_density = edit.enabled;
-      if (edit.enabled) {
-        Request(Work::kDensityProfile);
+      if (!worker_.valid()) {
+        Start();
       }
       break;
     case Kind::kFiberDomain:
@@ -890,8 +951,23 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kRange:
       display_.full_range = edit.enabled;
       break;
+    case Kind::kActiveEvent:
+    case Kind::kHoveredEvent: {
+      const auto selection = model_.Selection().arc;
+      const auto found = selection ? snapshot_->profiles.find(selection->curve) : snapshot_->profiles.end();
+      const bool valid = found != snapshot_->profiles.end() && edit.index >= 0 &&
+                         edit.index < static_cast<int>(found->second.spectral_events.size());
+      (edit.kind == Kind::kActiveEvent ? display_.active_event : display_.hovered_event) = valid ? edit.index : -1;
+      break;
+    }
     case Kind::kRgb:
       display_.rgb_transmission = edit.enabled;
+      if (!edit.enabled) {
+        display_.active_event = display_.hovered_event = -1;
+      }
+      if (!worker_.valid()) {
+        Start();
+      }
       break;
     case Kind::kProfile: {
       display_.profile = static_cast<InspectorProfile>(edit.index);

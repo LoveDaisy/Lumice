@@ -9,6 +9,7 @@
 #include "gui/theme.hpp"
 #include "gui/tooltip.hpp"
 #include "gui/views/path_inspector.hpp"
+#include "gui/viz_palette.hpp"
 
 namespace lumice::gui::views {
 namespace comp = components;
@@ -136,6 +137,37 @@ inline const presenter::CollapsedSection* CurrentCollapsed(const InspectorFrame&
   return frame.data.collapsed && selection && origin && curve &&
                  (curve->collapsed_fiber || (selection->curve == origin->curve && selection->node == origin->node)) ?
              frame.data.collapsed.get() :
+             nullptr;
+}
+inline ImU32 SpectralColor(int wave, size_t count) {
+  return wave < 0                            ? kComparisonOrange :
+         wave == 0                           ? viz::kDispersionRed :
+         wave == static_cast<int>(count) - 1 ? viz::kDispersionBlue :
+                                               kComparisonOrange;
+}
+inline const char* SpectralName(int wave, size_t count) {
+  return wave < 0 ? "Reference" : wave == 0 ? "Red" : wave == static_cast<int>(count) - 1 ? "Blue" : "Comparison";
+}
+inline comp::EventKind SpectralGlyph(int wave, size_t count) {
+  return wave == 0                                        ? comp::EventKind::kCircle :
+         wave >= 0 && wave == static_cast<int>(count) - 1 ? comp::EventKind::kSquare :
+                                                            comp::EventKind::kDiamond;
+}
+inline std::string SpectralLabel(const LUMICE_AnalyzeSpectralTirEvent& event, size_t count) {
+  return "Face F" + std::to_string(event.face_id) + " / " + SpectralName(event.wavelength_index, count) +
+         " (n=" + Number(event.refractive_index) + ") / " +
+         (event.transition_direction == 0 ? "TIR -> Partial" : "Partial -> TIR") + " / " +
+         (event.attribution == 1 ? "shared fiber (numerical)" :
+          event.attribution == 2 ? "witness only" :
+                                   "single pose");
+}
+inline const LUMICE_AnalyzeSpectralTirEvent* HighlightedEvent(const InspectorFrame& frame) {
+  const auto selection = frame.model.Selection().arc;
+  const auto found = selection ? frame.data.profiles.find(selection->curve) : frame.data.profiles.end();
+  const int event = frame.display.hovered_event >= 0 ? frame.display.hovered_event : frame.display.active_event;
+  return found != frame.data.profiles.end() && event >= 0 &&
+                 event < static_cast<int>(found->second.spectral_events.size()) ?
+             &found->second.spectral_events[event] :
              nullptr;
 }
 inline void Readout(const char* key, const char* heading, const std::string& value) {

@@ -672,6 +672,19 @@ TEST(AnalyzeViewModel, BlurSummaryUsesDegreesAndDoesNotInventAnUnavailableProjec
   EXPECT_NE(summary.text.find("projection unavailable"), std::string::npos);
 }
 
+TEST(AnalyzeViewModel, EmptyCorridorRetainsAnAvailableZeroFactorAndProduct) {
+  vm::ProfileSummary profile;
+  profile.context_valid = profile.main.valid = true;
+  profile.main.area_status = 3;
+  profile.geometry.status = 1;
+  profile.rho.value = profile.main.transmission = profile.geometry.inverse_normal_jacobian = 1;
+  const auto row = vm::AssembleFactorSample(0, 0, profile);
+  EXPECT_EQ(row.area, std::make_optional(0.0));
+  EXPECT_EQ(row.product, std::make_optional(0.0));
+  profile.main.area_status = 1;
+  EXPECT_FALSE(vm::AssembleFactorSample(0, 0, profile).area);
+}
+
 TEST(AnalyzeViewModel, LogDensityAndDiscreteTirStatesStayReadableWithoutInventingAColorDerivative) {
   // Deep-tail anchor: CurveProfile.HonestyFlagsDeepTailGrazingAndInvalidInputs.
   const LUMICE_AnalyzeAxisLaw law{ { 2, 0, 0.1f }, { 0, 0, 0 }, { 0, 0, 0 } };
