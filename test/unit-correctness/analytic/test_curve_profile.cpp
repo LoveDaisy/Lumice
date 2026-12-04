@@ -564,6 +564,34 @@ TEST(CurveProfile, HonestyFlagsDeepTailGrazingAndInvalidInputs) {
   EXPECT_EQ(invalid.status, ProfileSolveStatus::kInvalidInput);
 }
 
+TEST(CurveProfile, SpectralCollapsedRootsSurviveWitnessDomainExit) {
+  Fixture f({ 3, 1, 6 }, 1, 20, 1.31);
+  const PathIntrinsic red(f.shape, { 3, 1, 6 }, 1.307);
+  const auto manifold = PoseManifold::Column();
+  constexpr double kRoot = 3.602642925347260;
+  for (double roll : { 0.640535835481919, 0.0 }) {
+    PoseCurve curve;
+    curve.kind = PoseCurveKind::kCollapsed2D;
+    curve.nodes = { f.Node((kRoot - 0.1) / kRad, 90, roll / kRad), f.Node((kRoot + 0.1) / kRad, 90, 0) };
+    curve.nodes.back().arclength = 0.2;
+    const auto profile = EvaluateCurveProfile(curve, f.path, Density(), manifold, f.sun);
+    for (const auto& node : profile.nodes) {
+      EXPECT_TRUE(node.context_valid && node.main.valid);
+      EXPECT_GT(node.main.area.value, 0);
+    }
+    EXPECT_FALSE(f.path.EvaluateU(f.Node((kRoot + 0.1) / kRad, 90, 0.640535835481919 / kRad).u).v_p);
+    const auto events = ScanCurveTir(curve, f.path, manifold, f.sun, { &red });
+    EXPECT_EQ(events.events.size(), 1u);
+    for (const auto& event : events.events) {
+      EXPECT_NEAR(event.node.arclength, 0.1, 2e-12);
+      EXPECT_NEAR(event.node.param[0], kRoot, 2e-12);
+      EXPECT_EQ(event.attribution, SpectralTirAttribution::kSharedFiber);
+      const double sc = f.sun[0] * event.node.pose[2] + f.sun[2] * event.node.pose[8];
+      EXPECT_NEAR(1 - 1.307 * 1.307 + sc * sc, 0, 2e-12);
+    }
+  }
+}
+
 TEST(CurveProfile, SpectralColumnCriticalEventsAndFiniteCorridorIntegrals) {
   Fixture f({ 3, 1, 6 });
   const PathIntrinsic red(f.shape, { 3, 1, 6 }, IceRefractiveIndex::Get(650));
@@ -677,6 +705,22 @@ TEST(CurveProfile, SpectralFiniteCorridorClosureIsNotAnOpticalRefusal) {
   ASSERT_TRUE(blue.EvaluateU(base.u).v_p);
   EXPECT_GT(red.EvaluateAreaU(base.u).value, 1e-5);
   EXPECT_EQ(blue.EvaluateAreaU(base.u).value, 0);
+  PoseCurve sky_fiber;
+  sky_fiber.kind = PoseCurveKind::kSkyFiber;
+  sky_fiber.nodes = { f.Node(80, 90, 40), f.Node(80, 90, 46) };
+  sky_fiber.nodes.back().arclength = 6 * kRad;
+  const auto events = ScanCurveTir(sky_fiber, f.path, PoseManifold::Random(), f.sun, { &red, &blue });
+  EXPECT_EQ(events.events.size(), 2u);
+  for (const auto& event : events.events) {
+    double rotation[9];
+    EulerPose(event.node.param[0], event.node.param[1], event.node.param[2], rotation);
+    for (int k = 0; k < 9; ++k) {
+      EXPECT_NEAR(rotation[k], event.node.pose[k], 2e-12);
+    }
+    for (int k = 0; k < 3; ++k) {
+      EXPECT_NEAR(event.node.sky[k], base.sky[k], 2e-12);
+    }
+  }
   const auto fiber = EvaluateCollapsedFiber(f.path, Density(), PoseManifold::Column(), f.sun, base, { &red, &blue });
   ASSERT_EQ(fiber.wavelengths.size(), 2u);
   for (int wi = 0; wi < 2; ++wi) {
