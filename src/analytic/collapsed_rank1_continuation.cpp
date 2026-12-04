@@ -102,7 +102,10 @@ struct FiberChart {
         for (int k = 0; k < 3; ++k) {
           residual[k] = f[k] - coefficient * b[k];
         }
-        affine = so3::Norm3(residual) <= 1e-10 * v.sigma1;
+        // Propagate the existing derivative roundoff floor through f - coefficient*b;
+        // grazing Snell conditioning must not reject a numerically affine kernel.
+        affine = so3::Norm3(residual) <= 1e-10 * v.sigma1 + (1 + std::fabs(coefficient)) *
+                                                                NumericalZeroSigmaFloor(v.margin.min_effective_margin);
       }
     }
     aligned = affine && std::fabs(coefficient) <= 1e-12;
