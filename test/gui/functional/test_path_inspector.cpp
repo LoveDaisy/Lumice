@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cstdio>
 #include <memory>
 
 #include "gui/views/inspector_drawing.hpp"
@@ -958,6 +959,42 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Model().Selection().arc->node, arc.node);
       IM_CHECK(runtime.Model().Selection().sky == arc_sky);
       IM_CHECK(ProfileCursor(ctx));
+      if (height == 1) {
+        // A completed SO(3) query must not label a different base node's Q^2 section.
+        const auto old_so3_sky = runtime.Snapshot().fiber_sky;
+        IM_CHECK(old_so3_sky.has_value());
+        const auto& target = runtime.Model().Curves().curves[arc.curve].nodes.at(20);
+        const std::array<double, 3> target_sky{ target.sky[0], target.sky[1], target.sky[2] };
+        IM_CHECK(std::abs(target_sky[0] - (*old_so3_sky)[0]) > 0.1);
+        IM_CHECK(scrub(20));
+        const auto next_arc = *runtime.Model().Selection().arc;
+        IM_CHECK_EQ(next_arc.node, 20);
+        ctx->ItemClick("**/profile_context/fiber/###command");
+        IM_CHECK(WaitInspector(ctx));
+        ctx->Yield(2);
+        IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
+        IM_CHECK(runtime.Snapshot().fiber_sky == old_so3_sky);
+        IM_CHECK(runtime.Snapshot().collapsed_origin.has_value());
+        IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->curve, next_arc.curve);
+        IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->node, next_arc.node);
+        IM_CHECK(runtime.Model().Selection().sky.has_value());
+        const auto& selected_sky = *runtime.Model().Selection().sky;
+        const double error = std::hypot(std::hypot(selected_sky[0] - target_sky[0], selected_sky[1] - target_sky[1]),
+                                        selected_sky[2] - target_sky[2]);
+        IM_CHECK(error < 1e-8);
+        char title[128];
+        const double altitude =
+            std::atan2(target_sky[2], std::hypot(target_sky[0], target_sky[1])) * 180 / 3.14159265358979323846;
+        const double azimuth = std::atan2(target_sky[1], target_sky[0]) * 180 / 3.14159265358979323846;
+        std::snprintf(title, sizeof(title), "Family fiber (Q^2) @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0", altitude,
+                      azimuth);
+        IM_CHECK(InspectorText(ctx).find(title) != std::string::npos);
+        IM_CHECK(capture("_q2_reentered"));
+        ctx->ItemClick("**/profile_context/arc/###command");
+        IM_CHECK(WaitInspector(ctx));
+        IM_CHECK_EQ(runtime.Model().Selection().arc->curve, next_arc.curve);
+        IM_CHECK_EQ(runtime.Model().Selection().arc->node, next_arc.node);
+      }
     };
     collapsed_scene(1, 20, "inspector_column_sun20");
     IM_CHECK(!ctx->IsError());
