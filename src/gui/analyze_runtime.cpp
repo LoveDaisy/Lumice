@@ -712,10 +712,13 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
         auto section = std::make_shared<presenter::CollapsedSection>();
         out.error = presenter::QueryCollapsedSection(input, model.Curves(), origin.curve, origin.node, manifold,
                                                      *section, ticket.get(), spectral);
-        next->collapsed = out.error == LUMICE_OK ? section : nullptr;
-        next->collapsed_origin = out.error == LUMICE_OK ? std::optional(origin) : std::nullopt;
+        // Refused enrichment must not detach an existing Q² cursor from its native origin.
+        if (out.error == LUMICE_OK) {
+          next->collapsed = std::move(section);
+          next->collapsed_origin = origin;
+        }
       }
-      if (next->collapsed) {
+      if (next->collapsed && out.error == LUMICE_OK) {
         if ((work == Work::kFamilyFiber || (family_fiber && refresh)) && !next->collapsed->curve.nodes.empty()) {
           auto combined = WithoutFibers(model.Curves());
           const int index = static_cast<int>(combined.curves.size());
