@@ -115,11 +115,16 @@ struct CollapsedFiber {
   CollapsedFiberSummary summary;
   std::vector<CollapsedFiberSample> samples;
   std::vector<std::array<double, 2>> open_intervals;
+  // -1 when no retained sample matches the witness/fallback (unavailable chart or cancelled expansion).
   int witness_index = -1;
 };
 // Full 1D level fiber through base, not a 3D sky-fiber query. base.tangent identifies
 // the transverse coordinate; its witness parameter supplies the soft tie reference.
 // Results own samples, including quadrature/edge/peak refinement evaluations.
+// Expansion uses default CausticContinuationParams (wall bisection and speed tolerance),
+// independently of custom trace settings. Wavelength order/count matches the supplied
+// list (empty = main only); invalid contexts retain unavailable comparison entries.
+// Valid sample nodes include fresh transverse jets, unlike the value-only hot scan.
 CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseDensity& density,
                                       const PoseManifold& manifold, const double sun[3], const PoseCurveNode& base,
                                       const std::vector<const PathIntrinsic*>& wavelengths = {},

@@ -133,8 +133,9 @@ struct Eval1D {
   double internal_disc[kMaxFaceCount]{};
   bool corridor_open = true;
   double corridor_margin = 1.0;
+  // Populated only by collapsed rank-1 scans; other 1D evaluators leave it unavailable.
   CollapsedFiberSummary fiber;
-  double fiber_measure = 1.0;
+  double fiber_measure = 1.0;  // per-sample transported chart Jacobian, not total fiber length
 };
 
 struct Eval2DJet1 {
@@ -237,6 +238,9 @@ void BuildSegments(const std::vector<PoseCurveNode>& nodes, const std::vector<bo
                    std::vector<CurveSegment>* segments);
 
 // family_1d_continuation.cpp
+// With require_margin=true, valid requires full continuation-margin validity.
+// With false, valid reflects raw chain_ok; physical fibers include optical
+// endpoints even when the stricter continuation clearance rejects that sample.
 Eval1D Evaluate1DAlongTangent(const FaceNormalTable& table, const int* slots, int slot_count, double refractive_index,
                               const double sun_dir[3], const double param_rad[3], const double tangent_dir[3],
                               Corridor* corridor, bool eval_corridor, bool require_margin = true);

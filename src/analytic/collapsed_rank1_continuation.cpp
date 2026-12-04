@@ -163,6 +163,16 @@ struct FiberChart {
     } else if (affine) {
       p[base_axis] = WrapAxis(t - coefficient * f, ctx.manifold.axes[base_axis]);
     }
+    // Quotient subtraction can put an admitted endpoint one ULP outside its
+    // rectangle. Repair arithmetic roundoff only, never a genuine domain exit.
+    for (int axis : { ctx.ax0, ctx.ax1 }) {
+      const auto& a = ctx.manifold.axes[axis];
+      const double roundoff = 16 * std::numeric_limits<double>::epsilon() *
+                              std::max({ 1.0, std::fabs(t), std::fabs(f), std::fabs(a.min_val), std::fabs(a.max_val) });
+      if (!a.periodic && p[axis] >= a.min_val - roundoff && p[axis] <= a.max_val + roundoff) {
+        p[axis] = std::clamp(p[axis], a.min_val, a.max_val);
+      }
+    }
   }
   Eval1D At(double t, double f, Corridor* corridor, bool need_area) const {
     double p[3], tangent[3];
@@ -266,7 +276,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   FiberScan out;
   chart.unresolved = false;
   if (!chart.regular) {
-    out.summary.budget_truncated = CheckStop(stop);
+    out.summary.budget_truncated = true;  // unresolved chart, not an empty physical fiber
     return out;
   }
   const auto bounds = chart.Bounds(t);
@@ -703,7 +713,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
                                        const DiscoveryStop* stop) {
   FiberChart chart(ctx, seed, stop);
   double previous = 0;
-  bool unresolved = false;
+  bool unresolved = !chart.regular;
   std::map<double, Eval1D> evaluated;
   auto evaluator = [&](double t, bool need_corridor) {
     const auto found = evaluated.find(t);
@@ -805,7 +815,13 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
   for (size_t i = 0; i < scan.values.size() && !CheckStop(stop); ++i) {
     const auto& v = scan.values[i];
     CollapsedFiberSample sample;
-    sample.node = NodeFromEval1D(v.eval, 0);
+    // Rich on-demand samples carry actual base jets, not the hot scan's
+    // value-only affine placeholders. The continuation hot path stays scalar.
+    const auto detailed =
+        v.eval.valid ?
+            chart.At(base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param), v.f, nullptr, false) :
+            v.eval;
+    sample.node = NodeFromEval1D(detailed, 0);
     auto profile_node = sample.node;
     if (!v.eval.valid && ValidateRotation(profile_node.pose)) {
       // The profile authority permits any unit sky for an optically invalid main
@@ -814,12 +830,21 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
     }
     samples.nodes.assign(1, profile_node);
     sample.profile = EvaluateCurveProfile(samples, path, density, manifold, sun).nodes.front();
+    if (!wavelengths.empty()) {
+      sample.profile.wavelengths.clear();  // replace the default main-only entry
+    }
     for (const auto* wavelength : wavelengths) {
       if (CheckStop(stop)) {
         break;
       }
       const auto chromatic = EvaluateCurveProfile(samples, path, density, manifold, sun, { wavelength });
-      sample.profile.wavelengths.push_back(chromatic.nodes.front().wavelengths.front());
+      const auto& values = chromatic.nodes.front().wavelengths;
+      ProfileOptics value;
+      value.refractive_index = wavelength->field().RefractiveIndex();
+      if (!values.empty()) {
+        value = values.front();
+      }
+      sample.profile.wavelengths.push_back(std::move(value));
     }
     if (!v.eval.valid) {
       sample.profile.context_valid = false;  // published sky is unavailable, prefix diagnostics still survive
@@ -939,6 +964,7 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
   auto append_collapsed_curves = [&](CausticTraceResult& sub, bool add_pole_event, bool recompute_2d_svd) {
     result.stop_requested = result.stop_requested || sub.stop_requested;
     result.coverage.budget_truncated = result.coverage.budget_truncated || sub.coverage.budget_truncated;
+    result.coverage.unresolved_singularities += sub.coverage.unresolved_singularities;
     for (PoseCurve& c : sub.curves) {
       if (static_cast<int>(result.curves.size()) >= params.max_curves) {
         result.coverage.budget_truncated = true;

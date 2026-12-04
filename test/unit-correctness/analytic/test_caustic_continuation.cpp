@@ -1154,6 +1154,8 @@ TEST(CausticContinuation, CollapsedFiberComparisonWavelengthsPreserveOrder) {
     const auto expected = comparisons.empty() ? std::vector<const PathIntrinsic*>{ &main } : comparisons;
     for (const auto& sample : fiber.samples) {
       EXPECT_TRUE(sample.profile.context_valid);
+      EXPECT_GT(sample.node.sky_speed, 0.0);
+      EXPECT_DOUBLE_EQ(sample.node.sigma1, sample.node.sky_speed);
       if (sample.profile.wavelengths.size() != expected.size()) {
         ADD_FAILURE() << "Expected " << expected.size() << " wavelengths, got " << sample.profile.wavelengths.size();
         continue;

@@ -95,7 +95,14 @@ no differentiability is promised at clipping/TIR corners or rank changes.
 `EvaluateCollapsedFiber` uses the same kernel as base-node summaries and returns
 owned samples, per-sample optics/density, open intervals, and a witness index.
 Comparison wavelengths describe their own discrete optics at those poses;
-they do not silently retrace a different sky fiber. Cooperative cancellation or
+they do not silently retrace a different sky fiber. A nonempty comparison list
+replaces the default main-only list in exactly the requested order; unavailable
+sample contexts retain unavailable comparison values, not an implicit main entry.
+On-demand samples carry fresh transverse jets. Expansion uses default continuation
+wall-bisection and speed tolerances, independently of custom trace settings.
+Generated nonperiodic chart endpoints are repaired only within arithmetic roundoff
+of the admitted rectangle; genuinely outside parameters are not projected into it.
+Cooperative cancellation or
 exhausted evaluation/refinement budgets must retain incomplete status rather
 than certify a closed fiber or a complete integral.
 
