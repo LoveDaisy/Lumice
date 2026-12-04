@@ -815,13 +815,15 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
   for (size_t i = 0; i < scan.values.size() && !CheckStop(stop); ++i) {
     const auto& v = scan.values[i];
     CollapsedFiberSample sample;
-    // Rich on-demand samples carry actual base jets, not the hot scan's
-    // value-only affine placeholders. The continuation hot path stays scalar.
-    const auto detailed =
-        v.eval.valid ?
-            chart.At(base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param), v.f, nullptr, false) :
-            v.eval;
-    sample.node = NodeFromEval1D(detailed, 0);
+    // Preserve the exact scalar pose/u used by quadrature: recomputing them
+    // through Jets can move a clipping-boundary sample across its last ULP.
+    sample.node = NodeFromEval1D(v.eval, 0);
+    if (v.eval.valid) {
+      const auto jet =
+          chart.At(base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param), v.f, nullptr, false);
+      sample.node.sky_speed = jet.valid ? jet.sky_speed : std::numeric_limits<double>::quiet_NaN();
+      sample.node.sigma1 = sample.node.sky_speed;
+    }
     auto profile_node = sample.node;
     if (!v.eval.valid && ValidateRotation(profile_node.pose)) {
       // The profile authority permits any unit sky for an optically invalid main

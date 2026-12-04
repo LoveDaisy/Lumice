@@ -124,7 +124,8 @@ struct CollapsedFiber {
 // Expansion uses default CausticContinuationParams (wall bisection and speed tolerance),
 // independently of custom trace settings. Wavelength order/count matches the supplied
 // list (empty = main only); invalid contexts retain unavailable comparison entries.
-// Valid sample nodes include fresh transverse jets, unlike the value-only hot scan.
+// Valid sample nodes include fresh transverse speeds (NaN on derivative refusal),
+// while retaining the exact scalar pose/u used by the integration scan.
 CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseDensity& density,
                                       const PoseManifold& manifold, const double sun[3], const PoseCurveNode& base,
                                       const std::vector<const PathIntrinsic*>& wavelengths = {},
