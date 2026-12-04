@@ -63,6 +63,27 @@ TEST(InspectorRuntimeChain, SpectralEnrichmentFollowsCurrentIntentAcrossTraceAnd
   EXPECT_EQ(gui::views::SpectralGlyph(1, 3), gui::components::EventKind::kDiamond);
 }
 
+TEST(InspectorRuntimeChain, RefusedQ2SpectrumRetainsTheBaselineFiberOrigin) {
+  auto input = fixture::InspectorPrism(true);
+  input.faces = { 3, 1, 6 };
+  input.law.latitude = { 0, 0, 0.1f };
+  input.wavelength_indices = { -1 };
+  gui::AnalyzeRuntime runtime;
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().collapsed_origin);
+  auto rgb = fixture::InspectorCommand(Kind::kRgb);
+  rgb.enabled = true;
+  runtime.Apply(rgb);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().collapsed_origin);
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, runtime.Model().Selection().arc->curve, 0));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_TRUE(runtime.Snapshot().collapsed_origin);
+}
+
 TEST(InspectorRuntimeChain, SpectralFiniteCorridorMatchesIndependentGeometry) {
   auto input = fixture::InspectorPrism();
   input.shape.height = input.ensemble.height.center = 0.2;
