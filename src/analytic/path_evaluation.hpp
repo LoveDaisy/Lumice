@@ -144,8 +144,12 @@ struct PathOutputs {
 // unpolarised s/p average; `fresnel_transmission` is their product. A single face is
 // external reflection: one positive incidence gate, two air-side segments, one R factor.
 // No entry/exit Snell gate or internal segment is invented for it.
+struct ChainDomain;
+
+// Optional domain capture shares this exact evaluation (no second ray chain).
 bool EvaluatePath(const FaceNormalTable& table, const int* slots, int slot_count, double refractive_index,
-                  const double incident_direction[3], const double pose[9], PathOutputs* out);
+                  const double incident_direction[3], const double pose[9], PathOutputs* out,
+                  ChainDomain* domain = nullptr);
 
 // The names of a path's validity margins, in the order the chain records them (path_chain.hpp
 // ChainDomain): entry_incidence_cosine, entry_snell_discriminant, internal_<k>_incidence_cosine for

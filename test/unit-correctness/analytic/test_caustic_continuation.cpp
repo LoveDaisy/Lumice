@@ -7,10 +7,11 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "analytic/caustic_continuation.hpp"
-#include "analytic/caustic_internal.hpp"
+#include "analytic/curve_profile.hpp"
 #include "analytic/entry_measure.hpp"
 #include "analytic/euler_pose.hpp"
 #include "analytic/fiber_continuation.hpp"
@@ -765,253 +766,458 @@ TEST(CausticContinuation, ParryAndPlate1DManifoldsAndParhelionStationaryPoint) {
 }
 
 // =================================================================================================
-TEST(CausticContinuation, CollapsedColumn316TracksSmoothFiberSection) {
-  const auto check = [&](double height, double altitude, bool periodic_mirror = false, int grid_n = 36) {
-    SCOPED_TRACE(::testing::Message() << "height=" << height << " sun=" << altitude << " mirror=" << periodic_mirror
-                                      << " grid=" << grid_n);
-    const PrismFixture f(height);
-    const int faces[] = { periodic_mirror ? 1 : 3, periodic_mirror ? 2 : 1, periodic_mirror ? 1 : 6 };
-    int slots[3];
-    f.Resolve(faces, 3, slots);
+// This oracle does not call the fiber kernel, PathIntrinsic's U route, or its quadrature.
+// It integrates world-pose EvaluatePath + finite Corridor on a staggered uniform midpoint grid.
+struct FiberOracle {
+  double integral = 0.0, weighted = 0.0, peak = 0.0;
+  int lobes = 0, partial = 0, total = 0;
+};
+
+FiberOracle DenseRollOracle(const PrismFixture& f, const std::vector<int>& slots, const double sun[3],
+                            const PoseCurveNode& base, const PoseManifold& manifold, const AxisPoseDensity& density,
+                            int cells = 8192) {
+  Corridor corridor(f.normals, f.polygons, slots.data(), static_cast<int>(slots.size()));
+  const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+  const auto& axis = manifold.axes[2];
+  const double df = (axis.max_val - axis.min_val) / cells;
+  FiberOracle result;
+  bool first_open = false, last_open = false;
+  for (int i = 0; i < cells; ++i) {
+    double pose[9], body[3], directions[3 * (kMaxFaceCount + 1)], factors[kMaxFaceCount];
+    EulerPose(base.param[0], base.param[1], axis.min_val + (i + 0.5) * df, pose);
+    PathOutputs out{};
+    out.segment_directions = directions;
+    out.interface_transmittances = factors;
+    const bool valid =
+        EvaluatePath(f.normals, slots.data(), static_cast<int>(slots.size()), 1.31, incident, pose, &out);
+    WorldToBody(pose, incident, body);
+    const double area = valid ? corridor.Evaluate(body, 1.31).value : 0.0;
+    const double weight = area * out.fresnel_transmission;
+    const bool open = area > 0.0;
+    result.lobes += open && !last_open;
+    if (i == 0) {
+      first_open = open;
+    }
+    last_open = open;
+    result.integral += df * weight;
+    std::array<double, 9> rotation;
+    std::copy_n(pose, 9, rotation.begin());
+    result.weighted += df * weight * density.Evaluate(rotation).value;
+    result.peak = std::max(result.peak, weight);
+    if (open && slots.size() > 2) {
+      double outgoing[3];
+      ChainInterfaceDiagnostics<double> diag;
+      if (TracePathChain<double>(f.normals, slots.data(), static_cast<int>(slots.size()), 1.31, incident, pose,
+                                 outgoing, nullptr, nullptr, &diag)) {
+        for (size_t k = 1; k + 1 < slots.size(); ++k) {
+          result.partial += diag.discriminant[k] > 0.0;
+          result.total += diag.discriminant[k] < 0.0;
+        }
+      }
+    }
+  }
+  if (axis.periodic && first_open && last_open && result.lobes > 1) {
+    --result.lobes;
+  }
+  return result;
+}
+
+CrystalShape FiberPrism(double height) {
+  CrystalShape shape;
+  shape.height = height;
+  std::fill_n(shape.face_distance, 6, 1.0);
+  return shape;
+}
+
+AxisPoseDensity FiberDensity(bool nonuniform = false) {
+  AxisDistribution law;
+  law.latitude_dist = { DistributionType::kNoRandom, 0.0f, 0.0f };
+  law.azimuth_dist = { DistributionType::kUniform, 0.0f, 360.0f };
+  law.roll_dist = { nonuniform ? DistributionType::kLaplacian : DistributionType::kUniform, 25.0f,
+                    nonuniform ? 30.0f : 360.0f };
+  return AxisPoseDensity(law);
+}
+
+void CheckFiberOracle(const PrismFixture& f, const std::vector<int>& slots, const PathIntrinsic& path,
+                      const double sun[3], const PoseManifold& manifold, const PoseCurveNode& node,
+                      const AxisPoseDensity& density, int cells = 8192) {
+  SCOPED_TRACE(::testing::Message() << "az=" << node.param[0] << " zenith=" << node.param[1]);
+  const auto oracle = DenseRollOracle(f, slots, sun, node, manifold, density, cells);
+  const auto coarse = DenseRollOracle(f, slots, sun, node, manifold, density, cells / 2);
+  const auto fiber = EvaluateCollapsedFiber(path, density, manifold, sun, node);
+  ASSERT_TRUE(fiber.summary.available);
+  EXPECT_FALSE(fiber.summary.budget_truncated);
+  // Midpoint refinement independently checks the oracle's discretization error. The looser
+  // kernel ruler allows finite wall/peak localization but not a missing lobe or mean-as-integral.
+  const double span = manifold.axes[2].max_val - manifold.axes[2].min_val;
+  const double tolerance = 1e-9 * span * oracle.peak + 2e-4 * oracle.integral;
+  const double weighted_tolerance = 1e-9 * span * oracle.peak + 2e-4 * oracle.weighted;
+  EXPECT_NEAR(coarse.integral, oracle.integral, tolerance * 0.25);
+  EXPECT_NEAR(fiber.summary.integral, oracle.integral, tolerance);
+  EXPECT_NEAR(fiber.summary.average, oracle.integral / (manifold.axes[2].max_val - manifold.axes[2].min_val),
+              tolerance);
+  EXPECT_NEAR(fiber.summary.weighted_integral, oracle.weighted, weighted_tolerance);
+  if (node.sky_speed > 1e-5) {
+    EXPECT_NEAR(fiber.summary.line_density * node.sky_speed, oracle.weighted, weighted_tolerance);
+  }
+  EXPECT_EQ(fiber.summary.corridor_open, oracle.integral > 0.0);
+  EXPECT_EQ(fiber.summary.witness_open, oracle.integral > 0.0);
+  EXPECT_EQ(fiber.summary.open_lobe_count, oracle.lobes);
+  if (oracle.integral == 0.0) {
+    return;
+  }
+  ASSERT_GE(fiber.witness_index, 0);
+  ASSERT_LT(static_cast<size_t>(fiber.witness_index), fiber.samples.size());
+  const auto& witness = fiber.samples[static_cast<size_t>(fiber.witness_index)];
+  EXPECT_TRUE(witness.corridor_open);
+  EXPECT_GT(witness.profile.main.area.value, 0.0);
+  EXPECT_NEAR(witness.weight, oracle.peak, 2e-3 * oracle.peak);
+  EXPECT_EQ(ExpandProfileNode(path, witness.node).status, RecoveryStatus::kOk);
+  for (const auto& sample : fiber.samples) {
+    if (sample.profile.main.valid) {
+      EXPECT_LT(so3::AngleBetween(sample.node.sky, node.sky), 1e-7);
+    }
+    EXPECT_NEAR(sample.weight, sample.profile.main.area.value * sample.profile.main.transmission, 1e-12);
+  }
+  for (const auto& interval : fiber.open_intervals) {
+    EXPECT_LT(interval[0], interval[1]);
+  }
+}
+
+TEST(CausticContinuation, CollapsedColumnFiberIntegralsRetainReopeningLobes) {
+  const auto check = [&](const std::array<double, 2>& scene) {
+    SCOPED_TRACE(::testing::Message() << "height=" << scene[0] << " sun=" << scene[1]);
+    const PrismFixture f(scene[0]);
+    const std::vector<int> faces{ 3, 1, 6 };
+    std::vector<int> slots(3);
+    f.Resolve(faces.data(), 3, slots.data());
+    PathIntrinsic path(FiberPrism(scene[0]), faces, 1.31);
     double sun[3];
-    AltAzDegToSky(altitude, 0.0, sun);
-    Corridor corridor(f.normals, f.polygons, slots, 3);
-    PoseManifold manifold = PoseManifold::Column();
-    manifold.axes[1] = PoseAxis::PinnedDeg(periodic_mirror ? 20.0 : 90.0);
-    CausticContinuationParams params;
-    params.seed_grid_n = grid_n;
-    const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, manifold, &corridor, params);
-    EXPECT_EQ(result.coverage.closed, periodic_mirror);
+    AltAzDegToSky(scene[1], 0.0, sun);
+    const auto manifold = PoseManifold::Column();
+    Corridor corridor(f.normals, f.polygons, slots.data(), 3);
+    const auto result = TraceCausticLocus(f.normals, slots.data(), 3, 1.31, sun, manifold, &corridor);
     ASSERT_EQ(result.generic_rank, 1);
     ASSERT_FALSE(result.curves.empty());
-    EXPECT_FALSE(result.coverage.budget_truncated);
-    size_t interior_triples = 0;
-    double max_turn = 0.0;
-    double max_nonstationary_turn = 0.0;
-    int cutoffs = 0;
-    int area_alternations = 0;
-    const bool transition_scene = periodic_mirror && (altitude == 25.0 || altitude == 50.0);
-    double max_u_velocity_change = 0.0;
-    double max_fiber_bend = 0.0;
-    double area_variation = 0.0;
-    double area_roughness = 0.0;
+    int cutoffs = 0, left_open = 0, right_open = 0, closed = 0, evaluations = 0;
     for (const auto& curve : result.curves) {
-      EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
       for (const auto& event : curve.events) {
         cutoffs += event.kind == CurveEventKind::kCorridorCutoff;
       }
-      if (periodic_mirror && curve.nodes.size() > 1) {
-        EXPECT_LT(so3::AngleBetween(curve.nodes.front().u, curve.nodes.back().u), 1e-8);
-        if (grid_n == 36) {
-          EXPECT_LT(so3::AngleBetween(curve.nodes.front().tangent, curve.nodes.back().tangent), 0.2);
-        }
-      }
-      double previous_area_curvature = 0.0;
-      // Check every edge, including cutoff-adjacent and sub-microradian endpoint steps.
-      // A small continuation step is not permission to teleport along the collapsed fiber.
-      for (size_t i = 1; i < curve.nodes.size(); ++i) {
-        const auto& a = curve.nodes[i - 1];
-        const auto& b = curve.nodes[i];
-        const double dt = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
-        const double df = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
-        if (!periodic_mirror || grid_n == 36) {
-          EXPECT_LE(std::fabs(df), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
-          EXPECT_LE(so3::AngleBetween(a.u, b.u), 4.0 * std::fabs(dt) + 1e-8) << "edge=" << i;
-        } else if (std::fabs(dt) < 1e-4) {
-          // These companion grids pin finite teleports, not the other family's
-          // calibrated derivative bound. A narrow but continuous turn is legitimate.
-          EXPECT_LT(std::fabs(df), 0.01) << "edge=" << i;
-          EXPECT_LT(so3::AngleBetween(a.u, b.u), 0.01) << "edge=" << i;
-        }
-        if (i + 1 < curve.nodes.size()) {
-          const auto& c = curve.nodes[i + 1];
-          const double dt1 = std::fabs(AngleDiffDeg(c.param[0] * kRadToDeg, b.param[0] * kRadToDeg) * kDegToRad);
-          if (transition_scene && std::fabs(dt) > 1e-10 && dt1 > 1e-10) {
-            auto area = [&](const PoseCurveNode& node) {
-              const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
-              return corridor.Evaluate(body, 1.31).value;
-            };
-            const double ab = area(b);
-            const double curvature = (area(c) - ab) / dt1 - (ab - area(a)) / std::fabs(dt);
-            area_alternations += curvature * previous_area_curvature < 0.0;
-            previous_area_curvature = curvature;
-          }
-          double du0[3], du1[3];
-          for (int k = 0; k < 3; ++k) {
-            du0[k] = b.u[k] - a.u[k];
-            du1[k] = c.u[k] - b.u[k];
-          }
-          // Only the true stationary u at azimuth pi has an undefined turning angle.
-          const double to_apex = AngleDiffDeg(180.0, a.param[0] * kRadToDeg) * kDegToRad;
-          const double span = AngleDiffDeg(c.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
-          const bool crosses_apex = to_apex * dt >= 0.0 && std::fabs(to_apex) <= std::fabs(span);
-          if (!crosses_apex && so3::Norm3(du0) > 1e-8 && so3::Norm3(du1) > 1e-8) {
-            max_turn = std::max(max_turn, so3::AngleBetween(du0, du1));
-          }
-          // EulerPose gives |du_z/dt| = |cos(altitude) sin(zenith) sin(t)|,
-          // independently of roll. A nonzero lower bound excludes a stationary u,
-          // even if the sky derivative vanishes or the turn exceeds a semicircle.
-          const double ta = a.param[0];
-          const double tc = ta + span;
-          const double possible_stationary = kPi * std::ceil(std::min(ta, tc) / kPi);
-          const bool crosses_pole_azimuth = possible_stationary <= std::max(ta, tc);
-          const double uz_speed_floor = std::fabs(std::cos(altitude * kDegToRad) * std::sin(manifold.axes[1].value)) *
-                                        std::min(std::fabs(std::sin(ta)), std::fabs(std::sin(tc)));
-          if (periodic_mirror && !crosses_pole_azimuth && uz_speed_floor > 1e-8 && so3::Norm3(du0) > 1e-8 &&
-              so3::Norm3(du1) > 1e-8) {
-            max_nonstationary_turn = std::max(max_nonstationary_turn, so3::AngleBetween(du0, du1));
-          }
-        }
-      }
-      for (const auto& segment : curve.segments) {
-        for (int j = segment.start_idx + 1; j < segment.end_idx; ++j) {
-          const auto& a = curve.nodes[static_cast<size_t>(j - 1)];
-          const auto& b = curve.nodes[static_cast<size_t>(j)];
-          const auto& c = curve.nodes[static_cast<size_t>(j + 1)];
-          const double dt0 = AngleDiffDeg(b.param[0] * kRadToDeg, a.param[0] * kRadToDeg) * kDegToRad;
-          const double dt1 = AngleDiffDeg(c.param[0] * kRadToDeg, b.param[0] * kRadToDeg) * kDegToRad;
-          double du0[3], du1[3];
-          for (int k = 0; k < 3; ++k) {
-            du0[k] = b.u[k] - a.u[k];
-            du1[k] = c.u[k] - b.u[k];
-          }
-          // Only divisions need a numerical floor; geometry above still inspects every step.
-          if (std::fabs(dt0) < 1e-10 || std::fabs(dt1) < 1e-10) {
-            continue;
-          }
-          double velocity_change[3];
-          for (int k = 0; k < 3; ++k) {
-            velocity_change[k] = du1[k] / dt1 - du0[k] / dt0;
-          }
-          max_u_velocity_change = std::max(max_u_velocity_change, so3::Norm3(velocity_change));
-          const double df0 = AngleDiffDeg(b.param[2] * kRadToDeg, a.param[2] * kRadToDeg) * kDegToRad;
-          const double df1 = AngleDiffDeg(c.param[2] * kRadToDeg, b.param[2] * kRadToDeg) * kDegToRad;
-          max_fiber_bend = std::max(max_fiber_bend, std::fabs(std::atan(df1 / dt1) - std::atan(df0 / dt0)));
-          if (!segment.corridor_open) {
-            continue;
-          }
-          const double sa[3] = { -a.u[0], -a.u[1], -a.u[2] };
-          const double sb[3] = { -b.u[0], -b.u[1], -b.u[2] };
-          const double sc[3] = { -c.u[0], -c.u[1], -c.u[2] };
-          const double aa = corridor.Evaluate(sa, 1.31).value;
-          const double ab = corridor.Evaluate(sb, 1.31).value;
-          const double ac = corridor.Evaluate(sc, 1.31).value;
-          const double slope0 = (ab - aa) / std::fabs(dt0);
-          const double slope1 = (ac - ab) / std::fabs(dt1);
-          area_variation += std::fabs(ac - ab);
-          area_roughness += std::fabs(slope1 - slope0) * std::min(std::fabs(dt0), std::fabs(dt1));
-          ++interior_triples;
-        }
-      }
-    }
-    EXPECT_GT(interior_triples, 50u);
-    // The column's apex-specific derivative bounds do not calibrate a different tilted
-    // pose family. Its periodic companion is guarded by the same all-edge and sky checks.
-    if (!periodic_mirror) {
-      EXPECT_LT(max_turn, 0.5);
-      EXPECT_LT(max_u_velocity_change, 0.35);
-      EXPECT_LT(max_fiber_bend, 0.3);
-    }
-    if (periodic_mirror) {
-      EXPECT_LT(max_nonstationary_turn, 0.5);
-    }
-    if (transition_scene) {
-      // One connected positive-area azimuth interval on this basal mirror family.
-      EXPECT_EQ(cutoffs, 2);
-      // Count across cutoff boundaries too: splitting an oscillation into short
-      // OPEN segments must not hide it. Smooth curvature has at most ten changes.
-      EXPECT_LE(area_alternations, 12);
-    }
-    // Compare normalized second differences, so shorter adaptive steps cannot mask jitter.
-    if (!periodic_mirror || (grid_n == 36 && !transition_scene)) {
-      EXPECT_GT(area_variation, 0.1);
-      EXPECT_LT(area_roughness, 0.15 * area_variation);
-    } else {
-      // The additional periodic probes retain their finite-jump/physical-closure and
-      // positive-sky-coverage rulers; area and secant-tangent calibrations above belong
-      // to the original scenes, not every aspect ratio of the tilted mirror family.
-      EXPECT_GT(area_variation, 0.0);
-    }
-
-    // Independent path-chain sampling guards the full sky image, including optically valid
-    // poses whose finite corridor is closed. Smoothing must not discard those arc tails.
-    const double incident[3] = { -sun[0], -sun[1], -sun[2] };
-    std::vector<const PoseCurveNode*> open_nodes;
-    for (const auto& curve : result.curves) {
-      for (const auto& node : curve.nodes) {
-        const double incoming[3] = { -node.u[0], -node.u[1], -node.u[2] };
-        if (corridor.Evaluate(incoming, 1.31).value > 1e-6) {
-          open_nodes.push_back(&node);
-        } else if (transition_scene && corridor.Evaluate(incoming, 1.31).value == 0.0) {
-          // Test the whole optical fiber, not segment labels: a closed representative
-          // must not replace an available positive-area member with the identical sky.
-          double best_area = 0.0;
-          for (int ri = 0; ri < 360; ++ri) {
-            double pose[9], body[3], outgoing[3];
-            EulerPose(node.param[0], manifold.axes[1].value, ri * kDegToRad, pose);
-            const double incident[3] = { -sun[0], -sun[1], -sun[2] };
-            if (TracePathChain<double>(f.normals, slots, 3, 1.31, incident, pose, outgoing, nullptr, nullptr)) {
-              WorldToBody(pose, incident, body);
-              best_area = std::max(best_area, corridor.Evaluate(body, 1.31).value);
+      for (size_t i = 0; i < curve.nodes.size(); ++i) {
+        const auto& node = curve.nodes[i];
+        evaluations += node.fiber.evaluations;
+        EXPECT_TRUE(node.fiber.available);
+        EXPECT_EQ(node.fiber.corridor_open, node.fiber.witness_open);
+        EXPECT_EQ(node.fiber.integral > 0.0, node.fiber.witness_open)
+            << "az=" << node.param[0] << " roll=" << node.param[2] << " integral=" << node.fiber.integral;
+        const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
+        EXPECT_EQ(corridor.Evaluate(body, 1.31).value > 0.0, node.fiber.witness_open);
+        const double az = WrapAngleDeg(node.param[0] * kRadToDeg);
+        left_open += az < 170 && node.fiber.corridor_open;
+        right_open += az > 190 && node.fiber.corridor_open;
+        closed += !node.fiber.corridor_open;
+        if (i % std::max<size_t>(1, curve.nodes.size() / 6) == 0) {
+          CheckFiberOracle(f, slots, path, sun, manifold, node, FiberDensity());
+          const auto demand = EvaluateCollapsedFiber(path, FiberDensity(), manifold, sun, node);
+          // Reselection changes peak brackets and hence adaptive panels. Both
+          // integrals must agree within the summed 1e-6 relative quadrature budget.
+          EXPECT_NEAR(demand.summary.integral, node.fiber.integral, 1e-10 + 2e-6 * node.fiber.integral);
+          if (node.fiber.witness_open) {
+            if (demand.witness_index < 0 || static_cast<size_t>(demand.witness_index) >= demand.samples.size()) {
+              ADD_FAILURE() << "Open fiber has no witness sample";
+              continue;
             }
+            EXPECT_LT(so3::Distance(node.pose, demand.samples[static_cast<size_t>(demand.witness_index)].node.pose),
+                      1e-5);
           }
-          EXPECT_LE(best_area, 1e-6) << "closed representative at t=" << node.param[0];
+          CheckFiberOracle(f, slots, path, sun, manifold, node, FiberDensity(true));
         }
       }
     }
-    int covered_poses = 0;
-    for (int ai = 0; ai < 72; ++ai) {
-      for (int ri = 0; ri < 36; ++ri) {
-        double pose[9];
-        EulerPoseDeg(5.0 * ai + 2.0, manifold.axes[1].value * kRadToDeg, 10.0 * ri + 5.0, pose);
-        double outgoing[3];
-        if (!TracePathChain<double>(f.normals, slots, 3, 1.31, incident, pose, outgoing, nullptr, nullptr)) {
+    // Optical image extent is independent of corridor closure and witness selection.
+    const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+    for (int ai = 0; ai < 36; ++ai) {
+      for (int ri = 0; ri < 18; ++ri) {
+        double pose[9], directions[12], factors[3];
+        EulerPoseDeg(10.0 * ai + 2.0, 90.0, 20.0 * ri + 5.0, pose);
+        PathOutputs out{};
+        out.segment_directions = directions;
+        out.interface_transmittances = factors;
+        if (!EvaluatePath(f.normals, slots.data(), 3, 1.31, incident, pose, &out)) {
           continue;
         }
-        const double sky[3] = { -outgoing[0], -outgoing[1], -outgoing[2] };
+        const double sky[3] = { -out.outgoing_direction[0], -out.outgoing_direction[1], -out.outgoing_direction[2] };
         double closest = kPi;
         for (const auto& curve : result.curves) {
           for (const auto& node : curve.nodes) {
             closest = std::min(closest, so3::AngleBetween(sky, node.sky));
           }
         }
-        EXPECT_LT(closest, 3.0 * kDegToRad) << "az=" << 5 * ai + 2 << " roll=" << 10 * ri + 5;
-        ++covered_poses;
-        double body[3];
-        WorldToBody(pose, incident, body);
-        if (corridor.Evaluate(body, 1.31).value > 1e-6) {
-          double closest_open = kPi;
-          for (const auto* node : open_nodes) {
-            closest_open = std::min(closest_open, so3::AngleBetween(sky, node->sky));
-          }
-          EXPECT_LT(closest_open, 3.0 * kDegToRad) << "open az=" << 5 * ai + 2;
-        }
+        EXPECT_LT(closest, 3.0 * kDegToRad);
       }
     }
-    EXPECT_GT(covered_poses, 100);
-    if (height == 0.25 && altitude == 30.0) {
-      // Optical sky coverage alone cannot detect replacement of this entire open lobe
-      // by closed representatives. Require actual positive-area poses in its interior.
-      int lobe_nodes = 0;
-      for (const auto& curve : result.curves) {
-        for (const auto& node : curve.nodes) {
-          const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
-          if (node.param[0] > 3.9 && node.param[0] < 4.65 && corridor.Evaluate(body, 1.31).value > 0.01) {
-            ++lobe_nodes;
-          }
-        }
-      }
-      EXPECT_GT(lobe_nodes, 10);
+    ::testing::Test::RecordProperty(
+        "fiber_evaluations_h" + std::to_string(scene[0]) + "_sun" + std::to_string(scene[1]), evaluations);
+    EXPECT_GT(left_open, 0);
+    EXPECT_GT(right_open, 0);
+    if (scene[0] == 0.25 && scene[1] == 30.0) {
+      EXPECT_EQ(cutoffs, 4);
+      EXPECT_GT(closed, 0);
     }
   };
-  check(1.0, 20.0);
-  check(0.25, 40.0);
-  check(0.25, 30.0);
-  check(0.5, 40.0, true);
-  check(0.5, 40.0, true, 24);
-  check(1.0, 40.0, true, 24);
-  check(0.6, 25.0, true);
-  check(1.0, 50.0, true);
+  for (const auto scene : { std::array<double, 2>{ 1.0, 20.0 }, { 0.25, 30.0 }, { 0.25, 40.0 } }) {
+    check(scene);
+  }
+}
+
+TEST(CausticContinuation, CollapsedMultilobeAndInternalTirFiberMatchesDenseOracle) {
+  // Independent raw-chain scans locate a six-lobe finite basal mirror and a
+  // side-reflection slab with partial/TIR regions inside the same optical fiber.
+  const auto check = [&](bool basal) {
+    const double height = basal ? 0.45 : 1.0;
+    const PrismFixture f(height);
+    const std::vector<int> faces = basal ? std::vector<int>{ 1, 2, 1 } : std::vector<int>{ 3, 5, 7, 4 };
+    std::vector<int> slots(faces.size());
+    f.Resolve(faces.data(), static_cast<int>(faces.size()), slots.data());
+    const PathIntrinsic path(FiberPrism(height), faces, 1.31);
+    auto manifold = PoseManifold::Column();
+    manifold.axes[1] = PoseAxis::PinnedDeg(basal ? 20.0 : 90.0);
+    const auto density = FiberDensity();
+    double sun[3];
+    AltAzDegToSky(basal ? 40.0 : 20.0, 0.0, sun);
+    const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+    PoseCurveNode base;
+    base.param[0] = (basal ? 182.0 : 122.0) * kDegToRad;
+    base.param[1] = manifold.axes[1].value;
+    base.tangent[0] = 1.0;
+    bool valid = false;
+    for (int ri = 0; ri < 72 && !valid; ++ri) {
+      base.param[2] = (5.0 * ri + 2.5) * kDegToRad;
+      EulerPose(base.param[0], base.param[1], base.param[2], base.pose);
+      WorldToBody(base.pose, sun, base.u);
+      double directions[15], factors[4];
+      PathOutputs out{};
+      out.segment_directions = directions;
+      out.interface_transmittances = factors;
+      valid = EvaluatePath(f.normals, slots.data(), static_cast<int>(slots.size()), 1.31, incident, base.pose, &out);
+      for (int k = 0; k < 3; ++k) {
+        base.sky[k] = -out.outgoing_direction[k];
+      }
+    }
+    ASSERT_TRUE(valid);
+    const auto oracle = DenseRollOracle(f, slots, sun, base, manifold, density);
+    if (basal) {
+      EXPECT_EQ(oracle.lobes, 6);
+      const auto first = EvaluateCollapsedFiber(path, density, manifold, sun, base);
+      ASSERT_GE(first.witness_index, 0);
+      auto alternate = first.samples[static_cast<size_t>(first.witness_index)].node;
+      alternate.param[2] += kPi;
+      EulerPose(alternate.param[0], alternate.param[1], alternate.param[2], alternate.pose);
+      WorldToBody(alternate.pose, sun, alternate.u);
+      const auto switched = EvaluateCollapsedFiber(path, density, manifold, sun, alternate);
+      ASSERT_GE(switched.witness_index, 0);
+      const auto& switched_node = switched.samples[static_cast<size_t>(switched.witness_index)].node;
+      // Choosing a different equal dominant lobe can jump the witness by pi;
+      // this must leave the fiber integral unchanged, not demand a smooth section.
+      EXPECT_GT(so3::Distance(first.samples[static_cast<size_t>(first.witness_index)].node.pose, switched_node.pose),
+                3.0);
+      EXPECT_NEAR(switched.summary.integral, first.summary.integral, 2e-6 * oracle.integral);
+    } else {
+      EXPECT_GT(oracle.partial, 0);
+      EXPECT_GT(oracle.total, 0);
+    }
+    // The square-root TIR corner converges more slowly than a clipping tent:
+    // use 65536/131072 independent midpoint cells for its convergence check.
+    CheckFiberOracle(f, slots, path, sun, manifold, base, density, basal ? 8192 : 131072);
+    if (!basal) {
+      const auto fiber = EvaluateCollapsedFiber(path, density, manifold, sun, base);
+      ASSERT_GE(fiber.witness_index, 0);
+      const auto& witness = fiber.samples[static_cast<size_t>(fiber.witness_index)];
+      double outgoing[3];
+      ChainInterfaceDiagnostics<double> diag;
+      ASSERT_TRUE(TracePathChain<double>(f.normals, slots.data(), 4, 1.31, incident, witness.node.pose, outgoing,
+                                         nullptr, nullptr, &diag));
+      // The dominant peak is at an internal critical reflection, not a smooth stationary point.
+      EXPECT_LT(std::min(std::fabs(diag.discriminant[1]), std::fabs(diag.discriminant[2])), 1e-5);
+    }
+  };
+  check(false);
+  check(true);
+}
+
+TEST(CausticContinuation, CollapsedBasalReflectionHasClosedFormPlateau) {
+  const PrismFixture f;
+  const int face = 1;
+  int slot;
+  f.Resolve(&face, 1, &slot);
+  const PathIntrinsic path(FiberPrism(1.0), { 1 }, 1.31);
+  const auto manifold = PoseManifold::Column();
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  PoseCurveNode base;
+  base.param[0] = 30.0 * kDegToRad;
+  base.param[1] = 0.5 * kPi;
+  EulerPose(base.param[0], base.param[1], 0.0, base.pose);
+  WorldToBody(base.pose, sun, base.u);
+  const double cosine = std::cos(20.0 * kDegToRad) * std::cos(base.param[0]);
+  for (int k = 0; k < 3; ++k) {
+    base.sky[k] = sun[k] - 2.0 * cosine * base.pose[3 * k + 2];
+  }
+  base.tangent[0] = 1.0;
+  const double transmitted = std::sqrt(1.0 - (1.0 - cosine * cosine) / (1.31 * 1.31));
+  const double rs = (cosine - 1.31 * transmitted) / (cosine + 1.31 * transmitted);
+  const double rp = (1.31 * cosine - transmitted) / (1.31 * cosine + transmitted);
+  // The regular hexagon has apothem sqrt(3)/4 and side 1/2, so area = 3 sqrt(3)/8.
+  const double weight = 3.0 * std::sqrt(3.0) / 8.0 * cosine * 0.5 * (rs * rs + rp * rp);
+  const auto fiber = EvaluateCollapsedFiber(path, FiberDensity(), manifold, sun, base);
+  ASSERT_TRUE(fiber.summary.available);
+  EXPECT_TRUE(fiber.summary.is_plateau);
+  EXPECT_EQ(fiber.summary.open_lobe_count, 1);
+  EXPECT_NEAR(fiber.summary.integral, 2.0 * kPi * weight, 2e-8);
+  EXPECT_NEAR(fiber.summary.average, weight, 2e-8);
+  ASSERT_GE(fiber.witness_index, 0);
+  EXPECT_NEAR(std::remainder(fiber.samples[static_cast<size_t>(fiber.witness_index)].node.param[2], 2 * kPi), 0.0,
+              1e-10);
+  for (const auto& sample : fiber.samples) {
+    EXPECT_NEAR(sample.weight, weight, 2e-8);
+  }
+  base.param[2] = 0.7;
+  EulerPose(base.param[0], base.param[1], base.param[2], base.pose);
+  WorldToBody(base.pose, sun, base.u);
+  const auto reselection = EvaluateCollapsedFiber(path, FiberDensity(), manifold, sun, base);
+  ASSERT_GE(reselection.witness_index, 0);
+  EXPECT_NEAR(reselection.samples[static_cast<size_t>(reselection.witness_index)].node.param[2], 0.7, 1e-10);
+  EXPECT_NEAR(reselection.summary.integral, fiber.summary.integral, 1e-12);
+  // A normalized narrow roll law has integral rho df = 2pi, even when its
+  // entire support falls between ordinary scan/Simpson nodes. w is constant.
+  AxisDistribution narrow_law;
+  narrow_law.latitude_dist = { DistributionType::kNoRandom, 0.0f, 0.0f };
+  narrow_law.azimuth_dist = { DistributionType::kUniform, 0.0f, 360.0f };
+  narrow_law.roll_dist = { DistributionType::kUniform, 0.1234f, 0.001f };
+  const auto narrow = EvaluateCollapsedFiber(path, AxisPoseDensity(narrow_law), manifold, sun, base);
+  EXPECT_FALSE(narrow.summary.budget_truncated);
+  EXPECT_NEAR(narrow.summary.weighted_integral, 2.0 * kPi * weight, 2e-8);
+  StopToken token;
+  token.RequestCancel();
+  DiscoveryStop stop;
+  stop.token = &token;
+  const auto stopped = EvaluateCollapsedFiber(path, FiberDensity(), manifold, sun, base, {}, &stop);
+  EXPECT_TRUE(stopped.summary.budget_truncated);
+  EXPECT_FALSE(stopped.summary.available);
+}
+
+PoseCurveNode OpticalFiberNode(const PathIntrinsic& path, const double sun[3], const std::array<double, 3>& param) {
+  PoseCurveNode node;
+  std::copy(param.begin(), param.end(), node.param);
+  EulerPose(param[0], param[1], param[2], node.pose);
+  WorldToBody(node.pose, sun, node.u);
+  double directions[3 * (kMaxFaceCount + 1)]{}, factors[kMaxFaceCount]{};
+  PathOutputs optical{};
+  optical.segment_directions = directions;
+  optical.interface_transmittances = factors;
+  const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+  const auto& field = path.field();
+  EXPECT_TRUE(EvaluatePath(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), incident,
+                           node.pose, &optical));
+  for (int k = 0; k < 3; ++k) {
+    node.sky[k] = -optical.outgoing_direction[k];
+  }
+  return node;
+}
+
+TEST(CausticContinuation, CollapsedFiberIrregularChartIsIncomplete) {
+  // A parallel slab has a rank-zero image everywhere: force chart construction
+  // without any regular transverse direction, rather than relying on a rare narrow strip.
+  const PathIntrinsic path(FiberPrism(1.0), { 1, 2 }, 1.31);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  const auto base = OpticalFiberNode(path, sun, { 0.0, kPi / 2, 0.0 });
+  const auto fiber = EvaluateCollapsedFiber(path, FiberDensity(), PoseManifold::Column(), sun, base);
+  EXPECT_FALSE(fiber.summary.available);
+  EXPECT_TRUE(fiber.summary.budget_truncated);
+  EXPECT_EQ(fiber.witness_index, -1);
+  EXPECT_TRUE(fiber.samples.empty());
+}
+
+TEST(CausticContinuation, CollapsedFiberComparisonWavelengthsPreserveOrder) {
+  const PathIntrinsic main(FiberPrism(1.0), { 1 }, 1.31);
+  const PathIntrinsic red(FiberPrism(1.0), { 1 }, 1.33);
+  const PathIntrinsic blue(FiberPrism(1.0), { 1 }, 1.35);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  const auto base = OpticalFiberNode(main, sun, { 0.5, kPi / 2, 0.0 });
+  const auto check = [&](const std::vector<const PathIntrinsic*>& comparisons) {
+    const auto fiber = EvaluateCollapsedFiber(main, FiberDensity(), PoseManifold::Column(), sun, base, comparisons);
+    ASSERT_TRUE(fiber.summary.available);
+    ASSERT_FALSE(fiber.samples.empty());
+    const auto expected = comparisons.empty() ? std::vector<const PathIntrinsic*>{ &main } : comparisons;
+    for (const auto& sample : fiber.samples) {
+      EXPECT_TRUE(sample.profile.context_valid);
+      EXPECT_GT(sample.node.sky_speed, 0.0);
+      EXPECT_DOUBLE_EQ(sample.node.sigma1, sample.node.sky_speed);
+      if (sample.profile.wavelengths.size() != expected.size()) {
+        ADD_FAILURE() << "Expected " << expected.size() << " wavelengths, got " << sample.profile.wavelengths.size();
+        continue;
+      }
+      EXPECT_DOUBLE_EQ(sample.profile.main.refractive_index, 1.31);
+      for (size_t i = 0; i < expected.size(); ++i) {
+        const auto& value = sample.profile.wavelengths[i];
+        const double n = expected[i]->field().RefractiveIndex();
+        EXPECT_DOUBLE_EQ(value.refractive_index, n);
+        // Independent air/ice Fresnel formula for the basal external reflection.
+        const double c = std::cos(20.0 * kDegToRad) * std::cos(base.param[0]);
+        const double ct = std::sqrt(1.0 - (1.0 - c * c) / (n * n));
+        const double rs = (c - n * ct) / (c + n * ct);
+        const double rp = (n * c - ct) / (n * c + ct);
+        EXPECT_TRUE(value.valid);
+        EXPECT_NEAR(value.transmission, 0.5 * (rs * rs + rp * rp), 1e-12);
+      }
+    }
+  };
+  check({});
+  check({ &red });
+  check({ &blue, &red });
+}
+
+TEST(CausticContinuation, CollapsedBoundedPoleFiberKeepsComparisonContext) {
+  const PathIntrinsic main(FiberPrism(1.0), { 3 }, 1.31);
+  const PathIntrinsic comparison(FiberPrism(1.0), { 3 }, 1.33);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  auto manifold = PoseManifold::Column();
+  manifold.axes[0] = PoseAxis::FreeDeg(40.001, 80.0);
+  manifold.axes[1] = PoseAxis::PinnedDeg(0.0);
+  manifold.axes[2] = PoseAxis::FreeDeg(0.0, 180.0);
+  const auto base = OpticalFiberNode(main, sun, { 60 * kDegToRad, 0.0, 60 * kDegToRad });
+  // Check generated bounds before adding comparisons so the broken implementation
+  // fails here instead of dereferencing its empty chromatic vector.
+  const auto achromatic = EvaluateCollapsedFiber(main, FiberDensity(), manifold, sun, base);
+  ASSERT_TRUE(achromatic.summary.available);
+  bool admitted = true;
+  for (const auto& sample : achromatic.samples) {
+    EXPECT_GE(sample.node.param[0], manifold.axes[0].min_val);
+    EXPECT_LE(sample.node.param[0], manifold.axes[0].max_val);
+    EXPECT_GE(sample.node.param[2], manifold.axes[2].min_val);
+    EXPECT_LE(sample.node.param[2], manifold.axes[2].max_val);
+    EXPECT_TRUE(sample.profile.context_valid);
+    admitted = admitted && sample.profile.context_valid;
+  }
+  ASSERT_TRUE(admitted);
+  const auto fiber = EvaluateCollapsedFiber(main, FiberDensity(), manifold, sun, base, { &comparison });
+  EXPECT_TRUE(fiber.summary.available);
+  EXPECT_FALSE(fiber.summary.budget_truncated);
+  ASSERT_GE(fiber.witness_index, 0);
+  for (const auto& sample : fiber.samples) {
+    EXPECT_TRUE(sample.profile.context_valid);
+    if (sample.profile.wavelengths.size() != 1u) {
+      ADD_FAILURE() << "Expected one comparison wavelength";
+      continue;
+    }
+    EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].refractive_index, 1.33);
+    EXPECT_TRUE(sample.profile.wavelengths[0].valid);
+  }
+  EXPECT_NEAR(fiber.summary.integral, achromatic.summary.integral, 1e-12);
 }
 
 TEST(CausticContinuation, CollapsedGrazingEnvelopeConvergesBeforeDeadline) {
@@ -1042,27 +1248,6 @@ TEST(CausticContinuation, CollapsedGrazingEnvelopeConvergesBeforeDeadline) {
             2);
 }
 
-TEST(CausticContinuation, WidePeriodicFiberSectionIsContinuousAndIdempotent) {
-  const PoseAxis circle = PoseAxis::FreeRad(0.0, 2.0 * kPi, true);
-  const auto select = [&](double prev, double mid, double width) {
-    return caustic_detail::SelectConnectedFiberSection(prev, mid - 0.5 * width, mid + 0.5 * width, circle);
-  };
-  double f = 0.0;
-  constexpr int kSteps = 256;
-  // A moving 3pi/2 interval crosses the reference antipode without an angular-lift switch.
-  for (int i = 0; i <= kSteps; ++i) {
-    const double t = 2.0 * kPi * i / kSteps;
-    const double next = select(f, t, 1.5 * kPi);
-    EXPECT_LE(std::fabs(next - f), 2.0 * kPi / kSteps + 1e-12);
-    EXPECT_DOUBLE_EQ(select(next, t, 1.5 * kPi), next);
-    f = next;
-  }
-  // No movement as an almost-full component opens into a whole circle, nor on reselection.
-  EXPECT_NEAR(select(0.1, 0.3, 2.0 * kPi - 1e-8), 0.1, 1e-12);
-  EXPECT_NEAR(select(0.1, 0.3, 2.0 * kPi), 0.1, 1e-12);
-  EXPECT_NEAR(select(0.1, 0.3, 4.0 * kPi), 0.1, 1e-12);
-}
-
 TEST(CausticContinuation, CollapsedFullRollCircleKeepsCanonicalReference) {
   const PrismFixture f;
   const int faces[] = { 2 };
@@ -1086,6 +1271,10 @@ TEST(CausticContinuation, CollapsedFullRollCircleKeepsCanonicalReference) {
     for (const auto& node : curve.nodes) {
       EXPECT_NEAR(AngleDiffDeg(node.param[2] * kRadToDeg, reference * kRadToDeg), 0.0, 1e-7);
       EXPECT_NEAR(node.param[1], 0.5 * kPi, 1e-14);
+      EXPECT_TRUE(node.fiber.available);
+      EXPECT_TRUE(node.fiber.is_plateau);
+      EXPECT_TRUE(node.fiber.witness_open);
+      EXPECT_GT(node.fiber.integral, 0.0);
     }
   };
   for (bool periodic : { false, true }) {
@@ -1556,8 +1745,8 @@ TEST(CausticContinuation, EdgeCaseRegressions) {
     EXPECT_TRUE(hit_224) << "Missing 224 deg domain boundary event after stitching";
   }
 
-  // 9i. Continuous poses, consistent arclength/tangent, and max_curves enforcement on rank-1
-  //     collapsed Column {3, 1, 6}.
+  // 9i. Base-space arclength/tangent and max_curves enforcement on rank-1
+  //     collapsed Column {3, 1, 6}; witness roll is not a curve coordinate.
   {
     int slots316[3];
     const int faces316[3] = { 3, 1, 6 };
@@ -1572,21 +1761,13 @@ TEST(CausticContinuation, EdgeCaseRegressions) {
       for (size_t i = 1; i < c.nodes.size(); i++) {
         const PoseCurveNode& a = c.nodes[i - 1];
         const PoseCurveNode& b = c.nodes[i];
-        // Consecutive poses in SO(3) must stay continuous (never teleport 150 deg across rolls).
-        double trace = 0.0;
-        for (int k = 0; k < 9; k++) {
-          trace += a.pose[k] * b.pose[k];
-        }
-        const double so3_angle_deg = std::acos(std::clamp(0.5 * (trace - 1.0), -1.0, 1.0)) * kRadToDeg;
-        EXPECT_LT(so3_angle_deg, 20.0) << "Discontinuous SO(3) pose jump in rank-1 collapsed curve";
         const double d_az = AngleDiffDeg(b.param[PoseManifold::kAxisAzimuth] * kRadToDeg,
                                          a.param[PoseManifold::kAxisAzimuth] * kRadToDeg) *
                             kDegToRad;
-        const double d_roll =
-            AngleDiffDeg(b.param[PoseManifold::kAxisRoll] * kRadToDeg, a.param[PoseManifold::kAxisRoll] * kRadToDeg) *
-            kDegToRad;
-        const double ds_param = std::hypot(d_az, d_roll);
-        EXPECT_NEAR(b.arclength - a.arclength, ds_param, 1e-4);
+        EXPECT_NEAR(b.arclength - a.arclength, std::fabs(d_az), 1e-8);
+        EXPECT_NEAR(std::fabs(b.tangent[0]), 1.0, 1e-10);
+        EXPECT_NEAR(b.tangent[1], 0.0, 1e-10);
+        EXPECT_NEAR(b.tangent[2], 0.0, 1e-10);
       }
     }
 
@@ -1637,6 +1818,36 @@ TEST(CausticContinuation, EdgeCaseRegressions) {
       }
     }
     EXPECT_TRUE(saw_pole_ev);
+
+    // At the exact north pole every az+roll fiber is ONE physical rotation.
+    // Its integral is the independent single-pose throughput times the clipped
+    // roll interval length, not a full 2pi roll or a Euclidean sqrt(2) length.
+    const auto& pole_curve = res.curves.front();
+    ASSERT_FALSE(pole_curve.nodes.empty());
+    const auto& pole_node = pole_curve.nodes[pole_curve.nodes.size() / 2];
+    const PathIntrinsic pole_path(FiberPrism(1.0), { 3 }, n);
+    const auto fiber = EvaluateCollapsedFiber(pole_path, FiberDensity(), pole, sun20, pole_node);
+    const double spin = pole_node.param[0] + pole_node.param[2];
+    const double lo = std::max(0.0, spin - 120.0 * kDegToRad);
+    const double hi = std::min(20.0 * kDegToRad, spin - 100.0 * kDegToRad);
+    const double body[3] = { -pole_node.u[0], -pole_node.u[1], -pole_node.u[2] };
+    Corridor pole_corridor(f.normals, f.polygons, slots3, 1);
+    double directions[6], factors[1];
+    PathOutputs out{};
+    out.segment_directions = directions;
+    out.interface_transmittances = factors;
+    const double pole_incident[3] = { -sun20[0], -sun20[1], -sun20[2] };
+    ASSERT_TRUE(EvaluatePath(f.normals, slots3, 1, n, pole_incident, pole_node.pose, &out));
+    const double weight = pole_corridor.Evaluate(body, n).value * out.fresnel_transmission;
+    ASSERT_GT(hi, lo);
+    EXPECT_TRUE(fiber.summary.available);
+    EXPECT_NEAR(fiber.summary.integral, (hi - lo) * weight, 1e-10);
+    EXPECT_NEAR(fiber.summary.average, weight, 1e-10);
+    EXPECT_TRUE(std::isnan(fiber.summary.weighted_integral));
+    EXPECT_NE(fiber.summary.density_flags & static_cast<uint32_t>(AxisDensityFlag::kUndefinedPole), 0u);
+    for (const auto& sample : fiber.samples) {
+      EXPECT_LT(so3::Distance(sample.node.pose, pole_node.pose), 1e-7);
+    }
 
     // Check independent sky coverage for both corner poses (100, 0) and (120, 20).
     const double inc[3] = { -sun20[0], -sun20[1], -sun20[2] };

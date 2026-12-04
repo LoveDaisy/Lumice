@@ -278,13 +278,13 @@ bool ValidateRotation(const double r[9]) {
 }
 
 bool EvaluatePath(const FaceNormalTable& table, const int* slots, int slot_count, double refractive_index,
-                  const double incident_direction[3], const double pose[9], PathOutputs* out) {
+                  const double incident_direction[3], const double pose[9], PathOutputs* out, ChainDomain* domain) {
   assert(slot_count >= 1);
   for (int k = 0; k < slot_count; k++) {
     assert(slots[k] >= 0 && slots[k] < table.slot_cnt && table.present[slots[k]]);
   }
   const bool valid = TracePathChain<double>(table, slots, slot_count, refractive_index, incident_direction, pose,
-                                            out->outgoing_direction, out, nullptr);
+                                            out->outgoing_direction, out, domain);
   if (!valid) {
     for (int i = 0; i < 3; i++) {
       out->outgoing_direction[i] = 0.0;
