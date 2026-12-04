@@ -200,15 +200,15 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
   EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kFiber);
   EXPECT_EQ(runtime.Snapshot().fiber_sky, std::make_optional(sky));
   ASSERT_TRUE(runtime.Model().Selection().arc);
-  EXPECT_EQ(runtime.Model().Selection().arc->curve, arc.curve);
-  EXPECT_EQ(runtime.Model().Selection().arc->node, middle);
-  // Query completion must already paint the fallback Fiber, without selecting a branch.
+  // First completion selects the native Fiber seed and loads its profile without a plot click.
   const auto& automatic_curves = runtime.Model().Curves().curves;
   const auto automatic = std::find_if(automatic_curves.begin(), automatic_curves.end(), [](const auto& item) {
     return item.layer == vm::CurveLayer::kFiber && vm::InspectorCurveSelectable(item);
   });
   ASSERT_NE(automatic, automatic_curves.end());
   const int automatic_index = static_cast<int>(automatic - automatic_curves.begin());
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, automatic_index);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, 0);
   const auto automatic_profile = runtime.Snapshot().profiles.find(automatic_index);
   ASSERT_NE(automatic_profile, runtime.Snapshot().profiles.end());
   EXPECT_EQ(automatic_profile->second.error, LUMICE_OK);

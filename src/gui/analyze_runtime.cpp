@@ -394,8 +394,9 @@ void AnalyzeRuntime::Start() {
   const auto previous = snapshot_;
   const auto ticket = ticket_;
   status_ = "Computing literal-path data";
-  worker_ = std::async(std::launch::async, [input, model, previous, ticket, work] {
-    return std::make_shared<Completion>(Compute(input, model, previous, work, ticket));
+  const bool focus_fiber = display_.profile == InspectorProfile::kFiber;
+  worker_ = std::async(std::launch::async, [input, model, previous, ticket, work, focus_fiber] {
+    return std::make_shared<Completion>(Compute(input, model, previous, work, ticket, focus_fiber));
   });
 }
 void AnalyzeRuntime::Poll() {
@@ -430,11 +431,15 @@ void AnalyzeRuntime::Poll() {
           terrain_complete_ = false;
           snapshot_->terrain.clear();
         }
-        if (model_.Selection().arc && result->work == Work::kTrace) {
-          display_.profile =
-              model_.Curves().curves[model_.Selection().arc->curve].layer == presenter::CurveLayer::kFiber ?
-                  InspectorProfile::kFiber :
-                  InspectorProfile::kArc;
+        if (result->work == Work::kTrace) {
+          if (model_.Selection().arc) {
+            display_.profile =
+                model_.Curves().curves[model_.Selection().arc->curve].layer == presenter::CurveLayer::kFiber ?
+                    InspectorProfile::kFiber :
+                    InspectorProfile::kArc;
+          } else if (model_.Curves().point_query_required) {
+            display_.profile = InspectorProfile::kFiber;
+          }
         }
         snapshot_->raster.requested |= band_sum_enabled_;
         if (result->work == Work::kTrace) {
@@ -470,7 +475,7 @@ void AnalyzeRuntime::Poll() {
 
 AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput input, presenter::AnalyzeViewModel model,
                                                    std::shared_ptr<const InspectorSnapshot> previous, Work work,
-                                                   std::shared_ptr<presenter::QueryTicket> ticket) {
+                                                   std::shared_ptr<presenter::QueryTicket> ticket, bool focus_fiber) {
   Completion out;
   out.revision = ticket->sequence;
   out.work = work;
@@ -561,10 +566,29 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
         curve.member_index += offset;
         combined.curves.push_back(std::move(curve));
       }
+      auto fiber_focus = focus.selection;
+      if (focus_fiber && selection.arc) {
+        // The returned hot component owns a real seed node. Keep the return address
+        // separately; every linked view must now consume the same native Fiber cursor.
+        for (int i = 0; i < static_cast<int>(fiber.curves.size()); ++i) {
+          const auto& curve = fiber.curves[i];
+          const auto& member = fiber.members[curve.member_index];
+          if (member.fiber_info && member.fiber_info->hot_seed_admitted && curve.fiber_branch &&
+              curve.fiber_branch->component_index == member.fiber_info->hot_component &&
+              presenter::InspectorCurveSelectable(curve)) {
+            fiber_focus = presenter::NodeSelection{ i, 0 };
+            break;
+          }
+        }
+      }
       model.Adopt(std::move(combined));
       RestoreSelection(model, selection);
-      if (!selection.arc && focus.selection) {
-        model.SelectArcNode(curve_offset + focus.selection->curve, focus.selection->node);
+      if (focus_fiber || !selection.arc) {
+        if (fiber_focus) {
+          model.SelectArcNode(curve_offset + fiber_focus->curve, fiber_focus->node);
+        } else if (selection.sky) {
+          model.SelectSkyPoint(*selection.sky);
+        }
       }
       next->member_contributions.assign(offset, std::nullopt);
       for (int i = 0; i < static_cast<int>(fiber.members.size()); ++i) {
@@ -629,8 +653,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
   };
   if ((work == Work::kFiber || standalone_after_trace) && !stopped() && out.error == LUMICE_OK) {
-    // A hot seed keeps the Arc cursor, but the profile pane immediately displays a
-    // native Fiber. Load that one curve using SO(3), not the restricted seed manifold.
+    // The selected Fiber uses native SO(3), not the restricted Arc seed manifold.
     const int index = InspectorProfileCurveIndex(model, InspectorProfile::kFiber, active_input.faces);
     if (index >= 0) {
       load_profile(index);
@@ -854,8 +877,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         const auto faces = ActiveFaces(input_, model_, *snapshot_);
         const int fallback = InspectorProfileCurveIndex(model_, InspectorProfile::kArc, faces);
         const auto& curves = model_.Curves().curves;
-        const bool retained = arc_context_ && arc_context_->curve < static_cast<int>(curves.size()) &&
-                              model_.Curves().members[curves[arc_context_->curve].member_index].faces == faces;
+        const bool retained = arc_context_ && arc_context_->curve < static_cast<int>(curves.size());
         if (retained || fallback >= 0) {
           auto choice = edit;
           choice.kind = Kind::kArcNode;
@@ -863,7 +885,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
           choice.node = retained ? arc_context_->node : 0;
           Apply(choice);
           // Returning during a pending sky query must also fence its automatic Fiber focus.
-          if (active_work_ == Work::kFiber && Busy()) {
+          if (pending_ == Work::kFiber || (active_work_ == Work::kFiber && Busy())) {
             Request(Work::kSelection);
           }
         }
