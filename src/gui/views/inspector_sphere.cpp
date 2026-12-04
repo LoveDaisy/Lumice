@@ -227,35 +227,53 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
   }
   const auto* curve = SelectedCurve(frame);
   const auto selection = frame.model.Selection().arc;
+  const auto* section = CurrentCollapsed(frame);
+  const bool base_fiber = section && curve && !curve->collapsed_fiber;
+  const int cursor_node = base_fiber ? section->witness : selection ? selection->node : -1;
+  if (base_fiber) {
+    curve = &section->curve;
+    CanvasText(rect, section->summary.witness_open ?
+                         "Fiber u(t0, f): bright open / dim closed; dot = dominant witness" :
+                         "Fiber u(t0, f): closed / no open witness");
+  }
   if (frame.display.sphere_trajectory && curve && selection && presenter::InspectorCurveSelectable(*curve) &&
       frame.model.LayerVisible(curve->layer)) {
     float nearest = UiPx(7), hover_nearest = UiPx(7);
     int picked = -1;
     for (int i = 0; i < static_cast<int>(curve->nodes.size()); ++i) {
+      if (!section && curve->kind == LUMICE_ANALYZE_COLLAPSED_2D && i != cursor_node) {
+        continue;  // A pending fiber is not the base curve's jumping witness trajectory.
+      }
       const auto& node = curve->nodes[i];
       const Vec p{ node.u[0], node.u[1], node.u[2] };
-      if (i && std::any_of(curve->segments.begin(), curve->segments.end(),
-                           [i](const auto& segment) { return i > segment.start_idx && i <= segment.end_idx; })) {
+      if (i && (section || curve->kind != LUMICE_ANALYZE_COLLAPSED_2D) &&
+          std::any_of(curve->segments.begin(), curve->segments.end(),
+                      [i](const auto& segment) { return i > segment.start_idx && i <= segment.end_idx; })) {
         const auto& previous = curve->nodes[i - 1];
-        globe.Line({ previous.u[0], previous.u[1], previous.u[2] }, p, ImGui::GetColorU32(ImGuiCol_Text), 2);
+        const bool open = !section || (section->throughput[i - 1] > 0 && section->throughput[i] > 0);
+        globe.Line({ previous.u[0], previous.u[1], previous.u[2] }, p,
+                   ImGui::GetColorU32(open ? ImGuiCol_Text : ImGuiCol_TextDisabled), open ? 2 : 1);
       }
       const auto position = globe.Project(p);
-      if (globe.Depth(p) >= 0 && event.stationary_release && Contains(rect, event.position)) {
+      if (!base_fiber && globe.Depth(p) >= 0 && event.stationary_release && Contains(rect, event.position)) {
         const float distance = std::hypot(event.position.x - position.x, event.position.y - position.y);
         if (distance < nearest) {
           nearest = distance;
           picked = i;
         }
       }
-      if (i == selection->node && Finite(position)) {
+      if (i == cursor_node && Finite(position)) {
         const bool front = globe.Depth(p) >= 0;
         ink->AddCircleFilled(position, UiPx(6), ImGui::GetColorU32(ImGuiCol_FrameBg));
         if (front) {
           ink->AddCircleFilled(position, UiPx(4), ImGui::GetColorU32(ImGuiCol_Text));
         }
         ink->AddCircle(position, UiPx(6), ImGui::GetColorU32(ImGuiCol_Text), 0, UiPx(front ? 2 : 1));
-        ink->AddText(Plus(position, ImVec2(UiPx(9), -UiPx(8))), ImGui::GetColorU32(ImGuiCol_Text),
-                     front ? "u(t)" : "u(t) / back");
+        const char* name = base_fiber ? (section->summary.witness_open ? "u(t0, f*)" : "fallback u") :
+                           section    ? "u(t0, f)" :
+                                        "u(t)";
+        const std::string label = std::string(name) + (front ? "" : " / back");
+        ink->AddText(Plus(position, ImVec2(UiPx(9), -UiPx(8))), ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
       }
       const float hover_distance = hover ? std::hypot(hover->x - position.x, hover->y - position.y) : hover_nearest;
       if (globe.Depth(p) >= 0 && hover_distance < hover_nearest) {

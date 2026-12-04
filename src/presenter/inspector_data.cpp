@@ -8,8 +8,8 @@
 namespace lumice {
 namespace presenter {
 bool InspectorCurveSelectable(const Curve& curve) {
-  return !curve.nodes.empty() &&
-         (curve.layer != CurveLayer::kFiber || (curve.fiber_branch && !curve.fiber_branch->incomplete));
+  return !curve.nodes.empty() && (curve.collapsed_fiber || curve.layer != CurveLayer::kFiber ||
+                                  (curve.fiber_branch && !curve.fiber_branch->incomplete));
 }
 
 FiberFocus RankFiberContributions(const PointPayload& point) {
@@ -131,6 +131,12 @@ LUMICE_ErrorCode Source(const CurveSet& curves, int index, const MemberTrace*& m
   member = &curves.members[curve.member_index];
   if (!member->source) {
     return LUMICE_ERR_INVALID_VALUE;
+  }
+  if (curve.collapsed_fiber) {
+    source.nodes = curve.nodes.data();
+    source.node_count = static_cast<int>(curve.nodes.size());
+    source.kind = LUMICE_ANALYZE_COLLAPSED_2D;
+    return LUMICE_OK;
   }
   return LUMICE_AnalyzeGetCurve(member->source.get(), curve.source_curve, &source);
 }
@@ -528,10 +534,13 @@ NodeDetails QueryNodeDetails(const InspectorInput& input, const CurveSet& curves
   Decompose(context, out);
   const auto& native = source.nodes[node];
   LUMICE_AnalyzeExpansion expansion{};
-  error = LUMICE_AnalyzeExpandNode(context.path.get(), &native, &expansion);
-  Record(out, error, "Node expansion");
-  if (error == LUMICE_OK) {
-    out.expansion = expansion;  // recovery status remains authoritative, including refusal
+  if (source.kind != LUMICE_ANALYZE_COLLAPSED_2D || !profile ||
+      (profile->context_valid && profile->main.valid && profile->main.area > 0)) {
+    error = LUMICE_AnalyzeExpandNode(context.path.get(), &native, &expansion);
+    Record(out, error, "Node expansion");
+    if (error == LUMICE_OK) {
+      out.expansion = expansion;  // recovery status remains authoritative, including refusal
+    }
   }
   Blur(context, input, native, source.kind, out);
   Chromatic(context, input, native, source.kind, manifold, static_cast<int>(member->faces.size()), out);
@@ -575,6 +584,14 @@ LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& 
     if (has_profiles) {
       details.profile = std::move(profiles[i]);
     }
+    if (source.kind == LUMICE_ANALYZE_COLLAPSED_2D) {
+      LUMICE_AnalyzeCollapsedSummary summary{};
+      Record(
+          out,
+          LUMICE_AnalyzeGetCurveCollapsedSummary(member->source.get(), curves.curves[index].source_curve, i, &summary),
+          "Collapsed summary");
+      details.collapsed = summary;
+    }
     Blur(context, input, source.nodes[i], source.kind, details);
     if (out.error == LUMICE_OK && details.error != LUMICE_OK) {
       out.error = details.error;
@@ -582,6 +599,103 @@ LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& 
     out.nodes.push_back(std::move(details));
   }
   return out.error;
+}
+
+LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const CurveSet& curves, int curve,
+                                           const LUMICE_AnalyzeManifold& manifold, CurveDetails& out,
+                                           QueryTicket* ticket) {
+  const MemberTrace* member = nullptr;
+  LUMICE_AnalyzeCurve source{};
+  auto error = Source(curves, curve, member, source);
+  Context context;
+  if (error == LUMICE_OK) {
+    error = MakeContext(input, member->faces, context);
+  }
+  if (error != LUMICE_OK || source.node_count != static_cast<int>(out.nodes.size())) {
+    return error != LUMICE_OK ? error : LUMICE_ERR_INVALID_VALUE;
+  }
+  for (int i = 0; i < source.node_count; ++i) {
+    if (QueryTicket::ShouldStop(ticket)) {
+      return LUMICE_OK;  // The runtime's revision fence discards cancelled partial enrichment.
+    }
+    LUMICE_AnalyzeResult* raw = nullptr;
+    error = LUMICE_AnalyzeEvaluateCollapsedFiberControlled(
+        context.path.get(), member->source.get(), curves.curves[curve].source_curve, i, context.density.get(),
+        &manifold, input.sun.data(), nullptr, 0, ticket ? ticket->Control() : nullptr, &raw);
+    const auto result = TakeResult(raw);
+    LUMICE_AnalyzeCollapsedFiber fiber{};
+    if (error == LUMICE_OK) {
+      error = LUMICE_AnalyzeGetCollapsedFiber(result.get(), &fiber);
+    }
+    if (error != LUMICE_OK) {
+      return error;
+    }
+    if (!out.nodes[i].collapsed) {
+      return LUMICE_ERR_INVALID_VALUE;
+    }
+    auto& summary = *out.nodes[i].collapsed;
+    // Enrich density only: the retained trace integral/witness remains the base curve's authority.
+    summary.weighted_integral = fiber.main.weighted_integral;
+    summary.line_density = fiber.main.available && !fiber.main.budget_truncated ?
+                               fiber.main.line_density :
+                               std::numeric_limits<double>::quiet_NaN();
+    summary.density_flags = fiber.main.density_flags;
+  }
+  out.collapsed_density_complete = true;
+  return LUMICE_OK;
+}
+
+LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveSet& curves, int curve, int node,
+                                       const LUMICE_AnalyzeManifold& manifold, CollapsedSection& out,
+                                       QueryTicket* ticket) {
+  out = {};
+  const MemberTrace* member = nullptr;
+  LUMICE_AnalyzeCurve source{};
+  auto error = Source(curves, curve, member, source);
+  Context context;
+  if (error == LUMICE_OK) {
+    error = MakeContext(input, member->faces, context);
+  }
+  LUMICE_AnalyzeResult* raw = nullptr;
+  if (error == LUMICE_OK) {
+    error = LUMICE_AnalyzeEvaluateCollapsedFiberControlled(
+        context.path.get(), member->source.get(), curves.curves[curve].source_curve, node, context.density.get(),
+        &manifold, input.sun.data(), nullptr, 0, ticket ? ticket->Control() : nullptr, &raw);
+  }
+  const auto result = TakeResult(raw);
+  LUMICE_AnalyzeCollapsedFiber fiber{};
+  if (error == LUMICE_OK) {
+    error = LUMICE_AnalyzeGetCollapsedFiber(result.get(), &fiber);
+  }
+  if (error != LUMICE_OK) {
+    return error;
+  }
+  out.summary = fiber.main;
+  out.witness = fiber.witness_index;
+  out.curve = curves.curves[curve];
+  out.curve.collapsed_fiber = true;
+  out.curve.layer = CurveLayer::kFiber;
+  out.curve.nodes.clear();
+  out.curve.events.clear();
+  for (int i = 0; i < fiber.sample_count; ++i) {
+    LUMICE_AnalyzeCollapsedSample sample{};
+    error = LUMICE_AnalyzeGetCollapsedFiberSample(result.get(), i, &sample);
+    if (error != LUMICE_OK) {
+      return error;
+    }
+    sample.node.arclength = sample.coordinate;
+    if (!sample.profile.context_valid) {
+      // Closed optical samples still address this queried sky fiber, not a new sky pick.
+      std::copy_n(source.nodes[node].sky, 3, sample.node.sky);
+    }
+    out.curve.nodes.push_back(sample.node);
+    NodeDetails detail;
+    detail.profile = SummarizeProfile(sample.profile);
+    out.profile.nodes.push_back(std::move(detail));
+    out.throughput.push_back(sample.weight);
+  }
+  out.curve.segments = { { 0, fiber.sample_count - 1, 0 } };
+  return LUMICE_OK;
 }
 
 }  // namespace presenter

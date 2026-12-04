@@ -631,6 +631,7 @@
 // Existing strict BandSum symbols, layouts and semantics are unchanged.
 // ADDED (v4.73): fixed-curve spectral TIR events and collapsed reference-fiber spectral
 // integrals/sample optics with cooperative control and owned Analyze result snapshots.
-#define LUMICE_API_VERSION 473
+// ADDED (v4.74): read-only collapsed base-node summary getter; existing layouts unchanged.
+#define LUMICE_API_VERSION 474
 
 #endif  // LUMICE_API_VERSION_H_

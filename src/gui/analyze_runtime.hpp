@@ -18,6 +18,7 @@ namespace lumice::gui {
 enum class InspectorProfile { kArc, kFiber };
 struct InspectorDisplay {
   bool info = true, full_range = false, rgb_transmission = false;
+  bool collapsed_density = false;
   unsigned factors = 15;
   int crystal_frame = 0;                            // 0: world, 1: crystal body
   std::array<double, 3> splits{ 0.77, 0.32, 0.5 };  // workspace width, curve height, bottom-left width
@@ -40,6 +41,8 @@ struct InspectorRaster {
 struct InspectorSnapshot {
   std::map<int, presenter::CurveDetails> profiles;
   presenter::PointPayload point;
+  std::shared_ptr<const presenter::CollapsedSection> collapsed;
+  std::optional<presenter::NodeSelection> collapsed_origin;
   std::optional<std::array<double, 3>> fiber_sky;  // Identity of the completed query, including empty results.
   presenter::NodeDetails selected;
   std::optional<presenter::NodeSelection> detail_selection;
@@ -65,6 +68,8 @@ struct InspectorEdit {
     kSkeleton,
     kFollow,
     kFiber,
+    kFiberDomain,
+    kCollapsedDensity,
     kInfo,
     kSplit,
     kCrystalFrame,
@@ -125,7 +130,7 @@ class AnalyzeRuntime {
   components::PressCapture crystal_press, profile_press, sphere_press;
 
  private:
-  enum class Work { kTrace, kSelection, kFiber, kTerrain, kBandSum, kSphere };
+  enum class Work { kTrace, kSelection, kFiber, kFamilyFiber, kDensityProfile, kTerrain, kBandSum, kSphere };
   struct Completion;
   struct CacheEntry {
     presenter::InspectorInput input;

@@ -1088,6 +1088,23 @@ LUMICE_ErrorCode LUMICE_AnalyzeGetSpectralTir(const LUMICE_AnalyzeResult* result
   *out = { Data(result->spectral_events), Count(result->spectral_events.size()), result->spectral_tir.stop_requested };
   return LUMICE_OK;
 }
+LUMICE_ErrorCode LUMICE_AnalyzeGetCurveCollapsedSummary(const LUMICE_AnalyzeResult* curves, int curve_index,
+                                                        int node_index, LUMICE_AnalyzeCollapsedSummary* out) {
+  Clear(out);
+  if (!curves || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (!HasCurve(curves, curve_index)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto& curve = curves->trace.curves[static_cast<size_t>(curve_index)];
+  if (curve.kind != a::PoseCurveKind::kCollapsed2D || node_index < 0 ||
+      static_cast<size_t>(node_index) >= curve.nodes.size()) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = Wire(curve.nodes[static_cast<size_t>(node_index)].fiber);
+  return LUMICE_OK;
+}
 LUMICE_ErrorCode LUMICE_AnalyzeEvaluateCollapsedFiberControlled(
     const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeResult* curves, int curve_index, int node_index,
     const LUMICE_AnalyzeDensity* density, const LUMICE_AnalyzeManifold* manifold, const double sun[3],

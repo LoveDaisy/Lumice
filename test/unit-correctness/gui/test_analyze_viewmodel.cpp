@@ -516,6 +516,88 @@ TEST(AnalyzeViewModel, ProfileAndChromaticSummariesRetainTheExistingColumnApexAn
   EXPECT_NE(vm::QueryInspectorDecomposition(input, decomposition), LUMICE_OK);
 }
 
+TEST(AnalyzeViewModel, CollapsedColumnArcRetainsIntegralWitnessAndClosedFiber) {
+  const auto check = [](double height, double altitude) {
+    vm::InspectorInput input;
+    input.shape = Shape();
+    input.shape.height = height;
+    input.ensemble = Ensemble();
+    input.ensemble.height.center = height;
+    input.faces = { 3, 1, 6 };
+    input.law = { { 1, 0, 360 }, { 0, 0, 0 }, { 1, 0, 360 } };
+    input.sun = { std::cos(altitude * kPi / 180), 0, std::sin(altitude * kPi / 180) };
+    LUMICE_AnalyzeManifold manifold{};
+    ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &manifold), LUMICE_OK);
+    vm::CurveSet curves;
+    ASSERT_EQ(
+        vm::TracePhysicalClass(input.ensemble, input.shape, input.faces, 0, kN, input.sun.data(), manifold, curves),
+        LUMICE_OK);
+    int open_curve = -1, open_node = -1, closed_curve = -1, closed_node = -1;
+    double peak = 0;
+    const auto inspect = [&](int ci) {
+      const auto& curve = curves.curves[ci];
+      ASSERT_EQ(curve.kind, LUMICE_ANALYZE_COLLAPSED_2D);
+      vm::CurveDetails details;
+      ASSERT_EQ(vm::QueryCurveDetails(input, curves, ci, manifold, details), LUMICE_OK);
+      ASSERT_EQ(details.nodes.size(), curve.nodes.size());
+      for (int ni = 0; ni < static_cast<int>(details.nodes.size()); ++ni) {
+        if (!details.nodes[ni].collapsed) {
+          ADD_FAILURE() << "Missing native collapsed summary";
+          continue;
+        }
+        const auto& summary = *details.nodes[ni].collapsed;
+        EXPECT_TRUE(summary.available);
+        EXPECT_TRUE(std::isnan(summary.weighted_integral));
+        EXPECT_EQ(summary.integral > 0, summary.witness_open != 0);
+        const auto selected = vm::QueryNodeDetails(input, curves, ci, ni, manifold, &*details.nodes[ni].profile);
+        EXPECT_EQ(summary.integral > 0, selected.expansion && selected.expansion->ray.status == 0 &&
+                                            selected.expansion->ray.contact_count == 3)
+            << "curve=" << ci << " node=" << ni;
+        if (summary.integral == 0) {
+          EXPECT_FALSE(selected.expansion);
+        }
+        if (summary.integral > peak) {
+          peak = summary.integral;
+          open_curve = ci;
+          open_node = ni;
+        } else if (!summary.corridor_open) {
+          closed_curve = ci;
+          closed_node = ni;
+          EXPECT_DOUBLE_EQ(summary.integral, 0);
+        }
+      }
+    };
+    for (int ci = 0; ci < static_cast<int>(curves.curves.size()); ++ci) {
+      inspect(ci);
+    }
+    ASSERT_GT(peak, 0);
+    ASSERT_GE(closed_curve, 0);
+    vm::CollapsedSection section;
+    ASSERT_EQ(vm::QueryCollapsedSection(input, curves, open_curve, open_node, manifold, section), LUMICE_OK);
+    EXPECT_NEAR(section.summary.integral, peak, 1e-10 + 2e-6 * peak);
+    EXPECT_TRUE(section.curve.collapsed_fiber);
+    EXPECT_TRUE(vm::InspectorCurveSelectable(section.curve));
+    ASSERT_GE(section.witness, 0);
+    ASSERT_LT(static_cast<size_t>(section.witness), section.throughput.size());
+    ASSERT_EQ(section.profile.nodes.size(), section.throughput.size());
+    ASSERT_TRUE(section.profile.nodes[section.witness].profile);
+    const auto& optics = section.profile.nodes[section.witness].profile->main;
+    EXPECT_GT(optics.area, 0);
+    EXPECT_NEAR(section.throughput[section.witness], optics.area * optics.transmission, 1e-12);
+    EXPECT_GT(section.throughput[section.witness], section.summary.average);
+    ASSERT_EQ(vm::QueryCollapsedSection(input, curves, closed_curve, closed_node, manifold, section), LUMICE_OK);
+    EXPECT_FALSE(section.summary.witness_open);
+    EXPECT_DOUBLE_EQ(section.summary.integral, 0);
+    // The native index may retain a fallback orientation; witness_open, not its index, owns openness.
+    if (section.witness >= 0) {
+      EXPECT_DOUBLE_EQ(section.throughput.at(section.witness), 0);
+    }
+    EXPECT_TRUE(std::none_of(section.throughput.begin(), section.throughput.end(), [](double x) { return x > 0; }));
+  };
+  check(1, 20);
+  check(0.25, 30);
+}
+
 TEST(AnalyzeViewModel, InspectorKeepsIncompleteFiberBranchesDiagnosticOnly) {
   vm::Curve curve;
   EXPECT_FALSE(vm::InspectorCurveSelectable(curve));

@@ -91,6 +91,20 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
     Readout("pose", "Euler pose [rad]",
             Number(node.param[0]) + ", " + Number(node.param[1]) + ", " + Number(node.param[2]));
   }
+  if (const auto* section = CurrentCollapsed(frame)) {
+    const auto& summary = section->summary;
+    Readout("fiber_integral", "Fiber-integrated <AT>", Number(summary.integral));
+    Readout("fiber_density", "Measure-weighted arc density", Number(summary.line_density));
+    ImGui::TextWrapped("%s (%d open lobes on fiber)%s",
+                       selected && selected->collapsed_fiber ? "Selected fiber crystal" :
+                       summary.is_plateau                    ? "Full-circle plateau witness" :
+                       summary.witness_open                  ? "Dominant witness" :
+                                                               "Whole fiber closed / no witness ray",
+                       summary.open_lobe_count, summary.budget_truncated ? " / incomplete numerical evidence" : "");
+    ImGui::TextWrapped(
+        "Inspect Fiber reveals the full Q^2 roll cross-section. A, T, AT and per-face optics below describe one "
+        "crystal, not the integral.");
+  }
   ImGui::Separator();
   ImGui::TextUnformatted("Selected optical summary");
   if (current) {
@@ -98,6 +112,12 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
       const auto& profile = *details.profile;
       Readout("rho", "log10 rho", Number(profile.log_rho.value / std::log(10.0)));
       Optics(profile.main, faces, "main");
+      if (CurrentCollapsed(frame)) {
+        Readout("single_at", "Single crystal AT",
+                profile.main.valid && profile.main.area_status == 0 ?
+                    Number(profile.main.area * profile.main.transmission) :
+                    "unavailable");
+      }
       if (!profile.wavelengths.empty() && comp::DrawDisclosure("comparison_optics", "Comparison-index optics")) {
         for (size_t i = 0; i < profile.wavelengths.size(); ++i) {
           Optics(profile.wavelengths[i], faces, std::to_string(i).c_str());

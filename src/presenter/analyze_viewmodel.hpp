@@ -43,6 +43,7 @@ struct Curve {
   std::vector<CurveEvent> events;
   LUMICE_AnalyzeCoverage coverage{};
   std::optional<LUMICE_AnalyzeFiberBranch> fiber_branch;
+  bool collapsed_fiber = false;  // Owned Q^2 samples, not an SO(3) discovery branch.
 };
 // Shared only within the presenter. Construct with TakeResult on a fresh owning
 // slot, never on a copied C handle alias.
