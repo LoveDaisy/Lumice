@@ -165,6 +165,29 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   Exact events remain marked. Hover shows a dashed preview and exact nearest-node
   factors without editing selection; click/drag locks the nearest native node and
   updates the shared sky cursor and 3D ray. There is no separate cursor slider.
+- **Collapsed Arc** is a base-space curve, not a chosen crystal section. Its
+  default linear profile is the whole-fiber integral `<AT> = integral A*T J df`
+  (not the mean); a completely closed fiber reaches zero. **Weighted density**
+  switches to `integral rho*A*T J df / |dx/dt|` on the same linear axis, computed
+  once per curve on the worker and cached. Undefined density or speed stays
+  unavailable. These use the raw free-coordinate density measure described in
+  [collapsed fibration](../analytic/collapsed-fibration.md), not an invented Haar
+  normalization. Existing Family, Caustic and full SO(3) factor plots remain log10.
+  Tooltip and Text Information distinguish these integrals/open-lobe counts from
+  the dominant witness's single-crystal A, T, AT and per-interface optics.
+  Positive completed integrals have a recovered dominant open witness ray;
+  closed fibers retain an orientation but clear the ray. Multiple open lobes and
+  full-circle plateaus are labeled, not represented as unique isolated poses.
+  The u-Sphere shows the selected base node's one-dimensional `u(t0,f)` trajectory:
+  bright/thick open intervals, dim/thin closed intervals, and the witness dot.
+  Pending sections never reuse the previous base node's fiber.
+  **Inspect Fiber** enters **Family fiber (Q^2)** at its native witness sample,
+  plotting single-crystal AT against the fiber angle in radians. Scrubbing holds
+  the sky target while moving the crystal and u-dot through the full cross-section.
+  Its coordinate title follows that Q² cursor, never a retained SO(3) query's target.
+  The explicit domain selector switches to **Full SO(3) Fiber**, retaining the
+  independent full-dimensional discovery behavior. **Back to Arc** restores the
+  exact saved base branch/node, including while a domain query is pending.
 - **Text Information** owns no physics. It shows literal decomposition, current-node
   per-face optics, blur and dispersion. Terrain Claims and Diagnostics start closed;
   the terrain query is explicitly requested inside its section. Numerical flags,

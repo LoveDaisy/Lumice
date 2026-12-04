@@ -508,6 +508,15 @@ TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
   LUMICE_AnalyzeCurve curve{};
   ASSERT_EQ(LUMICE_AnalyzeGetCurve(t, 0, &curve), LUMICE_OK);
   const int base = curve.node_count / 2;
+  LUMICE_AnalyzeCollapsedSummary stored{};
+  stored.integral = 123;
+  EXPECT_EQ(LUMICE_AnalyzeGetCurveCollapsedSummary(t, 0, -1, &stored), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_DOUBLE_EQ(stored.integral, 0);
+  EXPECT_EQ(LUMICE_AnalyzeGetCurveCollapsedSummary(nullptr, 0, base, &stored), LUMICE_ERR_NULL_ARG);
+  ASSERT_EQ(LUMICE_AnalyzeGetCurveCollapsedSummary(t, 0, base, &stored), LUMICE_OK);
+  EXPECT_TRUE(stored.available);
+  EXPECT_EQ(stored.integral > 0, static_cast<bool>(stored.witness_open));
+  EXPECT_TRUE(std::isnan(stored.line_density));
   auto fiber = [&](int node, const LUMICE_AnalyzeControl* stop) {
     return LUMICE_AnalyzeEvaluateCollapsedFiberControlled(path.get(), t, 0, node, density.get(), &m, sun.data(),
                                                           wavelengths, 2, stop, &r);

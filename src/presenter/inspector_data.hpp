@@ -52,6 +52,7 @@ struct NodeDetails {
   std::optional<LUMICE_AnalyzePoseCovariance> covariance;
   std::optional<LUMICE_AnalyzeBlur> raw_blur;
   std::optional<BlurSummary> blur;
+  std::optional<LUMICE_AnalyzeCollapsedSummary> collapsed;
   std::vector<ChromaticData> chromatic;
 };
 struct CurveDetails {
@@ -59,8 +60,23 @@ struct CurveDetails {
   std::vector<std::string> notes;
   std::optional<LUMICE_AnalyzeDecomposition> decomposition;
   LUMICE_AnalyzeCoverage coverage{};
+  bool collapsed_density_complete = false;
   std::vector<NodeDetails> nodes;  // original source indices; no display resampling
 };
+
+LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const CurveSet& curves, int curve,
+                                           const LUMICE_AnalyzeManifold& manifold, CurveDetails& out,
+                                           QueryTicket* ticket);
+struct CollapsedSection {
+  Curve curve;
+  CurveDetails profile;
+  LUMICE_AnalyzeCollapsedSummary summary{};
+  int witness = -1;
+  std::vector<double> throughput;
+};
+LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveSet& curves, int curve, int node,
+                                       const LUMICE_AnalyzeManifold& manifold, CollapsedSection& out,
+                                       QueryTicket* ticket = nullptr);
 
 using SpherePoint = std::array<double, 3>;
 struct SphereBoundaryPiece {

@@ -440,6 +440,10 @@ typedef struct LUMICE_AnalyzeCollapsedSummary_ {
   double integral, average, weighted_integral, line_density;
   unsigned int density_flags;
 } LUMICE_AnalyzeCollapsedSummary;
+// Reads the already-computed unweighted trace summary without evaluating the fiber again.
+// Density-weighted values are unavailable here; EvaluateCollapsedFiber supplies them on demand.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetCurveCollapsedSummary(const LUMICE_AnalyzeResult* curves, int curve_index,
+                                                                   int node_index, LUMICE_AnalyzeCollapsedSummary* out);
 typedef struct LUMICE_AnalyzeCollapsedFiber_ {
   LUMICE_AnalyzeCollapsedSummary main;
   const LUMICE_AnalyzeCollapsedSummary* wavelengths;

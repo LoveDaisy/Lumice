@@ -129,6 +129,15 @@ inline const presenter::Curve* SelectedCurve(const InspectorFrame& frame) {
              &curves[selection->curve] :
              nullptr;
 }
+inline const presenter::CollapsedSection* CurrentCollapsed(const InspectorFrame& frame) {
+  const auto selection = frame.model.Selection().arc;
+  const auto origin = frame.data.collapsed_origin;
+  const auto* curve = SelectedCurve(frame);
+  return frame.data.collapsed && selection && origin && curve &&
+                 (curve->collapsed_fiber || (selection->curve == origin->curve && selection->node == origin->node)) ?
+             frame.data.collapsed.get() :
+             nullptr;
+}
 inline void Readout(const char* key, const char* heading, const std::string& value) {
   const comp::Column columns[]{ { "quantity", "Quantity" }, { "value", "Value" } };
   comp::DrawRecords(key, { columns, 2 }, { false }, [&](comp::RowCells& rows) {

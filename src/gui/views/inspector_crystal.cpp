@@ -255,7 +255,10 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
                            ", area status=" + std::to_string(ray.area.status) + ". No approximate ray drawn.");
     }
   } else {
-    CanvasText(rect, "Evaluating selected-node expansion; no previous node's ray is shown.");
+    CanvasText(rect,
+               CurrentDetails(frame) && frame.data.selected.profile && frame.data.selected.profile->main.area <= 0 ?
+                   "Closed corridor: orientation only / no ray." :
+                   "Evaluating selected-node expansion; no previous node's ray is shown.");
   }
   DrawFrameCompass(rect, view, world_frame);
   ink->PopClipRect();
