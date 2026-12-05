@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796487858277,
+  "lastUpdate": 1796487860015,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "0dc0fc9d40c4357238282b96410646dbeab7def7",
-          "message": "Merge pull request #576 from LoveDaisy/feat/toolbar-adaptive-labels\n\nfeat(gui): adapt toolbar labels consistently to available width",
-          "timestamp": "2026-11-07T09:27:47+08:00",
-          "tree_id": "e7f3582dec340d9a9f0787308d3de5d68c9f2051",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/0dc0fc9d40c4357238282b96410646dbeab7def7"
-        },
-        "date": 1794015117392,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 95.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "b3c067009d90d6d135d8cc1147f1ff371ecac4dd",
           "message": "Merge pull request #577 from LoveDaisy/feat/raypath-view-camera-unify-design\n\ndocs(gui): define shared camera and explicit map refinement contract",
           "timestamp": "2026-11-07T10:32:16+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "163b58e2b070afd0ae264b8e1df443b1beb5524c",
+          "message": "Merge pull request #722 from LoveDaisy/goal/add-3d-so-3-fiber-corridor-splitting-and-geodesi\n\nfeat(analytic): refine SO(3) sky-fiber profiles and physical cutoffs",
+          "timestamp": "2026-12-06T00:17:14+08:00",
+          "tree_id": "7df4cc5318c954aea95f84d5c8ca2628aa764311",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/163b58e2b070afd0ae264b8e1df443b1beb5524c"
+        },
+        "date": 1796487859632,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.5,
             "unit": "%"
           }
         ]
