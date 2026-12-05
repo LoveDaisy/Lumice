@@ -3173,6 +3173,10 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
             double j = 0, j_reg = 0, snell = 0;
             EXPECT_TRUE(IndependentSignedJacobian2D(f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold,
                                                     b.param, &j, nullptr, nullptr, nullptr, &j_reg, &snell));
+            EXPECT_GE(
+                caustic_detail::DeltaAxis(b.param[0], a.param[0], manifold.axes[0]) * (a.tangent[0] + b.tangent[0]) +
+                    caustic_detail::DeltaAxis(b.param[2], a.param[2], manifold.axes[2]) * (a.tangent[2] + b.tangent[2]),
+                -1e-9);
             EXPECT_LE(std::fabs(j_reg), 1e-12);
             if (snell >= 1e-2) {
               EXPECT_LE(std::fabs(j), 1e-11);

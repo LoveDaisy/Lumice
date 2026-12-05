@@ -1365,10 +1365,10 @@ PoseCurve StitchCausticCurve(const Context2D& ctx, const HalfBranch2D& forward, 
 void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const DiscoveryStop* stop, PoseCurve* curve) {
   const auto& ax0 = ctx.manifold.axes[ctx.ax0];
   const auto& ax1 = ctx.manifold.axes[ctx.ax1];
-  auto node_from = [&](const Eval2DJet2& e, double s, const PoseCurveNode* left) {
+  auto node_from = [&](const Eval2DJet2& e, double s, const PoseCurveNode& anchor) {
     double tau[2]{};
     TangentFromGrad(e.grad_j_reg, e.grad_reg_norm, 1, tau);
-    if (left && tau[0] * left->tangent[ctx.ax0] + tau[1] * left->tangent[ctx.ax1] < 0) {
+    if (tau[0] * anchor.tangent[ctx.ax0] + tau[1] * anchor.tangent[ctx.ax1] < 0) {
       tau[0] = -tau[0];
       tau[1] = -tau[1];
     }
@@ -1393,13 +1393,15 @@ void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const Discover
     if (!(u > 0 && u < 1)) {
       return std::nullopt;
     }
-    return node_from(projected.eval, a.arclength + u * (b.arclength - a.arclength), &a);
+    return node_from(projected.eval, a.arclength + u * (b.arclength - a.arclength), a);
   };
   cb.event_node = [&](const CurveEvent& event) -> std::optional<PoseCurveNode> {
     const double q[2] = { event.param[ctx.ax0], event.param[ctx.ax1] };
     const auto e = Evaluate2DJet2(ctx, q, nullptr, false);
+    const auto anchor = std::lower_bound(curve->nodes.begin(), curve->nodes.end(), event.arclength,
+                                         [](const PoseCurveNode& n, double s) { return n.arclength < s; });
     return e.valid && e.grad_reg_norm >= ctx.params.grad_tol ?
-               std::optional<PoseCurveNode>(node_from(e, event.arclength, nullptr)) :
+               std::optional<PoseCurveNode>(node_from(e, event.arclength, *anchor)) :
                std::nullopt;
   };
   cb.quantities = [&](const PoseCurveNode& node) {
