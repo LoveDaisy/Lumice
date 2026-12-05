@@ -124,7 +124,9 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const char* help[]{ "Orientation density",
                       "Path aperture",
                       "Path transmission",
-                      caustic ? "Fold concentration 1/(sigma1 * sqrt(|beta|))" : "Inverse normal Jacobian",
+                      caustic ? "Fold concentration 1/(sigma1 * sqrt(|beta|))" :
+                      index >= 0 && curves[index].kind == LUMICE_ANALYZE_FAMILY_1D ? "Inverse speed 1/sigma1" :
+                                                                                     "Inverse normal Jacobian 1/J",
                       "Total contribution (product of available factors)",
                       "Independent right axis: T_B/T_R" };
   std::vector<comp::Command> factors;
@@ -162,17 +164,18 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     if (fiber && index < 0) {
       message = !sky                  ? "Select an arc or click a sky point to query a Fiber." :
                 !frame.data.fiber_sky ? (frame.busy ? "Querying Fiber..." : "Fiber query stopped / unavailable.") :
-                frame.data.point.traces.curves.empty() ? "No Fiber branch found in finite search." :
-                                                         "No selectable Fiber branch. See Diagnostics.";
-      if (sky && frame.data.fiber_sky && frame.data.point.traces.curves.empty()) {
-        message.clear();
+                indices.empty()       ? "No Fiber branch found in finite search." :
+                                        "No selectable Fiber branch. See Diagnostics.";
+      if (sky && frame.data.fiber_sky) {
+        std::string reachability;
         for (const auto& member : frame.data.point.traces.members) {
           if (member.faces == ActiveMemberFaces(frame) && member.fiber_info) {
-            message += (message.empty() ? "" : "\n") + presenter::FiberReachabilityMessage(*member.fiber_info);
+            reachability +=
+                (reachability.empty() ? "" : "\n") + presenter::FiberReachabilityMessage(*member.fiber_info);
           }
         }
-        if (message.empty()) {
-          message = "No Fiber branch found in finite search.";
+        if (!reachability.empty()) {
+          message = std::move(reachability);
         }
       }
     } else if (index < 0) {
@@ -400,8 +403,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
       const double target = x_min + (hover->x - plot.min.x) / Width(plot) * (x_max - x_min);
       std::string tooltip = std::string(coordinate) + ": " + Number(target) + "\nNative #" + std::to_string(node) +
                             " at " + Number(curve.nodes[node].arclength, " rad");
-      for (int s = 0; s < 5; ++s) {
-        if (enabled(s)) {
+      for (int s : slots) {
+        if (s < 5 && enabled(s)) {
           const double log = samples[node].log_values[s];
           tooltip +=
               "\n" + std::string(names[s]) + " = " + Number(std::pow(10.0, log)) + " (log10 " + Number(log) + ")";
@@ -418,8 +421,11 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
             "\nT_B/T_R = " + Number(red == 0 && blue > 0 ? std::numeric_limits<double>::infinity() : blue / red) +
             " (right axis; zero endpoint clamped, 0/0 unavailable)";
       }
-      comp::DrawValueTooltip(event_tooltip.empty() ? tooltip + "\nSingle-pose A/T; not a fiber-integrated cutoff." :
-                                                     event_tooltip);
+      const char* provenance =
+          collapsed && !family_fiber ?
+              "\nWhole-fiber averages/effective transmission and optional weighted density; not single-pose A/T." :
+              "\nSingle-pose A/T; not a fiber-integrated cutoff.";
+      comp::DrawValueTooltip(event_tooltip.empty() ? tooltip + provenance : event_tooltip);
     }
   }
   ReserveCanvas(rect);

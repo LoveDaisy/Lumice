@@ -20,7 +20,7 @@ InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data
   const bool collapsed_arc = curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber;
   auto& v = out.log_values;
   if (collapsed_arc) {
-    if (detail.collapsed && detail.collapsed->available) {
+    if (detail.collapsed && detail.collapsed->available && !detail.collapsed->budget_truncated) {
       const auto& c = *detail.collapsed;
       v[1] = log(c.area_average);
       v[2] = log(c.effective_transmission);
