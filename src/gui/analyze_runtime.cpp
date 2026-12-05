@@ -267,6 +267,21 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
   opened_ = true;
   Activate();  // retain the old future; Poll drains it before starting the latest intent
 }
+void AnalyzeRuntime::SetInspectorOpen(bool open) {
+  inspector_open_ = open;
+  // Closing defers new sphere work; an already-started independent result may finish and be cached.
+  if (!worker_.valid()) {
+    Start();
+  }
+}
+bool AnalyzeRuntime::MainViewBusy() const {
+  const auto relevant = [](Work work) {
+    return work == Work::kTrace || work == Work::kSelection || work == Work::kFiber || work == Work::kFamilyFiber ||
+           work == Work::kBandSum;
+  };
+  return !cancelled_ &&
+         ((pending_ && relevant(*pending_)) || (worker_.valid() && worker_epoch_ == epoch_ && relevant(active_work_)));
+}
 void AnalyzeRuntime::SetBandSumEnabled(bool enabled) {
   band_sum_enabled_ = enabled;
   if (enabled && opened_ && !cancelled_ && !snapshot_->raster.requested) {
@@ -391,8 +406,9 @@ void AnalyzeRuntime::Start() {
   if (pending_ == Work::kTrace) {
     work = Work::kTrace;
     pending_.reset();
-  } else if (ready_ && (!snapshot_->sphere || (display_.rgb_transmission && !snapshot_->sphere->spectral_requested &&
-                                               snapshot_->sphere->error == LUMICE_OK))) {
+  } else if (ready_ && inspector_open_ &&
+             (!snapshot_->sphere || (display_.rgb_transmission && !snapshot_->sphere->spectral_requested &&
+                                     snapshot_->sphere->error == LUMICE_OK))) {
     work = Work::kSphere;
   } else if (ready_ && band_sum_enabled_ && !band_complete_) {
     work = Work::kBandSum;

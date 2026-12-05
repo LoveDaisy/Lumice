@@ -187,6 +187,10 @@ std::shared_ptr<const pres::AnalysisListPayload> Payload(std::vector<LUMICE_Rayp
 
 bool InstallPayload(const std::shared_ptr<const pres::AnalysisListPayload>& payload) {
   auto& state = gui::g_state;
+  // A completed full-sky fixture has an explicit discovery scope, independent of the UI default.
+  if (payload->info.roi_mode == LUMICE_RAYPATH_ROI_FULL_SKY) {
+    state.analysis.list.SetRegion(pres::AnalysisRegion::kWholeSky);
+  }
   gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest());
   if (!gui::AdoptAnalysisSnapshot(state, payload)) {
     return false;
@@ -383,6 +387,18 @@ bool LayoutFits(ImGuiTestContext* ctx) {
          picture->Size.x >= gui::UiPx(239) && list->Size.x >= gui::UiPx(269);
 }
 
+bool CaretVisible(ImGuiTestContext* ctx, const char* ref) {
+  const auto item = ctx->ItemInfo(ref);
+  const float font = ImGui::GetFontSize();
+  const ImRect glyph(ImVec2(item.RectFull.Max.x - ImGui::GetStyle().FramePadding.x - font,
+                            item.RectFull.Min.y + ImGui::GetStyle().FramePadding.y),
+                     ImVec2(item.RectFull.Max.x - ImGui::GetStyle().FramePadding.x,
+                            item.RectFull.Max.y - ImGui::GetStyle().FramePadding.y));
+  const auto uv = ImGui::GetFontTexUvWhitePixel();
+  return std::count_if(item.Window->DrawList->VtxBuffer.begin(), item.Window->DrawList->VtxBuffer.end(),
+                       [&](const auto& v) { return glyph.Contains(v.pos) && v.uv.x == uv.x && v.uv.y == uv.y; }) >= 3;
+}
+
 bool FinishedAnalysis() {
   LUMICE_SimLifecycleResult lifecycle{};
   LUMICE_DrainResult drain{};
@@ -431,6 +447,144 @@ bool SameRowsAsFrame(std::uint8_t symmetry) {
 }  // namespace
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "point_default_dropdown_first_frame_and_clear_busy_path");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup;
+      IM_CHECK(StartServer(ctx));
+      const auto& parameters = gui::g_state.analysis.list.Parameters();
+      IM_CHECK(parameters.region == pres::AnalysisRegion::kPoint);
+      IM_CHECK(parameters.cone_center_valid && Enabled(ctx, kRun));
+      IM_CHECK(std::abs(std::hypot(parameters.cone_center[0],
+                                   std::hypot(parameters.cone_center[1], parameters.cone_center[2])) -
+                        1) < 1e-5);
+      IM_CHECK(CaretVisible(ctx, kOptions) && CaretVisible(ctx, kLayers));
+      std::vector<ImVec2> sizes, positions;
+      g_frame_observer.before_swap = [&] {
+        for (auto* window : ImGui::GetCurrentContext()->Windows) {
+          if (window->Active && !window->Hidden && (window->Flags & ImGuiWindowFlags_Popup)) {
+            sizes.push_back(window->Size);
+            positions.push_back(window->Pos);
+          }
+        }
+      };
+      const auto trigger = ctx->ItemInfo(kOptions).RectFull;
+      OpenOptions(ctx);
+      ctx->Yield(4);
+      g_frame_observer = {};
+      IM_CHECK(sizes.size() >= 2);
+      IM_CHECK(std::abs(sizes.front().y - sizes.back().y) <= 2);
+      IM_CHECK(std::abs(sizes.front().x - sizes.back().x) <= 2);
+      IM_CHECK(std::abs(positions.front().x - trigger.Min.x) <= 1);
+      IM_CHECK(std::abs(positions.front().y - trigger.Max.y) <= 1);
+      IM_CHECK(sizes.front().y < gui::UiPx(250));
+      IM_CHECK(FullyVisible(ctx, "**/##Radius_input"));
+      ClosePopup(ctx);
+      SeedMappedScene();
+      gui::g_state.crystals[1].zenith.std = 0.1f;
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
+      g_probe.upload_picture = true;
+      ctx->Yield(3);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(!runtime.Snapshot().sphere);
+      ctx->SetRef("//##AnalyzePanorama");
+      const auto canvas = ctx->ItemInfo("mc_picture").RectFull;
+      const auto mouse = ImVec2(canvas.Min.x + gui::UiPx(45), canvas.Min.y + gui::UiPx(45));
+      ctx->MouseMoveToPos(mouse);
+      bool cursor_busy = false, corner_busy = false;
+      g_frame_observer.before_swap = [&] {
+        if (runtime.MainViewBusy()) {
+          const auto* ink = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+          const ImRect cursor_rect(ImVec2(mouse.x + gui::UiPx(12), mouse.y + gui::UiPx(12)),
+                                   ImVec2(mouse.x + gui::UiPx(28), mouse.y + gui::UiPx(28)));
+          cursor_busy |= std::any_of(ink->VtxBuffer.begin(), ink->VtxBuffer.end(),
+                                     [&](const auto& v) { return cursor_rect.Contains(v.pos); });
+          const auto* host = ActiveWindow("##AnalyzePanorama");
+          const ImRect pill(ImVec2(canvas.Max.x - gui::UiPx(140), canvas.Min.y + gui::UiPx(5)),
+                            ImVec2(canvas.Max.x - gui::UiPx(5), canvas.Min.y + gui::UiPx(35)));
+          corner_busy |= std::any_of(host->DrawList->VtxBuffer.begin(), host->DrawList->VtxBuffer.end(),
+                                     [&](const auto& v) { return pill.Contains(v.pos); });
+        }
+      };
+      runtime.SetBandSumEnabled(true);
+      IM_CHECK(WaitFor(ctx, [&] { return cursor_busy && corner_busy; }));
+      g_frame_observer = {};
+      ctx->SetRef(kList);
+      ctx->ItemClick("analysis_actions/clear/###command");
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.analysis.list.Selection());
+      IM_CHECK(!gui::AnalysisPathPreviewActive());
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
+      IM_CHECK(runtime.Cancelled() && !runtime.MainViewBusy());
+      IM_CHECK(!gui::g_state.analysis.inspector_open);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(!runtime.Snapshot().sphere);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      ctx->ItemClick(kInspect);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(runtime.Snapshot().sphere);
+      ctx->SetRef(kList);
+      ctx->ItemClick("analysis_actions/clear/###command");
+      ctx->Yield(2);
+      IM_CHECK(!ActiveWindow("Path Inspector"));
+    };
+  }
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "column_point_image_hover_explains_rank_two_singularity");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup;
+      SeedMappedScene();
+      auto& crystal = gui::g_state.crystals[1];
+      crystal.height = 1;
+      crystal.zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
+      crystal.axis_preset = gui::AxisPreset::kColumn;
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5-1-7", 100, 0, 0, { 3, 5, 1, 7 }) })));
+      g_probe.upload_picture = true;
+      gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
+      ctx->Yield(3);
+      ctx->ItemClick(RowRef("C0:3-5-1-7").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK_EQ(runtime.Model().Curves().dimension, 2);
+      IM_CHECK(!runtime.Model().Curves().curves.empty());
+      ToggleCanvasLayer(ctx, "dispersion");
+      const auto canvas = ctx->ItemInfo("//##AnalyzePanorama/mc_picture").RectFull;
+      const auto& vp = gui::g_panorama_vp;
+      const auto view = gui::PreviewAnnotationView(gui::g_state, vp.vp_w, vp.vp_h);
+      std::optional<ImVec2> glyph;
+      for (const auto& curve : runtime.Model().Curves().curves) {
+        for (const auto& node : curve.nodes) {
+          const float direction[]{ -static_cast<float>(node.sky[0]), -static_cast<float>(node.sky[1]),
+                                   -static_cast<float>(node.sky[2]) };
+          float x = 0, y = 0;
+          int valid = 0;
+          LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
+          const ImVec2 point(canvas.Min.x + x / vp.dpi_scale_x, canvas.Min.y + y / vp.dpi_scale_y);
+          if (valid && canvas.Contains(point)) {
+            glyph = point;
+            break;
+          }
+        }
+        if (glyph) {
+          break;
+        }
+      }
+      IM_CHECK(glyph);
+      ctx->MouseMoveToPos(*glyph);
+      const auto text = RenderedText(ctx);
+      ctx->LogInfo("Point-image tooltip: %s", text.c_str());
+      IM_CHECK(text.find("3-5-1-7 /") != std::string::npos);
+      IM_CHECK(text.find("2D image (point-image singularity only; no 1D fold caustic)") != std::string::npos);
+    };
+  }
   {
     auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "spectral_column_events_link_profile_sky_and_sphere");
     test->GuiFunc = DrawFixture;
@@ -520,6 +674,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         ring_vertices += v.col == color && std::abs(radius - gui::UiPx(9)) < gui::UiPx(2);
       }
       IM_CHECK(ring_vertices > 8);
+      ctx->MouseMoveToPos(center);
+      const auto event_help = RenderedText(ctx);
+      IM_CHECK(event_help.find("TIR onset / Face F1") != std::string::npos);
+      IM_CHECK(event_help.find("n=1.307") != std::string::npos);
+      IM_CHECK(event_help.find("TIR -> Partial") != std::string::npos ||
+               event_help.find("Partial -> TIR") != std::string::npos);
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
       IM_CHECK(CaptureWorkspace(ctx, "spectral_column_exact_sky.png"));
       gui::g_state.analysis.inspector_open = true;
       ctx->Yield(3);
@@ -793,6 +954,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         }
       }
       IM_CHECK(arc);
+      ToggleCanvasLayer(ctx, "dispersion");
+      ctx->MouseMoveToPos(*arc);
+      IM_CHECK(RenderedText(ctx).find("3-5 /") != std::string::npos);
+      ToggleCanvasLayer(ctx, "dispersion");
       const auto before_pick = runtime.Revision();
       ctx->MouseMoveToPos(*arc);
       ctx->MouseClick(0);
@@ -986,6 +1151,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(help);
       IM_CHECK_EQ(help->WindowPadding.x, ImGui::GetStyle().WindowPadding.x);
       IM_CHECK_EQ(help->WindowPadding.y, ImGui::GetStyle().WindowPadding.y);
+      const auto gesture_help = RenderedText(ctx);
+      IM_CHECK(gesture_help.find("Drag to orbit; wheel to zoom.") != std::string::npos);
+      IM_CHECK(gesture_help.find("Drag the Point marker") != std::string::npos);
+      IM_CHECK(gesture_help.find("25% MC / 75%") == std::string::npos);
+      IM_CHECK(gesture_help.find("override it only") == std::string::npos);
       ctx->SetRef(kList);
       IM_CHECK(FullyVisible(ctx, kRun));
       IM_CHECK(FullyVisible(ctx, kPoint));

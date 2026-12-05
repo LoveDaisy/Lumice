@@ -338,8 +338,22 @@ CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes&
   return {};
 }
 
+void CanvasTooltip::Consider(ImVec2 cursor, ImVec2 a, ImVec2 b, const std::string& label, int rank, float radius) {
+  if (label.empty() || !Finite(a) || !Finite(b) || !Finite(cursor)) {
+    return;
+  }
+  const auto closest = (a.x == b.x && a.y == b.y) ? a : ImLineClosestPoint(a, b, cursor);
+  const float d = (closest.x - cursor.x) * (closest.x - cursor.x) + (closest.y - cursor.y) * (closest.y - cursor.y);
+  if (d <= radius * radius && (rank > priority || (rank == priority && d < distance))) {
+    text = label;
+    priority = rank;
+    distance = d;
+  }
+}
+
 std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events,
-                                    const CurveCursor& cursor, PickRequest pick, CurveInkStyle style) {
+                                    const CurveCursor& cursor, PickRequest pick, CurveInkStyle style,
+                                    CanvasTooltip* hover) {
   ImDrawList* ink = ImGui::GetWindowDrawList();
   ink->PushClipRect(clip.min, clip.max, true);
   // Include the window/child scissor, not just the host's nominal canvas, in hit geometry.
@@ -349,6 +363,11 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
   const float radius = UiPx(5.0f);
   float best = radius * radius;
   std::optional<NodeHit> hit;
+  auto hover_at = [&](ImVec2 a, ImVec2 b, const std::string& text, int rank) {
+    if (hover && pick.hovered && Contains(clip, pick.position)) {
+      hover->Consider(pick.position, a, b, text, rank, UiPx(rank ? 8 : 5));
+    }
+  };
   auto consider = [&](ImVec2 a, ImVec2 b, const std::optional<NodeHit>& source) {
     if (!pick.admitted || !source || !Contains(clip, pick.position)) {
       return;
@@ -369,11 +388,13 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
       if (run.point_image && Finite(node.position) && Contains(clip, node.position)) {
         ink->AddCircle(node.position, UiPx(selected ? 5.0f : 3.0f), selected ? accent : base, 0, UiPx(1.5f));
         consider(node.position, node.position, node.source);
+        hover_at(node.position, node.position, run.tooltip, 1);
       } else if (!run.point_image && i > 0) {
         ImVec2 a = run.nodes.data[i - 1].position, b = node.position;
         if (ClipLine(clip, a, b)) {
           ink->AddLine(a, b, selected ? accent : base, UiPx(selected ? 2.5f : 1.5f));
           consider(a, b, node.source);
+          hover_at(a, b, run.tooltip, 0);
         }
       }
       if (selected && Finite(node.position)) {
@@ -382,7 +403,8 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
     }
   }
   for (const EventMark& mark : events) {
-    if (Finite(mark.position)) {
+    if (Finite(mark.position) && Contains(clip, mark.position)) {
+      hover_at(mark.position, mark.position, mark.tooltip, mark.tooltip_priority);
       const float r = UiPx(mark.kind == EventKind::kDiamond ? 3.0f : 4.0f);
       const auto color = mark.color ? mark.color : base;
       if (mark.kind == EventKind::kCircle) {
@@ -556,12 +578,28 @@ std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<I
   return edit;
 }
 
+float PopupMenuButtonWidth(const char* caption) {
+  const auto& style = ImGui::GetStyle();
+  return ImGui::CalcTextSize(caption, nullptr, true).x + style.FramePadding.x * 2 + style.ItemInnerSpacing.x +
+         ImGui::GetFontSize();
+}
+
 void DrawPopupMenu(const char* id, const char* caption, const std::function<void()>& body, bool enabled,
-                   const char* disabled_reason, const char* notice) {
+                   const char* disabled_reason, const char* notice, float content_width) {
+  const auto& style = ImGui::GetStyle();
   ImGui::BeginDisabled(!enabled);
-  if (ImGui::Button(caption)) {
+  ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0.5f));
+  if (ImGui::Button(caption, ImVec2(PopupMenuButtonWidth(caption), 0))) {
     ImGui::OpenPopup(id);
   }
+  ImGui::PopStyleVar();
+  const auto trigger_min = ImGui::GetItemRectMin(), trigger_max = ImGui::GetItemRectMax();
+  const float center_x = trigger_max.x - style.FramePadding.x - ImGui::GetFontSize() / 2;
+  const float center_y = (trigger_min.y + trigger_max.y) / 2;
+  const ImVec2 caret[]{ { center_x - UiPx(4), center_y - UiPx(2) },
+                        { center_x, center_y + UiPx(2) },
+                        { center_x + UiPx(4), center_y - UiPx(2) } };
+  ImGui::GetWindowDrawList()->AddPolyline(caret, 3, ImGui::GetColorU32(ImGuiCol_Text), 0, UiPx(1.5f));
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
     const char* help = enabled ? notice : disabled_reason;
@@ -569,7 +607,20 @@ void DrawPopupMenu(const char* id, const char* caption, const std::function<void
       SetWrappedTooltip("%s", help);
     }
   }
+  const auto* viewport = ImGui::GetWindowViewport();
+  const float window_width =
+      std::min(std::max(UiPx(content_width), 1.0f) + style.WindowPadding.x * 2, viewport->WorkSize.x);
+  // Explicit content size makes stretch controls usable even during the popup's first sizing frame.
+  ImGui::SetNextWindowContentSize(ImVec2(std::max(1.0f, window_width - style.WindowPadding.x * 2), 0));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(window_width, 0), ImVec2(window_width, viewport->WorkSize.y));
+  ImGui::SetNextWindowPos(ImVec2(trigger_min.x, trigger_max.y));
   if (ImGui::BeginPopup(id)) {
+    const auto size = ImGui::GetWindowSize();
+    ImGui::SetWindowPos(
+        ImVec2(std::clamp(trigger_min.x, viewport->WorkPos.x,
+                          std::max(viewport->WorkPos.x, viewport->WorkPos.x + viewport->WorkSize.x - size.x)),
+               std::clamp(trigger_max.y, viewport->WorkPos.y,
+                          std::max(viewport->WorkPos.y, viewport->WorkPos.y + viewport->WorkSize.y - size.y))));
     if (enabled) {
       body();
     }

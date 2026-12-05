@@ -492,6 +492,8 @@ TEST(AnalyzeSession, ListRefreshReadsOneRealFrozenFrameAndDoesNotRepollItsGenera
                                                                          LUMICE_DestroyServer);
   ASSERT_TRUE(server);
   vm::AnalysisList list;
+  // The read-cursor contract uses full sky explicitly; the presenter now defaults to Point.
+  list.SetRegion(vm::AnalysisRegion::kWholeSky);
   list.SetBudget(0.001f, false);
   const auto request = list.BuildRequest();
   ASSERT_EQ(LUMICE_StartRaypathAnalysis(server.get(), scene.get(), &request), LUMICE_OK);

@@ -115,6 +115,8 @@ class AnalyzeRuntime {
 
   void Open(presenter::InspectorInput input, std::uint64_t generation = 0);
   void SetBandSumEnabled(bool enabled);
+  void SetInspectorOpen(bool open);
+  bool MainViewBusy() const;
   std::string BandSumStatus() const;
   void Reset();
   void Poll();
@@ -167,6 +169,7 @@ class AnalyzeRuntime {
   std::vector<int> worker_faces_;
   std::uint64_t revision_ = 0, generation_ = 0, epoch_ = 0, worker_epoch_ = 0;
   bool opened_ = false, cancelled_ = false, ready_ = false;
+  bool inspector_open_ = true;  // Standalone hosts are Inspectors; workspace supplies its window state.
   bool band_sum_enabled_ = false, band_complete_ = false, terrain_complete_ = false;
   std::string status_ = "No path. Open a literal path to inspect it.";
 };
