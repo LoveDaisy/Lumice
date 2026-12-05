@@ -96,6 +96,11 @@ void CandidatePose(const double incident_direction[3], const double target_direc
   const double ds = so3::Dot3(target_direction, sun);
   double e[3] = { target_direction[0] - ds * sun[0], target_direction[1] - ds * sun[1],
                   target_direction[2] - ds * sun[2] };
+  if (so3::Norm3(e) < 64 * std::numeric_limits<double>::epsilon()) {
+    double basis[2][3];
+    so3::TangentBasis(sun, basis);
+    so3::Copy3(basis[0], e);
+  }
   so3::Normalize3(e);
   double se[3];
   so3::Cross3(sun, e, se);
@@ -169,7 +174,10 @@ bool ByDeviationThenIndex(const BandEvent& a, const BandEvent& b) {
 }  // namespace
 
 std::vector<BandEvent> IceDiscovery::BuildBand(int sample_count, double delta, double half_width,
-                                               const DiscoveryStop* stop) {
+                                               const DiscoveryStop* stop, DiscoveryReachability* reach) {
+  DiscoveryReachability stats;
+  stats.target_deviation_rad = delta;
+  bool completed = true;
   std::vector<BandEvent> band;
   const double lo = delta - half_width;
   const double hi = delta + half_width;
@@ -181,6 +189,7 @@ std::vector<BandEvent> IceDiscovery::BuildBand(int sample_count, double delta, d
         stop->token->NotePoll(kPollBandLattice);
       }
       if (stop->Stopped()) {
+        completed = false;
         break;
       }
     }
@@ -189,14 +198,38 @@ std::vector<BandEvent> IceDiscovery::BuildBand(int sample_count, double delta, d
     if (!EvaluateLatticePoint(sample_count, i, &event, &transmission)) {
       continue;
     }
+    if (stats.optical_valid_count++ == 0) {
+      stats.optical_deviation_min_rad = stats.optical_deviation_max_rad = event.deviation;
+    } else {
+      stats.optical_deviation_min_rad = std::min(stats.optical_deviation_min_rad, event.deviation);
+      stats.optical_deviation_max_rad = std::max(stats.optical_deviation_max_rad, event.deviation);
+    }
     if (!(event.deviation >= lo && event.deviation <= hi)) {
       continue;
     }
-    // w = A T > 0.
-    if (!(transmission > 0.0) || EntryMeasureAt(event) <= 0.0) {
+    ++stats.optical_band_count;
+    if (EntryMeasureAt(event) <= 0.0) {
+      ++stats.closed_corridor_band_count;
+      continue;
+    }
+    if (!(transmission > 0.0)) {
+      ++stats.zero_transmission_band_count;
       continue;
     }
     band.push_back(event);
+  }
+  if (completed && !(stop && stop->Stopped())) {
+    stats.reach_status =
+        !band.empty()                  ? DiscoveryReachStatus::kBandHasCandidates :
+        stats.optical_valid_count == 0 ? DiscoveryReachStatus::kOpticalInfeasible :
+        delta < stats.optical_deviation_min_rad - half_width || delta > stats.optical_deviation_max_rad + half_width ?
+                                         DiscoveryReachStatus::kOutOfDeflectionRange :
+        stats.zero_transmission_band_count > 0 ? DiscoveryReachStatus::kZeroTransmissionInBand :
+        stats.closed_corridor_band_count > 0   ? DiscoveryReachStatus::kCorridorClosedInBand :
+                                                 DiscoveryReachStatus::kUnknown;
+  }
+  if (reach) {
+    *reach = stats;
   }
   std::sort(band.begin(), band.end(), ByDeviationThenIndex);
   return band;
@@ -281,10 +314,13 @@ DiscoveryOutput IceDiscovery::Discover(const double target_direction[3], int sam
                                        const double* extra_seeds, int extra_count, double cluster_radius,
                                        double distance_threshold, const ContinuationParams& params,
                                        const DiscoveryStop* stop) {
-  const std::vector<BandEvent> band =
-      BuildBand(sample_count, TargetDeviation(incident_, target_direction), band_half_width, stop);
-  return DiscoverOnBand(target_direction, band, extra_seeds, extra_count, cluster_radius, distance_threshold, params,
-                        stop);
+  DiscoveryReachability reach;
+  const auto band =
+      BuildBand(sample_count, TargetDeviation(incident_, target_direction), band_half_width, stop, &reach);
+  auto out = DiscoverOnBand(target_direction, band, extra_seeds, extra_count, cluster_radius, distance_threshold,
+                            params, stop);
+  static_cast<DiscoveryReachability&>(out) = reach;
+  return out;
 }
 
 }  // namespace lumice::analytic

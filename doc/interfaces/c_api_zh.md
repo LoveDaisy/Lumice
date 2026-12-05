@@ -45,7 +45,9 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 471        // ABI 版本，编码为 major*100 + minor（v4.71）
+#define LUMICE_API_VERSION 475        // ABI 版本，编码为 major*100 + minor（v4.75）
+// v4.75 为 collapsed 摘要追加面积/有效透射率，为 fiber 追加采样可达性诊断（布局破坏性变更）；
+// Family1D profile 现在提供一维弧长 Jacobian 1/sigma1。
 // v4.71 增加 GroupRaypathSkyMembers：按精确保留的正旋转对给定字面光路行分组。
 // v4.70 removes the retired lumice_raypath.h capability and its symbols (breaking).
 // v4.69 增加 AnalyzeBandSum / AnalyzeGetBandMap：确定性单光路全天亮度，区分钉死轴与取消，无伪栅格。

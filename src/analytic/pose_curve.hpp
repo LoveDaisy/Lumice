@@ -259,6 +259,9 @@ struct CollapsedFiberSummary {
   bool has_chart = false;
   double chart_param[3]{};  // transverse chart origin, not the witness pose
   double base_coordinate = 0;
+  double area_integral = 0.0;
+  double area_average = 0.0;
+  double effective_transmission = std::numeric_limits<double>::quiet_NaN();
 };
 
 struct PoseCurveNode {

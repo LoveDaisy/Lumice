@@ -501,6 +501,15 @@ TEST(IceDiscovery, CandidatePosesPutTheSunOnUAndTheOffsetInTheAzimuthOfTheTarget
   const double delta = TargetDeviation(kCanonicalIncident.data(), kPixel150.data());
   const std::vector<BandEvent> band = d.BuildBand(100000, delta, kDefaultBandHalfWidth);
   ASSERT_GT(band.size(), 10u);
+  for (double sign : { -1.0, 1.0 }) {
+    Vec pole;
+    for (int k = 0; k < 3; ++k) {
+      pole[k] = sign * kCanonicalIncident[k];
+    }
+    double rotation[9];
+    CandidatePose(kCanonicalIncident.data(), pole.data(), band.front(), rotation);
+    EXPECT_TRUE(ValidateRotation(rotation));
+  }
   for (const BandEvent& e : band) {
     double r[9];
     CandidatePose(kCanonicalIncident.data(), kPixel150.data(), e, r);
@@ -630,11 +639,23 @@ TEST(IceDiscovery, C21DarkPixelHasNoCandidateAndIsProcedurallyComplete) {
   const Scene scene(Prism(), { 3, 5 });
   const DiscoveryOutput out =
       scene.Discover({ -0.9936161962973833, -0.010323239346674772, 0.11234004266027031 }, kDefaultDiscoverySampleCount);
+  EXPECT_EQ(out.reach_status, DiscoveryReachStatus::kOutOfDeflectionRange);
+  EXPECT_GT(out.optical_valid_count, 0);
+  EXPECT_LT(out.target_deviation_rad, out.optical_deviation_min_rad);
+  EXPECT_EQ(out.optical_band_count, 0);
   EXPECT_EQ(out.pool_count, 0);
   EXPECT_EQ(out.raw_cluster_count, 0);
   EXPECT_EQ(out.admissible_count, 0);
   EXPECT_TRUE(out.components.empty());
   EXPECT_TRUE(out.Complete());
+  IceDiscovery discovery(scene.table, scene.polygons, scene.slots.data(), 2, kN, scene.incident.data());
+  StopToken token;
+  token.RequestCancel();
+  DiscoveryStop stop;
+  stop.token = &token;
+  DiscoveryReachability partial;
+  discovery.BuildBand(4096, 0, kDefaultBandHalfWidth, &stop, &partial);
+  EXPECT_EQ(partial.reach_status, DiscoveryReachStatus::kUnknown);
 }
 
 // C17 (LI test_path_1_3_at_60_deg_is_two_distinct_components, N = 1e5).
@@ -731,12 +752,17 @@ TEST(IceDiscovery, C19LowSymmetryPrismDiffersOnlyThroughTheEntryMeasure) {
 TEST(IceDiscovery, C19AnotherMemberIsLitAndAnUnlitMemberHasAnEmptyPool) {
   const Vec canonical_target = { -0.9875255807607193, -0.010382806499944452, 0.1571159593179154 };
   const DiscoveryOutput unlit = Scene(Prism(), { 3, 1, 2, 5 }).Discover(canonical_target, 100000);
+  EXPECT_EQ(unlit.reach_status, DiscoveryReachStatus::kCorridorClosedInBand);
+  EXPECT_GT(unlit.closed_corridor_band_count, 0);
+  EXPECT_EQ(unlit.optical_band_count, unlit.closed_corridor_band_count);
   EXPECT_EQ(unlit.pool_count, 0);
   EXPECT_TRUE(unlit.components.empty());
   EXPECT_TRUE(unlit.Complete());
   const Scene lit(Prism(), { 3, 7 });
   const DiscoveryOutput out = lit.Discover(canonical_target, kDefaultDiscoverySampleCount);
   EXPECT_GT(out.pool_count, 0);
+  EXPECT_EQ(out.reach_status, DiscoveryReachStatus::kBandHasCandidates);
+  EXPECT_EQ(out.optical_band_count, out.pool_count + out.closed_corridor_band_count + out.zero_transmission_band_count);
   ASSERT_GE(out.components.size(), 1u);
   for (const DiscoveredComponent& c : out.components) {
     EXPECT_GT(Length(c), 0.0);

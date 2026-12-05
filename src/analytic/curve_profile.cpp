@@ -217,6 +217,24 @@ ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node,
     }
     return out;
   }
+  if (kind == PoseCurveKind::kFamily1D) {
+    out.status = ProfileGeometryStatus::kUnavailable;
+    int axes[3];
+    manifold.FreeAxes(axes);
+    const auto& field = path.field();
+    const auto jet =
+        caustic_detail::Evaluate1DAtPose(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), sun,
+                                         node.param, axes[0], nullptr, false);
+    if (jet.valid) {
+      out.sigma1 = jet.sky_speed;
+      out.sigma2 = 0.0;
+      out.status = out.sigma1 > 0.0 ? ProfileGeometryStatus::kAvailable : ProfileGeometryStatus::kDegenerate;
+      if (out.sigma1 > 0.0) {
+        out.inverse_normal_jacobian = 1.0 / out.sigma1;
+      }
+    }
+    return out;
+  }
   if (kind != PoseCurveKind::kCaustic2D) {
     return out;
   }
@@ -557,6 +575,9 @@ ProfileFiberLink LinkProfileFiber(IceDiscovery& discovery, const PoseCurveNode& 
   out.output = discovery.Discover(target, options.sample_count, options.band_half_width, node.pose, 1,
                                   options.cluster_radius, options.dedup_distance, options.continuation, stop);
   out.stop_requested = stop && stop->Stopped();
+  if (out.hot_seed_admitted && !out.stop_requested) {
+    out.output.reach_status = DiscoveryReachStatus::kBandHasCandidates;
+  }
   if (out.hot_seed_admitted) {
     for (size_t i = 0; i < out.output.components.size(); ++i) {
       const auto& component = out.output.components[i];

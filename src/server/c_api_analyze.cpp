@@ -141,8 +141,9 @@ LUMICE_AnalyzeArea Wire(const a::EntryMeasure& x) {
   return { x.value, x.area_perp_internal, static_cast<int>(x.status) };
 }
 LUMICE_AnalyzeCollapsedSummary Wire(const a::CollapsedFiberSummary& x) {
-  return { x.available,   x.corridor_open, x.witness_open, x.is_plateau,        x.budget_truncated, x.open_lobe_count,
-           x.evaluations, x.integral,      x.average,      x.weighted_integral, x.line_density,     x.density_flags };
+  return { x.available,       x.corridor_open, x.witness_open,  x.is_plateau,   x.budget_truncated,
+           x.open_lobe_count, x.evaluations,   x.integral,      x.average,      x.weighted_integral,
+           x.line_density,    x.density_flags, x.area_integral, x.area_average, x.effective_transmission };
 }
 LUMICE_AnalyzeDensityValue Wire(const a::AxisDensityValue& x) {
   return { x.value, x.flags };
@@ -1314,7 +1315,15 @@ LUMICE_ErrorCode LUMICE_AnalyzeLinkFiberControlled(const LUMICE_AnalyzePath* pat
                  d.arc_backward_failed,
                  d.arc_backward_closed_anomaly,
                  d.incomplete_unnamed_event,
-                 d.incomplete_not_converged };
+                 d.incomplete_not_converged,
+                 d.optical_valid_count,
+                 d.optical_band_count,
+                 d.closed_corridor_band_count,
+                 d.zero_transmission_band_count,
+                 d.target_deviation_rad,
+                 d.optical_deviation_min_rad,
+                 d.optical_deviation_max_rad,
+                 static_cast<int>(d.reach_status) };
     r->trace.stop_requested = link.stop_requested;
     r->trace.coverage.budget_truncated = link.stop_requested;
     auto append = [&](const a::TraceResult& trace, int incomplete, int component, int backward, int cause) {

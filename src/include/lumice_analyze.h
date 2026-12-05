@@ -386,7 +386,9 @@ typedef struct LUMICE_AnalyzeGeometry_ {
   int status;  // 0 not applicable, 1 available, 2 invalid node, 3 unavailable, 4 not caustic, 5 degenerate
   double inverse_normal_jacobian, lateral_beta, fold_concentration, sigma1, sigma2;
   double kernel[2], sky_normal[3];
-  // Caustic coefficient uses free Euler dq measure, NOT Haar. Fiber uses fresh normal Jacobian.
+  // Caustic coefficient uses free Euler dq measure, NOT Haar.
+  // FAMILY_1D: dt/ds_sky = 1/sigma1 along the single free Euler coordinate (sigma2=0).
+  // SKY_FIBER: SO(3) coarea normal factor 1/J_perp. Stationary 1D speed leaves the factor NaN.
 } LUMICE_AnalyzeGeometry;
 typedef struct LUMICE_AnalyzeProfileNode_ {
   int context_valid;
@@ -439,6 +441,8 @@ typedef struct LUMICE_AnalyzeCollapsedSummary_ {
   int available, corridor_open, witness_open, is_plateau, budget_truncated, open_lobe_count, evaluations;
   double integral, average, weighted_integral, line_density;
   unsigned int density_flags;
+  // Integral of A J df, its whole-fiber mean <A>, and <AT>/<A> (NaN for zero area).
+  double area_integral, area_average, effective_transmission;
 } LUMICE_AnalyzeCollapsedSummary;
 // Reads the already-computed unweighted trace summary without evaluating the fiber again.
 // Density-weighted values are unavailable here; EvaluateCollapsedFiber supplies them on demand.
@@ -513,6 +517,11 @@ typedef struct LUMICE_AnalyzeFiberInfo_ {
   int component_count, incomplete_count, pool_count, extra_seed_count, raw_cluster_count, admissible_count;
   int dedup_merged, arc_stitched, arc_backward_failed, arc_backward_closed_anomaly;
   int incomplete_unnamed_event, incomplete_not_converged;
+  // Sampled evidence from the existing lattice; NOT continuous reachability guarantees.
+  int optical_valid_count, optical_band_count, closed_corridor_band_count, zero_transmission_band_count;
+  double target_deviation_rad, optical_deviation_min_rad, optical_deviation_max_rad;  // range NaN if no valid optics
+  int reach_status;  // 0 unknown (unfinished or no resolved refusal), 1 optical infeasible, 2 outside deflection range,
+                     // 3 corridor closed in band, 4 zero transmission in band, 5 band has candidates
 } LUMICE_AnalyzeFiberInfo;
 typedef struct LUMICE_AnalyzeFiberBranch_ {
   int incomplete, component_index, backward, status, reason, cause;

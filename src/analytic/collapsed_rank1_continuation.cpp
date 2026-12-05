@@ -556,7 +556,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   }
   knots.insert(knots.end(), walls.begin(), walls.end());
   std::sort(knots.begin(), knots.end());
-  double integral = 0, weighted = 0, error = 0, weighted_error = 0, fiber_length = 0;
+  double integral = 0, area_integral = 0, weighted = 0, error = 0, weighted_error = 0, fiber_length = 0;
   bool measuring = true;
   bool density_ok = density != nullptr;
   double peak_rho = 0;
@@ -575,7 +575,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     }
     // Open Gaussian rules exclude shared support endpoints, avoiding false nonconvergence at rho jumps.
     const double mid = 0.5 * (a + b), half = 0.5 * (b - a);
-    double coarse = 0, fine = 0, wc = 0, wf = 0, mc = 0, mf = 0;
+    double coarse = 0, fine = 0, af = 0, wc = 0, wf = 0, mc = 0, mf = 0;
     for (double x : { -0.5773502691896257645, 0.5773502691896257645 }) {
       const auto& v = at(mid + half * x);
       coarse += half * v.integrand;
@@ -591,6 +591,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     for (int i = 0; i < 4 && !CheckStop(stop); ++i) {
       const auto& v = at(mid + half * kX[i]);
       fine += half * kW[i] * v.integrand;
+      af += half * kW[i] * v.area * v.eval.fiber_measure;
       mf += half * kW[i] * v.eval.fiber_measure;
       out.summary.density_flags |= v.rho.flags;
       density_ok = density_ok && v.rho.flags == 0 && std::isfinite(v.rho.value);
@@ -609,6 +610,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         fiber_length += mf;
       }
       integral += fine;
+      area_integral += af;
       weighted += wf;
     }
   };
@@ -649,7 +651,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   // Keep discovery/density landmarks: one panel per lobe would lose narrow rho support.
   knots.insert(knots.end(), walls.begin(), walls.end());
   std::sort(knots.begin(), knots.end());
-  integral = weighted = error = weighted_error = 0;
+  integral = area_integral = weighted = error = weighted_error = 0;
   measuring = false;
   for (const auto& interval : out.intervals) {
     if (CheckStop(stop)) {
@@ -721,6 +723,10 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   out.summary.corridor_open = fiber_open;
   out.summary.witness_open = fiber_open && recoverable && out.witness.valid && at(chosen).area > 0;
   out.summary.integral = integral;
+  out.summary.area_integral = area_integral;
+  out.summary.area_average = fiber_length > 0 ? area_integral / fiber_length : std::numeric_limits<double>::quiet_NaN();
+  out.summary.effective_transmission =
+      area_integral > 0 ? integral / area_integral : std::numeric_limits<double>::quiet_NaN();
   out.summary.average = fiber_length > 0 ? integral / fiber_length : std::numeric_limits<double>::quiet_NaN();
   out.summary.open_lobe_count = lobes;
   double min_weight = best;

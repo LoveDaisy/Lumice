@@ -46,7 +46,9 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 471        // ABI version, encoded major*100 + minor (v4.71)
+#define LUMICE_API_VERSION 475        // ABI version, encoded major*100 + minor (v4.75)
+// v4.75 appends collapsed aperture/effective transmission and sampled fiber reachability (breaking);
+// Family1D profiles now expose the 1D arc Jacobian 1/sigma1.
 // v4.71 adds GroupRaypathSkyMembers: exact proper-rotation grouping of a supplied literal row.
 // v4.70 removes the retired lumice_raypath.h capability and its symbols (breaking).
 // v4.69 adds AnalyzeBandSum / AnalyzeGetBandMap: deterministic literal-path sky brightness,

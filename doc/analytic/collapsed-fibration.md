@@ -37,9 +37,17 @@ Fresnel product `T`, and `w = A T`, the summary reports
 ```
 I(t)       = integral w(t,f) J(t,f) df
 average(t) = I(t) / L(t)
+I_A(t)     = integral A(t,f) J(t,f) df
+<A>(t)     = I_A(t) / L(t)
+T_bar_A(t) = I(t) / I_A(t)  (NaN when I_A = 0)
 I_rho(t)   = integral rho(t,f) w(t,f) J(t,f) df
 lambda(t)  = I_rho(t) / |dx/dt|
 ```
+
+`area_integral`, `area_average` and `effective_transmission` report `I_A`, `<A>`
+and `T_bar_A`. They reuse the throughput quadrature's corridor evaluations;
+`average = area_average * effective_transmission` for positive area. This is an
+area-weighted Fresnel factor, not an unweighted mean of `T`.
 
 Thus on a non-axis graph, `lambda = integral rho w / |F_qb| df`: the
 coarea denominator is pointwise, never the speed at an arbitrarily chosen peak.
