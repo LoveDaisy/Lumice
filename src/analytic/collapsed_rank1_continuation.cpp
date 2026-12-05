@@ -39,9 +39,8 @@ using caustic_detail::Trace1DWithEvaluator;
 using caustic_detail::TraceHalfBranch2D;
 using caustic_detail::WrapAxis;
 
-// A transverse chart and its level fiber. Axis-aligned maps and Euler-pole spin
-// have exact affine charts. Other rank-one maps use the actual Jacobian to correct
-// the fiber to F(q)=F(base); no pinned-slice sky-distance suppression is used.
+// Axis-aligned maps and Euler-pole spin admit affine transverse/fiber charts.
+// Other rank-one maps correct F(q)=F(base) with the Jacobian, never pinned-slice sky-distance suppression.
 struct FiberChart {
   const Context2D& ctx;
   int base_axis;
@@ -87,8 +86,7 @@ struct FiberChart {
     const double* xf = base_axis == c.ax0 ? e.x2 : e.x1;
     coefficient = so3::Dot3(xb, xf) / std::max(so3::Dot3(xb, xb), 1e-30);
     affine = !pole;
-    // A null derivative at one seed is NOT global fiber invariance. Validate
-    // the affine kernel against an independent domain lattice, including edges.
+    // A null derivative at one seed is not global invariance: validate the affine kernel on a domain lattice.
     for (int i = 0; i < 9 && affine && !CheckStop(stop); ++i) {
       for (int j = 0; j < 9 && affine && !CheckStop(stop); ++j) {
         const double qij[2] = { GridCoord(i, 9, c.manifold.axes[c.ax0]), GridCoord(j, 9, c.manifold.axes[c.ax1]) };
@@ -102,8 +100,7 @@ struct FiberChart {
         for (int k = 0; k < 3; ++k) {
           residual[k] = f[k] - coefficient * b[k];
         }
-        // Propagate the existing derivative roundoff floor through f - coefficient*b;
-        // grazing Snell conditioning must not reject a numerically affine kernel.
+        // Propagate derivative roundoff through f-coefficient*b; grazing Snell conditioning amplifies it.
         affine = so3::Norm3(residual) <= 1e-10 * v.sigma1 + (1 + std::fabs(coefficient)) *
                                                                 NumericalZeroSigmaFloor(v.margin.min_effective_margin);
       }
@@ -169,8 +166,7 @@ struct FiberChart {
     } else if (affine) {
       p[base_axis] = WrapAxis(t - coefficient * f, ctx.manifold.axes[base_axis]);
     }
-    // Quotient subtraction can put an admitted endpoint one ULP outside its
-    // rectangle. Repair arithmetic roundoff only, never a genuine domain exit.
+    // Repair only ULP-sized quotient-subtraction overshoot at admitted endpoints, never genuine domain exits.
     for (int axis : { ctx.ax0, ctx.ax1 }) {
       const auto& a = ctx.manifold.axes[axis];
       const double roundoff = 16 * std::numeric_limits<double>::epsilon() *
@@ -710,8 +706,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       out.summary.budget_truncated = !recoverable;
     }
   }
-  // An isolated floating-point positive sample at a bisected cutoff has no
-  // positive-width open interval. Do not publish it as a finite-measure witness.
+  // An isolated positive cutoff sample has no positive-width interval and cannot be a finite-measure witness.
   const bool fiber_open = integral > 0 && !out.intervals.empty();
   out.witness = fiber_open ? at(chosen).eval : (fallback.valid ? fallback : best_optical);
   if (out.witness.valid) {
@@ -794,8 +789,14 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     return scan.witness;
   };
   auto probe = [&](double t, bool need_witness) {
-    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, !need_witness);
-    unresolved = unresolved || chart.unresolved || (need_witness && scan.summary.budget_truncated);
+    if (need_witness) {
+      const double saved = previous;
+      const auto e = evaluator(t, true);
+      previous = saved;
+      return e;
+    }
+    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, true);
+    unresolved = unresolved || chart.unresolved;
     scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
     return scan.witness;
   };
@@ -985,8 +986,7 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
       node.arclength = a.arclength + x * length;
       return node;
     };
-    // Scan fixed sections, not a discontinuously changing witness. The lattice is
-    // independent of endpoint representatives; retain those too for narrow reachable lobes.
+    // Fixed sections plus endpoint representatives retain narrow reachable lobes without witness-handoff jumps.
     std::vector<double> sections{ 0 };
     if (chart) {
       sections = { a.param[chart->fiber_axis], b.param[chart->fiber_axis] };
