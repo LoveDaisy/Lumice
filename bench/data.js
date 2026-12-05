@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796440926730,
+  "lastUpdate": 1796440928655,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "da8dbd629fdc05ea5ef7dc6ed218130409569f00",
-          "message": "Merge pull request #569 from LoveDaisy/feat/analyze-main-direct-gestures\n\nfix(gui): direct point gestures and shared main-view zoom",
-          "timestamp": "2026-11-06T20:51:42+08:00",
-          "tree_id": "1034a6db0ddbe12f966cb71f61d31b197e9a04f3",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/da8dbd629fdc05ea5ef7dc6ed218130409569f00"
-        },
-        "date": 1793969715774,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 82,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.3,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 96.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "cf9972947e96e67045d69b96f68799a1d2823ef7",
           "message": "Merge pull request #570 from LoveDaisy/fix/cancel-survey-observation-scope\n\nfix(test): observe survey cancellation without global idle",
           "timestamp": "2026-11-06T23:31:50+08:00",
@@ -13998,6 +13954,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Ubuntu x86_64",
             "value": 97.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "33d1e7cdb88998b130d7a4c22c087e4146b130cd",
+          "message": "Merge pull request #715 from LoveDaisy/goal/document-2d-non-caustic-bright-ribbons-in-doc-an\n\nDocument 2D non-caustic bright ribbons in doc/analytic",
+          "timestamp": "2026-12-05T11:13:08+08:00",
+          "tree_id": "bd9f9ece609a6c804a81a64fdae2c3db0c7b2d28",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/33d1e7cdb88998b130d7a4c22c087e4146b130cd"
+        },
+        "date": 1796440928315,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 103.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.8,
             "unit": "%"
           },
           {
