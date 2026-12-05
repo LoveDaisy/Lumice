@@ -1238,6 +1238,32 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         IM_CHECK(text.find("Whole-fiberaverages/effectivetransmission") != std::string::npos);
         IM_CHECK(text.find("notafiber-integratedcutoff") == std::string::npos);
       }
+      if (height == 1) {
+        IM_CHECK(runtime.Snapshot().sphere && !runtime.Snapshot().sphere->spectral_requested);
+        ctx->ItemClick("**/bottom_view/sky/###command");
+        ToggleProfileOverlay(ctx);
+        IM_CHECK(WaitInspector(ctx));
+        IM_CHECK(!runtime.Snapshot().profiles.at(ci).spectral_events.empty());
+        const auto event = runtime.Snapshot().profiles.at(ci).spectral_events.front();
+        const auto& curve = runtime.Model().Curves().curves[ci];
+        const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+        const float x = plot.Min.x + plot.GetWidth() * (event.node.arclength - curve.nodes.front().arclength) /
+                                         (curve.nodes.back().arclength - curve.nodes.front().arclength);
+        ctx->MouseMoveToPos(ImVec2(x, plot.Min.y + gui::UiPx(7 + 12 * (event.wavelength_index % 2))));
+        ctx->Yield(2);
+        IM_CHECK_EQ(runtime.Display().hovered_event, 0);
+        ctx->MouseClick(0);
+        IM_CHECK(WaitInspector(ctx));
+        ctx->ItemClick("**/bottom_view/sphere/###command");
+        IM_CHECK(WaitInspector(ctx));
+        ctx->Yield(2);
+        IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
+        IM_CHECK(runtime.Snapshot().sphere->spectral_requested);
+        IM_CHECK_EQ(runtime.Snapshot().sphere->wavelength_kinks.size(), 2u);
+        // The other wavelength has no highlighted dot: its colored ink must be TIR rays.
+        IM_CHECK(SphereInk(ctx, views::SpectralColor(1 - event.wavelength_index, 2)) > 8);
+        ToggleProfileOverlay(ctx);
+      }
       ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
       IM_CHECK(WaitInspector(ctx));
       ctx->Yield(2);
