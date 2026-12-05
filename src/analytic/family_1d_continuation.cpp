@@ -785,7 +785,8 @@ CausticTraceResult TraceFamily1D(const FaceNormalTable& table, const int* slots,
                                                        corridor);
   };
   for (auto& curve : result.curves) {
-    if (!curve.coverage.budget_truncated && !caustic_detail::CheckStop(stop)) {
+    if (!caustic_detail::CheckStop(stop) &&
+        curve.nodes.size() + curve.events.size() + 160 < static_cast<size_t>(params.max_nodes_per_branch)) {
       CurveRefinementParams refinement_params;
       refinement_params.node_budget = params.refine_chords ? 160 : 0;
       RefinePoseCurve(&curve, cb, refinement_params);
