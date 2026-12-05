@@ -201,7 +201,8 @@ SkyTensor TensorAt(const PathIntrinsic& path, const PoseManifold& manifold, cons
 }
 
 ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node, PoseCurveKind kind,
-                           const PoseManifold& manifold, const double sun[3], const CurveProfileOptions& options) {
+                           const PoseManifold& manifold, const double sun[3], const CurveProfileOptions& options,
+                           bool resolved_stationary) {
   ProfileGeometry out;
   if (kind == PoseCurveKind::kSkyFiber) {
     const auto& field = path.field();
@@ -228,8 +229,11 @@ ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node,
     if (jet.valid) {
       out.sigma1 = jet.sky_speed;
       out.sigma2 = 0.0;
-      out.status = out.sigma1 > 0.0 ? ProfileGeometryStatus::kAvailable : ProfileGeometryStatus::kDegenerate;
-      if (out.sigma1 > 0.0) {
+      const bool stationary =
+          resolved_stationary && out.sigma1 <= caustic_detail::NumericalZeroSigmaFloor(jet.margin.min_effective_margin);
+      out.status =
+          out.sigma1 > 0.0 && !stationary ? ProfileGeometryStatus::kAvailable : ProfileGeometryStatus::kDegenerate;
+      if (out.status == ProfileGeometryStatus::kAvailable) {
         out.inverse_normal_jacobian = 1.0 / out.sigma1;
       }
     }
@@ -355,7 +359,12 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
         value.wavelengths.push_back(value.main);
       }
       if (value.context_valid) {
-        value.geometry = GeometryAt(main_path, node, curve.kind, manifold, sun, options);
+        const bool stationary =
+            curve.kind == PoseCurveKind::kFamily1D &&
+            std::any_of(curve.events.begin(), curve.events.end(), [&](const CurveEvent& e) {
+              return e.kind == CurveEventKind::kStationaryPoint && std::equal(e.pose, e.pose + 9, node.pose);
+            });
+        value.geometry = GeometryAt(main_path, node, curve.kind, manifold, sun, options, stationary);
       } else {
         value.geometry.status = ProfileGeometryStatus::kInvalidNode;
       }

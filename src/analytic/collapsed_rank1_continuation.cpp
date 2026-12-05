@@ -836,11 +836,49 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
                                     return !e.valid || std::fabs(e.internal_disc[event.detail_index]) > tir_tolerance;
                                   }),
                    c.events.end());
+    if (!CheckStop(stop)) {
+      auto node_at = [&](double t, double s) -> std::optional<PoseCurveNode> {
+        if (CheckStop(stop)) {
+          return std::nullopt;
+        }
+        const auto e = probe(t, true);
+        return e.valid ? std::optional<PoseCurveNode>(caustic_detail::NodeFromEval1D(e, s)) : std::nullopt;
+      };
+      CurveRefinementCallbacks cb;
+      cb.midpoint = [&](const PoseCurveNode& a, const PoseCurveNode& b) {
+        const double ta = a.fiber.has_chart ? a.fiber.base_coordinate : chart.Base(a.param);
+        const double tb = b.fiber.has_chart ? b.fiber.base_coordinate : chart.Base(b.param);
+        return node_at(ta + 0.5 * caustic_detail::DeltaAxis(tb, ta, chart.domain), 0.5 * (a.arclength + b.arclength));
+      };
+      cb.event_node = [&](const CurveEvent& event) {
+        const auto& anchor = *std::lower_bound(c.nodes.begin(), c.nodes.end(), event.arclength,
+                                               [](const PoseCurveNode& n, double s) { return n.arclength < s; });
+        const double t = anchor.fiber.has_chart ? anchor.fiber.base_coordinate + event.arclength - anchor.arclength :
+                                                  chart.Base(event.param);
+        auto node = node_at(t, event.arclength);
+        if (node) {
+          so3::Copy3(event.param, node->param);
+          so3::Copy3(event.sky, node->sky);
+          std::copy_n(event.pose, 9, node->pose);
+          WorldToBody(node->pose, ctx.sun_dir, node->u);
+        }
+        return node;
+      };
+      cb.quantities = [](const PoseCurveNode& node) -> std::array<double, 3> {
+        return { node.fiber.average, node.fiber.area_average, node.fiber.effective_transmission };
+      };
+      CurveRefinementParams refinement_params;
+      refinement_params.node_budget = ctx.params.refine_chords ? 64 : 0;
+      refinement_params.max_nodes = static_cast<size_t>(trace_params.max_nodes_per_branch);
+      RefinePoseCurve(&c, cb, refinement_params);
+    }
     for (const auto& node : c.nodes) {
       c.coverage.budget_truncated = c.coverage.budget_truncated || node.fiber.budget_truncated;
     }
     out.coverage.budget_truncated = out.coverage.budget_truncated || c.coverage.budget_truncated;
   }
+  out.stop_requested = out.stop_requested || CheckStop(stop);
+  out.coverage.budget_truncated = out.coverage.budget_truncated || out.stop_requested || unresolved;
   return out;
 }
 }  // namespace
@@ -1522,6 +1560,13 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
       result.curves.push_back(std::move(curve));
     }
   }
+  for (auto& curve : result.curves) {
+    if (!CheckStop(stop)) {
+      caustic_detail::RefineCausticCurve(ctx, corridor, stop, &curve);
+    }
+  }
+  result.stop_requested = result.stop_requested || CheckStop(stop);
+  result.coverage.budget_truncated = result.coverage.budget_truncated || result.stop_requested;
   return result;
 }
 

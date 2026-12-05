@@ -588,6 +588,33 @@ TEST(CurveProfile, FamilyArcJacobianAndStationaryReflection) {
   EXPECT_DOUBLE_EQ(g.sigma1, 0);
   EXPECT_EQ(g.status, ProfileGeometryStatus::kDegenerate);
   EXPECT_TRUE(std::isnan(g.inverse_normal_jacobian));
+
+  const Fixture pole({ 3, 5, 7, 4 }, 0.2, 60, 1.31);
+  const auto parry = PoseManifold::Parry(44);
+  const auto arcs = TraceFamily1D(pole.normals, pole.slots.data(), 4, 1.31, pole.sun, parry, &pole.path.corridor());
+  int resolved = 0;
+  for (const auto& arc : arcs.curves) {
+    const auto profile = EvaluateCurveProfile(arc, pole.path, Density(), parry, pole.sun);
+    for (size_t i = 0; i < arc.nodes.size(); ++i) {
+      if (std::any_of(arc.events.begin(), arc.events.end(), [&](const CurveEvent& e) {
+            return e.kind == CurveEventKind::kStationaryPoint && std::equal(e.pose, e.pose + 9, arc.nodes[i].pose);
+          })) {
+        ++resolved;
+        EXPECT_EQ(profile.nodes[i].geometry.status, ProfileGeometryStatus::kDegenerate);
+        EXPECT_TRUE(std::isnan(profile.nodes[i].geometry.inverse_normal_jacobian));
+      }
+    }
+  }
+  EXPECT_GT(resolved, 0);
+  PoseCurve nearby;
+  nearby.nodes = { pole.Node(270.000001, 90, 44) };
+  CurveEvent claimed;
+  claimed.kind = CurveEventKind::kStationaryPoint;
+  std::copy_n(nearby.nodes[0].pose, 9, claimed.pose);
+  nearby.events.push_back(claimed);  // a label alone cannot override a freshly resolvable derivative
+  const auto finite = EvaluateCurveProfile(nearby, pole.path, Density(), parry, pole.sun).nodes[0].geometry;
+  EXPECT_EQ(finite.status, ProfileGeometryStatus::kAvailable);
+  EXPECT_GT(finite.inverse_normal_jacobian, 1e6);
 }
 
 void CheckSpectralFiber(const Fixture& f, const PoseCurveNode& base, const PathIntrinsic& red,

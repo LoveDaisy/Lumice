@@ -41,7 +41,9 @@ namespace lumice::analytic {
 // distance epsilon on the illuminated side. rho/A/T are separate factors, not multiplied here.
 // No cap or absolute acceptance threshold on beta, 1/J or the concentration coefficient: near
 // cusps they can diverge. Exact zero beta/rank loss is a named degeneracy; nonfinite tensors
-// are unavailable. Numerical/integral comparisons must use regularized or cumulative quantities.
+// are unavailable. A resolved Family1D stationary event whose fresh derivative is within Jet roundoff
+// is a named degeneracy, not a finite inverse of residual noise; nearby coefficients stay uncapped.
+// Numerical/integral comparisons must use regularized or cumulative quantities.
 // rank_relative_tolerance tests sigma2/sigma1 only; it is not a coefficient precision claim.
 // Options domain: 64*eps <= context_tolerance <=1e-3, 0 < grazing_discriminant <=1,
 // 64*eps <= rank_relative_tolerance <1; every option finite. Invalid options throw.

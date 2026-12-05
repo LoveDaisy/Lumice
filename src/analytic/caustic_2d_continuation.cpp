@@ -1362,4 +1362,62 @@ PoseCurve StitchCausticCurve(const Context2D& ctx, const HalfBranch2D& forward, 
   return curve;
 }
 
+void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const DiscoveryStop* stop, PoseCurve* curve) {
+  const auto& ax0 = ctx.manifold.axes[ctx.ax0];
+  const auto& ax1 = ctx.manifold.axes[ctx.ax1];
+  auto node_from = [&](const Eval2DJet2& e, double s, const PoseCurveNode& anchor) {
+    double tau[2]{};
+    TangentFromGrad(e.grad_j_reg, e.grad_reg_norm, 1, tau);
+    if (tau[0] * anchor.tangent[ctx.ax0] + tau[1] * anchor.tangent[ctx.ax1] < 0) {
+      tau[0] = -tau[0];
+      tau[1] = -tau[1];
+    }
+    return NodeFromEval2D(e, ctx.ax0, ctx.ax1, tau, s);
+  };
+  CurveRefinementCallbacks cb;
+  cb.midpoint = [&](const PoseCurveNode& a, const PoseCurveNode& b) -> std::optional<PoseCurveNode> {
+    if (CheckStop(stop)) {
+      return std::nullopt;
+    }
+    const double d[2] = { DeltaAxis(b.param[ctx.ax0], a.param[ctx.ax0], ax0),
+                          DeltaAxis(b.param[ctx.ax1], a.param[ctx.ax1], ax1) };
+    const double length = std::hypot(d[0], d[1]);
+    const double q[2] = { a.param[ctx.ax0] + 0.5 * d[0], a.param[ctx.ax1] + 0.5 * d[1] };
+    const auto projected = ProjectOntoCaustic(ctx, q, 0.5 * length);
+    if (projected.outcome != ProjectOutcome::kConverged || projected.eval.grad_reg_norm < ctx.params.grad_tol ||
+        !(length > 0)) {
+      return std::nullopt;
+    }
+    const double u =
+        ((projected.q[0] - a.param[ctx.ax0]) * d[0] + (projected.q[1] - a.param[ctx.ax1]) * d[1]) / (length * length);
+    if (!(u > 0 && u < 1)) {
+      return std::nullopt;
+    }
+    return node_from(projected.eval, a.arclength + u * (b.arclength - a.arclength), a);
+  };
+  cb.event_node = [&](const CurveEvent& event) -> std::optional<PoseCurveNode> {
+    const double q[2] = { event.param[ctx.ax0], event.param[ctx.ax1] };
+    const auto e = Evaluate2DJet2(ctx, q, nullptr, false);
+    const auto anchor = std::lower_bound(curve->nodes.begin(), curve->nodes.end(), event.arclength,
+                                         [](const PoseCurveNode& n, double s) { return n.arclength < s; });
+    return e.valid && e.grad_reg_norm >= ctx.params.grad_tol ?
+               std::optional<PoseCurveNode>(node_from(e, event.arclength, *anchor)) :
+               std::nullopt;
+  };
+  cb.quantities = [&](const PoseCurveNode& node) {
+    return OpticalRefinementQuantities(node, ctx.table, ctx.slots, ctx.slot_count, ctx.refractive_index, ctx.sun_dir,
+                                       corridor);
+  };
+  cb.distance = [&](const PoseCurveNode& a, const PoseCurveNode& b) {
+    const double qa[2] = { a.param[ctx.ax0], a.param[ctx.ax1] }, qb[2] = { b.param[ctx.ax0], b.param[ctx.ax1] };
+    return Dist2D(qa, qb, ax0, ax1);
+  };
+  CurveRefinementParams params;
+  params.node_budget = ctx.params.refine_chords ? 160 : 0;
+  // Use both half-branch step allowances plus their shared seed as the refinement ceiling.
+  // Existing cutoff nodes count toward it and are retained even if already above it.
+  params.max_nodes = 2 * static_cast<size_t>(ctx.params.max_steps_per_branch) + 1;
+  RefinePoseCurve(curve, cb, params);
+}
+
 }  // namespace lumice::analytic::caustic_detail

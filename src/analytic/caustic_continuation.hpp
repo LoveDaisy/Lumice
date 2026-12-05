@@ -28,6 +28,7 @@ struct Family1DParams {
   double stationary_tol = 1e-5;     // ||dx/dt|| ceiling to confirm a bisected stationary point
   int bisection_iters = 52;         // exact event bisection iterations
   int max_nodes_per_branch = 8000;  // node budget per connected valid interval
+  bool refine_chords = true;        // post-continuation smoothing; resolved events are always inserted
 };
 
 // Tuning parameters and budgets for 2D J(q) = 0 caustic continuation.
@@ -56,6 +57,7 @@ struct CausticContinuationParams {
   double dedup_tol = 0.04;              // parameter-space deduplication threshold (radians)
   double closure_tol = 0.05;            // parameter-space closure threshold (radians)
   int bisection_iters = 52;             // exact event bisection iterations
+  bool refine_chords = true;            // post-continuation smoothing; resolved events are always inserted
 };
 
 // Validates that every field of Family1DParams / CausticContinuationParams is finite, positive
