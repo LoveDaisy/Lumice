@@ -252,7 +252,7 @@ TEST(PresenterAnalysisList, AllDocumentSwitchesResetButRevertRetainsSessionAndRe
     EXPECT_FALSE(switched.Payload());
     EXPECT_FALSE(switched.Selection());
     EXPECT_TRUE(switched.Display().display_order.empty());
-    EXPECT_EQ(switched.Parameters().region, AnalysisRegion::kWholeSky);
+    EXPECT_EQ(switched.Parameters().region, AnalysisRegion::kPoint);
     EXPECT_EQ(switched.Parameters().symmetry, 7);
     EXPECT_FALSE(switched.Parameters().cone_center_valid);
     EXPECT_FALSE(switched.Parameters().budget_initialized);
