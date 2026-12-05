@@ -110,7 +110,13 @@ struct CollapsedFiberSample {
   double coordinate = 0.0;
   double weight = 0.0;
   bool corridor_open = false;
+  bool main_valid = false;  // retained optical validity, independent of corridor openness
 };
+// Eager/lazy authority: enriches node's derivatives in place; fallback sky is invalid-main context only.
+CurveProfileNode EvaluateCollapsedSampleProfile(PoseCurveNode& node, bool main_valid, const double fallback_sky[3],
+                                                const PathIntrinsic& path, const AxisPoseDensity& density,
+                                                const PoseManifold& manifold, const double sun[3],
+                                                const std::vector<const PathIntrinsic*>& wavelengths = {});
 struct CollapsedFiber {
   CollapsedFiberSummary summary;
   std::vector<CollapsedFiberSummary> wavelengths;  // requested order; same reference fiber measure
@@ -121,7 +127,8 @@ struct CollapsedFiber {
 };
 // Full 1D level fiber through base, not a 3D sky-fiber query. base.tangent identifies
 // the transverse coordinate; its witness parameter supplies the soft tie reference.
-// Results own samples, including quadrature/edge/peak refinement evaluations.
+// Results own a display mesh (uniform grid, walls, peaks and witness), not quadrature work nodes.
+// evaluate_profiles=false retains sample contexts for later EvaluateCollapsedSampleProfile calls.
 // Expansion uses default CausticContinuationParams (wall bisection and speed tolerance),
 // independently of custom trace settings. Wavelength order/count matches the supplied
 // list (empty = main only); invalid contexts retain unavailable comparison entries.
@@ -130,7 +137,7 @@ struct CollapsedFiber {
 CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseDensity& density,
                                       const PoseManifold& manifold, const double sun[3], const PoseCurveNode& base,
                                       const std::vector<const PathIntrinsic*>& wavelengths = {},
-                                      const DiscoveryStop* stop = nullptr);
+                                      const DiscoveryStop* stop = nullptr, bool evaluate_profiles = true);
 
 enum class SpectralTirDirection { kTotalToPartial, kPartialToTotal };
 enum class SpectralTirAttribution { kCurvePose, kSharedFiber, kWitnessOnly };

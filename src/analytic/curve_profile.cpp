@@ -4,6 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "analytic/caustic_internal.hpp"
 #include "analytic/jet2.hpp"
 #include "analytic/path_chain.hpp"
 #include "analytic/path_fiber.hpp"
@@ -346,6 +347,35 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
     out.nodes.push_back(std::move(value));
   }
   return out;
+}
+
+CurveProfileNode EvaluateCollapsedSampleProfile(PoseCurveNode& node, bool main_valid, const double fallback_sky[3],
+                                                const PathIntrinsic& path, const AxisPoseDensity& density,
+                                                const PoseManifold& manifold, const double sun[3],
+                                                const std::vector<const PathIntrinsic*>& wavelengths) {
+  if (main_valid) {
+    const auto& f = path.field();
+    const auto jet = caustic_detail::Evaluate1DAlongTangent(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(),
+                                                            sun, node.param, node.tangent, nullptr, false, false);
+    node.sigma1 = node.sky_speed = jet.valid ? jet.sky_speed : std::numeric_limits<double>::quiet_NaN();
+  }
+  PoseCurve sample;
+  sample.kind = PoseCurveKind::kCollapsed2D;
+  sample.nodes.push_back(node);
+  if (!main_valid && ValidateRotation(node.pose)) {
+    // Context-only placeholder: the published sample keeps its unavailable sky.
+    std::copy_n(fallback_sky, 3, sample.nodes.front().sky);
+  }
+  auto profile = EvaluateCurveProfile(sample, path, density, manifold, sun, wavelengths).nodes.front();
+  if (profile.wavelengths.empty()) {
+    for (const auto* wavelength : wavelengths) {
+      ProfileOptics value;
+      value.refractive_index = wavelength->field().RefractiveIndex();
+      profile.wavelengths.push_back(std::move(value));
+    }
+  }
+  profile.context_valid = main_valid && profile.context_valid;
+  return profile;
 }
 
 ProfileExpansion ExpandProfileNode(const PathIntrinsic& path, const PoseCurveNode& node) {

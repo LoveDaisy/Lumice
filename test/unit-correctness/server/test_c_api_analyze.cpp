@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 
+#include "analytic/curve_profile.hpp"
 #include "analytic/path_intrinsic.hpp"
 #include "analytic/pose_curve.hpp"
 #include "include/lumice_analyze.h"
@@ -533,10 +534,53 @@ TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
   EXPECT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(r, -1, &sample), LUMICE_ERR_INVALID_VALUE);
   EXPECT_EQ(sample.profile.wavelengths, nullptr);
   EXPECT_EQ(sample.coordinate, 0);
-  ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(r, view.sample_count / 2, &sample), LUMICE_OK);
+  ASSERT_GE(view.witness_index, 0);
+  const int sample_index = view.witness_index, sample_count = view.sample_count;
+  ASSERT_GT(sample_count, 1);
+  ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(r, sample_index, &sample), LUMICE_OK);
   ASSERT_EQ(sample.profile.wavelength_count, 2);
-  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].refractive_index, 1.307);
-  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[1].refractive_index, 1.317);
+  // Compare on-demand projection to the eager analytic profile authority, without a second fiber scan.
+  namespace a = lumice::analytic;
+  a::CrystalShape shape;
+  shape.height = 1;
+  std::fill_n(shape.face_distance, 6, 1.0);
+  const a::PathIntrinsic main_path(shape, { 3, 1, 6 }, kN), red_path(shape, { 3, 1, 6 }, 1.307),
+      blue_path(shape, { 3, 1, 6 }, 1.317);
+  lumice::AxisDistribution law;
+  law.azimuth_dist = law.roll_dist = { lumice::DistributionType::kUniform, 0, 360 };
+  law.latitude_dist = { lumice::DistributionType::kUniform, 0, 180 };
+  const auto manifold = a::PoseManifold::Column();
+  a::PoseCurve eager_curve;
+  eager_curve.kind = a::PoseCurveKind::kCollapsed2D;
+  eager_curve.nodes.resize(1);
+  auto& node = eager_curve.nodes.front();
+  std::copy_n(sample.node.pose, 9, node.pose);
+  std::copy_n(sample.node.param, 3, node.param);
+  std::copy_n(sample.node.u, 3, node.u);
+  std::copy_n(sample.node.sky, 3, node.sky);
+  const auto eager = a::EvaluateCurveProfile(eager_curve, main_path, a::AxisPoseDensity(law), manifold, sun.data(),
+                                             { &red_path, &blue_path })
+                         .nodes.front();
+  EXPECT_EQ(sample.profile.context_valid, eager.context_valid);
+  EXPECT_DOUBLE_EQ(sample.profile.rho.value, eager.rho.value);
+  auto same_number = [](double actual, double expected) {
+    EXPECT_TRUE(std::isnan(expected) ? std::isnan(actual) : actual == expected) << actual << " != " << expected;
+  };
+  auto compare_optics = [&](const LUMICE_AnalyzeOptics& actual, const a::ProfileOptics& expected) {
+    EXPECT_EQ(actual.valid, expected.valid);
+    EXPECT_DOUBLE_EQ(actual.refractive_index, expected.refractive_index);
+    EXPECT_DOUBLE_EQ(actual.transmission, expected.transmission);
+    EXPECT_DOUBLE_EQ(actual.area.value, expected.area.value);
+    ASSERT_EQ(actual.interface_count, expected.interfaces.size());
+    for (int k = 0; k < actual.interface_count; ++k) {
+      same_number(actual.interfaces[k].discriminant, expected.interfaces[k].discriminant);
+      same_number(actual.interfaces[k].factor, expected.interfaces[k].factor);
+      EXPECT_EQ(actual.interfaces[k].factor_available, expected.interfaces[k].factor_available);
+    }
+  };
+  compare_optics(sample.profile.main, eager.main);
+  compare_optics(sample.profile.wavelengths[0], eager.wavelengths[0]);
+  compare_optics(sample.profile.wavelengths[1], eager.wavelengths[1]);
   r = nullptr;
   ASSERT_EQ(fiber(base, control), LUMICE_OK);
   Result stopped_fiber(r);
@@ -551,7 +595,17 @@ TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
   blue.reset();
   density.reset();
   trace.reset();
-  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].refractive_index, 1.307);
+  LUMICE_AnalyzeCollapsedSample other_sample{}, again{};
+  ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(collapsed.get(), (sample_index + 1) % sample_count, &other_sample),
+            LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(collapsed.get(), sample_index, &again), LUMICE_OK);
+  EXPECT_EQ(again.profile.wavelengths, sample.profile.wavelengths);
+  EXPECT_EQ(again.profile.main.interfaces, sample.profile.main.interfaces);
+  EXPECT_EQ(again.profile.wavelengths[0].interfaces, sample.profile.wavelengths[0].interfaces);
+  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].transmission, eager.wavelengths[0].transmission);
+  same_number(sample.profile.wavelengths[0].interfaces[0].discriminant,
+              eager.wavelengths[0].interfaces[0].discriminant);
+  EXPECT_TRUE(sample.node.sky_speed > 0 && sample.node.sigma1 == sample.node.sky_speed);
   EXPECT_EQ(LUMICE_AnalyzeGetSpectralTir(nullptr, &tir), LUMICE_ERR_NULL_ARG);
 }
 }  // namespace

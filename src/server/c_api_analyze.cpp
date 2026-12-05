@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -249,6 +250,14 @@ struct LUMICE_AnalyzeResult_ {
   a::SpectralTirResult spectral_tir;
   std::vector<LUMICE_AnalyzeSpectralTirEvent> spectral_events;
   a::CollapsedFiber collapsed;
+  std::unique_ptr<a::PathIntrinsic> collapsed_path;
+  std::unique_ptr<a::AxisPoseDensity> collapsed_density;
+  a::PoseManifold collapsed_manifold;
+  std::array<double, 3> collapsed_sun{}, collapsed_fallback_sky{};
+  std::vector<a::PathIntrinsic> collapsed_wavelengths;
+  mutable std::mutex collapsed_mutex;  // also serializes owned paths' corridor scratch
+  using CollapsedSnapshot = std::pair<a::PoseCurveNode, ProfileNodeSnapshot>;
+  mutable std::vector<std::unique_ptr<CollapsedSnapshot>> collapsed_profiles;
   std::vector<LUMICE_AnalyzeCollapsedSummary> spectral_summaries;
   std::vector<double> collapsed_intervals;
   std::vector<double> brightness;
@@ -274,8 +283,8 @@ struct LUMICE_AnalyzeResult_ {
   std::vector<LUMICE_AnalyzeKink> kink_views;
 
   explicit LUMICE_AnalyzeResult_(Kind k) : kind(k) {}
-  // The sole publication step. All allocations/projections finish before the handle escapes.
-  // Views point only into this object's storage. No getter changes a cache or reallocates.
+  // Views borrow only owned storage. Lazy collapsed profiles publish once under their mutex;
+  // no published snapshot is ever changed or relocated.
   void DoSnapshot() {
     if (kind == Kind::kBandSum) {
       band_view.brightness = Data(brightness);
@@ -391,10 +400,7 @@ struct LUMICE_AnalyzeResult_ {
     for (const auto& interval : collapsed.open_intervals) {
       collapsed_intervals.insert(collapsed_intervals.end(), interval.begin(), interval.end());
     }
-    // Collapsed sample getters index profile_views directly: keep this prefix before profile.nodes.
-    for (const auto& sample : collapsed.samples) {
-      profile_nodes.emplace_back(sample.profile);
-    }
+    collapsed_profiles.resize(collapsed.samples.size());
     for (const auto& curve : trace.curves) {
       curves.emplace_back(curve);
     }
@@ -1126,9 +1132,17 @@ LUMICE_ErrorCode LUMICE_AnalyzeEvaluateCollapsedFiberControlled(
     a::DiscoveryStop stop;
     stop.token = control ? &control->token : nullptr;
     auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kCollapsedFiber);
+    r->collapsed_path = std::make_unique<a::PathIntrinsic>(path->value);
+    r->collapsed_density = std::make_unique<a::AxisPoseDensity>(density->value);
+    r->collapsed_manifold = Manifold(*manifold);
+    std::copy_n(sun, 3, r->collapsed_sun.begin());
+    std::copy_n(curve.nodes[static_cast<size_t>(node_index)].sky, 3, r->collapsed_fallback_sky.begin());
+    for (const auto* wavelength : wl) {
+      r->collapsed_wavelengths.push_back(*wavelength);
+    }
     r->collapsed =
-        a::EvaluateCollapsedFiber(path->value, density->value, Manifold(*manifold), sun,
-                                  curve.nodes[static_cast<size_t>(node_index)], wl, control ? &stop : nullptr);
+        a::EvaluateCollapsedFiber(path->value, density->value, r->collapsed_manifold, sun,
+                                  curve.nodes[static_cast<size_t>(node_index)], wl, control ? &stop : nullptr, false);
     Publish(std::move(r), out);
   });
 }
@@ -1160,10 +1174,24 @@ LUMICE_ErrorCode LUMICE_AnalyzeGetCollapsedFiberSample(const LUMICE_AnalyzeResul
       static_cast<size_t>(sample_index) >= result->collapsed.samples.size()) {
     return LUMICE_ERR_INVALID_VALUE;
   }
-  const auto i = static_cast<size_t>(sample_index);
-  const auto& sample = result->collapsed.samples[i];
-  *out = { Wire(sample.node), result->profile_views[i], sample.coordinate, sample.weight, sample.corridor_open };
-  return LUMICE_OK;
+  return Guard([&] {
+    std::lock_guard<std::mutex> lock(result->collapsed_mutex);
+    const auto i = static_cast<size_t>(sample_index);
+    const auto& sample = result->collapsed.samples[i];
+    auto& snapshot = result->collapsed_profiles[i];
+    if (!snapshot) {
+      std::vector<const a::PathIntrinsic*> wavelengths;
+      for (const auto& wavelength : result->collapsed_wavelengths) {
+        wavelengths.push_back(&wavelength);
+      }
+      auto node = sample.node;
+      auto profile = a::EvaluateCollapsedSampleProfile(
+          node, sample.main_valid, result->collapsed_fallback_sky.data(), *result->collapsed_path,
+          *result->collapsed_density, result->collapsed_manifold, result->collapsed_sun.data(), wavelengths);
+      snapshot = std::make_unique<LUMICE_AnalyzeResult::CollapsedSnapshot>(node, profile);
+    }
+    *out = { Wire(snapshot->first), snapshot->second.view, sample.coordinate, sample.weight, sample.corridor_open };
+  });
 }
 LUMICE_ErrorCode LUMICE_AnalyzeExpandNode(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeNode* node,
                                           LUMICE_AnalyzeExpansion* out) {
