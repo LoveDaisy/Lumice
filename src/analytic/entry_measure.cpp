@@ -165,9 +165,7 @@ bool ComputeCorridorProjectionBasis(bool external, const double entry_normal[3],
   return true;
 }
 
-// Minimum 2D Separating-Axis-Theorem signed overlap between two projected convex polygons stored
-// as (x, y) pairs in [begin_a, end_a) and [begin_b, end_b). Positive when overlapping, zero when
-// touching, smoothly negative when disjoint.
+// Signed SAT overlap for projected (x,y) polygons: positive=overlap, zero=touch, negative=separation.
 double PairwiseSatOverlap2D(const double* xy, const double* axes, int begin_a, int end_a, int begin_b, int end_b) {
   double min_overlap = std::numeric_limits<double>::infinity();
   auto test_edges = [&](int edge_begin, int edge_end, int other_begin, int other_end) {
@@ -239,10 +237,8 @@ Corridor::Corridor(const FaceNormalTable& normals, const FacePolygonTable& polyg
   // LI area_eps. A crystal edge is a polygon edge, so the shortest one is the table's.
   eps_ = kEntryMeasureEpsRel * polygons.min_edge_length * polygons.min_edge_length;
 
-  // The recovery's record, over the polygons just placed: each polygon's plane in the unfolded
-  // frame (polygon 0 is the entry face, placed by the identity), the real face's plane it folds
-  // back to, and — once, over every present face — the crystal's own half-spaces the recovered
-  // path is contained by.
+  // Recovery records each placed polygon's unfolded plane (entry polygon 0 uses identity),
+  // the real plane it folds back to, and every present face's crystal half-space bounding the path.
   plane_normals_.insert(plane_normals_.begin(), entry_normal_, entry_normal_ + 3);
   double entry_offset = 0.0;
   for (int v = offsets_[0]; v < offsets_[1]; v++) {
@@ -406,10 +402,18 @@ double Corridor::OverlapMargin(const double s_body[3], double refractive_index) 
     for (int v = offsets_[p]; v < offsets_[p + 1]; ++v) {
       const int next = v + 1 < offsets_[p + 1] ? v + 1 : offsets_[p];
       const double ex = xy[2 * next] - xy[2 * v], ey = xy[2 * next + 1] - xy[2 * v + 1];
-      const double len = std::hypot(ex, ey);
+      double len = std::hypot(ex, ey);
       const double nx = len <= 1e-15 ? 0 : -ey / len, ny = len <= 1e-15 ? 0 : ex / len;
+      // Exact sign duplicates have identical SAT overlap; do not introduce an angular tolerance.
+      for (int prior = offsets_[p]; prior < v; ++prior) {
+        if ((nx == axes[5 * prior] && ny == axes[5 * prior + 1]) ||
+            (nx == -axes[5 * prior] && ny == -axes[5 * prior + 1])) {
+          len = 0;
+          break;
+        }
+      }
       double lower = std::numeric_limits<double>::infinity(), upper = -lower;
-      for (int k = offsets_[p]; k < offsets_[p + 1]; ++k) {
+      for (int k = offsets_[p]; len > 1e-15 && k < offsets_[p + 1]; ++k) {
         const double projection = xy[2 * k] * nx + xy[2 * k + 1] * ny;
         lower = std::min(lower, projection);
         upper = std::max(upper, projection);
@@ -437,14 +441,10 @@ double Corridor::OverlapMargin(const double s_body[3], double refractive_index) 
 
 namespace {
 
-// The recovery's tolerances, scale-relative to the crystal (doc/geometry/numerical-robustness.md
-// #2): a length bound derived from the same min_edge_length the area gate's eps is, sitting above
-// the float closed-form corners' own planarity noise (the geometry both the corridor and the
-// verification read — per-corner ~FLT_EPSILON * size, so margins down to ~1e-7 * edge are still
-// float-consistent) and orders of magnitude below the feature sizes the area gate resolves. What
-// it must catch — a wrong fold-back transform, a wrong face order, a grazing breakdown — violates
-// by the distance to a wrong plane or polygon, i.e. by crystal-scale amounts, so the bound keeps
-// its detection power with room to spare.
+// Scale-relative recovery tolerance uses the same min_edge_length as area eps (numerical-robustness.md #2).
+// Float-generated corners carry O(FLT_EPSILON * size) planarity noise; 1e-6*edge admits that noise,
+// yet remains far below feature sizes resolved by the area gate. Wrong fold transforms, face order,
+// or grazing breakdown have crystal-scale residuals and remain detectable.
 constexpr double kRecoverTolRel = 1e-6;
 
 // Reflection of x in the plane (n unit, offset c): the fold-back's one primitive, applied with the
