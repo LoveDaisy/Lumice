@@ -18,8 +18,10 @@ selected sky region?
   BandSum), Arc Curves, Blur Band and Dispersion layers. MC and Density together
   use a 25% / 75% blend; both off leaves dark sky with the enabled vector layers.
   Arc Curves is a main-canvas master, preserving native layer preferences and the
-  shared cursor. Reference skeleton overrides live only in Path Inspector's header;
-  the main canvas follows that active skeleton.
+  shared cursor. The axis law automatically recommends the reference skeleton;
+  there is no manual skeleton override in either GUI host. TIR Markers defaults
+  off and controls TIR onset scatter independently of the T_B/T_R curve. It is
+  available in Layers and in the Inspector profile's Overlays menu.
   Point selection and cone-radius visualization refer to sky directions, not
   window pixels. Camera/layout changes do not silently redefine the ROI.
 - Three columns retain Render's spatial roles: scene crystals, Sun and View/Display
@@ -57,10 +59,14 @@ selected sky region?
   picture owns flush Whole sky / Point cone selection, an ROI/ray-budget popover,
   a semantic Run Analyze/Stop slot, layer toggles and gesture help. Width tiers
   keep ROI changes stationary, compacting captions and moving redundant quick
-  toggles into Layers when necessary. No inspectable path disables Density and
+  toggles into Layers when necessary. MC and Density use equal-width slots; Point
+  Options uses a logarithmic 0.25–15 degree Radius slider. No inspectable path disables Density and
   path-vector controls with a reason, never the MC checkbox or discovery toolbar.
   Inspect Path and Exclude sit above the table controls; double-click still opens
-  Inspector. Scientific ink is defined in `src/gui/viz_palette.hpp`, not UI accents.
+  Inspector. While any Inspector work is busy, Clear becomes a theme-accent Stop
+  in the same slot: it cancels work but retains the selection and completed results.
+  Idle Clear retains its selection-reset behavior.
+  Scientific ink is defined in `src/gui/viz_palette.hpp`, not UI accents.
 - A live scene mismatch cancels the main-picture path preview and clears its raster back
   to MC until another explicit Analyze capture. Run MC does not refresh that identity.
   The captured table remains readable with a warning-color/icon refresh banner, independently
@@ -85,16 +91,20 @@ owns detailed runtime, measure and display-lifetime rules.
   document/path/symmetry invalidates the previous intent.
 - One result-bound arc/sky cursor drives all views. Arc selection keeps the real
   native member and node; an independent sky selection does not invent a seed.
-- Sky Map lives solely on the workspace main picture. The Inspector retains
-  u-Sphere, Crystal & Ray Trace, Physical Profile and Controls/Structured Readouts. The u-Sphere slot may honestly identify its
-  unimplemented state; it must not impersonate empty physical support.
+- The Inspector's bottom-left pane defaults to Sky Map, sharing the workspace
+  sky camera. Arcs render while its on-demand BandSum density is pending, with
+  density-computation status in the bottom bar. u-Sphere remains one click away.
+  Crystal & Ray Trace, Physical Profile and Structured Readouts share the same cursor.
 - Four native curve layers are Family / Caustic / Collapsed / Fiber. Hiding a
   layer removes its ink and hit targets, not the shared cursor. These layers are
   not a compatibility mapping of the former overlay groups.
-- Skeleton selection changes the reference display manifold, never the actual
-  axis density. Real density and literal-path identity remain explicit.
-- Wide and Compact rearrange the same views. Tabs/layout changes preserve cursor,
-  result and query identity; they do not start another analysis or layer store.
+- The reference display manifold follows the axis-law recommendation, never a GUI
+  override; this does not replace actual axis density or literal-path identity.
+- The unified layout has draggable pane dividers and a right information sidebar.
+  A right-aligned chevron collapses it; a 20pt edge strip restores it. Layout edits
+  preserve cursor, result and query identity; they do not start another analysis.
+- A single persistent header slot shows theme-accent Stop while busy and Retry
+  otherwise; retry after completion or cancellation is explicit.
 - Camera and display-only edits do not recompute physics. Closing the Inspector
   is not an implicit scene edit or discovery run.
 - Stop, supersession and replacement prevent stale adoption. Long finite calls

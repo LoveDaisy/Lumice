@@ -445,7 +445,7 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     }
     ImGui::PushID(command.key);
     const bool selected = command.role != Command::Role::kAction && command.selected;
-    if (selected) {
+    if (selected || command.accent) {
       PushCurrentSegmentStyle();
     }
     if (layout.tone == CommandLayout::Tone::kRun) {
@@ -456,7 +456,9 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     ImGui::BeginDisabled(!command.available);
     const std::string caption = !layout.show_text && command.icon ? command.icon : command.caption;
     const std::string label = caption + "###command";
-    const float width = layout.slot_width > 0 ? layout.slot_width : ToolbarGroupButtonWidth({ caption.c_str() });
+    const float width = command.slot_width > 0 ? command.slot_width :
+                        layout.slot_width > 0  ? layout.slot_width :
+                                                 ToolbarGroupButtonWidth({ caption.c_str() });
     if (ImGui::Button(label.c_str(), ImVec2(width, ImGui::GetFrameHeight())) &&
         (!selected || command.role == Command::Role::kToggle)) {
       edit = command.key;
@@ -467,7 +469,7 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     } else if (layout.tone == CommandLayout::Tone::kStop) {
       PopDestructiveStyle();
     }
-    if (selected) {
+    if (selected || command.accent) {
       ImGui::PopStyleColor(4);
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {

@@ -154,7 +154,8 @@ void DrawPathControls(bool quick_toggles) {
       { "path", "Density", nullptr, g_path_active, reason, components::Command::Role::kToggle,
         g_canvas_layers.show_path_density, notice },
     };
-    if (const auto toggle = components::DrawCommands("path_display", { toggles, 2 })) {
+    const float slot_width = ToolbarGroupButtonWidth({ "MC", "Density" });
+    if (const auto toggle = components::DrawCommands("path_display", { toggles, 2 }, { true, slot_width })) {
       if (*toggle == "mc") {
         g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
       } else {
@@ -172,8 +173,10 @@ void DrawPathControls(bool quick_toggles) {
     { "blur", "Blur Band", nullptr, g_path_active, reason, components::Command::Role::kToggle, display.blur },
     { "dispersion", "Dispersion", nullptr, g_path_active, reason, components::Command::Role::kToggle,
       display.chromatic },
+    { "tir_markers", "TIR Markers", nullptr, g_path_active, reason, components::Command::Role::kToggle,
+      display.tir_markers },
   };
-  if (const auto changed = components::DrawOverlayMenu("canvas_layers", { layers, 5 }, "Layers###canvas_layers")) {
+  if (const auto changed = components::DrawOverlayMenu("canvas_layers", { layers, 6 }, "Layers###canvas_layers")) {
     switch (*changed) {
       case 0:
         g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
@@ -186,7 +189,9 @@ void DrawPathControls(bool quick_toggles) {
         break;
       default: {
         InspectorEdit edit;
-        edit.kind = *changed == 3 ? InspectorEdit::Kind::kBlur : InspectorEdit::Kind::kChromatic;
+        edit.kind = *changed == 3 ? InspectorEdit::Kind::kBlur :
+                    *changed == 4 ? InspectorEdit::Kind::kChromatic :
+                                    InspectorEdit::Kind::kTirMarkers;
         edit.enabled = !layers[*changed].selected;
         g_inspector.Apply(edit);
         break;
@@ -256,7 +261,9 @@ void DrawDiscoveryOptions(GuiState& state) {
   auto& list = state.analysis.list;
   if (list.Parameters().region == presenter::AnalysisRegion::kPoint) {
     float radius = list.Parameters().display_radius_deg;
-    if (SliderWithInput("Radius", &radius, 0.25f, 15.0f, "%.2f deg")) {
+    static_assert(slider_format::FormatIsFineEnough("%.3f", SliderScale::kLog, 0.25f, 15.0f),
+                  "Radius format must resolve logarithmic slider steps");
+    if (SliderWithInput("Radius", &radius, 0.25f, 15.0f, "%.3f deg", SliderScale::kLog)) {
       list.SetDisplayRadius(radius);
     }
     ImGui::TextWrapped("Drag the cone marker or Alt/Option+click the image to place it.");
@@ -295,7 +302,8 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
   const float run_full = ToolbarGroupButtonWidth({ "Run Analyze", "Stop" });
   const float tail = separator + components::PopupMenuButtonWidth("Layers") + InfoIconAdvance();
   const float discovery_full = region_full * 2 + components::PopupMenuButtonWidth("Options") + run_full + spacing * 2;
-  const float quick = ToolbarGroupButtonWidth({ "MC" }) + ToolbarGroupButtonWidth({ "Density" }) + spacing * 2;
+  const float slot_width = ToolbarGroupButtonWidth({ "MC", "Density" });
+  const float quick = 2 * slot_width + spacing * 2;
   const bool show_quick = width >= discovery_full + tail + quick;
   const bool full = width >= discovery_full + tail;
   const float run_width = full ? run_full : ToolbarGroupButtonWidth({ ICON_FA_PLAY, ICON_FA_STOP });
@@ -378,14 +386,19 @@ void DrawAnalysisList(GuiState& state) {
   const bool inspectable = AnalysisInspectorInput(state, reason).has_value();
   const auto document = DocumentValue(state);
   const char* exclude_reason = ExcludeReason(state, document);
-  const components::Command actions[]{
+  const bool busy = g_inspector.Busy();
+  components::Command actions[]{
     { "inspect", "Inspect Path", nullptr, inspectable, reason.c_str() },
-    { "clear", "Clear", nullptr, list.Selection().has_value(), "No raypath selected." },
+    { "clear", busy ? "Stop" : "Clear", nullptr, busy || list.Selection().has_value(), "No raypath selected." },
     { "exclude", "Exclude", nullptr, *exclude_reason == '\0', exclude_reason },
   };
+  actions[1].accent = busy;
+  actions[1].slot_width = ToolbarGroupButtonWidth({ "Clear", "Stop" });
   if (const auto action = components::DrawCommands("analysis_actions", { actions, 3 })) {
     if (*action == "inspect") {
       OpenAnalysisInspector(state);
+    } else if (*action == "clear" && busy) {
+      g_inspector.Cancel();
     } else if (*action == "clear") {
       list.Select(std::nullopt);
       session.scroll_to.reset();

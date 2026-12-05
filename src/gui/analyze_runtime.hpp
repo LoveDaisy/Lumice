@@ -18,7 +18,8 @@ namespace lumice::gui {
 enum class InspectorProfile { kArc, kFiber };
 struct InspectorDisplay {
   bool info = true, full_range = false, rgb_transmission = false;
-  bool collapsed_density = false, sky_map = false;
+  bool collapsed_density = false, sky_map = true;
+  bool tir_markers = false;
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
   unsigned factors = 31;
   int crystal_frame = 0;                            // 0: world, 1: crystal body
@@ -83,6 +84,7 @@ struct InspectorEdit {
     kFactor,
     kRange,
     kRgb,
+    kTirMarkers,
     kActiveEvent,
     kHoveredEvent,
     kOrbit,
@@ -147,7 +149,8 @@ class AnalyzeRuntime {
     bool band_complete, terrain_complete;
     std::string status;
   };
-  bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_open_ && display_.sky_map); }
+  bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map); }
+  bool SpectralEnabled() const { return display_.rgb_transmission || display_.tir_markers; }
   void SaveCache();
   void ResetPointDerivedSnapshot();
   void Activate();
@@ -171,7 +174,8 @@ class AnalyzeRuntime {
   std::vector<int> worker_faces_;
   std::uint64_t revision_ = 0, generation_ = 0, epoch_ = 0, worker_epoch_ = 0;
   bool opened_ = false, cancelled_ = false, ready_ = false;
-  bool inspector_open_ = true;  // Standalone hosts are Inspectors; workspace supplies its window state.
+  bool inspector_open_ = true;  // Standalone runtimes prefetch sphere data; workspace supplies its window state.
+  bool inspector_sky_requested_ = false;  // A display preference alone is not a visible raster consumer.
   bool band_sum_enabled_ = false, band_complete_ = false, terrain_complete_ = false;
   std::string status_ = "No path. Open a literal path to inspect it.";
 };

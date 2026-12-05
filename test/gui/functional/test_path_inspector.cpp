@@ -441,6 +441,22 @@ int SphereInk(ImGuiTestContext* ctx, ImU32 color) {
   }
   return count;
 }
+void ToggleProfileOverlay(ImGuiTestContext* ctx) {
+  ctx->ItemClick("**/###profile_overlays");
+  ctx->SetRef("//$FOCUSED");
+  ctx->ItemClick("###tir_markers");
+  ctx->KeyPress(ImGuiKey_Escape);
+  ctx->SetRef("Inspector test");
+  ctx->Yield(2);
+}
+bool AccentCommand(ImGuiTestContext* ctx, const char* ref, const char* caption) {
+  const auto item = ctx->ItemInfo(ref);
+  const auto accent_rgb = ImGui::ColorConvertFloat4ToU32(gui::AccentColor()) & 0x00ffffffu;
+  return item.Window && std::string(item.DebugLabel).find(std::string(caption) + "###command") != std::string::npos &&
+         std::any_of(
+             item.Window->DrawList->VtxBuffer.begin(), item.Window->DrawList->VtxBuffer.end(),
+             [&](const auto& v) { return item.RectFull.Contains(v.pos) && (v.col & 0x00ffffffu) == accent_rgb; });
+}
 void ToggleSphereOverlay(ImGuiTestContext* ctx, const char* key) {
   const auto canvas = ctx->ItemInfo("**/sphere_orbit");
   ctx->ItemClick(ImHashStr("Overlays", 0, canvas.Window->ID));
@@ -698,6 +714,25 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(runtime.Model().Selection().arc.has_value());
     IM_CHECK(runtime.Snapshot().selected.expansion.has_value());
     IM_CHECK(runtime.Snapshot().selected.profile.has_value());
+    IM_CHECK(runtime.Display().sky_map && !runtime.Display().tir_markers);
+    IM_CHECK(!ctx->ItemExists("**/sphere_orbit"));
+    IM_CHECK(!ctx->ItemExists("reference_skeleton/###selector"));
+    IM_CHECK(!ctx->ItemExists("query/stop/###command"));
+    const auto query_id = ctx->ItemInfo("query/retry/###command").ID;
+    IM_CHECK(std::string(ctx->ItemInfo("query/retry/###command").DebugLabel).find("Retry###command") !=
+             std::string::npos);
+    IM_CHECK(InspectorText(ctx).find("Follow") == std::string::npos);
+    IM_CHECK(ctx->ItemExists("**/###profile_overlays"));
+    ctx->ItemClick("**/###profile_overlays");
+    ctx->SetRef("//$FOCUSED");
+    const auto tir = ctx->ItemInfo("###tir_markers");
+    IM_CHECK(tir.StatusFlags & ImGuiItemStatusFlags_Checkable);
+    IM_CHECK(std::string(tir.DebugLabel).find("TIR Markers") != std::string::npos);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->SetRef("Inspector test");
+    ctx->ItemClick("**/bottom_view/sphere/###command");
+    ctx->Yield(2);
+    IM_CHECK(!runtime.Display().sky_map && ctx->ItemExists("**/sphere_orbit"));
     const auto initial_revision = runtime.Revision();
     IM_CHECK(!ctx->ItemExists("**/sky_pick"));
     IM_CHECK(ctx->ItemExists("**/profile_scrub"));
@@ -828,14 +863,26 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(sidebar.Window != nullptr);
     IM_CHECK(crystal_rect.Max.x <= sidebar.Window->Pos.x);
     const float expanded_width = plot_rect.GetWidth();
-    ctx->ItemClick("info/info/###command");
+    const auto splits = runtime.Display().splits;
+    const auto collapse = ctx->ItemInfo("info/toggle/###command");
+    IM_CHECK(collapse.Window && collapse.Window->ClipRect.Contains(collapse.RectFull));
+    ctx->ItemClick("info/toggle/###command");
     ctx->Yield(2);
     IM_CHECK(!runtime.Display().info);
     IM_CHECK(!ctx->ItemExists("main_text_split"));
+    const auto collapsed_toggle = ctx->ItemInfo("info/toggle/###command");
+    IM_CHECK(std::string(collapsed_toggle.DebugLabel).find(ICON_FA_CHEVRON_LEFT) != std::string::npos);
     IM_CHECK(ctx->ItemInfo("**/profile_scrub").RectFull.GetWidth() > expanded_width);
-    ctx->ItemClick("info/info/###command");
+    const auto restore = ctx->ItemInfo("**/info_restore/toggle/###command");
+    IM_CHECK(restore.Window == host);
+    IM_CHECK(restore.Window->ClipRect.Contains(restore.RectFull));
+    IM_CHECK(std::abs(restore.RectFull.GetWidth() - gui::UiPx(20)) <= 1);
+    IM_CHECK(std::abs(restore.RectFull.Max.x - host->WorkRect.Max.x) <= gui::UiPx(1));
+    ctx->ItemClick("**/info_restore/toggle/###command");
     ctx->Yield(2);
     IM_CHECK(runtime.Display().info);
+    IM_CHECK(!ctx->ItemExists("**/info_restore/toggle/###command"));
+    IM_CHECK(runtime.Display().splits == splits);
     IM_CHECK(ScrubSized(ctx, ImVec2(1024, 640), 0.15f, 0.3f));
     IM_CHECK(ScrubSized(ctx, ImVec2(1280, 720), 0.6f, 0.7f));
     scrubbed = *runtime.Model().Selection().arc;
@@ -1055,6 +1102,24 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     const auto return_cursor = *runtime.Model().Selection().arc;
     ctx->ItemClick("**/profile_context/fiber/###command");
     IM_CHECK(runtime.Busy());
+    ctx->Yield();
+    IM_CHECK_EQ(ctx->ItemInfo("query/retry/###command").ID, query_id);
+    IM_CHECK(AccentCommand(ctx, "query/retry/###command", "Stop"));
+    const auto cancel_cursor = runtime.Model().Selection().arc;
+    const auto cancel_sky = runtime.Model().Selection().sky;
+    ctx->ItemClick("query/retry/###command");
+    IM_CHECK(runtime.Cancelled());
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK(runtime.Model().Selection().arc.has_value() == cancel_cursor.has_value());
+    if (cancel_cursor) {
+      IM_CHECK_EQ(runtime.Model().Selection().arc->curve, cancel_cursor->curve);
+      IM_CHECK_EQ(runtime.Model().Selection().arc->node, cancel_cursor->node);
+    }
+    IM_CHECK(runtime.Model().Selection().sky == cancel_sky);
+    IM_CHECK_EQ(ctx->ItemInfo("query/retry/###command").ID, query_id);
+    IM_CHECK(std::string(ctx->ItemInfo("query/retry/###command").DebugLabel).find("Retry###command") !=
+             std::string::npos);
     ctx->ItemClick("**/profile_context/arc/###command");
     IM_CHECK(WaitInspector(ctx));
     ctx->Yield(2);
@@ -1064,6 +1129,10 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Snapshot().detail_selection->curve, return_cursor.curve);
     IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, return_cursor.node);
     IM_CHECK(ProfileCursor(ctx));
+    const auto before_retry = runtime.Revision();
+    ctx->ItemClick("query/retry/###command");
+    IM_CHECK(!runtime.Cancelled() && runtime.Revision() > before_retry);
+    IM_CHECK(WaitInspector(ctx));
     // A 3D Random path has no forward Arc and needs no synthetic return target.
     runtime.Open(fixture::InspectorPrism(true));
     IM_CHECK(WaitInspector(ctx));
@@ -1169,6 +1238,32 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         IM_CHECK(text.find("Whole-fiberaverages/effectivetransmission") != std::string::npos);
         IM_CHECK(text.find("notafiber-integratedcutoff") == std::string::npos);
       }
+      if (height == 1) {
+        IM_CHECK(runtime.Snapshot().sphere && !runtime.Snapshot().sphere->spectral_requested);
+        ctx->ItemClick("**/bottom_view/sky/###command");
+        ToggleProfileOverlay(ctx);
+        IM_CHECK(WaitInspector(ctx));
+        IM_CHECK(!runtime.Snapshot().profiles.at(ci).spectral_events.empty());
+        const auto event = runtime.Snapshot().profiles.at(ci).spectral_events.front();
+        const auto& curve = runtime.Model().Curves().curves[ci];
+        const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+        const float x = plot.Min.x + plot.GetWidth() * (event.node.arclength - curve.nodes.front().arclength) /
+                                         (curve.nodes.back().arclength - curve.nodes.front().arclength);
+        ctx->MouseMoveToPos(ImVec2(x, plot.Min.y + gui::UiPx(7 + 12 * (event.wavelength_index % 2))));
+        ctx->Yield(2);
+        IM_CHECK_EQ(runtime.Display().hovered_event, 0);
+        ctx->MouseClick(0);
+        IM_CHECK(WaitInspector(ctx));
+        ctx->ItemClick("**/bottom_view/sphere/###command");
+        IM_CHECK(WaitInspector(ctx));
+        ctx->Yield(2);
+        IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
+        IM_CHECK(runtime.Snapshot().sphere->spectral_requested);
+        IM_CHECK_EQ(runtime.Snapshot().sphere->wavelength_kinks.size(), 2u);
+        // The other wavelength has no highlighted dot: its colored ink must be TIR rays.
+        IM_CHECK(SphereInk(ctx, views::SpectralColor(1 - event.wavelength_index, 2)) > 8);
+        ToggleProfileOverlay(ctx);
+      }
       ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
       IM_CHECK(WaitInspector(ctx));
       ctx->Yield(2);
@@ -1177,13 +1272,34 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       if (height == 1) {
         const auto events = runtime.Snapshot().profiles.at(ci).spectral_events;
         IM_CHECK_EQ(events.size(), 4u);
-        const auto plot = ctx->ItemInfo("**/profile_scrub");
         const auto& nodes = runtime.Model().Curves().curves[ci].nodes;
         const auto& mark = events.front();
-        const float x = plot.RectFull.Min.x + plot.RectFull.GetWidth() *
-                                                  (mark.node.arclength - nodes.front().arclength) /
-                                                  (nodes.back().arclength - nodes.front().arclength);
-        ctx->MouseMoveToPos(ImVec2(x, plot.RectFull.Min.y + gui::UiPx(7 + 12 * (mark.wavelength_index % 2))));
+        const auto event_position = [&] {
+          const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+          const float x = plot.Min.x + plot.GetWidth() * (mark.node.arclength - nodes.front().arclength) /
+                                           (nodes.back().arclength - nodes.front().arclength);
+          return ImVec2(x, plot.Min.y + gui::UiPx(7 + 12 * (mark.wavelength_index % 2)));
+        };
+        IM_CHECK(!runtime.Display().tir_markers && runtime.Display().rgb_transmission);
+        ctx->MouseMoveToPos(event_position());
+        ctx->Yield(2);
+        IM_CHECK_EQ(runtime.Display().hovered_event, -1);
+        const auto color = views::SpectralColor(mark.wavelength_index, 2);
+        const int hidden_ink = ProfileInk(ctx, color);
+        ToggleProfileOverlay(ctx);
+        IM_CHECK(WaitInspector(ctx));
+        ctx->MouseMoveToPos(event_position());
+        ctx->Yield(2);
+        IM_CHECK(runtime.Display().tir_markers && runtime.Display().rgb_transmission);
+        IM_CHECK_EQ(runtime.Display().hovered_event, 0);
+        IM_CHECK(ProfileInk(ctx, color) > hidden_ink);
+        ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+        IM_CHECK(WaitInspector(ctx));
+        ctx->MouseMoveToPos(event_position());
+        ctx->Yield(2);
+        IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
+        IM_CHECK_EQ(runtime.Display().hovered_event, 0);
+        IM_CHECK(ProfileInk(ctx, color) > hidden_ink);
         ctx->MouseClick(0);
         IM_CHECK(WaitInspector(ctx));
         ctx->Yield(2);
@@ -1196,6 +1312,9 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         IM_CHECK(SphereInk(ctx, views::SpectralColor(active->wavelength_index, 2)) > 8);
         IM_CHECK(ProfileCursor(ctx));
         IM_CHECK(capture("_spectral_event"));
+        ToggleProfileOverlay(ctx);
+        ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+        IM_CHECK(WaitInspector(ctx));
         // Restore the open section before entering Q²; an event can be exactly at a closed corridor.
         IM_CHECK(scrub(open));
       }
@@ -1386,6 +1505,9 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(WaitInspector(ctx));
     ctx->Yield(2);
     auto& runtime = *g_inspector.runtime;
+    IM_CHECK(runtime.Display().sky_map);
+    ctx->ItemClick("**/bottom_view/sphere/###command");
+    ctx->Yield(2);
     IM_CHECK(runtime.Snapshot().sphere != nullptr);
     IM_CHECK(runtime.Model().Selection().arc.has_value());
     const auto initial = *runtime.Model().Selection().arc;

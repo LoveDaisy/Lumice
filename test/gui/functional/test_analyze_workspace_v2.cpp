@@ -38,6 +38,7 @@ constexpr const char* kLeft = "//##AnalyzeLeftPanel";
 constexpr const char* kSearch = "analysis_search/###search";
 constexpr const char* kInspect = "analysis_actions/inspect/###command";
 constexpr const char* kExclude = "analysis_actions/exclude/###command";
+constexpr const char* kClear = "analysis_actions/clear/###command";
 constexpr const char* kRun = "//##AnalyzePanorama/discovery_run/run/###command";
 constexpr const char* kStop = "//##AnalyzePanorama/discovery_run/stop/###command";
 constexpr const char* kWhole = "//##AnalyzePanorama/discovery_region/whole/###command";
@@ -110,6 +111,9 @@ void StartWorkspace(ImGuiTestContext* ctx) {
   gui::JoinPendingStop();
   ResetTestState();
   gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kChromatic, 0, 0, true });
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kSkyMap, 0, 0, true });
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kTirMarkers });
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kRgb });
   g_probe = {};
   gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kAnalyze;
   ctx->Yield(3);
@@ -119,7 +123,8 @@ void StartWorkspace(ImGuiTestContext* ctx) {
 // Always close the worker/window, including fatal-check exits. No Inspector or
 // asynchronous Stop is allowed to escape into a sibling test's shared app state.
 struct WorkspaceCleanup {
-  ImGuiTestContext* ctx = nullptr;
+  explicit WorkspaceCleanup(ImGuiTestContext* context) : ctx(context) {}
+  ImGuiTestContext* ctx;
   ~WorkspaceCleanup() {
     g_probe.capture_text = false;
     g_frame_observer = {};
@@ -130,13 +135,9 @@ struct WorkspaceCleanup {
       gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kSkyMap });
       gui::ResetAnalyzeWorkspace(false);
     };
-    if (ctx) {
-      g_frame_observer.before_swap = reset;  // Raster deletion needs the main thread's current GL context.
-      ctx->Yield();
-      g_frame_observer = {};
-    } else {
-      reset();
-    }
+    g_frame_observer.before_swap = reset;  // Raster deletion needs the main thread's current GL context.
+    ctx->Yield();
+    g_frame_observer = {};
     gui::g_state.analysis.inspector_open = false;
     if (gui::g_state.analysis.started || gui::g_state.analysis_run_in_progress) {
       gui::DoStop();
@@ -199,19 +200,29 @@ std::shared_ptr<const pres::AnalysisListPayload> Payload(std::vector<LUMICE_Rayp
   return payload;
 }
 
-bool InstallPayload(const std::shared_ptr<const pres::AnalysisListPayload>& payload) {
+bool InstallPayload(ImGuiTestContext* ctx, const std::shared_ptr<const pres::AnalysisListPayload>& payload) {
   auto& state = gui::g_state;
   // A completed full-sky fixture has an explicit discovery scope, independent of the UI default.
   if (payload->info.roi_mode == LUMICE_RAYPATH_ROI_FULL_SKY) {
     state.analysis.list.SetRegion(pres::AnalysisRegion::kWholeSky);
   }
-  gui::CaptureAnalysisScene(state, state.analysis.list.BuildRequest());
-  if (!gui::AdoptAnalysisSnapshot(state, payload)) {
-    return false;
-  }
-  // This fixture represents a completed read, not a request to read an unrelated server.
-  state.analysis.started = false;
-  return state.analysis.list.ApplyRead(state.analysis.list.Payload());
+  const auto request = state.analysis.list.BuildRequest();
+  bool installed = false, captured = false;
+  g_frame_observer.before_swap = [&] {
+    if (captured) {
+      return;
+    }
+    captured = true;
+    // Install atomically: a frame boundary lets a live poller adopt the same generation first.
+    gui::CaptureAnalysisScene(state, request);
+    installed = gui::AdoptAnalysisSnapshot(state, payload);
+    // This fixture represents a completed read, not a request to read an unrelated server.
+    state.analysis.started = false;
+    installed = installed && state.analysis.list.ApplyRead(state.analysis.list.Payload());
+  };
+  ctx->Yield();
+  g_frame_observer = {};
+  return installed;
 }
 
 void SeedMappedScene() {
@@ -288,6 +299,24 @@ bool CaptureWorkspace(ImGuiTestContext* ctx, const char* filename) {
   return saved;
 }
 
+// Recover visible footer glyphs independently of the runtime's status strings.
+std::string DrawnAscii(const ImDrawList& draw) {
+  std::string text;
+  for (int i = 0; i + 3 < draw.VtxBuffer.Size; ++i) {
+    const auto& a = draw.VtxBuffer[i];
+    const auto& c = draw.VtxBuffer[i + 2];
+    for (const auto& glyph : ImGui::GetFont()->Glyphs) {
+      if (glyph.Codepoint > 32 && glyph.Codepoint < 127 && a.uv.x == glyph.U0 && a.uv.y == glyph.V0 &&
+          c.uv.x == glyph.U1 && c.uv.y == glyph.V1) {
+        text += static_cast<char>(glyph.Codepoint);
+        i += 3;
+        break;
+      }
+    }
+  }
+  return text;
+}
+
 std::string RenderedText(ImGuiTestContext* ctx) {
   g_probe.text.clear();
   g_probe.capture_text = true;
@@ -333,8 +362,10 @@ bool PictureToolbarFits(ImGuiTestContext* ctx, bool path_active) {
   if (ctx->ItemExists(mc) != ctx->ItemExists(density)) {
     return false;
   }
-  if (ctx->ItemExists(mc) && (!FullyVisible(ctx, mc) || !FullyVisible(ctx, density) || !Enabled(ctx, mc) ||
-                              Enabled(ctx, density) != path_active)) {
+  if (ctx->ItemExists(mc) &&
+      (!FullyVisible(ctx, mc) || !FullyVisible(ctx, density) || !Enabled(ctx, mc) ||
+       Enabled(ctx, density) != path_active ||
+       std::abs(ctx->ItemInfo(mc).RectFull.GetWidth() - ctx->ItemInfo(density).RectFull.GetWidth()) > 1)) {
     return false;
   }
   return !ctx->ItemExists("//##AnalyzePanorama/path_display/blend/###command") &&
@@ -467,7 +498,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       IM_CHECK(StartServer(ctx));
       const auto& parameters = gui::g_state.analysis.list.Parameters();
       IM_CHECK(parameters.region == pres::AnalysisRegion::kPoint);
@@ -499,13 +530,16 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ClosePopup(ctx);
       SeedMappedScene();
       gui::g_state.crystals[1].zenith.std = 0.1f;
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       g_probe.upload_picture = true;
       ctx->Yield(3);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       auto& runtime = gui::WorkspaceInspector();
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(!runtime.Snapshot().sphere);
+      const auto clear_id = ctx->ItemInfo(kClear).ID;
+      IM_CHECK(std::string(ctx->ItemInfo(kClear).DebugLabel).find("Clear###command") != std::string::npos);
+      const auto selection = gui::g_state.analysis.list.Selection();
       ctx->SetRef("//##AnalyzePanorama");
       const auto canvas = ctx->ItemInfo("mc_picture").RectFull;
       const auto mouse = ImVec2(canvas.Min.x + gui::UiPx(45), canvas.Min.y + gui::UiPx(45));
@@ -529,14 +563,28 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(ctx, [&] { return cursor_busy && corner_busy; }));
       g_frame_observer = {};
       ctx->SetRef(kList);
-      ctx->ItemClick("analysis_actions/clear/###command");
+      const auto stop = ctx->ItemInfo(kClear);
+      IM_CHECK_EQ(stop.ID, clear_id);
+      IM_CHECK(std::string(stop.DebugLabel).find("Stop###command") != std::string::npos);
+      const auto accent_rgb = ImGui::ColorConvertFloat4ToU32(gui::AccentColor()) & 0x00ffffffu;
+      IM_CHECK(std::any_of(
+          stop.Window->DrawList->VtxBuffer.begin(), stop.Window->DrawList->VtxBuffer.end(),
+          [&](const auto& v) { return stop.RectFull.Contains(v.pos) && (v.col & 0x00ffffffu) == accent_rgb; }));
+      ctx->ItemClick(kClear);
+      ctx->Yield(2);
+      IM_CHECK(runtime.Cancelled() && !runtime.MainViewBusy());
+      IM_CHECK(gui::g_state.analysis.list.Selection() == selection);
+      IM_CHECK(gui::AnalysisPathPreviewActive());
+      IM_CHECK(!gui::g_state.analysis.inspector_open);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      ctx->Yield(2);
+      IM_CHECK_EQ(ctx->ItemInfo(kClear).ID, clear_id);
+      IM_CHECK(std::string(ctx->ItemInfo(kClear).DebugLabel).find("Clear###command") != std::string::npos);
+      ctx->ItemClick(kClear);
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.analysis.list.Selection());
       IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
-      IM_CHECK(runtime.Cancelled() && !runtime.MainViewBusy());
-      IM_CHECK(!gui::g_state.analysis.inspector_open);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(!runtime.Snapshot().sphere);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       ctx->ItemClick(kInspect);
@@ -554,13 +602,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       auto& crystal = gui::g_state.crystals[1];
       crystal.height = 1;
       crystal.zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
       crystal.axis_preset = gui::AxisPreset::kColumn;
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5-1-7", 100, 0, 0, { 3, 5, 1, 7 }) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5-1-7", 100, 0, 0, { 3, 5, 1, 7 }) })));
       g_probe.upload_picture = true;
       gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
       ctx->Yield(3);
@@ -604,7 +652,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
+      // This case exercises spectral ink and u-Sphere; the default Sky Map case owns density.
+      gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kSkyMap });
       SeedMappedScene();
       auto& crystal = gui::g_state.crystals[1];
       crystal.height = 1;
@@ -612,12 +662,16 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       crystal.roll = { gui::AxisDistType::kUniform, 0, 360 };
       crystal.axis_preset = gui::AxisPreset::kColumn;
       gui::g_state.analysis.list.SetReadSymmetry(7);
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-1-6", 80, 0, 0, { 3, 1, 6 }) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-1-6", 80, 0, 0, { 3, 1, 6 }) })));
       g_probe.upload_picture = true;
       gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
       ctx->Yield(3);
       ctx->ItemClick(RowRef("C0:3-1-6").c_str());
       auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(!runtime.Display().rgb_transmission && !runtime.Display().tir_markers);
+      ToggleCanvasLayer(ctx, "tir_markers");
+      IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
       ctx->ItemClick(kInspect);
       ctx->Yield(3);
@@ -709,10 +763,27 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/profile_context/arc/###command");
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
       IM_CHECK_EQ(runtime.Display().active_event, -1);
+      ToggleCanvasLayer(ctx, "tir_markers");
+      IM_CHECK(!runtime.Display().tir_markers && runtime.Display().rgb_transmission);
+    };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "spectral_member_switch_clears_event_selection");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      auto& runtime = gui::WorkspaceInspector();
+      runtime.Apply({ gui::InspectorEdit::Kind::kSkyMap });
+      runtime.Apply({ gui::InspectorEdit::Kind::kRgb, 0, 0, true });
+      runtime.Apply({ gui::InspectorEdit::Kind::kTirMarkers, 0, 0, true });
+      SeedMappedScene();
+      gui::g_state.crystals[1].height = 1;
+      gui::g_state.crystals[1].zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
+      gui::g_state.crystals[1].axis_preset = gui::AxisPreset::kColumn;
       // Full-roll Column has one sky-distinct representative. Anchor roll to expose real member choices.
-      gui::g_state.analysis.inspector_open = false;
       gui::g_state.crystals[1].roll = { gui::AxisDistType::kGauss, 20, 5 };
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-1-6", 80, 0, 0, { 3, 1, 6 }) }, 0, 13)));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-1-6", 80, 0, 0, { 3, 1, 6 }) }, 0, 13)));
       ctx->Yield(3);
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef("C0:3-1-6").c_str());
@@ -734,12 +805,26 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Display().active_event, -1);
       IM_CHECK_EQ(runtime.Display().hovered_event, -1);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
-      gui::g_state.analysis.inspector_open = false;
+    };
+  }
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "spectral_tangent_path_preserves_position_dispersion");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      auto& runtime = gui::WorkspaceInspector();
+      runtime.Apply({ gui::InspectorEdit::Kind::kSkyMap });
+      runtime.Apply({ gui::InspectorEdit::Kind::kRgb, 0, 0, true });
+      runtime.Apply({ gui::InspectorEdit::Kind::kTirMarkers, 0, 0, true });
       SeedMappedScene();
+      g_probe.upload_picture = true;
+      gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
       gui::g_state.crystals[1].zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
       gui::g_state.crystals[1].roll = { gui::AxisDistType::kGauss, 0, 0.1f };
       gui::g_state.crystals[1].axis_preset = gui::AxisPreset::kParry;
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80) }, 0, 12)));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 80) }, 0, 12)));
       ctx->Yield(3);
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
@@ -760,6 +845,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(displacement > 1e-8);
       IM_CHECK(runtime.Snapshot().profiles.at(runtime.Model().Selection().arc->curve).spectral_events.empty());
       IM_CHECK(CaptureWorkspace(ctx, "spectral_tangent35_position_dispersion.png"));
+      ToggleCanvasLayer(ctx, "tir_markers");
+      IM_CHECK(!runtime.Display().tir_markers && runtime.Display().rgb_transmission);
     };
   }
   {
@@ -767,12 +854,12 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       gui::g_state.crystals[1] = gui::CrystalConfig{};
       // Canonical full-area Random law, matching the native Inspector fixture.
       gui::g_state.crystals[1].zenith = { gui::AxisDistType::kUniform, 90, 180 };
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 80) })));
       const auto payload = gui::g_state.analysis.list.Payload();
       g_probe.upload_picture = true;
       gui::g_state.renderer.lens_type = gui::kLensTypeRectangular;
@@ -868,17 +955,44 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       gui::g_state.crystals[1].zenith.std = 0.1f;
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 80) })));
       ctx->Yield(2);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       auto& runtime = gui::WorkspaceInspector();
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      bool pending_density_with_arcs = false;
+      g_frame_observer.before_swap = [&] {
+        auto* inspector = ActiveWindow("Path Inspector");
+        if (!inspector || !runtime.Busy() || runtime.Snapshot().raster.map.View()) {
+          return;
+        }
+        const auto footer = DrawnAscii(*inspector->DrawList);
+        bool arc_ink = false;
+        for (const auto* window : ImGui::GetCurrentContext()->Windows) {
+          if (window->Active && window->RootWindow == inspector && window != inspector) {
+            arc_ink |=
+                std::any_of(window->DrawList->VtxBuffer.begin(), window->DrawList->VtxBuffer.end(),
+                            [](const auto& v) { return v.col == gui::viz::kArc || v.col == gui::viz::kArcActive; });
+          }
+        }
+        pending_density_with_arcs |= footer.find("BandSum") != std::string::npos && arc_ink;
+      };
       ctx->ItemClick(kInspect);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      g_frame_observer = {};
+      IM_CHECK(pending_density_with_arcs);
       ctx->Yield(2);
       ctx->SetRef("//Path Inspector");
-      IM_CHECK(ctx->ItemExists("**/sphere_orbit"));
-      IM_CHECK(!runtime.Snapshot().raster.requested);
+      IM_CHECK(runtime.Display().sky_map && !runtime.Display().tir_markers);
+      IM_CHECK(!ctx->ItemExists("**/sphere_orbit"));
+      IM_CHECK(runtime.Snapshot().raster.requested && runtime.Snapshot().raster.map.View());
+      IM_CHECK(!ctx->ItemExists("reference_skeleton/###selector"));
+      const auto initial_text = RenderedText(ctx);
+      IM_CHECK(initial_text.find("Follow") == std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "inspector_status_default_sky.png"));
+      ctx->ItemClick("**/bottom_view/sphere/###command");
+      ctx->Yield(2);
+      IM_CHECK(!runtime.Display().sky_map && ctx->ItemExists("**/sphere_orbit"));
       IM_CHECK(CaptureWorkspace(ctx, "inspector_status_sphere.png"));
       ctx->ItemClick("**/bottom_view/sky/###command");
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
@@ -943,8 +1057,22 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(camera.fov < fov);
       ctx->SetRef("//##AnalyzePanorama");
-      const auto main_canvas = ctx->ItemInfo("mc_picture").RectFull;
-      ctx->MouseMoveToPos(ImVec2(main_canvas.Max.x - gui::UiPx(12), main_canvas.GetCenter().y));
+      const auto main_picture = ctx->ItemInfo("mc_picture");
+      const auto main_canvas = main_picture.RectFull;
+      const auto inspector_bounds = ActiveWindow("Path Inspector")->Rect();
+      const float inset = gui::UiPx(12);
+      const std::array<ImVec2, 4> exposed_candidates{
+        ImVec2(main_canvas.Max.x - inset, main_canvas.GetCenter().y),
+        ImVec2(main_canvas.Min.x + inset, main_canvas.GetCenter().y),
+        ImVec2(main_canvas.GetCenter().x, main_canvas.Max.y - inset),
+        ImVec2(main_canvas.GetCenter().x, main_canvas.Min.y + inset),
+      };
+      const auto exposed = std::find_if(exposed_candidates.begin(), exposed_candidates.end(),
+                                        [&](ImVec2 point) { return !inspector_bounds.Contains(point); });
+      IM_CHECK(exposed != exposed_candidates.end());
+      ctx->MouseMoveToPos(*exposed);
+      IM_CHECK(ImGui::GetCurrentContext()->HoveredWindow &&
+               ImGui::GetCurrentContext()->HoveredWindow->RootWindow == main_picture.Window->RootWindow);
       g_frame_observer.before_swap = read_target;
       ctx->Yield(2);
       const auto before_main_zoom = texture_pixels;
@@ -1033,7 +1161,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       // Use a supported finite-width density so the host must deliver a real raster,
       // not merely cache a refusal from the zero-width Gaussian fixture.
@@ -1041,7 +1169,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       auto chain = Entry("C0:3-5 -> C1:1-2", 20);
       chain.chain_len = 2;
       chain.chain[1] = Entry("unused", 0, 0, 1, { 1, 2 }).chain[0];
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80), chain })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 80), chain })));
       g_probe.upload_picture = true;
       gui::g_state.renderer.lens_type = gui::kLensTypeRectangular;
       ctx->Yield(3);
@@ -1061,12 +1189,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kLayers);
       ctx->SetRef("//$FOCUSED");
       bool all_layers_checkable = true;
-      for (const char* id : { "mc", "density", "arcs", "blur", "dispersion" }) {
+      for (const char* id : { "mc", "density", "arcs", "blur", "dispersion", "tir_markers" }) {
         const auto item = ctx->ItemInfo((std::string("**/###") + id).c_str());
         all_layers_checkable &=
             (item.StatusFlags & ImGuiItemStatusFlags_Checkable) != 0 && !(item.ItemFlags & ImGuiItemFlags_Disabled);
       }
       IM_CHECK(all_layers_checkable);
+      IM_CHECK(std::string(ctx->ItemInfo("**/###tir_markers").DebugLabel).find("TIR Markers") != std::string::npos);
       const auto layer_text = RenderedText(ctx);
       IM_CHECK(layer_text.find("Reference skeleton") == std::string::npos);
       IM_CHECK(layer_text.find("Follow recommendation") == std::string::npos);
@@ -1295,9 +1424,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 60), Entry("C1:1-2", 30, 0, 1, { 1, 2 }) }, 10)));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 60), Entry("C1:1-2", 30, 0, 1, { 1, 2 }) }, 10)));
       g_probe.upload_picture = true;
       ctx->Yield(3);
       IM_CHECK(LayoutFits(ctx));
@@ -1407,10 +1536,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       const ScopedWindowBasis window_basis(ctx);
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 90) }, 10)));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 90) }, 10)));
       g_probe.upload_picture = true;
       IM_CHECK(Resize(ctx, gui::kMinWindowWidth, gui::kMinWindowHeight));
       IM_CHECK(LayoutFits(ctx));
@@ -1442,11 +1571,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       const ScopedWindowBasis window_basis(ctx);
       const ScopedUiScale scale(ctx);
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80) }, 20)));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 80) }, 20)));
       g_probe.upload_picture = true;
       gui::SetUiScaleMultiplierImmediate(1.5f);
       IM_CHECK(WaitFor(ctx, [] { return !gui::g_ui_scale_dirty; }, 5));
@@ -1474,9 +1603,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C1:1-2", 30, 2, 1, { 1, 2 }), Entry("C0:3-5", 60, 5) }, 10)));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C1:1-2", 30, 2, 1, { 1, 2 }), Entry("C0:3-5", 60, 5) }, 10)));
       ctx->Yield(3);
       const std::string text = RenderedText(ctx);
       ctx->LogInfo("submitted workspace text: %s", text.c_str());
@@ -1496,7 +1625,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_state.analysis.list.Csv("workspace").find("# total_energy: 100") != std::string::npos);
       // A different live uncertainty must resize the fixed column, not clip or
       // reserve a hypothetical worst-case string at the expense of Raypath.
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100, 90) }, 0, 12)));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100, 90) }, 0, 12)));
       ctx->Yield(3);
       IM_CHECK(NumericColumnsFit());
     };
@@ -1507,14 +1636,14 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       std::vector<LUMICE_RaypathHistogramEntry> entries;
       for (int i = 0; i < 60; ++i) {
         const std::string label = i == 45 ? "C0:3-5-match" : i == 57 ? "C0:3-7-match" : "path-" + std::to_string(i);
         entries.push_back(Entry(label, 100 - i));
       }
-      IM_CHECK(InstallPayload(Payload(std::move(entries))));
+      IM_CHECK(InstallPayload(ctx, Payload(std::move(entries))));
       ctx->Yield(3);
       auto* host = ActiveWindow("##AnalyzeShareList");
       IM_CHECK(host != nullptr);
@@ -1551,9 +1680,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       ctx->Yield(2);
       const auto held = gui::g_state.analysis.list.Payload();
       ctx->ItemClick(RowRef("C0:3-5").c_str());
@@ -1591,9 +1720,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       auto& state = gui::g_state;
       state.dirty = false;
       ctx->Yield(2);
@@ -1623,7 +1752,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       auto& state = gui::g_state;
       gui::FilterConfig in;
@@ -1632,7 +1761,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       in.param.push_back({ "1-2", gui::ParseSummandText("1-2") });
       state.filters = { in };
       state.layers[0].entries[0].filter_id = 0;
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       ctx->Yield(2);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       IM_CHECK(!Enabled(ctx, kExclude));
@@ -1658,9 +1787,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80), Entry("C1:1-2", 20, 0, 1, { 1, 2 }) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 80), Entry("C1:1-2", 20, 0, 1, { 1, 2 }) })));
       ctx->Yield(2);
       auto& state = gui::g_state;
       const auto revision = gui::WorkspaceInspector().Revision();
@@ -1725,12 +1854,12 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       auto chain = Entry("C0:3-5 -> C1:1-2", 100);
       chain.chain_len = 2;
       chain.chain[1] = Entry("unused", 0, 0, 1, { 1, 2 }).chain[0];
-      IM_CHECK(InstallPayload(Payload({ chain })));
+      IM_CHECK(InstallPayload(ctx, Payload({ chain })));
       ctx->Yield(2);
       ctx->ItemClick(RowRef(chain.display).c_str());
       ctx->Yield(2);
@@ -1754,7 +1883,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       IM_CHECK(StartServer(ctx));
       gui::g_state.renderer.lens_type = gui::kLensTypeFisheyeEqualArea;
       gui::g_state.renderer.fov = 120;
@@ -1814,10 +1943,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       IM_CHECK(StartServer(ctx));
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
       const auto path_revision = gui::WorkspaceInspector().Revision();
@@ -1958,7 +2087,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       auto near_path = Entry("C0:3-5", 50, 2);
       auto outer_path = Entry("C0:3-7", 60, 3, 0, { 3, 7 });
@@ -1974,13 +2103,21 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       auto& list = gui::g_state.analysis.list;
       list.SetRegion(pres::AnalysisRegion::kPoint);
       list.SetConeCenter({ 1, 0, 0 }, true);
-      IM_CHECK(InstallPayload(payload));
+      IM_CHECK(InstallPayload(ctx, payload));
       ctx->Yield(3);
       const auto held = list.Payload();
       const auto revision = gui::WorkspaceInspector().Revision();
       IM_CHECK_EQ(list.Display().display_order.front(), 0);
       IM_CHECK_EQ(list.Display().display_total, 50);
       OpenOptions(ctx);
+      const auto radius = ctx->ItemInfo("**/##Radius_slider").RectFull;
+      ctx->MouseMoveToPos(radius.GetCenter());
+      ctx->MouseClick(0);
+      ctx->Yield(2);
+      // The midpoint is geometric: sqrt(0.25 * 15), not the linear 7.625 deg.
+      IM_CHECK(std::abs(list.Parameters().display_radius_deg - std::sqrt(0.25 * 15)) < 0.08);
+      IM_CHECK(list.Payload() == held);
+      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), revision);
       ctx->ItemInputValue("**/##Radius_input", 15.0f);
       ctx->Yield(2);
       IM_CHECK_EQ(list.Parameters().display_radius_deg, 15);
@@ -2004,12 +2141,12 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       IM_CHECK(!Enabled(ctx, "analysis_export/csv/###command"));
       const auto initial = RenderedText(ctx);
       IM_CHECK(initial.find("No analysis yet") != std::string::npos);
-      IM_CHECK(InstallPayload(Payload({})));
+      IM_CHECK(InstallPayload(ctx, Payload({})));
       ctx->Yield(3);
       IM_CHECK(Enabled(ctx, "analysis_export/csv/###command"));
       IM_CHECK(!Enabled(ctx, kInspect));
@@ -2020,7 +2157,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemInputValue(kSearch, "3-5");
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.analysis.list.Selection());
-      IM_CHECK(InstallPayload(Payload({}, 20, 12)));
+      IM_CHECK(InstallPayload(ctx, Payload({}, 20, 12)));
       ctx->Yield(3);
       const auto bounded = RenderedText(ctx);
       IM_CHECK(bounded.find("| other (not recorded) | 100.000 | 100.000 |") != std::string::npos);
@@ -2038,9 +2175,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) })));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       ctx->Yield(3);
       auto& list = gui::g_state.analysis.list;
       const auto held = list.Payload();
@@ -2083,7 +2220,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       IM_CHECK(StartServer(ctx));
       gui::g_state.analysis.list.SetBudget(0.125f, false);
@@ -2122,7 +2259,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::g_state.analysis_run_in_progress);
       // Reuse this server lifecycle for stale capture -> real MC -> fresh Analyze.
       // The lightweight captured fixture supplies a known inspectable literal row.
-      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 100) }, 0, generation)));
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) }, 0, generation)));
       ctx->Yield(3);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       IM_CHECK(gui::AnalysisPathPreviewActive());
@@ -2166,7 +2303,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
-      const WorkspaceCleanup cleanup;
+      const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       IM_CHECK(StartServer(ctx));
       OpenOptions(ctx);

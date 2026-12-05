@@ -18,7 +18,7 @@ std::array<ImU32, 6> Colors() {
 
 float InspectorProfileMinHeight() {
   const auto gap = ImGui::GetStyle().ItemSpacing.y;
-  return 2 * (ImGui::GetFrameHeight() + gap) + 2 * (ImGui::GetTextLineHeight() + gap) +
+  return 3 * (ImGui::GetFrameHeight() + gap) + 2 * (ImGui::GetTextLineHeight() + gap) +
          std::max(UiPx(kPlotTop + kPlotBottom + 80), 6 * (ImGui::GetFrameHeight() + gap));
 }
 
@@ -107,6 +107,13 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     ImGui::SameLine();
     Toggle("collapsed_density", "Weighted density", frame.display.collapsed_density,
            InspectorEdit::Kind::kCollapsedDensity, edits);
+  }
+  const comp::Command overlays[]{ { "tir_markers", "TIR Markers", nullptr, true, nullptr, comp::Command::Role::kToggle,
+                                    frame.display.tir_markers } };
+  if (comp::DrawOverlayMenu("profile_overlays", { overlays, 1 }, "Overlays###profile_overlays")) {
+    auto edit = ModeEdit(InspectorEdit::Kind::kTirMarkers, 0);
+    edit.enabled = !frame.display.tir_markers;
+    edits.push_back(edit);
   }
   const bool caustic = index >= 0 && curves[index].kind == LUMICE_ANALYZE_CAUSTIC_2D;
   const char* names[]{ "\xCF\x81", collapsed && !family_fiber ? "<A>" : "A",
@@ -337,7 +344,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   int hovered_event = -1;
   std::vector<int> coincident_events;
   std::string event_tooltip;
-  if (frame.display.rgb_transmission) {
+  if (frame.display.tir_markers) {
     std::vector<comp::EventMark> marks;
     for (int i = 0; i < static_cast<int>(data.spectral_events.size()); ++i) {
       const auto& e = data.spectral_events[i];
@@ -383,6 +390,9 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   float label_end[2]{ rect.min.x, rect.min.x };
   for (size_t i = 0; i < curve.events.size(); ++i) {
     const auto& mark = curve.events[i];
+    if (mark.value.kind == LUMICE_ANALYZE_TIR_ONSET && !frame.display.tir_markers) {
+      continue;
+    }
     const float x = project(mark.value.arclength, y_max).x;
     if (!std::isfinite(x)) {
       continue;

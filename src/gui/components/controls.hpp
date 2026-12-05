@@ -191,6 +191,8 @@ struct Command {
   enum class Role { kAction, kChoice, kToggle } role = Role::kAction;
   bool selected = false;
   const char* notice = nullptr;  // transient status of an available action/choice
+  bool accent = false;           // primary action within an otherwise neutral group
+  float slot_width = 0;          // stable state-switching slot, in window pixels
 };
 struct CommandLayout {
   bool show_text = true;  // toolbar host supplies its existing strip sizing decision
