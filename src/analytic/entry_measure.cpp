@@ -168,31 +168,18 @@ bool ComputeCorridorProjectionBasis(bool external, const double entry_normal[3],
 // Minimum 2D Separating-Axis-Theorem signed overlap between two projected convex polygons stored
 // as (x, y) pairs in [begin_a, end_a) and [begin_b, end_b). Positive when overlapping, zero when
 // touching, smoothly negative when disjoint.
-double PairwiseSatOverlap2D(const double* xy, int begin_a, int end_a, int begin_b, int end_b) {
+double PairwiseSatOverlap2D(const double* xy, const double* axes, int begin_a, int end_a, int begin_b, int end_b) {
   double min_overlap = std::numeric_limits<double>::infinity();
-  auto test_edges = [&](int edge_begin, int edge_end) {
-    const int n = edge_end - edge_begin;
-    for (int i = 0; i < n; i++) {
-      const int vi = edge_begin + i;
-      const int vj = edge_begin + ((i + 1 < n) ? (i + 1) : 0);
-      const double ex = xy[2 * vj] - xy[2 * vi];
-      const double ey = xy[2 * vj + 1] - xy[2 * vi + 1];
-      const double len = std::hypot(ex, ey);
-      if (len <= 1e-15) {
+  auto test_edges = [&](int edge_begin, int edge_end, int other_begin, int other_end) {
+    for (int vi = edge_begin; vi < edge_end; ++vi) {
+      const double nx = axes[5 * vi], ny = axes[5 * vi + 1];
+      if (axes[5 * vi + 2] <= 1e-15) {
         continue;
       }
-      const double nx = -ey / len;
-      const double ny = ex / len;
-      double min_a = std::numeric_limits<double>::infinity();
-      double max_a = -std::numeric_limits<double>::infinity();
-      for (int k = begin_a; k < end_a; k++) {
-        const double p = xy[2 * k] * nx + xy[2 * k + 1] * ny;
-        min_a = std::min(min_a, p);
-        max_a = std::max(max_a, p);
-      }
+      const double min_a = axes[5 * vi + 3], max_a = axes[5 * vi + 4];
       double min_b = std::numeric_limits<double>::infinity();
       double max_b = -std::numeric_limits<double>::infinity();
-      for (int k = begin_b; k < end_b; k++) {
+      for (int k = other_begin; k < other_end; k++) {
         const double p = xy[2 * k] * nx + xy[2 * k + 1] * ny;
         min_b = std::min(min_b, p);
         max_b = std::max(max_b, p);
@@ -201,8 +188,8 @@ double PairwiseSatOverlap2D(const double* xy, int begin_a, int end_a, int begin_
       min_overlap = std::min(min_overlap, axis_overlap);
     }
   };
-  test_edges(begin_a, end_a);
-  test_edges(begin_b, end_b);
+  test_edges(begin_a, end_a, begin_b, end_b);
+  test_edges(begin_b, end_b, begin_a, end_a);
   return std::isfinite(min_overlap) ? min_overlap : std::numeric_limits<double>::quiet_NaN();
 }
 
@@ -349,9 +336,9 @@ EntryMeasure Corridor::Evaluate(const double s_body[3], double refractive_index,
     diagnostics->geometry_evaluated = true;
   }
   const int polygon_count = static_cast<int>(offsets_.size()) - 1;
-  for (int poly = 1; poly < polygon_count; poly++) {
+  for (int poly = 1; poly < polygon_count && count > 0; poly++) {
     const int clip_count = project(poly, &clip_, &reversed);
-    for (int i = 0; i < clip_count; i++) {
+    for (int i = 0; i < clip_count && count > 0; i++) {
       const int j = (i + 1) % clip_count;
       const CorridorEdgeSource source{ poly, reversed ? (2 * clip_count - 2 - i) % clip_count : i };
       count = ClipHalfplane(poly_, count, &clip_[2 * i], &clip_[2 * j], &next_, diagnostics ? &sources : nullptr,
@@ -399,11 +386,11 @@ double Corridor::OverlapMargin(const double s_body[3], double refractive_index) 
 
   const int total_verts = static_cast<int>(points_.size() / 3);
   constexpr int kStackVertCap = 128;
-  double stack_xy[2 * kStackVertCap];
+  double stack_xy[7 * kStackVertCap];
   std::vector<double> heap_xy;
   double* xy = stack_xy;
   if (total_verts > kStackVertCap) {
-    heap_xy.resize(static_cast<size_t>(2 * total_verts));
+    heap_xy.resize(static_cast<size_t>(7 * total_verts));
     xy = heap_xy.data();
   }
   for (int v = 0; v < total_verts; v++) {
@@ -413,10 +400,32 @@ double Corridor::OverlapMargin(const double s_body[3], double refractive_index) 
   }
 
   const int polygon_count = static_cast<int>(offsets_.size()) - 1;
+  // Each edge axis and its source interval are shared by every polygon pair.
+  double* axes = xy + 2 * total_verts;
+  for (int p = 0; p < polygon_count; ++p) {
+    for (int v = offsets_[p]; v < offsets_[p + 1]; ++v) {
+      const int next = v + 1 < offsets_[p + 1] ? v + 1 : offsets_[p];
+      const double ex = xy[2 * next] - xy[2 * v], ey = xy[2 * next + 1] - xy[2 * v + 1];
+      const double len = std::hypot(ex, ey);
+      const double nx = len <= 1e-15 ? 0 : -ey / len, ny = len <= 1e-15 ? 0 : ex / len;
+      double lower = std::numeric_limits<double>::infinity(), upper = -lower;
+      for (int k = offsets_[p]; k < offsets_[p + 1]; ++k) {
+        const double projection = xy[2 * k] * nx + xy[2 * k + 1] * ny;
+        lower = std::min(lower, projection);
+        upper = std::max(upper, projection);
+      }
+      axes[5 * v] = nx;
+      axes[5 * v + 1] = ny;
+      axes[5 * v + 2] = len;
+      axes[5 * v + 3] = lower;
+      axes[5 * v + 4] = upper;
+    }
+  }
   double min_margin = std::numeric_limits<double>::infinity();
   for (int pa = 0; pa < polygon_count; pa++) {
     for (int pb = pa + 1; pb < polygon_count; pb++) {
-      const double pair_m = PairwiseSatOverlap2D(xy, offsets_[pa], offsets_[pa + 1], offsets_[pb], offsets_[pb + 1]);
+      const double pair_m =
+          PairwiseSatOverlap2D(xy, axes, offsets_[pa], offsets_[pa + 1], offsets_[pb], offsets_[pb + 1]);
       if (!std::isfinite(pair_m)) {
         return std::numeric_limits<double>::quiet_NaN();
       }

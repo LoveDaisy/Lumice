@@ -802,12 +802,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     }
     return scan.witness;
   };
-  std::map<double, Eval1D> probed;
   auto probe = [&](double t) {
-    const auto cached = probed.find(t);
-    if (cached != probed.end()) {
-      return cached->second;
-    }
     const auto found = evaluated.find(t);
     if (found != evaluated.end() && found->second.fiber.available) {
       return found->second;
@@ -815,9 +810,6 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, true);
     unresolved = unresolved || chart.unresolved;
     scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
-    if (!CheckStop(stop)) {
-      probed[t] = scan.witness;
-    }
     return scan.witness;
   };
   const caustic_detail::FunctionRef<Eval1D(double)> corridor_probe(probe);
