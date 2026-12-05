@@ -120,23 +120,25 @@ std::string FiberReachabilityMessage(const LUMICE_AnalyzeFiberInfo& info) {
     return std::string(text);
   };
   const auto delta = degrees(info.target_deviation_rad);
+  const std::string empty = "No Fiber branch found in finite search.";
   switch (info.reach_status) {
     case 1:
-      return "Path optically infeasible at this refractive index (U_P empty on sampled lattice).";
+      return empty + " Path optically infeasible at this refractive index (U_P empty on sampled lattice).";
     case 2:
-      return "Target solar deviation delta = " + delta + " deg lies outside sampled optical deflection range [" +
-             degrees(info.optical_deviation_min_rad) + ", " + degrees(info.optical_deviation_max_rad) + "] deg.";
+      return empty + " Target solar deviation delta = " + delta +
+             " deg lies outside sampled optical deflection range [" + degrees(info.optical_deviation_min_rad) + ", " +
+             degrees(info.optical_deviation_max_rad) + "] deg.";
     case 3:
-      return "Target optically reachable near delta = " + delta +
+      return empty + " Target optically reachable near delta = " + delta +
              " deg, but finite-crystal corridor is closed (A = 0) across sampled band; crystal geometry / aspect ratio "
              "blocks transmission here.";
     case 4:
-      return "Target optically reachable near delta = " + delta +
+      return empty + " Target optically reachable near delta = " + delta +
              " deg with open corridor, but Fresnel transmittance is zero (T = 0) in sampled band.";
     default:
       return info.component_count > 0 ? "Finite Fiber search found " + std::to_string(info.component_count) +
                                             " components (not a completeness certificate)." :
-                                        "No Fiber branch found in finite search.";
+                                        empty;
   }
 }
 
