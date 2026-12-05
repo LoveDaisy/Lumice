@@ -17,7 +17,7 @@ struct InspectorProbe {
   ImVec2 size{ 1520, 840 };
   bool synthetic_profile = false, synthetic_crystal = false, capture_text = false;
   int status_mode = 0, profile_kind = 0, reach_status = -1;
-  bool clip_profile = false;
+  bool clip_profile = false, other_member_fiber = true;
   ImRect footer;
   std::string text;
   std::shared_ptr<const lumice::presenter::SphereData> sphere_override;
@@ -77,12 +77,26 @@ void DrawInspectorProbe(ImGuiTestContext*) {
     auto model = runtime.Model();
     auto curves = model.Curves();
     curves.curves.clear();
+    curves.members.resize(2);
+    curves.members[0].faces = runtime.Input().faces;
+    curves.members[1].faces = { 4, 2 };
+    if (g_inspector.other_member_fiber) {
+      lumice::presenter::Curve curve;
+      curve.member_index = 1;
+      curve.kind = LUMICE_ANALYZE_SKY_FIBER;
+      curve.layer = lumice::presenter::CurveLayer::kFiber;
+      curve.nodes.resize(1);
+      curve.fiber_branch.emplace();
+      curves.curves.push_back(std::move(curve));
+    }
     model.Adopt(curves);
+    data.active_member = 0;
     data.point.traces = curves;
     for (auto& member : data.point.traces.members) {
       auto& info = member.fiber_info.emplace();
-      info.reach_status = g_inspector.reach_status;
-      info.target_deviation_rad = 0.5;
+      info.reach_status = member.faces == runtime.Input().faces ? g_inspector.reach_status : 0;
+      info.component_count = member.faces == runtime.Input().faces ? 0 : 1;
+      info.target_deviation_rad = 0.2;
       info.optical_deviation_min_rad = 0.6;
       info.optical_deviation_max_rad = 0.8;
     }
@@ -570,7 +584,10 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       g_inspector.synthetic_profile = false;
       g_inspector.reach_status = 2;
       ctx->Yield(2);
-      IM_CHECK(g_inspector.text.find("outside sampled optical deflection range [") != std::string::npos);
+      IM_CHECK(
+          g_inspector.text.find("delta = 11.46 deg lies outside sampled optical deflection range [34.38, 45.84]") !=
+          std::string::npos);
+      IM_CHECK(g_inspector.text.find("No selectable Fiber branch") == std::string::npos);
       g_inspector.reach_status = 3;
       ctx->Yield(2);
       IM_CHECK(g_inspector.text.find("corridor is closed (A = 0)") != std::string::npos);
@@ -586,6 +603,10 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       g_inspector.reach_status = 0;
       ctx->Yield(2);
       IM_CHECK(g_inspector.text.find("No Fiber branch found in finite search.") != std::string::npos);
+      g_inspector.other_member_fiber = false;
+      g_inspector.reach_status = 2;
+      ctx->Yield(2);
+      IM_CHECK(g_inspector.text.find("outside sampled optical deflection range [34.38, 45.84]") != std::string::npos);
     };
   }
 
@@ -1136,6 +1157,18 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(InspectorText(ctx).find("Total + components / log10") != std::string::npos);
       IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
       IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
+      {
+        const auto plot = ctx->ItemInfo("**/profile_scrub");
+        ctx->MouseMoveToPos(plot.RectFull.GetCenter());
+        ctx->Yield(2);
+        const auto* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+        IM_CHECK(tooltip && tooltip->Active);
+        const auto text = DrawnAscii(*tooltip->DrawList, tooltip->InnerRect);
+        IM_CHECK(text.find("<A>=") != std::string::npos && text.find("T_bar_A=") != std::string::npos);
+        IM_CHECK(text.find("1/J=") == std::string::npos);
+        IM_CHECK(text.find("Whole-fiberaverages/effectivetransmission") != std::string::npos);
+        IM_CHECK(text.find("notafiber-integratedcutoff") == std::string::npos);
+      }
       ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
       IM_CHECK(WaitInspector(ctx));
       ctx->Yield(2);

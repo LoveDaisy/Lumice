@@ -86,6 +86,17 @@ TEST(InspectorPlot, NativeFactorsCollapsedMeansAndSpectralZeroLimits) {
   data.spectral_integrals = { { c, c } };
   data.spectral_integrals[0][1].effective_transmission = 0;
   EXPECT_DOUBLE_EQ(vm::InspectorSample(curve, data, 0, false).log_ratio, -std::log10(50.0));
+  c.budget_truncated = 1;
+  const auto incomplete = vm::InspectorSample(curve, data, 0, false);
+  EXPECT_TRUE(std::isnan(incomplete.log_values[1]));
+  EXPECT_TRUE(std::isnan(incomplete.log_values[2]));
+  EXPECT_TRUE(std::isnan(incomplete.log_values[4]));
+  EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, data, 0, true).log_values[4]));
+  data.spectral_integrals[0][0].budget_truncated = 1;
+  EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, data, 0, false).log_ratio));
+  data.spectral_integrals[0][0].budget_truncated = 0;
+  data.spectral_integrals[0][1].budget_truncated = 1;
+  EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, data, 0, false).log_ratio));
   curve.collapsed_fiber = true;
   p.wavelengths = { p.main, p.main };
   p.wavelengths[0].transmission = 0;
