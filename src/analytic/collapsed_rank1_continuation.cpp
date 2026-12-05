@@ -331,8 +331,6 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       const double incident[3] = { -ctx.sun_dir[0], -ctx.sun_dir[1], -ctx.sun_dir[2] };
       double directions[3 * (kMaxFaceCount + 1)]{}, factors[kMaxFaceCount]{};
       PathOutputs optical{};
-      // Optical probes need no Fresnel/segment payload.
-      const bool values_only = !integrate;
       optical.segment_directions = directions;
       optical.interface_transmittances = factors;
       bool physical = false;
@@ -347,7 +345,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         ChainDomain domain;
         domain.margins = margins;
         physical = TracePathChain(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose,
-                                  optical.outgoing_direction, values_only ? nullptr : &optical, &domain);
+                                  optical.outgoing_direction, integrate ? &optical : nullptr, &domain);
         v.eval.margin = ClassifyChainMargins(physical, domain, ctx.slot_count);
         v.eval.valid = physical;
         if (physical) {
@@ -359,7 +357,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         v.eval = chart.At(t, f, nullptr, false);
         physical = ValidateRotation(v.eval.pose) &&
                    TracePathChain(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose,
-                                  optical.outgoing_direction, values_only ? nullptr : &optical, nullptr);
+                                  optical.outgoing_direction, integrate ? &optical : nullptr, nullptr);
       }
       if (physical && integrate && corridor) {
         const double body[3] = { -v.eval.u[0], -v.eval.u[1], -v.eval.u[2] };
@@ -421,7 +419,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   // Refine every sampled local maximum, including negative overlap maxima. The
   // latter discover subcell reopening windows instead of requiring an open sample.
   for (int i = 0; i <= kCells && !CheckStop(stop); ++i) {
-    if (probe_only && best > 0) {
+    if (probe_only && best > 16 * corridor->Eps()) {
       break;  // existence is proved; peak-weight optimization belongs only to published fibers
     }
     auto score = [&](double f) {
@@ -470,7 +468,10 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     out.witness.margin = optical_envelope;
     return out;
   }
-  if (probe_only) {
+  // Near-tangent subcell lobes and isolated positives need the full interval/integral
+  // authority. Scale the SAT uncertainty band as a length from the area threshold.
+  const double cutoff_margin = 16 * std::sqrt(corridor->Eps());
+  if (probe_only && (best > 16 * corridor->Eps() || max_corridor_margin < -cutoff_margin)) {
     // Crossing localization needs existence and a geometric margin, not AT quadrature.
     out.witness = chart.At(t, best > 0 ? chosen : fallback.param[chart.fiber_axis], nullptr, false);
     out.witness.margin = optical_envelope;
@@ -623,7 +624,8 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   };
   // Negative overlap peaks have been refined. Keep irregular density cases on
   // the original open Gaussian rules; a cusp at an endpoint has zero measure.
-  const bool closed_affine = best <= 0 && (chart.affine || chart.pole) && finite_density;
+  const bool closed_affine =
+      best <= 0 && max_corridor_margin < -cutoff_margin && (chart.affine || chart.pole) && finite_density;
   if (closed_affine) {
     fiber_length = span;
   }
@@ -1022,16 +1024,10 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
     }
     for (size_t wi = 0; wi < paths.size() && !CheckStop(stop); ++wi) {
       const auto& spectral = *paths[wi];
-      std::map<std::pair<double, double>, std::array<double, kMaxFaceCount>> discriminants;
       auto evaluate = [&](double x, int k, double* d) {
-        const auto key = std::make_pair(fiber_coordinate, x);
-        auto found = discriminants.find(key);
-        if (found == discriminants.end()) {
-          std::array<double, kMaxFaceCount> values{};
-          diagnostics(spectral, node_at(x), values.data());
-          found = discriminants.emplace(key, values).first;
-        }
-        *d = found->second[static_cast<size_t>(k)];
+        double values[kMaxFaceCount];
+        diagnostics(spectral, node_at(x), values);
+        *d = values[k];
         return !CheckStop(stop) && std::isfinite(*d);
       };
       auto emit = [&](double x, int k) {

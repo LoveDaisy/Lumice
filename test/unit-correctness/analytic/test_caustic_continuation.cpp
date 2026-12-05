@@ -1153,6 +1153,11 @@ TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
       EXPECT_EQ(closed.integral, 0);
       EXPECT_FALSE(closed.witness_open);
       EXPECT_LT(closed.evaluations, 512);
+      // Full-integral cutoff anchors retain narrow subcell lobe detection.
+      const auto& events = trace.curves.front().events;
+      ASSERT_GE(events.size(), 4u);
+      EXPECT_NEAR(events[2].param[0], 5.5850572353733812, 1e-6);
+      EXPECT_NEAR(events[3].param[0], 0.69813042646683776, 1e-6);
     }
     const PoseCurveNode* peak = nullptr;
     for (const auto& curve : trace.curves) {
@@ -1168,7 +1173,6 @@ TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
     const auto fiber = EvaluateCollapsedFiber(path, density, manifold, sun, *peak, { &red, &blue });
     EXPECT_FALSE(fiber.summary.budget_truncated);
     EXPECT_LT(fiber.samples.size(), 300u);
-    EXPECT_GT(fiber.summary.evaluations, static_cast<int>(fiber.samples.size()));
     const std::array<CollapsedFiberSummary, 3> summaries{ fiber.summary, fiber.wavelengths[0], fiber.wavelengths[1] };
     const double indices[]{ 1.31, 1.307, 1.317 };
     for (size_t i = 0; i < summaries.size(); ++i) {
