@@ -440,6 +440,107 @@ TEST(CausticContinuation, C16ColumnTangentArcsAndMirrorPointImage) {
   EXPECT_LT(upper_min_alt_deg, 20.0) << "Upper tangent arc cliff tail did not reach low altitude";
 }
 
+TEST(CausticContinuation, ColumnBasalReflectionCrossesTransverseJunction) {
+  const PrismFixture f(2.0);
+  const int faces[] = { 3, 1, 5 };
+  int slots[3];
+  f.Resolve(faces, 3, slots);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  double mirror[3];
+  AltAzDegToSky(20.0, 180.0, mirror);
+  // Shift both periodic charts as well as exercising refinement across the gradient reversal.
+  for (int variant = 0; variant < 3; ++variant) {
+    SCOPED_TRACE(variant);
+    auto manifold = PoseManifold::Column();
+    if (variant == 2) {
+      for (int ax : { PoseManifold::kAxisAzimuth, PoseManifold::kAxisRoll }) {
+        manifold.axes[ax].min_val = -kPi;
+        manifold.axes[ax].max_val = kPi;
+      }
+    }
+    CausticContinuationParams params;
+    params.refine_chords = variant != 0;
+    const caustic_detail::Context2D ctx{ f.normals, slots, 3, 1.31, sun, manifold, 0, 2, params };
+    const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, manifold, nullptr, params);
+    int arc_count = 0, crossing_count = 0;
+    for (const auto& curve : result.curves) {
+      bool arc = false;
+      for (const auto& segment : curve.segments) {
+        arc |= segment.kind == CurveSegmentKind::kArc;
+      }
+      arc_count += arc;
+      EXPECT_EQ(curve.kind, PoseCurveKind::kCaustic2D);
+      if (curve.nodes.empty() || curve.segments.empty()) {
+        ADD_FAILURE() << "Empty curve";
+        continue;
+      }
+      EXPECT_EQ(curve.segments.front().start_idx, 0);
+      EXPECT_EQ(curve.segments.back().end_idx, static_cast<int>(curve.nodes.size()) - 1);
+      for (size_t i = 1; i < curve.segments.size(); ++i) {
+        EXPECT_EQ(curve.segments[i - 1].end_idx, curve.segments[i].start_idx);
+      }
+      bool high = false, low = false, wrapped = false, crossed = false;
+      double previous_velocity[3]{};
+      for (size_t i = 0; i < curve.nodes.size(); ++i) {
+        const auto& node = curve.nodes[i];
+        const double q[] = { node.param[0], node.param[2] };
+        const auto e = caustic_detail::Evaluate2DJet2(ctx, q, nullptr, false);
+        if (!e.valid || !(e.grad_reg_norm > 0.0)) {
+          ADD_FAILURE() << "Invalid or singular node " << i;
+          continue;
+        }
+        EXPECT_LE(std::fabs(e.j_reg) / e.grad_reg_norm, params.residual_tol);
+        double independent_j;
+        EXPECT_TRUE(IndependentSignedJacobian2D(f.normals, slots, 3, 1.31, sun, manifold, node.param, &independent_j));
+        if (i > 0) {
+          EXPECT_GT(node.arclength, curve.nodes[i - 1].arclength);
+        }
+        const double roll = AngleDiffDeg(node.param[2] * kRadToDeg, 0.0);
+        high |= roll > 35.0 && roll < 45.0;
+        low |= roll < -25.0;
+        wrapped |= std::fabs(roll) < 2.0;
+        double velocity[3];
+        for (int k = 0; k < 3; ++k) {
+          velocity[k] = e.x1[k] * node.tangent[0] + e.x2[k] * node.tangent[2];
+        }
+        if (arc) {
+          EXPECT_GT(node.sky_speed, params.speed_tol * node.sigma1);
+          if (i > 0) {
+            EXPECT_GT(so3::Dot3(previous_velocity, velocity), 0.0);
+            const auto& prev = curve.nodes[i - 1];
+            const double prev_roll = AngleDiffDeg(prev.param[2] * kRadToDeg, 0.0);
+            if ((roll - 30.0) * (prev_roll - 30.0) < 0.0 && std::fabs(roll - prev_roll) < 5.0) {
+              crossed = true;
+              EXPECT_NEAR(WrapAngleDeg(node.param[0] * kRadToDeg), 203.2855, 3.0);
+              EXPECT_LT(so3::AngleBetween(node.sky, mirror), 0.08);
+              EXPECT_GT(node.tangent[0] * prev.tangent[0] + node.tangent[2] * prev.tangent[2],
+                        std::cos(params.max_turning_angle));
+            }
+          }
+        }
+        so3::Copy3(velocity, previous_velocity);
+      }
+      if (crossed) {
+        ++crossing_count;
+        EXPECT_TRUE(high && low && wrapped);
+        EXPECT_FALSE(curve.coverage.closed);
+        EXPECT_FALSE(curve.coverage.budget_truncated);
+        for (const auto& segment : curve.segments) {
+          EXPECT_EQ(segment.kind, CurveSegmentKind::kArc);
+        }
+        for (const auto& event : curve.events) {
+          EXPECT_NE(event.kind, CurveEventKind::kLocusSingularity);
+          EXPECT_GE(event.arclength, 0.0);
+          EXPECT_LE(event.arclength, curve.nodes.back().arclength);
+        }
+      }
+    }
+    EXPECT_EQ(arc_count, 2);
+    EXPECT_EQ(crossing_count, 1);
+  }
+}
+
 // =================================================================================================
 // 3. Lowitz 3-5 (sun 15 deg & 20 deg): Main + Near-Sun Branches & Antisymmetry about az = 270 deg
 // =================================================================================================
