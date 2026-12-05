@@ -315,18 +315,19 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     }
   };
   auto at = [&](double f, bool need_margin = false) -> const FiberValue& {
-    auto found = cache.find(f);
-    if (found != cache.end()) {
+    auto [found, inserted] = cache.try_emplace(f);
+    if (!inserted) {
       if (need_margin) {
         margin_at(found->second);
       }
       return found->second;
     }
-    FiberValue v;
+    auto& v = found->second;
     v.f = f;
     if (!CheckStop(stop)) {
       const double incident[3] = { -ctx.sun_dir[0], -ctx.sun_dir[1], -ctx.sun_dir[2] };
-      double directions[3 * (kMaxFaceCount + 1)]{}, factors[kMaxFaceCount]{};
+      // TracePathChain writes every consumed scratch slot; optical's published fields keep their defaults.
+      double directions[3 * (kMaxFaceCount + 1)], factors[kMaxFaceCount];
       PathOutputs optical{};
       optical.segment_directions = directions;
       optical.interface_transmittances = factors;
@@ -385,7 +386,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       best = v.weight;
       chosen = f;
     }
-    return cache.emplace(f, std::move(v)).first->second;
+    return v;
   };
   constexpr int kCells = 128;
   const double df = span / kCells;
