@@ -1148,7 +1148,7 @@ TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
     const auto trace = TraceCausticLocus(f.normals, slots.data(), static_cast<int>(slots.size()), 1.31, sun, manifold,
                                          &path.corridor());
     ASSERT_FALSE(trace.curves.empty());
-    if (scene[2] == 5) {
+    if (scene[2] == 5 && scene[1] == 20) {
       const auto& closed = trace.curves.front().nodes.front().fiber;
       EXPECT_EQ(closed.integral, 0);
       EXPECT_FALSE(closed.witness_open);
@@ -1158,6 +1158,26 @@ TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
       ASSERT_GE(events.size(), 4u);
       EXPECT_NEAR(events[2].param[0], 5.5850572353733812, 1e-6);
       EXPECT_NEAR(events[3].param[0], 0.69813042646683776, 1e-6);
+    } else if (scene[2] == 5) {
+      ASSERT_FALSE(trace.coverage.budget_truncated);
+      const auto& events = trace.curves.front().events;
+      const auto onset = std::find_if(events.begin(), events.end(), [](const CurveEvent& e) {
+        return e.kind == CurveEventKind::kTirOnset && e.detail_index == 3 &&
+               std::fabs(e.param[0] - 4.9667599092652406) < 1e-8;
+      });
+      ASSERT_NE(onset, events.end());
+      double residual[3]{}, incident[3]{ -sun[0], -sun[1], -sun[2] };
+      for (int i = 0; i < 3; ++i) {
+        double pose[9], outgoing[3];
+        EulerPose(onset->param[0] + (i - 1) * 1e-4, onset->param[1], onset->param[2], pose);
+        ChainInterfaceDiagnostics<double> diag;
+        EXPECT_TRUE(TracePathChain<double>(f.normals, slots.data(), 5, 1.31, incident, pose, outgoing, nullptr, nullptr,
+                                           &diag));
+        residual[i] = diag.discriminant[3];
+      }
+      EXPECT_GT(residual[0], 0);
+      EXPECT_NEAR(residual[1], 0, 1e-12);
+      EXPECT_LT(residual[2], 0);
     }
     const PoseCurveNode* peak = nullptr;
     for (const auto& curve : trace.curves) {
@@ -1187,6 +1207,7 @@ TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
     }
   };
   for (const auto scene : { std::array<double, 3>{ 2.0, 20.0, 5.0 },
+                            { 2.0, 30.0, 5.0 },
                             { 0.25, 20.0, 3.0 },
                             { 0.25, 30.0, 3.0 },
                             { 2.0, 20.0, 3.0 },

@@ -564,11 +564,7 @@ TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
   EXPECT_EQ(sample.profile.context_valid, eager.context_valid);
   EXPECT_DOUBLE_EQ(sample.profile.rho.value, eager.rho.value);
   auto same_number = [](double actual, double expected) {
-    if (std::isnan(expected)) {
-      EXPECT_TRUE(std::isnan(actual));
-    } else {
-      EXPECT_DOUBLE_EQ(actual, expected);
-    }
+    EXPECT_TRUE(std::isnan(expected) ? std::isnan(actual) : actual == expected) << actual << " != " << expected;
   };
   auto compare_optics = [&](const LUMICE_AnalyzeOptics& actual, const a::ProfileOptics& expected) {
     EXPECT_EQ(actual.valid, expected.valid);

@@ -374,9 +374,7 @@ CurveProfileNode EvaluateCollapsedSampleProfile(PoseCurveNode& node, bool main_v
       profile.wavelengths.push_back(std::move(value));
     }
   }
-  if (!main_valid) {
-    profile.context_valid = false;
-  }
+  profile.context_valid = main_valid && profile.context_valid;
   return profile;
 }
 

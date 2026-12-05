@@ -21,7 +21,6 @@ using caustic_detail::CopyNodeToEvent;
 using caustic_detail::Eval1D;
 using caustic_detail::Eval2DJet1;
 using caustic_detail::Evaluate1DAlongTangent;
-using caustic_detail::Evaluate1DAtPose;
 using caustic_detail::Evaluate2DJet1;
 using caustic_detail::EvaluateCorridorOpen;
 using caustic_detail::GridCoord;
@@ -335,9 +334,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       optical.interface_transmittances = factors;
       bool physical = false;
       if (chart.affine || chart.pole) {
-        // Fiber integration needs values, not 128 copies of the transverse Jet.
-        // Capture domain margins from the SAME EvaluatePath call. Differentiate
-        // only the selected crystal when publishing a base node.
+        // Scalar tracing owns domain margins; only published nodes need transverse Jets.
         chart.Parameters(t, f, v.eval.param, v.eval.tangent);
         EulerPose(v.eval.param[0], v.eval.param[1], v.eval.param[2], v.eval.pose);
         WorldToBody(v.eval.pose, ctx.sun_dir, v.eval.u);
@@ -416,8 +413,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       return out;
     }
   }
-  // Refine every sampled local maximum, including negative overlap maxima. The
-  // latter discover subcell reopening windows instead of requiring an open sample.
+  // Refine negative overlap maxima too: open lobes may lie entirely between grid samples.
   for (int i = 0; i <= kCells && !CheckStop(stop); ++i) {
     if (probe_only && best > 16 * corridor->Eps()) {
       break;  // existence is proved; peak-weight optimization belongs only to published fibers
@@ -472,15 +468,13 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   // authority. Scale the SAT uncertainty band as a length from the area threshold.
   const double cutoff_margin = 16 * std::sqrt(corridor->Eps());
   if (probe_only && (best > 16 * corridor->Eps() || max_corridor_margin < -cutoff_margin)) {
-    // Crossing localization needs existence and a geometric margin, not AT quadrature.
     out.witness = chart.At(t, best > 0 ? chosen : fallback.param[chart.fiber_axis], nullptr, false);
     out.witness.margin = optical_envelope;
     out.witness.corridor_open = best > 0;
     out.witness.corridor_margin = std::isfinite(max_corridor_margin) ? max_corridor_margin : max_margin;
     return out;
   }
-  // Density support/peak landmarks must seed quadrature: two zero quadrature
-  // estimates do not detect a narrow compact-support law between their nodes.
+  // Seed density landmarks: two zero Gaussian estimates cannot discover narrow compact support.
   if (density) {
     const auto landmarks = density->TwistKnots();
     for (int axis : { chart.fiber_axis, chart.base_axis }) {
@@ -581,9 +575,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     if (CheckStop(stop) || b <= a) {
       return;
     }
-    // Open Gaussian rules do not sample a half-open density support endpoint.
-    // Shared endpoints belong to neither panel's quadrature, avoiding false
-    // nonconvergence at an exactly known jump in rho.
+    // Open Gaussian rules exclude shared support endpoints, avoiding false nonconvergence at rho jumps.
     const double mid = 0.5 * (a + b), half = 0.5 * (b - a);
     double coarse = 0, fine = 0, wc = 0, wf = 0, mc = 0, mf = 0;
     for (double x : { -0.5773502691896257645, 0.5773502691896257645 }) {
@@ -622,8 +614,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       weighted += wf;
     }
   };
-  // Negative overlap peaks have been refined. Keep irregular density cases on
-  // the original open Gaussian rules; a cusp at an endpoint has zero measure.
+  // Refined negative peaks allow a shortcut, but irregular density keeps the original open Gaussian rules.
   const bool closed_affine =
       best <= 0 && max_corridor_margin < -cutoff_margin && (chart.affine || chart.pole) && finite_density;
   if (closed_affine) {
@@ -632,8 +623,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   for (size_t i = 1; !closed_affine && i < knots.size() && !CheckStop(stop); ++i) {
     quadrature(quadrature, knots[i - 1], knots[i], 0);
   }
-  // Quadrature may discover a subcell open lobe. Reconstruct walls from the
-  // union of discovery AND quadrature evaluations; one scan owns both objects.
+  // Reconstruct walls from discovery AND quadrature nodes, including any newly discovered subcell lobe.
   std::vector<std::pair<double, bool>> states;
   for (const auto& item : cache) {
     states.emplace_back(item.first, item.second.weight > 0);
@@ -658,8 +648,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       out.intervals.push_back({ edges[i - 1], edges[i] });
     }
   }
-  // Preserve every discovery/density landmark in the final integration mesh.
-  // Replacing it with one panel per optical lobe would lose narrow rho support.
+  // Keep discovery/density landmarks: one panel per lobe would lose narrow rho support.
   knots.insert(knots.end(), walls.begin(), walls.end());
   std::sort(knots.begin(), knots.end());
   integral = weighted = error = weighted_error = 0;
@@ -751,9 +740,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       out.summary.line_density = weighted / out.witness.sky_speed;
     }
   }
-  // Positive refined peaks must enter quadrature. A stopped/incomplete scan never
-  // supplies the logical equivalence contracted for a completed fiber.
-  out.summary.evaluations = static_cast<int>(cache.size());
+  // Refined positive peaks enter quadrature; cancellation/incompleteness cannot certify witness equivalence.
   if (retain_samples) {
     // Inspect the uniform grid, peaks, walls and witness, not the quadrature work mesh.
     knots.insert(knots.end(), edges.begin(), edges.end());
@@ -767,6 +754,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       out.values.push_back(at(f));
     }
   }
+  out.summary.evaluations = static_cast<int>(cache.size());
   out.witness.corridor_open = out.summary.corridor_open;
   // Event localization consumes the geometric overlap margin, never AT (whose
   // units and shape scaling do not satisfy a corridor-margin Lipschitz bound).
@@ -805,10 +793,6 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     return scan.witness;
   };
   auto probe = [&](double t) {
-    const auto found = evaluated.find(t);
-    if (found != evaluated.end() && found->second.fiber.available) {
-      return found->second;
-    }
     auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, true);
     unresolved = unresolved || chart.unresolved;
     scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
