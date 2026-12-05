@@ -207,15 +207,22 @@ bool InstallPayload(ImGuiTestContext* ctx, const std::shared_ptr<const pres::Ana
     state.analysis.list.SetRegion(pres::AnalysisRegion::kWholeSky);
   }
   const auto request = state.analysis.list.BuildRequest();
-  g_frame_observer.before_swap = [&] { gui::CaptureAnalysisScene(state, request); };
+  bool installed = false, captured = false;
+  g_frame_observer.before_swap = [&] {
+    if (captured) {
+      return;
+    }
+    captured = true;
+    // Install atomically: a frame boundary lets a live poller adopt the same generation first.
+    gui::CaptureAnalysisScene(state, request);
+    installed = gui::AdoptAnalysisSnapshot(state, payload);
+    // This fixture represents a completed read, not a request to read an unrelated server.
+    state.analysis.started = false;
+    installed = installed && state.analysis.list.ApplyRead(state.analysis.list.Payload());
+  };
   ctx->Yield();
   g_frame_observer = {};
-  if (!gui::AdoptAnalysisSnapshot(state, payload)) {
-    return false;
-  }
-  // This fixture represents a completed read, not a request to read an unrelated server.
-  state.analysis.started = false;
-  return state.analysis.list.ApplyRead(state.analysis.list.Payload());
+  return installed;
 }
 
 void SeedMappedScene() {
@@ -646,6 +653,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup{ ctx };
+      // This case exercises spectral ink and u-Sphere; the default Sky Map case owns density.
+      gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kSkyMap });
       SeedMappedScene();
       auto& crystal = gui::g_state.crystals[1];
       crystal.height = 1;
