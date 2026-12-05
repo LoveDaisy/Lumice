@@ -775,7 +775,7 @@ struct FiberOracle {
 
 FiberOracle DenseRollOracle(const PrismFixture& f, const std::vector<int>& slots, const double sun[3],
                             const PoseCurveNode& base, const PoseManifold& manifold, const AxisPoseDensity& density,
-                            int cells = 8192) {
+                            int cells = 8192, double index = 1.31) {
   Corridor corridor(f.normals, f.polygons, slots.data(), static_cast<int>(slots.size()));
   const double incident[3] = { -sun[0], -sun[1], -sun[2] };
   const auto& axis = manifold.axes[2];
@@ -789,9 +789,9 @@ FiberOracle DenseRollOracle(const PrismFixture& f, const std::vector<int>& slots
     out.segment_directions = directions;
     out.interface_transmittances = factors;
     const bool valid =
-        EvaluatePath(f.normals, slots.data(), static_cast<int>(slots.size()), 1.31, incident, pose, &out);
+        EvaluatePath(f.normals, slots.data(), static_cast<int>(slots.size()), index, incident, pose, &out);
     WorldToBody(pose, incident, body);
-    const double area = valid ? corridor.Evaluate(body, 1.31).value : 0.0;
+    const double area = valid ? corridor.Evaluate(body, index).value : 0.0;
     const double weight = area * out.fresnel_transmission;
     const bool open = area > 0.0;
     result.lobes += open && !last_open;
@@ -807,7 +807,7 @@ FiberOracle DenseRollOracle(const PrismFixture& f, const std::vector<int>& slots
     if (open && slots.size() > 2) {
       double outgoing[3];
       ChainInterfaceDiagnostics<double> diag;
-      if (TracePathChain<double>(f.normals, slots.data(), static_cast<int>(slots.size()), 1.31, incident, pose,
+      if (TracePathChain<double>(f.normals, slots.data(), static_cast<int>(slots.size()), index, incident, pose,
                                  outgoing, nullptr, nullptr, &diag)) {
         for (size_t k = 1; k + 1 < slots.size(); ++k) {
           result.partial += diag.discriminant[k] > 0.0;
@@ -1124,6 +1124,66 @@ PoseCurveNode OpticalFiberNode(const PathIntrinsic& path, const double sun[3], c
     node.sky[k] = -optical.outgoing_direction[k];
   }
   return node;
+}
+
+TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
+  // Independent midpoint refinement checks the optimized quadrature at clipping/TIR corners.
+  const auto check = [&](const std::array<double, 3>& scene) {
+    SCOPED_TRACE(::testing::Message() << "h=" << scene[0] << " sun=" << scene[1] << " length=" << scene[2]);
+    const PrismFixture f(scene[0]);
+    const std::vector<int> faces = scene[2] == 5 ? std::vector<int>{ 1, 3, 2, 5, 1 } : std::vector<int>{ 3, 1, 6 };
+    const PathIntrinsic path(FiberPrism(scene[0]), faces, 1.31);
+    const PathIntrinsic red(FiberPrism(scene[0]), faces, 1.307), blue(FiberPrism(scene[0]), faces, 1.317);
+    std::vector<int> slots(faces.size());
+    f.Resolve(faces.data(), static_cast<int>(faces.size()), slots.data());
+    const auto manifold = PoseManifold::Column();
+    const auto density = FiberDensity();
+    double sun[3];
+    AltAzDegToSky(scene[1], 0, sun);
+    const auto trace = TraceCausticLocus(f.normals, slots.data(), static_cast<int>(slots.size()), 1.31, sun, manifold,
+                                         &path.corridor());
+    ASSERT_FALSE(trace.curves.empty());
+    if (scene[2] == 5) {
+      const auto& closed = trace.curves.front().nodes.front().fiber;
+      EXPECT_EQ(closed.integral, 0);
+      EXPECT_FALSE(closed.witness_open);
+      EXPECT_LT(closed.evaluations, 512);
+    }
+    const PoseCurveNode* peak = nullptr;
+    for (const auto& curve : trace.curves) {
+      for (const auto& node : curve.nodes) {
+        EXPECT_EQ(node.fiber.integral > 0, node.fiber.witness_open);
+        if (!peak || node.fiber.integral > peak->fiber.integral) {
+          peak = &node;
+        }
+      }
+    }
+    ASSERT_NE(peak, nullptr);
+    ASSERT_GT(peak->fiber.integral, 0);
+    const auto fiber = EvaluateCollapsedFiber(path, density, manifold, sun, *peak, { &red, &blue });
+    EXPECT_FALSE(fiber.summary.budget_truncated);
+    EXPECT_LT(fiber.samples.size(), 300u);
+    EXPECT_GT(fiber.summary.evaluations, static_cast<int>(fiber.samples.size()));
+    const std::array<CollapsedFiberSummary, 3> summaries{ fiber.summary, fiber.wavelengths[0], fiber.wavelengths[1] };
+    const double indices[]{ 1.31, 1.307, 1.317 };
+    for (size_t i = 0; i < summaries.size(); ++i) {
+      const auto fine = DenseRollOracle(f, slots, sun, *peak, manifold, density, 65536, indices[i]);
+      const auto coarse = DenseRollOracle(f, slots, sun, *peak, manifold, density, 32768, indices[i]);
+      const double tolerance = std::max(1e-7, 1e-5 * fine.integral);
+      EXPECT_NEAR(coarse.integral, fine.integral, tolerance * 0.25);
+      EXPECT_NEAR(summaries[i].integral, fine.integral, tolerance);
+      EXPECT_NEAR(summaries[i].weighted_integral, fine.weighted, tolerance);
+      EXPECT_EQ(summaries[i].integral > 0, summaries[i].witness_open);
+      EXPECT_EQ(summaries[i].open_lobe_count, fine.lobes);
+    }
+  };
+  for (const auto scene : { std::array<double, 3>{ 2.0, 20.0, 5.0 },
+                            { 0.25, 20.0, 3.0 },
+                            { 0.25, 30.0, 3.0 },
+                            { 2.0, 20.0, 3.0 },
+                            { 2.0, 30.0, 3.0 } }) {
+    check(scene);
+  }
 }
 
 TEST(CausticContinuation, CollapsedFiberIrregularChartIsIncomplete) {

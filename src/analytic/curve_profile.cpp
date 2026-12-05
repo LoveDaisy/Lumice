@@ -348,6 +348,37 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
   return out;
 }
 
+CurveProfileNode EvaluateCollapsedSampleProfile(const PoseCurveNode& node, bool main_valid,
+                                                const double fallback_sky[3], const PathIntrinsic& path,
+                                                const AxisPoseDensity& density, const PoseManifold& manifold,
+                                                const double sun[3],
+                                                const std::vector<const PathIntrinsic*>& wavelengths) {
+  PoseCurve sample;
+  sample.kind = PoseCurveKind::kCollapsed2D;
+  sample.nodes.push_back(node);
+  if (!main_valid && ValidateRotation(node.pose)) {
+    // Context-only placeholder: the published sample keeps its unavailable sky.
+    std::copy_n(fallback_sky, 3, sample.nodes.front().sky);
+  }
+  auto profile = EvaluateCurveProfile(sample, path, density, manifold, sun).nodes.front();
+  if (!wavelengths.empty()) {
+    profile.wavelengths.clear();
+  }
+  for (const auto* wavelength : wavelengths) {
+    const auto chromatic = EvaluateCurveProfile(sample, path, density, manifold, sun, { wavelength });
+    ProfileOptics value;
+    value.refractive_index = wavelength->field().RefractiveIndex();
+    if (!chromatic.nodes.front().wavelengths.empty()) {
+      value = chromatic.nodes.front().wavelengths.front();
+    }
+    profile.wavelengths.push_back(std::move(value));
+  }
+  if (!main_valid) {
+    profile.context_valid = false;
+  }
+  return profile;
+}
+
 ProfileExpansion ExpandProfileNode(const PathIntrinsic& path, const PoseCurveNode& node) {
   ProfileExpansion out;
   if (!ValidateUnitVector(node.u)) {

@@ -33,7 +33,7 @@ void Trace1DSingleFragment(FunctionRef<Eval1D(double, bool)> eval_fn, int slot_c
                            double t_end, bool is_periodic_full, bool left_is_domain, bool right_is_domain,
                            int left_fail_idx, int right_fail_idx, double margin_lip, bool track_corridor,
                            const Family1DParams& params, const DiscoveryStop* stop, Fragment1D* frag,
-                           bool* stop_requested, GapReport* gap) {
+                           bool* stop_requested, GapReport* gap, const FunctionRef<Eval1D(double)>* corridor_probe) {
   *gap = {};
   gap->invalid_t = t_end;
   gap->step_hint = params.min_step;
@@ -172,7 +172,8 @@ void Trace1DSingleFragment(FunctionRef<Eval1D(double, bool)> eval_fn, int slot_c
       double u_cuts[2] = { 0.0, 0.0 };
       if (track_corridor) {
         auto eval_corr_u = [&](double u, bool /*need_margin*/, bool* open_out, double* margin_out) {
-          const Eval1D em = eval_fn(t_curr + u * seg_step, true);
+          const double t_probe = t_curr + u * seg_step;
+          const Eval1D em = corridor_probe ? (*corridor_probe)(t_probe) : eval_fn(t_probe, true);
           if (!em.valid) {
             return false;
           }
@@ -337,7 +338,8 @@ void Trace1DIntervalResumingGaps(FunctionRef<Eval1D(double, bool)> eval_fn, int 
                                  double t_end, bool is_periodic_full, bool left_is_domain, bool right_is_domain,
                                  int left_fail_idx, int right_fail_idx, double margin_lip, double max_probe_step,
                                  bool track_corridor, const Family1DParams& params, const DiscoveryStop* stop,
-                                 std::vector<Fragment1D>* fragments, bool* stop_requested) {
+                                 std::vector<Fragment1D>* fragments, bool* stop_requested,
+                                 const FunctionRef<Eval1D(double)>* corridor_probe) {
   double cur_start = t_start;
   bool cur_periodic_full = is_periodic_full;
   bool cur_left_domain = left_is_domain;
@@ -354,7 +356,7 @@ void Trace1DIntervalResumingGaps(FunctionRef<Eval1D(double, bool)> eval_fn, int 
     GapReport gap;
     Trace1DSingleFragment(eval_fn, slot_count, free_ax, cur_start, t_end, cur_periodic_full, cur_left_domain,
                           final_right_domain, cur_left_fail, final_right_fail, margin_lip, track_corridor, params, stop,
-                          &frag, stop_requested, &gap);
+                          &frag, stop_requested, &gap, corridor_probe);
     if (!frag.curve.nodes.empty()) {
       fragments->push_back(std::move(frag));
     }
@@ -548,7 +550,8 @@ bool FindInteriorOpticalTransition1D(FunctionRef<Eval1D(double, bool)> eval_fn, 
 
 CausticTraceResult Trace1DWithEvaluator(const PoseAxis& pax, int free_ax, int slot_count, double margin_lip,
                                         FunctionRef<Eval1D(double, bool)> eval_fn, bool track_corridor,
-                                        const Family1DParams& params, const DiscoveryStop* stop) {
+                                        const Family1DParams& params, const DiscoveryStop* stop,
+                                        const FunctionRef<Eval1D(double)>* corridor_probe) {
   CausticTraceResult result;
   result.coverage.seed_grid_n = params.scan_samples;
 
@@ -633,7 +636,7 @@ CausticTraceResult Trace1DWithEvaluator(const PoseAxis& pax, int free_ax, int sl
     bool stopped = false;
     Trace1DIntervalResumingGaps(eval_fn, slot_count, free_ax, t_lo, t_hi, periodic_full, left_dom, right_dom, left_fail,
                                 right_fail, margin_lip, max_probe_step, track_corridor, params, stop, &fragments,
-                                &stopped);
+                                &stopped, corridor_probe);
     result.stop_requested = result.stop_requested || stopped;
     if (periodic_full && fragments.size() >= 2 && fragments.front().starts_at_seam && fragments.back().ends_at_seam) {
       PoseCurve stitched =

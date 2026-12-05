@@ -3,6 +3,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <memory_resource>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -268,6 +269,7 @@ struct FiberValue {
   double integrand = 0;
   double area = 0;
   AxisDensityValue rho;
+  bool has_margin = false;
 };
 struct FiberScan {
   CollapsedFiberSummary summary;
@@ -278,7 +280,7 @@ struct FiberScan {
 
 FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor* corridor,
                     const AxisPoseDensity* density, const DiscoveryStop* stop, bool integrate,
-                    bool retain_samples = false, const PathIntrinsic* optical_path = nullptr) {
+                    bool retain_samples = false, const PathIntrinsic* optical_path = nullptr, bool probe_only = false) {
   FiberScan out;
   chart.unresolved = false;
   if (!chart.regular) {
@@ -299,16 +301,28 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   }
   const auto& ctx = chart.ctx;
   const double optical_index = optical_path ? optical_path->field().RefractiveIndex() : ctx.refractive_index;
-  std::map<double, FiberValue> cache;
+  std::pmr::monotonic_buffer_resource arena;
+  std::pmr::map<double, FiberValue> cache{ &arena };
   double best = -1;
   double max_corridor_margin = -std::numeric_limits<double>::infinity();
   double chosen = std::clamp(previous, lo, hi);
   Eval1D fallback, best_optical;
   OpticalMarginVerdict optical_envelope;
   optical_envelope.min_effective_margin = -std::numeric_limits<double>::infinity();
-  auto at = [&](double f) -> const FiberValue& {
+  auto margin_at = [&](FiberValue& v) {
+    if (!v.has_margin && v.eval.valid && integrate && corridor) {
+      const double body[3] = { -v.eval.u[0], -v.eval.u[1], -v.eval.u[2] };
+      v.eval.corridor_margin = corridor->OverlapMargin(body, optical_index);
+      max_corridor_margin = std::max(max_corridor_margin, v.eval.corridor_margin);
+      v.has_margin = true;
+    }
+  };
+  auto at = [&](double f, bool need_margin = false) -> const FiberValue& {
     auto found = cache.find(f);
     if (found != cache.end()) {
+      if (need_margin) {
+        margin_at(found->second);
+      }
       return found->second;
     }
     FiberValue v;
@@ -317,6 +331,8 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       const double incident[3] = { -ctx.sun_dir[0], -ctx.sun_dir[1], -ctx.sun_dir[2] };
       double directions[3 * (kMaxFaceCount + 1)]{}, factors[kMaxFaceCount]{};
       PathOutputs optical{};
+      // Optical probes need no Fresnel/segment payload.
+      const bool values_only = !integrate;
       optical.segment_directions = directions;
       optical.interface_transmittances = factors;
       bool physical = false;
@@ -330,8 +346,8 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         double margins[kMaxDomainMargins]{};
         ChainDomain domain;
         domain.margins = margins;
-        physical =
-            EvaluatePath(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose, &optical, &domain);
+        physical = TracePathChain(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose,
+                                  optical.outgoing_direction, values_only ? nullptr : &optical, &domain);
         v.eval.margin = ClassifyChainMargins(physical, domain, ctx.slot_count);
         v.eval.valid = physical;
         if (physical) {
@@ -342,17 +358,22 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       } else {
         v.eval = chart.At(t, f, nullptr, false);
         physical = ValidateRotation(v.eval.pose) &&
-                   EvaluatePath(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose, &optical);
+                   TracePathChain(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose,
+                                  optical.outgoing_direction, values_only ? nullptr : &optical, nullptr);
       }
       if (physical && integrate && corridor) {
         const double body[3] = { -v.eval.u[0], -v.eval.u[1], -v.eval.u[2] };
-        const auto area = corridor->Evaluate(body, optical_index);
-        v.area = area.value;
+        if (need_margin) {
+          margin_at(v);
+        }
+        // A separated projected pair proves the whole intersection empty. Keep
+        // touching/roundoff cases on the clipping authority's existing predicate.
+        if (!need_margin || !(v.eval.corridor_margin < -corridor->Eps())) {
+          v.area = corridor->Evaluate(body, optical_index).value;
+        }
         v.weight = v.area * optical.fresnel_transmission;
         v.integrand = v.weight * v.eval.fiber_measure;
         v.eval.corridor_open = v.area > 0;
-        v.eval.corridor_margin = corridor->OverlapMargin(body, optical_index);
-        max_corridor_margin = std::max(max_corridor_margin, v.eval.corridor_margin);
       }
       if (density && v.eval.valid) {
         std::array<double, 9> r;
@@ -389,8 +410,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   for (int i = 0; i <= kCells && !CheckStop(stop); ++i) {
     const double f = lo + df * i;
     knots.push_back(f);
-    consider(f);
-    const auto& e = at(f).eval;
+    const auto& e = at(f, true).eval;
     max_margin = std::max(max_margin, e.valid ? (integrate ? e.corridor_margin : e.margin.min_effective_margin) :
                                                 e.margin.min_effective_margin);
     if (!integrate && e.valid && e.margin.valid) {
@@ -401,10 +421,14 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   // Refine every sampled local maximum, including negative overlap maxima. The
   // latter discover subcell reopening windows instead of requiring an open sample.
   for (int i = 0; i <= kCells && !CheckStop(stop); ++i) {
+    if (probe_only && best > 0) {
+      break;  // existence is proved; peak-weight optimization belongs only to published fibers
+    }
     auto score = [&](double f) {
-      const auto& v = at(f);
-      return v.weight > 0 ? v.weight :
-                            std::min(0.0, v.eval.valid ? v.eval.corridor_margin : v.eval.margin.min_effective_margin);
+      const auto& v = at(f, true);
+      return v.weight > 0 ?
+                 v.weight :
+                 std::min(0.0, v.eval.valid && integrate ? v.eval.corridor_margin : v.eval.margin.min_effective_margin);
     };
     const double f = lo + df * i;
     const double s = score(f);
@@ -444,6 +468,14 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       out.witness = chart.At(t, selected, nullptr, false);
     }
     out.witness.margin = optical_envelope;
+    return out;
+  }
+  if (probe_only) {
+    // Crossing localization needs existence and a geometric margin, not AT quadrature.
+    out.witness = chart.At(t, best > 0 ? chosen : fallback.param[chart.fiber_axis], nullptr, false);
+    out.witness.margin = optical_envelope;
+    out.witness.corridor_open = best > 0;
+    out.witness.corridor_margin = std::isfinite(max_corridor_margin) ? max_corridor_margin : max_margin;
     return out;
   }
   // Density support/peak landmarks must seed quadrature: two zero quadrature
@@ -534,6 +566,15 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   double integral = 0, weighted = 0, error = 0, weighted_error = 0, fiber_length = 0;
   bool measuring = true;
   bool density_ok = density != nullptr;
+  double peak_rho = 0;
+  for (const auto& item : cache) {
+    out.summary.density_flags |= item.second.rho.flags;
+    density_ok = density_ok && item.second.rho.flags == 0 && std::isfinite(item.second.rho.value);
+    peak_rho = std::max(peak_rho, std::fabs(item.second.rho.value));
+  }
+  // A negligible corner panel must not demand relative accuracy on its own tiny mass.
+  // Divide a 1e-8 whole-fiber allowance across the initial mesh, below the 1e-6 error gate.
+  const double panel_floor = 1e-8 * best * span / std::max<size_t>(1, knots.size());
   auto quadrature = [&](auto& self, double a, double b, int depth) -> void {
     if (CheckStop(stop) || b <= a) {
       return;
@@ -563,9 +604,10 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       density_ok = density_ok && v.rho.flags == 0 && std::isfinite(v.rho.value);
       wf += half * kW[i] * v.integrand * v.rho.value;
     }
-    const double tolerance = 1e-7 * (b - a) * std::max(best, 1e-12);
+    const double tolerance = std::max(panel_floor, 1e-7 * (b - a) * std::max(best, 1e-12));
+    const double weighted_tolerance = std::max(panel_floor * peak_rho, 1e-7 * std::max(std::fabs(wf), 1e-12));
     if (depth < 16 && (std::fabs(fine - coarse) > tolerance || std::fabs(mf - mc) > 1e-7 * (b - a) ||
-                       (density_ok && std::fabs(wf - wc) > 1e-7 * std::max(std::fabs(wf), 1e-12)))) {
+                       (density_ok && std::fabs(wf - wc) > weighted_tolerance))) {
       self(self, a, 0.5 * (a + b), depth + 1);
       self(self, 0.5 * (a + b), b, depth + 1);
     } else {
@@ -578,7 +620,13 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       weighted += wf;
     }
   };
-  for (size_t i = 1; i < knots.size() && !CheckStop(stop); ++i) {
+  // Affine charts have unit fiber measure even when the corridor is closed.
+  // Negative overlap peaks have already been refined above, including subcell lobes.
+  const bool closed_affine = best <= 0 && (chart.affine || chart.pole);
+  if (closed_affine) {
+    fiber_length = span;
+  }
+  for (size_t i = 1; !closed_affine && i < knots.size() && !CheckStop(stop); ++i) {
     quadrature(quadrature, knots[i - 1], knots[i], 0);
   }
   // Quadrature may discover a subcell open lobe. Reconstruct walls from the
@@ -704,8 +752,17 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   // supplies the logical equivalence contracted for a completed fiber.
   out.summary.evaluations = static_cast<int>(cache.size());
   if (retain_samples) {
-    for (auto& item : cache) {
-      out.values.push_back(std::move(item.second));
+    // Inspection samples describe the fiber, not the adaptive integrator's work.
+    // Keep the uniform lattice, discovered peaks, walls and the actual witness.
+    knots.insert(knots.end(), edges.begin(), edges.end());
+    knots.push_back(chosen);
+    for (const auto& interval : out.intervals) {
+      knots.push_back(0.5 * (interval[0] + interval[1]));
+    }
+    std::sort(knots.begin(), knots.end());
+    knots.erase(std::unique(knots.begin(), knots.end()), knots.end());
+    for (double f : knots) {
+      out.values.push_back(at(f));
     }
   }
   out.witness.corridor_open = out.summary.corridor_open;
@@ -719,35 +776,58 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
 CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3], Corridor* corridor,
                                        const DiscoveryStop* stop) {
   FiberChart chart(ctx, seed, stop);
-  double previous = 0;
+  double previous = 0, optical_previous = 0;
   bool unresolved = !chart.regular;
   std::map<double, Eval1D> evaluated;
   auto evaluator = [&](double t, bool need_corridor) {
     const auto found = evaluated.find(t);
-    if (found != evaluated.end()) {
+    if (found != evaluated.end() && (!need_corridor || !corridor || found->second.fiber.available)) {
       if (need_corridor && found->second.valid) {
         previous = found->second.param[chart.fiber_axis];
       }
       return found->second;
     }
-    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, corridor != nullptr);
+    auto scan = ScanFiber(chart, t, need_corridor ? previous : optical_previous, corridor, nullptr, stop,
+                          need_corridor && corridor);
+    if (scan.witness.valid) {
+      optical_previous = scan.witness.param[chart.fiber_axis];
+    }
     unresolved = unresolved || scan.summary.budget_truncated || chart.unresolved;
     scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
     if (scan.witness.valid && (need_corridor || corridor == nullptr)) {
       previous = scan.witness.param[chart.fiber_axis];
     }
     if (!CheckStop(stop)) {
-      evaluated.emplace(t, scan.witness);
+      evaluated[t] = scan.witness;
     }
     return scan.witness;
   };
+  std::map<double, Eval1D> probed;
+  auto probe = [&](double t) {
+    const auto cached = probed.find(t);
+    if (cached != probed.end()) {
+      return cached->second;
+    }
+    const auto found = evaluated.find(t);
+    if (found != evaluated.end() && found->second.fiber.available) {
+      return found->second;
+    }
+    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, true);
+    unresolved = unresolved || chart.unresolved;
+    scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
+    if (!CheckStop(stop)) {
+      probed[t] = scan.witness;
+    }
+    return scan.witness;
+  };
+  const caustic_detail::FunctionRef<Eval1D(double)> corridor_probe(probe);
   auto trace_params = MakeFamily1DParams(ctx.params);
   // The quotient's seed resolution derives from the original 2D seed grid;
   // two transverse samples per grid cell, rather than an unrelated 360-node
   // integral prepass. Exact optical/corridor events retain their own bisection.
   trace_params.scan_samples = std::max(16, 2 * ctx.params.seed_grid_n);
   auto out = Trace1DWithEvaluator(chart.domain, chart.base_axis, ctx.slot_count, MarginLip(ctx.refractive_index),
-                                  evaluator, corridor != nullptr, trace_params, stop);
+                                  evaluator, corridor != nullptr, trace_params, stop, &corridor_probe);
   out.generic_rank = 1;
   out.coverage.budget_truncated = out.coverage.budget_truncated || unresolved;
   out.coverage.unresolved_singularities += unresolved ? 1 : 0;
@@ -782,7 +862,8 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
 
 CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseDensity& density,
                                       const PoseManifold& manifold, const double sun[3], const PoseCurveNode& base,
-                                      const std::vector<const PathIntrinsic*>& wavelengths, const DiscoveryStop* stop) {
+                                      const std::vector<const PathIntrinsic*>& wavelengths, const DiscoveryStop* stop,
+                                      bool evaluate_profiles) {
   CollapsedFiber out;
   if (!manifold.IsValid() || manifold.Dimension() != 2 || !ValidateUnitVector(sun) || !ValidateRotation(base.pose)) {
     return out;
@@ -821,10 +902,7 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
             .summary);
   }
   out.open_intervals = std::move(scan.intervals);
-  PoseCurve samples;
-  samples.kind = PoseCurveKind::kCollapsed2D;
-  // Expand one sample per poll: the profile authority intentionally has no stop
-  // token, so a single unbounded rich-profile batch would defeat cancellation.
+  // Eager analytic callers and lazy C API reads use the same profile authority.
   for (size_t i = 0; i < scan.values.size() && !CheckStop(stop); ++i) {
     const auto& v = scan.values[i];
     CollapsedFiberSample sample;
@@ -837,32 +915,10 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
       sample.node.sky_speed = jet.valid ? jet.sky_speed : std::numeric_limits<double>::quiet_NaN();
       sample.node.sigma1 = sample.node.sky_speed;
     }
-    auto profile_node = sample.node;
-    if (!v.eval.valid && ValidateRotation(profile_node.pose)) {
-      // The profile authority permits any unit sky for an optically invalid main
-      // node; this context-only placeholder is never published as a sky sample.
-      so3::Copy3(base.sky, profile_node.sky);
-    }
-    samples.nodes.assign(1, profile_node);
-    sample.profile = EvaluateCurveProfile(samples, path, density, manifold, sun).nodes.front();
-    if (!wavelengths.empty()) {
-      sample.profile.wavelengths.clear();  // replace the default main-only entry
-    }
-    for (const auto* wavelength : wavelengths) {
-      if (CheckStop(stop)) {
-        break;
-      }
-      const auto chromatic = EvaluateCurveProfile(samples, path, density, manifold, sun, { wavelength });
-      const auto& values = chromatic.nodes.front().wavelengths;
-      ProfileOptics value;
-      value.refractive_index = wavelength->field().RefractiveIndex();
-      if (!values.empty()) {
-        value = values.front();
-      }
-      sample.profile.wavelengths.push_back(std::move(value));
-    }
-    if (!v.eval.valid) {
-      sample.profile.context_valid = false;  // published sky is unavailable, prefix diagnostics still survive
+    sample.main_valid = v.eval.valid;
+    if (evaluate_profiles) {
+      sample.profile = EvaluateCollapsedSampleProfile(sample.node, sample.main_valid, base.sky, path, density, manifold,
+                                                      sun, wavelengths);
     }
     sample.coordinate = v.f;
     sample.weight = v.weight;
@@ -974,10 +1030,16 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
     }
     for (size_t wi = 0; wi < paths.size() && !CheckStop(stop); ++wi) {
       const auto& spectral = *paths[wi];
+      std::map<std::pair<double, double>, std::array<double, kMaxFaceCount>> discriminants;
       auto evaluate = [&](double x, int k, double* d) {
-        double values[kMaxFaceCount];
-        diagnostics(spectral, node_at(x), values);
-        *d = values[k];
+        const auto key = std::make_pair(fiber_coordinate, x);
+        auto found = discriminants.find(key);
+        if (found == discriminants.end()) {
+          std::array<double, kMaxFaceCount> values{};
+          diagnostics(spectral, node_at(x), values.data());
+          found = discriminants.emplace(key, values).first;
+        }
+        *d = found->second[static_cast<size_t>(k)];
         return !CheckStop(stop) && std::isfinite(*d);
       };
       auto emit = [&](double x, int k) {
