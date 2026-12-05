@@ -986,8 +986,8 @@ TEST(CurveProfile, CollapsedNarrowLobesAndInternalTirCornersMatchDenseRules) {
           continue;
         }
         for (int step : { 1, 3 }) {
-          const auto& interface = sample.profile.main.interfaces[step];
-          if (std::abs(interface.discriminant) < 1e-12) {
+          const auto& optical_interface = sample.profile.main.interfaces[step];
+          if (std::abs(optical_interface.discriminant) < 1e-12) {
             corners |= 1 << step;
           }
         }
