@@ -407,6 +407,129 @@ TEST(CurveProfile, MultiLambdaTirTableAndDisplacementsAgainstDirectRetraces) {
   EXPECT_TRUE(found);
 }
 
+TEST(CurveProfile, SkyFiberRefinementPreservesSeedsAndResolvesPhysicalEvents) {
+  int cutoffs = 0, tir = 0;
+  for (bool reflected : { false, true }) {
+    const Fixture f(reflected ? std::vector<int>{ 3, 5, 7, 4 } : std::vector<int>{ 3, 5 }, reflected ? 0.2 : 1.0,
+                    reflected ? 60 : 20, 1.31);
+    const auto seed =
+        reflected ? f.Node(80, 90, 44) : f.Node(219.61688415673922, 104.60742007719101, 344.8959957058552);
+    const auto& field = f.path.field();
+    const double incident[3] = { -f.sun[0], -f.sun[1], -f.sun[2] };
+    const double target[3] = { -seed.sky[0], -seed.sky[1], -seed.sky[2] };
+    const IcePathMap map(field.table(), field.slots(), field.SlotCount(), 1.31, incident);
+    const auto chart = MakeTargetChart(target);
+    const auto check = [&](int sign) {
+      ContinuationParams params;
+      params.initial_tangent_sign = sign;
+      const auto raw = PoseCurveFromFiber(TraceFiber(map, chart, seed.pose, params), f.sun, seed.sky);
+      auto curve = raw;
+      CurveRefinementParams refinement;
+      refinement.tolerance = reflected ? 0.025 : 0.001;  // the smooth 3-5 loop is already below the default ruler
+      RefineFiberPoseCurve(&curve, f.path, f.sun, seed.sky, params, refinement);
+      ASSERT_GE(curve.nodes.size(), raw.nodes.size());
+      EXPECT_LE(curve.nodes.size(), raw.nodes.size() + curve.events.size() + 160);
+      EXPECT_TRUE(
+          std::equal(std::begin(raw.nodes.front().pose), std::end(raw.nodes.front().pose), curve.nodes.front().pose));
+      EXPECT_TRUE(
+          std::equal(std::begin(raw.nodes.back().pose), std::end(raw.nodes.back().pose), curve.nodes.back().pose));
+      EXPECT_DOUBLE_EQ(curve.nodes.front().arclength, 0);
+      EXPECT_EQ(curve.coverage.closed, raw.coverage.closed);
+      for (size_t i = 0; i < curve.nodes.size(); ++i) {
+        double direction[3];
+        map.Direction(curve.nodes[i].pose, direction);
+        for (int k = 0; k < 3; ++k) {
+          EXPECT_NEAR(direction[k], target[k], 1e-9);
+        }
+        if (i > 0) {
+          EXPECT_GT(curve.nodes[i].arclength, curve.nodes[i - 1].arclength);
+          EXPECT_NEAR(curve.nodes[i].arclength - curve.nodes[i - 1].arclength,
+                      so3::Distance(curve.nodes[i - 1].pose, curve.nodes[i].pose), 1e-13);
+        }
+      }
+      for (const auto& event : curve.events) {
+        if (event.kind != CurveEventKind::kCorridorCutoff && event.kind != CurveEventKind::kTirOnset) {
+          continue;
+        }
+        const auto node = std::find_if(curve.nodes.begin(), curve.nodes.end(), [&](const PoseCurveNode& n) {
+          return std::equal(n.pose, n.pose + 9, event.pose);
+        });
+        if (node == curve.nodes.end()) {
+          ADD_FAILURE() << "Event node missing";
+          continue;
+        }
+        EXPECT_DOUBLE_EQ(node->arclength, event.arclength);
+        if (event.kind == CurveEventKind::kCorridorCutoff) {
+          ++cutoffs;
+          EXPECT_DOUBLE_EQ(f.path.EvaluateAreaU(node->u).value, 0);
+        } else {
+          ++tir;
+          double out[3];
+          ChainInterfaceDiagnostics<double> diag;
+          EXPECT_TRUE(TracePathChain(field.table(), field.slots(), field.SlotCount(), 1.31, incident, event.pose, out,
+                                     nullptr, nullptr, &diag));
+          EXPECT_NEAR(diag.discriminant[event.detail_index], 0, 1e-8);
+        }
+      }
+      const auto profile = EvaluateCurveProfile(curve, f.path, Density(), {}, f.sun);
+      for (size_t i = 0; i < curve.nodes.size(); ++i) {
+        CheckNode(f, curve.nodes[i], profile.nodes[i], Density());
+      }
+      auto chord_error = [&](const PoseCurve& mesh) {
+        const auto p = EvaluateCurveProfile(mesh, f.path, Density(), {}, f.sun);
+        auto values = [](const CurveProfileNode& n) {
+          return std::array<double, 3>{ n.main.area.value, n.main.transmission, n.geometry.inverse_normal_jacobian };
+        };
+        std::array<double, 3> peaks{};
+        for (const auto& n : p.nodes) {
+          for (int k = 0; k < 3; ++k) {
+            peaks[k] = std::max(peaks[k], values(n)[k]);
+          }
+        }
+        double error = 0;
+        for (size_t i = 1; i < mesh.nodes.size(); ++i) {
+          double rel[9], v[3], step[9], guess[9];
+          so3::MatTMul(mesh.nodes[i - 1].pose, mesh.nodes[i].pose, rel);
+          so3::Log(rel, v);
+          for (double& x : v) {
+            x *= 0.5;
+          }
+          so3::Exp(v, step);
+          so3::MatMul(mesh.nodes[i - 1].pose, step, guess);
+          PoseCurve mid;
+          mid.kind = PoseCurveKind::kSkyFiber;
+          mid.nodes.resize(1);
+          auto& n = mid.nodes.front();
+          NewtonCorrect(map, chart, 1e-13, guess, n.pose);
+          WorldToBody(n.pose, f.sun, n.u);
+          map.Direction(n.pose, n.sky);
+          for (double& x : n.sky) {
+            x = -x;
+          }
+          const auto m = values(EvaluateCurveProfile(mid, f.path, Density(), {}, f.sun).nodes.front());
+          const auto a = values(p.nodes[i - 1]), b = values(p.nodes[i]);
+          for (int k = 0; k < 3; ++k) {
+            const double floor = std::max(1e-12, peaks[k] * 1e-6);
+            if (std::min({ a[k], b[k], m[k] }) <= floor) {
+              continue;
+            }
+            const auto log = [&](double x) { return std::log10(std::max(x, floor)); };
+            error = std::max(error, std::abs(log(m[k]) - 0.5 * (log(a[k]) + log(b[k]))));
+          }
+        }
+        return error;
+      };
+      std::printf("fiber reflected=%d sign=%d raw=%zu refined=%zu error=%g -> %g\n", reflected, sign, raw.nodes.size(),
+                  curve.nodes.size(), chord_error(raw), chord_error(curve));
+      EXPECT_LT(chord_error(curve), 0.5 * chord_error(raw));
+    };
+    check(-1);
+    check(1);
+  }
+  EXPECT_GT(cutoffs, 0);
+  EXPECT_GT(tir, 0);
+}
+
 TEST(CurveProfile, RepresentativeRoundTripAndFreshFiberJacobian) {
   const Fixture f;
   const auto node = f.Node(237.7, 60.0, 0.0);

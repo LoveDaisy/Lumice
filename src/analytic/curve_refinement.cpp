@@ -9,9 +9,11 @@
 namespace lumice::analytic {
 
 int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const CurveRefinementParams& params) {
+  const auto refinable = [&](const CurveSegment& seg) {
+    return seg.kind == CurveSegmentKind::kArc || curve->kind == PoseCurveKind::kSkyFiber;
+  };
   if (curve->nodes.size() >= params.max_nodes || curve->nodes.size() < 2 ||
-      std::none_of(curve->segments.begin(), curve->segments.end(),
-                   [](const CurveSegment& seg) { return seg.kind == CurveSegmentKind::kArc; })) {
+      std::none_of(curve->segments.begin(), curve->segments.end(), refinable)) {
     return 0;
   }
   if (std::adjacent_find(curve->nodes.begin(), curve->nodes.end(), [](const PoseCurveNode& a, const PoseCurveNode& b) {
@@ -39,8 +41,7 @@ int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const 
   }
   auto arc_at = [&](double s) {
     return std::any_of(curve->segments.begin(), curve->segments.end(), [&](const CurveSegment& seg) {
-      return seg.kind == CurveSegmentKind::kArc && s > curve->nodes[seg.start_idx].arclength &&
-             s < curve->nodes[seg.end_idx].arclength;
+      return refinable(seg) && s > curve->nodes[seg.start_idx].arclength && s < curve->nodes[seg.end_idx].arclength;
     });
   };
   if (cb.event_node) {
@@ -49,13 +50,14 @@ int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const 
         break;
       }
       if ((event.kind != CurveEventKind::kTirOnset && event.kind != CurveEventKind::kCusp &&
-           event.kind != CurveEventKind::kStationaryPoint) ||
+           event.kind != CurveEventKind::kStationaryPoint && event.kind != CurveEventKind::kCorridorCutoff) ||
           !arc_at(event.arclength)) {
         continue;
       }
       const auto right = nodes.lower_bound(event.arclength);
-      if (right == nodes.end() || right == nodes.begin() || right->first - event.arclength <= 1e-6 ||
-          event.arclength - std::prev(right)->first <= 1e-6) {
+      const double separation = curve->kind == PoseCurveKind::kSkyFiber ? 0.0 : 1e-6;
+      if (right == nodes.end() || right == nodes.begin() || right->first - event.arclength <= separation ||
+          event.arclength - std::prev(right)->first <= separation) {
         continue;
       }
       auto node = cb.event_node(event);
@@ -163,6 +165,8 @@ int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const 
       event.arclength = arclengths.front();
     } else if (i == coordinates.size()) {
       event.arclength = arclengths.back();
+    } else if (*it == event.arclength) {
+      event.arclength = arclengths[i];
     } else {
       const double u = (event.arclength - coordinates[i - 1]) / (coordinates[i] - coordinates[i - 1]);
       event.arclength = arclengths[i - 1] + u * (arclengths[i] - arclengths[i - 1]);

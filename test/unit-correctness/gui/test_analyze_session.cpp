@@ -9,6 +9,9 @@
 #include <string>
 #include <thread>
 
+#include "analytic/discovery.hpp"
+#include "analytic/path_intrinsic.hpp"
+#include "analytic/pose_curve.hpp"
 #include "include/lumice_scene.h"
 #include "presenter/analysis_list.hpp"
 #include "presenter/analyze_viewmodel.hpp"
@@ -31,11 +34,11 @@ LUMICE_AnalyzeCrystal Shape() {
   std::fill_n(shape.face_distance, 6, 1.0);
   return shape;
 }
-Path MakePath() {
-  const auto shape = Shape();
-  const int faces[]{ 3, 5 };
+Path MakePath(const std::vector<int>& faces = { 3, 5 }, double height = 1) {
+  auto shape = Shape();
+  shape.height = height;
   LUMICE_AnalyzePath* raw = nullptr;
-  EXPECT_EQ(LUMICE_AnalyzePathCreate(&shape, faces, 2, kN, &raw), LUMICE_OK);
+  EXPECT_EQ(LUMICE_AnalyzePathCreate(&shape, faces.data(), static_cast<int>(faces.size()), kN, &raw), LUMICE_OK);
   return Path(raw);
 }
 Density MakeDensity() {
@@ -220,84 +223,156 @@ TEST(AnalyzeSession, PendingFullDimensionalPointRequestIsConsumedWithoutInventin
 }
 
 TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFactors) {
-  // audit §5: backward far boundary is arc zero, closed seed is zero, N points
-  // retain N coordinates, no forced 2pi closure. New C density is explicitly Haar.
-  auto path = MakePath();
-  const double sun[]{ std::cos(15 * kPi / 180), 0, std::sin(15 * kPi / 180) };
-  const auto seed = Witness(path, sun);
-  LUMICE_AnalyzeFiberOptions options{};
-  ASSERT_EQ(LUMICE_AnalyzeFiberDefaults(&options), LUMICE_OK);
-  options.sample_count = 32;
-  LUMICE_AnalyzeResult* raw = nullptr;
-  ASSERT_EQ(LUMICE_AnalyzeLinkFiber(path.get(), sun, &seed, &options, &raw), LUMICE_OK);
-  auto source = vm::TakeResult(raw);
-  vm::CurveSet traces;
-  traces.dimension = 3;
-  ASSERT_EQ(vm::AppendTrace(source, { 3, 5 }, traces, true), LUMICE_OK);
-  ASSERT_FALSE(traces.curves.empty());
-  auto density = MakeDensity();
-  vm::PointPayload payload;
-  ASSERT_EQ(vm::ProfilePointPayload(traces, Shape(), kN, density.get(), sun, payload), LUMICE_OK);
-  ASSERT_FALSE(payload.components.empty());
-  const auto& component = payload.components.front();
-  ASSERT_GE(component.samples.size(), 2u);
-  EXPECT_DOUBLE_EQ(component.samples.front().arclength_rad, 0);
-  double expected_integral = 0;
-  int skipped = 0;
-  bool any = false;
-  for (size_t i = 0; i < component.samples.size(); ++i) {
-    const auto& row = component.samples[i];
-    EXPECT_EQ(row.original_index, static_cast<int>(i));
-    if (row.product) {
-      EXPECT_DOUBLE_EQ(*row.product, row.profile.rho.value * *row.area * *row.transmission * *row.inverse_jacobian);
+  namespace a = lumice::analytic;
+  const auto check = [&](bool open) {
+    const std::vector<int> faces = open ? std::vector<int>{ 3, 5, 7, 4 } : std::vector<int>{ 3, 5 };
+    auto shape = Shape();
+    shape.height = open ? 0.2 : 1;
+    auto path = MakePath(faces, shape.height);
+    const double altitude = (open ? 60 : 20) * kPi / 180;
+    const double sun[]{ std::cos(altitude), 0, std::sin(altitude) }, incident[]{ -sun[0], -sun[1], -sun[2] };
+    a::CrystalShape native_shape;
+    native_shape.height = shape.height;
+    std::fill_n(native_shape.face_distance, 6, 1.0);
+    const a::PathIntrinsic native(native_shape, faces, kN);
+    const auto& field = native.field();
+    const a::IcePathMap map(field.table(), field.slots(), field.SlotCount(), kN, incident);
+    LUMICE_AnalyzeNode seed{};
+    if (open) {
+      a::EulerPoseDeg(80, 90, 44, seed.pose);
+      a::WorldToBody(seed.pose, sun, seed.u);
+      map.Direction(seed.pose, seed.sky);
+      for (double& x : seed.sky) {
+        x = -x;
+      }
+    } else {
+      seed = Witness(path, sun);
     }
-    if (i + 1 < component.samples.size()) {
-      const double step = component.samples[i + 1].arclength_rad - row.arclength_rad;
-      EXPECT_GE(step, 0);
+    LUMICE_AnalyzeFiberOptions options{};
+    ASSERT_EQ(LUMICE_AnalyzeFiberDefaults(&options), LUMICE_OK);
+    options.sample_count = 32;
+    LUMICE_AnalyzeResult* raw = nullptr;
+    ASSERT_EQ(LUMICE_AnalyzeLinkFiber(path.get(), sun, &seed, &options, &raw), LUMICE_OK);
+    auto source = vm::TakeResult(raw);
+    vm::CurveSet traces;
+    traces.dimension = 3;
+    ASSERT_EQ(vm::AppendTrace(source, faces, traces, true), LUMICE_OK);
+    ASSERT_FALSE(traces.curves.empty());
+    auto density = MakeDensity();
+    vm::PointPayload payload;
+    ASSERT_EQ(vm::ProfilePointPayload(traces, shape, kN, density.get(), sun, payload), LUMICE_OK);
+    ASSERT_FALSE(payload.components.empty());
+    const auto& component = payload.components.front();
+    ASSERT_GE(component.samples.size(), 2u);
+    EXPECT_DOUBLE_EQ(component.samples.front().arclength_rad, 0);
+    double expected_integral = 0;
+    int skipped = 0;
+    bool any = false;
+    for (size_t i = 0; i < component.samples.size(); ++i) {
+      const auto& row = component.samples[i];
+      EXPECT_EQ(row.original_index, static_cast<int>(i));
       if (row.product) {
-        expected_integral += *row.product * step;
-        any = true;
-      } else {
-        ++skipped;
+        EXPECT_DOUBLE_EQ(*row.product, row.profile.rho.value * *row.area * *row.transmission * *row.inverse_jacobian);
+      }
+      if (i + 1 < component.samples.size()) {
+        const double step = component.samples[i + 1].arclength_rad - row.arclength_rad;
+        EXPECT_GE(step, 0);
+        if (row.product) {
+          expected_integral += *row.product * step;
+          any = true;
+        } else {
+          ++skipped;
+        }
       }
     }
-  }
-  EXPECT_EQ(component.skipped_segments, skipped);
-  EXPECT_EQ(component.integral.has_value(), any);
-  if (component.integral) {
-    EXPECT_NEAR(*component.integral, expected_integral, 1e-13 * std::max(1.0, std::abs(expected_integral)));
-  }
-  // Reconstruct the actual ordered pose list independently of the factor rows.
-  std::vector<LUMICE_AnalyzeNode> poses;
-  for (const auto& curve : traces.curves) {
-    if (curve.fiber_branch && !curve.fiber_branch->incomplete &&
-        curve.fiber_branch->component_index == component.component_index && curve.fiber_branch->backward &&
-        !component.closed) {
-      for (int i = static_cast<int>(curve.nodes.size()) - 1; i > 0; --i) {
-        poses.push_back(curve.nodes[i]);
+    EXPECT_EQ(component.skipped_segments, skipped);
+    EXPECT_EQ(component.integral.has_value(), any);
+    if (component.integral) {
+      EXPECT_NEAR(*component.integral, expected_integral, 1e-13 * std::max(1.0, std::abs(expected_integral)));
+    }
+    // Reconstruct the actual ordered pose list independently of the factor rows.
+    std::vector<LUMICE_AnalyzeNode> poses;
+    for (const auto& curve : traces.curves) {
+      if (curve.fiber_branch && !curve.fiber_branch->incomplete &&
+          curve.fiber_branch->component_index == component.component_index && curve.fiber_branch->backward &&
+          !component.closed) {
+        for (int i = static_cast<int>(curve.nodes.size()) - 1; i > 0; --i) {
+          poses.push_back(curve.nodes[i]);
+        }
       }
     }
-  }
-  for (const auto& curve : traces.curves) {
-    if (curve.fiber_branch && !curve.fiber_branch->incomplete &&
-        curve.fiber_branch->component_index == component.component_index && !curve.fiber_branch->backward) {
-      poses.insert(poses.end(), curve.nodes.begin(), curve.nodes.end());
+    for (const auto& curve : traces.curves) {
+      if (curve.fiber_branch && !curve.fiber_branch->incomplete &&
+          curve.fiber_branch->component_index == component.component_index && !curve.fiber_branch->backward) {
+        poses.insert(poses.end(), curve.nodes.begin(), curve.nodes.end());
+      }
     }
-  }
-  ASSERT_EQ(poses.size(), component.samples.size());
-  double arclength = 0;
-  for (size_t i = 1; i < poses.size(); ++i) {
-    arclength += RotationDistance(poses[i - 1], poses[i]);
-    EXPECT_NEAR(component.samples[i].arclength_rad, arclength, 1e-11);
-  }
-  if (component.closed) {
-    EXPECT_EQ(component.seed_index, 0);
-    EXPECT_NEAR(RotationDistance(poses.front(), poses.back()), 0, 1e-10);
-  }
-  source.reset();
-  traces = {};
-  EXPECT_TRUE(payload.traces.members[0].source);  // genuine retained result share
-  EXPECT_NE(payload.text.find("normalized Haar/free-coordinate"), std::string::npos);
+    ASSERT_EQ(poses.size(), component.samples.size());
+    EXPECT_TRUE(std::equal(seed.pose, seed.pose + 9, poses[component.seed_index].pose));
+    for (const auto& node : poses) {
+      double direction[3];
+      map.Direction(node.pose, direction);
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(direction[k], -seed.sky[k], 1e-9);
+      }
+    }
+    double arclength = 0;
+    for (size_t i = 1; i < poses.size(); ++i) {
+      arclength += RotationDistance(poses[i - 1], poses[i]);
+      EXPECT_NEAR(component.samples[i].arclength_rad, arclength, 1e-11);
+    }
+    if (component.closed) {
+      EXPECT_EQ(component.seed_index, 0);
+      EXPECT_NEAR(RotationDistance(poses.front(), poses.back()), 0, 1e-10);
+    }
+    EXPECT_EQ(component.closed, !open);
+    // Independent fine-step continuation plus trapezoids, not the display mesh's left rule.
+    std::array<double, 2> references{};
+    for (int resolution = 0; resolution < 2; ++resolution) {
+      double& reference = references[resolution];
+      const double target[]{ -seed.sky[0], -seed.sky[1], -seed.sky[2] };
+      for (const auto& branch : traces.curves) {
+        if (branch.fiber_branch->incomplete || branch.fiber_branch->component_index != component.component_index) {
+          continue;
+        }
+        a::ContinuationParams p;
+        p.initial_tangent_sign = branch.fiber_branch->backward ? -1 : 1;
+        p.initial_step = p.maximum_step = resolution == 0 ? 0.002 : 0.001;
+        p.maximum_accepted_steps = 10000;
+        const auto dense = a::PoseCurveFromFiber(
+            a::TraceFiber(map, a::MakeTargetChart(target), branch.nodes.front().pose, p), sun, seed.sky);
+        EXPECT_EQ(dense.coverage.closed, !open);
+        EXPECT_FALSE(dense.coverage.budget_truncated);
+        double previous = 0;
+        for (size_t i = 0; i < dense.nodes.size(); ++i) {
+          const auto& n = dense.nodes[i];
+          const auto jac =
+              a::EvaluatePathDiagnostics(field.table(), field.slots(), field.SlotCount(), kN, incident, n.pose)
+                  .jacobian;
+          // The uniform axis law is exactly one relative to normalized Haar measure.
+          const double value = native.EvaluateAreaU(n.u).value * native.EvaluateU(n.u).t_p / jac.value;
+          if (i > 0) {
+            reference += 0.5 * (previous + value) * a::so3::Distance(dense.nodes[i - 1].pose, n.pose);
+          }
+          previous = value;
+        }
+      }
+    }
+    ASSERT_TRUE(component.integral.has_value());
+    const double reference = references[1];
+    EXPECT_GT(reference, 0);
+    EXPECT_NEAR(references[0], reference, 0.001 * reference);
+    std::printf("integral open=%d mesh=%zu skipped=%d integral=%g reference=%g\n", open, component.samples.size(),
+                component.skipped_segments, *component.integral, reference);
+    // Three percent bounds the retained first-order rule, independently of its exact-sum check above.
+    EXPECT_NEAR(*component.integral, reference, 0.03 * reference);
+    source.reset();
+    traces = {};
+    EXPECT_TRUE(payload.traces.members[0].source);  // genuine retained result share
+    EXPECT_NE(payload.text.find("normalized Haar/free-coordinate"), std::string::npos);
+  };
+  check(false);
+  check(true);
 }
 
 TEST(AnalyzeSession, BudgetIncompleteBranchesDoNotPretendToBeOrdinaryFactorCurves) {

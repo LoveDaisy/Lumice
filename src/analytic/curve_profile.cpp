@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 
 #include "analytic/caustic_internal.hpp"
@@ -374,6 +375,168 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
     out.nodes.push_back(std::move(value));
   }
   return out;
+}
+
+void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const double sun[3], const double sky[3],
+                          const ContinuationParams& continuation, const CurveRefinementParams& params) {
+  if (curve->kind != PoseCurveKind::kSkyFiber || curve->nodes.size() < 2) {
+    return;
+  }
+  const auto& f = path.field();
+  const double incident[3] = { -sun[0], -sun[1], -sun[2] }, target[3] = { -sky[0], -sky[1], -sky[2] };
+  const IcePathMap map(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), incident);
+  const auto chart = MakeTargetChart(target);
+  const double tau = continuation.residual_tolerance + continuation.relative_residual_tolerance;
+  auto interpolate = [&](const PoseCurveNode& left, const PoseCurveNode& right,
+                         double t) -> std::optional<PoseCurveNode> {
+    double relative[9], delta[3], step[9], raw[9];
+    so3::MatTMul(left.pose, right.pose, relative);
+    so3::Log(relative, delta);
+    for (double& v : delta) {
+      v *= t;
+    }
+    so3::Exp(delta, step);
+    so3::MatMul(left.pose, step, raw);
+    PoseCurveNode node;
+    const double residual = NewtonCorrect(map, chart, tau * kNewtonStopFraction, raw, node.pose);
+    double outgoing[3];
+    if (!(residual <= tau) || !TracePathChain(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), incident,
+                                              node.pose, outgoing, nullptr, nullptr)) {
+      return std::nullopt;
+    }
+    double error[3];
+    for (int k = 0; k < 3; ++k) {
+      error[k] = outgoing[k] - target[k];
+      node.sky[k] = -outgoing[k];
+    }
+    const double span = so3::Distance(left.pose, right.pose);
+    const double a = so3::Distance(left.pose, node.pose), b = so3::Distance(node.pose, right.pose);
+    if (!(so3::Norm3(error) <= tau && a > 1e-6 && b > 1e-6 && a < span && b < span)) {
+      return std::nullopt;
+    }
+    WorldToBody(node.pose, sun, node.u);
+    PoseToEulerRad(node.pose, node.param);
+    node.arclength = left.arclength + t * (right.arclength - left.arclength);
+    return node;
+  };
+  auto channels = [&](const PoseCurveNode& node) {
+    const auto optics = OpticalAt(path, node.u, {});
+    const auto geometry = GeometryAt(path, node, curve->kind, {}, sun, {}, false);
+    return std::array<double, 3>{ optics.area.value, optics.transmission, geometry.inverse_normal_jacobian };
+  };
+  auto event_value = [&](const PoseCurveNode& node, int index) {
+    const auto optics = OpticalAt(path, node.u, {});
+    return index < 0 ? optics.area.value : optics.interfaces[static_cast<size_t>(index)].discriminant;
+  };
+  std::map<double, PoseCurveNode> roots;
+  auto locate = [&](const PoseCurveNode& left, const PoseCurveNode& right, int index, const PoseCurveNode& coarse_left,
+                    const PoseCurveNode& coarse_right) {
+    const double value = event_value(left, index);
+    const auto positive = [&](double v) { return v > 0.0; };
+    if (!std::isfinite(value) || !std::isfinite(event_value(right, index)) ||
+        positive(value) == positive(event_value(right, index))) {
+      return;
+    }
+    double lo = 0, hi = 1;
+    PoseCurveNode root = positive(value) ? right : left;  // keep the zero-area side of a cutoff
+    for (int i = 0; i < 40; ++i) {
+      const double t = 0.5 * (lo + hi);
+      const double s = left.arclength + t * (right.arclength - left.arclength);
+      auto mid = interpolate(coarse_left, coarse_right,
+                             (s - coarse_left.arclength) / (coarse_right.arclength - coarse_left.arclength));
+      if (!mid) {
+        break;
+      }
+      const double v = event_value(*mid, index);
+      if (!std::isfinite(v)) {
+        return;
+      }
+      if (index >= 0 || !positive(v)) {
+        root = *mid;
+      }
+      (positive(v) == positive(value) ? lo : hi) = t;
+    }
+    CurveEvent event;
+    event.kind = index < 0 ? CurveEventKind::kCorridorCutoff : CurveEventKind::kTirOnset;
+    event.detail_index = index;
+    event.arclength = root.arclength;
+    std::copy_n(root.pose, 9, event.pose);
+    std::copy_n(root.param, 3, event.param);
+    std::copy_n(root.sky, 3, event.sky);
+    roots.emplace(root.arclength, root);
+    curve->events.push_back(event);
+  };
+  // Probe beyond endpoint signs: finite corridors can open and close within one coarse step.
+  // The overlap-margin peak search also exposes lobes narrower than the section spacing.
+  for (size_t i = 1; i < curve->nodes.size(); ++i) {
+    const auto& left = curve->nodes[i - 1];
+    const auto& right = curve->nodes[i];
+    std::map<double, PoseCurveNode> probes{ { 0, left }, { 1, right } };
+    for (int j = 1; j < 16; ++j) {
+      if (auto mid = interpolate(left, right, j / 16.0)) {
+        probes.emplace(j / 16.0, *mid);
+      }
+    }
+    auto margin = [&](const PoseCurveNode& node) {
+      const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
+      return path.corridor().OverlapMargin(body, f.RefractiveIndex());
+    };
+    for (auto p = std::next(probes.begin()); std::next(p) != probes.end(); ++p) {
+      if (event_value(p->second, -1) > 0 || margin(p->second) <= margin(std::prev(p)->second) ||
+          margin(p->second) <= margin(std::next(p)->second)) {
+        continue;
+      }
+      double lo = std::prev(p)->first, hi = std::next(p)->first;
+      for (int j = 0; j < 24; ++j) {
+        const double a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+        const auto a_node = interpolate(left, right, a), b_node = interpolate(left, right, b);
+        if (!a_node || !b_node) {
+          break;
+        }
+        if (margin(*a_node) < margin(*b_node)) {
+          lo = a;
+        } else {
+          hi = b;
+        }
+      }
+      if (auto peak = interpolate(left, right, 0.5 * (lo + hi)); peak && event_value(*peak, -1) > 0) {
+        probes.emplace(0.5 * (lo + hi), *peak);
+      }
+    }
+    for (auto l = probes.begin(), r = std::next(l); r != probes.end(); l = r++) {
+      locate(l->second, r->second, -1, left, right);
+      for (int k = 1; k < f.SlotCount() - 1; ++k) {
+        locate(l->second, r->second, k, left, right);
+      }
+    }
+  }
+  CurveRefinementCallbacks cb;
+  cb.midpoint = [&](const PoseCurveNode& a, const PoseCurveNode& b) { return interpolate(a, b, 0.5); };
+  cb.quantities = channels;
+  cb.event_node = [&](const CurveEvent& e) -> std::optional<PoseCurveNode> {
+    const auto it = roots.find(e.arclength);
+    return it == roots.end() ? std::nullopt : std::optional<PoseCurveNode>(it->second);
+  };
+  cb.distance = [](const PoseCurveNode& a, const PoseCurveNode& b) { return so3::Distance(a.pose, b.pose); };
+  RefinePoseCurve(curve, cb, params);
+  std::stable_sort(curve->events.begin(), curve->events.end(),
+                   [](const CurveEvent& a, const CurveEvent& b) { return a.arclength < b.arclength; });
+  std::vector<CurveSegment> segments;
+  for (const auto& segment : curve->segments) {
+    int start = segment.start_idx;
+    for (int i = start + 1; i <= segment.end_idx; ++i) {
+      const bool cutoff = std::any_of(curve->events.begin(), curve->events.end(), [&](const CurveEvent& e) {
+        return e.kind == CurveEventKind::kCorridorCutoff && e.arclength == curve->nodes[i].arclength;
+      });
+      if (cutoff || i == segment.end_idx) {
+        const int middle = (start + i) / 2;
+        const auto mid = cb.midpoint(curve->nodes[middle], curve->nodes[middle + 1]);
+        segments.push_back({ start, i, segment.kind, event_value(mid ? *mid : curve->nodes[middle], -1) > 0 });
+        start = i;
+      }
+    }
+  }
+  curve->segments = std::move(segments);
 }
 
 CurveProfileNode EvaluateCollapsedSampleProfile(PoseCurveNode& node, bool main_valid, const double fallback_sky[3],
