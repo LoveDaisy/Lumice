@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796480184758,
+  "lastUpdate": 1796480187895,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a4719d5178481cc9a506c71cbab37271f585e3f2",
-          "message": "Merge pull request #575 from LoveDaisy/feat/raypath-pose-entry\n\nfeat(gui): open Pose & trace beside sky-point controls",
-          "timestamp": "2026-11-07T08:10:47+08:00",
-          "tree_id": "2b3fa8c58803976a6f6537a96676351f3eb5cb61",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a4719d5178481cc9a506c71cbab37271f585e3f2"
-        },
-        "date": 1794010486139,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "0dc0fc9d40c4357238282b96410646dbeab7def7",
           "message": "Merge pull request #576 from LoveDaisy/feat/toolbar-adaptive-labels\n\nfeat(gui): adapt toolbar labels consistently to available width",
           "timestamp": "2026-11-07T09:27:47+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6ef5e435b456a1858e5e1a5b817073722ace1257",
+          "message": "Merge pull request #721 from LoveDaisy/goal/add-priority-queue-curve-refinement-engine-and-a\n\nRefine analytic arc curves worst-first and insert structural events",
+          "timestamp": "2026-12-05T22:08:47+08:00",
+          "tree_id": "52ccd5842c2871c95f8887b7b49464501a27c02e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6ef5e435b456a1858e5e1a5b817073722ace1257"
+        },
+        "date": 1796480187071,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.9,
             "unit": "%"
           }
         ]
