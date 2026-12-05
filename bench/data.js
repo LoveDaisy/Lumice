@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796511279482,
+  "lastUpdate": 1796511282099,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "b3c067009d90d6d135d8cc1147f1ff371ecac4dd",
-          "message": "Merge pull request #577 from LoveDaisy/feat/raypath-view-camera-unify-design\n\ndocs(gui): define shared camera and explicit map refinement contract",
-          "timestamp": "2026-11-07T10:32:16+08:00",
-          "tree_id": "86cb59a0680c1e62ab39c628b9b72f127da479e9",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/b3c067009d90d6d135d8cc1147f1ff371ecac4dd"
-        },
-        "date": 1794019029319,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 87.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "1e1a1cfbb394c00fcaf0d05c19e737facd8edab6",
           "message": "Merge pull request #578 from LoveDaisy/feat/raypath-view-camera-unify\n\nfeat(gui): share raypath camera and make map refinement explicit",
           "timestamp": "2026-11-08T01:39:29+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "88d5e7093560a63980e3947cc7d4fb62d99f7ef1",
+          "message": "Merge pull request #724 from LoveDaisy/goal/fix-scanfiber-quadrature-error-gating-to-elimina\n\nBound collapsed-fiber spectral quadrature error and split TIR corners",
+          "timestamp": "2026-12-06T06:49:07+08:00",
+          "tree_id": "5a2bbe0c855cc18747b710e1b1721e6cb3bca0ce",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/88d5e7093560a63980e3947cc7d4fb62d99f7ef1"
+        },
+        "date": 1796511281450,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 95.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.5,
             "unit": "%"
           }
         ]
