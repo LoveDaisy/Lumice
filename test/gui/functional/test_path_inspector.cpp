@@ -589,8 +589,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(ProfileInk(ctx, IM_COL32(51, 140, 237, 255)) > 8);
     IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
     IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
-    // A restricted Family1D has no inverse-J geometry payload; no fake curve is drawn.
-    IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)), 0);
+    // Family1D carries an available inverse-J geometry payload drawn as a real curve.
+    IM_CHECK(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)) > 8);
     ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
     ctx->Yield(2);
     IM_CHECK(ProfileInk(ctx, gui::viz::kDispersionRed) > 8);

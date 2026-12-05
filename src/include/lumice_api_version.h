@@ -632,6 +632,8 @@
 // ADDED (v4.73): fixed-curve spectral TIR events and collapsed reference-fiber spectral
 // integrals/sample optics with cooperative control and owned Analyze result snapshots.
 // ADDED (v4.74): read-only collapsed base-node summary getter; existing layouts unchanged.
-#define LUMICE_API_VERSION 474
+// BREAKING/ADDED (v4.75): collapsed summaries append aperture/effective transmission;
+// fiber info appends sampled reachability diagnostics. Family1D profiles expose 1D arc Jacobians.
+#define LUMICE_API_VERSION 475
 
 #endif  // LUMICE_API_VERSION_H_

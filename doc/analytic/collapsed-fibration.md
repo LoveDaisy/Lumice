@@ -37,9 +37,17 @@ Fresnel product `T`, and `w = A T`, the summary reports
 ```
 I(t)       = integral w(t,f) J(t,f) df
 average(t) = I(t) / L(t)
+I_A(t)     = integral A(t,f) J(t,f) df
+<A>(t)     = I_A(t) / L(t)
+T_bar_A(t) = I(t) / I_A(t)  (NaN when I_A = 0)
 I_rho(t)   = integral rho(t,f) w(t,f) J(t,f) df
 lambda(t)  = I_rho(t) / |dx/dt|
 ```
+
+`area_integral`, `area_average` and `effective_transmission` report `I_A`, `<A>`
+and `T_bar_A`. They reuse the throughput quadrature's corridor evaluations;
+`average = area_average * effective_transmission` for positive area. This is an
+area-weighted Fresnel factor, not an unweighted mean of `T`.
 
 Thus on a non-axis graph, `lambda = integral rho w / |F_qb| df`: the
 coarea denominator is pointwise, never the speed at an arbitrarily chosen peak.
@@ -110,9 +118,12 @@ A finite scan with wall/peak refinement and adaptive quadrature is numerical
 evidence, **not a completeness proof for arbitrarily narrow windows or hidden
 level-set components**. Evaluation counts and truncation flags expose that limit.
 Verification uses independent dense midpoint `EvaluatePath` plus `Corridor`
-quadrature, not a second call to the same integrator. Basal external reflection
-also supplies a closed-form anchor: on a horizontal column, the basal normal is
-roll-invariant, so `w = S cos(i) (Rs + Rp)/2` is constant and `I = 2 pi w`.
+quadrature, not a second call to the same integrator. Single-basal external
+reflection (`{1}` or `{2}` on Column) also supplies a closed-form constant-T
+anchor: on a horizontal column, the basal normal is roll-invariant, so
+`w = S cos(i) (Rs + Rp)/2` is constant and `I = 2 pi w`. On `{3,1,6}` only the
+internal basal reflection factor is roll-invariant; the full-chain `T` still
+varies with the entry/exit side-face incidence angles.
 The regular unit-distance hexagon has `S = 3 sqrt(3)/8` in the engine's length
 convention. Whole-fiber reopening, multiple lobes, TIR/clip maxima, and exact-pole
 bounds need their own physical checks; smooth representative motion is not a

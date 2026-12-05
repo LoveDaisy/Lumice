@@ -74,7 +74,24 @@ struct IncompleteCandidate {
   TraceResult backward;
 };
 
-struct DiscoveryOutput {
+// Finite-lattice evidence, not a proof of continuous optical reachability.
+enum class DiscoveryReachStatus {
+  kUnknown,
+  kOpticalInfeasible,
+  kOutOfDeflectionRange,
+  kCorridorClosedInBand,
+  kZeroTransmissionInBand,
+  kBandHasCandidates
+};
+struct DiscoveryReachability {
+  int optical_valid_count = 0, optical_band_count = 0;
+  int closed_corridor_band_count = 0, zero_transmission_band_count = 0;
+  double target_deviation_rad = std::numeric_limits<double>::quiet_NaN();
+  double optical_deviation_min_rad = std::numeric_limits<double>::quiet_NaN();
+  double optical_deviation_max_rad = std::numeric_limits<double>::quiet_NaN();
+  DiscoveryReachStatus reach_status = DiscoveryReachStatus::kUnknown;
+};
+struct DiscoveryOutput : DiscoveryReachability {
   std::vector<DiscoveredComponent> components;  // trace order
   std::vector<IncompleteCandidate> incomplete;  // trace order
   // Funnel counts (sections 9.5.3-9.5.4).
@@ -382,7 +399,7 @@ class IceDiscovery {
   // events are kept, and the entry measure is evaluated only for them (A does not change D, so the
   // band of the kept events is the kept events of the band, in the same order).
   std::vector<BandEvent> BuildBand(int sample_count, double delta, double half_width,
-                                   const DiscoveryStop* stop = nullptr);
+                                   const DiscoveryStop* stop = nullptr, DiscoveryReachability* reach = nullptr);
 
   // LI docs/band-sum-contract.md section 3: every kept event (w = A T > 0) of the n-point lattice, in
   // increasing (D, index), with w in the native entry-measure unit (the engine reference scale,
