@@ -2,38 +2,7 @@
 
 namespace lumice::gui::views {
 namespace {
-constexpr double kLn10 = 2.302585092994045684;
 constexpr float kPlotTop = 18, kPlotBottom = 20;
-double Value(const presenter::ProfileSummary& profile, int metric, int wavelength = -1, bool caustic = false) {
-  const double unavailable = std::numeric_limits<double>::quiet_NaN();
-  if (wavelength >= static_cast<int>(profile.wavelengths.size())) {
-    return unavailable;
-  }
-  const auto& optics = wavelength >= 0 ? profile.wavelengths[wavelength] : profile.main;
-  if (!profile.context_valid) {
-    return unavailable;
-  }
-  switch (metric) {
-    case 0:
-      return profile.log_rho.value / kLn10;  // The C API carries the natural logarithm; never exponentiate tails.
-    case 1:
-      return optics.AreaAvailable() ? optics.area : unavailable;
-    case 2:
-      return optics.valid ? optics.transmission : unavailable;
-    case 3:
-      return profile.geometry.status == 1 ?
-                 (caustic ? profile.geometry.lateral_beta : profile.geometry.inverse_normal_jacobian) :
-                 unavailable;
-    default:
-      return unavailable;
-  }
-}
-double LogValue(const presenter::ProfileSummary& profile, int metric, int wave, bool caustic) {
-  const double value = Value(profile, metric, wave, caustic);
-  return metric == 0                       ? value :
-         value > 0 && std::isfinite(value) ? std::log10(value) :
-                                             std::numeric_limits<double>::quiet_NaN();
-}
 std::array<ImU32, 6> Colors() {
   const auto bg = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
   const bool light = bg.x + bg.y + bg.z > 1.5f;
@@ -50,7 +19,7 @@ std::array<ImU32, 6> Colors() {
 float InspectorProfileMinHeight() {
   const auto gap = ImGui::GetStyle().ItemSpacing.y;
   return 2 * (ImGui::GetFrameHeight() + gap) + 2 * (ImGui::GetTextLineHeight() + gap) +
-         std::max(UiPx(kPlotTop + kPlotBottom + 80), 5 * (ImGui::GetFrameHeight() + gap));
+         std::max(UiPx(kPlotTop + kPlotBottom + 80), 6 * (ImGui::GetFrameHeight() + gap));
 }
 
 void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
@@ -140,60 +109,80 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
            InspectorEdit::Kind::kCollapsedDensity, edits);
   }
   const bool caustic = index >= 0 && curves[index].kind == LUMICE_ANALYZE_CAUSTIC_2D;
-  const char* names[]{ "\xCF\x81", "A", "T", caustic ? "curv" : "1/J" };
-  const char* factor_keys[]{ "rho", "area", "transmission", "geometry" };
-  const auto colors = Colors();
-  const char* help[]{ "Orientation density (log10 rho)", "Path entry area A", "Path transmission T",
-                      caustic ? "Lateral caustic curvature" : "Inverse normal Jacobian 1/J" };
-  comp::Command factors[5];
-  for (int i = 0; i < 4; ++i) {
-    factors[i] = { factor_keys[i],
-                   names[i],
-                   nullptr,
-                   true,
-                   nullptr,
-                   comp::Command::Role::kAction,
-                   (frame.display.factors & (1u << i)) != 0,
-                   help[i] };
+  const char* names[]{ "\xCF\x81", collapsed && !family_fiber ? "<A>" : "A",
+                       collapsed && !family_fiber ? "T_bar_A" : "T",
+                       caustic                                                      ? "Fold" :
+                       index >= 0 && curves[index].kind == LUMICE_ANALYZE_FAMILY_1D ? "1/sigma1" :
+                                                                                      "1/J",
+                       collapsed ? (family_fiber                    ? "AT" :
+                                    frame.display.collapsed_density ? "Density" :
+                                                                      "<AT>") :
+                                   "Total" };
+  const char* factor_keys[]{ "rho", "area", "transmission", "geometry", "total", "rgb_tp" };
+  auto colors = Colors();
+  colors[4] = ImGui::GetColorU32(ImGuiCol_Text);  // Total is a stronger, neutral stroke.
+  const char* help[]{ "Orientation density",
+                      "Path aperture",
+                      "Path transmission",
+                      caustic ? "Fold concentration 1/(sigma1 * sqrt(|beta|))" :
+                      index >= 0 && curves[index].kind == LUMICE_ANALYZE_FAMILY_1D ? "Inverse speed 1/sigma1" :
+                                                                                     "Inverse normal Jacobian 1/J",
+                      "Total contribution (product of available factors)",
+                      "Independent right axis: T_B/T_R" };
+  std::vector<comp::Command> factors;
+  std::vector<ImU32> legend_colors;
+  std::vector<int> slots;
+  for (int i = 0; i < 6; ++i) {
+    if (collapsed && ((!family_fiber && i == 0) || i == 3)) {
+      continue;
+    }
+    slots.push_back(i);
+    factors.push_back({ factor_keys[i], i == 5 ? "T_B/T_R" : names[i], nullptr, true, nullptr,
+                        comp::Command::Role::kAction,
+                        i == 5 ? frame.display.rgb_transmission : (frame.display.factors & (1u << i)) != 0, help[i] });
+    legend_colors.push_back(colors[i]);
   }
-  factors[4] = {
-    "rgb_tp", "RGB", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.rgb_transmission
-  };
-  auto rect = Canvas(collapsed ? (family_fiber                    ? "Single crystal A*T / linear" :
-                                  frame.display.collapsed_density ? "Measure-weighted arc line density / linear" :
-                                                                    "Fiber-integrated <AT> / linear") :
-                                 "Profile factors / log10",
-                     ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
-  // Budget the widest OFF chip using the live font, not an assumed UI scale.
-  const float legend_width = ImGui::CalcTextSize("off: RGB T").x + 2 * ImGui::GetStyle().FramePadding.x;
+  auto rect = Canvas(
+      frame.display.rgb_transmission ? "Total + components / log10 | right: T_B/T_R" : "Total + components / log10",
+      ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
+  const float legend_width = ImGui::CalcTextSize("off: T_B/T_R").x + 2 * ImGui::GetStyle().FramePadding.x;
   const auto legend_origin = ImVec2(rect.max.x - legend_width, rect.min.y);
   rect.max.x = std::max(rect.min.x + UiPx(32), legend_origin.x - ImGui::GetStyle().ItemSpacing.x);
   ImGui::SetCursorScreenPos(legend_origin);
-  {
-    const auto choices =
-        collapsed ? comp::Rows<comp::Command>{ factors + 4, 1 } : comp::Rows<comp::Command>{ factors, 5 };
-    if (auto factor = comp::DrawCurveLegend("factors", choices, { colors.data(), 4 }, true)) {
-      auto edit =
-          ModeEdit(collapsed || *factor == 4 ? InspectorEdit::Kind::kRgb : InspectorEdit::Kind::kFactor, *factor);
-      edit.enabled = !frame.display.rgb_transmission;
-      edits.push_back(edit);
-    }
+  if (auto factor = comp::DrawCurveLegend("factors", { factors.data(), factors.size() },
+                                          { legend_colors.data(), legend_colors.size() }, true)) {
+    const int slot = slots[*factor];
+    auto edit = ModeEdit(slot == 5 ? InspectorEdit::Kind::kRgb : InspectorEdit::Kind::kFactor, slot);
+    edit.enabled = !frame.display.rgb_transmission;
+    edits.push_back(edit);
   }
   ImGui::SetCursorScreenPos(rect.min);
   CanvasBackground(rect);
   const auto found = frame.data.profiles.find(index);
   if (index < 0 || found == frame.data.profiles.end() || found->second.error != LUMICE_OK) {
-    const char* message = "Physical profile pending / unavailable.";
+    std::string message = "Physical profile pending / unavailable.";
     if (fiber && index < 0) {
       message = !sky                  ? "Select an arc or click a sky point to query a Fiber." :
                 !frame.data.fiber_sky ? (frame.busy ? "Querying Fiber..." : "Fiber query stopped / unavailable.") :
-                frame.data.point.traces.curves.empty() ? "No Fiber branch found in finite search." :
-                                                         "No selectable Fiber branch. See Diagnostics.";
+                indices.empty()       ? "No Fiber branch found in finite search." :
+                                        "No selectable Fiber branch. See Diagnostics.";
+      if (sky && frame.data.fiber_sky) {
+        std::string reachability;
+        for (const auto& member : frame.data.point.traces.members) {
+          if (member.faces == ActiveMemberFaces(frame) && member.fiber_info) {
+            reachability +=
+                (reachability.empty() ? "" : "\n") + presenter::FiberReachabilityMessage(*member.fiber_info);
+          }
+        }
+        if (!reachability.empty()) {
+          message = std::move(reachability);
+        }
+      }
     } else if (index < 0) {
       message = "No native arc. Click a sky point to query a Fiber.";
     }
     ImGui::SetCursorScreenPos(Plus(rect.min, ImVec2(UiPx(8), UiPx(8))));
-    ImGui::TextWrapped("%s", message);
+    ImGui::TextWrapped("%s", message.c_str());
     ReserveCanvas(rect);
     return;
   }
@@ -203,66 +192,21 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                            curve.layer == presenter::CurveLayer::kFiber ? "SO(3) arclength [rad]" :
                                                                           "Euler arclength [rad]";
   double x_min = std::numeric_limits<double>::infinity(), x_max = -x_min;
-  std::vector<double> values;
+  std::vector<presenter::InspectorPlotSample> samples;
   const int last_wave = static_cast<int>(frame.input.wavelength_indices.size()) - 1;
-  const int wave_count = frame.display.rgb_transmission && last_wave >= 0 ? (last_wave == 0 ? 1 : 2) : 0;
-  const int base_count = collapsed ? 1 : 4;
-  const int series_count = base_count + wave_count * (collapsed ? 1 : 2);
-  auto metric = [&](int s) { return s < base_count ? s : 1 + (s - base_count) / wave_count; };
-  auto wave = [&](int s) { return s < base_count ? -1 : (s - base_count) % wave_count == 0 ? 0 : last_wave; };
-  auto color = [&](int s) { return s < base_count ? colors[s] : SpectralColor(wave(s), last_wave + 1); };
-  auto label = [&](int s) {
-    return std::string(SpectralName(wave(s), frame.input.wavelength_indices.size())) + " " +
-           (collapsed      ? (family_fiber                    ? "AT" :
-                              frame.display.collapsed_density ? "density" :
-                                                                "<AT>") :
-            metric(s) == 1 ? "A (dash)" :
-                             "T");
-  };
-  auto enabled = [&](int s) { return collapsed || (frame.display.factors & (1u << metric(s))); };
-  auto value = [&](int node, int series) {
-    if (collapsed) {
-      if (series >= base_count) {
-        if (family_fiber && node < static_cast<int>(data.nodes.size()) && data.nodes[node].profile) {
-          const auto& p = *data.nodes[node].profile;
-          return Value(p, 1, wave(series)) * Value(p, 2, wave(series));
-        }
-        if (node < static_cast<int>(data.spectral_integrals.size()) &&
-            wave(series) < static_cast<int>(data.spectral_integrals[node].size())) {
-          const auto& s = data.spectral_integrals[node][wave(series)];
-          if (s.available && !s.budget_truncated) {
-            return frame.display.collapsed_density ? s.line_density : s.integral;
-          }
-        }
-        return std::numeric_limits<double>::quiet_NaN();
-      }
-      if (family_fiber && frame.data.collapsed && node < static_cast<int>(frame.data.collapsed->throughput.size())) {
-        return frame.data.collapsed->throughput[node];
-      }
-      if (node < static_cast<int>(data.nodes.size()) && data.nodes[node].collapsed) {
-        const auto& summary = *data.nodes[node].collapsed;
-        if (summary.available && (!summary.budget_truncated || summary.integral > 0)) {
-          return frame.display.collapsed_density ? summary.line_density : summary.integral;
-        }
-      }
-      return std::numeric_limits<double>::quiet_NaN();
-    }
-    return node >= 0 && node < static_cast<int>(data.nodes.size()) && data.nodes[node].profile ?
-               LogValue(*data.nodes[node].profile, metric(series), wave(series), caustic) :
-               std::numeric_limits<double>::quiet_NaN();
-  };
+  const bool ratio = frame.display.rgb_transmission;
+  const int series_count = ratio ? 6 : 5;
+  auto enabled = [&](int s) { return s == 5 ? ratio : (frame.display.factors & (1u << s)) != 0; };
   for (int i = 0; i < static_cast<int>(curve.nodes.size()); ++i) {
-    const double x = curve.nodes[i].arclength;
-    if (!std::isfinite(x)) {
-      continue;
+    std::optional<double> weight;
+    if (family_fiber && frame.data.collapsed && i < static_cast<int>(frame.data.collapsed->throughput.size())) {
+      weight = frame.data.collapsed->throughput[i];
     }
-    x_min = std::min(x_min, x);
-    x_max = std::max(x_max, x);
-    for (int s = 0; s < series_count; ++s) {
-      const double y = value(i, s);
-      if (enabled(s) && std::isfinite(y)) {
-        values.push_back(y);
-      }
+    samples.push_back(presenter::InspectorSample(curve, data, i, frame.display.collapsed_density, weight));
+    const double x = curve.nodes[i].arclength;
+    if (std::isfinite(x)) {
+      x_min = std::min(x_min, x);
+      x_max = std::max(x_max, x);
     }
   }
   if (!std::isfinite(x_min)) {
@@ -273,24 +217,11 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   if (x_max <= x_min) {
     x_max = x_min + 1;
   }
-  double y_min = -1, y_max = 1;
-  if (!values.empty()) {
-    const auto bounds = std::minmax_element(values.begin(), values.end());
-    y_min = *bounds.first;
-    y_max = *bounds.second;
-    if (!frame.display.full_range) {
-      y_min = std::max(y_min, y_max - 12);
-    }
-    const double pad = std::max(0.25, (y_max - y_min) * 0.05);
-    y_min = std::floor(y_min - pad);
-    y_max = std::ceil(y_max + pad);
-  }
-  if (collapsed) {
-    y_min = 0;
-    y_max = values.empty() ? 1 : std::max(1e-12, *std::max_element(values.begin(), values.end()) * 1.08);
-  }
+  const auto axis = presenter::InspectorLeftAxis(samples, frame.display.factors, frame.display.full_range);
+  const double y_min = axis.lower, y_max = axis.upper;
+  const double ratio_span = presenter::InspectorRatioSpan(samples);
   const comp::CanvasRect plot{ Plus(rect.min, ImVec2(UiPx(48), UiPx(kPlotTop))),
-                               Plus(rect.max, ImVec2(-UiPx(12), -UiPx(kPlotBottom))) };
+                               Plus(rect.max, ImVec2(-UiPx(ratio ? 48 : 12), -UiPx(kPlotBottom))) };
   if (Width(plot) <= 1 || Height(plot) <= 1) {
     ReserveCanvas(rect);
     return;
@@ -318,39 +249,74 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   auto* ink = ImGui::GetWindowDrawList();
   const auto text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
   ink->PushClipRect(rect.min, rect.max, true);
-  for (int tick = 0; tick <= 4; ++tick) {
-    const double y = y_min + (y_max - y_min) * tick / 4;
-    const auto point = project(x_min, y);
-    ink->AddLine(point, ImVec2(plot.max.x, point.y), ImGui::GetColorU32(ImGuiCol_Border));
-    ink->AddText(ImVec2(rect.min.x + UiPx(2), point.y - UiPx(7)), text, Number(y).c_str());
+  const int stride =
+      std::max(1, static_cast<int>(std::ceil((y_max - y_min) * ImGui::GetTextLineHeight() * 1.4 / Height(plot))));
+  for (int tick = static_cast<int>(y_min); tick <= y_max; ++tick) {
+    const auto point = project(x_min, tick);
+    const bool major = tick % stride == 0;
+    if (major) {
+      ink->AddLine(point, ImVec2(plot.max.x, point.y), ImGui::GetColorU32(ImGuiCol_Border));
+      const std::string label = "1e" + std::to_string(tick);
+      ink->AddText(ImVec2(rect.min.x + UiPx(2), point.y - ImGui::GetTextLineHeight() / 2), text, label.c_str());
+    } else if (Height(plot) / (y_max - y_min) >= UiPx(4)) {
+      ink->AddLine(Plus(point, ImVec2(-UiPx(3), 0)), point, text);
+    }
+  }
+  if (ratio) {
+    const float neutral = (plot.min.y + plot.max.y) / 2;
+    ink->AddText(ImVec2(plot.max.x + UiPx(3), neutral - ImGui::GetTextLineHeight() / 2), text, "1x");
+    const double ticks[]{ 1.25, 2, 5, 10, 50 };
+    float previous = 0;
+    for (double tick : ticks) {
+      const double log = std::log10(tick);
+      const float distance = static_cast<float>(log / ratio_span * 0.5 * Height(plot));
+      if (log > ratio_span + 1e-10 || distance - previous < ImGui::GetTextLineHeight() * 1.4) {
+        continue;
+      }
+      for (int sign : { -1, 1 }) {
+        const float y = neutral - sign * distance;
+        ink->AddText(ImVec2(plot.max.x + UiPx(3), y - ImGui::GetTextLineHeight() / 2), text,
+                     Number(sign > 0 ? tick : 1 / tick, "x").c_str());
+      }
+      previous = distance;
+    }
+    for (float x = plot.min.x; x < plot.max.x; x += UiPx(8)) {
+      ink->AddLine(ImVec2(x, neutral), ImVec2(std::min(x + UiPx(4), plot.max.x), neutral), text);
+    }
   }
   ink->AddText(ImVec2(plot.min.x, plot.max.y + UiPx(2)), text, Number(x_min).c_str());
   const auto end_label = Number(x_max);
   ink->AddText(ImVec2(plot.max.x - ImGui::CalcTextSize(end_label.c_str()).x, plot.max.y + UiPx(2)), text,
                end_label.c_str());
   ink->PushClipRect(plot.min, plot.max, true);
+  auto normalized = [&](int node, int series) {
+    return series == 5 ? (samples[node].log_ratio / ratio_span + 1) * 0.5 :
+                         axis.Normalize(samples[node].log_values[series]);
+  };
+  auto pixel = [&](std::array<double, 2> point) {
+    return ImVec2(plot.min.x + static_cast<float>((point[0] - x_min) / (x_max - x_min) * Width(plot)),
+                  plot.max.y - static_cast<float>(point[1] * Height(plot)));
+  };
   for (int s = 0; s < series_count; ++s) {
     if (!enabled(s)) {
       continue;
     }
     for (const auto& segment : curve.segments) {
-      for (int i = std::max(0, segment.start_idx); i <= segment.end_idx && i < static_cast<int>(curve.nodes.size());
-           ++i) {
-        if (!collapsed && s >= base_count && metric(s) == 1 && i % 2) {
-          continue;  // Spectral A is dashed; spectral T is solid.
-        }
-        const auto b = project(curve.nodes[i].arclength, value(i, s));
-        if (!Finite(b)) {
-          continue;
-        }
-        // Point-image is a sky-projection classification, not a break in native SO(3) arclength.
-        if (segment.start_idx == segment.end_idx) {
-          ink->AddCircle(b, UiPx(3), color(s));
-        } else if (i > segment.start_idx) {
-          const auto a = project(curve.nodes[i - 1].arclength, value(i - 1, s));
-          if (Finite(a)) {
-            ink->AddLine(a, b, color(s), UiPx(2));
+      const int first = std::max(0, segment.start_idx),
+                last = std::min(segment.end_idx, static_cast<int>(samples.size()) - 1);
+      for (int i = first; i <= last; ++i) {
+        const double y = normalized(i, s);
+        const std::array<double, 2> point{ curve.nodes[i].arclength, y };
+        if (i > first) {
+          auto a = std::array<double, 2>{ curve.nodes[i - 1].arclength, normalized(i - 1, s) }, b = point;
+          if (presenter::ClipInspectorSegment(a, b)) {
+            ink->AddLine(pixel(a), pixel(b), colors[s], UiPx(s == 4 ? 3 : 2));
           }
+        }
+        // An isolated finite sample is real data, even inside a longer run of unavailable values.
+        if (std::isfinite(point[0]) && y >= 0 && y <= 1 && (i == first || !std::isfinite(normalized(i - 1, s))) &&
+            (i == last || !std::isfinite(normalized(i + 1, s)))) {
+          ink->AddCircleFilled(pixel(point), UiPx(2.5), colors[s]);
         }
       }
     }
@@ -368,14 +334,6 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     }
   }
   ink->PopClipRect();
-  for (int s = base_count; s < series_count; ++s) {
-    if (!enabled(s)) {
-      continue;
-    }
-    const auto label_origin = Plus(plot.min, ImVec2(UiPx(8 + (s - base_count) * 116), UiPx(24)));
-    ink->AddLine(label_origin, Plus(label_origin, ImVec2(UiPx(12), 0)), color(s), UiPx(2));
-    ink->AddText(Plus(label_origin, ImVec2(UiPx(16), -UiPx(7))), ImGui::GetColorU32(ImGuiCol_Text), label(s).c_str());
-  }
   int hovered_event = -1;
   std::vector<int> coincident_events;
   std::string event_tooltip;
@@ -445,45 +403,29 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
       const double target = x_min + (hover->x - plot.min.x) / Width(plot) * (x_max - x_min);
       std::string tooltip = std::string(coordinate) + ": " + Number(target) + "\nNative #" + std::to_string(node) +
                             " at " + Number(curve.nodes[node].arclength, " rad");
-      if (collapsed) {
-        tooltip += std::string(family_fiber                    ? "\nSingle crystal AT = " :
-                               frame.display.collapsed_density ? "\nMeasure-weighted arc density = " :
-                                                                 "\nFiber-integrated <AT> = ") +
-                   Number(value(node, 0));
-        if (node < static_cast<int>(data.nodes.size()) && data.nodes[node].collapsed) {
-          const auto& summary = *data.nodes[node].collapsed;
-          tooltip += "\nOpen lobes = " + std::to_string(summary.open_lobe_count) +
-                     "\nMeasure-weighted arc density = " + Number(summary.line_density);
-        }
-        for (int s = base_count; s < series_count; ++s) {
-          tooltip += "\n" + label(s) + " = " + Number(value(node, s));
-        }
-        const bool no_witness = node < static_cast<int>(data.nodes.size()) && data.nodes[node].collapsed &&
-                                !data.nodes[node].collapsed->witness_open;
-        tooltip += family_fiber ? "\nSelected fiber crystal's single-pose optics:" :
-                   no_witness   ? "\nFallback crystal's single-pose optics (no open witness):" :
-                                  "\nDominant witness single-pose optics (not fiber-integrated):";
-      }
-      if (node < static_cast<int>(data.nodes.size()) && data.nodes[node].profile) {
-        if (collapsed) {
-          const auto& profile = *data.nodes[node].profile;
-          const double area = Value(profile, 1), transmission = Value(profile, 2);
+      for (int s : slots) {
+        if (s < 5 && enabled(s)) {
+          const double log = samples[node].log_values[s];
           tooltip +=
-              "\nA = " + Number(area) + " / T = " + Number(transmission) + " / AT = " + Number(area * transmission);
+              "\n" + std::string(names[s]) + " = " + Number(std::pow(10.0, log)) + " (log10 " + Number(log) + ")";
         }
-        for (int s = 0; !collapsed && s < series_count; ++s) {
-          if (!enabled(s)) {
-            continue;
-          }
-          tooltip += "\n" + (s < base_count ? std::string(s == 0 ? "log10 rho" : names[s]) : label(s)) +
-                     (s >= base_count ? " (n=" + Number(frame.input.wavelength_indices[wave(s)]) + ")" : "") + " = " +
-                     Number(Value(*data.nodes[node].profile, metric(s), wave(s), caustic));
-        }
-      } else {
-        tooltip += "\nProfile unavailable";
       }
-      comp::DrawValueTooltip(event_tooltip.empty() ? tooltip + "\nSingle-pose A/T; not a fiber-integrated cutoff." :
-                                                     event_tooltip);
+      if (collapsed && !family_fiber && data.nodes[node].collapsed) {
+        tooltip += "\nOpen lobes = " + std::to_string(data.nodes[node].collapsed->open_lobe_count);
+      }
+      if (ratio) {
+        const auto& sample = samples[node];
+        tooltip += "\nRed T = " + Number(sample.red_transmission) + " / Blue T = " + Number(sample.blue_transmission);
+        const double red = sample.red_transmission, blue = sample.blue_transmission;
+        tooltip +=
+            "\nT_B/T_R = " + Number(red == 0 && blue > 0 ? std::numeric_limits<double>::infinity() : blue / red) +
+            " (right axis; zero endpoint clamped, 0/0 unavailable)";
+      }
+      const char* provenance =
+          collapsed && !family_fiber ?
+              "\nWhole-fiber averages/effective transmission and optional weighted density; not single-pose A/T." :
+              "\nSingle-pose A/T; not a fiber-integrated cutoff.";
+      comp::DrawValueTooltip(event_tooltip.empty() ? tooltip + provenance : event_tooltip);
     }
   }
   ReserveCanvas(rect);
@@ -492,8 +434,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                           "TIR event scan unavailable on sampled Q^2 section" :
                       frame.display.rgb_transmission && (data.spectral_error != LUMICE_OK || data.spectral_stopped) ?
                           "TIR event scan unavailable / stopped" :
-                      collapsed                ? "linear throughput; closed corridors = 0" :
-                      frame.display.full_range ? "gaps stay empty." :
-                                                 "gaps stay empty. Fit: upper 12 decades.");
+                      frame.display.full_range ? "log10; Full: upper 15 decades; gaps stay empty." :
+                                                 "log10; Fit: upper 6 decades; gaps stay empty.");
 }
 }  // namespace lumice::gui::views

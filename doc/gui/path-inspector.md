@@ -147,16 +147,23 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   makes the near surface follow left-drag motion, clamps pitch clear of the poles,
   zooms the camera stand-off with the wheel, and restores yaw/pitch/zoom defaults
   on double-click. These inputs do not change the exact physical pose or cursor.
-- **1D Contribution Curve** compares unnormalized `log10(rho)`, `log10(A_P)`,
-  `log10(T_P)` and `log10(1/J)` (lateral curvature beta on caustics) on **one shared
-  axis**. Natural-log density from the API is converted directly to log10, without
-  exponentiating deep tails. Fit retains the upper twelve decades of the enabled
-  factors; Full includes their entire finite range. All factors use the same scale.
-  Right-side vertical legend chips (ρ, A, T, 1/J or curv) toggle factors; **RGB**
-  compares the first/last explicit indices for each enabled A (dashed) and T (solid).
-  Red circles and blue squares retain wavelength identity without color alone.
-  A missing/non-positive log factor breaks ink; zero A remains explicit in the
-  tooltip and single-pose comparison readout, never a claim of whole-sky extinction.
+- **1D Contribution Curve** uses one unnormalized **log10 left axis in every mode**,
+  with **Total** and individually toggled components. Fit shows the upper **6 decades**;
+  Full shows **15 decades**. Natural-log density converts directly to log10 without
+  exponentiating deep tails. Family1D uses `1/sigma1` and optionally includes rho
+  in its Total; full SO(3) SkyFiber uses `1/J`. Caustic geometry is the positive
+  fold concentration, using `abs(beta)`, not signed beta as a log factor; signed
+  lateral beta remains a diagnostic readout. Collapsed modes have no geometric factor.
+  **RGB** compares the first/last explicit indices via the transmission ratio;
+  red circles and blue squares retain spectral-event identity without color alone.
+  An independent right axis shows `T_B/T_R` on a reciprocal-symmetric log span
+  around 1, with a minimum factor of **1.25** and a cap of **50** in either direction.
+  RGB and this transmission ratio do not depend on the T component toggle.
+  Positive segments crossing a left-axis bound are clipped at the exact log-space
+  intersection; physical zeros break log ink and remain explicit in hover/readouts.
+  A one-sided zero transmission clamps the ratio
+  to its corresponding edge, while `0/0` is a gap. Missing, invalid or otherwise
+  undefined values break ink, never become physical zeros or extinction claims.
   A labeled selector chooses
   native arcs or Fiber components. Arc context offers **Inspect Fiber**, hot-seeding
   the exact locked node unless that same sky point already has a completed query.
@@ -165,20 +172,21 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   active member, falling back to an available arc when there is no retained node.
   A 3D Random path has no Back action and works as standalone sky-point Fiber.
   Native Euler/SO(3) arclength is not sky arclength.
-  Missing, non-positive and non-finite factors break ink, never become fake zeros.
   Exact events remain marked. Hover shows a dashed preview and exact nearest-node
   factors without editing selection; click/drag locks the nearest native node and
   updates the shared sky cursor and 3D ray. There is no separate cursor slider.
 - **Collapsed Arc** is a base-space curve, not a chosen crystal section. Its
-  default linear profile is the whole-fiber integral `<AT> = integral A*T J df`
-  (not the mean); a completely closed fiber reaches zero. **Weighted density**
-  switches to `integral rho*A*T J df / |dx/dt|` on the same linear axis, computed
-  once per curve on the worker and cached. Undefined density or speed stays
-  unavailable. These use the raw free-coordinate density measure described in
+  default Total is the whole-fiber **average** `<AT>`, decomposed into area average
+  `<A>` and effective transmission `<AT>/<A>`; zero area makes the latter undefined.
+  **Weighted density** instead shows `integral rho*A*T J df / |dx/dt|`, computed
+  once per curve on the worker and cached. Both use the same log10 left-axis rule;
+  undefined density or speed stays unavailable. The separate Text Information
+  readout retains the whole-fiber **integral** `integral A*T J df`, not the average.
+  These use the raw free-coordinate density measure described in
   [collapsed fibration](../analytic/collapsed-fibration.md), not an invented Haar
-  normalization. Existing Family, Caustic and full SO(3) factor plots remain log10.
-  Tooltip and Text Information distinguish these integrals/open-lobe counts from
-  the dominant witness's single-crystal A, T, AT and per-interface optics.
+  normalization. Tooltip and Text Information distinguish the average, integral,
+  effective transmission and open-lobe counts from the dominant witness's
+  single-crystal A, T, AT and per-interface optics.
   Positive completed integrals have a recovered dominant open witness ray;
   closed fibers retain an orientation but clear the ray. Multiple open lobes and
   full-circle plateaus are labeled, not represented as unique isolated poses.
@@ -186,15 +194,16 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   bright/thick open intervals, dim/thin closed intervals, and the witness dot.
   Pending sections never reuse the previous base node's fiber.
   **Inspect Fiber** enters **Family fiber (Q^2)** at its native witness sample,
-  plotting single-crystal AT against the fiber angle in radians. Scrubbing holds
+  plotting single-crystal AT and its A/T components on the shared log10 axis
+  against fiber angle in radians. Scrubbing holds
   the sky target while moving the crystal and u-dot through the full cross-section.
   Its coordinate title follows that Q² cursor, never a retained SO(3) query's target.
   The explicit domain selector switches to **Full SO(3) Fiber**, retaining the
   independent full-dimensional discovery behavior. **Back to Arc** restores the
   exact saved base branch/node, including while a domain query is pending.
 - **Spectral events** are roots on the fixed reference curve, not same-seed
-  chromatic position retracing. RGB adds red/blue `<AT>` (or weighted line density)
-  on Collapsed Arc and red/blue single-pose `AT(f)` on Q² Fiber. Worker-owned
+  chromatic position retracing. RGB shows the ratio of effective whole-fiber
+  transmissions on Collapsed Arc, and single-pose transmissions on Q² Fiber. Worker-owned
   comparison summaries and TIR roots retain native branch/member identity;
   controlled operations share the query ticket and revision fence. Spectral roots,
   comparison kink searches and comparison-fiber integration are lazy: RGB enables
@@ -217,7 +226,12 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
 - **Text Information** owns no physics. It shows literal decomposition, current-node
   per-face optics, blur and dispersion. Terrain Claims and Diagnostics start closed;
   the terrain query is explicitly requested inside its section. Numerical flags,
-  search coverage and branch qualifications live in Diagnostics. Pending or refused
+  search coverage and branch qualifications live in Diagnostics. Each literal
+  member's empty-Fiber message distinguishes optical infeasibility, outside
+  deflection range, closed corridor in band and zero transmission in band; unresolved
+  searches retain the finite-search fallback. Optical-band, closed-corridor-band and
+  zero-transmission-band counts are **finite sampled evidence**, not continuous
+  reachability guarantees or proofs of whole-sky extinction. Pending or refused
   selected-node data is never replaced by the previous pose's optical answer.
 
 Hot-seed expansion retains the chosen arc cursor. Independent sky queries use
