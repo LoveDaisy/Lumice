@@ -275,7 +275,8 @@ struct FiberScan {
 
 FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor* corridor,
                     const AxisPoseDensity* density, const DiscoveryStop* stop, bool integrate,
-                    bool retain_samples = false, const PathIntrinsic* optical_path = nullptr, bool probe_only = false) {
+                    bool retain_samples = false, const PathIntrinsic* optical_path = nullptr, bool probe_only = false,
+                    bool need_witness = true) {
   FiberScan out;
   integrate = integrate && corridor;
   probe_only = probe_only && integrate;
@@ -556,6 +557,50 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   }
   knots.insert(knots.end(), walls.begin(), walls.end());
   std::sort(knots.begin(), knots.end());
+  // Internal reflection is physically valid on both sides of TIR, but its Fresnel
+  // coefficient has a sqrt corner. Split those corners, not the event/witness search.
+  auto discriminants = [&](double f) {
+    ChainInterfaceDiagnostics<double> diag;
+    const auto& v = at(f);
+    if (!v.eval.valid) {
+      std::fill_n(diag.discriminant, kMaxFaceCount, std::numeric_limits<double>::quiet_NaN());
+      return diag;
+    }
+    const double incident[3] = { -ctx.sun_dir[0], -ctx.sun_dir[1], -ctx.sun_dir[2] };
+    double outgoing[3];
+    TracePathChain(ctx.table, ctx.slots, ctx.slot_count, optical_index, incident, v.eval.pose, outgoing, nullptr,
+                   nullptr, &diag);
+    return diag;
+  };
+  std::vector<double> corners;
+  for (size_t i = 1; ctx.slot_count > 2 && i < knots.size() && !CheckStop(stop); ++i) {
+    const double left = knots[i - 1], right = knots[i];
+    if (right <= left || (at(left).area <= 0 && at(right).area <= 0)) {
+      continue;
+    }
+    const auto left_diag = discriminants(left), right_diag = discriminants(right);
+    for (int step = 1; step + 1 < ctx.slot_count && !CheckStop(stop); ++step) {
+      double a = left, b = right;
+      const double da = left_diag.discriminant[step], db = right_diag.discriminant[step];
+      if (!std::isfinite(da) || !std::isfinite(db) || (da > 0) == (db > 0)) {
+        continue;
+      }
+      for (int it = 0; it < ctx.params.bisection_iters && !CheckStop(stop); ++it) {
+        const double mid = 0.5 * (a + b), dm = discriminants(mid).discriminant[step];
+        if (!std::isfinite(dm)) {
+          break;
+        }
+        ((dm > 0) == (da > 0) ? a : b) = mid;
+      }
+      const double root = 0.5 * (a + b);
+      if (at(root).area > 0) {
+        corners.push_back(root);
+      }
+    }
+  }
+  knots.insert(knots.end(), corners.begin(), corners.end());
+  std::sort(knots.begin(), knots.end());
+  knots.erase(std::unique(knots.begin(), knots.end()), knots.end());
   double integral = 0, area_integral = 0, weighted = 0, error = 0, weighted_error = 0, fiber_length = 0;
   bool measuring = true;
   bool density_ok = density != nullptr;
@@ -567,8 +612,12 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       peak_rho = std::max(peak_rho, std::fabs(item.second.rho.value));
     }
   }
-  // Divide a 1e-7 whole-fiber allowance across the initial mesh, below the 1e-6 error gate.
-  const double panel_floor = 1e-7 * best * span / std::max<size_t>(1, knots.size());
+  // Each leaf receives its width's share of the global scale floor, plus a
+  // relative allowance. Summing accepted leaves costs at most 2e-7 times the
+  // aggregate scale (below the 1e-6 gate), independently of subdivision depth.
+  double active_span = span;
+  auto scale_floor = [&] { return std::max(0.0, best) * span * 1e-6; };
+  auto weighted_floor = [&] { return std::max(1e-12, scale_floor() * peak_rho); };
   auto quadrature = [&](auto& self, double a, double b, int depth) -> void {
     if (CheckStop(stop) || b <= a) {
       return;
@@ -597,10 +646,12 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       density_ok = density_ok && v.rho.flags == 0 && std::isfinite(v.rho.value);
       wf += half * kW[i] * v.integrand * v.rho.value;
     }
-    const double tolerance = std::max(panel_floor, 1e-7 * (b - a) * std::max(best, 1e-12));
-    const double weighted_tolerance = std::max(panel_floor * peak_rho, 1e-7 * std::max(std::fabs(wf), 1e-12));
-    if (depth < 16 && (std::fabs(fine - coarse) > tolerance || std::fabs(mf - mc) > 1e-7 * (b - a) ||
-                       (density_ok && std::fabs(wf - wc) > weighted_tolerance))) {
+    const double fraction = (b - a) / active_span;
+    const double tolerance = 1e-7 * std::max(std::fabs(fine), scale_floor() * fraction);
+    const double weighted_tolerance = 1e-7 * std::max(std::fabs(wf), weighted_floor() * fraction);
+    const bool refine = std::fabs(fine - coarse) > tolerance || std::fabs(mf - mc) > 1e-7 * (b - a) ||
+                        (density_ok && std::fabs(wf - wc) > weighted_tolerance);
+    if (depth < 16 && refine) {
       self(self, a, 0.5 * (a + b), depth + 1);
       self(self, 0.5 * (a + b), b, depth + 1);
     } else {
@@ -653,6 +704,10 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   std::sort(knots.begin(), knots.end());
   integral = area_integral = weighted = error = weighted_error = 0;
   measuring = false;
+  active_span = 0;
+  for (const auto& interval : out.intervals) {
+    active_span += interval[1] - interval[0];
+  }
   for (const auto& interval : out.intervals) {
     if (CheckStop(stop)) {
       break;
@@ -683,8 +738,10 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   if (reference >= lo && reference <= hi && at(reference).weight > 0 && at(reference).weight >= best * (1 - 1e-6)) {
     chosen = reference;
   }
-  bool recoverable = false;
-  if (integral > 0 && !out.intervals.empty() && corridor) {
+  // Spectral summaries certify an open section, not a representative ray. Keep
+  // publishing/event callers on their existing recovery authority.
+  bool recoverable = !need_witness;
+  if (need_witness && integral > 0 && !out.intervals.empty() && corridor) {
     auto recover = [&](double f) {
       const auto& v = at(f);
       const double body[3] = { -v.eval.u[0], -v.eval.u[1], -v.eval.u[2] };
@@ -735,8 +792,8 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   }
   out.summary.is_plateau = best > 0 && best - min_weight <= 1e-10 * best;
   out.summary.budget_truncated = out.summary.budget_truncated || CheckStop(stop) || chart.unresolved ||
-                                 error > 1e-6 * std::max(integral, best * span * 1e-6) ||
-                                 (density_ok && weighted_error > 1e-6 * std::max(weighted, 1e-12));
+                                 error > 1e-6 * std::max(integral, scale_floor()) ||
+                                 (density_ok && weighted_error > 1e-6 * std::max(weighted, weighted_floor()));
   if (density_ok) {
     out.summary.weighted_integral = weighted;
     if (std::isfinite(out.witness.sky_speed) && out.witness.sky_speed > ctx.params.speed_tol) {
@@ -919,10 +976,11 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
   }
   out.summary = scan.summary;
   for (const auto* wavelength : wavelengths) {
-    out.wavelengths.push_back(
-        ScanFiber(chart, base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param),
-                  base.param[chart.fiber_axis], &wavelength->corridor(), &density, stop, true, false, wavelength)
-            .summary);
+    out.wavelengths.push_back(ScanFiber(chart,
+                                        base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param),
+                                        base.param[chart.fiber_axis], &wavelength->corridor(), &density, stop, true,
+                                        false, wavelength, /*probe_only=*/false, /*need_witness=*/false)
+                                  .summary);
   }
   out.open_intervals = std::move(scan.intervals);
   for (size_t i = 0; i < scan.values.size() && !CheckStop(stop); ++i) {
