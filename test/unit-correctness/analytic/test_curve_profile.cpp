@@ -71,6 +71,13 @@ AxisPoseDensity Density(bool non_gaussian = false) {
   return AxisPoseDensity(law);
 }
 
+AxisPoseDensity ColumnDensity() {
+  AxisDistribution law;
+  law.latitude_dist = { DistributionType::kGaussian, 0.0f, 1.0f };
+  law.azimuth_dist = law.roll_dist = { DistributionType::kUniform, 0.0f, 360.0f };
+  return AxisPoseDensity(law);
+}
+
 // Direct authority comparison in world coordinates, independent of the profile's u/identity
 // optical route. A finite corridor and all interface coefficients are checked, not only a product.
 void CheckNode(const Fixture& f, const PoseCurveNode& node, const CurveProfileNode& value,
@@ -742,8 +749,9 @@ TEST(CurveProfile, FamilyArcJacobianAndStationaryReflection) {
 }
 
 void CheckSpectralFiber(const Fixture& f, const PoseCurveNode& base, const PathIntrinsic& red,
-                        const PathIntrinsic& blue, int count, double tolerance) {
-  const auto fiber = EvaluateCollapsedFiber(f.path, Density(), PoseManifold::Column(), f.sun, base, { &red, &blue });
+                        const PathIntrinsic& blue, int count, double tolerance,
+                        const AxisPoseDensity& density = Density()) {
+  const auto fiber = EvaluateCollapsedFiber(f.path, density, PoseManifold::Column(), f.sun, base, { &red, &blue });
   ASSERT_EQ(fiber.wavelengths.size(), 2u);
   for (int wi = -1; wi < 2; ++wi) {
     const auto& path = wi < 0 ? f.path : wi == 0 ? red : blue;
@@ -792,8 +800,12 @@ void CheckSpectralFiber(const Fixture& f, const PoseCurveNode& base, const PathI
       EXPECT_NEAR(reference, medium[0] / medium[1], 1e-5);
       EXPECT_NEAR(medium[0] / medium[1], coarse[0] / coarse[1], 1e-5);
       EXPECT_NEAR(summary.effective_transmission, reference, 1e-4);
-      EXPECT_GT(summary.effective_transmission, fine[2]);
-      EXPECT_LT(summary.effective_transmission, fine[3]);
+      if (fine[3] - fine[2] > 1e-10) {
+        EXPECT_GT(summary.effective_transmission, fine[2]);
+        EXPECT_LT(summary.effective_transmission, fine[3]);
+      } else {
+        EXPECT_NEAR(summary.effective_transmission, fine[2], 1e-10);
+      }
       std::printf(
           "fiber-reference faces=%zu az=%.17g n=%.17g N=%d/%d/%d T=%.17g/%.17g/%.17g shipped=%.17g "
           "range=[%.17g,%.17g]\n",
@@ -909,7 +921,7 @@ TEST(CurveProfile, CollapsedSpectralOpenArcHasNoQuadratureRefusals) {
   const Fixture f({ 1, 3, 2, 5, 1 }, 2, 20, 1.31);
   const PathIntrinsic red(f.shape, { 1, 3, 2, 5, 1 }, 1.307), blue(f.shape, { 1, 3, 2, 5, 1 }, 1.317);
   const auto manifold = PoseManifold::Column();
-  const auto density = Density();
+  const auto density = ColumnDensity();
   const auto start = std::chrono::steady_clock::now();
   std::vector<PoseCurve> curves;
   for (const auto* path : { &f.path, &red, &blue }) {
@@ -943,13 +955,6 @@ TEST(CurveProfile, CollapsedSpectralOpenArcHasNoQuadratureRefusals) {
       }
       EXPECT_TRUE(
           std::isfinite(fiber.wavelengths[1].effective_transmission / fiber.wavelengths[0].effective_transmission));
-      double width = 0;
-      for (const auto& interval : fiber.open_intervals) {
-        width += interval[1] - interval[0];
-      }
-      std::printf("spectral-arc az=%.17g width=%g truncated=%d/%d/%d\n", node.param[0], width,
-                  fiber.summary.budget_truncated, fiber.wavelengths[0].budget_truncated,
-                  fiber.wavelengths[1].budget_truncated);
     }
   }
   EXPECT_GT(open, 10);
@@ -958,13 +963,50 @@ TEST(CurveProfile, CollapsedSpectralOpenArcHasNoQuadratureRefusals) {
               std::chrono::duration<double>(std::chrono::steady_clock::now() - traced).count());
 }
 
-TEST(CurveProfile, MultiReflectionFiberAreaDecomposition) {
-  const Fixture f({ 1, 3, 2, 5, 1 }, 1, 20, 1.31);
-  const PathIntrinsic red(f.shape, { 1, 3, 2, 5, 1 }, 1.307), blue(f.shape, { 1, 3, 2, 5, 1 }, 1.317);
-  // Open side-reflection branch with nonconstant T, rather than the azimuth-zero TIR plateau.
-  auto base = f.Node(60, 90, 220);
-  base.tangent[0] = 1;
-  CheckSpectralFiber(f, base, red, blue, 65536, 2e-5);
+TEST(CurveProfile, CollapsedNarrowLobesAndInternalTirCornersMatchDenseRules) {
+  const auto density = ColumnDensity();
+  auto check = [&](double height) {
+    const Fixture f({ 1, 3, 2, 5, 1 }, height, 20, 1.31);
+    const PathIntrinsic red(f.shape, { 1, 3, 2, 5, 1 }, 1.307), blue(f.shape, { 1, 3, 2, 5, 1 }, 1.317);
+    // The tall prism's cutoff lobe is narrow; the shorter prism admits the
+    // side-reflection TIR corners at this Sun altitude.
+    auto base = f.Node(height == 2 ? 0.6945 / kRad : 60, 90, 220);
+    base.tangent[0] = 1;
+    const auto fiber = EvaluateCollapsedFiber(f.path, density, PoseManifold::Column(), f.sun, base, { &red, &blue });
+    ASSERT_FALSE(fiber.open_intervals.empty());
+    ASSERT_EQ(fiber.wavelengths.size(), 2u);
+    if (height == 2) {
+      for (const auto& interval : fiber.open_intervals) {
+        EXPECT_LE(interval[1] - interval[0], 0.03);
+      }
+    } else {
+      int corners = 0;
+      for (const auto& sample : fiber.samples) {
+        if (!sample.corridor_open) {
+          continue;
+        }
+        for (int step : { 1, 3 }) {
+          const auto& interface = sample.profile.main.interfaces[step];
+          if (std::abs(interface.discriminant) < 1e-12) {
+            corners |= 1 << step;
+          }
+        }
+      }
+      EXPECT_EQ(corners, (1 << 1) | (1 << 3));  // both prism faces' roots must be retained as knots
+    }
+    std::array<double, 9> rotation;
+    std::copy_n(base.pose, 9, rotation.begin());
+    const auto rho = density.Evaluate(rotation);
+    ASSERT_EQ(rho.flags, 0u);
+    for (const auto& summary : { fiber.summary, fiber.wavelengths[0], fiber.wavelengths[1] }) {
+      EXPECT_FALSE(summary.budget_truncated);
+      EXPECT_NEAR(summary.weighted_integral, rho.value * summary.integral,
+                  1e-8 * std::max(1e-12, std::abs(summary.weighted_integral)));
+    }
+    CheckSpectralFiber(f, base, red, blue, 65536, 2e-7, density);
+  };
+  check(2.0);
+  check(1.0);
 }
 
 TEST(CurveProfile, SpectralFiniteCorridorClosureIsNotAnOpticalRefusal) {
