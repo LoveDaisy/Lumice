@@ -94,30 +94,15 @@ void Header(const InspectorFrame& frame, InspectorEdits& edits) {
     }
   }
   ImGui::SameLine();
-  const char* names[]{ "Follow", "Plate", "Column", "Parry", "Lowitz", "Random" };
-  const int families[]{ -1, 1, 2, 3, 4, 0 };
-  comp::Command choices[6];
-  int active = 0;
-  for (int i = 0; i < 6; ++i) {
-    const bool selected = i == 0 ? !frame.model.HasSkeletonOverride() :
-                                   frame.model.HasSkeletonOverride() &&
-                                       static_cast<int>(frame.model.EffectiveSkeleton().family) == families[i];
-    choices[i] = { names[i], names[i], nullptr, true, nullptr, comp::Command::Role::kChoice, selected };
-    if (selected) {
-      active = i;
-    }
-  }
-  if (auto choice = comp::DrawSelector("reference_skeleton", names[active], { choices, 6 }, UiPx(112))) {
-    edits.push_back(
-        ModeEdit(*choice == 0 ? InspectorEdit::Kind::kFollow : InspectorEdit::Kind::kSkeleton, families[*choice]));
+  comp::Command query{ "retry", frame.busy ? "Stop" : "Retry" };
+  query.accent = frame.busy;
+  if (comp::DrawCommands("query", { &query, 1 }, { true, ToolbarGroupButtonWidth({ "Stop", "Retry" }) })) {
+    edits.push_back(ModeEdit(frame.busy ? InspectorEdit::Kind::kCancel : InspectorEdit::Kind::kRetry, 0));
   }
   ImGui::SameLine();
-  const comp::Command query[]{ { "stop", "Stop", nullptr, frame.busy, "No running query" }, { "retry", "Retry" } };
-  if (auto command = comp::DrawCommands("query", { query, 2 })) {
-    edits.push_back(ModeEdit(*command == "stop" ? InspectorEdit::Kind::kCancel : InspectorEdit::Kind::kRetry, 0));
-  }
-  ImGui::SameLine();
-  Toggle("info", "Info", frame.display.info, InspectorEdit::Kind::kInfo, edits);
+  const auto cursor = ImGui::GetCursorScreenPos();
+  ImGui::SetCursorScreenPos(Plus(cursor, ImVec2(std::max(0.0f, ImGui::GetContentRegionAvail().x - UiPx(20)), 0)));
+  DrawInfoToggle(frame, edits, "info");
 }
 // Preserve useful proportions when a window is smaller than both requested minima.
 float Minimum(float extent, float first, float second) {
@@ -141,6 +126,13 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
       ImGui::TextUnformatted("Text Information");
       DrawInspectorReadouts(frame, edits);
     });
+  } else {
+    left = std::max(1.0f, width - UiPx(20));
+    const auto strip = Plus(origin, ImVec2(left, 0));
+    ImGui::GetWindowDrawList()->AddRectFilled(strip, Plus(origin, ImVec2(width, height)),
+                                              ImGui::GetColorU32(ImGuiCol_WindowBg));
+    ImGui::SetCursorScreenPos(Plus(strip, ImVec2(0, std::max(0.0f, (height - ImGui::GetFrameHeight()) / 2))));
+    DrawInfoToggle(frame, edits, "info_restore");
   }
   const float usable_height = std::max(1.0f, height - divider);
   const float profile_min = InspectorProfileMinHeight() + 2 * ImGui::GetStyle().WindowPadding.y;

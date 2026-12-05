@@ -389,11 +389,12 @@ bool AnalyzeRuntime::NeedsEnrichment() const {
     return false;
   }
   const auto& curve = model_.Curves().curves[selection->curve];
-  return (display_.rgb_transmission && !p->second.spectral_requested) ||
+  const bool spectral = display_.rgb_transmission || display_.tir_markers;
+  return (spectral && !p->second.spectral_requested) ||
          (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber &&
           ((display_.collapsed_density && !p->second.collapsed_density_complete) ||
-           (display_.rgb_transmission && !p->second.collapsed_spectral_complete))) ||
-         (display_.rgb_transmission && curve.collapsed_fiber && snapshot_->collapsed &&
+           (spectral && !p->second.collapsed_spectral_complete))) ||
+         (spectral && curve.collapsed_fiber && snapshot_->collapsed &&
           !snapshot_->collapsed->profile.spectral_requested);
 }
 void AnalyzeRuntime::Start() {
@@ -429,10 +430,11 @@ void AnalyzeRuntime::Start() {
   const auto model = model_;
   const auto previous = snapshot_;
   const auto ticket = ticket_;
-  status_ = "Computing literal-path data";
+  status_ =
+      work == Work::kBandSum ? "Computing path density (BandSum); arcs are available" : "Computing literal-path data";
   const bool focus_fiber = display_.profile == InspectorProfile::kFiber;
-  const bool enrich_collapsed = display_.collapsed_density || display_.rgb_transmission;
-  const bool spectral = display_.rgb_transmission;
+  const bool spectral = display_.rgb_transmission || display_.tir_markers;
+  const bool enrich_collapsed = display_.collapsed_density || spectral;
   worker_ =
       std::async(std::launch::async, [input, model, previous, ticket, work, focus_fiber, enrich_collapsed, spectral] {
         return std::make_shared<Completion>(
@@ -974,9 +976,18 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       (edit.kind == Kind::kActiveEvent ? display_.active_event : display_.hovered_event) = valid ? edit.index : -1;
       break;
     }
+    case Kind::kTirMarkers:
+      display_.tir_markers = edit.enabled;
+      if (!edit.enabled) {
+        display_.active_event = display_.hovered_event = -1;
+      }
+      if (!worker_.valid()) {
+        Start();
+      }
+      break;
     case Kind::kRgb:
       display_.rgb_transmission = edit.enabled;
-      if (!edit.enabled) {
+      if (!edit.enabled && !display_.tir_markers) {
         display_.active_event = display_.hovered_event = -1;
       }
       if (!worker_.valid()) {

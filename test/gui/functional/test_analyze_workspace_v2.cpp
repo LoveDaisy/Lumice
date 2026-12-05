@@ -38,6 +38,7 @@ constexpr const char* kLeft = "//##AnalyzeLeftPanel";
 constexpr const char* kSearch = "analysis_search/###search";
 constexpr const char* kInspect = "analysis_actions/inspect/###command";
 constexpr const char* kExclude = "analysis_actions/exclude/###command";
+constexpr const char* kClear = "analysis_actions/clear/###command";
 constexpr const char* kRun = "//##AnalyzePanorama/discovery_run/run/###command";
 constexpr const char* kStop = "//##AnalyzePanorama/discovery_run/stop/###command";
 constexpr const char* kWhole = "//##AnalyzePanorama/discovery_region/whole/###command";
@@ -110,6 +111,9 @@ void StartWorkspace(ImGuiTestContext* ctx) {
   gui::JoinPendingStop();
   ResetTestState();
   gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kChromatic, 0, 0, true });
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kSkyMap, 0, 0, true });
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kTirMarkers });
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kRgb });
   g_probe = {};
   gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kAnalyze;
   ctx->Yield(3);
@@ -288,6 +292,24 @@ bool CaptureWorkspace(ImGuiTestContext* ctx, const char* filename) {
   return saved;
 }
 
+// Recover visible footer glyphs independently of the runtime's status strings.
+std::string DrawnAscii(const ImDrawList& draw) {
+  std::string text;
+  for (int i = 0; i + 3 < draw.VtxBuffer.Size; ++i) {
+    const auto& a = draw.VtxBuffer[i];
+    const auto& c = draw.VtxBuffer[i + 2];
+    for (const auto& glyph : ImGui::GetFont()->Glyphs) {
+      if (glyph.Codepoint > 32 && glyph.Codepoint < 127 && a.uv.x == glyph.U0 && a.uv.y == glyph.V0 &&
+          c.uv.x == glyph.U1 && c.uv.y == glyph.V1) {
+        text += static_cast<char>(glyph.Codepoint);
+        i += 3;
+        break;
+      }
+    }
+  }
+  return text;
+}
+
 std::string RenderedText(ImGuiTestContext* ctx) {
   g_probe.text.clear();
   g_probe.capture_text = true;
@@ -333,8 +355,10 @@ bool PictureToolbarFits(ImGuiTestContext* ctx, bool path_active) {
   if (ctx->ItemExists(mc) != ctx->ItemExists(density)) {
     return false;
   }
-  if (ctx->ItemExists(mc) && (!FullyVisible(ctx, mc) || !FullyVisible(ctx, density) || !Enabled(ctx, mc) ||
-                              Enabled(ctx, density) != path_active)) {
+  if (ctx->ItemExists(mc) &&
+      (!FullyVisible(ctx, mc) || !FullyVisible(ctx, density) || !Enabled(ctx, mc) ||
+       Enabled(ctx, density) != path_active ||
+       std::abs(ctx->ItemInfo(mc).RectFull.GetWidth() - ctx->ItemInfo(density).RectFull.GetWidth()) > 1)) {
     return false;
   }
   return !ctx->ItemExists("//##AnalyzePanorama/path_display/blend/###command") &&
@@ -506,6 +530,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       auto& runtime = gui::WorkspaceInspector();
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(!runtime.Snapshot().sphere);
+      const auto clear_id = ctx->ItemInfo(kClear).ID;
+      IM_CHECK(std::string(ctx->ItemInfo(kClear).DebugLabel).find("Clear###command") != std::string::npos);
+      const auto selection = gui::g_state.analysis.list.Selection();
       ctx->SetRef("//##AnalyzePanorama");
       const auto canvas = ctx->ItemInfo("mc_picture").RectFull;
       const auto mouse = ImVec2(canvas.Min.x + gui::UiPx(45), canvas.Min.y + gui::UiPx(45));
@@ -529,14 +556,28 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(ctx, [&] { return cursor_busy && corner_busy; }));
       g_frame_observer = {};
       ctx->SetRef(kList);
-      ctx->ItemClick("analysis_actions/clear/###command");
+      const auto stop = ctx->ItemInfo(kClear);
+      IM_CHECK_EQ(stop.ID, clear_id);
+      IM_CHECK(std::string(stop.DebugLabel).find("Stop###command") != std::string::npos);
+      const auto accent_rgb = ImGui::ColorConvertFloat4ToU32(gui::AccentColor()) & 0x00ffffffu;
+      IM_CHECK(std::any_of(
+          stop.Window->DrawList->VtxBuffer.begin(), stop.Window->DrawList->VtxBuffer.end(),
+          [&](const auto& v) { return stop.RectFull.Contains(v.pos) && (v.col & 0x00ffffffu) == accent_rgb; }));
+      ctx->ItemClick(kClear);
+      ctx->Yield(2);
+      IM_CHECK(runtime.Cancelled() && !runtime.MainViewBusy());
+      IM_CHECK(gui::g_state.analysis.list.Selection() == selection);
+      IM_CHECK(gui::AnalysisPathPreviewActive());
+      IM_CHECK(!gui::g_state.analysis.inspector_open);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      ctx->Yield(2);
+      IM_CHECK_EQ(ctx->ItemInfo(kClear).ID, clear_id);
+      IM_CHECK(std::string(ctx->ItemInfo(kClear).DebugLabel).find("Clear###command") != std::string::npos);
+      ctx->ItemClick(kClear);
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.analysis.list.Selection());
       IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
-      IM_CHECK(runtime.Cancelled() && !runtime.MainViewBusy());
-      IM_CHECK(!gui::g_state.analysis.inspector_open);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(!runtime.Snapshot().sphere);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       ctx->ItemClick(kInspect);
@@ -618,6 +659,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->ItemClick(RowRef("C0:3-1-6").c_str());
       auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(!runtime.Display().rgb_transmission && !runtime.Display().tir_markers);
+      ToggleCanvasLayer(ctx, "tir_markers");
+      IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
       ctx->ItemClick(kInspect);
       ctx->Yield(3);
@@ -873,12 +918,39 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       auto& runtime = gui::WorkspaceInspector();
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      bool pending_density_with_arcs = false;
+      g_frame_observer.before_swap = [&] {
+        auto* inspector = ActiveWindow("Path Inspector");
+        if (!inspector || !runtime.Busy() || runtime.Snapshot().raster.map.View()) {
+          return;
+        }
+        const auto footer = DrawnAscii(*inspector->DrawList);
+        bool arc_ink = false;
+        for (const auto* window : ImGui::GetCurrentContext()->Windows) {
+          if (window->Active && window->RootWindow == inspector && window != inspector) {
+            arc_ink |=
+                std::any_of(window->DrawList->VtxBuffer.begin(), window->DrawList->VtxBuffer.end(),
+                            [](const auto& v) { return v.col == gui::viz::kArc || v.col == gui::viz::kArcActive; });
+          }
+        }
+        pending_density_with_arcs |= footer.find("BandSum") != std::string::npos && arc_ink;
+      };
       ctx->ItemClick(kInspect);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      g_frame_observer = {};
+      IM_CHECK(pending_density_with_arcs);
       ctx->Yield(2);
       ctx->SetRef("//Path Inspector");
-      IM_CHECK(ctx->ItemExists("**/sphere_orbit"));
-      IM_CHECK(!runtime.Snapshot().raster.requested);
+      IM_CHECK(runtime.Display().sky_map && !runtime.Display().tir_markers);
+      IM_CHECK(!ctx->ItemExists("**/sphere_orbit"));
+      IM_CHECK(runtime.Snapshot().raster.requested && runtime.Snapshot().raster.map.View());
+      IM_CHECK(!ctx->ItemExists("reference_skeleton/###selector"));
+      const auto initial_text = RenderedText(ctx);
+      IM_CHECK(initial_text.find("Follow") == std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "inspector_status_default_sky.png"));
+      ctx->ItemClick("**/bottom_view/sphere/###command");
+      ctx->Yield(2);
+      IM_CHECK(!runtime.Display().sky_map && ctx->ItemExists("**/sphere_orbit"));
       IM_CHECK(CaptureWorkspace(ctx, "inspector_status_sphere.png"));
       ctx->ItemClick("**/bottom_view/sky/###command");
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
@@ -1061,7 +1133,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kLayers);
       ctx->SetRef("//$FOCUSED");
       bool all_layers_checkable = true;
-      for (const char* id : { "mc", "density", "arcs", "blur", "dispersion" }) {
+      for (const char* id : { "mc", "density", "arcs", "blur", "dispersion", "tir_markers" }) {
         const auto item = ctx->ItemInfo((std::string("**/###") + id).c_str());
         all_layers_checkable &=
             (item.StatusFlags & ImGuiItemStatusFlags_Checkable) != 0 && !(item.ItemFlags & ImGuiItemFlags_Disabled);
@@ -1070,6 +1142,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto layer_text = RenderedText(ctx);
       IM_CHECK(layer_text.find("Reference skeleton") == std::string::npos);
       IM_CHECK(layer_text.find("Follow recommendation") == std::string::npos);
+      IM_CHECK(std::string(ctx->ItemInfo("**/###tir_markers").DebugLabel).find("TIR Markers") != std::string::npos);
       IM_CHECK(!ctx->ItemExists("**/reference_skeleton/###selector"));
       IM_CHECK(!ctx->ItemExists("**/skeleton_first/random/###command"));
       IM_CHECK(!ctx->ItemExists("**/skeleton_second/parry/###command"));
@@ -1981,6 +2054,14 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(list.Display().display_order.front(), 0);
       IM_CHECK_EQ(list.Display().display_total, 50);
       OpenOptions(ctx);
+      const auto radius = ctx->ItemInfo("**/##Radius_slider").RectFull;
+      ctx->MouseMoveToPos(radius.GetCenter());
+      ctx->MouseClick(0);
+      ctx->Yield(2);
+      // The midpoint is geometric: sqrt(0.25 * 15), not the linear 7.625 deg.
+      IM_CHECK(std::abs(list.Parameters().display_radius_deg - std::sqrt(0.25 * 15)) < 0.08);
+      IM_CHECK(list.Payload() == held);
+      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), revision);
       ctx->ItemInputValue("**/##Radius_input", 15.0f);
       ctx->Yield(2);
       IM_CHECK_EQ(list.Parameters().display_radius_deg, 15);

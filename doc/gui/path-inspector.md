@@ -247,16 +247,29 @@ of accumulating hidden branches indefinitely.
 
 ## Layout and display lifetimes
 
+**TIR Markers** is a display-only preference, off by default and shared by the
+main Layers menu and the profile's compact Overlays dropdown. It gates spectral
+red/blue onset scatter and native TIR-onset event glyphs in both sky and profile
+views, without hiding cusp, corridor-cutoff or stationary-point structure. It does
+not toggle the independent T_B/T_R right-axis curve. Either that curve or visible
+TIR markers can request spectral enrichment; hiding markers clears transient event
+highlighting, not the selected node or the spectral data already obtained.
+
 One unified, draggable layout replaces the old layout modes and tabs. A slim
-header holds the literal path/decomposition, shared reference-skeleton selector,
-Stop/Retry, query status and Info toggle. The left workspace puts the wide curve
-strip above side-by-side u-Sphere Globe and crystal view. A collapsible
-full-height Text Information sidebar occupies the right. Default ratios are
+header holds the literal path/decomposition, one persistent query button (theme-accent
+Stop while busy, Retry otherwise), and a right-aligned information-sidebar chevron.
+The reference manifold follows the axis-law recommendation automatically; the manual
+Follow/Plate/Column/Parry/Lowitz/Random selector and its GUI edit emitters are retired.
+The left workspace puts the wide curve strip above side-by-side Sky Map and crystal
+view. Sky Map is the bottom-left default; u-Sphere remains one click away. Available
+arcs draw immediately while the on-demand BandSum density is pending; the bottom
+status bar identifies pending/computing density until its backdrop arrives.
+A collapsible full-height Text Information sidebar occupies the right. Default ratios are
 77% workspace width, 32% curve height, and equal bottom panes; each of the three
 internal dividers can be dragged. Live-font curve minima and scaled pane minima
 prevent unusable slivers, shrinking proportionally below the combined minimum.
-Collapsed Info gives the entire width to the workspace and retains the sidebar
-ratio for reopening. Ratios, frame mode, camera, legend and range are T-session
+Collapsed Info reserves a 20pt right edge strip with a restore chevron and retains
+the sidebar ratio for reopening. The header chevron also restores it. Ratios, frame mode, camera, legend and range are T-session
 preferences: none changes density, query identity or result ownership. Main-picture
 arc picks keep Arc context; independent sky picks open Fiber context. Inspector
 scrubs/trajectory picks still select the matching Arc/Fiber source. Layer hiding

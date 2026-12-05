@@ -184,11 +184,14 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     }
     std::vector<comp::EventMark> marks;
     for (const auto& mark : curve.events) {
+      if (mark.value.kind == LUMICE_ANALYZE_TIR_ONSET && !frame.display.tir_markers) {
+        continue;
+      }
       marks.push_back({ project(mark.value.sky), 0, comp::EventKind::kDiamond, false,
                         label + " / " + mark.label + " / s=" + Number(mark.value.arclength) + " / " +
                             SkyLocation(mark.value.sky) });
     }
-    if (selection && selection->curve == c && frame.display.rgb_transmission) {
+    if (selection && selection->curve == c && frame.display.tir_markers) {
       const auto profile = frame.data.profiles.find(c);
       if (profile != frame.data.profiles.end()) {
         for (const auto& e : profile->second.spectral_events) {

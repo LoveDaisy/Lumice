@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 
+#include "IconsFontAwesome6.h"
 #include "gui/theme.hpp"
 #include "gui/tooltip.hpp"
 #include "gui/views/path_inspector.hpp"
@@ -87,6 +88,19 @@ inline void Toggle(const char* key, const char* caption, bool value, InspectorEd
     edits.push_back(edit);
   }
 }
+inline void DrawInfoToggle(const InspectorFrame& frame, InspectorEdits& edits, const char* id) {
+  const comp::Command toggle{
+    "toggle", frame.display.info ? ICON_FA_CHEVRON_RIGHT : ICON_FA_CHEVRON_LEFT,
+    nullptr,  true,
+    nullptr,  comp::Command::Role::kAction,
+    false,    frame.display.info ? "Collapse information sidebar" : "Expand information sidebar"
+  };
+  if (comp::DrawCommands(id, { &toggle, 1 }, { true, UiPx(20) })) {
+    auto edit = ModeEdit(InspectorEdit::Kind::kInfo, 0);
+    edit.enabled = !frame.display.info;
+    edits.push_back(edit);
+  }
+}
 inline comp::CanvasRect Canvas(const char* title, float reserved_height = 0) {
   ImGui::TextUnformatted(title);
   const auto origin = ImGui::GetCursorScreenPos();
@@ -139,7 +153,9 @@ inline std::string InspectorStatusText(const InspectorFrame& frame, bool& warnin
       warning = true;
     }
   }
-  return frame.status + (notice.empty() ? "" : " | " + notice);
+  const bool density_pending = frame.display.sky_map && frame.busy && !frame.data.raster.map.View();
+  return (density_pending ? "Path density (BandSum) pending | " : "") + frame.status +
+         (notice.empty() ? "" : " | " + notice);
 }
 void DrawInspectorStatus(const InspectorFrame& frame, comp::CanvasRect rect);
 inline const presenter::Curve* SelectedCurve(const InspectorFrame& frame) {
