@@ -450,7 +450,7 @@ TEST(CausticContinuation, ColumnBasalReflectionCrossesTransverseJunction) {
   double mirror[3];
   AltAzDegToSky(20.0, 180.0, mirror);
   // Shift both periodic charts as well as exercising refinement across the gradient reversal.
-  for (int variant = 0; variant < 3; ++variant) {
+  for (int variant = 0; variant < 4; ++variant) {
     SCOPED_TRACE(variant);
     auto manifold = PoseManifold::Column();
     if (variant == 2) {
@@ -461,6 +461,11 @@ TEST(CausticContinuation, ColumnBasalReflectionCrossesTransverseJunction) {
     }
     CausticContinuationParams params;
     params.refine_chords = variant != 0;
+    if (variant == 3) {
+      params.seed_grid_n = 48;
+      params.initial_step = 0.01;
+      params.max_step = 0.02;
+    }
     const caustic_detail::Context2D ctx{ f.normals, slots, 3, 1.31, sun, manifold, 0, 2, params };
     const auto result = TraceCausticLocus(f.normals, slots, 3, 1.31, sun, manifold, nullptr, params);
     int arc_count = 0, crossing_count = 0;
@@ -538,6 +543,38 @@ TEST(CausticContinuation, ColumnBasalReflectionCrossesTransverseJunction) {
     }
     EXPECT_EQ(arc_count, 2);
     EXPECT_EQ(crossing_count, 1);
+  }
+}
+
+TEST(CausticContinuation, ColumnMultipleReflectionsRemainPointImages) {
+  const PrismFixture f(2.0);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  for (const auto& faces : { std::vector<int>{ 3, 5, 1, 7 }, std::vector<int>{ 3, 1, 5, 7 } }) {
+    int slots[4];
+    f.Resolve(faces.data(), 4, slots);
+    CausticContinuationParams params;
+    // Tight projection separates the stationary image from residual-driven tangent noise
+    // near the singular endpoints of these mirror paths.
+    params.residual_tol = 1e-14;
+    const auto result = TraceCausticLocus(f.normals, slots, 4, 1.31, sun, PoseManifold::Column(), nullptr, params);
+    EXPECT_FALSE(result.curves.empty());
+    int point_edges = 0;
+    for (const auto& curve : result.curves) {
+      for (const auto& segment : curve.segments) {
+        EXPECT_EQ(segment.kind, CurveSegmentKind::kPointImage)
+            << "path second=" << faces[1] << " nodes=" << curve.nodes.size()
+            << " sky extent=" << so3::AngleBetween(curve.nodes.front().sky, curve.nodes.back().sky)
+            << " speed=" << curve.nodes.front().sky_speed << " segment=" << segment.start_idx << ":" << segment.end_idx
+            << " start speed=" << curve.nodes[segment.start_idx].sky_speed
+            << " end speed=" << curve.nodes[segment.end_idx].sky_speed;
+        point_edges += segment.end_idx - segment.start_idx;
+      }
+      for (const auto& event : curve.events) {
+        EXPECT_NE(event.kind, CurveEventKind::kCusp);
+      }
+    }
+    EXPECT_GT(point_edges, 0);
   }
 }
 

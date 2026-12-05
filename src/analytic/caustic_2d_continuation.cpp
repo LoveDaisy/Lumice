@@ -97,6 +97,71 @@ void SkyVelocity2D(const Eval2DJet2& e, const double tau[2], double v_sky[3]) {
   }
 }
 
+double TrackedSkyUncertainty(double pose_err, double sigma1) {
+  return std::max(1e-14, 10.0 * pose_err * std::max(sigma1, 1.0));
+}
+
+double MovingSkySpeedFloor(const Eval2DJet2& e, const CausticContinuationParams& params) {
+  return std::max(params.speed_tol * e.sigma1,
+                  1e4 * ComputeRegularizedPoseErr(e, params.grad_tol) * std::max(e.sigma1, 1.0));
+}
+
+// At a transverse crossing J_reg = c L1 L2, the normal of L1 reverses with L2,
+// but its oriented parameter tangent and sky velocity do not. Transport that orientation
+// only on a moving branch; the other (constant-image) arm must never become part of it.
+// All coordinates here are in the same unwrapped continuation chart.
+bool CrossesMovingJunction(const Context2D& ctx, const double qa[2], const Eval2DJet2& ea, const double ta[2],
+                           const ProjectResult& b, const double tb[2]) {
+  const auto& p = ctx.params;
+  const double cos_turn = std::cos(p.max_turning_angle);
+  const double chord[2] = { b.q[0] - qa[0], b.q[1] - qa[1] };
+  const double length = std::hypot(chord[0], chord[1]);
+  if (!(length > 0.0) || ta[0] * tb[0] + ta[1] * tb[1] < cos_turn ||
+      (chord[0] * ta[0] + chord[1] * ta[1]) < cos_turn * length ||
+      (chord[0] * tb[0] + chord[1] * tb[1]) < cos_turn * length) {
+    return false;
+  }
+  double va[3], vb[3];
+  SkyVelocity2D(ea, ta, va);
+  SkyVelocity2D(b.eval, tb, vb);
+  const double speed_a = so3::Norm3(va), speed_b = so3::Norm3(vb);
+  auto moving = [&](const Eval2DJet2& e, double speed) { return speed > MovingSkySpeedFloor(e, p); };
+  const double sky_chord[3] = { b.eval.sky[0] - ea.sky[0], b.eval.sky[1] - ea.sky[1], b.eval.sky[2] - ea.sky[2] };
+  const double sky_distance = so3::Norm3(sky_chord);
+  const double sky_uncertainty = TrackedSkyUncertainty(ComputeRegularizedPoseErr(ea, p.grad_tol), ea.sigma1) +
+                                 TrackedSkyUncertainty(ComputeRegularizedPoseErr(b.eval, p.grad_tol), b.eval.sigma1);
+  if (!(moving(ea, speed_a) && moving(b.eval, speed_b)) || !(sky_distance > sky_uncertainty) ||
+      so3::Dot3(sky_chord, va) < cos_turn * sky_distance * speed_a ||
+      so3::Dot3(sky_chord, vb) < cos_turn * sky_distance * speed_b ||
+      so3::Dot3(va, vb) < cos_turn * speed_a * speed_b ||
+      std::fabs(b.eval.j_reg) > p.residual_tol * b.eval.grad_reg_norm) {
+    return false;
+  }
+  // Check both sides inside the proposed bridge, rather than connecting two nearby arms
+  // solely from endpoint alignment. A midpoint exactly at the crossing need not be a node.
+  for (double u : { 0.25, 0.75 }) {
+    const double q[2] = { qa[0] + u * chord[0], qa[1] + u * chord[1] };
+    const auto m = ProjectOntoCaustic(ctx, q, 0.25 * length);
+    if (m.outcome != ProjectOutcome::kConverged || m.eval.grad_reg_norm < p.grad_tol ||
+        std::fabs(m.eval.j_reg) > p.residual_tol * m.eval.grad_reg_norm) {
+      return false;
+    }
+    double tm[2], vm[3];
+    TangentFromGrad(m.eval.grad_j_reg, m.eval.grad_reg_norm, 1, tm);
+    if (tm[0] * ta[0] + tm[1] * ta[1] < 0.0) {
+      tm[0] = -tm[0];
+      tm[1] = -tm[1];
+    }
+    SkyVelocity2D(m.eval, tm, vm);
+    const double speed = so3::Norm3(vm);
+    if (tm[0] * ta[0] + tm[1] * ta[1] < cos_turn || !moving(m.eval, speed) ||
+        so3::Dot3(va, vm) < cos_turn * speed_a * speed) {
+      return false;
+    }
+  }
+  return true;
+}
+
 PoseCurveNode NodeFromEval2D(const Eval2DJet2& e, int ax0, int ax1, const double tau[2], double arclength) {
   PoseCurveNode node;
   so3::Copy3(e.param, node.param);
@@ -610,9 +675,7 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
     }
 
     // 1. Cusp detection gated against O(1) regularized locus uncertainty.
-    const double cusp_speed_floor =
-        std::max(params.speed_tol * e_next.sigma1,
-                 1e4 * ComputeRegularizedPoseErr(e_next, params.grad_tol) * std::max(e_next.sigma1, 1.0));
+    const double cusp_speed_floor = MovingSkySpeedFloor(e_next, params);
     const bool next_moving =
         have_e_sky_next && std::fabs(s_sky_next) > cusp_speed_floor && e_next.grad_reg_norm >= 100.0 * params.grad_tol;
     if (next_moving) {
@@ -822,6 +885,16 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
         } else {
           TangentFromGrad(pr.eval.grad_j_reg, pr.eval.grad_reg_norm, dir_sign, tau_next);
           turn_dot = tau_next[0] * tau_curr[0] + tau_next[1] * tau_curr[1];
+          bool flip_orientation = false;
+          if (turn_dot <= -cos_max_turn) {
+            const double transported[2] = { -tau_next[0], -tau_next[1] };
+            if (CrossesMovingJunction(ctx, q_curr, e_curr, tau_curr, pr, transported)) {
+              flip_orientation = true;
+              tau_next[0] = transported[0];
+              tau_next[1] = transported[1];
+              turn_dot = -turn_dot;
+            }
+          }
           const double dq0 = pr.q[0] - q_curr[0];
           const double dq1 = pr.q[1] - q_curr[1];
           adv = std::hypot(dq0, dq1);
@@ -841,6 +914,9 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
           const bool at_min_step = !(h > eff_min_step * 2.0);
           if ((adv > 1e-15 && proj > 0.25 * adv && turn_dot >= cos_max_turn && sky_turn_ok) ||
               (at_min_step && adv > 1e-15 && proj > 0.0 && turn_dot > 0.0)) {
+            if (flip_orientation) {
+              dir_sign = -dir_sign;
+            }
             accepted = true;
             break;
           }
@@ -1045,10 +1121,6 @@ PoseCurve StitchHalfBranches(const HalfBranch2D& forward, const HalfBranch2D& ba
   BuildSegments(curve.nodes, node_stationary, edge_corridor_open, forward.first_node_corridor_open, speed_tol,
                 &curve.segments);
   return curve;
-}
-
-static double TrackedSkyUncertainty(double pose_err, double sigma1) {
-  return std::max(1e-14, 10.0 * pose_err * std::max(sigma1, 1.0));
 }
 
 // Single-authority point-image classification: polishes candidate nodes onto J_reg = 0 regardless
