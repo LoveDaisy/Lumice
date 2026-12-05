@@ -389,7 +389,7 @@ bool AnalyzeRuntime::NeedsEnrichment() const {
     return false;
   }
   const auto& curve = model_.Curves().curves[selection->curve];
-  const bool spectral = display_.rgb_transmission || display_.tir_markers;
+  const bool spectral = SpectralEnabled();
   return (spectral && !p->second.spectral_requested) ||
          (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber &&
           ((display_.collapsed_density && !p->second.collapsed_density_complete) ||
@@ -406,8 +406,8 @@ void AnalyzeRuntime::Start() {
     work = Work::kTrace;
     pending_.reset();
   } else if (ready_ && inspector_open_ &&
-             (!snapshot_->sphere || (display_.rgb_transmission && !snapshot_->sphere->spectral_requested &&
-                                     snapshot_->sphere->error == LUMICE_OK))) {
+             (!snapshot_->sphere ||
+              (SpectralEnabled() && !snapshot_->sphere->spectral_requested && snapshot_->sphere->error == LUMICE_OK))) {
     work = Work::kSphere;
   } else if (ready_ && BandSumEnabled() && !band_complete_) {
     work = Work::kBandSum;
@@ -433,7 +433,7 @@ void AnalyzeRuntime::Start() {
   status_ =
       work == Work::kBandSum ? "Computing path density (BandSum); arcs are available" : "Computing literal-path data";
   const bool focus_fiber = display_.profile == InspectorProfile::kFiber;
-  const bool spectral = display_.rgb_transmission || display_.tir_markers;
+  const bool spectral = SpectralEnabled();
   const bool enrich_collapsed = display_.collapsed_density || spectral;
   worker_ =
       std::async(std::launch::async, [input, model, previous, ticket, work, focus_fiber, enrich_collapsed, spectral] {

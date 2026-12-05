@@ -150,6 +150,7 @@ class AnalyzeRuntime {
     std::string status;
   };
   bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map); }
+  bool SpectralEnabled() const { return display_.rgb_transmission || display_.tir_markers; }
   void SaveCache();
   void ResetPointDerivedSnapshot();
   void Activate();

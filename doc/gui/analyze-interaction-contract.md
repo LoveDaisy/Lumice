@@ -63,7 +63,7 @@ selected sky region?
   Options uses a logarithmic 0.25–15 degree Radius slider. No inspectable path disables Density and
   path-vector controls with a reason, never the MC checkbox or discovery toolbar.
   Inspect Path and Exclude sit above the table controls; double-click still opens
-  Inspector. While literal-path work is busy, Clear becomes a theme-accent Stop
+  Inspector. While any Inspector work is busy, Clear becomes a theme-accent Stop
   in the same slot: it cancels work but retains the selection and completed results.
   Idle Clear retains its selection-reset behavior.
   Scientific ink is defined in `src/gui/viz_palette.hpp`, not UI accents.
