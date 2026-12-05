@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796470118345,
+  "lastUpdate": 1796470124307,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "3d2c4f05d9f464d164acf08e609a75a356daeb49",
-          "message": "Merge pull request #573 from LoveDaisy/feat/analyze-layout-stability\n\nfix(gui): stabilize Analyze canvases and transient status layout",
-          "timestamp": "2026-11-07T04:37:00+08:00",
-          "tree_id": "2400774c1f61f029a64f97fb2880a3281f427dc2",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/3d2c4f05d9f464d164acf08e609a75a356daeb49"
-        },
-        "date": 1793997666869,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 913958,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1013091,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1087865.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 583737.2,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "824e978f0926f336217b4856d55086907fca8aa5",
           "message": "Merge pull request #574 from LoveDaisy/feat/doc-switch-keeps-workspace-mode\n\nfix(gui): preserve workspace mode across document switches",
           "timestamp": "2026-11-07T07:30:56+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 690917.2,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b1594ebffc4cfab857e375949cc95e1995a7aa89",
+          "message": "Merge pull request #719 from LoveDaisy/goal/add-1d-jacobian-collapsed-area-decomposition-and\n\nAdd 1D Jacobian, collapsed area decomposition, and fiber reachability diagnostics (ABI v475)",
+          "timestamp": "2026-12-05T19:14:24+08:00",
+          "tree_id": "95c56b221b32fe1d6a06a8af8a1c1ac5c58a7282",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b1594ebffc4cfab857e375949cc95e1995a7aa89"
+        },
+        "date": 1796470123812,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 850217.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1018294.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1042506.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 646878.5,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
