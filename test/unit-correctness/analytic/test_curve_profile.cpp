@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -902,6 +903,54 @@ TEST(CurveProfile, SpectralColumnCriticalEventsAndFiniteCorridorIntegrals) {
     EXPECT_EQ(RetraceProfileSeed(red, PoseCurveKind::kCollapsed2D, manifold, f.sun, base).status,
               ProfileSolveStatus::kUnsupported);
   }
+}
+
+TEST(CurveProfile, CollapsedSpectralOpenArcHasNoQuadratureRefusals) {
+  const Fixture f({ 1, 3, 2, 5, 1 }, 2, 20, 1.31);
+  const PathIntrinsic red(f.shape, { 1, 3, 2, 5, 1 }, 1.307), blue(f.shape, { 1, 3, 2, 5, 1 }, 1.317);
+  const auto manifold = PoseManifold::Column();
+  const auto density = Density();
+  const auto start = std::chrono::steady_clock::now();
+  const auto trace = TraceCausticLocus(f.normals, f.slots.data(), 5, 1.31, f.sun, manifold, &f.path.corridor());
+  const auto traced = std::chrono::steady_clock::now();
+  int nodes = 0, open = 0;
+  for (const auto& curve : trace.curves) {
+    EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+    for (const auto& node : curve.nodes) {
+      ++nodes;
+      const auto fiber =
+          EvaluateCollapsedFiber(f.path, density, manifold, f.sun, node, { &red, &blue }, nullptr, false);
+      if (fiber.wavelengths.size() != 2) {
+        ADD_FAILURE() << "Missing spectral summaries";
+        continue;
+      }
+      if (!(fiber.wavelengths[0].area_integral > 0 && fiber.wavelengths[1].area_integral > 0)) {
+        continue;
+      }
+      ++open;
+      SCOPED_TRACE(node.param[0]);
+      EXPECT_FALSE(node.fiber.budget_truncated);  // publishing scan has no density
+      EXPECT_FALSE(fiber.summary.budget_truncated);
+      for (const auto& spectral : fiber.wavelengths) {
+        EXPECT_FALSE(spectral.budget_truncated);
+        EXPECT_TRUE(std::isfinite(spectral.effective_transmission));
+        EXPECT_FALSE(spectral.witness_open);  // summary-only wavelength scans do not recover rays
+      }
+      EXPECT_TRUE(
+          std::isfinite(fiber.wavelengths[1].effective_transmission / fiber.wavelengths[0].effective_transmission));
+      double width = 0;
+      for (const auto& interval : fiber.open_intervals) {
+        width += interval[1] - interval[0];
+      }
+      std::printf("spectral-arc az=%.17g width=%g truncated=%d/%d/%d\n", node.param[0], width,
+                  fiber.summary.budget_truncated, fiber.wavelengths[0].budget_truncated,
+                  fiber.wavelengths[1].budget_truncated);
+    }
+  }
+  EXPECT_GT(open, 10);
+  std::printf("spectral-arc nodes=%d open=%d trace_s=%g fiber_s=%g\n", nodes, open,
+              std::chrono::duration<double>(traced - start).count(),
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - traced).count());
 }
 
 TEST(CurveProfile, MultiReflectionFiberAreaDecomposition) {
