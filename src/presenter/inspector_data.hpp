@@ -71,6 +71,23 @@ struct CurveDetails {
 LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const CurveSet& curves, int curve,
                                            const LUMICE_AnalyzeManifold& manifold, CurveDetails& out,
                                            QueryTicket* ticket, bool spectral = false);
+// Left slots are rho, A, T, geometry and Total; NaNs break ink, never imply zero.
+struct InspectorPlotSample {
+  std::array<double, 5> log_values;
+  double red_transmission, blue_transmission, log_ratio;
+};
+InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data, int node, bool weighted,
+                                    std::optional<double> section_weight = std::nullopt);
+struct InspectorLogAxis {
+  double lower, upper;
+  double Normalize(double log_value) const { return (log_value - lower) / (upper - lower); }
+};
+InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& samples, unsigned factors, bool full);
+// Input/output are native x and normalized log y; clip before converting to float pixels.
+bool ClipInspectorSegment(std::array<double, 2>& a, std::array<double, 2>& b);
+double InspectorRatioSpan(const std::vector<InspectorPlotSample>& samples);
+std::string FiberReachabilityMessage(const LUMICE_AnalyzeFiberInfo& info);
+
 struct CollapsedSection {
   Curve curve;
   CurveDetails profile;

@@ -958,7 +958,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       display_.crystal_energy = edit.enabled;
       break;
     case Kind::kFactor:
-      if (edit.index >= 0 && edit.index < 4) {
+      if (edit.index >= 0 && edit.index < 5) {
         display_.factors ^= 1u << edit.index;
       }
       break;

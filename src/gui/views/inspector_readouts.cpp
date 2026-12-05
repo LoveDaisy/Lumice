@@ -96,14 +96,23 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
   }
   if (const auto* section = CurrentCollapsed(frame)) {
     const auto& summary = section->summary;
-    Readout("fiber_integral", "Fiber-integrated <AT>", Number(summary.integral));
+    Readout("fiber_integral", "Whole-fiber AT integral", Number(summary.integral));
     Readout("fiber_density", "Measure-weighted arc density", Number(summary.line_density));
+    const bool complete = summary.available && !summary.budget_truncated;
+    Readout("fiber_area_average", "Whole-fiber area average <A>",
+            complete ? Number(summary.area_average) : "unavailable / incomplete");
+    Readout("fiber_effective_transmission", "Effective transmission <AT>/<A>",
+            complete ? Number(summary.effective_transmission) : "unavailable / incomplete");
     if (frame.display.rgb_transmission) {
       for (size_t i = 0; i < section->wavelength_integrals.size(); ++i) {
         const auto& s = section->wavelength_integrals[i];
-        ImGui::Text("%s fiber-integrated <AT> = %s",
+        const bool available = s.available && !s.budget_truncated;
+        ImGui::Text("%s whole-fiber AT integral = %s",
                     SpectralName(static_cast<int>(i), frame.input.wavelength_indices.size()),
-                    s.available && !s.budget_truncated ? Number(s.integral).c_str() : "unavailable / incomplete");
+                    available ? Number(s.integral).c_str() : "unavailable / incomplete");
+        ImGui::TextWrapped("Whole-fiber <A> = %s; effective transmission <AT>/<A> = %s",
+                           available ? Number(s.area_average).c_str() : "unavailable / incomplete",
+                           available ? Number(s.effective_transmission).c_str() : "unavailable / incomplete");
       }
     }
     ImGui::TextWrapped("%s (%d open lobes on fiber)%s",
@@ -233,6 +242,19 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
   }
   if (!frame.data.point.traces.members.empty()) {
     ImGui::Text("Fiber: %d incomplete branches (not ordinary components)", frame.data.point.incomplete_branches);
+    for (const auto& member : frame.data.point.traces.members) {
+      if (!member.fiber_info) {
+        continue;
+      }
+      std::string literal;
+      for (int face : member.faces) {
+        literal += (literal.empty() ? "" : " -> ") + std::to_string(face);
+      }
+      const auto& info = *member.fiber_info;
+      ImGui::TextWrapped("Literal member %s: %s", literal.c_str(), presenter::FiberReachabilityMessage(info).c_str());
+      ImGui::TextWrapped("Sampled bands: optical %d; closed corridor %d; zero transmission %d.",
+                         info.optical_band_count, info.closed_corridor_band_count, info.zero_transmission_band_count);
+    }
     for (const auto& component : frame.data.point.components) {
       const std::string integral = component.integral ? Number(*component.integral) : "unavailable";
       ImGui::TextWrapped("Component %d/%d: left integral %s; skipped segments %d.", component.member_index,
@@ -247,10 +269,19 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
     if (details.profile) {
       const auto& profile = *details.profile;
       ImGui::Text("Density flags=%u; geometry status=%d", profile.log_rho.flags, profile.geometry.status);
-      Readout("inverse_j", "1/J",
-              profile.geometry.status == 1 ? Number(profile.geometry.inverse_normal_jacobian) : "unavailable");
-      Readout("curvature", "Lateral curvature",
-              profile.geometry.status == 1 ? Number(profile.geometry.lateral_beta) : "unavailable");
+      if (selected && !selected->collapsed_fiber) {
+        const auto& geometry = profile.geometry;
+        const bool available = geometry.status == 1;
+        if (selected->kind == LUMICE_ANALYZE_CAUSTIC_2D) {
+          Readout("curvature", "Lateral beta (signed)", available ? Number(geometry.lateral_beta) : "unavailable");
+          Readout("fold_concentration", "Fold concentration (free Euler dq)",
+                  available ? Number(geometry.fold_concentration) : "unavailable");
+        } else if (selected->kind == LUMICE_ANALYZE_FAMILY_1D) {
+          Readout("inverse_speed", "1/sigma1", available ? Number(geometry.inverse_normal_jacobian) : "unavailable");
+        } else if (selected->kind == LUMICE_ANALYZE_SKY_FIBER) {
+          Readout("inverse_j", "1/J", available ? Number(geometry.inverse_normal_jacobian) : "unavailable");
+        }
+      }
       OpticalDiagnostics(profile.main);
       for (const auto& optics : profile.wavelengths) {
         OpticalDiagnostics(optics);

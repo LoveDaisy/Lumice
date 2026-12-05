@@ -2,11 +2,144 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <utility>
 
 namespace lumice {
 namespace presenter {
+InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data, int node, bool weighted,
+                                    std::optional<double> section_weight) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  InspectorPlotSample out{ { nan, nan, nan, nan, nan }, nan, nan, nan };
+  if (node < 0 || node >= static_cast<int>(data.nodes.size())) {
+    return out;
+  }
+  const auto log = [nan](double x) { return x >= 0 && std::isfinite(x) ? std::log10(x) : nan; };
+  const auto& detail = data.nodes[node];
+  const bool collapsed_arc = curve.kind == LUMICE_ANALYZE_COLLAPSED_2D && !curve.collapsed_fiber;
+  auto& v = out.log_values;
+  if (collapsed_arc) {
+    if (detail.collapsed && detail.collapsed->available) {
+      const auto& c = *detail.collapsed;
+      v[1] = log(c.area_average);
+      v[2] = log(c.effective_transmission);
+      v[4] = log(weighted ? c.line_density : c.average);
+    }
+    if (node < static_cast<int>(data.spectral_integrals.size()) && data.spectral_integrals[node].size() >= 2) {
+      const auto& waves = data.spectral_integrals[node];
+      if (waves.front().available && !waves.front().budget_truncated) {
+        out.red_transmission = waves.front().effective_transmission;
+      }
+      if (waves.back().available && !waves.back().budget_truncated) {
+        out.blue_transmission = waves.back().effective_transmission;
+      }
+    }
+  } else if (detail.profile && detail.profile->context_valid) {
+    const auto& p = *detail.profile;
+    v[0] = p.log_rho.value / std::log(10.0);
+    v[1] = p.main.AreaAvailable() ? log(p.main.area) : nan;
+    v[2] = p.main.valid ? log(p.main.transmission) : nan;
+    v[3] = p.geometry.status == 1 && !curve.collapsed_fiber ?
+               log(curve.kind == LUMICE_ANALYZE_CAUSTIC_2D ? p.geometry.fold_concentration :
+                                                             p.geometry.inverse_normal_jacobian) :
+               nan;
+    v[4] = curve.collapsed_fiber ?
+               log(section_weight.value_or(p.main.area * p.main.transmission)) :
+               v[1] + v[2] + v[3] + (curve.kind == LUMICE_ANALYZE_FAMILY_1D && std::isnan(v[0]) ? 0 : v[0]);
+    if (p.wavelengths.size() >= 2) {
+      out.red_transmission = p.wavelengths.front().valid ? p.wavelengths.front().transmission : nan;
+      out.blue_transmission = p.wavelengths.back().valid ? p.wavelengths.back().transmission : nan;
+    }
+  }
+  const double red = out.red_transmission, blue = out.blue_transmission, cap = std::log10(50.0);
+  if (std::isfinite(red) && std::isfinite(blue) && red >= 0 && blue >= 0 && (red > 0 || blue > 0)) {
+    out.log_ratio = red == 0 ? cap : blue == 0 ? -cap : std::clamp(std::log10(blue) - std::log10(red), -cap, cap);
+  }
+  return out;
+}
+
+InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& samples, unsigned factors, bool full) {
+  double maximum = -std::numeric_limits<double>::infinity();
+  for (int factor = 0; factor < 5; ++factor) {
+    if (!(factors & (1u << factor))) {
+      continue;
+    }
+    double peak = -std::numeric_limits<double>::infinity(), runner_up = peak;
+    for (const auto& sample : samples) {
+      const double value = sample.log_values[factor];
+      if (std::isfinite(value)) {
+        if (value > peak) {
+          runner_up = peak;
+          peak = value;
+        } else {
+          runner_up = std::max(runner_up, value);
+        }
+      }
+    }
+    // A single-node geometry pole must not set the ruler for every aperture/transmission curve.
+    if (!full && factor >= 3 && std::isfinite(runner_up)) {
+      peak = std::min(peak, runner_up + 2);
+    }
+    maximum = std::max(maximum, peak);
+  }
+  const double upper = std::isfinite(maximum) ? std::ceil(maximum + 0.05) : 0;
+  return { upper - (full ? 15 : 6), upper };
+}
+
+bool ClipInspectorSegment(std::array<double, 2>& a, std::array<double, 2>& b) {
+  if (!std::isfinite(a[0]) || !std::isfinite(a[1]) || !std::isfinite(b[0]) || !std::isfinite(b[1]) ||
+      (a[1] < 0 && b[1] < 0) || (a[1] > 1 && b[1] > 1)) {
+    return false;
+  }
+  const auto start = a, end = b;
+  const double dy = end[1] - start[1];
+  for (auto* point : { &a, &b }) {
+    if ((*point)[1] < 0 || (*point)[1] > 1) {
+      const double edge = std::clamp((*point)[1], 0.0, 1.0);
+      (*point) = { start[0] + (end[0] - start[0]) * ((edge - start[1]) / dy), edge };
+    }
+  }
+  return true;
+}
+
+double InspectorRatioSpan(const std::vector<InspectorPlotSample>& samples) {
+  double span = std::log10(1.25);
+  for (const auto& sample : samples) {
+    if (std::isfinite(sample.log_ratio)) {
+      span = std::max(span, std::abs(sample.log_ratio));
+    }
+  }
+  return std::min(span, std::log10(50.0));
+}
+
+std::string FiberReachabilityMessage(const LUMICE_AnalyzeFiberInfo& info) {
+  const auto degrees = [](double rad) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%.2f", rad * 180 / 3.14159265358979323846);
+    return std::string(text);
+  };
+  const auto delta = degrees(info.target_deviation_rad);
+  switch (info.reach_status) {
+    case 1:
+      return "Path optically infeasible at this refractive index (U_P empty on sampled lattice).";
+    case 2:
+      return "Target solar deviation delta = " + delta + " deg lies outside sampled optical deflection range [" +
+             degrees(info.optical_deviation_min_rad) + ", " + degrees(info.optical_deviation_max_rad) + "] deg.";
+    case 3:
+      return "Target optically reachable near delta = " + delta +
+             " deg, but finite-crystal corridor is closed (A = 0) across sampled band; crystal geometry / aspect ratio "
+             "blocks transmission here.";
+    case 4:
+      return "Target optically reachable near delta = " + delta +
+             " deg with open corridor, but Fresnel transmittance is zero (T = 0) in sampled band.";
+    default:
+      return info.component_count > 0 ? "Finite Fiber search found " + std::to_string(info.component_count) +
+                                            " components (not a completeness certificate)." :
+                                        "No Fiber branch found in finite search.";
+  }
+}
+
 bool InspectorCurveSelectable(const Curve& curve) {
   return !curve.nodes.empty() && (curve.collapsed_fiber || curve.layer != CurveLayer::kFiber ||
                                   (curve.fiber_branch && !curve.fiber_branch->incomplete));

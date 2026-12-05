@@ -20,7 +20,7 @@ struct InspectorDisplay {
   bool info = true, full_range = false, rgb_transmission = false;
   bool collapsed_density = false, sky_map = false;
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
-  unsigned factors = 15;
+  unsigned factors = 31;
   int crystal_frame = 0;                            // 0: world, 1: crystal body
   std::array<double, 3> splits{ 0.77, 0.32, 0.5 };  // workspace width, curve height, bottom-left width
   InspectorProfile profile = InspectorProfile::kArc;
