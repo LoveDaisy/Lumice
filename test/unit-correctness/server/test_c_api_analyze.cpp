@@ -390,6 +390,7 @@ TEST(AnalyzeCapi, FiberHotSeedBudgetPreservesIncompleteBranches) {
   LUMICE_AnalyzeCurve curve{};
   ASSERT_EQ(LUMICE_AnalyzeGetCurve(r, 0, &curve), LUMICE_OK);
   EXPECT_EQ(curve.kind, LUMICE_ANALYZE_SKY_FIBER);
+  EXPECT_EQ(curve.node_count, 2);  // seed plus the one accepted step; diagnostics are not refined
   LUMICE_AnalyzeFiberBranch branch{};
   ASSERT_EQ(LUMICE_AnalyzeGetFiberBranch(r, 0, &branch), LUMICE_OK);
   EXPECT_EQ(branch.incomplete, 1);

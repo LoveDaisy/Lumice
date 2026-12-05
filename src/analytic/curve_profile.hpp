@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "analytic/axis_pose_density.hpp"
+#include "analytic/curve_refinement.hpp"
 #include "analytic/discovery.hpp"
 #include "analytic/path_intrinsic.hpp"
 #include "analytic/pose_curve.hpp"
@@ -105,6 +106,14 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
                                   const AxisPoseDensity& density, const PoseManifold& manifold, const double sun[3],
                                   const std::vector<const PathIntrinsic*>& wavelengths = {},
                                   const CurveProfileOptions& options = {});
+
+// Post-trace sky-fiber display mesh: corrected geodesics, corridor/TIR events and A/T/1J chords.
+// Preserves original poses (including exact seed/seam), coverage and segment kinds; rebuilds all
+// arclengths as SO(3) geodesic sums and re-derives corridor_open at cutoff splits.
+// Each coarse edge has 16 sections plus peak searches including both sides of coarse nodes/seams.
+// Unavailable optical diagnostics abandon an event bracket; arbitrary hidden pockets are not certified.
+void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const double sun[3], const double sky[3],
+                          const ContinuationParams& continuation, const CurveRefinementParams& params = {});
 
 struct CollapsedFiberSample {
   PoseCurveNode node;

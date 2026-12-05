@@ -29,7 +29,7 @@ struct CurveRefinementCallbacks {
   std::function<double(const PoseCurveNode&, const PoseCurveNode&)> distance;
 };
 
-// Worst-error-first post-continuation refinement. Point-image edges and their events are untouched.
+// Worst-error-first post-continuation refinement. Non-fiber point-image edges/events are untouched.
 // Existing nodes/segments are retained; only indices and event arclengths are remapped.
 int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& callbacks,
                     const CurveRefinementParams& params = {});

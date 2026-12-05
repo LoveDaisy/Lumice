@@ -1328,6 +1328,11 @@ LUMICE_ErrorCode LUMICE_AnalyzeLinkFiberControlled(const LUMICE_AnalyzePath* pat
     r->trace.coverage.budget_truncated = link.stop_requested;
     auto append = [&](const a::TraceResult& trace, int incomplete, int component, int backward, int cause) {
       r->trace.curves.push_back(a::PoseCurveFromFiber(trace, sun, seed->sky));
+      if (!incomplete) {
+        a::CurveRefinementParams refinement;
+        refinement.tolerance = 0.001;  // the presenter integrates this mesh with a left-endpoint rule
+        a::RefineFiberPoseCurve(&r->trace.curves.back(), path->value, sun, seed->sky, p.continuation, refinement);
+      }
       const auto& coverage = r->trace.curves.back().coverage;
       auto& total = r->trace.coverage;
       total.closed = total.closed || coverage.closed;
