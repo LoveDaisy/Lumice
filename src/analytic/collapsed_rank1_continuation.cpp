@@ -575,8 +575,8 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       peak_rho = std::max(peak_rho, std::fabs(item.second.rho.value));
     }
   }
-  // Divide a 1e-8 whole-fiber allowance across the initial mesh, below the 1e-6 error gate.
-  const double panel_floor = 1e-8 * best * span / std::max<size_t>(1, knots.size());
+  // Divide a 1e-7 whole-fiber allowance across the initial mesh, below the 1e-6 error gate.
+  const double panel_floor = 1e-7 * best * span / std::max<size_t>(1, knots.size());
   auto quadrature = [&](auto& self, double a, double b, int depth) -> void {
     if (CheckStop(stop) || b <= a) {
       return;
