@@ -281,6 +281,8 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
                     const AxisPoseDensity* density, const DiscoveryStop* stop, bool integrate,
                     bool retain_samples = false, const PathIntrinsic* optical_path = nullptr, bool probe_only = false) {
   FiberScan out;
+  integrate = integrate && corridor;
+  probe_only = probe_only && integrate;
   chart.unresolved = false;
   if (!chart.regular) {
     out.summary.budget_truncated = true;  // unresolved chart, not an empty physical fiber
@@ -756,8 +758,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   }
   out.summary.evaluations = static_cast<int>(cache.size());
   out.witness.corridor_open = out.summary.corridor_open;
-  // Event localization consumes the geometric overlap margin, never AT (whose
-  // units and shape scaling do not satisfy a corridor-margin Lipschitz bound).
+  // Event localization uses length-scaled geometric overlap, never the non-Lipschitz AT integral.
   out.witness.corridor_margin = std::isfinite(max_corridor_margin) ? max_corridor_margin : max_margin;
   out.witness.fiber = out.summary;
   return out;
@@ -792,27 +793,25 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     }
     return scan.witness;
   };
-  auto probe = [&](double t) {
-    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, true);
-    unresolved = unresolved || chart.unresolved;
+  auto probe = [&](double t, bool need_witness) {
+    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, !need_witness);
+    unresolved = unresolved || chart.unresolved || (need_witness && scan.summary.budget_truncated);
     scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
     return scan.witness;
   };
-  const caustic_detail::FunctionRef<Eval1D(double)> corridor_probe(probe);
+  const caustic_detail::FunctionRef<Eval1D(double, bool)> refinement(probe);
   auto trace_params = MakeFamily1DParams(ctx.params);
-  // The quotient's seed resolution derives from the original 2D seed grid;
-  // two transverse samples per grid cell, rather than an unrelated 360-node
-  // integral prepass. Exact optical/corridor events retain their own bisection.
+  // Two transverse samples per 2D seed cell set quotient resolution, not a separate 360-node prepass.
+  // Optical/corridor events retain their own bisection.
   trace_params.scan_samples = std::max(16, 2 * ctx.params.seed_grid_n);
   auto out = Trace1DWithEvaluator(chart.domain, chart.base_axis, ctx.slot_count, MarginLip(ctx.refractive_index),
-                                  evaluator, corridor != nullptr, trace_params, stop, &corridor_probe);
+                                  evaluator, corridor != nullptr, trace_params, stop, &refinement);
   out.generic_rank = 1;
   out.coverage.budget_truncated = out.coverage.budget_truncated || unresolved;
   out.coverage.unresolved_singularities += unresolved ? 1 : 0;
   for (auto& c : out.curves) {
     c.kind = PoseCurveKind::kCollapsed2D;
-    // A dominant-lobe handoff may jump a witness discriminant across zero.
-    // Keep a TIR event only if its actual crystal reaches the critical surface.
+    // Reject witness-lobe handoff jumps: a TIR event must reach its crystal's actual critical surface.
     const double tir_tolerance =
         MarginLip(ctx.refractive_index) * (chart.domain.Span() * std::ldexp(1.0, -ctx.params.bisection_iters) +
                                            std::sqrt(std::numeric_limits<double>::epsilon()));
@@ -883,8 +882,7 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
   for (size_t i = 0; i < scan.values.size() && !CheckStop(stop); ++i) {
     const auto& v = scan.values[i];
     CollapsedFiberSample sample;
-    // Preserve the exact scalar pose/u used by quadrature: recomputing them
-    // through Jets can move a clipping-boundary sample across its last ULP.
+    // Keep scalar pose/u: Jet recomputation can move clipping-boundary samples across their last ULP.
     sample.node = NodeFromEval1D(v.eval, 0);
     sample.main_valid = v.eval.valid;
     if (evaluate_profiles) {

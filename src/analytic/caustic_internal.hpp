@@ -255,7 +255,7 @@ bool FindInteriorOpticalTransition1D(FunctionRef<Eval1D(double, bool)> eval_fn, 
 CausticTraceResult Trace1DWithEvaluator(const PoseAxis& pax, int free_ax, int slot_count, double margin_lip,
                                         FunctionRef<Eval1D(double, bool)> eval_fn, bool track_corridor,
                                         const Family1DParams& params, const DiscoveryStop* stop,
-                                        const FunctionRef<Eval1D(double)>* corridor_probe = nullptr);
+                                        const FunctionRef<Eval1D(double, bool)>* refinement = nullptr);
 
 // caustic_2d_continuation.cpp
 // When require_margin is true (default), Eval2DJet1::valid reflects full continuation margin validity.
