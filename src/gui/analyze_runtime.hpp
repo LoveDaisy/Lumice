@@ -18,7 +18,7 @@ namespace lumice::gui {
 enum class InspectorProfile { kArc, kFiber };
 struct InspectorDisplay {
   bool info = true, full_range = false, rgb_transmission = false;
-  bool collapsed_density = false;
+  bool collapsed_density = false, sky_map = false;
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
   unsigned factors = 15;
   int crystal_frame = 0;                            // 0: world, 1: crystal body
@@ -94,6 +94,7 @@ struct InspectorEdit {
     kSphereContours,
     kSphereTir,
     kSphereTrajectory,
+    kSkyMap,
     kCancel,
     kRetry
   } kind = Kind::kNone;
@@ -146,6 +147,7 @@ class AnalyzeRuntime {
     bool band_complete, terrain_complete;
     std::string status;
   };
+  bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_open_ && display_.sky_map); }
   void SaveCache();
   void ResetPointDerivedSnapshot();
   void Activate();

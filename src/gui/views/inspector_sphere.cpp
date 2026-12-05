@@ -107,7 +107,28 @@ void Reference(const Globe& globe, const presenter::SphereData& data) {
 }
 }  // namespace
 
-void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
+void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits,
+                         const InspectorSkyDraw& sky) {
+  const comp::Command modes[]{
+    { "sphere", "u-Sphere", nullptr, true, nullptr, comp::Command::Role::kChoice, !frame.display.sky_map },
+    { "sky", "Sky Map", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.sky_map },
+  };
+  if (const auto mode = comp::DrawCommands("bottom_view", { modes, 2 }, { true })) {
+    auto edit = ModeEdit(InspectorEdit::Kind::kSkyMap, 0);
+    edit.enabled = *mode == "sky";
+    edits.push_back(edit);
+  }
+  if (frame.display.sky_map) {
+    const auto rect = Canvas("Sky Map / Density + Arc");
+    if (sky) {
+      sky(frame, rect, press, edits);
+    } else {
+      CanvasBackground(rect);
+      CanvasText(rect, "Shared sky camera unavailable in this host.");
+    }
+    ReserveCanvas(rect);
+    return;
+  }
   const comp::Command layers[]{
     { "contours", "Contours", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.sphere_contours },
     { "tir", "TIR", nullptr, true, nullptr, comp::Command::Role::kAction, frame.display.sphere_tir },

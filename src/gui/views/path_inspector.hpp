@@ -17,13 +17,18 @@ struct InspectorFrame {
   bool busy = false;
 };
 
+// The workspace supplies the live shared camera/texture and owns camera edits.
+using InspectorSkyDraw =
+    std::function<void(const InspectorFrame&, components::CanvasRect, components::PressCapture&, InspectorEdits&)>;
+
 // Call in an existing ImGui window. No workspace entry or global runtime is installed.
 // Pump/adopt before drawing; all edits apply after every borrowed view has returned.
-void DrawPathInspector(AnalyzeRuntime& runtime);
+void DrawPathInspector(AnalyzeRuntime& runtime, const InspectorSkyDraw& sky = {});
 void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& view, components::CanvasRect rect,
                     float sx, float sy, components::PickRequest pick, InspectorEdits& edits,
                     bool show_arc_curves = true);
-void DrawInspectorSphere(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
+void DrawInspectorSphere(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits,
+                         const InspectorSkyDraw& sky = {});
 void DrawInspectorCrystal(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
 float InspectorProfileMinHeight();
 void DrawInspectorProfile(const InspectorFrame& frame, components::PressCapture& press, InspectorEdits& edits);
