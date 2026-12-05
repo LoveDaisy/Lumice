@@ -108,8 +108,10 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
                                   const CurveProfileOptions& options = {});
 
 // Post-trace sky-fiber display mesh: corrected geodesics, corridor/TIR events and A/T/1J chords.
-// Keeps original nodes (including the exact seed and closing seam), coverage and segment kinds.
-// Event search probes each coarse edge at 16 sections; sub-section hidden pockets are not certified.
+// Preserves original poses (including exact seed/seam), coverage and segment kinds; rebuilds all
+// arclengths as SO(3) geodesic sums and re-derives corridor_open at cutoff splits.
+// Each coarse edge has 16 sections plus peak searches including both sides of coarse nodes/seams.
+// Unavailable optical diagnostics abandon an event bracket; arbitrary hidden pockets are not certified.
 void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const double sun[3], const double sky[3],
                           const ContinuationParams& continuation, const CurveRefinementParams& params = {});
 

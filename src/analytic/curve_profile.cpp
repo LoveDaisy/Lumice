@@ -481,12 +481,16 @@ void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const dou
       const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
       return path.corridor().OverlapMargin(body, f.RefractiveIndex());
     };
-    for (auto p = std::next(probes.begin()); std::next(p) != probes.end(); ++p) {
-      if (event_value(p->second, -1) > 0 || margin(p->second) <= margin(std::prev(p)->second) ||
-          margin(p->second) <= margin(std::next(p)->second)) {
+    // One-sided brackets at coarse nodes cover both adjoining sections (also at a closed seam).
+    // Excluding their endpoints would lose peaks closer to a node than the section spacing.
+    for (auto p = probes.begin(); p != probes.end(); ++p) {
+      const auto before = p == probes.begin() ? p : std::prev(p);
+      const auto after = std::next(p) == probes.end() ? p : std::next(p);
+      if (event_value(p->second, -1) > 0 || (before != p && margin(p->second) <= margin(before->second)) ||
+          (after != p && margin(p->second) <= margin(after->second))) {
         continue;
       }
-      double lo = std::prev(p)->first, hi = std::next(p)->first;
+      double lo = before->first, hi = after->first;
       for (int j = 0; j < 24; ++j) {
         const double a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
         const auto a_node = interpolate(left, right, a), b_node = interpolate(left, right, b);

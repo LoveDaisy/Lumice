@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 
+#include "analytic/curve_profile.hpp"
 #include "analytic/discovery.hpp"
 #include "analytic/path_intrinsic.hpp"
 #include "analytic/pose_curve.hpp"
@@ -401,6 +402,41 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
                 component.samples.size(), component.skipped_segments, *component.integral, reference, references[0]);
     // Three percent bounds the retained first-order rule, independently of its exact-sum check above.
     EXPECT_NEAR(*component.integral, reference, 0.03 * reference);
+    if (thin) {
+      // Move the nearest closed coarse node to the seam: both endpoint sections must be searched.
+      const double target[]{ -seed.sky[0], -seed.sky[1], -seed.sky[2] };
+      auto rotated =
+          a::PoseCurveFromFiber(a::TraceFiber(map, a::MakeTargetChart(target), seed.pose, {}), sun, seed.sky);
+      ASSERT_TRUE(rotated.coverage.closed);
+      rotated.nodes.pop_back();
+      const auto margin = [&](const a::PoseCurveNode& n) {
+        const double body[]{ -n.u[0], -n.u[1], -n.u[2] };
+        return native.EvaluateAreaU(n.u).value > 0 ? -std::numeric_limits<double>::infinity() :
+                                                     native.corridor().OverlapMargin(body, kN);
+      };
+      const auto seam = std::max_element(rotated.nodes.begin(), rotated.nodes.end(),
+                                         [&](const auto& a, const auto& b) { return margin(a) < margin(b); });
+      std::rotate(rotated.nodes.begin(), seam, rotated.nodes.end());
+      rotated.nodes.push_back(rotated.nodes.front());
+      std::array<double, 9> seam_pose;
+      std::copy_n(rotated.nodes.front().pose, 9, seam_pose.begin());
+      double s = 0;
+      for (size_t i = 0; i < rotated.nodes.size(); ++i) {
+        if (i > 0) {
+          s += a::so3::Distance(rotated.nodes[i - 1].pose, rotated.nodes[i].pose);
+        }
+        rotated.nodes[i].arclength = s;
+      }
+      a::RefineFiberPoseCurve(&rotated, native, sun, seed.sky, {}, a::CurveRefinementParams{ 0.001 });
+      EXPECT_TRUE(std::equal(seam_pose.begin(), seam_pose.end(), rotated.nodes.front().pose));
+      EXPECT_TRUE(std::equal(seam_pose.begin(), seam_pose.end(), rotated.nodes.back().pose));
+      EXPECT_EQ(std::count_if(rotated.events.begin(), rotated.events.end(),
+                              [](const auto& e) { return e.kind == a::CurveEventKind::kCorridorCutoff; }),
+                4);
+      EXPECT_EQ(std::count_if(rotated.segments.begin(), rotated.segments.end(),
+                              [](const auto& s) { return s.corridor_open; }),
+                2);
+    }
     source.reset();
     traces = {};
     EXPECT_TRUE(payload.traces.members[0].source);  // genuine retained result share
