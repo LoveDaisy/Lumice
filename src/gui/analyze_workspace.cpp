@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "IconsFontAwesome6.h"
+#include "gui/analyze_region_wheel.hpp"
 #include "gui/analyze_runtime.hpp"
 #include "gui/app.hpp"
 #include "gui/components/controls.hpp"
@@ -42,7 +43,7 @@ std::string g_path_key;
 int g_path_symmetry = 0;
 bool g_path_active = false, g_inspector_focus = false;
 AnalyzeCanvasLayers g_canvas_layers;
-bool g_arc_curves = true;
+bool g_arc_curves = true, g_main_picture_hovered = false;
 const void* g_uploaded_raster = nullptr;
 bool g_raster_dirty = true;
 bool g_path_scene_invalidated = false;
@@ -613,6 +614,10 @@ void DrawInspectorSky(const views::InspectorFrame& frame, components::CanvasRect
   const float sx = width / size.x, sy = height / size.y;
   const bool can_orbit = !LensIsFullSky(g_state.renderer.lens_type);
   const auto input = components::RoutePictureInput(rect, std::nullopt, false, false, false, can_orbit, press, true);
+  // The shared router releases its owner when unhovered; keep the earlier main host's live claim.
+  if (!input.hovered && g_main_picture_hovered) {
+    AnalyzeRegionWheelClaim(true, MainPictureWheelOwnerId());
+  }
   if (input.event.action == "path" && press.moved && can_orbit && input.event.phase == components::CanvasPhase::kHeld) {
     ApplyCameraOrbitDrag(g_state, input.event.delta, width, height);
   } else if (input.event.phase == components::CanvasPhase::kWheel) {
@@ -703,6 +708,7 @@ void DrawMainPicture(GLFWwindow* window) {
   const auto input = components::RoutePictureInput(
       rect, marker, point, PictureCameraGesturesLocked(g_state), g_state.angular_dist_picker.armed && !g_bg_pick.active,
       !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active);
+  g_main_picture_hovered = input.hovered;
   const auto& event = input.event;
   if ((event.action == "direct" && event.phase == components::CanvasPhase::kPress) ||
       (event.action == "marker" && event.phase == components::CanvasPhase::kHeld)) {
@@ -1019,6 +1025,7 @@ void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
 }
 
 void RenderWorkspacePanels(GLFWwindow* window, float width, float height) {
+  g_main_picture_hovered = false;
   SyncPathPreview(g_state);
   g_preview_vp.active = false;
   g_preview_vp.curve_labels.clear();
