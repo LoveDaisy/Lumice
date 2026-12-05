@@ -552,27 +552,47 @@ TEST(AnalyzeCapi, FiberReachabilityFromOneBandScan) {
 }
 
 TEST(AnalyzeCapi, MultiReflectionCollapsedArea) {
-  auto path = MakePath({ 1, 3, 2, 5, 1 }, kN, 2), red = MakePath({ 1, 3, 2, 5, 1 }, 1.307, 2);
-  const auto sun = Sun(30);
-  auto density = MakeDensity();
-  const LUMICE_AnalyzePath* wavelengths[]{ red.get() };
-  LUMICE_AnalyzeManifold m{};
-  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &m), LUMICE_OK);
-  LUMICE_AnalyzeResult* t = nullptr;
-  ASSERT_EQ(LUMICE_AnalyzeTraceCausticLocus(path.get(), sun.data(), &m, nullptr, &t), LUMICE_OK);
-  Result trace(t);
-  LUMICE_AnalyzeCurve curve{};
-  ASSERT_EQ(LUMICE_AnalyzeGetCurve(t, 0, &curve), LUMICE_OK);
-  LUMICE_AnalyzeResult* r = nullptr;
-  ASSERT_EQ(LUMICE_AnalyzeEvaluateCollapsedFiberControlled(path.get(), t, 0, curve.node_count / 2, density.get(), &m,
-                                                           sun.data(), wavelengths, 1, nullptr, &r),
-            LUMICE_OK);
-  Result result(r);
-  LUMICE_AnalyzeCollapsedFiber view{};
-  ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiber(r, &view), LUMICE_OK);
-  CheckArea(view.main);
-  ASSERT_EQ(view.wavelength_count, 1);
-  CheckArea(view.wavelengths[0]);
+  const auto check = [&](std::initializer_list<int> faces) {
+    auto path = MakePath(faces, kN, 2), red = MakePath(faces, 1.307, 2);
+    const auto sun = Sun(30);
+    auto density = MakeDensity();
+    const LUMICE_AnalyzePath* wavelengths[]{ red.get() };
+    LUMICE_AnalyzeManifold m{};
+    ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &m), LUMICE_OK);
+    LUMICE_AnalyzeResult* t = nullptr;
+    ASSERT_EQ(LUMICE_AnalyzeTraceCausticLocus(path.get(), sun.data(), &m, nullptr, &t), LUMICE_OK);
+    Result trace(t);
+    LUMICE_AnalyzeCurve curve{};
+    ASSERT_EQ(LUMICE_AnalyzeGetCurve(t, 0, &curve), LUMICE_OK);
+    EXPECT_EQ(curve.kind, LUMICE_ANALYZE_COLLAPSED_2D);
+    LUMICE_AnalyzeResult* r = nullptr;
+    ASSERT_EQ(LUMICE_AnalyzeEvaluateCollapsedFiberControlled(path.get(), t, 0, curve.node_count / 2, density.get(), &m,
+                                                             sun.data(), wavelengths, 1, nullptr, &r),
+              LUMICE_OK);
+    Result result(r);
+    LUMICE_AnalyzeCollapsedFiber view{};
+    ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiber(r, &view), LUMICE_OK);
+    CheckArea(view.main);
+    ASSERT_EQ(view.wavelength_count, 1);
+    CheckArea(view.wavelengths[0]);
+    if (faces.size() == 1) {
+      // Lower-basal {2} on Column: the basal normal (and thus full-chain T) is roll-invariant.
+      ASSERT_GT(view.main.area_integral, 0);
+      LUMICE_AnalyzeCollapsedSample sample{};
+      ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(r, view.witness_index, &sample), LUMICE_OK);
+      const double ci = -sample.node.u[2];  // lower-basal outward normal is -body Z
+      const auto exact = [&](double n) {
+        const double ct = std::sqrt(1 - (1 - ci * ci) / (n * n));
+        const double rs = (ci - n * ct) / (ci + n * ct), rp = (n * ci - ct) / (n * ci + ct);
+        return (rs * rs + rp * rp) / 2;
+      };
+      EXPECT_NEAR(view.main.effective_transmission, exact(kN), 1e-9);
+      ASSERT_GT(view.wavelengths[0].area_integral, 0);
+      EXPECT_NEAR(view.wavelengths[0].effective_transmission, exact(1.307), 1e-9);
+    }
+  };
+  check({ 1, 3, 2, 5, 1 });
+  check({ 2 });
 }
 
 TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
