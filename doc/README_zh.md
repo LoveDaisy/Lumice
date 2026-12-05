@@ -52,6 +52,7 @@ GUI 使用、状态归属、生命周期、布局历史与视觉语言：
 
 - [Analyze 交互合同](gui/analyze-interaction-contract.md)
 - [Path Inspector](gui/path-inspector.md)
+- [二维非焦散亮带](analytic/non-caustic-bright-ribbons.md)（英文）
 - [光路与光线段架构](raypath/raypath-rayseg-architecture.md)
 - [过滤器架构](raypath/filter-architecture_zh.md)（[English](raypath/filter-architecture.md)）
 - [光路对称](raypath/raypath-symmetry.zh.md)（[English](raypath/raypath-symmetry.md)）
