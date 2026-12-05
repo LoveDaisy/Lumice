@@ -34,9 +34,8 @@ LUMICE_AnalyzeCrystal Shape() {
   std::fill_n(shape.face_distance, 6, 1.0);
   return shape;
 }
-Path MakePath(const std::vector<int>& faces = { 3, 5 }, double height = 1) {
-  auto shape = Shape();
-  shape.height = height;
+Path MakePath(const std::vector<int>& faces = { 3, 5 }) {
+  const auto shape = Shape();
   LUMICE_AnalyzePath* raw = nullptr;
   EXPECT_EQ(LUMICE_AnalyzePathCreate(&shape, faces.data(), static_cast<int>(faces.size()), kN, &raw), LUMICE_OK);
   return Path(raw);
@@ -225,11 +224,10 @@ TEST(AnalyzeSession, PendingFullDimensionalPointRequestIsConsumedWithoutInventin
 TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFactors) {
   namespace a = lumice::analytic;
   const auto check = [&](bool open) {
-    const std::vector<int> faces = open ? std::vector<int>{ 3, 5, 7, 4 } : std::vector<int>{ 3, 5 };
+    const std::vector<int> faces = open ? std::vector<int>{ 3, 5, 6, 7 } : std::vector<int>{ 3, 5 };
     auto shape = Shape();
-    shape.height = open ? 0.2 : 1;
-    auto path = MakePath(faces, shape.height);
-    const double altitude = (open ? 60 : 20) * kPi / 180;
+    auto path = MakePath(faces);
+    const double altitude = (open ? 15 : 20) * kPi / 180;
     const double sun[]{ std::cos(altitude), 0, std::sin(altitude) }, incident[]{ -sun[0], -sun[1], -sun[2] };
     a::CrystalShape native_shape;
     native_shape.height = shape.height;
@@ -239,7 +237,11 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
     const a::IcePathMap map(field.table(), field.slots(), field.SlotCount(), kN, incident);
     LUMICE_AnalyzeNode seed{};
     if (open) {
-      a::EulerPoseDeg(80, 90, 44, seed.pose);
+      // Fixed admissible open-arc witness also pinned by the cross-platform trace parity fixture.
+      const double pose[]{ 0.9739245884679638,  -0.15831553091898734, 0.16250258043288573,
+                           -0.1957670169785059, -0.22445280180182878, 0.9546183608262762,
+                           -0.1146567531410371, -0.9615389396343489,  -0.24959306185470612 };
+      std::copy_n(pose, 9, seed.pose);
       a::WorldToBody(seed.pose, sun, seed.u);
       map.Direction(seed.pose, seed.sky);
       for (double& x : seed.sky) {
