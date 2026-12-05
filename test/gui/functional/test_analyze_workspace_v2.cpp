@@ -109,6 +109,7 @@ bool WaitFor(ImGuiTestContext* ctx, const std::function<bool()>& ready, int seco
 void StartWorkspace(ImGuiTestContext* ctx) {
   gui::JoinPendingStop();
   ResetTestState();
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kChromatic, 0, 0, true });
   g_probe = {};
   gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kAnalyze;
   ctx->Yield(3);
@@ -992,8 +993,6 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
       const auto sky = runtime.Model().Selection().sky;
-      ctx->LogInfo("Sky pick expected=(%g,%g,%g), actual=(%g,%g,%g)", direction[0], direction[1], direction[2],
-                   sky ? (*sky)[0] : 0, sky ? (*sky)[1] : 0, sky ? (*sky)[2] : 0);
       IM_CHECK(sky && (*sky)[0] * direction[0] + (*sky)[1] * direction[1] + (*sky)[2] * direction[2] < -.9999);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
       ctx->ItemClick("**/bottom_view/sphere/###command");
