@@ -763,8 +763,25 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/profile_context/arc/###command");
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
       IM_CHECK_EQ(runtime.Display().active_event, -1);
+      ToggleCanvasLayer(ctx, "tir_markers");
+      IM_CHECK(!runtime.Display().tir_markers && runtime.Display().rgb_transmission);
+    };
+  }
+  {
+    auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "spectral_member_switch_clears_event_selection");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      auto& runtime = gui::WorkspaceInspector();
+      runtime.Apply({ gui::InspectorEdit::Kind::kSkyMap });
+      runtime.Apply({ gui::InspectorEdit::Kind::kRgb, 0, 0, true });
+      runtime.Apply({ gui::InspectorEdit::Kind::kTirMarkers, 0, 0, true });
+      SeedMappedScene();
+      gui::g_state.crystals[1].height = 1;
+      gui::g_state.crystals[1].zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
+      gui::g_state.crystals[1].axis_preset = gui::AxisPreset::kColumn;
       // Full-roll Column has one sky-distinct representative. Anchor roll to expose real member choices.
-      gui::g_state.analysis.inspector_open = false;
       gui::g_state.crystals[1].roll = { gui::AxisDistType::kGauss, 20, 5 };
       IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-1-6", 80, 0, 0, { 3, 1, 6 }) }, 0, 13)));
       ctx->Yield(3);
@@ -788,8 +805,22 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Display().active_event, -1);
       IM_CHECK_EQ(runtime.Display().hovered_event, -1);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
-      gui::g_state.analysis.inspector_open = false;
+    };
+  }
+  {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "spectral_tangent_path_preserves_position_dispersion");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      auto& runtime = gui::WorkspaceInspector();
+      runtime.Apply({ gui::InspectorEdit::Kind::kSkyMap });
+      runtime.Apply({ gui::InspectorEdit::Kind::kRgb, 0, 0, true });
+      runtime.Apply({ gui::InspectorEdit::Kind::kTirMarkers, 0, 0, true });
       SeedMappedScene();
+      g_probe.upload_picture = true;
+      gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
       gui::g_state.crystals[1].zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
       gui::g_state.crystals[1].roll = { gui::AxisDistType::kGauss, 0, 0.1f };
       gui::g_state.crystals[1].axis_preset = gui::AxisPreset::kParry;
