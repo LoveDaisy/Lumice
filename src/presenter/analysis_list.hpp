@@ -28,7 +28,7 @@ struct AnalysisListPayload {
 enum class AnalysisRegion { kWholeSky, kPoint };
 enum class AnalysisDocumentReset { kNew, kOpenJson, kOpenBlank, kOpenBaked, kRevert };
 struct AnalysisListParameters {
-  AnalysisRegion region = AnalysisRegion::kWholeSky;
+  AnalysisRegion region = AnalysisRegion::kPoint;
   bool cone_center_valid = false;
   std::array<float, 3> cone_center{};
   float display_radius_deg = 2.0f;

@@ -1,3 +1,4 @@
+#include "gui/components/picture_input.hpp"
 #include "gui/views/inspector_drawing.hpp"
 #include "gui/viz_palette.hpp"
 #include "include/lumice_render.h"
@@ -87,7 +88,13 @@ void BlurEnvelope(const InspectorFrame& frame, int index, const presenter::Curve
   }
 }
 
-void Chromatic(const InspectorFrame& frame, const SkyProjection& project) {
+std::string SkyLocation(const double* sky) {
+  return "altitude " + Number(std::atan2(sky[2], std::hypot(sky[0], sky[1])) * 180 / kInspectorPi) + " deg / azimuth " +
+         Number(std::atan2(sky[1], sky[0]) * 180 / kInspectorPi) + " deg";
+}
+
+void Chromatic(const InspectorFrame& frame, const SkyProjection& project, comp::PickRequest pick,
+               comp::CanvasTooltip& hover) {
   if (!frame.display.chromatic || !CurrentDetails(frame)) {
     return;
   }
@@ -106,7 +113,10 @@ void Chromatic(const InspectorFrame& frame, const SkyProjection& project) {
                  0, UiPx(2));
     const std::string label =
         shift.internal_index < 0 ? "Position dispersion" : "TIR turn " + std::to_string(shift.internal_index);
-    ink->AddText(Plus(blue, ImVec2(UiPx(6), 0)), ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+    if (pick.hovered) {
+      hover.Consider(pick.position, red, red, label + " / Red endpoint", 2, UiPx(8));
+      hover.Consider(pick.position, blue, blue, label + " / Blue endpoint", 2, UiPx(8));
+    }
   }
 }
 }  // namespace
@@ -122,6 +132,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     cursor.selected = comp::NodeHit{ static_cast<uint64_t>(selection->curve), static_cast<size_t>(selection->node) };
   }
   std::optional<comp::NodeHit> hit;
+  comp::CanvasTooltip hover;
   const auto& curves = frame.model.Curves().curves;
   for (int c = 0; c < static_cast<int>(curves.size()); ++c) {
     const auto& curve = curves[c];
@@ -154,13 +165,28 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
         }
       }
     }
+    std::string label;
+    for (int face : frame.model.Curves().members[curve.member_index].faces) {
+      label += (label.empty() ? "" : "-") + std::to_string(face);
+    }
+    label += " / ";
+    label += presenter::CurveName(curve.kind);
+    // Describe the hovered native locus; other loci/members may contain genuine arcs.
+    const bool point_only = frame.model.Curves().dimension == 2 && !curve.segments.empty() &&
+                            std::all_of(curve.segments.begin(), curve.segments.end(),
+                                        [](const auto& segment) { return segment.kind == 1; });
+    if (point_only) {
+      label += " / This locus: 2D image (point-image singularity only; no 1D fold caustic)";
+    }
     std::vector<comp::ScreenRun> runs;
     for (size_t i = 0; i < storage.size(); ++i) {
-      runs.push_back({ { storage[i].data(), storage[i].size() }, point_images[i] });
+      runs.push_back({ { storage[i].data(), storage[i].size() }, point_images[i], label });
     }
     std::vector<comp::EventMark> marks;
     for (const auto& mark : curve.events) {
-      marks.push_back({ project(mark.value.sky) });
+      marks.push_back({ project(mark.value.sky), 0, comp::EventKind::kDiamond, false,
+                        label + " / " + mark.label + " / s=" + Number(mark.value.arclength) + " / " +
+                            SkyLocation(mark.value.sky) });
     }
     if (selection && selection->curve == c && frame.display.rgb_transmission) {
       const auto profile = frame.data.profiles.find(c);
@@ -169,7 +195,8 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
           const auto point = project(e.node.sky);
           const bool active = HighlightedEvent(frame) == &e;
           marks.push_back({ point, SpectralColor(e.wavelength_index, frame.input.wavelength_indices.size()),
-                            SpectralGlyph(e.wavelength_index, frame.input.wavelength_indices.size()), active });
+                            SpectralGlyph(e.wavelength_index, frame.input.wavelength_indices.size()), active,
+                            "TIR onset / " + SpectralLabel(e, frame.input.wavelength_indices.size()), 4 });
           if (active && Finite(point)) {
             ink->AddText(Plus(point, ImVec2(UiPx(14), UiPx(4))), ImGui::GetColorU32(ImGuiCol_Text),
                          SpectralLabel(e, frame.input.wavelength_indices.size()).c_str());
@@ -180,17 +207,21 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     const comp::CurveInkStyle style{ selection && selection->curve == c ? viz::kArcActive : viz::kArc,
                                      viz::kArcSelected };
     if (auto result = comp::DrawCurveInk(rect, { runs.data(), runs.size() }, { marks.data(), marks.size() }, cursor,
-                                         pick, style)) {
+                                         pick, style, &hover)) {
       hit = result;
     }
   }
-  Chromatic(frame, project);
+  Chromatic(frame, project, pick, hover);
   // Independent Fiber sky cursor is a diamond + crosshair, never the cone's ring/dot.
   const bool fiber_cursor =
       !selection || (show_arc_curves && curves[selection->curve].layer == presenter::CurveLayer::kFiber);
   if (fiber_cursor && frame.model.Selection().sky) {
     const auto point = project(frame.model.Selection().sky->data());
     if (Finite(point)) {
+      if (pick.hovered) {
+        hover.Consider(pick.position, point, point,
+                       "Fiber sky cursor / " + SkyLocation(frame.model.Selection().sky->data()), 2, UiPx(10));
+      }
       const float r = UiPx(7);
       const auto color = viz::kArcSelected;
       ink->AddQuad({ point.x, point.y - r }, { point.x + r, point.y }, { point.x, point.y + r },
@@ -200,6 +231,12 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     }
   }
   ink->PopClipRect();
+  if (frame.busy) {
+    comp::DrawPictureBusy(rect, pick.hovered, pick.position);
+  }
+  if (!hover.text.empty()) {
+    comp::DrawValueTooltip(hover.text);
+  }
   if (pick.admitted) {
     if (hit) {
       auto edit = ModeEdit(InspectorEdit::Kind::kArcNode, static_cast<int>(hit->curve));

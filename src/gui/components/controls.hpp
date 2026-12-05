@@ -149,6 +149,7 @@ struct ScreenNode {
 struct ScreenRun {
   Rows<ScreenNode> nodes;
   bool point_image = false;  // distinct glyph, not an invented short arc
+  std::string tooltip{};
 };
 enum class EventKind { kDiamond, kCircle, kSquare };
 struct EventMark {
@@ -156,6 +157,8 @@ struct EventMark {
   ImU32 color = 0;
   EventKind kind = EventKind::kDiamond;
   bool highlighted = false;
+  std::string tooltip{};
+  int tooltip_priority = 3;
 };
 struct CurveCursor {
   std::optional<NodeHit> selected;
@@ -163,12 +166,21 @@ struct CurveCursor {
 struct PickRequest {
   bool admitted = false;  // stationary release from the canvas router
   ImVec2 position{};
+  bool hovered = false;
+};
+// One frame's nearest visible candidate; small markers outrank underlying curves.
+struct CanvasTooltip {
+  std::string text;
+  int priority = -1;
+  float distance = 0;
+  void Consider(ImVec2 cursor, ImVec2 a, ImVec2 b, const std::string& label, int rank, float radius);
 };
 struct CurveInkStyle {
   ImU32 base = 0, selected = 0;  // zero retains the theme ink for existing consumers
 };
 std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events,
-                                    const CurveCursor& cursor, PickRequest pick, CurveInkStyle style = {});
+                                    const CurveCursor& cursor, PickRequest pick, CurveInkStyle style = {},
+                                    CanvasTooltip* hover = nullptr);
 
 struct Command {
   const char* key;
@@ -195,8 +207,10 @@ bool DrawDisclosure(const char* id, const char* caption);
 void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness);
 std::optional<ImVec2> CanvasHover();  // immediately after RouteCanvasInput; respects the submitted item clip
 std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors, bool vertical = false);
+float PopupMenuButtonWidth(const char* caption);  // already-scaled trigger width, including caret
+// Popup content width is in design units, excluding window padding; clamped to the host viewport.
 void DrawPopupMenu(const char* id, const char* caption, const std::function<void()>& body, bool enabled = true,
-                   const char* disabled_reason = nullptr, const char* notice = nullptr);
+                   const char* disabled_reason = nullptr, const char* notice = nullptr, float content_width = 320);
 std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers, const char* caption = "Overlays");
 void DrawValueTooltip(const std::string& text);
 
