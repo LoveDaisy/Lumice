@@ -911,10 +911,15 @@ TEST(CurveProfile, CollapsedSpectralOpenArcHasNoQuadratureRefusals) {
   const auto manifold = PoseManifold::Column();
   const auto density = Density();
   const auto start = std::chrono::steady_clock::now();
-  const auto trace = TraceCausticLocus(f.normals, f.slots.data(), 5, 1.31, f.sun, manifold, &f.path.corridor());
+  std::vector<PoseCurve> curves;
+  for (const auto* path : { &f.path, &red, &blue }) {
+    const auto trace = TraceCausticLocus(f.normals, f.slots.data(), 5, path->field().RefractiveIndex(), f.sun, manifold,
+                                         &path->corridor());
+    curves.insert(curves.end(), trace.curves.begin(), trace.curves.end());
+  }
   const auto traced = std::chrono::steady_clock::now();
   int nodes = 0, open = 0;
-  for (const auto& curve : trace.curves) {
+  for (const auto& curve : curves) {
     EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
     for (const auto& node : curve.nodes) {
       ++nodes;
