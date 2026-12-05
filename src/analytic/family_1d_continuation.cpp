@@ -149,8 +149,9 @@ void Trace1DSingleFragment(FunctionRef<Eval1D(double, bool)> eval_fn, int slot_c
         last_moving_arclen = arclen + seg_step;
       }
 
+      // TIR roots require the endpoint witnesses' selection authority, not an existence probe.
       auto eval_tir_u = [&](double u, int k, double* disc_out) {
-        const Eval1D em = eval_fn(t_curr + u * seg_step, false);
+        const Eval1D em = eval_fn(t_curr + u * seg_step, track_corridor);
         if (!em.valid) {
           return false;
         }
@@ -158,7 +159,7 @@ void Trace1DSingleFragment(FunctionRef<Eval1D(double, bool)> eval_fn, int slot_c
         return true;
       };
       auto emit_tir_u = [&](double u_tir, int k) {
-        const Eval1D e_tir = eval_fn(t_curr + u_tir * seg_step, false);
+        const Eval1D e_tir = eval_fn(t_curr + u_tir * seg_step, track_corridor);
         if (e_tir.valid) {
           CurveEvent ev;
           CopyNodeToEvent(NodeFromEval1D(e_tir, arclen + u_tir * seg_step), CurveEventKind::kTirOnset, k, &ev);
