@@ -1,5 +1,7 @@
 #include "gui/export_fbo_renderer.hpp"
 
+#include <GLFW/glfw3.h>
+
 #include "gui/analyze_workspace.hpp"
 #include "gui/app.hpp"
 #include "gui/gl_capture.hpp"
@@ -151,13 +153,14 @@ void RenderFrameContentToBoundFbo(PreviewRenderer& renderer, const PreviewParams
 struct PersistentFbo {
   GLuint fbo = 0;
   GLuint rbo = 0;
+  GLuint texture = 0;
   int w = 0;
   int h = 0;
   bool complete = false;
   bool logged_failure = false;
 };
 
-PersistentFbo g_preview_frame_fbo;
+PersistentFbo g_preview_frame_fbo, g_inspector_sky_fbo;
 
 }  // namespace
 
@@ -274,6 +277,89 @@ void RenderPreviewFrameAndBlit(PreviewRenderer& renderer, const PreviewParams& p
   glClearColor(prev_clear_color[0], prev_clear_color[1], prev_clear_color[2], prev_clear_color[3]);
 }
 
+ImVec2 InspectorSkyFramebufferScale() {
+  auto scale = ImGui::GetIO().DisplayFramebufferScale;
+  if (auto* window = static_cast<GLFWwindow*>(ImGui::GetWindowViewport()->PlatformHandle)) {
+    int w, h, fw, fh;
+    glfwGetWindowSize(window, &w, &h);
+    glfwGetFramebufferSize(window, &fw, &fh);
+    if (w > 0 && h > 0) {
+      scale = ImVec2(static_cast<float>(fw) / w, static_cast<float>(fh) / h);
+    }
+  }
+  return scale;
+}
+
+unsigned int RenderInspectorSkyTexture(PreviewRenderer& renderer, const PreviewParams& params, int width, int height) {
+  GLint maximum = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum);
+  if (width <= 0 || height <= 0 || width > maximum || height > maximum) {
+    return 0;
+  }
+  auto& s = g_inspector_sky_fbo;
+  GLint draw_fbo, read_fbo, viewport[4], active_texture, textures[3], unpack;
+  GLfloat clear[4];
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fbo);
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo);
+  glGetIntegerv(GL_VIEWPORT, viewport);
+  glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
+  glGetIntegerv(GL_ACTIVE_TEXTURE, &active_texture);
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack);
+  for (int i = 0; i < 3; ++i) {
+    glActiveTexture(GL_TEXTURE0 + i);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[i]);
+  }
+  const GLenum capabilities[]{ GL_SCISSOR_TEST, GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE };
+  GLboolean enabled[4];
+  for (int i = 0; i < 4; ++i) {
+    enabled[i] = glIsEnabled(capabilities[i]);
+    glDisable(capabilities[i]);
+  }
+  if (!s.fbo) {
+    glGenFramebuffers(1, &s.fbo);
+    glGenTextures(1, &s.texture);
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
+  if (s.w != width || s.h != height) {
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, s.texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.texture, 0);
+    const auto error = glGetError();
+    s.complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && error == GL_NO_ERROR;
+    s.w = width;
+    s.h = height;
+    if (!s.complete) {
+      GUI_LOG_ERROR("[Inspector] Sky Map target unavailable ({}x{}, GL {})", width, height, error);
+    }
+  }
+  if (s.complete) {
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    renderer.Render(0, 0, width, height, params, { false, true });
+  }
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_fbo);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo);
+  glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+  glClearColor(clear[0], clear[1], clear[2], clear[3]);
+  for (int i = 0; i < 3; ++i) {
+    glActiveTexture(GL_TEXTURE0 + i);
+    glBindTexture(GL_TEXTURE_2D, textures[i]);
+  }
+  glActiveTexture(active_texture);
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
+  for (int i = 0; i < 4; ++i) {
+    if (enabled[i]) {
+      glEnable(capabilities[i]);
+    }
+  }
+  return s.complete ? s.texture : 0;
+}
+
 void RunSharedFrameRenderPass(int display_w, int display_h) {
   glViewport(0, 0, display_w, display_h);
   glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
@@ -305,14 +391,18 @@ void RunSharedFrameRenderPass(int display_w, int display_h) {
 }
 
 void DestroyPreviewFrameFbo() {
-  PersistentFbo& s = g_preview_frame_fbo;
-  if (s.rbo != 0) {
-    glDeleteRenderbuffers(1, &s.rbo);
+  for (auto* target : { &g_preview_frame_fbo, &g_inspector_sky_fbo }) {
+    if (target->rbo) {
+      glDeleteRenderbuffers(1, &target->rbo);
+    }
+    if (target->texture) {
+      glDeleteTextures(1, &target->texture);
+    }
+    if (target->fbo) {
+      glDeleteFramebuffers(1, &target->fbo);
+    }
+    *target = PersistentFbo{};
   }
-  if (s.fbo != 0) {
-    glDeleteFramebuffers(1, &s.fbo);
-  }
-  s = PersistentFbo{};
 }
 
 // Export Configure functions only override view_proj / overlay / bg. The

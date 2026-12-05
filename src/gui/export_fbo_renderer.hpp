@@ -75,6 +75,14 @@ void RenderPreviewFrameAndBlit(PreviewRenderer& renderer, const PreviewParams& p
                                int dst_h, const std::vector<CurveLabelSet>& curve_labels, float dpi_scale_x,
                                float dpi_scale_y, AnalyzeCanvasLayers layers = {});
 
+// Device pixels per logical point of the Inspector's current platform window.
+ImVec2 InspectorSkyFramebufferScale();
+
+// Inspector-only persistent texture target, bottom-left GL origin (AddImage uses UV 0,1 -> 1,0).
+// Dimensions are device pixels. Returns 0 on failure; restored caller GL bindings/state.
+// Released with DestroyPreviewFrameFbo before context teardown. Not an export path.
+unsigned int RenderInspectorSkyTexture(PreviewRenderer& renderer, const PreviewParams& params, int width, int height);
+
 // Run the shared tail of the frame loop — the stretch both the production app (src/gui/main.cpp)
 // and the gui_test harness (test/gui/test_gui_main.cpp) execute identically, from clearing the
 // default framebuffer through submitting ImGui's draw data: set the GL viewport, clear, render and

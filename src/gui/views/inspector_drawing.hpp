@@ -123,6 +123,25 @@ inline bool CurrentDetails(const InspectorFrame& frame) {
   const auto details = frame.data.detail_selection;
   return selection && details && selection->curve == details->curve && selection->node == details->node;
 }
+inline std::string InspectorStatusText(const InspectorFrame& frame, bool& warning) {
+  std::string notice;
+  warning = frame.status.find("failed") != std::string::npos || frame.status.find("Stopped") != std::string::npos;
+  if (frame.model.Selection().arc) {
+    if (!CurrentDetails(frame)) {
+      notice = "Evaluating selected-node expansion; no previous node's ray is shown.";
+    } else if (frame.data.selected.profile && frame.data.selected.profile->main.area <= 0) {
+      notice = "Closed corridor: orientation only / no ray.";
+      warning = true;
+    } else if (frame.data.selected.expansion && frame.data.selected.expansion->ray.status != 0) {
+      notice = "Exact recovery refused: status=" + std::to_string(frame.data.selected.expansion->ray.status) +
+               ", area status=" + std::to_string(frame.data.selected.expansion->ray.area.status) +
+               ". No approximate ray drawn.";
+      warning = true;
+    }
+  }
+  return frame.status + (notice.empty() ? "" : " | " + notice);
+}
+void DrawInspectorStatus(const InspectorFrame& frame, comp::CanvasRect rect);
 inline const presenter::Curve* SelectedCurve(const InspectorFrame& frame) {
   const auto selection = frame.model.Selection().arc;
   const auto& curves = frame.model.Curves().curves;

@@ -1,6 +1,36 @@
+#include "gui/semantic_colors.hpp"
 #include "gui/views/inspector_drawing.hpp"
 
 namespace lumice::gui::views {
+void DrawInspectorStatus(const InspectorFrame& frame, comp::CanvasRect rect) {
+  bool warning = false;
+  const auto message = InspectorStatusText(frame, warning);
+  auto shown = message;
+  const float width = std::max(1.0f, Width(rect) - UiPx(16));
+  const bool truncated = ImGui::CalcTextSize(shown.c_str()).x > width;
+  if (truncated) {
+    while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > width) {
+      auto end = shown.size() - 1;
+      while (end && (static_cast<unsigned char>(shown[end]) & 0xc0) == 0x80) {
+        --end;
+      }
+      shown.resize(end);
+    }
+    shown += "...";
+  }
+  auto* ink = ImGui::GetWindowDrawList();
+  ink->AddLine(rect.min, ImVec2(rect.max.x, rect.min.y), ImGui::GetColorU32(ImGuiCol_Separator));
+  ink->PushClipRect(rect.min, rect.max, true);
+  ink->AddText(Plus(rect.min, ImVec2(UiPx(8), ImGui::GetStyle().FramePadding.y)),
+               warning ? ImGui::GetColorU32(WarningTextColor()) : ImGui::GetColorU32(ImGuiCol_TextDisabled),
+               shown.c_str());
+  ink->PopClipRect();
+  ReserveCanvas(rect);
+  if (truncated && comp::CanvasHover()) {
+    comp::DrawValueTooltip(message);
+  }
+}
+
 namespace {
 void Pane(const char* id, ImVec2 origin, ImVec2 size, const std::function<void()>& draw) {
   ImGui::SetCursorScreenPos(origin);
@@ -88,16 +118,15 @@ void Header(const InspectorFrame& frame, InspectorEdits& edits) {
   }
   ImGui::SameLine();
   Toggle("info", "Info", frame.display.info, InspectorEdit::Kind::kInfo, edits);
-  ImGui::SameLine();
-  ImGui::TextDisabled("%s", frame.status.c_str());
 }
 // Preserve useful proportions when a window is smaller than both requested minima.
 float Minimum(float extent, float first, float second) {
   return extent >= first + second ? first : extent * first / (first + second);
 }
-void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits& edits) {
+void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits& edits, const InspectorSkyDraw& sky) {
   const auto origin = ImGui::GetCursorScreenPos(), available = ImGui::GetContentRegionAvail();
-  const float divider = UiPx(6), width = std::max(1.0f, available.x), height = std::max(1.0f, available.y);
+  const float footer = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
+  const float divider = UiPx(6), width = std::max(1.0f, available.x), height = std::max(1.0f, available.y - footer);
   auto ratios = frame.display.splits;
   float left = width;
   if (frame.display.info) {
@@ -133,9 +162,11 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
   ratios[2] = sphere / usable_width;
   Pane("profile", origin, ImVec2(left, top), [&] { DrawInspectorProfile(frame, runtime.profile_press, edits); });
   Pane("sphere", bottom_origin, ImVec2(sphere, bottom),
-       [&] { DrawInspectorSphere(frame, runtime.sphere_press, edits); });
+       [&] { DrawInspectorSphere(frame, runtime.sphere_press, edits, sky); });
   Pane("crystal", Plus(bottom_origin, ImVec2(sphere + divider, 0)), ImVec2(usable_width - sphere, bottom),
        [&] { DrawInspectorCrystal(frame, runtime.crystal_press, edits); });
+  const auto footer_min = Plus(origin, ImVec2(0, height + ImGui::GetStyle().ItemSpacing.y));
+  DrawInspectorStatus(frame, { footer_min, Plus(footer_min, ImVec2(width, ImGui::GetFrameHeight())) });
   if (std::abs(ratios[0] - frame.display.splits[0]) > 1e-5 || std::abs(ratios[1] - frame.display.splits[1]) > 1e-5 ||
       std::abs(ratios[2] - frame.display.splits[2]) > 1e-5) {
     auto edit = ModeEdit(InspectorEdit::Kind::kSplit, 0);
@@ -145,13 +176,13 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
 }
 }  // namespace
 
-void DrawPathInspector(AnalyzeRuntime& runtime) {
+void DrawPathInspector(AnalyzeRuntime& runtime, const InspectorSkyDraw& sky) {
   runtime.Poll();
   InspectorEdits edits;
   const InspectorFrame frame{ runtime.Model(),   runtime.Input(),  runtime.Snapshot(),
                               runtime.Display(), runtime.Status(), runtime.Busy() };
   Header(frame, edits);
-  Layout(frame, runtime, edits);
+  Layout(frame, runtime, edits, sky);
   for (const auto& edit : edits) {
     runtime.Apply(edit);
   }

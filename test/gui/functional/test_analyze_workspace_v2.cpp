@@ -16,6 +16,8 @@
 #include "gui/analyze_runtime.hpp"
 #include "gui/analyze_workspace.hpp"
 #include "gui/angular_dist_picker.hpp"
+#include "gui/export_fbo_renderer.hpp"
+#include "gui/gl_common.h"
 #include "gui/panorama_viewport.hpp"
 #include "gui/preview_coordinates.hpp"
 #include "gui/raypath_segments.hpp"
@@ -107,6 +109,7 @@ bool WaitFor(ImGuiTestContext* ctx, const std::function<bool()>& ready, int seco
 void StartWorkspace(ImGuiTestContext* ctx) {
   gui::JoinPendingStop();
   ResetTestState();
+  gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kChromatic, 0, 0, true });
   g_probe = {};
   gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kAnalyze;
   ctx->Yield(3);
@@ -116,13 +119,24 @@ void StartWorkspace(ImGuiTestContext* ctx) {
 // Always close the worker/window, including fatal-check exits. No Inspector or
 // asynchronous Stop is allowed to escape into a sibling test's shared app state.
 struct WorkspaceCleanup {
+  ImGuiTestContext* ctx = nullptr;
   ~WorkspaceCleanup() {
     g_probe.capture_text = false;
     g_frame_observer = {};
     if (ImGui::GetCurrentContext()->LogEnabled) {
       ImGui::LogFinish();
     }
-    gui::ResetAnalyzeWorkspace(false);
+    const auto reset = [] {
+      gui::WorkspaceInspector().Apply({ gui::InspectorEdit::Kind::kSkyMap });
+      gui::ResetAnalyzeWorkspace(false);
+    };
+    if (ctx) {
+      g_frame_observer.before_swap = reset;  // Raster deletion needs the main thread's current GL context.
+      ctx->Yield();
+      g_frame_observer = {};
+    } else {
+      reset();
+    }
     gui::g_state.analysis.inspector_open = false;
     if (gui::g_state.analysis.started || gui::g_state.analysis_run_in_progress) {
       gui::DoStop();
@@ -843,6 +857,173 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(empty.find("Select an arc or click a sky point") == std::string::npos);
       IM_CHECK(empty.find("querying...") == std::string::npos);
       IM_CHECK(CaptureWorkspace(ctx, "inspector_finite_empty.png"));
+    };
+  }
+
+  {
+    auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "inspector_sky_texture_camera_and_cursor");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      gui::g_state.crystals[1].zenith.std = 0.1f;
+      IM_CHECK(InstallPayload(Payload({ Entry("C0:3-5", 80) })));
+      ctx->Yield(2);
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->ItemClick(kInspect);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->Yield(2);
+      ctx->SetRef("//Path Inspector");
+      IM_CHECK(ctx->ItemExists("**/sphere_orbit"));
+      IM_CHECK(!runtime.Snapshot().raster.requested);
+      IM_CHECK(CaptureWorkspace(ctx, "inspector_status_sphere.png"));
+      ctx->ItemClick("**/bottom_view/sky/###command");
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->Yield(2);
+      IM_CHECK(runtime.Display().sky_map && runtime.Snapshot().raster.map.View());
+      IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
+      IM_CHECK(!ctx->ItemExists("**/sphere_orbit"));
+      auto canvas = ctx->ItemInfo("**/mc_picture");
+      IM_CHECK(canvas.Window);
+      ImTextureID texture = 0;
+      bool uv_ok = false;
+      for (const auto& cmd : canvas.Window->DrawList->CmdBuffer) {
+        if (cmd.GetTexID() != ImGui::GetIO().Fonts->TexID && cmd.ElemCount == 6) {
+          texture = cmd.GetTexID();
+          const auto& a =
+              canvas.Window->DrawList->VtxBuffer[cmd.VtxOffset + canvas.Window->DrawList->IdxBuffer[cmd.IdxOffset]];
+          const auto& b =
+              canvas.Window->DrawList->VtxBuffer[cmd.VtxOffset + canvas.Window->DrawList->IdxBuffer[cmd.IdxOffset + 2]];
+          uv_ok = a.uv.x == 0 && a.uv.y == 1 && b.uv.x == 1 && b.uv.y == 0;
+        }
+      }
+      IM_CHECK(texture != 0 && uv_ok);
+      bool target_ok = false;
+      std::vector<unsigned char> texture_pixels;
+      const auto read_target = [&] {
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture));
+        GLint w = 0, h = 0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+        if (w <= 0 || h <= 0) {
+          return;
+        }
+        std::vector<unsigned char> pixels(static_cast<size_t>(w) * h * 4);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        int density_pixels = 0;
+        for (size_t i = 0; i < pixels.size(); i += 4) {
+          density_pixels += pixels[i] > pixels[i + 1] && pixels[i + 1] > pixels[i + 2];
+        }
+        target_ok = w == std::lround(canvas.RectFull.GetWidth() * ImGui::GetIO().DisplayFramebufferScale.x) &&
+                    h == std::lround(canvas.RectFull.GetHeight() * ImGui::GetIO().DisplayFramebufferScale.y) &&
+                    density_pixels > 0 && glGetError() == GL_NO_ERROR;
+        texture_pixels = std::move(pixels);
+      };
+      g_frame_observer.before_swap = read_target;
+      ctx->Yield(2);
+      g_frame_observer = {};
+      IM_CHECK(target_ok);
+      auto& camera = gui::g_state.renderer;
+      camera.lens_type = gui::kLensTypeFisheyeEqualArea;
+      camera.fov = 120;
+      ctx->Yield(2);
+      const auto azimuth = camera.azimuth, fov = camera.fov;
+      const auto center = canvas.RectFull.GetCenter();
+      ctx->MouseMoveToPos(center);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(center.x + 35, center.y - 20));
+      ctx->Yield(2);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(camera.azimuth != azimuth);
+      ctx->MouseWheelY(1);
+      ctx->Yield(2);
+      IM_CHECK(camera.fov < fov);
+      ctx->SetRef("//##AnalyzePanorama");
+      const auto main_canvas = ctx->ItemInfo("mc_picture").RectFull;
+      ctx->MouseMoveToPos(ImVec2(main_canvas.Max.x - gui::UiPx(12), main_canvas.GetCenter().y));
+      g_frame_observer.before_swap = read_target;
+      ctx->Yield(2);
+      const auto before_main_zoom = texture_pixels;
+      const auto main_fov = camera.fov;
+      ctx->MouseWheelY(1);
+      ctx->Yield(2);
+      g_frame_observer = {};
+      IM_CHECK(camera.fov == main_fov - 5);
+      IM_CHECK(gui::g_panorama_vp.params.view_proj.fov == camera.fov);
+      IM_CHECK(runtime.Display().sky_map && gui::g_state.analysis.inspector_open);
+      IM_CHECK(texture_pixels != before_main_zoom);
+      ctx->SetRef("//Path Inspector");
+      camera.lens_type = gui::kLensTypeRectangular;
+      ctx->Yield(2);
+      const auto scale = ImGui::GetIO().DisplayFramebufferScale;
+      const auto view = gui::PreviewAnnotationView(gui::g_state, std::lround(canvas.RectFull.GetWidth() * scale.x),
+                                                   std::lround(canvas.RectFull.GetHeight() * scale.y));
+      auto project = [&](const double* sky) {
+        const float direction[]{ -float(sky[0]), -float(sky[1]), -float(sky[2]) };
+        float x = 0, y = 0;
+        int valid = 0;
+        LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
+        return valid ? ImVec2(canvas.RectFull.Min.x + x / scale.x, canvas.RectFull.Min.y + y / scale.y) :
+                       ImVec2(-1, -1);
+      };
+      const auto original = *runtime.Model().Selection().arc;
+      const auto& curve = runtime.Model().Curves().curves[original.curve];
+      const auto point = project(curve.nodes[curve.nodes.size() / 3].sky);
+      IM_CHECK(canvas.RectFull.Contains(point));
+      ctx->MouseMoveToPos(point);
+      IM_CHECK(RenderedText(ctx).find("3-5 /") != std::string::npos);
+      const auto revision = runtime.Revision();
+      ctx->MouseClick(0);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(runtime.Revision() > revision && runtime.Display().profile == gui::InspectorProfile::kArc);
+      const auto before = *runtime.Model().Selection().sky;
+      const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + plot.GetWidth() * .7f, plot.GetCenter().y));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + plot.GetWidth() * .8f, plot.GetCenter().y));
+      ctx->Yield(2);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(runtime.Model().Selection().sky && *runtime.Model().Selection().sky != before);
+      const auto marker = project(runtime.Model().Selection().sky->data());
+      canvas = ctx->ItemInfo("**/mc_picture");
+      IM_CHECK(std::count_if(canvas.Window->DrawList->VtxBuffer.begin(), canvas.Window->DrawList->VtxBuffer.end(),
+                             [&](const auto& v) {
+                               return v.col == gui::viz::kArcSelected &&
+                                      std::hypot(v.pos.x - marker.x, v.pos.y - marker.y) < gui::UiPx(12);
+                             }) > 8);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(CaptureWorkspace(ctx, "inspector_status_sky.png"));
+      const ImVec2 empty(std::floor(canvas.RectFull.Min.x + canvas.RectFull.GetWidth() * .25f),
+                         std::floor(canvas.RectFull.Min.y + canvas.RectFull.GetHeight() * .6f));
+      float direction[3];
+      int valid = 0;
+      IM_CHECK_EQ(LUMICE_UnprojectPixel(&view, std::lround((empty.x - canvas.RectFull.Min.x) * scale.x),
+                                        std::lround((empty.y - canvas.RectFull.Min.y) * scale.y), direction, &valid),
+                  LUMICE_OK);
+      IM_CHECK(valid);
+      ctx->MouseMoveToPos(empty);
+      ctx->MouseClick(0);
+      ctx->Yield(2);
+      IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
+      const auto sky = runtime.Model().Selection().sky;
+      IM_CHECK(sky && (*sky)[0] * direction[0] + (*sky)[1] * direction[1] + (*sky)[2] * direction[2] < -.9999);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->ItemClick("**/bottom_view/sphere/###command");
+      ctx->Yield(2);
+      IM_CHECK(!runtime.Display().sky_map && ctx->ItemExists("**/sphere_orbit"));
+      bool released = false;
+      g_frame_observer.before_swap = [&] {
+        gui::DestroyPreviewFrameFbo();
+        released = !glIsTexture(static_cast<GLuint>(texture)) && glGetError() == GL_NO_ERROR;
+      };
+      ctx->Yield(1);
+      g_frame_observer = {};
+      IM_CHECK(released);
     };
   }
 

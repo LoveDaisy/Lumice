@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <memory>
 
+#include "gui/semantic_colors.hpp"
 #include "gui/views/inspector_drawing.hpp"
 #include "gui/viz_palette.hpp"
 #include "support/inspector_fixture.hpp"
@@ -15,6 +16,8 @@ struct InspectorProbe {
   std::unique_ptr<gui::AnalyzeRuntime> runtime;
   ImVec2 size{ 1520, 840 };
   bool synthetic_profile = false, synthetic_crystal = false, capture_text = false;
+  int status_mode = 0;
+  ImRect footer;
   std::string text;
   std::shared_ptr<const lumice::presenter::SphereData> sphere_override;
 };
@@ -38,10 +41,23 @@ void DrawInspectorProbe(ImGuiTestContext*) {
         interface.reached = interface.factor_available = 1;
       }
     }
+    if (g_inspector.status_mode == 1) {
+      data.detail_selection.reset();
+    } else if (g_inspector.status_mode == 2) {
+      data.selected.expansion.reset();
+      data.selected.profile->main.area = 0;
+    }
     const views::InspectorFrame frame{ runtime.Model(),   runtime.Input(),  data,
                                        runtime.Display(), runtime.Status(), runtime.Busy() };
     views::InspectorEdits edits;
+    const auto origin = ImGui::GetCursorScreenPos(), available = ImGui::GetContentRegionAvail();
+    const float height = available.y - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.y;
+    ImGui::BeginChild("crystal", ImVec2(0, height));
     views::DrawInspectorCrystal(frame, runtime.crystal_press, edits);
+    ImGui::EndChild();
+    g_inspector.footer = ImRect(ImVec2(origin.x, origin.y + height + ImGui::GetStyle().ItemSpacing.y),
+                                ImVec2(origin.x + available.x, origin.y + available.y));
+    views::DrawInspectorStatus(frame, { g_inspector.footer.Min, g_inspector.footer.Max });
     for (const auto& edit : edits) {
       runtime.Apply(edit);
     }
@@ -93,6 +109,27 @@ void DrawInspectorProbe(ImGuiTestContext*) {
     }
   }
   ImGui::End();
+}
+// Decode submitted font quads independently of the status-message builder; spaces emit no quad.
+std::string DrawnAscii(const ImDrawList& draw, ImRect rect) {
+  std::string text;
+  const auto* font = ImGui::GetFont();
+  for (int i = 0; i + 3 < draw.VtxBuffer.Size; ++i) {
+    const auto& a = draw.VtxBuffer[i];
+    const auto& c = draw.VtxBuffer[i + 2];
+    if (!rect.Contains(a.pos) || !rect.Contains(c.pos)) {
+      continue;
+    }
+    for (const auto& glyph : font->Glyphs) {
+      if (glyph.Codepoint > 32 && glyph.Codepoint < 127 && a.uv.x == glyph.U0 && a.uv.y == glyph.V0 &&
+          c.uv.x == glyph.U1 && c.uv.y == glyph.V1) {
+        text += static_cast<char>(glyph.Codepoint);
+        i += 3;
+        break;
+      }
+    }
+  }
+  return text;
 }
 bool WaitInspector(ImGuiTestContext* ctx) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
@@ -519,6 +556,10 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(ctx->ItemExists("**/profile_scrub"));
     IM_CHECK(ctx->ItemExists("**/crystal_orbit"));
     IM_CHECK(VerticalLegend(ctx));
+    const auto* host = ImGui::FindWindowByName("Inspector test");
+    IM_CHECK(host);
+    IM_CHECK(DrawnAscii(*host->DrawList, host->InnerRect).find("Ready(finitesearches;inspectcoverage)") !=
+             std::string::npos);
     const auto crystal_canvas = ctx->ItemInfo("**/crystal_orbit");
     const auto reset_button = ctx->ItemInfo("**/crystal_reset/reset/###command");
     IM_CHECK(reset_button.RectFull.Max.y < crystal_canvas.RectFull.Min.y);
@@ -1091,7 +1132,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(exit_width > 0);
     IM_CHECK(CaptureInspector(ctx, "inspector_energy_encoding.png"));
     auto toggle = [&](const char* key) {
-      ctx->ItemClick("Overlays");
+      ctx->ItemClick("**/Overlays");
       ctx->SetRef("//$FOCUSED");
       ctx->ItemClick((std::string("###") + key).c_str());
       ctx->KeyPress(ImGuiKey_Escape);
@@ -1107,6 +1148,37 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     toggle("faces");
     IM_CHECK(runtime.Display().crystal_face_labels);
     IM_CHECK(CaptureInspector(ctx, "inspector_face_tags.png"));
+    g_inspector.status_mode = 1;
+    ctx->Yield(2);
+    const auto* host = ImGui::FindWindowByName("Inspector test");
+    IM_CHECK(DrawnAscii(*host->DrawList, g_inspector.footer).find("Evaluatingselected-nodeexpansion") !=
+             std::string::npos);
+    auto canvas = ctx->ItemInfo("**/crystal_orbit");
+    IM_CHECK(DrawnAscii(*canvas.Window->DrawList, canvas.RectFull).find("Evaluating") == std::string::npos);
+    IM_CHECK_EQ(RayStrokeWidth(ctx, entry), 0);
+    g_inspector.size = ImVec2(400, 700);
+    ctx->Yield(2);
+    IM_CHECK(DrawnAscii(*host->DrawList, g_inspector.footer).find("...") != std::string::npos);
+    ctx->MouseMoveToPos(g_inspector.footer.GetCenter());
+    ctx->Yield(3);
+    const auto* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+    IM_CHECK(tooltip && tooltip->Active);
+    IM_CHECK(DrawnAscii(*tooltip->DrawList, tooltip->InnerRect).find("nopreviousnode'srayisshown.") !=
+             std::string::npos);
+    ctx->MouseMoveToPos(ImVec2(-100, -100));
+    g_inspector.size = ImVec2(1520, 840);
+    g_inspector.status_mode = 2;
+    ctx->Yield(2);
+    IM_CHECK(DrawnAscii(*host->DrawList, g_inspector.footer).find("Closedcorridor:orientationonly/noray.") !=
+             std::string::npos);
+    canvas = ctx->ItemInfo("**/crystal_orbit");
+    IM_CHECK(canvas.RectFull.Max.y < g_inspector.footer.Min.y);
+    IM_CHECK(DrawnAscii(*canvas.Window->DrawList, canvas.RectFull).find("Closedcorridor") == std::string::npos);
+    IM_CHECK_EQ(RayStrokeWidth(ctx, entry), 0);
+    IM_CHECK(std::any_of(host->DrawList->VtxBuffer.begin(), host->DrawList->VtxBuffer.end(), [&](const auto& v) {
+      return g_inspector.footer.Contains(v.pos) && v.col == ImGui::GetColorU32(gui::WarningTextColor());
+    }));
+    IM_CHECK(CaptureInspector(ctx, "inspector_closed_footer.png"));
     IM_CHECK_EQ(runtime.Revision(), revision);
   };
 

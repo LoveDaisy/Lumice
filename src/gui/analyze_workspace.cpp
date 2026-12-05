@@ -7,11 +7,13 @@
 #include <cstdio>
 
 #include "IconsFontAwesome6.h"
+#include "gui/analyze_region_wheel.hpp"
 #include "gui/analyze_runtime.hpp"
 #include "gui/app.hpp"
 #include "gui/components/controls.hpp"
 #include "gui/components/picture_input.hpp"
 #include "gui/components/workspace_shell.hpp"
+#include "gui/export_fbo_renderer.hpp"
 #include "gui/gui_logger.hpp"
 #include "gui/panels.hpp"
 #include "gui/panorama_viewport.hpp"
@@ -41,7 +43,7 @@ std::string g_path_key;
 int g_path_symmetry = 0;
 bool g_path_active = false, g_inspector_focus = false;
 AnalyzeCanvasLayers g_canvas_layers;
-bool g_arc_curves = true;
+bool g_arc_curves = true, g_main_picture_hovered = false;
 const void* g_uploaded_raster = nullptr;
 bool g_raster_dirty = true;
 bool g_path_scene_invalidated = false;
@@ -587,6 +589,61 @@ void DrawRoi(const LUMICE_AnnotationView& view, const components::CanvasRect& re
   }
 }
 
+void UploadPathRaster() {
+  const auto map = g_inspector.Snapshot().raster.map.View();
+  const void* raster_id = map ? map->brightness : nullptr;
+  if (g_raster_dirty || raster_id != g_uploaded_raster) {
+    g_preview.ClearPathRaster();
+    if (map && !map->pinned && !map->truncated && g_inspector.Snapshot().raster.error == LUMICE_OK) {
+      const std::vector<double> pixels(map->brightness, map->brightness + map->pixel_count);
+      g_preview.SetPathRaster(pixels, InspectorRaster::kWidth, InspectorRaster::kHeight);
+    }
+    g_uploaded_raster = raster_id;
+    g_raster_dirty = false;
+  }
+}
+
+void DrawInspectorSky(const views::InspectorFrame& frame, components::CanvasRect rect, components::PressCapture& press,
+                      views::InspectorEdits& edits) {
+  UpdateLockedLookAt(g_state);
+  ClampRendererViewInvariants(g_state.renderer);
+  const auto size = ImVec2(rect.max.x - rect.min.x, rect.max.y - rect.min.y);
+  const auto scale = InspectorSkyFramebufferScale();
+  const int width = std::max(1, static_cast<int>(std::lround(size.x * scale.x)));
+  const int height = std::max(1, static_cast<int>(std::lround(size.y * scale.y)));
+  const float sx = width / size.x, sy = height / size.y;
+  const bool can_orbit = !LensIsFullSky(g_state.renderer.lens_type);
+  const auto input = components::RoutePictureInput(rect, std::nullopt, false, false, false, can_orbit, press, true);
+  // The shared router releases its owner when unhovered; keep the earlier main host's live claim.
+  if (!input.hovered && g_main_picture_hovered) {
+    AnalyzeRegionWheelClaim(true, MainPictureWheelOwnerId());
+  }
+  if (input.event.action == "path" && press.moved && can_orbit && input.event.phase == components::CanvasPhase::kHeld) {
+    ApplyCameraOrbitDrag(g_state, input.event.delta, width, height);
+  } else if (input.event.phase == components::CanvasPhase::kWheel) {
+    ApplyCameraWheelZoom(g_state, input.event.wheel);
+  }
+  UploadPathRaster();
+  PreviewParams params;
+  std::vector<CurveLabelSet> labels;
+  static AnnotationAnchors anchors;
+  PreviewPictureTarget target;
+  target.canvas_w_pt = size.x;
+  target.canvas_h_pt = size.y;
+  target.vp_w_px = width;
+  target.vp_h_px = height;
+  AssemblePreviewPictureParams(g_state, params, labels, target, anchors);
+  const auto texture = RenderInspectorSkyTexture(g_preview, params, width, height);
+  if (texture) {
+    ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(texture), rect.min, rect.max, ImVec2(0, 1),
+                                         ImVec2(1, 0));
+  } else {
+    ImGui::TextDisabled("Sky Map render target unavailable.");
+  }
+  const auto view = PreviewAnnotationView(g_state, width, height);
+  views::DrawAnalyzeSky(frame, view, rect, sx, sy, { input.path_pick, input.cursor, input.hovered }, edits);
+}
+
 void DrawMainPicture(GLFWwindow* window) {
   ReconcilePicturePickModes();
   UpdateLockedLookAt(g_state);
@@ -646,21 +703,12 @@ void DrawMainPicture(GLFWwindow* window) {
     marker = ImVec2(min.x + x / gl.dpi_scale_x, min.y + y / gl.dpi_scale_y);
   }
   if (g_path_active) {
-    const auto map = g_inspector.Snapshot().raster.map.View();
-    const void* raster_id = map ? map->brightness : nullptr;
-    if (g_raster_dirty || raster_id != g_uploaded_raster) {
-      g_preview.ClearPathRaster();
-      if (map && !map->pinned && !map->truncated && g_inspector.Snapshot().raster.error == LUMICE_OK) {
-        const std::vector<double> pixels(map->brightness, map->brightness + map->pixel_count);
-        g_preview.SetPathRaster(pixels, InspectorRaster::kWidth, InspectorRaster::kHeight);
-      }
-      g_uploaded_raster = raster_id;
-      g_raster_dirty = false;
-    }
+    UploadPathRaster();
   }
   const auto input = components::RoutePictureInput(
       rect, marker, point, PictureCameraGesturesLocked(g_state), g_state.angular_dist_picker.armed && !g_bg_pick.active,
       !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active);
+  g_main_picture_hovered = input.hovered;
   const auto& event = input.event;
   if ((event.action == "direct" && event.phase == components::CanvasPhase::kPress) ||
       (event.action == "marker" && event.phase == components::CanvasPhase::kHeld)) {
@@ -909,7 +957,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
     g_inspector_focus = false;
   }
   if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open, ImGuiWindowFlags_NoCollapse)) {
-    views::DrawPathInspector(g_inspector);
+    views::DrawPathInspector(g_inspector, DrawInspectorSky);
   }
   ImGui::End();
 }
@@ -977,6 +1025,7 @@ void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
 }
 
 void RenderWorkspacePanels(GLFWwindow* window, float width, float height) {
+  g_main_picture_hovered = false;
   SyncPathPreview(g_state);
   g_preview_vp.active = false;
   g_preview_vp.curve_labels.clear();

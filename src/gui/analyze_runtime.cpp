@@ -269,10 +269,8 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
 }
 void AnalyzeRuntime::SetInspectorOpen(bool open) {
   inspector_open_ = open;
-  // Closing defers new sphere work; an already-started independent result may finish and be cached.
-  if (!worker_.valid()) {
-    Start();
-  }
+  // Closing defers new sphere/density work unless another visible surface needs it.
+  SetBandSumEnabled(band_sum_enabled_);
 }
 bool AnalyzeRuntime::MainViewBusy() const {
   const auto relevant = [](Work work) {
@@ -284,7 +282,7 @@ bool AnalyzeRuntime::MainViewBusy() const {
 }
 void AnalyzeRuntime::SetBandSumEnabled(bool enabled) {
   band_sum_enabled_ = enabled;
-  if (enabled && opened_ && !cancelled_ && !snapshot_->raster.requested) {
+  if (BandSumEnabled() && opened_ && !cancelled_ && !snapshot_->raster.requested) {
     snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
     snapshot_->raster.requested = true;
   }
@@ -304,7 +302,7 @@ std::string AnalyzeRuntime::BandSumStatus() const {
     if (!ready_ && !Busy()) {
       return "BandSum unavailable: " + status_;
     }
-    return band_sum_enabled_ ? "BandSum pending" : "BandSum deferred (Path Density off)";
+    return BandSumEnabled() ? "BandSum pending" : "BandSum deferred (Path Density off)";
   }
   if (raster.error != LUMICE_OK) {
     return "BandSum refused: C API error " + std::to_string(raster.error);
@@ -410,7 +408,7 @@ void AnalyzeRuntime::Start() {
              (!snapshot_->sphere || (display_.rgb_transmission && !snapshot_->sphere->spectral_requested &&
                                      snapshot_->sphere->error == LUMICE_OK))) {
     work = Work::kSphere;
-  } else if (ready_ && band_sum_enabled_ && !band_complete_) {
+  } else if (ready_ && BandSumEnabled() && !band_complete_) {
     work = Work::kBandSum;
   } else if (pending_) {
     work = *pending_;
@@ -483,10 +481,10 @@ void AnalyzeRuntime::Poll() {
             display_.profile = InspectorProfile::kFiber;
           }
         }
-        snapshot_->raster.requested |= band_sum_enabled_;
+        snapshot_->raster.requested |= BandSumEnabled();
         if (result->work == Work::kTrace) {
           ready_ = result->error == LUMICE_OK;
-          snapshot_->raster.requested = band_sum_enabled_;
+          snapshot_->raster.requested = BandSumEnabled();
         }
       }
       status_ = result->error == LUMICE_OK ? "Ready (finite searches; inspect coverage)" :
@@ -1067,6 +1065,12 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       break;
     case Kind::kSphereTir:
       display_.sphere_tir = edit.enabled;
+      break;
+    case Kind::kSkyMap:
+      display_.sky_map = edit.enabled;
+      sphere_press.suppressed |= !sphere_press.action.empty();
+      sphere_press.action.clear();
+      SetBandSumEnabled(band_sum_enabled_);
       break;
     case Kind::kSphereTrajectory:
       display_.sphere_trajectory = edit.enabled;
