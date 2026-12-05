@@ -1057,8 +1057,22 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(camera.fov < fov);
       ctx->SetRef("//##AnalyzePanorama");
-      const auto main_canvas = ctx->ItemInfo("mc_picture").RectFull;
-      ctx->MouseMoveToPos(ImVec2(main_canvas.Max.x - gui::UiPx(12), main_canvas.GetCenter().y));
+      const auto main_picture = ctx->ItemInfo("mc_picture");
+      const auto main_canvas = main_picture.RectFull;
+      const auto inspector_bounds = ActiveWindow("Path Inspector")->Rect();
+      const float inset = gui::UiPx(12);
+      const std::array<ImVec2, 4> exposed_candidates{
+        ImVec2(main_canvas.Max.x - inset, main_canvas.GetCenter().y),
+        ImVec2(main_canvas.Min.x + inset, main_canvas.GetCenter().y),
+        ImVec2(main_canvas.GetCenter().x, main_canvas.Max.y - inset),
+        ImVec2(main_canvas.GetCenter().x, main_canvas.Min.y + inset),
+      };
+      const auto exposed = std::find_if(exposed_candidates.begin(), exposed_candidates.end(),
+                                        [&](ImVec2 point) { return !inspector_bounds.Contains(point); });
+      IM_CHECK(exposed != exposed_candidates.end());
+      ctx->MouseMoveToPos(*exposed);
+      IM_CHECK(ImGui::GetCurrentContext()->HoveredWindow &&
+               ImGui::GetCurrentContext()->HoveredWindow->RootWindow == main_picture.Window->RootWindow);
       g_frame_observer.before_swap = read_target;
       ctx->Yield(2);
       const auto before_main_zoom = texture_pixels;
