@@ -539,8 +539,6 @@ TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
   ASSERT_GT(sample_count, 1);
   ASSERT_EQ(LUMICE_AnalyzeGetCollapsedFiberSample(r, sample_index, &sample), LUMICE_OK);
   ASSERT_EQ(sample.profile.wavelength_count, 2);
-  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].refractive_index, 1.307);
-  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[1].refractive_index, 1.317);
   // Compare on-demand projection to the eager analytic profile authority, without a second fiber scan.
   namespace a = lumice::analytic;
   a::CrystalShape shape;
@@ -574,6 +572,7 @@ TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
   };
   auto compare_optics = [&](const LUMICE_AnalyzeOptics& actual, const a::ProfileOptics& expected) {
     EXPECT_EQ(actual.valid, expected.valid);
+    EXPECT_DOUBLE_EQ(actual.refractive_index, expected.refractive_index);
     EXPECT_DOUBLE_EQ(actual.transmission, expected.transmission);
     EXPECT_DOUBLE_EQ(actual.area.value, expected.area.value);
     ASSERT_EQ(actual.interface_count, expected.interfaces.size());
@@ -610,7 +609,7 @@ TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
   EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].transmission, eager.wavelengths[0].transmission);
   same_number(sample.profile.wavelengths[0].interfaces[0].discriminant,
               eager.wavelengths[0].interfaces[0].discriminant);
-  EXPECT_DOUBLE_EQ(sample.profile.wavelengths[0].refractive_index, 1.307);
+  EXPECT_TRUE(sample.node.sky_speed > 0 && sample.node.sigma1 == sample.node.sky_speed);
   EXPECT_EQ(LUMICE_AnalyzeGetSpectralTir(nullptr, &tir), LUMICE_ERR_NULL_ARG);
 }
 }  // namespace

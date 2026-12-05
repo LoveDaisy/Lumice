@@ -4,6 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "analytic/caustic_internal.hpp"
 #include "analytic/jet2.hpp"
 #include "analytic/path_chain.hpp"
 #include "analytic/path_fiber.hpp"
@@ -348,11 +349,16 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
   return out;
 }
 
-CurveProfileNode EvaluateCollapsedSampleProfile(const PoseCurveNode& node, bool main_valid,
-                                                const double fallback_sky[3], const PathIntrinsic& path,
-                                                const AxisPoseDensity& density, const PoseManifold& manifold,
-                                                const double sun[3],
+CurveProfileNode EvaluateCollapsedSampleProfile(PoseCurveNode& node, bool main_valid, const double fallback_sky[3],
+                                                const PathIntrinsic& path, const AxisPoseDensity& density,
+                                                const PoseManifold& manifold, const double sun[3],
                                                 const std::vector<const PathIntrinsic*>& wavelengths) {
+  if (main_valid) {
+    const auto& f = path.field();
+    const auto jet = caustic_detail::Evaluate1DAlongTangent(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(),
+                                                            sun, node.param, node.tangent, nullptr, false, false);
+    node.sigma1 = node.sky_speed = jet.valid ? jet.sky_speed : std::numeric_limits<double>::quiet_NaN();
+  }
   PoseCurve sample;
   sample.kind = PoseCurveKind::kCollapsed2D;
   sample.nodes.push_back(node);

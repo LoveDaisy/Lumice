@@ -256,7 +256,8 @@ struct LUMICE_AnalyzeResult_ {
   std::array<double, 3> collapsed_sun{}, collapsed_fallback_sky{};
   std::vector<a::PathIntrinsic> collapsed_wavelengths;
   mutable std::mutex collapsed_mutex;  // also serializes owned paths' corridor scratch
-  mutable std::vector<std::unique_ptr<ProfileNodeSnapshot>> collapsed_profiles;
+  using CollapsedSnapshot = std::pair<a::PoseCurveNode, ProfileNodeSnapshot>;
+  mutable std::vector<std::unique_ptr<CollapsedSnapshot>> collapsed_profiles;
   std::vector<LUMICE_AnalyzeCollapsedSummary> spectral_summaries;
   std::vector<double> collapsed_intervals;
   std::vector<double> brightness;
@@ -1183,11 +1184,13 @@ LUMICE_ErrorCode LUMICE_AnalyzeGetCollapsedFiberSample(const LUMICE_AnalyzeResul
       for (const auto& wavelength : result->collapsed_wavelengths) {
         wavelengths.push_back(&wavelength);
       }
-      snapshot = std::make_unique<ProfileNodeSnapshot>(a::EvaluateCollapsedSampleProfile(
-          sample.node, sample.main_valid, result->collapsed_fallback_sky.data(), *result->collapsed_path,
-          *result->collapsed_density, result->collapsed_manifold, result->collapsed_sun.data(), wavelengths));
+      auto node = sample.node;
+      auto profile = a::EvaluateCollapsedSampleProfile(
+          node, sample.main_valid, result->collapsed_fallback_sky.data(), *result->collapsed_path,
+          *result->collapsed_density, result->collapsed_manifold, result->collapsed_sun.data(), wavelengths);
+      snapshot = std::make_unique<LUMICE_AnalyzeResult::CollapsedSnapshot>(node, profile);
     }
-    *out = { Wire(sample.node), snapshot->view, sample.coordinate, sample.weight, sample.corridor_open };
+    *out = { Wire(snapshot->first), snapshot->second.view, sample.coordinate, sample.weight, sample.corridor_open };
   });
 }
 LUMICE_ErrorCode LUMICE_AnalyzeExpandNode(const LUMICE_AnalyzePath* path, const LUMICE_AnalyzeNode* node,

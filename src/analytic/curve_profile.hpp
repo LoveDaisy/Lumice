@@ -113,10 +113,9 @@ struct CollapsedFiberSample {
   bool main_valid = false;  // retained optical validity, independent of corridor openness
 };
 // Shared eager/lazy authority; fallback sky supplies context only for invalid main samples.
-CurveProfileNode EvaluateCollapsedSampleProfile(const PoseCurveNode& node, bool main_valid,
-                                                const double fallback_sky[3], const PathIntrinsic& path,
-                                                const AxisPoseDensity& density, const PoseManifold& manifold,
-                                                const double sun[3],
+CurveProfileNode EvaluateCollapsedSampleProfile(PoseCurveNode& node, bool main_valid, const double fallback_sky[3],
+                                                const PathIntrinsic& path, const AxisPoseDensity& density,
+                                                const PoseManifold& manifold, const double sun[3],
                                                 const std::vector<const PathIntrinsic*>& wavelengths = {});
 struct CollapsedFiber {
   CollapsedFiberSummary summary;

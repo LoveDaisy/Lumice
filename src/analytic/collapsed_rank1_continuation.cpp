@@ -896,19 +896,12 @@ CollapsedFiber EvaluateCollapsedFiber(const PathIntrinsic& path, const AxisPoseD
             .summary);
   }
   out.open_intervals = std::move(scan.intervals);
-  // Eager analytic callers and lazy C API reads use the same profile authority.
   for (size_t i = 0; i < scan.values.size() && !CheckStop(stop); ++i) {
     const auto& v = scan.values[i];
     CollapsedFiberSample sample;
     // Preserve the exact scalar pose/u used by quadrature: recomputing them
     // through Jets can move a clipping-boundary sample across its last ULP.
     sample.node = NodeFromEval1D(v.eval, 0);
-    if (v.eval.valid) {
-      const auto jet =
-          chart.At(base.fiber.has_chart ? base.fiber.base_coordinate : chart.Base(base.param), v.f, nullptr, false);
-      sample.node.sky_speed = jet.valid ? jet.sky_speed : std::numeric_limits<double>::quiet_NaN();
-      sample.node.sigma1 = sample.node.sky_speed;
-    }
     sample.main_valid = v.eval.valid;
     if (evaluate_profiles) {
       sample.profile = EvaluateCollapsedSampleProfile(sample.node, sample.main_valid, base.sky, path, density, manifold,
