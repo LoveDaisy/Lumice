@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796513201217,
+  "lastUpdate": 1796513203517,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "1e1a1cfbb394c00fcaf0d05c19e737facd8edab6",
-          "message": "Merge pull request #578 from LoveDaisy/feat/raypath-view-camera-unify\n\nfeat(gui): share raypath camera and make map refinement explicit",
-          "timestamp": "2026-11-08T01:39:29+08:00",
-          "tree_id": "fd7e92e0a2fc8277d0b09a6dbc81e07e36b2cc63",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1e1a1cfbb394c00fcaf0d05c19e737facd8edab6"
-        },
-        "date": 1794073414387,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 83,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 96.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "7b978e0d8758f5a30b6523d75426d9951a0277a6",
           "message": "Merge pull request #579 from LoveDaisy/feat/point-view-quick-fixes\n\nAnalyze GUI feedback wave: point-view fixes, GL 3D view, curve axis policy, refine removal, IA draft",
           "timestamp": "2026-11-09T11:55:28+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ee59296a4aca7229560c756d01e2896a4cf5a276",
+          "message": "Merge pull request #723 from LoveDaisy/goal/unify-analyze-gui-controls-default-inspector-sky\n\nUnify Analyze controls and decouple TIR overlays",
+          "timestamp": "2026-12-06T07:19:21+08:00",
+          "tree_id": "3b59c923722e4517c8dd5291b9a09db300bf3cbc",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/ee59296a4aca7229560c756d01e2896a4cf5a276"
+        },
+        "date": 1796513202902,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 109.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.3,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.9,
             "unit": "%"
           }
         ]
