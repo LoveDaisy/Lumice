@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796453091366,
+  "lastUpdate": 1796453094394,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "54df3277d002f0ba3e76f30952c881890c7d37e2",
-          "message": "Merge pull request #571 from LoveDaisy/feat/font-glyph-lambda-range\n\nfix(gui): load missing delta and lambda glyphs",
-          "timestamp": "2026-11-07T01:09:00+08:00",
-          "tree_id": "ac9a9b1bfa0453c3aa3be2ae737295fa67cd70bb",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/54df3277d002f0ba3e76f30952c881890c7d37e2"
-        },
-        "date": 1793985171998,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 84.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "347a4e5c5821ff1a77061706e0e80a16f985bafc",
           "message": "Merge pull request #572 from LoveDaisy/test/map-pump-fixture-query-isolation\n\ntest(gui): remove unrelated survey work from map fixtures",
           "timestamp": "2026-11-07T02:39:25+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e0a408e616b7ab4cec3be8b0cbc1870fe294cfd6",
+          "message": "Merge pull request #718 from LoveDaisy/goal/add-inspector-bottom-status-bar-and-u-sphere-sky\n\nAdd Inspector status footer and synchronized Sky Map pane",
+          "timestamp": "2026-12-05T14:35:28+08:00",
+          "tree_id": "7c17dbf52f06d75c0ff9464f8d8c0a4d9bdc5bf7",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e0a408e616b7ab4cec3be8b0cbc1870fe294cfd6"
+        },
+        "date": 1796453093677,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 117.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 91.7,
             "unit": "%"
           }
         ]
