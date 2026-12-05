@@ -934,7 +934,7 @@ TEST(CurveProfile, CollapsedSpectralOpenArcHasNoQuadratureRefusals) {
       for (const auto& spectral : fiber.wavelengths) {
         EXPECT_FALSE(spectral.budget_truncated);
         EXPECT_TRUE(std::isfinite(spectral.effective_transmission));
-        EXPECT_FALSE(spectral.witness_open);  // summary-only wavelength scans do not recover rays
+        EXPECT_TRUE(spectral.witness_open);
       }
       EXPECT_TRUE(
           std::isfinite(fiber.wavelengths[1].effective_transmission / fiber.wavelengths[0].effective_transmission));
