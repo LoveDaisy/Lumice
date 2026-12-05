@@ -11,7 +11,9 @@
 #include <vector>
 
 #include "analytic/caustic_continuation.hpp"
+#include "analytic/caustic_internal.hpp"
 #include "analytic/curve_profile.hpp"
+#include "analytic/curve_refinement.hpp"
 #include "analytic/entry_measure.hpp"
 #include "analytic/euler_pose.hpp"
 #include "analytic/fiber_continuation.hpp"
@@ -842,14 +844,22 @@ void CheckFiberOracle(const PrismFixture& f, const std::vector<int>& slots, cons
                       const double sun[3], const PoseManifold& manifold, const PoseCurveNode& node,
                       const AxisPoseDensity& density, int cells = 8192) {
   SCOPED_TRACE(::testing::Message() << "az=" << node.param[0] << " zenith=" << node.param[1]);
-  const auto oracle = DenseRollOracle(f, slots, sun, node, manifold, density, cells);
-  const auto coarse = DenseRollOracle(f, slots, sun, node, manifold, density, cells / 2);
+  auto oracle = DenseRollOracle(f, slots, sun, node, manifold, density, cells);
+  auto coarse = DenseRollOracle(f, slots, sun, node, manifold, density, cells / 2);
+  const double span = manifold.axes[2].Span();
+  // Refined curves can land on narrower lobes; converge the independent ruler, not its tolerance.
+  for (int i = 0; i < 3 && std::fabs(coarse.integral - oracle.integral) >
+                               0.25 * (1e-9 * span * oracle.peak + 2e-4 * oracle.integral);
+       ++i) {
+    coarse = oracle;
+    cells *= 2;
+    oracle = DenseRollOracle(f, slots, sun, node, manifold, density, cells);
+  }
   const auto fiber = EvaluateCollapsedFiber(path, density, manifold, sun, node);
   ASSERT_TRUE(fiber.summary.available);
   EXPECT_FALSE(fiber.summary.budget_truncated);
   // Midpoint refinement independently checks the oracle's discretization error. The looser
   // kernel ruler allows finite wall/peak localization but not a missing lobe or mean-as-integral.
-  const double span = manifold.axes[2].max_val - manifold.axes[2].min_val;
   const double tolerance = 1e-9 * span * oracle.peak + 2e-4 * oracle.integral;
   const double weighted_tolerance = 1e-9 * span * oracle.peak + 2e-4 * oracle.weighted;
   EXPECT_NEAR(coarse.integral, oracle.integral, tolerance * 0.25);
@@ -3020,6 +3030,230 @@ TEST(CausticContinuation, EdgeCaseRegressions) {
     EXPECT_FALSE(ValidateParams(p_overflow));
     p_overflow.seed_grid_n = 46339;
     EXPECT_TRUE(ValidateParams(p_overflow));
+  }
+}
+
+TEST(CausticContinuation, HeapRefinementBalancesPeaksAndIgnoresInvisibleTails) {
+  auto node = [](double t) {
+    PoseCurveNode n;
+    n.param[0] = n.arclength = t;
+    return n;
+  };
+  PoseCurve coarse;
+  coarse.nodes = { node(0), node(0.5), node(1) };
+  coarse.segments = { { 0, 2, CurveSegmentKind::kArc, true } };
+  CurveRefinementCallbacks cb;
+  cb.midpoint = [&](const PoseCurveNode& a, const PoseCurveNode& b) { return node(0.5 * (a.arclength + b.arclength)); };
+  cb.quantities = [](const PoseCurveNode& n) -> std::array<double, 3> {
+    const double t = n.param[0];
+    return { 0.01 + (t < 0.5 ? 1.0 : 0.2) * std::max(0.0, 1 - std::fabs(t - (t < 0.5 ? 0.25 : 0.75)) / 0.25),
+             0.1 + std::sqrt(std::max(0.0, t - 0.6)), 0 };
+  };
+  auto curve = coarse;
+  CurveRefinementParams params;
+  params.node_budget = 2;
+  EXPECT_EQ(RefinePoseCurve(&curve, cb, params), 2);
+  EXPECT_EQ(curve.nodes.size(), 5u);
+  EXPECT_EQ(curve.nodes[1].param[0], 0.25);
+  EXPECT_EQ(curve.nodes[3].param[0], 0.75);  // the secondary peak beats another split at the first peak
+  curve = coarse;
+  params.node_budget = 160;
+  EXPECT_LT(RefinePoseCurve(&curve, cb, params), 160);
+  for (size_t i = 1; i < curve.nodes.size(); ++i) {
+    const auto a = cb.quantities(curve.nodes[i - 1]), b = cb.quantities(curve.nodes[i]);
+    const auto m = cb.quantities(*cb.midpoint(curve.nodes[i - 1], curve.nodes[i]));
+    for (int k = 0; k < 2; ++k) {
+      EXPECT_LE(std::fabs(std::log10(m[k]) - 0.5 * (std::log10(a[k]) + std::log10(b[k]))), 0.0251);
+    }
+  }
+  curve.nodes = { node(0), node(1), node(2) };
+  curve.segments = { { 0, 1, CurveSegmentKind::kPointImage, true }, { 1, 2, CurveSegmentKind::kArc, false } };
+  cb.quantities = [](const PoseCurveNode& n) -> std::array<double, 3> {
+    return { n.param[0] < 0.5 ? 1 : 3e-7 * (1 + 0.9 * std::sin(123 * n.param[0])), 1e-200, 0 };
+  };
+  EXPECT_EQ(RefinePoseCurve(&curve, cb), 0);
+  EXPECT_EQ(curve.nodes.size(), 3u);
+  EXPECT_EQ(curve.segments[1].start_idx, 1);
+  EXPECT_FALSE(curve.segments[1].corridor_open);
+  curve = coarse;
+  for (double s : { 0.3, 0.30000001, 0.6 }) {
+    CurveEvent e;
+    e.kind = CurveEventKind::kCusp;
+    e.arclength = s;
+    curve.events.push_back(e);
+  }
+  cb.event_node = [&](const CurveEvent& e) { return node(e.arclength); };
+  cb.distance = [](const PoseCurveNode& a, const PoseCurveNode& b) { return 2 * (b.param[0] - a.param[0]); };
+  params.node_budget = 0;
+  EXPECT_EQ(RefinePoseCurve(&curve, cb, params), 0);
+  EXPECT_EQ(curve.nodes.size(), 5u);  // duplicate event skipped, independent of the adaptive budget
+  EXPECT_EQ(curve.segments[0].end_idx, 4);
+  EXPECT_DOUBLE_EQ(curve.nodes[1].arclength, 0.6);
+  EXPECT_DOUBLE_EQ(curve.events[2].arclength, 1.2);
+}
+
+TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
+  const PrismFixture f(2);
+  double sun[3];
+  AltAzDegToSky(20, 0, sun);
+  const auto check = [&](const std::vector<int>& faces) {
+    SCOPED_TRACE(::testing::PrintToString(faces));
+    const bool family = faces == std::vector<int>({ 3, 1, 5, 7 });
+    const auto manifold = family ? PoseManifold::Parry() : PoseManifold::Column();
+    PathIntrinsic path(FiberPrism(2), faces, 1.31);
+    const auto& field = path.field();
+    CausticContinuationParams p;
+    if (faces.size() == 2) {
+      p.initial_step = 0.2;
+      p.max_step = 0.5;
+      p.max_turning_angle = 1;
+    }
+    Family1DParams p1;
+    auto trace = [&](bool refine) {
+      p.refine_chords = p1.refine_chords = refine;
+      return family ?
+                 TraceFamily1D(f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold, &path.corridor(), p1) :
+                 TraceCausticLocus(f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold, &path.corridor(),
+                                   p);
+    };
+    const auto coarse = trace(false);
+    const auto started = std::chrono::steady_clock::now();
+    const auto fine = trace(true);
+    if (faces.size() == 5) {
+      RecordProperty("collapsed_five_trace_seconds",
+                     std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()));
+    }
+    std::string key = family ? "parry_" : "column_";
+    for (int face : faces) {
+      key += std::to_string(face);
+    }
+    ASSERT_FALSE(fine.curves.empty());
+    ASSERT_EQ(coarse.curves.size(), fine.curves.size());
+    for (size_t i = 0; i < fine.curves.size(); ++i) {
+      const auto& a = coarse.curves[i];
+      const auto& b = fine.curves[i];
+      if (a.segments.size() != b.segments.size()) {
+        ADD_FAILURE() << "Segment count changed";
+        continue;
+      }
+      EXPECT_EQ(a.events.size(), b.events.size());
+      for (size_t j = 0; j < a.segments.size(); ++j) {
+        if (a.segments[j].kind == CurveSegmentKind::kPointImage) {
+          const int n = a.segments[j].end_idx - a.segments[j].start_idx;
+          EXPECT_EQ(n, b.segments[j].end_idx - b.segments[j].start_idx);
+          for (int k = 0; k <= n; ++k) {
+            EXPECT_DOUBLE_EQ(
+                so3::Distance(a.nodes[a.segments[j].start_idx + k].pose, b.nodes[b.segments[j].start_idx + k].pose), 0);
+          }
+        }
+      }
+    }
+    double errors[2]{};
+    for (int pass = 0; pass < 2; ++pass) {
+      for (const auto& c : (pass ? fine : coarse).curves) {
+        std::array<double, 3> peak{};
+        auto values = [&](const PoseCurveNode& n) -> std::array<double, 3> {
+          if (c.kind == PoseCurveKind::kCollapsed2D) {
+            return { n.fiber.average, n.fiber.area_average, n.fiber.effective_transmission };
+          }
+          return caustic_detail::OpticalRefinementQuantities(n, f.normals, field.slots(), field.SlotCount(), 1.31, sun,
+                                                             &path.corridor());
+        };
+        for (const auto& n : c.nodes) {
+          const auto v = values(n);
+          for (int k = 0; k < 3; ++k) {
+            peak[k] = std::max(peak[k], v[k]);
+          }
+        }
+        for (size_t i = 1; i < c.nodes.size(); ++i) {
+          const auto& a = c.nodes[i - 1];
+          const auto& b = c.nodes[i];
+          EXPECT_GT(b.arclength, a.arclength);
+          if (c.kind == PoseCurveKind::kCaustic2D) {
+            double j = 0, j_reg = 0, snell = 0;
+            EXPECT_TRUE(IndependentSignedJacobian2D(f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold,
+                                                    b.param, &j, nullptr, nullptr, nullptr, &j_reg, &snell));
+            EXPECT_LE(std::fabs(j_reg), 1e-12);
+            if (snell >= 1e-2) {
+              EXPECT_LE(std::fabs(j), 1e-11);
+            }
+          }
+          const auto seg = std::find_if(c.segments.begin(), c.segments.end(), [&](const CurveSegment& s) {
+            return s.start_idx < static_cast<int>(i) && s.end_idx >= static_cast<int>(i);
+          });
+          if (seg == c.segments.end()) {
+            ADD_FAILURE() << "Unowned curve edge";
+            continue;
+          }
+          if (seg->kind == CurveSegmentKind::kPointImage || b.arclength - a.arclength <= 1e-4) {
+            continue;
+          }
+          PoseCurveNode mid = a;
+          for (int k = 0; k < 3; ++k) {
+            mid.param[k] += 0.5 * caustic_detail::DeltaAxis(b.param[k], a.param[k], manifold.axes[k]);
+          }
+          if (c.kind == PoseCurveKind::kCaustic2D) {
+            const caustic_detail::Context2D ctx{ f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold, 0, 2,
+                                                 p };
+            const double q[2] = { mid.param[0], mid.param[2] };
+            const auto projected = caustic_detail::ProjectOntoCaustic(ctx, q, b.arclength - a.arclength);
+            if (projected.outcome != caustic_detail::ProjectOutcome::kConverged) {
+              continue;
+            }
+            so3::Copy3(projected.eval.param, mid.param);
+          }
+          EulerPose(mid.param[0], mid.param[1], mid.param[2], mid.pose);
+          WorldToBody(mid.pose, sun, mid.u);
+          if (c.kind == PoseCurveKind::kCollapsed2D) {
+            mid.fiber.base_coordinate +=
+                0.5 * caustic_detail::DeltaAxis(b.fiber.base_coordinate, a.fiber.base_coordinate, manifold.axes[0]);
+            double directions[3 * (kMaxFaceCount + 1)]{}, factors[kMaxFaceCount]{};
+            PathOutputs optics{};
+            optics.segment_directions = directions;
+            optics.interface_transmittances = factors;
+            const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+            if (!EvaluatePath(f.normals, field.slots(), field.SlotCount(), 1.31, incident, mid.pose, &optics)) {
+              continue;
+            }
+            for (int k = 0; k < 3; ++k) {
+              mid.sky[k] = -optics.outgoing_direction[k];
+            }
+            mid.fiber = EvaluateCollapsedFiber(path, FiberDensity(), manifold, sun, mid, {}, nullptr, false).summary;
+          }
+          const auto va = values(a), vb = values(b), vm = values(mid);
+          for (int k = 0; k < (c.kind == PoseCurveKind::kCollapsed2D ? 3 : 2); ++k) {
+            const double floor = std::max(1e-12, peak[k] * 1e-6);
+            if (std::isfinite(va[k]) && std::isfinite(vb[k]) && std::isfinite(vm[k])) {
+              errors[pass] =
+                  std::max(errors[pass],
+                           std::fabs(std::log10(std::max(vm[k], floor)) -
+                                     0.5 * (std::log10(std::max(va[k], floor)) + std::log10(std::max(vb[k], floor)))));
+            }
+          }
+        }
+        for (const auto& e : c.events) {
+          EXPECT_GE(e.arclength, c.nodes.front().arclength);
+          EXPECT_LE(e.arclength, c.nodes.back().arclength);
+          const bool arc_event = std::any_of(c.segments.begin(), c.segments.end(), [&](const CurveSegment& s) {
+            return s.kind == CurveSegmentKind::kArc && e.arclength > c.nodes[s.start_idx].arclength &&
+                   e.arclength < c.nodes[s.end_idx].arclength;
+          });
+          if (arc_event && (e.kind == CurveEventKind::kTirOnset || e.kind == CurveEventKind::kCusp ||
+                            e.kind == CurveEventKind::kStationaryPoint)) {
+            EXPECT_TRUE(std::any_of(c.nodes.begin(), c.nodes.end(),
+                                    [&](const PoseCurveNode& n) { return so3::Distance(n.pose, e.pose) < 1e-5; }))
+                << "event=" << static_cast<int>(e.kind) << " s=" << e.arclength
+                << " budget=" << c.coverage.budget_truncated;
+          }
+        }
+      }
+    }
+    RecordProperty("errors_" + key, std::to_string(errors[0]) + "/" + std::to_string(errors[1]));
+    EXPECT_LE(errors[1], std::max(0.03, 0.8 * errors[0]));
+  };
+  for (const std::vector<int>& faces :
+       { std::vector<int>{ 3, 1, 5, 7 }, { 3, 5 }, { 3, 1, 6 }, { 1, 3, 2, 5, 1 }, { 3, 5, 1, 7 } }) {
+    check(faces);
   }
 }
 

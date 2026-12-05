@@ -726,6 +726,19 @@ CausticTraceResult Trace1DWithEvaluator(const PoseAxis& pax, int free_ax, int sl
   return result;
 }
 
+std::array<double, 3> OpticalRefinementQuantities(const PoseCurveNode& node, const FaceNormalTable& table,
+                                                  const int* slots, int slot_count, double n, const double sun[3],
+                                                  Corridor* corridor) {
+  const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+  double directions[3 * (kMaxFaceCount + 1)]{}, factors[kMaxFaceCount]{};
+  PathOutputs optics{};
+  optics.segment_directions = directions;
+  optics.interface_transmittances = factors;
+  EvaluatePath(table, slots, slot_count, n, incident, node.pose, &optics);
+  const double body_incident[3] = { -node.u[0], -node.u[1], -node.u[2] };
+  return { corridor ? corridor->Evaluate(body_incident, n).value : 0.0, optics.fresnel_transmission, node.sigma1 };
+}
+
 }  // namespace caustic_detail
 
 CausticTraceResult TraceFamily1D(const FaceNormalTable& table, const int* slots, int slot_count,
@@ -750,8 +763,37 @@ CausticTraceResult TraceFamily1D(const FaceNormalTable& table, const int* slots,
     return caustic_detail::Evaluate1DAtPose(table, slots, slot_count, refractive_index, sun_dir, param, ax, corridor,
                                             eval_corridor);
   };
-  return caustic_detail::Trace1DWithEvaluator(pax, ax, slot_count, caustic_detail::MarginLip(refractive_index), eval_fn,
-                                              corridor != nullptr, params, stop);
+  result = caustic_detail::Trace1DWithEvaluator(pax, ax, slot_count, caustic_detail::MarginLip(refractive_index),
+                                                eval_fn, corridor != nullptr, params, stop);
+  CurveRefinementCallbacks cb;
+  cb.midpoint = [&](const PoseCurveNode& left, const PoseCurveNode& right) -> std::optional<PoseCurveNode> {
+    if (caustic_detail::CheckStop(stop)) {
+      return std::nullopt;
+    }
+    const double t = left.param[ax] + 0.5 * caustic_detail::DeltaAxis(right.param[ax], left.param[ax], pax);
+    const auto e = eval_fn(t, false);
+    return e.valid ? std::optional<PoseCurveNode>(
+                         caustic_detail::NodeFromEval1D(e, 0.5 * (left.arclength + right.arclength))) :
+                     std::nullopt;
+  };
+  cb.event_node = [&](const CurveEvent& event) -> std::optional<PoseCurveNode> {
+    const auto e = eval_fn(event.param[ax], false);
+    return e.valid ? std::optional<PoseCurveNode>(caustic_detail::NodeFromEval1D(e, event.arclength)) : std::nullopt;
+  };
+  cb.quantities = [&](const PoseCurveNode& node) {
+    return caustic_detail::OpticalRefinementQuantities(node, table, slots, slot_count, refractive_index, sun_dir,
+                                                       corridor);
+  };
+  for (auto& curve : result.curves) {
+    if (!curve.coverage.budget_truncated && !caustic_detail::CheckStop(stop)) {
+      CurveRefinementParams refinement_params;
+      refinement_params.node_budget = params.refine_chords ? 160 : 0;
+      RefinePoseCurve(&curve, cb, refinement_params);
+    }
+  }
+  result.stop_requested = result.stop_requested || caustic_detail::CheckStop(stop);
+  result.coverage.budget_truncated = result.coverage.budget_truncated || result.stop_requested;
+  return result;
 }
 
 }  // namespace lumice::analytic

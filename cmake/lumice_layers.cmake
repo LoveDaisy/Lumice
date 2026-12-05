@@ -120,6 +120,8 @@ set(LUMICE_LAYER_analytic_FILES
   analytic/collapsed_rank1_continuation.cpp
   analytic/curve_profile.cpp
   analytic/curve_profile.hpp
+  analytic/curve_refinement.cpp
+  analytic/curve_refinement.hpp
   analytic/discovery.cpp
   analytic/discovery.hpp
   analytic/entry_measure.cpp
