@@ -52,6 +52,7 @@ Retained MC path discovery, literal-path Analyze v2, filtering and symmetry:
 
 - [Analyze interaction contract](gui/analyze-interaction-contract.md)
 - [Path Inspector](gui/path-inspector.md)
+- [Two-dimensional non-caustic bright ribbons](analytic/non-caustic-bright-ribbons.md)
 - [Raypath and ray-segment architecture](raypath/raypath-rayseg-architecture.md)
 - [Filter architecture](raypath/filter-architecture.md) ([中文](raypath/filter-architecture_zh.md))
 - [Raypath symmetry](raypath/raypath-symmetry.md) ([中文](raypath/raypath-symmetry.zh.md))
