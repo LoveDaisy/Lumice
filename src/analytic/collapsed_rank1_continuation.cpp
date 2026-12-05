@@ -567,12 +567,13 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   bool measuring = true;
   bool density_ok = density != nullptr;
   double peak_rho = 0;
+  bool finite_density = true;
   for (const auto& item : cache) {
-    out.summary.density_flags |= item.second.rho.flags;
-    density_ok = density_ok && item.second.rho.flags == 0 && std::isfinite(item.second.rho.value);
-    peak_rho = std::max(peak_rho, std::fabs(item.second.rho.value));
+    finite_density = finite_density && item.second.rho.flags == 0 && std::isfinite(item.second.rho.value);
+    if (std::isfinite(item.second.rho.value)) {
+      peak_rho = std::max(peak_rho, std::fabs(item.second.rho.value));
+    }
   }
-  // A negligible corner panel must not demand relative accuracy on its own tiny mass.
   // Divide a 1e-8 whole-fiber allowance across the initial mesh, below the 1e-6 error gate.
   const double panel_floor = 1e-8 * best * span / std::max<size_t>(1, knots.size());
   auto quadrature = [&](auto& self, double a, double b, int depth) -> void {
@@ -620,9 +621,9 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
       weighted += wf;
     }
   };
-  // Affine charts have unit fiber measure even when the corridor is closed.
-  // Negative overlap peaks have already been refined above, including subcell lobes.
-  const bool closed_affine = best <= 0 && (chart.affine || chart.pole);
+  // Negative overlap peaks have been refined. Keep irregular density cases on
+  // the original open Gaussian rules; a cusp at an endpoint has zero measure.
+  const bool closed_affine = best <= 0 && (chart.affine || chart.pole) && finite_density;
   if (closed_affine) {
     fiber_length = span;
   }
@@ -752,8 +753,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   // supplies the logical equivalence contracted for a completed fiber.
   out.summary.evaluations = static_cast<int>(cache.size());
   if (retain_samples) {
-    // Inspection samples describe the fiber, not the adaptive integrator's work.
-    // Keep the uniform lattice, discovered peaks, walls and the actual witness.
+    // Inspect the uniform grid, peaks, walls and witness, not the quadrature work mesh.
     knots.insert(knots.end(), edges.begin(), edges.end());
     knots.push_back(chosen);
     for (const auto& interval : out.intervals) {

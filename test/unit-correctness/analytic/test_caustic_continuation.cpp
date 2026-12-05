@@ -1098,6 +1098,11 @@ TEST(CausticContinuation, CollapsedBasalReflectionHasClosedFormPlateau) {
   const auto narrow = EvaluateCollapsedFiber(path, AxisPoseDensity(narrow_law), manifold, sun, base);
   EXPECT_FALSE(narrow.summary.budget_truncated);
   EXPECT_NEAR(narrow.summary.weighted_integral, 2.0 * kPi * weight, 2e-8);
+  narrow_law.roll_dist = { DistributionType::kZigzag, 0.0f, 30.0f };
+  const auto cusp = EvaluateCollapsedFiber(path, AxisPoseDensity(narrow_law), manifold, sun, base);
+  // Measure-zero density endpoints must not poison the open Gaussian integral.
+  EXPECT_EQ(cusp.summary.density_flags, 0u);
+  EXPECT_TRUE(std::isfinite(cusp.summary.weighted_integral));
   StopToken token;
   token.RequestCancel();
   DiscoveryStop stop;
