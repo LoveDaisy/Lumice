@@ -268,7 +268,7 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
   Activate();  // retain the old future; Poll drains it before starting the latest intent
 }
 void AnalyzeRuntime::SetInspectorOpen(bool open) {
-  inspector_open_ = open;
+  inspector_open_ = inspector_sky_requested_ = open;
   // Closing defers new sphere/density work unless another visible surface needs it.
   SetBandSumEnabled(band_sum_enabled_);
 }

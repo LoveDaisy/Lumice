@@ -149,7 +149,7 @@ class AnalyzeRuntime {
     bool band_complete, terrain_complete;
     std::string status;
   };
-  bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_open_ && display_.sky_map); }
+  bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map); }
   void SaveCache();
   void ResetPointDerivedSnapshot();
   void Activate();
@@ -173,7 +173,8 @@ class AnalyzeRuntime {
   std::vector<int> worker_faces_;
   std::uint64_t revision_ = 0, generation_ = 0, epoch_ = 0, worker_epoch_ = 0;
   bool opened_ = false, cancelled_ = false, ready_ = false;
-  bool inspector_open_ = true;  // Standalone hosts are Inspectors; workspace supplies its window state.
+  bool inspector_open_ = true;  // Standalone runtimes prefetch sphere data; workspace supplies its window state.
+  bool inspector_sky_requested_ = false;  // A display preference alone is not a visible raster consumer.
   bool band_sum_enabled_ = false, band_complete_ = false, terrain_complete_ = false;
   std::string status_ = "No path. Open a literal path to inspect it.";
 };

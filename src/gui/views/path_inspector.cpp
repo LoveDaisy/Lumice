@@ -169,6 +169,7 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
 }  // namespace
 
 void DrawPathInspector(AnalyzeRuntime& runtime, const InspectorSkyDraw& sky) {
+  runtime.SetInspectorOpen(true);
   runtime.Poll();
   InspectorEdits edits;
   const InspectorFrame frame{ runtime.Model(),   runtime.Input(),  runtime.Snapshot(),

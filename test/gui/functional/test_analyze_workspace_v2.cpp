@@ -802,6 +802,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(displacement > 1e-8);
       IM_CHECK(runtime.Snapshot().profiles.at(runtime.Model().Selection().arc->curve).spectral_events.empty());
       IM_CHECK(CaptureWorkspace(ctx, "spectral_tangent35_position_dispersion.png"));
+      ToggleCanvasLayer(ctx, "tir_markers");
+      IM_CHECK(!runtime.Display().tir_markers && runtime.Display().rgb_transmission);
     };
   }
   {

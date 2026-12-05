@@ -153,7 +153,8 @@ inline std::string InspectorStatusText(const InspectorFrame& frame, bool& warnin
       warning = true;
     }
   }
-  const bool density_pending = frame.display.sky_map && frame.busy && !frame.data.raster.map.View();
+  const bool density_pending =
+      frame.display.sky_map && frame.busy && frame.data.raster.error == LUMICE_OK && !frame.data.raster.map.View();
   return (density_pending ? "Path density (BandSum) pending | " : "") + frame.status +
          (notice.empty() ? "" : " | " + notice);
 }
