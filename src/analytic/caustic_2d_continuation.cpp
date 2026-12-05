@@ -1414,6 +1414,9 @@ void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const Discover
   };
   CurveRefinementParams params;
   params.node_budget = ctx.params.refine_chords ? 160 : 0;
+  // Use both half-branch step allowances plus their shared seed as the refinement ceiling.
+  // Existing cutoff nodes count toward it and are retained even if already above it.
+  params.max_nodes = 2 * static_cast<size_t>(ctx.params.max_steps_per_branch) + 1;
   RefinePoseCurve(curve, cb, params);
 }
 

@@ -836,8 +836,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
                                     return !e.valid || std::fabs(e.internal_disc[event.detail_index]) > tir_tolerance;
                                   }),
                    c.events.end());
-    if (!CheckStop(stop) &&
-        c.nodes.size() + c.events.size() + 64 < static_cast<size_t>(ctx.params.max_steps_per_branch)) {
+    if (!CheckStop(stop)) {
       auto node_at = [&](double t, double s) -> std::optional<PoseCurveNode> {
         if (CheckStop(stop)) {
           return std::nullopt;
@@ -870,6 +869,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
       };
       CurveRefinementParams refinement_params;
       refinement_params.node_budget = ctx.params.refine_chords ? 64 : 0;
+      refinement_params.max_nodes = static_cast<size_t>(trace_params.max_nodes_per_branch);
       RefinePoseCurve(&c, cb, refinement_params);
     }
     for (const auto& node : c.nodes) {
@@ -1561,8 +1561,7 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
     }
   }
   for (auto& curve : result.curves) {
-    if (!CheckStop(stop) &&
-        curve.nodes.size() + curve.events.size() + 160 < 2 * static_cast<size_t>(params.max_steps_per_branch)) {
+    if (!CheckStop(stop)) {
       caustic_detail::RefineCausticCurve(ctx, corridor, stop, &curve);
     }
   }

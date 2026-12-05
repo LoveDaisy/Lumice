@@ -3084,12 +3084,30 @@ TEST(CausticContinuation, HeapRefinementBalancesPeaksAndIgnoresInvisibleTails) {
   }
   cb.event_node = [&](const CurveEvent& e) { return node(e.arclength); };
   cb.distance = [](const PoseCurveNode& a, const PoseCurveNode& b) { return 2 * (b.param[0] - a.param[0]); };
+  const auto event_curve = curve;
   params.node_budget = 0;
   EXPECT_EQ(RefinePoseCurve(&curve, cb, params), 0);
   EXPECT_EQ(curve.nodes.size(), 5u);  // duplicate event skipped, independent of the adaptive budget
   EXPECT_EQ(curve.segments[0].end_idx, 4);
   EXPECT_DOUBLE_EQ(curve.nodes[1].arclength, 0.6);
   EXPECT_DOUBLE_EQ(curve.events[2].arclength, 1.2);
+  curve = event_curve;
+  params.max_nodes = 6;
+  params.node_budget = 160;
+  EXPECT_EQ(RefinePoseCurve(&curve, cb, params), 1);  // events take two slots before adaptive allocation
+  EXPECT_EQ(curve.nodes.size(), 6u);
+  EXPECT_DOUBLE_EQ(curve.nodes[1].arclength, 0.6);
+  EXPECT_DOUBLE_EQ(curve.events[2].arclength, 1.2);
+  curve = event_curve;
+  params.max_nodes = 4;
+  EXPECT_EQ(RefinePoseCurve(&curve, cb, params), 0);
+  EXPECT_EQ(curve.nodes.size(), 4u);
+  EXPECT_DOUBLE_EQ(curve.nodes[1].param[0], 0.3);  // one remaining slot goes to a resolved event
+  curve = event_curve;
+  params.max_nodes = curve.nodes.size();
+  EXPECT_EQ(RefinePoseCurve(&curve, cb, params), 0);
+  EXPECT_EQ(curve.nodes.size(), 3u);
+  EXPECT_EQ(curve.segments[0].end_idx, 2);
 }
 
 TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
@@ -3103,6 +3121,9 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
     PathIntrinsic path(FiberPrism(2), faces, 1.31);
     const auto& field = path.field();
     CausticContinuationParams p;
+    if (faces.size() == 3 || faces.size() == 5) {
+      p.max_steps_per_branch = 130;  // collapsed curves fit, but less than 64 spare slots remain
+    }
     if (faces.size() == 2) {
       p.initial_step = 0.2;
       p.max_step = 0.5;
@@ -3130,6 +3151,16 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
     }
     ASSERT_FALSE(fine.curves.empty());
     ASSERT_EQ(coarse.curves.size(), fine.curves.size());
+    if (family) {
+      EXPECT_FALSE(fine.coverage.budget_truncated);
+      RecordProperty("family_200_node_count", static_cast<int>(fine.curves.front().nodes.size()));
+    }
+    for (const auto& c : fine.curves) {
+      const size_t cap =
+          family ? static_cast<size_t>(p1.max_nodes_per_branch) :
+                   (c.kind == PoseCurveKind::kCaustic2D ? 2 : 1) * static_cast<size_t>(p.max_steps_per_branch) + 1;
+      EXPECT_LE(c.nodes.size(), cap);
+    }
     for (size_t i = 0; i < fine.curves.size(); ++i) {
       const auto& a = coarse.curves[i];
       const auto& b = fine.curves[i];

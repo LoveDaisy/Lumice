@@ -2,7 +2,9 @@
 #define LUMICE_ANALYTIC_CURVE_REFINEMENT_HPP_
 
 #include <array>
+#include <cstddef>
 #include <functional>
+#include <limits>
 #include <optional>
 
 #include "analytic/pose_curve.hpp"
@@ -13,11 +15,14 @@ struct CurveRefinementParams {
   double tolerance = 0.025;  // decades above the per-channel peak-relative floor
   double min_step = 1e-4;    // original continuation arclength, radians
   int node_budget = 160;     // adaptive nodes only; resolved events do not consume this budget
+  std::size_t max_nodes = std::numeric_limits<std::size_t>::max();  // total capacity; existing nodes are never removed
 };
 
 struct CurveRefinementCallbacks {
   // Return an on-manifold node with arclength strictly inside the original edge's coordinate interval.
   std::function<std::optional<PoseCurveNode>(const PoseCurveNode&, const PoseCurveNode&)> midpoint;
+  // Three nonnegative channels. Finite values are floored per channel; a nonfinite endpoint/midpoint
+  // skips that channel on the edge. An above/below-floor midpoint pocket gets at least 1 decade priority.
   std::function<std::array<double, 3>(const PoseCurveNode&)> quantities;
   std::function<std::optional<PoseCurveNode>(const CurveEvent&)> event_node;
   // Optional intrinsic distance for rebuilding arclength; otherwise retain the original coordinate.

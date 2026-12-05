@@ -9,7 +9,7 @@
 namespace lumice::analytic {
 
 int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const CurveRefinementParams& params) {
-  if (curve->nodes.size() < 2 ||
+  if (curve->nodes.size() >= params.max_nodes || curve->nodes.size() < 2 ||
       std::none_of(curve->segments.begin(), curve->segments.end(),
                    [](const CurveSegment& seg) { return seg.kind == CurveSegmentKind::kArc; })) {
     return 0;
@@ -45,6 +45,9 @@ int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const 
   };
   if (cb.event_node) {
     for (const auto& event : curve->events) {
+      if (nodes.size() >= params.max_nodes) {
+        break;
+      }
       if ((event.kind != CurveEventKind::kTirOnset && event.kind != CurveEventKind::kCusp &&
            event.kind != CurveEventKind::kStationaryPoint) ||
           !arc_at(event.arclength)) {
@@ -62,6 +65,8 @@ int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const 
       }
     }
   }
+  const int budget = static_cast<int>(
+      std::min(static_cast<std::size_t>(std::max(0, params.node_budget)), params.max_nodes - nodes.size()));
   using Iter = decltype(nodes)::iterator;
   struct Edge {
     Iter left;
@@ -110,19 +115,19 @@ int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const 
     }
     heap = std::priority_queue<Edge>(std::less<Edge>(), std::move(edges));
   };
-  if (params.node_budget > 0) {
+  if (budget > 0) {
     for (auto left = nodes.begin(), right = std::next(left); right != nodes.end(); left = right++) {
       probe(left, right);
     }
     rekey();  // all coarse midpoint peaks now contribute to the same ruler
   }
   int added = 0;
-  while (!heap.empty() && heap.top().error > params.tolerance && added < params.node_budget) {
+  while (!heap.empty() && heap.top().error > params.tolerance && added < budget) {
     const auto edge = heap.top();
     heap.pop();
     const auto mid = nodes.emplace(edge.mid.node.arclength, edge.mid).first;
     ++added;
-    if (added < params.node_budget) {
+    if (added < budget) {
       const auto old_peaks = peaks;
       probe(edge.left, mid);
       probe(mid, edge.right);
