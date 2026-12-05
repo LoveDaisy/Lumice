@@ -494,8 +494,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
           double f = angle;
           if (axis != chart.fiber_axis) {
             if (!chart.pole && !chart.affine) {
-              // Pull coordinate-density landmarks back through a curved fiber,
-              // rather than assuming only the displayed null coordinate varies.
+              // Pull density landmarks through the curved fiber, not just its displayed null coordinate.
               auto residual = [&](double fx) {
                 const auto& e = at(fx).eval;
                 return e.valid ? caustic_detail::DeltaAxis(e.param[axis], angle, axis_domain) :
@@ -789,15 +788,16 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     return scan.witness;
   };
   auto probe = [&](double t, bool need_witness) {
-    if (need_witness) {
-      const double saved = previous;
-      const auto e = evaluator(t, true);
-      previous = saved;
-      return e;
+    const auto found = evaluated.find(t);
+    if (found != evaluated.end() && found->second.fiber.available) {
+      return found->second;
     }
-    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, true);
-    unresolved = unresolved || chart.unresolved;
+    auto scan = ScanFiber(chart, t, previous, corridor, nullptr, stop, true, false, nullptr, !need_witness);
+    unresolved = unresolved || chart.unresolved || (need_witness && scan.summary.budget_truncated);
     scan.witness.valid = scan.witness.valid && scan.witness.margin.valid;
+    if (need_witness && !CheckStop(stop)) {
+      evaluated[t] = scan.witness;
+    }
     return scan.witness;
   };
   const caustic_detail::FunctionRef<Eval1D(double, bool)> refinement(probe);
@@ -806,7 +806,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
   // Optical/corridor events retain their own bisection.
   trace_params.scan_samples = std::max(16, 2 * ctx.params.seed_grid_n);
   auto out = Trace1DWithEvaluator(chart.domain, chart.base_axis, ctx.slot_count, MarginLip(ctx.refractive_index),
-                                  evaluator, corridor != nullptr, trace_params, stop, &refinement);
+                                  evaluator, corridor != nullptr, trace_params, stop, corridor ? &refinement : nullptr);
   out.generic_rank = 1;
   out.coverage.budget_truncated = out.coverage.budget_truncated || unresolved;
   out.coverage.unresolved_singularities += unresolved ? 1 : 0;
@@ -1055,8 +1055,7 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
       for (double section : sections) {
         fiber_coordinate = section;
         for (int k = 1; k < field.SlotCount() - 1 && !CheckStop(stop); ++k) {
-          // The generic solver requires finite endpoints. Isolate each reachable
-          // subinterval separately; NaN is not the negative side of a TIR crossing.
+          // Isolate finite-discriminant subintervals; NaN is unknown, never the negative side of a crossing.
           auto scan = [&](auto&& self, double lo, double hi, double dl, double dh, int depth) -> void {
             double dm;
             evaluate((lo + hi) / 2, k, &dm);
