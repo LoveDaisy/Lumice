@@ -3109,6 +3109,7 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
       p.max_turning_angle = 1;
     }
     Family1DParams p1;
+    p1.max_nodes_per_branch = 200;  // enough for the result, but not a full 160-node reservation
     auto trace = [&](bool refine) {
       p.refine_chords = p1.refine_chords = refine;
       return family ?
