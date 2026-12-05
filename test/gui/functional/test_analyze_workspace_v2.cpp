@@ -902,7 +902,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       }
       IM_CHECK(texture != 0 && uv_ok);
       bool target_ok = false;
-      g_frame_observer.before_swap = [&] {
+      std::vector<unsigned char> texture_pixels;
+      const auto read_target = [&] {
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture));
         GLint w = 0, h = 0;
         glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
@@ -919,7 +920,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         target_ok = w == std::lround(canvas.RectFull.GetWidth() * ImGui::GetIO().DisplayFramebufferScale.x) &&
                     h == std::lround(canvas.RectFull.GetHeight() * ImGui::GetIO().DisplayFramebufferScale.y) &&
                     density_pixels > 0 && glGetError() == GL_NO_ERROR;
+        texture_pixels = std::move(pixels);
       };
+      g_frame_observer.before_swap = read_target;
       ctx->Yield(2);
       g_frame_observer = {};
       IM_CHECK(target_ok);
@@ -939,6 +942,21 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->MouseWheelY(1);
       ctx->Yield(2);
       IM_CHECK(camera.fov < fov);
+      ctx->SetRef("//##AnalyzePanorama");
+      const auto main_canvas = ctx->ItemInfo("mc_picture").RectFull;
+      ctx->MouseMoveToPos(ImVec2(main_canvas.Max.x - gui::UiPx(12), main_canvas.GetCenter().y));
+      g_frame_observer.before_swap = read_target;
+      ctx->Yield(2);
+      const auto before_main_zoom = texture_pixels;
+      const auto main_fov = camera.fov;
+      ctx->MouseWheelY(1);
+      ctx->Yield(2);
+      g_frame_observer = {};
+      IM_CHECK(camera.fov == main_fov - 5);
+      IM_CHECK(gui::g_panorama_vp.params.view_proj.fov == camera.fov);
+      IM_CHECK(runtime.Display().sky_map && gui::g_state.analysis.inspector_open);
+      IM_CHECK(texture_pixels != before_main_zoom);
+      ctx->SetRef("//Path Inspector");
       camera.lens_type = gui::kLensTypeRectangular;
       ctx->Yield(2);
       const auto scale = ImGui::GetIO().DisplayFramebufferScale;
