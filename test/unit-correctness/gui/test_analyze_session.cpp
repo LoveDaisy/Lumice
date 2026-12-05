@@ -34,8 +34,9 @@ LUMICE_AnalyzeCrystal Shape() {
   std::fill_n(shape.face_distance, 6, 1.0);
   return shape;
 }
-Path MakePath(const std::vector<int>& faces = { 3, 5 }) {
-  const auto shape = Shape();
+Path MakePath(const std::vector<int>& faces = { 3, 5 }, double height = 1) {
+  auto shape = Shape();
+  shape.height = height;
   LUMICE_AnalyzePath* raw = nullptr;
   EXPECT_EQ(LUMICE_AnalyzePathCreate(&shape, faces.data(), static_cast<int>(faces.size()), kN, &raw), LUMICE_OK);
   return Path(raw);
@@ -223,10 +224,12 @@ TEST(AnalyzeSession, PendingFullDimensionalPointRequestIsConsumedWithoutInventin
 
 TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFactors) {
   namespace a = lumice::analytic;
-  const auto check = [&](bool open) {
+  const auto check = [&](int scene) {
+    const bool open = scene == 1, thin = scene == 2;
     const std::vector<int> faces = open ? std::vector<int>{ 3, 5, 6, 7 } : std::vector<int>{ 3, 5 };
     auto shape = Shape();
-    auto path = MakePath(faces);
+    shape.height = thin ? 1e-4 : 1;
+    auto path = MakePath(faces, shape.height);
     const double altitude = (open ? 15 : 20) * kPi / 180;
     const double sun[]{ std::cos(altitude), 0, std::sin(altitude) }, incident[]{ -sun[0], -sun[1], -sun[2] };
     a::CrystalShape native_shape;
@@ -247,6 +250,13 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
       for (double& x : seed.sky) {
         x = -x;
       }
+    } else if (thin) {
+      a::EulerPose(4.848203725280766, 1.9273553719561087, 5.3717404373687, seed.pose);
+      a::WorldToBody(seed.pose, sun, seed.u);
+      map.Direction(seed.pose, seed.sky);
+      for (double& x : seed.sky) {
+        x = -x;
+      }
     } else {
       seed = Witness(path, sun);
     }
@@ -255,11 +265,33 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
     options.sample_count = 32;
     LUMICE_AnalyzeResult* raw = nullptr;
     ASSERT_EQ(LUMICE_AnalyzeLinkFiber(path.get(), sun, &seed, &options, &raw), LUMICE_OK);
+    if (thin) {
+      LUMICE_AnalyzeFiberInfo info{};
+      ASSERT_EQ(LUMICE_AnalyzeGetFiberInfo(raw, &info), LUMICE_OK);
+      EXPECT_EQ(info.hot_seed_admitted, 1);
+      EXPECT_EQ(info.status, 0);
+      EXPECT_EQ(info.component_count, 1);
+      EXPECT_EQ(info.incomplete_count, 0);
+    }
     auto source = vm::TakeResult(raw);
     vm::CurveSet traces;
     traces.dimension = 3;
     ASSERT_EQ(vm::AppendTrace(source, faces, traces, true), LUMICE_OK);
     ASSERT_FALSE(traces.curves.empty());
+    if (thin) {
+      const auto& curve = traces.curves.front();
+      EXPECT_EQ(std::count_if(curve.events.begin(), curve.events.end(),
+                              [](const vm::CurveEvent& e) { return e.value.kind == LUMICE_ANALYZE_CORRIDOR_CUTOFF; }),
+                4);
+      for (const auto& event : curve.events) {
+        if (event.value.kind != LUMICE_ANALYZE_CORRIDOR_CUTOFF) {
+          continue;
+        }
+        EXPECT_TRUE(std::any_of(curve.nodes.begin(), curve.nodes.end(), [&](const LUMICE_AnalyzeNode& n) {
+          return n.arclength == event.value.arclength && std::equal(n.pose, n.pose + 9, event.value.pose);
+        }));
+      }
+    }
     auto density = MakeDensity();
     vm::PointPayload payload;
     ASSERT_EQ(vm::ProfilePointPayload(traces, shape, kN, density.get(), sun, payload), LUMICE_OK);
@@ -339,8 +371,9 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
         }
         a::ContinuationParams p;
         p.initial_tangent_sign = branch.fiber_branch->backward ? -1 : 1;
-        p.initial_step = p.maximum_step = resolution == 0 ? 0.002 : 0.001;
-        p.maximum_accepted_steps = 10000;
+        p.initial_step = p.maximum_step = (thin ? 5e-5 : 0.002) / (resolution + 1);
+        p.maximum_accepted_steps = thin ? 300000 : 10000;
+        p.maximum_evaluations = thin ? 3000000 : 100000;
         const auto dense = a::PoseCurveFromFiber(
             a::TraceFiber(map, a::MakeTargetChart(target), branch.nodes.front().pose, p), sun, seed.sky);
         EXPECT_EQ(dense.coverage.closed, !open);
@@ -363,9 +396,9 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
     ASSERT_TRUE(component.integral.has_value());
     const double reference = references[1];
     EXPECT_GT(reference, 0);
-    EXPECT_NEAR(references[0], reference, 0.001 * reference);
-    std::printf("integral open=%d mesh=%zu skipped=%d integral=%g reference=%g\n", open, component.samples.size(),
-                component.skipped_segments, *component.integral, reference);
+    EXPECT_NEAR(references[0], reference, (thin ? 0.003 : 0.001) * reference);
+    std::printf("integral scene=%d mesh=%zu skipped=%d integral=%.12g reference=%.12g coarse=%.12g\n", scene,
+                component.samples.size(), component.skipped_segments, *component.integral, reference, references[0]);
     // Three percent bounds the retained first-order rule, independently of its exact-sum check above.
     EXPECT_NEAR(*component.integral, reference, 0.03 * reference);
     source.reset();
@@ -373,8 +406,9 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
     EXPECT_TRUE(payload.traces.members[0].source);  // genuine retained result share
     EXPECT_NE(payload.text.find("normalized Haar/free-coordinate"), std::string::npos);
   };
-  check(false);
-  check(true);
+  check(0);
+  check(1);
+  check(2);
 }
 
 TEST(AnalyzeSession, BudgetIncompleteBranchesDoNotPretendToBeOrdinaryFactorCurves) {
