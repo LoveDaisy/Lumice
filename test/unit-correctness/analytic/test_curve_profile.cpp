@@ -237,6 +237,38 @@ TEST(CurveProfile, MirrorCollapseParryNonGaussianNarrowCorridorAndTirTruncation)
   EXPECT_TRUE(truncated.coverage.budget_truncated);
 }
 
+TEST(CurveProfile, PointImageFoldIsInapplicableAndCuspCurvatureIsNotInverted) {
+  for (const auto& faces : { std::vector<int>{ 3, 5, 1, 7 }, { 3, 1, 5, 7 } }) {
+    const Fixture f(faces, 2.0, 20.0, 1.31);
+    CausticContinuationParams params;
+    params.residual_tol = 1e-14;  // Separate constant-image segments from endpoint projection noise.
+    const auto trace =
+        TraceCausticLocus(f.normals, f.slots.data(), 4, 1.31, f.sun, PoseManifold::Column(), nullptr, params);
+    EXPECT_FALSE(trace.curves.empty());
+    for (const auto& curve : trace.curves) {
+      const auto profile = EvaluateCurveProfile(curve, f.path, ColumnDensity(), PoseManifold::Column(), f.sun);
+      for (const auto& node : profile.nodes) {
+        EXPECT_EQ(node.geometry.status, ProfileGeometryStatus::kNotApplicable);
+        EXPECT_TRUE(std::isnan(node.geometry.fold_concentration));
+        EXPECT_TRUE(std::isnan(node.geometry.lateral_beta));
+        EXPECT_TRUE(node.context_valid && node.main.valid);
+        EXPECT_TRUE(std::isfinite(node.rho.value));
+        EXPECT_TRUE(std::isfinite(node.main.area.value));
+        EXPECT_TRUE(std::isfinite(node.main.transmission));
+      }
+    }
+  }
+  const Fixture f;
+  PoseCurve cusp;
+  cusp.kind = PoseCurveKind::kCaustic2D;
+  cusp.nodes.push_back(f.Node(197.81628321, 13.831146705, 0));
+  cusp.segments.push_back({ 0, 0, CurveSegmentKind::kArc, true });
+  const auto geometry = EvaluateCurveProfile(cusp, f.path, Density(), PoseManifold::Lowitz(), f.sun).nodes[0].geometry;
+  EXPECT_EQ(geometry.status, ProfileGeometryStatus::kDegenerate);
+  EXPECT_LE(std::abs(geometry.lateral_beta), 1e-9 * std::max(1.0, geometry.sigma1));
+  EXPECT_TRUE(std::isnan(geometry.fold_concentration));
+}
+
 TEST(CurveProfile, DirectJet2FoldCoefficientAndSameSeedCausticDispersion) {
   const Fixture f;
   const auto manifold = PoseManifold::Column();

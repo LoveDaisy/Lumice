@@ -70,6 +70,13 @@ TEST(InspectorPlot, NativeFactorsCollapsedMeansAndSpectralZeroLimits) {
   EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, data, 0, false).log_values[4]));
   p.log_rho.value = std::log(3.0);
   EXPECT_NEAR(vm::InspectorSample(curve, data, 0, false).log_values[4], std::log10(1.2), 1e-12);
+  curve.kind = LUMICE_ANALYZE_CAUSTIC_2D;
+  curve.segments.push_back({ 0, 0, 1, 1 });
+  p.geometry.status = 0;
+  sample = vm::InspectorSample(curve, data, 0, false);
+  EXPECT_TRUE(std::isnan(sample.log_values[3]));
+  EXPECT_NEAR(sample.log_values[4], std::log10(0.3), 1e-12);  // rho*A*T, no fictitious Fold.
+  curve.segments.clear();
   curve.kind = LUMICE_ANALYZE_COLLAPSED_2D;
   auto& c = data.nodes[0].collapsed.emplace();
   c.available = 1;
@@ -432,6 +439,27 @@ TEST(AnalyzeViewModel, AssemblyPreservesPointImagesEventsAndCoverageWithoutInven
   for (int kind = 0; kind < 4; ++kind) {
     check_kind(kind);
   }
+  auto point = vm::AssembleCurve(source, 0, 0);
+  point.kind = LUMICE_ANALYZE_CAUSTIC_2D;
+  const auto set_sky = [&](double az) {
+    point.nodes.front().sky[0] = std::cos(20 * kPi / 180) * std::cos(az * kPi / 180);
+    point.nodes.front().sky[1] = std::cos(20 * kPi / 180) * std::sin(az * kPi / 180);
+    point.nodes.front().sky[2] = std::sin(20 * kPi / 180);
+  };
+  set_sky(180);
+  EXPECT_EQ(vm::InspectorCurveLabel(point, 3), "Point singularity (+20.0\xC2\xB0, 180.0\xC2\xB0)");
+  auto arc = point;
+  arc.segments.front().kind = 0;
+  const auto order = vm::InspectorCurveOrder({ point, arc, arc });
+  EXPECT_EQ(order, (std::vector<int>{ 1, 2, 0 }));
+  EXPECT_EQ(vm::InspectorCurveLabel(arc, 1), "Caustic arc #1");
+  EXPECT_EQ(vm::InspectorCurveLabel(arc, 2), "Caustic arc #2");
+  point.kind = LUMICE_ANALYZE_FAMILY_1D;
+  set_sky(120);
+  EXPECT_EQ(vm::InspectorCurveLabel(point, 1), "Point halo (+20.0\xC2\xB0, 120.0\xC2\xB0)");
+  point.nodes.front().pose[0] = -1;
+  point.nodes.back().pose[0] = 1;
+  EXPECT_EQ(vm::InspectorNearestPose(point, point.nodes.back()), 1);
 }
 
 TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsSkyDistinctLiteralCurveIdentity) {

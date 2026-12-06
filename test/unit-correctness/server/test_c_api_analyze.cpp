@@ -421,6 +421,88 @@ TEST(AnalyzeCapi, FiberHotSeedBudgetPreservesIncompleteBranches) {
   EXPECT_EQ(summary.coverage.unresolved_singularities, unresolved);
   EXPECT_EQ(summary.coverage.failed_seeds, failed_seeds);
 }
+TEST(AnalyzeCapi, OpenColumnFiberStitchesBothOpticalBoundariesAcrossHotSeed) {
+  auto path = MakePath({ 1, 3, 2 }, kN, 2);
+  const auto sun = Sun();
+  const double altitude = -4.2 * kPi / 180, azimuth = -35.9 * kPi / 180;
+  const double sky[]{ std::cos(altitude) * std::cos(azimuth), std::cos(altitude) * std::sin(azimuth),
+                      std::sin(altitude) };
+  // Parallel basal refractions cancel: face 3 (body +x) reflects sun to sky.
+  double x[3], z[3], pose[9];
+  for (int k = 0; k < 3; ++k) {
+    x[k] = sky[k] - sun[k];
+    z[k] = sky[k] + sun[k];
+  }
+  const double nx = std::hypot(x[0], x[1], x[2]), nz = std::hypot(z[0], z[1], z[2]);
+  for (int k = 0; k < 3; ++k) {
+    x[k] /= nx;
+    z[k] /= nz;
+  }
+  const double y[]{ z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0] };
+  for (int k = 0; k < 3; ++k) {
+    pose[3 * k] = x[k];
+    pose[3 * k + 1] = y[k];
+    pose[3 * k + 2] = z[k];
+  }
+  const auto seed = FiberSeed(path.get(), pose, sun.data());
+  for (int k = 0; k < 3; ++k) {
+    EXPECT_NEAR(seed.sky[k], sky[k], 1e-12);
+  }
+  LUMICE_AnalyzeFiberOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeFiberDefaults(&options), LUMICE_OK);
+  options.sample_count = 2;
+  LUMICE_AnalyzeResult* raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeLinkFiber(path.get(), sun.data(), &seed, &options, &raw), LUMICE_OK);
+  Result result(raw);
+  LUMICE_AnalyzeFiberInfo info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetFiberInfo(raw, &info), LUMICE_OK);
+  EXPECT_EQ(info.hot_seed_admitted, 1);
+  EXPECT_EQ(info.component_count, 1);
+  EXPECT_EQ(info.incomplete_count, 0);
+  EXPECT_EQ(info.arc_stitched, 1);
+  LUMICE_AnalyzeTraceInfo trace{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(raw, &trace), LUMICE_OK);
+  ASSERT_EQ(trace.curve_count, 1);
+  LUMICE_AnalyzeFiberBranch branch{};
+  ASSERT_EQ(LUMICE_AnalyzeGetFiberBranch(raw, 0, &branch), LUMICE_OK);
+  EXPECT_EQ(branch.incomplete, 0);
+  EXPECT_EQ(branch.component_index, info.hot_component);
+  EXPECT_EQ(branch.backward, 0);
+  LUMICE_AnalyzeCurve curve{};
+  ASSERT_EQ(LUMICE_AnalyzeGetCurve(raw, 0, &curve), LUMICE_OK);
+  ASSERT_GT(curve.node_count, 2);
+  EXPECT_EQ(curve.kind, LUMICE_ANALYZE_SKY_FIBER);
+  EXPECT_DOUBLE_EQ(curve.nodes[0].arclength, 0);
+  EXPECT_EQ(curve.coverage.closed, 0);
+  int seeds = 0;
+  for (int i = 0; i < curve.node_count; ++i) {
+    const auto& node = curve.nodes[i];
+    if (std::equal(seed.pose, seed.pose + 9, node.pose)) {
+      ++seeds;
+      EXPECT_GT(i, 0);
+      EXPECT_LT(i, curve.node_count - 1);
+    }
+    LUMICE_AnalyzeFieldSample optical{};
+    EXPECT_EQ(LUMICE_AnalyzePathEvaluateU(path.get(), node.u, &optical, nullptr), LUMICE_OK);
+    EXPECT_EQ(optical.v_p, 1);
+    if (i > 0) {
+      EXPECT_GT(node.arclength, curve.nodes[i - 1].arclength);
+      EXPECT_NEAR(node.arclength - curve.nodes[i - 1].arclength,
+                  lumice::analytic::so3::Distance(curve.nodes[i - 1].pose, node.pose), 1e-13);
+    }
+  }
+  EXPECT_EQ(seeds, 1);
+  for (const int endpoint : { 0, curve.node_count - 1 }) {
+    const auto& node = curve.nodes[endpoint];
+    EXPECT_EQ(std::count_if(curve.events, curve.events + curve.event_count,
+                            [&](const LUMICE_AnalyzeEvent& e) {
+                              return e.kind == LUMICE_ANALYZE_OPTICAL_BOUNDARY && e.arclength == node.arclength &&
+                                     std::equal(e.pose, e.pose + 9, node.pose);
+                            }),
+              1);
+  }
+}
+
 TEST(AnalyzeCapi, SpectralSkyFiberCoordinatesRoundTrip) {
   auto path = MakePath({ 3, 5, 7, 4 }, kN, 0.2), blue = MakePath({ 3, 5, 7, 4 }, 1.317, 0.2);
   auto red = MakePath({ 3, 5, 7, 4 }, 1.306, 0.2);

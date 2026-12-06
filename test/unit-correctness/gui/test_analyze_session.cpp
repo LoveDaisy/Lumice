@@ -227,11 +227,11 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
   namespace a = lumice::analytic;
   const auto check = [&](int scene) {
     const bool open = scene == 1, thin = scene == 2;
-    const std::vector<int> faces = open ? std::vector<int>{ 3, 5, 6, 7 } : std::vector<int>{ 3, 5 };
+    const std::vector<int> faces = open ? std::vector<int>{ 1, 3, 2 } : std::vector<int>{ 3, 5 };
     auto shape = Shape();
-    shape.height = thin ? 1e-4 : 1;
+    shape.height = thin ? 1e-4 : open ? 2 : 1;
     auto path = MakePath(faces, shape.height);
-    const double altitude = (open ? 15 : 20) * kPi / 180;
+    const double altitude = 20 * kPi / 180;
     const double sun[]{ std::cos(altitude), 0, std::sin(altitude) }, incident[]{ -sun[0], -sun[1], -sun[2] };
     a::CrystalShape native_shape;
     native_shape.height = shape.height;
@@ -241,16 +241,25 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
     const a::IcePathMap map(field.table(), field.slots(), field.SlotCount(), kN, incident);
     LUMICE_AnalyzeNode seed{};
     if (open) {
-      // Fixed admissible open-arc witness also pinned by the cross-platform trace parity fixture.
-      const double pose[]{ 0.9739245884679638,  -0.15831553091898734, 0.16250258043288573,
-                           -0.1957670169785059, -0.22445280180182878, 0.9546183608262762,
-                           -0.1146567531410371, -0.9615389396343489,  -0.24959306185470612 };
-      std::copy_n(pose, 9, seed.pose);
-      a::WorldToBody(seed.pose, sun, seed.u);
-      map.Direction(seed.pose, seed.sky);
-      for (double& x : seed.sky) {
-        x = -x;
+      // Parallel basal refractions cancel: the side reflection fixes x along sky-sun.
+      a::AltAzDegToSky(-4.2, -35.9, seed.sky);
+      double x[3], y[3], z[3];
+      for (int i = 0; i < 3; ++i) {
+        x[i] = seed.sky[i] - sun[i];
+        z[i] = seed.sky[i] + sun[i];
       }
+      const double nx = a::so3::Norm3(x), nz = a::so3::Norm3(z);
+      for (int i = 0; i < 3; ++i) {
+        x[i] /= nx;
+        z[i] /= nz;
+      }
+      a::so3::Cross3(z, x, y);
+      for (int i = 0; i < 3; ++i) {
+        seed.pose[3 * i] = x[i];
+        seed.pose[3 * i + 1] = y[i];
+        seed.pose[3 * i + 2] = z[i];
+      }
+      a::WorldToBody(seed.pose, sun, seed.u);
     } else if (thin) {
       a::EulerPose(4.848203725280766, 1.9273553719561087, 5.3717404373687, seed.pose);
       a::WorldToBody(seed.pose, sun, seed.u);
@@ -343,7 +352,14 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
       }
     }
     ASSERT_EQ(poses.size(), component.samples.size());
-    EXPECT_TRUE(std::equal(seed.pose, seed.pose + 9, poses[component.seed_index].pose));
+    const int seed_index = vm::InspectorNearestPose(traces.curves.front(), seed);
+    EXPECT_GE(seed_index, 0);
+    EXPECT_TRUE(std::equal(seed.pose, seed.pose + 9, poses[seed_index].pose));
+    if (open) {
+      EXPECT_EQ(traces.curves.size(), 1u);
+      EXPECT_GT(seed_index, 0);
+      EXPECT_LT(seed_index, static_cast<int>(poses.size()) - 1);
+    }
     for (const auto& node : poses) {
       double direction[3];
       map.Direction(node.pose, direction);
@@ -366,17 +382,14 @@ TEST(AnalyzeSession, RealFiberProfileUsesOriginalSo3CoordinatesAndLeftEndpointFa
     for (int resolution = 0; resolution < 2; ++resolution) {
       double& reference = references[resolution];
       const double target[]{ -seed.sky[0], -seed.sky[1], -seed.sky[2] };
-      for (const auto& branch : traces.curves) {
-        if (branch.fiber_branch->incomplete || branch.fiber_branch->component_index != component.component_index) {
-          continue;
-        }
+      for (int direction = 0; direction < (open ? 2 : 1); ++direction) {
         a::ContinuationParams p;
-        p.initial_tangent_sign = branch.fiber_branch->backward ? -1 : 1;
+        p.initial_tangent_sign = direction ? -1 : 1;
         p.initial_step = p.maximum_step = (thin ? 5e-5 : 0.002) / (resolution + 1);
         p.maximum_accepted_steps = thin ? 300000 : 10000;
         p.maximum_evaluations = thin ? 3000000 : 100000;
-        const auto dense = a::PoseCurveFromFiber(
-            a::TraceFiber(map, a::MakeTargetChart(target), branch.nodes.front().pose, p), sun, seed.sky);
+        const auto dense =
+            a::PoseCurveFromFiber(a::TraceFiber(map, a::MakeTargetChart(target), seed.pose, p), sun, seed.sky);
         EXPECT_EQ(dense.coverage.closed, !open);
         EXPECT_FALSE(dense.coverage.budget_truncated);
         double previous = 0;

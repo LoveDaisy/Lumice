@@ -17,6 +17,12 @@ using Density = std::unique_ptr<LUMICE_AnalyzeDensity, Release<LUMICE_AnalyzeDen
 
 // Incomplete Fiber branches are diagnostics, not ordinary selectable components.
 bool InspectorCurveSelectable(const Curve& curve);
+bool InspectorPointImage(const Curve& curve);
+// Native indices, stable within semantic groups; genuine arcs precede point images.
+std::vector<int> InspectorCurveOrder(const std::vector<Curve>& curves);
+std::string InspectorCurveLabel(const Curve& curve, int ordinal);
+// Nearest native pose, not sky position (every pose on a fiber shares its sky).
+int InspectorNearestPose(const Curve& curve, const LUMICE_AnalyzeNode& seed);
 struct FiberFocus {
   std::optional<NodeSelection> selection;            // Native curve/node in PointPayload::traces.
   std::vector<std::optional<double>> contributions;  // Per-member multiplicity-weighted integrals.

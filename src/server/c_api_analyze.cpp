@@ -1326,8 +1326,48 @@ LUMICE_ErrorCode LUMICE_AnalyzeLinkFiberControlled(const LUMICE_AnalyzePath* pat
                  static_cast<int>(d.reach_status) };
     r->trace.stop_requested = link.stop_requested;
     r->trace.coverage.budget_truncated = link.stop_requested;
-    auto append = [&](const a::TraceResult& trace, int incomplete, int component, int backward, int cause) {
-      r->trace.curves.push_back(a::PoseCurveFromFiber(trace, sun, seed->sky));
+    auto append = [&](const a::TraceResult& trace, int incomplete, int component, int backward, int cause,
+                      const a::TraceResult* reverse = nullptr) {
+      auto curve = a::PoseCurveFromFiber(trace, sun, seed->sky);
+      if (reverse && reverse->PoseCount() > 0) {
+        auto back = a::PoseCurveFromFiber(*reverse, sun, seed->sky);
+        std::reverse(back.nodes.begin(), back.nodes.end());
+        back.nodes.pop_back();  // keep the shared seed only in the forward half
+        for (auto& node : back.nodes) {
+          node.arclength = -node.arclength;
+          for (double& tangent : node.tangent) {
+            tangent = -tangent;
+          }
+        }
+        back.nodes.insert(back.nodes.end(), curve.nodes.begin(), curve.nodes.end());
+        curve.nodes = std::move(back.nodes);
+        for (auto event : back.events) {
+          event.arclength = -event.arclength;
+          curve.events.push_back(event);
+        }
+        std::vector<double> coordinates;
+        double arclength = 0;
+        for (size_t j = 0; j < curve.nodes.size(); ++j) {
+          auto& node = curve.nodes[j];
+          coordinates.push_back(node.arclength);
+          if (j > 0) {
+            arclength += a::so3::Distance(curve.nodes[j - 1].pose, node.pose);
+          }
+          node.arclength = arclength;
+        }
+        // The fiber adapter emits events on exact nodes; preserve that double linkage before refinement.
+        for (auto& event : curve.events) {
+          const auto index =
+              std::lower_bound(coordinates.begin(), coordinates.end(), event.arclength) - coordinates.begin();
+          event.arclength = curve.nodes[index].arclength;
+        }
+        curve.segments = { { 0, Count(curve.nodes.size()) - 1, a::CurveSegmentKind::kPointImage, true } };
+        curve.coverage.closed = curve.coverage.closed || back.coverage.closed;
+        curve.coverage.budget_truncated = curve.coverage.budget_truncated || back.coverage.budget_truncated;
+        curve.coverage.unresolved_singularities += back.coverage.unresolved_singularities;
+        curve.coverage.failed_seeds += back.coverage.failed_seeds;
+      }
+      r->trace.curves.push_back(std::move(curve));
       if (!incomplete) {
         a::CurveRefinementParams refinement;
         refinement.tolerance = 0.001;  // the presenter integrates this mesh with a left-endpoint rule
@@ -1343,10 +1383,7 @@ LUMICE_ErrorCode LUMICE_AnalyzeLinkFiberControlled(const LUMICE_AnalyzePath* pat
           { incomplete, component, backward, static_cast<int>(trace.status), static_cast<int>(trace.reason), cause });
     };
     for (size_t i = 0; i < d.components.size(); ++i) {
-      append(d.components[i].forward, 0, Count(i), 0, -1);
-      if (d.components[i].backward.PoseCount() > 0) {
-        append(d.components[i].backward, 0, Count(i), 1, -1);
-      }
+      append(d.components[i].forward, 0, Count(i), 0, -1, &d.components[i].backward);
     }
     for (size_t i = 0; i < d.incomplete.size(); ++i) {
       append(d.incomplete[i].forward, 1, Count(i), 0, static_cast<int>(d.incomplete[i].cause));
