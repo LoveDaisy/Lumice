@@ -332,6 +332,18 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceFamily1DControlled(const LUMICE_A
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocusControlled(
     const LUMICE_AnalyzePath* path, const double sun[3], const LUMICE_AnalyzeManifold* manifold,
     const LUMICE_AnalyzeCausticOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
+// Mirrors a native trace using an improper body carrier G from FindRaypathSkyMirrors.
+// R'=S_sun*R*G^T, u'=G*u, sky'=S_sun*sky; S_sun fixes sun and world z.
+// Checks all node/event poses against the supplied manifold and the exact Euler chart.
+// Unsupported carriers or out-of-domain poses return OK with compatible=0 and *out=NULL;
+// malformed matrices, sun or manifold return INVALID_VALUE. All pointers are required.
+// Success sets compatible=1 and returns an independently owned trace, usable by all native
+// curve/profile/spectrum/collapsed queries. Source may be destroyed immediately afterwards.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeMirrorResult(const LUMICE_AnalyzeResult* source,
+                                                       const LUMICE_AnalyzeManifold* manifold, const double sun[3],
+                                                       const double mirror_matrix[9], int* out_compatible,
+                                                       LUMICE_AnalyzeResult** out);
+
 // Trace and fiber results share this getter. For fibers generic_rank=-1 (not measured),
 // seed_grid_n=0 (no Euler grid), stop_requested mirrors FiberInfo, closed/budget flags
 // are ORs across all published curves (stop also truncates), and counts are summed.

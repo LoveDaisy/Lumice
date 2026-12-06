@@ -887,10 +887,26 @@ TEST(CurveProfile, SpectralCollapsedRootsSurviveWitnessDomainExit) {
       EXPECT_NEAR(event.node.arclength, 0.1, 2e-12);
       EXPECT_NEAR(event.node.param[0], kRoot, 2e-12);
       EXPECT_EQ(event.attribution, SpectralTirAttribution::kSharedFiber);
+      EXPECT_TRUE(red.EvaluateU(event.node.u).v_p);
+      const double body[3] = { -event.node.u[0], -event.node.u[1], -event.node.u[2] };
+      EXPECT_GT(red.corridor().Evaluate(body, 1.307).value, 0);
       const double sc = f.sun[0] * event.node.pose[2] + f.sun[2] * event.node.pose[8];
       EXPECT_NEAR(1 - 1.307 * 1.307 + sc * sc, 0, 2e-12);
     }
   }
+  // The same optical critical fiber is not an event when finite geometry closes every corridor.
+  Fixture thin({ 3, 1, 6 }, 0.01, 20, 1.31);
+  const PathIntrinsic thin_red(thin.shape, { 3, 1, 6 }, 1.307);
+  PoseCurve closed;
+  closed.kind = PoseCurveKind::kCollapsed2D;
+  closed.nodes = { thin.Node((kRoot - 0.1) / kRad, 90, 0), thin.Node((kRoot + 0.1) / kRad, 90, 0) };
+  closed.nodes.back().arclength = 0.2;
+  for (int roll = 0; roll < 360; roll += 3) {
+    const auto node = thin.Node(kRoot / kRad, 90, roll);
+    const double body[3] = { -node.u[0], -node.u[1], -node.u[2] };
+    EXPECT_EQ(thin_red.corridor().Evaluate(body, 1.307).value, 0);
+  }
+  EXPECT_TRUE(ScanCurveTir(closed, thin.path, manifold, thin.sun, { &thin_red }).events.empty());
 }
 
 TEST(CurveProfile, SpectralColumnCriticalEventsAndFiniteCorridorIntegrals) {
@@ -962,6 +978,16 @@ TEST(CurveProfile, CollapsedSpectralOpenArcHasNoQuadratureRefusals) {
   for (const auto* path : { &f.path, &red, &blue }) {
     const auto trace = TraceCausticLocus(f.normals, f.slots.data(), 5, path->field().RefractiveIndex(), f.sun, manifold,
                                          &path->corridor());
+    if (path == &f.path) {
+      for (const auto& curve : trace.curves) {
+        const auto events = ScanCurveTir(curve, f.path, manifold, f.sun, { &red, &blue });
+        EXPECT_FALSE(events.stop_requested);
+        for (const auto& event : events.events) {
+          EXPECT_EQ(event.attribution, SpectralTirAttribution::kSharedFiber);
+          EXPECT_EQ(event.internal_step_index, 2);  // only the basal reflection is roll-invariant
+        }
+      }
+    }
     curves.insert(curves.end(), trace.curves.begin(), trace.curves.end());
   }
   const auto traced = std::chrono::steady_clock::now();

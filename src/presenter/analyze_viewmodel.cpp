@@ -458,8 +458,23 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
     return error;
   }
   next.point_query_required = next.dimension == 3;
-  // Dim=0 is a pose, not a 1D curve. Caller can EvaluateU/ExpandNode that pose.
+  std::vector<int> words;
   for (const auto& member : members) {
+    words.insert(words.end(), member.faces.begin(), member.faces.end());
+  }
+  std::vector<int> mirror_sources(members.size());
+  std::vector<double> mirror_matrices(9 * members.size());
+  if (!members.empty()) {
+    error =
+        LUMICE_FindRaypathSkyMirrors(&ensemble, words.data(), static_cast<int>(faces.size()),
+                                     static_cast<int>(members.size()), mirror_sources.data(), mirror_matrices.data());
+    if (error != LUMICE_OK) {
+      return error;
+    }
+  }
+  // Dim=0 is a pose, not a 1D curve. Caller can EvaluateU/ExpandNode that pose.
+  for (size_t index = 0; index < members.size(); ++index) {
+    const auto& member = members[index];
     const auto& word = member.faces;
     LUMICE_AnalyzePath* raw_path = nullptr;
     error = LUMICE_AnalyzePathCreate(&shape, word.data(), static_cast<int>(word.size()), refractive_index, &raw_path);
@@ -472,10 +487,20 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
       continue;
     }
     LUMICE_AnalyzeResult* raw_trace = nullptr;
-    error =
-        next.dimension == 1 ?
-            LUMICE_AnalyzeTraceFamily1DControlled(path.get(), sun, &manifold, family_options, control, &raw_trace) :
-            LUMICE_AnalyzeTraceCausticLocusControlled(path.get(), sun, &manifold, caustic_options, control, &raw_trace);
+    int compatible = 0;
+    if (mirror_sources[index] >= 0) {
+      error = LUMICE_AnalyzeMirrorResult(next.members[static_cast<size_t>(mirror_sources[index])].source.get(),
+                                         &manifold, sun, mirror_matrices.data() + 9 * index, &compatible, &raw_trace);
+      if (error != LUMICE_OK) {
+        return error;
+      }
+    }
+    if (!compatible) {
+      error = next.dimension == 1 ? LUMICE_AnalyzeTraceFamily1DControlled(path.get(), sun, &manifold, family_options,
+                                                                          control, &raw_trace) :
+                                    LUMICE_AnalyzeTraceCausticLocusControlled(path.get(), sun, &manifold,
+                                                                              caustic_options, control, &raw_trace);
+    }
     const auto trace = TakeResult(raw_trace);
     if (error != LUMICE_OK) {
       return error;

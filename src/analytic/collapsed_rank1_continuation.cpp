@@ -257,6 +257,63 @@ struct FiberChart {
   }
 };
 
+bool TirDiagnostics(const Context2D& ctx, const double pose[9], double* disc, double sky[3]) {
+  std::fill_n(disc, kMaxFaceCount, std::numeric_limits<double>::quiet_NaN());
+  if (!ValidateRotation(pose)) {
+    return false;
+  }
+  const double incident[3] = { -ctx.sun_dir[0], -ctx.sun_dir[1], -ctx.sun_dir[2] };
+  ChainInterfaceDiagnostics<double> diag;
+  double outgoing[3];
+  const bool valid = TracePathChain(ctx.table, ctx.slots, ctx.slot_count, ctx.refractive_index, incident, pose,
+                                    outgoing, nullptr, nullptr, &diag);
+  for (int k = 1; k < diag.reached && k < ctx.slot_count - 1; ++k) {
+    if (diag.incidence[k] > 0) {
+      disc[k] = diag.discriminant[k];
+    }
+  }
+  if (valid && sky) {
+    for (int k = 0; k < 3; ++k) {
+      sky[k] = -outgoing[k];
+    }
+  }
+  return valid;
+}
+
+// A slice crossing is a base event only if its discriminant vanishes along the reachable fiber.
+// Test reached steps even when the exit is invalid; require a valid, open witness separately.
+bool SharedFiberTir(const FiberChart& chart, double t, int step, double tolerance, Corridor* corridor,
+                    const Context2D& optics, Eval1D* witness = nullptr) {
+  if (!chart.regular || chart.unresolved) {
+    return false;
+  }
+  const auto bounds = chart.Bounds(t);
+  if (!(bounds[1] > bounds[0])) {
+    return false;
+  }
+  int reached = 0;
+  bool open = false;
+  for (int j = 0; j <= 128 && !CheckStop(chart.stop); ++j) {
+    auto e = chart.At(t, bounds[0] + (bounds[1] - bounds[0]) * j / 128, nullptr, false);
+    double disc[kMaxFaceCount];
+    const bool valid = TirDiagnostics(optics, e.pose, disc, e.sky);
+    if (std::isfinite(disc[step])) {
+      ++reached;
+      if (std::abs(disc[step]) > tolerance) {
+        return false;
+      }
+    }
+    const double body[3] = { -e.u[0], -e.u[1], -e.u[2] };
+    if (!open && valid && (!corridor || corridor->Evaluate(body, optics.refractive_index).value > 0)) {
+      open = true;
+      if (witness) {
+        *witness = e;
+      }
+    }
+  }
+  return reached > 1 && open && !chart.unresolved && !CheckStop(chart.stop);
+}
+
 struct FiberValue {
   double f = 0;
   Eval1D eval;
@@ -876,7 +933,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
   out.coverage.unresolved_singularities += unresolved ? 1 : 0;
   for (auto& c : out.curves) {
     c.kind = PoseCurveKind::kCollapsed2D;
-    // Reject witness-lobe handoff jumps: a TIR event must reach its crystal's actual critical surface.
+    // The witness roll is not canonical: only fiber-shared critical surfaces are base events.
     const double tir_tolerance =
         MarginLip(ctx.refractive_index) * (chart.domain.Span() * std::ldexp(1.0, -ctx.params.bisection_iters) +
                                            std::sqrt(std::numeric_limits<double>::epsilon()));
@@ -890,7 +947,9 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
                                     const auto e = Evaluate1DAlongTangent(ctx.table, ctx.slots, ctx.slot_count,
                                                                           ctx.refractive_index, ctx.sun_dir,
                                                                           event.param, tangent, nullptr, false, false);
-                                    return !e.valid || std::fabs(e.internal_disc[event.detail_index]) > tir_tolerance;
+                                    return !e.valid || std::fabs(e.internal_disc[event.detail_index]) > tir_tolerance ||
+                                           !SharedFiberTir(chart, chart.Base(event.param), event.detail_index,
+                                                           tir_tolerance, corridor, ctx);
                                   }),
                    c.events.end());
     if (!CheckStop(stop)) {
@@ -1022,23 +1081,6 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
   const Context2D ctx{ field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), sun, manifold, axes[0],
                        axes[1],       params };
   const double incident[3] = { -sun[0], -sun[1], -sun[2] };
-  auto diagnostics = [&](const PathIntrinsic& spectral, const PoseCurveNode& node, double* disc) {
-    std::fill_n(disc, kMaxFaceCount, std::numeric_limits<double>::quiet_NaN());
-    if (CheckStop(stop) || !ValidateRotation(node.pose)) {
-      return false;
-    }
-    ChainInterfaceDiagnostics<double> diag;
-    double outgoing[3];
-    const auto& f = spectral.field();
-    const bool valid = TracePathChain(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), incident, node.pose,
-                                      outgoing, nullptr, nullptr, &diag);
-    for (int k = 1; k < diag.reached && k < f.SlotCount() - 1; ++k) {
-      if (diag.incidence[k] > 0) {
-        disc[k] = diag.discriminant[k];
-      }
-    }
-    return valid;
-  };
   for (size_t i = 1; i < curve.nodes.size() && !CheckStop(stop); ++i) {
     const auto& a = curve.nodes[i - 1];
     const auto& b = curve.nodes[i];
@@ -1050,14 +1092,18 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
     if (curve.kind == PoseCurveKind::kCollapsed2D) {
       chart = std::make_unique<FiberChart>(ctx, a.fiber.has_chart ? a.fiber.chart_param : a.param, stop);
     }
-    double fiber_coordinate = 0;
+    double fiber_coordinate = chart ? a.param[chart->fiber_axis] : 0;
     auto node_at = [&](double x) {
       PoseCurveNode node;
       if (chart) {
         const double ta = a.fiber.has_chart ? a.fiber.base_coordinate : chart->Base(a.param);
         const double tb = b.fiber.has_chart ? b.fiber.base_coordinate : chart->Base(b.param);
         const double t = ta + x * (tb - ta);
-        node = NodeFromEval1D(chart->At(t, fiber_coordinate, nullptr, false), 0);
+        const auto bounds = chart->Bounds(t);
+        if (bounds[0] > bounds[1]) {
+          return node;
+        }
+        node = NodeFromEval1D(chart->At(t, std::clamp(fiber_coordinate, bounds[0], bounds[1]), nullptr, false), 0);
         node.fiber.has_chart = true;
         node.fiber.base_coordinate = t;
       } else if (curve.kind == PoseCurveKind::kSkyFiber) {
@@ -1089,22 +1135,31 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
       node.arclength = a.arclength + x * length;
       return node;
     };
-    // Fixed sections plus endpoint representatives retain narrow reachable lobes without witness-handoff jumps.
-    std::vector<double> sections{ 0 };
-    if (chart) {
-      sections = { a.param[chart->fiber_axis], b.param[chart->fiber_axis] };
-      const auto& axis = manifold.axes[chart->fiber_axis];
-      for (int j = 0; j <= 16; ++j) {
-        sections.push_back(axis.min_val + axis.Span() * j / 16);
-      }
-      std::sort(sections.begin(), sections.end());
-      sections.erase(std::unique(sections.begin(), sections.end()), sections.end());
-    }
     for (size_t wi = 0; wi < paths.size() && !CheckStop(stop); ++wi) {
       const auto& spectral = *paths[wi];
+      const auto& sf = spectral.field();
+      const Context2D spectral_ctx{ sf.table(), sf.slots(), sf.SlotCount(), sf.RefractiveIndex(), sun, manifold,
+                                    axes[0],    axes[1],    params };
+      auto diagnostics = [&](const PoseCurveNode& node, double* disc) {
+        if (CheckStop(stop)) {
+          std::fill_n(disc, kMaxFaceCount, std::numeric_limits<double>::quiet_NaN());
+          return false;
+        }
+        return TirDiagnostics(spectral_ctx, node.pose, disc, nullptr);
+      };
       auto evaluate = [&](double x, int k, double* d) {
         double values[kMaxFaceCount];
-        diagnostics(spectral, node_at(x), values);
+        auto node = node_at(x);
+        diagnostics(node, values);
+        // Recover a reachable step if the current representative has left its optical domain.
+        // Sections are search aids only; SharedFiberTir certifies every collapsed event below.
+        if (chart && node.fiber.has_chart && !std::isfinite(values[k])) {
+          const auto bounds = chart->Bounds(node.fiber.base_coordinate);
+          for (int j = 0; j <= 128 && !std::isfinite(values[k]) && !CheckStop(stop); ++j) {
+            fiber_coordinate = bounds[0] + (bounds[1] - bounds[0]) * j / 128;
+            diagnostics(node_at(x), values);
+          }
+        }
         *d = values[k];
         return !CheckStop(stop) && std::isfinite(*d);
       };
@@ -1116,9 +1171,6 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
         }
         SpectralTirEvent event;
         event.node = node_at(x);
-        if (!ValidateUnitVector(event.node.sky)) {
-          return;
-        }
         event.internal_step_index = k;
         event.face_id = spectral.faces()[static_cast<size_t>(k)];
         event.wavelength_index = wavelengths.empty() ? -1 : static_cast<int>(wi);
@@ -1134,59 +1186,49 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
           return;
         }
         if (chart) {
-          event.attribution = SpectralTirAttribution::kWitnessOnly;
-          const auto bounds = chart->Bounds(event.node.fiber.base_coordinate);
-          int reachable = 0;
-          bool shared = chart->regular;
-          for (int j = 0; j <= 128 && shared && !CheckStop(stop); ++j) {
-            const auto e = chart->At(event.node.fiber.base_coordinate, bounds[0] + (bounds[1] - bounds[0]) * j / 128,
-                                     nullptr, false);
-            double d[kMaxFaceCount];
-            if (diagnostics(spectral, NodeFromEval1D(e, 0), d)) {
-              ++reachable;
-              shared = std::isfinite(d[k]) && std::abs(d[k]) <= 1e-8;
-            }
+          Eval1D witness;
+          if (!SharedFiberTir(*chart, event.node.fiber.base_coordinate, k, 1e-8, &spectral.corridor(), spectral_ctx,
+                              &witness)) {
+            return;
           }
-          if (shared && reachable > 1 && !chart->unresolved && !CheckStop(stop)) {
-            event.attribution = SpectralTirAttribution::kSharedFiber;
-          }
+          const auto fiber = event.node.fiber;
+          event.node = NodeFromEval1D(witness, event.node.arclength);
+          event.node.fiber = fiber;
+          event.attribution = SpectralTirAttribution::kSharedFiber;
         }
-        if (!CheckStop(stop)) {
+        if (!CheckStop(stop) && ValidateUnitVector(event.node.sky)) {
           result.events.push_back(event);
         }
       };
-      for (double section : sections) {
-        fiber_coordinate = section;
-        for (int k = 1; k < field.SlotCount() - 1 && !CheckStop(stop); ++k) {
-          // Isolate finite-discriminant subintervals; NaN is unknown, never the negative side of a crossing.
-          auto scan = [&](auto&& self, double lo, double hi, double dl, double dh, int depth) -> void {
-            double dm;
-            evaluate((lo + hi) / 2, k, &dm);
-            if (CheckStop(stop) || (!std::isfinite(dl) && !std::isfinite(dm) && !std::isfinite(dh))) {
-              return;
+      for (int k = 1; k < field.SlotCount() - 1 && !CheckStop(stop); ++k) {
+        // Isolate finite-discriminant subintervals; NaN is unknown, never the negative side of a crossing.
+        auto scan = [&](auto&& self, double lo, double hi, double dl, double dh, int depth) -> void {
+          double dm;
+          evaluate((lo + hi) / 2, k, &dm);
+          if (CheckStop(stop) || (!std::isfinite(dl) && !std::isfinite(dm) && !std::isfinite(dh))) {
+            return;
+          }
+          if (!std::isfinite(dl) || !std::isfinite(dm) || !std::isfinite(dh)) {
+            if (depth < 12) {
+              self(self, lo, (lo + hi) / 2, dl, dm, depth + 1);
+              self(self, (lo + hi) / 2, hi, dm, dh, depth + 1);
             }
-            if (!std::isfinite(dl) || !std::isfinite(dm) || !std::isfinite(dh)) {
-              if (depth < 12) {
-                self(self, lo, (lo + hi) / 2, dl, dm, depth + 1);
-                self(self, (lo + hi) / 2, hi, dm, dh, depth + 1);
-              }
-              return;
-            }
-            double da[kMaxFaceCount], db[kMaxFaceCount];
-            std::fill_n(da, kMaxFaceCount, std::numeric_limits<double>::infinity());
-            std::fill_n(db, kMaxFaceCount, std::numeric_limits<double>::infinity());
-            da[k] = dl;
-            db[k] = dh;
-            auto eval = [&](double x, int step, double* d) { return evaluate(lo + x * (hi - lo), step, d); };
-            auto found = [&](double x, int step) { emit(lo + x * (hi - lo), step); };
-            caustic_detail::DetectStepTirOnsets(field.SlotCount(), da, db, length * (hi - lo),
-                                                MarginLip(spectral.field().RefractiveIndex()), 48, eval, found);
-          };
-          double dl, dh;
-          evaluate(0, k, &dl);
-          evaluate(1, k, &dh);
-          scan(scan, 0, 1, dl, dh, 0);
-        }
+            return;
+          }
+          double da[kMaxFaceCount], db[kMaxFaceCount];
+          std::fill_n(da, kMaxFaceCount, std::numeric_limits<double>::infinity());
+          std::fill_n(db, kMaxFaceCount, std::numeric_limits<double>::infinity());
+          da[k] = dl;
+          db[k] = dh;
+          auto eval = [&](double x, int step, double* d) { return evaluate(lo + x * (hi - lo), step, d); };
+          auto found = [&](double x, int step) { emit(lo + x * (hi - lo), step); };
+          caustic_detail::DetectStepTirOnsets(field.SlotCount(), da, db, length * (hi - lo),
+                                              MarginLip(spectral.field().RefractiveIndex()), 48, eval, found);
+        };
+        double dl, dh;
+        evaluate(0, k, &dl);
+        evaluate(1, k, &dh);
+        scan(scan, 0, 1, dl, dh, 0);
       }
     }
   }

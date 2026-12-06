@@ -2135,6 +2135,37 @@ TEST(GroupRaypathSkyMembersApi, NamesOnlySuppliedMembersAndRejectsInvalidInputWi
   EXPECT_EQ((std::vector<int>(out, out + 4)), (std::vector<int>{ -1, -1, -1, -1 }));
 }
 
+TEST(GroupRaypathSkyMembersApi, MirrorsMapExactLiteralNormalsAndRefuseBrokenSymmetry) {
+  const float regular[6]{ 1, 1, 1, 1, 1, 1 };
+  auto c = SymmetryProbeCrystal(0, regular, 0);
+  c.zenith = { LUMICE_DIST_NO_RANDOM, 90, 0 };
+  c.roll = { LUMICE_DIST_UNIFORM, 0, 360 };
+  const int words[]{ 1, 3, 5, 2, 1, 3, 7, 2, 1, 3, 7, 2 };
+  int sources[3]{};
+  double matrices[27]{};
+  ASSERT_EQ(LUMICE_FindRaypathSkyMirrors(&c, words, 4, 3, sources, matrices), LUMICE_OK);
+  EXPECT_EQ(sources[0], -1);
+  EXPECT_EQ(sources[1], 0);
+  EXPECT_EQ(sources[2], 0);  // earliest source, not the nearest preceding member
+  const double* g = matrices + 9;
+  // Both basal normals and face 3 fix the carrier uniquely: reflection in body xz.
+  const double expected[]{ 1, 0, 0, 0, -1, 0, 0, 0, 1 };
+  for (int k = 0; k < 9; ++k) {
+    EXPECT_DOUBLE_EQ(g[k], expected[k]);
+  }
+  c.face_distance[2].center = std::nextafter(1.0f, 2.0f);  // below geometric tolerance, not exact
+  ASSERT_EQ(LUMICE_FindRaypathSkyMirrors(&c, words, 4, 3, sources, matrices), LUMICE_OK);
+  EXPECT_EQ(sources[1], -1);
+  c.face_distance[2].center = 1;
+  c.azimuth = { LUMICE_DIST_NO_RANDOM, 0, 0 };
+  ASSERT_EQ(LUMICE_FindRaypathSkyMirrors(&c, words, 4, 3, sources, matrices), LUMICE_OK);
+  EXPECT_EQ(sources[1], -1);
+  sources[0] = 123;
+  EXPECT_EQ(LUMICE_FindRaypathSkyMirrors(&c, words, 0, 3, sources, matrices), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(sources[0], 123);
+  EXPECT_EQ(LUMICE_FindRaypathSkyMirrors(&c, words, 4, 3, sources, nullptr), LUMICE_ERR_NULL_ARG);
+}
+
 TEST(GetCrystalSymmetryApi, RejectsNullAndUnknownType) {
   const float regular[6]{ 1, 1, 1, 1, 1, 1 };
   auto c = SymmetryProbeCrystal(0, regular, 0.0f);
