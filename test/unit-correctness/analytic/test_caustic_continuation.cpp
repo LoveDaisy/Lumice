@@ -533,6 +533,16 @@ TEST(CausticContinuation, ColumnBasalReflectionCrossesTransverseJunction) {
         }
         so3::Copy3(velocity, previous_velocity);
       }
+      if (arc) {
+        // The nearby stationary arm is not covered by either moving arc, even near the crossing.
+        caustic_detail::Seed2D mirror_seed;
+        mirror_seed.q[0] = 3.5479817352882139;
+        mirror_seed.q[1] = kPi / 6.0;
+        mirror_seed.eval = caustic_detail::Evaluate2DJet2(ctx, mirror_seed.q, nullptr, false);
+        EXPECT_TRUE(mirror_seed.eval.valid);
+        EXPECT_GT(mirror_seed.eval.grad_reg_norm, params.grad_tol);
+        EXPECT_FALSE(caustic_detail::IsSeedCoveredByCurves(ctx, mirror_seed, { curve }));
+      }
       if (crossed) {
         ++crossing_count;
         EXPECT_TRUE(high && low && wrapped);
@@ -561,6 +571,13 @@ TEST(CausticContinuation, ColumnMultipleReflectionsRemainPointImages) {
     int slots[4];
     f.Resolve(faces.data(), 4, slots);
     CausticContinuationParams params;
+    const auto production = TraceCausticLocus(f.normals, slots, 4, 1.31, sun, PoseManifold::Column(), nullptr, params);
+    EXPECT_FALSE(production.curves.empty());
+    for (const auto& curve : production.curves) {
+      for (const auto& node : curve.nodes) {
+        EXPECT_LT(so3::AngleBetween(node.sky, curve.nodes.front().sky), 1e-10);
+      }
+    }
     // Tight projection separates the stationary image from residual-driven tangent noise
     // near the singular endpoints of these mirror paths.
     params.residual_tol = 1e-14;
@@ -570,11 +587,7 @@ TEST(CausticContinuation, ColumnMultipleReflectionsRemainPointImages) {
     for (const auto& curve : result.curves) {
       for (const auto& segment : curve.segments) {
         EXPECT_EQ(segment.kind, CurveSegmentKind::kPointImage)
-            << "path second=" << faces[1] << " nodes=" << curve.nodes.size()
-            << " sky extent=" << so3::AngleBetween(curve.nodes.front().sky, curve.nodes.back().sky)
-            << " speed=" << curve.nodes.front().sky_speed << " segment=" << segment.start_idx << ":" << segment.end_idx
-            << " start speed=" << curve.nodes[segment.start_idx].sky_speed
-            << " end speed=" << curve.nodes[segment.end_idx].sky_speed;
+            << "path second=" << faces[1] << " segment=" << segment.start_idx << ":" << segment.end_idx;
         point_edges += segment.end_idx - segment.start_idx;
       }
       for (const auto& event : curve.events) {

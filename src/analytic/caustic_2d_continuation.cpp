@@ -110,8 +110,8 @@ double MovingSkySpeedFloor(const Eval2DJet2& e, const CausticContinuationParams&
 // but its oriented parameter tangent and sky velocity do not. Transport that orientation
 // only on a moving branch; the other (constant-image) arm must never become part of it.
 // All coordinates here are in the same unwrapped continuation chart.
-bool CrossesMovingJunction(const Context2D& ctx, const double qa[2], const Eval2DJet2& ea, const double ta[2],
-                           const ProjectResult& b, const double tb[2]) {
+bool IsSmoothMovingBridge(const Context2D& ctx, const double qa[2], const Eval2DJet2& ea, const double ta[2],
+                          const ProjectResult& b, const double tb[2]) {
   const auto& p = ctx.params;
   const double cos_turn = std::cos(p.max_turning_angle);
   const double chord[2] = { b.q[0] - qa[0], b.q[1] - qa[1] };
@@ -530,6 +530,50 @@ ProjectResult ProjectOntoCaustic(const Context2D& ctx, const double q_start[2], 
   return res;
 }
 
+// Reverse coverage witness: start on the seed's branch, not on an X-junction chord.
+// Correct only normal to the seed tangent, in the transverse section containing an
+// already traced endpoint. Matching that endpoint checks the local branch identity.
+// Use the same-side endpoint so the corrector need not pass through grad J_reg = 0.
+static bool SeedReachesMovingEndpoint(const Context2D& ctx, const Seed2D& seed, const double normal[2],
+                                      const double tangent[2], const PoseCurveNode& node, double branch_tol) {
+  const double d[2] = { DeltaAxis(node.param[ctx.ax0], seed.q[0], ctx.manifold.axes[ctx.ax0]),
+                        DeltaAxis(node.param[ctx.ax1], seed.q[1], ctx.manifold.axes[ctx.ax1]) };
+  const double length = std::hypot(d[0], d[1]);
+  const double along = d[0] * tangent[0] + d[1] * tangent[1];
+  const double direction = along < 0.0 ? -1.0 : 1.0;
+  const double ta[2] = { direction * tangent[0], direction * tangent[1] };
+  ProjectResult pr;
+  pr.q[0] = seed.q[0] + along * tangent[0];
+  pr.q[1] = seed.q[1] + along * tangent[1];
+  for (int iter = 0; iter < ctx.params.max_newton_iters; ++iter) {
+    if (!InAxisBounds(pr.q[0], ctx.manifold.axes[ctx.ax0]) || !InAxisBounds(pr.q[1], ctx.manifold.axes[ctx.ax1])) {
+      return false;
+    }
+    pr.eval = Evaluate2DJet2(ctx, pr.q, nullptr, false);
+    const double derivative = pr.eval.grad_j_reg[0] * normal[0] + pr.eval.grad_j_reg[1] * normal[1];
+    if (!pr.eval.valid || pr.eval.generator_cross < ctx.params.pole_tol ||
+        pr.eval.grad_reg_norm < ctx.params.grad_tol || !(derivative > 0.0) ||
+        derivative < std::cos(ctx.params.max_turning_angle) * pr.eval.grad_reg_norm) {
+      return false;
+    }
+    if (std::fabs(pr.eval.j_reg) <= ctx.params.residual_tol * pr.eval.grad_reg_norm) {
+      if (std::hypot(pr.q[0] - seed.q[0] - d[0], pr.q[1] - seed.q[1] - d[1]) > branch_tol) {
+        return false;
+      }
+      double tb[2];
+      TangentFromGrad(pr.eval.grad_j_reg, pr.eval.grad_reg_norm, static_cast<int>(direction), tb);
+      return IsSmoothMovingBridge(ctx, seed.q, seed.eval, ta, pr, tb);
+    }
+    const double correction = -pr.eval.j_reg / derivative;
+    pr.q[0] += correction * normal[0];
+    pr.q[1] += correction * normal[1];
+    if (!std::isfinite(correction) || std::hypot(pr.q[0] - seed.q[0] - d[0], pr.q[1] - seed.q[1] - d[1]) > length) {
+      return false;
+    }
+  }
+  return false;
+}
+
 bool IsSeedCoveredByCurves(const Context2D& ctx, const Seed2D& seed, const std::vector<PoseCurve>& curves) {
   const double dedup_tol = ctx.params.dedup_tol;
   const PoseAxis& pax0 = ctx.manifold.axes[ctx.ax0];
@@ -590,6 +634,11 @@ bool IsSeedCoveredByCurves(const Context2D& ctx, const Seed2D& seed, const std::
             std::fabs(tdx * seed_tau[0] + tdy * seed_tau[1]) <= std::max(dedup_tol, 0.5 * seg_len + 1e-7)) {
           return true;
         }
+      }
+      if (seed.eval.grad_reg_norm >= ctx.params.grad_tol &&
+          (SeedReachesMovingEndpoint(ctx, seed, seed_nrm, seed_tau, na, branch_tol) ||
+           SeedReachesMovingEndpoint(ctx, seed, seed_nrm, seed_tau, nb, branch_tol))) {
+        return true;
       }
     }
   }
@@ -888,7 +937,7 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
           bool flip_orientation = false;
           if (turn_dot <= -cos_max_turn) {
             const double transported[2] = { -tau_next[0], -tau_next[1] };
-            if (CrossesMovingJunction(ctx, q_curr, e_curr, tau_curr, pr, transported)) {
+            if (IsSmoothMovingBridge(ctx, q_curr, e_curr, tau_curr, pr, transported)) {
               flip_orientation = true;
               tau_next[0] = transported[0];
               tau_next[1] = transported[1];
