@@ -940,7 +940,7 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
     c.events.erase(std::remove_if(c.events.begin(), c.events.end(),
                                   [&](const CurveEvent& event) {
                                     if (event.kind != CurveEventKind::kTirOnset || CheckStop(stop)) {
-                                      return false;
+                                      return event.kind == CurveEventKind::kTirOnset;
                                     }
                                     double tangent[3]{};
                                     tangent[chart.base_axis] = 1;
