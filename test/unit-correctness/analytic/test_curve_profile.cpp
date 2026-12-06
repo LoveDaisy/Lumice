@@ -917,6 +917,41 @@ TEST(CurveProfile, SpectralCollapsedRootsSurviveWitnessDomainExit) {
   EXPECT_TRUE(ScanCurveTir(closed, thin.path, manifold, thin.sun, { &thin_red }).events.empty());
 }
 
+TEST(CurveProfile, SharedTirNarrowCorridorSurvivesPeriodicRollOriginShift) {
+  Fixture f({ 3, 1, 6 }, 0.36442, 20, 1.31);
+  const PathIntrinsic red(f.shape, { 3, 1, 6 }, 1.307);
+  auto check = [&](double origin) {
+    auto manifold = PoseManifold::Column();
+    manifold.axes[2] = PoseAxis::FreeRad(origin, origin + 2 * math::kPiD, true);
+    const auto trace = TraceCausticLocus(f.normals, f.slots.data(), 3, 1.31, f.sun, manifold, &f.path.corridor());
+    EXPECT_FALSE(trace.coverage.budget_truncated);
+    EXPECT_EQ(trace.coverage.unresolved_singularities, 0);
+    std::vector<double> roots;
+    for (const auto& curve : trace.curves) {
+      EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+      const auto events = ScanCurveTir(curve, f.path, manifold, f.sun, { &red });
+      EXPECT_FALSE(events.stop_requested);
+      for (const auto& event : events.events) {
+        EXPECT_EQ(event.attribution, SpectralTirAttribution::kSharedFiber);
+        EXPECT_EQ(event.internal_step_index, 1);
+        EXPECT_TRUE(f.path.EvaluateU(event.node.u).v_p);
+        EXPECT_TRUE(red.EvaluateU(event.node.u).v_p);
+        EXPECT_GT(f.path.EvaluateAreaU(event.node.u).value, 0);
+        EXPECT_GT(red.EvaluateAreaU(event.node.u).value, 0);
+        const double sc = f.sun[0] * event.node.pose[2] + f.sun[2] * event.node.pose[8];
+        EXPECT_NEAR(1 - 1.307 * 1.307 + sc * sc, 0, 2e-12);
+        roots.push_back(event.node.param[0]);
+      }
+    }
+    std::sort(roots.begin(), roots.end());
+    ASSERT_EQ(roots.size(), 2u);
+    EXPECT_NEAR(roots[1], 3.602642925347260, 2e-12);
+    EXPECT_NEAR(roots[0], 2 * math::kPiD - roots[1], 2e-12);
+  };
+  check(0);
+  check(0.02);
+}
+
 TEST(CurveProfile, SpectralColumnCriticalEventsAndFiniteCorridorIntegrals) {
   Fixture f({ 3, 1, 6 });
   const PathIntrinsic red(f.shape, { 3, 1, 6 }, IceRefractiveIndex::Get(650));
