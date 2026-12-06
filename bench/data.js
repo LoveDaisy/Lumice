@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796525686296,
+  "lastUpdate": 1796525688513,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "7b978e0d8758f5a30b6523d75426d9951a0277a6",
-          "message": "Merge pull request #579 from LoveDaisy/feat/point-view-quick-fixes\n\nAnalyze GUI feedback wave: point-view fixes, GL 3D view, curve axis policy, refine removal, IA draft",
-          "timestamp": "2026-11-09T11:55:28+08:00",
-          "tree_id": "fc149583067480fda08cea0315fab79846de9db4",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/7b978e0d8758f5a30b6523d75426d9951a0277a6"
-        },
-        "date": 1794196758801,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "98838d24edddcd959cc61999ff6e4cefbc30f53d",
           "message": "Merge pull request #580 from LoveDaisy/feat/msvc-near-far-gate\n\nPolicy gate: reject near/far macro identifiers (MSVC C2513 class)",
           "timestamp": "2026-11-09T14:12:29+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2d4350db599031d7bc5a05f9ef369b3ce96ca50f",
+          "message": "Merge pull request #725 from LoveDaisy/goal/cross-and-stitch-nondegenerate-transverse-x-junc\n\nCross and stitch nondegenerate transverse X-junctions in 2D caustic continuation",
+          "timestamp": "2026-12-06T10:47:58+08:00",
+          "tree_id": "49e17bdd5ca1d0e50eeca3f1c11b9a145dd3ec70",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/2d4350db599031d7bc5a05f9ef369b3ce96ca50f"
+        },
+        "date": 1796525687906,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 88.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.8,
             "unit": "%"
           }
         ]
