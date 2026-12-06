@@ -257,7 +257,7 @@ struct FiberChart {
   }
 };
 
-bool TirDiagnostics(const Context2D& ctx, const double pose[9], double* disc, double sky[3]) {
+bool TirDiagnostics(const Context2D& ctx, const double pose[9], double* disc) {
   std::fill_n(disc, kMaxFaceCount, std::numeric_limits<double>::quiet_NaN());
   if (!ValidateRotation(pose)) {
     return false;
@@ -270,11 +270,6 @@ bool TirDiagnostics(const Context2D& ctx, const double pose[9], double* disc, do
   for (int k = 1; k < diag.reached && k < ctx.slot_count - 1; ++k) {
     if (diag.incidence[k] > 0) {
       disc[k] = diag.discriminant[k];
-    }
-  }
-  if (valid && sky) {
-    for (int k = 0; k < 3; ++k) {
-      sky[k] = -outgoing[k];
     }
   }
   return valid;
@@ -296,7 +291,7 @@ bool SharedFiberTir(const FiberChart& chart, double t, int step, double toleranc
   for (int j = 0; j <= 128 && !CheckStop(chart.stop); ++j) {
     auto e = chart.At(t, bounds[0] + (bounds[1] - bounds[0]) * j / 128, nullptr, false);
     double disc[kMaxFaceCount];
-    const bool valid = TirDiagnostics(optics, e.pose, disc, e.sky);
+    const bool valid = TirDiagnostics(optics, e.pose, disc);
     if (std::isfinite(disc[step])) {
       ++reached;
       if (std::abs(disc[step]) > tolerance) {
@@ -304,7 +299,7 @@ bool SharedFiberTir(const FiberChart& chart, double t, int step, double toleranc
       }
     }
     const double body[3] = { -e.u[0], -e.u[1], -e.u[2] };
-    if (!open && valid && (!corridor || corridor->Evaluate(body, optics.refractive_index).value > 0)) {
+    if (!open && e.valid && valid && (!corridor || corridor->Evaluate(body, optics.refractive_index).value > 0)) {
       open = true;
       if (witness) {
         *witness = e;
@@ -1147,7 +1142,7 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
           std::fill_n(disc, kMaxFaceCount, std::numeric_limits<double>::quiet_NaN());
           return false;
         }
-        return TirDiagnostics(spectral_ctx, node.pose, disc, nullptr);
+        return TirDiagnostics(spectral_ctx, node.pose, disc);
       };
       auto evaluate = [&](double x, int k, double* d) {
         double values[kMaxFaceCount];
