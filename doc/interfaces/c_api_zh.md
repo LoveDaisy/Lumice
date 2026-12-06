@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 476        // ABI 版本，编码为 major*100 + minor（v4.76）
+#define LUMICE_API_VERSION 477        // ABI 版本，编码为 major*100 + minor（v4.77）
+// v4.77 为 Analyze Family/Caustic/Fiber options 追加可选 density_law（布局破坏性变更，须重新编译）。
 // v4.76 增加 FindRaypathSkyMirrors 与 AnalyzeMirrorResult（原生 trace 复用）。
 // v4.75 为 collapsed 摘要追加面积/有效透射率，为 fiber 追加采样可达性诊断（布局破坏性变更）；
 // Family1D profile 现在提供一维弧长 Jacobian 1/sigma1。
@@ -96,6 +97,16 @@ D6h 仿射 Euler 映射保持固定轴 gauge、切向量、事件与标量积分
 供调用方独立追踪；无效输入报错。成功返回 compatible=1，Profile、光谱、collapsed 截面/线密度和节点展开
 直接消费这个原生结果，不走 presenter 特供变换；销毁来源不会使新结果失效。
 调用方必须传入来源 trace 的原始 sun 和 manifold；结果本身不记录它们。
+
+### 密度感知曲线细化（v4.77）
+
+`LUMICE_AnalyzeFamilyOptions`、`LUMICE_AnalyzeCausticOptions` 与 `LUMICE_AnalyzeFiberOptions`
+追加 `const LUMICE_AnalyzeAxisLaw* density_law`（布局破坏性变更，调用方须重新编译）。
+各 Defaults 将其设为 NULL，保留不含密度的细化；传入分布与 `AnalyzeDensityCreate` 一样使用以度为单位的
+latitude，而非 zenith。包括 Controlled 变体在内，查询只在调用期间借用该指针。
+内核按姿态密度与几何/光学因子共同细化原生曲线网格；不改变参考流形、不对返回几何加权，也不保留分布指针，
+后续 Profile 仍须显式传入密度。原生镜像复用还要求当前密度保留 carrier 对称性；
+`FindRaypathSkyMirrors` 必须接收该密度的轴分布，而非无关的 ensemble。
 
 ### Analyze v2：字面光路查询
 

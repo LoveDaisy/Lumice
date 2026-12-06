@@ -635,6 +635,8 @@
 // BREAKING/ADDED (v4.75): collapsed summaries append aperture/effective transmission;
 // fiber info appends sampled reachability diagnostics. Family1D profiles expose 1D arc Jacobians.
 // ADDED (v4.76): exact sky-mirror member carriers and independently owned native mirrored traces.
-#define LUMICE_API_VERSION 476
+// BREAKING (v4.77): Analyze Family/Caustic/Fiber options append optional density_law for adaptive
+// pose-density refinement. Defaults set NULL; inputs are borrowed only during the call. Recompile.
+#define LUMICE_API_VERSION 477
 
 #endif  // LUMICE_API_VERSION_H_

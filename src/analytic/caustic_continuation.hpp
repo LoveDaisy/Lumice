@@ -11,6 +11,7 @@
 
 #include <vector>
 
+#include "analytic/axis_pose_density.hpp"
 #include "analytic/discovery.hpp"
 #include "analytic/entry_measure.hpp"
 #include "analytic/path_evaluation.hpp"
@@ -80,7 +81,7 @@ struct CausticTraceResult {
 CausticTraceResult TraceFamily1D(const FaceNormalTable& table, const int* slots, int slot_count,
                                  double refractive_index, const double sun_dir[3], const PoseManifold& manifold,
                                  Corridor* corridor = nullptr, const Family1DParams& params = {},
-                                 const DiscoveryStop* stop = nullptr);
+                                 const DiscoveryStop* stop = nullptr, const AxisPoseDensity* density = nullptr);
 
 // Traces the 2D caustic locus J(q) = 0 on a 2D PoseManifold (e.g. Column, Lowitz, TiltedSpin) via
 // coarse Jet<2> pre-scan + bidirectional predictor-corrector continuation with exact Jet2<2>
@@ -90,7 +91,7 @@ CausticTraceResult TraceFamily1D(const FaceNormalTable& table, const int* slots,
 CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* slots, int slot_count,
                                      double refractive_index, const double sun_dir[3], const PoseManifold& manifold,
                                      Corridor* corridor = nullptr, const CausticContinuationParams& params = {},
-                                     const DiscoveryStop* stop = nullptr);
+                                     const DiscoveryStop* stop = nullptr, const AxisPoseDensity* density = nullptr);
 
 }  // namespace lumice::analytic
 

@@ -497,6 +497,16 @@ lumice::Distribution Distribution(const LUMICE_AnalyzeDistribution& x) {
   }
   return { type, x.center, x.spread };
 }
+lumice::AxisDistribution AxisLaw(const LUMICE_AnalyzeAxisLaw& law) {
+  lumice::AxisDistribution d;
+  d.azimuth_dist = Distribution(law.azimuth);
+  d.latitude_dist = Distribution(law.latitude);
+  d.roll_dist = Distribution(law.roll);
+  return d;
+}
+std::unique_ptr<a::AxisPoseDensity> RefinementDensity(const LUMICE_AnalyzeAxisLaw* law) {
+  return law ? std::make_unique<a::AxisPoseDensity>(AxisLaw(*law)) : nullptr;
+}
 }  // namespace
 
 void LUMICE_AnalyzePathDestroy(LUMICE_AnalyzePath** path) {
@@ -775,11 +785,13 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceDefaults(LUMICE_AnalyzeFamilyOptions* family
     auto& to = *family;
     const a::Family1DParams from;
     FAMILY_FIELDS(ASSIGN_FIELD)
+    to.density_law = nullptr;
   }
   if (caustic) {
     auto& to = *caustic;
     const a::CausticContinuationParams from;
     CAUSTIC_FIELDS(ASSIGN_FIELD)
+    to.density_law = nullptr;
   }
   return LUMICE_OK;
 }
@@ -809,13 +821,14 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceFamily1DControlled(const LUMICE_AnalyzePath*
       throw std::invalid_argument("expected 1D manifold");
     }
     const auto p = options ? Options(*options) : a::Family1DParams{};
+    const auto density = RefinementDensity(options ? options->density_law : nullptr);
     const auto& f = path->value.field();
     a::Corridor corridor(path->normals, path->polygons, path->slots.data(), f.SlotCount());
     auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kTrace);
     a::DiscoveryStop stop;
     stop.token = control ? &control->token : nullptr;
     r->trace = a::TraceFamily1D(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p,
-                                control ? &stop : nullptr);
+                                control ? &stop : nullptr, density.get());
     Publish(std::move(r), out);
   });
 }
@@ -842,13 +855,14 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocusControlled(const LUMICE_AnalyzeP
       throw std::invalid_argument("expected 2D manifold");
     }
     const auto p = options ? Options(*options) : a::CausticContinuationParams{};
+    const auto density = RefinementDensity(options ? options->density_law : nullptr);
     const auto& f = path->value.field();
     a::Corridor corridor(path->normals, path->polygons, path->slots.data(), f.SlotCount());
     auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kTrace);
     a::DiscoveryStop stop;
     stop.token = control ? &control->token : nullptr;
     r->trace = a::TraceCausticLocus(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p,
-                                    control ? &stop : nullptr);
+                                    control ? &stop : nullptr, density.get());
     for (auto& curve : r->trace.curves) {
       // Resolve residual-driven arc tails once, before freezing segments for every consumer.
       // Require a resolved point-image witness and negligible sky motion per pose length;
@@ -1018,10 +1032,7 @@ LUMICE_ErrorCode LUMICE_AnalyzeDensityCreate(const LUMICE_AnalyzeAxisLaw* law, L
     return LUMICE_ERR_INVALID_VALUE;
   }
   return Guard([&] {
-    lumice::AxisDistribution d;
-    d.azimuth_dist = Distribution(law->azimuth);
-    d.latitude_dist = Distribution(law->latitude);
-    d.roll_dist = Distribution(law->roll);
+    lumice::AxisDistribution d = AxisLaw(*law);
     auto value = std::make_unique<LUMICE_AnalyzeDensity>(d);
     *out = value.release();
   });
@@ -1398,7 +1409,8 @@ LUMICE_ErrorCode LUMICE_AnalyzeFiberDefaults(LUMICE_AnalyzeFiberOptions* out) {
            p.continuation.maximum_evaluations,
            p.band_half_width,
            p.cluster_radius,
-           p.dedup_distance };
+           p.dedup_distance,
+           nullptr };
   return LUMICE_OK;
 }
 LUMICE_ErrorCode LUMICE_AnalyzeLinkFiber(const LUMICE_AnalyzePath* path, const double sun[3],
@@ -1418,6 +1430,7 @@ LUMICE_ErrorCode LUMICE_AnalyzeLinkFiberControlled(const LUMICE_AnalyzePath* pat
   }
   return Guard([&] {
     a::ProfileFiberOptions p;
+    const auto density = RefinementDensity(options ? options->density_law : nullptr);
     if (options) {
       p.sample_count = options->sample_count;
       p.band_half_width = options->band_half_width;
@@ -1506,7 +1519,8 @@ LUMICE_ErrorCode LUMICE_AnalyzeLinkFiberControlled(const LUMICE_AnalyzePath* pat
       if (!incomplete) {
         a::CurveRefinementParams refinement;
         refinement.tolerance = 0.001;  // the presenter integrates this mesh with a left-endpoint rule
-        a::RefineFiberPoseCurve(&r->trace.curves.back(), path->value, sun, seed->sky, p.continuation, refinement);
+        a::RefineFiberPoseCurve(&r->trace.curves.back(), path->value, sun, seed->sky, p.continuation, refinement,
+                                density.get());
       }
       const auto& coverage = r->trace.curves.back().coverage;
       auto& total = r->trace.coverage;

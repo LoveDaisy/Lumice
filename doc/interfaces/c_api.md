@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 476        // ABI version, encoded major*100 + minor (v4.76)
+#define LUMICE_API_VERSION 477        // ABI version, encoded major*100 + minor (v4.77)
+// v4.77 appends optional density_law to Analyze Family/Caustic/Fiber options (breaking; recompile).
 // v4.76 adds FindRaypathSkyMirrors and AnalyzeMirrorResult (native trace reuse).
 // v4.75 appends collapsed aperture/effective transmission and sampled fiber reachability (breaking);
 // Family1D profiles now expose the 1D arc Jacobian 1/sigma1.
@@ -109,6 +110,18 @@ and NULL output for independent tracing; invalid inputs return an error. Success
 compatible=1; Profile, spectrum, collapsed sections/density and node expansion use this
 native result without presenter-specific transforms. Source destruction cannot invalidate it.
 The caller must supply the source trace's original sun and manifold; the result does not record them.
+
+### Density-aware curve refinement (v4.77)
+
+`LUMICE_AnalyzeFamilyOptions`, `LUMICE_AnalyzeCausticOptions` and `LUMICE_AnalyzeFiberOptions`
+append `const LUMICE_AnalyzeAxisLaw* density_law` (breaking layout change; recompile callers).
+All Defaults functions set it to NULL, retaining density-free refinement. A supplied law uses
+latitude, not zenith, in degrees, just like `AnalyzeDensityCreate`; it is borrowed only during
+the query, including Controlled variants. The kernel refines the native curve mesh against pose
+density as well as geometric/optical factors. It does not replace the reference manifold, weight
+the returned geometry, or retain the law pointer; later Profile calls still supply their density.
+Native mirror reuse is valid only when the active density also retains the carrier symmetry;
+`FindRaypathSkyMirrors` must receive that law's axis distributions, not an unrelated ensemble.
 
 ### Analyze v2 literal-path queries
 

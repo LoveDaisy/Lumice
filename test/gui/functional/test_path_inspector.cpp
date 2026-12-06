@@ -1781,4 +1781,82 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(runtime.Snapshot().sphere == first_sphere);
     IM_CHECK_EQ(runtime.Snapshot().active_member, 0);
   };
+  auto* q2 =
+      IM_REGISTER_TEST(engine, "path_inspector", "q2_optical_domain_keeps_native_cursor_across_spectral_refresh");
+  q2->GuiFunc = DrawInspectorProbe;
+  q2->TestFunc = [](ImGuiTestContext* ctx) {
+    // User reproduction: Sun 20 degrees, Column, literal 1-3-2-5-1.
+    ResetTestState();
+    g_inspector = {};
+    g_inspector.runtime = std::make_unique<gui::AnalyzeRuntime>();
+    struct Cleanup {
+      ~Cleanup() { g_inspector.runtime.reset(); }
+    } cleanup;
+    auto& runtime = *g_inspector.runtime;
+    auto framing_input = fixture::InspectorPrism(true);
+    framing_input.shape.height = framing_input.ensemble.height.center = 2;
+    framing_input.symmetry = 0;
+    framing_input.faces = { 1, 3, 2, 5, 1 };
+    framing_input.law.latitude = { 0, 0, 0 };
+    framing_input.ensemble.zenith = { 0, 90, 0 };
+    runtime.Open(framing_input);
+    ctx->Yield(2);
+    ctx->SetRef("Inspector test");
+    IM_CHECK(WaitInspector(ctx));
+    lumice::presenter::NodeSelection strongest{ -1, -1 };
+    double power = 0;
+    const auto& arcs = runtime.Model().Curves();
+    for (int ci = 0; ci < static_cast<int>(arcs.curves.size()); ++ci) {
+      const auto& arc = arcs.curves[ci];
+      if (arc.kind != LUMICE_ANALYZE_COLLAPSED_2D) {
+        continue;
+      }
+      for (int ni = 0; ni < static_cast<int>(arc.nodes.size()); ++ni) {
+        LUMICE_AnalyzeCollapsedSummary summary{};
+        if (LUMICE_AnalyzeGetCurveCollapsedSummary(arcs.members[arc.member_index].source.get(), arc.source_curve, ni,
+                                                   &summary) == LUMICE_OK &&
+            summary.integral > power) {
+          strongest = { ci, ni };
+          power = summary.integral;
+        }
+      }
+    }
+    IM_CHECK(strongest.curve >= 0);
+    runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, strongest.curve, strongest.node));
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    ctx->ItemClick("**/profile_context/fiber/###command");
+    ctx->Yield(2);
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
+    const auto section = runtime.Snapshot().collapsed;
+    IM_CHECK(section && !section->curve.nodes.empty());
+    IM_CHECK(section->profile.nodes.front().profile->main.valid);
+    IM_CHECK(section->profile.nodes.back().profile->main.valid);
+    IM_CHECK(section->curve.nodes.back().arclength - section->curve.nodes.front().arclength <
+             2 * 3.14159265358979323846);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, section->witness);
+    IM_CHECK(ProfileCursor(ctx));
+    // Real scrub + lazy spectrum refresh must leave the shared ray/u cursor on that same pose.
+    const auto plot = ctx->ItemInfo("**/profile_scrub");
+    ctx->MouseMoveToPos(ImVec2(plot.RectFull.Min.x + 0.7f * plot.RectFull.GetWidth(), plot.RectFull.GetCenter().y));
+    ctx->MouseDown(0);
+    ctx->Yield(2);
+    ctx->MouseUp(0);
+    IM_CHECK(WaitInspector(ctx));
+    const auto cursor = *runtime.Model().Selection().arc;
+    IM_CHECK(cursor.node != section->witness);
+    IM_CHECK(ProfileCursor(ctx));
+    const auto q2_node = runtime.Model().Curves().curves[cursor.curve].nodes[cursor.node];
+    ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+    IM_CHECK(WaitInspector(ctx));
+    ctx->Yield(2);
+    const auto refreshed = *runtime.Model().Selection().arc;
+    const auto& refreshed_node = runtime.Model().Curves().curves[refreshed.curve].nodes[refreshed.node];
+    IM_CHECK(std::equal(q2_node.pose, q2_node.pose + 9, refreshed_node.pose));
+    IM_CHECK(std::equal(q2_node.u, q2_node.u + 3, refreshed_node.u));
+    IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, refreshed.node);
+    IM_CHECK(runtime.Snapshot().selected.expansion && runtime.Snapshot().selected.expansion->ray.status == 0);
+  };
 }

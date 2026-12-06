@@ -726,7 +726,7 @@ CausticTraceResult Trace1DWithEvaluator(const PoseAxis& pax, int free_ax, int sl
   return result;
 }
 
-std::array<double, 3> OpticalRefinementQuantities(const PoseCurveNode& node, const FaceNormalTable& table,
+std::array<double, 4> OpticalRefinementQuantities(const PoseCurveNode& node, const FaceNormalTable& table,
                                                   const int* slots, int slot_count, double n, const double sun[3],
                                                   Corridor* corridor) {
   const double incident[3] = { -sun[0], -sun[1], -sun[2] };
@@ -734,16 +734,25 @@ std::array<double, 3> OpticalRefinementQuantities(const PoseCurveNode& node, con
   PathOutputs optics{};
   optics.segment_directions = directions;
   optics.interface_transmittances = factors;
-  EvaluatePath(table, slots, slot_count, n, incident, node.pose, &optics);
+  double margins[kMaxDomainMargins]{};
+  ChainDomain domain;
+  domain.margins = margins;
+  const bool valid = EvaluatePath(table, slots, slot_count, n, incident, node.pose, &optics, &domain);
+  const auto margin = ClassifyChainMargins(valid, domain, slot_count);
   const double body_incident[3] = { -node.u[0], -node.u[1], -node.u[2] };
-  return { corridor ? corridor->Evaluate(body_incident, n).value : 0.0, optics.fresnel_transmission, node.sigma1 };
+  return { corridor ? corridor->Evaluate(body_incident, n).value : 0.0, optics.fresnel_transmission,
+           node.sigma1 > NumericalZeroSigmaFloor(margin.min_effective_margin) ?
+               1.0 / node.sigma1 :
+               std::numeric_limits<double>::quiet_NaN(),
+           std::numeric_limits<double>::quiet_NaN() };
 }
 
 }  // namespace caustic_detail
 
 CausticTraceResult TraceFamily1D(const FaceNormalTable& table, const int* slots, int slot_count,
                                  double refractive_index, const double sun_dir[3], const PoseManifold& manifold,
-                                 Corridor* corridor, const Family1DParams& params, const DiscoveryStop* stop) {
+                                 Corridor* corridor, const Family1DParams& params, const DiscoveryStop* stop,
+                                 const AxisPoseDensity* density) {
   CausticTraceResult result;
   result.coverage.seed_grid_n = params.scan_samples;
   if (!ValidateParams(params) || !manifold.IsValid() || manifold.Dimension() != 1 || slots == nullptr ||
@@ -789,7 +798,7 @@ CausticTraceResult TraceFamily1D(const FaceNormalTable& table, const int* slots,
       CurveRefinementParams refinement_params;
       refinement_params.node_budget = params.refine_chords ? 160 : 0;
       refinement_params.max_nodes = static_cast<size_t>(params.max_nodes_per_branch);
-      RefinePoseCurve(&curve, cb, refinement_params);
+      RefinePoseCurve(&curve, cb, refinement_params, density);
     }
   }
   result.stop_requested = result.stop_requested || caustic_detail::CheckStop(stop);

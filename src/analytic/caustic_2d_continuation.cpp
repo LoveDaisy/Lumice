@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "analytic/caustic_internal.hpp"
+#include "analytic/curve_profile.hpp"
 #include "analytic/jet.hpp"
 #include "analytic/jet2.hpp"
 #include "analytic/path_chain.hpp"
@@ -1483,7 +1484,8 @@ PoseCurve StitchCausticCurve(const Context2D& ctx, const HalfBranch2D& forward, 
   return curve;
 }
 
-void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const DiscoveryStop* stop, PoseCurve* curve) {
+void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const DiscoveryStop* stop, PoseCurve* curve,
+                        const AxisPoseDensity* density) {
   const auto& ax0 = ctx.manifold.axes[ctx.ax0];
   const auto& ax1 = ctx.manifold.axes[ctx.ax1];
   auto node_from = [&](const Eval2DJet2& e, double s, const PoseCurveNode& anchor) {
@@ -1526,8 +1528,12 @@ void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const Discover
                std::nullopt;
   };
   cb.quantities = [&](const PoseCurveNode& node) {
-    return OpticalRefinementQuantities(node, ctx.table, ctx.slots, ctx.slot_count, ctx.refractive_index, ctx.sun_dir,
-                                       corridor);
+    auto values = OpticalRefinementQuantities(node, ctx.table, ctx.slots, ctx.slot_count, ctx.refractive_index,
+                                              ctx.sun_dir, corridor);
+    values[2] = EvaluateCausticGeometry(ctx.table, ctx.slots, ctx.slot_count, ctx.refractive_index, ctx.manifold,
+                                        ctx.sun_dir, node)
+                    .fold_concentration;
+    return values;
   };
   cb.distance = [&](const PoseCurveNode& a, const PoseCurveNode& b) {
     const double qa[2] = { a.param[ctx.ax0], a.param[ctx.ax1] }, qb[2] = { b.param[ctx.ax0], b.param[ctx.ax1] };
@@ -1538,7 +1544,7 @@ void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const Discover
   // Use both half-branch step allowances plus their shared seed as the refinement ceiling.
   // Existing cutoff nodes count toward it and are retained even if already above it.
   params.max_nodes = 2 * static_cast<size_t>(ctx.params.max_steps_per_branch) + 1;
-  RefinePoseCurve(curve, cb, params);
+  RefinePoseCurve(curve, cb, params, density);
 }
 
 }  // namespace lumice::analytic::caustic_detail

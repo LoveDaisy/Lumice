@@ -101,8 +101,12 @@ struct CollapsedSection {
   LUMICE_AnalyzeCollapsedSummary summary{};
   std::vector<LUMICE_AnalyzeCollapsedSummary> wavelength_integrals;
   int witness = -1;
+  double period = 0;  // Native fiber period; zero for a nonperiodic section.
   std::vector<double> throughput;
 };
+// Display-only reorder/trim: retain internal optical gaps and native pose/profile alignment.
+void FrameCollapsedSection(CollapsedSection& section);
+int CollapsedSectionCursor(const CollapsedSection& section, double coordinate);
 LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveSet& curves, int curve, int node,
                                        const LUMICE_AnalyzeManifold& manifold, CollapsedSection& out,
                                        QueryTicket* ticket = nullptr, bool spectral = false);

@@ -281,6 +281,7 @@ struct FiberValue {
   double weight = 0;
   double integrand = 0;
   double area = 0;
+  double transmission = 0;
   AxisDensityValue rho;
   bool has_margin = false;
 };
@@ -384,7 +385,8 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         if (!need_margin || !(v.eval.corridor_margin < -corridor->Eps())) {
           v.area = corridor->Evaluate(body, optical_index).value;
         }
-        v.weight = v.area * optical.fresnel_transmission;
+        v.transmission = optical.fresnel_transmission;
+        v.weight = v.area * v.transmission;
         v.integrand = v.weight * v.eval.fiber_measure;
         v.eval.corridor_open = v.area > 0;
       }
@@ -828,8 +830,36 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     }
     std::sort(knots.begin(), knots.end());
     knots.erase(std::unique(knots.begin(), knots.end()), knots.end());
+    PoseCurve mesh;
+    mesh.kind = PoseCurveKind::kCollapsed2D;
     for (double f : knots) {
-      out.values.push_back(at(f));
+      mesh.nodes.push_back(NodeFromEval1D(at(f).eval, f));
+      const int i = static_cast<int>(mesh.nodes.size()) - 1;
+      if (i > 0 && at(knots[static_cast<size_t>(i - 1)]).eval.valid && at(f).eval.valid) {
+        CurveSegment segment;
+        segment.kind = CurveSegmentKind::kArc;
+        segment.start_idx = i - 1;
+        segment.end_idx = i;
+        mesh.segments.push_back(segment);
+      }
+    }
+    CurveRefinementCallbacks cb;
+    cb.midpoint = [&](const PoseCurveNode& a, const PoseCurveNode& b) -> std::optional<PoseCurveNode> {
+      if (CheckStop(stop)) {
+        return std::nullopt;
+      }
+      const double f = 0.5 * (a.arclength + b.arclength);
+      const auto& v = at(f);
+      return v.eval.valid ? std::optional<PoseCurveNode>(NodeFromEval1D(v.eval, f)) : std::nullopt;
+    };
+    cb.quantities = [&](const PoseCurveNode& node) {
+      const auto& v = at(node.arclength);
+      return std::array<double, 4>{ v.area, v.transmission, v.weight, 0.0 };
+    };
+    // Q² uses the native fiber coordinate, not transverse sky speed or a jumping witness.
+    RefinePoseCurve(&mesh, cb, {}, density);
+    for (const auto& node : mesh.nodes) {
+      out.values.push_back(at(node.arclength));
     }
   }
   out.summary.evaluations = static_cast<int>(cache.size());
@@ -892,7 +922,7 @@ bool SharedFiberTir(const FiberChart& chart, double t, int step, double toleranc
 }
 
 CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3], Corridor* corridor,
-                                       const DiscoveryStop* stop) {
+                                       const DiscoveryStop* stop, const AxisPoseDensity* density) {
   FiberChart chart(ctx, seed, stop);
   double previous = 0, optical_previous = 0;
   bool unresolved = !chart.regular;
@@ -992,13 +1022,14 @@ CausticTraceResult TraceRank1Fibration(const Context2D& ctx, const double seed[3
         }
         return node;
       };
-      cb.quantities = [](const PoseCurveNode& node) -> std::array<double, 3> {
-        return { node.fiber.average, node.fiber.area_average, node.fiber.effective_transmission };
+      cb.quantities = [](const PoseCurveNode& node) -> std::array<double, 4> {
+        return { node.fiber.average, node.fiber.area_average, node.fiber.effective_transmission,
+                 std::numeric_limits<double>::quiet_NaN() };
       };
       CurveRefinementParams refinement_params;
       refinement_params.node_budget = ctx.params.refine_chords ? 64 : 0;
       refinement_params.max_nodes = static_cast<size_t>(trace_params.max_nodes_per_branch);
-      RefinePoseCurve(&c, cb, refinement_params);
+      RefinePoseCurve(&c, cb, refinement_params, density);
     }
     for (const auto& node : c.nodes) {
       c.coverage.budget_truncated = c.coverage.budget_truncated || node.fiber.budget_truncated;
@@ -1253,7 +1284,7 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
 CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* slots, int slot_count,
                                      double refractive_index, const double sun_dir[3], const PoseManifold& manifold,
                                      Corridor* corridor, const CausticContinuationParams& params,
-                                     const DiscoveryStop* stop) {
+                                     const DiscoveryStop* stop, const AxisPoseDensity* density) {
   CausticTraceResult result;
   result.coverage.seed_grid_n = params.seed_grid_n;
   if (!ValidateParams(params) || !manifold.IsValid() || manifold.Dimension() != 2 || slots == nullptr ||
@@ -1392,7 +1423,7 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
       return result;
     }
     const auto& rep = grid[static_cast<size_t>(best_valid_i * n + best_valid_j)];
-    auto collapsed = TraceRank1Fibration(ctx, rep.param, corridor, stop);
+    auto collapsed = TraceRank1Fibration(ctx, rep.param, corridor, stop, density);
     append_collapsed_curves(collapsed, /*add_pole_event=*/true, /*recompute_2d_svd=*/true);
     return result;
   }
@@ -1405,7 +1436,7 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
     }
     result.generic_rank = 1;
     const auto& rep = grid[static_cast<size_t>(best_valid_i * n + best_valid_j)];
-    auto collapsed = TraceRank1Fibration(ctx, rep.param, corridor, stop);
+    auto collapsed = TraceRank1Fibration(ctx, rep.param, corridor, stop, density);
     append_collapsed_curves(collapsed, false, true);
     return result;
   }
@@ -1676,7 +1707,7 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
   }
   for (auto& curve : result.curves) {
     if (!CheckStop(stop)) {
-      caustic_detail::RefineCausticCurve(ctx, corridor, stop, &curve);
+      caustic_detail::RefineCausticCurve(ctx, corridor, stop, &curve, density);
     }
   }
   result.stop_requested = result.stop_requested || CheckStop(stop);

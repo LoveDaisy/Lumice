@@ -141,8 +141,8 @@ struct SkyTensor {
   double grad_reg[2]{};
 };
 
-SkyTensor TensorAt(const PathIntrinsic& path, const PoseManifold& manifold, const double sun[3],
-                   const double param[3]) {
+SkyTensor TensorAt(const FaceNormalTable& table, const int* slots, int slot_count, double index,
+                   const PoseManifold& manifold, const double sun[3], const double param[3]) {
   SkyTensor out;
   int axes[3];
   const int dim = manifold.FreeAxes(axes);
@@ -155,9 +155,7 @@ SkyTensor TensorAt(const PathIntrinsic& path, const PoseManifold& manifold, cons
   const Jet2<2> incident[3] = { -sun[0], -sun[1], -sun[2] };
   Jet2<2> outgoing[3];
   ChainInterfaceDiagnostics<Jet2<2>> diag;
-  const auto& field = path.field();
-  if (!TracePathChain(field.table(), field.slots(), field.SlotCount(), Jet2<2>(field.RefractiveIndex()), incident, pose,
-                      outgoing, nullptr, nullptr, &diag)) {
+  if (!TracePathChain(table, slots, slot_count, Jet2<2>(index), incident, pose, outgoing, nullptr, nullptr, &diag)) {
     return out;
   }
   double x[3], a[3], b[3];
@@ -177,14 +175,13 @@ SkyTensor TensorAt(const PathIntrinsic& path, const PoseManifold& manifold, cons
       }
     }
   }
-  for (int i = 0; i < field.SlotCount(); ++i) {
+  for (int i = 0; i < slot_count; ++i) {
     out.interfaces[i] = diag.discriminant[i];
   }
   double cross[3];
   so3::Cross3(a, b, cross);
   const double j = so3::Dot3(x, cross);
-  const Jet2<2> w =
-      field.SlotCount() >= 2 ? diag.discriminant[0] * diag.discriminant[field.SlotCount() - 1] : Jet2<2>(1.0);
+  const Jet2<2> w = slot_count >= 2 ? diag.discriminant[0] * diag.discriminant[slot_count - 1] : Jet2<2>(1.0);
   out.j_reg = w.a * j;
   for (int k = 0; k < dim; ++k) {
     double da[3], db[3], dcross1[3], dcross2[3];
@@ -201,50 +198,15 @@ SkyTensor TensorAt(const PathIntrinsic& path, const PoseManifold& manifold, cons
   return out;
 }
 
-ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node, PoseCurveKind kind,
-                           const PoseManifold& manifold, const double sun[3], const CurveProfileOptions& options,
-                           bool resolved_stationary) {
+SkyTensor TensorAt(const PathIntrinsic& path, const PoseManifold& manifold, const double sun[3],
+                   const double param[3]) {
+  const auto& f = path.field();
+  return TensorAt(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), manifold, sun, param);
+}
+
+ProfileGeometry FoldGeometry(const SkyTensor& jet, const CurveProfileOptions& options) {
   ProfileGeometry out;
-  if (kind == PoseCurveKind::kSkyFiber) {
-    const auto& field = path.field();
-    const double incident[3] = { -sun[0], -sun[1], -sun[2] };
-    const auto diag = EvaluatePathDiagnostics(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(),
-                                              incident, node.pose);
-    out.status = ProfileGeometryStatus::kUnavailable;
-    if (diag.jacobian.available) {
-      out.sigma1 = diag.jacobian.singular_values[0];
-      out.sigma2 = diag.jacobian.singular_values[1];
-      out.inverse_normal_jacobian = 1.0 / diag.jacobian.value;
-      out.status = diag.jacobian.value > 0.0 ? ProfileGeometryStatus::kAvailable : ProfileGeometryStatus::kDegenerate;
-    }
-    return out;
-  }
-  if (kind == PoseCurveKind::kFamily1D) {
-    out.status = ProfileGeometryStatus::kUnavailable;
-    int axes[3];
-    manifold.FreeAxes(axes);
-    const auto& field = path.field();
-    const auto jet =
-        caustic_detail::Evaluate1DAtPose(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), sun,
-                                         node.param, axes[0], nullptr, false);
-    if (jet.valid) {
-      out.sigma1 = jet.sky_speed;
-      out.sigma2 = 0.0;
-      const bool stationary =
-          resolved_stationary && out.sigma1 <= caustic_detail::NumericalZeroSigmaFloor(jet.margin.min_effective_margin);
-      out.status =
-          out.sigma1 > 0.0 && !stationary ? ProfileGeometryStatus::kAvailable : ProfileGeometryStatus::kDegenerate;
-      if (out.status == ProfileGeometryStatus::kAvailable) {
-        out.inverse_normal_jacobian = 1.0 / out.sigma1;
-      }
-    }
-    return out;
-  }
-  if (kind != PoseCurveKind::kCaustic2D) {
-    return out;
-  }
   out.status = ProfileGeometryStatus::kUnavailable;
-  const auto jet = TensorAt(path, manifold, sun, node.param);
   if (!jet.valid) {
     return out;
   }
@@ -308,6 +270,51 @@ ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node,
   return out;
 }
 
+ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node, PoseCurveKind kind,
+                           const PoseManifold& manifold, const double sun[3], const CurveProfileOptions& options,
+                           bool resolved_stationary) {
+  ProfileGeometry out;
+  if (kind == PoseCurveKind::kSkyFiber) {
+    const auto& field = path.field();
+    const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+    const auto diag = EvaluatePathDiagnostics(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(),
+                                              incident, node.pose);
+    out.status = ProfileGeometryStatus::kUnavailable;
+    if (diag.jacobian.available) {
+      out.sigma1 = diag.jacobian.singular_values[0];
+      out.sigma2 = diag.jacobian.singular_values[1];
+      out.inverse_normal_jacobian = 1.0 / diag.jacobian.value;
+      out.status = diag.jacobian.value > 0.0 ? ProfileGeometryStatus::kAvailable : ProfileGeometryStatus::kDegenerate;
+    }
+    return out;
+  }
+  if (kind == PoseCurveKind::kFamily1D) {
+    out.status = ProfileGeometryStatus::kUnavailable;
+    int axes[3];
+    manifold.FreeAxes(axes);
+    const auto& field = path.field();
+    const auto jet =
+        caustic_detail::Evaluate1DAtPose(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), sun,
+                                         node.param, axes[0], nullptr, false);
+    if (jet.valid) {
+      out.sigma1 = jet.sky_speed;
+      out.sigma2 = 0.0;
+      const bool stationary =
+          resolved_stationary && out.sigma1 <= caustic_detail::NumericalZeroSigmaFloor(jet.margin.min_effective_margin);
+      out.status =
+          out.sigma1 > 0.0 && !stationary ? ProfileGeometryStatus::kAvailable : ProfileGeometryStatus::kDegenerate;
+      if (out.status == ProfileGeometryStatus::kAvailable) {
+        out.inverse_normal_jacobian = 1.0 / out.sigma1;
+      }
+    }
+    return out;
+  }
+  if (kind != PoseCurveKind::kCaustic2D) {
+    return out;
+  }
+  return FoldGeometry(TensorAt(path, manifold, sun, node.param), options);
+}
+
 bool ValidChromaticOptions(const ProfileChromaticOptions& o) {
   return std::isfinite(o.parameter_tolerance) && o.parameter_tolerance >= kRelativeRoundoff &&
          o.parameter_tolerance <= 1e-3 && std::isfinite(o.max_travel) && o.max_travel > 0.0 &&
@@ -323,6 +330,11 @@ void UpdateNode(PoseCurveNode* node, const double sun[3], const SkyTensor& jet) 
 }
 
 }  // namespace
+
+ProfileGeometry EvaluateCausticGeometry(const FaceNormalTable& table, const int* slots, int slot_count, double index,
+                                        const PoseManifold& manifold, const double sun[3], const PoseCurveNode& node) {
+  return FoldGeometry(TensorAt(table, slots, slot_count, index, manifold, sun, node.param), {});
+}
 
 CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& main_path,
                                   const AxisPoseDensity& density, const PoseManifold& manifold, const double sun[3],
@@ -395,7 +407,8 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
 }
 
 void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const double sun[3], const double sky[3],
-                          const ContinuationParams& continuation, const CurveRefinementParams& params) {
+                          const ContinuationParams& continuation, const CurveRefinementParams& params,
+                          const AxisPoseDensity* density) {
   if (curve->kind != PoseCurveKind::kSkyFiber || curve->nodes.size() < 2) {
     return;
   }
@@ -439,7 +452,8 @@ void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const dou
   auto channels = [&](const PoseCurveNode& node) {
     const auto optics = OpticalAt(path, node.u, {});
     const auto geometry = GeometryAt(path, node, curve->kind, {}, sun, {}, false);
-    return std::array<double, 3>{ optics.area.value, optics.transmission, geometry.inverse_normal_jacobian };
+    return std::array<double, 4>{ optics.area.value, optics.transmission, geometry.inverse_normal_jacobian,
+                                  std::numeric_limits<double>::quiet_NaN() };
   };
   auto event_value = [&](const PoseCurveNode& node, int index) {
     const auto optics = OpticalAt(path, node.u, {});
@@ -539,7 +553,7 @@ void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const dou
     return it == roots.end() ? std::nullopt : std::optional<PoseCurveNode>(it->second);
   };
   cb.distance = [](const PoseCurveNode& a, const PoseCurveNode& b) { return so3::Distance(a.pose, b.pose); };
-  RefinePoseCurve(curve, cb, params);
+  RefinePoseCurve(curve, cb, params, density);
   std::stable_sort(curve->events.begin(), curve->events.end(),
                    [](const CurveEvent& a, const CurveEvent& b) { return a.arclength < b.arclength; });
   std::vector<CurveSegment> segments;

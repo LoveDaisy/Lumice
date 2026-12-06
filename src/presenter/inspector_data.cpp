@@ -913,6 +913,83 @@ LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const Cu
   return LUMICE_OK;
 }
 
+int CollapsedSectionCursor(const CollapsedSection& section, double coordinate) {
+  const auto& nodes = section.curve.nodes;
+  if (nodes.empty()) {
+    return -1;
+  }
+  const auto distance = [&](const auto& node) {
+    const double delta = node.arclength - coordinate;
+    return std::make_pair(std::abs(section.period > 0 ? std::remainder(delta, section.period) : delta),
+                          std::abs(delta));
+  };
+  return static_cast<int>(std::min_element(nodes.begin(), nodes.end(),
+                                           [&](const auto& a, const auto& b) { return distance(a) < distance(b); }) -
+                          nodes.begin());
+}
+
+void FrameCollapsedSection(CollapsedSection& section) {
+  const int count = static_cast<int>(section.curve.nodes.size());
+  const auto valid = [&](int i) {
+    const auto& p = section.profile.nodes[i].profile;
+    return p && p->context_valid && p->main.valid;
+  };
+  int first = 0, last = count - 1;
+  while (first < count && !valid(first)) {
+    ++first;
+  }
+  while (last >= first && !valid(last)) {
+    --last;
+  }
+  // No optical support: keep diagnostic samples rather than inventing a valid domain.
+  if (first == count) {
+    return;
+  }
+  bool rotate = false;
+  if (section.period > 0 && first == 0 && last == count - 1) {
+    double largest_gap = 0;
+    for (int i = 1; i < count - 1;) {
+      if (valid(i)) {
+        ++i;
+        continue;
+      }
+      const int begin = i;
+      while (i < count - 1 && !valid(i)) {
+        ++i;
+      }
+      const double gap = section.curve.nodes[i].arclength - section.curve.nodes[begin - 1].arclength;
+      if (gap > largest_gap) {
+        largest_gap = gap;
+        first = i;
+        last = begin - 1 + count - 1;
+        rotate = true;
+      }
+    }
+  }
+  std::vector<LUMICE_AnalyzeNode> nodes;
+  std::vector<NodeDetails> profiles;
+  std::vector<double> weights;
+  int witness = -1;
+  for (int i = first; i <= last; ++i) {
+    const int native = rotate ? i % (count - 1) : i;
+    // The seam has two endpoint copies. Retain the exact witness copy if it is one of them.
+    const int source = rotate && native == 0 && section.witness == count - 1 ? count - 1 : native;
+    auto node = section.curve.nodes[source];
+    node.arclength = section.curve.nodes[native].arclength + (rotate && i >= count - 1 ? section.period : 0);
+    if (source == section.witness) {
+      witness = static_cast<int>(nodes.size());
+    }
+    nodes.push_back(node);
+    profiles.push_back(std::move(section.profile.nodes[source]));
+    weights.push_back(section.throughput[source]);
+  }
+  section.curve.nodes = std::move(nodes);
+  section.profile.nodes = std::move(profiles);
+  section.throughput = std::move(weights);
+  section.witness = witness;
+  section.curve.segments = { { 0, static_cast<int>(section.curve.nodes.size()) - 1, 0 } };
+}
+
 LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveSet& curves, int curve, int node,
                                        const LUMICE_AnalyzeManifold& manifold, CollapsedSection& out,
                                        QueryTicket* ticket, bool spectral) {
@@ -966,6 +1043,24 @@ LUMICE_ErrorCode QueryCollapsedSection(const InspectorInput& input, const CurveS
     out.throughput.push_back(sample.weight);
   }
   out.curve.segments = { { 0, fiber.sample_count - 1, 0 } };
+  if (fiber.sample_count > 1) {
+    const auto& first = out.curve.nodes.front();
+    const auto& last = out.curve.nodes.back();
+    constexpr double kPeriod = 2 * 3.14159265358979323846;
+    // Reject finite/clipped domains and nonclosing charts: a periodic manifold axis alone is insufficient.
+    const bool periodic_axis =
+        std::any_of(manifold.axes, manifold.axes + 3, [](const auto& axis) { return axis.free_axis && axis.periodic; });
+    const auto endpoint_valid = [](const NodeDetails& detail) {
+      return detail.profile && detail.profile->context_valid && detail.profile->main.valid;
+    };
+    const bool closed =
+        endpoint_valid(out.profile.nodes.front()) && endpoint_valid(out.profile.nodes.back()) &&
+        std::equal(first.pose, first.pose + 9, last.pose, [](double a, double b) { return std::abs(a - b) <= 1e-10; });
+    if (periodic_axis && closed && std::abs(last.arclength - first.arclength - kPeriod) <= 1e-10) {
+      out.period = kPeriod;
+    }
+  }
+  FrameCollapsedSection(out);
   return LUMICE_OK;
 }
 

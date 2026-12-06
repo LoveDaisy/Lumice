@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <future>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <string>
@@ -691,6 +692,70 @@ TEST(AnalyzeSession, ListRefreshReadsOneRealFrozenFrameAndDoesNotRepollItsGenera
   EXPECT_EQ(list.Payload()->entries_symmetry, 0);
   EXPECT_FALSE(list.EntriesNeedRefresh());
 }
+TEST(AnalyzeSession, CollapsedSectionFramesOpticalSupportAndKeepsPeriodicNativeIdentity) {
+  const auto make = [](std::initializer_list<int> invalid, double period, int witness) {
+    vm::CollapsedSection section;
+    section.period = period;
+    section.witness = witness;
+    for (int i = 0; i <= 8; ++i) {
+      LUMICE_AnalyzeNode node{};
+      node.arclength = i * kPi / 4;
+      node.param[0] = i;  // Native identity independent of display x.
+      section.curve.nodes.push_back(node);
+      vm::NodeDetails detail;
+      detail.profile.emplace();
+      detail.profile->context_valid = true;
+      detail.profile->main.valid = std::find(invalid.begin(), invalid.end(), i) == invalid.end();
+      detail.profile->main.area = i;
+      section.profile.nodes.push_back(detail);
+      section.throughput.push_back(i);
+    }
+    return section;
+  };
+  auto trimmed = make({ 0, 3, 8 }, 0, 6);
+  vm::FrameCollapsedSection(trimmed);
+  ASSERT_EQ(trimmed.curve.nodes.size(), 7u);
+  EXPECT_DOUBLE_EQ(trimmed.curve.nodes.front().arclength, kPi / 4);
+  EXPECT_DOUBLE_EQ(trimmed.curve.nodes.back().arclength, 7 * kPi / 4);
+  EXPECT_FALSE(trimmed.profile.nodes[2].profile->main.valid);  // Never bridge an internal gap.
+  EXPECT_EQ(trimmed.witness, 5);
+  for (int witness : { 0, 8 }) {
+    auto wrapped = make({ 2, 3, 4, 6 }, 2 * kPi, witness);
+    vm::FrameCollapsedSection(wrapped);
+    if (wrapped.curve.nodes.size() != 5u) {
+      ADD_FAILURE() << "Wrong wrapped sample count";
+      continue;
+    }
+    EXPECT_DOUBLE_EQ(wrapped.curve.nodes.front().arclength, 5 * kPi / 4);
+    EXPECT_DOUBLE_EQ(wrapped.curve.nodes.back().arclength, 9 * kPi / 4);
+    EXPECT_FALSE(wrapped.profile.nodes[1].profile->main.valid);
+    EXPECT_EQ(wrapped.witness, 3);
+    EXPECT_DOUBLE_EQ(wrapped.curve.nodes[3].param[0], witness);
+    EXPECT_EQ(vm::CollapsedSectionCursor(wrapped, 0), 3);
+    EXPECT_EQ(vm::CollapsedSectionCursor(wrapped, 2 * kPi), 3);
+    EXPECT_EQ(vm::CollapsedSectionCursor(wrapped, -2 * kPi), 3);
+    EXPECT_EQ(vm::CollapsedSectionCursor(wrapped, kPi / 4), 4);
+    for (int i = 0; i < 5; ++i) {
+      EXPECT_DOUBLE_EQ(wrapped.curve.nodes[i].param[0], wrapped.throughput[i]);
+      EXPECT_DOUBLE_EQ(wrapped.profile.nodes[i].profile->main.area, wrapped.throughput[i]);
+    }
+  }
+  // Same endpoint validity is insufficient without a native periodic domain.
+  auto finite = make({ 2, 3, 4 }, 0, 0);
+  vm::FrameCollapsedSection(finite);
+  EXPECT_EQ(finite.curve.nodes.size(), 9u);
+  EXPECT_EQ(vm::CollapsedSectionCursor(finite, -kPi / 4), 0);
+  auto full = make({}, 2 * kPi, 8);
+  vm::FrameCollapsedSection(full);
+  EXPECT_EQ(full.curve.nodes.size(), 9u);
+  EXPECT_EQ(full.witness, 8);
+  EXPECT_EQ(vm::CollapsedSectionCursor(full, 2 * kPi), 8);
+  EXPECT_EQ(vm::CollapsedSectionCursor(full, 0), 0);
+  auto empty = make({ 0, 1, 2, 3, 4, 5, 6, 7, 8 }, 2 * kPi, -1);
+  vm::FrameCollapsedSection(empty);
+  EXPECT_EQ(empty.curve.nodes.size(), 9u);  // Diagnostic refusal remains inspectable.
+}
+
 TEST(AnalyzeSession, FiberFocusUsesWeightedMemberIntegralsThenComponentPowerNotNodeCount) {
   vm::PointPayload point;
   point.traces.members.resize(2);
