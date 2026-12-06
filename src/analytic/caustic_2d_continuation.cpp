@@ -97,6 +97,71 @@ void SkyVelocity2D(const Eval2DJet2& e, const double tau[2], double v_sky[3]) {
   }
 }
 
+double TrackedSkyUncertainty(double pose_err, double sigma1) {
+  return std::max(1e-14, 10.0 * pose_err * std::max(sigma1, 1.0));
+}
+
+double MovingSkySpeedFloor(const Eval2DJet2& e, const CausticContinuationParams& params) {
+  return std::max(params.speed_tol * e.sigma1,
+                  1e4 * ComputeRegularizedPoseErr(e, params.grad_tol) * std::max(e.sigma1, 1.0));
+}
+
+// At a transverse crossing J_reg = c L1 L2, the normal of L1 reverses with L2,
+// but its oriented parameter tangent and sky velocity do not. Transport that orientation
+// only on a moving branch; the other (constant-image) arm must never become part of it.
+// All coordinates here are in the same unwrapped continuation chart.
+bool IsSmoothMovingBridge(const Context2D& ctx, const double qa[2], const Eval2DJet2& ea, const double ta[2],
+                          const ProjectResult& b, const double tb[2]) {
+  const auto& p = ctx.params;
+  const double cos_turn = std::cos(p.max_turning_angle);
+  const double chord[2] = { b.q[0] - qa[0], b.q[1] - qa[1] };
+  const double length = std::hypot(chord[0], chord[1]);
+  if (!(length > 0.0) || ta[0] * tb[0] + ta[1] * tb[1] < cos_turn ||
+      (chord[0] * ta[0] + chord[1] * ta[1]) < cos_turn * length ||
+      (chord[0] * tb[0] + chord[1] * tb[1]) < cos_turn * length) {
+    return false;
+  }
+  double va[3], vb[3];
+  SkyVelocity2D(ea, ta, va);
+  SkyVelocity2D(b.eval, tb, vb);
+  const double speed_a = so3::Norm3(va), speed_b = so3::Norm3(vb);
+  auto moving = [&](const Eval2DJet2& e, double speed) { return speed > MovingSkySpeedFloor(e, p); };
+  const double sky_chord[3] = { b.eval.sky[0] - ea.sky[0], b.eval.sky[1] - ea.sky[1], b.eval.sky[2] - ea.sky[2] };
+  const double sky_distance = so3::Norm3(sky_chord);
+  const double sky_uncertainty = TrackedSkyUncertainty(ComputeRegularizedPoseErr(ea, p.grad_tol), ea.sigma1) +
+                                 TrackedSkyUncertainty(ComputeRegularizedPoseErr(b.eval, p.grad_tol), b.eval.sigma1);
+  if (!(moving(ea, speed_a) && moving(b.eval, speed_b)) || !(sky_distance > sky_uncertainty) ||
+      so3::Dot3(sky_chord, va) < cos_turn * sky_distance * speed_a ||
+      so3::Dot3(sky_chord, vb) < cos_turn * sky_distance * speed_b ||
+      so3::Dot3(va, vb) < cos_turn * speed_a * speed_b ||
+      std::fabs(b.eval.j_reg) > p.residual_tol * b.eval.grad_reg_norm) {
+    return false;
+  }
+  // Check both sides inside the proposed bridge, rather than connecting two nearby arms
+  // solely from endpoint alignment. A midpoint exactly at the crossing need not be a node.
+  for (double u : { 0.25, 0.75 }) {
+    const double q[2] = { qa[0] + u * chord[0], qa[1] + u * chord[1] };
+    const auto m = ProjectOntoCaustic(ctx, q, 0.25 * length);
+    if (m.outcome != ProjectOutcome::kConverged || m.eval.grad_reg_norm < p.grad_tol ||
+        std::fabs(m.eval.j_reg) > p.residual_tol * m.eval.grad_reg_norm) {
+      return false;
+    }
+    double tm[2], vm[3];
+    TangentFromGrad(m.eval.grad_j_reg, m.eval.grad_reg_norm, 1, tm);
+    if (tm[0] * ta[0] + tm[1] * ta[1] < 0.0) {
+      tm[0] = -tm[0];
+      tm[1] = -tm[1];
+    }
+    SkyVelocity2D(m.eval, tm, vm);
+    const double speed = so3::Norm3(vm);
+    if (tm[0] * ta[0] + tm[1] * ta[1] < cos_turn || !moving(m.eval, speed) ||
+        so3::Dot3(va, vm) < cos_turn * speed_a * speed) {
+      return false;
+    }
+  }
+  return true;
+}
+
 PoseCurveNode NodeFromEval2D(const Eval2DJet2& e, int ax0, int ax1, const double tau[2], double arclength) {
   PoseCurveNode node;
   so3::Copy3(e.param, node.param);
@@ -465,6 +530,50 @@ ProjectResult ProjectOntoCaustic(const Context2D& ctx, const double q_start[2], 
   return res;
 }
 
+// Reverse coverage witness: start on the seed's branch, not on an X-junction chord.
+// Correct only normal to the seed tangent, in the transverse section containing an
+// already traced endpoint. Matching that endpoint checks the local branch identity.
+// Use the same-side endpoint so the corrector need not pass through grad J_reg = 0.
+static bool SeedReachesMovingEndpoint(const Context2D& ctx, const Seed2D& seed, const double normal[2],
+                                      const double tangent[2], const PoseCurveNode& node, double branch_tol) {
+  const double d[2] = { DeltaAxis(node.param[ctx.ax0], seed.q[0], ctx.manifold.axes[ctx.ax0]),
+                        DeltaAxis(node.param[ctx.ax1], seed.q[1], ctx.manifold.axes[ctx.ax1]) };
+  const double length = std::hypot(d[0], d[1]);
+  const double along = d[0] * tangent[0] + d[1] * tangent[1];
+  const double direction = along < 0.0 ? -1.0 : 1.0;
+  const double ta[2] = { direction * tangent[0], direction * tangent[1] };
+  ProjectResult pr;
+  pr.q[0] = seed.q[0] + along * tangent[0];
+  pr.q[1] = seed.q[1] + along * tangent[1];
+  for (int iter = 0; iter < ctx.params.max_newton_iters; ++iter) {
+    if (!InAxisBounds(pr.q[0], ctx.manifold.axes[ctx.ax0]) || !InAxisBounds(pr.q[1], ctx.manifold.axes[ctx.ax1])) {
+      return false;
+    }
+    pr.eval = Evaluate2DJet2(ctx, pr.q, nullptr, false);
+    const double derivative = pr.eval.grad_j_reg[0] * normal[0] + pr.eval.grad_j_reg[1] * normal[1];
+    if (!pr.eval.valid || pr.eval.generator_cross < ctx.params.pole_tol ||
+        pr.eval.grad_reg_norm < ctx.params.grad_tol || !(derivative > 0.0) ||
+        derivative < std::cos(ctx.params.max_turning_angle) * pr.eval.grad_reg_norm) {
+      return false;
+    }
+    if (std::fabs(pr.eval.j_reg) <= ctx.params.residual_tol * pr.eval.grad_reg_norm) {
+      if (std::hypot(pr.q[0] - seed.q[0] - d[0], pr.q[1] - seed.q[1] - d[1]) > branch_tol) {
+        return false;
+      }
+      double tb[2];
+      TangentFromGrad(pr.eval.grad_j_reg, pr.eval.grad_reg_norm, static_cast<int>(direction), tb);
+      return IsSmoothMovingBridge(ctx, seed.q, seed.eval, ta, pr, tb);
+    }
+    const double correction = -pr.eval.j_reg / derivative;
+    pr.q[0] += correction * normal[0];
+    pr.q[1] += correction * normal[1];
+    if (!std::isfinite(correction) || std::hypot(pr.q[0] - seed.q[0] - d[0], pr.q[1] - seed.q[1] - d[1]) > length) {
+      return false;
+    }
+  }
+  return false;
+}
+
 bool IsSeedCoveredByCurves(const Context2D& ctx, const Seed2D& seed, const std::vector<PoseCurve>& curves) {
   const double dedup_tol = ctx.params.dedup_tol;
   const PoseAxis& pax0 = ctx.manifold.axes[ctx.ax0];
@@ -525,6 +634,11 @@ bool IsSeedCoveredByCurves(const Context2D& ctx, const Seed2D& seed, const std::
             std::fabs(tdx * seed_tau[0] + tdy * seed_tau[1]) <= std::max(dedup_tol, 0.5 * seg_len + 1e-7)) {
           return true;
         }
+      }
+      if (seed.eval.grad_reg_norm >= ctx.params.grad_tol &&
+          (SeedReachesMovingEndpoint(ctx, seed, seed_nrm, seed_tau, na, branch_tol) ||
+           SeedReachesMovingEndpoint(ctx, seed, seed_nrm, seed_tau, nb, branch_tol))) {
+        return true;
       }
     }
   }
@@ -610,9 +724,7 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
     }
 
     // 1. Cusp detection gated against O(1) regularized locus uncertainty.
-    const double cusp_speed_floor =
-        std::max(params.speed_tol * e_next.sigma1,
-                 1e4 * ComputeRegularizedPoseErr(e_next, params.grad_tol) * std::max(e_next.sigma1, 1.0));
+    const double cusp_speed_floor = MovingSkySpeedFloor(e_next, params);
     const bool next_moving =
         have_e_sky_next && std::fabs(s_sky_next) > cusp_speed_floor && e_next.grad_reg_norm >= 100.0 * params.grad_tol;
     if (next_moving) {
@@ -822,6 +934,16 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
         } else {
           TangentFromGrad(pr.eval.grad_j_reg, pr.eval.grad_reg_norm, dir_sign, tau_next);
           turn_dot = tau_next[0] * tau_curr[0] + tau_next[1] * tau_curr[1];
+          bool flip_orientation = false;
+          if (turn_dot <= -cos_max_turn) {
+            const double transported[2] = { -tau_next[0], -tau_next[1] };
+            if (IsSmoothMovingBridge(ctx, q_curr, e_curr, tau_curr, pr, transported)) {
+              flip_orientation = true;
+              tau_next[0] = transported[0];
+              tau_next[1] = transported[1];
+              turn_dot = -turn_dot;
+            }
+          }
           const double dq0 = pr.q[0] - q_curr[0];
           const double dq1 = pr.q[1] - q_curr[1];
           adv = std::hypot(dq0, dq1);
@@ -841,6 +963,9 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
           const bool at_min_step = !(h > eff_min_step * 2.0);
           if ((adv > 1e-15 && proj > 0.25 * adv && turn_dot >= cos_max_turn && sky_turn_ok) ||
               (at_min_step && adv > 1e-15 && proj > 0.0 && turn_dot > 0.0)) {
+            if (flip_orientation) {
+              dir_sign = -dir_sign;
+            }
             accepted = true;
             break;
           }
@@ -1045,10 +1170,6 @@ PoseCurve StitchHalfBranches(const HalfBranch2D& forward, const HalfBranch2D& ba
   BuildSegments(curve.nodes, node_stationary, edge_corridor_open, forward.first_node_corridor_open, speed_tol,
                 &curve.segments);
   return curve;
-}
-
-static double TrackedSkyUncertainty(double pose_err, double sigma1) {
-  return std::max(1e-14, 10.0 * pose_err * std::max(sigma1, 1.0));
 }
 
 // Single-authority point-image classification: polishes candidate nodes onto J_reg = 0 regardless
