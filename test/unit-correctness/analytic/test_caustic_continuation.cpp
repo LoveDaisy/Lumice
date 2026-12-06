@@ -450,13 +450,20 @@ TEST(CausticContinuation, ColumnBasalReflectionCrossesTransverseJunction) {
   double mirror[3];
   AltAzDegToSky(20.0, 180.0, mirror);
   // Shift both periodic charts as well as exercising refinement across the gradient reversal.
-  for (int variant = 0; variant < 4; ++variant) {
+  for (int variant = 0; variant < 5; ++variant) {
     SCOPED_TRACE(variant);
     auto manifold = PoseManifold::Column();
     if (variant == 2) {
       for (int ax : { PoseManifold::kAxisAzimuth, PoseManifold::kAxisRoll }) {
         manifold.axes[ax].min_val = -kPi;
         manifold.axes[ax].max_val = kPi;
+      }
+    }
+    if (variant == 4) {
+      manifold.axes[PoseManifold::kAxisAzimuth].min_val = 0.01369;
+      manifold.axes[PoseManifold::kAxisRoll].min_val = 0.02997;
+      for (int ax : { PoseManifold::kAxisAzimuth, PoseManifold::kAxisRoll }) {
+        manifold.axes[ax].max_val = manifold.axes[ax].min_val + 2.0 * kPi;
       }
     }
     CausticContinuationParams params;
