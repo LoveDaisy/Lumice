@@ -67,14 +67,13 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   }
   std::vector<std::string> labels, keys;
   std::vector<int> indices;
-  for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
+  for (const int i : presenter::InspectorCurveOrder(curves)) {
     if (!ActiveMemberCurve(frame, curves[i]) ||
         (curves[i].layer == presenter::CurveLayer::kFiber) != (frame.display.profile == InspectorProfile::kFiber)) {
       continue;
     }
-    labels.push_back(std::string(presenter::CurveName(curves[i].kind)) + " #" +
-                     std::to_string(curves[i].fiber_branch ? curves[i].fiber_branch->component_index : i) + " / " +
-                     std::to_string(curves[i].nodes.size()) + " nodes");
+    labels.push_back(presenter::InspectorCurveLabel(curves, i) + " / " + std::to_string(curves[i].nodes.size()) +
+                     " nodes");
     keys.push_back(std::to_string(i));
     indices.push_back(i);
   }
@@ -115,6 +114,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     edit.enabled = !frame.display.tir_markers;
     edits.push_back(edit);
   }
+  const bool point_image = index >= 0 && presenter::InspectorPointImage(curves[index]);
   const bool caustic = index >= 0 && curves[index].kind == LUMICE_ANALYZE_CAUSTIC_2D;
   const char* names[]{ "\xCF\x81", collapsed && !family_fiber ? "<A>" : "A",
                        collapsed && !family_fiber ? "T_bar_A" : "T",
@@ -140,7 +140,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   std::vector<ImU32> legend_colors;
   std::vector<int> slots;
   for (int i = 0; i < 6; ++i) {
-    if (collapsed && ((!family_fiber && i == 0) || i == 3)) {
+    if ((point_image && i == 3) || (collapsed && ((!family_fiber && i == 0) || i == 3))) {
       continue;
     }
     slots.push_back(i);
@@ -195,7 +195,8 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   }
   const auto& curve = curves[index];
   const auto& data = found->second;
-  const char* coordinate = family_fiber                                 ? "Fiber angle [rad]" :
+  const char* coordinate = point_image                                  ? "Pose fiber [rad]" :
+                           family_fiber                                 ? "Fiber angle [rad]" :
                            curve.layer == presenter::CurveLayer::kFiber ? "SO(3) arclength [rad]" :
                                                                           "Euler arclength [rad]";
   double x_min = std::numeric_limits<double>::infinity(), x_max = -x_min;

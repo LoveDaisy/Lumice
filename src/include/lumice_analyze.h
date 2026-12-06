@@ -334,7 +334,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocusControlled(
     const LUMICE_AnalyzeCausticOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
 // Trace and fiber results share this getter. For fibers generic_rank=-1 (not measured),
 // seed_grid_n=0 (no Euler grid), stop_requested mirrors FiberInfo, closed/budget flags
-// are ORs across all forward/backward curves (stop also truncates), and counts are summed.
+// are ORs across all published curves (stop also truncates), and counts are summed.
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetTraceInfo(const LUMICE_AnalyzeResult* result,
                                                        LUMICE_AnalyzeTraceInfo* out);
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetCurve(const LUMICE_AnalyzeResult* result, int curve_index,
@@ -506,7 +506,9 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeComputeChromaticShift(
     const LUMICE_AnalyzeChromaticOptions* options, LUMICE_AnalyzeChromaticShift* out);
 
 // Hot seed PLUS global band discovery. Incomplete candidates are retained, not silently dropped.
-// The result exposes each forward/backward trace as an independent curve with its provenance.
+// Classified components expose one curve each: open arcs join reversed backward to forward,
+// sharing one seed, with SO(3) arclength measured from the backward boundary. Incomplete
+// forward/backward diagnostic traces remain independent curves with their original provenance.
 typedef struct LUMICE_AnalyzeFiberOptions_ {
   int sample_count, maximum_steps, maximum_evaluations;
   double band_half_width, cluster_radius, dedup_distance;
@@ -525,6 +527,8 @@ typedef struct LUMICE_AnalyzeFiberInfo_ {
 } LUMICE_AnalyzeFiberInfo;
 typedef struct LUMICE_AnalyzeFiberBranch_ {
   int incomplete, component_index, backward, status, reason, cause;
+  // Classified curves have backward=0; status/reason describe the forward termination.
+  // Both open-arc endpoint events are retained. Incomplete curves keep their trace direction.
   // status: 0 closed, 1 event terminated, 2 numerical failure, 3 budget exhausted.
   // reason: 0 closed loop, 1 TIR, 2 branch boundary, 3 path infeasible, 4 visibility,
   // 5 chart boundary, 6 rank loss, 7 topology ambiguity, 8 corrector, 9 linear solve,

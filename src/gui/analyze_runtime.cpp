@@ -133,7 +133,7 @@ int InspectorProfileCurveIndex(const presenter::AnalyzeViewModel& model, Inspect
       matches(selected->curve)) {
     return selected->curve;
   }
-  for (int i = 0; i < static_cast<int>(paths.curves.size()); ++i) {
+  for (const int i : presenter::InspectorCurveOrder(paths.curves)) {
     if (matches(i) && paths.members[paths.curves[i].member_index].faces == active_faces) {
       return i;
     }
@@ -540,8 +540,8 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
                                       input.sun.data(), manifold, curves, nullptr, nullptr, ticket->Control());
     if (out.error == LUMICE_OK) {
       model.Adopt(std::move(curves));
-      for (int i = 0; i < static_cast<int>(model.Curves().curves.size()); ++i) {
-        if (!model.Curves().curves[i].nodes.empty()) {
+      for (const int i : presenter::InspectorCurveOrder(model.Curves().curves)) {
+        if (presenter::InspectorCurveSelectable(model.Curves().curves[i])) {
           model.SelectArcNode(i, 0);
           break;
         }
@@ -619,7 +619,8 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
           if (member.fiber_info && member.fiber_info->hot_seed_admitted && curve.fiber_branch &&
               curve.fiber_branch->component_index == member.fiber_info->hot_component &&
               presenter::InspectorCurveSelectable(curve)) {
-            fiber_focus = presenter::NodeSelection{ i, 0 };
+            const auto& origin = model.Curves().curves[selection.arc->curve].nodes[selection.arc->node];
+            fiber_focus = presenter::NodeSelection{ i, presenter::InspectorNearestPose(curve, origin) };
             break;
           }
         }

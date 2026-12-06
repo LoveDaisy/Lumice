@@ -44,9 +44,9 @@ InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data
                log(curve.kind == LUMICE_ANALYZE_CAUSTIC_2D ? p.geometry.fold_concentration :
                                                              p.geometry.inverse_normal_jacobian) :
                nan;
-    v[4] = curve.collapsed_fiber ?
-               log(section_weight.value_or(p.main.area * p.main.transmission)) :
-               v[1] + v[2] + v[3] + (curve.kind == LUMICE_ANALYZE_FAMILY_1D && std::isnan(v[0]) ? 0 : v[0]);
+    v[4] = curve.collapsed_fiber ? log(section_weight.value_or(p.main.area * p.main.transmission)) :
+                                   v[1] + v[2] + (p.geometry.status == 0 ? 0 : v[3]) +
+                                       (curve.kind == LUMICE_ANALYZE_FAMILY_1D && std::isnan(v[0]) ? 0 : v[0]);
     if (p.wavelengths.size() >= 2) {
       out.red_transmission = p.wavelengths.front().valid ? p.wavelengths.front().transmission : nan;
       out.blue_transmission = p.wavelengths.back().valid ? p.wavelengths.back().transmission : nan;
@@ -140,6 +140,80 @@ std::string FiberReachabilityMessage(const LUMICE_AnalyzeFiberInfo& info) {
                                             " components (not a completeness certificate)." :
                                         empty;
   }
+}
+
+// LUMICE_AnalyzeSegment.kind: 0 arc, 1 point image (not a public enum).
+constexpr int kArcSegment = 0, kPointImageSegment = 1;
+bool InspectorPointImage(const Curve& curve) {
+  return curve.kind != LUMICE_ANALYZE_SKY_FIBER && !curve.segments.empty() &&
+         std::all_of(curve.segments.begin(), curve.segments.end(),
+                     [](const auto& s) { return s.kind == kPointImageSegment; });
+}
+
+std::vector<int> InspectorCurveOrder(const std::vector<Curve>& curves) {
+  std::vector<int> order;
+  for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
+    order.push_back(i);
+  }
+  const auto rank = [&](int i) {
+    if (std::any_of(curves[i].segments.begin(), curves[i].segments.end(),
+                    [](const auto& s) { return s.kind == kArcSegment; })) {
+      return 0;
+    }
+    return InspectorPointImage(curves[i]) ? 2 : 1;
+  };
+  std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return rank(a) < rank(b); });
+  return order;
+}
+
+std::string InspectorCurveLabel(const Curve& curve, int ordinal) {
+  if (curve.kind == LUMICE_ANALYZE_SKY_FIBER) {
+    return "Sky-point fiber #" + std::to_string(curve.fiber_branch ? curve.fiber_branch->component_index : ordinal);
+  }
+  if (InspectorPointImage(curve) && !curve.nodes.empty()) {
+    const auto& sky = curve.nodes.front().sky;
+    const double degrees = 180 / 3.14159265358979323846;
+    const double alt = std::atan2(sky[2], std::hypot(sky[0], sky[1])) * degrees;
+    double az = std::atan2(sky[1], sky[0]) * degrees;
+    if (az < -179.95) {
+      az = 180;
+    }
+    char location[96];
+    std::snprintf(location, sizeof(location), " (%+.1f\xC2\xB0, %.1f\xC2\xB0)", alt, az);
+    return std::string(curve.kind == LUMICE_ANALYZE_CAUSTIC_2D ? "Point singularity" : "Point halo") + location;
+  }
+  const char* name = curve.kind == LUMICE_ANALYZE_CAUSTIC_2D   ? "Caustic arc" :
+                     curve.kind == LUMICE_ANALYZE_COLLAPSED_2D ? "Collapsed arc" :
+                                                                 "Family arc";
+  return std::string(name) + " #" + std::to_string(ordinal);
+}
+
+std::string InspectorCurveLabel(const std::vector<Curve>& curves, int index) {
+  const auto& selected = curves.at(index);
+  int ordinal = 0;
+  for (const int i : InspectorCurveOrder(curves)) {
+    if (curves[i].member_index == selected.member_index &&
+        (curves[i].layer == CurveLayer::kFiber) == (selected.layer == CurveLayer::kFiber)) {
+      ++ordinal;
+    }
+    if (i == index) {
+      break;
+    }
+  }
+  return InspectorCurveLabel(selected, ordinal);
+}
+
+int InspectorNearestPose(const Curve& curve, const LUMICE_AnalyzeNode& seed) {
+  const auto distance = [&](const auto& n) {
+    double sum = 0;
+    for (int i = 0; i < 9; ++i) {
+      sum += (n.pose[i] - seed.pose[i]) * (n.pose[i] - seed.pose[i]);
+    }
+    return sum;
+  };
+  const auto found = std::min_element(curve.nodes.begin(), curve.nodes.end(),
+                                      [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
+  return found == curve.nodes.end() ? -1 : static_cast<int>(found - curve.nodes.begin());
 }
 
 bool InspectorCurveSelectable(const Curve& curve) {

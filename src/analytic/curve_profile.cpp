@@ -297,8 +297,14 @@ ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node,
     beta += 0.5 * out.sky_normal[static_cast<size_t>(i)] * contraction;
   }
   out.lateral_beta = beta;
+  // Euler angles are radians; below this scale the lateral curvature is numerically
+  // unresolved. Test before inversion, including at isolated cusps on ordinary arcs.
+  if (std::abs(beta) <= 1e-9 * std::max(1.0, out.sigma1)) {
+    out.status = ProfileGeometryStatus::kDegenerate;
+    return out;
+  }
   out.fold_concentration = 1.0 / (out.sigma1 * std::sqrt(std::abs(beta)));
-  out.status = beta == 0.0 ? ProfileGeometryStatus::kDegenerate : ProfileGeometryStatus::kAvailable;
+  out.status = ProfileGeometryStatus::kAvailable;
   return out;
 }
 
@@ -365,7 +371,18 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
             std::any_of(curve.events.begin(), curve.events.end(), [&](const CurveEvent& e) {
               return e.kind == CurveEventKind::kStationaryPoint && std::equal(e.pose, e.pose + 9, node.pose);
             });
-        value.geometry = GeometryAt(main_path, node, curve.kind, manifold, sun, options, stationary);
+        const int index = static_cast<int>(&node - curve.nodes.data());
+        const bool point_image =
+            (curve.kind == PoseCurveKind::kCaustic2D || curve.kind == PoseCurveKind::kFamily1D) &&
+            std::any_of(curve.segments.begin(), curve.segments.end(), [&](const CurveSegment& s) {
+              return s.kind == CurveSegmentKind::kPointImage && s.start_idx <= index && index <= s.end_idx;
+            });
+        // A constant-sky pose fiber has no one-dimensional image Jacobian or fold factor.
+        if (point_image) {
+          value.geometry.status = ProfileGeometryStatus::kNotApplicable;
+        } else {
+          value.geometry = GeometryAt(main_path, node, curve.kind, manifold, sun, options, stationary);
+        }
       } else {
         value.geometry.status = ProfileGeometryStatus::kInvalidNode;
       }

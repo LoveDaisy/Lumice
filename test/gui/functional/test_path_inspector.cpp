@@ -555,6 +555,48 @@ bool ScrubSized(ImGuiTestContext* ctx, ImVec2 size, float from, float to) {
 
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
   {
+    auto* test = IM_REGISTER_TEST(engine, "path_inspector", "semantic_branches_prefer_arcs_and_explain_point_fibers");
+    test->GuiFunc = DrawInspectorProbe;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartInspector(ctx);
+      struct Cleanup {
+        ~Cleanup() { g_inspector.runtime.reset(); }
+      } cleanup;
+      auto& runtime = *g_inspector.runtime;
+      IM_CHECK(WaitInspector(ctx));
+      auto input = fixture::InspectorPrism();
+      input.faces = { 3, 1, 5 };
+      input.law.roll = { 1, 0, 360 };
+      input.ensemble.roll = { 1, 0, 360 };
+      runtime.Open(input);
+      IM_CHECK(WaitInspector(ctx));
+      const auto& curves = runtime.Model().Curves().curves;
+      const auto order = lumice::presenter::InspectorCurveOrder(curves);
+      IM_CHECK(order.size() == 3);
+      IM_CHECK(runtime.Model().Selection().arc->curve == order.front());
+      IM_CHECK(InspectorText(ctx).find("Caustic arc #1") != std::string::npos);
+      const auto plot = ctx->ItemInfo("**/profile_scrub");
+      const auto combo_id = ImHashStr("###selector", 0, ImHashStr("profile_branch", 0, plot.Window->ID));
+      ctx->ItemClick(combo_id);
+      ctx->Yield(2);
+      const auto* combo = ImGui::FindWindowByName("##Combo_00");
+      IM_CHECK(combo && combo->Active);
+      const auto captions = DrawnAscii(*combo->DrawList, combo->Rect());
+      IM_CHECK(captions.find("Causticarc#1") < captions.find("Causticarc#2"));
+      IM_CHECK(captions.find("Causticarc#2") < captions.find("Pointsingularity"));
+      ctx->KeyPress(ImGuiKey_Escape);
+      runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, order.back(), 0));
+      IM_CHECK(WaitInspector(ctx));
+      ctx->Yield(2);
+      IM_CHECK(!ctx->ItemExists("**/factors/geometry/geometry/###command"));
+      const auto point_plot = ctx->ItemInfo("**/profile_scrub");
+      IM_CHECK(DrawnAscii(*point_plot.Window->DrawList, point_plot.Window->Rect()).find("Posefiber[rad]") !=
+               std::string::npos);
+      IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)), 0);
+      IM_CHECK(CaptureInspector(ctx, "inspector_point_singularity.png"));
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "path_inspector", "log_clipping_caustic_parry_and_empty_reachability");
     test->GuiFunc = DrawInspectorProbe;
     test->TestFunc = [](ImGuiTestContext* ctx) {
