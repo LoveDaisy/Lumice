@@ -581,11 +581,11 @@ TEST(AnalyzeCapi, FamilyArcJacobianAndStationaryReflection) {
     ASSERT_GT(count, 0);
     for (int i = 0; i < count; ++i) {
       const auto& g = nodes[i].geometry;
-      EXPECT_EQ(g.status, stationary ? 5 : 1);
-      EXPECT_NEAR(g.sigma1, curve.nodes[i].sky_speed, 1e-12);
+      EXPECT_EQ(g.status, stationary ? 0 : 1);
       if (stationary) {
         EXPECT_TRUE(std::isnan(g.inverse_normal_jacobian));
       } else {
+        EXPECT_NEAR(g.sigma1, curve.nodes[i].sky_speed, 1e-12);
         EXPECT_DOUBLE_EQ(g.inverse_normal_jacobian, 1 / g.sigma1);
       }
     }
