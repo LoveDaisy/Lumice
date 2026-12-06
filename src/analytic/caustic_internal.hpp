@@ -249,10 +249,11 @@ Eval1D Evaluate1DAtPose(const FaceNormalTable& table, const int* slots, int slot
                         const double sun_dir[3], const double param_rad[3], int vary_ax, Corridor* corridor,
                         bool eval_corridor);
 PoseCurveNode NodeFromEval1D(const Eval1D& e, double arclength);
-std::array<double, 3> OpticalRefinementQuantities(const PoseCurveNode& node, const FaceNormalTable& table,
+std::array<double, 4> OpticalRefinementQuantities(const PoseCurveNode& node, const FaceNormalTable& table,
                                                   const int* slots, int slot_count, double n, const double sun[3],
                                                   Corridor* corridor);
-void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const DiscoveryStop* stop, PoseCurve* curve);
+void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const DiscoveryStop* stop, PoseCurve* curve,
+                        const AxisPoseDensity* density = nullptr);
 Eval1D BisectOpticalBoundary1D(FunctionRef<Eval1D(double, bool)> eval_fn, double t_valid, double t_invalid, int iters,
                                double* t_out, int* failing_index_out);
 bool FindInteriorOpticalTransition1D(FunctionRef<Eval1D(double, bool)> eval_fn, double t_a, double m_a, double t_b,

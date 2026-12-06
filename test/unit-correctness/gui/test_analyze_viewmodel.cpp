@@ -582,7 +582,11 @@ TEST(AnalyzeViewModel, ChiralMembersReuseNativeTracesAndKeepCollapsedQueries) {
   LUMICE_AnalyzeManifold manifold{};
   ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &manifold), LUMICE_OK);
   vm::CurveSet curves;
-  ASSERT_EQ(vm::TracePhysicalClass(input.ensemble, input.shape, input.faces, 7, kN, input.sun.data(), manifold, curves),
+  LUMICE_AnalyzeCausticOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeTraceDefaults(nullptr, &options), LUMICE_OK);
+  options.density_law = &input.law;
+  ASSERT_EQ(vm::TracePhysicalClass(input.ensemble, input.shape, input.faces, 7, kN, input.sun.data(), manifold, curves,
+                                   nullptr, &options),
             LUMICE_OK);
   ASSERT_EQ(curves.members.size(), 2u);
   EXPECT_EQ(curves.members[1].faces, (std::vector<int>{ 1, 3, 7, 2 }));
@@ -626,6 +630,14 @@ TEST(AnalyzeViewModel, ChiralMembersReuseNativeTracesAndKeepCollapsedQueries) {
   LUMICE_AnalyzeTraceInfo info{};
   ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(direct.get(), &info), LUMICE_OK);
   EXPECT_EQ(curves.members[1].info.curve_count, info.curve_count);
+  input.law.azimuth = { LUMICE_DIST_GAUSS, 0, 1 };
+  ASSERT_EQ(vm::TracePhysicalClass(input.ensemble, input.shape, input.faces, 7, kN, input.sun.data(), manifold, curves,
+                                   nullptr, &options),
+            LUMICE_OK);
+  EXPECT_GT(curves.members.size(), 2u);  // An asymmetric override cannot reuse the ensemble's sky quotient.
+  for (const auto& member : curves.members) {
+    EXPECT_EQ(member.multiplicity, 1);
+  }
 }
 
 TEST(AnalyzeViewModel, ProfileAndChromaticSummariesRetainTheExistingColumnApexAnchors) {

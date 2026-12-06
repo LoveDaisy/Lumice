@@ -452,8 +452,26 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
   if (error != LUMICE_OK) {
     return error;
   }
+  const auto* law = next.dimension == 1 ? (family_options ? family_options->density_law : nullptr) :
+                                          (caustic_options ? caustic_options->density_law : nullptr);
+  const auto matches = [](const LUMICE_AnalyzeDistribution& density, const LUMICE_Distribution& axis, bool latitude) {
+    return density.type == axis.type && density.center == (latitude ? 90.0f - axis.center : axis.center) &&
+           density.spread == axis.spread;
+  };
+  const bool shared_law =
+      !law || (matches(law->azimuth, ensemble.azimuth, false) && matches(law->latitude, ensemble.zenith, true) &&
+               matches(law->roll, ensemble.roll, false));
   std::vector<SkyDistinctMember> members;
-  error = ExpandSkyDistinctMembers(ensemble, faces, symmetry, members);
+  if (shared_law) {
+    error = ExpandSkyDistinctMembers(ensemble, faces, symmetry, members);
+  } else {
+    // The ensemble still owns class membership. A different refinement law cannot justify reuse.
+    std::vector<std::vector<int>> raw;
+    error = ExpandPhysicalMembers(ensemble, faces, symmetry, raw);
+    for (const auto& word : raw) {
+      members.push_back({ word, 1 });
+    }
+  }
   if (error != LUMICE_OK) {
     return error;
   }
@@ -462,9 +480,9 @@ LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const L
   for (const auto& member : members) {
     words.insert(words.end(), member.faces.begin(), member.faces.end());
   }
-  std::vector<int> mirror_sources(members.size());
+  std::vector<int> mirror_sources(members.size(), -1);
   std::vector<double> mirror_matrices(9 * members.size());
-  if (!members.empty()) {
+  if (shared_law && !members.empty()) {
     error =
         LUMICE_FindRaypathSkyMirrors(&ensemble, words.data(), static_cast<int>(faces.size()),
                                      static_cast<int>(members.size()), mirror_sources.data(), mirror_matrices.data());

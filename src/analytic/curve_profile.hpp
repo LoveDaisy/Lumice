@@ -87,6 +87,10 @@ struct ProfileGeometry {
   std::array<double, 3> sky_normal{};
 };
 
+// Shared fold coefficient authority for profiles and post-continuation refinement.
+ProfileGeometry EvaluateCausticGeometry(const FaceNormalTable& table, const int* slots, int slot_count, double index,
+                                        const PoseManifold& manifold, const double sun[3], const PoseCurveNode& node);
+
 struct CurveProfileNode {
   bool context_valid = false;
   AxisDensityValue rho;
@@ -113,7 +117,8 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
 // Each coarse edge has 16 sections plus peak searches including both sides of coarse nodes/seams.
 // Unavailable optical diagnostics abandon an event bracket; arbitrary hidden pockets are not certified.
 void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const double sun[3], const double sky[3],
-                          const ContinuationParams& continuation, const CurveRefinementParams& params = {});
+                          const ContinuationParams& continuation, const CurveRefinementParams& params = {},
+                          const AxisPoseDensity* density = nullptr);
 
 struct CollapsedFiberSample {
   PoseCurveNode node;

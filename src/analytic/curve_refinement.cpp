@@ -8,7 +8,8 @@
 
 namespace lumice::analytic {
 
-int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const CurveRefinementParams& params) {
+int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const CurveRefinementParams& params,
+                    const AxisPoseDensity* density) {
   const auto refinable = [&](const CurveSegment& seg) {
     return seg.kind == CurveSegmentKind::kArc || curve->kind == PoseCurveKind::kSkyFiber;
   };
@@ -23,11 +24,14 @@ int RefinePoseCurve(PoseCurve* curve, const CurveRefinementCallbacks& cb, const 
   }
   struct Sample {
     PoseCurveNode node;
-    std::array<double, 3> values;
+    std::array<double, 4> values;
   };
-  std::array<double, 3> peaks{};
+  std::array<double, 4> peaks{};
   auto sample = [&](PoseCurveNode node) {
     Sample out{ node, cb.quantities(node) };
+    std::array<double, 9> pose;
+    std::copy_n(node.pose, 9, pose.begin());
+    out.values[3] = density ? density->Evaluate(pose).value : std::numeric_limits<double>::quiet_NaN();
     for (size_t k = 0; k < peaks.size(); ++k) {
       if (std::isfinite(out.values[k])) {
         peaks[k] = std::max(peaks[k], out.values[k]);

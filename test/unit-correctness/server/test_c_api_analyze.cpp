@@ -11,6 +11,7 @@
 #include "analytic/pose_curve.hpp"
 #include "include/lumice_analyze.h"
 #include "include/lumice_api_version.h"
+#include "presenter/analyze_viewmodel.hpp"
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
@@ -327,7 +328,27 @@ TEST(AnalyzeCapi, FamilyAxesDensityAndPoleCovarianceAnchors) {
   LUMICE_AnalyzeFamilyOptions options{};
   ASSERT_EQ(LUMICE_AnalyzeTraceDefaults(&options, nullptr), LUMICE_OK);
   options.scan_samples = 72;
+  LUMICE_AnalyzeCausticOptions caustic{};
+  LUMICE_AnalyzeFiberOptions fiber{};
+  LUMICE_AnalyzeAxisLaw bad_law{ { -1, 0, 360 }, { 1, 0, 180 }, { 1, 0, 360 } };
+  options.density_law = caustic.density_law = fiber.density_law = &bad_law;
+  ASSERT_EQ(LUMICE_AnalyzeTraceDefaults(&options, &caustic), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeFiberDefaults(&fiber), LUMICE_OK);
+  EXPECT_EQ(options.density_law, nullptr);
+  EXPECT_EQ(caustic.density_law, nullptr);
+  EXPECT_EQ(fiber.density_law, nullptr);
+  options.density_law = caustic.density_law = fiber.density_law = &bad_law;
   LUMICE_AnalyzeResult* t = nullptr;
+  EXPECT_EQ(LUMICE_AnalyzeTraceFamily1D(path.get(), sun.data(), &m, &options, &t), LUMICE_ERR_INVALID_VALUE);
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &m), LUMICE_OK);
+  EXPECT_EQ(LUMICE_AnalyzeTraceCausticLocus(path.get(), sun.data(), &m, &caustic, &t), LUMICE_ERR_INVALID_VALUE);
+  const LUMICE_AnalyzeNode seed{};
+  EXPECT_EQ(LUMICE_AnalyzeLinkFiberControlled(path.get(), sun.data(), &seed, &fiber, nullptr, &t),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(t, nullptr);
+  options.density_law = nullptr;
+  options.scan_samples = 72;
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(1, 0, &m), LUMICE_OK);
   ASSERT_EQ(LUMICE_AnalyzeTraceFamily1D(path.get(), sun.data(), &m, &options, &t), LUMICE_OK);
   Result trace(t);
   LUMICE_AnalyzeTraceInfo info{};
@@ -501,6 +522,98 @@ TEST(AnalyzeCapi, OpenColumnFiberStitchesBothOpticalBoundariesAcrossHotSeed) {
                             }),
               1);
   }
+  // Same stitched native fiber, now refined against a one-degree latitude peak.
+  // Parallel basal refractions cancel, so the SO(3) geodesic midpoint is an exact fiber pose.
+  LUMICE_AnalyzeAxisLaw law{ { 1, 0, 360 },
+                             { 2, static_cast<float>(std::asin(seed.pose[8]) * 180 / kPi), 1 },
+                             { 1, 0, 360 } };
+  LUMICE_AnalyzeDensity* raw_density = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&law, &raw_density), LUMICE_OK);
+  Density density(raw_density);
+  options.density_law = &law;
+  LUMICE_AnalyzeResult* refined_raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeLinkFiberControlled(path.get(), sun.data(), &seed, &options, nullptr, &refined_raw),
+            LUMICE_OK);
+  Result refined(refined_raw);
+  law.latitude.type = -1;  // the frozen result must not retain or re-read this input
+  LUMICE_AnalyzeCurve fine{};
+  ASSERT_EQ(LUMICE_AnalyzeGetCurve(refined_raw, 0, &fine), LUMICE_OK);
+  const auto rho = [&](const double rotation[9]) {
+    LUMICE_AnalyzeDensityValue value{}, log_value{};
+    EXPECT_EQ(LUMICE_AnalyzeDensityEvaluate(density.get(), rotation, &value, &log_value), LUMICE_OK);
+    return value.value;
+  };
+  const double floor = std::max(rho(seed.pose) * 1e-6, 1e-12);
+  const auto max_error = [&](const LUMICE_AnalyzeCurve& mesh) {
+    double worst = 0;
+    for (int i = 1; i < mesh.node_count; ++i) {
+      const auto& left = mesh.nodes[i - 1];
+      const auto& right = mesh.nodes[i];
+      double relative[9], delta[3], step[9], midpoint[9];
+      lumice::analytic::so3::MatTMul(left.pose, right.pose, relative);
+      lumice::analytic::so3::Log(relative, delta);
+      for (double& v : delta) {
+        v *= 0.5;
+      }
+      lumice::analytic::so3::Exp(delta, step);
+      lumice::analytic::so3::MatMul(left.pose, step, midpoint);
+      const auto log_rho = [&](const double rotation[9]) { return std::log10(std::max(rho(rotation), floor)); };
+      worst = std::max(worst, std::abs(log_rho(midpoint) - 0.5 * (log_rho(left.pose) + log_rho(right.pose))));
+    }
+    return worst;
+  };
+  const double coarse_error = max_error(curve), fine_error = max_error(fine);
+  EXPECT_GT(coarse_error, 0.004);
+  EXPECT_LT(fine_error, 0.02);
+  EXPECT_LT(fine_error, 0.3 * coarse_error);
+  namespace a = lumice::analytic;
+  namespace p = lumice::presenter;
+  p::CurveSet traces;
+  traces.dimension = 3;
+  auto* owned_trace = refined.release();
+  ASSERT_EQ(p::AppendTrace(p::TakeResult(owned_trace), { 1, 3, 2 }, traces, true), LUMICE_OK);
+  p::PointPayload payload;
+  auto shape = Prism();
+  shape.height = 2;
+  ASSERT_EQ(p::ProfilePointPayload(traces, shape, kN, density.get(), sun.data(), payload), LUMICE_OK);
+  ASSERT_EQ(payload.components.size(), 1);
+  ASSERT_TRUE(payload.components[0].integral);
+  a::CrystalShape crystal;
+  crystal.height = 2;
+  std::fill_n(crystal.face_distance, 6, 1.0);
+  lumice::AxisDistribution native_law;
+  native_law.azimuth_dist = native_law.roll_dist = { lumice::DistributionType::kUniform, 0, 360 };
+  native_law.latitude_dist = { lumice::DistributionType::kGaussian, law.latitude.center, 1 };
+  a::PoseCurve dense;
+  dense.kind = a::PoseCurveKind::kSkyFiber;
+  const double step_size = fine.nodes[fine.node_count - 1].arclength / 2048;
+  double relative[9], direction[3];
+  a::so3::MatTMul(fine.nodes[0].pose, fine.nodes[1].pose, relative);
+  a::so3::Log(relative, direction);
+  for (int i = 0; i < 2048; ++i) {
+    auto& node = dense.nodes.emplace_back();
+    const double rotation[]{ std::copysign(step_size * (i + 0.5), direction[0]), 0, 0 };
+    double step[9];
+    a::so3::Exp(rotation, step);
+    a::so3::MatMul(fine.nodes[0].pose, step, node.pose);
+    a::WorldToBody(node.pose, sun.data(), node.u);
+    a::PoseToEulerRad(node.pose, node.param);
+    std::copy_n(seed.sky, 3, node.sky);
+  }
+  const auto reference = a::EvaluateCurveProfile(dense, a::PathIntrinsic(crystal, { 1, 3, 2 }, kN),
+                                                 a::AxisPoseDensity(native_law), {}, sun.data());
+  double integral = 0;
+  for (const auto& row : reference.nodes) {
+    integral +=
+        row.rho.value * row.main.area.value * row.main.transmission * row.geometry.inverse_normal_jacobian * step_size;
+  }
+  EXPECT_GT(integral, 0);
+  RecordProperty("coarse_chord_error", std::to_string(coarse_error));
+  RecordProperty("fine_chord_error", std::to_string(fine_error));
+  RecordProperty("dense_integral", std::to_string(integral));
+  RecordProperty("payload_integral", std::to_string(*payload.components[0].integral));
+  EXPECT_NEAR(*payload.components[0].integral, integral, 0.02 * integral)
+      << "coarse chord=" << coarse_error << ", fine chord=" << fine_error << ", dense integral=" << integral;
 }
 
 TEST(AnalyzeCapi, SpectralSkyFiberCoordinatesRoundTrip) {
@@ -765,7 +878,7 @@ TEST(AnalyzeCapi, NativeMirrorOwnsExactNodesEventsAndOpticalQueries) {
 }
 
 TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
-  EXPECT_EQ(LUMICE_API_VERSION, 476);
+  EXPECT_EQ(LUMICE_API_VERSION, 477);
   auto path = MakePath({ 3, 1, 6 });
   auto red = MakePath({ 3, 1, 6 }, 1.307), blue = MakePath({ 3, 1, 6 }, 1.317);
   auto density = MakeDensity();

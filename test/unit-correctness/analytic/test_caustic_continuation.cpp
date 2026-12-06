@@ -1271,6 +1271,24 @@ TEST(CausticContinuation, CollapsedBasalReflectionHasClosedFormPlateau) {
   // Measure-zero density endpoints must not poison the open Gaussian integral.
   EXPECT_EQ(cusp.summary.density_flags, 0u);
   EXPECT_TRUE(std::isfinite(cusp.summary.weighted_integral));
+  narrow_law.roll_dist = { DistributionType::kGaussian, 13.4f, 1.0f };
+  const AxisPoseDensity gaussian(narrow_law);
+  const auto smooth = EvaluateCollapsedFiber(path, gaussian, manifold, sun, base);
+  double rho_peak = 0, rho_error = 0;
+  for (const auto& sample : smooth.samples) {
+    rho_peak = std::max(rho_peak, sample.profile.rho.value);
+  }
+  const double rho_floor = std::max(1e-12, rho_peak * 1e-6);
+  for (size_t i = 1; i < smooth.samples.size(); ++i) {
+    const auto& a = smooth.samples[i - 1];
+    const auto& b = smooth.samples[i];
+    const double mid = 0.5 * (a.coordinate + b.coordinate);
+    const double vm = gaussian.EvaluateAngles(base.param[0], 0, mid).value;
+    const auto log = [&](double v) { return std::log10(std::max(v, rho_floor)); };
+    rho_error = std::max(rho_error, std::fabs(log(vm) - 0.5 * (log(a.profile.rho.value) + log(b.profile.rho.value))));
+  }
+  EXPECT_LE(rho_error, 0.0251);
+  EXPECT_NEAR(smooth.summary.weighted_integral, 2.0 * kPi * weight, 2e-8);
   StopToken token;
   token.RequestCancel();
   DiscoveryStop stop;
@@ -1376,6 +1394,25 @@ TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
     const auto fiber = EvaluateCollapsedFiber(path, density, manifold, sun, *peak, { &red, &blue });
     EXPECT_FALSE(fiber.summary.budget_truncated);
     EXPECT_LT(fiber.samples.size(), 300u);
+    double area_peak = 0, area_error = 0;
+    for (const auto& sample : fiber.samples) {
+      area_peak = std::max(area_peak, sample.profile.main.area.value);
+    }
+    const auto log_area = [&](double a) { return std::log10(std::max(a, std::max(1e-12, area_peak * 1e-6))); };
+    for (size_t i = 1; i < fiber.samples.size(); ++i) {
+      const auto& a = fiber.samples[i - 1];
+      const auto& b = fiber.samples[i];
+      if (!a.main_valid || !b.main_valid || b.coordinate - a.coordinate <= 1e-4) {
+        continue;
+      }
+      double pose[9], u[3];
+      EulerPose(a.node.param[0], a.node.param[1], 0.5 * (a.coordinate + b.coordinate), pose);
+      WorldToBody(pose, sun, u);
+      area_error = std::max(
+          area_error, std::abs(log_area(path.EvaluateAreaU(u).value) -
+                               0.5 * (log_area(a.profile.main.area.value) + log_area(b.profile.main.area.value))));
+    }
+    EXPECT_LE(area_error, 0.0251);
     const std::array<CollapsedFiberSummary, 3> summaries{ fiber.summary, fiber.wavelengths[0], fiber.wavelengths[1] };
     const double indices[]{ 1.31, 1.307, 1.317 };
     for (size_t i = 0; i < summaries.size(); ++i) {
@@ -3217,7 +3254,7 @@ TEST(CausticContinuation, HeapRefinementBalancesPeaksAndIgnoresInvisibleTails) {
   coarse.segments = { { 0, 2, CurveSegmentKind::kArc, true } };
   CurveRefinementCallbacks cb;
   cb.midpoint = [&](const PoseCurveNode& a, const PoseCurveNode& b) { return node(0.5 * (a.arclength + b.arclength)); };
-  cb.quantities = [](const PoseCurveNode& n) -> std::array<double, 3> {
+  cb.quantities = [](const PoseCurveNode& n) -> std::array<double, 4> {
     const double t = n.param[0];
     return { 0.01 + (t < 0.5 ? 1.0 : 0.2) * std::max(0.0, 1 - std::fabs(t - (t < 0.5 ? 0.25 : 0.75)) / 0.25),
              0.1 + std::sqrt(std::max(0.0, t - 0.6)), 0 };
@@ -3241,7 +3278,7 @@ TEST(CausticContinuation, HeapRefinementBalancesPeaksAndIgnoresInvisibleTails) {
   }
   curve.nodes = { node(0), node(1), node(2) };
   curve.segments = { { 0, 1, CurveSegmentKind::kPointImage, true }, { 1, 2, CurveSegmentKind::kArc, false } };
-  cb.quantities = [](const PoseCurveNode& n) -> std::array<double, 3> {
+  cb.quantities = [](const PoseCurveNode& n) -> std::array<double, 4> {
     return { n.param[0] < 0.5 ? 1 : 3e-7 * (1 + 0.9 * std::sin(123 * n.param[0])), 1e-200, 0 };
   };
   EXPECT_EQ(RefinePoseCurve(&curve, cb), 0);
@@ -3293,6 +3330,9 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
     const auto manifold = family ? PoseManifold::Parry() : PoseManifold::Column();
     PathIntrinsic path(FiberPrism(2), faces, 1.31);
     const auto& field = path.field();
+    AxisDistribution law;
+    law.azimuth_dist = { DistributionType::kGaussian, 45.0f, 1.0f };
+    const AxisPoseDensity density(law);
     CausticContinuationParams p;
     if (faces.size() == 3 || faces.size() == 5) {
       p.max_steps_per_branch = 130;  // collapsed curves fit, but less than 64 spare slots remain
@@ -3306,10 +3346,10 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
     p1.max_nodes_per_branch = 200;  // enough for the result, but not a full 160-node reservation
     auto trace = [&](bool refine) {
       p.refine_chords = p1.refine_chords = refine;
-      return family ?
-                 TraceFamily1D(f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold, &path.corridor(), p1) :
-                 TraceCausticLocus(f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold, &path.corridor(),
-                                   p);
+      return family ? TraceFamily1D(f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold, &path.corridor(),
+                                    p1, nullptr, &density) :
+                      TraceCausticLocus(f.normals, field.slots(), field.SlotCount(), 1.31, sun, manifold,
+                                        &path.corridor(), p, nullptr, &density);
     };
     const auto coarse = trace(false);
     const auto started = std::chrono::steady_clock::now();
@@ -3356,17 +3396,30 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
     double errors[2]{};
     for (int pass = 0; pass < 2; ++pass) {
       for (const auto& c : (pass ? fine : coarse).curves) {
-        std::array<double, 3> peak{};
-        auto values = [&](const PoseCurveNode& n) -> std::array<double, 3> {
+        std::array<double, 4> peak{};
+        auto values = [&](const PoseCurveNode& n) -> std::array<double, 4> {
+          std::array<double, 9> pose;
+          std::copy_n(n.pose, 9, pose.begin());
+          const double rho = density.Evaluate(pose).value;
           if (c.kind == PoseCurveKind::kCollapsed2D) {
-            return { n.fiber.average, n.fiber.area_average, n.fiber.effective_transmission };
+            return { n.fiber.average, n.fiber.area_average, n.fiber.effective_transmission, rho };
           }
-          return caustic_detail::OpticalRefinementQuantities(n, f.normals, field.slots(), field.SlotCount(), 1.31, sun,
-                                                             &path.corridor());
+          auto result = caustic_detail::OpticalRefinementQuantities(n, f.normals, field.slots(), field.SlotCount(),
+                                                                    1.31, sun, &path.corridor());
+          if (c.kind == PoseCurveKind::kCaustic2D) {
+            PoseCurve sample;
+            sample.kind = c.kind;
+            sample.nodes.push_back(n);
+            result[2] = EvaluateCurveProfile(sample, path, FiberDensity(), manifold, sun)
+                            .nodes.front()
+                            .geometry.fold_concentration;
+          }
+          result[3] = rho;
+          return result;
         };
         for (const auto& n : c.nodes) {
           const auto v = values(n);
-          for (int k = 0; k < 3; ++k) {
+          for (int k = 0; k < 4; ++k) {
             peak[k] = std::max(peak[k], v[k]);
           }
         }
@@ -3410,6 +3463,13 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
               continue;
             }
             so3::Copy3(projected.eval.param, mid.param);
+            so3::Copy3(projected.eval.sky, mid.sky);
+            mid.sigma1 = projected.eval.sigma1;
+          } else if (c.kind == PoseCurveKind::kFamily1D) {
+            const auto e = caustic_detail::Evaluate1DAtPose(f.normals, field.slots(), field.SlotCount(), 1.31, sun,
+                                                            mid.param, 0, nullptr, false);
+            mid.sigma1 = e.sky_speed;
+            so3::Copy3(e.sky, mid.sky);
           }
           EulerPose(mid.param[0], mid.param[1], mid.param[2], mid.pose);
           WorldToBody(mid.pose, sun, mid.u);
@@ -3430,7 +3490,7 @@ TEST(CausticContinuation, RefinedArcEventsAndChordErrors) {
             mid.fiber = EvaluateCollapsedFiber(path, FiberDensity(), manifold, sun, mid, {}, nullptr, false).summary;
           }
           const auto va = values(a), vb = values(b), vm = values(mid);
-          for (int k = 0; k < (c.kind == PoseCurveKind::kCollapsed2D ? 3 : 2); ++k) {
+          for (int k = 0; k < 4; ++k) {
             const double floor = std::max(1e-12, peak[k] * 1e-6);
             if (std::isfinite(va[k]) && std::isfinite(vb[k]) && std::isfinite(vm[k])) {
               errors[pass] =

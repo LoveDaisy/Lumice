@@ -31,6 +31,7 @@ typedef struct LUMICE_AnalyzePath_ LUMICE_AnalyzePath;
 typedef struct LUMICE_AnalyzeDensity_ LUMICE_AnalyzeDensity;
 typedef struct LUMICE_AnalyzeResult_ LUMICE_AnalyzeResult;
 typedef struct LUMICE_AnalyzeControl_ LUMICE_AnalyzeControl;
+typedef struct LUMICE_AnalyzeAxisLaw_ LUMICE_AnalyzeAxisLaw;
 // One-way cancellation shared with the existing analytic StopToken. Cancel may
 // run on any thread while the handle lives. Queries borrow it only during the
 // call; finish every query/Cancel before Destroy. NULL control means no stop.
@@ -298,10 +299,13 @@ typedef struct LUMICE_AnalyzeTraceInfo_ {
   LUMICE_AnalyzeCoverage coverage;
 } LUMICE_AnalyzeTraceInfo;
 
+// Optional density_law is borrowed only during tracing/refinement (latitude, NOT zenith).
+// NULL retains density-free refinement; Defaults clears it. Does not change the manifold.
 typedef struct LUMICE_AnalyzeFamilyOptions_ {
   int scan_samples;
   double max_step, min_step, max_turning_angle, speed_tol, stationary_tol;
   int bisection_iters, max_nodes_per_branch;
+  const LUMICE_AnalyzeAxisLaw* density_law;
 } LUMICE_AnalyzeFamilyOptions;
 typedef struct LUMICE_AnalyzeCausticOptions_ {
   int seed_grid_n;
@@ -310,6 +314,7 @@ typedef struct LUMICE_AnalyzeCausticOptions_ {
   int max_newton_iters, max_steps_per_branch, max_curves;
   double dedup_tol, closure_tol;
   int bisection_iters;
+  const LUMICE_AnalyzeAxisLaw* density_law;  // same borrow/default contract as FamilyOptions
 } LUMICE_AnalyzeCausticOptions;
 // NULL options select kernel defaults. Use Defaults before overriding individual fields.
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceDefaults(LUMICE_AnalyzeFamilyOptions* family,
@@ -359,9 +364,9 @@ typedef struct LUMICE_AnalyzeDistribution_ {
   int type;
   float center, spread;
 } LUMICE_AnalyzeDistribution;
-typedef struct LUMICE_AnalyzeAxisLaw_ {
+struct LUMICE_AnalyzeAxisLaw_ {
   LUMICE_AnalyzeDistribution azimuth, latitude, roll;
-} LUMICE_AnalyzeAxisLaw;
+};
 // Density is relative to normalized Haar probability (free coordinates only for pinned
 // supports). Exact continuum target, not the production sampler's finite inverse LUT.
 // Flags: 1 invalid pose, 2 undefined pole, 4 near pole, 8 cusp, 16 azimuth required,
@@ -525,6 +530,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeComputeChromaticShift(
 typedef struct LUMICE_AnalyzeFiberOptions_ {
   int sample_count, maximum_steps, maximum_evaluations;
   double band_half_width, cluster_radius, dedup_distance;
+  const LUMICE_AnalyzeAxisLaw* density_law;  // borrowed during call; NULL/Defaults = density-free refinement
 } LUMICE_AnalyzeFiberOptions;
 typedef struct LUMICE_AnalyzeFiberInfo_ {
   int status;  // 0 converged, 1 invalid, 2 seed rejected, 3 not converged, 4 stopped

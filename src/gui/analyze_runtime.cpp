@@ -535,9 +535,13 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
   if (work == Work::kTrace && out.error == LUMICE_OK) {
     next = std::make_shared<InspectorSnapshot>();
     presenter::CurveSet curves;
-    out.error =
-        presenter::TracePhysicalClass(input.ensemble, input.shape, input.faces, input.symmetry, input.refractive_index,
-                                      input.sun.data(), manifold, curves, nullptr, nullptr, ticket->Control());
+    LUMICE_AnalyzeFamilyOptions family_options{};
+    LUMICE_AnalyzeCausticOptions caustic_options{};
+    LUMICE_AnalyzeTraceDefaults(&family_options, &caustic_options);
+    family_options.density_law = caustic_options.density_law = &input.law;
+    out.error = presenter::TracePhysicalClass(input.ensemble, input.shape, input.faces, input.symmetry,
+                                              input.refractive_index, input.sun.data(), manifold, curves,
+                                              &family_options, &caustic_options, ticket->Control());
     if (out.error == LUMICE_OK) {
       model.Adopt(std::move(curves));
       for (const int i : presenter::InspectorCurveOrder(model.Curves().curves)) {
@@ -584,11 +588,14 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     point_paths.curves.clear();
     point_paths.dimension = 3;
     point_paths.point_query_required = true;
+    LUMICE_AnalyzeFiberOptions fiber_options{};
+    LUMICE_AnalyzeFiberDefaults(&fiber_options);
+    fiber_options.density_law = &input.law;
     out.error =
-        selection.arc ? model.LinkSelectedFiber(input.shape, input.refractive_index, input.sun.data(), fiber, nullptr,
-                                                ticket->Control()) :
+        selection.arc ? model.LinkSelectedFiber(input.shape, input.refractive_index, input.sun.data(), fiber,
+                                                &fiber_options, ticket->Control()) :
         selection.sky ? presenter::QuerySkyPoint(point_paths, input.shape, input.refractive_index, input.sun.data(),
-                                                 *selection.sky, fiber, nullptr, ticket->Control()) :
+                                                 *selection.sky, fiber, &fiber_options, ticket->Control()) :
                         LUMICE_ERR_INVALID_VALUE;
     if (out.error == LUMICE_OK && !stopped()) {
       // PointPayload needs the real density, never an invented flat law.
@@ -741,13 +748,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
           const int index = static_cast<int>(combined.curves.size());
           combined.curves.push_back(next->collapsed->curve);
           model.Adopt(std::move(combined));
-          const auto& nodes = next->collapsed->curve.nodes;
-          const int cursor = family_fiber ? std::min_element(nodes.begin(), nodes.end(),
-                                                             [&](const auto& a, const auto& b) {
-                                                               return std::abs(a.arclength - coordinate) <
-                                                                      std::abs(b.arclength - coordinate);
-                                                             }) -
-                                                nodes.begin() :
+          const int cursor = family_fiber ? presenter::CollapsedSectionCursor(*next->collapsed, coordinate) :
                                             std::max(0, next->collapsed->witness);
           model.SelectArcNode(index, cursor);
           next->profiles[index] = next->collapsed->profile;
