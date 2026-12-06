@@ -888,6 +888,13 @@ TEST(CurveProfile, SpectralCollapsedRootsSurviveWitnessDomainExit) {
       EXPECT_NEAR(event.node.arclength, 0.1, 2e-12);
       EXPECT_NEAR(event.node.param[0], kRoot, 2e-12);
       EXPECT_EQ(event.attribution, SpectralTirAttribution::kSharedFiber);
+      const double incident[3]{ -f.sun[0], -f.sun[1], -f.sun[2] };
+      double outgoing[3]{};
+      EXPECT_TRUE(
+          TracePathChain(f.normals, f.slots.data(), 3, 1.31, incident, event.node.pose, outgoing, nullptr, nullptr));
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(event.node.sky[k], -outgoing[k], 1e-12);
+      }
       EXPECT_TRUE(red.EvaluateU(event.node.u).v_p);
       const double body[3] = { -event.node.u[0], -event.node.u[1], -event.node.u[2] };
       EXPECT_GT(red.corridor().Evaluate(body, 1.307).value, 0);
