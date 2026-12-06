@@ -849,6 +849,26 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocusControlled(const LUMICE_AnalyzeP
     stop.token = control ? &control->token : nullptr;
     r->trace = a::TraceCausticLocus(f.table(), f.slots(), f.SlotCount(), f.RefractiveIndex(), sun, m, &corridor, p,
                                     control ? &stop : nullptr);
+    for (auto& curve : r->trace.curves) {
+      // Resolve residual-driven arc tails once, before freezing segments for every consumer.
+      // Require a resolved point-image witness and negligible sky motion per pose length;
+      // a small but genuinely moving arc must not become a point merely because it is short.
+      const double resolution = 1e-10 * std::min(1.0, curve.nodes.empty() ? 0.0 : curve.nodes.back().arclength);
+      if (curve.kind == a::PoseCurveKind::kCaustic2D && !curve.nodes.empty() &&
+          std::any_of(curve.segments.begin(), curve.segments.end(),
+                      [](const auto& s) { return s.kind == a::CurveSegmentKind::kPointImage; }) &&
+          std::all_of(curve.nodes.begin(), curve.nodes.end(), [&](const auto& node) {
+            double delta[3];
+            for (int i = 0; i < 3; ++i) {
+              delta[i] = node.sky[i] - curve.nodes.front().sky[i];
+            }
+            return a::so3::Norm3(delta) <= resolution;
+          })) {
+        for (auto& segment : curve.segments) {
+          segment.kind = a::CurveSegmentKind::kPointImage;
+        }
+      }
+    }
     Publish(std::move(r), out);
   });
 }

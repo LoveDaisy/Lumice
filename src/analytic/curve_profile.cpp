@@ -373,11 +373,11 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
             });
         const int index = static_cast<int>(&node - curve.nodes.data());
         const bool point_image =
-            curve.kind == PoseCurveKind::kCaustic2D &&
+            (curve.kind == PoseCurveKind::kCaustic2D || curve.kind == PoseCurveKind::kFamily1D) &&
             std::any_of(curve.segments.begin(), curve.segments.end(), [&](const CurveSegment& s) {
               return s.kind == CurveSegmentKind::kPointImage && s.start_idx <= index && index <= s.end_idx;
             });
-        // A constant-sky pose fiber is not a one-dimensional fold caustic.
+        // A constant-sky pose fiber has no one-dimensional image Jacobian or fold factor.
         if (point_image) {
           value.geometry.status = ProfileGeometryStatus::kNotApplicable;
         } else {

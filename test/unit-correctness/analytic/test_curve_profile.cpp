@@ -238,21 +238,24 @@ TEST(CurveProfile, MirrorCollapseParryNonGaussianNarrowCorridorAndTirTruncation)
 }
 
 TEST(CurveProfile, PointImageFoldIsInapplicableAndCuspCurvatureIsNotInverted) {
-  for (const auto& faces : { std::vector<int>{ 3, 5, 1, 7 }, { 3, 1, 5, 7 } }) {
+  for (const auto& faces : { std::vector<int>{ 3, 5, 1, 7 }, { 3, 1, 5, 7 }, { 1, 3, 4, 2 } }) {
     const Fixture f(faces, 2.0, 20.0, 1.31);
+    const bool family = faces.front() == 1;
+    const auto manifold = family ? PoseManifold::Plate() : PoseManifold::Column();
     CausticContinuationParams params;
     params.residual_tol = 1e-14;  // Separate constant-image segments from endpoint projection noise.
-    const auto trace =
-        TraceCausticLocus(f.normals, f.slots.data(), 4, 1.31, f.sun, PoseManifold::Column(), nullptr, params);
+    const auto trace = family ? TraceFamily1D(f.normals, f.slots.data(), 4, 1.31, f.sun, manifold) :
+                                TraceCausticLocus(f.normals, f.slots.data(), 4, 1.31, f.sun, manifold, nullptr, params);
     EXPECT_FALSE(trace.curves.empty());
     for (const auto& curve : trace.curves) {
-      const auto profile = EvaluateCurveProfile(curve, f.path, ColumnDensity(), PoseManifold::Column(), f.sun);
+      const auto profile = EvaluateCurveProfile(curve, f.path, ColumnDensity(), manifold, f.sun);
       for (const auto& node : profile.nodes) {
         EXPECT_EQ(node.geometry.status, ProfileGeometryStatus::kNotApplicable);
         EXPECT_TRUE(std::isnan(node.geometry.fold_concentration));
+        EXPECT_TRUE(std::isnan(node.geometry.inverse_normal_jacobian));
         EXPECT_TRUE(std::isnan(node.geometry.lateral_beta));
         EXPECT_TRUE(node.context_valid && node.main.valid);
-        EXPECT_TRUE(std::isfinite(node.rho.value));
+        EXPECT_TRUE(family || std::isfinite(node.rho.value));  // Plate's Euler-pole density is unavailable.
         EXPECT_TRUE(std::isfinite(node.main.area.value));
         EXPECT_TRUE(std::isfinite(node.main.transmission));
       }

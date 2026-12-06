@@ -71,12 +71,14 @@ TEST(InspectorPlot, NativeFactorsCollapsedMeansAndSpectralZeroLimits) {
   p.log_rho.value = std::log(3.0);
   EXPECT_NEAR(vm::InspectorSample(curve, data, 0, false).log_values[4], std::log10(1.2), 1e-12);
   curve.kind = LUMICE_ANALYZE_CAUSTIC_2D;
-  curve.segments.push_back({ 0, 0, 1, 1 });
+  curve.segments = { { 0, 0, 1, 1 }, { 0, 0, 0, 1 } };
   p.geometry.status = 0;
   sample = vm::InspectorSample(curve, data, 0, false);
   EXPECT_TRUE(std::isnan(sample.log_values[3]));
   EXPECT_NEAR(sample.log_values[4], std::log10(0.3), 1e-12);  // rho*A*T, no fictitious Fold.
   curve.segments.clear();
+  p.geometry.status = 5;  // A genuine cusp remains unavailable, never a missing-factor identity.
+  EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, data, 0, false).log_values[4]));
   curve.kind = LUMICE_ANALYZE_COLLAPSED_2D;
   auto& c = data.nodes[0].collapsed.emplace();
   c.available = 1;
@@ -440,7 +442,9 @@ TEST(AnalyzeViewModel, AssemblyPreservesPointImagesEventsAndCoverageWithoutInven
     check_kind(kind);
   }
   auto point = vm::AssembleCurve(source, 0, 0);
+  EXPECT_FALSE(vm::InspectorPointImage(point));  // SO(3) fibers keep their 1/J factor.
   point.kind = LUMICE_ANALYZE_CAUSTIC_2D;
+  point.layer = vm::CurveLayer::kCaustic;
   const auto set_sky = [&](double az) {
     point.nodes.front().sky[0] = std::cos(20 * kPi / 180) * std::cos(az * kPi / 180);
     point.nodes.front().sky[1] = std::cos(20 * kPi / 180) * std::sin(az * kPi / 180);
@@ -454,12 +458,72 @@ TEST(AnalyzeViewModel, AssemblyPreservesPointImagesEventsAndCoverageWithoutInven
   EXPECT_EQ(order, (std::vector<int>{ 1, 2, 0 }));
   EXPECT_EQ(vm::InspectorCurveLabel(arc, 1), "Caustic arc #1");
   EXPECT_EQ(vm::InspectorCurveLabel(arc, 2), "Caustic arc #2");
+  auto collapsed = arc;
+  collapsed.kind = LUMICE_ANALYZE_COLLAPSED_2D;
+  collapsed.layer = vm::CurveLayer::kCollapsed;
+  EXPECT_EQ(vm::InspectorCurveLabel(std::vector<vm::Curve>{ arc, collapsed }, 1), "Collapsed arc #2");
   point.kind = LUMICE_ANALYZE_FAMILY_1D;
   set_sky(120);
   EXPECT_EQ(vm::InspectorCurveLabel(point, 1), "Point halo (+20.0\xC2\xB0, 120.0\xC2\xB0)");
   point.nodes.front().pose[0] = -1;
   point.nodes.back().pose[0] = 1;
   EXPECT_EQ(vm::InspectorNearestPose(point, point.nodes.back()), 1);
+}
+
+TEST(AnalyzeViewModel, DefaultPointImagesKeepSemanticIdentityAndNativeFactorTotals) {
+  const auto check = [](std::vector<int> faces, bool plate, bool all_point) {
+    SCOPED_TRACE(::testing::PrintToString(faces));
+    vm::InspectorInput input;
+    input.shape = Shape();
+    input.shape.height = 2;
+    input.ensemble = Ensemble();
+    input.faces = faces;
+    input.sun = { std::cos(20 * kPi / 180), 0, std::sin(20 * kPi / 180) };
+    input.law = { { 1, 0, 360 }, { 1, 0, 180 }, { 1, 0, 360 } };
+    LUMICE_AnalyzeManifold manifold{};
+    ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(plate ? 1 : 2, 0, &manifold), LUMICE_OK);
+    vm::CurveSet curves;
+    ASSERT_EQ(vm::TracePhysicalClass(input.ensemble, input.shape, faces, 0, kN, input.sun.data(), manifold, curves),
+              LUMICE_OK);
+    ASSERT_FALSE(curves.curves.empty());
+    int positive = 0, moving = 0;
+    for (int ci = 0; ci < static_cast<int>(curves.curves.size()); ++ci) {
+      const auto& curve = curves.curves[ci];
+      const bool point = vm::InspectorPointImage(curve);
+      EXPECT_TRUE(point || !all_point);
+      moving += !point;
+      EXPECT_EQ(vm::InspectorCurveLabel(curves.curves, ci)
+                    .find(point ? (plate ? "Point halo" : "Point singularity") : "Caustic arc"),
+                0u);
+      vm::CurveDetails details;
+      if (vm::QueryCurveDetails(input, curves, ci, manifold, details) != LUMICE_OK) {
+        ADD_FAILURE() << "Default profile failed";
+        continue;
+      }
+      for (int i = 0; i < static_cast<int>(details.nodes.size()); ++i) {
+        const auto& p = *details.nodes[i].profile;
+        if (point) {
+          EXPECT_EQ(p.geometry.status, 0);
+          EXPECT_TRUE(std::isnan(p.geometry.inverse_normal_jacobian));
+          EXPECT_TRUE(std::isnan(p.geometry.fold_concentration));
+        }
+        if (p.main.area > 0 && p.main.transmission > 0) {
+          const auto sample = vm::InspectorSample(curve, details, i, false);
+          if (point) {
+            EXPECT_NEAR(sample.log_values[4],
+                        p.log_rho.value / std::log(10.0) + std::log10(p.main.area * p.main.transmission), 1e-12);
+          }
+          positive += std::isfinite(sample.log_values[4]);
+        }
+      }
+    }
+    EXPECT_EQ(moving, all_point ? 0 : 2);
+    EXPECT_TRUE(plate || positive > 0);
+  };
+  check({ 3, 5, 1, 7 }, false, true);
+  check({ 3, 1, 5, 7 }, false, true);
+  check({ 1, 3, 4, 2 }, true, true);
+  check({ 3, 1, 5 }, false, false);
 }
 
 TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsSkyDistinctLiteralCurveIdentity) {

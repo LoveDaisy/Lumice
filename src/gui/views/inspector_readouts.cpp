@@ -2,11 +2,10 @@
 
 namespace lumice::gui::views {
 namespace {
-void Coverage(const presenter::Curve& curve, int ordinal) {
+void Coverage(const presenter::Curve& curve, const std::string& label) {
   const auto& c = curve.coverage;
-  ImGui::TextWrapped("%s: seed grid %d; closed %d; truncated %d; unresolved %d; failed seeds %d.",
-                     presenter::InspectorCurveLabel(curve, ordinal).c_str(), c.seed_grid_n, c.closed,
-                     c.budget_truncated, c.unresolved_singularities, c.failed_seeds);
+  ImGui::TextWrapped("%s: seed grid %d; closed %d; truncated %d; unresolved %d; failed seeds %d.", label.c_str(),
+                     c.seed_grid_n, c.closed, c.budget_truncated, c.unresolved_singularities, c.failed_seeds);
   ImGui::TextDisabled("Finite search, not a completeness certificate.");
   if (curve.fiber_branch) {
     const auto& b = *curve.fiber_branch;
@@ -237,18 +236,8 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
   if (decomposition) {
     Readout("fold_dot", "Fold dot", Number(decomposition->fold_dot));
   }
-  if (selected) {
-    int ordinal = 0;
-    for (const int i : presenter::InspectorCurveOrder(curves.curves)) {
-      const auto& curve = curves.curves[i];
-      if (curve.member_index == selected->member_index && curve.layer == selected->layer) {
-        ++ordinal;
-      }
-      if (&curve == selected) {
-        break;
-      }
-    }
-    Coverage(*selected, ordinal);
+  if (selected && frame.model.Selection().arc) {
+    Coverage(*selected, presenter::InspectorCurveLabel(curves.curves, frame.model.Selection().arc->curve));
   }
   if (!frame.data.point.traces.members.empty()) {
     ImGui::Text("Fiber: %d incomplete branches (not ordinary components)", frame.data.point.incomplete_branches);

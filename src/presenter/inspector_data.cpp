@@ -40,13 +40,12 @@ InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data
     v[0] = p.log_rho.value / std::log(10.0);
     v[1] = p.main.AreaAvailable() ? log(p.main.area) : nan;
     v[2] = p.main.valid ? log(p.main.transmission) : nan;
-    const bool point_image = InspectorPointImage(curve) && curve.kind != LUMICE_ANALYZE_SKY_FIBER;
-    v[3] = p.geometry.status == 1 && !curve.collapsed_fiber && !point_image ?
+    v[3] = p.geometry.status == 1 && !curve.collapsed_fiber ?
                log(curve.kind == LUMICE_ANALYZE_CAUSTIC_2D ? p.geometry.fold_concentration :
                                                              p.geometry.inverse_normal_jacobian) :
                nan;
     v[4] = curve.collapsed_fiber ? log(section_weight.value_or(p.main.area * p.main.transmission)) :
-                                   v[1] + v[2] + (point_image ? 0 : v[3]) +
+                                   v[1] + v[2] + (p.geometry.status == 0 ? 0 : v[3]) +
                                        (curve.kind == LUMICE_ANALYZE_FAMILY_1D && std::isnan(v[0]) ? 0 : v[0]);
     if (p.wavelengths.size() >= 2) {
       out.red_transmission = p.wavelengths.front().valid ? p.wavelengths.front().transmission : nan;
@@ -143,9 +142,12 @@ std::string FiberReachabilityMessage(const LUMICE_AnalyzeFiberInfo& info) {
   }
 }
 
+// LUMICE_AnalyzeSegment.kind: 0 arc, 1 point image (not a public enum).
+constexpr int kArcSegment = 0, kPointImageSegment = 1;
 bool InspectorPointImage(const Curve& curve) {
-  return !curve.segments.empty() &&
-         std::all_of(curve.segments.begin(), curve.segments.end(), [](const auto& s) { return s.kind == 1; });
+  return curve.kind != LUMICE_ANALYZE_SKY_FIBER && !curve.segments.empty() &&
+         std::all_of(curve.segments.begin(), curve.segments.end(),
+                     [](const auto& s) { return s.kind == kPointImageSegment; });
 }
 
 std::vector<int> InspectorCurveOrder(const std::vector<Curve>& curves) {
@@ -154,7 +156,8 @@ std::vector<int> InspectorCurveOrder(const std::vector<Curve>& curves) {
     order.push_back(i);
   }
   const auto rank = [&](int i) {
-    if (std::any_of(curves[i].segments.begin(), curves[i].segments.end(), [](const auto& s) { return s.kind == 0; })) {
+    if (std::any_of(curves[i].segments.begin(), curves[i].segments.end(),
+                    [](const auto& s) { return s.kind == kArcSegment; })) {
       return 0;
     }
     return InspectorPointImage(curves[i]) ? 2 : 1;
@@ -183,6 +186,21 @@ std::string InspectorCurveLabel(const Curve& curve, int ordinal) {
                      curve.kind == LUMICE_ANALYZE_COLLAPSED_2D ? "Collapsed arc" :
                                                                  "Family arc";
   return std::string(name) + " #" + std::to_string(ordinal);
+}
+
+std::string InspectorCurveLabel(const std::vector<Curve>& curves, int index) {
+  const auto& selected = curves.at(index);
+  int ordinal = 0;
+  for (const int i : InspectorCurveOrder(curves)) {
+    if (curves[i].member_index == selected.member_index &&
+        (curves[i].layer == CurveLayer::kFiber) == (selected.layer == CurveLayer::kFiber)) {
+      ++ordinal;
+    }
+    if (i == index) {
+      break;
+    }
+  }
+  return InspectorCurveLabel(selected, ordinal);
 }
 
 int InspectorNearestPose(const Curve& curve, const LUMICE_AnalyzeNode& seed) {

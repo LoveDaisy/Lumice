@@ -67,14 +67,13 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   }
   std::vector<std::string> labels, keys;
   std::vector<int> indices;
-  int ordinal = 0;
   for (const int i : presenter::InspectorCurveOrder(curves)) {
     if (!ActiveMemberCurve(frame, curves[i]) ||
         (curves[i].layer == presenter::CurveLayer::kFiber) != (frame.display.profile == InspectorProfile::kFiber)) {
       continue;
     }
-    labels.push_back(presenter::InspectorCurveLabel(curves[i], ++ordinal) + " / " +
-                     std::to_string(curves[i].nodes.size()) + " nodes");
+    labels.push_back(presenter::InspectorCurveLabel(curves, i) + " / " + std::to_string(curves[i].nodes.size()) +
+                     " nodes");
     keys.push_back(std::to_string(i));
     indices.push_back(i);
   }
@@ -115,7 +114,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     edit.enabled = !frame.display.tir_markers;
     edits.push_back(edit);
   }
-  const bool point_image = index >= 0 && presenter::InspectorPointImage(curves[index]) && !fiber;
+  const bool point_image = index >= 0 && presenter::InspectorPointImage(curves[index]);
   const bool caustic = index >= 0 && curves[index].kind == LUMICE_ANALYZE_CAUSTIC_2D;
   const char* names[]{ "\xCF\x81", collapsed && !family_fiber ? "<A>" : "A",
                        collapsed && !family_fiber ? "T_bar_A" : "T",
