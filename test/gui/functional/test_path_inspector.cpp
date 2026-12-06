@@ -1781,7 +1781,8 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(runtime.Snapshot().sphere == first_sphere);
     IM_CHECK_EQ(runtime.Snapshot().active_member, 0);
   };
-  auto* q2 = IM_REGISTER_TEST(engine, "path_inspector", "q2_optical_domain_keeps_native_cursor_across_spectral_refresh");
+  auto* q2 =
+      IM_REGISTER_TEST(engine, "path_inspector", "q2_optical_domain_keeps_native_cursor_across_spectral_refresh");
   q2->GuiFunc = DrawInspectorProbe;
   q2->TestFunc = [](ImGuiTestContext* ctx) {
     // User reproduction: Sun 20 degrees, Column, literal 1-3-2-5-1.
@@ -1838,8 +1839,15 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Model().Selection().arc->node, section->witness);
     IM_CHECK(ProfileCursor(ctx));
     // Real scrub + lazy spectrum refresh must leave the shared ray/u cursor on that same pose.
-    IM_CHECK(ScrubSized(ctx, ImVec2(1520, 840), 0.25f, 0.7f));
+    const auto plot = ctx->ItemInfo("**/profile_scrub");
+    ctx->MouseMoveToPos(ImVec2(plot.RectFull.Min.x + 0.7f * plot.RectFull.GetWidth(), plot.RectFull.GetCenter().y));
+    ctx->MouseDown(0);
+    ctx->Yield(2);
+    ctx->MouseUp(0);
+    IM_CHECK(WaitInspector(ctx));
     const auto cursor = *runtime.Model().Selection().arc;
+    IM_CHECK(cursor.node != section->witness);
+    IM_CHECK(ProfileCursor(ctx));
     const auto q2_node = runtime.Model().Curves().curves[cursor.curve].nodes[cursor.node];
     ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
     IM_CHECK(WaitInspector(ctx));
@@ -1851,5 +1859,4 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, refreshed.node);
     IM_CHECK(runtime.Snapshot().selected.expansion && runtime.Snapshot().selected.expansion->ray.status == 0);
   };
-
 }
