@@ -875,6 +875,7 @@ TEST(CurveProfile, SpectralCollapsedRootsSurviveWitnessDomainExit) {
     curve.kind = PoseCurveKind::kCollapsed2D;
     curve.nodes = { f.Node((kRoot - 0.1) / kRad, 90, roll / kRad), f.Node((kRoot + 0.1) / kRad, 90, 0) };
     curve.nodes.back().arclength = 0.2;
+    curve.nodes.back().param[0] += roll == 0 ? 2 * math::kPiD : 0;  // same pose, a different periodic lift
     const auto profile = EvaluateCurveProfile(curve, f.path, Density(), manifold, f.sun);
     for (const auto& node : profile.nodes) {
       EXPECT_TRUE(node.context_valid && node.main.valid);

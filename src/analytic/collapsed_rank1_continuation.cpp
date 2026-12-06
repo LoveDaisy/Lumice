@@ -1098,7 +1098,9 @@ SpectralTirResult ScanCurveTir(const PoseCurve& curve, const PathIntrinsic& path
       if (chart) {
         const double ta = a.fiber.has_chart ? a.fiber.base_coordinate : chart->Base(a.param);
         const double tb = b.fiber.has_chart ? b.fiber.base_coordinate : chart->Base(b.param);
-        const double t = ta + x * (tb - ta);
+        const double dt =
+            a.fiber.has_chart && b.fiber.has_chart ? tb - ta : caustic_detail::DeltaAxis(tb, ta, chart->domain);
+        const double t = ta + x * dt;
         const auto bounds = chart->Bounds(t);
         if (bounds[0] > bounds[1]) {
           return node;
