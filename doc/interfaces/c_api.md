@@ -108,6 +108,7 @@ the mirrored witness on demand. Incompatible domains/carriers return OK, compati
 and NULL output for independent tracing; invalid inputs return an error. Success returns
 compatible=1; Profile, spectrum, collapsed sections/density and node expansion use this
 native result without presenter-specific transforms. Source destruction cannot invalidate it.
+The caller must supply the source trace's original sun and manifold; the result does not record them.
 
 ### Analyze v2 literal-path queries
 

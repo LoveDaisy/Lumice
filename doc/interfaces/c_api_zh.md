@@ -95,6 +95,7 @@ D6h 仿射 Euler 映射保持固定轴 gauge、切向量、事件与标量积分
 私有 collapsed chart 在需要时从镜像 witness 重建。不兼容的域或 carrier 返回 OK、compatible=0、NULL，
 供调用方独立追踪；无效输入报错。成功返回 compatible=1，Profile、光谱、collapsed 截面/线密度和节点展开
 直接消费这个原生结果，不走 presenter 特供变换；销毁来源不会使新结果失效。
+调用方必须传入来源 trace 的原始 sun 和 manifold；结果本身不记录它们。
 
 ### Analyze v2：字面光路查询
 

@@ -334,6 +334,7 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocusControlled(
     const LUMICE_AnalyzeCausticOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
 // Mirrors a native trace using an improper body carrier G from FindRaypathSkyMirrors.
 // R'=S_sun*R*G^T, u'=G*u, sky'=S_sun*sky; S_sun fixes sun and world z.
+// sun and manifold must match the source trace inputs; the result does not record them.
 // Checks all node/event poses against the supplied manifold and the exact Euler chart.
 // Unsupported carriers or out-of-domain poses return OK with compatible=0 and *out=NULL;
 // malformed matrices, sun or manifold return INVALID_VALUE. All pointers are required.
