@@ -634,6 +634,7 @@
 // ADDED (v4.74): read-only collapsed base-node summary getter; existing layouts unchanged.
 // BREAKING/ADDED (v4.75): collapsed summaries append aperture/effective transmission;
 // fiber info appends sampled reachability diagnostics. Family1D profiles expose 1D arc Jacobians.
-#define LUMICE_API_VERSION 475
+// ADDED (v4.76): exact sky-mirror member carriers and independently owned native mirrored traces.
+#define LUMICE_API_VERSION 476
 
 #endif  // LUMICE_API_VERSION_H_

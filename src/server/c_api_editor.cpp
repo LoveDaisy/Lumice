@@ -283,8 +283,8 @@ LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam* crystal, c
   return LUMICE_OK;
 }
 
-LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces,
-                                               int face_count, int member_count, int* out_representatives) {
+static LUMICE_ErrorCode FindSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces, int face_count,
+                                       int member_count, int* out_representatives, double* mirror_matrices) {
   if (!crystal || !member_faces || !out_representatives) {
     return LUMICE_ERR_NULL_ARG;
   }
@@ -316,9 +316,6 @@ LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crysta
   elements.erase(
       std::remove_if(elements.begin(), elements.end(),
                      [&](const ns::CrystalElement& e) {
-                       if (!e.IsProper()) {
-                         return true;
-                       }
                        // A sky-map quotient requires exact captured parameters, not the
                        // geometric gate's tolerance-only symmetry. Preserve that refusal.
                        const auto same = [](const auto& a, const auto& b) {
@@ -334,6 +331,28 @@ LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crysta
                                crystal->upper_wedge_angle != crystal->lower_wedge_angle);
                      }),
       elements.end());
+  if (mirror_matrices) {
+    // Retained elements form a subgroup: composing an improper carrier with a retained
+    // proper rotation is already represented here. Match literal words, not orbit names.
+    for (int m = 0; m < member_count; ++m) {
+      out_representatives[m] = -1;
+      std::fill_n(mirror_matrices + 9 * m, 9, 0.0);
+      for (int s = 0; s < m && out_representatives[m] < 0; ++s) {
+        for (const auto& e : elements) {
+          if (!e.IsProper() && std::equal(row[s].begin(), row[s].end(), row[m].begin(),
+                                          [&](ns::IdType a, ns::IdType b) { return e.ApplyToFace(a) == b; })) {
+            out_representatives[m] = s;
+            e.BodyMatrix(mirror_matrices + 9 * m);
+            break;
+          }
+        }
+      }
+    }
+    return LUMICE_OK;
+  }
+  elements.erase(
+      std::remove_if(elements.begin(), elements.end(), [](const ns::CrystalElement& e) { return !e.IsProper(); }),
+      elements.end());
   std::vector<int> representatives;
   for (const auto& word : row) {
     const auto canonical = ns::ReduceRaypathByPeriod(word, elements, ns::kHexagonalFnPeriod, row);
@@ -341,6 +360,20 @@ LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crysta
   }
   std::copy(representatives.begin(), representatives.end(), out_representatives);
   return LUMICE_OK;
+}
+
+LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces,
+                                               int face_count, int member_count, int* out_representatives) {
+  return FindSkyMembers(crystal, member_faces, face_count, member_count, out_representatives, nullptr);
+}
+
+LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalParam* crystal, const int* member_faces,
+                                              int face_count, int member_count, int* out_mirror_source,
+                                              double* out_mirror_matrices) {
+  if (!out_mirror_matrices) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  return FindSkyMembers(crystal, member_faces, face_count, member_count, out_mirror_source, out_mirror_matrices);
 }
 
 // =============== Raypath Validation ===============

@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 475        // ABI version, encoded major*100 + minor (v4.75)
+#define LUMICE_API_VERSION 476        // ABI version, encoded major*100 + minor (v4.76)
+// v4.76 adds FindRaypathSkyMirrors and AnalyzeMirrorResult (native trace reuse).
 // v4.75 appends collapsed aperture/effective transmission and sampled fiber reachability (breaking);
 // Family1D profiles now expose the 1D arc Jacobian 1/sigma1.
 // v4.71 adds GroupRaypathSkyMembers: exact proper-rotation grouping of a supplied literal row.
@@ -92,6 +93,22 @@ only during the call, outputs are caller-owned, and no handles are created. Null
 `LUMICE_ERR_NULL_ARG`; invalid counts, crystal type or faces return `LUMICE_ERR_INVALID_VALUE`;
 unusable crystal parameters return `LUMICE_ERR_INVALID_CONFIG`. Outputs stay unchanged on error.
 Existing symbols, struct layouts and expansion semantics are unchanged.
+
+### Native sky-mirror reuse (v4.76)
+
+`LUMICE_FindRaypathSkyMirrors` uses the same strict captured-parameter and retained-element
+checks as grouping, but returns the earliest prior source and an improper body matrix mapping
+its literal face normals exactly onto the target's. No match is `-1` with a zero matrix.
+`LUMICE_AnalyzeMirrorResult(source, manifold, sun, G, compatible, out)` builds an independently
+owned native trace: `R'=S_sun R G^T`, `u'=G u`, `sky'=S_sun sky`. The solar vertical reflection
+fixes sun and world z (at a solar pole, the xz plane is chosen). D6h affine Euler maps preserve
+pinned-axis gauges, tangents, events and scalar integrals; every pose is reconstructed to
+less than 1e-12 and checked against the manifold. Private collapsed charts are rebuilt from
+the mirrored witness on demand. Incompatible domains/carriers return OK, compatible=0,
+and NULL output for independent tracing; invalid inputs return an error. Success returns
+compatible=1; Profile, spectrum, collapsed sections/density and node expansion use this
+native result without presenter-specific transforms. Source destruction cannot invalidate it.
+The caller must supply the source trace's original sun and manifold; the result does not record them.
 
 ### Analyze v2 literal-path queries
 

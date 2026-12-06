@@ -678,8 +678,94 @@ TEST(AnalyzeCapi, MultiReflectionCollapsedArea) {
   check({ 2 });
 }
 
+TEST(AnalyzeCapi, NativeMirrorOwnsExactNodesEventsAndOpticalQueries) {
+  namespace a = lumice::analytic;
+  const auto sun = Sun();
+  auto path = MakePath({ 1, 3, 5, 2 }), mirrored_path = MakePath({ 1, 3, 7, 2 });
+  LUMICE_AnalyzeManifold m{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &m), LUMICE_OK);
+  LUMICE_AnalyzeResult *raw = nullptr, *mirrored = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceCausticLocus(path.get(), sun.data(), &m, nullptr, &raw), LUMICE_OK);
+  Result source(raw);
+  const double g[]{ 1, 0, 0, 0, -1, 0, 0, 0, 1 };
+  int compatible = -1;
+  ASSERT_EQ(LUMICE_AnalyzeMirrorResult(raw, &m, sun.data(), g, &compatible, &mirrored), LUMICE_OK);
+  ASSERT_EQ(compatible, 1);
+  Result mirror(mirrored);
+  LUMICE_AnalyzeTraceInfo info{}, other{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(raw, &info), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(mirrored, &other), LUMICE_OK);
+  ASSERT_GT(info.curve_count, 0);
+  ASSERT_EQ(info.curve_count, other.curve_count);
+  int checked = 0;
+  auto check_curve = [&](int ci) {
+    LUMICE_AnalyzeCurve c{}, d{};
+    ASSERT_EQ(LUMICE_AnalyzeGetCurve(raw, ci, &c), LUMICE_OK);
+    ASSERT_EQ(LUMICE_AnalyzeGetCurve(mirrored, ci, &d), LUMICE_OK);
+    ASSERT_EQ(c.node_count, d.node_count);
+    ASSERT_EQ(c.event_count, d.event_count);
+    auto check_node = [&](int i) {
+      const auto& n = d.nodes[i];
+      double rebuilt[9];
+      a::EulerPose(n.param[0], n.param[1], n.param[2], rebuilt);
+      for (int k = 0; k < 9; ++k) {
+        EXPECT_NEAR(rebuilt[k], n.pose[k], 1e-12);
+      }
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(n.sky[k], (k == 1 ? -1 : 1) * c.nodes[i].sky[k], 1e-12);
+        EXPECT_NEAR(n.u[k], (k == 1 ? -1 : 1) * c.nodes[i].u[k], 1e-12);
+      }
+      EXPECT_DOUBLE_EQ(n.sigma1, c.nodes[i].sigma1);
+      EXPECT_DOUBLE_EQ(n.arclength, c.nodes[i].arclength);
+      LUMICE_AnalyzeExpansion direct{}, original{};
+      ASSERT_EQ(LUMICE_AnalyzeExpandNode(mirrored_path.get(), &n, &direct), LUMICE_OK);
+      ASSERT_EQ(LUMICE_AnalyzeExpandNode(path.get(), &c.nodes[i], &original), LUMICE_OK);
+      EXPECT_EQ(direct.direction_count, original.direction_count);
+      for (int k = 0; k < direct.interface_count; ++k) {
+        EXPECT_NEAR(direct.interface_factors[k], original.interface_factors[k], 1e-10);
+      }
+      if (direct.direction_count == 0) {
+        return;  // Optical endpoints may be refused on both literal paths.
+      }
+      const auto* outgoing = direct.directions[direct.direction_count - 1];
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(n.sky[k],
+                    -(n.pose[3 * k] * outgoing[0] + n.pose[3 * k + 1] * outgoing[1] + n.pose[3 * k + 2] * outgoing[2]),
+                    1e-10);
+      }
+      ++checked;
+    };
+    for (int i = 0; i < c.node_count; ++i) {
+      check_node(i);
+    }
+    for (int i = 0; i < c.event_count; ++i) {
+      EXPECT_EQ(d.events[i].kind, c.events[i].kind);
+      EXPECT_EQ(d.events[i].detail_index, c.events[i].detail_index);
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(d.events[i].sky[k], (k == 1 ? -1 : 1) * c.events[i].sky[k], 1e-12);
+      }
+    }
+  };
+  for (int ci = 0; ci < info.curve_count; ++ci) {
+    check_curve(ci);
+  }
+  EXPECT_GT(checked, 0);
+  LUMICE_AnalyzeResult* refused = nullptr;
+  auto asymmetric = m;
+  asymmetric.axes[0].periodic = 0;
+  asymmetric.axes[0].min_val = 0.01;
+  asymmetric.axes[0].max_val = 0.02;
+  EXPECT_EQ(LUMICE_AnalyzeMirrorResult(raw, &asymmetric, sun.data(), g, &compatible, &refused), LUMICE_OK);
+  EXPECT_EQ(compatible, 0);
+  EXPECT_EQ(refused, nullptr);
+  EXPECT_EQ(LUMICE_AnalyzeMirrorResult(raw, &m, sun.data(), g, &compatible, &mirrored), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(mirrored, mirror.get());
+  source.reset();
+  EXPECT_EQ(LUMICE_AnalyzeGetTraceInfo(mirror.get(), &other), LUMICE_OK);
+}
+
 TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
-  EXPECT_EQ(LUMICE_API_VERSION, 475);
+  EXPECT_EQ(LUMICE_API_VERSION, 476);
   auto path = MakePath({ 3, 1, 6 });
   auto red = MakePath({ 3, 1, 6 }, 1.307), blue = MakePath({ 3, 1, 6 }, 1.317);
   auto density = MakeDensity();

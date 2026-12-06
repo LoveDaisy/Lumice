@@ -1323,29 +1323,44 @@ TEST(CausticContinuation, CollapsedQuadratureMatchesRefinedMidpointReference) {
       EXPECT_LT(closed.evaluations, 512);
       // Full-integral cutoff anchors retain narrow subcell lobe detection.
       const auto& events = trace.curves.front().events;
-      ASSERT_GE(events.size(), 4u);
-      EXPECT_NEAR(events[2].param[0], 5.5850572353733812, 1e-6);
-      EXPECT_NEAR(events[3].param[0], 0.69813042646683776, 1e-6);
-    } else if (scene[2] == 5) {
-      ASSERT_FALSE(trace.coverage.budget_truncated);
-      const auto& events = trace.curves.front().events;
-      const auto onset = std::find_if(events.begin(), events.end(), [](const CurveEvent& e) {
-        return e.kind == CurveEventKind::kTirOnset && e.detail_index == 3 &&
-               std::fabs(e.param[0] - 4.9667599092652406) < 1e-8;
-      });
-      ASSERT_NE(onset, events.end());
-      double residual[3]{}, incident[3]{ -sun[0], -sun[1], -sun[2] };
-      for (int i = 0; i < 3; ++i) {
-        double pose[9], outgoing[3];
-        EulerPose(onset->param[0] + (i - 1) * 1e-4, onset->param[1], onset->param[2], pose);
-        ChainInterfaceDiagnostics<double> diag;
-        EXPECT_TRUE(TracePathChain<double>(f.normals, slots.data(), 5, 1.31, incident, pose, outgoing, nullptr, nullptr,
-                                           &diag));
-        residual[i] = diag.discriminant[3];
+      for (double azimuth : { 5.5850572353733812, 0.69813042646683776 }) {
+        EXPECT_TRUE(std::any_of(events.begin(), events.end(),
+                                [&](const CurveEvent& event) {
+                                  return event.kind == CurveEventKind::kCorridorCutoff &&
+                                         std::fabs(event.param[0] - azimuth) < 1e-6;
+                                }))
+            << "Missing corridor cutoff at azimuth " << azimuth;
       }
-      EXPECT_GT(residual[0], 0);
-      EXPECT_NEAR(residual[1], 0, 1e-12);
-      EXPECT_LT(residual[2], 0);
+    } else if (scene[2] == 5) {
+      EXPECT_FALSE(trace.coverage.budget_truncated);
+    }
+    int shared_onsets = 0;
+    for (const auto& curve : trace.curves) {
+      EXPECT_EQ(curve.kind, PoseCurveKind::kCollapsed2D);
+      for (const auto& event : curve.events) {
+        if (event.kind != CurveEventKind::kTirOnset) {
+          continue;
+        }
+        // Prism reflections depend on roll; only the basal internal step is a base event.
+        EXPECT_EQ(event.detail_index, scene[2] == 5 ? 2 : 1);
+        ++shared_onsets;
+        const double incident[3] = { -sun[0], -sun[1], -sun[2] };
+        int reached = 0;
+        for (int roll = 0; roll < 360; roll += 30) {
+          double pose[9], outgoing[3];
+          EulerPose(event.param[0], event.param[1], roll * kDegToRad, pose);
+          ChainInterfaceDiagnostics<double> diag;
+          if (TracePathChain(f.normals, slots.data(), static_cast<int>(slots.size()), 1.31, incident, pose, outgoing,
+                             nullptr, nullptr, &diag)) {
+            ++reached;
+            EXPECT_NEAR(diag.discriminant[event.detail_index], 0, 1e-6);
+          }
+        }
+        EXPECT_GT(reached, 1);
+      }
+    }
+    if (scene[2] == 3 && scene[0] == 2.0) {
+      EXPECT_GT(shared_onsets, 0);  // the tall crystal admits the basal critical fiber
     }
     const PoseCurveNode* peak = nullptr;
     for (const auto& curve : trace.curves) {

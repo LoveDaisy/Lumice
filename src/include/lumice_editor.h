@@ -296,6 +296,16 @@ LUMICE_API LUMICE_ErrorCode LUMICE_ExpandRaypathClass(const LUMICE_CrystalParam*
 LUMICE_API LUMICE_ErrorCode LUMICE_GroupRaypathSkyMembers(const LUMICE_CrystalParam* crystal, const int* member_faces,
                                                           int face_count, int member_count, int* out_representatives);
 
+// Finds the earliest prior member carried to each literal word by an exact retained
+// improper element (including compositions with retained proper rotations). Same validation
+// and strict captured-parameter equality as GroupRaypathSkyMembers. All pointers are required.
+// Writes member_count source indices (-1 when absent) and 9*member_count row-major body
+// matrices G, with G*n_source=n_member, G^T*G=I, det(G)=-1 (zero matrix when absent).
+// Outputs are unchanged on error. This proposes reuse; AnalyzeMirrorResult checks the manifold.
+LUMICE_API LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalParam* crystal, const int* member_faces,
+                                                         int face_count, int member_count, int* out_mirror_source,
+                                                         double* out_mirror_matrices);
+
 // =============== Raypath Validation ===============
 // Validation state for raypath text input (GUI border color + OK gate).
 typedef enum LUMICE_RaypathValidationState_ {

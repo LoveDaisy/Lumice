@@ -115,7 +115,8 @@ LUMICE_ErrorCode ExpandSkyDistinctMembers(const LUMICE_CrystalParam& crystal, co
 // later Profile queries. Appends without collapsing coverage or branches.
 LUMICE_ErrorCode AppendTrace(const AnalyzeResult& trace, const std::vector<int>& faces, CurveSet& out,
                              bool fiber = false);
-// Sky-distinct representatives are evaluated as literal paths. Only dim=1/2 have a forward
+// Sky-distinct representatives retain literal native traces; compatible chiral members
+// reuse a native mirrored result, otherwise trace independently. Only dim=1/2 have a forward
 // curve query; dim=3 deliberately asks for a sky point rather than inventing a locus.
 LUMICE_ErrorCode TracePhysicalClass(const LUMICE_CrystalParam& ensemble, const LUMICE_AnalyzeCrystal& shape,
                                     const std::vector<int>& faces, int symmetry, double refractive_index,

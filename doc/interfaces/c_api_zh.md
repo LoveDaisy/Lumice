@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 475        // ABI 版本，编码为 major*100 + minor（v4.75）
+#define LUMICE_API_VERSION 476        // ABI 版本，编码为 major*100 + minor（v4.76）
+// v4.76 增加 FindRaypathSkyMirrors 与 AnalyzeMirrorResult（原生 trace 复用）。
 // v4.75 为 collapsed 摘要追加面积/有效透射率，为 fiber 追加采样可达性诊断（布局破坏性变更）；
 // Family1D profile 现在提供一维弧长 Jacobian 1/sigma1。
 // v4.71 增加 GroupRaypathSkyMembers：按精确保留的正旋转对给定字面光路行分组。
@@ -83,6 +84,18 @@ face_count, member_count, out_representatives)`。输入为连续存放、等长
 输入仅在调用期间借用，输出归调用者所有，不创建句柄。空指针返回 `LUMICE_ERR_NULL_ARG`；
 无效计数、晶体类型或面号返回 `LUMICE_ERR_INVALID_VALUE`；不可用的晶体参数返回
 `LUMICE_ERR_INVALID_CONFIG`。失败不修改输出；既有符号、结构体布局和展开语义不变。
+
+### 原生天空镜像复用（v4.76）
+
+`LUMICE_FindRaypathSkyMirrors` 沿用分组的严格参数相等与保留元素检查，返回最早的先前来源，
+以及把来源字面面法线映到目标的非正 body 矩阵；无匹配为 `-1` 和零矩阵。
+`LUMICE_AnalyzeMirrorResult(source, manifold, sun, G, compatible, out)` 构造独立持有的原生 trace：
+`R'=S_sun R G^T`、`u'=G u`、`sky'=S_sun sky`。太阳竖直面反射固定 sun 和世界 z（太阳在极点时选 xz 面）。
+D6h 仿射 Euler 映射保持固定轴 gauge、切向量、事件与标量积分；逐姿态检查流形边界及小于 1e-12 的矩阵重建误差。
+私有 collapsed chart 在需要时从镜像 witness 重建。不兼容的域或 carrier 返回 OK、compatible=0、NULL，
+供调用方独立追踪；无效输入报错。成功返回 compatible=1，Profile、光谱、collapsed 截面/线密度和节点展开
+直接消费这个原生结果，不走 presenter 特供变换；销毁来源不会使新结果失效。
+调用方必须传入来源 trace 的原始 sun 和 manifold；结果本身不记录它们。
 
 ### Analyze v2：字面光路查询
 

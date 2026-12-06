@@ -571,6 +571,63 @@ TEST(AnalyzeViewModel, PhysicalClassAssemblyRetainsSkyDistinctLiteralCurveIdenti
   EXPECT_FALSE(curves.members[0].source);
 }
 
+TEST(AnalyzeViewModel, ChiralMembersReuseNativeTracesAndKeepCollapsedQueries) {
+  vm::InspectorInput input;
+  input.ensemble = Ensemble();
+  input.shape = Shape();
+  input.faces = { 1, 3, 5, 2 };
+  input.sun = { std::cos(20 * kPi / 180), 0, std::sin(20 * kPi / 180) };
+  input.law = { { 1, 0, 360 }, { 1, 0, 180 }, { 1, 0, 360 } };
+  input.wavelength_indices = { 1.307, 1.317 };
+  LUMICE_AnalyzeManifold manifold{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &manifold), LUMICE_OK);
+  vm::CurveSet curves;
+  ASSERT_EQ(vm::TracePhysicalClass(input.ensemble, input.shape, input.faces, 7, kN, input.sun.data(), manifold, curves),
+            LUMICE_OK);
+  ASSERT_EQ(curves.members.size(), 2u);
+  EXPECT_EQ(curves.members[1].faces, (std::vector<int>{ 1, 3, 7, 2 }));
+  EXPECT_EQ(curves.members[0].info.curve_count, curves.members[1].info.curve_count);
+  const auto chosen = std::find_if(curves.curves.begin(), curves.curves.end(), [](const vm::Curve& c) {
+    return c.member_index == 1 && c.kind == LUMICE_ANALYZE_COLLAPSED_2D;
+  });
+  ASSERT_NE(chosen, curves.curves.end());
+  const int ci = static_cast<int>(chosen - curves.curves.begin());
+  const auto& c = *chosen;
+  {
+    vm::CurveDetails details;
+    ASSERT_EQ(vm::QueryCurveDetails(input, curves, ci, manifold, details), LUMICE_OK);
+    vm::QueryCurveSpectrum(input, curves, ci, manifold, details, nullptr);
+    EXPECT_EQ(details.spectral_error, LUMICE_OK);
+    ASSERT_EQ(vm::QueryCollapsedLineDensity(input, curves, ci, manifold, details, nullptr, true), LUMICE_OK);
+    const int ni = static_cast<int>(c.nodes.size() / 2);
+    EXPECT_TRUE(details.nodes[ni].profile->context_valid);
+    vm::CollapsedSection section;
+    ASSERT_EQ(vm::QueryCollapsedSection(input, curves, ci, ni, manifold, section, nullptr, true), LUMICE_OK);
+    EXPECT_NEAR(section.summary.average, details.nodes[ni].collapsed->average, 1e-10);
+    vm::CollapsedSection direct_section;
+    ASSERT_EQ(vm::QueryCollapsedSection(input, curves, c.source_curve, ni, manifold, direct_section), LUMICE_OK);
+    EXPECT_NEAR(section.summary.average, direct_section.summary.average, 1e-10);
+    EXPECT_NEAR(section.summary.area_average, direct_section.summary.area_average, 1e-10);
+    EXPECT_NEAR(section.summary.line_density, direct_section.summary.line_density, 1e-10);
+    EXPECT_TRUE(details.collapsed_density_complete && details.collapsed_spectral_complete);
+  }
+  manifold.axes[0].periodic = 0;
+  manifold.axes[0].min_val = 0.01;
+  manifold.axes[0].max_val = 0.02;
+  ASSERT_EQ(vm::TracePhysicalClass(input.ensemble, input.shape, input.faces, 7, kN, input.sun.data(), manifold, curves),
+            LUMICE_OK);
+  const int mirror_faces[]{ 1, 3, 7, 2 };
+  LUMICE_AnalyzePath* raw_path = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathCreate(&input.shape, mirror_faces, 4, kN, &raw_path), LUMICE_OK);
+  Path direct_path(raw_path);
+  LUMICE_AnalyzeResult* raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceCausticLocus(direct_path.get(), input.sun.data(), &manifold, nullptr, &raw), LUMICE_OK);
+  const auto direct = vm::TakeResult(raw);
+  LUMICE_AnalyzeTraceInfo info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(direct.get(), &info), LUMICE_OK);
+  EXPECT_EQ(curves.members[1].info.curve_count, info.curve_count);
+}
+
 TEST(AnalyzeViewModel, ProfileAndChromaticSummariesRetainTheExistingColumnApexAnchors) {
   // Numerical oracle: AnalyzeCapi.CausticCurveProfileChromaticAndBorrowOwnership,
   // ultimately CurveProfile.GoalOneColumnApexCliffAndLowitzBranchAnchors. No RNG.

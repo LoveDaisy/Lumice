@@ -872,6 +872,121 @@ LUMICE_ErrorCode LUMICE_AnalyzeTraceCausticLocusControlled(const LUMICE_AnalyzeP
     Publish(std::move(r), out);
   });
 }
+LUMICE_ErrorCode LUMICE_AnalyzeMirrorResult(const LUMICE_AnalyzeResult* source, const LUMICE_AnalyzeManifold* manifold,
+                                            const double sun[3], const double mirror_matrix[9], int* out_compatible,
+                                            LUMICE_AnalyzeResult** out) {
+  Clear(out_compatible);
+  if (!source || !manifold || !sun || !mirror_matrix || !out_compatible || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || source->kind != LUMICE_AnalyzeResult::Kind::kTrace || !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto m = Manifold(*manifold);
+    double neg_g[9], gt[9];
+    for (int i = 0; i < 9; ++i) {
+      neg_g[i] = -mirror_matrix[i];
+      gt[i] = mirror_matrix[3 * (i % 3) + i / 3];
+    }
+    if (!a::ValidateRotation(neg_g)) {
+      throw std::invalid_argument("improper orthogonal carrier required");
+    }
+    // D6h carriers preserve the c-axis line. Their exact affine Euler maps avoid
+    // the inverse chart's arbitrary roll=0 gauge at a pole.
+    const double z_sign = mirror_matrix[8] > 0 ? 1 : -1;
+    if (std::abs(mirror_matrix[8] - z_sign) > 1e-12) {
+      return;
+    }
+    const double phase = std::atan2(mirror_matrix[3], mirror_matrix[0]);
+    const double phi = std::atan2(sun[1], sun[0]);
+    const double slope[3] = { -1, z_sign, -z_sign };
+    const double offset[3] = { 2 * phi + (z_sign < 0 ? lumice::math::kPiD : 0), z_sign < 0 ? lumice::math::kPiD : 0,
+                               -phase };
+    // A node-only test cannot certify empty support: the entire domain must map onto itself.
+    for (int k = 0; k < 3; ++k) {
+      const auto& axis = m.axes[k];
+      if (axis.free && axis.periodic) {
+        continue;
+      }
+      const double center = axis.free ? 0.5 * (axis.min_val + axis.max_val) : axis.value;
+      const double delta = slope[k] * center + offset[k] - center;
+      if (std::abs(k == 1 ? delta : std::remainder(delta, 2 * lumice::math::kPiD)) > 1e-12 ||
+          (axis.free && k != 1 && axis.Span() > 2 * lumice::math::kPiD)) {
+        return;
+      }
+    }
+    const double perp[3] = { -std::sin(phi), std::cos(phi), 0 };
+    double sky_mirror[9];
+    for (int i = 0; i < 9; ++i) {
+      sky_mirror[i] = (i / 3 == i % 3 ? 1.0 : 0.0) - 2 * perp[i / 3] * perp[i % 3];
+    }
+    auto vector = [](const double matrix[9], double v[3]) {
+      double copy[3];
+      a::so3::Copy3(v, copy);
+      for (int i = 0; i < 3; ++i) {
+        v[i] = matrix[3 * i] * copy[0] + matrix[3 * i + 1] * copy[1] + matrix[3 * i + 2] * copy[2];
+      }
+    };
+    auto transform = [&](double param[3], double pose[9], double* sky) {
+      double tmp[9], mapped[9], rebuilt[9];
+      a::so3::MatMul(sky_mirror, pose, tmp);
+      a::so3::MatMul(tmp, gt, mapped);
+      for (int k = 0; k < 3; ++k) {
+        param[k] = slope[k] * param[k] + offset[k];
+        const auto& axis = m.axes[k];
+        if (k != 1) {
+          const double lo = axis.free ? axis.min_val : axis.value - lumice::math::kPiD;
+          const double period = 2 * lumice::math::kPiD;
+          param[k] -= period * std::floor((param[k] - lo) / period);
+        }
+        if (!axis.free) {
+          if (std::abs(param[k] - axis.value) > 1e-12) {
+            return false;
+          }
+          param[k] = axis.value;
+        } else if (!axis.periodic && !(param[k] > axis.min_val && param[k] < axis.max_val)) {
+          return false;
+        }
+      }
+      a::EulerPose(param[0], param[1], param[2], rebuilt);
+      for (int k = 0; k < 9; ++k) {
+        if (!std::isfinite(rebuilt[k]) || std::abs(rebuilt[k] - mapped[k]) >= 1e-12) {
+          return false;
+        }
+      }
+      std::copy_n(mapped, 9, pose);
+      if (sky) {
+        vector(sky_mirror, sky);
+      }
+      return true;
+    };
+    auto result = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kTrace);
+    result->trace = source->trace;
+    for (auto& curve : result->trace.curves) {
+      for (auto& node : curve.nodes) {
+        if (!transform(node.param, node.pose, node.sky)) {
+          return;
+        }
+        vector(mirror_matrix, node.u);
+        node.tangent[0] *= -1;
+        node.tangent[1] *= z_sign;
+        node.tangent[2] *= -z_sign;
+        // The chart is a private, oriented quotient coordinate, not an Euler angle.
+        // Reconstruct it from the mirrored witness on demand; keep all scalar integrals.
+        node.fiber.has_chart = false;
+      }
+      for (auto& event : curve.events) {
+        if (!transform(event.param, event.pose, event.sky)) {
+          return;
+        }
+      }
+    }
+    Publish(std::move(result), out);
+    *out_compatible = 1;
+  });
+}
+
 LUMICE_ErrorCode LUMICE_AnalyzeGetTraceInfo(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeTraceInfo* out) {
   Clear(out);
   if (!result || !out) {
