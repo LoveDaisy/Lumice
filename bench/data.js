@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796548445207,
+  "lastUpdate": 1796548447563,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "6900ae9c918346564c9aa6d5c8a9ea0273e0e881",
-          "message": "Merge pull request #581 from LoveDaisy/feat/home-win-closing-leg\n\nClosing gate: optional Windows build+ctest leg on home-win (test.sh quick)",
-          "timestamp": "2026-11-09T15:56:10+08:00",
-          "tree_id": "62b62ac09322caec461b5c0c165053b7a8bd1489",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6900ae9c918346564c9aa6d5c8a9ea0273e0e881"
-        },
-        "date": 1794211175363,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "e0df6562454ca8358e50acf0a8b95517ddb84774",
           "message": "Merge pull request #582 from LoveDaisy/feat/analyze-ia-implementation\n\nAnalyze IA implementation: dual entries, L1-L5 layering, verdict anchors, Pose relayout (scrum 778)",
           "timestamp": "2026-11-11T02:18:48+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "72691808ac6bc28f3ebd9cfd2559e6c9c0332f44",
+          "message": "Merge pull request #727 from LoveDaisy/goal/purify-collapsed-tir-events-and-add-native-chira\n\nfix(analyze): purify collapsed TIR events and reuse native chiral mirrors",
+          "timestamp": "2026-12-06T16:56:34+08:00",
+          "tree_id": "3f5673690bc36f1726b0543fbc3f78701faf734b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/72691808ac6bc28f3ebd9cfd2559e6c9c0332f44"
+        },
+        "date": 1796548446942,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 97.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 90.4,
             "unit": "%"
           }
         ]
