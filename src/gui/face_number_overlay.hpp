@@ -108,6 +108,11 @@ FaceLabelStyle ResolveFaceLabelStyle(CrystalStyle style);
 
 }  // namespace detail
 
+// Shared perspective projection for mesh labels and world-space Euler portrait
+// points. Returns false for camera-behind/degenerate or non-finite projection.
+bool ProjectCrystalPointToImage(const float point[3], const float mvp[16], ImVec2 image_pos, ImVec2 image_size,
+                                ImVec2* out);
+
 // Project a label center to 2D image-space coordinates and evaluate a
 // front-face test in eye space using the same `dot(n_eye, p_eye) < 0` rule
 // as crystal_renderer.cpp:358-385. `mvp` and `zoom` serve *different*

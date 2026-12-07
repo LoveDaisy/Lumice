@@ -239,26 +239,48 @@ camera convention that is separate from the simulator camera in §9.1–9.5.
   appends a small `Rx(+kCameraTiltDeg)` rotation for the elevation. The
   positive sign tilts world `+z` (mesh `+y`) toward the camera so the
   crystal's top face is visible (looking down at the crystal from above).
-- **Mouse-drag semantics:** rotation is composed in world coordinates by
-  left-multiplying `g_crystal_rotation` with a Rodrigues axis. Camera position
-  stays put; the crystal turns relative to the user's world frame.
-  - Drag right (`dx>0`) → rotate around mesh `+y` (= world `+z`, vertical
-    spin axis).
-  - Drag down (`dy>0`) → rotate around mesh `+x` (= world `+x`, camera-right
-    tilt; crystal top tips toward viewer).
-- **Default orientations:** `axis_presets.hpp::DefaultPreviewRotation` is the
-  single source for both modal Reset View / preset-button and the entry-card
-  thumbnail. The function takes `(preset, params, out)` where `params` mirrors
-  `g_axis_buf` (`[0]=zenith, [1]=azimuth, [2]=roll`):
-  - `kColumn` / `kPlate` / `kParry` / `kLowitz` use the
-    `kPresetTypicalChain` table (fixed typical chain inputs)
-  - `kCustom` with non-null `params` uses `ChainRotationToMatrix` driven by
-    the user's live distribution mean values
-  - `kRandom` and `kCustom` with null params fall back to the isometric
-    sentinel `Ry(25°)·Rx(35°)`
-  All chain-derived outputs use `ChainRotationToMatrix` which mirrors
-  `BuildCrystalRotation` from `src/core/simulator.cpp` (`Rz(az−π) · Ry(−zenith) ·
-  Rz(roll)`); equivalence is guarded by a contract test in `test_axis_presets.cpp`.
+- **Observation vs physical pose (Edit Entry):** `g_crystal_rotation` stores only
+  the session observation rotation **O**, initially identity. The mesh's physical
+  pose **R** is derived every frame from the live Axis edit buffers' mean angles
+  via `ChainRotationToMatrix(az, zen, roll)`, irrespective of the sticky preset
+  label or classifier thresholds. The already-swapped mesh uses `S R Sᵀ`.
+  Only a fully isotropic triple (all three Uniform ranges 360°) uses an isometric
+  sentinel: it has no distinguished orientation. This is an illustration of the
+  distribution centre, not a sampled simulation pose.
+- **Composition:** mesh and face-number overlay both receive `O · (S R Sᵀ)`;
+  the renderer then applies its fixed camera tilt. Equivalently, model is
+  `S R Sᵀ` and view rotation is `tilt · O`. World references and generator axes
+  receive only `O`, never `R` again. Inspector's explicit model/view interface,
+  near plane and eye-space face/edge classification are unchanged.
+- **Interaction:** drag left-multiplies O with a Rodrigues rotation. Right drag
+  rotates around mesh `+y` (world `+z`); downward drag rotates around mesh `+x`.
+  Wheel changes observation zoom. Reset View, a different crystal and an Axis
+  label chip switch reset O to identity and zoom to default. Parameter edits
+  and Reset All do not change O; R follows their resulting live parameters.
+  Reopening the same crystal retains O. Neither O nor the derived portrait is
+  serialized. Entry-card thumbnails retain their separate
+  `DefaultPreviewRotation` convention; they do not own the modal's observation.
+- **Continuous Euler generator portrait:** for `a = az − π`, the signed axes are
+  `w_az = e_z`, `w_zen = Rz(a)(−e_y)`, and `w_roll = R e_z`, all converted by S
+  to the same mesh/world frame. They are the angular velocities of the three
+  Euler factors, not a family lookup. At `roll=0`, `w_zen` is collinear with the
+  rotated local-y H3 long diagonal, automatically giving the Lowitz axis. At
+  the poles the roll/azimuth axis lines merge (the duplicate line is suppressed);
+  their distributions can still have distinct sweep radii.
+- **Distribution and depth:** zero spread has no arc; Gaussian shows a softly
+  fading ±1σ swing, capped at ±90° for readability. Uniform uses its actual total
+  range (360° closes the ring); Zigzag uses ±amplitude, Laplacian ±scale, with
+  the same readable cap, not a claim about finite probability support. A neutral
+  horizon ring and subtle world +z reference remain visible even for isotropic
+  Random, whose directional generators are suppressed. Segments behind the
+  origin in eye space or occluded by the crystal's convex face half-spaces are
+  dimmed/dashed rather than painted with foreground strength. Face labels are
+  drawn last, using the shared `ProjectCrystalPointToImage` projection.
+- **Focus:** hovering or editing a Zenith/Azimuth/Roll row emphasizes that
+  generator and dims its siblings. The preview precedes the controls in the
+  immediate-mode layout, so it consumes the preceding frame's transient row
+  focus; the signal expires when the row is no longer submitted. Focus, span,
+  pose and segment-count witnesses are reset at GUI test case boundaries.
 
 These conventions are *internal* to the GUI preview pipeline; they do not
 affect serialization, simulation, or the export camera (§9.1–9.5).
@@ -413,7 +435,7 @@ different things. Verbatim from source:
 |---|---|---|
 | Render main view, inside-out lenses | the **camera** inside a fixed scene | `azimuth −= dx·gain;  elevation += dy·gain` (`app_panels.cpp`) |
 | Render main view, Globe lens | the camera, outside-in | `azimuth += dx·gain;  elevation −= dy·gain` — flipped from inside-out precisely so the sphere still follows the hand (`app_panels.cpp` comment) |
-| Modal crystal preview trackball (§9.6) | the **object** under a fixed camera (world-frame rotation) | axis `(dy, dx, 0)/|d|` in world coords, angle `|d|·0.01`; right drag spins about world up, down drag tips the crystal top toward the viewer (`ApplyTrackballRotation`) |
+| Modal crystal preview trackball (§9.6) | observation **O** of the whole portrait (mesh + world references), never physical **R** | axis `(dy, dx, 0)/|d|` in world coords, angle `|d|·0.01`; right drag spins about world up, down drag tips the crystal top toward the viewer (`ApplyTrackballRotation`) |
 | Raypath 3D orbit camera (this section) | the **object** under a fixed camera (orbit angles) | `yaw −= dx·0.5°;  pitch −= dy·0.5°` (`analyze_point_view.cpp`) |
 
 Note the ray3D row and the inside-out Render row carry *opposite vertical

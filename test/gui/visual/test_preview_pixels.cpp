@@ -22,6 +22,7 @@
 // What a user sees when these break: the crystal preview in the edit modal draws the wrong solid,
 // or draws it unshaded; the left panel's cards shift or lose a control.
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -57,8 +58,11 @@ void DriveCrystalPreviewFbo() {
       gui::g_crystal_mesh_hash = hash;
     }
   }
-  gui::g_crystal_renderer.Render(gui::g_crystal_rotation, gui::g_crystal_zoom,
-                                 static_cast<gui::CrystalStyle>(gui::g_crystal_style));
+  // This renderer-only golden owns its fixed camera, not the modal's mutable O
+  // or live Euler pose. Keep its calibrated Rx(0.35) scene independent of editor resets.
+  const float c = std::cos(0.35f), s = std::sin(0.35f);
+  const float rotation[16]{ 1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1 };
+  gui::g_crystal_renderer.Render(rotation, gui::g_crystal_zoom, static_cast<gui::CrystalStyle>(gui::g_crystal_style));
 }
 
 void CrystalCaptureGuiFunc(ImGuiTestContext* /*ctx*/) {

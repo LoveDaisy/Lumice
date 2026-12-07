@@ -440,6 +440,7 @@ void CrystalRenderer::Render(const float rotation[16], float zoom, CrystalStyle 
 
   // MVP shared with face-number overlay (see ComputeMvp).
   float mvp[16] = {};
+  std::memcpy(last_render_rotation_, rotation, sizeof(last_render_rotation_));
   ComputeMvp(rotation, zoom, width_, height_, mvp, view_rotation);
 
   // The shaded-face u_rotation uniform consumes this pure model->eye rotation;

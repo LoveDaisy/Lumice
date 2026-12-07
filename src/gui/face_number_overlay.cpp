@@ -369,28 +369,29 @@ bool ComputeLabelMinWidthRatio(const FaceLabel* label, const float mvp[16], ImVe
 
 }  // namespace detail
 
+bool ProjectCrystalPointToImage(const float point[3], const float mvp[16], ImVec2 image_pos, ImVec2 image_size,
+                                ImVec2* out) {
+  const float cx = mvp[0] * point[0] + mvp[4] * point[1] + mvp[8] * point[2] + mvp[12];
+  const float cy = mvp[1] * point[0] + mvp[5] * point[1] + mvp[9] * point[2] + mvp[13];
+  const float cw = mvp[3] * point[0] + mvp[7] * point[1] + mvp[11] * point[2] + mvp[15];
+  if (cw <= 1e-6f || !std::isfinite(cw) || !std::isfinite(cx) || !std::isfinite(cy)) {
+    return false;
+  }
+  *out = ImVec2(image_pos.x + (cx / cw + 1) * 0.5f * image_size.x, image_pos.y + (1 - cy / cw) * 0.5f * image_size.y);
+  return true;
+}
+
 bool ProjectLabelToScreen(const FaceLabel* label, const float rotation[16], const float mvp[16], float zoom,
                           float image_pos_x, float image_pos_y, float image_width, float image_height,
                           float* out_screen_x, float* out_screen_y, bool* out_front_facing) {
   const float* p = label->display_center;
-
-  // clip = mvp * (p, 1), column-major.
-  float cx = mvp[0] * p[0] + mvp[4] * p[1] + mvp[8] * p[2] + mvp[12];
-  float cy = mvp[1] * p[0] + mvp[5] * p[1] + mvp[9] * p[2] + mvp[13];
-  float cw = mvp[3] * p[0] + mvp[7] * p[1] + mvp[11] * p[2] + mvp[15];
-  // Near-singular guard: exact equality misses the cases that actually cause
-  // overflow/NaN downstream (cw within float epsilon of zero). 1e-6f matches
-  // the shader cross-magnitude clamp in crystal_renderer.cpp.
-  if (std::abs(cw) < 1e-6f) {
+  ImVec2 screen;
+  if (!ProjectCrystalPointToImage(p, mvp, ImVec2(image_pos_x, image_pos_y), ImVec2(image_width, image_height),
+                                  &screen)) {
     return false;
   }
-
-  float ndc_x = cx / cw;
-  float ndc_y = cy / cw;
-
-  *out_screen_x = image_pos_x + (ndc_x + 1.0f) * 0.5f * image_width;
-  // NDC.y is Y-up; screen is Y-down.
-  *out_screen_y = image_pos_y + (1.0f - (ndc_y + 1.0f) * 0.5f) * image_height;
+  *out_screen_x = screen.x;
+  *out_screen_y = screen.y;
 
   // Front-face test: dot(n_eye, p_eye) < 0 in the SAME model→eye frame the
   // renderer uses for edge classification (crystal_renderer.cpp::Render). The

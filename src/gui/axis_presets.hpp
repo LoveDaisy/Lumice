@@ -467,8 +467,8 @@ inline AxisChipSwitch SwitchAxisChip(AxisPresetMemorySlots& slots, AxisPreset le
   return { false, AxisTriple{} };
 }
 
-// Internal helper: only called by DefaultPreviewRotation. If reused elsewhere,
-// relocate to src/util/. Builds the simulator-equivalent chain rotation
+// GUI pose authority shared by live Edit Entry and thumbnail defaults. Builds
+// the simulator-equivalent chain rotation
 //   R = Rz(az_deg - 180°) · Ry(-zenith_deg) · Rz(roll_deg)
 // in column-major 4x4. Mirrors src/core/simulator.cpp::BuildCrystalRotation;
 // kept as a separate GUI implementation to avoid GUI → core reverse dependency

@@ -209,7 +209,8 @@ void ResetTestState() {
 
   // UI view state: unlike a document command, a case boundary starts a fresh workspace choice.
   gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kRender;
-  gui::ResetCrystalView();
+  gui::ResetCrystalViewToRepresentative();
+  gui::ResetAxisGizmoSnapshot();
   gui::InitializeCrystalPreviewSession(gui::g_state);
   gui::g_state.left_panel_collapsed = false;
   gui::g_state.right_panel_collapsed = false;
@@ -325,6 +326,11 @@ void ResetTestState() {
   // widget, and a per-case clear would have to be added by whoever next gets bitten — which is the
   // shape of leak this function exists to end.
   ImGui::ClearActiveID();
+  // ClearActiveID queues InputText's final buffer for a deferred copy-back.
+  // A new case can submit the same widget id before that copy is consumed,
+  // resurrecting the previous case's search even after DoNew replaced the data.
+  // Discard only this pending copy; product document transitions are unchanged.
+  ImGui::GetCurrentContext()->InputTextDeactivatedState.ClearFreeMemory();
 
   // The per-window state ImGui keeps for the life of the process — every window's ImGuiStorage
   // (TreeNode fold flags, and whatever production code parks there through GetStateStorage(), such
@@ -821,7 +827,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "Failed to initialize thumbnail cache\n");
     return 1;
   }
-  gui::ResetCrystalView();
+  gui::ResetCrystalViewToRepresentative();
 
   // Initialize ImGui log sink for --log-panel and set up core log callback.
   // Matches real app's main.cpp log initialization so RenderLogPanel has data to render.
