@@ -2136,7 +2136,6 @@ static EquivalentRow DescribeEquivalentRow(const char* text) {
   if (ValidateSummandText(text, CurrentValidationKind()).state != LUMICE_RAYPATH_VALID) {
     return result;
   }
-  std::string rest;
   const std::string row(text);
   for (size_t begin = 0; begin < row.size();) {
     const size_t separator = row.find('&', begin);
@@ -2150,15 +2149,25 @@ static EquivalentRow DescribeEquivalentRow(const char* text) {
       result.begin = row.find(token, begin);
       result.end = result.begin + token.size();
     } else {
-      if (!rest.empty()) {
-        rest += " & ";
-      }
-      rest += token;
       result.endpoints |= token.find("entry:") == 0 || token.find("exit:") == 0;
     }
     begin = end + 1;
   }
-  result.residual = FormatSummandText(ParseSummandText(rest));
+  // Parse BEFORE removing the path: it separates independent EE accumulation runs, so
+  // len:4 & path & len:5 must retain both predicates rather than become first-wins len:4.
+  std::vector<std::string> residual_factors;
+  for (const auto& factor : ParseSummandText(row)) {
+    if (!std::holds_alternative<RaypathParams>(factor)) {
+      residual_factors.push_back(FormatFactor(factor));
+    }
+  }
+  std::sort(residual_factors.begin(), residual_factors.end());
+  for (const auto& factor : residual_factors) {
+    if (!result.residual.empty()) {
+      result.residual += " & ";
+    }
+    result.residual += factor;
+  }
   return result;
 }
 
