@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -274,6 +275,17 @@ struct SummandRowBuf {
 };
 
 static std::vector<SummandRowBuf> g_summand_rows;
+// Presentation only: never copied into the document, snapshot or serializer.
+static std::unordered_map<uint64_t, bool> g_equiv_open;
+static std::unordered_map<uint64_t, double> g_equiv_flash;
+static std::vector<uint64_t> g_equiv_reveal;
+static uint64_t g_equiv_edit_uid = kNoSummandRowUid;
+struct EquivalentPicker {
+  bool commuting = true;
+  bool parallel_sub = false;
+  std::unordered_map<std::string, bool> selected;
+};
+static EquivalentPicker g_equiv_picker;
 static SumOfProducts g_summand_rows_snapshot;
 static uint64_t g_next_summand_row_uid = 0;
 
@@ -942,6 +954,11 @@ void AppendBlankSummandRow() {
 // Load an incoming SoP into the row buffers, resetting the uid counter. Always
 // ensures at least one row exists (mirrors FilterConfig's ≥1 row invariant).
 void SetRowsFromSop(const SumOfProducts& sop) {
+  g_equiv_open.clear();
+  g_equiv_flash.clear();
+  g_equiv_reveal.clear();
+  g_equiv_edit_uid = kNoSummandRowUid;
+  g_equiv_picker = {};
   g_summand_rows.clear();
   g_next_summand_row_uid = 0;
   if (sop.empty()) {
@@ -2096,6 +2113,218 @@ static void RenderSummandTabGuard() {
   }
 }
 
+// A single literal token plus its verbatim replacement span and canonical residual predicate.
+// Comparing residuals ignores factor order/spacing; insertion changes ONLY the path token.
+struct EquivalentRow {
+  std::string path;
+  std::string residual;
+  size_t begin = 0;
+  size_t end = 0;
+  bool endpoints = false;
+};
+
+static std::string LiteralPathText(const std::vector<int>& faces) {
+  std::string text;
+  for (int face : faces) {
+    text += (text.empty() ? "" : "-") + std::to_string(face);
+  }
+  return text;
+}
+
+static EquivalentRow DescribeEquivalentRow(const char* text) {
+  EquivalentRow result;
+  if (ValidateSummandText(text, CurrentValidationKind()).state != LUMICE_RAYPATH_VALID) {
+    return result;
+  }
+  const std::string row(text);
+  for (size_t begin = 0; begin < row.size();) {
+    const size_t separator = row.find('&', begin);
+    const size_t end = separator == std::string::npos ? row.size() : separator;
+    const std::string token = TrimRaypathSegment(row.substr(begin, end - begin));
+    if (token.find(':') == std::string::npos) {
+      if (!result.path.empty() || token.find(';') != std::string::npos || ParseRaypathSegment(token).size() < 2) {
+        return {};
+      }
+      result.path = LiteralPathText(ParseRaypathSegment(token));
+      result.begin = row.find(token, begin);
+      result.end = result.begin + token.size();
+    } else {
+      result.endpoints |= token.find("entry:") == 0 || token.find("exit:") == 0;
+    }
+    begin = end + 1;
+  }
+  // Parse BEFORE removing the path: it separates independent EE accumulation runs, so
+  // len:4 & path & len:5 must retain both predicates rather than become first-wins len:4.
+  std::vector<std::string> residual_factors;
+  for (const auto& factor : ParseSummandText(row)) {
+    if (!std::holds_alternative<RaypathParams>(factor)) {
+      residual_factors.push_back(FormatFactor(factor));
+    }
+  }
+  std::sort(residual_factors.begin(), residual_factors.end());
+  for (const auto& factor : residual_factors) {
+    if (!result.residual.empty()) {
+      result.residual += " & ";
+    }
+    result.residual += factor;
+  }
+  return result;
+}
+
+static std::string ReplaceEquivalentPath(const SummandRowBuf& row, const EquivalentRow& desc, const std::string& path) {
+  const std::string text(row.text);
+  return text.substr(0, desc.begin) + path + text.substr(desc.end);
+}
+
+static bool EquivalentPathPresent(const std::string& path) {
+  return std::any_of(g_summand_rows.begin(), g_summand_rows.end(), [&](const SummandRowBuf& row) {
+    if (ValidateSummandText(row.text, CurrentValidationKind()).state != LUMICE_RAYPATH_VALID) {
+      return false;
+    }
+    for (const auto& factor : ParseSummandText(row.text)) {
+      if (const auto* rp = std::get_if<RaypathParams>(&factor)) {
+        for (const auto& segment : SplitRaypathSegments(rp->raypath_text)) {
+          if (LiteralPathText(ParseRaypathSegment(segment)) == path) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  });
+}
+
+static void MarkEquivalentJoin(uint64_t uid) {
+  g_equiv_flash[uid] = ImGui::GetTime() + 1.2;
+  g_equiv_reveal.push_back(uid);
+}
+
+// Called under a stable row UID, outside the iteration's mutation boundary. The popup returns
+// proposed strings; its caller inserts them after all borrowed row references have expired.
+static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRow& desc,
+                                    const LUMICE_CrystalParam& crystal, int symmetry,
+                                    std::vector<std::string>& additions, bool& reverse_insert) {
+  bool open_picker = false;
+  const std::string action_id = ICON_FA_ELLIPSIS "##row_actions_" + std::to_string(row.uid);
+  if (ImGui::SmallButton(action_id.c_str())) {
+    ImGui::OpenPopup("row_actions");
+  }
+  if (ImGui::IsItemHovered()) {
+    SetWrappedTooltip("Path actions");
+  }
+  if (ImGui::BeginPopup("row_actions")) {
+    open_picker = ImGui::MenuItem("Expand equivalent paths...");
+    auto faces = ParseRaypathSegment(desc.path);
+    std::reverse(faces.begin(), faces.end());
+    const std::string reversed = LiteralPathText(faces);
+    const char* reason = nullptr;
+    if (reversed == desc.path) {
+      reason = "This path is a palindrome.";
+    } else if (EquivalentPathPresent(reversed)) {
+      reason = "The reversed path is already in the filter.";
+    } else if (desc.endpoints && faces.front() != faces.back()) {
+      reason = "Unequal endpoints conflict with this row's entry:/exit: factors.";
+    } else if (AtSummandRowCap(g_summand_rows.size())) {
+      reason = "Maximum OR rows reached.";
+    } else if (ReplaceEquivalentPath(row, desc, reversed).size() >= kSummandRowBufSize) {
+      reason = "The reversed row exceeds the editor text capacity.";
+    }
+    if (ImGui::MenuItem("Insert reversed path", nullptr, false, reason == nullptr)) {
+      additions.push_back(ReplaceEquivalentPath(row, desc, reversed));
+      reverse_insert = true;
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      SetWrappedTooltip(
+          "%sEditing shortcut, NOT an operator-equivalent path. Reversing endpoints generally produces a "
+          "different halo on oriented crystals.",
+          reason ? (std::string(reason) + "\n").c_str() : "");
+    }
+    ImGui::EndPopup();
+  }
+  if (open_picker) {
+    g_equiv_picker = {};
+    ImGui::OpenPopup("equivalent_paths");
+  }
+  ImGui::SetNextWindowSizeConstraints(ImVec2(UiPx(340), 0), ImVec2(UiPx(580), UiPx(550)));
+  if (!ImGui::BeginPopup("equivalent_paths")) {
+    return;
+  }
+  ImGui::TextUnformatted("Operator-equivalent paths");
+  InfoIcon("equivalent_help",
+           "Operator-equivalent paths share exact outgoing halo direction/shape at every crystal "
+           "pose. Energy and feasibility may differ. This is not P/B/D expansion or reversal.");
+  const bool commuting_changed = Checkbox("Commuting rearrangements (L1-a)", &g_equiv_picker.commuting);
+  const bool parallel_changed = Checkbox("Parallel-face substitutions (L1-b)", &g_equiv_picker.parallel_sub);
+  if (commuting_changed || parallel_changed) {
+    g_equiv_picker.selected.clear();
+  }
+  const unsigned flags = (g_equiv_picker.commuting ? LUMICE_RAYPATH_EXPAND_COMMUTING : 0u) |
+                         (g_equiv_picker.parallel_sub ? LUMICE_RAYPATH_EXPAND_PARALLEL_SUB : 0u);
+  size_t required = 0;
+  auto err = LUMICE_ExpandEquivalentRaypathText(&crystal, desc.path.c_str(), flags, symmetry, nullptr, 0, &required);
+  std::vector<char> buffer(required);
+  if (err == LUMICE_OK) {
+    err = LUMICE_ExpandEquivalentRaypathText(&crystal, desc.path.c_str(), flags, symmetry, buffer.data(), buffer.size(),
+                                             &required);
+  }
+  auto data = err == LUMICE_OK ? nlohmann::json::parse(buffer.data(), nullptr, false) : nlohmann::json();
+  if (!data.is_object()) {
+    ImGui::TextWrapped("Equivalent paths are unavailable for this path/crystal configuration.");
+    ImGui::EndPopup();
+    return;
+  }
+  std::vector<std::string> paths = data.at("commuting").get<std::vector<std::string>>();
+  const auto parallel = data.at("parallel_sub").get<std::vector<std::string>>();
+  paths.insert(paths.end(), parallel.begin(), parallel.end());
+  const auto covered = data.at("covered_by_pbd").get<std::vector<bool>>();
+  std::vector<std::string> selected;
+  bool too_long = false;
+  // Keep refusal/Insert visible even for an overflowing 64-member answer.
+  ImGui::BeginChild("##equiv_variants",
+                    ImVec2(UiPx(400), std::min(UiPx(240), paths.size() * ImGui::GetFrameHeightWithSpacing())),
+                    ImGuiChildFlags_Borders);
+  for (size_t i = 0; i < paths.size(); ++i) {
+    const auto& path = paths[i];
+    const bool present = EquivalentPathPresent(path);
+    auto [it, inserted] = g_equiv_picker.selected.emplace(path, !present && !covered.at(i));
+    ImGui::PushID(path.c_str());
+    ImGui::BeginDisabled(present);
+    Checkbox(path.c_str(), &it->second);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      SetWrappedTooltip("%s%s", path.c_str(),
+                        present       ? "\nAlready in filter" :
+                        covered.at(i) ? "\nCovered by P/B/D" :
+                                        "");
+    }
+    if (present || covered.at(i)) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s", present ? "Already in filter" : "Covered by P/B/D");
+    }
+    if (!present && it->second) {
+      selected.push_back(ReplaceEquivalentPath(row, desc, path));
+      too_long |= selected.back().size() >= kSummandRowBufSize;
+    }
+    ImGui::PopID();
+  }
+  ImGui::EndChild();
+  const bool overflow = data.at("overflow").get<bool>();
+  const bool over_cap = selected.size() + g_summand_rows.size() > kMaxSummandRows;
+  if (overflow || over_cap || too_long) {
+    ImGui::TextColored(WarningTextColor(), "%s",
+                       overflow ? "More than 64 variants: insertion refused (no partial list)." :
+                       over_cap ? "Maximum OR rows would be exceeded." :
+                                  "A selected row exceeds the editor text capacity.");
+  }
+  ImGui::BeginDisabled(overflow || over_cap || too_long || selected.empty());
+  if (ImGui::Button("Insert##equivalent_insert")) {
+    additions = std::move(selected);
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndDisabled();
+  ImGui::EndPopup();
+}
+
 static void RenderSummandRowList() {
   const auto kind = CurrentValidationKind();
   LUMICE_CrystalParam crystal_param{};
@@ -2139,11 +2368,123 @@ static void RenderSummandRowList() {
   const float frame_pad_x = ImGui::GetStyle().FramePadding.x;
   const float item_spacing_x = ImGui::GetStyle().ItemSpacing.x;
   const float del_btn_w = ImGui::CalcTextSize(ICON_FA_XMARK).x + frame_pad_x * 2.0f;
+  const float action_btn_w = ImGui::CalcTextSize(ICON_FA_ELLIPSIS).x + frame_pad_x * 2.0f;
   const float row_item_width = -(del_btn_w + item_spacing_x);
+  std::vector<std::string> additions;
+  bool reverse_insert = false;
+  size_t addition_source = 0;
+
+  if (g_equiv_edit_uid != kNoSummandRowUid && ImGui::GetActiveID() != ResolveSummandRowInputId(g_equiv_edit_uid) &&
+      !(g_summand_handoff.active && g_summand_handoff.target_uid == g_equiv_edit_uid)) {
+    MarkEquivalentJoin(g_equiv_edit_uid);
+    g_equiv_edit_uid = kNoSummandRowUid;
+  }
+  // Preserve the departing editor's identity even if a different InputText renders first and
+  // takes focus this frame. Its blur must still reveal/flash the cluster it joins.
+  const uint64_t editing_uid = g_equiv_edit_uid;
+  std::vector<EquivalentRow> descriptions;
+  std::unordered_map<std::string, std::vector<size_t>> buckets;
+  for (size_t i = 0; i < g_summand_rows.size(); ++i) {
+    const auto& row = g_summand_rows[i];
+    descriptions.push_back(DescribeEquivalentRow(row.text));
+    // A focused editor (and a crossing into it) stays an ordinary row until blur/commit.
+    if (!descriptions.back().path.empty() && ImGui::GetActiveID() != ResolveSummandRowInputId(row.uid) &&
+        !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
+      buckets[descriptions.back().residual].push_back(i);
+    }
+  }
+  std::vector<size_t> representatives(g_summand_rows.size());
+  std::vector<std::vector<size_t>> clusters(g_summand_rows.size());
+  for (size_t i = 0; i < representatives.size(); ++i) {
+    representatives[i] = i;
+  }
+  for (const auto& [residual, indices] : buckets) {
+    std::vector<const char*> paths;
+    for (size_t index : indices) {
+      paths.push_back(descriptions[index].path.c_str());
+    }
+    std::vector<int> groups(indices.size(), -1);
+    if (LUMICE_GroupEquivalentRaypathTexts(&crystal_param, paths.data(), static_cast<int>(paths.size()),
+                                           groups.data()) == LUMICE_OK) {
+      for (size_t j = 0; j < indices.size(); ++j) {
+        if (groups[j] >= 0) {
+          representatives[indices[j]] = indices[static_cast<size_t>(groups[j])];
+        }
+      }
+    }
+  }
+  for (size_t i = 0; i < representatives.size(); ++i) {
+    clusters[representatives[i]].push_back(i);
+  }
+  for (uint64_t uid : g_equiv_reveal) {
+    for (size_t i = 0; i < g_summand_rows.size(); ++i) {
+      if (g_summand_rows[i].uid == uid && clusters[representatives[i]].size() >= 2) {
+        g_equiv_open[g_summand_rows[representatives[i]].uid] = true;
+      }
+    }
+  }
+  g_equiv_reveal.clear();
 
   for (size_t i = 0; i < g_summand_rows.size(); ++i) {
+    if (representatives[i] != i) {
+      continue;
+    }
     auto& row = g_summand_rows[i];
     ImGui::PushID(static_cast<int>(row.uid));
+    const auto& desc = descriptions[i];
+    if (clusters[i].size() >= 2) {
+      bool& open = g_equiv_open[row.uid];
+      const std::string label = std::string(open ? ICON_FA_CHEVRON_DOWN " " : ICON_FA_CHEVRON_RIGHT " ") + desc.path +
+                                " (" + std::to_string(clusters[i].size()) + " equiv)" +
+                                (desc.residual.empty() ? "" : " & " + desc.residual) + "###equiv_cluster";
+      if (ImGui::Button(
+              label.c_str(),
+              ImVec2(std::max(UiPx(40), ImGui::GetContentRegionAvail().x - action_btn_w - item_spacing_x), 0))) {
+        open = !open;
+      }
+      ImGui::SameLine();
+      const size_t previous_additions = additions.size();
+      RenderEquivalentActions(row, desc, crystal_param, filter_symmetry, additions, reverse_insert);
+      if (additions.size() != previous_additions) {
+        addition_source = i;
+      }
+      if (open) {
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        bool first_chip = true;
+        for (size_t member : clusters[i]) {
+          const auto& chip = g_summand_rows[member];
+          const std::string chip_label = ICON_FA_XMARK "###equiv_chip_" + std::to_string(chip.uid);
+          const float width = ImGui::CalcTextSize(descriptions[member].path.c_str()).x + del_btn_w +
+                              ImGui::GetStyle().ItemInnerSpacing.x;
+          if (!first_chip && ImGui::GetItemRectMax().x + item_spacing_x + width <= right) {
+            ImGui::SameLine();
+          }
+          const auto flash = g_equiv_flash.find(chip.uid);
+          const bool flashing = flash != g_equiv_flash.end() && flash->second > ImGui::GetTime();
+          // The path is a read-only chip; only its trailing cross deletes the OR member.
+          ImGui::BeginGroup();
+          ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
+                                 std::max(UiPx(20), right - ImGui::GetCursorScreenPos().x - del_btn_w -
+                                                        ImGui::GetStyle().ItemInnerSpacing.x));
+          ImGui::TextUnformatted(descriptions[member].path.c_str());
+          ImGui::PopTextWrapPos();
+          ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+          PushDestructiveStyle();
+          if (ImGui::SmallButton(chip_label.c_str())) {
+            delete_idx = member;
+          }
+          PopDestructiveStyle();
+          ImGui::EndGroup();
+          if (flashing) {
+            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                                ImGui::GetColorU32(ImGuiCol_NavCursor), UiPx(3));
+          }
+          first_chip = false;
+        }
+      }
+      ImGui::PopID();
+      continue;
+    }
 
     const auto v = ValidateSummandText(row.text, kind);
     // Empty row keeps a neutral FrameBg (wildcard, matches "no filter" semantic).
@@ -2154,7 +2495,7 @@ static void RenderSummandRowList() {
     char text_id[64];
     snprintf(text_id, sizeof(text_id), "##row_text_%llu", static_cast<unsigned long long>(row.uid));
     const ImGuiID input_id = ImGui::GetID(text_id);
-    ImGui::PushItemWidth(row_item_width);  // leave room for the trailing "x" delete button
+    ImGui::PushItemWidth(desc.path.empty() ? row_item_width : row_item_width - action_btn_w - item_spacing_x);
     const ImGuiID active_id = ImGui::GetActiveID();
     // The crossing's keyboard ownership (plan §3.1): while this row's handoff is still crossing
     // boxes, the keystrokes and commands the user types belong to IT — no other box may consume
@@ -2258,6 +2599,14 @@ static void RenderSummandRowList() {
       ImGui::SetShortcutRouting(ImGuiKey_Escape, ImGuiInputFlags_Repeat, input_id);
       g_summand_handoff.settled_frame = ImGui::GetFrameCount();
     }
+    if (ImGui::IsItemActive()) {
+      g_equiv_edit_uid = row.uid;
+    } else if (editing_uid == row.uid && !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
+      MarkEquivalentJoin(row.uid);
+      if (g_equiv_edit_uid == row.uid) {
+        g_equiv_edit_uid = kNoSummandRowUid;
+      }
+    }
     ImGui::PopItemWidth();
 
     // The row keyboard flow's settled half. Enter accepts this row and inserts a blank one right
@@ -2286,6 +2635,14 @@ static void RenderSummandRowList() {
       ImGui::PopStyleColor();
     }
 
+    if (!desc.path.empty()) {
+      ImGui::SameLine();
+      const size_t previous_additions = additions.size();
+      RenderEquivalentActions(row, desc, crystal_param, filter_symmetry, additions, reverse_insert);
+      if (additions.size() != previous_additions) {
+        addition_source = i;
+      }
+    }
     ImGui::SameLine();
     char del_id[64];
     snprintf(del_id, sizeof(del_id), ICON_FA_XMARK "##row_delete_%llu", static_cast<unsigned long long>(row.uid));
@@ -2412,6 +2769,20 @@ static void RenderSummandRowList() {
     blank.text[0] = '\0';
     g_summand_rows.insert(g_summand_rows.begin() + static_cast<std::ptrdiff_t>(enter_insert_idx), blank);
     ArmSummandHandoff(blank.uid);
+  }
+
+  // Apply popup proposals atomically, after the borrowed rows and cluster indices are finished.
+  if (!additions.empty()) {
+    size_t position = reverse_insert ? addition_source + 1 : g_summand_rows.size();
+    for (const auto& text : additions) {
+      SummandRowBuf added{};
+      added.uid = g_next_summand_row_uid++;
+      std::snprintf(added.text, sizeof(added.text), "%s", text.c_str());
+      if (!reverse_insert) {
+        MarkEquivalentJoin(added.uid);
+      }
+      g_summand_rows.insert(g_summand_rows.begin() + static_cast<std::ptrdiff_t>(position++), added);
+    }
   }
 
   // A handoff whose target is not in this frame's list is dead — an external pull deleted the
@@ -2543,12 +2914,9 @@ static void RenderSharedFilterControls(const SymmetryAvailability& avail) {
 // see imgui-modal-test.md.
 static void RenderRemoveFilterButton() {
   if (ImGui::Button("Remove Filter##filter", ImVec2(UiPx(120.0f), 0.0f))) {
-    g_summand_rows.clear();
-    // The rewind below is the one in-session uid recycling: a parked keyboard focus request would
-    // land on whichever fresh row reuses the id, so the session state goes with the rows.
+    // Recycle row identities only together with their keyboard and presentation session.
     ClearSummandKeyboardSession();
-    g_next_summand_row_uid = 0;
-    AppendBlankSummandRow();
+    SetRowsFromSop({});
     g_filter_remove_intent = true;
   }
 }
