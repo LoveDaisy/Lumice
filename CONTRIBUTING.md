@@ -102,11 +102,12 @@ See `CLAUDE.md` for detailed naming conventions and coding guidelines.
 
 ## Release Process
 
-A release is a **chore** with its own worktree and branch, not a commit made directly on `main`.
-The version's `CHANGELOG.md` section is written in that chore, in one batch, from a mechanical
-enumeration of every PR merged since the previous tag — never from memory, and not accumulated
-PR by PR beforehand (`CHANGELOG.md`'s own "Maintaining this file" rule says why). The tag is
-the owner's to create, on the merge commit.
+A release is its own **Tasuke Goal** — not a commit made directly on `main`. Tasuke runs a goal
+in an isolated worktree on its own branch, and manages its review and merge; the release gets
+that same treatment. The version's `CHANGELOG.md` section is written in that goal, in one batch,
+from a mechanical enumeration of every PR merged since the previous tag — never from memory, and
+not accumulated PR by PR beforehand (`CHANGELOG.md`'s own "Maintaining this file" rule says why).
+The tag is the owner's to create, on the merge commit.
 
 1. **Version number**: the owner decides `X.Y.Z`. Semver is read against what a *user* can
    perceive — CLI, GUI, config files, produced images and files. The C API is part of the
@@ -118,18 +119,21 @@ the owner's to create, on the merge commit.
    the same line `scripts/version.py set` writes. A build that is not a tagged release carries a
    `-dev` suffix (`LUMICE_RELEASE_BUILD` is `OFF` unless `release.yml` sets it), so a locally
    built binary never passes for `X.Y.Z`.
-2. **Bootstrap the chore**: `/chore-bootstrap release-X.Y.Z`, then work it in a linked worktree
-   on its own branch (`AGENTS.md`, "Where a change lives, and from where it is made").
+2. **Submit the release goal**: submit a Tasuke Goal titled `Cut release X.Y.Z`; the engine
+   gives it the isolated worktree and branch. Rigor and delivery policy are the owner's call,
+   set per release; when cutting from a release branch, name that branch as the goal's base
+   (see "Releasing from a release branch" below).
 3. **Enumerate, then decide per PR**: run the three commands under "Sourcing" in `CHANGELOG.md`
    (merge commits, first-parent non-merges, and the API-version diff — with the branch the
-   release is being cut from in place of the tag that does not exist yet). For every PR in the output, record in the chore's
-   progress notes a **per-PR disposition**: entry written (and under which heading — the
+   release is being cut from in place of the tag that does not exist yet). For every PR in the
+   output, record in the goal ledger's progress notes a **per-PR disposition**: entry written
+   (and under which heading — the
    artifact section plus its `Added` / `Changed` / `Fixed` prefix, or `Breaking Changes`; the
    grouping rule is in `CHANGELOG.md`), or no entry plus one sentence of why. The table is
-   the audit trail that the section is complete; it stays in the chore, not in the changelog.
+   the audit trail that the section is complete; it stays in the goal ledger, not in the changelog.
 
    Then run `python scripts/version.py growth` and record its output line plus a one-sentence
-   disposition in the chore's progress notes. The 20:1 insert:delete threshold is a *review*
+   disposition in the goal ledger's progress notes. The 20:1 insert:delete threshold is a *review*
    trigger, not a gate: above it, the disposition must name where the growth went (capability,
    tests, data assets) and whether a subtraction candidate exists. When a one-off reclassification
    flattens or inflates the ratio (a Git LFS conversion rewriting tens of thousands of fixture
@@ -145,8 +149,9 @@ the owner's to create, on the merge commit.
    without it the check compares against the *previous* tag, which no longer matches — and
    read `python scripts/version.py extract-notes X.Y.Z` end to end: that output is the release
    page's body verbatim, so how it reads is how the release page reads.
-5. **PR → CI → merge**: open the PR from the chore branch; the last commit is the cut
-   (`chore(release): cut X.Y.Z`), on top of the changelog backfill. Merge as usual.
+5. **PR → CI → merge**: the engine pushes the goal branch and opens the PR per the goal's
+   delivery policy; the last commit is the cut (`chore(release): cut X.Y.Z` — the standing
+   prefix convention), on top of the changelog backfill. Merge as usual.
 6. **Tag** (owner): `git tag vX.Y.Z` on the merge commit, then `git push origin vX.Y.Z`.
    The release workflow (`.github/workflows/release.yml`) triggers on the `v*` tag push, runs
    the same `check --tag` before building — a `CMakeLists.txt` / `CHANGELOG.md` mismatch blocks
@@ -165,9 +170,9 @@ there and must not gate them). This subsection is the single authority for that 
 
 1. **Branch, then land fixes there**: cut a one-off `release/X.Y.Z` branch from the previous
    release's point — the previous tag, or a chosen commit past it toward `main`'s tip. Fixes
-   land on the branch: their task worktrees branch off `release/X.Y.Z`, and their PRs target
+   land on the branch: each fix goal's worktree branches off `release/X.Y.Z`, and its PR targets
    it, not `main`.
-2. **Cut as usual, against the branch**: the release chore runs the numbered steps above with
+2. **Cut as usual, against the branch**: the release goal runs the numbered steps above with
    one substitution — its PR targets `release/X.Y.Z`, and the owner's tag goes on that PR's
    merge commit. The changelog enumeration baseline is the release branch
    (`v<prev_tag>..release/X.Y.Z`), not `main`: PRs below the branch point are outside the
@@ -184,7 +189,7 @@ there and must not gate them). This subsection is the single authority for that 
    and per-PR ports are what let CI judge each carried change on `main`'s current base. The
    version's `CHANGELOG.md` section returns the same way, as its own port. When the ports
    have landed, delete `release/X.Y.Z`; nothing else lingers: the fixes', the ports', and the
-   release chore's own branches die with their PR merges, as any PR branch does.
+   release goal's own branch die with their PR merges, as any PR branch does.
 
 While a release branch is active, `main` receives no release and the branch receives merges
 only; it is an escape hatch for one version, not a parallel track.
