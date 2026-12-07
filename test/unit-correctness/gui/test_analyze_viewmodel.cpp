@@ -48,6 +48,7 @@ TEST(InspectorPlot, BoundedDecadesIgnoreTailsAndClipParametrically) {
 
 TEST(InspectorPlot, AdaptivePeaksUseArclengthNotRefinementCount) {
   vm::InspectorPlotSample peak{ { 3, -1, std::log10(0.02), 0, 0 }, 0, 0, 0 };
+  EXPECT_DEATH(vm::InspectorLeftAxis({ peak }, {}, 31, false), "samples/arclengths size mismatch");
   auto tail = peak;
   tail.log_values[0] = -300;
   const auto fit = vm::InspectorLeftAxis({ tail, peak, tail }, { 0, 0.5, 1 }, 7, false);

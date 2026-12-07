@@ -6,6 +6,8 @@
 #include <limits>
 #include <utility>
 
+#include "util/fatal.hpp"
+
 namespace lumice {
 namespace presenter {
 InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data, int node, bool weighted,
@@ -64,6 +66,9 @@ InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data
 
 InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& samples,
                                    const std::vector<double>& arclengths, unsigned factors, bool full) {
+  if (samples.size() != arclengths.size()) {
+    FatalAbort("Inspector samples/arclengths size mismatch");
+  }
   double maximum = -std::numeric_limits<double>::infinity(), minimum = -maximum;
   for (int factor = 0; factor < 5; ++factor) {
     if (!(factors & (1u << factor))) {
@@ -77,11 +82,9 @@ InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& sampl
         continue;
       }
       double weight = 0;
-      if (arclengths.size() == samples.size()) {
-        for (size_t j : { i == 0 ? i : i - 1, i + 1 == samples.size() ? i : i + 1 }) {
-          const double ds = std::abs(arclengths[j] - arclengths[i]);
-          weight += std::isfinite(ds) ? ds * 0.5 : 0;
-        }
+      for (size_t j : { i == 0 ? i : i - 1, i + 1 == samples.size() ? i : i + 1 }) {
+        const double ds = std::abs(arclengths[j] - arclengths[i]);
+        weight += std::isfinite(ds) ? ds * 0.5 : 0;
       }
       weighted.emplace_back(value, weight);
       mass += weight;
@@ -117,7 +120,12 @@ const char* InspectorPoleContext(const Curve& curve) {
 }
 
 double InspectorPlotLayout::DisplayX(double native_x) const {
-  double x = reversed ? length - (native_x - origin) : native_x - origin;
+  // Equivalent endpoint copies must enter the same arithmetic path, not just be close.
+  double x = native_x - origin;
+  if (closed && x == length) {
+    x = 0;
+  }
+  x = reversed ? length - x : x;
   if (closed && length > 0) {
     x = std::fmod(x - seam, length);
     if (x < 0) {
@@ -205,6 +213,7 @@ InspectorPlotLayout MakeInspectorPlotLayout(const Curve& curve, const std::vecto
       }
     }
   }
+  // Coincident endpoint copies must keep the incoming/outgoing native edges on their respective sides.
   std::stable_sort(out.slots.begin(), out.slots.end(), [&](const auto& a, const auto& b) {
     if (a.display_x == b.display_x) {
       return out.reversed ? a.native_index < b.native_index : a.native_index > b.native_index;
@@ -1087,15 +1096,15 @@ int CollapsedSectionCursor(const CollapsedSection& section, double coordinate) {
 void FrameCollapsedSection(CollapsedSection& section) {
   section.curve.coverage.closed = 0;  // Base-arc coverage is not section closure.
   const int count = static_cast<int>(section.curve.nodes.size());
-  const auto valid = [&](int i) {
-    const auto& p = section.profile.nodes[i].profile;
+  const auto valid = [](const NodeDetails& detail) {
+    const auto& p = detail.profile;
     return p && p->context_valid && p->main.valid;
   };
   int first = 0, last = count - 1;
-  while (first < count && !valid(first)) {
+  while (first < count && !valid(section.profile.nodes[first])) {
     ++first;
   }
-  while (last >= first && !valid(last)) {
+  while (last >= first && !valid(section.profile.nodes[last])) {
     --last;
   }
   // No optical support: keep diagnostic samples rather than inventing a valid domain.
@@ -1103,20 +1112,18 @@ void FrameCollapsedSection(CollapsedSection& section) {
     return;
   }
   section.curve.coverage.closed =
-      section.period > 0 && count > 1 &&
-      std::all_of(section.profile.nodes.begin(), section.profile.nodes.end(),
-                  [](const auto& d) { return d.profile && d.profile->context_valid && d.profile->main.valid; });
+      section.period > 0 && count > 1 && std::all_of(section.profile.nodes.begin(), section.profile.nodes.end(), valid);
   // Full circles keep native samples; MakeInspectorPlotLayout centers their AT peak.
   bool rotate = false;
   if (section.period > 0 && first == 0 && last == count - 1) {
     double largest_gap = 0;
     for (int i = 1; i < count - 1;) {
-      if (valid(i)) {
+      if (valid(section.profile.nodes[i])) {
         ++i;
         continue;
       }
       const int begin = i;
-      while (i < count - 1 && !valid(i)) {
+      while (i < count - 1 && !valid(section.profile.nodes[i])) {
         ++i;
       }
       const double gap = section.curve.nodes[i].arclength - section.curve.nodes[begin - 1].arclength;

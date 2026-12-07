@@ -717,6 +717,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
   if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
     auto selection = *model.Selection().arc;
     const auto& selected_curve = model.Curves().curves[selection.curve];
+    // Initial trace, standalone Fiber discovery, or an explicit branch-default intent only.
     const bool default_cursor = work == Work::kTrace ||
                                 ((work == Work::kFiber || standalone_after_trace) && !requested_selection.arc) ||
                                 (previous->detail_selection && previous->detail_selection->curve == selection.curve &&
@@ -725,7 +726,12 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       load_profile(selection.curve);
       std::vector<presenter::InspectorPlotSample> samples;
       for (int i = 0; i < static_cast<int>(selected_curve.nodes.size()); ++i) {
-        samples.push_back(presenter::InspectorSample(selected_curve, next->profiles.at(selection.curve), i, false));
+        const auto weight = selected_curve.collapsed_fiber && next->collapsed &&
+                                    i < static_cast<int>(next->collapsed->throughput.size()) ?
+                                std::optional<double>(next->collapsed->throughput[i]) :
+                                std::nullopt;
+        samples.push_back(
+            presenter::InspectorSample(selected_curve, next->profiles.at(selection.curve), i, false, weight));
       }
       selection.node = presenter::MakeInspectorPlotLayout(selected_curve, samples, selection.node).peak;
       model.SelectArcNode(selection.curve, selection.node);

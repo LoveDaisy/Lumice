@@ -337,6 +337,15 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
     plot_samples.push_back(vm::InspectorSample(automatic_curve, automatic_profile->second, i, false));
   }
   const auto layout = vm::MakeInspectorPlotLayout(automatic_curve, plot_samples);
+  double display_span = 0, native_span = 0;
+  for (size_t i = 1; i < layout.slots.size(); ++i) {
+    display_span += layout.slots[i].connect ? layout.slots[i].display_x - layout.slots[i - 1].display_x : 0;
+  }
+  for (const auto& segment : automatic_curve.segments) {
+    native_span +=
+        automatic_curve.nodes[segment.end_idx].arclength - automatic_curve.nodes[segment.start_idx].arclength;
+  }
+  EXPECT_NEAR(display_span, native_span, 1e-12);
   runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, automatic_index, -1));
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   const auto centered = *runtime.Model().Selection().arc;
