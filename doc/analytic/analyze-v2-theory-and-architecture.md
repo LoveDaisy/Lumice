@@ -37,10 +37,16 @@ P  ->  (M, n_a, n~_b)  ->  Phi_P : U_P ⊂ S²_u -> S²  --R ∈ Q-->  F_P : Q -
   production Euler chart (§3.1). `PoseManifold` declares `Q` axis-by-axis; `TracePathChain`
   (`src/analytic/path_chain.hpp`, driven through `Jet`/`Jet2` automatic differentiation,
   `src/analytic/jet.hpp`, `src/analytic/jet2.hpp`) evaluates the chain and its derivatives.
-- `mu_sky`: the weighted sky measure `mu_sky = (F_P)#(rho · A · T · dq)` — the pushforward of pose
-  density `rho` (`AxisPoseDensity`, `src/analytic/axis_pose_density.hpp`) against the optical
-  weight `w = A·T`. `BandSum` (`src/analytic/band_sum.hpp`) is its deterministic estimator on a
-  pixel table; `PoseCurve`/`CurveProfile` carry the same measure along one-dimensional structures.
+- `mu_sky`: the weighted sky measure — the pushforward of the pose distribution against the
+  optical weight `w = A·T`, with the pose measure fixed per consuming contract. `AxisPoseDensity`
+  (`src/analytic/axis_pose_density.hpp`) is the single density authority, and its two consumers
+  attach two different reference measures to the same values: the band-sum contract normalizes
+  against Haar probability on full `SO(3)` (density `rho_H` integrating to 1; in the Euler chart
+  `dH = sin(zen)·daz·dzen·droll/(8·pi²)`), while the curve/fiber kernels keep the raw coefficient
+  `rho_q` relative to the free-coordinate `dq` measure with no Haar conversion
+  (see [collapsed fibrations](collapsed-fibration.md)). `BandSum` (`src/analytic/band_sum.hpp`) is
+  the Haar-probability estimator on a pixel table (LI Phase I values);
+  `PoseCurve`/`CurveProfile` carry the `dq`-referenced structure along one-dimensional loci.
 
 ### 1.2 The four kernel objects
 
@@ -87,22 +93,26 @@ segments additionally distinguish `CurveSegmentKind::kArc` (moving image) from
 
 ### 2.1 Two-dimensional images: the regular pushforward and the band sum
 
-On a regular rank-two patch, with pose density `rho` relative to the Euler measure `dq`, the sky
-density is the pushforward
+On a rank-two patch of a two-coordinate pose domain `Q²`, with the raw density coefficient `rho_q`
+relative to the Euler measure `dq`, the sky density is the pushforward
 
 ```
-mu_sky(dx) = [ sum over q ∈ F⁻¹(x) of  rho(q) · A(q) · T(q) / |J(q)| ] · dx,
+mu(dx) = [ sum over q ∈ F⁻¹(x) of  rho_q(q) · A(q) · T(q) / |J(q)| ] · dx,
 J(q) = F · (F_q1 × F_q2)   (angular coordinates, radians)
 ```
 
 Changing pose coordinates changes the density coefficient as well as `J` — the formula is not
-coordinate-invariant term-by-term, only as a measure. At `J = 0` it is not a finite value; §2.3
-forbids pretending otherwise. The deterministic estimator of this measure is `BandSum`: the
-antipodal Fibonacci lattice of `u = Rᵀ s_sun` over the pose distribution, events kept iff
-`w = A·T > 0`, each pixel summing the kept events whose deviation falls in the pixel's corner band,
-weighted by the density at the posed azimuth. The full-dimensional `AxisPoseDensity` entry refuses
-pinned coordinates before sampling (`band_sum.hpp`), and a rank-0 word short-circuits to a point
-mass (§2.3). A fourth *visual* mechanism on 2D images — bright ribbons without any one-dimensional
+coordinate-invariant term-by-term, only as a measure — and it is a finite preimage *sum* only
+because pose domain and image dimensions agree (both 2). A three-coordinate domain such as full
+`SO(3)` mapping to the sky has one-dimensional generic fibers, so its pushforward is a coarea
+integral over those fibers, not this sum. The full-`SO(3)` estimator is `BandSum`, the LI
+band-sum contract: the antipodal Fibonacci lattice of `u = Rᵀ s_sun` over all poses, events kept
+iff `w = A·T > 0`, each pixel summing the kept events whose deviation falls in the pixel's corner
+band under the Haar-probability density `rho_H` — the Phase I pixel value is power per steradian
+sent along the path by one crystal of the ensemble, per unit incident irradiance. The
+full-dimensional `AxisPoseDensity` entry refuses pinned coordinates before sampling
+(`band_sum.hpp`), and a rank-0 word short-circuits to a point mass (§2.3). A fourth *visual*
+mechanism on 2D images — bright ribbons without any one-dimensional
 fold — is described in [non-caustic bright ribbons](non-caustic-bright-ribbons.md); it is a
 weighted-measure effect (`rho·A·T` contrast), not a caustic, and Analyze v2 deliberately does not
 invent a curve kind for it.
@@ -133,41 +143,68 @@ fiber is display evidence, never the integrand. `ScanFiber`
 [rank-one collapsed curves](collapsed-fibration.md).
 
 `kCaustic2D` — the fold locus `Sigma = {J = 0}` of a generic rank-two map, traced by
-`TraceCausticLocus` with the Snell-desingularized defining function of §4.1. Along the locus the
-image moves at nonzero speed `sigma1`, and the two sheets push the pose measure into a lateral
-concentration `1/(sigma1·sqrt(|beta|)·sqrt(eps))` at normal sky distance `eps`, where
-`beta = nu · D²sky[k,k] / 2` (`ProfileGeometry::lateral_beta`, `fold_concentration`). No cap is
-placed on `beta` or the concentration: near a cusp they diverge, and that divergence is the physics.
-When the along-locus speed vanishes identically over a stretch, the stretch is a `kPointImage`
-segment, not a caustic (§2.3), and a speed zero-point is a `CurveEventKind::kCusp` or
-`kStationaryPoint` event.
+`TraceCausticLocus` with the Snell-desingularized defining function of §4.1. Two distinct
+differential quantities matter along the locus: `sigma1`, the nonzero singular value of the *full*
+map differential `dF` (`ProfileGeometry::sigma1`, computed from both image partials), and the
+*restricted* speed `|dF·tau|` along the locus tangent `tau` — the node's `sky_speed` field. The
+kernel stores them separately (`NodeFromEval2D`, `caustic_2d_continuation.cpp`), and they coincide
+only where the tangent is the dominant singular direction. On the locus the two sheets push the
+pose measure into a lateral concentration `1/(sigma1·sqrt(|beta|)·sqrt(eps))` at normal sky
+distance `eps`, where `beta = nu · D²sky[k,k] / 2` is the transverse second derivative along the
+kernel direction (`ProfileGeometry::lateral_beta`, `fold_concentration`). No cap is placed on the
+coefficients; at a cusp `beta` tends to *zero* — the concentration diverges while `sigma1` may
+stay finite — and the kernel classifies `|beta|` below numerical resolution as `kDegenerate`
+rather than inverting it. When the restricted speed `|dF·tau|` vanishes identically over a
+stretch, the stretch is a `kPointImage` segment, not a caustic (§2.3), and a speed zero-point is
+a `CurveEventKind::kCusp` or `kStationaryPoint` event.
 
 ### 2.3 Zero-dimensional images: `kPointImage`
 
-The 0D class unifies two situations that share one classification and must share one policy:
+The 0D class covers every structure whose sky image collapses to points. The collapse has two
+distinct mechanisms — global and restricted-family — and `IsRankZeroPath` sees only the first:
 
-**Global rank-0 words.** `IsRankZeroPath` (`src/analytic/path_rank.hpp`) tests the geometry, not
-poses: the fold matrix `M = I` within tolerance and `n_a ∥ −Mᵀ n_b` (zero wedge), so the outgoing
-direction equals the incident one at every valid pose and the whole contribution is a Dirac mass at
-the sun image. `TraceCausticLocus` reports `generic_rank = 0` and returns the collapse as a
-`kCollapsed2D` curve with a `kPointImage` segment; `BandSum` marks the containing pixel
-`PixelStatus::kPointMass`. Verified anchors: the Column basal slab `1-2` and the parallel prism
-pair `3-6` (each collapsing to the sun image; `test_caustic_continuation.cpp`
-`ParallelPathsAndPoleSpinClassifyAsCollapsed2D`, `test_band_sum.cpp`
-`RankZeroMassesOfThePrismsParallelPair`). Brightenings of the parhelic-circle class (classical
-parhelia) are *not* this class: their plate words sweep image circles whose azimuthal brightness
-concentrates through `rho·A·T` — a weighted-measure effect on a 1D family, i.e. §2.1/§2.2
-territory, not a 0D geometry.
+**Global rank-0 words.** `IsRankZeroPath` (`src/analytic/path_rank.hpp`) tests the geometry on
+*all of `SO(3)`*, not on sampled poses: the fold matrix `M = I` within tolerance and
+`n_a ∥ −Mᵀ n_b` (zero wedge), so the outgoing direction equals the incident one at every valid
+pose and the whole contribution is a Dirac mass at the sun image. `TraceCausticLocus` reports
+`generic_rank = 0` and returns the collapse as a `kCollapsed2D` curve with a `kPointImage`
+segment; `BandSum` marks the containing pixel `PixelStatus::kPointMass`. Verified anchors: the
+Column basal slab `1-2` and the parallel prism pair `3-6` (each collapsing to the sun image;
+`test_caustic_continuation.cpp` `ParallelPathsAndPoleSpinClassifyAsCollapsed2D`,
+`test_band_sum.cpp` `RankZeroMassesOfThePrismsParallelPair`).
 
-**Local 0D point images inside higher-dimensional images.** `CurveSegmentKind::kPointImage` marks
-a finite arc along which the sky image is constant while the pose moves: the constant-image mirror
-segments of 1D families (e.g. the upper-tangent-arc mirror branch), the interior point fibers of
-Column `3-5-1-7` and `3-1-5-7`, the crossing point arms of Lowitz `4-2-8-6`, and the
-boundary-grazing fragments of §4.3. For a point image the
-sky differential vanishes identically, so `beta ≡ 0` and a fold-concentration coefficient
-`1/(sigma1·sqrt(|beta|))` is meaningless; accordingly `CurveProfile` assigns those nodes
-`ProfileGeometryStatus::kNotApplicable` (`curve_profile.cpp`), which is the honest third status
-between "available" and "degenerate": there is no fold here to characterize.
+**Restricted-family collapse — the classical parhelia.** A word that is not globally rank zero
+can still collapse to a single sky point once its pose family is fixed: if the internal fold
+product `M` commutes with the family's free rotations, the family's whole image folds onto one
+point. The canonical case is the 120° parhelion, Plate `1-4-5-2`: the basal entry/exit pair is a
+parallel slab whose refractions cancel, and the two internal side-face reflections compose to a
+120° turn about the c-axis — a rotation that commutes with the Plate azimuth spin — so every
+optically valid Plate pose images the sun to the same sky point at sun altitude, 120° in azimuth.
+The repository pins this family collapse twice: case C11 in
+`doc/cases/raypath-analysis-cases.md` (whole-family pose collapse to one sky point) and
+`doc/archive/raypath-cli-output.md` §3.10; the same class appears as constant-image Plate segments
+in `test_curve_profile.cpp` (`PointImageFoldIsInapplicableAndCuspCurvatureIsNotInverted` traces
+the PBD sibling `1-3-4-2`). Such a word is a Dirac mass on its restricted pose domain without
+being `IsRankZeroPath` — both kinds are 0D images, and only the global kind is a sun-direction
+mass. Plate words whose images genuinely sweep circles (e.g. reflection-type words with
+latitude-invariant deviation contours, case C10 `3-6-4-8` in the census) sit one layer up: their
+azimuthal brightness concentration comes from `rho·A·T` on a moving 1D family, not from a
+geometric collapse.
+
+**Local point-image segments inside moving images.** `CurveSegmentKind::kPointImage` marks a
+finite arc along which the *restricted* speed `|dF·tau|` vanishes while the pose moves: the
+constant-image mirror segments of 1D families (e.g. the upper-tangent-arc mirror branch), the
+interior point fibers of Column `3-5-1-7` and `3-1-5-7`, the crossing point arms of Lowitz
+`4-2-8-6`, and the boundary-grazing fragments of §4.3. Rank statement: the restricted
+differential vanishes, but the full `dF` generally remains rank one (`sigma1 > 0`; a `Jet`
+probe on the Column `3-5-1-7` arm gives `|dF·tau|` at the 1e-15 scale with `sigma1 ≈ 1.008`) —
+a point-image arm is a rank-deficient image, never a rank-zero map.
+
+**Fold descriptor is `kNotApplicable` there.** A constant-sky pose fiber has no one-dimensional
+image whose transverse fold concentration could be defined, so `CurveProfile` assigns point-image
+nodes `ProfileGeometryStatus::kNotApplicable` (`curve_profile.cpp`): `NaN` fold fields with valid
+context and optics (`PointImageFoldIsInapplicableAndCuspCurvatureIsNotInverted`). Near-cusp
+caustic arcs go through the adjacent small-`beta` `kDegenerate` rule of §2.2 instead.
 
 **No `1/(J + eps)` regularization.** Replacing the singular weight with `1/(J + eps)` — or any
 capped/floored substitute — would fabricate finite values whose magnitude is set by the artificial
@@ -302,8 +339,12 @@ coefficients) from refusals (quantities that do not exist):
   elevation everywhere (`test_curve_profile.cpp`,
   `BoundaryStationaryEndpointsAreNotInverted`); caustic cusps (`kCusp` events); and `J = 0`
   fiber crossings of collapsed fibers.
-- `ProfileGeometryStatus::kUnavailable` (and `NaN` fields) mark genuine refusals: nonfinite
-  tensors, unmet quadrature preconditions, undefined pole density.
+- `ProfileGeometryStatus::kUnavailable` (and `NaN` fields) mark genuine geometry refusals:
+  nonfinite tensors, unmet quadrature preconditions. Density availability is *independent* of
+  geometry availability: undefined pole density is a density-layer flag
+  (`AxisDensityFlag::kUndefinedPole` carried on `rho`/`log_rho`), recorded by
+  `EvaluateCurveProfile` without consulting or altering the geometry status — so a node can
+  carry an unavailable pole density while keeping available inverse-speed geometry.
 
 Interpretation is the presenter's: `InspectorLeftAxis` (`inspector_data.cpp`) anchors the log10
 axis at the finite peak (`upper = ceil(peak + 0.3)` decades, span 3–10, or up to 16 on demand),
