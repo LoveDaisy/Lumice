@@ -326,6 +326,11 @@ void ResetTestState() {
   // widget, and a per-case clear would have to be added by whoever next gets bitten — which is the
   // shape of leak this function exists to end.
   ImGui::ClearActiveID();
+  // ClearActiveID queues InputText's final buffer for a deferred copy-back.
+  // A new case can submit the same widget id before that copy is consumed,
+  // resurrecting the previous case's search even after DoNew replaced the data.
+  // Discard only this pending copy; product document transitions are unchanged.
+  ImGui::GetCurrentContext()->InputTextDeactivatedState.ClearFreeMemory();
 
   // The per-window state ImGui keeps for the life of the process — every window's ImGuiStorage
   // (TreeNode fold flags, and whatever production code parks there through GetStateStorage(), such
