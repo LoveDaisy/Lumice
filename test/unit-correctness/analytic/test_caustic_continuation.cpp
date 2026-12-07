@@ -185,12 +185,116 @@ TEST(CausticContinuation, EulerChartRoundTripAndPoseManifoldConstructors) {
   const PoseManifold lowitz = PoseManifold::Lowitz(0.0);
   EXPECT_TRUE(lowitz.IsValid());
   EXPECT_EQ(lowitz.Dimension(), 2);
-  EXPECT_FALSE(lowitz.axes[PoseManifold::kAxisZenith].periodic);
+  EXPECT_TRUE(lowitz.axes[PoseManifold::kAxisZenith].periodic);
+  EXPECT_DOUBLE_EQ(lowitz.axes[1].min_val, -kPi);
+  EXPECT_DOUBLE_EQ(lowitz.axes[1].max_val, kPi);
+  auto shifted = PoseManifold::Lowitz(17);
+  shifted.axes[1] = PoseAxis::FreeRad(0, 2 * kPi, true);
+  EXPECT_TRUE(shifted.IsValid());
+  shifted.axes[0] = PoseAxis::PinnedRad(0);
+  EXPECT_TRUE(shifted.IsValid());  // One-dimensional free-zenith circle.
+  shifted.axes[1] = PoseAxis::FreeRad(-kPi, 0, true);
+  EXPECT_FALSE(shifted.IsValid());  // A periodic half-circle is not a closed rotation.
+  for (const auto& zenith :
+       { PoseAxis::FreeRad(-kPi, kPi, true), PoseAxis::FreeRad(-0.1, kPi, false), PoseAxis::PinnedRad(-0.1) }) {
+    auto free_roll = PoseManifold::TiltedSpin(35);
+    free_roll.axes[1] = zenith;
+    EXPECT_FALSE(free_roll.IsValid());
+  }
+  for (double zenith : { -kPi, 0.0, kPi }) {
+    const double param[]{ 0.7, zenith, 0.0 };
+    EXPECT_DOUBLE_EQ(caustic_detail::GeneratorCrossNorm2D(param, 0, 1), 1.0);
+  }
 
   const PoseManifold spin = PoseManifold::TiltedSpin(35.0);
   EXPECT_TRUE(spin.IsValid());
   EXPECT_EQ(spin.Dimension(), 2);
   EXPECT_NEAR(spin.axes[PoseManifold::kAxisZenith].value, 35.0 * kDegToRad, 1e-15);
+}
+
+TEST(CausticContinuation, LowitzNegativeZenithAndGrazingOnlyPointImages) {
+  const PrismFixture f(0.5);
+  const int faces[]{ 2, 3 };
+  int slots[2];
+  f.Resolve(faces, 2, slots);
+  const auto lowitz = PoseManifold::Lowitz();
+  const auto check_altitude = [&](double altitude) {
+    SCOPED_TRACE(altitude);
+    double sun[3];
+    AltAzDegToSky(altitude, 0, sun);
+    const auto trace = TraceCausticLocus(f.normals, slots, 2, 1.31, sun, lowitz);
+    ASSERT_FALSE(trace.curves.empty());
+    double target[3];
+    AltAzDegToSky(-25.74, 0, target);
+    double closest = kPi;
+    bool crosses_seam = false;
+    for (const auto& curve : trace.curves) {
+      for (size_t i = 0; i < curve.nodes.size(); ++i) {
+        const auto& node = curve.nodes[i];
+        EXPECT_GE(node.param[1], -kPi);
+        EXPECT_LT(node.param[1], kPi);
+        if (node.param[1] < 0) {
+          closest = std::min(closest, so3::AngleBetween(node.sky, target));
+        }
+        if (i > 0 && std::abs(node.param[1] - curve.nodes[i - 1].param[1]) > kPi) {
+          crosses_seam = true;
+          EXPECT_LT(so3::Distance(node.pose, curve.nodes[i - 1].pose), 0.1);
+        }
+      }
+      for (const auto& event : curve.events) {
+        EXPECT_NE(event.kind, CurveEventKind::kDomainBoundary);
+      }
+    }
+    if (altitude == 20) {
+      EXPECT_FALSE(trace.coverage.budget_truncated);
+      EXPECT_LT(closest * kRadToDeg, 0.15);
+      EXPECT_TRUE(crosses_seam);
+    } else {
+      // Independent old chart of the omitted physical sheet: same rotations under
+      // (az, zen, roll) -> (az + pi, -zen, roll + pi).
+      auto old_sheet = PoseManifold::Lowitz(180);
+      old_sheet.axes[1] = PoseAxis::FreeRad(0, kPi, false);
+      const auto reference = TraceCausticLocus(f.normals, slots, 2, 1.31, sun, old_sheet);
+      ASSERT_FALSE(reference.curves.empty());
+      for (const auto& curve : reference.curves) {
+        const auto& witness = curve.nodes[curve.nodes.size() / 2];
+        double distance = kPi;
+        for (const auto& found : trace.curves) {
+          for (size_t i = 1; i < found.nodes.size(); ++i) {
+            const auto* a = found.nodes[i - 1].sky;
+            const auto* b = found.nodes[i].sky;
+            const double delta[]{ b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+            const double length2 = so3::Dot3(delta, delta);
+            const double offset[]{ witness.sky[0] - a[0], witness.sky[1] - a[1], witness.sky[2] - a[2] };
+            const double t = length2 > 0 ? std::clamp(so3::Dot3(offset, delta) / length2, 0.0, 1.0) : 0;
+            const double chord[]{ a[0] + t * delta[0], a[1] + t * delta[1], a[2] + t * delta[2] };
+            distance = std::min(distance, so3::AngleBetween(chord, witness.sky));
+          }
+        }
+        EXPECT_LT(distance * kRadToDeg, 0.05);
+      }
+    }
+  };
+  check_altitude(20);
+  check_altitude(30);
+
+  const int grazing_faces[]{ 1, 4, 2 };
+  int grazing_slots[3];
+  f.Resolve(grazing_faces, 3, grazing_slots);
+  double sun[3];
+  AltAzDegToSky(20, 0, sun);
+  Corridor corridor(f.normals, f.polygons, grazing_slots, 3);
+  const auto trace = TraceCausticLocus(f.normals, grazing_slots, 3, 1.31, sun, lowitz, &corridor);
+  ASSERT_FALSE(trace.curves.empty());
+  EXPECT_FALSE(trace.coverage.budget_truncated);
+  int arcs = 0;
+  for (const auto& curve : trace.curves) {
+    for (const auto& segment : curve.segments) {
+      EXPECT_EQ(segment.kind, CurveSegmentKind::kArc);
+      arcs += segment.kind == CurveSegmentKind::kArc;
+    }
+  }
+  EXPECT_GT(arcs, 0);
 }
 
 TEST(CausticContinuation, PoseCurveFromFiberAdaptsTraceResult) {
@@ -711,7 +815,7 @@ TEST(CausticContinuation, LowitzMainAndNearSunBranchesAndAntisymmetry) {
       for (const PoseCurveNode& other : all_nodes) {
         const double o_az = WrapAngleDeg(other.param[PoseManifold::kAxisAzimuth] * kRadToDeg);
         const double o_z = other.param[PoseManifold::kAxisZenith] * kRadToDeg;
-        const double d = std::hypot(AngleDiffDeg(o_az, target_az_deg), o_z - target_z_deg);
+        const double d = std::hypot(AngleDiffDeg(o_az, target_az_deg), AngleDiffDeg(o_z, target_z_deg));
         min_param_dist_deg = std::min(min_param_dist_deg, d);
       }
       EXPECT_LT(min_param_dist_deg, 2.5) << "Symmetric partner (az=" << target_az_deg << ", z=" << target_z_deg

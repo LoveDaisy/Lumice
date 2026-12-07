@@ -791,6 +791,64 @@ TEST(AnalyzeCapi, MultiReflectionCollapsedArea) {
   check({ 2 });
 }
 
+TEST(AnalyzeCapi, LowitzMirrorWrapsNegativeZenithAcrossPi) {
+  namespace a = lumice::analytic;
+  const auto sun = Sun(20);
+  auto path = MakePath({ 2, 3 }, 1.31, 0.5);
+  LUMICE_AnalyzeManifold m{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(4, 0, &m), LUMICE_OK);
+  EXPECT_EQ(m.axes[1].periodic, 1);
+  EXPECT_DOUBLE_EQ(m.axes[1].min_val, -kPi);
+  EXPECT_DOUBLE_EQ(m.axes[1].max_val, kPi);
+  LUMICE_AnalyzeResult *raw = nullptr, *mapped = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTraceCausticLocus(path.get(), sun.data(), &m, nullptr, &raw), LUMICE_OK);
+  Result source(raw);
+  const double g[]{ 1, 0, 0, 0, 1, 0, 0, 0, -1 };
+  int compatible = 0;
+  ASSERT_EQ(LUMICE_AnalyzeMirrorResult(raw, &m, sun.data(), g, &compatible, &mapped), LUMICE_OK);
+  ASSERT_EQ(compatible, 1);
+  Result mirror(mapped);
+  LUMICE_AnalyzeTraceInfo info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTraceInfo(raw, &info), LUMICE_OK);
+  ASSERT_GT(info.curve_count, 0);
+  bool wrapped = false;
+  const auto check = [&](const auto& original, const auto& transformed) {
+    wrapped = wrapped || original.param[1] < 0;
+    EXPECT_GE(transformed.param[1], -kPi);
+    EXPECT_LT(transformed.param[1], kPi);
+    EXPECT_NEAR(std::remainder(transformed.param[1] - (kPi - original.param[1]), 2 * kPi), 0, 1e-12);
+    double rebuilt[9];
+    a::EulerPose(transformed.param[0], transformed.param[1], transformed.param[2], rebuilt);
+    for (int k = 0; k < 9; ++k) {
+      // Independent matrix action S * R * G^T: sky reflection flips row Y,
+      // basal carrier flips column Z.
+      const double sign = (k / 3 == 1 ? -1 : 1) * (k % 3 == 2 ? -1 : 1);
+      EXPECT_NEAR(transformed.pose[k], sign * original.pose[k], 1e-12);
+      EXPECT_NEAR(rebuilt[k], transformed.pose[k], 1e-12);
+    }
+    for (int k = 0; k < 3; ++k) {
+      EXPECT_NEAR(transformed.sky[k], (k == 1 ? -1 : 1) * original.sky[k], 1e-12);
+    }
+  };
+  const auto check_curve = [&](int i) {
+    LUMICE_AnalyzeCurve c{}, d{};
+    ASSERT_EQ(LUMICE_AnalyzeGetCurve(raw, i, &c), LUMICE_OK);
+    ASSERT_EQ(LUMICE_AnalyzeGetCurve(mapped, i, &d), LUMICE_OK);
+    ASSERT_EQ(c.node_count, d.node_count);
+    ASSERT_EQ(c.event_count, d.event_count);
+    for (int j = 0; j < c.node_count; ++j) {
+      check(c.nodes[j], d.nodes[j]);
+    }
+    for (int j = 0; j < c.event_count; ++j) {
+      check(c.events[j], d.events[j]);
+    }
+  };
+  for (int i = 0; i < info.curve_count; ++i) {
+    check_curve(i);
+  }
+  EXPECT_TRUE(wrapped);
+}
+
 TEST(AnalyzeCapi, NativeMirrorOwnsExactNodesEventsAndOpticalQueries) {
   namespace a = lumice::analytic;
   const auto sun = Sun();

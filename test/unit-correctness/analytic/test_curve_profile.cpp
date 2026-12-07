@@ -728,6 +728,43 @@ TEST(CurveProfile, HonestyFlagsDeepTailGrazingAndInvalidInputs) {
   EXPECT_EQ(invalid.status, ProfileSolveStatus::kInvalidInput);
 }
 
+TEST(CurveProfile, BoundaryStationaryEndpointsAreNotInverted) {
+  const auto manifold = PoseManifold::Plate();
+  const auto check = [&](std::vector<int> faces, bool stationary_at_start, bool constant_speed) {
+    const Fixture f(faces, 0.5, 20, 1.31);
+    const auto trace =
+        TraceFamily1D(f.normals, f.slots.data(), static_cast<int>(f.slots.size()), 1.31, f.sun, manifold);
+    ASSERT_FALSE(trace.curves.empty());
+    EXPECT_FALSE(trace.coverage.budget_truncated);
+    const auto check_curve = [&](const PoseCurve& curve) {
+      const auto profile = EvaluateCurveProfile(curve, f.path, Density(), manifold, f.sun);
+      ASSERT_EQ(profile.nodes.size(), curve.nodes.size());
+      ASSERT_GT(profile.nodes.size(), 2);
+      const size_t endpoint = stationary_at_start ? 0 : profile.nodes.size() - 1;
+      for (size_t i = 0; i < profile.nodes.size(); ++i) {
+        const auto& geometry = profile.nodes[i].geometry;
+        if (!constant_speed && i == endpoint) {
+          EXPECT_EQ(geometry.status, ProfileGeometryStatus::kDegenerate);
+          EXPECT_TRUE(std::isnan(geometry.inverse_normal_jacobian));
+          EXPECT_LT(geometry.sigma1, 1e-9);
+        } else {
+          EXPECT_EQ(geometry.status, ProfileGeometryStatus::kAvailable);
+          EXPECT_TRUE(std::isfinite(geometry.inverse_normal_jacobian));
+          if (constant_speed) {
+            EXPECT_NEAR(geometry.sigma1, 2 * std::cos(20 * kRad), 1e-10);
+          }
+        }
+      }
+    };
+    for (const auto& curve : trace.curves) {
+      check_curve(curve);
+    }
+  };
+  check({ 3, 4, 5, 7 }, true, false);
+  check({ 3, 5, 6, 7 }, false, false);
+  check({ 3, 5, 6, 7, 3 }, false, true);
+}
+
 TEST(CurveProfile, FamilyArcJacobianAndStationaryReflection) {
   const Fixture f({ 3, 1, 5, 7 }, 2, 20, 1.31);
   const auto m = PoseManifold::Parry();

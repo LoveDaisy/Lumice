@@ -949,7 +949,7 @@ LUMICE_ErrorCode LUMICE_AnalyzeMirrorResult(const LUMICE_AnalyzeResult* source, 
       for (int k = 0; k < 3; ++k) {
         param[k] = slope[k] * param[k] + offset[k];
         const auto& axis = m.axes[k];
-        if (k != 1) {
+        if (axis.periodic || k != a::PoseManifold::kAxisZenith) {
           const double lo = axis.free ? axis.min_val : axis.value - lumice::math::kPiD;
           const double period = 2 * lumice::math::kPiD;
           param[k] -= period * std::floor((param[k] - lo) / period);

@@ -1685,11 +1685,6 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
     if (IsSeedCoveredByCurves(ctx, seed, result.curves)) {
       continue;
     }
-    if (static_cast<int>(result.curves.size()) >= params.max_curves) {
-      result.coverage.budget_truncated = true;
-      break;
-    }
-
     const HalfBranch2D forward = TraceHalfBranch2D(ctx, seed.q, seed.eval, +1, true, corridor, stop);
     HalfBranch2D backward;
     if (!forward.closed && !forward.stop_requested) {
@@ -1698,6 +1693,11 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
 
     PoseCurve curve = StitchCausticCurve(ctx, forward, backward, n);
     result.stop_requested = result.stop_requested || forward.stop_requested || backward.stop_requested;
+    // Only an additional interior curve can exhaust the publication budget.
+    if (!curve.nodes.empty() && static_cast<int>(result.curves.size()) >= params.max_curves) {
+      result.coverage.budget_truncated = true;
+      break;
+    }
     result.coverage.closed = result.coverage.closed || curve.coverage.closed;
     result.coverage.budget_truncated = result.coverage.budget_truncated || curve.coverage.budget_truncated;
     result.coverage.unresolved_singularities += curve.coverage.unresolved_singularities;
