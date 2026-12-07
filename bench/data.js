@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796673437293,
+  "lastUpdate": 1796673440486,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a51a333e8551b7b442d82eafe5b20ffc655ac8b4",
-          "message": "Merge pull request #593 from LoveDaisy/feat/sigill-ubsan-boundary-probe\n\ndocs(test): SIGILL sanitizer campaign evidence — blind samples, exit D maintained",
-          "timestamp": "2026-11-16T02:36:27+08:00",
-          "tree_id": "91940051fe9ac76f7b9fc26b9defb37cb0df3ad5",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a51a333e8551b7b442d82eafe5b20ffc655ac8b4"
-        },
-        "date": 1794768028462,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "46f487f792dd5402b43549dd36dba9e3d1805a08",
           "message": "Merge pull request #595 from LoveDaisy/feat/gate-gui-real-timing-leg\n\nfeat(gate): add gui-real-timing leg to the local throughput gate",
           "timestamp": "2026-11-16T04:27:19+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d05aee88564ddaaced3fa984b5a9d76f8ea3b168",
+          "message": "Merge pull request #742 from LoveDaisy/goal/add-filter-equivalent-path-chip-clusters-reverse\n\nAdd Filter equivalent-path Chip clusters, reverse shortcut, and v7 .lmc read compat",
+          "timestamp": "2026-12-08T03:50:04+08:00",
+          "tree_id": "aa858cfacf6ed743d0d2fa4aa0e2070ccde96bec",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d05aee88564ddaaced3fa984b5a9d76f8ea3b168"
+        },
+        "date": 1796673439566,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 104.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.7,
             "unit": "%"
           }
         ]
