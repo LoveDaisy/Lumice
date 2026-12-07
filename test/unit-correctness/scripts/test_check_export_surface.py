@@ -124,6 +124,12 @@ def test_missing_file_and_empty_file_list_fail() -> None:
     assert rc == 1 and "nothing was checked" in text
 
 
+def test_operator_raypath_queries_are_engine_exports_only() -> None:
+    names = {"LUMICE_ExpandEquivalentRaypathText", "LUMICE_GroupEquivalentRaypathTexts"}
+    assert names <= ces.expected("ENGINE")
+    assert names.isdisjoint(ces.expected("ANALYTIC"))
+
+
 def test_every_declared_surface_has_a_command_line_name() -> None:
     assert set(ces.surfaces()) == set(ces.SURFACE_KEY.values())
     with pytest.raises(SystemExit):

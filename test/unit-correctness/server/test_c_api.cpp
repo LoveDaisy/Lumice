@@ -164,6 +164,147 @@ LUMICE_CrystalParam MakePyramidParam(float prism_h, float upper_h, float lower_h
 
 }  // namespace
 
+namespace {
+
+nlohmann::json ExpandOperatorJson(const LUMICE_CrystalParam& crystal, const char* text, unsigned int flags,
+                                  int symmetry = 0) {
+  size_t required = 0;
+  if (LUMICE_ExpandEquivalentRaypathText(&crystal, text, flags, symmetry, nullptr, 0, &required) != LUMICE_OK ||
+      required == 0) {
+    ADD_FAILURE() << "operator expansion size query failed";
+    return {};
+  }
+  std::vector<char> buffer(required, '?');
+  EXPECT_EQ(
+      LUMICE_ExpandEquivalentRaypathText(&crystal, text, flags, symmetry, buffer.data(), buffer.size(), &required),
+      LUMICE_OK);
+  return nlohmann::json::parse(buffer.data());
+}
+
+}  // namespace
+
+TEST(OperatorEquivalentApi, TwoCallBufferContractAndDeterministicSchema) {
+  const auto crystal = MakePrismParam();
+  const auto json = ExpandOperatorJson(crystal, "3-1-4-5", 3u);
+  EXPECT_EQ(json["commuting"], (nlohmann::json{ "3-1-4-5", "3-4-1-5" }));
+  EXPECT_NE(std::find(json["parallel_sub"].begin(), json["parallel_sub"].end(), "3-4-2-5"), json["parallel_sub"].end());
+  EXPECT_FALSE(json["overflow"].get<bool>());
+  EXPECT_EQ(json, ExpandOperatorJson(crystal, "3-1-4-5", 3u));
+  EXPECT_EQ(ExpandOperatorJson(crystal, "03-01-05", 0u)["commuting"], nlohmann::json::array({ "3-1-5" }));
+  size_t required = 0;
+  ASSERT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-1-5", 2u, 0, nullptr, 0, &required), LUMICE_OK);
+  std::vector<char> buffer(required + 1, '?');
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-1-5", 2u, 0, buffer.data(), required - 1, &required),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_TRUE(std::all_of(buffer.begin(), buffer.end(), [](char c) { return c == '?'; }));
+  ASSERT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-1-5", 2u, 0, buffer.data(), required, &required),
+            LUMICE_OK);
+  EXPECT_EQ(buffer[required - 1], '\0');
+  EXPECT_EQ(buffer[required], '?');
+}
+
+TEST(OperatorEquivalentApi, RejectsInvalidBatchArgumentsAndLiteralSyntax) {
+  auto crystal = MakePrismParam();
+  size_t required = 12345;
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(nullptr, "3-5", 0, 0, nullptr, 0, &required), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, nullptr, 0, 0, nullptr, 0, &required), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, 0, nullptr, 0, nullptr), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 4u, 0, nullptr, 0, &required),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, 8, nullptr, 0, &required), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, -1, nullptr, 0, &required),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, 0, nullptr, 1, &required), LUMICE_ERR_INVALID_VALUE);
+  for (const char* text : { "", "1", "3-1-1-5", "3-9", "13-1-3", "3--5", "3-", "3-5;3-7", "3-*", " 3-5",
+                            "3-9999999999999999999999999999" }) {
+    EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, text, 3u, 0, nullptr, 0, &required),
+              LUMICE_ERR_INVALID_VALUE)
+        << text;
+  }
+  std::string too_long = "3";
+  for (size_t i = 1; i <= lumice::kMaxHits; ++i) {
+    too_long += i % 2 ? "-5" : "-3";
+  }
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, too_long.c_str(), 0, 0, nullptr, 0, &required),
+            LUMICE_ERR_INVALID_VALUE);
+  crystal.type = 99;
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, 0, nullptr, 0, &required), LUMICE_ERR_INVALID_VALUE);
+  crystal = MakePrismParam();
+  crystal.roll.type = 99;
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, 0, nullptr, 0, &required),
+            LUMICE_ERR_INVALID_CONFIG);
+  crystal = MakePrismParam();
+  crystal.face_distance[0].center = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_EQ(LUMICE_ExpandEquivalentRaypathText(&crystal, "3-5", 0, 0, nullptr, 0, &required),
+            LUMICE_ERR_INVALID_CONFIG);
+  EXPECT_EQ(required, 12345u);
+}
+
+TEST(OperatorEquivalentApi, CoverageIsFilterPbdNotPointwiseOrPhysicalEquivalence) {
+  auto crystal = MakePrismParam();
+  EXPECT_EQ(ExpandOperatorJson(crystal, "3-1-5", 2u)["covered_by_pbd"], (nlohmann::json{ true, false }));
+  EXPECT_EQ(ExpandOperatorJson(crystal, "3-1-5", 2u, LUMICE_RAYPATH_SYMMETRY_B)["covered_by_pbd"],
+            (nlohmann::json{ true, true }));
+  const auto pyramid = MakePyramidParam(1.0f, 0.3f, 0.3f);
+  EXPECT_EQ(ExpandOperatorJson(pyramid, "13-1-3", 2u, LUMICE_RAYPATH_SYMMETRY_B)["covered_by_pbd"],
+            (nlohmann::json{ true, false }));
+  // P cannot change an internal face while keeping the entry/exit prism faces.
+  EXPECT_EQ(ExpandOperatorJson(crystal, "3-4-5", 2u, LUMICE_RAYPATH_SYMMETRY_P)["covered_by_pbd"],
+            (nlohmann::json{ true, false }));
+  EXPECT_EQ(ExpandOperatorJson(crystal, "1-3-2", 2u, LUMICE_RAYPATH_SYMMETRY_P)["covered_by_pbd"],
+            (nlohmann::json{ true, true }));
+  // sigma_a=0 fixes the internal face 3, so its opposite 6 is not covered.
+  crystal.azimuth = { LUMICE_DIST_UNIFORM, 0, 360 };
+  crystal.roll = DetDist(0);
+  EXPECT_EQ(ExpandOperatorJson(crystal, "1-3-2", 2u, LUMICE_RAYPATH_SYMMETRY_D)["covered_by_pbd"],
+            (nlohmann::json{ true, false }));
+  // roll=90 selects sigma_a=3, which exchanges opposite prism faces 3/6
+  // while leaving the basal endpoints untouched. D's axis gate still matters.
+  crystal.roll = DetDist(90);
+  EXPECT_EQ(ExpandOperatorJson(crystal, "1-3-2", 2u, LUMICE_RAYPATH_SYMMETRY_D)["covered_by_pbd"],
+            (nlohmann::json{ true, true }));
+  crystal.azimuth = DetDist(0);
+  EXPECT_EQ(ExpandOperatorJson(crystal, "1-3-2", 2u, LUMICE_RAYPATH_SYMMETRY_D)["covered_by_pbd"],
+            (nlohmann::json{ true, false }));
+}
+
+TEST(OperatorEquivalentApi, MaximumLengthSizeQueryAndComplementaryWedges) {
+  const auto prism = MakePrismParam();
+  std::string text = "3";
+  for (int i = 0; i < 31; ++i) {
+    text += "-1-" + std::to_string(i % 2 == 0 ? 4 : 5);
+  }
+  text += "-6";
+  for (unsigned int flags : { 1u, 3u }) {
+    // The helper executes both the synchronous size query and the buffer call.
+    const auto json = ExpandOperatorJson(prism, text.c_str(), flags);
+    EXPECT_EQ(json["commuting"].size(), 32u);
+    EXPECT_EQ(json["parallel_sub"].size(), flags == 3u ? 32u : 0u);
+    EXPECT_EQ(json["overflow"], flags == 3u);
+  }
+  const auto pyramid = MakePyramidParam(1.0f, 0.3f, 0.3f, 28.0f, 62.0f);
+  EXPECT_EQ(ExpandOperatorJson(pyramid, "3-13-23-5", 1u)["commuting"], (nlohmann::json{ "3-13-23-5", "3-23-13-5" }));
+}
+
+TEST(OperatorEquivalentApi, GroupsValidRowsAndPreservesOutputsOnBatchError) {
+  auto crystal = MakePrismParam();
+  const char* texts[]{ "3-1-4-5", nullptr, "3-4-2-5", "3-5", "3-1-2-5", "1-3", "3-1", "1", "3-9", "3-1-1-5" };
+  std::array<int, 10> ids{};
+  ASSERT_EQ(LUMICE_GroupEquivalentRaypathTexts(&crystal, texts, 10, ids.data()), LUMICE_OK);
+  EXPECT_EQ(ids, (std::array<int, 10>{ 0, -1, 0, 3, 4, 5, 6, -1, -1, -1 }));
+  ids.fill(12345);
+  EXPECT_EQ(LUMICE_GroupEquivalentRaypathTexts(nullptr, texts, 10, ids.data()), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_GroupEquivalentRaypathTexts(&crystal, nullptr, 10, ids.data()), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_GroupEquivalentRaypathTexts(&crystal, texts, 10, nullptr), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_GroupEquivalentRaypathTexts(&crystal, texts, -1, ids.data()), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_GroupEquivalentRaypathTexts(&crystal, texts, 0, ids.data()), LUMICE_OK);
+  crystal.type = -1;
+  EXPECT_EQ(LUMICE_GroupEquivalentRaypathTexts(&crystal, texts, 10, ids.data()), LUMICE_ERR_INVALID_VALUE);
+  crystal = MakePyramidParam(1.0f, 0.3f, 0.3f, std::numeric_limits<float>::infinity());
+  EXPECT_EQ(LUMICE_GroupEquivalentRaypathTexts(&crystal, texts, 10, ids.data()), LUMICE_ERR_INVALID_CONFIG);
+  EXPECT_TRUE(std::all_of(ids.begin(), ids.end(), [](int id) { return id == 12345; }));
+}
+
 TEST(CrystalMeshApi, PrismVerticesAndEdges) {
   LUMICE_CrystalMesh mesh{};
   const LUMICE_CrystalParam param = MakePrismParam(1.0f);

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -24,6 +26,182 @@
 #include "util/logger.hpp"
 
 extern std::string config_file_name;
+
+namespace {
+
+bool HasOperatorPath(const std::vector<std::vector<lumice::IdType>>& paths, const std::vector<lumice::IdType>& path) {
+  return std::find(paths.begin(), paths.end(), path) != paths.end();
+}
+
+// Independent oracle: reflect each Cartesian basis vector directly through
+// unit planes in traversal order, rather than multiplying Householder matrices.
+std::array<double, 9> DirectOperatorImage(const lumice::CrystalGeom& geometry,
+                                          const std::vector<lumice::IdType>& path) {
+  std::array<double, 9> images{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+  for (size_t hit = 1; hit + 1 < path.size(); ++hit) {
+    int slot = 0;
+    while (slot < geometry.face_cnt && geometry.face_number[slot] != path[hit]) {
+      ++slot;
+    }
+    if (slot == geometry.face_cnt) {
+      ADD_FAILURE() << "missing normal";
+      return {};
+    }
+    const float* n = geometry.face_normal + 3 * slot;
+    const double norm = std::sqrt(double(n[0]) * n[0] + double(n[1]) * n[1] + double(n[2]) * n[2]);
+    for (int basis = 0; basis < 3; ++basis) {
+      double* v = images.data() + 3 * basis;
+      const double dot = (v[0] * n[0] + v[1] * n[1] + v[2] * n[2]) / norm;
+      for (int j = 0; j < 3; ++j) {
+        v[j] -= 2 * dot * n[j] / norm;
+      }
+    }
+  }
+  return images;
+}
+
+lumice::OperatorEquivalentRaypaths ExpandOperatorTest(const lumice::Crystal& crystal,
+                                                      const std::vector<lumice::IdType>& path, unsigned int flags = 3u,
+                                                      uint8_t symmetry = 0) {
+  return lumice::ExpandOperatorEquivalentRaypaths(crystal.CfGeom(), path, flags, symmetry, lumice::AxisDistribution{},
+                                                  crystal.GeomSymmetry());
+}
+
+}  // namespace
+
+TEST(OperatorEquivalentRaypaths, CommutingUsesActualNormalsAndRejectsAdjacentDuplicates) {
+  const auto prism = lumice::Crystal::CreatePrism(1.0f);
+  for (const auto& pair : std::vector<std::pair<std::vector<lumice::IdType>, std::vector<lumice::IdType>>>{
+           { { 3, 1, 4, 5 }, { 3, 4, 1, 5 } }, { { 3, 4, 7, 5 }, { 3, 7, 4, 5 } } }) {
+    const auto result = ExpandOperatorTest(prism, pair.first, lumice::kRaypathExpandCommuting);
+    EXPECT_TRUE(result.valid);
+    EXPECT_EQ(result.commuting.front(), pair.first);
+    EXPECT_TRUE(HasOperatorPath(result.commuting, pair.second));
+    EXPECT_TRUE(result.parallel_sub.empty());
+  }
+  const auto pyramid = lumice::Crystal::CreatePyramid(28.0f, 40.0f, 0.3f, 1.0f, 0.3f);
+  EXPECT_FALSE(HasOperatorPath(ExpandOperatorTest(pyramid, { 3, 13, 14, 5 }, 1u).commuting, { 3, 14, 13, 5 }));
+  EXPECT_FALSE(HasOperatorPath(ExpandOperatorTest(pyramid, { 3, 1, 13, 5 }, 1u).commuting, { 3, 13, 1, 5 }));
+  const auto perpendicular = lumice::Crystal::CreatePyramid(45.0f, 45.0f, 0.3f, 1.0f, 0.3f);
+  EXPECT_TRUE(HasOperatorPath(ExpandOperatorTest(perpendicular, { 3, 13, 23, 5 }, 1u).commuting, { 3, 23, 13, 5 }));
+  for (const auto& path : std::vector<std::vector<lumice::IdType>>{ { 3, 1, 1, 5 }, { 3, 3 }, { 1 }, { 3, 13 } }) {
+    EXPECT_FALSE(ExpandOperatorTest(prism, path).valid);
+  }
+}
+
+TEST(OperatorEquivalentRaypaths, ParallelSubstitutionsComposeAndUseFilterLabelCoverage) {
+  const auto prism = lumice::Crystal::CreatePrism(1.0f);
+  const auto off = ExpandOperatorTest(prism, { 3, 1, 5 }, 2u);
+  EXPECT_EQ(off.commuting, (std::vector<std::vector<lumice::IdType>>{ { 3, 1, 5 } }));
+  EXPECT_TRUE(HasOperatorPath(off.parallel_sub, { 3, 2, 5 }));
+  EXPECT_EQ(off.covered_by_pbd, (std::vector<bool>{ true, false }));
+  EXPECT_EQ(ExpandOperatorTest(prism, { 3, 1, 5 }, 2u, lumice::sym::kSymB).covered_by_pbd,
+            (std::vector<bool>{ true, true }));
+  const auto pyramid = lumice::Crystal::CreatePyramid(28.0f, 28.0f, 0.3f, 1.0f, 0.3f);
+  const auto cone = ExpandOperatorTest(pyramid, { 13, 1, 3 }, 2u, lumice::sym::kSymB);
+  EXPECT_TRUE(HasOperatorPath(cone.parallel_sub, { 13, 2, 3 }));
+  EXPECT_EQ(cone.covered_by_pbd, (std::vector<bool>{ true, false }));
+  EXPECT_TRUE(HasOperatorPath(ExpandOperatorTest(pyramid, { 3, 13, 5 }, 2u).parallel_sub, { 3, 26, 5 }));
+  EXPECT_TRUE(HasOperatorPath(ExpandOperatorTest(prism, { 3, 1, 4, 5 }).parallel_sub, { 3, 4, 2, 5 }));
+  EXPECT_FALSE(HasOperatorPath(ExpandOperatorTest(prism, { 3, 1, 4, 5 }, 2u).parallel_sub, { 3, 4, 2, 5 }));
+  // A substituted valid member may require a commuting intermediate with a
+  // duplicate hit. Enumerating only convex-valid swap intermediates loses it.
+  EXPECT_TRUE(HasOperatorPath(ExpandOperatorTest(prism, { 3, 1, 4, 1, 5 }).parallel_sub, { 3, 1, 2, 4, 5 }));
+}
+
+TEST(OperatorEquivalentRaypaths, EveryOutputPreservesTheDirectionalOperatorAndTotalCap) {
+  for (float wedge : { 28.0f, 45.0f, 89.9f }) {
+    const auto crystal = lumice::Crystal::CreatePyramid(wedge, wedge, 0.3f, 1.0f, 0.3f);
+    for (const auto& original :
+         std::vector<std::vector<lumice::IdType>>{ { 3, 1, 4, 2, 7, 5 }, { 3, 13, 23, 5 }, { 13, 1, 3 } }) {
+      const auto reference = DirectOperatorImage(crystal.CfGeom(), original);
+      const auto result = ExpandOperatorTest(crystal, original);
+      std::set<std::vector<lumice::IdType>> distinct;
+      for (const auto* category : { &result.commuting, &result.parallel_sub }) {
+        for (const auto& path : *category) {
+          EXPECT_EQ(path.front(), original.front());
+          EXPECT_EQ(path.back(), original.back());
+          EXPECT_EQ(path.size(), original.size());
+          EXPECT_EQ(std::adjacent_find(path.begin(), path.end()), path.end());
+          EXPECT_TRUE(distinct.insert(path).second);
+          const auto image = DirectOperatorImage(crystal.CfGeom(), path);
+          for (size_t i = 0; i < image.size(); ++i) {
+            EXPECT_NEAR(image[i], reference[i], 1e-5);
+          }
+        }
+      }
+      EXPECT_EQ(result.covered_by_pbd.size(), distinct.size());
+    }
+  }
+  const auto prism = lumice::Crystal::CreatePrism(1.0f);
+  const auto capped = ExpandOperatorTest(prism, { 3, 1, 4, 2, 7, 1, 4, 2, 7, 1, 4, 2, 7, 5 });
+  EXPECT_EQ(capped.commuting.size() + capped.parallel_sub.size(), lumice::kMaxEquivalentRaypaths);
+  EXPECT_TRUE(capped.overflow);
+  // At maximum input length, equal-operator occurrences must not cause an
+  // exponential number of indistinguishable substitution assignments.
+  std::vector<lumice::IdType> long_path{ 3 };
+  while (long_path.size() < lumice::kMaxHits - 1) {
+    long_path.push_back(long_path.size() % 2 == 0 ? 2 : 1);
+  }
+  long_path.push_back(5);
+  const auto long_result = ExpandOperatorTest(prism, long_path, 2u);
+  EXPECT_EQ(long_result.commuting.size() + long_result.parallel_sub.size(), 2u);
+  EXPECT_FALSE(long_result.overflow);
+}
+
+TEST(OperatorEquivalentRaypaths, MaximumLengthCommutingDeadPrefixes) {
+  const auto prism = lumice::Crystal::CreatePrism(1.0f);
+  std::vector<lumice::IdType> path{ 3 };
+  for (int i = 0; i < 31; ++i) {
+    path.push_back(1);
+    path.push_back(i % 2 == 0 ? 4 : 5);
+  }
+  path.push_back(6);
+  EXPECT_EQ(path.size(), lumice::kMaxHits);
+  for (unsigned int flags : { 1u, 3u }) {
+    const auto result = ExpandOperatorTest(prism, path, flags);
+    EXPECT_TRUE(result.valid);
+    // The 31 basal hits occupy all but one of the 32 gaps around the fixed
+    // alternating prism subsequence. There are only 32 valid commuting words.
+    EXPECT_EQ(result.commuting.size(), 32u);
+    EXPECT_EQ(result.commuting.front(), path);
+    EXPECT_EQ(result.overflow, flags == 3u);
+    EXPECT_EQ(result.parallel_sub.size(), flags == 3u ? 32u : 0u);
+  }
+}
+
+TEST(OperatorEquivalentRaypaths, ComplementaryPyramidWedgesCommuteAfterFloatNormalRounding) {
+  for (int upper = 1; upper < 90; ++upper) {
+    SCOPED_TRACE(upper);
+    const auto crystal = lumice::Crystal::CreatePyramid(float(upper), float(90 - upper), 0.3f, 1.0f, 0.3f);
+    const std::vector<lumice::IdType> original{ 3, 13, 23, 5 }, swapped{ 3, 23, 13, 5 };
+    const auto result = ExpandOperatorTest(crystal, original, 1u);
+    EXPECT_TRUE(HasOperatorPath(result.commuting, swapped));
+    const auto reference = DirectOperatorImage(crystal.CfGeom(), original);
+    const auto image = DirectOperatorImage(crystal.CfGeom(), swapped);
+    for (size_t i = 0; i < image.size(); ++i) {
+      EXPECT_NEAR(image[i], reference[i], 1e-5);
+    }
+  }
+  const auto nonperpendicular = lumice::Crystal::CreatePyramid(28.0f, 62.01f, 0.3f, 1.0f, 0.3f);
+  EXPECT_FALSE(HasOperatorPath(ExpandOperatorTest(nonperpendicular, { 3, 13, 23, 5 }, 1u).commuting, { 3, 23, 13, 5 }));
+}
+
+TEST(OperatorEquivalentRaypaths, GroupingUsesFullSameLengthFoldButNeverReversalOrLengthClosure) {
+  const auto geometry = lumice::Crystal::CreatePrism(1.0f).CfGeom();
+  const auto groups = lumice::GroupOperatorEquivalentRaypaths(geometry, { { 3, 1, 4, 5 },
+                                                                          { 3, 4, 2, 5 },
+                                                                          { 3, 5 },
+                                                                          { 3, 1, 2, 5 },
+                                                                          { 1, 3 },
+                                                                          { 3, 1 },
+                                                                          { 1, 3, 4, 3, 2 },
+                                                                          { 1, 4, 3, 4, 2 },
+                                                                          {},
+                                                                          { 3, 1, 1, 5 } });
+  EXPECT_EQ(groups, (std::vector<int>{ 0, 0, 2, 3, 4, 5, 6, 6, -1, -1 }));
+}
+
 using namespace lumice;
 
 namespace {

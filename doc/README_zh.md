@@ -58,6 +58,7 @@ GUI 使用、状态归属、生命周期、布局历史与视觉语言：
 - [光路与光线段架构](raypath/raypath-rayseg-architecture.md)
 - [过滤器架构](raypath/filter-architecture_zh.md)（[English](raypath/filter-architecture.md)）
 - [光路对称](raypath/raypath-symmetry.zh.md)（[English](raypath/raypath-symmetry.md)）
+- [算子等价光路：O(3) 理论与扩展](raypath/equivalent-raypaths.md)（英文）
 - [晶体元素代数](raypath/raypath-elements.zh.md)（[English](raypath/raypath-elements.md)）
 - [光路分析历史](raypath/raypath-analysis.md)（不是现役 API 合同）
 

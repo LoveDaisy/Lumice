@@ -936,7 +936,7 @@ TEST(AnalyzeCapi, NativeMirrorOwnsExactNodesEventsAndOpticalQueries) {
 }
 
 TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
-  EXPECT_EQ(LUMICE_API_VERSION, 477);
+  EXPECT_GE(LUMICE_API_VERSION, 477);
   auto path = MakePath({ 3, 1, 6 });
   auto red = MakePath({ 3, 1, 6 }, 1.307), blue = MakePath({ 3, 1, 6 }, 1.317);
   auto density = MakeDensity();

@@ -233,6 +233,38 @@ struct CrystalGeom {
   float face_vtx[kCrystalGeomMaxFaces * kCrystalGeomMaxVtxPerFace * 3]{};
 };
 
+constexpr unsigned int kRaypathExpandCommuting = 1u;
+constexpr unsigned int kRaypathExpandParallelSub = 2u;
+constexpr size_t kMaxEquivalentRaypaths = 64;
+
+struct OperatorEquivalentRaypaths {
+  bool valid = false;
+  std::vector<std::vector<IdType>> commuting;
+  std::vector<std::vector<IdType>> parallel_sub;
+  // Flattened in commuting, then parallel_sub order; includes the original.
+  std::vector<bool> covered_by_pbd;
+  bool overflow = false;
+};
+
+// Geometry normals, including parametric slots with no area, are the authority.
+// This is directional operator equivalence, not geometric/optical feasibility.
+// L1-a uses commuting adjacent generators; L1-b substitutes parallel planes.
+// Invalid input returns valid=false with empty arrays. Endpoints never change.
+OperatorEquivalentRaypaths ExpandOperatorEquivalentRaypaths(const CrystalGeom& geometry,
+                                                            const std::vector<IdType>& path, unsigned int flags,
+                                                            uint8_t filter_symmetry, const AxisDistribution& axis,
+                                                            const GeometricSymmetry& shape);
+
+// Invalid rows receive -1. Other rows name the earliest matching representative,
+// comparing row-major O(3) products pairwise at 1e-5, never quantized hash keys.
+std::vector<int> GroupOperatorEquivalentRaypaths(const CrystalGeom& geometry,
+                                                 const std::vector<std::vector<IdType>>& paths);
+
+// Offsets/heights do not affect normals. These obtain the family's parametric
+// normal slots from the production geometry with a nondegenerate reference body.
+CrystalGeom OperatorRaypathGeometry(const PrismCrystalParam& param);
+CrystalGeom OperatorRaypathGeometry(const PyramidCrystalParam& param);
+
 enum class CrystalType {
   kUnknown,
   kPrism,

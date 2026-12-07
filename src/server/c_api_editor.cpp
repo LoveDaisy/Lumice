@@ -3,7 +3,9 @@
 // needs the crystal sampler, lives in c_api_crystal_mesh.cpp. Registered at the scene layer.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <utility>
@@ -374,6 +376,162 @@ LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalParam* crystal
     return LUMICE_ERR_NULL_ARG;
   }
   return FindSkyMembers(crystal, member_faces, face_count, member_count, out_mirror_source, out_mirror_matrices);
+}
+
+namespace {
+
+static_assert(LUMICE_RAYPATH_EXPAND_COMMUTING == ns::kRaypathExpandCommuting &&
+                  LUMICE_RAYPATH_EXPAND_PARALLEL_SUB == ns::kRaypathExpandParallelSub &&
+                  LUMICE_MAX_EQUIVALENT_RAYPATHS == ns::kMaxEquivalentRaypaths,
+              "operator expansion constants must match core");
+
+LUMICE_ErrorCode OperatorCrystalConfig(const LUMICE_CrystalParam& crystal, ns::CrystalConfig* out) {
+  if (crystal.type != 0 && crystal.type != 1) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto valid_dist = [](const LUMICE_Distribution& d) {
+    ns::DistributionType type{};
+    return WireDistType(d.type, &type) && std::isfinite(d.center) && std::isfinite(d.spread) && d.spread >= 0;
+  };
+  if (!valid_dist(crystal.zenith) || !valid_dist(crystal.azimuth) || !valid_dist(crystal.roll) ||
+      (crystal.type == 0 && !valid_dist(crystal.height)) ||
+      (crystal.type == 1 &&
+       (!valid_dist(crystal.prism_h) || !valid_dist(crystal.upper_h) || !valid_dist(crystal.lower_h) ||
+        !std::isfinite(crystal.upper_wedge_angle) || !std::isfinite(crystal.lower_wedge_angle) ||
+        crystal.upper_wedge_angle < 0 || crystal.upper_wedge_angle > 90 || crystal.lower_wedge_angle < 0 ||
+        crystal.lower_wedge_angle > 90))) {
+    return LUMICE_ERR_INVALID_CONFIG;
+  }
+  for (const auto& d : crystal.face_distance) {
+    if (!valid_dist(d)) {
+      return LUMICE_ERR_INVALID_CONFIG;
+    }
+  }
+  try {
+    *out = CrystalToJson(crystal, 0).get<ns::CrystalConfig>();
+  } catch (...) {
+    return LUMICE_ERR_INVALID_CONFIG;
+  }
+  return LUMICE_OK;
+}
+
+// Deliberately narrower than filter syntax: no wildcard or alternative denotes
+// a literal word. Bound accumulation before it can overflow, even on long tokens.
+bool OperatorLiteralPath(const char* text, ns::CrystalKind kind, std::vector<ns::IdType>* out) {
+  out->clear();
+  if (!text) {
+    return false;
+  }
+  while (*text) {
+    if (*text < '0' || *text > '9' || out->size() == ns::kMaxHits) {
+      return false;
+    }
+    int face = 0;
+    while (*text >= '0' && *text <= '9') {
+      face = 10 * face + (*text++ - '0');
+      if (face > 28) {
+        return false;
+      }
+    }
+    if (!ns::IsLegalFace(kind, face) || (!out->empty() && out->back() == face)) {
+      return false;
+    }
+    out->push_back(static_cast<ns::IdType>(face));
+    if (*text == '\0') {
+      break;
+    }
+    if (*text++ != '-' || *text == '\0') {
+      return false;
+    }
+  }
+  return out->size() >= 2;
+}
+
+std::vector<std::string> OperatorPathTexts(const std::vector<std::vector<ns::IdType>>& paths) {
+  std::vector<std::string> result;
+  for (const auto& path : paths) {
+    std::string text;
+    for (auto face : path) {
+      if (!text.empty()) {
+        text += '-';
+      }
+      text += std::to_string(face);
+    }
+    result.push_back(std::move(text));
+  }
+  return result;
+}
+
+}  // namespace
+
+LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalParam* crystal, const char* text,
+                                                    unsigned int flags, int filter_symmetry, char* out_json,
+                                                    size_t json_buf_size, size_t* out_required_size) {
+  if (!crystal || !text || !out_required_size) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if ((!out_json && json_buf_size != 0) ||
+      (flags & ~(LUMICE_RAYPATH_EXPAND_COMMUTING | LUMICE_RAYPATH_EXPAND_PARALLEL_SUB)) != 0 ||
+      (filter_symmetry & ~(ns::sym::kSymP | ns::sym::kSymB | ns::sym::kSymD)) != 0) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  ns::CrystalConfig config;
+  if (const auto error = OperatorCrystalConfig(*crystal, &config); error != LUMICE_OK) {
+    return error;
+  }
+  std::vector<ns::IdType> path;
+  if (!OperatorLiteralPath(text, crystal->type == 0 ? ns::CrystalKind::kPrism : ns::CrystalKind::kPyramid, &path)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const auto result = std::visit(
+      [&](const auto& param) {
+        return ns::ExpandOperatorEquivalentRaypaths(ns::OperatorRaypathGeometry(param), path, flags,
+                                                    static_cast<uint8_t>(filter_symmetry), config.axis_,
+                                                    ns::DeriveGeometricSymmetry(param));
+      },
+      config.param_);
+  if (!result.valid) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  const nlohmann::ordered_json json{ { "commuting", OperatorPathTexts(result.commuting) },
+                                     { "parallel_sub", OperatorPathTexts(result.parallel_sub) },
+                                     { "covered_by_pbd", result.covered_by_pbd },
+                                     { "overflow", result.overflow } };
+  const std::string encoded = json.dump();
+  *out_required_size = encoded.size() + 1;
+  if (!out_json) {
+    return LUMICE_OK;
+  }
+  if (json_buf_size < *out_required_size) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  std::memcpy(out_json, encoded.c_str(), *out_required_size);
+  return LUMICE_OK;
+}
+
+LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(const LUMICE_CrystalParam* crystal, const char* const* texts,
+                                                    int count, int* out_group_ids) {
+  if (!crystal || !texts || !out_group_ids) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (count < 0) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  ns::CrystalConfig config;
+  if (const auto error = OperatorCrystalConfig(*crystal, &config); error != LUMICE_OK) {
+    return error;
+  }
+  std::vector<std::vector<ns::IdType>> paths(static_cast<size_t>(count));
+  const auto kind = crystal->type == 0 ? ns::CrystalKind::kPrism : ns::CrystalKind::kPyramid;
+  for (int i = 0; i < count; ++i) {
+    if (!OperatorLiteralPath(texts[i], kind, &paths[i])) {
+      paths[i].clear();
+    }
+  }
+  const auto geometry = std::visit([](const auto& param) { return ns::OperatorRaypathGeometry(param); }, config.param_);
+  const auto groups = ns::GroupOperatorEquivalentRaypaths(geometry, paths);
+  std::copy(groups.begin(), groups.end(), out_group_ids);
+  return LUMICE_OK;
 }
 
 // =============== Raypath Validation ===============
