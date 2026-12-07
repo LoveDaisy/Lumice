@@ -95,6 +95,7 @@ void Header(const InspectorFrame& frame, InspectorEdits& edits) {
   }
   ImGui::SameLine();
   comp::Command query{ "retry", frame.busy ? "Stop" : "Retry" };
+  query.notice = frame.busy ? "Stop current path calculation." : "Retry path calculation.";
   query.tone = frame.busy ? comp::CommandLayout::Tone::kStop : comp::CommandLayout::Tone::kDefault;
   if (comp::DrawCommands("query", { &query, 1 }, { true, ToolbarGroupButtonWidth({ "Stop", "Retry" }) })) {
     edits.push_back(ModeEdit(frame.busy ? InspectorEdit::Kind::kCancel : InspectorEdit::Kind::kRetry, 0));
@@ -103,6 +104,7 @@ void Header(const InspectorFrame& frame, InspectorEdits& edits) {
   const auto cursor = ImGui::GetCursorScreenPos();
   ImGui::SetCursorScreenPos(Plus(cursor, ImVec2(std::max(0.0f, ImGui::GetContentRegionAvail().x - UiPx(20)), 0)));
   DrawInfoToggle(frame, edits, "info");
+  comp::ItemTooltip(frame.display.info ? "Hide Text Information" : "Show Text Information");
 }
 // Preserve useful proportions when a window is smaller than both requested minima.
 float Minimum(float extent, float first, float second) {
@@ -133,6 +135,7 @@ void Layout(const InspectorFrame& frame, AnalyzeRuntime& runtime, InspectorEdits
                                               ImGui::GetColorU32(ImGuiCol_WindowBg));
     ImGui::SetCursorScreenPos(Plus(strip, ImVec2(0, std::max(0.0f, (height - ImGui::GetFrameHeight()) / 2))));
     DrawInfoToggle(frame, edits, "info_restore");
+    comp::ItemTooltip("Show Text Information");
   }
   const float usable_height = std::max(1.0f, height - divider);
   const float profile_min = InspectorProfileMinHeight() + 2 * ImGui::GetStyle().WindowPadding.y;

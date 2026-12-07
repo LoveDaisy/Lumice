@@ -593,6 +593,21 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       } cleanup;
       auto& runtime = *g_inspector.runtime;
       IM_CHECK(WaitInspector(ctx));
+      const auto help_fits = [&](const char* ref, const char* expected) {
+        const auto item = ctx->ItemInfo(ref);
+        if (!item.Window || !item.Window->InnerClipRect.Contains(item.RectFull)) {
+          return false;
+        }
+        ctx->MouseMoveToPos(item.RectFull.GetCenter());
+        ctx->Yield(3);
+        const auto* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+        return tooltip && tooltip->Active && tooltip->Size.x <= gui::UiPx(400) + 2 * tooltip->WindowPadding.x + 1 &&
+               DrawnAscii(*tooltip->DrawList, tooltip->InnerRect).find(expected) != std::string::npos;
+      };
+      IM_CHECK(help_fits("**/" ICON_FA_CIRCLE_INFO "##profile_gestures", "Clickordragontheplottoscrub"));
+      ctx->ItemClick("**/bottom_view/sky/###command");
+      IM_CHECK(help_fits("**/" ICON_FA_CIRCLE_INFO "##sky_map_gestures", "clickanarcorskypointtomovethecursor"));
+      IM_CHECK(help_fits("info/toggle/###command", "HideTextInformation"));
       auto input = fixture::InspectorPrism();
       input.faces = { 3, 1, 5 };
       input.law.roll = { 1, 0, 360 };

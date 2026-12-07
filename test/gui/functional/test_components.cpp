@@ -367,11 +367,20 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(g.find_next, 1);
       IM_CHECK_EQ(g.search_edits, edits);
+      IM_CHECK_EQ(ImGui::GetActiveID(), id);
       g.search_width = 500;
       ctx->Yield(2);
       IM_CHECK_EQ(ctx->ItemInfo("search/###search").ID, id);
       IM_CHECK_STR_EQ(g.search, "1-3-4");
       IM_CHECK_EQ(g.find_next, 1);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(g.search, "");
+      ctx->KeyCharsReplace("clear me");
+      ctx->Yield(2);
+      ctx->ItemClick("search/###clear");
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(g.search, "");
     };
   }
   {

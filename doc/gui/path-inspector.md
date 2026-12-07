@@ -148,8 +148,10 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   zooms the camera stand-off with the wheel, and restores yaw/pitch/zoom defaults
   on double-click. These inputs do not change the exact physical pose or cursor.
 - **1D Contribution Curve** uses one unnormalized **log10 left axis in every mode**,
-  with **Total** and individually toggled components. Fit shows the upper **6 decades**;
-  Full shows **15 decades**. Natural-log density converts directly to log10 without
+  with **Total** and individually toggled components. Axes adapt to visible factors:
+  Fit uses a peak-anchored **3–10 decade** span; Full uses **3–16 decades**.
+  Geometric and product poles reach the upper edge with explicit divergence labels,
+  rather than disappearing as gaps; unavailable samples still break ink. Natural-log density converts directly to log10 without
   exponentiating deep tails. Family1D uses `1/sigma1` and optionally includes rho
   in its Total; full SO(3) SkyFiber uses `1/J`. Caustic geometry is the positive
   fold concentration, using `abs(beta)`, not signed beta as a log factor; signed
@@ -171,7 +173,10 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   node scrubs. **Back to Arc** restores the last arc node of this path/skeleton and
   active member, falling back to an available arc when there is no retained node.
   A 3D Random path has no Back action and works as standalone sky-point Fiber.
-  Native Euler/SO(3) arclength is not sky arclength.
+  Native Euler/SO(3) arclength is not sky arclength. Closed loops center their
+  periodic seam for display while picks retain original native-node identity;
+  periodic endpoint copies stay connected. u-Sphere reset centers the path-relative
+  frame, including polar targets, independently of the sky camera.
   Exact events remain marked. Hover shows a dashed preview and exact nearest-node
   factors without editing selection; click/drag locks the nearest native node and
   updates the shared sky cursor and 3D ray. There is no separate cursor slider.
@@ -245,6 +250,14 @@ only and are unavailable for incomplete integrals. A replacement Fiber removes
 prior Fiber curves and their retained sources instead
 of accumulating hidden branches indefinitely.
 
+Header InfoIcons teach profile scrubbing/legend toggles, the u-Sphere visual
+legend and orbit/zoom/reset/node gestures, and Sky Map orbit/zoom/cursor picks.
+Short action hints cover profile context/range/overlays, view modes, Retry/Stop
+and Text Information show/hide. Neutral whole-fiber/single-pose labels keep
+provenance readable; full technical coverage and numerical evidence stay in
+Diagnostics. Selecting an arc or fiber node reveals its crystal/ray; pending
+node details are labeled as loading rather than displaying stale optics.
+
 ## Layout and display lifetimes
 
 **TIR Markers** is a display-only preference, off by default and shared by the
@@ -256,7 +269,7 @@ TIR markers can request spectral enrichment; hiding markers clears transient eve
 highlighting, not the selected node or the spectral data already obtained.
 
 One unified, draggable layout replaces the old layout modes and tabs. A slim
-header holds the literal path/decomposition, one persistent query button (theme-accent
+header holds the literal path/decomposition, one persistent query button (destructive-tone
 Stop while busy, Retry otherwise), and a right-aligned information-sidebar chevron.
 The reference manifold follows the axis-law recommendation automatically; the manual
 Follow/Plate/Column/Parry/Lowitz/Random selector and its GUI edit emitters are retired.
