@@ -128,3 +128,7 @@ The regular unit-distance hexagon has `S = 3 sqrt(3)/8` in the engine's length
 convention. Whole-fiber reopening, multiple lobes, TIR/clip maxima, and exact-pole
 bounds need their own physical checks; smooth representative motion is not a
 substitute for any of them.
+
+Related: the Analyze v2 object chain, image-dimension taxonomy, and numerical contracts around
+this document are consolidated in
+[Analyze v2: mathematical theory and architecture](analyze-v2-theory-and-architecture.md).

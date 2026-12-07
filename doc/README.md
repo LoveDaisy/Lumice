@@ -50,6 +50,8 @@ GUI usage, state ownership, lifecycle, layout history, and visual language:
 
 Retained MC path discovery, literal-path Analyze v2, filtering and symmetry:
 
+- [Analyze v2 theory and architecture](analytic/analyze-v2-theory-and-architecture.md)
+- [Rank-one collapsed curves and their fibers](analytic/collapsed-fibration.md)
 - [Analyze interaction contract](gui/analyze-interaction-contract.md)
 - [Path Inspector](gui/path-inspector.md)
 - [Two-dimensional non-caustic bright ribbons](analytic/non-caustic-bright-ribbons.md)

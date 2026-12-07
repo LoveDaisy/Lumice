@@ -169,3 +169,7 @@ query; it does not supply the missing restricted-`Q²` inverse. Implementing a
 fourth descriptor class, beginning with TIR edges or global ridge discovery,
 is deferred to a dedicated initiative. No new curve kind or API is introduced
 by this reference.
+
+Related: the Analyze v2 object chain, image-dimension taxonomy, and numerical contracts around
+this document are consolidated in
+[Analyze v2: mathematical theory and architecture](analyze-v2-theory-and-architecture.md).

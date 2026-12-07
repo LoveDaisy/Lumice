@@ -50,6 +50,8 @@ GUI 使用、状态归属、生命周期、布局历史与视觉语言：
 
 保留的 MC 光路发现、字面光路 Analyze v2、过滤与对称：
 
+- [Analyze v2 理论与架构](analytic/analyze-v2-theory-and-architecture.md)（英文）
+- [秩一塌缩曲线及其纤维](analytic/collapsed-fibration.md)（英文）
 - [Analyze 交互合同](gui/analyze-interaction-contract.md)
 - [Path Inspector](gui/path-inspector.md)
 - [二维非焦散亮带](analytic/non-caustic-bright-ribbons.md)（英文）
