@@ -32,9 +32,13 @@ P  ->  (M, n_a, n~_b)  ->  Phi_P : U_P ⊂ S²_u -> S²  --R ∈ Q-->  F_P : Q -
   `DeviationField`), `EvaluateAreaU` (finite-crystal projected entry area `A_P` via `Corridor`),
   `Boundary()` (the optical domain `∂U_P` via `BoundaryWalker`), and `Kinks()` (internal-TIR kink
   curves `C_k = {d_k(u) = 0} ∩ closure(U_P)` via `WeightKinks`). `RecoverRepresentativePath`
-  restores 3D in-crystal contact points from the same corridor.
+  restores 3D in-crystal contact points from the same corridor. `u` is the body-frame *source*
+  direction, pointing toward the sun: the incident propagation is `−u` (`path_intrinsic.hpp`).
 - `F_P : Q -> S²_sky`: the pose-to-sky map on a pose domain `Q ⊂ SO(3)`, always expressed in the
-  production Euler chart (§3.1). `PoseManifold` declares `Q` axis-by-axis; `TracePathChain`
+  production Euler chart (§3.1). Sky directions are the antipodes of propagation directions —
+  `sky = −outgoing` (`ImageAltAzDeg`, `euler_pose.hpp`) — and throughout this document `s_sun` is
+  the unit vector pointing toward the sun, so the incident propagation is `−s_sun`
+  (`caustic_continuation.hpp`). `PoseManifold` declares `Q` axis-by-axis; `TracePathChain`
   (`src/analytic/path_chain.hpp`, driven through `Jet`/`Jet2` automatic differentiation,
   `src/analytic/jet.hpp`, `src/analytic/jet2.hpp`) evaluates the chain and its derivatives.
 - `mu_sky`: the weighted sky measure — the pushforward of the pose distribution against the
@@ -165,8 +169,9 @@ distinct mechanisms — global and restricted-family — and `IsRankZeroPath` se
 
 **Global rank-0 words.** `IsRankZeroPath` (`src/analytic/path_rank.hpp`) tests the geometry on
 *all of `SO(3)`*, not on sampled poses: the fold matrix `M = I` within tolerance and
-`n_a ∥ −Mᵀ n_b` (zero wedge), so the outgoing direction equals the incident one at every valid
-pose and the whole contribution is a Dirac mass at the sun image. `TraceCausticLocus` reports
+`n_a ∥ −Mᵀ n_b` (zero wedge), so the outgoing propagation equals the incident one at every valid
+pose and the whole contribution is a Dirac mass at the sun image — the sky point `s_sun`.
+`TraceCausticLocus` reports
 `generic_rank = 0` and returns the collapse as a `kCollapsed2D` curve with a `kPointImage`
 segment; `BandSum` marks the containing pixel `PixelStatus::kPointMass`. Verified anchors: the
 Column basal slab `1-2` and the parallel prism pair `3-6` (each collapsing to the sun image;
@@ -178,9 +183,11 @@ can still collapse to a single sky point once its pose family is fixed. The suff
 has two parts, and both are needed. (i) *Unfolded parallel slab*: `n_a ∥ −Mᵀ n_b` —
 `fold_dot = −1`, `wedge_angle = 0`, the `PathDecomposition::slab` degeneracy. The exit face then
 unfolds onto a plane parallel to the entry one, and a refraction out through the antiparallel
-face exactly inverts the entry refraction, so the outgoing direction reduces to the conjugated
-fold action `F(R) = (R M Rᵀ)·s_sun` (with `s_sun` the sun's propagation direction). (ii) *Fold
-commutation*: `M` commutes with every pose of the restricted family, so `R M Rᵀ = M` throughout
+face exactly inverts the entry refraction, so the outgoing propagation reduces to the folded
+incident one and the *sky direction* reduces to the conjugated fold action
+`F(R) = (R M Rᵀ)·s_sun` — with `s_sun` the toward-sun unit vector of §1.1, the outgoing
+propagation is `−F(R)`. (ii) *Fold commutation*: `M` commutes with every pose of the restricted
+family, so `R M Rᵀ = M` throughout
 it and `F` is constant — a Dirac mass at the fixed sky point `M·s_sun`. Commutation alone is
 vacuous without the slab: a word with no internal reflections has `M = I`, which commutes with
 every rotation, yet its entry and exit refractions through nonparallel faces keep the image
@@ -189,7 +196,8 @@ class no criterion in terms of `M` alone exists — the full direction map `Phi_
 consulted. The canonical positive case is the 120° parhelion, Plate `1-4-5-2`: the basal
 entry/exit pair is a parallel slab (i), and the two internal side-face reflections compose to a
 120° turn about the c-axis — a rotation that commutes with the Plate azimuth spin (ii) — so the
-mass sits at the sun direction carried by that 120° c-axis turn: same altitude, 120° in azimuth.
+mass sits at the sky point `M·s_sun`: the sun direction carried by that 120° c-axis turn, same
+altitude, 120° in azimuth.
 The repository pins this family collapse twice: case C11 in
 `doc/cases/raypath-analysis-cases.md` (whole-family pose collapse to one sky point) and
 `doc/archive/raypath-cli-output.md` §3.10; the same class appears as constant-image Plate segments
