@@ -268,6 +268,24 @@ TEST(OperatorEquivalentApi, CoverageIsFilterPbdNotPointwiseOrPhysicalEquivalence
             (nlohmann::json{ true, false }));
 }
 
+TEST(OperatorEquivalentApi, MaximumLengthSizeQueryAndComplementaryWedges) {
+  const auto prism = MakePrismParam();
+  std::string text = "3";
+  for (int i = 0; i < 31; ++i) {
+    text += "-1-" + std::to_string(i % 2 == 0 ? 4 : 5);
+  }
+  text += "-6";
+  for (unsigned int flags : { 1u, 3u }) {
+    // The helper executes both the synchronous size query and the buffer call.
+    const auto json = ExpandOperatorJson(prism, text.c_str(), flags);
+    EXPECT_EQ(json["commuting"].size(), 32u);
+    EXPECT_EQ(json["parallel_sub"].size(), flags == 3u ? 32u : 0u);
+    EXPECT_EQ(json["overflow"], flags == 3u);
+  }
+  const auto pyramid = MakePyramidParam(1.0f, 0.3f, 0.3f, 28.0f, 62.0f);
+  EXPECT_EQ(ExpandOperatorJson(pyramid, "3-13-23-5", 1u)["commuting"], (nlohmann::json{ "3-13-23-5", "3-23-13-5" }));
+}
+
 TEST(OperatorEquivalentApi, GroupsValidRowsAndPreservesOutputsOnBatchError) {
   auto crystal = MakePrismParam();
   const char* texts[]{ "3-1-4-5", nullptr, "3-4-2-5", "3-5", "3-1-2-5", "1-3", "3-1", "1", "3-9", "3-1-1-5" };

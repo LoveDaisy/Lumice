@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <set>
@@ -1915,9 +1916,12 @@ using FoldMatrix = std::array<double, 9>;
 static_assert(kMaxHits <= 64, "commuting dependence masks must hold every internal hit");
 constexpr FoldMatrix kFoldIdentity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 constexpr double kOperatorTolerance = 1e-5;
-// The geometry stores float unit normals. Renormalize in double; this tighter
-// rewrite tolerance admits their rounding, not the grouping tolerance's band.
-constexpr double kRewriteTolerance = 1e-7;
+// Production planes and then their unit normals are rounded to float. After
+// double renormalization the directional error is O(float epsilon), not double
+// epsilon: H's outer product and both orders of a commutator amplify it further.
+// Sixteen float epsilons budget those stages conservatively; the independent
+// final-product gate below still rejects accumulated drift beyond 1e-5.
+constexpr double kRewriteTolerance = 16.0 * std::numeric_limits<float>::epsilon();
 
 FoldMatrix MultiplyFold(const FoldMatrix& a, const FoldMatrix& b) {
   FoldMatrix result{};
@@ -2037,14 +2041,25 @@ OperatorEquivalentRaypaths ExpandOperatorEquivalentRaypaths(const CrystalGeom& g
         }
       }
     }
+    std::vector<std::vector<size_t>> choices(internal_count);
+    for (size_t i = 0; i < internal_count; ++i) {
+      const auto* source = FindFaceFold(faces, path[i + 1]);
+      for (size_t slot = 0; slot < faces.size(); ++slot) {
+        if ((!substitute && faces[slot].face == source->face) ||
+            (substitute && SameFold(faces[slot].matrix, source->matrix, kRewriteTolerance))) {
+          choices[i].push_back(slot);
+        }
+      }
+    }
+    std::set<std::pair<uint64_t, IdType>> dead;
     std::vector<IdType> word{ path.front() };
-    const auto visit = [&](const auto& self, uint64_t used) -> void {
+    const auto visit = [&](const auto& self, uint64_t used) -> bool {
       if (result.overflow) {
-        return;
+        return true;
       }
       if (word.size() == path.size() - 1) {
         if (word.back() == path.back()) {
-          return;
+          return false;
         }
         word.push_back(path.back());
         FoldMatrix fold;
@@ -2057,27 +2072,53 @@ OperatorEquivalentRaypaths ExpandOperatorEquivalentRaypaths(const CrystalGeom& g
           }
         }
         word.pop_back();
-        return;
+        // Only adjacency/order infeasibility may be memoized. Matrix rounding
+        // and seen-membership depend on the prefix, not just (used,last-face).
+        return true;
       }
+      const auto state = std::make_pair(used, word.back());
+      if (dead.count(state)) {
+        return false;
+      }
+      std::vector<int> forced(faces.size(), 0);
+      const int remaining = static_cast<int>(path.size() - 1 - word.size());
+      for (size_t i = 0; i < internal_count; ++i) {
+        if (!(used & (uint64_t{ 1 } << i)) && choices[i].size() == 1) {
+          ++forced[choices[i].front()];
+        }
+      }
+      for (size_t slot = 0; slot < faces.size(); ++slot) {
+        // N other remaining hits give at most N+1 gaps for forced copies.
+        // Fixed boundary faces can close the first/last otherwise usable gap.
+        const int gaps =
+            remaining - forced[slot] + 1 - (word.back() == faces[slot].face) - (path.back() == faces[slot].face);
+        if (forced[slot] > gaps) {
+          dead.insert(state);
+          return false;
+        }
+      }
+      bool has_suffix = false;
       for (size_t i = 0; i < internal_count && !result.overflow; ++i) {
         const uint64_t bit = uint64_t{ 1 } << i;
         if ((used & bit) || (dependencies[i] & used) != dependencies[i]) {
           continue;
         }
-        const auto* source = FindFaceFold(faces, path[i + 1]);
-        for (const auto& candidate : faces) {
-          if (candidate.face == word.back() || (!substitute && candidate.face != source->face) ||
-              (substitute && !SameFold(candidate.matrix, source->matrix, kRewriteTolerance))) {
+        for (size_t slot : choices[i]) {
+          if (faces[slot].face == word.back()) {
             continue;
           }
-          word.push_back(candidate.face);
-          self(self, used | bit);
+          word.push_back(faces[slot].face);
+          has_suffix = self(self, used | bit) || has_suffix;
           word.pop_back();
           if (result.overflow) {
             break;
           }
         }
       }
+      if (!has_suffix) {
+        dead.insert(state);
+      }
+      return has_suffix;
     };
     visit(visit, 0);
   };

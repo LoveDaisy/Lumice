@@ -73,10 +73,17 @@ geometry has no cone normal, and a word naming it is invalid. This is not a
 random mesh preview, and it never infers normals from prism-only swap tables.
 
 The theory uses exact real equalities. The implementation is **not symbolic exact
-arithmetic**: a componentwise `1e-7` matrix comparison admits float-normal rounding
-when recognizing commuting/equal generators, and every emitted word is checked
-against the original product at `1e-5`. These are dimensionless, unit-normal-based
-bounds, not length/area thresholds. Grouping also compares product entries at
+arithmetic**: the componentwise local rewrite tolerance is `16*epsilon_float`
+(approximately `1.91e-6`), while every emitted word is checked against the original
+product at `1e-5`. Production plane coefficients and stored unit normals both
+undergo float rounding. Double renormalization cannot recover those bits: using
+`2*epsilon_float` as a conservative unit-normal error budget, the bound
+`||delta H||_2 <= 2||delta n||_2` and perturbing both product orders gives a
+first-order commutator budget of `16*epsilon_float`. This recognizes non-45-degree
+complementary wedges such as 28/62 without using angle-specific exceptions.
+The final same-product gate remains independent and rejects accumulated drift.
+These are dimensionless, unit-normal-based bounds, not length/area thresholds.
+Grouping also compares product entries at
 `1e-5`; it does not round products into hash cells. Thus grouping is the declared
 numerical approximation to this exact certificate, including its tolerance band.
 
@@ -116,6 +123,13 @@ linear extensions of the noncommutation dependence order. L1-b enumerates that
 same order with equal-operator label choices, allowing a final valid word even
 when a hypothetical swap/substitution intermediate has adjacent duplicates.
 It does not require physically realizable intermediate editing states.
+The result cap alone does not bound dead-prefix search. A suffix is rejected if
+its forced copies of any face exceed the gaps supplied by other remaining hits,
+accounting for the fixed previous and exit faces. Combinatorially dead
+`(used occurrences,last face)` states are memoized. Neither duplicate output
+membership nor a failed numerical product check is cached as suffix infeasibility:
+those depend on the full prefix. This pruning therefore does not truncate the
+commuting closure or change when the 65th distinct output triggers overflow.
 
 The original is always first in `commuting`, including with `flags=0` or only
 `PARALLEL_SUB`. Remaining L1-a words follow deterministic occurrence-order
