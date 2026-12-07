@@ -358,8 +358,9 @@ this:
 
 - **Log-domain worst-first refinement.** `RefinePoseCurve` (`src/analytic/curve_refinement.hpp`)
   is a priority-queue (`std::priority_queue`) post-pass over the four nonnegative physical channels
-  — `rho`, corridor area `A`, transmission `T`, and the geometry factor (pose density optionally in
-  the fourth) — with per-channel floors, an error tolerance in *decades* (default `0.025` above the
+  — corridor area `A`, transmission `T`, the geometry factor, and `rho` (the engine fills the
+  fourth channel from the optional `AxisPoseDensity` when one is supplied) — with per-channel
+  floors, an error tolerance in *decades* (default `0.025` above the
   per-channel peak-relative floor), hidden-pocket priority of at least one decade, and an adaptive
   node budget that resolved events do not consume. Non-fiber point-image edges are untouched.
 - **Geodesic fiber refinement.** `RefineFiberPoseCurve` (`curve_profile.hpp`) rebuilds sky-fiber
