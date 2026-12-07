@@ -209,7 +209,8 @@ void ResetTestState() {
 
   // UI view state: unlike a document command, a case boundary starts a fresh workspace choice.
   gui::g_state.workspace.mode = gui::GuiState::WorkspaceMode::kRender;
-  gui::ResetCrystalView();
+  gui::ResetCrystalViewToRepresentative();
+  gui::ResetAxisGizmoSnapshot();
   gui::InitializeCrystalPreviewSession(gui::g_state);
   gui::g_state.left_panel_collapsed = false;
   gui::g_state.right_panel_collapsed = false;
@@ -821,7 +822,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "Failed to initialize thumbnail cache\n");
     return 1;
   }
-  gui::ResetCrystalView();
+  gui::ResetCrystalViewToRepresentative();
 
   // Initialize ImGui log sink for --log-panel and set up core log callback.
   // Matches real app's main.cpp log initialization so RenderLogPanel has data to render.

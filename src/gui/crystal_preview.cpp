@@ -6,8 +6,10 @@
 #include <cstring>
 
 #include "gui/app.hpp"
+#include "gui/face_number_overlay.hpp"
 #include "gui/gui_constants.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/theme.hpp"
 #include "lumice_base.h"
 #include "lumice_editor.h"
 #include "lumice_scene.h"
@@ -150,74 +152,238 @@ bool HasActiveShapeRandomization(const CrystalConfig& c) {
   return false;
 }
 
-void ResetCrystalView() {
-  // Legacy default view (+20 deg around X). Kept for callers that have no axis
-  // preset in scope (main GUI init and test harness setup); modal Reset View
-  // uses the AxisPreset overload below.
-  constexpr float kAngle = 0.35f;  // ~20 degrees
-  float c = std::cos(kAngle);
-  float s = std::sin(kAngle);
-  // Rotation around X axis
-  g_crystal_rotation[0] = 1;
-  g_crystal_rotation[1] = 0;
-  g_crystal_rotation[2] = 0;
-  g_crystal_rotation[3] = 0;
-  g_crystal_rotation[4] = 0;
-  g_crystal_rotation[5] = c;
-  g_crystal_rotation[6] = s;
-  g_crystal_rotation[7] = 0;
-  g_crystal_rotation[8] = 0;
-  g_crystal_rotation[9] = -s;
-  g_crystal_rotation[10] = c;
-  g_crystal_rotation[11] = 0;
-  g_crystal_rotation[12] = 0;
-  g_crystal_rotation[13] = 0;
-  g_crystal_rotation[14] = 0;
-  g_crystal_rotation[15] = 1;
+void ResetCrystalViewToRepresentative() {
+  std::memset(g_crystal_rotation, 0, sizeof(g_crystal_rotation));
+  g_crystal_rotation[0] = g_crystal_rotation[5] = g_crystal_rotation[10] = g_crystal_rotation[15] = 1;
   g_crystal_zoom = kDefaultCrystalZoom;
 }
 
-// Writer closure: `preset` must always BE a label — the crystal's stored axis label
-// (ResetCrystalViewToCrystal: modal open, app/test init) or the label being edited
-// (edit_modals' Reset View button and Axis label chips read g_axis_label_buf). Writers of
-// g_crystal_rotation: modal open (a different crystal), a chip switch, Reset View, and app/test
-// init. A chip switch re-seats the pose because the card thumbnail already does — under
-// Immediate its re-render flips on every label change, so a modal that kept the old view would
-// be the divergence; a label change re-derives the pose unconditionally (a first Custom press
-// renames only, and still re-derives). Reset (parameter reload) still does NOT write the pose,
-// nor do parameter edits: driving the view from either would jump it mid-edit.
-// a_label_chip_switch_reseats_the_modal_preview_pose enforces the chip half;
-// the_reset_row_leaves_the_modal_preview_pose_alone the Reset half. DefaultPreviewRotation's
-// other holder, the entry-card thumbnail, is a non-writer by design: it keeps its own rotation
-// and never touches g_crystal_rotation.
-void ResetCrystalView(AxisPreset preset, const AxisDist params[3]) {
-  DefaultPreviewRotation(preset, params, g_crystal_rotation);
-  g_crystal_zoom = kDefaultCrystalZoom;
+void ComposeCrystalPreviewRotation(const float observation[16], const float physical[16], float out[16]) {
+  float result[16]{};
+  for (int col = 0; col < 4; ++col) {
+    for (int row = 0; row < 4; ++row) {
+      for (int k = 0; k < 4; ++k) {
+        result[col * 4 + row] += observation[k * 4 + row] * physical[col * 4 + k];
+      }
+    }
+  }
+  std::memcpy(out, result, sizeof(result));
 }
 
-void ResetCrystalViewToCrystal(const CrystalConfig& cr) {
-  AxisDist params[3] = { cr.zenith, cr.azimuth, cr.roll };
-  ResetCrystalView(cr.axis_preset, params);
+EulerPortrait ComputeEulerPortrait(const AxisDist params[3]) {
+  EulerPortrait result;
+  // Full isotropic input has no distinguished pose. Unlike the family classifier,
+  // this sentinel does not use tolerance bands or inspect a sticky preset label.
+  result.isotropic = std::all_of(params, params + 3,
+                                 [](const AxisDist& d) { return d.type == AxisDistType::kUniform && d.std >= 360.0f; });
+  if (result.isotropic) {
+    DefaultPreviewRotation(AxisPreset::kRandom, nullptr, result.physical_rotation);
+    return result;
+  }
+  float core[16];
+  ChainRotationToMatrix(params[1].mean, params[0].mean, params[2].mean, core);
+  ApplyMeshSwapWrap(core, result.physical_rotation);
+  const float a = (params[1].mean - 180.0f) * CrystalRenderer::kDeg2Rad;
+  const float sa = std::sin(a), ca = std::cos(a);
+  // dR/dzen * R^T = [Rz(a) (-ey)]x, dR/droll * R^T = [R ez]x.
+  // S(x,y,z)=(x,z,-y) converts world vectors to the same frame as the mesh.
+  result.generators[0] = { { sa, 0, ca }, { core[8], core[10], -core[9] }, 0 };
+  result.generators[1] = { { 0, 1, 0 }, { ca, 0, -sa }, 0 };
+  result.generators[2] = { { core[8], core[10], -core[9] }, { core[0], core[2], -core[1] }, 0 };
+  result.polar = std::abs(std::sin(params[0].mean * CrystalRenderer::kDeg2Rad)) < 1e-4f;
+  for (int i = 0; i < 3; ++i) {
+    const auto& d = params[i];
+    // Uniform's spread is its total width; Zigzag's is its amplitude.
+    // Laplacian uses a characteristic ±scale portrait, not a probability support.
+    const float width = (d.type == AxisDistType::kUniform ? 1.0f : 2.0f) * std::max(0.0f, d.std);
+    result.generators[i].soft = d.type != AxisDistType::kUniform;
+    result.generators[i].span_deg = std::min(width, d.type == AxisDistType::kUniform ? 360.0f : 180.0f);
+  }
+  return result;
 }
 
-// Apply incremental rotation from mouse drag. Rotation is composed in world
-// coordinates (model is left-multiplied by Rodrigues(world_axis, angle)) so the
-// camera position stays fixed and the crystal turns relative to the user's
-// mental model of world space.
-//
-// Coordinate convention: the GUI mesh frame has a Y-Z swap relative to core
-// (see crystal_preview.cpp::BuildCrystalMeshData), so the user's "world +z up"
-// corresponds to mesh +y, and "world -y forward (camera direction)" to mesh +z.
-// The trackball axis is therefore expressed in mesh coordinates as:
-//   drag right (dx>0) → axis = mesh +y (= world +z) → spin around world up
-//   drag down  (dy>0) → axis = mesh +x (= world +x, camera right) → top of crystal toward user
-//
-// Implementation note: the axis components (dy/mag, dx/mag, 0) are numerically
-// IDENTICAL to the pre-refactor code. The semantic "world coordinates"
-// improvement is not a math change here — it comes from the explicit V_rot /
-// model split inside CrystalRenderer::ComputeMvp combined with the Y-Z swap
-// equivalence above. This file's previous notes implied a camera-space frame,
-// which was a misreading of the mesh swap.
+static AxisGizmoSnapshot g_axis_gizmo_snapshot;
+static AxisGizmoFocus g_axis_gizmo_focus = AxisGizmoFocus::kNone;
+static int g_axis_gizmo_focus_frame = -1;
+
+void SetAxisGizmoFocus(AxisGizmoFocus focus) {
+  g_axis_gizmo_focus = focus;
+  g_axis_gizmo_focus_frame = ImGui::GetFrameCount();
+}
+
+const AxisGizmoSnapshot& GetLastAxisGizmoSnapshot() {
+  return g_axis_gizmo_snapshot;
+}
+
+void ResetAxisGizmoSnapshot() {
+  g_axis_gizmo_snapshot = {};
+  g_axis_gizmo_focus = AxisGizmoFocus::kNone;
+  g_axis_gizmo_focus_frame = -1;
+}
+
+namespace {
+
+// Convex face half-spaces in eye coordinates. A segment from the eye to an
+// annotation point is hidden if it enters the crystal before reaching the point.
+struct GizmoOccluder {
+  double normals[kMaxFaceLabels][3]{};
+  double offsets[kMaxFaceLabels]{};
+  int count = 0;
+
+  bool Hides(const float eye[3]) const {
+    if (count == 0) {
+      return false;
+    }
+    double enter = 0, exit = 1;
+    for (int i = 0; i < count; ++i) {
+      const double slope = normals[i][0] * eye[0] + normals[i][1] * eye[1] + normals[i][2] * eye[2];
+      // Unit normals, normalized mesh; this is a distance tolerance, not an area test.
+      if (std::abs(slope) < 1e-8) {
+        if (offsets[i] < -1e-8) {
+          return false;
+        }
+      } else if (slope < 0) {
+        enter = std::max(enter, offsets[i] / slope);
+      } else {
+        exit = std::min(exit, offsets[i] / slope);
+      }
+      if (enter > exit) {
+        return false;
+      }
+    }
+    return enter < 1 - 1e-5 && exit > 0;
+  }
+};
+
+GizmoOccluder MakeGizmoOccluder(const LUMICE_CrystalMesh* mesh, const float model_view[16]) {
+  GizmoOccluder result;
+  if (!mesh) {
+    return result;
+  }
+  FaceLabel faces[kMaxFaceLabels];
+  result.count = AggregateFaceLabelsFromTopology(
+      mesh->vertices, mesh->vertex_count, mesh->face_count, mesh->face_numbers_by_face, mesh->face_vtx_offsets,
+      mesh->face_vtx_counts, mesh->face_vtx_pool, mesh->face_normals, faces, kMaxFaceLabels);
+  for (int i = 0; i < result.count; ++i) {
+    for (int row = 0; row < 3; ++row) {
+      double point = model_view[12 + row];
+      for (int col = 0; col < 3; ++col) {
+        result.normals[i][row] += model_view[col * 4 + row] * faces[i].display_normal[col];
+        point += model_view[col * 4 + row] * faces[i].display_center[col];
+      }
+      result.offsets[i] += result.normals[i][row] * point;
+    }
+  }
+  return result;
+}
+
+}  // namespace
+
+void DrawAxisGizmo(const EulerPortrait& portrait, const float observation[16], float zoom,
+                   const LUMICE_CrystalMesh* mesh, ImVec2 image_pos, ImVec2 image_size, ImDrawList* ink) {
+  auto& snapshot = g_axis_gizmo_snapshot;
+  snapshot = {};
+  snapshot.submitted = true;
+  snapshot.portrait = portrait;
+  std::memcpy(snapshot.observation, observation, sizeof(snapshot.observation));
+  ComposeCrystalPreviewRotation(observation, portrait.physical_rotation, snapshot.render_rotation);
+  // The preview pane precedes the controls in immediate-mode layout. Consume
+  // only the last submitted frame's row focus; never retain it across hidden tabs.
+  snapshot.highlight =
+      g_axis_gizmo_focus_frame >= ImGui::GetFrameCount() - 1 ? g_axis_gizmo_focus : AxisGizmoFocus::kNone;
+  float mvp[16], world_eye[16], crystal_eye[16];
+  CrystalRenderer::ComputeMvp(observation, zoom, static_cast<int>(image_size.x), static_cast<int>(image_size.y), mvp);
+  CrystalRenderer::ComputeModelView(observation, zoom, nullptr, world_eye);
+  CrystalRenderer::ComputeModelView(snapshot.render_rotation, zoom, nullptr, crystal_eye);
+  const auto occluder = MakeGizmoOccluder(mesh, crystal_eye);
+  ink->PushClipRect(image_pos, ImVec2(image_pos.x + image_size.x, image_pos.y + image_size.y), true);
+  auto segment = [&](const float a[3], const float b[3], int generator, float alpha, bool focused, int step) {
+    ImVec2 x, y;
+    if (!ProjectCrystalPointToImage(a, mvp, image_pos, image_size, &x) ||
+        !ProjectCrystalPointToImage(b, mvp, image_pos, image_size, &y)) {
+      return;
+    }
+    float eye[3]{};
+    for (int row = 0; row < 3; ++row) {
+      eye[row] = world_eye[12 + row];
+      for (int col = 0; col < 3; ++col) {
+        eye[row] += world_eye[col * 4 + row] * (a[col] + b[col]) * 0.5f;
+      }
+    }
+    const bool occluded = occluder.Hides(eye);
+    const bool rear = eye[2] < world_eye[14];
+    if (generator >= 0) {
+      ++(occluded ? snapshot.occluded_segments[generator] :
+         rear     ? snapshot.rear_segments[generator] :
+                    snapshot.foreground_segments[generator]);
+    }
+    const bool hidden = rear || occluded;
+    // Even behind the crystal retain a quiet dashed hint, never front-strength ink.
+    if (!hidden || step % 3 != 2) {
+      const auto color =
+          ImGui::GetColorU32(focused ? ImGuiCol_CheckMark : ImGuiCol_TextDisabled, alpha * (hidden ? 0.28f : 1.0f));
+      ink->AddLine(x, y, color, UiPx(focused ? 1.6f : 1.0f));
+    }
+  };
+  auto arc = [&](const EulerGenerator& g, float radius, float span, int index, float alpha, bool focused) {
+    float tangent[3] = { g.axis[1] * g.radial[2] - g.axis[2] * g.radial[1],
+                         g.axis[2] * g.radial[0] - g.axis[0] * g.radial[2],
+                         g.axis[0] * g.radial[1] - g.axis[1] * g.radial[0] };
+    // Short swings must not stack 120 subpixel AA strokes on the same pixels.
+    const int steps = std::max(1, static_cast<int>(std::ceil(span / 3.0f)));
+    float previous[3]{};
+    for (int step = 0; step <= steps; ++step) {
+      const float angle = (static_cast<float>(step) / steps - 0.5f) * span * CrystalRenderer::kDeg2Rad;
+      float point[3];
+      for (int j = 0; j < 3; ++j) {
+        point[j] = radius * (std::cos(angle) * g.radial[j] + std::sin(angle) * tangent[j]);
+      }
+      if (step > 0) {
+        const float fade =
+            g.soft ? 0.35f + 0.65f * std::sin((static_cast<float>(step) - 0.5f) / steps * 3.14159265f) : 1.0f;
+        segment(previous, point, index, alpha * fade, focused, step);
+      }
+      std::memcpy(previous, point, sizeof(point));
+    }
+  };
+  const EulerGenerator horizon{ { 0, 1, 0 }, { 1, 0, 0 }, 360 };
+  arc(horizon, 0.68f, 360, -1, 0.42f, false);
+  for (int step = 0; step < 12; ++step) {
+    const float a[3]{ 0, step * 0.82f / 12, 0 }, b[3]{ 0, (step + 1) * 0.82f / 12, 0 };
+    segment(a, b, -1, 0.35f, false, step);
+  }
+  if (!portrait.isotropic) {
+    for (int i = 0; i < 3; ++i) {
+      const auto& g = portrait.generators[i];
+      const bool focused = snapshot.highlight == static_cast<AxisGizmoFocus>(i);
+      // At a pole the azimuth/roll line is one geometric object. Keep the
+      // distinct distribution radii, but do not overprint two identical axes.
+      const bool axis_visible = (g.span_deg > 1e-4f || focused) && !(i == 2 && portrait.polar && !focused);
+      snapshot.generator_present[i] = g.span_deg > 1e-4f || focused;
+      const float alpha = focused ? 1.0f : snapshot.highlight == AxisGizmoFocus::kNone ? 0.55f : 0.22f;
+      if (g.span_deg > 1e-4f) {
+        constexpr float kRadii[]{ 0.60f, 0.68f, 0.75f };
+        arc(g, kRadii[i], g.span_deg, i, alpha, focused);
+      }
+      if (axis_visible) {
+        // Subdivide the line as well, so its hidden half cannot overprint the mesh.
+        for (int step = 0; step < 24; ++step) {
+          float a[3], b[3];
+          for (int j = 0; j < 3; ++j) {
+            a[j] = g.axis[j] * (-0.82f + step * 1.64f / 24);
+            b[j] = g.axis[j] * (-0.82f + (step + 1) * 1.64f / 24);
+          }
+          segment(a, b, i, alpha * 0.8f, focused, step);
+        }
+      }
+    }
+  }
+  ink->PopClipRect();
+}
+
+// Drag left-multiplies observation O in the swapped world frame. This rotates
+// mesh and world references together; it never changes physical pose R.
+// Mesh +y is world +z (horizontal drag), mesh +x is camera-right (vertical drag).
 void ApplyTrackballRotation(float dx, float dy) {
   float mag = std::sqrt(dx * dx + dy * dy);
   if (mag < 1e-4f) {
@@ -244,10 +410,7 @@ void ApplyTrackballRotation(float dx, float dy) {
   r[10] = ca + az * az * (1 - ca);
   r[15] = 1.0f;
 
-  // g_crystal_rotation = r · g_crystal_rotation. Left-multiply means the new
-  // rotation is composed in world coordinates (independent of current model
-  // orientation). With CrystalRenderer's view = T·V_rot·model split, this
-  // achieves "drag rotates the crystal around world axes; camera stays put".
+  // O = incremental observation * O.
   float tmp[16];
   for (int i = 0; i < 4; i++) {
     for (int j = 0; j < 4; j++) {

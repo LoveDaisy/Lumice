@@ -2,6 +2,7 @@
 #define LUMICE_GUI_CRYSTAL_PREVIEW_HPP
 
 #include "gui/axis_presets.hpp"
+#include "imgui.h"
 #include "include/lumice_editor.h"
 
 namespace lumice::gui {
@@ -28,23 +29,47 @@ int CrystalParamHash(const CrystalConfig& c);
 // → prism_h/upper_h/lower_h), plus face_distance[6] which both types consume. This mirrors the
 // branch in BuildCrystalMeshData so the animation gate never spins on a field the mesh ignores.
 bool HasActiveShapeRandomization(const CrystalConfig& c);
-// Legacy GUI initialization path only; always returns Rx(20°). Any new
-// reset-view logic should use the two-argument overload below with preset +
-// params. Used by main GUI startup and the test harness where no axis preset /
-// distribution params are in scope.
-void ResetCrystalView();
-// Reset to the default view derived from the given axis preset and current
-// distribution params (zenith / azimuth / roll layout matches g_axis_buf in
-// edit_modals.cpp: params[0]=zenith, [1]=azimuth, [2]=roll). The matrix is
-// produced by DefaultPreviewRotation (single source of truth shared with the
-// entry-card thumbnail). Pass nullptr for params to fall back to the
-// preset-typical or isometric sentinel default (only meaningful for kCustom).
-void ResetCrystalView(AxisPreset preset, const AxisDist params[3]);
-// Reset to the default view derived from a CrystalConfig (classifies axis
-// preset internally + builds params). Used by main.cpp startup, DoNew, and
-// DoOpen so the modal preview's initial view always matches what the outer
-// entry-card thumbnail shows for the current entry's axis distribution.
-void ResetCrystalViewToCrystal(const CrystalConfig& cr);
+// O is observation only, in the Y-Z-swapped mesh/world frame. Physical pose R
+// is derived from live edit buffers, never stored in the trackball matrix.
+void ResetCrystalViewToRepresentative();
+
+enum class AxisGizmoFocus { kNone = -1, kZenith = 0, kAzimuth = 1, kRoll = 2 };
+
+struct EulerGenerator {
+  float axis[3]{};     // Unit signed generator axis in mesh/world coordinates.
+  float radial[3]{};   // Unit zero-sweep direction, perpendicular to axis.
+  float span_deg = 0;  // Total sweep: Gaussian ±1 sigma, Uniform total range.
+  bool soft = false;   // Fade characteristic swings; Uniform has hard support endpoints.
+};
+
+struct EulerPortrait {
+  float physical_rotation[16]{};  // S R S^T, acting on the already swapped mesh.
+  EulerGenerator generators[3];   // Zenith, Azimuth, Roll (same order as Axis buffers).
+  bool isotropic = false;
+  bool polar = false;  // Roll and azimuth axes coincide as unoriented lines.
+};
+
+EulerPortrait ComputeEulerPortrait(const AxisDist params[3]);
+void ComposeCrystalPreviewRotation(const float observation[16], const float physical[16], float out[16]);
+
+struct AxisGizmoSnapshot {
+  bool submitted = false;
+  EulerPortrait portrait;
+  float observation[16]{};
+  float render_rotation[16]{};  // O R, the actual mesh/face-label submission.
+  AxisGizmoFocus highlight = AxisGizmoFocus::kNone;
+  bool generator_present[3]{};
+  int foreground_segments[3]{};
+  int rear_segments[3]{};
+  int occluded_segments[3]{};
+};
+
+// Modal rows publish transient focus; stale frames expire without a tab-close writer.
+void SetAxisGizmoFocus(AxisGizmoFocus focus);
+const AxisGizmoSnapshot& GetLastAxisGizmoSnapshot();
+void ResetAxisGizmoSnapshot();
+void DrawAxisGizmo(const EulerPortrait& portrait, const float observation[16], float zoom,
+                   const LUMICE_CrystalMesh* mesh, ImVec2 image_pos, ImVec2 image_size, ImDrawList* draw_list);
 void ApplyTrackballRotation(float dx, float dy);
 
 // Fixed preview sample seed. The GUI CrystalConfig shape fields are now first-class distributions,

@@ -73,6 +73,15 @@ gui::CrystalConfig& EntryCrystal() {
   return gui::g_state.crystals[gui::g_state.layers[0].entries[0].crystal_id];
 }
 
+bool IsIdentityRotation(const float rotation[16]) {
+  for (int i = 0; i < 16; ++i) {
+    if (rotation[i] != (i % 5 == 0 ? 1.0f : 0.0f)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Whether a tab's rendered label carries the trailing " *". Read off the label ImGui actually
 // submitted rather than off the buffer-vs-snapshot comparison the marker is derived from — the
 // point of the marker is that the user can see it.
@@ -745,7 +754,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       constexpr const char* kText =
           "Switches to this label: remembers the current parameters under the one you leave, then "
           "loads this label's memory — or its definition when nothing is remembered. The preview "
-          "pose follows, re-seating on this label's typical view.";
+          "view resets; the crystal pose follows the loaded parameters.";
       const auto exercise = [&](float multiplier, bool compact) -> bool {
         gui::g_state.modal_layout_compact = compact;
         gui::SetUiScaleMultiplierImmediate(multiplier);
@@ -1921,373 +1930,171 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // ===================================================================================
-  // The crystal preview's pose, and the three things allowed to reset it.
-  // ===================================================================================
-
-  // P85 / P88. Opening a DIFFERENT crystal snaps the preview to that crystal's own default pose;
-  // opening the SAME one again keeps whatever the user dragged. The judge is crystal_id rather than
-  // (layer, entry), which is what lets two entries linked to one pool slot share a viewing history.
-  //
-  // Driven through OpenEditModal rather than the card, so the assertion isolates the reset logic
-  // from the card router's indirection — and the card-to-card switch WITHOUT an intervening
-  // Cancel/OK is the exact path the bug reproduced on.
+  // Observation history is independent of the live physical pose, scoped by crystal id.
   {
     ImGuiTest* t =
-        IM_REGISTER_TEST(engine, "edit_modal", "opening_another_crystal_snaps_the_preview_to_its_default_pose");
+        IM_REGISTER_TEST(engine, "edit_modal", "crystal_switch_resets_observation_but_same_crystal_keeps_it");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
-      ctx->Yield(2);
-
-      const gui::AxisDist az_full{ gui::AxisDistType::kUniform, 0.0f, 360.0f };
-      const gui::AxisDist roll_full{ gui::AxisDistType::kUniform, 0.0f, 360.0f };
-      gui::CrystalConfig column;
-      column.zenith = gui::AxisDist{ gui::AxisDistType::kGauss, 90.0f, 1.0f };
-      column.azimuth = az_full;
-      column.roll = roll_full;
-      column.axis_preset = gui::AxisPreset::kColumn;  // the label the parameters classify as
-      IM_CHECK_EQ(static_cast<int>(gui::ClassifyAxisPreset(column.zenith, column.azimuth, column.roll)),
-                  static_cast<int>(gui::AxisPreset::kColumn));
-
-      gui::EntryCard e_column;
-      e_column.crystal_id = static_cast<int>(gui::g_state.crystals.size());
+      gui::SetEditEntryStagedModePreference(true);
+      auto column = EntryCrystal();
+      column.zenith = { gui::AxisDistType::kGauss, 90, 1 };
+      gui::EntryCard entry;
+      entry.crystal_id = static_cast<int>(gui::g_state.crystals.size());
       gui::g_state.crystals.push_back(column);
-      gui::g_state.layers[0].entries.push_back(e_column);
+      gui::g_state.layers[0].entries.push_back(entry);
       ctx->Yield(2);
-
-      const auto& cr0 = EntryCrystal();
-      gui::AxisDist params0[3] = { cr0.zenith, cr0.azimuth, cr0.roll };
-      float expected0[16] = { 0 };
-      gui::DefaultPreviewRotation(cr0.axis_preset, params0, expected0);
-      gui::AxisDist params1[3] = { column.zenith, column.azimuth, column.roll };
-      float expected1[16] = { 0 };
-      gui::DefaultPreviewRotation(gui::AxisPreset::kColumn, params1, expected1);
-
-      auto expect_pose = [](const char* where, const float* expected) {
-        for (int i = 0; i < 16; ++i) {
-          if (gui::g_crystal_rotation[i] != expected[i]) {
-            IM_ERRORF("%s: index %d actual=%f expected=%f", where, i, static_cast<double>(gui::g_crystal_rotation[i]),
-                      static_cast<double>(expected[i]));
-          }
-        }
-      };
-
-      gui::EditRequest req0{ gui::EditTarget::kCrystal, /*layer_idx=*/0, /*entry_idx=*/0 };
-      gui::OpenEditModal(req0, gui::g_state);
+      gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 0 }, gui::g_state);
+      ctx->Yield(3);
+      gui::ApplyTrackballRotation(45, 15);
+      gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 1 }, gui::g_state);
+      ctx->Yield(3);
+      IM_CHECK(IsIdentityRotation(gui::g_crystal_rotation));
+      IM_CHECK_FLOAT_EQ_EPS(gui::GetLastAxisGizmoSnapshot().portrait.physical_rotation[4], 1.0f);
+      gui::ApplyTrackballRotation(30, 20);
+      float dragged[16];
+      std::memcpy(dragged, gui::g_crystal_rotation, sizeof dragged);
+      gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 1 }, gui::g_state);
       ctx->Yield(2);
-      expect_pose("entry 0 on open", expected0);
-
-      if (ctx->IsError()) {
-        return;
-      }
-
-      // Drag, so that entry 1 opening on ITS default is distinguishable from a leftover pose.
-      gui::ApplyTrackballRotation(60.0f, 0.0f);
-      IM_CHECK(std::memcmp(gui::g_crystal_rotation, expected0, sizeof expected0) != 0);
-
-      gui::EditRequest req1{ gui::EditTarget::kCrystal, /*layer_idx=*/0, /*entry_idx=*/1 };
-      gui::OpenEditModal(req1, gui::g_state);
-      ctx->Yield(2);
-      expect_pose("entry 1 after a direct card-to-card switch", expected1);
-
-      if (ctx->IsError()) {
-        return;
-      }
-
-      // Re-opening the SAME crystal is idempotent: the drag survives. This is what separates the
-      // crystal_id judge from an "always reset" fix.
-      gui::ApplyTrackballRotation(30.0f, 20.0f);
-      float after_drag[16];
-      std::memcpy(after_drag, gui::g_crystal_rotation, sizeof after_drag);
-      IM_CHECK(std::memcmp(after_drag, expected1, sizeof expected1) != 0);
-      gui::OpenEditModal(req1, gui::g_state);
-      ctx->Yield(2);
-      IM_CHECK(std::memcmp(gui::g_crystal_rotation, after_drag, sizeof after_drag) == 0);
-
+      IM_CHECK(std::memcmp(dragged, gui::g_crystal_rotation, sizeof dragged) == 0);
       ctx->ItemClick(kCancel);
       ctx->Yield(2);
     };
   }
 
-  // P88. Reset View and the entry-card thumbnail must derive their matrix from one source
-  // (DefaultPreviewRotation), or the modal shows a crystal from an angle the card never does. All
-  // six presets are walked because kCustom takes the chain-formula branch that the four canonical
-  // ones do not.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "reset_view_lands_on_the_same_pose_the_card_thumbnail_uses");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      auto verify = [&](const char* label, gui::AxisPreset preset, gui::AxisDist zenith, gui::AxisDist azimuth,
-                        gui::AxisDist roll) {
-        ResetTestState();
-        const ScopedPopups popup_guard(ctx);
-        gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
-        ctx->Yield(2);
-        auto& cr = EntryCrystal();
-        cr.zenith = zenith;
-        cr.azimuth = azimuth;
-        cr.roll = roll;
-        // The label Reset View reads is the STORED one (sticky), so the fixture states it — and the
-        // classify assertion below still holds as the premise that label and parameters agree.
-        cr.axis_preset = preset;
-        IM_CHECK_EQ(static_cast<int>(gui::ClassifyAxisPreset(cr.zenith, cr.azimuth, cr.roll)),
-                    static_cast<int>(preset));
-
-        OpenCardEditor(ctx, 0, kCrystalTabRef);
-        ctx->Yield(3);
-        ctx->ItemClick("**/Reset View##modal");
-        ctx->Yield(2);
-        // Snapshot BEFORE Cancel: Cancel restores the pose saved at open time, so a read afterwards
-        // would observe the pre-open matrix instead of Reset View's result.
-        float observed[16];
-        std::memcpy(observed, gui::g_crystal_rotation, sizeof observed);
-        ctx->ItemClick(kCancel);
-        ctx->Yield(2);
-
-        gui::AxisDist params[3] = { zenith, azimuth, roll };
-        float expected[16] = { 0 };
-        gui::DefaultPreviewRotation(preset, params, expected);
-        for (int i = 0; i < 16; ++i) {
-          if (observed[i] != expected[i]) {
-            IM_ERRORF("preset=%s index=%d actual=%f expected=%f", label, i, static_cast<double>(observed[i]),
-                      static_cast<double>(expected[i]));
-          }
-        }
-      };
-
-      const gui::AxisDist az_full{ gui::AxisDistType::kUniform, 0.0f, 360.0f };
-      const gui::AxisDist roll_full{ gui::AxisDistType::kUniform, 0.0f, 360.0f };
-      const gui::AxisDist roll_locked{ gui::AxisDistType::kGauss, 0.0f, 1.0f };
-
-      verify("Plate", gui::AxisPreset::kPlate, gui::AxisDist{ gui::AxisDistType::kGauss, 0.0f, 1.0f }, az_full,
-             roll_full);
-      if (ctx->IsError()) {
-        return;
-      }
-      verify("Column", gui::AxisPreset::kColumn, gui::AxisDist{ gui::AxisDistType::kGauss, 90.0f, 1.0f }, az_full,
-             roll_full);
-      if (ctx->IsError()) {
-        return;
-      }
-      verify("Parry", gui::AxisPreset::kParry, gui::AxisDist{ gui::AxisDistType::kGauss, 90.0f, 1.0f }, az_full,
-             roll_locked);
-      if (ctx->IsError()) {
-        return;
-      }
-      verify("Lowitz", gui::AxisPreset::kLowitz, gui::AxisDist{ gui::AxisDistType::kGauss, 0.0f, 40.0f }, az_full,
-             roll_locked);
-      if (ctx->IsError()) {
-        return;
-      }
-      verify("Random", gui::AxisPreset::kRandom, az_full, az_full, roll_full);
-      if (ctx->IsError()) {
-        return;
-      }
-      verify("Custom", gui::AxisPreset::kCustom, gui::AxisDist{ gui::AxisDistType::kGauss, 90.0f, 20.0f }, az_full,
-             gui::AxisDist{ gui::AxisDistType::kGauss, 0.0f, 20.0f });
-    };
-  }
-
-  // The chip switch and the Reset row carry opposite pose contracts, so they are two cases whose
-  // names each tell the truth — one name cannot state both directions. The switch re-seats the
-  // modal preview on the target label's typical view: the same DefaultPreviewRotation the card
-  // thumbnail re-renders from on every label change, which is exactly why the modal must follow —
-  // under Immediate (the factory default) the thumbnail flips on the press, and a modal that kept
-  // the dragged pose would be the divergence, not the rule. The re-seat is unconditional,
-  // including a first Custom press that renames only: the card has already flipped, so a modal
-  // that stayed would re-create the mismatch. The Reset row is the opposite contract: parameters
-  // only, pose untouched. A drag precedes each pose assertion, so a pose-moving event cannot pass
-  // on the pose merely never having been moved; where the event's target view is known in
-  // advance, the premise also requires the dragged pose to differ from it, so the two worlds are
-  // not byte-identical.
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "a_label_chip_switch_reseats_the_modal_preview_pose");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "reset_view_and_axis_chips_reset_only_observation");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
+      gui::SetEditEntryStagedModePreference(true);
       ctx->Yield(2);
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
+      OpenCardEditor(ctx, 0, kAxisTabRef);
       ctx->Yield(3);
-      ctx->ItemClick("**/###axis_tab");
-      ctx->Yield(2);
-
-      // The Cancel baseline: the pose as of the open. A Staged Cancel must restore exactly this —
-      // the re-seat is buffer-side display state, never a commit.
-      float at_open[16];
-      std::memcpy(at_open, gui::g_crystal_rotation, sizeof at_open);
-
-      const auto& plate = gui::AxisPresetEntryFor(gui::AxisPreset::kPlate);
-      const gui::AxisDist plate_definition[3] = { gui::EffectiveAxisPresetZenith(plate), plate.azimuth, plate.roll };
-      float plate_view[16];
-      gui::DefaultPreviewRotation(gui::AxisPreset::kPlate, plate_definition, plate_view);
-
-      // Drag first, so a pose-moving switch is distinguishable from the pose merely surviving —
-      // and the premise is the discriminating fact: the dragged pose must differ from the view
-      // the switch is about to produce, otherwise the two worlds are byte-identical and the
-      // assertion below has no power.
-      gui::ApplyTrackballRotation(45.0f, 15.0f);
-      ctx->Yield(1);
-      float dragged[16];
-      std::memcpy(dragged, gui::g_crystal_rotation, sizeof dragged);
-      if (std::memcmp(dragged, at_open, sizeof dragged) == 0) {
-        IM_ERRORF("%s", "premise: the drag did not move the pose, so the switch assertion below is vacuous");
-      }
-      if (std::memcmp(dragged, plate_view, sizeof dragged) == 0) {
-        IM_ERRORF("%s",
-                  "premise: the drag landed on Plate's typical view, so the switch assertion below cannot tell the two "
-                  "worlds apart");
-      }
-
-      // Perturb zoom off the default so the zoom half of the re-seat is discriminative here —
-      // at the default the reset and no-op worlds are identical (same reasoning as the premises
-      // above).
+      gui::ApplyTrackballRotation(45, 15);
       gui::g_crystal_zoom = 2.5f;
-
       ctx->ItemClick("**/Plate##axis_label_chip");
       ctx->Yield(3);
-
-      // Premise: the switch actually happened — the zenith buffer now holds Plate's effective
-      // value (the default document label is Random, whose zenith is the full uniform span), so
-      // a silently skipped press cannot pass the pose assertion below.
-      const gui::EditModalBuffers after = gui::GetEditModalBuffers();
-      if (!(after.axis[0] == gui::EffectiveAxisPresetZenith(plate))) {
-        IM_ERRORF("%s", "premise: the chip press did not load Plate's zenith, so the pose assertion below is vacuous");
-      }
-
-      // The re-seat lands on the target label's typical view, and the packaged zoom comes back
-      // with it (ResetCrystalView owns both; a future split that drops the zoom half must fail
-      // here rather than drift silently).
-      float observed[16];
-      std::memcpy(observed, gui::g_crystal_rotation, sizeof observed);
-      if (std::memcmp(observed, plate_view, sizeof observed) != 0) {
-        IM_ERRORF("%s", "a label chip switch must re-seat the preview pose on the target label's typical view");
-      }
+      IM_CHECK_EQ(static_cast<int>(gui::GetEditModalBuffers().axis_preset), static_cast<int>(gui::AxisPreset::kPlate));
+      IM_CHECK(IsIdentityRotation(gui::g_crystal_rotation));
       IM_CHECK_FLOAT_EQ_EPS(gui::g_crystal_zoom, gui::kDefaultCrystalZoom);
-
-      // A first Custom press has neither memory nor a definition — the parameters do not move —
-      // and the pose still re-derives, now onto Custom's chain view of the live parameters.
+      ctx->ItemInputValue("**/Zenith/##Mean_input", 37.0f);
+      ctx->Yield(3);
+      const auto physical = gui::GetLastAxisGizmoSnapshot().portrait;
+      gui::ApplyTrackballRotation(20, 30);
+      ctx->ItemClick("**/Reset View##modal");
+      ctx->Yield(3);
+      IM_CHECK(std::memcmp(physical.physical_rotation, gui::GetLastAxisGizmoSnapshot().portrait.physical_rotation,
+                           sizeof physical.physical_rotation) == 0);
+      IM_CHECK(IsIdentityRotation(gui::g_crystal_rotation));
+      // Even the rename-only Custom switch resets observation, not the triple.
+      gui::ApplyTrackballRotation(15, 10);
       ctx->ItemClick("**/Custom##axis_label_chip");
       ctx->Yield(3);
-      {
-        const gui::EditModalBuffers custom = gui::GetEditModalBuffers();
-        IM_CHECK_EQ(static_cast<int>(custom.axis_preset), static_cast<int>(gui::AxisPreset::kCustom));
-        for (int i = 0; i < 3; ++i) {
-          if (!(custom.axis[i] == after.axis[i])) {
-            IM_ERRORF("premise: the first Custom press moved axis[%d], so the rename-only setup is void", i);
-          }
-        }
-        float custom_view[16];
-        gui::DefaultPreviewRotation(gui::AxisPreset::kCustom, custom.axis, custom_view);
-        if (std::memcmp(gui::g_crystal_rotation, custom_view, sizeof custom_view) != 0) {
-          IM_ERRORF("%s", "the Custom rename press must re-derive the pose from the live parameters");
-        }
-      }
-
-      // Staged Cancel rolls the pose back to the open-time snapshot: the re-seat never became
-      // document state.
+      IM_CHECK(IsIdentityRotation(gui::g_crystal_rotation));
+      IM_CHECK_EQ(gui::GetEditModalBuffers().axis[0].mean, 37.0f);
       ctx->ItemClick(kCancel);
       ctx->Yield(2);
-      if (std::memcmp(gui::g_crystal_rotation, at_open, sizeof at_open) != 0) {
-        IM_ERRORF("%s", "Cancel must restore the pose the modal was opened with");
-      }
     };
   }
 
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "the_reset_row_leaves_the_modal_preview_pose_alone");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "euler_portrait_tracks_live_edits_reset_and_control_focus");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
+      gui::SetEditEntryStagedModePreference(true);
       ctx->Yield(2);
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
+      OpenCardEditor(ctx, 0, kAxisTabRef);
       ctx->Yield(3);
-      ctx->ItemClick("**/###axis_tab");
-      ctx->Yield(2);
-
-      const auto& plate = gui::AxisPresetEntryFor(gui::AxisPreset::kPlate);
-
-      // Land on Plate first: it gives Reset a label with a definition to reload, and its re-seat
-      // (the chip case owns that assertion) is the premise baseline — the view we drag away from.
-      ctx->ItemClick("**/Plate##axis_label_chip");
+      ctx->ItemClick("**/Column##axis_label_chip");
       ctx->Yield(3);
-      float seated[16];
-      std::memcpy(seated, gui::g_crystal_rotation, sizeof seated);
-
-      gui::ApplyTrackballRotation(45.0f, 15.0f);
-      ctx->Yield(1);
-      float dragged[16];
-      std::memcpy(dragged, gui::g_crystal_rotation, sizeof dragged);
-      if (std::memcmp(dragged, seated, sizeof dragged) == 0) {
-        IM_ERRORF("%s", "premise: the drag did not move the pose, so the Reset assertion below is vacuous");
-      }
-
-      // Drift a parameter off the definition first, so Reset demonstrably rewrites the buffers
-      // rather than re-writing what is already there, then assert the pose survived it.
-      ctx->ItemInputValue("**/Zenith/##Std_input", 5.0f);
+      gui::ApplyTrackballRotation(20, 10);
       ctx->Yield(2);
-      {
-        const gui::EditModalBuffers drifted = gui::GetEditModalBuffers();
-        if (drifted.axis[0] == gui::EffectiveAxisPresetZenith(plate)) {
-          IM_ERRORF("%s", "premise: the drift did not move the zenith, so the Reset assertions below are vacuous");
-        }
-      }
+      const auto before = gui::GetLastAxisGizmoSnapshot();
+      IM_CHECK(before.submitted);
+      ctx->ItemInputValue("**/Zenith/##Mean_input", 55.0f);
+      ctx->ItemInputValue("**/Zenith/##Std_input", 9.9f);
+      ctx->Yield(3);
+      const auto edited = gui::GetLastAxisGizmoSnapshot();
+      IM_CHECK(std::memcmp(before.observation, edited.observation, sizeof before.observation) == 0);
+      IM_CHECK(std::memcmp(before.portrait.physical_rotation, edited.portrait.physical_rotation,
+                           sizeof before.portrait.physical_rotation) != 0);
+      IM_CHECK(std::memcmp(before.render_rotation, edited.render_rotation, sizeof before.render_rotation) != 0);
+      IM_CHECK(std::memcmp(edited.render_rotation, gui::g_crystal_renderer.LastRenderRotation(),
+                           sizeof edited.render_rotation) == 0);
+      IM_CHECK_FLOAT_EQ_EPS(edited.portrait.generators[0].span_deg, 19.8f);
+      ctx->ItemInputValue("**/Zenith/##Std_input", 10.1f);
+      ctx->Yield(3);
+      IM_CHECK_FLOAT_EQ_EPS(gui::GetLastAxisGizmoSnapshot().portrait.generators[0].span_deg, 20.2f);
       ctx->ItemClick("**/Reset All##axis_reset");
-      ctx->Yield(2);
-      {
-        const gui::EditModalBuffers after_reset = gui::GetEditModalBuffers();
-        if (!(after_reset.axis[0] == gui::EffectiveAxisPresetZenith(plate))) {
-          IM_ERRORF("%s", "Reset did not reload Plate's definition");
-        }
-      }
-      if (std::memcmp(gui::g_crystal_rotation, dragged, sizeof dragged) != 0) {
-        IM_ERRORF("%s", "the Reset button moved the preview pose");
-      }
-
-      ctx->ItemClick(kCancel);
-      ctx->Yield(2);
-    };
-  }
-
-  // P95's negative half. Only the preset buttons and Reset View may overwrite the pose; an ordinary
-  // axis-distribution edit must leave it alone, or dragging a Std slider would keep snapping the
-  // crystal back while the user is looking at it. The two halves of SliderWithInput write the same
-  // bound field, so the text path standing in for the drag path cannot hide a difference.
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "an_axis_slider_edit_leaves_the_preview_pose_alone");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
-      ctx->Yield(2);
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(3);
-
-      // Snapshot AFTER the drag, so the baseline is the dragged pose rather than the open-time one.
-      gui::ApplyTrackballRotation(20.0f, 0.0f);
-      ctx->Yield(1);
-      float before[16];
-      std::memcpy(before, gui::g_crystal_rotation, sizeof before);
-
-      ctx->ItemClick("**/###axis_tab");
-      ctx->Yield(2);
-      ctx->ItemInputValue("**/Zenith/##Mean_input", 45.0f);
-      ctx->Yield(2);
-
-      // ...and again BEFORE Cancel, for the same reason as in the Reset View case above.
-      float after[16];
-      std::memcpy(after, gui::g_crystal_rotation, sizeof after);
-      ctx->ItemClick(kCancel);
-      ctx->Yield(2);
-
-      for (int i = 0; i < 16; ++i) {
-        if (before[i] != after[i]) {
-          IM_ERRORF("an axis edit moved the preview at index %d: before=%f after=%f", i, static_cast<double>(before[i]),
-                    static_cast<double>(after[i]));
+      const auto reset = gui::GetLastAxisGizmoSnapshot();
+      IM_CHECK(std::memcmp(before.observation, reset.observation, sizeof before.observation) == 0);
+      IM_CHECK(std::memcmp(before.portrait.physical_rotation, reset.portrait.physical_rotation,
+                           sizeof before.portrait.physical_rotation) == 0);
+      // Full azimuth ring has front, rear and actual crystal-occluded segments.
+      IM_CHECK_GT(reset.foreground_segments[1], 0);
+      IM_CHECK_GT(reset.rear_segments[1], 0);
+      IM_CHECK_GT(reset.occluded_segments[1], 0);
+      const auto capture = [&](const char* name) -> bool {
+        if (!g_keep_export_png) {
+          return true;
+        }
+        g_fullframe_capture.Reset();
+        g_fullframe_capture.requested.store(true);
+        for (int frame = 0; frame < 10 && !g_fullframe_capture.done.load(); ++frame) {
+          ctx->Yield();
+        }
+        IM_CHECK_RETV(g_fullframe_capture.done.load(), false);
+        const auto rgb = lumice::test::StripAlpha(g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
+                                                  g_fullframe_capture.height);
+        return lumice::test::SavePng(GuiTestTempPath(name).string().c_str(), rgb.data(), g_fullframe_capture.width,
+                                     g_fullframe_capture.height, 3);
+      };
+      IM_CHECK(capture("euler_portrait_rest.png"));
+      const char* rows[] = { "Zenith", "Azimuth", "Roll" };
+      const auto exercise_focus = [&](int i) -> bool {
+        const std::string ref = std::string("**/") + rows[i] + "/##Mean_slider";
+        const auto centre = ctx->ItemInfo(ref.c_str()).RectFull.GetCenter();
+        ctx->MouseMoveToPos(centre);
+        ctx->Yield(3);
+        IM_CHECK_RETV(static_cast<int>(gui::GetLastAxisGizmoSnapshot().highlight) == i, false);
+        ctx->MouseDown(0);
+        ctx->MouseMoveToPos(ImVec2(centre.x + 12, centre.y));
+        ctx->Yield(3);
+        const auto during_drag = gui::GetLastAxisGizmoSnapshot().highlight;
+        // Active editing wins even when the pointer crosses a different row.
+        const std::string other = std::string("**/") + rows[(i + 1) % 3] + "/##Mean_slider";
+        ctx->MouseMoveToPos(ctx->ItemInfo(other.c_str()).RectFull.GetCenter());
+        ctx->Yield(3);
+        const auto across_row = gui::GetLastAxisGizmoSnapshot().highlight;
+        ctx->MouseUp(0);
+        ctx->MouseMoveToPos(centre);
+        ctx->Yield(2);
+        IM_CHECK_RETV(static_cast<int>(during_drag) == i, false);
+        IM_CHECK_RETV(static_cast<int>(across_row) == i, false);
+        return true;
+      };
+      for (int i = 0; i < 3; ++i) {
+        if (!exercise_focus(i)) {
+          return;
         }
       }
+      IM_CHECK(capture("euler_portrait_roll_focus.png"));
+      ctx->ItemClick(AxisDistComboId(ctx, "Zenith"));
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
+      ctx->Yield(3);
+      IM_CHECK_EQ(static_cast<int>(gui::GetLastAxisGizmoSnapshot().highlight), 0);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(3);
+      IM_CHECK_EQ(static_cast<int>(gui::GetLastAxisGizmoSnapshot().highlight), -1);
+      ctx->ItemClick("**/###crystal_tab");
+      ctx->Yield(3);
+      IM_CHECK_EQ(static_cast<int>(gui::GetLastAxisGizmoSnapshot().highlight), -1);
+      ctx->ItemClick(kCancel);
+      ctx->Yield(2);
     };
   }
 

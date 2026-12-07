@@ -2408,10 +2408,8 @@ void ReopenEditorOnPickCompletion(GuiState& state, const std::optional<GuiState:
   if (src.entry_idx < 0 || src.entry_idx >= static_cast<int>(entries.size())) {
     return;
   }
-  // The editing entry's crystal_id was just re-bound to the clicked card's crystal, so also
-  // reset the singleton trackball view to that crystal's default orientation — otherwise the
-  // modal preview keeps the old crystal's rotation while the thumbnail shows the new one.
-  ResetCrystalViewToCrystal(state.crystals[entries[src.entry_idx].crystal_id]);
+  // A different linked crystal starts at the representative observation.
+  ResetCrystalViewToRepresentative();
   EditRequest reopen;
   reopen.target = EditTarget::kCrystal;
   reopen.layer_idx = src.layer_idx;

@@ -236,7 +236,7 @@ static AxisDist g_axis_buf[3];  // zenith, azimuth, roll
 // The Axis tab's label buffer: the sticky label being edited. Like the axis triple, it is pulled
 // from the pool each frame and pushed on commit; pressing a Label chip is a full context switch —
 // it writes this buffer, writes the parameters (g_axis_buf) when the target's memory or
-// definition loads, and re-seats the preview pose on the target label's typical view. One
+// definition loads, and resets observation O. Physical pose follows the live triple. One
 // parameter cache still serves the whole modal: its writers are the sliders, the chip row's
 // loads, Reset All's definition reload, the modal-open refill, and the Unlink re-read.
 // g_crystal_buf's own axis_preset copy is dead while the modal is open (CrystalTabFieldsEqual
@@ -1258,7 +1258,7 @@ void OpenEditModal(const EditRequest& req, GuiState& state) {
   // for "close then re-open the same entry" flows and keeps this idempotent
   // relative to the existing pick-link-completion reset in app_panels.cpp:429.
   if (entry.crystal_id != g_modal_view_crystal_id) {
-    ResetCrystalViewToCrystal(src_crystal);
+    ResetCrystalViewToRepresentative();
     g_modal_view_crystal_id = entry.crystal_id;
   }
 
@@ -1438,7 +1438,11 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
   // Render to FBO (F8: only caller of g_crystal_renderer.Render in production;
   // no double-write with panels.cpp / thumbnail_cache.cpp).
   auto crystal_style = static_cast<CrystalStyle>(g_crystal_style);
-  g_crystal_renderer.Render(g_crystal_rotation, g_crystal_zoom, crystal_style);
+  const auto portrait = ComputeEulerPortrait(g_axis_buf);
+  float render_rotation[16];
+  ComposeCrystalPreviewRotation(g_crystal_rotation, portrait.physical_rotation, render_rotation);
+  // Equivalent to model=R, view=tilt*O, retaining the renderer's native camera.
+  g_crystal_renderer.Render(render_rotation, g_crystal_zoom, crystal_style);
 
   // -- 3D Preview (horizontally centered inside the left pane) --
   auto tex_id = static_cast<ImTextureID>(g_crystal_renderer.GetTextureId());
@@ -1450,13 +1454,16 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
   ImVec2 preview_pos = ImGui::GetCursorScreenPos();
   ImGui::Image(tex_id, ImVec2(preview_px, preview_px), ImVec2(0, 1), ImVec2(1, 0));
 
+  DrawAxisGizmo(portrait, g_crystal_rotation, g_crystal_zoom, GetLastCrystalMesh(), preview_pos,
+                ImVec2(preview_px, preview_px), ImGui::GetWindowDrawList());
+
   // Face-number overlay: use the same rotation/zoom/size used by the GL render
   // pass above so screen coords align pixel-for-pixel with the FBO texture.
   if (const auto* m = GetLastCrystalMesh(); m != nullptr) {
     float mvp[16];
-    CrystalRenderer::ComputeMvp(g_crystal_rotation, g_crystal_zoom, static_cast<int>(preview_px),
+    CrystalRenderer::ComputeMvp(render_rotation, g_crystal_zoom, static_cast<int>(preview_px),
                                 static_cast<int>(preview_px), mvp);
-    DrawFaceNumberOverlay(m, g_crystal_rotation, mvp, g_crystal_zoom, preview_pos, ImVec2(preview_px, preview_px),
+    DrawFaceNumberOverlay(m, render_rotation, mvp, g_crystal_zoom, preview_pos, ImVec2(preview_px, preview_px),
                           ImGui::GetWindowDrawList(), crystal_style);
   }
 
@@ -1474,10 +1481,8 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
   ImGui::PopItemWidth();
   ImGui::SameLine();
   if (ImGui::SmallButton("Reset View##modal")) {
-    // Reset to the default view derived from the label buffer (the sticky label being edited) +
-    // edit-buffer distribution params. g_axis_buf reflects the user's live edits; for kCustom
-    // this drives a chain-formula default that matches the outer card thumbnail.
-    ResetCrystalView(g_axis_label_buf, g_axis_buf);
+    // Reset observation only; the live parameter buffers still determine R.
+    ResetCrystalViewToRepresentative();
   }
 
   // The state summary, from the edit buffers (what is being edited, not what the pool holds), so
@@ -1775,10 +1780,8 @@ static void RenderAxisModal(GuiState& state) {
   // A chip press is this row's single gesture — switch: the parameters currently in the buffers
   // are remembered under the label being left, the target label's memory loads (its definition
   // when nothing is remembered; a Custom target with neither renames only), the label follows,
-  // and the preview re-seats on the target label's typical view (ResetCrystalView — the same
-  // authority the card thumbnail and Reset View use; under Immediate the thumbnail flips on this
-  // same press, so a modal that kept the old view would be the divergence. The old worry about
-  // the view jumping mid-edit predates the switch being a full context change: what must not
+  // and observation O resets to identity; R follows the resulting live triple.
+  // The chip is a full context change. In contrast, parameter edits must not
   // move the pose is editing parameters, and that is still true). One gesture, one writer: the
   // sticky label never moves on its own, and pressing the already-highlighted chip does nothing.
   // (This row has carried two earlier semantics — "load definition" and "rename only"; both were
@@ -1796,7 +1799,7 @@ static void RenderAxisModal(GuiState& state) {
   constexpr const char* kChipSwitchNote =
       "Switches to this label: remembers the current parameters under the one you leave, then "
       "loads this label's memory — or its definition when nothing is remembered. The preview "
-      "pose follows, re-seating on this label's typical view.";
+      "view resets; the crystal pose follows the loaded parameters.";
   // Font pixels round independently of the scaled window/style; a vertical scrollbar can
   // consume the remaining slack. Budget the six gaps from live content width, not the modal's
   // nominal width. Text and button padding are already in window coordinates, so do not scale
@@ -1844,7 +1847,7 @@ static void RenderAxisModal(GuiState& state) {
             g_axis_buf[2] = press.triple[2];
           }
           g_axis_label_buf = entry.id;
-          ResetCrystalView(g_axis_label_buf, g_axis_buf);
+          ResetCrystalViewToRepresentative();
         }
       }
     }
@@ -1872,25 +1875,39 @@ static void RenderAxisModal(GuiState& state) {
   // silently break (popup regresses to layer=0).
   // Each row is handed this frame's pull verdict for its axis (g_pull_adopted) — see the same
   // note in RenderCrystalModal.
-  SetNextComboPopupTopMost();
-  RenderAxisDist("Zenith", g_axis_buf[0], 0.0f, 180.0f, g_pull_adopted.axis[0]);
-  SetNextComboPopupTopMost();
-  RenderAxisDist("Azimuth", g_axis_buf[1], 0.0f, 360.0f, g_pull_adopted.axis[1]);
-  SetNextComboPopupTopMost();
-  RenderAxisDist("Roll", g_axis_buf[2], 0.0f, 360.0f, g_pull_adopted.axis[2]);
+  AxisGizmoFocus hovered = AxisGizmoFocus::kNone, active_focus = AxisGizmoFocus::kNone;
+  const char* names[] = { "Zenith", "Azimuth", "Roll" };
+  for (int i = 0; i < 3; ++i) {
+    SetNextComboPopupTopMost();
+    ImGui::BeginGroup();
+    RenderAxisDist(names[i], g_axis_buf[i], 0.0f, i == 0 ? 180.0f : 360.0f, g_pull_adopted.axis[i]);
+    ImGui::EndGroup();
+    // EndGroup forwards activity from any contained widget (combo/slider/input).
+    if (ImGui::IsItemHovered()) {
+      hovered = static_cast<AxisGizmoFocus>(i);
+    }
+    if (ImGui::IsItemActive()) {
+      active_focus = static_cast<AxisGizmoFocus>(i);
+    }
+    // BeginCombo's popup outlives its button's active id. Its id is derived from
+    // that button by the pinned ImGui implementation, not from the popup window name.
+    ImGui::PushID(names[i]);
+    const auto popup_id = ImHashStr("##ComboPopup", 0, ImGui::GetID("##dist"));
+    if (ImGui::IsPopupOpen(popup_id, ImGuiPopupFlags_None)) {
+      active_focus = static_cast<AxisGizmoFocus>(i);
+    }
+    ImGui::PopID();
+  }
+  SetAxisGizmoFocus(active_focus != AxisGizmoFocus::kNone ? active_focus : hovered);
 
   // -- Reset All (Axis tab) --
   // Reloads the CURRENT label's definition into the three rows above, every axis through
   // EffectiveAxisPresetDist (the user's retuned values from the preset library where one is
   // stored). It is "pull this label's parameters back", nothing more: the label is not touched
-  // (the chips are its only writer), the memory is not cleared (a slot is rewritten by the next
-  // leave anyway), and neither is the preview pose (the modal preview is pixel-identical across
-  // it — CrystalParamHash does not hash the axis triple, the mesh is built in canonical
-  // orientation, and the rendered orientation lives only in g_crystal_rotation), so every visible
-  // effect sits above: the three parameter rows and the preview's summary line. Disabled under
-  // Custom: it has no definition to reset to. Same family as the Crystal tab's Reset All and the
-  // Filter tab's Remove Filter — one full-height, fixed-width tail-row action button that resets
-  // this tab's parameter group (the old "Reset:" caption + Reload small button spelled one action
+  // (the chips are its only writer), the memory is not cleared, and observation O
+  // is untouched. Physical pose R and the distribution arcs follow the new buffers.
+  // Like the Crystal tab's Reset All, this action resets only the parameter group.
+  // The old "Reset:" caption + Reload small button spelled one action
   // with two words, and was the axis tab's only style outlier). Sits directly under the parameter
   // rows on purpose: the control is where its effects land. (The row's earlier predecessor loaded
   // a preset's definition through a dropdown whose items repeated the chips' own words with a

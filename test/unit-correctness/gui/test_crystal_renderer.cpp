@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -210,4 +211,91 @@ TEST(CrystalRenderer, EdgeFacingUsesBothNormalsPerspectiveTranslationAndRotation
   EXPECT_FALSE(lumice::gui::CrystalRenderer::EdgeFrontFacing(offset, edge, tangent, eye));
   eye[12] = -3;
   EXPECT_TRUE(lumice::gui::CrystalRenderer::EdgeFrontFacing(offset, edge, tangent, eye));
+}
+
+TEST(EulerPortrait, PoleColumnAndLowitzGeneratorsFollowTheEulerFactors) {
+  namespace gui = lumice::gui;
+  gui::AxisDist params[3]{ { gui::AxisDistType::kGauss, 0, 2 },
+                           gui::kAzFullUniform,
+                           { gui::AxisDistType::kGauss, 0, 0 } };
+  auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  auto plate = gui::ComputeEulerPortrait(params);
+  EXPECT_TRUE(plate.polar);
+  EXPECT_NEAR(dot(plate.generators[1].axis, plate.generators[2].axis), 1, 1e-6);
+  params[0].mean = 90;
+  auto column = gui::ComputeEulerPortrait(params);
+  EXPECT_FALSE(column.polar);
+  EXPECT_NEAR(dot(column.generators[1].axis, column.generators[2].axis), 0, 1e-6);
+  EXPECT_EQ(column.generators[2].span_deg, 0);  // Locked Parry roll has no sweep.
+  params[0] = { gui::AxisDistType::kGauss, 60, 40 };
+  params[1].mean = 37;
+  auto lowitz = gui::ComputeEulerPortrait(params);
+  const auto& tilt = lowitz.generators[0];
+  EXPECT_EQ(tilt.axis[1], 0);  // Mesh +y is world +z: the tilt axis is horizontal.
+  // H3 is the local y long diagonal. R(roll=0) leaves it independent of zenith.
+  // S maps local y to mesh -z, so read minus the third column of S R S^T.
+  const float h3[]{ -lowitz.physical_rotation[8], -lowitz.physical_rotation[9], -lowitz.physical_rotation[10] };
+  EXPECT_NEAR(std::abs(dot(h3, tilt.axis)), 1, 1e-6);
+  for (const auto& g : lowitz.generators) {
+    EXPECT_NEAR(dot(g.axis, g.axis), 1, 1e-6);
+    EXPECT_NEAR(dot(g.radial, g.radial), 1, 1e-6);
+    EXPECT_NEAR(dot(g.axis, g.radial), 0, 1e-6);
+  }
+}
+
+TEST(EulerPortrait, GeneratorsMatchSignedFiniteDifferencesAtCompositePose) {
+  namespace gui = lumice::gui;
+  gui::AxisDist params[3]{ { gui::AxisDistType::kGauss, 53, 7 },
+                           { gui::AxisDistType::kUniform, 31, 120 },
+                           { gui::AxisDistType::kGauss, 23, 4 } };
+  const auto portrait = gui::ComputeEulerPortrait(params);
+  // Different mechanism: differentiate the full rotation of a generic point,
+  // then compare with angular velocity cross rotated point, for each parameter.
+  const float local[]{ 0.23f, -0.38f, 0.41f };
+  auto transform = [&](const float* rotation, int row) {
+    return rotation[row] * local[0] + rotation[4 + row] * local[1] + rotation[8 + row] * local[2];
+  };
+  float point[3];
+  for (int row = 0; row < 3; ++row) {
+    point[row] = transform(portrait.physical_rotation, row);
+  }
+  for (int i = 0; i < 3; ++i) {
+    constexpr float kStepDeg = 0.05f;
+    params[i].mean += kStepDeg;
+    const auto plus = gui::ComputeEulerPortrait(params);
+    params[i].mean -= 2 * kStepDeg;
+    const auto minus = gui::ComputeEulerPortrait(params);
+    params[i].mean += kStepDeg;
+    const auto* w = portrait.generators[i].axis;
+    const float velocity[]{ w[1] * point[2] - w[2] * point[1], w[2] * point[0] - w[0] * point[2],
+                            w[0] * point[1] - w[1] * point[0] };
+    for (int row = 0; row < 3; ++row) {
+      EXPECT_NEAR((transform(plus.physical_rotation, row) - transform(minus.physical_rotation, row)) /
+                      (2 * kStepDeg * gui::CrystalRenderer::kDeg2Rad),
+                  velocity[row], 2e-4);
+    }
+  }
+}
+
+TEST(EulerPortrait, SpansAreContinuousAcrossFamilyThresholdsAndPoseUsesLiveMeans) {
+  namespace gui = lumice::gui;
+  gui::AxisDist params[3]{ { gui::AxisDistType::kGauss, 90, 1 }, gui::kAzFullUniform, gui::kRollFreeUniform };
+  const auto initial = gui::ComputeEulerPortrait(params);
+  for (float spread : { 0.0f, 0.001f, 9.9f, 10.0f, 10.1f, 14.9f, 15.0f, 15.1f, 40.0f, 100.0f }) {
+    params[0].std = spread;
+    const auto p = gui::ComputeEulerPortrait(params);
+    EXPECT_FLOAT_EQ(p.generators[0].span_deg, std::min(2 * spread, 180.0f));
+    EXPECT_EQ(std::memcmp(initial.physical_rotation, p.physical_rotation, sizeof p.physical_rotation), 0);
+    params[0].type = gui::AxisDistType::kUniform;
+    EXPECT_FLOAT_EQ(gui::ComputeEulerPortrait(params).generators[0].span_deg, spread);
+    params[0].type = gui::AxisDistType::kGauss;
+  }
+  EXPECT_FLOAT_EQ(initial.generators[1].span_deg, 360);
+  EXPECT_FLOAT_EQ(initial.generators[2].span_deg, 360);
+  params[0].mean = 55;
+  EXPECT_NE(std::memcmp(initial.physical_rotation, gui::ComputeEulerPortrait(params).physical_rotation,
+                        sizeof initial.physical_rotation),
+            0);
+  params[0] = gui::kAzFullUniform;
+  EXPECT_TRUE(gui::ComputeEulerPortrait(params).isotropic);
 }

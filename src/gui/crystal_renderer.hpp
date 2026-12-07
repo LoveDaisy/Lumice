@@ -69,10 +69,13 @@ class CrystalRenderer {
 
   int Width() const { return width_; }
   int Height() const { return height_; }
+  // Consumption witness: the model argument of the most recent Render call.
+  const float* LastRenderRotation() const { return last_render_rotation_; }
 
  private:
   int width_ = 0;
   int height_ = 0;
+  float last_render_rotation_[16]{};
 
   // MSAA FBO
   unsigned int fbo_ = 0;
