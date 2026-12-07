@@ -153,7 +153,9 @@ fails the check.
   is the line the other four gates are drawn on (the CI `cuda-compile` jobs back it up — the breaking
   call sites hid behind platform `#if`s). `src/` never writes env vars at all.
 - Working-note references: prose in a tracked file must not cite `scratchpad/` artifacts —
-  task ids (`task-<name>`, `explore-<name>`, `scrum-<name>`, `chore-<name>`), per-task note
+  task ids (`task-<name>`, `explore-<name>`, `scrum-<name>`, `chore-<name>` — the Agent-Workflow
+  era's ledger ids, retired 2026-12-07 and kept read-only; the ledger today is a goal's
+  `scratchpad/goal-<slug>/` directory), per-task note
   filenames (`plan.md`, `progress.md`, `SUMMARY.md`), `code-review-0N`, `round-N`, or
   `scratchpad/` paths. That tree is git-ignored and archived per task, so the reference dangles;
   state the mechanism itself instead. Permanent anchors are fine and should stay: PR numbers, commit
@@ -281,9 +283,10 @@ fails the check.
 - `config.json`, `test.json`, `scratchpad/`, remote test output files, and most generated artifacts are intentionally git-ignored.
 - Do not use `git add -f` to force-track ignored files. If a file is ignored and you are unsure, stop and ask first.
 - Reference images under `test/e2e-correctness/references/*.jpg` and `test/gui/references/*.jpg` are explicitly unignored and may be tracked normally.
-- **Release**: a release is a chore — not a task, and not a commit made directly on `main` — worked
-  in its own worktree like any other change, and merged through a PR. Its `CHANGELOG.md` section is
-  written in that chore, in one batch, and the input to "is the section complete" is the mechanical
+- **Release**: a release is its own Tasuke Goal — not a commit made directly on `main` — run by
+  the engine in an isolated worktree and branch like any other goal, and merged through a PR. Its
+  `CHANGELOG.md` section is written in that goal, in one batch, and the input to "is the section
+  complete" is the mechanical
   PR enumeration under `CHANGELOG.md`'s "Sourcing" rule (merge commits, first-parent non-merges,
   `LUMICE_API_VERSION` diff), never memory of what was merged: every PR in that output gets a
   recorded disposition, entry or one-sentence reason for none. `scripts/version.py set` validates
