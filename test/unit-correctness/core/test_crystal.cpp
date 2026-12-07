@@ -149,6 +149,44 @@ TEST(OperatorEquivalentRaypaths, EveryOutputPreservesTheDirectionalOperatorAndTo
   EXPECT_FALSE(long_result.overflow);
 }
 
+TEST(OperatorEquivalentRaypaths, MaximumLengthCommutingDeadPrefixes) {
+  const auto prism = lumice::Crystal::CreatePrism(1.0f);
+  std::vector<lumice::IdType> path{ 3 };
+  for (int i = 0; i < 31; ++i) {
+    path.push_back(1);
+    path.push_back(i % 2 == 0 ? 4 : 5);
+  }
+  path.push_back(6);
+  EXPECT_EQ(path.size(), lumice::kMaxHits);
+  for (unsigned int flags : { 1u, 3u }) {
+    const auto result = ExpandOperatorTest(prism, path, flags);
+    EXPECT_TRUE(result.valid);
+    // The 31 basal hits occupy all but one of the 32 gaps around the fixed
+    // alternating prism subsequence. There are only 32 valid commuting words.
+    EXPECT_EQ(result.commuting.size(), 32u);
+    EXPECT_EQ(result.commuting.front(), path);
+    EXPECT_EQ(result.overflow, flags == 3u);
+    EXPECT_EQ(result.parallel_sub.size(), flags == 3u ? 32u : 0u);
+  }
+}
+
+TEST(OperatorEquivalentRaypaths, ComplementaryPyramidWedgesCommuteAfterFloatNormalRounding) {
+  for (int upper = 1; upper < 90; ++upper) {
+    SCOPED_TRACE(upper);
+    const auto crystal = lumice::Crystal::CreatePyramid(float(upper), float(90 - upper), 0.3f, 1.0f, 0.3f);
+    const std::vector<lumice::IdType> original{ 3, 13, 23, 5 }, swapped{ 3, 23, 13, 5 };
+    const auto result = ExpandOperatorTest(crystal, original, 1u);
+    EXPECT_TRUE(HasOperatorPath(result.commuting, swapped));
+    const auto reference = DirectOperatorImage(crystal.CfGeom(), original);
+    const auto image = DirectOperatorImage(crystal.CfGeom(), swapped);
+    for (size_t i = 0; i < image.size(); ++i) {
+      EXPECT_NEAR(image[i], reference[i], 1e-5);
+    }
+  }
+  const auto nonperpendicular = lumice::Crystal::CreatePyramid(28.0f, 62.01f, 0.3f, 1.0f, 0.3f);
+  EXPECT_FALSE(HasOperatorPath(ExpandOperatorTest(nonperpendicular, { 3, 13, 23, 5 }, 1u).commuting, { 3, 23, 13, 5 }));
+}
+
 TEST(OperatorEquivalentRaypaths, GroupingUsesFullSameLengthFoldButNeverReversalOrLengthClosure) {
   const auto geometry = lumice::Crystal::CreatePrism(1.0f).CfGeom();
   const auto groups = lumice::GroupOperatorEquivalentRaypaths(geometry, { { 3, 1, 4, 5 },
