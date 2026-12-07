@@ -43,7 +43,8 @@ class RowCells {
   void Row(const char* key, const std::function<void(RowCells&)>& body, bool scroll_into_view = false);
   void Cell(const char* column, const std::function<void()>& body);
   void Text(const char* column, const char* text);
-  bool Select(const char* column, const char* caption, bool selected, bool* activated = nullptr);
+  bool Select(const char* column, const char* caption, bool selected, bool* activated = nullptr,
+              const char* tooltip = nullptr);
   void Detail(const char* column, const char* caption, const std::function<void()>& body);
 
  private:
@@ -56,7 +57,7 @@ void DrawRecords(const char* id, Rows<Column> columns, TableLayout layout,
 
 struct SearchEdit {
   bool edited = false;
-  bool find_next = false;  // Enter submitted; matching, selection and wrapping belong to the host
+  bool find_next = false;  // Enter submitted; filtering and selection belong to the host
 };
 // Width is the already-scaled available row width. Buffer storage stays with the host.
 SearchEdit DrawSearchField(const char* id, char* buffer, size_t capacity, float width);
@@ -216,6 +217,7 @@ void DrawPopupMenu(const char* id, const char* caption, const std::function<void
                    const char* disabled_reason = nullptr, const char* notice = nullptr, float content_width = 320);
 std::optional<int> DrawOverlayMenu(const char* id, Rows<Command> layers, const char* caption = "Overlays");
 void DrawValueTooltip(const std::string& text);
+void ItemTooltip(const char* text);  // wrapped help for the immediately preceding shared control
 
 }  // namespace components
 

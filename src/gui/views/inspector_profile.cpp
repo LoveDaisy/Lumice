@@ -43,12 +43,22 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   } else {
     ImGui::TextUnformatted(fiber ? "3D Fiber / select a sky point" : "Arc");
   }
+  InfoIcon("profile_gestures",
+           "Click or drag on the plot to scrub the cursor across Sky Map, u-Sphere, and 3D Crystal.\n"
+           "Click legend items to show/hide curves.");
   if (!fiber || has_arc) {
     ImGui::SameLine();
     const auto* selected = SelectedCurve(frame);
-    const comp::Command transition{ fiber ? "arc" : "fiber", fiber ? "Back to Arc" : "Inspect Fiber", nullptr,
+    const comp::Command transition{ fiber ? "arc" : "fiber",
+                                    fiber ? "Back to Arc" : "Inspect Fiber",
+                                    nullptr,
                                     fiber || (selected && selected->layer != presenter::CurveLayer::kFiber &&
-                                              presenter::InspectorCurveSelectable(*selected)) };
+                                              presenter::InspectorCurveSelectable(*selected)),
+                                    "Select an arc node first.",
+                                    comp::Command::Role::kAction,
+                                    false,
+                                    fiber ? "Return to the saved arc cursor." :
+                                            "Inspect orientations at this sky direction." };
     if (comp::DrawCommands("profile_context", { &transition, 1 })) {
       edits.push_back(ModeEdit(InspectorEdit::Kind::kProfile, fiber ? 0 : 1));
     }
@@ -95,10 +105,10 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     edits.push_back(edit);
   }
   ImGui::SameLine();
-  const comp::Command ranges[]{
-    { "fit", "Fit", nullptr, true, nullptr, comp::Command::Role::kChoice, !frame.display.full_range },
-    { "full", "Full", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.full_range }
-  };
+  const comp::Command ranges[]{ { "fit", "Fit", nullptr, true, nullptr, comp::Command::Role::kChoice,
+                                  !frame.display.full_range, "Fit axes to the visible factors." },
+                                { "full", "Full", nullptr, true, nullptr, comp::Command::Role::kChoice,
+                                  frame.display.full_range, "Show the wider dynamic range, including deep tails." } };
   if (auto choice = comp::DrawCommands("profile_range", { ranges, 2 })) {
     auto edit = ModeEdit(InspectorEdit::Kind::kRange, 0);
     edit.enabled = *choice == "full";
@@ -108,14 +118,16 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     ImGui::SameLine();
     Toggle("collapsed_density", "Weighted density", frame.display.collapsed_density,
            InspectorEdit::Kind::kCollapsedDensity, edits);
+    comp::ItemTooltip("Switch between whole-fiber average and measure-weighted arc density.");
   }
   const comp::Command overlays[]{ { "tir_markers", "TIR Markers", nullptr, true, nullptr, comp::Command::Role::kToggle,
-                                    frame.display.tir_markers } };
+                                    frame.display.tir_markers, "Show total internal reflection onset markers." } };
   if (comp::DrawOverlayMenu("profile_overlays", { overlays, 1 }, "Overlays###profile_overlays")) {
     auto edit = ModeEdit(InspectorEdit::Kind::kTirMarkers, 0);
     edit.enabled = !frame.display.tir_markers;
     edits.push_back(edit);
   }
+  comp::ItemTooltip("Choose profile overlays, including TIR onset markers.");
   const bool point_image = index >= 0 && presenter::InspectorPointImage(curves[index]);
   const bool caustic = index >= 0 && curves[index].kind == LUMICE_ANALYZE_CAUSTIC_2D;
   const char* names[]{ "\xCF\x81", collapsed && !family_fiber ? "<A>" : "A",
@@ -434,10 +446,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
             "\nT_B/T_R = " + Number(red == 0 && blue > 0 ? std::numeric_limits<double>::infinity() : blue / red) +
             " (right axis; zero endpoint clamped, 0/0 unavailable)";
       }
-      const char* provenance =
-          collapsed && !family_fiber ?
-              "\nWhole-fiber averages/effective transmission and optional weighted density; not single-pose A/T." :
-              "\nSingle-pose A/T; not a fiber-integrated cutoff.";
+      const char* provenance = collapsed && !family_fiber ? "\nWhole-fiber averages" : "\nSingle-pose values";
       comp::DrawValueTooltip(event_tooltip.empty() ? tooltip + provenance : event_tooltip);
     }
   }

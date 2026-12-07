@@ -110,8 +110,10 @@ void Reference(const Globe& globe, const presenter::SphereData& data) {
 void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits,
                          const InspectorSkyDraw& sky) {
   const comp::Command modes[]{
-    { "sphere", "u-Sphere", nullptr, true, nullptr, comp::Command::Role::kChoice, !frame.display.sky_map },
-    { "sky", "Sky Map", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.sky_map },
+    { "sphere", "u-Sphere", nullptr, true, nullptr, comp::Command::Role::kChoice, !frame.display.sky_map,
+      "u-Sphere: crystal-frame incident direction sphere" },
+    { "sky", "Sky Map", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.sky_map,
+      "Sky Map: synchronized sky brightness and arc view" },
   };
   if (const auto mode = comp::DrawCommands("bottom_view", { modes, 2 }, { true })) {
     auto edit = ModeEdit(InspectorEdit::Kind::kSkyMap, 0);
@@ -119,6 +121,7 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
     edits.push_back(edit);
   }
   if (frame.display.sky_map) {
+    InfoIcon("sky_map_gestures", "Drag to orbit; wheel to zoom; click an arc or sky point to move the cursor.");
     const auto rect = Canvas("Sky Map / Density + Arc");
     if (sky) {
       sky(frame, rect, press, edits);
@@ -152,8 +155,7 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
            "Blue solid: boundary / orange dash: reference TIR / gray: D contours / text ink: u(t).\n"
            "RGB: red/blue dashed TIR; circle/square crossing; thick curve = active event.\n"
            "Squares: corners/minima; triangles: extrema/maxima; crosses: saddles.\n"
-           "Drag: orbit / Wheel: zoom / Double-click: reset / Click trajectory node: select.\n"
-           "Contours and finite searches are not completeness certificates. See Text Information / Diagnostics.");
+           "Drag to orbit; wheel to zoom; double-click to reset; click a trajectory node to move the cursor.");
   const auto rect = Canvas("u-Sphere / body incidence");
   CanvasBackground(rect);
   comp::CanvasEvent event;

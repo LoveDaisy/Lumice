@@ -122,7 +122,7 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
                        summary.open_lobe_count, summary.budget_truncated ? " / incomplete numerical evidence" : "");
     ImGui::TextWrapped(
         "Inspect Fiber reveals the full Q^2 roll cross-section. A, T, AT and per-face optics below describe one "
-        "crystal, not the integral.");
+        "crystal.");
   }
   ImGui::Separator();
   ImGui::TextUnformatted("Selected optical summary");
@@ -139,7 +139,7 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
                 profile.main.AreaAvailable() ? Number(profile.main.area * profile.main.transmission) : "unavailable");
       }
       if (frame.display.rgb_transmission) {
-        ImGui::TextUnformatted("Single-pose comparison (not fiber-integrated)");
+        ImGui::TextUnformatted("Single-pose red/blue comparison");
         for (size_t i = 0; i < profile.wavelengths.size(); ++i) {
           const auto& o = profile.wavelengths[i];
           ImGui::Text("%s n=%s: A=%s / T=%s", SpectralName(static_cast<int>(i), frame.input.wavelength_indices.size()),
@@ -176,13 +176,13 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
     }
   } else {
     ImGui::TextWrapped("%s", frame.model.Selection().arc ?
-                                 "Selected-node details pending; previous pose's optics are not reused." :
+                                 "Loading node details..." :
                                  "Select a curve node to inspect its optics, blur and dispersion.");
   }
   if (comp::DrawDisclosure("terrain_claims", "Terrain Claims")) {
     Toggle("terrain", "Query D_P(u) critical points", frame.display.terrain, InspectorEdit::Kind::kTerrain, edits);
     if (frame.display.terrain) {
-      ImGui::TextWrapped("Finite search is not a completeness certificate. Evidence details are in Diagnostics.");
+      ImGui::TextWrapped("Search coverage and numerical details are in Diagnostics.");
       if (frame.data.terrain.empty()) {
         ImGui::TextUnformatted("Critical terrain pending / unavailable.");
       }

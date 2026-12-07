@@ -129,7 +129,7 @@ void RowCells::Text(const char* column, const char* text) {
   });
 }
 
-bool RowCells::Select(const char* column, const char* caption, bool selected, bool* activated) {
+bool RowCells::Select(const char* column, const char* caption, bool selected, bool* activated, const char* tooltip) {
   bool clicked = false;
   if (activated) {
     *activated = false;
@@ -139,6 +139,9 @@ bool RowCells::Select(const char* column, const char* caption, bool selected, bo
                                 activated ? ImGuiSelectableFlags_AllowDoubleClick : 0);
     if (activated && clicked) {
       *activated = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+    }
+    if (tooltip && ImGui::IsItemHovered()) {
+      SetWrappedTooltip("%s", tooltip);
     }
   });
   return clicked;
@@ -178,18 +181,42 @@ void DrawRecords(const char* id, Rows<Column> columns, TableLayout layout,
   }
 }
 
+void ItemTooltip(const char* text) {
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    SetWrappedTooltip("%s", text);
+  }
+}
+
 SearchEdit DrawSearchField(const char* id, char* buffer, size_t capacity, float width) {
   ImGui::PushID(id);
   const char* caption = ICON_FA_MAGNIFYING_GLASS " Search";
   const float input_width = UiPx(240.0f);
-  const bool narrow = width < input_width + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(caption).x;
+  const bool has_text = buffer[0] != '\0';
+  const float clear_width = has_text ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0;
+  const bool narrow =
+      width < input_width + clear_width + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(caption).x;
   const std::string label = std::string(narrow ? "" : caption) + "###search";
-  ImGui::SetNextItemWidth(narrow ? std::max(1.0f, width) : input_width);
+  ImGui::SetNextItemWidth(narrow ? std::max(1.0f, width - clear_width) : input_width);
+  auto& io = ImGui::GetIO();
+  const bool keep_active = io.ConfigInputTextEnterKeepActive;
+  io.ConfigInputTextEnterKeepActive = true;
   const bool submitted =
-      ImGui::InputTextWithHint(label.c_str(), "Search", buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
-  const bool edited = ImGui::IsItemEdited();
+      ImGui::InputTextWithHint(label.c_str(), "Search", buffer, capacity,
+                               ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_EscapeClearsAll);
+  io.ConfigInputTextEnterKeepActive = keep_active;
+  bool edited = ImGui::IsItemEdited();
   if (narrow && ImGui::IsItemHovered()) {
-    SetWrappedTooltip("Search");
+    SetWrappedTooltip("Filter raypaths; Enter previews the first match. Escape clears.");
+  }
+  if (has_text) {
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_XMARK "###clear", ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()))) {
+      buffer[0] = '\0';
+      edited = true;
+    }
+    if (ImGui::IsItemHovered()) {
+      SetWrappedTooltip("Clear search");
+    }
   }
   ImGui::PopID();
   return { edited, submitted };

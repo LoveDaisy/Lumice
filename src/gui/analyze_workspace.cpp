@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "IconsFontAwesome6.h"
 #include "gui/analyze_region_wheel.hpp"
@@ -150,9 +151,10 @@ void DrawPathControls(bool quick_toggles) {
   const auto notice = g_path_active ? BandSumNotice() : nullptr;
   if (quick_toggles) {
     const components::Command toggles[]{
-      { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc },
+      { "mc", "MC", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc,
+        "Show or hide the Monte Carlo image." },
       { "path", "Density", nullptr, g_path_active, reason, components::Command::Role::kToggle,
-        g_canvas_layers.show_path_density, notice },
+        g_canvas_layers.show_path_density, notice ? notice : "Show selected-path brightness on sky." },
     };
     const float slot_width = ToolbarGroupButtonWidth({ "MC", "Density" });
     if (const auto toggle = components::DrawCommands("path_display", { toggles, 2 }, { true, slot_width })) {
@@ -166,15 +168,18 @@ void DrawPathControls(bool quick_toggles) {
   }
   const auto& display = g_inspector.Display();
   const components::Command layers[]{
-    { "mc", "MC Image", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc },
+    { "mc", "MC Image", nullptr, true, nullptr, components::Command::Role::kToggle, g_canvas_layers.show_mc,
+      "Show or hide the Monte Carlo image." },
     { "density", "Path Density", nullptr, g_path_active, reason, components::Command::Role::kToggle,
-      g_canvas_layers.show_path_density, notice },
-    { "arcs", "Arc Curves", nullptr, g_path_active, reason, components::Command::Role::kToggle, g_arc_curves },
-    { "blur", "Blur Band", nullptr, g_path_active, reason, components::Command::Role::kToggle, display.blur },
-    { "dispersion", "Dispersion", nullptr, g_path_active, reason, components::Command::Role::kToggle,
-      display.chromatic },
+      g_canvas_layers.show_path_density, notice ? notice : "Show selected-path brightness on sky." },
+    { "arcs", "Arc Curves", nullptr, g_path_active, reason, components::Command::Role::kToggle, g_arc_curves,
+      "Show or hide raypath arc curves." },
+    { "blur", "Blur Band", nullptr, g_path_active, reason, components::Command::Role::kToggle, display.blur,
+      "Show the one-sigma sky blur band." },
+    { "dispersion", "Dispersion", nullptr, g_path_active, reason, components::Command::Role::kToggle, display.chromatic,
+      "Show red/blue position and TIR separation." },
     { "tir_markers", "TIR Markers", nullptr, g_path_active, reason, components::Command::Role::kToggle,
-      display.tir_markers },
+      display.tir_markers, "Show total internal reflection onset markers." },
   };
   if (const auto changed = components::DrawOverlayMenu("canvas_layers", { layers, 6 }, "Layers###canvas_layers")) {
     switch (*changed) {
@@ -311,9 +316,9 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
   const bool full_region = width >= region_full * 2 + options_width + run_width + spacing * 2 + tail;
   const components::Command regions[]{
     { "whole", full_region ? "Whole sky" : "Sky", nullptr, true, nullptr, components::Command::Role::kChoice, !point,
-      "Whole sky: discover paths across the entire sky." },
+      "Whole sky: analyze paths across the entire sky." },
     { "point", "Point", nullptr, true, nullptr, components::Command::Role::kChoice, point,
-      "Point: discover paths around the selected direction." },
+      "Point: analyze paths near a sky direction.\nDrag the marker on the image or Alt/Option+click to move it." },
   };
   const float region_width = full_region ? region_full : ToolbarGroupButtonWidth({ "Sky", "Point" });
   if (const auto action = components::DrawCommands("discovery_region", { regions, 2 }, { true, region_width })) {
@@ -377,11 +382,9 @@ void DrawAnalysisList(GuiState& state) {
   }
   ImGui::TextUnformatted("AnalysisList");
   InfoIcon("analysis_measure",
-           "Energy and cumulative shares use the captured result and selected cone rings. "
-           "+/- is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction. "
-           "Inspector opens the selected representative literal path at nominal shape parameters, n=1.31, "
-           "and the captured axis law, not a sum over the P/B/D class or a random shape ensemble. "
-           "Dispersion compares explicit red/blue n=1.307/1.317, not the MC spectrum's weighting.");
+           "E % and Cum. % show energy shares and cumulative shares of the captured sky region. "
+           "+/- % is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction. "
+           "Click a raypath to preview on sky; double-click to open Path Inspector.");
   std::string reason;
   const bool inspectable = AnalysisInspectorInput(state, reason).has_value();
   const auto document = DocumentValue(state);
@@ -392,6 +395,9 @@ void DrawAnalysisList(GuiState& state) {
     { "clear", busy ? "Stop" : "Clear", nullptr, busy || list.Selection().has_value(), "No raypath selected." },
     { "exclude", "Exclude", nullptr, *exclude_reason == '\0', exclude_reason },
   };
+  actions[0].notice = "Open Path Inspector for curves, 3D crystal, and u-Sphere.";
+  actions[1].notice = busy ? "Stop current path calculation." : "Clear selection and path overlays.";
+  actions[2].notice = "Exclude this raypath from the scene filter.";
   actions[1].tone = busy ? components::CommandLayout::Tone::kStop : components::CommandLayout::Tone::kDefault;
   actions[1].slot_width = ToolbarGroupButtonWidth({ "Clear", "Stop" });
   if (const auto action = components::DrawCommands("analysis_actions", { actions, 3 })) {
@@ -409,6 +415,8 @@ void DrawAnalysisList(GuiState& state) {
   }
   std::uint8_t symmetry = list.Parameters().symmetry;
   const char* labels[]{ "P", "B", "D" };
+  const char* symmetry_help[]{ "P: Prism rotational symmetry", "B: Basal (up/down) mirror symmetry",
+                               "D: Vertical (left/right) mirror symmetry" };
   for (int bit = 0; bit < 3; ++bit) {
     if (bit) {
       ImGui::SameLine();
@@ -419,9 +427,13 @@ void DrawAnalysisList(GuiState& state) {
       list.SetReadSymmetry(symmetry);
       list.RefreshEntries(g_server);
     }
+    components::ItemTooltip(symmetry_help[bit]);
   }
   ImGui::SameLine();
-  const components::Command export_action[]{ { "csv", "Export CSV", nullptr, list.Payload() != nullptr } };
+  const components::Command export_action[]{
+    { "csv", "Export CSV", nullptr, list.Payload() != nullptr, "Run Analyze to capture a raypath table.",
+      components::Command::Role::kAction, false, "Export raypath table to CSV." }
+  };
   if (components::DrawCommands("analysis_export", { export_action, 1 })) {
     const auto path = ShowExportCsvDialog();
     if (!path.empty()) {
@@ -447,25 +459,30 @@ void DrawAnalysisList(GuiState& state) {
   if (payload->entries_symmetry != list.Parameters().symmetry) {
     ImGui::TextWrapped("Symmetry reread unavailable; the table and CSV retain the last successful reduction.");
   }
-  if (search.edited || search.find_next) {
-    const auto& order = list.Display().display_order;
-    size_t start = 0;
-    if (search.find_next && list.Selection()) {
-      const auto found = std::find_if(order.begin(), order.end(),
-                                      [&](int i) { return *list.Selection() == payload->entries[i].display; });
-      if (found != order.end()) {
-        start = static_cast<size_t>(found - order.begin()) + 1;
-      }
+  const std::string query = session.search.data();
+  const bool filtering = !query.empty();
+  const auto matches = [&](const char* label) {
+    return std::search(label, label + std::strlen(label), query.begin(), query.end(), [](char a, char b) {
+             const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+             return fold(a) == fold(b);
+           }) != label + std::strlen(label);
+  };
+  size_t total = 0, matched = 0;
+  for (int i : list.Display().display_order) {
+    if (!(list.Display().display_energy[i] > 0)) {
+      continue;
     }
-    for (size_t step = 0; step < order.size(); ++step) {
-      const auto& entry = payload->entries[order[(start + step) % order.size()]];
-      if (list.Display().display_energy[order[(start + step) % order.size()]] > 0 &&
-          std::string(entry.display).find(session.search.data()) != std::string::npos) {
-        list.Select(std::string(entry.display));
-        session.scroll_to = entry.display;
-        break;
+    ++total;
+    if (!filtering || matches(payload->entries[i].display)) {
+      if (search.find_next && matched == 0) {
+        list.Select(std::string(payload->entries[i].display));
+        session.scroll_to = payload->entries[i].display;
       }
+      ++matched;
     }
+  }
+  if (filtering) {
+    ImGui::Text("%zu / %zu matches", matched, total);
   }
   const std::string summary_key = std::to_string(payload->info.snapshot_generation) + ":" +
                                   std::to_string(payload->entries_symmetry) + ":" + list.Selection().value_or("");
@@ -500,7 +517,7 @@ void DrawAnalysisList(GuiState& state) {
         for (size_t r = 0; r < display.display_order.size(); ++r) {
           const int i = display.display_order[r];
           const auto& entry = payload->entries[i];
-          if (!(display.display_energy[i] > 0)) {
+          if (!(display.display_energy[i] > 0) || (filtering && !matches(entry.display))) {
             continue;
           }
           const bool scroll = session.scroll_to && *session.scroll_to == entry.display;
@@ -509,7 +526,7 @@ void DrawAnalysisList(GuiState& state) {
               [&](components::RowCells& row) {
                 bool activated = false;
                 if (row.Select("path", entry.display, list.Selection() && *list.Selection() == entry.display,
-                               &activated)) {
+                               &activated, "Click to preview on sky; double-click to open Path Inspector.")) {
                   list.Select(std::string(entry.display));
                   if (activated) {
                     OpenAnalysisInspector(state);
@@ -525,7 +542,12 @@ void DrawAnalysisList(GuiState& state) {
               },
               scroll);
         }
-        if (payload->info.other_energy > 0 || payload->info.other_count > 0) {
+        if (filtering && matched == 0) {
+          rows.Row("no_matches", [&](components::RowCells& row) {
+            row.Cell("path", [] { ImGui::TextWrapped("No matching raypaths."); });
+          });
+        }
+        if (!filtering && (payload->info.other_energy > 0 || payload->info.other_count > 0)) {
           rows.Row("other", [&](components::RowCells& row) {
             row.Text("path", kRaypathAnalysisOtherRowLabel);
             char number[64];

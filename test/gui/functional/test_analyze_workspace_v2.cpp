@@ -93,7 +93,7 @@ void DrawFixture(ImGuiTestContext*) {
     ImGui::SetNextWindowSize(ImVec2(1, 1), ImGuiCond_Always);
     ImGui::Begin("##WorkspaceTextCapture", nullptr,
                  ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
-                     ImGuiWindowFlags_NoSavedSettings);
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
     ImGui::LogToBuffer();
     ImGui::GetCurrentContext()->LogWindow = nullptr;
     ImGui::End();
@@ -356,6 +356,20 @@ std::string RenderedText(ImGuiTestContext* ctx) {
     normalized += token + ' ';
   }
   return normalized;
+}
+
+bool OnboardingHelp(ImGuiTestContext* ctx, const char* ref, const char* expected) {
+  if (!FullyVisible(ctx, ref)) {
+    return false;
+  }
+  ctx->MouseMoveToPos(ctx->ItemInfo(ref).RectFull.GetCenter());
+  ctx->Yield(3);
+  const auto text = RenderedText(ctx);
+  const auto* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+  const auto* viewport = ImGui::GetMainViewport();
+  return tooltip && tooltip->Active && tooltip->Size.x <= gui::UiPx(400) + 2 * tooltip->WindowPadding.x + 1 &&
+         tooltip->Pos.x >= viewport->Pos.x && tooltip->Pos.x + tooltip->Size.x <= viewport->Pos.x + viewport->Size.x &&
+         text.find(expected) != std::string::npos && text.find("not a sum over") == std::string::npos;
 }
 
 bool PictureToolbarFits(ImGuiTestContext* ctx, bool path_active) {
@@ -1455,6 +1469,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(FullyVisible(ctx, kExclude));
       IM_CHECK(!Enabled(ctx, kInspect));
       IM_CHECK(!Enabled(ctx, kExclude));
+      IM_CHECK(OnboardingHelp(ctx, RowRef("C0:3-5").c_str(), "double-click to open Path Inspector"));
+      IM_CHECK(OnboardingHelp(ctx, kPoint, "Alt/Option+click"));
+      IM_CHECK(OnboardingHelp(ctx, kPoint, "Drag the marker"));
+      IM_CHECK(OnboardingHelp(ctx, "P", "Prism rotational symmetry"));
+      IM_CHECK(OnboardingHelp(ctx, "B", "Basal (up/down) mirror symmetry"));
+      IM_CHECK(OnboardingHelp(ctx, "D", "Vertical (left/right) mirror symmetry"));
+      IM_CHECK(OnboardingHelp(ctx, ICON_FA_CIRCLE_INFO "##analysis_measure", "Monte Carlo counting uncertainty"));
       const auto before = gui::WorkspaceInspector().Revision();
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       ctx->Yield(2);
@@ -1650,47 +1671,69 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   }
   {
     auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2",
-                                  "search_find_next_wraps_and_reveals_rows_without_scrolling_parent");
+                                  "live_filter_preserves_measure_selection_and_preview_until_enter");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
-      std::vector<LUMICE_RaypathHistogramEntry> entries;
-      for (int i = 0; i < 60; ++i) {
-        const std::string label = i == 45 ? "C0:3-5-match" : i == 57 ? "C0:3-7-match" : "path-" + std::to_string(i);
-        entries.push_back(Entry(label, 100 - i));
-      }
-      IM_CHECK(InstallPayload(ctx, Payload(std::move(entries))));
-      ctx->Yield(3);
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 60, 5), Entry("C1:1-2", 30, 2, 1, { 1, 2 }) }, 10)));
+      ctx->ItemClick(RowRef("C1:1-2").c_str());
+      ctx->Yield(2);
+      const auto revision = gui::WorkspaceInspector().Revision();
       auto* host = ActiveWindow("##AnalyzeShareList");
-      IM_CHECK(host != nullptr);
+      IM_CHECK(host);
       const float parent_scroll = host->Scroll.y;
       ctx->ItemClick(kSearch);
-      ctx->KeyCharsReplace("match");
-      ctx->Yield(4);
-      IM_CHECK(gui::g_state.analysis.list.Selection());
-      IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5-match"));
-      IM_CHECK(FullyVisible(ctx, RowRef("C0:3-5-match").c_str()));
-      const auto row = ctx->ItemInfo(RowRef("C0:3-5-match").c_str());
-      IM_CHECK(row.Window != host);
-      IM_CHECK(row.Window->Scroll.y > 0);
-      IM_CHECK_EQ(host->Scroll.y, parent_scroll);
-      ctx->ItemClick(kSearch);
+      ctx->KeyChars("c0");
+      ctx->Yield(3);
+      IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C1:1-2"));
+      IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), revision);
+      IM_CHECK(ctx->ItemExists(RowRef("C0:3-5").c_str()));
+      IM_CHECK(!ctx->ItemExists(RowRef("C1:1-2").c_str()));
+      auto text = RenderedText(ctx);
+      IM_CHECK(text.find("1 / 2 matches") != std::string::npos);
+      IM_CHECK(text.find("| C0:3-5 | 60.000 | 60.000 | 10.00 (-8.33) |") != std::string::npos);
+      IM_CHECK(text.find("other (not recorded)") == std::string::npos);
+      IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo(kSearch).ID);
       ctx->KeyPress(ImGuiKey_Enter);
-      ctx->Yield(4);
-      IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-7-match"));
-      IM_CHECK(FullyVisible(ctx, RowRef("C0:3-7-match").c_str()));
-      ctx->ItemClick(kSearch);
-      ctx->KeyPress(ImGuiKey_Enter);
-      ctx->Yield(4);
-      IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5-match"));
-      IM_CHECK(FullyVisible(ctx, RowRef("C0:3-5-match").c_str()));
+      ctx->Yield(3);
+      IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5"));
+      IM_CHECK(gui::WorkspaceInspector().Revision() > revision);
+      IM_CHECK(FullyVisible(ctx, RowRef("C0:3-5").c_str()));
       IM_CHECK_EQ(host->Scroll.y, parent_scroll);
-      ctx->ItemInputValue(kSearch, "no-such-path");
+      IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo(kSearch).ID);
+      // Continue typing without refocusing after Enter, then test the no-match action.
+      ctx->KeyCharsReplace("no-such-path");
       ctx->Yield(2);
-      IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5-match"));
-      IM_CHECK(!gui::g_state.analysis.inspector_open);
+      text = RenderedText(ctx);
+      IM_CHECK(text.find("0 / 2 matches") != std::string::npos);
+      IM_CHECK(text.find("No matching raypaths.") != std::string::npos);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5"));
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(gui::g_state.analysis.search.data(), "");
+      IM_CHECK(RenderedText(ctx).find("other (not recorded)") != std::string::npos);
+      ctx->KeyCharsReplace("c1");
+      ctx->Yield(2);
+      text = RenderedText(ctx);
+      IM_CHECK(text.find("| C1:1-2 | 30.000 | 90.000 | 10.00 (-6.67) |") != std::string::npos);
+      IM_CHECK(FullyVisible(ctx, "analysis_search/###clear"));
+      ctx->ItemClick("analysis_search/###clear");
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(gui::g_state.analysis.search.data(), "");
+      IM_CHECK(ctx->ItemExists(RowRef("C0:3-5").c_str()));
+      IM_CHECK(ctx->ItemExists(RowRef("C1:1-2").c_str()));
+      IM_CHECK(RenderedText(ctx).find("other (not recorded)") != std::string::npos);
+      // Enter chooses the first of multiple matches, and filtered rows retain normal activation.
+      ctx->ItemInputValue(kSearch, "C");
+      IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5"));
+      ctx->ItemInputValue(kSearch, "c1");
+      ctx->ItemDoubleClick(RowRef("C1:1-2").c_str());
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.inspector_open);
     };
   }
   {
@@ -2175,6 +2218,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemInputValue(kSearch, "3-5");
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.analysis.list.Selection());
+      ctx->ItemClick("analysis_search/###clear");
       IM_CHECK(InstallPayload(ctx, Payload({}, 20, 12)));
       ctx->Yield(3);
       const auto bounded = RenderedText(ctx);

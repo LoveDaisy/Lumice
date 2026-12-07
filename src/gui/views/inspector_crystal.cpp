@@ -76,9 +76,7 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
   const auto* curve = SelectedCurve(frame);
   const auto selection = frame.model.Selection().arc;
   if (!curve || !selection || selection->node < 0 || selection->node >= static_cast<int>(curve->nodes.size())) {
-    CanvasText(rect,
-               "Select an arc or Fiber node to inspect its exact pose and recovered ray. No representative pose is "
-               "invented for a sky point.");
+    CanvasText(rect, "Select an arc or fiber node to view the 3D crystal and ray path.");
     ReserveCanvas(rect);
     return;
   }

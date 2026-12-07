@@ -37,8 +37,14 @@ selected sky region?
   it directly. Ordinary off-marker left-drag remains a camera gesture, not ROI.
 - AnalysisList is the sole interpreter of result identity, energy share,
   cumulative share, uncertainty, P/B/D grouping, CSV rows and Exclude eligibility.
-  Host search locates a displayed row and selects it through that presenter;
-  shared components emit text/find-next and reveal requests, not list semantics.
+  Search live-filters positive-energy rows by case-insensitive substring, showing
+  matched / full row counts and an explicit no-match message. Original E %, Cum. %
+  and +/- % remain tied to the full captured payload; filtering never renormalizes
+  them. A non-empty query hides the Other summary. Typing does not change selection
+  or start preview work; Enter selects/reveals the first match and keeps input focus.
+  Escape while editing, the inline clear button, or empty input restores all rows
+  and Other. Filtered rows retain click-to-preview and double-click-to-inspect.
+  Shared components emit text/Enter and reveal requests, not list semantics.
 - Exclude writes the selected path's filter through the scene owner. CSV exports
   the presenter's rows through host file I/O, not a second table formatter.
 - A selected path has a compact identity summary: algebraic decomposition,
@@ -63,9 +69,12 @@ selected sky region?
   Options uses a logarithmic 0.25–15 degree Radius slider. No inspectable path disables Density and
   path-vector controls with a reason, never the MC checkbox or discovery toolbar.
   Inspect Path and Exclude sit above the table controls; double-click still opens
-  Inspector. While any Inspector work is busy, Clear becomes a theme-accent Stop
+  Inspector. While any Inspector work is busy, Clear becomes a destructive-tone Stop
   in the same slot: it cancels work but retains the selection and completed results.
   Idle Clear retains its selection-reset behavior.
+  Row hover explains preview/Inspector activation; Point help names marker drag and
+  Alt/Option+click. Compact InfoIcons explain captured shares/MC uncertainty and
+  linked-view gestures, with short action hints on symmetry, commands and layers.
   Scientific ink is defined in `src/gui/viz_palette.hpp`, not UI accents.
 - A live scene mismatch cancels the main-picture path preview and clears its raster back
   to MC until another explicit Analyze capture. Run MC does not refresh that identity.
@@ -103,7 +112,7 @@ owns detailed runtime, measure and display-lifetime rules.
 - The unified layout has draggable pane dividers and a right information sidebar.
   A right-aligned chevron collapses it; a 20pt edge strip restores it. Layout edits
   preserve cursor, result and query identity; they do not start another analysis.
-- A single persistent header slot shows theme-accent Stop while busy and Retry
+- A single persistent header slot shows destructive-tone Stop while busy and Retry
   otherwise; retry after completion or cancellation is explicit.
 - Camera and display-only edits do not recompute physics. Closing the Inspector
   is not an implicit scene edit or discovery run.
