@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 477        // ABI 版本，编码为 major*100 + minor（v4.77）
+#define LUMICE_API_VERSION 478        // ABI 版本，编码为 major*100 + minor（v4.78）
+// v4.78 追加算子等价字面光路展开与分组；没有结构体布局变化。
 // v4.77 为 Analyze Family/Caustic/Fiber options 追加可选 density_law（布局破坏性变更，须重新编译）。
 // v4.76 增加 FindRaypathSkyMirrors 与 AnalyzeMirrorResult（原生 trace 复用）。
 // v4.75 为 collapsed 摘要追加面积/有效透射率，为 fiber 追加采样可达性诊断（布局破坏性变更）；
@@ -72,6 +73,53 @@ static_assert(LUMICE_API_VERSION >= 439, "Lumice header too old for this integra
 `lumice_api_version.h`：宏**值**变化会使其包含闭包内全部 TU 的编译缓存条目失效，把 define 挡在
 `lumice_base.h` 的宽闭包之外，bump 就只需重编文本上使用该宏的文件。凡引用 `LUMICE_API_VERSION`
 处请直接包含 `lumice_api_version.h`。
+
+### 算子等价字面光路（v4.78）
+
+`lumice_editor.h` 的纯追加查询，不创建服务器或句柄，不改既有符号和结构体布局。
+数学边界见[算子等价光路](../raypath/equivalent-raypaths.md)。
+
+```c
+#define LUMICE_RAYPATH_EXPAND_COMMUTING 1u
+#define LUMICE_RAYPATH_EXPAND_PARALLEL_SUB 2u
+#define LUMICE_MAX_EQUIVALENT_RAYPATHS 64
+LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(
+    const LUMICE_CrystalParam* crystal, const char* text, unsigned int flags,
+    int filter_symmetry, char* out_json, size_t json_buf_size, size_t* out_required_size);
+LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(
+    const LUMICE_CrystalParam* crystal, const char* const* texts, int count, int* out_group_ids);
+```
+
+`ExpandEquivalentRaypathText` 保持字面入面、出面、长度与内部 Householder 矩阵乘积。
+位 1 展开可交换重排；位 2 展开平行面对换，仅当位 1 同开时与重排组合；零标志只返回原路径。
+文本为 ASCII 十进制面号以单个连字符分隔，含 2–64 个合法面，不能有相邻同面、空白、通配符或
+多段选项。接受前导零，输出规范十进制文本。法线来自指定楔角的生产几何，随机高度和面距不改变
+法线；被几何禁用的锥面没有可用法线。未知类型、非法文本、保留 flag 位或 P/B/D 位返回
+`LUMICE_ERR_INVALID_VALUE`。不可用分布或楔角返回 `LUMICE_ERR_INVALID_CONFIG`：要求标量有限、
+分布类型有效、spread 非负、楔角在 [0,90] 内。
+
+两次调用：先传 `out_json=NULL, json_buf_size=0`，`*out_required_size` **含结尾 NUL**；
+再分配该长度的缓冲并调用。crystal、text、required-size 指针为空返回 `LUMICE_ERR_NULL_ARG`；
+NULL 输出配非零容量、容量不足返回 `LUMICE_ERR_INVALID_VALUE`。容量不足仍写所需长度，但
+不部分写输出缓冲；其余错误不修改输出。非 NULL 缓冲配零容量是容量不足，不是查询。
+输入只在调用期间借用。
+
+`3-1-5`、flags=2、B 开启的输出例：
+
+```json
+{"commuting":["3-1-5"],"parallel_sub":["3-2-5"],"covered_by_pbd":[true,true],"overflow":false}
+```
+
+`commuting` 第一项总为原路径，其余重排在前，`parallel_sub` 仅放不重复的新对换成员。
+`covered_by_pbd` 布尔数组按两数组拼接的顺序对齐，使用 **Filter 标号语义**，D 仍受取向条件限制；
+covered 不会删除候选。总数最多 64，真正发现第 65 个不同成员才设 overflow。不包含逆序改写，
+不承诺几何可行或能量相等。
+
+`GroupEquivalentRaypathTexts` 按 `(入面,出面,长度,M)` 返回最早兼容代表的输入索引，矩阵逐对比较
+容差为 `1e-5`，不量化哈希分桶、不沿容差链传播。可识别调用方提供的等长 braid 等价词，
+不合并不同长度或端点相反的路径。单项 NULL、非法或短路径返回 `-1`，不使整批失败。
+即使 count=0，所有顶层指针仍须非空；负 count / 未知晶体类型返回 `INVALID_VALUE`，
+非法晶体返回 `INVALID_CONFIG`，顶层 NULL 返回 `NULL_ARG`。整批错误不修改输出。
 
 ### 精确天空成员分组（v4.71）
 

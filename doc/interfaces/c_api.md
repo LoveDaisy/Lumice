@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 477        // ABI version, encoded major*100 + minor (v4.77)
+#define LUMICE_API_VERSION 478        // ABI version, encoded major*100 + minor (v4.78)
+// v4.78 adds operator-equivalent literal path expansion/grouping; no layout changes.
 // v4.77 appends optional density_law to Analyze Family/Caustic/Fiber options (breaking; recompile).
 // v4.76 adds FindRaypathSkyMirrors and AnalyzeMirrorResult (native trace reuse).
 // v4.75 appends collapsed aperture/effective transmission and sampled fiber reachability (breaking);
@@ -76,6 +77,64 @@ It is bumped when the public symbol set grows or shrinks and on every BREAKING s
 compile-cache entry of every TU in the includer's closure, so keeping the define out of
 `lumice_base.h`'s wide closure makes a bump recompile only the files that textually use the
 macro. Include `lumice_api_version.h` directly wherever you reference `LUMICE_API_VERSION`.
+
+### Operator-equivalent literal paths (v4.78)
+
+Pure additive editor queries in `lumice_editor.h`; no server, handles, existing
+symbol changes or struct-layout changes. See the [theory and scope](../raypath/equivalent-raypaths.md).
+
+```c
+#define LUMICE_RAYPATH_EXPAND_COMMUTING 1u
+#define LUMICE_RAYPATH_EXPAND_PARALLEL_SUB 2u
+#define LUMICE_MAX_EQUIVALENT_RAYPATHS 64
+LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(
+    const LUMICE_CrystalParam* crystal, const char* text, unsigned int flags,
+    int filter_symmetry, char* out_json, size_t json_buf_size, size_t* out_required_size);
+LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(
+    const LUMICE_CrystalParam* crystal, const char* const* texts, int count, int* out_group_ids);
+```
+
+`ExpandEquivalentRaypathText` preserves literal entry/exit faces, length and the
+internal Householder product. Flag 1 enables commuting rearrangements; flag 2
+enables parallel-face substitutions, composed with rearrangements only if flag 1
+is also set. Zero flags returns the original only. Text is ASCII decimal face
+numbers separated by single hyphens, with 2–64 legal faces and no adjacent equal
+faces; no whitespace, wildcards or alternatives. Leading zeroes are accepted and
+output is canonical decimal. Normals come from production geometry at configured
+wedge angles; random offsets/heights do not change them. A disabled cone has no
+normal for its cone faces. Unknown type/text/flag/mask values return
+`LUMICE_ERR_INVALID_VALUE`; unusable crystal distributions/angles return
+`LUMICE_ERR_INVALID_CONFIG` (finite scalars, recognized distribution kinds,
+nonnegative spreads and wedge angles in [0,90] are required).
+
+First call with `out_json=NULL, json_buf_size=0`; `*out_required_size` includes
+the terminating NUL. Allocate that many bytes and call again. Null crystal,
+text or required-size pointer returns `LUMICE_ERR_NULL_ARG`; NULL output with
+nonzero capacity or insufficient capacity returns `LUMICE_ERR_INVALID_VALUE`.
+Insufficient capacity sets the required size but leaves the output buffer
+unchanged; other errors leave outputs unchanged. A non-NULL buffer of size zero
+is an insufficient buffer, not a size query. Inputs are borrowed only during the call.
+
+Example output for `3-1-5`, flags 2, B on:
+
+```json
+{"commuting":["3-1-5"],"parallel_sub":["3-2-5"],"covered_by_pbd":[true,true],"overflow":false}
+```
+
+The original is first in `commuting`; remaining commuting words precede disjoint
+novel `parallel_sub` words. `covered_by_pbd` booleans align with that concatenation
+and use **filter label** P/B/D semantics (D still needs its axis gate). Coverage
+does not remove words. The cap is 64 total distinct words; overflow is set only
+on discovering a 65th. No reversal, feasibility or equal-energy claim is made.
+
+`GroupEquivalentRaypathTexts` returns each row's earliest compatible
+representative index by `(entry,exit,length,M)`, using pairwise matrix comparison
+at `1e-5`, not quantized hash keys or tolerance chaining. This recognizes supplied
+same-length braid equivalents but does not merge different lengths or reversed
+endpoints. Individual NULL, invalid or short entries get `-1` without failing the
+batch. All top-level pointers must be non-NULL even for count zero; negative count
+and unknown type return `INVALID_VALUE`, invalid crystal returns `INVALID_CONFIG`,
+and NULL top-level pointers return `NULL_ARG`. Batch errors leave outputs unchanged.
 
 ### Exact sky-member grouping (v4.71)
 

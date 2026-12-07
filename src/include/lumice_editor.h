@@ -306,6 +306,42 @@ LUMICE_API LUMICE_ErrorCode LUMICE_FindRaypathSkyMirrors(const LUMICE_CrystalPar
                                                          int face_count, int member_count, int* out_mirror_source,
                                                          double* out_mirror_matrices);
 
+// =============== Operator-Equivalent Literal Paths (v4.78) ===============
+#define LUMICE_RAYPATH_EXPAND_COMMUTING 1u
+#define LUMICE_RAYPATH_EXPAND_PARALLEL_SUB 2u
+#define LUMICE_MAX_EQUIVALENT_RAYPATHS 64
+
+// Directional equivalence with fixed entry/exit faces, length and internal O(3)
+// reflection product. Not P/B/D expansion, reversal, feasibility or equal energy.
+// Text grammar: ASCII face numbers separated by '-', 2..LUMICE_MAX_RAYPATH_SEGMENT_LEN
+// faces; no wildcards, whitespace, alternatives or consecutive identical faces.
+// Uses production normal slots at the configured wedge angles; offsets/heights
+// and random shape draws do not change these normals. A face without a defined
+// normal (e.g. a disabled cone angle) is invalid. Unknown flag/symmetry bits fail.
+// Output JSON contains string arrays commuting (original first), parallel_sub
+// (disjoint novel substitutions), covered_by_pbd (booleans aligned with their
+// concatenation), and overflow (a 65th distinct member was found). Filter P/B/D
+// uses LABEL semantics, including D's axis gate; covered original is always true.
+// flags=0 returns only the original; PARALLEL_SUB alone does not reorder hits.
+// NULL crystal/text/out_required_size => NULL_ARG. Unknown crystal type, invalid
+// text/flags/mask, NULL out_json with nonzero size, or insufficient capacity =>
+// INVALID_VALUE; invalid crystal config => INVALID_CONFIG. Required size includes
+// NUL. Size query: out_json=NULL, json_buf_size=0. No partial buffer writes;
+// insufficient capacity still sets *out_required_size. Other errors leave outputs
+// unchanged. No server/handles; all inputs borrowed only during this call.
+LUMICE_API LUMICE_ErrorCode LUMICE_ExpandEquivalentRaypathText(const LUMICE_CrystalParam* crystal, const char* text,
+                                                               unsigned int flags, int filter_symmetry, char* out_json,
+                                                               size_t json_buf_size, size_t* out_required_size);
+
+// Earliest compatible representative index for each literal path, comparing
+// (entry, exit, length, O(3) product) pairwise at 1e-5. No reversal/P/B/D quotient.
+// Individual NULL/invalid rows receive -1; a batch still succeeds. All top-level
+// pointers must be non-NULL, even for count=0. Negative count/unknown crystal
+// type => INVALID_VALUE; invalid config => INVALID_CONFIG. Outputs unchanged on
+// batch error. Approximate matrix equality uses representatives, not chaining.
+LUMICE_API LUMICE_ErrorCode LUMICE_GroupEquivalentRaypathTexts(const LUMICE_CrystalParam* crystal,
+                                                               const char* const* texts, int count, int* out_group_ids);
+
 // =============== Raypath Validation ===============
 // Validation state for raypath text input (GUI border color + OK gate).
 typedef enum LUMICE_RaypathValidationState_ {

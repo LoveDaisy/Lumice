@@ -637,6 +637,8 @@
 // ADDED (v4.76): exact sky-mirror member carriers and independently owned native mirrored traces.
 // BREAKING (v4.77): Analyze Family/Caustic/Fiber options append optional density_law for adaptive
 // pose-density refinement. Defaults set NULL; inputs are borrowed only during the call. Recompile.
-#define LUMICE_API_VERSION 477
+// ADDED (v4.78): operator-equivalent literal raypath expansion and deterministic
+// O(3) grouping in lumice_editor.h. Existing symbols and struct layouts unchanged.
+#define LUMICE_API_VERSION 478
 
 #endif  // LUMICE_API_VERSION_H_

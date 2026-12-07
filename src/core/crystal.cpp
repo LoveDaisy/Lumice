@@ -1909,4 +1909,223 @@ bool FindLabelMappingElement(const std::vector<IdType>& from, const std::vector<
 }
 
 
+namespace {
+
+using FoldMatrix = std::array<double, 9>;
+static_assert(kMaxHits <= 64, "commuting dependence masks must hold every internal hit");
+constexpr FoldMatrix kFoldIdentity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+constexpr double kOperatorTolerance = 1e-5;
+// The geometry stores float unit normals. Renormalize in double; this tighter
+// rewrite tolerance admits their rounding, not the grouping tolerance's band.
+constexpr double kRewriteTolerance = 1e-7;
+
+FoldMatrix MultiplyFold(const FoldMatrix& a, const FoldMatrix& b) {
+  FoldMatrix result{};
+  MatMul3(a.data(), b.data(), result.data());
+  return result;
+}
+
+bool SameFold(const FoldMatrix& a, const FoldMatrix& b, double tolerance) {
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i]) || std::abs(a[i] - b[i]) > tolerance) {
+      return false;
+    }
+  }
+  return true;
+}
+
+struct FaceFold {
+  IdType face;
+  FoldMatrix matrix;
+};
+
+std::vector<FaceFold> FaceFolds(const CrystalGeom& geometry) {
+  std::vector<FaceFold> result;
+  if (geometry.face_cnt < 0 || geometry.face_cnt > kCrystalGeomMaxFaces) {
+    return result;
+  }
+  for (int i = 0; i < geometry.face_cnt; ++i) {
+    const float* n = geometry.face_normal + 3 * i;
+    const double norm2 = double(n[0]) * n[0] + double(n[1]) * n[1] + double(n[2]) * n[2];
+    if (!std::isfinite(norm2) || norm2 < 0.5 || norm2 > 1.5) {
+      continue;
+    }
+    FoldMatrix h = kFoldIdentity;
+    for (int r = 0; r < 3; ++r) {
+      for (int c = 0; c < 3; ++c) {
+        h[3 * r + c] -= 2.0 * double(n[r]) * n[c] / norm2;
+      }
+    }
+    result.push_back({ static_cast<IdType>(geometry.face_number[i]), h });
+  }
+  std::sort(result.begin(), result.end(), [](const FaceFold& a, const FaceFold& b) { return a.face < b.face; });
+  return result;
+}
+
+const FaceFold* FindFaceFold(const std::vector<FaceFold>& faces, IdType face) {
+  const auto it = std::find_if(faces.begin(), faces.end(), [face](const FaceFold& f) { return f.face == face; });
+  return it == faces.end() ? nullptr : &*it;
+}
+
+bool PathFold(const std::vector<FaceFold>& faces, const std::vector<IdType>& path, FoldMatrix* out) {
+  if (path.size() < 2 || path.size() > kMaxHits) {
+    return false;
+  }
+  *out = kFoldIdentity;
+  for (size_t i = 0; i < path.size(); ++i) {
+    const auto* face = FindFaceFold(faces, path[i]);
+    if (!face || (i > 0 && path[i] == path[i - 1])) {
+      return false;
+    }
+    if (i > 0 && i + 1 < path.size()) {
+      *out = MultiplyFold(face->matrix, *out);
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+CrystalGeom OperatorRaypathGeometry(const PrismCrystalParam&) {
+  return Crystal::CreatePrism(1.0f).CfGeom();
+}
+
+CrystalGeom OperatorRaypathGeometry(const PyramidCrystalParam& param) {
+  return Crystal::CreatePyramid(param.wedge_angle_u_, param.wedge_angle_l_, 0.3f, 1.0f, 0.3f).CfGeom();
+}
+
+OperatorEquivalentRaypaths ExpandOperatorEquivalentRaypaths(const CrystalGeom& geometry,
+                                                            const std::vector<IdType>& path, unsigned int flags,
+                                                            uint8_t filter_symmetry, const AxisDistribution& axis,
+                                                            const GeometricSymmetry& shape) {
+  OperatorEquivalentRaypaths result;
+  const auto faces = FaceFolds(geometry);
+  FoldMatrix original;
+  if ((flags & ~(kRaypathExpandCommuting | kRaypathExpandParallelSub)) != 0 ||
+      (filter_symmetry & ~(sym::kSymP | sym::kSymB | sym::kSymD)) != 0 || !PathFold(faces, path, &original)) {
+    return result;
+  }
+  result.valid = true;
+  result.commuting.push_back(path);
+  std::set<std::vector<IdType>> seen{ path };
+  const size_t internal_count = path.size() - 2;
+  std::vector<uint64_t> predecessors(internal_count, 0);
+  for (size_t i = 0; i < internal_count; ++i) {
+    const auto& a = FindFaceFold(faces, path[i + 1])->matrix;
+    for (size_t j = 0; j < i; ++j) {
+      const auto& b = FindFaceFold(faces, path[j + 1])->matrix;
+      // Linear extensions of the dependence poset enumerate the commuting
+      // trace without factorial permutation/rejection. Identical labels keep
+      // occurrence order to avoid enumerating their indistinguishable copies.
+      if (!(flags & kRaypathExpandCommuting) || path[i + 1] == path[j + 1] ||
+          !SameFold(MultiplyFold(a, b), MultiplyFold(b, a), kRewriteTolerance)) {
+        predecessors[i] |= uint64_t{ 1 } << j;
+      }
+    }
+  }
+  const auto enumerate = [&](bool substitute, std::vector<std::vector<IdType>>& destination) {
+    auto dependencies = predecessors;
+    if (substitute) {
+      // Equal operators have identical substitution alphabets. Keep their
+      // occurrence order too, avoiding exponential duplicate assignments.
+      for (size_t i = 0; i < internal_count; ++i) {
+        for (size_t j = 0; j < i; ++j) {
+          if (SameFold(FindFaceFold(faces, path[i + 1])->matrix, FindFaceFold(faces, path[j + 1])->matrix,
+                       kRewriteTolerance)) {
+            dependencies[i] |= uint64_t{ 1 } << j;
+          }
+        }
+      }
+    }
+    std::vector<IdType> word{ path.front() };
+    const auto visit = [&](const auto& self, uint64_t used) -> void {
+      if (result.overflow) {
+        return;
+      }
+      if (word.size() == path.size() - 1) {
+        if (word.back() == path.back()) {
+          return;
+        }
+        word.push_back(path.back());
+        FoldMatrix fold;
+        if (PathFold(faces, word, &fold) && SameFold(fold, original, kOperatorTolerance) && !seen.count(word)) {
+          if (seen.size() == kMaxEquivalentRaypaths) {
+            result.overflow = true;
+          } else {
+            seen.insert(word);
+            destination.push_back(word);
+          }
+        }
+        word.pop_back();
+        return;
+      }
+      for (size_t i = 0; i < internal_count && !result.overflow; ++i) {
+        const uint64_t bit = uint64_t{ 1 } << i;
+        if ((used & bit) || (dependencies[i] & used) != dependencies[i]) {
+          continue;
+        }
+        const auto* source = FindFaceFold(faces, path[i + 1]);
+        for (const auto& candidate : faces) {
+          if (candidate.face == word.back() || (!substitute && candidate.face != source->face) ||
+              (substitute && !SameFold(candidate.matrix, source->matrix, kRewriteTolerance))) {
+            continue;
+          }
+          word.push_back(candidate.face);
+          self(self, used | bit);
+          word.pop_back();
+          if (result.overflow) {
+            break;
+          }
+        }
+      }
+    };
+    visit(visit, 0);
+  };
+  if (flags & kRaypathExpandCommuting) {
+    enumerate(false, result.commuting);
+  }
+  if ((flags & kRaypathExpandParallelSub) && !result.overflow) {
+    enumerate(true, result.parallel_sub);
+  }
+  const auto gating = DeriveSymmetryGating(SymmetrySemantics::kLabel, shape, axis);
+  const auto d = detail::DeriveDSymmetryParams(axis);
+  const auto reduce = [&](const std::vector<IdType>& word) {
+    return ReduceRaypathByPeriod(word, filter_symmetry, d.sigma_a, d.d_applicable, gating.p_retained,
+                                 gating.b_applicable, kHexagonalFnPeriod, gating.geom);
+  };
+  const auto canonical = reduce(path);
+  for (const auto* category : { &result.commuting, &result.parallel_sub }) {
+    for (const auto& word : *category) {
+      result.covered_by_pbd.push_back(reduce(word) == canonical);
+    }
+  }
+  return result;
+}
+
+std::vector<int> GroupOperatorEquivalentRaypaths(const CrystalGeom& geometry,
+                                                 const std::vector<std::vector<IdType>>& paths) {
+  const auto faces = FaceFolds(geometry);
+  std::vector<int> groups(paths.size(), -1);
+  std::vector<FoldMatrix> folds(paths.size());
+  for (size_t i = 0; i < paths.size(); ++i) {
+    if (!PathFold(faces, paths[i], &folds[i])) {
+      continue;
+    }
+    groups[i] = static_cast<int>(i);
+    for (size_t j = 0; j < i; ++j) {
+      // Compare to representatives, not tolerance chains: approximate matrix
+      // equality is not transitive. Earliest compatible representative wins.
+      if (groups[j] != static_cast<int>(j) || paths[i].size() != paths[j].size() ||
+          paths[i].front() != paths[j].front() || paths[i].back() != paths[j].back()) {
+        continue;
+      }
+      if (SameFold(folds[i], folds[j], kOperatorTolerance)) {
+        groups[i] = static_cast<int>(j);
+        break;
+      }
+    }
+  }
+  return groups;
+}
+
 }  // namespace lumice
