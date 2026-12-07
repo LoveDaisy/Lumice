@@ -130,6 +130,9 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
     if (details.profile) {
       const auto& profile = *details.profile;
       Readout("rho", "log10 rho", Number(profile.log_rho.value / std::log(10.0)));
+      if (selected && profile.geometry.status == 5 && !selected->collapsed_fiber) {
+        Readout("geometry_pole", "Geometry", presenter::InspectorPoleContext(*selected));
+      }
       Optics(profile.main, faces, "main");
       if (CurrentCollapsed(frame)) {
         Readout("single_at", "Single crystal AT",
@@ -274,11 +277,19 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
         if (selected->kind == LUMICE_ANALYZE_CAUSTIC_2D) {
           Readout("curvature", "Lateral beta (signed)", available ? Number(geometry.lateral_beta) : "unavailable");
           Readout("fold_concentration", "Fold concentration (free Euler dq)",
-                  available ? Number(geometry.fold_concentration) : "unavailable");
+                  geometry.status == 5 ? presenter::InspectorPoleContext(*selected) :
+                  available            ? Number(geometry.fold_concentration) :
+                                         "unavailable");
         } else if (selected->kind == LUMICE_ANALYZE_FAMILY_1D) {
-          Readout("inverse_speed", "1/sigma1", available ? Number(geometry.inverse_normal_jacobian) : "unavailable");
+          Readout("inverse_speed", "1/sigma1",
+                  geometry.status == 5 ? presenter::InspectorPoleContext(*selected) :
+                  available            ? Number(geometry.inverse_normal_jacobian) :
+                                         "unavailable");
         } else if (selected->kind == LUMICE_ANALYZE_SKY_FIBER) {
-          Readout("inverse_j", "1/J", available ? Number(geometry.inverse_normal_jacobian) : "unavailable");
+          Readout("inverse_j", "1/J",
+                  geometry.status == 5 ? presenter::InspectorPoleContext(*selected) :
+                  available            ? Number(geometry.inverse_normal_jacobian) :
+                                         "unavailable");
         }
       }
       OpticalDiagnostics(profile.main);

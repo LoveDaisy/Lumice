@@ -90,7 +90,9 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   if (auto choice =
           comp::DrawSelector("profile_branch", preview, { branches.data(), branches.size() },
                              std::max(UiPx(96), std::min(UiPx(240), ImGui::GetContentRegionAvail().x - UiPx(112))))) {
-    edits.push_back(ModeEdit(InspectorEdit::Kind::kArcNode, indices[*choice]));
+    auto edit = ModeEdit(InspectorEdit::Kind::kArcNode, indices[*choice]);
+    edit.node = -1;
+    edits.push_back(edit);
   }
   ImGui::SameLine();
   const comp::Command ranges[]{
@@ -199,7 +201,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                            family_fiber                                 ? "Fiber angle [rad]" :
                            curve.layer == presenter::CurveLayer::kFiber ? "SO(3) arclength [rad]" :
                                                                           "Euler arclength [rad]";
-  double x_min = std::numeric_limits<double>::infinity(), x_max = -x_min;
+  std::vector<double> arclengths;
   std::vector<presenter::InspectorPlotSample> samples;
   const int last_wave = static_cast<int>(frame.input.wavelength_indices.size()) - 1;
   const bool ratio = frame.display.rgb_transmission;
@@ -211,13 +213,13 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
       weight = frame.data.collapsed->throughput[i];
     }
     samples.push_back(presenter::InspectorSample(curve, data, i, frame.display.collapsed_density, weight));
-    const double x = curve.nodes[i].arclength;
-    if (std::isfinite(x)) {
-      x_min = std::min(x_min, x);
-      x_max = std::max(x_max, x);
-    }
+    arclengths.push_back(curve.nodes[i].arclength);
   }
-  if (!std::isfinite(x_min)) {
+  const auto layout = presenter::MakeInspectorPlotLayout(
+      curve, samples, family_fiber && frame.data.collapsed ? frame.data.collapsed->witness : 0);
+  const double x_min = 0;
+  double x_max = layout.length;
+  if (!std::isfinite(x_max)) {
     CanvasText(rect, "No finite native arclength.");
     ReserveCanvas(rect);
     return;
@@ -225,7 +227,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   if (x_max <= x_min) {
     x_max = x_min + 1;
   }
-  const auto axis = presenter::InspectorLeftAxis(samples, frame.display.factors, frame.display.full_range);
+  const auto axis = presenter::InspectorLeftAxis(samples, arclengths, frame.display.factors, frame.display.full_range);
   const double y_min = axis.lower, y_max = axis.upper;
   const double ratio_span = presenter::InspectorRatioSpan(samples);
   const comp::CanvasRect plot{ Plus(rect.min, ImVec2(UiPx(48), UiPx(kPlotTop))),
@@ -243,16 +245,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const auto hover = comp::CanvasHover();
   auto nearest = [&](float screen_x) {
     const double target = x_min + std::clamp((screen_x - plot.min.x) / Width(plot), 0.0f, 1.0f) * (x_max - x_min);
-    int best = -1;
-    double distance = std::numeric_limits<double>::infinity();
-    for (int i = 0; i < static_cast<int>(curve.nodes.size()); ++i) {
-      const double delta = std::abs(curve.nodes[i].arclength - target);
-      if (std::isfinite(delta) && delta < distance) {
-        distance = delta;
-        best = i;
-      }
-    }
-    return best;
+    return layout.NativeIndex(target);
   };
   auto* ink = ImGui::GetWindowDrawList();
   const auto text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
@@ -298,8 +291,9 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                end_label.c_str());
   ink->PushClipRect(plot.min, plot.max, true);
   auto normalized = [&](int node, int series) {
-    return series == 5 ? (samples[node].log_ratio / ratio_span + 1) * 0.5 :
-                         axis.Normalize(samples[node].log_values[series]);
+    return series == 5                     ? (samples[node].log_ratio / ratio_span + 1) * 0.5 :
+           samples[node].divergent[series] ? 1.0 :
+                                             axis.Normalize(samples[node].log_values[series]);
   };
   auto pixel = [&](std::array<double, 2> point) {
     return ImVec2(plot.min.x + static_cast<float>((point[0] - x_min) / (x_max - x_min) * Width(plot)),
@@ -309,30 +303,37 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     if (!enabled(s)) {
       continue;
     }
-    for (const auto& segment : curve.segments) {
-      const int first = std::max(0, segment.start_idx),
-                last = std::min(segment.end_idx, static_cast<int>(samples.size()) - 1);
-      for (int i = first; i <= last; ++i) {
-        const double y = normalized(i, s);
-        const std::array<double, 2> point{ curve.nodes[i].arclength, y };
-        if (i > first) {
-          auto a = std::array<double, 2>{ curve.nodes[i - 1].arclength, normalized(i - 1, s) }, b = point;
-          if (presenter::ClipInspectorSegment(a, b)) {
-            ink->AddLine(pixel(a), pixel(b), colors[s], UiPx(s == 4 ? 3 : 2));
-          }
+    auto value = [&](size_t i) {
+      const auto& slot = layout.slots[i];
+      const double y = normalized(slot.native_index, s);
+      return slot.other_index < 0 ? y : y + slot.mix * (normalized(slot.other_index, s) - y);
+    };
+    for (size_t i = 0; i < layout.slots.size(); ++i) {
+      const auto& slot = layout.slots[i];
+      const double y = value(i);
+      const std::array<double, 2> point{ slot.display_x, y };
+      if (i > 0 && slot.connect) {
+        auto a = std::array<double, 2>{ layout.slots[i - 1].display_x, value(i - 1) }, b = point;
+        if (presenter::ClipInspectorSegment(a, b)) {
+          ink->AddLine(pixel(a), pixel(b), colors[s], UiPx(s == 4 ? 3 : 2));
         }
-        // An isolated finite sample is real data, even inside a longer run of unavailable values.
-        if (std::isfinite(point[0]) && y >= 0 && y <= 1 && (i == first || !std::isfinite(normalized(i - 1, s))) &&
-            (i == last || !std::isfinite(normalized(i + 1, s)))) {
-          ink->AddCircleFilled(pixel(point), UiPx(2.5), colors[s]);
-        }
+      }
+      if (slot.other_index < 0 && s < 5 && samples[slot.native_index].divergent[s]) {
+        const auto tip = pixel({ slot.display_x, 1 });
+        ink->AddTriangleFilled(tip, Plus(tip, ImVec2(-UiPx(3), UiPx(6))), Plus(tip, ImVec2(UiPx(3), UiPx(6))),
+                               colors[s]);
+      }
+      // Isolated finite data remains visible, but missing values never join ink.
+      if (y >= 0 && y <= 1 && (i == 0 || !slot.connect || !std::isfinite(value(i - 1))) &&
+          (i + 1 == layout.slots.size() || !layout.slots[i + 1].connect || !std::isfinite(value(i + 1)))) {
+        ink->AddCircleFilled(pixel(point), UiPx(2.5), colors[s]);
       }
     }
   }
   if (frame.model.Selection().arc && frame.model.Selection().arc->curve == index) {
     const int node = frame.model.Selection().arc->node;
     if (node >= 0 && node < static_cast<int>(curve.nodes.size())) {
-      const float x = project(curve.nodes[node].arclength, y_max).x;
+      const float x = project(layout.DisplayX(curve.nodes[node].arclength), y_max).x;
       ink->AddLine(ImVec2(x, plot.min.y), ImVec2(x, plot.max.y), ImGui::GetColorU32(ImGuiCol_Text), UiPx(1.5));
     }
   }
@@ -350,7 +351,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     for (int i = 0; i < static_cast<int>(data.spectral_events.size()); ++i) {
       const auto& e = data.spectral_events[i];
       // Wavelength lanes retain coincident events rather than merging their attribution.
-      const auto p = project(e.node.arclength, y_max);
+      const auto p = project(layout.DisplayX(e.node.arclength), y_max);
       const ImVec2 position(p.x, plot.min.y + UiPx(7 + 12 * (e.wavelength_index < 0 ? 0 : e.wavelength_index % 2)));
       marks.push_back({ position, SpectralColor(e.wavelength_index, last_wave + 1),
                         SpectralGlyph(e.wavelength_index, frame.input.wavelength_indices.size()),
@@ -384,7 +385,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                         *std::next(previous) :
                         coincident_events.front();
     auto choice = ModeEdit(InspectorEdit::Kind::kArcNode, index);
-    choice.node = nearest(project(data.spectral_events[hovered_event].node.arclength, y_max).x);
+    choice.node = nearest(project(layout.DisplayX(data.spectral_events[hovered_event].node.arclength), y_max).x);
     edits.push_back(choice);
     edits.push_back(ModeEdit(InspectorEdit::Kind::kActiveEvent, hovered_event));
   }
@@ -394,7 +395,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     if (mark.value.kind == LUMICE_ANALYZE_TIR_ONSET && !frame.display.tir_markers) {
       continue;
     }
-    const float x = project(mark.value.arclength, y_max).x;
+    const float x = project(layout.DisplayX(mark.value.arclength), y_max).x;
     if (!std::isfinite(x)) {
       continue;
     }
@@ -417,8 +418,9 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
       for (int s : slots) {
         if (s < 5 && enabled(s)) {
           const double log = samples[node].log_values[s];
-          tooltip +=
-              "\n" + std::string(names[s]) + " = " + Number(std::pow(10.0, log)) + " (log10 " + Number(log) + ")";
+          tooltip += "\n" + std::string(names[s]) + " = " +
+                     (samples[node].divergent[s] ? presenter::InspectorPoleContext(curve) :
+                                                   Number(std::pow(10.0, log)) + " (log10 " + Number(log) + ")");
         }
       }
       if (collapsed && !family_fiber && data.nodes[node].collapsed) {
@@ -445,7 +447,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                           "TIR event scan unavailable on sampled Q^2 section" :
                       frame.display.rgb_transmission && (data.spectral_error != LUMICE_OK || data.spectral_stopped) ?
                           "TIR event scan unavailable / stopped" :
-                      frame.display.full_range ? "log10; Full: upper 15 decades; gaps stay empty." :
-                                                 "log10; Fit: upper 6 decades; gaps stay empty.");
+                      frame.display.full_range ? "log10; Full: peak-anchored, 3-16 decades; poles reach top." :
+                                                 "log10; Fit: peak-anchored, 3-10 decades; missing data stays empty.");
 }
 }  // namespace lumice::gui::views

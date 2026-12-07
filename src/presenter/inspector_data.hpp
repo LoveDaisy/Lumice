@@ -78,19 +78,40 @@ struct CurveDetails {
 LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const CurveSet& curves, int curve,
                                            const LUMICE_AnalyzeManifold& manifold, CurveDetails& out,
                                            QueryTicket* ticket, bool spectral = false);
-// Left slots are rho, A, T, geometry and Total; NaNs break ink, never imply zero.
+// Left slots are rho, A, T, geometry and Total; only explicit poles override NaN gaps.
 struct InspectorPlotSample {
   std::array<double, 5> log_values;
   double red_transmission, blue_transmission, log_ratio;
+  std::array<bool, 5> divergent{};
 };
+const char* InspectorPoleContext(const Curve& curve);
+// Projection only: indices always address the unchanged native curve/profile arrays.
+struct InspectorPlotLayout {
+  struct Slot {
+    int native_index;
+    double display_x;
+    int other_index = -1;  // Interpolated seam ink only; never a query node.
+    double mix = 0;
+    bool connect = false;
+  };
+  std::vector<Slot> slots;
+  double origin = 0, length = 0, seam = 0;
+  bool closed = false, reversed = false;
+  int peak = -1;
+  double DisplayX(double native_x) const;
+  int NativeIndex(double display_x) const;
+};
+InspectorPlotLayout MakeInspectorPlotLayout(const Curve& curve, const std::vector<InspectorPlotSample>& samples,
+                                            int fallback = 0);
 InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data, int node, bool weighted,
                                     std::optional<double> section_weight = std::nullopt);
 struct InspectorLogAxis {
   double lower, upper;
   double Normalize(double log_value) const { return (log_value - lower) / (upper - lower); }
 };
-InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& samples, unsigned factors, bool full);
-// Input/output are native x and normalized log y; clip before converting to float pixels.
+InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& samples,
+                                   const std::vector<double>& arclengths, unsigned factors, bool full);
+// Input/output are display x and normalized log y; clip before converting to float pixels.
 bool ClipInspectorSegment(std::array<double, 2>& a, std::array<double, 2>& b);
 double InspectorRatioSpan(const std::vector<InspectorPlotSample>& samples);
 std::string FiberReachabilityMessage(const LUMICE_AnalyzeFiberInfo& info);

@@ -695,6 +695,9 @@ TEST(AnalyzeSession, ListRefreshReadsOneRealFrozenFrameAndDoesNotRepollItsGenera
 TEST(AnalyzeSession, CollapsedSectionFramesOpticalSupportAndKeepsPeriodicNativeIdentity) {
   const auto make = [](std::initializer_list<int> invalid, double period, int witness) {
     vm::CollapsedSection section;
+    section.curve.kind = LUMICE_ANALYZE_COLLAPSED_2D;
+    section.curve.collapsed_fiber = true;
+    section.curve.layer = vm::CurveLayer::kFiber;
     section.period = period;
     section.witness = witness;
     for (int i = 0; i <= 8; ++i) {
@@ -749,6 +752,13 @@ TEST(AnalyzeSession, CollapsedSectionFramesOpticalSupportAndKeepsPeriodicNativeI
   vm::FrameCollapsedSection(full);
   EXPECT_EQ(full.curve.nodes.size(), 9u);
   EXPECT_EQ(full.witness, 8);
+  EXPECT_TRUE(full.curve.coverage.closed);
+  std::vector<vm::InspectorPlotSample> samples;
+  for (int i = 0; i < 9; ++i) {
+    samples.push_back(vm::InspectorSample(full.curve, full.profile, i, false, full.throughput[i]));
+  }
+  const auto layout = vm::MakeInspectorPlotLayout(full.curve, samples, full.witness);
+  EXPECT_NEAR(layout.DisplayX(full.curve.nodes[layout.peak].arclength), kPi, 1e-12);
   EXPECT_EQ(vm::CollapsedSectionCursor(full, 2 * kPi), 8);
   EXPECT_EQ(vm::CollapsedSectionCursor(full, 0), 0);
   auto empty = make({ 0, 1, 2, 3, 4, 5, 6, 7, 8 }, 2 * kPi, -1);
