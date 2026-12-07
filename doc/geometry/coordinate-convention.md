@@ -435,7 +435,7 @@ different things. Verbatim from source:
 |---|---|---|
 | Render main view, inside-out lenses | the **camera** inside a fixed scene | `azimuth −= dx·gain;  elevation += dy·gain` (`app_panels.cpp`) |
 | Render main view, Globe lens | the camera, outside-in | `azimuth += dx·gain;  elevation −= dy·gain` — flipped from inside-out precisely so the sphere still follows the hand (`app_panels.cpp` comment) |
-| Modal crystal preview trackball (§9.6) | the **object** under a fixed camera (world-frame rotation) | axis `(dy, dx, 0)/|d|` in world coords, angle `|d|·0.01`; right drag spins about world up, down drag tips the crystal top toward the viewer (`ApplyTrackballRotation`) |
+| Modal crystal preview trackball (§9.6) | observation **O** of the whole portrait (mesh + world references), never physical **R** | axis `(dy, dx, 0)/|d|` in world coords, angle `|d|·0.01`; right drag spins about world up, down drag tips the crystal top toward the viewer (`ApplyTrackballRotation`) |
 | Raypath 3D orbit camera (this section) | the **object** under a fixed camera (orbit angles) | `yaw −= dx·0.5°;  pitch −= dy·0.5°` (`analyze_point_view.cpp`) |
 
 Note the ray3D row and the inside-out Render row carry *opposite vertical
