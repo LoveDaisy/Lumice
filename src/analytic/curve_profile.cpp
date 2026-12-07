@@ -271,8 +271,7 @@ ProfileGeometry FoldGeometry(const SkyTensor& jet, const CurveProfileOptions& op
 }
 
 ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node, PoseCurveKind kind,
-                           const PoseManifold& manifold, const double sun[3], const CurveProfileOptions& options,
-                           bool resolved_stationary) {
+                           const PoseManifold& manifold, const double sun[3], const CurveProfileOptions& options) {
   ProfileGeometry out;
   if (kind == PoseCurveKind::kSkyFiber) {
     const auto& field = path.field();
@@ -299,10 +298,11 @@ ProfileGeometry GeometryAt(const PathIntrinsic& path, const PoseCurveNode& node,
     if (jet.valid) {
       out.sigma1 = jet.sky_speed;
       out.sigma2 = 0.0;
-      const bool stationary =
-          resolved_stationary && out.sigma1 <= caustic_detail::NumericalZeroSigmaFloor(jet.margin.min_effective_margin);
-      out.status =
-          out.sigma1 > 0.0 && !stationary ? ProfileGeometryStatus::kAvailable : ProfileGeometryStatus::kDegenerate;
+      // A stationary point can coincide with an optical boundary without an interior
+      // sign flip (and hence without a stationary event). Never invert numerical zero.
+      out.status = out.sigma1 > caustic_detail::NumericalZeroSigmaFloor(jet.margin.min_effective_margin) ?
+                       ProfileGeometryStatus::kAvailable :
+                       ProfileGeometryStatus::kDegenerate;
       if (out.status == ProfileGeometryStatus::kAvailable) {
         out.inverse_normal_jacobian = 1.0 / out.sigma1;
       }
@@ -378,11 +378,6 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
         value.wavelengths.push_back(value.main);
       }
       if (value.context_valid) {
-        const bool stationary =
-            curve.kind == PoseCurveKind::kFamily1D &&
-            std::any_of(curve.events.begin(), curve.events.end(), [&](const CurveEvent& e) {
-              return e.kind == CurveEventKind::kStationaryPoint && std::equal(e.pose, e.pose + 9, node.pose);
-            });
         const int index = static_cast<int>(&node - curve.nodes.data());
         const bool point_image =
             (curve.kind == PoseCurveKind::kCaustic2D || curve.kind == PoseCurveKind::kFamily1D) &&
@@ -393,7 +388,7 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
         if (point_image) {
           value.geometry.status = ProfileGeometryStatus::kNotApplicable;
         } else {
-          value.geometry = GeometryAt(main_path, node, curve.kind, manifold, sun, options, stationary);
+          value.geometry = GeometryAt(main_path, node, curve.kind, manifold, sun, options);
         }
       } else {
         value.geometry.status = ProfileGeometryStatus::kInvalidNode;
@@ -451,7 +446,7 @@ void RefineFiberPoseCurve(PoseCurve* curve, const PathIntrinsic& path, const dou
   };
   auto channels = [&](const PoseCurveNode& node) {
     const auto optics = OpticalAt(path, node.u, {});
-    const auto geometry = GeometryAt(path, node, curve->kind, {}, sun, {}, false);
+    const auto geometry = GeometryAt(path, node, curve->kind, {}, sun, {});
     return std::array<double, 4>{ optics.area.value, optics.transmission, geometry.inverse_normal_jacobian,
                                   std::numeric_limits<double>::quiet_NaN() };
   };

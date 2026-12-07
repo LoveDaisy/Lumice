@@ -14,6 +14,16 @@
 namespace lumice::analytic::caustic_detail {
 namespace {
 
+bool IsSingleReflectionSlab(const Context2D& ctx) {
+  if (ctx.slot_count != 3) {
+    return false;
+  }
+  const auto* entry = ctx.table.normal[ctx.slots[0]];
+  const auto* exit = ctx.table.normal[ctx.slots[2]];
+  const double normal_sum[]{ entry[0] + exit[0], entry[1] + exit[1], entry[2] + exit[2] };
+  return so3::Norm3(normal_sum) <= 64 * std::numeric_limits<double>::epsilon();
+}
+
 template <typename JetT>
 bool TraceChain2D(const Context2D& ctx, const double q_in[2], double param_out[3], double pose_out[9],
                   double* gen_cross_out, OpticalMarginVerdict* margin_out, JetT outgoing[3],
@@ -81,10 +91,13 @@ bool IsStepAtFloat64Ulp(double step_norm, double q_scale, const ConvergenceState
 //   - At grazing cliffs (d -> 0): w_val * sigma1^2 = O(d) * O(1/d) = O(1), keeping the floor O(eps).
 // The outer 16 * eps radian floor keeps constant-image mirrors cusp-free even at residual_tol = 1e-16,
 // while using actual |J_reg| (rather than inflating to residual_tol) preserves micro-scale cusps.
+double RegularizedJNoise(const Eval2DJet2& e) {
+  return 16 * std::numeric_limits<double>::epsilon() * e.w_val * std::max(e.sigma1 * e.sigma1, 1.0);
+}
+
 double ComputeRegularizedPoseErr(const Eval2DJet2& e, double grad_tol) {
-  const double eps = std::numeric_limits<double>::epsilon();
-  const double j_reg_floor = 16.0 * eps * e.w_val * std::max(e.sigma1 * e.sigma1, 1.0);
-  return std::max(16.0 * eps, std::max(std::fabs(e.j_reg), j_reg_floor) / std::max(e.grad_reg_norm, grad_tol));
+  return std::max(16.0 * std::numeric_limits<double>::epsilon(),
+                  std::max(std::fabs(e.j_reg), RegularizedJNoise(e)) / std::max(e.grad_reg_norm, grad_tol));
 }
 
 void TangentFromGrad(const double grad_j_reg[2], double grad_reg_norm, int dir_sign, double tau[2]) {
@@ -390,7 +403,14 @@ Eval2DJet2 Evaluate2DJet2(const Context2D& ctx, const double q_in[2], Corridor* 
   double w_val = 1.0;
   double grad_w[2] = { 0.0, 0.0 };
   if (ctx.slot_count >= 2) {
-    const Jet2<2> w_jet = diag.discriminant[0] * diag.discriminant[ctx.slot_count - 1];
+    Jet2<2> w_jet = diag.discriminant[0] * diag.discriminant[ctx.slot_count - 1];
+    // A single reflection in a parallel slab has the undeviated sun image
+    // identically on its internal grazing boundary. Remove that boundary factor
+    // from the defining function, not from raw J or its singular values. The
+    // divisor is strictly positive in the optical interior; no epsilon is added.
+    if (IsSingleReflectionSlab(ctx)) {
+      w_jet = w_jet / diag.incidence[1];
+    }
     w_val = w_jet.a;
     grad_w[0] = w_jet.v[0];
     grad_w[1] = w_jet.v[1];
@@ -1021,6 +1041,40 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
 
       const double q_probe[2] = { q_curr[0] + h * tau_curr[0], q_curr[1] + h * tau_curr[1] };
       const Eval2DJet2 e_probe = Evaluate2DJet2(ctx, q_probe, nullptr, false);
+      // Where the caustic meets a grazing boundary, the defining function has a
+      // double zero. Its normal uncertainty becomes square-root uncertainty along
+      // the branch. Certify a nearby optical endpoint rather than report a budget
+      // exhaustion just because Newton cannot separate the two zero sets.
+      if (IsSingleReflectionSlab(ctx) && near_cliff && e_probe.valid) {
+        double hi = std::min(params.max_step, std::sqrt(ComputeRegularizedPoseErr(e_curr, params.grad_tol)));
+        double lo = 0;
+        const double q_far[2] = { q_curr[0] + hi * tau_curr[0], q_curr[1] + hi * tau_curr[1] };
+        const auto far_eval = Evaluate2DJet2(ctx, q_far, nullptr, false);
+        if (!far_eval.valid && far_eval.margin.failing_index >= 0 && InAxisBounds(q_far[0], pax0) &&
+            InAxisBounds(q_far[1], pax1)) {
+          int boundary_margin = far_eval.margin.failing_index;
+          Eval2DJet2 boundary = e_curr;
+          double q_boundary[2] = { q_curr[0], q_curr[1] };
+          for (int i = 0; i < params.bisection_iters; ++i) {
+            const double t = 0.5 * (lo + hi);
+            const double q[2] = { q_curr[0] + t * tau_curr[0], q_curr[1] + t * tau_curr[1] };
+            const auto e = Evaluate2DJet2(ctx, q, nullptr, false);
+            if (e.valid) {
+              lo = t;
+              boundary = e;
+              std::copy_n(q, 2, q_boundary);
+            } else {
+              hi = t;
+              boundary_margin = e.margin.failing_index;
+            }
+          }
+          if (boundary_margin >= 0 &&
+              std::abs(boundary.j_reg) <= RegularizedJNoise(boundary) + params.residual_tol * boundary.grad_reg_norm) {
+            finish_boundary(true, q_boundary, boundary, CurveEventKind::kOpticalBoundary, boundary_margin);
+            return out;
+          }
+        }
+      }
       if (!e_probe.valid) {
         finish_boundary(false, q_curr, e_curr, CurveEventKind::kOpticalBoundary, e_probe.margin.failing_index);
       } else if (e_probe.grad_reg_norm < params.grad_tol) {
@@ -1418,6 +1472,31 @@ PoseCurve StitchCausticCurve(const Context2D& ctx, const HalfBranch2D& forward, 
   }
 
   ReclassifyPointImageEdges(ctx, node_pose_err, &curve);
+
+  // A constant image clinging to one optical boundary has no interior locus.
+  // Test every node against the corrector's margin uncertainty, never curve length;
+  // a genuine point fiber with positive interior penetration must survive.
+  if (!curve.nodes.empty() && !curve.segments.empty() &&
+      std::all_of(curve.segments.begin(), curve.segments.end(),
+                  [](const CurveSegment& s) { return s.kind == CurveSegmentKind::kPointImage; })) {
+    std::vector<bool> clinging(static_cast<size_t>(ctx.slot_count + 2), true);
+    for (size_t i = 0; i < curve.nodes.size(); ++i) {
+      const auto& node = curve.nodes[i];
+      const double q[2] = { node.param[ctx.ax0], node.param[ctx.ax1] };
+      const auto e = Evaluate2DJet1(ctx, q, false);
+      const double grazing_floor =
+          MarginLip(ctx.refractive_index) *
+          (std::max(ctx.params.residual_tol, node_pose_err[i]) + 64 * std::numeric_limits<double>::epsilon());
+      for (int k = 0; k < ctx.slot_count + 2; ++k) {
+        clinging[static_cast<size_t>(k)] = clinging[static_cast<size_t>(k)] && k < e.margin.margin_count &&
+                                           !IsSnellMarginIndex(k, ctx.slot_count) &&
+                                           std::abs(e.margin.margins[k]) <= grazing_floor;
+      }
+    }
+    if (std::any_of(clinging.begin(), clinging.end(), [](bool v) { return v; })) {
+      return {};
+    }
+  }
 
   auto sky_uncertainty_at = [&](size_t idx) {
     const double pose_err = idx < node_pose_err.size() ? node_pose_err[idx] : 1e-14;

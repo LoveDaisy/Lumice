@@ -161,6 +161,11 @@ struct PoseManifold {
     }
     const PoseAxis& z = axes[kAxisZenith];
     if (z.free) {
+      // With roll pinned, azimuth and zenith generate independent rotations even at the
+      // Euler poles. A full zenith circle is a regular torus, not the free-roll polar chart.
+      if (z.periodic && !axes[kAxisRoll].free) {
+        return true;  // The full 2*pi span was checked above.
+      }
       if (z.min_val < -1e-12 || z.max_val > math::kPiD + 1e-12 || z.periodic) {
         return false;
       }
@@ -200,11 +205,11 @@ struct PoseManifold {
     return m;
   }
 
-  // Lowitz: fixed roll (default 0 deg), free azimuth [0, 2pi) and zenith [0, pi] (2D).
+  // Lowitz: fixed roll (default 0 deg), free azimuth [0, 2pi) and zenith [-pi, pi) (2D).
   static PoseManifold Lowitz(double roll_deg = 0.0) {
     PoseManifold m;
     m.axes[kAxisAzimuth] = PoseAxis::FreeRad(0.0, 2.0 * math::kPiD, true);
-    m.axes[kAxisZenith] = PoseAxis::FreeRad(0.0, math::kPiD, false);
+    m.axes[kAxisZenith] = PoseAxis::FreeRad(-math::kPiD, math::kPiD, true);
     m.axes[kAxisRoll] = PoseAxis::PinnedDeg(roll_deg);
     return m;
   }
