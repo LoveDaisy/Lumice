@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796637922100,
+  "lastUpdate": 1796637926614,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "c207e85cf26ec4a62529bac078bef0ffd2964f2d",
-          "message": "Merge pull request #583 from LoveDaisy/feat/gate-metal-env-resilience\n\nfix(gate): metal leg env resilience - tolerant decode + build-tools pre-check",
-          "timestamp": "2026-11-13T00:49:24+08:00",
-          "tree_id": "a6b283103069e94aa0ec31d7665b93f3dd6ca6bd",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/c207e85cf26ec4a62529bac078bef0ffd2964f2d"
-        },
-        "date": 1794502418782,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 923914.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1010224.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 722504.7,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 634298,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "911161091416fcf33a80071ff156acac7f39d184",
           "message": "Merge pull request #585 from LoveDaisy/feat/analyze-gui-feedback-1112\n\nAnalyze GUI feedback wave 2026-11-12: five interaction/display fixes",
           "timestamp": "2026-11-13T20:09:47+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 888113.3,
             "unit": "rays/sec",
             "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a21c1911893558c27d4e3002f71821fd85b12bfd",
+          "message": "Merge pull request #729 from LoveDaisy/goal/lumice-tasuke-goal\n\nLumice 发版文档改述为 Tasuke Goal",
+          "timestamp": "2026-12-07T17:57:42+08:00",
+          "tree_id": "09009db4a5c723cef831cfc6c80e105721164c71",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a21c1911893558c27d4e3002f71821fd85b12bfd"
+        },
+        "date": 1796637926314,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 898960.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1013390,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 726090.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 589620.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
