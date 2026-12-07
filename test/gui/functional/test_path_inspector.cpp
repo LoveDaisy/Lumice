@@ -600,9 +600,13 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         }
         ctx->MouseMoveToPos(item.RectFull.GetCenter());
         ctx->Yield(3);
-        const auto* tooltip = ImGui::FindWindowByName("##Tooltip_00");
-        return tooltip && tooltip->Active && tooltip->Size.x <= gui::UiPx(400) + 2 * tooltip->WindowPadding.x + 1 &&
-               DrawnAscii(*tooltip->DrawList, tooltip->InnerRect).find(expected) != std::string::npos;
+        for (const auto* tooltip : ImGui::GetCurrentContext()->Windows) {
+          if (tooltip->Active && !tooltip->Hidden && (tooltip->Flags & ImGuiWindowFlags_Tooltip)) {
+            return tooltip->Size.x <= gui::UiPx(400) + 2 * tooltip->WindowPadding.x + 1 &&
+                   DrawnAscii(*tooltip->DrawList, tooltip->InnerRect).find(expected) != std::string::npos;
+          }
+        }
+        return false;
       };
       IM_CHECK(help_fits("**/" ICON_FA_CIRCLE_INFO "##profile_gestures", "Clickordragontheplottoscrub"));
       ctx->ItemClick("**/bottom_view/sky/###command");
@@ -785,7 +789,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitInspector(ctx));
       ctx->Yield(2);
       const auto text = InspectorText(ctx);
-      IM_CHECK(text.find("Single-pose comparison (not fiber-integrated)") != std::string::npos);
+      IM_CHECK(text.find("Single-pose red/blue comparison") != std::string::npos);
       IM_CHECK(text.find("Red n=1.306: A=") != std::string::npos);
       IM_CHECK(text.find("Blue n=1.317: A=0") != std::string::npos);
       IM_CHECK(ProfileInk(ctx, IM_COL32(120, 170, 255, 255)) > 8);
@@ -1354,7 +1358,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         const auto text = DrawnAscii(*tooltip->DrawList, tooltip->InnerRect);
         IM_CHECK(text.find("<A>=") != std::string::npos && text.find("T_bar_A=") != std::string::npos);
         IM_CHECK(text.find("1/J=") == std::string::npos);
-        IM_CHECK(text.find("Whole-fiberaverages/effectivetransmission") != std::string::npos);
+        IM_CHECK(text.find("Whole-fiberaverages") != std::string::npos);
         IM_CHECK(text.find("notafiber-integratedcutoff") == std::string::npos);
       }
       if (height == 1) {

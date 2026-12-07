@@ -174,9 +174,11 @@ field: Render workspace, screenshots and full-sky exports never inherit it.
   active member, falling back to an available arc when there is no retained node.
   A 3D Random path has no Back action and works as standalone sky-point Fiber.
   Native Euler/SO(3) arclength is not sky arclength. Closed loops center their
-  periodic seam for display while picks retain original native-node identity;
-  periodic endpoint copies stay connected. u-Sphere reset centers the path-relative
-  frame, including polar targets, independently of the sky camera.
+  contribution peak for display while picks retain original native-node identity;
+  periodic endpoint copies stay connected. Arc display runs in increasing sky
+  azimuth (altitude on vertical meridians); Fiber retains native orientation.
+  u-Sphere reset centers the path-relative frame, including polar targets,
+  independently of the sky camera.
   Exact events remain marked. Hover shows a dashed preview and exact nearest-node
   factors without editing selection; click/drag locks the nearest native node and
   updates the shared sky cursor and 3D ray. There is no separate cursor slider.

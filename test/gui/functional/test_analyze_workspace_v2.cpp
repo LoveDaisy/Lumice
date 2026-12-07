@@ -93,7 +93,7 @@ void DrawFixture(ImGuiTestContext*) {
     ImGui::SetNextWindowSize(ImVec2(1, 1), ImGuiCond_Always);
     ImGui::Begin("##WorkspaceTextCapture", nullptr,
                  ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
-                     ImGuiWindowFlags_NoSavedSettings);
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
     ImGui::LogToBuffer();
     ImGui::GetCurrentContext()->LogWindow = nullptr;
     ImGui::End();
@@ -1695,6 +1695,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(text.find("1 / 2 matches") != std::string::npos);
       IM_CHECK(text.find("| C0:3-5 | 60.000 | 60.000 | 10.00 (-8.33) |") != std::string::npos);
       IM_CHECK(text.find("other (not recorded)") == std::string::npos);
+      IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo(kSearch).ID);
       ctx->KeyPress(ImGuiKey_Enter);
       ctx->Yield(3);
       IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5"));
@@ -2217,6 +2218,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemInputValue(kSearch, "3-5");
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.analysis.list.Selection());
+      ctx->ItemClick("analysis_search/###clear");
       IM_CHECK(InstallPayload(ctx, Payload({}, 20, 12)));
       ctx->Yield(3);
       const auto bounded = RenderedText(ctx);
