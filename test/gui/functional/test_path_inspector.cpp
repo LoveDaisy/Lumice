@@ -449,13 +449,22 @@ void ToggleProfileOverlay(ImGuiTestContext* ctx) {
   ctx->SetRef("Inspector test");
   ctx->Yield(2);
 }
-bool AccentCommand(ImGuiTestContext* ctx, const char* ref, const char* caption) {
+}  // namespace
+
+#include "gui/destructive_style.hpp"
+
+namespace {
+bool DestructiveCommand(ImGuiTestContext* ctx, const char* ref, const char* caption) {
   const auto item = ctx->ItemInfo(ref);
-  const auto accent_rgb = ImGui::ColorConvertFloat4ToU32(gui::AccentColor()) & 0x00ffffffu;
+  gui::PushDestructiveStyle();
+  const auto color = ImGui::GetColorU32(ImGuiCol_Button);
+  gui::PopDestructiveStyle();
+  const auto uv = ImGui::GetFontTexUvWhitePixel();
   return item.Window && std::string(item.DebugLabel).find(std::string(caption) + "###command") != std::string::npos &&
-         std::any_of(
-             item.Window->DrawList->VtxBuffer.begin(), item.Window->DrawList->VtxBuffer.end(),
-             [&](const auto& v) { return item.RectFull.Contains(v.pos) && (v.col & 0x00ffffffu) == accent_rgb; });
+         std::any_of(item.Window->DrawList->VtxBuffer.begin(), item.Window->DrawList->VtxBuffer.end(),
+                     [&](const auto& v) {
+                       return item.RectFull.Contains(v.pos) && v.uv.x == uv.x && v.uv.y == uv.y && v.col == color;
+                     });
 }
 void ToggleSphereOverlay(ImGuiTestContext* ctx, const char* key) {
   const auto canvas = ctx->ItemInfo("**/sphere_orbit");
@@ -1146,7 +1155,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(runtime.Busy());
     ctx->Yield();
     IM_CHECK_EQ(ctx->ItemInfo("query/retry/###command").ID, query_id);
-    IM_CHECK(AccentCommand(ctx, "query/retry/###command", "Stop"));
+    IM_CHECK(DestructiveCommand(ctx, "query/retry/###command", "Stop"));
     const auto cancel_cursor = runtime.Model().Selection().arc;
     const auto cancel_sky = runtime.Model().Selection().sky;
     ctx->ItemClick("query/retry/###command");

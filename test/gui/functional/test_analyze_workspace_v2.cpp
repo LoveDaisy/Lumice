@@ -16,6 +16,7 @@
 #include "gui/analyze_runtime.hpp"
 #include "gui/analyze_workspace.hpp"
 #include "gui/angular_dist_picker.hpp"
+#include "gui/destructive_style.hpp"
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/gl_common.h"
 #include "gui/panorama_viewport.hpp"
@@ -268,6 +269,23 @@ bool FullyVisible(ImGuiTestContext* ctx, const char* ref) {
 bool Enabled(ImGuiTestContext* ctx, const char* ref) {
   const auto item = ctx->ItemInfo(ref, ImGuiTestOpFlags_NoError);
   return item.ID && !(item.ItemFlags & ImGuiItemFlags_Disabled);
+}
+
+bool ButtonFill(ImGuiTestContext* ctx, const char* ref, bool destructive) {
+  const auto item = ctx->ItemInfo(ref);
+  if (destructive) {
+    gui::PushDestructiveStyle();
+  }
+  const auto color = ImGui::GetColorU32(ImGuiCol_Button);
+  if (destructive) {
+    gui::PopDestructiveStyle();
+  }
+  const auto uv = ImGui::GetFontTexUvWhitePixel();
+  return item.Window && std::any_of(item.Window->DrawList->VtxBuffer.begin(), item.Window->DrawList->VtxBuffer.end(),
+                                    [&](const auto& v) {
+                                      return item.RectFull.Contains(v.pos) && v.uv.x == uv.x && v.uv.y == uv.y &&
+                                             v.col == color;
+                                    });
 }
 
 bool Resize(ImGuiTestContext* ctx, int width, int height) {
@@ -566,10 +584,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto stop = ctx->ItemInfo(kClear);
       IM_CHECK_EQ(stop.ID, clear_id);
       IM_CHECK(std::string(stop.DebugLabel).find("Stop###command") != std::string::npos);
-      const auto accent_rgb = ImGui::ColorConvertFloat4ToU32(gui::AccentColor()) & 0x00ffffffu;
-      IM_CHECK(std::any_of(
-          stop.Window->DrawList->VtxBuffer.begin(), stop.Window->DrawList->VtxBuffer.end(),
-          [&](const auto& v) { return stop.RectFull.Contains(v.pos) && (v.col & 0x00ffffffu) == accent_rgb; }));
+      IM_CHECK(ButtonFill(ctx, kClear, true));
+      IM_CHECK(!ButtonFill(ctx, kInspect, true) && !ButtonFill(ctx, kExclude, true));
       ctx->ItemClick(kClear);
       ctx->Yield(2);
       IM_CHECK(runtime.Cancelled() && !runtime.MainViewBusy());
@@ -577,9 +593,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::AnalysisPathPreviewActive());
       IM_CHECK(!gui::g_state.analysis.inspector_open);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
       ctx->Yield(2);
       IM_CHECK_EQ(ctx->ItemInfo(kClear).ID, clear_id);
       IM_CHECK(std::string(ctx->ItemInfo(kClear).DebugLabel).find("Clear###command") != std::string::npos);
+      IM_CHECK(ButtonFill(ctx, kClear, false) && !ButtonFill(ctx, kClear, true));
       ctx->ItemClick(kClear);
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.analysis.list.Selection());
@@ -2326,6 +2344,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       // ItemInfo retains a disappeared item for two frames. Backend progress and
       // submitted chrome have separate clocks; wait for the visible slot itself.
       IM_CHECK(WaitFor(ctx, [&] { return Enabled(ctx, kStop) && !ctx->ItemExists(kRun); }));
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
+      ctx->Yield(2);
+      IM_CHECK(ButtonFill(ctx, kStop, true));
       const auto stop_rect = ctx->ItemInfo(kStop).RectFull;
       IM_CHECK_EQ(stop_rect.Min.x, run_rect.Min.x);
       IM_CHECK_EQ(stop_rect.GetWidth(), run_rect.GetWidth());

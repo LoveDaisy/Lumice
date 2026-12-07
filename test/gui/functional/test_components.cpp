@@ -1,8 +1,12 @@
 // Component fixtures use real frames and synthesized input, without adopting any product view.
+#include <algorithm>
+#include <cstring>
 #include <limits>
 
 #include "gui/components/controls.hpp"
+#include "gui/destructive_style.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/semantic_colors.hpp"
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
 #include "test_gui_shared.hpp"
@@ -26,6 +30,9 @@ struct Probe {
   bool pick = false;
   int dash_vertices = 0, clipped_dash_vertices = 0;
   int visits = 0;
+  bool styles_restored = false;
+  comp::CommandLayout::Tone group_tone = comp::CommandLayout::Tone::kDefault;
+  ImU32 neutral = 0, stop = 0, run = 0;
   char search[64]{};
   float search_width = 500;
   int search_edits = 0, find_next = 0;
@@ -84,6 +91,26 @@ void DrawProbe(ImGuiTestContext*) {
       ++g.commands;
       g.explicit_choice = *command != "follow";
     }
+  } else if (g.mode == 7) {
+    comp::Command commands[]{ { "neutral", "Neutral" },
+                              { "override", "Override", nullptr, true, nullptr, comp::Command::Role::kChoice, true },
+                              { "inherit", "Inherit" } };
+    commands[0].tone = comp::CommandLayout::Tone::kDefault;
+    commands[1].accent = true;
+    commands[1].tone = g.group_tone == comp::CommandLayout::Tone::kStop ? comp::CommandLayout::Tone::kRun :
+                                                                          comp::CommandLayout::Tone::kStop;
+    const auto style = ImGui::GetStyle();
+    const int depth = ImGui::GetCurrentContext()->ColorStack.Size;
+    g.neutral = ImGui::GetColorU32(ImGuiCol_Button);
+    gui::PushDestructiveStyle();
+    g.stop = ImGui::GetColorU32(ImGuiCol_Button);
+    gui::PopDestructiveStyle();
+    gui::PushGoodButtonStyle();
+    g.run = ImGui::GetColorU32(ImGuiCol_Button);
+    gui::PopGoodButtonStyle();
+    comp::DrawCommands("tones", { commands, 3 }, { true, 0, g.group_tone });
+    g.styles_restored = depth == ImGui::GetCurrentContext()->ColorStack.Size &&
+                        std::memcmp(style.Colors, ImGui::GetStyle().Colors, sizeof(style.Colors)) == 0;
   } else if (g.mode == 3) {
     g.origin = ImGui::GetCursorScreenPos();
     const comp::CanvasRect rect{ g.origin, At(480, 240) };
@@ -230,6 +257,38 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       IM_CHECK(!g.explicit_choice);
       ctx->ItemClick("commands/follow/###command");
       IM_CHECK_EQ(g.commands, 2);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "command_tones_override_groups_without_style_leaks");
+    t->GuiFunc = DrawProbe;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Start(ctx, 7);
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
+      const auto has_fill = [&](const char* ref, ImU32 color) {
+        const auto item = ctx->ItemInfo(ref);
+        const auto uv = ImGui::GetFontTexUvWhitePixel();
+        return std::any_of(item.Window->DrawList->VtxBuffer.begin(), item.Window->DrawList->VtxBuffer.end(),
+                           [&](const auto& v) {
+                             return item.RectFull.Contains(v.pos) && v.uv.x == uv.x && v.uv.y == uv.y && v.col == color;
+                           });
+      };
+      IM_CHECK(g.styles_restored && g.stop != g.neutral && g.run != g.stop);
+      IM_CHECK(has_fill("tones/neutral/###command", g.neutral));
+      IM_CHECK(has_fill("tones/override/###command", g.stop));
+      IM_CHECK(has_fill("tones/inherit/###command", g.neutral));
+      g.group_tone = comp::CommandLayout::Tone::kRun;
+      ctx->Yield(2);
+      IM_CHECK(g.styles_restored);
+      IM_CHECK(has_fill("tones/neutral/###command", g.neutral));
+      IM_CHECK(has_fill("tones/override/###command", g.stop));
+      IM_CHECK(has_fill("tones/inherit/###command", g.run));
+      g.group_tone = comp::CommandLayout::Tone::kStop;
+      ctx->Yield(2);
+      IM_CHECK(g.styles_restored);
+      IM_CHECK(has_fill("tones/neutral/###command", g.neutral));
+      IM_CHECK(has_fill("tones/override/###command", g.run));
+      IM_CHECK(has_fill("tones/inherit/###command", g.stop));
     };
   }
   {
