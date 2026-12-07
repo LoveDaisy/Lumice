@@ -218,6 +218,57 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
     };
   }
   {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "clusters_retain_constraints_on_both_sides_of_path");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ctx->Yield(2);
+      const auto check_constraints = [&](const char* left, const char* right, const char* single, const char* shared) {
+        const std::string first = std::string(left) + " & 3-1-4-5 & " + right;
+        const std::string second = std::string(single) + " & 3-4-1-5";
+        SeedRows({ first.c_str(), second.c_str() });
+        OpenFilterModal(ctx);
+        IM_CHECK(!OkIsDisabled(ctx));
+        IM_CHECK(!ctx->ItemExists("**/###equiv_cluster"));
+        IM_CHECK(ctx->ItemExists("**/##row_text_0"));
+        IM_CHECK(ctx->ItemExists("**/##row_text_1"));
+        ctx->ItemInput("**/##row_text_0");
+        const auto* editor = ImGui::GetInputTextState(ctx->ItemInfo("**/##row_text_0").ID);
+        IM_CHECK(editor != nullptr);
+        IM_CHECK_EQ(std::string(editor->TextA.Data, static_cast<size_t>(editor->TextLen)), first);
+        ctx->ItemClick(kOk);
+        IM_CHECK_EQ(CommittedFilter()->param[0].text, first);
+        IM_CHECK_EQ(CommittedFilter()->param[0].factors.size(), 3u);
+
+        // The same complete conjunction may cluster even with its two EE factors reordered.
+        const std::string matching = std::string(right) + " & 3-4-1-5 & " + left;
+        SeedRows({ first.c_str(), matching.c_str() });
+        OpenFilterModal(ctx);
+        IM_CHECK(ctx->ItemExists("**/###equiv_cluster"));
+        ImGui::LogToBuffer(0);
+        GImGui->LogWindow = nullptr;
+        ctx->Yield();
+        const std::string rendered = GImGui->LogBuffer.c_str();
+        ImGui::LogFinish();
+        IM_CHECK(rendered.find(std::string("3-1-4-5 (2 equiv) & ") + shared) != std::string::npos);
+        ctx->ItemClick("**/###equiv_cluster");
+        IM_CHECK(ctx->ItemExists("**/###equiv_chip_0"));
+        IM_CHECK(ctx->ItemExists("**/###equiv_chip_1"));
+        ctx->ItemClick(kOk);
+        IM_CHECK_EQ(CommittedFilter()->param[0].text, first);
+        IM_CHECK_EQ(CommittedFilter()->param[1].text, matching);
+      };
+      check_constraints("len:4", "len:5", "len:4", "entry: & len:4 & entry: & len:5");
+      if (ctx->IsError()) {
+        return;
+      }
+      check_constraints("entry:3", "entry:4", "entry:3", "entry:3 & entry:4");
+      if (ctx->IsError()) {
+        return;
+      }
+      check_constraints("exit:3", "exit:4", "exit:3", "entry: & exit:3 & entry: & exit:4");
+    };
+  }
+  {
     ImGuiTest* t =
         IM_REGISTER_TEST(engine, "filter_editor", "typing_stays_pinned_then_joins_only_matching_residual_cluster");
     t->TestFunc = [](ImGuiTestContext* ctx) {
