@@ -392,7 +392,7 @@ void DrawAnalysisList(GuiState& state) {
     { "clear", busy ? "Stop" : "Clear", nullptr, busy || list.Selection().has_value(), "No raypath selected." },
     { "exclude", "Exclude", nullptr, *exclude_reason == '\0', exclude_reason },
   };
-  actions[1].accent = busy;
+  actions[1].tone = busy ? components::CommandLayout::Tone::kStop : components::CommandLayout::Tone::kDefault;
   actions[1].slot_width = ToolbarGroupButtonWidth({ "Clear", "Stop" });
   if (const auto action = components::DrawCommands("analysis_actions", { actions, 3 })) {
     if (*action == "inspect") {

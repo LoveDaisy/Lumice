@@ -182,6 +182,11 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
                                     const CurveCursor& cursor, PickRequest pick, CurveInkStyle style = {},
                                     CanvasTooltip* hover = nullptr);
 
+struct CommandLayout {
+  bool show_text = true;  // toolbar host supplies its existing strip sizing decision
+  float slot_width = 0;   // already scaled; zero sizes to contents
+  enum class Tone { kDefault, kRun, kStop } tone = Tone::kDefault;
+};
 struct Command {
   const char* key;
   const char* caption;
@@ -190,14 +195,10 @@ struct Command {
   const char* reason = nullptr;
   enum class Role { kAction, kChoice, kToggle } role = Role::kAction;
   bool selected = false;
-  const char* notice = nullptr;  // transient status of an available action/choice
-  bool accent = false;           // primary action within an otherwise neutral group
-  float slot_width = 0;          // stable state-switching slot, in window pixels
-};
-struct CommandLayout {
-  bool show_text = true;  // toolbar host supplies its existing strip sizing decision
-  float slot_width = 0;   // already scaled; zero sizes to contents
-  enum class Tone { kDefault, kRun, kStop } tone = Tone::kDefault;
+  const char* notice = nullptr;               // transient status of an available action/choice
+  bool accent = false;                        // primary action within an otherwise neutral group
+  float slot_width = 0;                       // stable state-switching slot, in window pixels
+  std::optional<CommandLayout::Tone> tone{};  // unset inherits layout; kDefault explicitly neutralizes it
 };
 void DrawToolbarSeparator(float window_width);
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout = {});

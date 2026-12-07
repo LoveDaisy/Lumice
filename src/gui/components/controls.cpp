@@ -440,6 +440,7 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
   std::optional<std::string> edit;
   for (size_t i = 0; i < commands.size; ++i) {
     const Command& command = commands.data[i];
+    const auto tone = command.tone.value_or(layout.tone);
     if (i) {
       ImGui::SameLine(0, command.role == Command::Role::kChoice ? 0 : -1);
     }
@@ -448,9 +449,9 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     if (selected || command.accent) {
       PushCurrentSegmentStyle();
     }
-    if (layout.tone == CommandLayout::Tone::kRun) {
+    if (tone == CommandLayout::Tone::kRun) {
       PushGoodButtonStyle();
-    } else if (layout.tone == CommandLayout::Tone::kStop) {
+    } else if (tone == CommandLayout::Tone::kStop) {
       PushDestructiveStyle();
     }
     ImGui::BeginDisabled(!command.available);
@@ -464,9 +465,9 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
       edit = command.key;
     }
     ImGui::EndDisabled();
-    if (layout.tone == CommandLayout::Tone::kRun) {
+    if (tone == CommandLayout::Tone::kRun) {
       PopGoodButtonStyle();
-    } else if (layout.tone == CommandLayout::Tone::kStop) {
+    } else if (tone == CommandLayout::Tone::kStop) {
       PopDestructiveStyle();
     }
     if (selected || command.accent) {

@@ -95,7 +95,7 @@ void Header(const InspectorFrame& frame, InspectorEdits& edits) {
   }
   ImGui::SameLine();
   comp::Command query{ "retry", frame.busy ? "Stop" : "Retry" };
-  query.accent = frame.busy;
+  query.tone = frame.busy ? comp::CommandLayout::Tone::kStop : comp::CommandLayout::Tone::kDefault;
   if (comp::DrawCommands("query", { &query, 1 }, { true, ToolbarGroupButtonWidth({ "Stop", "Retry" }) })) {
     edits.push_back(ModeEdit(frame.busy ? InspectorEdit::Kind::kCancel : InspectorEdit::Kind::kRetry, 0));
   }
