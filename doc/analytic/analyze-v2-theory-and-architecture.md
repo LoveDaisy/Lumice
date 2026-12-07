@@ -174,12 +174,22 @@ Column basal slab `1-2` and the parallel prism pair `3-6` (each collapsing to th
 `test_band_sum.cpp` `RankZeroMassesOfThePrismsParallelPair`).
 
 **Restricted-family collapse — the classical parhelia.** A word that is not globally rank zero
-can still collapse to a single sky point once its pose family is fixed: if the internal fold
-product `M` commutes with the family's free rotations, the family's whole image folds onto one
-point. The canonical case is the 120° parhelion, Plate `1-4-5-2`: the basal entry/exit pair is a
-parallel slab whose refractions cancel, and the two internal side-face reflections compose to a
-120° turn about the c-axis — a rotation that commutes with the Plate azimuth spin — so every
-optically valid Plate pose images the sun to the same sky point at sun altitude, 120° in azimuth.
+can still collapse to a single sky point once its pose family is fixed. The sufficient structure
+has two parts, and both are needed. (i) *Unfolded parallel slab*: `n_a ∥ −Mᵀ n_b` —
+`fold_dot = −1`, `wedge_angle = 0`, the `PathDecomposition::slab` degeneracy. The exit face then
+unfolds onto a plane parallel to the entry one, and a refraction out through the antiparallel
+face exactly inverts the entry refraction, so the outgoing direction reduces to the conjugated
+fold action `F(R) = (R M Rᵀ)·s_sun` (with `s_sun` the sun's propagation direction). (ii) *Fold
+commutation*: `M` commutes with every pose of the restricted family, so `R M Rᵀ = M` throughout
+it and `F` is constant — a Dirac mass at the fixed sky point `M·s_sun`. Commutation alone is
+vacuous without the slab: a word with no internal reflections has `M = I`, which commutes with
+every rotation, yet its entry and exit refractions through nonparallel faces keep the image
+moving with the pose (plain refracting prisms such as side-entry Plate `3-5`); outside the slab
+class no criterion in terms of `M` alone exists — the full direction map `Phi_P` must be
+consulted. The canonical positive case is the 120° parhelion, Plate `1-4-5-2`: the basal
+entry/exit pair is a parallel slab (i), and the two internal side-face reflections compose to a
+120° turn about the c-axis — a rotation that commutes with the Plate azimuth spin (ii) — so the
+mass sits at the sun direction carried by that 120° c-axis turn: same altitude, 120° in azimuth.
 The repository pins this family collapse twice: case C11 in
 `doc/cases/raypath-analysis-cases.md` (whole-family pose collapse to one sky point) and
 `doc/archive/raypath-cli-output.md` §3.10; the same class appears as constant-image Plate segments
@@ -195,10 +205,17 @@ geometric collapse.
 finite arc along which the *restricted* speed `|dF·tau|` vanishes while the pose moves: the
 constant-image mirror segments of 1D families (e.g. the upper-tangent-arc mirror branch), the
 interior point fibers of Column `3-5-1-7` and `3-1-5-7`, the crossing point arms of Lowitz
-`4-2-8-6`, and the boundary-grazing fragments of §4.3. Rank statement: the restricted
-differential vanishes, but the full `dF` generally remains rank one (`sigma1 > 0`; a `Jet`
-probe on the Column `3-5-1-7` arm gives `|dF·tau|` at the 1e-15 scale with `sigma1 ≈ 1.008`) —
-a point-image arm is a rank-deficient image, never a rank-zero map.
+`4-2-8-6`, and the boundary-grazing fragments of §4.3. Rank statement, split by the ambient map.
+On a point-image locus embedded in a rank-two `Q²` map (the caustic and collapsed cases) the
+*restricted* differential along the locus tangent vanishes while the ambient full `dF` generally
+remains rank one (`sigma1 > 0`; a `Jet` probe on the Column `3-5-1-7` arm gives `|dF·tau|` at the
+1e-15 scale with ambient `sigma1 ≈ 1.008`). On a constant-image `Q¹` family the restriction *is*
+the whole map, and the differential of a constant vanishes identically — the restriction is
+exactly rank zero. The restricted-family collapses are this case: `Jet<1>` sweeps over all valid
+poses of the Plate `1-3-4-2` and `1-4-5-2` mirror segments show derivative norms at the 1e-15
+scale, with `CurveProfile` refusing the geometry block as `kNotApplicable`. A point-image arm is
+rank-deficient by definition; rank one versus rank zero is a property of the ambient map it is
+embedded in, not of the segment kind.
 
 **Fold descriptor is `kNotApplicable` there.** A constant-sky pose fiber has no one-dimensional
 image whose transverse fold concentration could be defined, so `CurveProfile` assigns point-image
