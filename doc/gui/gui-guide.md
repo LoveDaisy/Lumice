@@ -337,6 +337,17 @@ A factor is either a **raypath** or an **entry-exit** token:
 
 **One shape is refused instead: `{"type": "raypath", "raypath": []}`.** An empty face list is not a wildcard — the simulator compares each ray's recorded path against the listed one, an empty list has nothing any ray can equal, and the filter therefore matches **no ray at all**. Under **Include** that renders a black frame. The editor has no row that says "no ray", and its nearest row (an empty one) says the opposite, so a filter of this shape is dropped on import with a warning naming it, rather than shown as something it is not. Any entry that referenced it opens with no filter; re-save the document and the filter is gone from it. Write the ray paths you want, or `{"type": "none"}` if you meant every ray.
 
+#### Path actions and automatic chips
+
+For a valid row with one literal path, the compact **⋯** button beside delete offers two separate actions:
+
+- **Expand equivalent paths...** asks the engine for O(3) operator-equivalent paths: the outgoing halo direction/shape is identical at every crystal pose, but energy and feasibility may differ. **Commuting rearrangements (L1-a)** starts on; **Parallel-face substitutions (L1-b)** starts off. Already-present paths are disabled. Variants marked **Covered by P/B/D** start unchecked because the current filter already covers them; you may explicitly opt in. Insert preserves the other AND factors verbatim. More than 64 variants, a row-cap overflow, or a selected row exceeding the text capacity disables insertion rather than inserting a partial list.
+- **Insert reversed path** is an editing shortcut, **not** an equivalence operation. It inserts the reversed token immediately below its source, preserving the other factors. Reversing endpoints generally changes the halo on oriented crystals. The action is disabled for palindromes, existing reversed paths, a full row list, or unequal endpoints combined with `entry:`/`exit:` factors.
+
+Two or more operator-equivalent single-path rows with identical canonical non-path AND factors become a collapsed **`path (K equiv)`** cluster. Open the header to see compact, wrapping chips; a chip's **×** deletes only that OR row. The header's **⋯** menu reopens expansion to add back removed variants. At one remaining member the cluster becomes an editable row again. Invalid, non-path and multi-segment rows stay ordinary inputs.
+
+A focused input stays in place while you type. On Enter or blur, a matching path joins its cluster, opens it and briefly highlights the joined chip. Enter still creates a blank row below, Esc undoes the edit/blank-row creation, and Tab navigates normally. Clusters are derived from the current crystal and predicates, not stored groups: reopening or reloading reconstructs them collapsed, and folding never modifies the document or restarts simulation. Legacy v7 `.lmc` grouped rows are accepted on read; saves remain v6 with plain string summands.
+
 For the filter architecture behind this editor (physical gate semantics, the `ComplexFilterParam` sum-of-products, the 1:1 crystal binding), see [`filter-architecture.md`](../raypath/filter-architecture.md).
 
 ## Status Bar

@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -313,6 +314,58 @@ void ExpectLoadFailsAndDocumentUnchanged(const std::filesystem::path& path, cons
 //
 // All three keep the JSON section intact and valid, so the loader gets all the way past
 // DeserializeGuiStateJson before it fails. That is the window this task exists to close.
+
+TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsV6StringsWithoutMetadata) {
+  TempFile legacy{ TempPath("lumice_v7_grouped_rows.lmc") };
+  TempFile saved{ TempPath("lumice_v6_flat_rows.lmc") };
+  ASSERT_TRUE(WriteValidLmc(legacy.path, false));
+  auto bytes = ReadAllBytes(legacy.path);
+  const size_t offset = static_cast<size_t>(ReadU64Field(bytes, kJsonOffsetField));
+  const size_t length = static_cast<size_t>(ReadU64Field(bytes, kJsonSizeField));
+  auto root = nlohmann::json::parse(bytes.begin() + offset, bytes.begin() + offset + length);
+  const std::vector<std::string> expected{ "3-1-4-5 & len:4", "3-4-1-5 & len:4", "entry:2 & exit:4", "1-3;3-5" };
+  auto& filter = root["layers"][0]["entries"][0]["filter"];
+  filter = { { "action", "filter_out" }, { "summands", nlohmann::json::array() } };
+  filter["summands"].push_back({ { "text", expected[0] }, { "group", 8 } });
+  filter["summands"].push_back({ { "text", expected[1] }, { "group", { { "collapsed", true } } } });
+  filter["summands"].push_back({ { "text", expected[2] } });
+  filter["summands"].push_back(expected[3]);  // mixed string/object files are legal too
+  const std::string payload = root.dump();
+  bytes.resize(offset);
+  bytes.insert(bytes.end(), payload.begin(), payload.end());
+  WriteU32Field(bytes, kVersionField, 7);
+  WriteU64Field(bytes, kJsonSizeField, payload.size());
+  ASSERT_TRUE(WriteAllBytes(legacy.path, bytes));
+  GuiState loaded;
+  PreviewRenderer preview;
+  LmcTexture texture;
+  TakeInvalidSummandRowCount();
+  ASSERT_TRUE(LoadLmcFile(legacy.path.string(), loaded, texture));
+  EXPECT_EQ(TakeInvalidSummandRowCount(), 0);
+  ASSERT_TRUE(loaded.layers[0].entries[0].filter_id.has_value());
+  const auto& actual = loaded.filters[*loaded.layers[0].entries[0].filter_id].param;
+  ASSERT_EQ(actual.size(), expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    EXPECT_EQ(actual[i].text, expected[i]);
+    EXPECT_FALSE(actual[i].factors.empty());
+  }
+  ASSERT_TRUE(SaveLmcFile(saved.path.string(), loaded, preview, false));
+  const auto clean = ReadAllBytes(saved.path);
+  EXPECT_EQ(ReadU32Field(clean, kVersionField), 6u);
+  const size_t clean_offset = static_cast<size_t>(ReadU64Field(clean, kJsonOffsetField));
+  const size_t clean_length = static_cast<size_t>(ReadU64Field(clean, kJsonSizeField));
+  const auto clean_json =
+      nlohmann::json::parse(clean.begin() + clean_offset, clean.begin() + clean_offset + clean_length);
+  EXPECT_EQ(clean_json["schema_version"], 4);
+  EXPECT_EQ(clean_json["layers"][0]["entries"][0]["filter"]["summands"], nlohmann::json(expected));
+  EXPECT_EQ(clean_json.dump().find("\"group\""), std::string::npos);
+  // The read extension is bounded: a future, unknown container still fails atomically.
+  WriteU32Field(bytes, kVersionField, 8);
+  ASSERT_TRUE(WriteAllBytes(legacy.path, bytes));
+  const std::string before = SerializeGuiStateJson(loaded);
+  EXPECT_FALSE(LoadLmcFile(legacy.path.string(), loaded, texture));
+  EXPECT_EQ(SerializeGuiStateJson(loaded), before);
+}
 
 TEST(LmcLoadAtomicityChain, ZeroTexSizeWithFlagSetRollsBackWithoutTouchingCurrentDocument) {
   TempFile f{ TempPath("lumice_lmc_atomicity_zero_tex_size.lmc") };

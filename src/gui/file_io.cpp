@@ -1348,13 +1348,16 @@ static std::optional<FilterConfig> ParseFilterFromGuiJson(const json& jf) {
   if (jf.contains("summands") && jf["summands"].is_array()) {
     SumOfProducts sop;
     for (const auto& js : jf["summands"]) {
-      if (!js.is_string()) {
-        // Loud, not silent: a corrupt .lmc with a non-string summand row is
-        // dropped, but the user is told (code-review-01 Minor 1).
-        GUI_LOG_WARNING("[FileIO] Filter summands entry is not a string; skipping row.");
+      // v7 stored {text, group}; only the predicate survives the retired fold metadata.
+      const auto* text_value = &js;
+      if (js.is_object() && js.contains("text")) {
+        text_value = &js["text"];
+      }
+      if (!text_value->is_string()) {
+        GUI_LOG_WARNING("[FileIO] Filter summands entry has no string text; skipping row.");
         continue;
       }
-      std::string text = MigrateAndCountRaypathComma(js.get<std::string>());
+      std::string text = MigrateAndCountRaypathComma(text_value->get<std::string>());
       // The load path's syntax gate, and the only one this row ever meets. ParseSummandText below
       // is deliberately tolerant -- it skips what it cannot read so a half-typed row in the editor
       // still shows the part that parses -- and the editor pairs that tolerance with
@@ -4317,8 +4320,9 @@ bool LoadLmcFile(const std::filesystem::path& path, GuiState& state, LmcTexture&
     return false;
   }
 
-  if (version > kLmcVersion) {
-    GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kLmcVersion);
+  constexpr uint32_t kMaxReadableLmcVersion = 7;  // v7 differs only in filter row presentation metadata.
+  if (version > kMaxReadableLmcVersion) {
+    GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kMaxReadableLmcVersion);
     return false;
   }
   if (version < 1) {

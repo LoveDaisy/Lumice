@@ -73,6 +73,25 @@ void SeedRaypathFilter(const char* text) {
   gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], f);
 }
 
+void SeedRows(std::initializer_list<const char*> rows, bool basal_symmetry = false) {
+  gui::FilterConfig filter;
+  filter.sym_p = false;
+  filter.sym_b = basal_symmetry;
+  filter.sym_d = false;
+  gui::SumOfProducts sop;
+  for (const char* text : rows) {
+    sop.push_back({ text, gui::ParseSummandText(text) });
+  }
+  filter.param = std::move(sop);
+  gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], filter);
+}
+
+void OpenEquivalentPicker(ImGuiTestContext* ctx) {
+  ctx->ItemClick("**/" ICON_FA_ELLIPSIS "##row_actions_0");
+  ctx->ItemClick("//$FOCUSED/Expand equivalent paths...");
+  ctx->Yield(2);
+}
+
 const gui::FilterConfig* CommittedFilter() {
   const auto& entry = gui::g_state.layers[0].entries[0];
   return entry.filter_id.has_value() ? &gui::g_state.filters[static_cast<size_t>(*entry.filter_id)] : nullptr;
@@ -107,6 +126,208 @@ std::vector<std::string> RowTexts() {
 }  // namespace
 
 void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "operator_expansion_inserts_flat_rows_and_rebuilds_chips");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ctx->Yield(2);
+      SeedRows({ "3-1-4-5 & len:4" });
+      OpenFilterModal(ctx);
+      const auto input = ctx->ItemInfo("**/##row_text_0");
+      const auto action = ctx->ItemInfo("**/" ICON_FA_ELLIPSIS "##row_actions_0");
+      IM_CHECK(action.RectFull.GetWidth() < ImGui::GetFrameHeight() * 2);
+      IM_CHECK(input.RectFull.GetWidth() > action.RectFull.GetWidth() * 5);
+      ctx->ItemClick("**/" ICON_FA_ELLIPSIS "##row_actions_0");
+      IM_CHECK(ctx->ItemExists("//$FOCUSED/Expand equivalent paths..."));
+      IM_CHECK(ctx->ItemExists("//$FOCUSED/Insert reversed path"));
+      ctx->ItemClick("//$FOCUSED/Expand equivalent paths...");
+      IM_CHECK(ctx->ItemIsChecked("**/Commuting rearrangements (L1-a)"));
+      IM_CHECK(!ctx->ItemIsChecked("**/Parallel-face substitutions (L1-b)"));
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/3-1-4-5")));
+      IM_CHECK(ctx->ItemIsChecked("**/3-4-1-5"));
+      ctx->ItemClick("**/Insert##equivalent_insert");
+      ctx->Yield(2);
+      IM_CHECK_EQ(RowTexts().size(), 2u);
+      IM_CHECK_EQ(RowTexts()[1], std::string("3-4-1-5 & len:4"));
+      IM_CHECK(ctx->ItemExists("**/###equiv_cluster"));
+      IM_CHECK(ctx->ItemExists("**/###equiv_chip_1"));  // insertion reveals the body
+      IM_CHECK(!ctx->ItemExists("**/##row_text_0"));
+      ctx->ItemClick(kOk);
+      const auto json = gui::SerializeGuiStateJson(gui::g_state);
+      IM_CHECK(json.find("\"group\"") == std::string::npos);
+      OpenFilterModal(ctx);
+      IM_CHECK(ctx->ItemExists("**/###equiv_cluster"));
+      IM_CHECK(!ctx->ItemExists("**/###equiv_chip_1"));  // reopen defaults collapsed
+      ctx->ItemClick("**/###equiv_cluster");
+      ctx->ItemClick("**/###equiv_chip_1");
+      ctx->Yield(2);
+      IM_CHECK_EQ(RowTexts().size(), 1u);
+      IM_CHECK(ctx->ItemExists("**/##row_text_0"));
+      ctx->ItemClick(kCancel);
+      const std::string path = GuiTestTempPath("filter_chip_reload.lmc").string();
+      IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false));
+      gui::LmcTexture texture;
+      IM_CHECK(gui::LoadLmcFile(path, gui::g_state, texture));
+      OpenFilterModal(ctx, false);
+      IM_CHECK(ctx->ItemExists("**/###equiv_cluster"));
+      IM_CHECK(!ctx->ItemExists("**/###equiv_chip_1"));
+      const bool dirty = gui::g_state.dirty;
+      const auto epoch = gui::g_state.committed_epoch;
+      ctx->ItemClick("**/###equiv_cluster");
+      ctx->Yield(3);
+      IM_CHECK_EQ(gui::g_state.dirty, dirty);
+      IM_CHECK_EQ(gui::g_state.committed_epoch, epoch);
+      ctx->ItemClick(kClose);
+      SeedRows({ "3-1-4-5", "3-4-1-5", "3-1-4-5", "3-4-1-5", "3-1-4-5", "3-4-1-5" });
+      OpenFilterModal(ctx);
+      ctx->ItemClick("**/###equiv_cluster");
+      const auto first = ctx->ItemInfo("**/###equiv_chip_0");
+      const auto second = ctx->ItemInfo("**/###equiv_chip_1");
+      const auto last = ctx->ItemInfo("**/###equiv_chip_5");
+      IM_CHECK_EQ(first.RectFull.Min.y, second.RectFull.Min.y);  // compact multi-column body
+      IM_CHECK(last.RectFull.Min.y > first.RectFull.Min.y);      // wraps instead of widening the modal
+      IM_CHECK(last.RectFull.Max.x <= first.Window->WorkRect.Max.x);
+      ctx->ItemClick(kCancel);
+    };
+  }
+  {
+    ImGuiTest* t =
+        IM_REGISTER_TEST(engine, "filter_editor", "parallel_substitutions_respect_pbd_default_and_verbatim_factors");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ctx->Yield(2);
+      SeedRows({ "len:3  & 3-1-5 & entry:3" }, true);
+      OpenFilterModal(ctx);
+      OpenEquivalentPicker(ctx);
+      IM_CHECK(!ctx->ItemExists("**/3-2-5"));
+      ctx->ItemClick("**/Parallel-face substitutions (L1-b)");
+      IM_CHECK(ctx->ItemExists("**/3-2-5"));
+      IM_CHECK(!ctx->ItemIsChecked("**/3-2-5"));  // B already covers this variant
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
+      ctx->ItemClick("**/3-2-5");
+      ctx->ItemClick("**/Insert##equivalent_insert");
+      ctx->Yield(2);
+      IM_CHECK_EQ(RowTexts()[1], std::string("len:3  & 3-2-5 & entry:3"));
+      ctx->ItemClick("**/" ICON_FA_ELLIPSIS "##row_actions_0");
+      ctx->ItemClick("//$FOCUSED/Expand equivalent paths...");
+      ctx->ItemClick("**/Parallel-face substitutions (L1-b)");
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/3-2-5")));
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->ItemClick(kCancel);
+    };
+  }
+  {
+    ImGuiTest* t =
+        IM_REGISTER_TEST(engine, "filter_editor", "typing_stays_pinned_then_joins_only_matching_residual_cluster");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ctx->Yield(2);
+      SeedRows({ "3-1-4-5 & len:4", "3-4-1-5 & len:4", "3-4-1-5 & len:5" });
+      OpenFilterModal(ctx);
+      IM_CHECK(ctx->ItemExists("**/###equiv_cluster"));
+      IM_CHECK(ctx->ItemExists("**/##row_text_2"));
+      ctx->ItemClick(kAddRow);
+      ctx->ItemInput("**/##row_text_3");
+      const ImVec2 anchored = ctx->ItemInfo("**/##row_text_3").RectFull.Min;
+      ctx->KeyCharsReplace("len:4 & 3-4-2-5");
+      ctx->Yield(3);
+      IM_CHECK(ctx->ItemExists("**/##row_text_3"));
+      IM_CHECK_EQ(ctx->ItemInfo("**/##row_text_3").RectFull.Min.y, anchored.y);
+      IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_3").ID);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(5);
+      IM_CHECK(!ctx->ItemExists("**/##row_text_3"));
+      IM_CHECK(ctx->ItemExists("**/###equiv_chip_3"));  // join auto-expands
+      const auto chip_has_highlight = [&]() {
+        const auto chip = ctx->ItemInfo("**/###equiv_chip_3");
+        const ImU32 accent = ImGui::GetColorU32(ImGuiCol_NavCursor);
+        for (const auto& vertex : chip.Window->DrawList->VtxBuffer) {
+          if (vertex.col == accent && chip.RectFull.Contains(vertex.pos)) {
+            return true;
+          }
+        }
+        return false;
+      };
+      IM_CHECK(chip_has_highlight());
+      ctx->Yield(90);  // fixed-dt: longer than the brief join flash
+      IM_CHECK(!chip_has_highlight());
+      IM_CHECK(ctx->ItemExists("**/##row_text_2"));
+      IM_CHECK(ctx->ItemExists("**/##row_text_4"));  // Enter still creates below
+      IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_4").ID);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(5);
+      ctx->ItemClick(kCancel);
+    };
+  }
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "reverse_is_a_separate_shortcut_with_explicit_refusals");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ctx->Yield(2);
+      SeedRows({ "3-1-5 & len:3", "4-6" });
+      OpenFilterModal(ctx);
+      ctx->ItemClick("**/" ICON_FA_ELLIPSIS "##row_actions_0");
+      ctx->ItemClick("//$FOCUSED/Insert reversed path");
+      ctx->Yield(2);
+      IM_CHECK_EQ(RowTexts()[1], std::string("5-1-3 & len:3"));
+      IM_CHECK_EQ(RowTexts()[2], std::string("4-6"));
+      IM_CHECK(!ctx->ItemExists("**/###equiv_cluster"));
+      ctx->ItemClick("**/" ICON_FA_ELLIPSIS "##row_actions_0");
+      IM_CHECK(IsDisabled(ctx->ItemInfo("//$FOCUSED/Insert reversed path")));
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->ItemClick(kCancel);
+      SeedRows({ "3-1-3", "3-1-5 & entry:3", "3-1-5 & exit:5" });
+      OpenFilterModal(ctx);
+      const auto check_disabled = [&](int uid) {
+        ctx->ItemClick(("**/" ICON_FA_ELLIPSIS "##row_actions_" + std::to_string(uid)).c_str());
+        IM_CHECK(IsDisabled(ctx->ItemInfo("//$FOCUSED/Insert reversed path")));
+        ctx->KeyPress(ImGuiKey_Escape);
+      };
+      for (int uid : { 0, 1, 2 }) {
+        if (ctx->IsError()) {
+          break;
+        }
+        check_disabled(uid);
+      }
+      ctx->ItemClick(kCancel);
+    };
+  }
+  {
+    ImGuiTest* t =
+        IM_REGISTER_TEST(engine, "filter_editor", "expansion_refuses_overflow_and_row_cap_without_partial_insert");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      ctx->Yield(2);
+      std::string long_path = "3";
+      for (int i = 0; i < 31; ++i) {
+        long_path += "-1-" + std::to_string(i % 2 == 0 ? 4 : 5);
+      }
+      long_path += "-6";
+      SeedRows({ long_path.c_str() });
+      OpenFilterModal(ctx);
+      OpenEquivalentPicker(ctx);
+      ctx->ItemClick("**/Parallel-face substitutions (L1-b)");
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
+      ctx->ItemClick("**/Insert##equivalent_insert");
+      IM_CHECK_EQ(RowTexts().size(), 1u);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->ItemClick(kCancel);
+      SeedRows({ "3-1-4-5" });
+      auto& sop = gui::g_state.filters[*gui::g_state.layers[0].entries[0].filter_id].param;
+      for (size_t i = 1; i < gui::kMaxSummandRows; ++i) {
+        sop.push_back({ "entry:3", gui::ParseSummandText("entry:3") });
+      }
+      OpenFilterModal(ctx);
+      OpenEquivalentPicker(ctx);
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
+      ctx->ItemClick("**/Insert##equivalent_insert");
+      IM_CHECK_EQ(RowTexts().size(), gui::kMaxSummandRows);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->ItemClick(kCancel);
+    };
+  }
+
   // ---------------------------------------------------------------------------------------------
   // The OK gate. This is the whole validation story's one addressable surface.
   // ---------------------------------------------------------------------------------------------
@@ -505,7 +726,8 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       {
         gui::FilterConfig f;
-        const gui::SummandText row{ "1-2", gui::ParseSummandText("1-2") };
+        // Non-path rows stay editable even when identical; path duplicates intentionally form chips.
+        const gui::SummandText row{ "entry:1", gui::ParseSummandText("entry:1") };
         f.param.assign(gui::kMaxSummandRows - 1, row);
         gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], f);
       }
