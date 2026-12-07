@@ -16,13 +16,14 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kN = 1.31;
 TEST(InspectorPlot, BoundedDecadesIgnoreTailsAndClipParametrically) {
   vm::InspectorPlotSample sample{ { -200, -1, -2, -3, -206 }, 0.8, 0.84, std::log10(1.05) };
-  const auto fit = vm::InspectorLeftAxis({ sample, sample }, 31, false);
-  const auto full = vm::InspectorLeftAxis({ sample, sample }, 31, true);
+  const auto fit = vm::InspectorLeftAxis({ sample, sample }, { 0, 1 }, 31, false);
+  const auto full = vm::InspectorLeftAxis({ sample, sample }, { 0, 1 }, 31, true);
   EXPECT_DOUBLE_EQ(fit.upper, 0);
-  EXPECT_DOUBLE_EQ(fit.lower, -6);
-  EXPECT_DOUBLE_EQ(full.lower, -15);
+  EXPECT_DOUBLE_EQ(fit.lower, -10);
+  EXPECT_DOUBLE_EQ(full.lower, -16);
   EXPECT_DOUBLE_EQ(vm::InspectorRatioSpan({ sample }), std::log10(1.25));
-  std::array<double, 2> a{ 2, fit.Normalize(std::log10(3e-6)) }, b{ 5, fit.Normalize(std::log10(0.5e-6)) };
+  std::array<double, 2> a{ 2, vm::InspectorLogAxis{ -6, 0 }.Normalize(std::log10(3e-6)) },
+      b{ 5, vm::InspectorLogAxis{ -6, 0 }.Normalize(std::log10(0.5e-6)) };
   ASSERT_TRUE(vm::ClipInspectorSegment(a, b));
   EXPECT_NEAR(b[0], 2 + 3 * std::log(3.0) / std::log(6.0), 1e-12);
   EXPECT_DOUBLE_EQ(b[1], 0);
@@ -41,7 +42,134 @@ TEST(InspectorPlot, BoundedDecadesIgnoreTailsAndClipParametrically) {
   EXPECT_FALSE(vm::ClipInspectorSegment(a, b));
   auto pole = sample;
   pole.log_values[3] = 100;
-  EXPECT_DOUBLE_EQ(vm::InspectorLeftAxis({ sample, sample, pole }, 31, false).upper, 0);
+  EXPECT_DOUBLE_EQ(vm::InspectorLeftAxis({ sample, sample, pole, sample }, { 0, 1, 1.0001, 1.0002 }, 31, false).upper,
+                   0);
+}
+
+TEST(InspectorPlot, AdaptivePeaksUseArclengthNotRefinementCount) {
+  vm::InspectorPlotSample peak{ { 3, -1, std::log10(0.02), 0, 0 }, 0, 0, 0 };
+  EXPECT_DEATH(vm::InspectorLeftAxis({ peak }, {}, 31, false), "samples/arclengths size mismatch");
+  auto tail = peak;
+  tail.log_values[0] = -300;
+  const auto fit = vm::InspectorLeftAxis({ tail, peak, tail }, { 0, 0.5, 1 }, 7, false);
+  EXPECT_DOUBLE_EQ(fit.lower, -2);  // floor(log10(0.02) - 0.2), with T visible.
+  EXPECT_DOUBLE_EQ(fit.upper, 4);
+  const auto hidden = vm::InspectorLeftAxis({ tail, peak, tail }, { 0, 0.5, 1 }, 6, false);
+  EXPECT_DOUBLE_EQ(hidden.upper - hidden.lower, 3);
+  std::vector<vm::InspectorPlotSample> samples{ tail, tail };
+  std::vector<double> lengths{ 0, 0.999 };
+  for (int i = 0; i < 100; ++i) {
+    auto spike = tail;
+    spike.log_values[3] = spike.log_values[4] = 15;
+    samples.push_back(spike);
+    lengths.push_back(1 + i * 1e-7);
+  }
+  samples.push_back(tail);
+  lengths.push_back(1.001);
+  samples.push_back(tail);
+  lengths.push_back(2);
+  for (bool full : { false, true }) {
+    const auto axis = vm::InspectorLeftAxis(samples, lengths, 30, full);
+    EXPECT_EQ(axis.upper, 2);
+    EXPECT_LT(axis.lower, tail.log_values[2]);
+    EXPECT_LE(axis.upper - axis.lower, full ? 16 : 10);
+    EXPECT_EQ(
+        vm::InspectorLeftAxis({ peak }, { 0 }, 6, full).upper - vm::InspectorLeftAxis({ peak }, { 0 }, 6, full).lower,
+        3);
+  }
+}
+
+TEST(InspectorPlot, DisplayProjectionCentersLoopsAndPreservesNativeIdentity) {
+  vm::Curve curve;
+  curve.kind = LUMICE_ANALYZE_SKY_FIBER;
+  curve.layer = vm::CurveLayer::kFiber;
+  curve.coverage.closed = 1;
+  curve.nodes.resize(9);
+  curve.segments = { { 0, 8, 0 } };
+  std::vector<vm::InspectorPlotSample> samples(9, { { 0, -1, -2, 0, -3 }, 0, 0, 0 });
+  for (int i = 0; i < 9; ++i) {
+    curve.nodes[i].arclength = i * 0.125;
+    curve.nodes[i].param[0] = i;
+  }
+  samples[1].log_values[4] = 4;
+  const auto layout = vm::MakeInspectorPlotLayout(curve, samples);
+  EXPECT_EQ(layout.peak, 1);
+  EXPECT_DOUBLE_EQ(layout.DisplayX(0.125), 0.5);
+  EXPECT_DOUBLE_EQ(layout.slots.front().display_x, 0);
+  EXPECT_DOUBLE_EQ(layout.slots.back().display_x, 1);
+  EXPECT_DOUBLE_EQ(layout.DisplayX(0.25), 0.625);  // Native and spectral events share this transform.
+  for (int i = 0; i < 8; ++i) {
+    EXPECT_EQ(layout.NativeIndex(layout.DisplayX(curve.nodes[i].arclength)), i);
+    EXPECT_DOUBLE_EQ(curve.nodes[i].param[0], i);
+  }
+  curve.nodes[5].arclength = 0.64;  // Antipodal seam is between retained nodes.
+  const auto between = vm::MakeInspectorPlotLayout(curve, samples);
+  EXPECT_GE(between.slots.front().other_index, 0);
+  EXPECT_DOUBLE_EQ(between.slots.front().display_x, 0);
+  EXPECT_DOUBLE_EQ(between.slots.back().display_x, 1);
+  EXPECT_EQ(between.NativeIndex(0), 5);
+  EXPECT_EQ(between.NativeIndex(0.11), 6);
+  EXPECT_NEAR(between.slots.front().mix, (0.64 - 0.625) / (0.64 - 0.5), 1e-12);
+  curve.coverage.closed = 0;
+  curve.kind = LUMICE_ANALYZE_CAUSTIC_2D;
+  curve.layer = vm::CurveLayer::kCaustic;
+  for (int i = 0; i < 9; ++i) {
+    curve.nodes[i].sky[0] = std::cos(0.4 - i * 0.1);
+    curve.nodes[i].sky[1] = std::sin(0.4 - i * 0.1);
+  }
+  const auto arc = vm::MakeInspectorPlotLayout(curve, samples);
+  EXPECT_TRUE(arc.reversed);
+  EXPECT_DOUBLE_EQ(arc.DisplayX(1), 0);
+  EXPECT_DOUBLE_EQ(arc.DisplayX(0), 1);
+  EXPECT_EQ(arc.NativeIndex(0.25), 6);
+  for (auto& node : curve.nodes) {
+    node.sky[1] *= -1;
+  }
+  EXPECT_FALSE(vm::MakeInspectorPlotLayout(curve, samples).reversed);
+  for (int i = 0; i < 9; ++i) {
+    curve.nodes[i].sky[0] = std::cos(i * 0.1);
+    curve.nodes[i].sky[1] = 0;
+    curve.nodes[i].sky[2] = std::sin(i * 0.1);
+  }
+  EXPECT_FALSE(vm::MakeInspectorPlotLayout(curve, samples).reversed);
+}
+
+TEST(InspectorPlot, DecimalClosedEndpointsKeepBothPeakEdgesAndCompleteSpan) {
+  for (bool reversed : { false, true }) {
+    for (double origin : { 0.0, 0.3 }) {
+      vm::Curve curve;
+      curve.kind = reversed ? LUMICE_ANALYZE_CAUSTIC_2D : LUMICE_ANALYZE_SKY_FIBER;
+      curve.layer = reversed ? vm::CurveLayer::kCaustic : vm::CurveLayer::kFiber;
+      curve.coverage.closed = 1;
+      curve.segments = { { 0, 5, 0 } };
+      for (double coordinate : { 0.0, 0.02, 0.04, 0.06, 0.08, 0.1 }) {
+        LUMICE_AnalyzeNode node{};
+        node.arclength = origin + coordinate;
+        node.sky[0] = std::cos(coordinate);
+        node.sky[1] = -std::sin(coordinate);
+        curve.nodes.push_back(node);
+      }
+      std::vector<vm::InspectorPlotSample> samples(6, { { 0, 0, 0, 0, 0 }, 0, 0, 0 });
+      samples.front().log_values[4] = samples.back().log_values[4] = 1;
+      const auto layout = vm::MakeInspectorPlotLayout(curve, samples);
+      EXPECT_EQ(layout.reversed, reversed);
+      EXPECT_EQ(layout.DisplayX(curve.nodes.front().arclength), layout.DisplayX(curve.nodes.back().arclength));
+      double span = 0;
+      bool first_edge = false, last_edge = false;
+      for (size_t i = 1; i < layout.slots.size(); ++i) {
+        const auto& a = layout.slots[i - 1];
+        const auto& b = layout.slots[i];
+        if (b.connect) {
+          span += b.display_x - a.display_x;
+          const auto pair = std::minmax(a.native_index, b.native_index);
+          first_edge |= a.other_index < 0 && b.other_index < 0 && pair.first == 0 && pair.second == 1;
+          last_edge |= a.other_index < 0 && b.other_index < 0 && pair.first == 4 && pair.second == 5;
+        }
+      }
+      EXPECT_NEAR(span, layout.length, 1e-15);
+      EXPECT_TRUE(first_edge && last_edge);
+    }
+  }
 }
 
 TEST(InspectorPlot, NativeFactorsCollapsedMeansAndSpectralZeroLimits) {
@@ -77,8 +205,16 @@ TEST(InspectorPlot, NativeFactorsCollapsedMeansAndSpectralZeroLimits) {
   EXPECT_TRUE(std::isnan(sample.log_values[3]));
   EXPECT_NEAR(sample.log_values[4], std::log10(0.3), 1e-12);  // rho*A*T, no fictitious Fold.
   curve.segments.clear();
-  p.geometry.status = 5;  // A genuine cusp remains unavailable, never a missing-factor identity.
-  EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, data, 0, false).log_values[4]));
+  p.geometry.status = 5;  // Positive poles are distinct from missing data.
+  sample = vm::InspectorSample(curve, data, 0, false);
+  EXPECT_TRUE(sample.divergent[3]);
+  EXPECT_TRUE(sample.divergent[4]);
+  p.main.transmission = 0;
+  EXPECT_FALSE(vm::InspectorSample(curve, data, 0, false).divergent[4]);
+  p.main.transmission = 0.5;
+  p.log_rho.value = -std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(vm::InspectorSample(curve, data, 0, false).divergent[4]);
+  p.log_rho.value = std::log(3.0);
   curve.kind = LUMICE_ANALYZE_COLLAPSED_2D;
   auto& c = data.nodes[0].collapsed.emplace();
   c.available = 1;
@@ -452,6 +588,9 @@ TEST(AnalyzeViewModel, AssemblyPreservesPointImagesEventsAndCoverageWithoutInven
   };
   set_sky(180);
   EXPECT_EQ(vm::InspectorCurveLabel(point, 3), "Point singularity (+20.0\xC2\xB0, 180.0\xC2\xB0)");
+  const std::vector<vm::Curve> duplicates{ point, point };
+  EXPECT_EQ(vm::InspectorCurveLabel(duplicates, 0), vm::InspectorCurveLabel(point, 1) + " #1");
+  EXPECT_EQ(vm::InspectorCurveLabel(duplicates, 1), vm::InspectorCurveLabel(point, 1) + " #2");
   auto arc = point;
   arc.segments.front().kind = 0;
   const auto order = vm::InspectorCurveOrder({ point, arc, arc });
@@ -597,6 +736,18 @@ TEST(AnalyzeViewModel, ChiralMembersReuseNativeTracesAndKeepCollapsedQueries) {
   ASSERT_NE(chosen, curves.curves.end());
   const int ci = static_cast<int>(chosen - curves.curves.begin());
   const auto& c = *chosen;
+  const auto original = std::find_if(curves.curves.begin(), curves.curves.end(), [&](const auto& curve) {
+    return curve.member_index == 0 && curve.source_curve == c.source_curve;
+  });
+  ASSERT_NE(original, curves.curves.end());
+  const auto direct_layout = vm::MakeInspectorPlotLayout(*original, {});
+  const auto mirror_layout = vm::MakeInspectorPlotLayout(c, {});
+  EXPECT_NE(direct_layout.reversed, mirror_layout.reversed);
+  EXPECT_FALSE(direct_layout.closed);
+  EXPECT_EQ(original->nodes.size(), c.nodes.size());
+  EXPECT_NEAR(
+      direct_layout.DisplayX(original->nodes.front().arclength) + mirror_layout.DisplayX(c.nodes.front().arclength),
+      mirror_layout.length, 1e-10);
   {
     vm::CurveDetails details;
     ASSERT_EQ(vm::QueryCurveDetails(input, curves, ci, manifold, details), LUMICE_OK);

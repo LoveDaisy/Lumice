@@ -715,6 +715,29 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
   };
   if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
+    auto selection = *model.Selection().arc;
+    const auto& selected_curve = model.Curves().curves[selection.curve];
+    // Initial trace, standalone Fiber discovery, or an explicit branch-default intent only.
+    const bool default_cursor = work == Work::kTrace ||
+                                ((work == Work::kFiber || standalone_after_trace) && !requested_selection.arc) ||
+                                (previous->detail_selection && previous->detail_selection->curve == selection.curve &&
+                                 previous->detail_selection->node == -1);
+    if (default_cursor && selected_curve.coverage.closed) {
+      load_profile(selection.curve);
+      std::vector<presenter::InspectorPlotSample> samples;
+      for (int i = 0; i < static_cast<int>(selected_curve.nodes.size()); ++i) {
+        const auto weight = selected_curve.collapsed_fiber && next->collapsed &&
+                                    i < static_cast<int>(next->collapsed->throughput.size()) ?
+                                std::optional<double>(next->collapsed->throughput[i]) :
+                                std::nullopt;
+        samples.push_back(
+            presenter::InspectorSample(selected_curve, next->profiles.at(selection.curve), i, false, weight));
+      }
+      selection.node = presenter::MakeInspectorPlotLayout(selected_curve, samples, selection.node).peak;
+      model.SelectArcNode(selection.curve, selection.node);
+    }
+  }
+  if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
     const auto selected = *model.Selection().arc;
     const auto& curve = model.Curves().curves[selected.curve];
     const bool family_fiber = curve.collapsed_fiber;
@@ -764,7 +787,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
   }
   if (model.Selection().arc && !stopped() && out.error == LUMICE_OK) {
-    const auto selection = *model.Selection().arc;
+    auto selection = *model.Selection().arc;
     const auto detail_manifold = curve_manifold(selection.curve);
     load_profile(selection.curve);
     const auto& profile = next->profiles.at(selection.curve).nodes;
@@ -822,15 +845,23 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   switch (edit.kind) {
     case Kind::kArcNode: {
       const auto before = model_.Selection().arc;
-      if (model_.SelectArcNode(edit.index, edit.node)) {
+      const int node = edit.node < 0 ? 0 : edit.node;
+      if (model_.SelectArcNode(edit.index, node)) {
         activate_member(model_.Curves().curves[edit.index].member_index);
+        if (edit.node < 0) {
+          // A pending default intent is not a completed selected-node answer.
+          snapshot_->detail_selection = presenter::NodeSelection{ edit.index, -1 };
+        } else if (snapshot_->detail_selection && snapshot_->detail_selection->node == -1) {
+          snapshot_->detail_selection.reset();
+        }
         display_.profile = model_.Curves().curves[edit.index].layer == presenter::CurveLayer::kFiber ?
                                InspectorProfile::kFiber :
                                InspectorProfile::kArc;
         if (display_.profile == InspectorProfile::kArc) {
           arc_context_ = model_.Selection().arc;
         }
-        if (!before || before->curve != edit.index || before->node != edit.node || !snapshot_->detail_selection) {
+        if (!before || before->curve != edit.index || before->node != node || edit.node < 0 ||
+            !snapshot_->detail_selection) {
           Request(display_.collapsed_density && display_.profile == InspectorProfile::kArc ? Work::kDensityProfile :
                                                                                              Work::kSelection);
         }
@@ -871,7 +902,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         auto choice = edit;
         choice.kind = Kind::kArcNode;
         choice.index = selected;
-        choice.node = 0;
+        choice.node = -1;
         Apply(choice);
       } else {
         const auto sky = model_.Selection().sky;
@@ -1018,7 +1049,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
               auto choice = edit;
               choice.kind = Kind::kArcNode;
               choice.index = i;
-              choice.node = 0;
+              choice.node = -1;
               Apply(choice);
               break;
             }

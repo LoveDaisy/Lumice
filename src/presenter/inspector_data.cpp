@@ -6,6 +6,8 @@
 #include <limits>
 #include <utility>
 
+#include "util/fatal.hpp"
+
 namespace lumice {
 namespace presenter {
 InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data, int node, bool weighted,
@@ -47,6 +49,9 @@ InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data
     v[4] = curve.collapsed_fiber ? log(section_weight.value_or(p.main.area * p.main.transmission)) :
                                    v[1] + v[2] + (p.geometry.status == 0 ? 0 : v[3]) +
                                        (curve.kind == LUMICE_ANALYZE_FAMILY_1D && std::isnan(v[0]) ? 0 : v[0]);
+    out.divergent[3] = p.geometry.status == 5 && !curve.collapsed_fiber;
+    out.divergent[4] = out.divergent[3] && std::isfinite(v[1]) && std::isfinite(v[2]) &&
+                       (std::isfinite(v[0]) || (curve.kind == LUMICE_ANALYZE_FAMILY_1D && std::isnan(v[0])));
     if (p.wavelengths.size() >= 2) {
       out.red_transmission = p.wavelengths.front().valid ? p.wavelengths.front().transmission : nan;
       out.blue_transmission = p.wavelengths.back().valid ? p.wavelengths.back().transmission : nan;
@@ -59,32 +64,178 @@ InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data
   return out;
 }
 
-InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& samples, unsigned factors, bool full) {
-  double maximum = -std::numeric_limits<double>::infinity();
+InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& samples,
+                                   const std::vector<double>& arclengths, unsigned factors, bool full) {
+  if (samples.size() != arclengths.size()) {
+    FatalAbort("Inspector samples/arclengths size mismatch");
+  }
+  double maximum = -std::numeric_limits<double>::infinity(), minimum = -maximum;
   for (int factor = 0; factor < 5; ++factor) {
     if (!(factors & (1u << factor))) {
       continue;
     }
-    double peak = -std::numeric_limits<double>::infinity(), runner_up = peak;
-    for (const auto& sample : samples) {
-      const double value = sample.log_values[factor];
-      if (std::isfinite(value)) {
-        if (value > peak) {
-          runner_up = peak;
-          peak = value;
-        } else {
-          runner_up = std::max(runner_up, value);
+    double peak = -std::numeric_limits<double>::infinity(), bottom = -peak, mass = 0;
+    std::vector<std::pair<double, double>> weighted;
+    for (size_t i = 0; i < samples.size(); ++i) {
+      const double value = samples[i].log_values[factor];
+      if (!std::isfinite(value) || samples[i].divergent[factor]) {
+        continue;
+      }
+      double weight = 0;
+      for (size_t j : { i == 0 ? i : i - 1, i + 1 == samples.size() ? i : i + 1 }) {
+        const double ds = std::abs(arclengths[j] - arclengths[i]);
+        weight += std::isfinite(ds) ? ds * 0.5 : 0;
+      }
+      weighted.emplace_back(value, weight);
+      mass += weight;
+      peak = std::max(peak, value);
+      bottom = std::min(bottom, value);
+    }
+    if (!std::isfinite(peak)) {
+      continue;
+    }
+    if (factor >= 3 && mass > 0) {
+      std::sort(weighted.begin(), weighted.end());
+      double cumulative = 0;
+      for (const auto& [value, weight] : weighted) {
+        cumulative += weight;
+        if (cumulative >= 0.98 * mass) {
+          peak = std::min(peak, value + 1.5);
+          break;
         }
       }
     }
-    // A single-node geometry pole must not set the ruler for every aperture/transmission curve.
-    if (!full && factor >= 3 && std::isfinite(runner_up)) {
-      peak = std::min(peak, runner_up + 2);
-    }
     maximum = std::max(maximum, peak);
+    minimum = std::min(minimum, std::max(bottom, peak - (full ? 10 : 3)));
   }
-  const double upper = std::isfinite(maximum) ? std::ceil(maximum + 0.05) : 0;
-  return { upper - (full ? 15 : 6), upper };
+  const double upper = std::isfinite(maximum) ? std::ceil(maximum + 0.3) : 0;
+  const double lower = std::isfinite(minimum) ? std::floor(minimum - 0.2) : upper - 3;
+  return { upper - std::clamp(upper - lower, 3.0, full ? 16.0 : 10.0), upper };
+}
+
+const char* InspectorPoleContext(const Curve& curve) {
+  return curve.kind == LUMICE_ANALYZE_FAMILY_1D  ? "divergent (-> inf; sigma1 = 0)" :
+         curve.kind == LUMICE_ANALYZE_CAUSTIC_2D ? "divergent (-> inf; sigma1 = 0 or beta = 0)" :
+                                                   "divergent (-> inf; J = 0)";
+}
+
+double InspectorPlotLayout::DisplayX(double native_x) const {
+  // Equivalent endpoint copies must enter the same arithmetic path, not just be close.
+  double x = native_x - origin;
+  if (closed && x == length) {
+    x = 0;
+  }
+  x = reversed ? length - x : x;
+  if (closed && length > 0) {
+    x = std::fmod(x - seam, length);
+    if (x < 0) {
+      x += length;
+    }
+  }
+  return x;
+}
+
+int InspectorPlotLayout::NativeIndex(double display_x) const {
+  int best = -1;
+  double distance = std::numeric_limits<double>::infinity();
+  for (const auto& slot : slots) {
+    if (slot.other_index >= 0) {
+      continue;
+    }
+    const double delta =
+        closed ? std::abs(std::remainder(slot.display_x - display_x, length)) : std::abs(slot.display_x - display_x);
+    if (delta < distance || (delta == distance && slot.native_index < best)) {
+      distance = delta;
+      best = slot.native_index;
+    }
+  }
+  return best;
+}
+
+InspectorPlotLayout MakeInspectorPlotLayout(const Curve& curve, const std::vector<InspectorPlotSample>& samples,
+                                            int fallback) {
+  InspectorPlotLayout out;
+  const int count = static_cast<int>(curve.nodes.size());
+  if (!count) {
+    return out;
+  }
+  out.origin = curve.nodes.front().arclength;
+  out.length = curve.nodes.back().arclength - out.origin;
+  out.closed = curve.coverage.closed && out.length > 0;
+  out.peak = std::clamp(fallback, 0, count - 1);
+  for (int pass = 0; pass < 2; ++pass) {
+    double peak = -std::numeric_limits<double>::infinity();
+    for (int i = 0; i < std::min(count, static_cast<int>(samples.size())); ++i) {
+      const auto& v = samples[i].log_values;
+      const double value = pass == 0 ? v[4] : v[0] + v[1] + v[2];
+      if (std::isfinite(value) && value > peak) {
+        out.peak = i;
+        peak = value;
+      }
+    }
+    if (std::isfinite(peak)) {
+      break;
+    }
+  }
+  if (!InspectorPointImage(curve) && curve.layer != CurveLayer::kFiber && !curve.collapsed_fiber) {
+    double azimuth = 0;
+    for (int i = 1; i < count; ++i) {
+      const auto& a = curve.nodes[i - 1].sky;
+      const auto& b = curve.nodes[i].sky;
+      azimuth += std::atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
+    }
+    // Unit sky directions: angular cancellation on a vertical meridian uses altitude.
+    const auto altitude = [](const auto& n) { return std::atan2(n.sky[2], std::hypot(n.sky[0], n.sky[1])); };
+    out.reversed =
+        std::abs(azimuth) > 1e-8 ? azimuth < 0 : altitude(curve.nodes.back()) < altitude(curve.nodes.front());
+  }
+  if (out.closed) {
+    out.seam = out.DisplayX(curve.nodes[out.peak].arclength) - out.length / 2;
+  }
+  for (int i = 0; i < count; ++i) {
+    out.slots.push_back({ i, out.DisplayX(curve.nodes[i].arclength) });
+  }
+  // Split native segments at the display seam. Seam ink interpolates existing
+  // log-space segments; picks retain the nearest real endpoint, never an invented pose.
+  for (const auto& segment : curve.segments) {
+    for (int i = std::max(0, segment.start_idx); i < std::min(count - 1, segment.end_idx); ++i) {
+      int a = out.reversed ? i + 1 : i, b = out.reversed ? i : i + 1;
+      const double x = out.DisplayX(curve.nodes[a].arclength), y = out.DisplayX(curve.nodes[b].arclength);
+      if (out.closed && y < x) {
+        const double mix = (out.length - x) / (y + out.length - x);
+        if (mix == 1) {
+          out.slots.push_back({ b, out.length });
+        } else {
+          const int nearest = mix <= 0.5 ? a : b;
+          out.slots.push_back({ nearest, 0, mix <= 0.5 ? b : a, mix <= 0.5 ? mix : 1 - mix });
+          out.slots.push_back({ nearest, out.length, mix <= 0.5 ? b : a, mix <= 0.5 ? mix : 1 - mix });
+        }
+      }
+    }
+  }
+  // Coincident endpoint copies must keep the incoming/outgoing native edges on their respective sides.
+  std::stable_sort(out.slots.begin(), out.slots.end(), [&](const auto& a, const auto& b) {
+    if (a.display_x == b.display_x) {
+      return out.reversed ? a.native_index < b.native_index : a.native_index > b.native_index;
+    }
+    return a.display_x < b.display_x;
+  });
+  for (size_t i = 1; i < out.slots.size(); ++i) {
+    auto& b = out.slots[i];
+    const auto& a = out.slots[i - 1];
+    if (a.other_index >= 0 || b.other_index >= 0) {
+      const auto& seam_slot = a.other_index >= 0 ? a : b;
+      const auto& real_slot = a.other_index >= 0 ? b : a;
+      b.connect = b.display_x > a.display_x && real_slot.other_index < 0 &&
+                  (real_slot.native_index == seam_slot.native_index || real_slot.native_index == seam_slot.other_index);
+      continue;
+    }
+    const int low = std::min(a.native_index, b.native_index), high = std::max(a.native_index, b.native_index);
+    b.connect = high == low + 1 && std::any_of(curve.segments.begin(), curve.segments.end(), [&](const auto& segment) {
+                  return low >= segment.start_idx && high <= segment.end_idx;
+                });
+  }
+  return out;
 }
 
 bool ClipInspectorSegment(std::array<double, 2>& a, std::array<double, 2>& b) {
@@ -200,7 +351,21 @@ std::string InspectorCurveLabel(const std::vector<Curve>& curves, int index) {
       break;
     }
   }
-  return InspectorCurveLabel(selected, ordinal);
+  const auto label = InspectorCurveLabel(selected, ordinal);
+  if (!InspectorPointImage(selected)) {
+    return label;
+  }
+  int duplicates = 0, branch = 0;
+  for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
+    if (curves[i].member_index == selected.member_index && InspectorPointImage(curves[i]) &&
+        InspectorCurveLabel(curves[i], 0) == label) {
+      ++duplicates;
+      if (i <= index) {
+        ++branch;
+      }
+    }
+  }
+  return label + (duplicates > 1 ? " #" + std::to_string(branch) : "");
 }
 
 int InspectorNearestPose(const Curve& curve, const LUMICE_AnalyzeNode& seed) {
@@ -929,32 +1094,36 @@ int CollapsedSectionCursor(const CollapsedSection& section, double coordinate) {
 }
 
 void FrameCollapsedSection(CollapsedSection& section) {
+  section.curve.coverage.closed = 0;  // Base-arc coverage is not section closure.
   const int count = static_cast<int>(section.curve.nodes.size());
-  const auto valid = [&](int i) {
-    const auto& p = section.profile.nodes[i].profile;
+  const auto valid = [](const NodeDetails& detail) {
+    const auto& p = detail.profile;
     return p && p->context_valid && p->main.valid;
   };
   int first = 0, last = count - 1;
-  while (first < count && !valid(first)) {
+  while (first < count && !valid(section.profile.nodes[first])) {
     ++first;
   }
-  while (last >= first && !valid(last)) {
+  while (last >= first && !valid(section.profile.nodes[last])) {
     --last;
   }
   // No optical support: keep diagnostic samples rather than inventing a valid domain.
   if (first == count) {
     return;
   }
+  section.curve.coverage.closed =
+      section.period > 0 && count > 1 && std::all_of(section.profile.nodes.begin(), section.profile.nodes.end(), valid);
+  // Full circles keep native samples; MakeInspectorPlotLayout centers their AT peak.
   bool rotate = false;
   if (section.period > 0 && first == 0 && last == count - 1) {
     double largest_gap = 0;
     for (int i = 1; i < count - 1;) {
-      if (valid(i)) {
+      if (valid(section.profile.nodes[i])) {
         ++i;
         continue;
       }
       const int begin = i;
-      while (i < count - 1 && !valid(i)) {
+      while (i < count - 1 && !valid(section.profile.nodes[i])) {
         ++i;
       }
       const double gap = section.curve.nodes[i].arclength - section.curve.nodes[begin - 1].arclength;

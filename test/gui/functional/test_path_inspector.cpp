@@ -16,7 +16,7 @@ struct InspectorProbe {
   std::unique_ptr<gui::AnalyzeRuntime> runtime;
   ImVec2 size{ 1520, 840 };
   bool synthetic_profile = false, synthetic_crystal = false, capture_text = false;
-  int status_mode = 0, profile_kind = 0, reach_status = -1;
+  int status_mode = 0, profile_kind = 0, reach_status = -1, pole_mode = 0;
   bool clip_profile = false, other_member_fiber = true;
   ImRect footer;
   std::string text;
@@ -112,10 +112,18 @@ void DrawInspectorProbe(ImGuiTestContext*) {
   } else if (g_inspector.synthetic_profile) {
     auto data = runtime.Snapshot();
     auto model = runtime.Model();
-    if (g_inspector.profile_kind) {
+    {
       auto curves = model.Curves();
       for (auto& curve : curves.curves) {
-        curve.kind = g_inspector.profile_kind;
+        if (g_inspector.profile_kind) {
+          curve.kind = g_inspector.profile_kind;
+        }
+        // Controlled scale fixture: open, increasing-azimuth coordinates.
+        curve.coverage.closed = 0;
+        for (size_t i = 0; i < curve.nodes.size(); ++i) {
+          curve.nodes[i].sky[0] = std::cos(i * 0.001);
+          curve.nodes[i].sky[1] = std::sin(i * 0.001);
+        }
       }
       model.Adopt(std::move(curves));
       const auto selected = *runtime.Model().Selection().arc;
@@ -136,8 +144,15 @@ void DrawInspectorProbe(ImGuiTestContext*) {
         p.geometry.inverse_normal_jacobian = 0.001;
         p.geometry.lateral_beta = -0.001;
         p.geometry.fold_concentration = 0.001;
+        if (g_inspector.pole_mode) {
+          p.log_rho.value = 0;
+          p.main.transmission = 0.01;
+          if (i == details.nodes.size() / 2) {
+            p.geometry.status = g_inspector.pole_mode == 1 ? 5 : 2;
+          }
+        }
         if (g_inspector.clip_profile) {
-          p.main.area = i == 2 ? 3e-6 : i == 3 ? 0.5e-6 : i == 8 ? 0.1 : std::numeric_limits<double>::quiet_NaN();
+          p.main.area = i == 2 ? 3e-10 : i == 3 ? 0.5e-10 : i == 8 ? 0.1 : std::numeric_limits<double>::quiet_NaN();
         }
       }
     }
@@ -214,8 +229,13 @@ bool ProfileCursor(ImGuiTestContext* ctx) {
   const auto& runtime = *g_inspector.runtime;
   const auto selected = *runtime.Model().Selection().arc;
   const auto& curve = runtime.Model().Curves().curves[selected.curve];
-  const double fraction = (curve.nodes[selected.node].arclength - curve.nodes.front().arclength) /
-                          (curve.nodes.back().arclength - curve.nodes.front().arclength);
+  std::vector<lumice::presenter::InspectorPlotSample> samples;
+  const auto& data = runtime.Snapshot().profiles.at(selected.curve);
+  for (int i = 0; i < static_cast<int>(curve.nodes.size()); ++i) {
+    samples.push_back(lumice::presenter::InspectorSample(curve, data, i, runtime.Display().collapsed_density));
+  }
+  const auto layout = lumice::presenter::MakeInspectorPlotLayout(curve, samples);
+  const double fraction = layout.DisplayX(curve.nodes[selected.node].arclength) / layout.length;
   const double x = plot.RectFull.Min.x + fraction * plot.RectFull.GetWidth() + 0.5;
   bool top = false, bottom = false;
   for (const auto& v : plot.Window->DrawList->VtxBuffer) {
@@ -626,7 +646,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       g_inspector.synthetic_profile = g_inspector.clip_profile = true;
       g_inspector.profile_kind = LUMICE_ANALYZE_CAUSTIC_2D;
       ctx->Yield(2);
-      IM_CHECK(FactorAt(ctx, IM_COL32(210, 142, 5, 255), 3.0 / 6));
+      IM_CHECK(FactorAt(ctx, IM_COL32(210, 142, 5, 255), 3.0 / 10));
       const auto plot = ctx->ItemInfo("**/profile_scrub");
       const auto selected = *runtime.Model().Selection().arc;
       const auto& nodes = runtime.Model().Curves().curves[selected.curve].nodes;
@@ -643,11 +663,44 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         if (vertex.col == IM_COL32(231, 102, 36, 255)) {
           edge |= std::abs(vertex.pos.x - x) < 3 && std::abs(vertex.pos.y - plot.RectFull.Max.y) < 3;
           dot |= std::abs(vertex.pos.x - isolated_x) < 3 &&
-                 std::abs(vertex.pos.y - (plot.RectFull.Min.y + plot.RectFull.GetHeight() / 6)) < 3;
+                 std::abs(vertex.pos.y - (plot.RectFull.Min.y + plot.RectFull.GetHeight() / 10)) < 3;
         }
       }
       IM_CHECK(edge && dot);
       IM_CHECK(CaptureInspector(ctx, "inspector_exact_floor_clip.png"));
+      g_inspector.clip_profile = false;
+      g_inspector.pole_mode = 1;
+      ctx->Yield(2);
+      const auto pole_plot = ctx->ItemInfo("**/profile_scrub");
+      const int middle = static_cast<int>(nodes.size() / 2);
+      const float pole_x = pole_plot.RectFull.Min.x + pole_plot.RectFull.GetWidth() *
+                                                          (nodes[middle].arclength - nodes.front().arclength) /
+                                                          (nodes.back().arclength - nodes.front().arclength);
+      auto top_ink = [&] {
+        int count = 0;
+        for (const auto& vertex : pole_plot.Window->DrawList->VtxBuffer) {
+          if (vertex.col == IM_COL32(210, 142, 5, 255) && std::abs(vertex.pos.x - pole_x) < 4 &&
+              std::abs(vertex.pos.y - pole_plot.RectFull.Min.y) < 7) {
+            ++count;
+          }
+        }
+        return count;
+      };
+      IM_CHECK(top_ink() > 0);
+      ctx->MouseMoveToPos(ImVec2(pole_x, pole_plot.RectFull.GetCenter().y));
+      ctx->Yield(3);
+      std::string tooltip;
+      for (const auto* window : ImGui::GetCurrentContext()->Windows) {
+        if (window->Active && (window->Flags & ImGuiWindowFlags_Tooltip)) {
+          tooltip += DrawnAscii(*window->DrawList, window->Rect());
+        }
+      }
+      IM_CHECK(tooltip.find("divergent") != std::string::npos);
+      IM_CHECK(CaptureInspector(ctx, "inspector_divergent_pole.png"));
+      g_inspector.pole_mode = 2;
+      ctx->Yield(2);
+      IM_CHECK_EQ(top_ink(), 0);
+      g_inspector.pole_mode = 0;
       g_inspector.synthetic_profile = false;
       g_inspector.reach_status = 2;
       ctx->Yield(2);
@@ -869,14 +922,14 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     runtime.Apply(rgb);
     ctx->Yield(3);
     IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(51, 140, 237, 255)), 0);
-    IM_CHECK(FactorAt(ctx, IM_COL32(231, 102, 36, 255), 1.0 / 6));
-    IM_CHECK(FactorAt(ctx, IM_COL32(0, 168, 136, 255), 2.0 / 6));
-    IM_CHECK(FactorAt(ctx, IM_COL32(210, 142, 5, 255), 3.0 / 6));
+    IM_CHECK(FactorAt(ctx, IM_COL32(231, 102, 36, 255), 1.0 / 10));
+    IM_CHECK(FactorAt(ctx, IM_COL32(0, 168, 136, 255), 2.0 / 10));
+    IM_CHECK(FactorAt(ctx, IM_COL32(210, 142, 5, 255), 3.0 / 10));
     IM_CHECK(GapIsEmpty(ctx));
     ctx->ItemClick("**/profile_range/full/###command");
     ctx->Yield(2);
     IM_CHECK_EQ(ProfileInk(ctx, IM_COL32(51, 140, 237, 255)), 0);
-    IM_CHECK(FactorAt(ctx, IM_COL32(231, 102, 36, 255), 1.0 / 15));
+    IM_CHECK(FactorAt(ctx, IM_COL32(231, 102, 36, 255), 1.0 / 16));
     ctx->ItemClick("**/profile_range/fit/###command");
     ctx->Yield(2);
     g_inspector.synthetic_profile = false;

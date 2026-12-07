@@ -331,6 +331,30 @@ TEST(InspectorRuntimeChain, StandaloneSkyAndHotSeedFibersKeepTheirOwnNativeSourc
         return node.profile && node.profile->geometry.status == 1 &&
                std::isfinite(node.profile->geometry.inverse_normal_jacobian);
       }));
+  const auto automatic_curve = *automatic;
+  std::vector<vm::InspectorPlotSample> plot_samples;
+  for (int i = 0; i < static_cast<int>(automatic_curve.nodes.size()); ++i) {
+    plot_samples.push_back(vm::InspectorSample(automatic_curve, automatic_profile->second, i, false));
+  }
+  const auto layout = vm::MakeInspectorPlotLayout(automatic_curve, plot_samples);
+  double display_span = 0, native_span = 0;
+  for (size_t i = 1; i < layout.slots.size(); ++i) {
+    display_span += layout.slots[i].connect ? layout.slots[i].display_x - layout.slots[i - 1].display_x : 0;
+  }
+  for (const auto& segment : automatic_curve.segments) {
+    native_span +=
+        automatic_curve.nodes[segment.end_idx].arclength - automatic_curve.nodes[segment.start_idx].arclength;
+  }
+  EXPECT_NEAR(display_span, native_span, 1e-12);
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, automatic_index, -1));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto centered = *runtime.Model().Selection().arc;
+  EXPECT_EQ(centered.node, automatic_curve.coverage.closed ? layout.peak : 0);
+  const auto& member = runtime.Model().Curves().members[automatic_curve.member_index];
+  LUMICE_AnalyzeCurve native{};
+  ASSERT_EQ(LUMICE_AnalyzeGetCurve(member.source.get(), automatic_curve.source_curve, &native), LUMICE_OK);
+  EXPECT_DOUBLE_EQ(native.nodes[centered.node].arclength, automatic_curve.nodes[centered.node].arclength);
+  EXPECT_EQ(runtime.Snapshot().detail_selection->node, centered.node);
   const auto first_members = runtime.Model().Curves().members.size();
   ASSERT_FALSE(runtime.Snapshot().point.traces.members.empty());
   const auto first_source = runtime.Snapshot().point.traces.members.front().source;
