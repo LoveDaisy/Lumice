@@ -2370,6 +2370,9 @@ static void RenderSummandRowList() {
     MarkEquivalentJoin(g_equiv_edit_uid);
     g_equiv_edit_uid = kNoSummandRowUid;
   }
+  // Preserve the departing editor's identity even if a different InputText renders first and
+  // takes focus this frame. Its blur must still reveal/flash the cluster it joins.
+  const uint64_t editing_uid = g_equiv_edit_uid;
   std::vector<EquivalentRow> descriptions;
   std::unordered_map<std::string, std::vector<size_t>> buckets;
   for (size_t i = 0; i < g_summand_rows.size(); ++i) {
@@ -2589,6 +2592,11 @@ static void RenderSummandRowList() {
     }
     if (ImGui::IsItemActive()) {
       g_equiv_edit_uid = row.uid;
+    } else if (editing_uid == row.uid && !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
+      MarkEquivalentJoin(row.uid);
+      if (g_equiv_edit_uid == row.uid) {
+        g_equiv_edit_uid = kNoSummandRowUid;
+      }
     }
     ImGui::PopItemWidth();
 

@@ -258,6 +258,23 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->Yield(5);
       ctx->ItemClick(kCancel);
+      // Blur to an InputText must reveal the joined chip regardless of submission order:
+      // the new editor may render before OR after the departing editor.
+      SeedRows({ "3-1-4-5 & len:4", "3-4-1-5 & len:4", "entry:3", "entry:4" });
+      OpenFilterModal(ctx);
+      EditRowText(ctx, "**/##row_text_3", "len:4 & 3-4-2-5");
+      ctx->ItemInput("**/##row_text_2");
+      ctx->Yield(3);
+      IM_CHECK(ctx->ItemExists("**/###equiv_chip_3"));
+      IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_2").ID);
+      ctx->ItemClick(kAddRow);
+      ctx->ItemClick("**/###equiv_cluster");  // collapse before the second join
+      EditRowText(ctx, "**/##row_text_2", "len:4 & 3-1-4-5");
+      ctx->ItemInput("**/##row_text_4");
+      ctx->Yield(3);
+      IM_CHECK(ctx->ItemExists("**/###equiv_chip_2"));
+      IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_4").ID);
+      ctx->ItemClick(kCancel);
     };
   }
   {
