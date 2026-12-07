@@ -14,6 +14,16 @@
 namespace lumice::analytic::caustic_detail {
 namespace {
 
+bool IsSingleReflectionSlab(const Context2D& ctx) {
+  if (ctx.slot_count != 3) {
+    return false;
+  }
+  const auto* entry = ctx.table.normal[ctx.slots[0]];
+  const auto* exit = ctx.table.normal[ctx.slots[2]];
+  const double normal_sum[]{ entry[0] + exit[0], entry[1] + exit[1], entry[2] + exit[2] };
+  return so3::Norm3(normal_sum) <= 64 * std::numeric_limits<double>::epsilon();
+}
+
 template <typename JetT>
 bool TraceChain2D(const Context2D& ctx, const double q_in[2], double param_out[3], double pose_out[9],
                   double* gen_cross_out, OpticalMarginVerdict* margin_out, JetT outgoing[3],
@@ -398,13 +408,8 @@ Eval2DJet2 Evaluate2DJet2(const Context2D& ctx, const double q_in[2], Corridor* 
     // identically on its internal grazing boundary. Remove that boundary factor
     // from the defining function, not from raw J or its singular values. The
     // divisor is strictly positive in the optical interior; no epsilon is added.
-    if (ctx.slot_count == 3) {
-      const auto* entry = ctx.table.normal[ctx.slots[0]];
-      const auto* exit = ctx.table.normal[ctx.slots[2]];
-      const double normal_sum[]{ entry[0] + exit[0], entry[1] + exit[1], entry[2] + exit[2] };
-      if (so3::Norm3(normal_sum) <= 64 * std::numeric_limits<double>::epsilon()) {
-        w_jet = w_jet / diag.incidence[1];
-      }
+    if (IsSingleReflectionSlab(ctx)) {
+      w_jet = w_jet / diag.incidence[1];
     }
     w_val = w_jet.a;
     grad_w[0] = w_jet.v[0];
@@ -1040,7 +1045,7 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
       // double zero. Its normal uncertainty becomes square-root uncertainty along
       // the branch. Certify a nearby optical endpoint rather than report a budget
       // exhaustion just because Newton cannot separate the two zero sets.
-      if (near_cliff && e_probe.valid) {
+      if (IsSingleReflectionSlab(ctx) && near_cliff && e_probe.valid) {
         double hi = std::min(params.max_step, std::sqrt(ComputeRegularizedPoseErr(e_curr, params.grad_tol)));
         double lo = 0;
         const double q_far[2] = { q_curr[0] + hi * tau_curr[0], q_curr[1] + hi * tau_curr[1] };
