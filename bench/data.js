@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796664712793,
+  "lastUpdate": 1796664715511,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9615,50 +9615,6 @@ window.BENCHMARK_DATA = {
             "username": "LoveDaisy"
           },
           "committer": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "distinct": true,
-          "id": "52d4760db8da0eab613a4e8821c28c9fbf22a470",
-          "message": "Merge pull request #590 from LoveDaisy/chore/release-branch-policy",
-          "timestamp": "2026-11-15T10:14:25+08:00",
-          "tree_id": "9f1e3ddf0ccf449ee2e2af88e676f95a914da999",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/52d4760db8da0eab613a4e8821c28c9fbf22a470"
-        },
-        "date": 1794709112835,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 97.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
             "email": "noreply@github.com",
             "name": "GitHub",
             "username": "web-flow"
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "26eaae9d171a79965ac46f54a894d1dac7e2b7c1",
+          "message": "Merge pull request #735 from LoveDaisy/goal/gate-preview-right-drag-roll-on-globe-and-backfi\n\nGate preview right-drag roll on Globe and backfill 4.7.8 CHANGELOG",
+          "timestamp": "2026-12-08T01:23:49+08:00",
+          "tree_id": "c3304570d56e7aca67c089601e121814cacbb9a9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/26eaae9d171a79965ac46f54a894d1dac7e2b7c1"
+        },
+        "date": 1796664714925,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 92.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 97.4,
             "unit": "%"
           }
         ]
