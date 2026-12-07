@@ -133,6 +133,44 @@ TEST(InspectorPlot, DisplayProjectionCentersLoopsAndPreservesNativeIdentity) {
   EXPECT_FALSE(vm::MakeInspectorPlotLayout(curve, samples).reversed);
 }
 
+TEST(InspectorPlot, DecimalClosedEndpointsKeepBothPeakEdgesAndCompleteSpan) {
+  for (bool reversed : { false, true }) {
+    for (double origin : { 0.0, 0.3 }) {
+      vm::Curve curve;
+      curve.kind = reversed ? LUMICE_ANALYZE_CAUSTIC_2D : LUMICE_ANALYZE_SKY_FIBER;
+      curve.layer = reversed ? vm::CurveLayer::kCaustic : vm::CurveLayer::kFiber;
+      curve.coverage.closed = 1;
+      curve.segments = { { 0, 5, 0 } };
+      for (double coordinate : { 0.0, 0.02, 0.04, 0.06, 0.08, 0.1 }) {
+        LUMICE_AnalyzeNode node{};
+        node.arclength = origin + coordinate;
+        node.sky[0] = std::cos(coordinate);
+        node.sky[1] = -std::sin(coordinate);
+        curve.nodes.push_back(node);
+      }
+      std::vector<vm::InspectorPlotSample> samples(6, { { 0, 0, 0, 0, 0 }, 0, 0, 0 });
+      samples.front().log_values[4] = samples.back().log_values[4] = 1;
+      const auto layout = vm::MakeInspectorPlotLayout(curve, samples);
+      EXPECT_EQ(layout.reversed, reversed);
+      EXPECT_EQ(layout.DisplayX(curve.nodes.front().arclength), layout.DisplayX(curve.nodes.back().arclength));
+      double span = 0;
+      bool first_edge = false, last_edge = false;
+      for (size_t i = 1; i < layout.slots.size(); ++i) {
+        const auto& a = layout.slots[i - 1];
+        const auto& b = layout.slots[i];
+        if (b.connect) {
+          span += b.display_x - a.display_x;
+          const auto pair = std::minmax(a.native_index, b.native_index);
+          first_edge |= a.other_index < 0 && b.other_index < 0 && pair.first == 0 && pair.second == 1;
+          last_edge |= a.other_index < 0 && b.other_index < 0 && pair.first == 4 && pair.second == 5;
+        }
+      }
+      EXPECT_NEAR(span, layout.length, 1e-15);
+      EXPECT_TRUE(first_edge && last_edge);
+    }
+  }
+}
+
 TEST(InspectorPlot, NativeFactorsCollapsedMeansAndSpectralZeroLimits) {
   vm::Curve curve;
   curve.kind = LUMICE_ANALYZE_FAMILY_1D;
