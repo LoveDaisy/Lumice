@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796762835879,
+  "lastUpdate": 1796762840642,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5a0e7c13c527f94f0e179a4f54512b53016840db",
-          "message": "Merge pull request #620 from LoveDaisy/feat/reference-regen-output-decoding\n\nfix(scripts): tolerate non-UTF-8 bytes in regen external output capture",
-          "timestamp": "2026-11-20T13:09:18+08:00",
-          "tree_id": "9a7772a7e2f1a3e6e153fee31daf6561459fa8fb",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5a0e7c13c527f94f0e179a4f54512b53016840db"
-        },
-        "date": 1795151597554,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 809899.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1010452.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 722862.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 702292.6,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "22d80d01c1a1a170df818d7183cde33931a70edd",
           "message": "Merge pull request #621 from LoveDaisy/feat/axis-compact-scaled-chip-clip\n\nfix(gui): fit axis chip gaps to live pane width",
           "timestamp": "2026-11-20T20:31:36+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 572215.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d2adcb7d79480ed70cf41734dc666ae71f0b345d",
+          "message": "Merge pull request #755 from LoveDaisy/goal/add-render-component-kit-shared-gui-test-harness\n\nAdd Render component kit, shared GUI test harness, and bare-ImGui ratchet",
+          "timestamp": "2026-12-09T04:38:08+08:00",
+          "tree_id": "e4058849240b8fa045af2a642f1f9b9dfefae461",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d2adcb7d79480ed70cf41734dc666ae71f0b345d"
+        },
+        "date": 1796762840180,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1126724.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1002486.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 831575.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 688066.7,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
         ]
       }
