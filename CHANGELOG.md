@@ -155,6 +155,12 @@ it was thinking of and false of the C struct beside it.
 
 ### ⚠️ Breaking Changes
 
+- **Windows requires an up-to-date Microsoft Visual C++ 2015–2022 Redistributable** (#745).
+  An older installed runtime without `MSVCP140_1.dll` or `MSVCP140_2.dll` could run 4.7.8;
+  5.0.0 additionally imports these DLLs. Windows reports a missing DLL when loading the engine,
+  so neither `Lumice.exe` nor `LumiceGUI.exe` can run. Install the latest x64 redistributable
+  [from Microsoft](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+
 - **Legacy `raypath` CLI commands are removed** (#688). In 4.7.8, `raypath survey`, `point`, `probe`
   and `report` provided deterministic path diagnostics; those subcommands now fail rather than
   redirecting to an alias. Use the Analyze workspace and Path Inspector for interactive diagnostics,
