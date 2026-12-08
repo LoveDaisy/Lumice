@@ -667,6 +667,154 @@ TEST(CausticContinuation, ColumnBasalReflectionCrossesTransverseJunction) {
   }
 }
 
+TEST(CausticContinuation, LowitzPointImageArmsPairAcrossHessianSaddle) {
+  const PrismFixture f;
+  const int faces[] = { 4, 2, 8, 6 };
+  int slots[4];
+  f.Resolve(faces, 4, slots);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  for (int variant = 0; variant < 3; ++variant) {
+    SCOPED_TRACE(variant);
+    auto manifold = PoseManifold::Lowitz();
+    CausticContinuationParams params;
+    params.refine_chords = variant != 0;
+    if (variant == 1) {
+      for (int ax : { 0, 1 }) {
+        manifold.axes[ax].min_val += 0.01369;
+        manifold.axes[ax].max_val += 0.01369;
+      }
+    } else if (variant == 2) {
+      params.seed_grid_n = 48;
+      params.initial_step = 0.01;
+      params.max_step = 0.02;
+    }
+    const auto result = TraceCausticLocus(f.normals, slots, 4, 1.31, sun, manifold, nullptr, params);
+    EXPECT_FALSE(result.coverage.budget_truncated);
+    EXPECT_EQ(result.coverage.unresolved_singularities, 0);
+    int moving_crossings = 0, point_crossings = 0;
+    for (const auto& curve : result.curves) {
+      EXPECT_FALSE(curve.coverage.budget_truncated);
+      EXPECT_EQ(curve.coverage.unresolved_singularities, 0);
+      bool point = std::all_of(curve.segments.begin(), curve.segments.end(),
+                               [](const CurveSegment& seg) { return seg.kind == CurveSegmentKind::kPointImage; });
+      for (size_t i = 1; i < curve.nodes.size(); ++i) {
+        const auto& a = curve.nodes[i - 1];
+        const auto& b = curve.nodes[i];
+        const double az_a = AngleDiffDeg(a.param[0] * kRadToDeg, 140.9192);
+        const double az_b = AngleDiffDeg(b.param[0] * kRadToDeg, 140.9192);
+        const double zen_a = AngleDiffDeg(a.param[1] * kRadToDeg, -90);
+        const double zen_b = AngleDiffDeg(b.param[1] * kRadToDeg, -90);
+        if (std::max(std::fabs(az_a), std::fabs(az_b)) > 2 || std::max(std::fabs(zen_a), std::fabs(zen_b)) > 2)
+          continue;
+        if (point && zen_a * zen_b < 0)
+          ++point_crossings;
+        if (!point && az_a * az_b < 0)
+          ++moving_crossings;
+      }
+      for (const auto& event : curve.events)
+        EXPECT_NE(event.kind, CurveEventKind::kLocusSingularity);
+      if (point)
+        for (const auto& node : curve.nodes) {
+          EXPECT_LT(so3::AngleBetween(node.sky, curve.nodes.front().sky), 1e-10);
+        }
+    }
+    EXPECT_EQ(moving_crossings, 1);
+    EXPECT_EQ(point_crossings, 1);
+  }
+}
+
+TEST(CausticContinuation, JunctionHessianMatchesIndependentJacobianDifferences) {
+  const PrismFixture f;
+  double sun[3];
+  AltAzDegToSky(20, 0, sun);
+  for (bool slab : { false, true }) {
+    SCOPED_TRACE(slab);
+    const std::vector<int> faces = slab ? std::vector<int>{ 4, 2, 8, 6 } : std::vector<int>{ 3, 1, 5 };
+    int slots[4];
+    f.Resolve(faces.data(), static_cast<int>(faces.size()), slots);
+    const auto manifold = slab ? PoseManifold::Lowitz() : PoseManifold::Column();
+    const int ax1 = slab ? 1 : 2;
+    CausticContinuationParams params;
+    const caustic_detail::Context2D ctx{ f.normals, slots, static_cast<int>(faces.size()), 1.31, sun, manifold, 0,
+                                         ax1,       params };
+    const double q[] = { (slab ? 140.9 : 203.28) * kDegToRad, (slab ? -89.8 : 30.01) * kDegToRad };
+    double hessian[2][2];
+    if (!caustic_detail::EvaluateJunctionHessian(ctx, q, hessian)) {
+      ADD_FAILURE() << "Exact junction Hessian unavailable";
+      continue;
+    }
+    auto independent = [&](double x, double y) {
+      double param[] = { x, manifold.axes[1].value, manifold.axes[2].value };
+      param[ax1] = y;
+      double j = 0, j_reg = 0, disc = 0;
+      EXPECT_TRUE(IndependentSignedJacobian2D(f.normals, slots, static_cast<int>(faces.size()), 1.31, sun, manifold,
+                                              param, &j, nullptr, nullptr, nullptr, &j_reg, &disc));
+      // On this exact slab, min(entry_disc, exit_disc) is the canceled exit factor.
+      return slab ? j_reg / disc : j_reg;
+    };
+    constexpr double h = 5e-4;
+    const double center = independent(q[0], q[1]);
+    // Fourth-order Richardson differences separate truncation error of the
+    // independent first-order trace from the production exact-AD Hessian.
+    for (int a = 0; a < 2; ++a) {
+      auto diagonal = [&](double step) {
+        double lo[] = { q[0], q[1] }, hi[] = { q[0], q[1] };
+        lo[a] -= step;
+        hi[a] += step;
+        return (independent(lo[0], lo[1]) - 2 * center + independent(hi[0], hi[1])) / (step * step);
+      };
+      EXPECT_NEAR(hessian[a][a], (4 * diagonal(h / 2) - diagonal(h)) / 3, 2e-6);
+    }
+    auto mixed = [&](double step) {
+      return (independent(q[0] + step, q[1] + step) - independent(q[0] + step, q[1] - step) -
+              independent(q[0] - step, q[1] + step) + independent(q[0] - step, q[1] - step)) /
+             (4 * step * step);
+    };
+    EXPECT_NEAR(hessian[0][1], (4 * mixed(h / 2) - mixed(h)) / 3, 2e-6);
+    EXPECT_NEAR(hessian[0][1], hessian[1][0], 1e-12);
+    EXPECT_LT(hessian[0][0] * hessian[1][1] - hessian[0][1] * hessian[1][0], 0);
+  }
+}
+
+TEST(CausticContinuation, SlabQuadraticGrazingReachesOpticalBoundary) {
+  const PrismFixture f;
+  const int faces[] = { 4, 2, 8, 6 };
+  int slots[4];
+  f.Resolve(faces, 4, slots);
+  double sun[3];
+  AltAzDegToSky(20.0, 0.0, sun);
+  const auto manifold = PoseManifold::Lowitz();
+  CausticContinuationParams params;
+  params.refine_chords = false;
+  const caustic_detail::Context2D ctx{ f.normals, slots, 4, 1.31, sun, manifold, 0, 1, params };
+  EXPECT_TRUE(ctx.exact_slab);
+  const auto result = TraceCausticLocus(f.normals, slots, 4, 1.31, sun, manifold, nullptr, params);
+  EXPECT_FALSE(result.coverage.budget_truncated);
+  EXPECT_EQ(result.coverage.unresolved_singularities, 0);
+  int quadratic_endpoints = 0;
+  for (const auto& curve : result.curves) {
+    for (const auto* node : { &curve.nodes.front(), &curve.nodes.back() }) {
+      const double q[] = { node->param[0], node->param[1] };
+      const auto e = caustic_detail::Evaluate2DJet2(ctx, q, nullptr, false);
+      EXPECT_TRUE(e.valid);
+      EXPECT_LE(e.margin.min_effective_margin, 1e-9);
+      const double incidence = e.margin.margins[0];
+      const double exit_disc = e.margin.margins[5];
+      EXPECT_NEAR(exit_disc, incidence * incidence, 1e-15);
+      if (incidence < 2e-4) {
+        ++quadratic_endpoints;
+        // The continuation reaches the declared Snell clearance, rather than
+        // stopping at a spurious zero of a quadratic carrier in the interior.
+        EXPECT_NEAR(exit_disc, kSnellEventTolerance, 1e-10);
+        EXPECT_TRUE(std::isfinite(e.grad_reg_norm));
+        EXPECT_GT(e.grad_reg_norm, params.grad_tol);
+      }
+    }
+  }
+  EXPECT_GE(quadratic_endpoints, 2);
+}
+
 TEST(CausticContinuation, ColumnMultipleReflectionsRemainPointImages) {
   const PrismFixture f(2.0);
   double sun[3];
@@ -3180,8 +3328,9 @@ TEST(CausticContinuation, EdgeCaseRegressions) {
     }
     EXPECT_TRUE(found_loose_mirror);
 
-    // Shrunken windows around the transverse crossing (+-0.02 deg and +-0.01 deg): both
-    // constant-image mirror branches must stay kPointImage (and cusp-free) at both default
+    // Shrunken windows around the transverse crossing (+-0.02 deg and +-0.01 deg):
+    // mirror arms must cover both sides, whether separate or Hessian-paired, and stay
+    // kPointImage (and cusp-free) at both default
     // residual_tol=1e-12 and loose residual_tol=1e-6.
     for (double hw_deg : { 0.02, 0.01 }) {
       PoseManifold m_shrunk;
@@ -3194,6 +3343,7 @@ TEST(CausticContinuation, EdgeCaseRegressions) {
         const CausticTraceResult res_shrunk =
             TraceCausticLocus(f.normals, slots35, 2, n, sun20, m_shrunk, nullptr, p_shrunk);
         int mirror_branch_count = 0;
+        double mirror_min_roll = 180, mirror_max_roll = -180;
         for (const PoseCurve& c : res_shrunk.curves) {
           double max_sky_spread = 0.0;
           for (size_t i = 1; i < c.nodes.size(); i++) {
@@ -3201,6 +3351,10 @@ TEST(CausticContinuation, EdgeCaseRegressions) {
           }
           if (max_sky_spread < 1e-6) {
             mirror_branch_count++;
+            for (const auto& node : c.nodes) {
+              mirror_min_roll = std::min(mirror_min_roll, node.param[2] * kRadToDeg);
+              mirror_max_roll = std::max(mirror_max_roll, node.param[2] * kRadToDeg);
+            }
             for (const CurveEvent& ev : c.events) {
               EXPECT_NE(ev.kind, CurveEventKind::kCusp) << "hw=" << hw_deg << " rtol=" << rtol;
             }
@@ -3211,7 +3365,9 @@ TEST(CausticContinuation, EdgeCaseRegressions) {
             }
           }
         }
-        EXPECT_GE(mirror_branch_count, 2) << "Expected both mirror branches at hw=" << hw_deg << " rtol=" << rtol;
+        EXPECT_GE(mirror_branch_count, 1) << "hw=" << hw_deg << " rtol=" << rtol;
+        EXPECT_LT(mirror_min_roll, 120.0 - 0.5 * hw_deg);
+        EXPECT_GT(mirror_max_roll, 120.0 + 0.5 * hw_deg);
       }
     }
 

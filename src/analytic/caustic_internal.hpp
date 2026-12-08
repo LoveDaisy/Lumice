@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -13,6 +14,7 @@
 
 #include "analytic/caustic_continuation.hpp"
 #include "analytic/curve_refinement.hpp"
+#include "analytic/dp_field.hpp"
 #include "analytic/path_chain.hpp"
 #include "analytic/so3.hpp"
 
@@ -117,6 +119,24 @@ struct Context2D {
   int ax0;
   int ax1;
   const CausticContinuationParams& params;
+  double slab_fold[9]{};
+  bool exact_slab = false;
+
+  Context2D(const FaceNormalTable& table_in, const int* slots_in, int count, double index, const double* sun,
+            const PoseManifold& manifold_in, int axis0, int axis1, const CausticContinuationParams& params_in)
+      : table(table_in), slots(slots_in), slot_count(count), refractive_index(index), sun_dir(sun),
+        manifold(manifold_in), ax0(axis0), ax1(axis1), params(params_in) {
+    if (count >= 2) {
+      FoldMatrixOf(table, slots, count, slab_fold);
+      double unfolded[3];
+      WorldToBody(slab_fold, table.normal[slots[count - 1]], unfolded);
+      for (int i = 0; i < 3; ++i) {
+        unfolded[i] += table.normal[slots[0]][i];
+      }
+      // Cancellation requires opposing normals, not merely a small wedge angle.
+      exact_slab = so3::Norm3(unfolded) <= 64 * std::numeric_limits<double>::epsilon();
+    }
+  }
 };
 
 enum class ProbeStatus { kValue, kFound, kAbort };
@@ -206,9 +226,17 @@ struct HalfBranch2D {
   std::vector<CurveEvent> events;
   bool closed = false;
   bool budget_truncated = false;
+  bool newton_stalled = false;
   bool stop_requested = false;
   int unresolved_singularities = 0;
 };
+
+struct RegularStops2D {
+  bool front_newton = false;
+  bool back_newton = false;
+  bool other_budget = false;
+};
+RegularStops2D StopsForHalves(const HalfBranch2D& forward, const HalfBranch2D& backward);
 
 // caustic_events.cpp
 bool EvaluateCorridorOpen(Corridor* corridor, const double pose[9], const double sun_dir[3], double refractive_index);
@@ -262,6 +290,12 @@ CausticTraceResult Trace1DWithEvaluator(const PoseAxis& pax, int free_ax, int sl
                                         FunctionRef<Eval1D(double, bool)> eval_fn, bool track_corridor,
                                         const Family1DParams& params, const DiscoveryStop* stop,
                                         const FunctionRef<Eval1D(double, bool)>* refinement = nullptr);
+
+// Algebraic topology pass, run after all regular segments are collected.
+void PairCausticJunctions(const Context2D& ctx, CausticTraceResult* result, Corridor* corridor,
+                          const DiscoveryStop* stop, const std::vector<RegularStops2D>& stalls);
+// Exact second derivatives of the defining function, exposed only to internal regression tests.
+bool EvaluateJunctionHessian(const Context2D& ctx, const double q[2], double hessian[2][2]);
 
 // caustic_2d_continuation.cpp
 // When require_margin is true (default), Eval2DJet1::valid reflects full continuation margin validity.

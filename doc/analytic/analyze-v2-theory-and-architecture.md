@@ -343,13 +343,23 @@ the *acceptance criterion is an O(1) normal parameter-space distance*:
 |J_reg| / ||∇J_reg||  <=  residual_tol      (default 1e-12 rad)
 ```
 
-so tolerance semantics survive whatever unit the raw residual carries. `grad_tol` (default `1e-9`)
-is the `||∇J_reg||` floor below which a locus point is an honest `kLocusSingularity` stop, its
-remaining branches to be covered by other seeds — never a silent merge. One structural exception
-is handled at the carrier level: on a single-internal-reflection parallel slab the sun image sits
-*identically* on the internal grazing boundary, so the carrier divides `w` by the strictly positive
-internal incidence (full jet quotient), removing the boundary as a false Newton attractor while
-leaving raw `J`, singular values, and the epsilon ban untouched (`caustic_2d_continuation.cpp`).
+`grad_tol` (default `1e-9`) is the `||∇J_reg||` floor below which a locus point is an honest
+`kLocusSingularity` stop. Failure to preserve a regular tangent at the minimum step also leaves an
+unresolved locus stop, not a false iteration-budget exhaustion. Regular marching never flips its
+normal orientation to bridge a crossing; the separate topology pass in §5.1 resolves only certified
+saddles. Other stops remain visible in coverage.
+
+Two structural cancellations are handled before Newton projection. For an **unfolded parallel
+slab**, the entry normal and `−Mᵀ n_b` agree at the float64 floor (the fold product is owned by
+`FoldMatrixOf`). The chain retains all entry/internal/exit incidence gates, but evaluates
+`exit_disc = entry_cos²` and `outgoing = R M Rᵀ incident` directly: exit refraction exactly inverts
+entry, so subtracting Snell square roots is unnecessary. The carrier omits the canceled exit
+factor (`w = entry_disc`), preventing its quadratic zero from masquerading as an interior caustic.
+The declared Snell clearance is unchanged; a positive optical boundary is not crossed.
+On a single-internal-reflection parallel slab the sun image additionally sits *identically* on the
+internal grazing boundary, so the carrier divides `w` by the strictly positive internal incidence
+(full jet quotient), removing that boundary as a false Newton attractor. Raw `J`, singular values,
+and the epsilon ban are unchanged (`caustic_2d_continuation.cpp`, `path_chain.hpp`).
 
 ### 4.2 Integrable singularities versus genuine refusals
 
@@ -443,27 +453,43 @@ this:
 
 ## 5. Known structural limits and the post-release roadmap
 
-Each item below names the limit first; the roadmap is the fix. None of these are regressions —
-they are the honest boundaries of the current architecture.
+Item 1 records the delivered topology and its refusal boundary; the remaining items are open
+architectural limits, not regressions.
 
-1. **Two-stage Hessian X-junction topology for `caustic_2d_continuation`.** The current marcher is
-   one-stage and local: `IsSmoothMovingBridge` (`caustic_2d_continuation.cpp`) decides, from
-   orientation, speed, and inside-the-bridge midpoint projection, whether a moving `kArc` arm
-   continues across a transverse crossing `J_reg = c·L1·L2` (the normals of `L1` and `L2` reverse
-   together; the oriented tangent and sky velocity do not). This bridges moving-arc crossings
-   correctly — Column `3-1-5`'s transverse junction is pinned by
-   `ColumnBasalReflectionCrossesTransverseJunction` — but two limits remain: crossing
-   `kPointImage` arms still split instead of pairing (observed on Lowitz `4-2-8-6` near
-   `(140.92°, −90°)` at 20° elevation), and a slab's simultaneous entry/exit quadratic grazing
-   cliffs can still terminate a branch early. The principled fix is two-stage: stage one keeps
-   regular smooth segments exactly as now; stage two recognizes an X junction *algebraically* —
-   at a transverse crossing, `∇J_reg = 0` and
-   `H_{J_reg} = c·(∇L1·∇L2ᵀ + ∇L2·∇L1ᵀ)`, so
-   `det H_{J_reg} = −c²·|∇L1 × ∇L2|² < 0` — and pairs the four emanating arms by their two
-   branch tangents, treating `kArc` and `kPointImage` arms symmetrically (a point-image arm still
-   has a parameter tangent and a kernel direction; only its sky speed vanishes). The saddle
-   determinant test is coordinate-free and needs no threshold tuning beyond the existing
-   degeneracy floors.
+1. **Two-stage Hessian X-junction topology (implemented).** Stage one marches regular smooth
+   segments to optical/domain boundaries or honest unresolved locus stops. It does not decide a
+   crossing from sky speed or flip a moving arm's orientation. Stage two, `PairCausticJunctions`,
+   solves `∇J_reg = 0` near candidate endpoints, checks the optical interior and the zero residual,
+   and recognizes a nondegenerate transverse crossing algebraically:
+
+   ```
+   J_reg = c L1 L2
+   H_{J_reg} = c (∇L1 ∇L2ᵀ + ∇L2 ∇L1ᵀ)
+   det H_{J_reg} = −c² |∇L1 × ∇L2|² < 0
+   ```
+
+   A first-order dual tier over `Jet2<2>` differentiates the same scalar-typed path chain: the
+   third sky derivatives supply the **exact AD Hessian of J**, rather than mistaking the sky
+   Hessian for it or finite-differencing production geometry. Opposite-sign Hessian eigenvalues
+   define two null-cone lines `vᵀ H v = 0`. Regular interior chords assign arms to the best-matching
+   line; the other cone line is an explicit competing identity, not an angular bridge threshold.
+   Opposite sides of the *same* line are paired, with periodic chart deltas, tangent orientation,
+   arclengths, segments, events and coverage transported together. No undefined-gradient junction
+   node is inserted. If the seed grid missed an opposite arm, a bounded predictor on that
+   null-cone line seeds the same regular marcher; each missing side is attempted only once.
+   Newton-stall provenance is carried separately from maximum-step/iteration budgets: only a
+   stationary-zero certificate can promote a stalled endpoint, and unresolved stalls keep their
+   budget flag. The search uses existing continuation step bounds and degeneracy floors.
+   Unmatched or degenerate candidates and gaps with coincident corridor/TIR transitions retain
+   their unresolved stops; this is not a completeness certificate for an arbitrary singularity.
+
+   `kArc` and `kPointImage` arms take the same topology path: only sky speed vanishes on a point
+   image, not its parameter tangent. Regressions cover Column `3-1-5` (including shifted periodic
+   charts), both arms of Lowitz `4-2-8-6` near `(140.92°, −90°)` at 20° elevation, and the slab's
+   simultaneous quadratic grazing endpoints. The moving-only reverse **seed coverage** witness
+   remains separate from pairing, so a nearby stationary seed cannot be swallowed by a moving
+   arc. Point-image reclassification and the boundary-grazing filter of §4.3 retain their own
+   authority; neither is a junction detector.
 2. **2D non-caustic bright ribbon descriptors.** The fourth visual mechanism of §2.1 currently has
    foundation (`WeightKinks` closed-form TIR kink circles, `Corridor::OverlapMargin`, boundary
    walkers) but no end-to-end descriptor: no pullback of `d_k = 0` to `Q²`, no pushforward through

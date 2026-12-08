@@ -1675,6 +1675,7 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
   std::sort(seeds.begin(), seeds.end(), [](const Seed2D& a, const Seed2D& b) { return a.priority > b.priority; });
   result.coverage.failed_seeds = failed_seeds;
 
+  std::vector<caustic_detail::RegularStops2D> stalls;
   // Stage 3: Bidirectional predictor-corrector continuation from each uncovered seed.
   for (const Seed2D& seed : seeds) {
     if (CheckStop(stop)) {
@@ -1699,12 +1700,13 @@ CausticTraceResult TraceCausticLocus(const FaceNormalTable& table, const int* sl
       break;
     }
     result.coverage.closed = result.coverage.closed || curve.coverage.closed;
-    result.coverage.budget_truncated = result.coverage.budget_truncated || curve.coverage.budget_truncated;
     result.coverage.unresolved_singularities += curve.coverage.unresolved_singularities;
     if (!curve.nodes.empty()) {
+      stalls.push_back(caustic_detail::StopsForHalves(forward, backward));
       result.curves.push_back(std::move(curve));
     }
   }
+  caustic_detail::PairCausticJunctions(ctx, &result, corridor, stop, stalls);
   for (auto& curve : result.curves) {
     if (!CheckStop(stop)) {
       caustic_detail::RefineCausticCurve(ctx, corridor, stop, &curve, density);
