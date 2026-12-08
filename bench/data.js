@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796695311742,
+  "lastUpdate": 1796695315770,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "46f487f792dd5402b43549dd36dba9e3d1805a08",
-          "message": "Merge pull request #595 from LoveDaisy/feat/gate-gui-real-timing-leg\n\nfeat(gate): add gui-real-timing leg to the local throughput gate",
-          "timestamp": "2026-11-16T04:27:19+08:00",
-          "tree_id": "c7cef6104878196142c2a0ae33a82a596024d99c",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/46f487f792dd5402b43549dd36dba9e3d1805a08"
-        },
-        "date": 1794774685629,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 824513.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1011062.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1109191.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 618268.3,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5ecd6e9eb61b3eb52edd1c4c9527849b0a6316b9",
           "message": "Merge pull request #596 from LoveDaisy/feat/crystal-param-hash-signed-overflow\n\nfix(gui): move CrystalParamHash to uint32_t domain",
           "timestamp": "2026-11-16T05:53:54+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 691795.3,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cad737923a140302851c1096e99edfad492b675f",
+          "message": "Merge pull request #743 from LoveDaisy/goal/polish-3d-crystal-generator-preview-and-filter-e\n\nPolish 3D crystal generator preview and Filter equivalent-path copy",
+          "timestamp": "2026-12-08T09:47:13+08:00",
+          "tree_id": "3ed140981d1d007220b683efc5cb1af05a4645e1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/cad737923a140302851c1096e99edfad492b675f"
+        },
+        "date": 1796695315518,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 865901.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1089308.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1109877.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 922401.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
