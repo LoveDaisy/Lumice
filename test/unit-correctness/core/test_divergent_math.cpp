@@ -657,6 +657,38 @@ TEST(DivergentMath, SubUlpSphereAtFoldPreservesFinalRootMass) {
   RecordProperty("minimum_retained_root_fraction", std::to_string(minimum_retained_fraction));
 }
 
+TEST(DivergentMath, GrazingPoseClosureRetainsLengthsAndSpatialSupport) {
+  constexpr float k = 0x1.6a09e6p-1f;
+  const dv::Mat3 pose{ { k, 0, k, 0, 1, 0, -k, 0, k } };
+  const dv::Lamp lamp{ { k, 0, -k }, 0 };
+  const dv::Medium medium{ .6f, 0, 0, 0, 0, 0 };
+  for (float angle : { 1e-5f, 1e-7f, 1e-9f }) {
+    SCOPED_TRACE(angle);
+    const dv::Event event{ { -1, 0, -angle / 2 }, { -1, 0, angle / 2 }, 1 };
+    // Same float inputs, independently promoted BEFORE transformation. phi=0
+    // is the positive solution since (s+t)/2=-lamp.center. Solve its x/z minor
+    // in double, not the production cross/dot length-recovery arithmetic path.
+    const V s = Transform(Double(pose), Double(event.u)), t = Transform(Double(pose), Double(event.v));
+    const V displacement = Times(Double(lamp.center), -1);
+    const double determinant = s[0] * t[2] - s[2] * t[0];
+    const double a = (displacement[0] * t[2] - displacement[2] * t[0]) / determinant;
+    const double b = (s[0] * displacement[2] - s[2] * displacement[0]) / determinant;
+    EXPECT_NEAR(a, .5, 2e-6);
+    EXPECT_NEAR(b, .5, 2e-6);
+    const auto roots = dv::ClosePose(lamp.center, event, pose, 0, 0);
+    EXPECT_GE(roots.count, 1);
+    double visible_weight = 0;
+    for (int i = 0; i < roots.count; ++i) {
+      EXPECT_GT(roots.roots[i].a, 0);
+      EXPECT_GT(roots.roots[i].b, 0);
+      EXPECT_NEAR(roots.roots[i].a, a, 2e-6);
+      EXPECT_NEAR(roots.roots[i].b, b, 2e-6);
+      visible_weight += dv::PoseWeight(lamp, {}, medium, roots.roots[i], 1 / (2 * kPi));
+    }
+    EXPECT_GT(visible_weight, 0);
+  }
+}
+
 TEST(DivergentMath, DispatchAndDegeneraciesAreExplicit) {
   EXPECT_EQ(dv::SelectSampler(kLamp, { .5f, .5f, 0 }), dv::Sampler::kToroid);
   EXPECT_EQ(dv::SelectSampler(kLamp, { .01f, .5f, 0 }), dv::Sampler::kPose);
