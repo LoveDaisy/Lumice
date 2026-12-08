@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <string>
 #include <vector>
 
 #include "core/shared/divergent_shared.h"
@@ -181,7 +183,7 @@ double IntegrateToroid(const Law& law, dv::Lamp lamp, dv::Beam beam, dv::Medium 
     for (int j = 0; j < 2 * resolution; ++j) {
       dv::Placement p{};
       const auto status = dv::SampleToroid(lamp, beam, medium, lamp.center, kEvent, (i + .5f) / resolution,
-                                           (j + .5f) / (2 * resolution), 1, p);
+                                           (j + .5f) / (2 * resolution), p);
       if (status != dv::Status::kOk) {
         ADD_FAILURE() << "Interior toroid sample failed";
         return 0;
@@ -408,7 +410,7 @@ TEST(DivergentMath, FiniteSphereArcsineImportanceAgainstFrozenBandSum) {
       reference += FrozenBand(point, pose, law, lamp);
       const auto chord = dv::SamplePoseLamp(lamp, kEvent, Float(pose), u, v, w);
       if (chord.status == dv::Status::kOk) {
-        const auto roots = dv::ClosePose(chord.light_point, kEvent, Float(pose), 0, chord.factor);
+        const auto roots = dv::ClosePoseLamp(chord, kEvent, Float(pose), 0);
         for (int j = 0; j < roots.count; ++j) {
           actual += dv::PoseWeight(lamp, {}, {}, roots.roots[j], law.AzDensity(roots.azimuth[j])) *
                     Observable(Double(roots.roots[j].sky));
@@ -456,7 +458,7 @@ TEST(DivergentMath, Float32GrazingNearLampAndSmallSphereRemainAccurate) {
     const dv::Event event{ { 0, 0, 1 }, { std::sin(angle), 0, std::cos(angle) }, 1 };
     dv::Placement p{};
     const dv::Lamp lamp{ { 0, 0, 100 }, 0 };
-    if (dv::SampleToroid(lamp, {}, {}, lamp.center, event, 1e-4f, .3f, 1, p) != dv::Status::kOk) {
+    if (dv::SampleToroid(lamp, {}, {}, lamp.center, event, 1e-4f, .3f, p) != dv::Status::kOk) {
       ADD_FAILURE() << "Grazing triangle failed at angle=" << angle;
       continue;
     }
@@ -507,6 +509,95 @@ TEST(DivergentMath, ClosureRootsAndAzimuthProposalAreInvariant) {
   EXPECT_TRUE(std::isfinite(tiny.roots[0].weight));
 }
 
+TEST(DivergentMath, GrazingOffAxisPoseUsesAnalyticPlane) {
+  for (const auto center : { dv::Vec3{ 8, 2, 3 }, dv::Vec3{ 3, -9, -2 }, dv::Vec3{ 0, 0, 10 } }) {
+    for (float angle : { 1e-9f, 1e-7f, 1e-5f, .01f }) {
+      SCOPED_TRACE(angle);
+      const dv::Lamp lamp{ center, 0 };
+      const dv::Event event{ { 0, 0, 1 }, { std::sin(angle), 0, std::cos(angle) }, 1 };
+      dv::Placement p{};
+      if (dv::SampleToroid(lamp, {}, {}, center, event, .5f, .3f, p) != dv::Status::kOk) {
+        ADD_FAILURE() << "Grazing off-axis sample failed";
+        continue;
+      }
+      const V axis = Normal(Double(center));
+      const V q0 = Normal(Wedge(std::abs(axis[2]) < .75 ? V{ 0, 0, 1 } : V{ 1, 0, 0 }, axis));
+      const double phi = 2 * kPi * .3f, alpha = angle * .5;
+      const V q = Plus(Times(q0, std::cos(phi)), Times(Wedge(axis, q0), std::sin(phi)));
+      const V plane = Normal(Wedge(axis, q));
+      const V incident = Plus(Times(axis, -std::cos(angle - alpha)), Times(q, std::sin(angle - alpha)));
+      const V third = Wedge(incident, plane);
+      const M expected{ -third[0],   plane[0],  incident[0], -third[1],  plane[1],
+                        incident[1], -third[2], plane[2],    incident[2] };
+      const M actual = Double(p.pose);
+      for (int i = 0; i < 9; ++i) {
+        EXPECT_NEAR(actual[i], expected[i], 8e-7);
+      }
+      const V c0{ actual[0], actual[3], actual[6] }, c1{ actual[1], actual[4], actual[7] },
+          c2{ actual[2], actual[5], actual[8] };
+      for (V a : { c0, c1, c2 }) {
+        EXPECT_NEAR(Inner(a, a), 1, 8e-7);
+      }
+      EXPECT_NEAR(Inner(c0, c1), 0, 4e-7);
+      EXPECT_NEAR(Inner(c0, c2), 0, 4e-7);
+      EXPECT_NEAR(Inner(c1, c2), 0, 4e-7);
+      EXPECT_NEAR(Inner(Wedge(c0, c1), c2), 1, 1e-6);
+      EXPECT_LT(Length(Plus(c1, Times(plane, -1))), 1e-6);
+      // Final API: only after sampling can a nonuniform Haar density be evaluated.
+      const double rho = 1 + .75 * actual[1];
+      const double expected_rho = 1 + .75 * expected[1];
+      EXPECT_NEAR(p.weight * rho, p.weight * expected_rho, p.weight * 1e-6);
+      EXPECT_NEAR(p.weight * rho, dv::ToroidWeight(lamp, {}, {}, event, p, rho, angle), p.weight * 4e-7);
+    }
+  }
+}
+
+TEST(DivergentMath, SubUlpSphereAtFoldPreservesFinalRootMass) {
+  const float component = std::sqrt(.5f);
+  const dv::Event event{ { -component, -.5f, .5f }, { component, -.5f, .5f }, 1 };
+  const dv::Mat3 identity{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
+  const double normal_z = Wedge(Double(event.u), Double(event.v))[2];
+  double max_relative_error = 0, minimum_retained_fraction = 1;
+  for (float radius : { 1.f, .001f, 1e-6f, 1e-7f }) {
+    SCOPED_TRACE(radius);
+    const dv::Lamp lamp{ { 10, 0, -10 }, radius };
+    double actual = 0, reference = 0;
+    int supported = 0, returned = 0;
+    constexpr int kSamples = 32768;
+    for (int i = 1; i <= kSamples; ++i) {
+      const float u = Radical(i, 2), v = Radical(i, 3), w = Radical(i, 5);
+      // Double disk quadrature with the singular height integrated analytically.
+      // Both roots have positive lengths throughout this fixture. n_y == n_z,
+      // so the fold height is exactly +/-hypot(x,y), independent of normalization.
+      const double cz = std::cbrt(static_cast<double>(u)), c = radius * cz;
+      const double rr = radius * std::sqrt(1 - cz * cz), phi = 2 * kPi * v;
+      const double h = std::hypot(10 + rr * std::cos(phi), rr * std::sin(phi));
+      const double low = std::max(-10 - c, -h), high = std::min(-10 + c, h);
+      if (high > low) {
+        const double span = std::acos(std::clamp(-high / h, -1., 1.)) - std::acos(std::clamp(-low / h, -1., 1.));
+        reference += 2 * span / (c * normal_z);
+        ++supported;
+      }
+      const auto chord = dv::SamplePoseLamp(lamp, event, identity, u, v, w);
+      if (chord.status == dv::Status::kOk) {
+        const auto roots = dv::ClosePoseLamp(chord, event, identity, 0);
+        returned += roots.count;
+        for (int k = 0; k < roots.count; ++k) {
+          EXPECT_TRUE(std::isfinite(roots.roots[k].weight));
+          actual += dv::PoseWeight(lamp, {}, {}, roots.roots[k], 1 / (2 * kPi));
+        }
+      }
+    }
+    EXPECT_GT(supported, kSamples / 2);
+    minimum_retained_fraction = std::min(minimum_retained_fraction, returned / (2. * supported));
+    max_relative_error = std::max(max_relative_error, std::abs(actual / reference - 1));
+    EXPECT_EQ(returned, 2 * supported);
+    EXPECT_NEAR(actual / kSamples, reference / kSamples, reference / kSamples * 5e-5);
+  }
+  RecordProperty("max_relative_mass_error_ppb", std::to_string(max_relative_error * 1e9));
+  RecordProperty("minimum_retained_root_fraction", std::to_string(minimum_retained_fraction));
+}
+
 TEST(DivergentMath, DispatchAndDegeneraciesAreExplicit) {
   EXPECT_EQ(dv::SelectSampler(kLamp, { .5f, .5f, 0 }), dv::Sampler::kToroid);
   EXPECT_EQ(dv::SelectSampler(kLamp, { .01f, .5f, 0 }), dv::Sampler::kPose);
@@ -519,5 +610,8 @@ TEST(DivergentMath, DispatchAndDegeneraciesAreExplicit) {
   const dv::Event horizontal{ { 1, 0, 0 }, { 0, 1, 0 }, 1 };
   EXPECT_EQ(dv::ClosePose({ 10, 0, 0 }, horizontal, identity, 0, 0).status, dv::Status::kDegenerate);
   EXPECT_EQ(dv::ClosePose({ 0, 0, 10 }, kEvent, identity, 0, 0).status, dv::Status::kDegenerate);
+  for (float invalid : { -1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+    EXPECT_EQ(dv::ClosePose(kLamp.center, kEvent, identity, 0, invalid).status, dv::Status::kInvalid);
+  }
 }
 }  // namespace
