@@ -557,9 +557,16 @@ TEST(DivergentMath, SubUlpSphereAtFoldPreservesFinalRootMass) {
   const dv::Event event{ { -component, -.5f, .5f }, { component, -.5f, .5f }, 1 };
   const dv::Mat3 identity{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
   double max_relative_error = 0, minimum_retained_fraction = 1, max_root_angle_error = 0;
-  for (float azimuth : { 0.f, 1.1f, 2.f }) {
+  struct Proposal {
+    float azimuth, cosine, sine;
+  };
+  // Pin the reproduction's float trig inputs: a one-ULP libm difference can
+  // move a sub-ULP lamp to the other side of the fold, changing its true mass.
+  for (const auto proposal : { Proposal{ 0, 1, 0 }, Proposal{ 1.1f, 0x1.d07b7ep-2f, 0x1.c84c56p-1f },
+                               Proposal{ 2.f, -0x1.aa2266p-2f, 0x1.d18f6ep-1f } }) {
+    const float azimuth = proposal.azimuth;
     SCOPED_TRACE(azimuth);
-    const auto pose = dv::RotatePoseZ(identity, std::cos(azimuth), std::sin(azimuth));
+    const auto pose = dv::RotatePoseZ(identity, proposal.cosine, proposal.sine);
     // Promote the SAME float matrix and event before multiplying. A float rotation
     // is not exactly orthogonal: assuming |n_xy| == |n_z| changes this tiny lamp's
     // supported mass, even if all later double arithmetic is otherwise correct.
