@@ -44,6 +44,7 @@ GUI 使用、状态归属、生命周期、布局历史与视觉语言：
 - [GUI 预览生命周期架构](gui/gui-preview-lifecycle-architecture.md)
 - [GUI 状态治理](gui/gui-state-governance.md)
 - [GUI 视觉语言](gui/gui-visual-language.md)
+- [GUI 共享组件与裸 ImGui 闸](gui/gui-components_zh.md)（[English](gui/gui-components.md)）
 - [GUI 布局架构与处置记录](gui/gui-layout-architecture.md)
 
 ### 光路与 Analyze

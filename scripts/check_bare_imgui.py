@@ -23,7 +23,9 @@ Text TextUnformatted TextWrapped TextDisabled AlignTextToFramePadding PushID Pop
 GetContentRegionAvail GetCursorScreenPos SetCursorScreenPos GetWindowPos GetWindowSize
 GetFrameHeight GetTextLineHeight CalcTextSize GetStyle GetColorU32 GetWindowDrawList
 Image Dummy""".split())
-COVERED = {"Checkbox", "CheckboxFlags", "SetTooltip", "SetTooltipV"}
+COVERED = {"Checkbox", "CheckboxFlags", "SetTooltip", "SetTooltipV",
+           "SliderFloat", "DragFloat", "InputFloat", "InputInt", "Combo",
+           "ColorEdit3", "ColorEdit4", "BeginPopupModal"}
 DIAGNOSTICS = {"ShowDemoWindow", "ShowMetricsWindow"}
 # Keywords cannot be a namespace qualifier before ::ImGui (notably return ::ImGui).
 KEYWORDS = set("""alignas alignof and and_eq asm auto bitand bitor bool break case catch
@@ -317,7 +319,7 @@ def inspect(path, text, policy_zone, added=None):
         if path == "src/gui/main.cpp" and name in DIAGNOSTICS:
             continue
         if name in COVERED or name in DIAGNOSTICS or (policy_zone == "strict" and name not in SUBSTRATE):
-            hint = "§3.2: use themed checkbox/bit projection/wrapped help" if name in COVERED else "§3.2: use a semantic component; not strict substrate"
+            hint = "§3.2: use shared field/text/dialog controls or themed checkbox/wrapped help" if name in COVERED else "§3.2: use a semantic component; not strict substrate"
             errors.append((ts[start].first, f"ImGui::{name}", hint))
     return [f"{path}:{line}: {name} [{policy_zone}] {hint}" for line, name, hint in errors]
 

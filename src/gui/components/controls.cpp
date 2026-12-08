@@ -251,13 +251,14 @@ std::optional<LayerEdit> DrawLayerSwitches(RowCells& row, const char* key, Layer
 
 FieldBinding BindField(const char* key, const GuiState& input) {
   const auto* entry = FindFieldEditor(key);
-  if (!entry || entry->kind != FieldEditorKind::kFloatSlider || !entry->label) {
-    FatalAbort("Registered scalar requires a labelled float registry entry");
+  if (!entry || entry->kind == FieldEditorKind::kListEditor) {
+    FatalAbort("Field binding requires a registered primitive editor");
   }
   const auto c = ConstraintFor(key, input);
   FieldBinding binding;
   binding.key_ = key;
-  binding.label_ = LabelFor(key);
+  binding.label_ = LabelFor(key) ? LabelFor(key) : key;
+  binding.kind_ = static_cast<int>(entry->kind);
   binding.enabled_ = c.enabled;
   binding.reason_ = c.disabled_reason;
   binding.note_ = c.inactive_note;
@@ -268,22 +269,178 @@ FieldBinding BindField(const char* key, const GuiState& input) {
   return binding;
 }
 
-std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value) {
+void CheckFieldKind(const FieldBinding& field, int kind) {
+  if (field.kind_ != kind) {
+    FatalAbort("Field control does not match its registry kind");
+  }
+}
+
+void FieldNote(const FieldBinding& field) {
+  const char* note = field.enabled_ ? field.note_ : field.reason_;
+  if (note) {
+    ItemTooltip(note);
+  }
+}
+
+std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float value) {
+  if (!std::isfinite(spec.min) || !std::isfinite(spec.max) || spec.min > spec.max) {
+    FatalAbort("Scalar domain must have ordered finite bounds");
+  }
+  ImGui::PushID(id);
+  ImGui::BeginDisabled(!spec.enabled);
+  ImGui::BeginGroup();
+  float shown = std::isfinite(value) ? std::clamp(value, spec.min, spec.max) : spec.min;
+  const bool edited = SliderWithInput((std::string(spec.label) + "###scalar").c_str(), &shown, spec.min, spec.max,
+                                      spec.format, spec.scale, spec.layout.label);
+  ImGui::EndGroup();
+  ImGui::EndDisabled();
+  const char* note = spec.enabled ? spec.inactive_note : spec.disabled_reason;
+  if (note) {
+    ItemTooltip(note);
+  }
+  ImGui::PopID();
+  return edited && spec.enabled && std::isfinite(shown) && shown != value ? std::optional<float>(shown) : std::nullopt;
+}
+
+std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value, FieldLayout layout) {
+  CheckFieldKind(field, static_cast<int>(FieldEditorKind::kFloatSlider));
+  return DrawDomainScalar(
+      id,
+      { field.label_.c_str(), field.min_, field.max_, field.format_, static_cast<SliderScale>(field.scale_),
+        field.enabled_, field.reason_, field.note_, layout },
+      value);
+}
+
+std::optional<int> DrawIntField(const char* id, const FieldBinding& field, int value, FieldLayout layout) {
+  CheckFieldKind(field, static_cast<int>(FieldEditorKind::kIntSlider));
   ImGui::PushID(id);
   ImGui::BeginDisabled(!field.enabled_);
   ImGui::BeginGroup();
-  // Preclamp the borrowed display copy: SliderWithInput's unconditional clamp is not a user edit.
-  float shown = std::isfinite(value) ? std::clamp(value, field.min_, field.max_) : field.min_;
-  const bool edited = SliderWithInput((field.label_ + "###scalar").c_str(), &shown, field.min_, field.max_,
-                                      field.format_, static_cast<SliderScale>(field.scale_));
+  int shown = std::clamp(value, static_cast<int>(field.min_), static_cast<int>(field.max_));
+  const bool edited = SliderIntWithInput((field.label_ + "###integer").c_str(), &shown, static_cast<int>(field.min_),
+                                         static_cast<int>(field.max_), layout.label);
   ImGui::EndGroup();
   ImGui::EndDisabled();
-  const char* note = field.enabled_ ? field.note_ : field.reason_;
-  if (note && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("%s", note);
+  FieldNote(field);
+  ImGui::PopID();
+  return edited && field.enabled_ && shown != value ? std::optional<int>(shown) : std::nullopt;
+}
+
+namespace {
+void LeadingLabel(const std::string& label, FieldLayout layout) {
+  if (layout.label == LabelPlacement::kLeading) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label.c_str());
+    ImGui::SameLine();
+  }
+}
+std::string ControlLabel(const std::string& label, const char* id, FieldLayout layout) {
+  return (layout.label == LabelPlacement::kTrailing ? label : "") + std::string("###") + id;
+}
+}  // namespace
+
+std::optional<bool> DrawBoolField(const char* id, const FieldBinding& field, bool value, FieldLayout layout) {
+  CheckFieldKind(field, static_cast<int>(FieldEditorKind::kCheckbox));
+  ImGui::PushID(id);
+  ImGui::BeginDisabled(!field.enabled_);
+  ImGui::BeginGroup();
+  LeadingLabel(field.label_, layout);
+  bool shown = value;
+  const bool edited = Checkbox(ControlLabel(field.label_, "boolean", layout).c_str(), &shown);
+  ImGui::EndGroup();
+  ImGui::EndDisabled();
+  FieldNote(field);
+  ImGui::PopID();
+  return edited && field.enabled_ ? std::optional<bool>(shown) : std::nullopt;
+}
+
+std::optional<int> DrawChoiceField(const char* id, const FieldBinding& field, int value, Rows<Choice> choices,
+                                   FieldLayout layout) {
+  CheckFieldKind(field, static_cast<int>(FieldEditorKind::kCombo));
+  ImGui::PushID(id);
+  ImGui::BeginDisabled(!field.enabled_);
+  ImGui::BeginGroup();
+  LeadingLabel(field.label_, layout);
+  const char* preview = "Unknown";
+  for (const auto& choice : choices) {
+    if (choice.value == value) {
+      preview = choice.caption;
+    }
+  }
+  std::optional<int> edit;
+  SetNextComboPopupTopMost();
+  if (ImGui::BeginCombo(ControlLabel(field.label_, "choice", layout).c_str(), preview)) {
+    for (const auto& choice : choices) {
+      ImGui::PushID(choice.value);
+      if (ImGui::Selectable(choice.caption, value == choice.value) && value != choice.value && field.enabled_) {
+        edit = choice.value;
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::EndGroup();
+  ImGui::EndDisabled();
+  FieldNote(field);
+  ImGui::PopID();
+  return edit;
+}
+
+std::optional<std::array<float, 3>> DrawColorField(const char* id, const FieldBinding& field,
+                                                   std::array<float, 3> value, FieldLayout layout) {
+  CheckFieldKind(field, static_cast<int>(FieldEditorKind::kColor));
+  ImGui::PushID(id);
+  ImGui::BeginDisabled(!field.enabled_);
+  ImGui::BeginGroup();
+  LeadingLabel(field.label_, layout);
+  auto shown = value;
+  for (auto& channel : shown) {
+    channel = std::isfinite(channel) ? std::clamp(channel, 0.0f, 1.0f) : 0.0f;
+  }
+  const bool edited =
+      ImGui::ColorEdit3(ControlLabel(field.label_, "color", layout).c_str(), shown.data(), ImGuiColorEditFlags_Float);
+  ImGui::EndGroup();
+  ImGui::EndDisabled();
+  FieldNote(field);
+  ImGui::PopID();
+  return edited && field.enabled_ && shown != value ? std::optional<std::array<float, 3>>(shown) : std::nullopt;
+}
+
+TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, ValidatedTextSpec spec) {
+  ImGui::PushID(id);
+  const bool invalid = spec.error && *spec.error;
+  if (invalid) {
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, DestructiveFillColor(0.5f));
+  }
+  const float reserve = spec.trailing_action ? UiPx(spec.action_width) + ImGui::GetStyle().ItemSpacing.x : 0;
+  ImGui::SetNextItemWidth(
+      std::max(1.0f, (spec.width > 0 ? UiPx(spec.width) : ImGui::GetContentRegionAvail().x) - reserve));
+  TextEdit edit;
+  const ImGuiID input_id = ImGui::GetID("###text");
+  const bool was_active = ImGui::GetActiveID() == input_id;
+  const bool escaped = was_active && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  const bool tabbed = was_active && ImGui::IsKeyPressed(ImGuiKey_Tab, false);
+  edit.submitted =
+      ImGui::InputTextWithHint("###text", spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue) &&
+      !invalid;
+  edit.edited = ImGui::IsItemEdited();
+  edit.cancelled = escaped;
+  edit.tabbed = tabbed;
+  if (invalid) {
+    ImGui::PopStyleColor();
+    ItemTooltip(spec.error);
+  }
+  if (spec.trailing_action) {
+    ImGui::SameLine();
+    spec.trailing_action();
+  }
+  if (invalid) {
+    ImGui::PushStyleColor(ImGuiCol_Text, DestructiveTextColor());
+    ImGui::TextWrapped("%s", spec.error);
+    ImGui::PopStyleColor();
   }
   ImGui::PopID();
-  return edited && field.enabled_ && std::isfinite(shown) ? std::optional<float>(shown) : std::nullopt;
+  return edit;
 }
 
 CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes& routes, PressCapture& capture) {
@@ -465,12 +622,28 @@ void DrawToolbarSeparator(float window_width) {
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout) {
   ImGui::PushID(id);
   std::optional<std::string> edit;
+  float row_width = 0;
+  int column = 0;
   for (size_t i = 0; i < commands.size; ++i) {
     const Command& command = commands.data[i];
     const auto tone = command.tone.value_or(layout.tone);
-    if (i) {
-      ImGui::SameLine(0, command.role == Command::Role::kChoice ? 0 : -1);
+    const std::string caption = !layout.show_text && command.icon ? command.icon : command.caption;
+    const float width = command.slot_width > 0 ? command.slot_width :
+                        layout.slot_width > 0  ? layout.slot_width :
+                                                 ToolbarGroupButtonWidth({ caption.c_str() });
+    const float gap = command.role == Command::Role::kChoice ? 0 : ImGui::GetStyle().ItemSpacing.x;
+    const bool wrap = column && ((layout.columns > 0 && column >= layout.columns) ||
+                                 (layout.wrap_width > 0 && row_width + gap + width > UiPx(layout.wrap_width)));
+    if (wrap) {
+      column = 0;
+      row_width = 0;
     }
+    if (column) {
+      ImGui::SameLine(0, gap);
+      row_width += gap;
+    }
+    row_width += width;
+    ++column;
     ImGui::PushID(command.key);
     const bool selected = command.role != Command::Role::kAction && command.selected;
     if (selected || command.accent) {
@@ -482,11 +655,7 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
       PushDestructiveStyle();
     }
     ImGui::BeginDisabled(!command.available);
-    const std::string caption = !layout.show_text && command.icon ? command.icon : command.caption;
     const std::string label = caption + "###command";
-    const float width = command.slot_width > 0 ? command.slot_width :
-                        layout.slot_width > 0  ? layout.slot_width :
-                                                 ToolbarGroupButtonWidth({ caption.c_str() });
     if (ImGui::Button(label.c_str(), ImVec2(width, ImGui::GetFrameHeight())) &&
         (!selected || command.role == Command::Role::kToggle)) {
       edit = command.key;
