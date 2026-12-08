@@ -28,8 +28,9 @@ env:
   #     if they share one CRT, and a static CRT would also give the DLL its own environment
   #     block and swallow variables the host process sets after loading it. The consequence
   #     for users is that the Windows package now depends on the VC++ Redistributable
-  #     (VCRUNTIME140.dll, MSVCP140.dll, api-ms-win-crt-*), which every other release row
-  #     was already indifferent to. linux-arm64 and macos-arm64 are still the static flavor.
+  #     (VCRUNTIME140.dll, VCRUNTIME140_1.dll, MSVCP140.dll, MSVCP140_1.dll,
+  #     MSVCP140_2.dll, api-ms-win-crt-*), which every other release row was already
+  #     indifferent to. linux-arm64 and macos-arm64 are still the static flavor.
   #   - linux-arm64: GUI OFF — ARM runner GPU/display support not verified.
   #   - macOS Intel: excluded — GitHub Actions dropped macos-13 runners (2025).
 
@@ -482,13 +483,16 @@ jobs:
       # what makes a recurrence a red job instead of a broken zip.) Runs after the cudart
       # bundle step because cudart64_12.dll is one of the imports it has to find. The
       # allowlist is the set of DLLs every supported Windows carries plus the VC++
-      # Redistributable the env: comment above declares as this package's dependency.
+      # Redistributable the env: comment above declares as this package's dependency:
+      # VCRUNTIME140.dll, VCRUNTIME140_1.dll, MSVCP140.dll, MSVCP140_1.dll and MSVCP140_2.dll,
+      # plus api-ms-win-crt-*. The MSVCP140_1.dll / MSVCP140_2.dll satellite imports arrived
+      # with the 5.0.0 binaries; run 48017002922 failed because this list omitted them.
       - name: Check every imported DLL is packaged or a system DLL (windows-x64)
         if: matrix.isa_split && runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $system = '^(KERNEL32|USER32|GDI32|SHELL32|IMM32|WINMM|ADVAPI32|ole32|OLEAUT32|MSVCP140|VCRUNTIME140|VCRUNTIME140_1|api-ms-win-[a-z0-9-]+)\.dll$'
+          $system = '^(KERNEL32|USER32|GDI32|SHELL32|IMM32|WINMM|ADVAPI32|ole32|OLEAUT32|MSVCP140|MSVCP140_1|MSVCP140_2|VCRUNTIME140|VCRUNTIME140_1|api-ms-win-[a-z0-9-]+)\.dll$'
           $bad = @()
           foreach ($f in @('Lumice.exe', 'LumiceGUI.exe', 'lumice-engine.baseline.dll', 'lumice-engine.x86-64-v3.dll')) {
             $out = & dumpbin /nologo /dependents "install\$f"
