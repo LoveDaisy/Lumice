@@ -151,8 +151,7 @@ endif()
 # declare them here now that the dependency on `lumice` is gone.
 target_link_libraries(lumice_gui_obj PUBLIC
     nlohmann_json::nlohmann_json
-    spdlog::spdlog_header_only
-    tl::expected)
+    spdlog::spdlog_header_only)
 
 # GLFW_INCLUDE_NONE: prevent GLFW from including GL headers — gl_common.h provides them
 # per platform (macOS: gl3.h, Linux: GL/gl.h+glext.h, Windows: glad/gl.h)
