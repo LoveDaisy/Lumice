@@ -455,21 +455,6 @@ if(spdlog_ADDED)
   endif()
 endif()
 
-# tl-expected: header-only expected<T,E> for C++17
-# The product is its executables; skip upstream's unconditional install rules so
-# releases that ship the whole install prefix do not carry dependency files.
-CPMAddPackage(
-  NAME tl-expected
-  URL https://github.com/TartanLlama/expected/archive/refs/tags/v1.1.0.tar.gz
-  URL_HASH SHA256=1db357f46dd2b24447156aaf970c4c40a793ef12a8a9c2ad9e096d9801368df6
-  DOWNLOAD_ONLY YES
-)
-if(tl-expected_ADDED)
-  add_library(expected INTERFACE)
-  add_library(tl::expected ALIAS expected)
-  target_include_directories(expected INTERFACE ${tl-expected_SOURCE_DIR}/include)
-endif()
-
 # stb: header-only image writing (only stb_image_write.h used)
 CPMAddPackage(
   NAME stb
@@ -906,7 +891,7 @@ target_include_directories(lumice_obj
     $<BUILD_INTERFACE:${PROJ_SRC_DIR}/include>
     $<INSTALL_INTERFACE:include>
     ${lumice_include})
-target_link_libraries(lumice_obj PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog_header_only tl::expected Threads::Threads)
+target_link_libraries(lumice_obj PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog_header_only Threads::Threads)
 # stb_truetype.h, for core/annotation_font.cpp. PRIVATE: the rasterizer is an implementation
 # detail of the label drawing, and no public header names an stb type.
 target_include_directories(lumice_obj PRIVATE "${stb_SOURCE_DIR}")
@@ -1047,7 +1032,7 @@ target_include_directories(lumice_foundation_obj
     $<INSTALL_INTERFACE:include>
     ${lumice_include})
 target_link_libraries(lumice_foundation_obj
-  PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog_header_only tl::expected Threads::Threads)
+  PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog_header_only Threads::Threads)
 lumice_apply_engine_compile_options(lumice_foundation_obj)
 
 # The analytic kernel (src/analytic/ minus liblumice_analytic's management TU): the evaluator, the

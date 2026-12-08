@@ -229,9 +229,8 @@ jobs:
       # Shells from the baseline tree (the file that must run everywhere comes from the build
       # that runs everywhere), one engine from each tree, into the two directories the hwcaps
       # lookup reads. Only named files are copied, never the prefix: each install tree also
-      # holds what CPM dependencies' own install rules drop (GLFW and tl-expected headers,
-      # .a and cmake config files) and liblumice_testapi.so, the pytest-only export surface
-      # that every shared configure produces; none of that is product content. The Package
+      # holds liblumice_testapi.so, the pytest-only export surface that every shared
+      # configure produces; that is not product content. The Package
       # step below tars install/ unchanged. `set -euo pipefail` plus the explicit manifest
       # check is the counterpart of the Windows step's `$ErrorActionPreference = 'Stop'`:
       # a missing source file must be a red job, not a tarball short of one file. The
