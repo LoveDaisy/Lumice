@@ -69,6 +69,8 @@ CLI and library surfaces, and a flat category list made every reader scan past t
 surfaces' entries. A `### ⚠️ Breaking Changes` subsection, when one is earned, sits alongside
 the artifact headings and holds the whole of the breaking change. Sections before [4.7.2]
 keep the `### Added` / `### Changed` / `### Fixed` layout and are not rewritten.
+An artifact section may use `####` sub-headings to delimit a coherent capability block
+from its other changes; entries within each block keep their bold category prefixes.
 
 ### Which section an entry goes in
 
@@ -148,6 +150,194 @@ them in a PR that called itself "backward compatible", which was true of the JSO
 it was thinking of and false of the C struct beside it.
 
 </details>
+
+## [5.0.0] - 2026-12-08
+
+### ⚠️ Breaking Changes
+
+- **Legacy `raypath` CLI commands are removed** (#688). In 4.7.8, `raypath survey`, `point`, `probe`
+  and `report` provided deterministic path diagnostics; those subcommands now fail rather than
+  redirecting to an alias. Use the Analyze workspace and Path Inspector for interactive diagnostics,
+  or migrate deterministic integrations to `lumice_analyze.h`. The existing `analyze` command
+  remains CPU MC discovery, not a replacement syntax for the retired queries; `render` and
+  `benchmark` also remain available. See the
+  [CLI quickstart](https://github.com/LoveDaisy/Lumice/blob/v5.0.0/doc/user-manual/03-cli-quickstart.md)
+  for the retained options.
+
+- **Engine C API: `LUMICE_API_VERSION` 459 → 478** (#688). The 4.7.8 `lumice_raypath.h` capability,
+  including the `LUMICE_PathWorkspace` family, query/result readers, warm-data and cancel-token
+  APIs, is removed. There is no compatibility shell: replace those calls with the explicit
+  mathematical objects in `lumice_analyze.h` and rebuild consumers against the new headers/library.
+
+- **Equivalent-path expansion changes its C contract** (#737). 4.7.8 callers of
+  `LUMICE_ExpandEquivalentRaypathText` passed BASAL/REVERSE flags and read
+  `rearrangement`/`reversal` arrays. The function now takes an additional `filter_symmetry`
+  argument, COMMUTING/PARALLEL_SUB flags and returns `commuting`, `parallel_sub`, `covered_by_pbd`
+  and `overflow`. Rebuild and update the call and JSON reader; do not reuse the old flag values by
+  number. Reversal is no longer this API operation.
+
+- **Saved filter presentation no longer requires `.lmc` format 7** (#742). 4.7.8 saved
+  grouped rows as objects in v7; new saves use v6 with plain predicate strings and derive chips in
+  the editor. Existing v7 documents still open with every predicate preserved, but their former
+  collapse/group metadata is intentionally discarded. Keep an original if that presentation metadata
+  matters; no conversion is needed to keep the filtering behavior.
+
+### GUI
+
+#### Analyze workspace and Path Inspector
+
+- **Added: an Analyze workspace for discovering and explaining halo paths** (#551, #686). Find which
+  paths contribute light to a scene or sky region with MC discovery, then inspect what a literal
+  path does with deterministic diagnostics. The workspace brings together the shared scene,
+  AnalysisList, a Sky Map on the main picture and one linked Path Inspector. Start with the
+  [ray-path analysis manual](https://github.com/LoveDaisy/Lumice/blob/v5.0.0/doc/user-manual/06-raypath-analysis.md);
+  the retired intermediate overview/map/pose windows are not separate tools to learn.
+
+- **Added: explicit, scoped discovery beside the scene picture** (#569, #574, #689, #699, #703,
+  #716, #730). Switch Render/Analyze without making a second scene; the three-column workspace keeps
+  crystals, Sun and view controls on the left and results on the right. Choose Whole sky or Point
+  (the initial choice), set the cone radius and finite/until-stopped ray budget in Options, and use
+  Run Analyze/Stop. Drag the cone marker or Alt/Option-click to place it; ordinary drag and wheel
+  still operate the camera. Document changes retain the workspace choice, not the old measurement
+  identity.
+
+- **Added: a captured contribution list with physical grouping and live search** (#670, #675, #733).
+  AnalysisList shows path identity, energy share, cumulative share and MC uncertainty, with an
+  explicit bounded Other remainder. P/B/D rereads the capture under physical equivalence without
+  rerunning discovery. Case-insensitive substring search shows matched/full counts without
+  renormalizing the shares; Enter selects and reveals the first match, while typing alone leaves
+  selection unchanged. Stale scene/ROI and unsuccessful rereads remain labeled instead of relabeling
+  old measurements.
+
+- **Added: preview, inspect, exclude and export from one selection** (#686). Click a single-crystal
+  row to preview its path, double-click or press Inspect Path to open the same runtime, and use
+  Exclude to write an eligible path into the shared scene filter. Stale scenes, multiple-scattering
+  rows and incompatible In filters are refused with a reason. Export CSV writes the captured table,
+  not just the live-search matches. Stop cancels Inspector work while retaining selection and
+  completed results; idle Clear removes selection.
+
+- **Added: a Sky Map fused into the main picture** (#665, #680, #690, #697, #702, #703).
+  Independently toggle MC Image, selected-class Path Density, Arc Curves, local one-sigma Blur Band
+  and Dispersion; MC plus Density blends a dim MC reference with the relative-log brightness map.
+  Physical P/B/D expands into sky-distinct literal representatives whose brightness is summed with
+  conserving multiplicity, not one representative multiplied blindly. Click visible ink for its
+  native node, or empty sky for an independent full-dimensional Fiber. ROI rings remain separate,
+  stale scenes clear path ink, and screenshots/full-sky exports/Render never inherit diagnostic
+  density.
+
+- **Added: one linked Path Inspector with a shared native cursor** (#682, #695, #718, #723). A
+  contribution curve sits above side-by-side sky and crystal views, with a collapsible Text
+  Information sidebar, three draggable dividers and a bottom query-status bar. The lower-left Sky
+  Map shares the main camera/cursor; u-Sphere is one click away. The reference manifold follows the
+  captured axis law automatically. Stop/Retry is explicit, queries run off the UI thread, and
+  cancelled or replaced requests cannot publish stale answers.
+
+- **Added: an interactive u-Sphere Globe** (#696, #718). Orbit, zoom and reset the crystal-frame
+  source-direction sphere to examine feasible boundaries, internal TIR arcs, coarse deflection
+  contours, critical points and the selected native trajectory. Front-side trajectory clicks move
+  the same Arc/Fiber cursor; back-side physical ink is clipped and a back-side cursor is hollow and
+  labeled. Coverage, search-budget and refusal qualifications stay visible: the coarse contour
+  display is not a completeness certificate.
+
+- **Added: an exact 3D Crystal & Ray Trace view** (#551, #701, #704). The selected node supplies
+  recovered contacts, ray directions and cumulative interface energy, with optional face labels,
+  front/back contact and edge styling, and a labeled frame compass. Switch World/Crystal frames and
+  orbit/zoom/reset the observation without changing the physical pose. A refused recovery stays
+  refused; no approximate replacement ray is drawn.
+
+- **Added: readable physical contribution profiles linked to sky and crystal** (#666, #701, #706,
+  #710, #720, #731). Total and individually toggled density, area, transmission and applicable
+  geometric factors share a log10 axis with adaptive Fit/Full ranges, explicit divergence labels,
+  real zeros and unavailable gaps. Hover previews a node; click/drag locks it. Arc displays follow
+  sky azimuth and center closed-loop peaks without changing native pick identity. RGB adds an
+  independent blue/red transmission-ratio axis; spectral-event marks connect the profile, exact sky
+  position and u-Sphere crossing.
+
+- **Added: continuous native Family, Caustic and Collapsed arcs** (#660, #661, #721, #725, #728,
+  #732). Curves retain narrow turns, density-important stretches, resolved stationary/TIR/corridor
+  events and transverse crossings instead of showing disconnected fragments or noisy false folds.
+  Lowitz tracing covers the full periodic zenith domain. Point-image families are identified as
+  points rather than made into fictitious diverging curves; finite search and unresolved intervals
+  keep their qualifications.
+
+- **Added: whole-fiber explanations for collapsed arcs** (#664, #705, #707, #708, #709, #717, #719,
+  #724). The default profile shows average area × transmission, decomposed into area and effective
+  transmission; Weighted density uses the captured orientation law, while Text Information retains
+  the separate whole-fiber integral. An open dominant witness supplies a real crystal/ray, and the
+  u-Sphere distinguishes open and closed fiber intervals. Inspect Fiber enters the native Family
+  fiber (Q²), with Full SO(3) Fiber as an explicit alternative and Back to Arc restoring the saved
+  branch/node. Spectral enrichment is requested on demand rather than blocking the initial curve.
+
+- **Added: independent sky-point Fiber inspection** (#722, #726, #727). Empty-sky picks search the
+  full-dimensional orientation space across sky-distinct members and automatically focus a
+  discovered contribution, rather than inventing a nearby-arc seed. Connected open components retain
+  their native profiles and physical event boundaries. Empty results distinguish sampled optical
+  infeasibility, deflection range, closed corridor and zero transmission; these are finite-search
+  findings, not proofs of whole-sky extinction.
+
+#### Other GUI changes
+
+- **Changed: Edit Entry explains orientation with live 3D Euler portraits** (#736, #743). The 4.7.8
+  family-arrow thumbnail is replaced by depth-aware generator geometry driven by the actual axis
+  parameters, including a 3D axis triad and a preview of the physical rotation being edited.
+  Dragging the observation does not edit those parameters; Reset View restores observation only.
+  Card thumbnails and Inspector crystals share stable front/back edge coverage.
+
+- **Changed: equivalent-path editing uses operator-based choices and derived chips** (#737, #742,
+  #743). Equivalent offers commuting reflection reorderings and parallel-face substitutions, showing
+  which are already covered by the current P/B/D mask, with a shared 64-member overflow refusal.
+  Chosen variants remain explicit editable OR rows. Chip clusters are derived from equivalent paths
+  with the same complete remaining AND constraints, not persisted collapse groups; typing can split
+  or rejoin them. Reverse is a separate shortcut with explicit endpoint-constraint refusals.
+  Directional equivalence never promises equal energy or feasibility.
+
+- **Changed: the top toolbar adapts command labels together** (#564, #576). File commands regain
+  readable words when space permits and compact coherently to icons at narrower widths; window
+  openers and the Render/Analyze switch remain reachable without each control choosing an unrelated
+  label tier.
+
+- **Changed: conceptual help and current-state tooltips are separated** (#617, #618). Info icons
+  carry longer explanations where the layout has room, while control hovers retain state-specific
+  hints and disabled reasons. Long retained tooltips wrap at the UI scale rather than running off
+  the window.
+
+- **Fixed: delta/lambda glyph coverage survives UI-scale rebuilds** (#571). GUI text can display
+  those characters with the actual font glyphs rather than missing-character boxes.
+
+- **Fixed: teardown waits for the poller and asynchronous stop to finish** (#560). Closing/replacing
+  the GUI session no longer races outstanding polling/stop work, and display changes wait until that
+  stop has drained.
+
+- **Fixed: crystal preview cache-key arithmetic is defined across builds** (#596). Hashing shape
+  parameters no longer relies on signed integer overflow.
+
+- **Fixed: sky overlays retain visible tails at projection boundaries** (#591). CPU overlay
+  projection and the preview now agree on the engine lens domain, avoiding premature clipping while
+  still breaking ink across real projection seams.
+
+### Rendered output (GUI + CLI)
+
+- **Fixed: extreme off-canvas single-lens projections no longer overflow float-to-integer
+  conversion** (#597). Far-out projected rays are converted safely and rejected by the existing
+  pixel bounds instead of invoking undefined behavior; ordinary in-domain pixels are unchanged.
+
+### Engine C API
+
+- **Added: `lumice_analyze.h` for deterministic literal-path mathematics** (#662, #668, #675, #680,
+  #697, #702, #708, #709, #719, #727, #728). Independent owned results expose path decomposition,
+  native Family/Caustic/Fiber curves, per-node physical and spectral profiles, recovered rays, blur
+  covariance, critical terrain and axis-law BandSum brightness. Controlled operations support
+  cooperative stop; getters borrow frozen storage and pointer-slot destruction clears ownership.
+  Collapsed summaries separate average area/effective transmission/integral, and reachability
+  reports sampled evidence. Initialize options with their Defaults functions and compile against the
+  final layouts, including optional `density_law`; do not reuse intermediate development structs.
+
+- **Added: exact sky-member grouping and operator-equivalent text grouping in `lumice_editor.h`**
+  (#636, #697, #727, #737). `LUMICE_GroupRaypathSkyMembers` groups only retained proper rotations
+  and preserves integer multiplicity; `LUMICE_FindRaypathSkyMirrors` supplies improper carriers for
+  independently owned native mirrored traces, not an energy quotient.
+  `LUMICE_GroupEquivalentRaypathTexts` groups by fixed endpoints, length and internal O(3) product,
+  not by P/B/D or reversal. Illegal face words are rejected at the expansion boundary.
 
 ## [4.7.8] - 2026-12-03
 
@@ -2998,6 +3188,7 @@ it was thinking of and false of the C struct beside it.
 - Basic ice crystal halo simulation
 - Support for common crystal types (hexagonal prism, plate, column)
 
+[5.0.0]: https://github.com/LoveDaisy/Lumice/compare/v4.7.8...v5.0.0
 [4.7.8]: https://github.com/LoveDaisy/Lumice/compare/v4.7.7...v4.7.8
 [4.7.7]: https://github.com/LoveDaisy/Lumice/compare/v4.7.6...v4.7.7
 [4.7.6]: https://github.com/LoveDaisy/Lumice/compare/v4.7.5...v4.7.6

@@ -24,6 +24,9 @@ C++17 编写的冰晕光线追踪模拟器：通过追踪光线在冰晶中的�
 
   <img src="doc/figs/44-degree parhelia.jpg" width="500">
 
+* **光路分析。** 发现哪些路径向场景或天空区域贡献光，再用联动视图检视天空曲线、晶体姿态
+  与光学贡献——见[光路分析与 Path Inspector](doc/user-manual/06-raypath-analysis_zh.md)。
+
 ## 快速开始
 
 构建 CLI 并运行内置示例，多数读者 5 分钟即可上手。

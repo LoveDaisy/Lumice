@@ -8,45 +8,100 @@ MC discovery answers the first; the Analyze v2 Inspector answers the second.
 
 ## Discover contributing paths
 
-Switch the top bar from **Render** to **Analyze**. The workspace shares the scene
-document with Render; its main picture is the MC preview, not a diagnostic raster.
-Choose **Whole sky** or a **Point** cone, then explicitly start Analyze. Stop ends
-the discovery run; selecting a row or opening the Inspector does not start one.
+Switch the top bar from **Render** to **Analyze**. The three-column workspace shares
+the scene document with Render: crystals, Sun and view controls are on the left,
+the main picture in the middle, and AnalysisList on the right. Use the top-bar **Run**
+to render the scene first if no MC image/server is available. Choose **Whole sky**
+or **Point** (the initial choice), set the cone radius and ray budget in **Options**,
+then explicitly press **Run Analyze**. Stop ends the discovery run; selecting a row
+or opening the Inspector does not start one. Drag the Point marker or Alt/Option-click
+the picture to place the cone; ordinary drag and wheel remain camera gestures.
+
+The main picture combines the MC preview with the selected path's Sky Map. **Layers**
+independently controls **MC Image**, **Path Density**, **Arc Curves**, **Blur Band**,
+**Dispersion** and **TIR Markers** (initially off). MC and Density together blend a
+dim MC reference with diagnostic brightness; neither layer on leaves the enabled
+curves on dark sky. Density is screen-only: screenshots, full-sky exports and the
+Render workspace do not inherit it. Ordinary stationary clicks on visible arcs
+select native nodes; an empty-sky click queries an independent 3D Fiber. These
+path picks require an inspectable single-crystal selection and do not move the ROI.
 
 The AnalysisList presents path identity, energy share, cumulative share and uncertainty.
 P/B/D grouping merges physically equivalent paths; it does not change their total
 energy. The filter editor's similarly named bits mean label equivalence, which can
 cover more paths on a restricted crystal or orientation law.
 
-Use **Export CSV** for the presenter's rows. **Exclude** writes a selected eligible
-path's filter through the shared scene document; it is not a new analytic query.
-Pending, stale, stopped, partial and unavailable results remain distinct; a displayed
-result must not be read as a measurement of a later edited scene.
+Search filters positive-energy rows by case-insensitive substring without changing
+the captured shares or cumulative percentages. Enter selects/reveals the first match;
+typing alone leaves selection unchanged. Clear the search to restore all rows and Other.
+**Export CSV** exports the captured table, not only the search matches. **Exclude**
+writes a selected eligible path's filter through the shared scene document; it is
+not a new analytic query. Multiple-scattering rows, stale scenes and incompatible In
+filters have explicit refusals. Pending, stale, stopped, partial and unavailable
+results remain distinct; a displayed result must not be read as a measurement of a
+later edited scene. A scene mismatch clears main-picture path ink back to MC until
+another explicit Analyze capture; the old table remains readable with a refresh warning.
 
 ## Inspect one literal path
 
-Select a row, read its compact path/decomposition summary and press **Inspect Path**.
-The single Inspector window uses one shared arc/sky cursor across its views:
+Select a row to preview its path, read the compact path/decomposition summary and
+press **Inspect Path** (or double-click the row). Opening the single Inspector window
+reuses the selected path's runtime rather than restarting an identical query.
+Its contribution curve sits above side-by-side sky and crystal panes, with a
+collapsible **Text Information** sidebar and three draggable dividers. One shared
+Arc/Fiber cursor drives all views:
 
-- **Sky Map**: native Family / Caustic / Collapsed / Fiber curves and available local
-  blur/chromatic information. Layer switches change drawing and picks, not physics.
-- **u-Sphere**: currently an explicit placeholder, not evidence of empty support.
-- **3D Crystal & Ray Trace**: the selected pose's recovered contacts and directions.
-  A refused recovery does not produce an approximate replacement ray.
-- **1D Physical Profile**: native curve/Fiber-node density, area, transmission and the
-  applicable geometric factor, with named axes and unavailable stretches left as gaps.
-- **Controls & Structured Readouts**: skeleton, display/query choices and qualified
-  current-node facts, not a second physics implementation.
+- **Sky Map**: the default lower-left pane shares the main sky camera and cursor,
+  with native Family / Caustic / Collapsed / Fiber curves and available local
+  blur/chromatic information. Arcs appear while on-demand density is computing;
+  the bottom status bar reports that work. Layer switches change drawing and picks,
+  not physics.
+- **u-Sphere**: switch from Sky Map to an interactive 3D Globe of crystal-frame
+  source directions. Blue boundaries, dashed orange TIR arcs, coarse deflection
+  contours and critical points explain the retained support; the native trajectory
+  and dot follow the shared cursor. Drag to orbit, wheel to zoom, Reset or double-click
+  to restore the path-relative view. Click a visible front-side trajectory node to
+  select it. Back-side physical ink is clipped and a back-side cursor is hollow and
+  labeled; finite-search coverage and refusals are not evidence of empty support.
+- **3D Crystal & Ray Trace**: the selected pose's recovered contacts and directions,
+  in **World** or **Crystal** coordinates, with cumulative **Energy %** and optional
+  face tags under Overlays. Orbit/zoom/reset change observation, not the physical
+  pose. A refused recovery does not produce an approximate replacement ray.
+- **1D Contribution Curve**: Total and toggleable native density, area, transmission
+  and applicable geometric factors share a log10 axis with **Fit** / **Full** ranges.
+  Poles are labeled, physical zeros stay explicit and unavailable stretches break
+  ink. Hover previews a node; click/drag locks it and moves the sky, globe and ray
+  together. **RGB** adds the blue/red transmission ratio on its own right axis and
+  links spectral-event marks across views; these compare explicit refractive indices,
+  not an integration of the MC spectrum.
+- **Text Information**: decomposition, qualified current-node optics, blur and
+  dispersion, plus expandable Terrain Claims and Diagnostics. Terrain is requested
+  explicitly; readouts do not implement a second set of physics.
 
-The Inspector queries a **literal path**, not the MC row's physical-class sum.
-Changing a reference skeleton does not change the actual axis density. The BandSum
-map has its own single-path physical units and is not the D65 render or a display
-exposure. Pinned, truncated, refused and partial answers retain their qualifications;
-rank-zero answers retain total power as well as placement information.
+The Inspector starts from a **literal path** and expands the requested physical
+P/B/D class into sky-distinct representatives. Exact retained proper rotations may
+merge members with conserving multiplicity; improper mirrors remain separate.
+The member selector keeps the profile, crystal and u-Sphere together. The reference
+manifold follows the captured axis-law recommendation automatically; it does not
+replace the actual axis density. BandSum sums the representatives' physical brightness
+with multiplicities, displays it on a relative-log scale, and is not the D65 render,
+a display exposure or a convergence certificate. Pinned, truncated, refused and
+partial answers retain their qualifications; rank-zero answers retain total power.
 
-Wide and Compact show the same result and cursor. Closing the window, changing tabs,
-or moving its camera is not a discovery run. Replacing a document/path invalidates
-older query intents; cancellation and revision fences prevent stale adoption.
+For a **Collapsed Arc**, the default profile is the whole-fiber average area ×
+transmission, with area and effective-transmission components. **Weighted density**
+uses the captured orientation law; Text Information retains the separate whole-fiber
+integral and dominant witness. **Inspect Fiber** enters **Family fiber (Q²)** at the
+selected base node; the domain selector also offers **Full SO(3) Fiber**. **Back to Arc**
+restores the saved branch/node. Independent sky picks instead discover full-dimensional
+Fibers; empty-result explanations and contribution shares describe finite discovered
+support, not guaranteed completeness or whole-sky extinction.
+
+The header shows **Stop** while work is busy and **Retry** otherwise. Closing the
+window, adjusting dividers/layers or moving its camera is not a discovery run.
+Replacing a document/path invalidates older query intents; cancellation and revision
+fences prevent stale adoption. Stop may wait for a finite operation to drain, but
+cannot turn its obsolete answer into a new success.
 
 ## Command line and integration
 
