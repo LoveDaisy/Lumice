@@ -187,7 +187,7 @@ struct Eval2DJet2 {
   double j_val = 0.0;
   double grad_j[2]{};
   double grad_norm = 0.0;
-  // Snell-desingularized J_reg = w * J (w = entry_disc * exit_disc for slot_count >= 2, else 1)
+  // Snell-desingularized J_reg = w * J; DefiningWeight owns canceled-slab and grazing factors.
   // and its exact gradient grad J_reg = w * grad J + J * grad w.
   double j_reg = 0.0;
   double grad_j_reg[2]{};
@@ -226,14 +226,14 @@ struct HalfBranch2D {
   std::vector<CurveEvent> events;
   bool closed = false;
   bool budget_truncated = false;
-  bool newton_stalled = false;
+  bool corrector_stalled = false;
   bool stop_requested = false;
   int unresolved_singularities = 0;
 };
 
 struct RegularStops2D {
-  bool front_newton = false;
-  bool back_newton = false;
+  bool front_corrector = false;
+  bool back_corrector = false;
   bool other_budget = false;
 };
 RegularStops2D StopsForHalves(const HalfBranch2D& forward, const HalfBranch2D& backward);

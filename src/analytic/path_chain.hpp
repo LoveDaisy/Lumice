@@ -139,7 +139,9 @@ inline bool GateStops(ChainDomain* domain, bool condition_failed, ChainFailure f
 // margins and the first failure. Either may be null. Gates look at the value part only, so a Jet
 // or Jet2 evaluation takes the branch the double one takes. `refractive_index` and
 // `incident_direction` are scalar-typed so the field layer can seed the index and the incident
-// direction as dual variables (Jet2<4>'s fourth and first three slots).
+// direction as dual variables (Jet2<4>'s fourth and first three slots). The optional exact_slab_fold
+// is M with M^T n_exit = -n_entry, certified by the caller at the float64 normal floor;
+// it cancels inverse refractions algebraically, not approximately for a small wedge.
 template <class S, ChainEvaluation kMode = ChainEvaluation::kFirstFailure>
 bool TracePathChain(const FaceNormalTable& table, const int* slots, int slot_count, S refractive_index,
                     const S incident_direction[3], const S pose[9], S outgoing[3], PathOutputs* detail,

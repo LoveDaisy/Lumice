@@ -1041,7 +1041,6 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
     const double eff_min_step = near_cliff ? std::min(params.min_step, 1e-9) : params.min_step;
 
     bool accepted = false;
-    bool regularity_lost = false;
     ProjectResult pr;
     double tau_next[2]{};
     double adv = 0.0;
@@ -1059,7 +1058,6 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
         return out;
       }
       const double q_pred[2] = { q_curr[0] + h * tau_curr[0], q_curr[1] + h * tau_curr[1] };
-      regularity_lost = false;
       pr = ProjectOntoCaustic(ctx, q_pred, std::max(2.0 * h, 1e-4));
       if (pr.outcome == ProjectOutcome::kConverged) {
         if (pr.eval.grad_reg_norm < params.grad_tol) {
@@ -1089,7 +1087,6 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
             accepted = true;
             break;
           }
-          regularity_lost = true;
           pr.outcome = ProjectOutcome::kDiverged;
         }
       }
@@ -1133,7 +1130,7 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
         return out;
       }
 
-      if (pr.outcome == ProjectOutcome::kSingularity || (regularity_lost && turn_dot <= -cos_max_turn)) {
+      if (pr.outcome == ProjectOutcome::kSingularity) {
         out.unresolved_singularities++;
         finish_boundary(false, q_curr, e_curr, CurveEventKind::kLocusSingularity, -1);
         return out;
@@ -1180,14 +1177,9 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
       } else if (e_probe.grad_reg_norm < params.grad_tol) {
         out.unresolved_singularities++;
         finish_boundary(false, q_curr, e_curr, CurveEventKind::kLocusSingularity, -1);
-      } else if (regularity_lost) {
-        // A corrector that cannot preserve a regular tangent at the minimum step
-        // leaves an unresolved locus stop, not an exhausted iteration budget.
-        out.unresolved_singularities++;
-        finish_boundary(false, q_curr, e_curr, CurveEventKind::kLocusSingularity, -1);
       } else {
         out.budget_truncated = true;
-        out.newton_stalled = true;
+        out.corrector_stalled = true;
       }
       return out;
     }
@@ -1801,9 +1793,9 @@ void ResolveEndSingularity(PoseCurve* curve, bool front) {
 }  // namespace
 
 RegularStops2D StopsForHalves(const HalfBranch2D& forward, const HalfBranch2D& backward) {
-  return { backward.newton_stalled, forward.newton_stalled,
-           (forward.budget_truncated && !forward.newton_stalled) ||
-               (backward.budget_truncated && !backward.newton_stalled) };
+  return { backward.corrector_stalled, forward.corrector_stalled,
+           (forward.budget_truncated && !forward.corrector_stalled) ||
+               (backward.budget_truncated && !backward.corrector_stalled) };
 }
 
 void PairCausticJunctions(const Context2D& ctx, CausticTraceResult* result, Corridor* corridor,
@@ -1812,7 +1804,7 @@ void PairCausticJunctions(const Context2D& ctx, CausticTraceResult* result, Corr
     if (curve->nodes.size() < 2 || CheckStop(stop))
       return;
     for (bool front : { false, true }) {
-      bool& pending = front ? ends.front_newton : ends.back_newton;
+      bool& pending = front ? ends.front_corrector : ends.back_corrector;
       if (!pending)
         continue;
       JunctionArm arm{};
@@ -1827,7 +1819,7 @@ void PairCausticJunctions(const Context2D& ctx, CausticTraceResult* result, Corr
       ++curve->coverage.unresolved_singularities;
       ++result->coverage.unresolved_singularities;
     }
-    curve->coverage.budget_truncated = ends.other_budget || ends.front_newton || ends.back_newton;
+    curve->coverage.budget_truncated = ends.other_budget || ends.front_corrector || ends.back_corrector;
     std::stable_sort(curve->events.begin(), curve->events.end(),
                      [](const CurveEvent& a, const CurveEvent& b) { return a.arclength < b.arclength; });
   };
@@ -1861,7 +1853,8 @@ void PairCausticJunctions(const Context2D& ctx, CausticTraceResult* result, Corr
         const double alignment = a.tangent[0] * b.tangent[0] + a.tangent[1] * b.tangent[1];
         if (Dist2D(a.q, b.q, ctx.manifold.axes[ctx.ax0], ctx.manifold.axes[ctx.ax1]) >
                 std::min(a.uncertainty, b.uncertainty) ||
-            std::fabs(alignment) < std::fabs(a.other_tangent[0] * b.tangent[0] + a.other_tangent[1] * b.tangent[1]) ||
+            std::fabs(alignment) <= std::fabs(a.other_tangent[0] * b.tangent[0] + a.other_tangent[1] * b.tangent[1]) ||
+            std::fabs(alignment) <= std::fabs(b.other_tangent[0] * a.tangent[0] + b.other_tangent[1] * a.tangent[1]) ||
             a.side * b.side * alignment >= 0.0)
           continue;
         auto& ca = result->curves[a.curve];
