@@ -1,0 +1,377 @@
+// Finite-distance single-scattering geometry. No allocation, STL types or backend state.
+// Include metal_stdlib before this header in MSL. All angles are radians, all lengths use
+// one common unit; input directions are unit vectors. Observer = 0, propagation L -> p -> 0.
+#ifndef LUMICE_DIVERGENT_SHARED_H_
+#define LUMICE_DIVERGENT_SHARED_H_
+
+#include "lm_shims.h"
+
+namespace lumice {
+namespace divergent {
+
+struct Vec3 {
+  float x, y, z;
+};
+struct Mat3 {
+  float m[9];  // Row-major, body -> world.
+};
+struct Lamp {
+  Vec3 center;  // D * e_L, D > radius >= 0. Uniform-volume ball, fixed total intensity.
+  float radius;
+};
+struct Beam {
+  int enabled;
+  float half_angle;
+  float tilt;     // From downward vertical.
+  float azimuth;  // 0 towards observer, +pi/2 towards observer's right, facing lamp.
+};
+struct Medium {
+  float range;  // Observer-centered radius; <= 0 means unbounded.
+  int has_z_min;
+  float z_min;
+  int has_z_max;
+  float z_max;
+  float extinction;  // >= 0, inverse length.
+};
+struct Event {
+  Vec3 u, v;  // Unit body-frame incident and outgoing propagation directions.
+  float weight;
+};
+struct Placement {
+  Vec3 sky;
+  Vec3 incident;
+  Mat3 pose;
+  float a, b;
+  float light_distance;
+  float weight;  // Integrated sky flux, NOT radiance per steradian.
+};
+
+enum class Status { kOk, kEmpty, kDegenerate, kInvalid };
+enum class Sampler { kToroid, kPose, kUnsupported };
+struct OrientationSupport {
+  float zenith_width, roll_width;  // Radians; zero = exact atom.
+  int azimuth_is_atom;             // Pose closure requires an absolutely continuous azimuth law.
+};
+struct PoseRoots {
+  Status status;
+  int count;
+  Placement roots[2];
+  float azimuth[2];  // Actual azimuth = proposal azimuth + closure rotation; not wrapped.
+};
+
+LM_FN Vec3 Add(Vec3 a, Vec3 b) {
+  return { a.x + b.x, a.y + b.y, a.z + b.z };
+}
+LM_FN Vec3 Scale(Vec3 a, float s) {
+  return { a.x * s, a.y * s, a.z * s };
+}
+LM_FN float Dot(Vec3 a, Vec3 b) {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+LM_FN Vec3 Cross(Vec3 a, Vec3 b) {
+  return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+}
+LM_FN float Norm(Vec3 a) {
+  const float scale = LM_FMAX(LM_FABS(a.x), LM_FMAX(LM_FABS(a.y), LM_FABS(a.z)));
+  if (!(scale > 0.0f)) {
+    return 0.0f;
+  }
+  a = Scale(a, 1.0f / scale);
+  return scale * LM_SQRT(Dot(a, a));
+}
+LM_FN Vec3 Unit(Vec3 a) {
+  return Scale(a, 1.0f / Norm(a));
+}
+LM_FN Vec3 Apply(Mat3 r, Vec3 v) {
+  return { r.m[0] * v.x + r.m[1] * v.y + r.m[2] * v.z, r.m[3] * v.x + r.m[4] * v.y + r.m[5] * v.z,
+           r.m[6] * v.x + r.m[7] * v.y + r.m[8] * v.z };
+}
+LM_FN Vec3 RotateZ(Vec3 v, float c, float s) {
+  return { c * v.x - s * v.y, s * v.x + c * v.y, v.z };
+}
+LM_FN Mat3 RotatePoseZ(Mat3 r, float c, float s) {
+  Mat3 out;
+  for (int i = 0; i < 3; ++i) {
+    out.m[i] = c * r.m[i] - s * r.m[i + 3];
+    out.m[i + 3] = s * r.m[i] + c * r.m[i + 3];
+    out.m[i + 6] = r.m[i + 6];
+  }
+  return out;
+}
+
+// Stable even when dot(u,v) rounds to +/-1; collinear events have no unique pose.
+LM_FN float Deflection(Event event) {
+  return LM_ATAN2(Norm(Cross(event.u, event.v)), Dot(event.u, event.v));
+}
+LM_FN bool ReconstructPose(Vec3 u, Vec3 v, Vec3 s, Vec3 t, LM_THREAD Mat3& out) {
+  Vec3 nb = Cross(u, v);
+  Vec3 nw = Cross(s, t);
+  const float sb = Norm(nb);
+  const float sw = Norm(nw);
+  if (!(sb > 0.0f && sw > 0.0f)) {
+    return false;
+  }
+  nb = Scale(nb, 1.0f / sb);
+  nw = Scale(nw, 1.0f / sw);
+  const Vec3 cb = Cross(u, nb);
+  const Vec3 cw = Cross(s, nw);
+  const float body[9] = { u.x, u.y, u.z, nb.x, nb.y, nb.z, cb.x, cb.y, cb.z };
+  const float world[9] = { s.x, s.y, s.z, nw.x, nw.y, nw.z, cw.x, cw.y, cw.z };
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      out.m[3 * i + j] = world[i] * body[j] + world[3 + i] * body[3 + j] + world[6 + i] * body[6 + j];
+    }
+  }
+  return true;
+}
+
+// Deterministic transverse frame, including either pole. No horizontal-distance division.
+LM_FN Vec3 Transverse(Vec3 axis) {
+  const Vec3 reference = LM_FABS(axis.z) < 0.75f ? Vec3{ 0.0f, 0.0f, 1.0f } : Vec3{ 1.0f, 0.0f, 0.0f };
+  return Unit(Cross(reference, axis));
+}
+LM_FN Vec3 BeamAxis(Lamp lamp, Beam beam) {
+  const float horizontal = Norm({ lamp.center.x, lamp.center.y, 0.0f });
+  const float cx = horizontal > 0.0f ? lamp.center.x / horizontal : 1.0f;
+  const float sx = horizontal > 0.0f ? lamp.center.y / horizontal : 0.0f;
+  const float st = LM_SIN(beam.tilt);
+  return RotateZ({ -st * LM_COS(beam.azimuth), st * LM_SIN(beam.azimuth), -LM_COS(beam.tilt) }, cx, sx);
+}
+LM_FN float SpatialWeight(Lamp lamp, Beam beam, Medium medium, Vec3 sky, Vec3 incident, float a, float b) {
+  if (!(a > 0.0f && b > 0.0f)) {
+    return 0.0f;
+  }
+  const float z = b * sky.z;
+  if ((medium.range > 0.0f && b > medium.range) || (medium.has_z_min && z < medium.z_min) ||
+      (medium.has_z_max && z > medium.z_max)) {
+    return 0.0f;
+  }
+  if (beam.enabled && Dot(incident, BeamAxis(lamp, beam)) < LM_COS(beam.half_angle)) {
+    return 0.0f;
+  }
+  return LM_EXP(-medium.extinction * (a + b));
+}
+
+// alpha in (0,delta), phi about the eye-lamp axis. Construct s without subtracting two
+// nearly equal positions at the lamp: s = -cos(delta-alpha)e + sin(delta-alpha)q.
+LM_FN Status ToroidGeometry(Vec3 light_point, Event event, float alpha, float phi, LM_THREAD Placement& out) {
+  out = {};
+  const float distance = Norm(light_point);
+  const float sd = Norm(Cross(event.u, event.v));
+  const float delta = Deflection(event);
+  if (!(distance > 0.0f && sd > 0.0f && delta < LM_PI_F)) {
+    return Status::kDegenerate;
+  }
+  if (!(alpha > 0.0f && alpha < delta)) {
+    return Status::kEmpty;
+  }
+  const Vec3 axis = Scale(light_point, 1.0f / distance);
+  const Vec3 q0 = Transverse(axis);
+  const Vec3 q = Add(Scale(q0, LM_COS(phi)), Scale(Cross(axis, q0), LM_SIN(phi)));
+  out.sky = Add(Scale(axis, LM_COS(alpha)), Scale(q, LM_SIN(alpha)));
+  out.incident = Add(Scale(axis, -LM_COS(delta - alpha)), Scale(q, LM_SIN(delta - alpha)));
+  out.light_distance = distance;
+  out.a = distance * (LM_SIN(alpha) / sd);
+  out.b = distance * (LM_SIN(delta - alpha) / sd);
+  return ReconstructPose(event.u, event.v, out.incident, Scale(out.sky, -1.0f), out.pose) ? Status::kOk :
+                                                                                            Status::kDegenerate;
+}
+
+// rho is supplied by the caller, evaluated at geometry.pose, relative to normalized Haar
+// measure (rho=1 for isotropic orientations). Keep geometry and density evaluation separate
+// so neither an STL callback nor a duplicate device orientation law is needed.
+LM_FN float ToroidWeight(Lamp lamp, Beam beam, Medium medium, Event event, Placement geometry, float haar_density,
+                         float alpha_span) {
+  const float sd = Norm(Cross(event.u, event.v));
+  const float distance = geometry.light_distance;
+  if (!(sd > 0.0f && distance > 0.0f && alpha_span > 0.0f)) {
+    return 0.0f;
+  }
+  return (alpha_span / sd) / distance * event.weight * haar_density *
+         SpatialWeight(lamp, beam, medium, geometry.sky, geometry.incident, geometry.a, geometry.b);
+}
+LM_FN Status SampleToroid(Lamp lamp, Beam beam, Medium medium, Vec3 light_point, Event event, float xi_alpha,
+                          float xi_phi, float haar_density, LM_THREAD Placement& out) {
+  const float delta = Deflection(event);
+  const Status status = ToroidGeometry(light_point, event, delta * xi_alpha, 2.0f * LM_PI_F * xi_phi, out);
+  if (status == Status::kOk) {
+    out.weight = ToroidWeight(lamp, beam, medium, event, out, haar_density, delta);
+  }
+  return status;
+}
+
+// Uniform ball for Toroid and independent lamp averaging in a reference integrator.
+// Inputs are open-unit variates. exp(log(x)/3) is portable without adding another shim.
+LM_FN Vec3 SampleLamp(Lamp lamp, float xi_radius, float xi_z, float xi_phi) {
+  const float radius = lamp.radius * LM_EXP(LM_LOG(xi_radius) / 3.0f);
+  const float z = 2.0f * xi_z - 1.0f;
+  const float h = LM_SQRT(LM_FMAX(0.0f, (1.0f - z) * (1.0f + z)));
+  const float phi = 2.0f * LM_PI_F * xi_phi;
+  return Add(lamp.center, Scale({ h * LM_COS(phi), h * LM_SIN(phi), z }, radius));
+}
+
+// Solve a Rz(phi)s0 + b Rz(phi)t0 = -light_point. Normalize lengths by D.
+// Eliminating a,b gives A*cos(phi)+B*sin(phi)=-C. Intersect that line with the
+// unit circle: the remaining coordinate solves y*y = 1-C*C/(A*A+B*B).
+// This quadratic form avoids division by s_z or t_z (both can be tiny).
+// Tangencies and coplanar continua are explicitly degenerate, never broadened.
+// A finite-lamp importance factor >0 replaces 2/|J|, with units 1/length.
+LM_FN PoseRoots ClosePose(Vec3 light_point, Event event, Mat3 pose, float proposal_azimuth, float importance_factor) {
+  PoseRoots out = {};
+  out.status = Status::kEmpty;
+  const float distance = Norm(light_point);
+  if (!(distance > 0.0f)) {
+    out.status = Status::kInvalid;
+    return out;
+  }
+  const Vec3 d = Scale(light_point, -1.0f / distance);
+  const Vec3 s = Apply(pose, event.u);
+  const Vec3 t = Apply(pose, event.v);
+  const float sd = Norm(Cross(s, t));
+  if (!(sd > 0.0f)) {
+    out.status = Status::kDegenerate;
+    return out;
+  }
+  const Vec3 n = Scale(Cross(s, t), 1.0f / sd);
+  const float aa = n.x * d.x + n.y * d.y;
+  const float bb = n.x * d.y - n.y * d.x;
+  const float amplitude = Norm({ aa, bb, 0.0f });
+  if (!(amplitude > 0.0f)) {
+    out.status = Status::kDegenerate;
+    return out;
+  }
+  const float target = -n.z * d.z / amplitude;
+  const float discriminant = (1.0f - LM_FABS(target)) * (1.0f + LM_FABS(target));
+  if (!(discriminant > 0.0f)) {
+    out.status = discriminant == 0.0f ? Status::kDegenerate : Status::kEmpty;
+    return out;
+  }
+  const float ca = aa / amplitude;
+  const float sa = bb / amplitude;
+  const float transverse = LM_SQRT(discriminant);
+  for (int k = 0; k < 2; ++k) {
+    const float side = k == 0 ? transverse : -transverse;
+    const float c = ca * target - sa * side;
+    const float sn = sa * target + ca * side;
+    const Vec3 rs = RotateZ(s, c, sn);
+    const Vec3 rt = RotateZ(t, c, sn);
+    const Vec3 rn = RotateZ(n, c, sn);
+    const float a = Dot(Cross(d, rt), rn) / sd;
+    const float b = Dot(Cross(rs, d), rn) / sd;
+    if (!(a > 0.0f && b > 0.0f)) {
+      continue;
+    }
+    Placement p = {};
+    p.sky = Scale(rt, -1.0f);
+    p.incident = rs;
+    p.pose = RotatePoseZ(pose, c, sn);
+    p.a = a * distance;
+    p.b = b * distance;
+    p.light_distance = distance;
+    p.weight = event.weight *
+               (importance_factor > 0.0f ? importance_factor : (2.0f / distance) / (sd * amplitude * transverse));
+    out.azimuth[out.count] = proposal_azimuth + LM_ATAN2(sn, c);
+    out.roots[out.count++] = p;
+  }
+  if (out.count > 0) {
+    out.status = Status::kOk;
+  }
+  return out;
+}
+
+// Finish each returned root with its OWN density per radian at roots.azimuth[i].
+// Zenith/roll were drawn from their exact target law; no evaluation of a singular
+// Haar density is involved when either is frozen. Never evaluate rho at proposal azimuth.
+LM_FN float PoseWeight(Lamp lamp, Beam beam, Medium medium, Placement root, float azimuth_density) {
+  return root.weight * (2.0f * LM_PI_F * azimuth_density) *
+         SpatialWeight(lamp, beam, medium, root.sky, root.incident, root.a, root.b);
+}
+
+struct LampChord {
+  Status status;
+  Vec3 light_point;
+  float factor;  // Replaces 2/|J|, includes normalized uniform-volume ball density.
+};
+
+// Horizontal disk density proportional to chord length: cz=xi^(1/3).
+// Conditional height density is proportional to 1/|J|, integrated by an arcsine.
+LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk, float xi_phi, float xi_height) {
+  LampChord out = {};
+  out.status = Status::kEmpty;
+  if (!(lamp.radius > 0.0f && Norm(lamp.center) > lamp.radius)) {
+    out.status = Status::kInvalid;
+    return out;
+  }
+  const Vec3 n = Cross(Apply(pose, event.u), Apply(pose, event.v));
+  const float sin_delta = Norm(n);
+  if (!(sin_delta > 0.0f)) {
+    out.status = Status::kDegenerate;
+    return out;
+  }
+  const float nz = LM_FABS(n.z) / sin_delta;
+  const float nh = Norm({ n.x, n.y, 0.0f }) / sin_delta;
+  const float cz = LM_EXP(LM_LOG(xi_disk) / 3.0f);
+  const float rr = lamp.radius * LM_SQRT(LM_FMAX(0.0f, (1.0f - cz) * (1.0f + cz)));
+  const float phi = 2.0f * LM_PI_F * xi_phi;
+  out.light_point = Add(lamp.center, { rr * LM_COS(phi), rr * LM_SIN(phi), 0.0f });
+  const float c = lamp.radius * cz;
+  const float denom = Norm({ out.light_point.x, out.light_point.y, 0.0f }) * nh;
+  if (!(c > 0.0f && denom > 0.0f)) {
+    out.status = Status::kDegenerate;
+    return out;
+  }
+  if (nz == 0.0f) {
+    out.light_point.z += c * (2.0f * xi_height - 1.0f);
+    out.factor = 2.0f / (sin_delta * denom);
+    out.status = Status::kOk;
+    return out;
+  }
+  const float slope = nz / denom;
+  const float lo_raw = (lamp.center.z - c) * slope;
+  const float hi_raw = (lamp.center.z + c) * slope;
+  const float lo = LM_CLAMP(lo_raw, -1.0f, 1.0f);
+  const float hi = LM_CLAMP(hi_raw, -1.0f, 1.0f);
+  const bool whole = lo_raw > -1.0f && hi_raw < 1.0f;
+  const float dx = whole ? 2.0f * c * slope : hi - lo;
+  if (!(dx > 0.0f)) {
+    return out;
+  }
+  const float cl = LM_SQRT(LM_FMAX(0.0f, (1.0f - lo) * (1.0f + lo)));
+  const float ch = LM_SQRT(LM_FMAX(0.0f, (1.0f - hi) * (1.0f + hi)));
+  const float cs = cl + ch;
+  const float angle = cs > 0.0f ? LM_ATAN2(dx * (cl + lo * (hi + lo) / cs), cl * ch + lo * hi) : LM_PI_F;
+  const float ratio = angle / dx;
+  // Avoid dividing a tiny sine by nz or subtracting two nearly equal arcsines.
+  const float step = xi_height * angle;
+  const float sinc = step != 0.0f ? LM_SIN(step) / step : 1.0f;
+  const float height_span = whole ? 2.0f * c : dx / slope;
+  const float low_height = whole ? lamp.center.z - c : lo / slope;
+  out.light_point.z = low_height * LM_COS(step) + cl * xi_height * height_span * ratio * sinc;
+  out.factor = (height_span / c) * ratio / (sin_delta * denom);
+  out.status = Status::kOk;
+  return out;
+}
+
+// Policy, not a change to the target law. Narrow = <=15 degrees on either axis.
+// A singular density cannot be routed to a full-dimensional sampler as a fallback.
+// Near-overhead pose closure is ill-conditioned: refuse singular laws, otherwise use Toroid.
+LM_FN Sampler SelectSampler(Lamp lamp, OrientationSupport support) {
+  const bool singular = support.zenith_width == 0.0f || support.roll_width == 0.0f || support.azimuth_is_atom;
+  const float distance = Norm(lamp.center);
+  if (!(distance > lamp.radius && lamp.radius >= 0.0f && support.zenith_width >= 0.0f && support.roll_width >= 0.0f)) {
+    return Sampler::kUnsupported;
+  }
+  const float horizontal = Norm({ lamp.center.x, lamp.center.y, 0.0f });
+  if (horizontal / distance < 0.00174533f) {  // 0.1 degree from either pole.
+    return singular ? Sampler::kUnsupported : Sampler::kToroid;
+  }
+  if (support.azimuth_is_atom) {
+    return Sampler::kUnsupported;
+  }
+  return support.zenith_width <= LM_PI_F / 12.0f || support.roll_width <= LM_PI_F / 12.0f ? Sampler::kPose :
+                                                                                            Sampler::kToroid;
+}
+
+}  // namespace divergent
+}  // namespace lumice
+#endif  // LUMICE_DIVERGENT_SHARED_H_

@@ -253,6 +253,7 @@ set(LUMICE_LAYER_sim_FILES
   core/metal_filter_match_src.hpp
   core/metal_filter_match_src.mm
   core/scatter_accum.hpp
+  core/shared/divergent_shared.h
   core/shared/filter_shared.h
   core/simulator.cpp
   core/simulator.hpp

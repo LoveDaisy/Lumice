@@ -299,6 +299,7 @@ add_executable(unit_correctness_test
   # links the analytic kernels.
   "${PROJ_TEST_DIR}/unit-correctness/analytic/test_li_parity.cpp"
 )
+include("${PROJ_TEST_DIR}/unit-correctness/CMakeLists.txt")
 target_include_directories(unit_correctness_test
   PRIVATE ${PROJ_TEST_DIR})
 target_compile_definitions(unit_correctness_test PRIVATE
