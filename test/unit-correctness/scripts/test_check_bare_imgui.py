@@ -131,6 +131,39 @@ def test_diagnostics_only_main(name):
     assert gate.inspect(VIEW, source, "strict")
 
 
+EXPANDED = ["SliderFloat", "DragFloat", "InputFloat", "InputInt", "Combo",
+            "ColorEdit3", "ColorEdit4", "BeginPopupModal"]
+
+
+@pytest.mark.parametrize("name", EXPANDED)
+def test_expanded_families_have_legacy_ratchet_and_component_owner(name):
+    source = f'ImGui::{name}(\n  "caption",\n  &value\n);\nNeighbor();'
+    assert gate.inspect(LEGACY, source, "legacy", {3})
+    assert not gate.inspect(LEGACY, source, "legacy", {5})
+    assert not gate.inspect(COMPONENT, source, "component")
+    assert not gate.inspect(LEGACY, f'// ImGui::{name}(x)\n"ImGui::{name}(x)";', "legacy")
+
+
+@pytest.mark.parametrize("name", EXPANDED)
+@pytest.mark.parametrize("mode", ["staged", "range"])
+def test_expanded_legacy_diff_checks_only_touched_calls(repo, name, mode):
+    repo.reg()
+    repo.write(LEGACY, f'ImGui::{name}(\n  "old",\n  &old_value\n);\nCaption();\n')
+    base = repo.commit()
+    repo.write(LEGACY, f'ImGui::{name}(\n  "old",\n  &new_value\n);\nCaption();\n')
+    if mode == "staged":
+        repo.git("add", ".")
+        assert f"ImGui::{name} [legacy]" in repo.run(1)
+    else:
+        assert f"ImGui::{name} [legacy]" in repo.run(1, "--range", f"{base}..{repo.commit()}")
+    repo.write(LEGACY, f'ImGui::{name}(\n  "old",\n  &old_value\n);\nChangedCaption();\n')
+    if mode == "staged":
+        repo.git("add", ".")
+        repo.run()
+    else:
+        repo.run(0, "--range", f"{base}..{repo.commit()}")
+
+
 class Repo:
     def __init__(self, root):
         self.root = root

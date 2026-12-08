@@ -1,5 +1,9 @@
 {
   "components": [
+    "src/gui/components/card_list.cpp",
+    "src/gui/components/card_list.hpp",
+    "src/gui/components/window_shell.cpp",
+    "src/gui/components/window_shell.hpp",
     "src/gui/components/controls.cpp",
     "src/gui/components/controls.hpp",
     "src/gui/components/object_orbit.cpp",

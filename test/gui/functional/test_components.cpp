@@ -3,7 +3,13 @@
 #include <cstring>
 #include <limits>
 
+#include "../../support/gui/gui_test_harness.hpp"
+#include "../../support/gui/presenter_harness.hpp"
+#include "../../support/gui/scene_builder.hpp"
+#include "gui/app.hpp"
+#include "gui/components/card_list.hpp"
 #include "gui/components/controls.hpp"
+#include "gui/components/window_shell.hpp"
 #include "gui/destructive_style.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/semantic_colors.hpp"
@@ -191,9 +197,447 @@ void Start(ImGuiTestContext* ctx, int mode) {
   ctx->SetRef("Component probe");
 }
 
+struct KitProbe {
+  gui::GuiState input = lumice::test::SceneBuilder().Build();
+  int mode = 0;
+  comp::FieldLayout layout{};
+  int integer = 2, choice = 0, edits = 0;
+  bool boolean = false, invalid = false, open = true;
+  float scalar = 10000;
+  std::array<float, 3> color{ 0.2f, 0.3f, 0.4f };
+  char text[64] = "initial";
+  int submissions = 0, cancellations = 0, tabs = 0, actions = 0;
+  comp::CommandLayout commands{};
+  comp::Command::Role command_role = comp::Command::Role::kChoice;
+  float legacy_command_gap = 0;
+  comp::FloatingWindowState window;
+  comp::ModalDialogQueue dialogs;
+  std::optional<comp::ModalResult> result;
+  comp::CardListSpec cards;
+  comp::CardListState card_state;
+  std::optional<comp::CardReorder> reorder;
+  int toggles = 0, thumbnails = 0;
+};
+KitProbe kit;
+
+void DrawKit(ImGuiTestContext*) {
+  if (kit.mode == 4) {
+    comp::WindowSpec spec;
+    spec.default_size = ImVec2(460, 320);
+    spec.min_size = ImVec2(320, 180);
+    spec.height_follows_content = true;
+    spec.fixed_width = true;
+    comp::DrawFloatingWindow("kit-float", "Floating kit", &kit.open, spec, kit.window, [] {
+      ImGui::TextUnformatted("Header");
+      comp::DrawFlexPane("flex", kit.window.flex, 160, 40, 40, [] {
+        for (int row = 0; row < 20; ++row) {
+          ImGui::Text("Row %d", row);
+        }
+      });
+      ImGui::Button("Footer");
+    });
+    return;
+  }
+  ImGui::SetNextWindowPos(ImVec2(420, 100), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(620, 600), ImGuiCond_Always);
+  ImGui::Begin("Kit probe", nullptr, ImGuiWindowFlags_NoSavedSettings);
+  if (kit.mode == 0) {
+    if (auto edit =
+            comp::DrawIntField("integer", comp::BindField("sim.max_hits", kit.input), kit.integer, kit.layout)) {
+      kit.integer = *edit;
+      ++kit.edits;
+    }
+    if (auto edit =
+            comp::DrawBoolField("boolean", comp::BindField("sim.infinite", kit.input), kit.boolean, kit.layout)) {
+      kit.boolean = *edit;
+      ++kit.edits;
+    }
+    const comp::Choice choices[]{ { 0, gui::kEvModeNames[0] }, { 1, gui::kEvModeNames[1] } };
+    if (auto edit = comp::DrawChoiceField("choice", comp::BindField("renderer.ev_mode", kit.input), kit.choice,
+                                          { choices, 2 }, kit.layout)) {
+      kit.choice = *edit;
+      ++kit.edits;
+    }
+    if (auto edit =
+            comp::DrawColorField("color", comp::BindField("overlay_grid_color", kit.input), kit.color, kit.layout)) {
+      kit.color = *edit;
+      ++kit.edits;
+    }
+    if (auto edit = comp::DrawDomainScalar(
+            "domain", { "Mean", 0, 90, "%.2f", gui::SliderScale::kLinear, true, nullptr, "Indexed domain", kit.layout },
+            kit.scalar)) {
+      kit.scalar = *edit;
+      ++kit.edits;
+    }
+  } else if (kit.mode == 1) {
+    comp::ValidatedTextSpec spec;
+    spec.hint = "Name";
+    spec.error = kit.invalid ? "Name is invalid" : nullptr;
+    spec.action_width = 70;
+    spec.trailing_action = [] {
+      if (ImGui::Button("Action")) {
+        ++kit.actions;
+      }
+    };
+    const auto edit = comp::DrawValidatedText("validated", kit.text, sizeof(kit.text), spec);
+    kit.edits += edit.edited;
+    kit.submissions += edit.submitted;
+    kit.cancellations += edit.cancelled;
+    kit.tabs += edit.tabbed;
+    ImGui::InputText("Next", g.search, sizeof(g.search));
+  } else if (kit.mode == 2) {
+    comp::Command commands[]{ { "a", "A" }, { "b", "B" }, { "c", "C" }, { "d", "D" }, { "e", "E" }, { "f", "F" } };
+    for (auto& command : commands) {
+      command.role = kit.command_role;
+    }
+    if (comp::DrawCommands("grid", { commands, 6 }, kit.commands)) {
+      ++kit.actions;
+    }
+    // Independent legacy row: negative SameLine spacing means the current style gap, not -1 px.
+    ImGui::Dummy(ImVec2(90, ImGui::GetFrameHeight()));
+    const float right = ImGui::GetItemRectMax().x;
+    ImGui::SameLine(0, kit.command_role == comp::Command::Role::kChoice ? 0 : -1);
+    ImGui::Dummy(ImVec2(90, ImGui::GetFrameHeight()));
+    kit.legacy_command_gap = ImGui::GetItemRectMin().x - right;
+  } else if (kit.mode == 3) {
+    if (auto result = comp::DrawModalDialog("dialogs", kit.dialogs, [](const comp::ModalDialog&) {
+          ImGui::InputText("Modal text", kit.text, sizeof(kit.text));
+          if (ImGui::Button("Open child")) {
+            ImGui::OpenPopup("Child popup");
+          }
+          if (ImGui::BeginPopup("Child popup")) {
+            ImGui::TextUnformatted("Child owns the first Escape");
+            ImGui::EndPopup();
+          }
+          return ImGui::Button("Custom accept") ? std::optional<comp::ModalOutcome>(comp::ModalOutcome::kAccepted) :
+                                                  std::nullopt;
+        })) {
+      kit.result = result;
+    }
+  } else if (kit.mode == 5) {
+    const comp::Command action[]{ { "edit", "Edit" } };
+    const comp::Card cards[]{ { 1, "One", "First crystal", "Plate", kit.boolean, { action, 1 } },
+                              { (uint64_t{ 1 } << 40) + 1, "Two", "Second crystal", "Column", true, { action, 1 } } };
+    auto edit = comp::DrawCardList("cards", { cards, 2 }, kit.cards, kit.card_state);
+    if (edit.selected) {
+      kit.cards.selected = edit.selected;
+    }
+    if (edit.reorder) {
+      kit.reorder = edit.reorder;
+    }
+    if (edit.toggle) {
+      kit.boolean = edit.toggle->enabled;
+      ++kit.toggles;
+    }
+    if (edit.action) {
+      ++kit.actions;
+    }
+  }
+  ImGui::End();
+}
+
+void StartKit(ImGuiTestContext* ctx, int mode) {
+  ResetTestState();
+  kit = KitProbe{};
+  kit.mode = mode;
+  ctx->Yield(3);
+  ctx->SetRef("Kit probe");
+}
+
 }  // namespace
 
 void RegisterComponentTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "typed_fields_and_domain_borrow_values_in_both_label_layouts");
+    t->GuiFunc = DrawKit;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      StartKit(ctx, 0);
+      IM_CHECK_EQ(kit.scalar, 10000);
+      IM_CHECK_EQ(kit.edits, 0);
+      const ImGuiID scalar_id = ctx->ItemInfo("domain/**/##Mean###scalar_input").ID;
+      const auto trailing = ctx->ItemInfo("domain/**/##Mean###scalar_slider").RectFull;
+      ctx->ItemInputValue("integer/**/##Max hits###integer_input", 7);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.integer, 7);
+      ctx->ItemClick("boolean/###boolean");
+      ctx->Yield(2);
+      IM_CHECK(kit.boolean);
+      ctx->SetRef("Kit probe/choice");
+      ctx->ComboClick("###choice/Absolute");
+      ctx->SetRef("Kit probe");
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.choice, 1);
+      ctx->ItemInputValue("domain/**/##Mean###scalar_input", 12.5f);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.scalar, 12.5f);
+      kit.layout.label = comp::LabelPlacement::kLeading;
+      ctx->Yield(2);
+      IM_CHECK_EQ(ctx->ItemInfo("domain/**/##Mean###scalar_input").ID, scalar_id);
+      IM_CHECK_GT(ctx->ItemInfo("domain/**/##Mean###scalar_slider").RectFull.Min.x, trailing.Min.x);
+      ctx->ItemInputValue("domain/**/##Mean###scalar_input", 25.0f);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.scalar, 25);
+      // The colour widget's numeric channel is a real borrowed edit, not a picker-state mirror.
+      ctx->ItemInputValue("color/###color/##X", 0.6f);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.color[0], 0.6f);
+      kit.input.renderer.tone = LUMICE_TONE_PRINT;
+      ctx->Yield(2);
+      IM_CHECK(!comp::BindField("overlay_grid_color", kit.input).Enabled());
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "validated_text_enter_escape_tab_and_trailing_action");
+    t->GuiFunc = DrawKit;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      StartKit(ctx, 1);
+      ctx->ItemClick("validated/###text");
+      ctx->KeyCharsReplace("accepted");
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.submissions, 1);
+      IM_CHECK_STR_EQ(kit.text, "accepted");
+      kit.invalid = true;
+      ctx->ItemClick("validated/###text");
+      ctx->KeyCharsReplace("bad");
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.submissions, 1);
+      ctx->ItemClick("validated/###text");
+      ctx->KeyCharsReplace("temporary");
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.cancellations, 1);
+      IM_CHECK_STR_EQ(kit.text, "bad");
+      ctx->ItemClick("validated/###text");
+      ctx->KeyPress(ImGuiKey_Tab);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.tabs, 1);
+      ctx->ItemClick("validated/Action");
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.actions, 1);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "command_grid_wraps_by_columns_and_width");
+    t->GuiFunc = DrawKit;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      StartKit(ctx, 2);
+      kit.commands.columns = 3;
+      ctx->Yield(2);
+      const auto a = ctx->ItemInfo("grid/a/###command").RectFull;
+      const auto c = ctx->ItemInfo("grid/c/###command").RectFull;
+      const auto d = ctx->ItemInfo("grid/d/###command").RectFull;
+      IM_CHECK_EQ(a.Min.y, c.Min.y);
+      IM_CHECK_GT(d.Min.y, a.Min.y);
+      IM_CHECK_EQ(a.Min.x, d.Min.x);
+      ctx->ItemClick("grid/f/###command");
+      IM_CHECK_EQ(kit.actions, 1);
+      kit.commands.columns = 0;
+      kit.commands.slot_width = gui::UiPx(90);
+      kit.commands.wrap_width = 190;
+      ctx->Yield(2);
+      IM_CHECK_EQ(ctx->ItemInfo("grid/a/###command").RectFull.Min.y, ctx->ItemInfo("grid/b/###command").RectFull.Min.y);
+      IM_CHECK_GT(ctx->ItemInfo("grid/c/###command").RectFull.Min.y, ctx->ItemInfo("grid/b/###command").RectFull.Min.y);
+      // Wrapping is opt-in; default action/toggle spacing must match the original SameLine row.
+      kit.commands.wrap_width = 0;
+      kit.command_role = comp::Command::Role::kAction;
+      ctx->Yield(2);
+      const auto action_a = ctx->ItemInfo("grid/a/###command").RectFull;
+      const auto action_b = ctx->ItemInfo("grid/b/###command").RectFull;
+      IM_CHECK_EQ(action_a.Min.y, action_b.Min.y);
+      IM_CHECK_EQ(action_b.Min.x - action_a.Max.x, kit.legacy_command_gap);
+      kit.command_role = comp::Command::Role::kToggle;
+      ctx->Yield(2);
+      const auto toggle_a = ctx->ItemInfo("grid/a/###command").RectFull;
+      const auto toggle_b = ctx->ItemInfo("grid/b/###command").RectFull;
+      IM_CHECK_EQ(toggle_a.Min.y, toggle_b.Min.y);
+      IM_CHECK_EQ(toggle_b.Min.x - toggle_a.Max.x, kit.legacy_command_gap);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "floating_shell_has_explicit_flex_and_height_follow_state");
+    t->GuiFunc = DrawKit;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      StartKit(ctx, 4);
+      ctx->SetRef("Floating kit###kit-float");
+      IM_CHECK_GT(kit.window.flex.fixed_height, 0);
+      IM_CHECK_GT(kit.window.flex.pane_height, 0);
+      auto* window = ImGui::FindWindowByName("Floating kit###kit-float");
+      IM_CHECK(window != nullptr);
+      IM_CHECK(window->Flags & ImGuiWindowFlags_NoDocking);
+      IM_CHECK(kit.window.height.follows_content);
+      const float original_pane = kit.window.flex.pane_height;
+      ctx->WindowResize(window->ID, ImVec2(window->Size.x, window->Size.y + gui::UiPx(80)));
+      ctx->Yield(2);
+      IM_CHECK(!kit.window.height.follows_content);
+      IM_CHECK_GT(kit.window.flex.pane_height, original_pane);
+      ctx->ItemClick("Footer");
+      lumice::test::TempDir first, second;
+      IM_CHECK(first.Path() != second.Path());
+      IM_CHECK(std::filesystem::exists(first.Path()));
+      {
+        lumice::test::ScopedFrameContext frame;
+        frame.Frame([] {
+          ImGui::Begin("Isolated fixture");
+          ImGui::OpenPopup("Fixture modal");
+          {
+            lumice::test::ScopedTestModal modal("Fixture modal");
+            if (modal) {
+              ImGui::TextUnformatted("Body");
+            }
+          }
+          ImGui::End();
+        });
+      }
+      // This deterministic source drives the REAL reconciler, with an intentionally stale epoch.
+      lumice::test::FakeEngineSession source;
+      gui::PreviewSnapshot snap;
+      snap.valid = true;
+      snap.epoch = 1;
+      snap.lifecycle = LUMICE_LIFECYCLE_COMPLETED;
+      source.PublishAt(1, snap);
+      snap.epoch = 2;
+      source.PublishAt(3, snap);
+      gui::GuiState::SimState state = gui::GuiState::SimState::kIdle;
+      lumice::test::DriveMilliseconds(source, 2, [&](const auto& engine) {
+        state = gui::ReconcileSimState(gui::RunIntent::kRunning, 2, engine.Snapshot(), false);
+      });
+      IM_CHECK_EQ(state, gui::GuiState::SimState::kSimulating);
+      source.Advance(1);
+      IM_CHECK_EQ(gui::ReconcileSimState(gui::RunIntent::kRunning, 2, source.Snapshot(), false),
+                  gui::GuiState::SimState::kDone);
+      IM_CHECK_EQ(source.Deliveries(), 2u);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "modal_queue_routes_escape_and_typed_acceptance");
+    t->GuiFunc = DrawKit;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      StartKit(ctx, 3);
+      kit.dialogs.Push({ 1, comp::ModalKind::kConfirmation, "Confirm", "Proceed?" });
+      kit.dialogs.Push({ 1, comp::ModalKind::kConfirmation, "Duplicate", "Not queued" });
+      kit.dialogs.Push({ 2, comp::ModalKind::kNotice, "Notice", "Done" });
+      ctx->Yield(4);
+      IM_CHECK_EQ(kit.dialogs.Size(), 2u);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(3);
+      IM_CHECK(kit.result.has_value());
+      IM_CHECK_EQ(kit.result->id, 1u);
+      IM_CHECK_EQ(kit.result->outcome, comp::ModalOutcome::kCancelled);
+      auto* notice = ImGui::FindWindowByName("Notice###dialogs/2");
+      IM_CHECK(notice != nullptr);
+      ctx->SetRef(notice);
+      ctx->ItemClick("actions/accept/###command");
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.result->id, 2u);
+      IM_CHECK_EQ(kit.result->outcome, comp::ModalOutcome::kAccepted);
+      kit.dialogs.Push({ 3, comp::ModalKind::kCustom, "Custom", "Custom body" });
+      ctx->Yield(3);
+      auto* custom = ImGui::FindWindowByName("Custom###dialogs/3");
+      IM_CHECK(custom != nullptr);
+      ctx->SetRef(custom);
+      ctx->ItemClick("Custom accept");
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.result->id, 3u);
+      IM_CHECK_EQ(kit.dialogs.Size(), 0u);
+      kit.result.reset();
+      kit.dialogs.Push({ 5, comp::ModalKind::kCustom, "Nested", "Nested popup cancellation" });
+      ctx->Yield(3);
+      auto* nested = ImGui::FindWindowByName("Nested###dialogs/5");
+      IM_CHECK(nested != nullptr);
+      ctx->SetRef(nested);
+      ctx->ItemClick("Open child");
+      ctx->Yield(2);
+      IM_CHECK_EQ(ImGui::GetCurrentContext()->OpenPopupStack.Size, 2);
+      IM_CHECK_EQ(ImGui::GetActiveID(), 0u);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.dialogs.Size(), 1u);
+      IM_CHECK(!kit.result.has_value());
+      IM_CHECK_EQ(ImGui::GetCurrentContext()->OpenPopupStack.Size, 1);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.dialogs.Size(), 0u);
+      IM_CHECK(kit.result.has_value());
+      IM_CHECK_EQ(kit.result->id, 5u);
+      IM_CHECK_EQ(kit.result->outcome, comp::ModalOutcome::kCancelled);
+      kit.result.reset();
+      kit.dialogs.Push({ 6, comp::ModalKind::kCustom, "Editor", "Text editor cancellation" });
+      ctx->Yield(3);
+      auto* editor = ImGui::FindWindowByName("Editor###dialogs/6");
+      IM_CHECK(editor != nullptr);
+      ctx->SetRef(editor);
+      ctx->ItemClick("Modal text");
+      ctx->KeyCharsReplace("temporary");
+      ctx->Yield(2);
+      IM_CHECK_NE(ImGui::GetActiveID(), 0u);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.dialogs.Size(), 1u);
+      IM_CHECK(!kit.result.has_value());
+      IM_CHECK_STR_EQ(kit.text, "initial");
+      IM_CHECK_EQ(ImGui::GetActiveID(), 0u);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.dialogs.Size(), 0u);
+      IM_CHECK(kit.result.has_value());
+      IM_CHECK_EQ(kit.result->id, 6u);
+      IM_CHECK_EQ(kit.result->outcome, comp::ModalOutcome::kCancelled);
+      kit.dialogs.Push({ 4, comp::ModalKind::kNotice, "Withdrawn", "No longer needed" });
+      ctx->Yield(3);
+      kit.dialogs.Clear();
+      ctx->Yield(3);
+      IM_CHECK_EQ(ImGui::GetCurrentContext()->OpenPopupStack.Size, 0);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "cards_use_full_stable_ids_reorder_events_and_view_local_pulses");
+    t->GuiFunc = DrawKit;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      StartKit(ctx, 5);
+      kit.cards.thumbnail_width = 32;
+      kit.cards.thumbnail = [](const comp::Card&, comp::CanvasRect slot) {
+        ++kit.thumbnails;
+        ImGui::GetWindowDrawList()->AddRectFilled(slot.min, slot.max, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+      };
+      ctx->Yield(2);
+      IM_CHECK_GT(kit.thumbnails, 0);
+      ctx->ItemClick("cards/1099511627777/###card");
+      ctx->Yield(2);
+      IM_CHECK(kit.cards.selected == (uint64_t{ 1 } << 40) + 1);
+      IM_CHECK_EQ(kit.toggles, 0);
+      kit.cards.mode = comp::CardMode::kReorderable;
+      kit.cards.creation_sequence = 1;
+      kit.cards.created_id = 1;
+      ctx->Yield(2);
+      IM_CHECK(kit.card_state.pulse_id == 1);
+      ctx->ItemClick("cards/1/###enabled");
+      ctx->Yield(2);
+      IM_CHECK(kit.boolean);
+      IM_CHECK_EQ(kit.toggles, 1);
+      ctx->ItemClick("cards/1/actions/edit/###command");
+      IM_CHECK_EQ(kit.actions, 1);
+      const auto from = ctx->ItemInfo("cards/1/###card").RectFull.GetCenter();
+      const auto to = ctx->ItemInfo("cards/1099511627777/###card").RectFull.GetCenter();
+      ctx->MouseMoveToPos(from);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(to);
+      ctx->Yield(2);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(kit.reorder.has_value());
+      IM_CHECK_EQ(kit.reorder->from_id, 1u);
+      IM_CHECK_EQ(kit.reorder->to_id, (uint64_t{ 1 } << 40) + 1);
+      ctx->SleepNoSkip(0.9f, 1.0f / 60);
+      IM_CHECK(!kit.card_state.pulse_id);
+      ctx->Yield(3);
+      IM_CHECK(!kit.card_state.pulse_id);  // the same sequence cannot rearm it
+      kit.cards.creation_sequence = 2;
+      ctx->Yield(2);
+      IM_CHECK(kit.card_state.pulse_id == 1);
+    };
+  }
   {
     auto* t = IM_REGISTER_TEST(engine, "components", "records_and_switches_borrow_values_and_emit_only_edits");
     t->GuiFunc = DrawProbe;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -7,6 +8,7 @@
 #include <optional>
 #include <string>
 
+#include "gui/panels.hpp"
 #include "imgui.h"
 
 namespace lumice::gui {
@@ -74,6 +76,25 @@ struct LayerEdit {
 };
 std::optional<LayerEdit> DrawLayerSwitches(RowCells& row, const char* key, LayerSwitch graphics, LayerSwitch labels);
 
+using ::lumice::gui::LabelPlacement;
+struct FieldLayout {
+  LabelPlacement label = LabelPlacement::kTrailing;
+};
+struct ScalarSpec {
+  const char* label;
+  float min, max;
+  const char* format = "%.1f";
+  SliderScale scale = SliderScale::kLinear;
+  bool enabled = true;
+  const char* disabled_reason = nullptr;
+  const char* inactive_note = nullptr;
+  FieldLayout layout{};
+};
+struct Choice {
+  int value;
+  const char* caption;
+};
+
 // Only BindField can construct this adapter. It snapshots the correct edited input's registry
 // entry each frame; no literal-bounds or boolean-admission constructor is available.
 class FieldBinding {
@@ -83,7 +104,14 @@ class FieldBinding {
 
  private:
   friend FieldBinding BindField(const char*, const GuiState&);
-  friend std::optional<float> DrawScalar(const char*, const FieldBinding&, float);
+  friend std::optional<float> DrawScalar(const char*, const FieldBinding&, float, FieldLayout);
+  friend std::optional<int> DrawIntField(const char*, const FieldBinding&, int, FieldLayout);
+  friend std::optional<bool> DrawBoolField(const char*, const FieldBinding&, bool, FieldLayout);
+  friend std::optional<int> DrawChoiceField(const char*, const FieldBinding&, int, Rows<Choice>, FieldLayout);
+  friend std::optional<std::array<float, 3>> DrawColorField(const char*, const FieldBinding&, std::array<float, 3>,
+                                                            FieldLayout);
+  friend void CheckFieldKind(const FieldBinding&, int);
+  friend void FieldNote(const FieldBinding&);
   FieldBinding() = default;
   std::string key_;
   std::string label_;
@@ -92,10 +120,33 @@ class FieldBinding {
   const char* format_ = nullptr;
   float min_ = 0, max_ = 0;
   int scale_ = 0;
+  int kind_ = 0;
   bool enabled_ = false;
 };
 FieldBinding BindField(const char* key, const GuiState& input);
-std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value);
+std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value, FieldLayout layout = {});
+std::optional<int> DrawIntField(const char* id, const FieldBinding& field, int value, FieldLayout layout = {});
+std::optional<bool> DrawBoolField(const char* id, const FieldBinding& field, bool value, FieldLayout layout = {});
+// The host supplies the domain's existing value/name table, not a second document copy.
+std::optional<int> DrawChoiceField(const char* id, const FieldBinding& field, int value, Rows<Choice> choices,
+                                   FieldLayout layout = {});
+std::optional<std::array<float, 3>> DrawColorField(const char* id, const FieldBinding& field,
+                                                   std::array<float, 3> value, FieldLayout layout = {});
+std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float value);
+
+struct ValidatedTextSpec {
+  const char* hint = "";
+  const char* error = nullptr;  // null/empty = valid; validation remains with the host
+  float width = 0;              // design units; zero fills the remaining row
+  float action_width = 0;       // design units reserved for the optional action
+  std::function<void()> trailing_action{};
+};
+struct TextEdit {
+  bool edited = false, submitted = false, cancelled = false, tabbed = false;
+};
+// Buffer is host-owned. Enter submits only valid text, Esc restores activation text and cancels,
+// Tab reports navigation and leaves focus traversal to ImGui. No component text mirror.
+TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, ValidatedTextSpec spec = {});
 
 // Rectangles, positions and deltas are already ImGui/GLFW window coordinates, not framebuffer
 // pixels. Only design hit sizes are scaled by the component.
@@ -187,6 +238,8 @@ struct CommandLayout {
   bool show_text = true;  // toolbar host supplies its existing strip sizing decision
   float slot_width = 0;   // already scaled; zero sizes to contents
   enum class Tone { kDefault, kRun, kStop } tone = Tone::kDefault;
+  int columns = 0;       // zero = no fixed column count
+  float wrap_width = 0;  // design units; zero = no width wrapping
 };
 struct Command {
   const char* key;

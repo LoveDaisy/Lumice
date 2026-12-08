@@ -38,6 +38,20 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 
 **2.7 状态边界。** 组件借用本帧值并返回编辑或事件，回调与屏幕线段均不留存指针。焦点、active ID 和滚动交给 ImGui。宿主已有的 T-session 展示偏好及按压锁存沿用原生命周期，像素几何和悬停反馈为派生量。结果绑定游标和层可见性归 presenter（§5）。字段持久化、dirty 与副作用、模态副本重同步、显式保存默认值均遵循状态治理。只有字段适配器需要认识 GuiState。F6–F10 复用已有职责，不引入通用模态基类、系统对话框管理器、图表库或另一套设计 token。[状态治理 §§2、4、8、10–11](gui-state-governance.md)
 
+**2.12 Render 字段组件。** `FieldLayout` 复用 `panels.hpp` 已有的 `LabelPlacement` 权威定义：Render 默认标签后置，新设计窗口可前置，表格格内可省略标签。`BindField` 接受各类 primitive 注册项；`DrawScalar`、`DrawIntField`、`DrawBoolField`、`DrawChoiceField`、`DrawColorField` 核对类型，读取当前编辑副本的适用性、禁用原因和当前不生效说明，借用值并返回 optional 编辑。重绘或显示钳值不写回。Choice 宿主提供已有的值/名称表及序列化映射；存值与生效值不同时，宿主传入生效显示值。颜色借用 RGB 三元组。连续编辑在同帧返回，staging、释放提交和副作用归宿主。
+
+`DrawDomainScalar(id, ScalarSpec, value)` 服务无静态文档键的集合索引字段（axis、shape、proportion、layer probability）。领域 owner 提供边界、格式、刻度和适用性，不向 registry 发明索引键。它复用 `SliderWithInput` 的标签前后置及显示钳值抑制。`DrawValidatedText` 借用以零结尾的宿主缓冲区与当前校验错误：错误用语义填色及常显说明表达，Enter 只提交合法文本，Esc 恢复 ImGui 激活时文本并返回取消，Tab 返回导航事件而不抢框架焦点遍历。尾随动作在同一输入行预留设计宽度；组件不校验领域、不另存文本镜像。
+
+**2.13 命令换行。** `CommandLayout::columns` 每 N 项起新行，`wrap_width` 在下一项超过设计宽度前起新行；零关闭该限制，两者合用时先到者生效。稳定 ID、已选单选项无操作及原来的 command 样式保持。已有 toolbar 的 `slot_width` 仍为已缩放窗口坐标。
+
+**2.14 浮窗与决策宿主。** `components/window_shell` 的 `DrawFloatingWindow` 统一稳定 ID 与可变标题、Begin/End 配对、`PrepareFloatingWindow`、NoDocking 和缩放后的默认/最小尺寸。宿主显式持有 `FloatingWindowState`，其中含 scale 跟踪、原有 `HeightFollowsContentState` 和 `FlexPaneState`，不引入松散文件静态量。可选内容跟高在手动改高度后停止，scale 变化重置测量。`DrawFlexPane` 为唯一可滚动主体，接受首选/最小设计高度与底栏预留；实测固定 chrome 参与下一帧窗口下限。布局或文档生命周期变化时宿主重置这些视图态。
+
+`ModalDialogQueue` 按稳定 uint64 身份排 confirmation/notice/custom 请求，不存 model 指针或回调；重复 pending ID 幂等。`DrawModalDialog` 仅借用本帧 custom body，串行呈现并按请求 ID 返回接受/取消。Confirmation 提供 Confirm/Cancel，notice 提供 OK，custom 由 body 返回结果；Esc 和标题关闭统一取消，嵌套 popup 保留自己的 Esc。业务写入与 staging 回退归宿主；`Clear()` 终止待呈现请求，不伪造业务接受。
+
+**2.15 卡片列表。** `components/card_list::DrawCardList` 借用完整 uint64 实体 ID，不缩成位置或 32 位身份。Compact 为只读可选卡片，含裁剪的被动 thumbnail/swatch 槽、标题、副标题及 badges；悬停描边和选中描边/侧条表达交互。Reorderable 增加 enable checkbox、行内 semantic commands 和同列表拖放，返回 `{from_id,to_id}` 而不修改排序。选择区域不与动作栏重叠，插入策略和选择身份由宿主持有。`CardListState` 只存瞬态 pulse：非零 creation sequence 变化时为仍存在的目标 ID 触发一次，按 DeltaTime 短暂淡出，目标消失即丢弃，同序号不重触发；场景 model 不含帧时间戳。列表生命周期变化时重置该视图态。
+
+**2.16 共享测试夹具。** Header-only 的 `test/support/gui/scene_builder.hpp` 在本地构建 `GuiState` 值，不依赖 ImGui 或分配 engine。`presenter_harness.hpp` 提供 `FakeEngineSession` 和 `DriveMilliseconds`：按整数毫秒交付显式 observation，不过滤过期 epoch、不 sleep、不复制产品生命周期策略；测试泵真实 presenter/reconciler。两者可由 headless `gui_unit_test` 与 `gui_test` 共用。`gui_test_harness.hpp` 提供唯一目录 RAII `TempDir`、隔离 `ScopedFrameContext` 与配对 `ScopedTestModal`；隔离 context 不可在 live GuiFunc 内创建。轻量组件契约位于 `test/gui/functional/test_components.cpp`，本组件集测试不创建 `LUMICE_Server`。
+
 ## 3. 裸调用 checker 规范
 
 **3.1 输入与收编单位。** `--staged` 比较 HEAD 与 index，用 index 中的目标版本；`--range A..B` 读取提交 B，CI 将 merge base 作为 A。按 `scripts/check_new_refs.py` 的思路取零上下文 diff 的目标侧新增行，开 `-M`，不开副本检测。沿用 `scripts/check_new_gui_tests.py` 读取完整上下文的做法。文件域为 `src/gui/**/*.{h,hpp,inl,c,cc,cpp,m,mm}`，含目录根下文件。跳过删除。同域重命名只查改过的行；复制与新建查整个目标。策略域发生变化时，即使只改注册表，也按新规则查整个目标。同域重命名的存量路径可随同一 diff 转移登记。读不到 blob、范围无效或已匹配的调用括号未闭合，均报 checker 错误。
@@ -50,7 +64,7 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 | 已登记的组件实现 | 可调用原生底座。引入组件时登记 `src/gui/components/` 下的**精确实现文件**，含承载 inline 实现的头。目录下出现未登记源码即配置错误。另有一处按函数豁免：`src/gui/theme.cpp` 中 `lumice::gui::Checkbox` 的函数体可以调用 `ImGui::Checkbox`。不会因一个 helper 放行整份 panels TU。 |
 | 框架诊断直通 | 仅 `src/gui/main.cpp` 可以直接调用 `ImGui::ShowDemoWindow`、`ImGui::ShowMetricsWindow`。debug 构建和诊断窗口自身没有整窗豁免，“Include raw log” 仍是产品控件。无行内豁免。 |
 | 已收编的绘制代码 | 组件和存量精确路径以外的受检源码**默认严格**，包括建在旧目录里的新文件。新交互组合（含 3c）归 `src/gui/views/`，其中路径始终严格。仅下列基础名字可以直接调用；适配层可调用已有的语义控件。 |
-| 已登记的存量文件 | 拒绝 `ImGui::` 后恰为 `Checkbox`、`CheckboxFlags`、`SetTooltip`、`SetTooltipV` 的调用；分别使用主题复选框、位投影和可换行的帮助。初版其余直接调用放行。旧窗口修改这类控件的某一行也须迁移；旧手势的正确性仍需行为验证。 |
+| 已登记的存量文件 | 拒绝 `ImGui::` 后恰为 `Checkbox`、`CheckboxFlags`、`SetTooltip`、`SetTooltipV`、`SliderFloat`、`DragFloat`、`InputFloat`、`InputInt`、`Combo`、`ColorEdit3`、`ColorEdit4`、`BeginPopupModal` 的调用。使用主题 checkbox/可换行帮助、注册或 domain 字段、choice/color 字段、validated text 与 dialog host（§§2.12–2.14）。其余直接入口尚不受存量 ratchet 限制；旧窗口新增行同样受检，未触及的存量调用不构成迁移义务。 |
 
 引入闸时，用当时范围内的产品路径初始化存量表。此后它只允许删除或经检测的一对一同域重命名。其他新增条目、跨表重复、登记路径不存在、在 `views/` 或 `components/` 中登记存量路径，均为错误。删除存量登记会将仍存在的文件升级为严格。
 

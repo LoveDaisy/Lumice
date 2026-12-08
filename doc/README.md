@@ -44,6 +44,7 @@ GUI usage, state ownership, lifecycle, layout history, and visual language:
 - [GUI preview lifecycle architecture](gui/gui-preview-lifecycle-architecture.md)
 - [GUI state governance](gui/gui-state-governance.md)
 - [GUI visual language](gui/gui-visual-language.md)
+- [Shared GUI components and bare-ImGui gate](gui/gui-components.md) ([中文](gui/gui-components_zh.md))
 - [GUI layout architecture and disposition](gui/gui-layout-architecture.md)
 
 ### Raypath and Analyze
