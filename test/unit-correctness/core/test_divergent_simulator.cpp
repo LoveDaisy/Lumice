@@ -218,6 +218,36 @@ TEST(DivergentSampler, ClosedAzimuthDensityIncludesTwoPiAndTheLatitudeFoldSheet)
   }
 }
 
+TEST(DivergentSampler, WideToroidEvaluatesSmoothAzimuthOnTheReconstructedWorldPose) {
+  auto scene = MakeLampScene();
+  auto lamp = *scene.light_source_.lamp_;
+  lamp.radius_ = 0.15f;
+  auto axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  lumice::DivergentEventSampler uniform(lamp, axis);
+  axis.azimuth_dist = { lumice::DistributionType::kGaussian, 30, 50 };
+  lumice::DivergentEventSampler gaussian(lamp, axis);
+  EXPECT_EQ(gaussian.Kind(), dv::Sampler::kToroid);
+  const dv::Event event{ { 1, 0, 0 }, { 0, 1, 0 }, 1 };
+  lumice::RandomNumberGenerator rng_a(456), rng_b(456);
+  const auto a = uniform.Sample(event, rng_a);
+  const auto b = gaussian.Sample(event, rng_b);
+  ASSERT_EQ(a.count, lumice::DivergentEventSampler::kReuse);
+  ASSERT_EQ(b.count, a.count);
+  for (int i = 0; i < a.count; ++i) {
+    const auto& p = a.placements[i];
+    const double azimuth = std::atan2(p.pose.m[5], p.pose.m[2]);
+    const double sigma = 50 * lumice::math::kDegreeToRadD;
+    double wrapped = 0;
+    for (int image = -4; image <= 4; ++image) {
+      const double x = (azimuth - 30 * lumice::math::kDegreeToRadD + image * lumice::math::kTwoPi) / sigma;
+      wrapped += std::exp(-0.5 * x * x);
+    }
+    const double expected = p.weight * std::sqrt(lumice::math::kTwoPi) / sigma * wrapped;
+    EXPECT_NEAR(b.placements[i].weight, expected, expected * 2e-5);
+    EXPECT_FLOAT_EQ(b.placements[i].sky.x, p.sky.x);
+  }
+}
+
 TEST(DivergentSampler, SpatialClippingConicalBeamAndExtinctionUseClosedPhysicalPlacements) {
   auto scene = MakeLampScene();
   auto lamp = *scene.light_source_.lamp_;
