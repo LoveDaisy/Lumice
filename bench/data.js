@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796721724214,
+  "lastUpdate": 1796721726738,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2cd2f085a930d16a2d25275a43cb4ede75694cbe",
-          "message": "Merge pull request #597 from LoveDaisy/feat/lens-bump-projection-cast-ub\n\nfix(core): clamp single-lens bump cast inputs into int domain",
-          "timestamp": "2026-11-16T07:33:03+08:00",
-          "tree_id": "a6aef670adbec2df787761450a1d13f42ccfcd1d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2cd2f085a930d16a2d25275a43cb4ede75694cbe"
-        },
-        "date": 1794785809632,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 92.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "70305fd23cf25cb24d9987c106de61316b403a4f",
           "message": "Merge pull request #598 from LoveDaisy/feat/realtiming-pool-expectation-drift\n\ntest(gui): re-pin four real-timing pool expectations drifted by the 778/779/785 waves",
           "timestamp": "2026-11-16T09:40:03+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3de7d0f33644b30e0144e05a4c4870901d5eb96a",
+          "message": "Merge pull request #745 from LoveDaisy/goal/unblock-the-windows-release-import-check\n\nfix(release): recognize MSVC satellite runtime imports",
+          "timestamp": "2026-12-08T17:12:12+08:00",
+          "tree_id": "8fedffe8d7ef2fd371c0958311475064ce6249b6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/3de7d0f33644b30e0144e05a4c4870901d5eb96a"
+        },
+        "date": 1796721726083,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 96.8,
             "unit": "%"
           }
         ]
