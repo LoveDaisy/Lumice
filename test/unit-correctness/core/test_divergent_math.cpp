@@ -556,45 +556,97 @@ TEST(DivergentMath, SubUlpSphereAtFoldPreservesFinalRootMass) {
   const float component = std::sqrt(.5f);
   const dv::Event event{ { -component, -.5f, .5f }, { component, -.5f, .5f }, 1 };
   const dv::Mat3 identity{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
-  const double normal_z = Wedge(Double(event.u), Double(event.v))[2];
-  double max_relative_error = 0, minimum_retained_fraction = 1;
-  for (float radius : { 1.f, .001f, 1e-6f, 1e-7f }) {
-    SCOPED_TRACE(radius);
-    const dv::Lamp lamp{ { 10, 0, -10 }, radius };
-    double actual = 0, reference = 0;
-    int supported = 0, returned = 0;
-    constexpr int kSamples = 32768;
-    for (int i = 1; i <= kSamples; ++i) {
-      const float u = Radical(i, 2), v = Radical(i, 3), w = Radical(i, 5);
-      // Double disk quadrature with the singular height integrated analytically.
-      // Both roots have positive lengths throughout this fixture. n_y == n_z,
-      // so the fold height is exactly +/-hypot(x,y), independent of normalization.
-      const double cz = std::cbrt(static_cast<double>(u)), c = radius * cz;
-      const double rr = radius * std::sqrt(1 - cz * cz), phi = 2 * kPi * v;
-      const double h = std::hypot(10 + rr * std::cos(phi), rr * std::sin(phi));
-      const double low = std::max(-10 - c, -h), high = std::min(-10 + c, h);
-      if (high > low) {
-        const double span = std::acos(std::clamp(-high / h, -1., 1.)) - std::acos(std::clamp(-low / h, -1., 1.));
-        reference += 2 * span / (c * normal_z);
-        ++supported;
+  double max_relative_error = 0, minimum_retained_fraction = 1, max_root_angle_error = 0;
+  for (float azimuth : { 0.f, 1.1f, 2.f }) {
+    SCOPED_TRACE(azimuth);
+    const auto pose = dv::RotatePoseZ(identity, std::cos(azimuth), std::sin(azimuth));
+    // Promote the SAME float matrix and event before multiplying. A float rotation
+    // is not exactly orthogonal: assuming |n_xy| == |n_z| changes this tiny lamp's
+    // supported mass, even if all later double arithmetic is otherwise correct.
+    const V normal = Wedge(Transform(Double(pose), Double(event.u)), Transform(Double(pose), Double(event.v)));
+    const double normal_z = std::abs(normal[2]), normal_horizontal = std::hypot(normal[0], normal[1]);
+    // Point closure has no retained chord phase/factor to mask its own normal
+    // error. The center is outside at 1.1 and inside at 2.0; identity lies exactly
+    // on the singular fold and is not a finite point-weight oracle.
+    const auto point_roots = dv::ClosePose({ 10, 0, -10 }, event, pose, azimuth, 0);
+    if (azimuth == 2.f) {
+      const double derivative = 10 * std::sqrt((normal_horizontal - normal_z) * (normal_horizontal + normal_z));
+      EXPECT_EQ(point_roots.count, 2);
+      for (int k = 0; k < point_roots.count; ++k) {
+        EXPECT_NEAR(point_roots.roots[k].weight, 2 / derivative, 2 / derivative * 1e-5);
       }
-      const auto chord = dv::SamplePoseLamp(lamp, event, identity, u, v, w);
-      if (chord.status == dv::Status::kOk) {
-        const auto roots = dv::ClosePoseLamp(chord, event, identity, 0);
-        returned += roots.count;
-        for (int k = 0; k < roots.count; ++k) {
-          EXPECT_TRUE(std::isfinite(roots.roots[k].weight));
-          actual += dv::PoseWeight(lamp, {}, {}, roots.roots[k], 1 / (2 * kPi));
+    } else if (azimuth == 1.1f) {
+      EXPECT_EQ(point_roots.count, 0);
+    }
+    for (float radius : { 1.f, .001f, 1e-6f, 1e-7f }) {
+      SCOPED_TRACE(radius);
+      const dv::Lamp lamp{ { 10, 0, -10 }, radius };
+      double actual = 0, reference = 0;
+      int supported = 0, returned = 0;
+      constexpr int kSamples = 32768;
+      for (int i = 1; i <= kSamples; ++i) {
+        const float u = Radical(i, 2), v = Radical(i, 3), w = Radical(i, 5);
+        // Double disk quadrature with the singular height integrated analytically.
+        // Both roots have positive lengths throughout these Z-rotated fixtures.
+        const double cz = std::cbrt(static_cast<double>(u)), c = radius * cz;
+        const double rr = radius * std::sqrt(1 - cz * cz), phi = 2 * kPi * v;
+        const double h = std::hypot(10 + rr * std::cos(phi), rr * std::sin(phi)) * normal_horizontal / normal_z;
+        const double low = std::max(-10 - c, -h), high = std::min(-10 + c, h);
+        if (high > low) {
+          const double span = std::acos(std::clamp(-high / h, -1., 1.)) - std::acos(std::clamp(-low / h, -1., 1.));
+          reference += 2 * span / (c * normal_z);
+          ++supported;
+        }
+        const auto chord = dv::SamplePoseLamp(lamp, event, pose, u, v, w);
+        if (chord.status == dv::Status::kOk) {
+          const auto roots = dv::ClosePoseLamp(chord, event, pose, azimuth);
+          // Check the closure direction separately from the importance weight:
+          // a correct sampler factor must not hide a lossy normal in the solver.
+          const V point = Plus(Double(chord.point.center), Double(chord.point.offset));
+          const double aa = -normal[0] * point[0] - normal[1] * point[1];
+          const double bb = -normal[0] * point[1] + normal[1] * point[0];
+          const double center = std::atan2(bb, aa);
+          const double shift = std::acos(std::clamp(normal[2] * point[2] / std::hypot(aa, bb), -1., 1.));
+          returned += roots.count;
+          for (int k = 0; k < roots.count; ++k) {
+            const double relative_az = roots.azimuth[k] - static_cast<double>(azimuth) - center;
+            const double angle_error =
+                std::min(std::abs(Wrap(relative_az - shift)), std::abs(Wrap(relative_az + shift)));
+            // For sub-ULP lamps the rounded local height changes the reference
+            // angle by <1e-6 even at the fold. Larger lamps amplify height rounding
+            // there, so they test integrated mass rather than this pointwise ruler.
+            if (radius <= 1e-6f) {
+              max_root_angle_error = std::max(max_root_angle_error, angle_error);
+            }
+            EXPECT_TRUE(std::isfinite(roots.roots[k].weight));
+            actual += dv::PoseWeight(lamp, {}, {}, roots.roots[k], 1 / (2 * kPi));
+          }
         }
       }
+      // This float Z rotation moves the fold completely outside the smallest
+      // sphere at az=1.1. Assert that dark case explicitly; all other rows must
+      // carry positive reference mass, so a vacuous oracle cannot pass unnoticed.
+      if (azimuth == 1.1f && radius == 1e-7f) {
+        EXPECT_EQ(supported, 0);
+        EXPECT_EQ(actual, 0);
+      } else {
+        EXPECT_GT(supported, kSamples / 2);
+      }
+      if (supported > 0) {
+        minimum_retained_fraction = std::min(minimum_retained_fraction, returned / (2. * supported));
+        max_relative_error = std::max(max_relative_error, std::abs(actual / reference - 1));
+      }
+      EXPECT_EQ(returned, 2 * supported);
+      EXPECT_NEAR(actual / kSamples, reference / kSamples, reference / kSamples * 5e-5);
+      const auto label = "az" + std::to_string(azimuth) + "_inverse_radius" + std::to_string(1. / radius);
+      RecordProperty(label + "_mass", std::to_string(actual / kSamples));
+      RecordProperty(label + "_reference", std::to_string(reference / kSamples));
+      RecordProperty(label + "_roots", returned);
     }
-    EXPECT_GT(supported, kSamples / 2);
-    minimum_retained_fraction = std::min(minimum_retained_fraction, returned / (2. * supported));
-    max_relative_error = std::max(max_relative_error, std::abs(actual / reference - 1));
-    EXPECT_EQ(returned, 2 * supported);
-    EXPECT_NEAR(actual / kSamples, reference / kSamples, reference / kSamples * 5e-5);
   }
+  EXPECT_LT(max_root_angle_error, 2e-6);
   RecordProperty("max_relative_mass_error_ppb", std::to_string(max_relative_error * 1e9));
+  RecordProperty("max_root_angle_error_nanoradians", std::to_string(max_root_angle_error * 1e9));
   RecordProperty("minimum_retained_root_fraction", std::to_string(minimum_retained_fraction));
 }
 

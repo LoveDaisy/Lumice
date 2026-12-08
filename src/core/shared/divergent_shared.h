@@ -165,10 +165,28 @@ LM_FN Wide WideMin(Wide a, Wide b) {
 LM_FN Wide WideMax(Wide a, Wide b) {
   return Value(WideSub(a, b)) > 0.0f ? a : b;
 }
+LM_FN WideVec WideCross(WideVec a, WideVec b) {
+  return { WideSub(WideMul(a.y, b.z), WideMul(a.z, b.y)), WideSub(WideMul(a.z, b.x), WideMul(a.x, b.z)),
+           WideSub(WideMul(a.x, b.y), WideMul(a.y, b.x)) };
+}
 LM_FN WideVec WideCross(Vec3 a, Vec3 b) {
-  return { WideSub(WideMul({ a.y, 0 }, { b.z, 0 }), WideMul({ a.z, 0 }, { b.y, 0 })),
-           WideSub(WideMul({ a.z, 0 }, { b.x, 0 }), WideMul({ a.x, 0 }, { b.z, 0 })),
-           WideSub(WideMul({ a.x, 0 }, { b.y, 0 }), WideMul({ a.y, 0 }, { b.x, 0 })) };
+  return WideCross(WideVec{ { a.x, 0 }, { a.y, 0 }, { a.z, 0 } }, WideVec{ { b.x, 0 }, { b.y, 0 }, { b.z, 0 } });
+}
+LM_FN WideVec WideApply(Mat3 r, Vec3 v) {
+  WideVec out;
+  out.x = WideAdd(WideAdd(WideMul({ r.m[0], 0 }, { v.x, 0 }), WideMul({ r.m[1], 0 }, { v.y, 0 })),
+                  WideMul({ r.m[2], 0 }, { v.z, 0 }));
+  out.y = WideAdd(WideAdd(WideMul({ r.m[3], 0 }, { v.x, 0 }), WideMul({ r.m[4], 0 }, { v.y, 0 })),
+                  WideMul({ r.m[5], 0 }, { v.z, 0 }));
+  out.z = WideAdd(WideAdd(WideMul({ r.m[6], 0 }, { v.x, 0 }), WideMul({ r.m[7], 0 }, { v.y, 0 })),
+                  WideMul({ r.m[8], 0 }, { v.z, 0 }));
+  return out;
+}
+// The fold belongs to the supplied float matrix/event, before world directions round.
+// Sampling and closure must use the same compensated transform AND cross product;
+// compensating only the cross product cannot recover lost matrix-vector residuals.
+LM_FN WideVec PoseNormal(Event event, Mat3 pose) {
+  return WideCross(WideApply(pose, event.u), WideApply(pose, event.v));
 }
 LM_FN Vec3 AccurateCross(Vec3 a, Vec3 b) {
   const WideVec n = WideCross(a, b);
@@ -327,7 +345,7 @@ LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose,
   const Vec3 d = Scale(point, -1.0f / distance);
   const Vec3 s = Apply(pose, event.u);
   const Vec3 t = Apply(pose, event.v);
-  const WideVec normal = WideCross(s, t);
+  const WideVec normal = PoseNormal(event, pose);
   const Vec3 raw_n = { Value(normal.x), Value(normal.y), Value(normal.z) };
   const float sd = Norm(raw_n);
   if (!(sd > 0.0f)) {
@@ -434,7 +452,7 @@ LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk,
     out.status = Status::kInvalid;
     return out;
   }
-  const WideVec n = WideCross(Apply(pose, event.u), Apply(pose, event.v));
+  const WideVec n = PoseNormal(event, pose);
   const float sin_delta = Norm({ Value(n.x), Value(n.y), Value(n.z) });
   if (!(sin_delta > 0.0f)) {
     out.status = Status::kDegenerate;
