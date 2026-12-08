@@ -145,7 +145,7 @@ void RandomSampler::SampleSphericalPointsSph(float* data, size_t num, size_t ste
 
 
 void RandomSampler::SampleSphericalPointsSph(const AxisDistribution& axis_dist, float* data, size_t num,
-                                             const LatLut* lat_lut) {
+                                             const LatLut* lat_lut, bool* latitude_flips) {
   auto& rng = RandomNumberGenerator::GetInstance();
 
   // Latitude sampling with the spherical-area Jacobian p(phi) ∝ proposal(phi) × cos(phi),
@@ -174,6 +174,9 @@ void RandomSampler::SampleSphericalPointsSph(const AxisDistribution& axis_dist, 
     const float azimuth = rng.Get(axis_dist.azimuth_dist);
     const float roll = rng.Get(axis_dist.roll_dist);
     const auto angles = ComposeAxisAngles(latitude, azimuth, roll);
+    if (latitude_flips != nullptr) {
+      latitude_flips[i] = latitude.flip;
+    }
     std::copy(angles.begin(), angles.end(), data + i * 3);
   }
 }

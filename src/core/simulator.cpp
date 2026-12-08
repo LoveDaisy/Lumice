@@ -28,6 +28,7 @@
 #include "core/backend/trace_backend.hpp"
 #include "core/buffer.hpp"
 #include "core/crystal.hpp"
+#include "core/divergent_sampler.hpp"
 #include "core/filter_spec.hpp"
 #include "core/lat_lut.hpp"
 #include "core/math.hpp"
@@ -355,6 +356,37 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
 
 
 // NOLINTNEXTLINE(readability-function-size)
+// Space 1: trace uniform body-frame incidence independently of the world pose.
+// The small-batch incident vector is an explicit event payload. root_ray_idx_ is
+// only a stable key into it, never an index read back from bounded all_data storage.
+static std::vector<divergent::Vec3> InitDivergentRays(RandomNumberGenerator& rng, const WlParam& wavelength,
+                                                      size_t count, const Crystal& crystal, size_t crystal_id,
+                                                      RayBuffer buffer[2], RayBuffer& all_data, float correction) {
+  buffer[0].size_ = count;
+  std::vector<divergent::Vec3> incident(count);
+  for (size_t i = 0; i < count; ++i) {
+    auto& r = buffer[0][i];
+    const float z = 2 * rng.GetUniform() - 1;
+    const float phi = 2 * math::kPi * rng.GetUniform();
+    const float h = std::sqrt(std::max(0.0f, (1 - z) * (1 + z)));
+    incident[i] = { h * std::cos(phi), h * std::sin(phi), z };
+    r.d_[0] = incident[i].x;
+    r.d_[1] = incident[i].y;
+    r.d_[2] = incident[i].z;
+    r.crystal_rot_ = Rotation();
+    r.w_ = wavelength.weight_ * correction;
+    r.prev_ray_idx_ = kInfSize;
+    buffer[0].SetComponent(i, 0);
+    if (buffer[0].HasChainIds()) {
+      buffer[0].SetChainId(i, ChainIdInterningTable::kRootChainId);
+    }
+  }
+  InitRay_p_fid(crystal, buffer);
+  InitRay_other_info(crystal, crystal_id, all_data.size_, buffer);
+  all_data.EmplaceBack(buffer[0]);
+  return incident;
+}
+
 void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,              // input
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,  // input
                     RayBuffer buffer_data[2], RayBuffer& all_data, size_t& init_ray_offset,  // output
@@ -455,6 +487,9 @@ size_t DeterministicCrystalCount(const SceneConfig& config) {
         n++;
       }
     }
+    if (config.light_source_.lamp_) {
+      break;
+    }
   }
   return n;
 }
@@ -467,6 +502,9 @@ size_t DeterministicOrientationCount(const SceneConfig& config) {
         n++;
       }
     }
+    if (config.light_source_.lamp_) {
+      break;
+    }
   }
   return n;
 }
@@ -477,6 +515,9 @@ size_t ComputeAllDataCapacity(const SceneConfig& config, size_t ray_num) {
   // total = n * (2 * k + 1) * (1 + k * p1 + k^2 * p1 * p2 + k^3 * p1 * p2 * p3 + ...)
   // where k = max_hits
   size_t total_ray_num = ray_num * (2 * config.max_hits_ + 1);
+  if (config.light_source_.lamp_) {
+    return total_ray_num;  // Single-scattering storage cannot depend on untraced continuation layers.
+  }
   float x = 1;
   float y = 1;
   float x_max = 1;
@@ -1317,6 +1358,13 @@ bool CanUseBackend(const TraceBackend* backend, const SimBatch& batch, Logger& l
   if (backend == nullptr) {
     return false;
   }
+  if (batch.scene_->light_source_.lamp_ && !backend->SupportsDivergent()) {
+    if (!warned_compat) {
+      ILOG_WARN(logger, "TraceBackend does not support finite-distance lamps; falling back to CPU");
+      warned_compat = true;
+    }
+    return false;
+  }
   if (!batch.renders_ || batch.renders_->empty()) {
     if (!warned_no_renders) {
       ILOG_WARN(logger, "TraceBackend selected but SimBatch carries no renders_; falling back to legacy CPU");
@@ -1753,9 +1801,12 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   // it: the denominator counts emissions, not hops.
   double emitted_ray_equivalent = static_cast<double>(original_ray_num);
 
+  const bool divergent_mode = config.light_source_.lamp_.has_value();
   bool first_ms = true;
   for (size_t mi = 0; mi < config.ms_.size() && !stop_; mi++) {
     const auto& m = config.ms_[mi];
+    const MsInfo single_scattering{};  // prob=0: every accepted exit is observed, not continued.
+    const auto& collect_ms = divergent_mode ? single_scattering : m;
     auto ms_crystal_cnt = m.setting_.size();
     // partition_weights: what the partition deals by (p, or q under adaptive);
     // corrections: what each ray born into ci is scaled by (all 1.0f under p).
@@ -1784,6 +1835,10 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
     size_t init_ray_offset = 0;
     for (size_t ci = 0; ci < ms_crystal_cnt && !stop_; ci++) {
       const auto& s = m.setting_[ci];
+      std::optional<DivergentEventSampler> divergent_sampler;
+      if (divergent_mode) {
+        divergent_sampler.emplace(*config.light_source_.lamp_, s.crystal_.axis_);
+      }
       std::unique_ptr<FilterSpec> spec;
       std::vector<ColorSpecGroupOwned> color_groups_owned;
       std::vector<ColorSpecGroup> color_groups;
@@ -1812,7 +1867,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       // because a `stop_` anywhere below returns before any SimData is
       // emplaced (see the `if (stop_) return;` after the ms loop) — a partial
       // count is never published.
-      if (!s.crystal_.axis_.IsAxisDeterministic()) {
+      if (!divergent_mode && !s.crystal_.axis_.IsAxisDeterministic()) {
         stochastic_orientation_sample_count += crystal_ray_num[ci];
       }
       // Online tally, denominator half: what this (layer, entry) was dealt. Exact
@@ -1907,7 +1962,12 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
         }
 
         // 1. Initialize data
-        if (first_ms) {
+        const size_t divergent_root_base = all_data.size_;
+        std::vector<divergent::Vec3> divergent_incident;
+        if (divergent_mode) {
+          divergent_incident = InitDivergentRays(rng_, wl_param, curr_ray_num, curr_crystal, curr_crystal_id,
+                                                 buffer_data, all_data, corrections[ci]);
+        } else if (first_ms) {
           InitRayFirstMs(rng_, config.light_source_.param_, wl_param, curr_ray_num,  // input
                          curr_crystal, curr_crystal_id, s.crystal_.axis_,            // input
                          buffer_data, all_data,                                      // output
@@ -1932,7 +1992,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
 
           // 2.3 Collect data. And set ray properties: state.
           const size_t continue_begin = init_data[1].size_;             // for the chain-id hand-off below
-          CollectData(rng_, m, spec.get(),                              // input
+          CollectData(rng_, collect_ms, spec.get(),                     // input
                       buffer_data, init_data,                           // output
                       color_groups.empty() ? nullptr : &color_groups);  // input (Design-2 color producer)
 
@@ -1953,25 +2013,35 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           for (size_t j = 0; j < buffer_data[1].size_; j++) {
             const auto& r = buffer_data[1][j];
             if (r.IsOutgoing()) {
-              outgoing_d.push_back(r.d_[0]);
-              outgoing_d.push_back(r.d_[1]);
-              outgoing_d.push_back(r.d_[2]);
-              outgoing_w.push_back(r.w_);
-              // Online tally, numerator half: the same rays, at the same point,
-              // that the consumer is handed as outgoing_w_.
-              if (tally_entry != nullptr) {
-                const double w = static_cast<double>(r.w_) * tally_inv_c;
-                tally_entry->sum_w += w;
-                tally_entry->sum_w2 += w * w;
-              }
-              // task-331.2: CollectData has now OR'd this layer's component
-              // bits into the mask (0 only when no summand matched / no map).
-              outgoing_component.push_back(buffer_data[1].ComponentAt(j));
-              // Raypath-analysis intern point #2 — true exit: the same fold,
-              // delivered instead of carried. Runs at whichever layer the ray
-              // actually leaves from, so a chain is as long as the ray's path.
-              if (chain_ctx != nullptr) {
-                outgoing_chain_id.push_back(InternRayChainId(*chain_ctx, buffer_data[1], j));
+              uint32_t chain_id = ChainIdInterningTable::kRootChainId;
+              const auto emit = [&](float x, float y, float z, float weight) {
+                outgoing_d.insert(outgoing_d.end(), { x, y, z });
+                outgoing_w.push_back(weight);
+                if (tally_entry != nullptr) {
+                  const double w = static_cast<double>(weight) * tally_inv_c;
+                  tally_entry->sum_w += w;
+                  tally_entry->sum_w2 += w * w;
+                }
+                outgoing_component.push_back(buffer_data[1].ComponentAt(j));
+                if (chain_ctx != nullptr) {
+                  // Spatially rejected events must not consume analysis-table capacity.
+                  if (chain_id == ChainIdInterningTable::kRootChainId) {
+                    chain_id = InternRayChainId(*chain_ctx, buffer_data[1], j);
+                  }
+                  outgoing_chain_id.push_back(chain_id);
+                }
+              };
+              if (divergent_sampler) {
+                const auto u = divergent_incident.at(r.root_ray_idx_ - divergent_root_base);
+                const divergent::Event event{ u, { r.d_[0], r.d_[1], r.d_[2] }, r.w_ };
+                const auto samples = divergent_sampler->Sample(event, rng_);
+                stochastic_orientation_sample_count += DivergentEventSampler::kReuse;
+                for (int sample = 0; sample < samples.count; ++sample) {
+                  const auto& p = samples.placements[sample];
+                  emit(-p.sky.x, -p.sky.y, -p.sky.z, p.weight);
+                }
+              } else {
+                emit(r.d_[0], r.d_[1], r.d_[2], r.w_);
               }
             }
           }
@@ -1979,6 +2049,9 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       }  // small batch loop
     }  // crystal loop
 
+    if (divergent_mode) {
+      break;  // Single scattering: never sample, trace or shuffle later layers.
+    }
     ray_num = init_data[1].size_;
     init_data[0].Reset(ray_num * (config.max_hits_ + 1), chain_ids_on);
     std::swap(init_data[0], init_data[1]);

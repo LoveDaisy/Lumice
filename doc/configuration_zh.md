@@ -506,7 +506,7 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
 
 #### light_source（光源配置）
 
-光源配置以内联对象的方式直接嵌入 `scene` 中，不再是顶层数组，也不含 `id` 字段。仅支持 `"sun"` 类型。
+光源配置以内联对象的方式直接嵌入 `scene` 中，不再是顶层数组，也不含 `id` 字段。支持无限远 `"sun"` 与有限距离 `"lamp"`；下表的角直径和可选方位角规则仅适用于 Sun。
 
 ```json
 {
@@ -522,11 +522,39 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| `type` | 字符串 | 是 | - | 光源类型，仅支持 "sun" |
+| `type` | 字符串 | 是 | - | 光源类型，支持 "sun" 或 "lamp"（灯光字段见下文） |
 | `altitude` | 浮点数 | 是 | - | 地平高度（度） |
 | `azimuth` | 浮点数 | 否 | 0.0 | 方位角（度） |
 | `diameter` | 浮点数 | 否 | 0.5 | 直径（度），真实太阳通常为0.5 |
 | `spectrum` | 字符串或对象数组 | 是 | - | 光谱配置，见下方说明 |
+
+##### 有限距离灯光（`type: "lamp"`）
+
+```json
+"light_source": {
+  "type": "lamp", "altitude": 15, "azimuth": 0,
+  "distance": 20, "radius": 0.15, "range": 100, "extinction": 0,
+  "z_min": -1.6, "z_max": 28.4,
+  "beam": { "half_angle": 70, "tilt": 0, "azimuth": 0 },
+  "spectrum": "D65"
+}
+```
+
+必填：`type`、`altitude`、`azimuth`、`distance`、`radius`、`range`、`extinction`、`spectrum`。
+物理数值必须有限；`altitude` 在 [-90,90] 度内，`distance > radius >= 0`，观察者在均匀体积球灯外；
+半径为 0 表示点灯，总强度约定不变。`range >= 0` 是以观察者为中心的介质半径，0 为无界。
+`z_min` / `z_max` 独立可选，省略即对应高度方向无界；两者都有时必须有 `z_min <= z_max`。
+高度相对观察者，所有长度使用同一单位。`extinction >= 0` 为逆长度，沿灯到晶体及晶体到观察者
+两段光程施加 `exp(-extinction * (a+b))`。
+
+省略 `beam` 表示全向发光。存在时三个角度均必填：`half_angle` 严格在 (0,180)，`tilt` 在
+[0,180]、从竖直向下量起；`azimuth` 相对灯与观察者所在平面，0 朝向观察者，+90 偏向观察者右侧。
+角度单位均为度。`spectrum` 与 Sun 共用预设/离散数组规则。Lamp 不接受 `diameter` 或求解器 `points` 字段。
+
+当前仅支持单散射：第 0 层所有通过过滤的出射均被观察，不采用该层的续传 `prob`，不计算后续层。
+灯光场景在校验期拒绝 `direction` 过滤器（也包括染色谓词）。取向方位角必须连续，全冻结取向拒绝；
+灯距头顶或脚下不足 0.1 度时，天顶角和 roll 也必须连续。宽分布/头顶灯用环面采样，窄/冻结天顶角
+或 roll 用姿态闭合，支持光滑非均匀方位角。现有 GPU 后端遇到灯光场景自动回退 CPU。
 
 ##### spectrum（光谱配置）
 
@@ -993,7 +1021,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 
 ### 必填字段验证
 
-- `scene.light_source`: `type`, `altitude`, `spectrum` 必填
+- `scene.light_source`: `type`, `altitude`, `spectrum` 必填；`lamp` 另需 `azimuth`, `distance`, `radius`, `range`, `extinction`
 - `crystal`: `id`, `type`, `shape` 必填
 - `filter`: `id`, `type` 必填
 - `scene`: `light_source`, `ray_num`, `max_hits`, `scattering` 必填
@@ -1009,7 +1037,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 ### 类型验证
 
 - `crystal[].type` 必须是 "prism" 或 "pyramid"
-- `scene.light_source.type` 必须是 "sun"
+- `scene.light_source.type` 必须是 "sun" 或 "lamp"；Lamp 另需上述物理字段和取向支持校验
 - `filter[].type` 必须是 "none"、"raypath"、"entry_exit"、"direction"、"crystal" 或 "complex"
 - `render[].visible` 必须是 "upper"、"lower" 或 "full"
 - `render[].lens.type` 必须是 "linear"、"fisheye_equal_area"、"fisheye_equidistant"、"fisheye_stereographic"、"dual_fisheye_equal_area"、"dual_fisheye_equidistant"、"dual_fisheye_stereographic"、"rectangular"、"fisheye_orthographic"、"dual_fisheye_orthographic" 或 "globe"

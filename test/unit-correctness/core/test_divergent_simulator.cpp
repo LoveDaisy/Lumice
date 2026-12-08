@@ -1,0 +1,257 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <numeric>
+#include <thread>
+#include <vector>
+
+#include "config/config_manager.hpp"
+#include "config/light_config.hpp"
+#include "core/backend/cpu_trace_backend.hpp"
+#include "core/divergent_sampler.hpp"
+#include "core/simulator.hpp"
+#include "core/trace_ops.hpp"
+#include "util/queue.hpp"
+
+namespace {
+namespace dv = lumice::divergent;
+using Json = nlohmann::json;
+
+lumice::SceneConfig MakeLampScene() {
+  const auto root = Json::parse(R"({"crystal":[{"id":1,"type":"prism","shape":{"height":1},
+      "axis":{"zenith":{"type":"uniform","mean":90,"std":180}}}],"filter":[],"render":[],
+      "scene":{"ray_num":256,"max_hits":8,"light_source":{"type":"lamp","altitude":15,"azimuth":27,
+      "distance":20,"radius":0,"range":0,"extinction":0,"spectrum":[{"wavelength":550,"weight":1}]},
+      "scattering":[{"prob":0,"entries":[{"crystal":1,"proportion":1}]}]}})");
+  return root.get<lumice::ConfigManager>().scene_;
+}
+
+struct RunOutput {
+  std::vector<lumice::SimData> batches;
+  lumice::RayBuffer history;
+};
+void CaptureHistory(void* ctx, const lumice::RayBuffer& history) {
+  static_cast<RunOutput*>(ctx)->history = history;
+}
+RunOutput RunLamp(const lumice::SceneConfig& scene, bool chain_ids = false) {
+  auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
+  auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
+  lumice::Simulator simulator(input, output, 9137);
+  simulator.SetAnalysisChainId(chain_ids, lumice::FilterConfig::kSymNone);
+  RunOutput result;
+  simulator.SetAllDataObserverForTest(CaptureHistory, &result);
+  lumice::SimBatch batch;
+  batch.ray_num_ = scene.ray_num_;
+  batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+  input->Emplace(std::move(batch));
+  input->Emplace(lumice::SimBatch{});
+  std::thread worker([&] { simulator.Run(); });
+  worker.join();
+  while (!output->Empty()) {
+    result.batches.push_back(output->Get());
+  }
+  return result;
+}
+
+double Mass(const lumice::SimData& data) {
+  return std::accumulate(data.outgoing_w_.begin(), data.outgoing_w_.end(), 0.0);
+}
+
+// Integrate the independent pointwise BandSum formula over all sky angles:
+// L = w/(2*pi*D*sin(alpha)*sin(delta)), 0<alpha<delta;
+// dOmega = sin(alpha) dAlpha dPhi -> w*delta/(D*sin(delta)).
+// This is exact for EACH captured event, so no seed/MC-convergence threshold is needed.
+double IntegratedBandSum(const lumice::RayBuffer& history, double distance) {
+  double total = 0;
+  for (size_t i = 0; i < history.size_; ++i) {
+    const auto& r = history[i];
+    if (!r.IsOutgoing()) {
+      continue;
+    }
+    const auto& root = history[r.root_ray_idx_];
+    const double cx = static_cast<double>(root.d_[1]) * r.d_[2] - static_cast<double>(root.d_[2]) * r.d_[1];
+    const double cy = static_cast<double>(root.d_[2]) * r.d_[0] - static_cast<double>(root.d_[0]) * r.d_[2];
+    const double cz = static_cast<double>(root.d_[0]) * r.d_[1] - static_cast<double>(root.d_[1]) * r.d_[0];
+    const double sd = std::sqrt(cx * cx + cy * cy + cz * cz);
+    const double dot = static_cast<double>(root.d_[0]) * r.d_[0] + static_cast<double>(root.d_[1]) * r.d_[1] +
+                       static_cast<double>(root.d_[2]) * r.d_[2];
+    if (sd > 0) {
+      total += r.w_ * std::atan2(sd, dot) / (distance * sd);
+    }
+  }
+  return total;
+}
+}  // namespace
+
+TEST(DivergentSimulator, IsotropicEventMassMatchesIntegratedBandSumIncludingOverheadLamp) {
+  for (float altitude : { 15.0f, 90.0f }) {
+    auto scene = MakeLampScene();
+    scene.light_source_.lamp_->altitude_ = altitude;
+    const auto result = RunLamp(scene);
+    if (result.batches.size() != 1) {
+      ADD_FAILURE() << "expected one wavelength batch";
+      continue;
+    }
+    const auto& data = result.batches[0];
+    EXPECT_EQ(data.root_ray_count_, scene.ray_num_);
+    EXPECT_FLOAT_EQ(data.emitted_energy_, static_cast<float>(scene.ray_num_));
+    EXPECT_GT(data.outgoing_w_.size(), 0u);
+    const double expected = IntegratedBandSum(result.history, 20);
+    EXPECT_NEAR(Mass(data), expected, expected * 3e-5);
+    EXPECT_EQ(data.outgoing_d_.size(), 3 * data.outgoing_w_.size());
+    for (size_t i = 0; i < data.outgoing_w_.size(); ++i) {
+      EXPECT_TRUE(std::isfinite(data.outgoing_w_[i]));
+      const auto* d = data.outgoing_d_.data() + 3 * i;
+      EXPECT_NEAR(d[0] * d[0] + d[1] * d[1] + d[2] * d[2], 1, 2e-5);
+    }
+  }
+}
+
+TEST(DivergentSimulator, SingleScatteringIgnoresContinuationProbabilityAndNeverTracesLayerTwo) {
+  auto scene = MakeLampScene();
+  const auto one = RunLamp(scene, true);
+  const auto capacity = lumice::ComputeAllDataCapacity(scene, scene.ray_num_);
+  scene.ms_[0].prob_ = 1;
+  auto extra = scene.ms_[0];
+  extra.setting_[0].crystal_.id_ = 99;
+  scene.ms_.push_back(extra);
+  EXPECT_EQ(lumice::ComputeAllDataCapacity(scene, scene.ray_num_), capacity);
+  EXPECT_EQ(lumice::DeterministicCrystalCount(scene), 1u);
+  const auto two = RunLamp(scene, true);
+  ASSERT_EQ(one.batches.size(), 1u);
+  ASSERT_EQ(two.batches.size(), 1u);
+  EXPECT_EQ(two.batches[0].outgoing_w_, one.batches[0].outgoing_w_);
+  EXPECT_EQ(two.batches[0].outgoing_d_, one.batches[0].outgoing_d_);
+  EXPECT_EQ(two.batches[0].ray_seg_count_, one.batches[0].ray_seg_count_);
+  EXPECT_EQ(two.batches[0].crystals_.size(), 1u);
+  EXPECT_EQ(two.batches[0].deterministic_crystal_count_, 1u);
+  EXPECT_EQ(two.batches[0].stochastic_orientation_sample_count_, one.batches[0].stochastic_orientation_sample_count_);
+  const auto& ids = two.batches[0].outgoing_chain_id_;
+  EXPECT_EQ(ids.size(), two.batches[0].outgoing_w_.size());
+  EXPECT_EQ(ids, one.batches[0].outgoing_chain_id_);
+  EXPECT_FALSE(two.batches[0].chain_id_table_delta_.empty());
+  for (auto id : ids) {
+    EXPECT_NE(id, lumice::ChainIdInterningTable::kRootChainId);
+  }
+}
+
+TEST(DivergentSimulator, EmptySpatialSupportDoesNotConsumeAnalysisChainCapacity) {
+  auto scene = MakeLampScene();
+  auto& lamp = *scene.light_source_.lamp_;
+  lamp.range_ = 1;
+  lamp.z_min_ = 1000;
+  lamp.z_max_ = 1001;
+  const auto result = RunLamp(scene, true);
+  ASSERT_EQ(result.batches.size(), 1u);
+  EXPECT_EQ(result.batches[0].root_ray_count_, scene.ray_num_);
+  EXPECT_TRUE(result.batches[0].outgoing_w_.empty());
+  EXPECT_TRUE(result.batches[0].outgoing_chain_id_.empty());
+  EXPECT_TRUE(result.batches[0].chain_id_table_delta_.empty());
+}
+
+TEST(DivergentSimulator, NarrowPlateColumnParryAndSmoothAzimuthProduceWeightedAnalyzableExits) {
+  for (int family = 0; family < 3; ++family) {
+    auto scene = MakeLampScene();
+    scene.light_source_.lamp_->radius_ = 0.15f;
+    auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+    axis.latitude_dist = { lumice::DistributionType::kGaussian, family == 0 ? 90.0f : 0.0f, 2 };
+    if (family == 2) {
+      axis.roll_dist = { lumice::DistributionType::kNoRandom, 0, 0 };
+    }
+    axis.azimuth_dist = { lumice::DistributionType::kGaussian, 30, 50 };
+    const auto result = RunLamp(scene, true);
+    if (result.batches.size() != 1) {
+      ADD_FAILURE() << "expected one wavelength batch";
+      continue;
+    }
+    const auto& data = result.batches[0];
+    EXPECT_GT(Mass(data), 0);
+    EXPECT_EQ(data.outgoing_chain_id_.size(), data.outgoing_w_.size());
+    for (auto w : data.outgoing_w_) {
+      EXPECT_TRUE(std::isfinite(w));
+      EXPECT_GT(w, 0);
+    }
+  }
+}
+
+TEST(DivergentSampler, ClosedAzimuthDensityIncludesTwoPiAndTheLatitudeFoldSheet) {
+  for (bool flipped : { false, true }) {
+    for (float radius : { 0.0f, 0.15f }) {
+      auto scene = MakeLampScene();
+      auto lamp = *scene.light_source_.lamp_;
+      lamp.radius_ = radius;
+      auto axis = scene.ms_[0].setting_[0].crystal_.axis_;
+      axis.latitude_dist = { lumice::DistributionType::kUniform, flipped ? 110.0f : 30.0f, 10 };
+      axis.roll_dist = { lumice::DistributionType::kNoRandom, 0, 0 };
+      lumice::DivergentEventSampler uniform(lamp, axis);
+      axis.azimuth_dist = { lumice::DistributionType::kGaussian, 30, 50 };
+      lumice::DivergentEventSampler gaussian(lamp, axis);
+      EXPECT_EQ(uniform.Kind(), dv::Sampler::kPose);
+      const dv::Event event{ { 0, 1, 0 }, { 0, 0, -1 }, 1 };
+      lumice::RandomNumberGenerator rng_a(123), rng_b(123);
+      lumice::RandomNumberGenerator::GetInstance().SetSeed(987);
+      const auto a = uniform.Sample(event, rng_a);
+      lumice::RandomNumberGenerator::GetInstance().SetSeed(987);
+      const auto b = gaussian.Sample(event, rng_b);
+      EXPECT_GT(a.count, 0);
+      EXPECT_EQ(a.count, b.count);
+      const double sigma = 50 * lumice::math::kDegreeToRadD;
+      const double mean = 30 * lumice::math::kDegreeToRadD;
+      for (int i = 0; i < std::min(a.count, b.count); ++i) {
+        const auto& p = a.placements[i];
+        const double azimuth = std::atan2(p.pose.m[5], p.pose.m[2]) - (flipped ? lumice::math::kPiD : 0);
+        double wrapped = 0;
+        for (int image = -4; image <= 4; ++image) {
+          const double x = (azimuth - mean + image * lumice::math::kTwoPi) / sigma;
+          wrapped += std::exp(-0.5 * x * x);
+        }
+        const double factor = std::sqrt(lumice::math::kTwoPi) / sigma * wrapped;
+        EXPECT_NEAR(b.placements[i].weight, p.weight * factor, p.weight * factor * 2e-5);
+        EXPECT_FLOAT_EQ(b.placements[i].sky.x, p.sky.x);
+        EXPECT_FLOAT_EQ(b.placements[i].sky.y, p.sky.y);
+        EXPECT_FLOAT_EQ(b.placements[i].sky.z, p.sky.z);
+      }
+    }
+  }
+}
+
+TEST(DivergentSampler, SpatialClippingConicalBeamAndExtinctionUseClosedPhysicalPlacements) {
+  auto scene = MakeLampScene();
+  auto lamp = *scene.light_source_.lamp_;
+  lamp.range_ = 100;
+  lamp.z_min_ = -1.6f;
+  lamp.z_max_ = 30;
+  lamp.extinction_ = 0.01f;
+  lamp.beam_ = lumice::LampBeam{ 70, 20, 90 };
+  const auto axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  lumice::DivergentEventSampler sampler(lamp, axis);
+  lumice::RandomNumberGenerator rng(42);
+  const dv::Event event{ { 0, 0, 1 }, { 0.6f, 0, 0.8f }, 1 };
+  const auto physical_lamp = lumice::MakeDivergentLamp(lamp);
+  const auto beam = lumice::MakeDivergentBeam(lamp);
+  int accepted = 0;
+  for (int i = 0; i < 100; ++i) {
+    const auto samples = sampler.Sample(event, rng);
+    for (int j = 0; j < samples.count; ++j) {
+      const auto& p = samples.placements[j];
+      ++accepted;
+      EXPECT_LE(p.b, lamp.range_);
+      EXPECT_GE(p.b * p.sky.z, *lamp.z_min_);
+      EXPECT_LE(p.b * p.sky.z, *lamp.z_max_);
+      EXPECT_GE(dv::Dot(p.incident, dv::BeamAxis(physical_lamp, beam)), std::cos(beam.half_angle));
+      const double expected =
+          std::atan2(0.6, 0.8) / (20 * 0.6 * sampler.kReuse) * std::exp(-lamp.extinction_ * (p.a + p.b));
+      EXPECT_NEAR(p.weight, expected, expected * 2e-5);
+    }
+  }
+  EXPECT_GT(accepted, 0);
+  lamp.z_min_ = 1000;
+  lamp.z_max_.reset();
+  lumice::DivergentEventSampler empty(lamp, axis);
+  EXPECT_EQ(empty.Sample(event, rng).count, 0);
+  lumice::CpuTraceBackend backend;
+  EXPECT_FALSE(backend.SupportsDivergent());
+}

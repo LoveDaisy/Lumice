@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "config/crystal_config.hpp"
+#include "config/light_config.hpp"
 #include "config/raypath_color_config.hpp"  // ns::kDefaultCompositeMode (single-source default)
 #include "config/render_config.hpp"
 #include "core/crystal.hpp"
@@ -21,6 +22,42 @@
 
 namespace ns = lumice;
 
+
+nlohmann::json LightGeometryToJson(const LUMICE_LightGeometry& g) {
+  ns::LightSourceConfig light{};
+  if (g.type == LUMICE_LIGHT_SUN) {
+    light.param_ = { g.u.sun.altitude, g.u.sun.azimuth, g.u.sun.diameter };
+  } else if (g.type == LUMICE_LIGHT_LAMP) {
+    const auto& l = g.u.lamp;
+    if ((l.beam.enabled != 0 && l.beam.enabled != 1) || (l.medium.has_z_min != 0 && l.medium.has_z_min != 1) ||
+        (l.medium.has_z_max != 0 && l.medium.has_z_max != 1)) {
+      throw std::invalid_argument("lamp optional flags must be 0 or 1");
+    }
+    ns::LampParam p{};
+    p.altitude_ = l.altitude;
+    p.azimuth_ = l.azimuth;
+    p.distance_ = l.distance;
+    p.radius_ = l.radius;
+    p.range_ = l.medium.range;
+    p.extinction_ = l.medium.extinction;
+    if (l.medium.has_z_min) {
+      p.z_min_ = l.medium.z_min;
+    }
+    if (l.medium.has_z_max) {
+      p.z_max_ = l.medium.z_max;
+    }
+    if (l.beam.enabled) {
+      p.beam_ = ns::LampBeam{ l.beam.half_angle, l.beam.tilt, l.beam.azimuth };
+    }
+    ns::ValidateLamp(p);
+    light.lamp_ = p;
+  } else {
+    throw std::invalid_argument("unknown light geometry type");
+  }
+  nlohmann::json result = light;
+  result.erase("spectrum");
+  return result;
+}
 
 // =============== ConfigScratch <-> JSON (internal; see c_api_scene_internal.hpp) ===============
 // Serialize a LUMICE_Distribution to its core-compatible JSON wire form. NO_RANDOM emits a
@@ -648,10 +685,11 @@ nlohmann::json ConfigToJson(const ConfigScratch& c) {
 
   // Scene
   json scene;
-  scene["light_source"]["type"] = "sun";
-  scene["light_source"]["altitude"] = c.sun_altitude;
-  scene["light_source"]["azimuth"] = c.sun_azimuth;
-  scene["light_source"]["diameter"] = c.sun_diameter;
+  LUMICE_LightGeometry geometry = c.light_geometry;
+  if (geometry.type == LUMICE_LIGHT_SUN) {
+    geometry.u.sun = { c.sun_altitude, c.sun_azimuth, c.sun_diameter };
+  }
+  scene["light_source"] = LightGeometryToJson(geometry);
   if (c.spectrum_count > 0) {
     // Discrete custom spectrum. Shape matches core light_config.cpp::SpectrumToJson.
     json spectrum = json::array();

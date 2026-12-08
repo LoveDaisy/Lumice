@@ -1,0 +1,85 @@
+#include "core/divergent_sampler.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+#include "config/light_config.hpp"
+#include "core/math.hpp"
+#include "core/shared/lat_path_selection.hpp"
+#include "core/simulator.hpp"
+
+namespace lumice {
+namespace {
+float OpenUniform(RandomNumberGenerator& rng) {
+  float u;
+  do {
+    u = rng.GetUniform();
+  } while (!(u > 0 && u < 1));
+  return u;
+}
+}  // namespace
+
+DivergentEventSampler::DivergentEventSampler(const LampParam& lamp, const AxisDistribution& axis)
+    : lamp_(MakeDivergentLamp(lamp)), beam_(MakeDivergentBeam(lamp)), medium_(MakeDivergentMedium(lamp)),
+      kind_(divergent::SelectSampler(lamp_, DivergentOrientationSupport(axis))), proposal_axis_(axis), density_(axis) {
+  ValidateLamp(lamp);
+  if (kind_ == divergent::Sampler::kUnsupported) {
+    throw std::invalid_argument("unsupported divergent orientation law");
+  }
+  // Only azimuth is integrated by closure. Retain the sampled latitude fold sheet
+  // so a nonuniform azimuth is evaluated conditional on that sheet, including +pi.
+  proposal_axis_.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+  if (kind_ == divergent::Sampler::kPose &&
+      lat_path::SelectLatPath(proposal_axis_).kind == lat_path::LatPathKind::kLutInverseCdf) {
+    lat_lut_ = GetSharedLatLut(proposal_axis_.latitude_dist);
+  }
+}
+
+DivergentEventSampler::Samples DivergentEventSampler::Sample(divergent::Event event, RandomNumberGenerator& rng) const {
+  Samples result;
+  event.weight /= kReuse;
+  for (int reuse = 0; reuse < kReuse; ++reuse) {
+    if (kind_ == divergent::Sampler::kToroid) {
+      const auto point = divergent::SampleLamp(lamp_, OpenUniform(rng), OpenUniform(rng), OpenUniform(rng));
+      divergent::Placement p{};
+      if (divergent::SampleToroid(lamp_, beam_, medium_, point, event, OpenUniform(rng), OpenUniform(rng), p) !=
+          divergent::Status::kOk) {
+        continue;
+      }
+      // Invert the float pose's chart directly, in double; AxisPoseDensity::Evaluate
+      // instead requires a double-precision SO(3) input, not a rounded float matrix.
+      const auto& r = p.pose.m;
+      const double latitude = std::atan2(static_cast<double>(r[8]), std::hypot(static_cast<double>(r[6]), r[7]));
+      p.weight *=
+          static_cast<float>(density_.EvaluateAngles(std::atan2(r[5], r[2]), latitude, std::atan2(-r[7], r[6])).value);
+      if (p.weight > 0) {
+        result.placements[result.count++] = p;
+      }
+    } else {
+      float angles[3]{};
+      bool flip = false;
+      RandomSampler::SampleSphericalPointsSph(proposal_axis_, angles, 1, lat_lut_, &flip);
+      const auto rotation = BuildCrystalRotation(angles[0], angles[1], angles[2]);
+      divergent::Mat3 pose{};
+      std::copy_n(rotation.GetMat(), 9, pose.m);
+      const auto roots = lamp_.radius > 0 ?
+                             divergent::ClosePoseLamp(divergent::SamplePoseLamp(lamp_, event, pose, OpenUniform(rng),
+                                                                                OpenUniform(rng), OpenUniform(rng)),
+                                                      event, pose, angles[0]) :
+                             divergent::ClosePose(lamp_.center, event, pose, angles[0], 0);
+      for (int i = 0; i < roots.count; ++i) {
+        auto p = roots.roots[i];
+        const float az_density =
+            static_cast<float>(density_.AzimuthFactor(roots.azimuth[i], flip).value / math::kTwoPi);
+        p.weight = divergent::PoseWeight(lamp_, beam_, medium_, p, az_density);
+        if (p.weight > 0) {
+          result.placements[result.count++] = p;
+        }
+      }
+    }
+  }
+  return result;
+}
+
+}  // namespace lumice

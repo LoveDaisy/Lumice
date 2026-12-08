@@ -94,7 +94,8 @@ struct ConfigScratch {
   float sun_altitude;
   float sun_azimuth;
   float sun_diameter;
-  const char* spectrum;  // e.g. "D65", "D50", "A", "E"; ignored when spectrum_count > 0
+  LUMICE_LightGeometry light_geometry;  // Lamp arm; solar scratch callers retain the scalar fields above.
+  const char* spectrum;                 // e.g. "D65", "D50", "A", "E"; ignored when spectrum_count > 0
   // Discrete custom spectrum. When spectrum_count > 0, the spectrum string is ignored and this
   // list is used instead. spectrum_count == 0 means "use the spectrum string".
   LUMICE_SpectrumEntry spectrum_entries[LUMICE_MAX_CONFIG_SPECTRUM_ENTRIES];
@@ -193,6 +194,9 @@ nlohmann::json ConfigToJson(const ConfigScratch& c);
 // LUMICE_GetCrystalMesh (which only needs type+shape to sample a preview mesh). Kept
 // out of "id"/"axis" on purpose — those are meaningless for a stateless mesh preview;
 // a dedicated test asserts they are absent so the boundary cannot silently drift.
+const char* MapSpectrumString(const std::string& name);
+nlohmann::json LightGeometryToJson(const LUMICE_LightGeometry& geometry);
+LUMICE_ErrorCode JsonToLightGeometry(const nlohmann::json& light, LUMICE_LightGeometry* out);
 nlohmann::json CrystalShapeToJson(const LUMICE_CrystalParam& cr);
 
 // The full crystal object: CrystalShapeToJson's {"type", "shape"} plus "id" and the axis
