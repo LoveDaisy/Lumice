@@ -103,7 +103,7 @@ LM_FN Mat3 RotatePoseZ(Mat3 r, float c, float s) {
   return out;
 }
 
-// Two-component float arithmetic is restricted to the fold predicate and lamp coordinates.
+// Two-component float arithmetic protects closure geometry and lamp coordinates.
 // Requires non-reassociating math, as used by the engine's safe-math Metal build. An explicit
 // fused residual preserves products on CPU/CUDA/MSL without requiring device double support.
 struct Wide {
@@ -182,11 +182,30 @@ LM_FN WideVec WideApply(Mat3 r, Vec3 v) {
                   WideMul({ r.m[8], 0 }, { v.z, 0 }));
   return out;
 }
-// The fold belongs to the supplied float matrix/event, before world directions round.
-// Sampling and closure must use the same compensated transform AND cross product;
-// compensating only the cross product cannot recover lost matrix-vector residuals.
+LM_FN Wide WideDot(WideVec a, WideVec b) {
+  return WideAdd(WideAdd(WideMul(a.x, b.x), WideMul(a.y, b.y)), WideMul(a.z, b.z));
+}
+LM_FN WideVec WideRotateZ(WideVec v, Wide c, Wide s) {
+  return { WideSub(WideMul(c, v.x), WideMul(s, v.y)), WideAdd(WideMul(s, v.x), WideMul(c, v.y)), v.z };
+}
+LM_FN Vec3 Rounded(WideVec v) {
+  return { Value(v.x), Value(v.y), Value(v.z) };
+}
+// The entire closure chain (transform -> normal -> rotate -> displacement ->
+// length) stays compensated until output rounding. Protecting only the fold
+// normal cannot recover residuals lost before a positive-root or clipping test.
 LM_FN WideVec PoseNormal(Event event, Mat3 pose) {
-  return WideCross(WideApply(pose, event.u), WideApply(pose, event.v));
+  // Cross(Ru,Rv) = cofactor(R) Cross(u,v), also for the supplied approximately
+  // orthogonal float matrix. Transform the small body normal, not two nearly
+  // parallel world directions: even two-float product errors would be amplified
+  // by 1/sin(delta) if their O(1) world products were subtracted first.
+  const Vec3 x = { pose.m[0], pose.m[3], pose.m[6] };
+  const Vec3 y = { pose.m[1], pose.m[4], pose.m[7] };
+  const Vec3 z = { pose.m[2], pose.m[5], pose.m[8] };
+  const WideVec cx = WideCross(y, z), cy = WideCross(z, x), cz = WideCross(x, y);
+  const WideVec body = WideCross(event.u, event.v);
+  return { WideDot({ cx.x, cy.x, cz.x }, body), WideDot({ cx.y, cy.y, cz.y }, body),
+           WideDot({ cx.z, cy.z, cz.z }, body) };
 }
 LM_FN Vec3 AccurateCross(Vec3 a, Vec3 b) {
   const WideVec n = WideCross(a, b);
@@ -200,6 +219,9 @@ LM_FN Wide HorizontalNorm(Wide x, Wide y) {
   x = WideDiv(x, { scale, 0 });
   y = WideDiv(y, { scale, 0 });
   return WideMul(WideSqrt(WideAdd(WideMul(x, x), WideMul(y, y))), { scale, 0 });
+}
+LM_FN Wide WideNorm(WideVec v) {
+  return HorizontalNorm(HorizontalNorm(v.x, v.y), v.z);
 }
 
 // Stable even when dot(u,v) rounds to +/-1; collinear events have no unique pose.
@@ -336,26 +358,27 @@ LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose,
                                   float importance_factor, bool has_chord_phase, float chord_transverse) {
   PoseRoots out = {};
   out.status = Status::kEmpty;
-  const Vec3 point = Add(light_point.center, light_point.offset);
-  const float distance = Norm(point);
+  const Wide dx = Negate(WideSum(light_point.center.x, light_point.offset.x));
+  const Wide dy = Negate(WideSum(light_point.center.y, light_point.offset.y));
+  const Wide dz = Negate(WideSum(light_point.center.z, light_point.offset.z));
+  const WideVec displacement = { dx, dy, dz };
+  const float distance = Value(WideNorm(displacement));
   if (!(distance > 0.0f && importance_factor >= 0.0f && importance_factor <= 3.402823466e38f)) {
     out.status = Status::kInvalid;
     return out;
   }
-  const Vec3 d = Scale(point, -1.0f / distance);
-  const Vec3 s = Apply(pose, event.u);
-  const Vec3 t = Apply(pose, event.v);
+  const WideVec s = WideApply(pose, event.u);
+  const WideVec t = WideApply(pose, event.v);
   const WideVec normal = PoseNormal(event, pose);
-  const Vec3 raw_n = { Value(normal.x), Value(normal.y), Value(normal.z) };
-  const float sd = Norm(raw_n);
-  if (!(sd > 0.0f)) {
+  const float normal_scale = LM_FMAX(LM_FABS(normal.x.hi), LM_FMAX(LM_FABS(normal.y.hi), LM_FABS(normal.z.hi)));
+  if (!(normal_scale > 0.0f)) {
     out.status = Status::kDegenerate;
     return out;
   }
-  const Vec3 n = Scale(raw_n, 1.0f / sd);
-  const Wide dx = Negate(WideSum(light_point.center.x, light_point.offset.x));
-  const Wide dy = Negate(WideSum(light_point.center.y, light_point.offset.y));
-  const Wide dz = Negate(WideSum(light_point.center.z, light_point.offset.z));
+  // Scale rather than square a tiny sin(delta). The mixed determinant below
+  // stays O(sin(delta)), not O(sin(delta)^2), even for grazing events.
+  const WideVec n = { WideDiv(normal.x, { normal_scale, 0 }), WideDiv(normal.y, { normal_scale, 0 }),
+                      WideDiv(normal.z, { normal_scale, 0 }) };
   const Wide aa = WideAdd(WideMul(normal.x, dx), WideMul(normal.y, dy));
   const Wide bb = WideSub(WideMul(normal.x, dy), WideMul(normal.y, dx));
   const Wide cc = WideMul(normal.z, dz);
@@ -369,34 +392,53 @@ LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose,
     out.status = Value(gap) == 0.0f ? Status::kDegenerate : Status::kEmpty;
     return out;
   }
-  const float target = LM_CLAMP(Value(WideDiv(Negate(cc), amplitude)), -1.0f, 1.0f);
-  const float ca = Value(WideDiv(aa, amplitude));
-  const float sa = Value(WideDiv(bb, amplitude));
-  const float transverse =
-      has_chord_phase ?
-          chord_transverse :
-          LM_SQRT(Value(WideDiv(gap, amplitude)) * Value(WideDiv(WideAdd(amplitude, WideAbs(cc)), amplitude)));
+  const Wide target = WideDiv(Negate(cc), amplitude);
+  const Wide ca = WideDiv(aa, amplitude);
+  const Wide sa = WideDiv(bb, amplitude);
+  // Use the compensated displacement's phase whenever its gap is resolvable.
+  // The retained chord phase only rescues a height rounded onto/outside a fold;
+  // using that float phase in the interior would perturb grazing lengths by
+  // O(epsilon_float/sin(delta)), despite fully compensated length arithmetic.
+  const Wide transverse =
+      has_chord_phase && !(Value(gap) > 0.0f) ?
+          Wide{ chord_transverse, 0 } :
+          WideSqrt(WideMul(WideDiv(gap, amplitude), WideDiv(WideAdd(amplitude, WideAbs(cc)), amplitude)));
   for (int k = 0; k < 2; ++k) {
-    const float side = k == 0 ? transverse : -transverse;
-    const float c = ca * target - sa * side;
-    const float sn = sa * target + ca * side;
-    const Vec3 rs = RotateZ(s, c, sn);
-    const Vec3 rt = RotateZ(t, c, sn);
-    const Vec3 rn = RotateZ(n, c, sn);
-    const float a = Dot(Cross(d, rt), rn) / sd;
-    const float b = Dot(Cross(rs, d), rn) / sd;
-    if (!(a > 0.0f && b > 0.0f)) {
+    const Wide side = k == 0 ? transverse : Negate(transverse);
+    Wide c = WideSub(WideMul(ca, target), WideMul(sa, side));
+    Wide sn = WideAdd(WideMul(sa, target), WideMul(ca, side));
+    const Wide rotation_norm = HorizontalNorm(c, sn);
+    c = WideDiv(c, rotation_norm);
+    sn = WideDiv(sn, rotation_norm);
+    const WideVec rs = WideRotateZ(s, c, sn);
+    const WideVec rt = WideRotateZ(t, c, sn);
+    const WideVec rn = WideRotateZ(n, c, sn);
+    // Apply the rotation's cofactor too, including its residual c^2+s^2 in z;
+    // never re-cross nearly parallel world directions to recover this normal.
+    WideVec rotated_normal = WideRotateZ(normal, c, sn);
+    rotated_normal.z = WideMul(normal.z, WideAdd(WideMul(c, c), WideMul(sn, sn)));
+    const Wide determinant = WideDot(rotated_normal, rn);
+    if (!(Value(determinant) > 0.0f)) {
+      out.status = Status::kDegenerate;
       continue;
     }
+    const Wide a = WideDiv(WideDot(WideCross(displacement, rt), rn), determinant);
+    const Wide b = WideDiv(WideDot(WideCross(rs, displacement), rn), determinant);
+    if (!(Value(a) > 0.0f && Value(b) > 0.0f)) {
+      continue;
+    }
+    // Only finished lengths/directions round to the public float placement.
+    // No rounded direction or distance feeds back into length recovery.
     Placement p = {};
-    p.sky = Scale(rt, -1.0f);
-    p.incident = rs;
-    p.pose = RotatePoseZ(pose, c, sn);
-    p.a = a * distance;
-    p.b = b * distance;
+    p.sky = Scale(Rounded(rt), -1.0f);
+    p.incident = Rounded(rs);
+    p.pose = RotatePoseZ(pose, Value(c), Value(sn));
+    p.a = Value(a);
+    p.b = Value(b);
     p.light_distance = distance;
-    p.weight = event.weight * (importance_factor > 0.0f ? importance_factor : 2.0f / (Value(amplitude) * transverse));
-    out.azimuth[out.count] = proposal_azimuth + LM_ATAN2(sn, c);
+    p.weight =
+        event.weight * (importance_factor > 0.0f ? importance_factor : 2.0f / Value(WideMul(amplitude, transverse)));
+    out.azimuth[out.count] = proposal_azimuth + LM_ATAN2(Value(sn), Value(c));
     out.roots[out.count++] = p;
   }
   if (out.count > 0) {
@@ -448,13 +490,13 @@ LM_FN PoseRoots ClosePoseLamp(LampChord chord, Event event, Mat3 pose, float pro
 LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk, float xi_phi, float xi_height) {
   LampChord out = {};
   out.status = Status::kEmpty;
-  if (!(lamp.radius > 0.0f && Norm(lamp.center) > lamp.radius)) {
+  const WideVec center = { { lamp.center.x, 0 }, { lamp.center.y, 0 }, { lamp.center.z, 0 } };
+  if (!(lamp.radius > 0.0f && Value(WideSub(WideNorm(center), { lamp.radius, 0 })) > 0.0f)) {
     out.status = Status::kInvalid;
     return out;
   }
   const WideVec n = PoseNormal(event, pose);
-  const float sin_delta = Norm({ Value(n.x), Value(n.y), Value(n.z) });
-  if (!(sin_delta > 0.0f)) {
+  if (!(Value(WideNorm(n)) > 0.0f)) {
     out.status = Status::kDegenerate;
     return out;
   }
@@ -496,7 +538,13 @@ LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk,
   const float ch = LM_SQRT(LM_FMAX(0.0f, Value(WideDiv(WideAdd(limit, high), limit))) *
                            LM_FMAX(0.0f, Value(WideDiv(WideSub(limit, high), limit))));
   const float cs = cl + ch;
-  const float angle = cs > 0.0f ? LM_ATAN2(dx * (cl + lo * (hi + lo) / cs), cl * ch + lo * hi) : LM_PI_F;
+  const float cosine_span = cl * ch + lo * hi;
+  // Large spans need no angle subtraction cancellation protection. Use their
+  // monotone endpoint angles so float endpoint rounding cannot flip atan2's
+  // numerator negative near pi. Small spans retain the difference-based form.
+  const float angle = cs == 0.0f         ? LM_PI_F :
+                      cosine_span < 0.0f ? LM_ATAN2(hi, ch) - LM_ATAN2(lo, cl) :
+                                           LM_ATAN2(dx * (cl + lo * (hi + lo) / cs), cosine_span);
   const float ratio = angle / dx;
   const float step = xi_height * angle;
   const float half_sine = LM_SIN(0.5f * step);

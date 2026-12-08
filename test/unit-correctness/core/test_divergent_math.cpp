@@ -75,6 +75,8 @@ double Wrap(double x) {
 
 const dv::Event kEvent{ Float(Normal({ 0.3, -0.4, 0.86 })), Float(Normal({ -0.6, 0.75, 0.28 })), 0.7f };
 const dv::Lamp kLamp{ { 8, 0, 3 }, 0 };
+constexpr dv::Mat3 kMixedPose{ { 0x1.333334p-1f, 0, 0x1.99999ap-1f, 0x1.47ae14p-1f, 0x1.333334p-1f, -0x1.eb851ep-2f,
+                                 -0x1.eb851ep-2f, 0x1.99999ap-1f, 0x1.70a3d8p-2f } };
 
 // Independent double oracle: a Gram-Schmidt frame (not the production cross-product
 // frame), direct law of sines, and independently evaluated spatial/beam weights.
@@ -481,6 +483,23 @@ TEST(DivergentMath, Float32GrazingNearLampAndSmallSphereRemainAccurate) {
     EXPECT_GT(chord.factor, 0);
     EXPECT_NEAR(chord.factor, 2e-5, 1e-10);
   }
+  // Wide arcsine spans approach pi from either clipped fold. Their endpoint
+  // angle difference is well-conditioned, unlike a tiny signed atan2 numerator.
+  for (float height : { -.05f, .05f }) {
+    const dv::Lamp lamp{ { 10, 0, height }, .2f };
+    const dv::Event event{ { 1, 0, 0 }, Float(Normal({ 0, 1, -.01 })), 1 };
+    const dv::Mat3 identity{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
+    const auto chord = dv::SamplePoseLamp(lamp, event, identity, .4f, .6f, .3f);
+    EXPECT_EQ(chord.status, dv::Status::kOk);
+    const V normal = Wedge(Double(event.u), Double(event.v));
+    const V point = Plus(Double(chord.point.center), Double(chord.point.offset));
+    const double limit = std::hypot(point[0], point[1]) * std::hypot(normal[0], normal[1]) / std::abs(normal[2]);
+    const double c = lamp.radius * std::cbrt(static_cast<double>(.4f));
+    const double low = std::max(height - c, -limit), high = std::min(height + c, limit);
+    const double span = std::asin(high / limit) - std::asin(low / limit);
+    EXPECT_GT(span, kPi / 2);
+    EXPECT_NEAR(chord.factor, span / (c * std::abs(normal[2])), chord.factor * 3e-6);
+  }
 }
 
 TEST(DivergentMath, ClosureRootsAndAzimuthProposalAreInvariant) {
@@ -686,6 +705,65 @@ TEST(DivergentMath, GrazingPoseClosureRetainsLengthsAndSpatialSupport) {
       visible_weight += dv::PoseWeight(lamp, {}, medium, roots.roots[i], 1 / (2 * kPi));
     }
     EXPECT_GT(visible_weight, 0);
+  }
+}
+
+TEST(DivergentMath, GrazingLengthChainPreservesFullPoseAndSplitDisplacement) {
+  const dv::Mat3 pose = kMixedPose;
+  const dv::Lamp lamp{ { pose.m[0], pose.m[3], pose.m[6] }, 0 };
+  double max_length_error = 0;
+  for (float angle : { 1e-5f, 1e-7f, 1e-9f }) {
+    for (float offset_sign : { -1.f, 0.f, 1.f }) {
+      SCOPED_TRACE(angle);
+      SCOPED_TRACE(offset_sign);
+      const dv::Event event{ { -1, 0, -angle / 2 }, { -1, 0, angle / 2 }, 1 };
+      const float step = offset_sign * angle / 16;
+      const dv::LampPoint point{ lamp.center, { step * pose.m[2], step * pose.m[5], step * pose.m[8] } };
+      const V s = Transform(Double(pose), Double(event.u)), t = Transform(Double(pose), Double(event.v));
+      const V displacement = Times(Plus(Double(point.center), Double(point.offset)), -1);
+      const double determinant = s[0] * t[2] - s[2] * t[0];
+      const double a = (displacement[0] * t[2] - displacement[2] * t[0]) / determinant;
+      const double b = (s[0] * displacement[2] - s[2] * displacement[0]) / determinant;
+      // The displaced point remains in the same scattering plane, up to its
+      // float local-offset rounding. It has positive lengths near 0.5 +/- 1/16.
+      EXPECT_GT(a, .4);
+      EXPECT_GT(b, .4);
+      const auto roots = dv::ClosePoseGeometry(point, event, pose, 0, 0, false, 0);
+      EXPECT_EQ(roots.count, 1);
+      for (int i = 0; i < roots.count; ++i) {
+        max_length_error =
+            std::max({ max_length_error, std::abs(roots.roots[i].a - a), std::abs(roots.roots[i].b - b) });
+        EXPECT_NEAR(roots.roots[i].a, a, 2e-5);
+        EXPECT_NEAR(roots.roots[i].b, b, 2e-5);
+        const dv::Medium medium{ .6f, 1, -.5f, 1, 0, .2f };
+        EXPECT_GT(dv::PoseWeight(lamp, {}, medium, roots.roots[i], 1 / (2 * kPi)), 0);
+      }
+    }
+  }
+  RecordProperty("max_length_error_nanounits", std::to_string(max_length_error * 1e9));
+}
+
+TEST(DivergentMath, GrazingSphereClosureKeepsInteriorChordGeometry) {
+  const dv::Mat3 pose = kMixedPose;
+  for (float angle : { 1e-5f, 1e-7f, 1e-9f }) {
+    SCOPED_TRACE(angle);
+    const dv::Lamp lamp{ { pose.m[0], pose.m[3], pose.m[6] }, angle / 64 };
+    const dv::Event event{ { -1, 0, -angle / 2 }, { -1, 0, angle / 2 }, 1 };
+    for (int i = 1; i <= 64; ++i) {
+      const auto chord = dv::SamplePoseLamp(lamp, event, pose, Radical(i, 2), Radical(i, 3), Radical(i, 5));
+      EXPECT_EQ(chord.status, dv::Status::kOk);
+      const auto roots = dv::ClosePoseLamp(chord, event, pose, 0);
+      // This ball is only delta/64 wide around the a=b=0.5 solution, far from
+      // either positive-length boundary and from its great-circle fold.
+      EXPECT_EQ(roots.count, 1);
+      for (int j = 0; j < roots.count; ++j) {
+        EXPECT_GT(roots.roots[j].a, .4);
+        EXPECT_LT(roots.roots[j].a, .6);
+        EXPECT_GT(roots.roots[j].b, .4);
+        EXPECT_LT(roots.roots[j].b, .6);
+        EXPECT_GT(dv::PoseWeight(lamp, {}, { .6f, 0, 0, 0, 0, 0 }, roots.roots[j], 1 / (2 * kPi)), 0);
+      }
+    }
   }
 }
 
