@@ -29,7 +29,7 @@ import collect_cache_stats as ccs  # noqa: E402
 
 # Same sample texts the seed audit's own tests pin: the collector reads the
 # identical ccache --print-stats shape.
-CCACHE_SAMPLE = "internal_error\t0\ncache_miss\t7\nlocal_storage_write\t13"
+CCACHE_SAMPLE = "internal_error\t0\ncache_miss\t7\nlocal_storage_write\t13\npreprocessed_cache_hit\t477"
 CCACHE_INTERNAL_ERROR = "internal_error\t2\ncache_miss\t0\nlocal_storage_write\t0"
 
 # The shape sccache 0.17.0 actually emits (its `cache_misses` is a per-language
@@ -62,13 +62,13 @@ def read_report(tmp_path: Path, report_name: str = "cache-stats.json") -> dict:
     return json.loads((tmp_path / report_name).read_text(encoding="utf-8"))
 
 
-def test_ccache_sample_writes_the_closed_three_field_report(tmp_path, monkeypatch):
+def test_ccache_sample_writes_the_closed_four_field_report(tmp_path, monkeypatch):
     monkeypatch.setattr(
         subprocess, "run",
         lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=CCACHE_SAMPLE, stderr=""),
     )
     assert run_collect(tmp_path) == 0
-    assert read_report(tmp_path) == {"phase": "build", "tool": "ccache", "misses": 7}
+    assert read_report(tmp_path) == {"phase": "build", "tool": "ccache", "misses": 7, "preprocessed_hits": 477}
 
 
 def test_ccache_internal_error_is_fatal_and_writes_nothing(tmp_path, monkeypatch):
@@ -107,7 +107,7 @@ def test_sccache_counts_only_the_per_language_counts(tmp_path, monkeypatch):
     assert run_collect(tmp_path, tool="sccache") == 0
     # counts sums to 376; adv_counts keys the same events by compiler kind and is
     # never part of the total (748 here, so summing it in cannot pass unnoticed).
-    assert read_report(tmp_path) == {"phase": "build", "tool": "sccache", "misses": 376}
+    assert read_report(tmp_path) == {"phase": "build", "tool": "sccache", "misses": 376, "preprocessed_hits": 0}
 
 
 def test_sccache_write_errors_warn_but_do_not_fail(tmp_path, monkeypatch, capsys):
@@ -161,6 +161,17 @@ def test_report_lands_in_a_created_directory(tmp_path, monkeypatch):
          "--report", str(tmp_path / "ci-duration" / "cache-stats.json")]
     ) == 0
     assert (tmp_path / "ci-duration" / "cache-stats.json").exists()
+
+
+@pytest.mark.parametrize("field", ["cache_miss", "preprocessed_cache_hit"])
+@pytest.mark.parametrize("value", [None, "-1", "1.5", "True", "many"])
+def test_ccache_counts_fail_closed(tmp_path, monkeypatch, field, value):
+    lines = [line for line in CCACHE_SAMPLE.splitlines() if not line.startswith(field + "\t")]
+    if value is not None:
+        lines.append(field + "\t" + value)
+    monkeypatch.setattr(ccs, "_run", lambda _: "\n".join(lines))
+    assert run_collect(tmp_path) == 1
+    assert not (tmp_path / "cache-stats.json").exists()
 
 
 def test_empty_phase_name_is_rejected(tmp_path):

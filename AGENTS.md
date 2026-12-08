@@ -198,8 +198,8 @@ fails the check.
   exemptions: the scripts' docstrings (near/far's single authority), testing-architecture.md §4.9
   and §7.9 for the test-specific rules.
 - **Test-duration registry — a runtime gate, not a diff-scoped checker.** `test/duration_registry.json`
-  is the single authority for two kinds of quantity — per-test time and phase budgets — and its v4
-  shape adds the build phase's adaptive per-miss ruler beside the absolute backstop, and the ctest
+  is the single authority for two kinds of quantity — per-test time and phase budgets — and its v5
+  shape adds a calibrated per-preprocessed-hit term to the build phase's adaptive per-miss ruler beside the absolute backstop, and the ctest
   phase's machine-speed normalization (`machine_factor`: the budget scales by the median
   measured/calibrated ratio of a 7-id ruler subset of the per-test report). The runtime
   input does not exist at pre-commit time, so the gate is not part of `check_policies.py`; there is no
