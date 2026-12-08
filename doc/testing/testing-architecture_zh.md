@@ -1103,10 +1103,10 @@ registry 在 `0fc3ecf7` 冻结；此前两次完整诊断 run 只校准 Windows/
 12.8 分钟 CI 的慢测试就是在它生效期间进入 PR 层的。本节是它的机械那一半，**补强而不替代**
 §7.3：§7.3 仍负责在改动之前（而不是 CI 红了之后）把这个问题提出来。
 
-**规则。** registry v4 在一个权威里保存两类约束：`entries` 延续单例规则——在接线 job 中，本次
+**规则。** registry v5 在一个权威里保存两类约束：`entries` 延续单例规则——在接线 job 中，本次
 run 耗时超过 **T = 60 s** 的每条测试都须有带理由的登记；`phase_budgets` 登记真实墙钟阶段及其串行
 聚合，要求每个成员恰好有一份报告、未知 phase 判红、成员和不得超过 `max_seconds`。单 phase 条目
-可另带 `per_miss` 块（`overhead_seconds`、`max_seconds_per_miss`——聚合条目不得携带），给 build
+可另带 `per_miss` 块（`overhead_seconds`、`max_seconds_per_miss`、`max_seconds_per_preprocessed_hit`——聚合条目不得携带），给 build
 相位加上下文所述的第二条件；或带 `machine_factor` 块（仅限 ctest 相位），给 ctest 相位加下述的
 机器速度归一条件。per_miss 条件专门捕获
 「每条都低于 60 s、总量却持续膨胀」的形状，不能用 worker-seconds 求和代替。
@@ -1174,9 +1174,8 @@ miss、1.93 s/miss——健康）以 2.5 s 之差击穿 Ubuntu x86_64 灾备外�
 `overhead_seconds`、`max_seconds_per_miss` 或外层值在 2026-10-19 起 60 天内二次调整，即触发强制
 结构任务。四条 build 腿的 `build` 条目现各判两个条件，任一违反即红且错误消息命名主导项：
 
-- **自适应 per-miss 上限** `seconds ≤ overhead_seconds + max_seconds_per_miss × misses` 是权威尺子：
-  miss 数是改动唯一能控制的量——一个 miss 就是本次 run 不得不再编一个翻译单元，所以这条线只量「单位
-  改动的编译成本」。参照腿常数标定：`overhead_seconds = 30`（暖跑 0-miss 实测 15–21 s，×1.4）、
+- **自适应 per-miss 上限** `seconds ≤ overhead_seconds + max_seconds_per_miss × misses + max_seconds_per_preprocessed_hit × preprocessed_hits` 是权威尺子：
+  miss 定价本次必须编译的翻译单元；预处理命中定价不能从 manifest 直接返回、必须执行真实预处理器的查找。参照腿常数标定：`overhead_seconds = 30`（暖跑 0-miss 实测 15–21 s，×1.4）、
   `max_seconds_per_miss = 5.0`（最差合法类 4.06 s/miss，PR #513 的 121-miss GUI 闭包，×1.15 runner
   档，+7%）。2026-10-19 新增的三腿沿用 K = 5.0（薄样本腿不发明自己的 K），`overhead_seconds` 则按
   各腿实测暖基线单独定。五个时代的红在新判据下回放全绿，暖跑亦绿。
@@ -1201,7 +1200,7 @@ miss、1.93 s/miss——健康）以 2.5 s 之差击穿 Ubuntu x86_64 灾备外�
 honest-signal 角色与 §7.6/§7.8 处置路径承载，不再由硬性 12 分钟上限承载。
 
 **miss 数从哪来。** build 之后，四条用缓存的腿各自跑 `scripts/collect_cache_stats.py` 写
-`ci-duration/cache-stats.json`（`{phase, tool, misses}`，随既有 `ci-duration` artifact 上传），读
+`ci-duration/cache-stats.json`（`{phase, tool, misses, preprocessed_hits}`，随既有 `ci-duration` artifact 上传），读
 ccache `--print-stats` / sccache `--show-stats --stats-format=json`——与种子审计（§7.8 末段）同一套
 统计形状，且是本次 run 的增量：ccache 在 Configure 前 `ccache -z` 起零，sccache server 每 job 新起。
 两个工具的 miss 数量的是同一件事：ccache 的 `cache_miss` 与 sccache 按语言 `cache_misses.counts`
@@ -1210,6 +1209,8 @@ sccache `cache_write_errors` 只告警不判红——缓存写失败不使 miss 
 miss）。四条腿的 build 条目现都带 `per_miss` 块，因此四条腿一律严格收数（要做 per-miss 判定的腿
 不得把自己的测量降级为 warning），且四条腿都给 checker 传 `--cache-report`；per-miss 条目的报告
 缺席即判红（fail closed）——读不到的 miss 数是红，绝不是静默跳过。
+
+**慢命中标定（v5）。** run 48046368941 / 48059254793：macOS ARM64 为 12.967 / 45.242 s、预处理命中 0 / 477；Ubuntu x86_64 为 10.703 / 25.168 s、0 / 472；Ubuntu ARM64 为 1.678 / 12.224 s、0 / 269。miss 数不变（1、1、0）。增量秒数除以慢命中数，乘 1.25 余量后向上取整到 0.01 s，依次得到 0.09 / 0.04 / 0.05 s。这是配对估计，并非相同缓存种子的受控实验（恢复的 key 不同）。collector 严格要求 ccache 的 `preprocessed_cache_hit`；sccache 无此分类，计数和系数均为 0；缺失或畸形计数判红。此为 60 天条款要求的结构修复，不调整任何既有常数。零慢命中的上限和输出逐字节不变；有慢命中时，绿、红消息均列新增项，不再用总耗时除以 miss 数。N 次查找转为慢命中就获得 N 倍该常数的额度，编译成本仍按 miss 判断；外层上限和冷构建协议不变。单次重 miss 超过 5 s 的问题留待单独裁定。
 
 **灵敏度（诚实边界）。** 单一 K 跨越每 miss 成本不同的类（参照腿实测 2.58–4.06 s/miss）。K = 5.0
 对最差类可检出 ≥23% 的每 miss 退化（慢档边界上 ≥7%）——但更轻的类（raypath 闭包 2.90 s/miss）要

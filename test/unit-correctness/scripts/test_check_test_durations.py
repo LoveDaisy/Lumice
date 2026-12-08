@@ -123,12 +123,12 @@ def write_registry(tmp_path: Path, payload) -> Path:
     "payload",
     [
         {"entries": [], "phase_budgets": []},
-        {"version": 1, "entries": [], "phase_budgets": []},
-        {"version": 4, "entries": [{"id": "a", "job": JOB, "ci_seconds": 40}], "phase_budgets": []},
-        {"version": 4, "entries": [{**entry("a", 40), "note": "x"}], "phase_budgets": []},
-        {"version": 4, "entries": [entry("a", "40")], "phase_budgets": []},
-        {"version": 4, "entries": [entry("a", 0)], "phase_budgets": []},
-        {"version": 4, "entries": [entry("a", 40), entry("a", 45)], "phase_budgets": []},
+        {"version": 4, "entries": [], "phase_budgets": []},
+        {"version": 5, "entries": [{"id": "a", "job": JOB, "ci_seconds": 40}], "phase_budgets": []},
+        {"version": 5, "entries": [{**entry("a", 40), "note": "x"}], "phase_budgets": []},
+        {"version": 5, "entries": [entry("a", "40")], "phase_budgets": []},
+        {"version": 5, "entries": [entry("a", 0)], "phase_budgets": []},
+        {"version": 5, "entries": [entry("a", 40), entry("a", 45)], "phase_budgets": []},
     ],
     ids=["no-version", "wrong-version", "missing-field", "unknown-field", "string-seconds", "zero-seconds",
          "duplicate"],
@@ -143,7 +143,7 @@ def test_v2_registry_is_rejected_after_the_per_miss_schema_change(tmp_path):
     # per-miss budget — must fail loudly rather than be read with its per_miss
     # entries silently ignored.
     payload = {"version": 2, "entries": [], "phase_budgets": [phase_budget("build", 420)]}
-    with pytest.raises(ctd.RegistryError, match="version 2 is not 4"):
+    with pytest.raises(ctd.RegistryError, match="version 2 is not 5"):
         ctd.load_registry(write_registry(tmp_path, payload))
 
 
@@ -153,14 +153,14 @@ def test_v3_registry_is_rejected_after_the_machine_factor_schema_change(tmp_path
     # fail loudly rather than be read with its per-test semantics silently
     # reinterpreted.
     payload = {"version": 3, "entries": [], "phase_budgets": [phase_budget("ctest", 480)]}
-    with pytest.raises(ctd.RegistryError, match="version 3 is not 4"):
+    with pytest.raises(ctd.RegistryError, match="version 3 is not 5"):
         ctd.load_registry(write_registry(tmp_path, payload))
 
 
 def test_main_is_red_on_malformed_registry(tmp_path, capsys):
     report = tmp_path / "r.json"
     report.write_text("{}", encoding="utf-8")
-    registry = write_registry(tmp_path, {"version": 4})
+    registry = write_registry(tmp_path, {"version": 5})
     assert ctd.main(["--job", JOB, "--report", str(report), "--registry", str(registry)]) == 1
     assert "::error::" in capsys.readouterr().out
 
@@ -173,7 +173,7 @@ def test_two_reports_of_one_job_are_merged(tmp_path, capsys):
     phase1.write_text(json.dumps({"a.py::t": 40, "::<fixture:f>": 3}), encoding="utf-8")
     phase2.write_text(json.dumps({"perf.py::t": 90, "::<fixture:f>": 5}), encoding="utf-8")
     assert ctd.load_reports([phase1, phase2]) == {"a.py::t": 40, "perf.py::t": 90, "::<fixture:f>": 5}
-    registry = write_registry(tmp_path, {"version": 4, "entries": [entry("a.py::t", 40)], "phase_budgets": []})
+    registry = write_registry(tmp_path, {"version": 5, "entries": [entry("a.py::t", 40)], "phase_budgets": []})
     argv = ["--job", JOB, "--report", str(phase1), "--report", str(phase2), "--registry", str(registry)]
     assert ctd.main(argv) == 1
     out = capsys.readouterr().out
@@ -268,7 +268,7 @@ def test_cli_writes_the_same_cold_build_exception_to_log_and_summary(tmp_path, c
     report.write_text(json.dumps({"phase": "build", "seconds": 477.375, "exit_code": 0}), encoding="utf-8")
     registry = write_registry(
         tmp_path,
-        {"version": 4, "entries": [], "phase_budgets": [phase_budget("build", 420)]},
+        {"version": 5, "entries": [], "phase_budgets": [phase_budget("build", 420)]},
     )
     summary = tmp_path / "summary.md"
     summary.write_text("audit evidence\n", encoding="utf-8")
@@ -303,7 +303,7 @@ def test_summary_files_cold_build_and_calibration_warnings_in_their_own_sections
     durations.write_text(json.dumps(ruler_durations(2.5)), encoding="utf-8")
     registry = write_registry(
         tmp_path,
-        {"version": 4, "entries": [], "phase_budgets": [phase_budget("build", 420), MACHINE_BUDGET]},
+        {"version": 5, "entries": [], "phase_budgets": [phase_budget("build", 420), MACHINE_BUDGET]},
     )
     summary = tmp_path / "summary.md"
     argv = [
@@ -344,7 +344,7 @@ def test_missing_unknown_and_duplicate_phase_reports_are_red(tmp_path):
 
 def test_phase_report_and_budget_schema_reject_invalid_values(tmp_path):
     registry = {
-        "version": 4,
+        "version": 5,
         "entries": [],
         "phase_budgets": [phase_budget("aggregate", 10, members=["tests", "tests"])],
     }
@@ -367,7 +367,7 @@ PER_MISS_BUDGET = {
     "job": JOB,
     "phase": "build",
     "max_seconds": 1800,
-    "per_miss": {"overhead_seconds": 30, "max_seconds_per_miss": 5.0},
+    "per_miss": {"overhead_seconds": 30, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.04},
     "reason": "bounds the build phase per compile unit of change",
 }
 
@@ -388,7 +388,7 @@ def per_miss_phases(seconds: float) -> dict[str, float]:
 
 
 def run_per_miss(seconds: float, misses: int | None, budget=None, allow_cold_build=False):
-    reports = None if misses is None else {"build": {"tool": "ccache", "misses": misses}}
+    reports = None if misses is None else {"build": {"tool": "ccache", "misses": misses, "preprocessed_hits": 0}}
     return ctd.check_phases(
         JOB, per_miss_phases(seconds), [budget or PER_MISS_BUDGET],
         allow_cold_build=allow_cold_build, cache_reports=reports,
@@ -474,10 +474,10 @@ def test_cold_build_exemption_covers_both_per_miss_conditions():
 # failures, and the reason the outer bounds were re-anchored.
 
 LEG_BUDGETS = {
-    "Ubuntu x86_64": {"overhead_seconds": 30, "max_seconds_per_miss": 5.0, "max_seconds": 1800},
-    "Ubuntu ARM64": {"overhead_seconds": 15, "max_seconds_per_miss": 5.0, "max_seconds": 1020},
-    "macOS ARM64": {"overhead_seconds": 20, "max_seconds_per_miss": 5.0, "max_seconds": 1200},
-    "Windows MSVC x86_64": {"overhead_seconds": 105, "max_seconds_per_miss": 5.0, "max_seconds": 2640},
+    "Ubuntu x86_64": {"overhead_seconds": 30, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.04, "max_seconds": 1800},
+    "Ubuntu ARM64": {"overhead_seconds": 15, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.05, "max_seconds": 1020},
+    "macOS ARM64": {"overhead_seconds": 20, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.09, "max_seconds": 1200},
+    "Windows MSVC x86_64": {"overhead_seconds": 105, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0, "max_seconds": 2640},
 }
 
 BROAD_CLOSURE_RUN_39197233020 = [
@@ -497,13 +497,14 @@ def leg_budget(job: str) -> dict:
         "per_miss": {
             "overhead_seconds": constants["overhead_seconds"],
             "max_seconds_per_miss": constants["max_seconds_per_miss"],
+            "max_seconds_per_preprocessed_hit": constants["max_seconds_per_preprocessed_hit"],
         },
         "reason": "bounds the build phase per compile unit of change",
     }
 
 
 def run_leg(job: str, seconds: float, misses: int | None, allow_cold_build=False):
-    reports = None if misses is None else {"build": {"tool": "ccache", "misses": misses}}
+    reports = None if misses is None else {"build": {"tool": "ccache", "misses": misses, "preprocessed_hits": 0}}
     return ctd.check_phases(
         job, {"build": seconds}, [leg_budget(job)],
         allow_cold_build=allow_cold_build, cache_reports=reports,
@@ -512,7 +513,7 @@ def run_leg(job: str, seconds: float, misses: int | None, allow_cold_build=False
 
 def test_ac4_broad_closure_run_replays_green_on_all_four_legs():
     for job, seconds, misses, tool in BROAD_CLOSURE_RUN_39197233020:
-        reports = {"build": {"tool": tool, "misses": misses}}
+        reports = {"build": {"tool": tool, "misses": misses, "preprocessed_hits": 0}}
         errors, notices, warnings = ctd.check_phases(
             job, {"build": seconds}, [leg_budget(job)], cache_reports=reports
         )
@@ -580,7 +581,7 @@ def test_red_probe_at_k3_turns_the_regressed_runs_red_and_holds_the_blind_spot()
     # s/miss would need a +72% regression to reach 30 + 3x208 = 654s). The
     # raypath run staying green here is the expected reading, not a stale
     # fixture.
-    budget = {**PER_MISS_BUDGET, "per_miss": {"overhead_seconds": 30, "max_seconds_per_miss": 3.0}}
+    budget = {**PER_MISS_BUDGET, "per_miss": {"overhead_seconds": 30, "max_seconds_per_miss": 3.0, "max_seconds_per_preprocessed_hit": 0.04}}
     expected = {(436.608, 156): False, (421.150, 163): False, (552.887, 162): True,
                 (602.677, 208): False, (490.760, 121): True}
     for (seconds, misses), should_be_red in expected.items():
@@ -598,7 +599,7 @@ def test_notice_reports_misses_and_measured_ratio():
 def test_cache_reports_without_a_per_miss_budget_are_never_consumed():
     budget = phase_budget("build", 420)
     errors, _, _ = ctd.check_phases(
-        JOB, {"build": 100.0}, [budget], cache_reports={"build": {"tool": "ccache", "misses": 999}}
+        JOB, {"build": 100.0}, [budget], cache_reports={"build": {"tool": "ccache", "misses": 999, "preprocessed_hits": 0}}
     )
     assert errors == []
 
@@ -607,17 +608,18 @@ def test_cache_reports_without_a_per_miss_budget_are_never_consumed():
     "payload",
     [
         {"overhead_seconds": 30},
-        {"max_seconds_per_miss": 5.0},
-        {"overhead_seconds": 30, "max_seconds_per_miss": 5.0, "note": "x"},
-        {"overhead_seconds": -1, "max_seconds_per_miss": 5.0},
+        {"max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.04},
+        {"overhead_seconds": 30, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.04, "note": "x"},
+        {"overhead_seconds": -1, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.04},
         {"overhead_seconds": 30, "max_seconds_per_miss": 0},
         {"overhead_seconds": 30, "max_seconds_per_miss": -2.0},
     ],
     ids=["missing-k", "missing-overhead", "extra-field", "negative-overhead", "zero-k", "negative-k"],
 )
 def test_per_miss_schema_rejects_malformed_blocks(tmp_path, payload):
+    payload = {"max_seconds_per_preprocessed_hit": 0.04, **payload}
     registry = {
-        "version": 4,
+        "version": 5,
         "entries": [],
         "phase_budgets": [{**PER_MISS_BUDGET, "per_miss": payload}],
     }
@@ -630,11 +632,11 @@ def test_per_miss_never_sits_on_an_aggregate(tmp_path):
     # rejects the combination at the fields check, before any per_miss
     # validation runs.
     registry = {
-        "version": 4,
+        "version": 5,
         "entries": [],
         "phase_budgets": [
             {**phase_budget("build+ctest", 1080, members=["build", "ctest"]),
-             "per_miss": {"overhead_seconds": 30, "max_seconds_per_miss": 5.0}},
+             "per_miss": {"overhead_seconds": 30, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.04}},
         ],
     }
     with pytest.raises(ctd.RegistryError, match="at most one of 'members', 'per_miss' or 'machine_factor'"):
@@ -645,12 +647,12 @@ def test_per_miss_never_sits_on_an_aggregate(tmp_path):
     "payload",
     [
         {"phase": "build", "tool": "ccache"},
-        {"phase": "build", "tool": "ccache", "misses": 5, "note": "x"},
-        {"phase": "", "tool": "ccache", "misses": 5},
-        {"phase": "build", "tool": "baz", "misses": 5},
-        {"phase": "build", "tool": "ccache", "misses": -1},
-        {"phase": "build", "tool": "ccache", "misses": 1.5},
-        {"phase": "build", "tool": "ccache", "misses": True},
+        {"phase": "build", "tool": "ccache", "misses": 5, "preprocessed_hits": 0, "note": "x"},
+        {"phase": "", "tool": "ccache", "misses": 5, "preprocessed_hits": 0},
+        {"phase": "build", "tool": "baz", "misses": 5, "preprocessed_hits": 0},
+        {"phase": "build", "tool": "ccache", "misses": -1, "preprocessed_hits": 0},
+        {"phase": "build", "tool": "ccache", "misses": 1.5, "preprocessed_hits": 0},
+        {"phase": "build", "tool": "ccache", "misses": True, "preprocessed_hits": 0},
     ],
     ids=["missing-misses", "extra-field", "empty-phase", "unknown-tool", "negative", "float", "bool"],
 )
@@ -664,7 +666,7 @@ def test_cache_report_schema_rejects_malformed_reports(tmp_path, payload):
 def test_duplicate_cache_reports_for_one_phase_are_red(tmp_path):
     first = tmp_path / "one.json"
     second = tmp_path / "two.json"
-    payload = {"phase": "build", "tool": "ccache", "misses": 5}
+    payload = {"phase": "build", "tool": "ccache", "misses": 5, "preprocessed_hits": 0}
     first.write_text(json.dumps(payload), encoding="utf-8")
     second.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate cache report"):
@@ -675,8 +677,8 @@ def test_main_consumes_the_cache_report_end_to_end(tmp_path, capsys):
     phase = tmp_path / "build.json"
     phase.write_text(json.dumps({"phase": "build", "seconds": 490.76, "exit_code": 0}), encoding="utf-8")
     cache = tmp_path / "cache-stats.json"
-    cache.write_text(json.dumps({"phase": "build", "tool": "ccache", "misses": 121}), encoding="utf-8")
-    registry = write_registry(tmp_path, {"version": 4, "entries": [], "phase_budgets": [PER_MISS_BUDGET]})
+    cache.write_text(json.dumps({"phase": "build", "tool": "ccache", "misses": 121, "preprocessed_hits": 0}), encoding="utf-8")
+    registry = write_registry(tmp_path, {"version": 5, "entries": [], "phase_budgets": [PER_MISS_BUDGET]})
     argv = [
         "--job", JOB,
         "--phase-report", str(phase),
@@ -687,7 +689,7 @@ def test_main_consumes_the_cache_report_end_to_end(tmp_path, capsys):
     assert "121 misses (4.06 s/miss)" in capsys.readouterr().out
 
     # Red path through the same wiring: a per-miss regression turns the job red.
-    cache.write_text(json.dumps({"phase": "build", "tool": "ccache", "misses": 121}), encoding="utf-8")
+    cache.write_text(json.dumps({"phase": "build", "tool": "ccache", "misses": 121, "preprocessed_hits": 0}), encoding="utf-8")
     phase.write_text(json.dumps({"phase": "build", "seconds": 700.0, "exit_code": 0}), encoding="utf-8")
     assert ctd.main(argv) == 1
     assert "compile-cost regression" in capsys.readouterr().out
@@ -854,7 +856,7 @@ def test_compute_machine_factor_matches_hand_computation():
 )
 def test_machine_factor_schema_rejects_malformed_blocks(tmp_path, payload):
     registry = {
-        "version": 4,
+        "version": 5,
         "entries": [],
         "phase_budgets": [{**MACHINE_BUDGET, "machine_factor": payload}],
     }
@@ -877,7 +879,7 @@ def test_machine_factor_schema_rejects_malformed_blocks(tmp_path, payload):
     ids=["aggregate", "build-with-per-miss", "e2e-phase"],
 )
 def test_machine_factor_never_mounts_outside_the_ctest_phase(tmp_path, budget):
-    registry = {"version": 4, "entries": [], "phase_budgets": [budget]}
+    registry = {"version": 5, "entries": [], "phase_budgets": [budget]}
     with pytest.raises(ctd.RegistryError):
         ctd.load_registry(write_registry(tmp_path, registry))
 
@@ -886,9 +888,9 @@ def test_machine_factor_and_per_miss_are_mutually_exclusive(tmp_path):
     budget = {
         **MACHINE_BUDGET,
         "phase": "build",
-        "per_miss": {"overhead_seconds": 30, "max_seconds_per_miss": 5.0},
+        "per_miss": {"overhead_seconds": 30, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.04},
     }
-    registry = {"version": 4, "entries": [], "phase_budgets": [budget]}
+    registry = {"version": 5, "entries": [], "phase_budgets": [budget]}
     with pytest.raises(ctd.RegistryError):
         ctd.load_registry(write_registry(tmp_path, registry))
 
@@ -898,7 +900,7 @@ def test_main_consumes_the_per_test_report_end_to_end_for_the_factor(tmp_path, c
     report.write_text(json.dumps(ruler_durations(1.253)), encoding="utf-8")
     phase = tmp_path / "ctest.json"
     phase.write_text(json.dumps({"phase": "ctest", "seconds": 506.8, "exit_code": 0}), encoding="utf-8")
-    registry = write_registry(tmp_path, {"version": 4, "entries": [], "phase_budgets": [MACHINE_BUDGET]})
+    registry = write_registry(tmp_path, {"version": 5, "entries": [], "phase_budgets": [MACHINE_BUDGET]})
     argv = [
         "--job", JOB,
         "--report", str(report),
@@ -1025,7 +1027,7 @@ def test_main_prints_the_headroom_notice_and_keeps_the_exit_code(tmp_path, capsy
     report.write_text(json.dumps(ruler_durations(1.253)), encoding="utf-8")
     phase = tmp_path / "ctest.json"
     phase.write_text(json.dumps({"phase": "ctest", "seconds": 506.8, "exit_code": 0}), encoding="utf-8")
-    registry = write_registry(tmp_path, {"version": 4, "entries": [], "phase_budgets": [MACHINE_BUDGET]})
+    registry = write_registry(tmp_path, {"version": 5, "entries": [], "phase_budgets": [MACHINE_BUDGET]})
     argv = ["--job", JOB, "--report", str(report), "--phase-report", str(phase), "--registry", str(registry)]
     assert ctd.main(argv) == 0
     out = capsys.readouterr().out

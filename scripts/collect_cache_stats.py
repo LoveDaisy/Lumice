@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Collect this run's compiler-cache miss count for the per-miss build budget.
+"""Collect this run's compiler-cache misses and slow hits for the build budget.
 
-The build phase's registry budget (`test/duration_registry.json`, schema v4)
-judges `seconds <= overhead_seconds + max_seconds_per_miss * misses`; this
-script writes the `misses` half as a closed three-field report
-`{"phase": ..., "tool": ..., "misses": ...}`. It must run after the build and
+The build phase's registry budget (`test/duration_registry.json`, schema v5)
+judges `seconds <= overhead_seconds + max_seconds_per_miss * misses
++ max_seconds_per_preprocessed_hit * preprocessed_hits`; this script writes
+`{phase, tool, misses, preprocessed_hits}`. ccache's preprocessed hits run the
+real preprocessor; sccache has no such class and reports zero. Each slow lookup
+gains its calibrated allowance; compile cost is still priced by misses.
+Rates: paired runs 48046368941 / 48059254793, +25%, rounded up to 0.01 s (registry derivations).
+It must run after the build and
 before the cache-statistics diagnostics (on Windows, before sccache's
 `--stop-server`). The count it reads is the per-run increment, not a lifetime
 total: the workflow zeros ccache (`ccache -z`) before Configure, and the
@@ -49,9 +53,13 @@ def _sccache_misses(payload: dict) -> int:
     return total
 
 
-def collect_misses(tool: str) -> int:
+def collect_counts(tool: str) -> tuple[int, int]:
     if tool == "ccache":
-        return _parse_ccache_stats(_run([tool, "--print-stats"]))["cache_miss"]
+        stats = _parse_ccache_stats(_run([tool, "--print-stats"]))
+        for field in ("cache_miss", "preprocessed_cache_hit"):
+            if field not in stats or stats[field] < 0:
+                raise CacheReadinessError(f"ccache statistic {field!r} must be a non-negative integer")
+        return stats["cache_miss"], stats["preprocessed_cache_hit"]
     payload = _load_sccache_stats(_run([tool, "--show-stats", "--stats-format=json"]))
     write_errors = payload["stats"]["cache_write_errors"]
     if write_errors != 0:
@@ -60,7 +68,7 @@ def collect_misses(tool: str) -> int:
             "write failures do not distort the miss count, but the cache should be inspected",
             file=sys.stderr,
         )
-    return _sccache_misses(payload)
+    return _sccache_misses(payload), 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,12 +85,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        misses = collect_misses(args.tool)
+        misses, preprocessed_hits = collect_counts(args.tool)
     except CacheReadinessError as error:
         print(f"collect_cache_stats: error: {error}", file=sys.stderr)
         return 1
 
-    payload = {"phase": args.phase, "tool": args.tool, "misses": misses}
+    payload = {"phase": args.phase, "tool": args.tool, "misses": misses, "preprocessed_hits": preprocessed_hits}
     try:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")

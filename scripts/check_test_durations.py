@@ -5,8 +5,11 @@ Per-test reports are `{id: seconds}`. Phase reports come from
 `measure_ci_phase.py`; cache reports (per-miss counts) come from
 `collect_cache_stats.py` and are consumed only by phase budgets carrying a
 `per_miss` block, which judge the build phase on
-`seconds <= overhead_seconds + max_seconds_per_miss * misses` with the
-absolute `max_seconds` kept as an outer bound. A phase budget carrying a
+`seconds <= overhead_seconds + max_seconds_per_miss * misses
++ max_seconds_per_preprocessed_hit * preprocessed_hits` (registry v5): each
+slow hit gains its calibrated allowance; misses still price compile cost.
+Rates: paired runs 48046368941 / 48059254793, +25%, rounded up to 0.01 s. The
+absolute `max_seconds` remains an outer bound. A phase budget carrying a
 `machine_factor` block (ctest phases only) is judged on
 `seconds <= max_seconds * factor`, where factor is the median
 measured/calibrated ratio over a ruler subset of the per-test report —
@@ -39,10 +42,10 @@ THRESHOLD_S = 60.0
 SLOWDOWN_FACTOR = 2.0
 ROUND_TO_S = 5
 
-REGISTRY_VERSION = 4
+REGISTRY_VERSION = 5
 ENTRY_FIELDS = ("id", "job", "ci_seconds", "reason")
 PHASE_FIELDS = ("job", "phase", "max_seconds", "reason")
-PER_MISS_FIELDS = ("overhead_seconds", "max_seconds_per_miss")
+PER_MISS_FIELDS = ("overhead_seconds", "max_seconds_per_miss", "max_seconds_per_preprocessed_hit")
 MACHINE_FACTOR_FIELDS = ("ruler_seconds", "clamp_band")
 MIN_RULERS = 3
 CACHE_TOOLS = ("ccache", "sccache")
@@ -136,6 +139,8 @@ def load_registry(path: Path) -> tuple[list[dict], list[dict]]:
                 raise RegistryError(f"{where}: 'per_miss' must have exactly the fields {', '.join(PER_MISS_FIELDS)}")
             _non_negative_number(per_miss["overhead_seconds"], f"{where}: 'per_miss.overhead_seconds'")
             _positive_number(per_miss["max_seconds_per_miss"], f"{where}: 'per_miss.max_seconds_per_miss'")
+            _non_negative_number(per_miss["max_seconds_per_preprocessed_hit"],
+                                 f"{where}: 'per_miss.max_seconds_per_preprocessed_hit'")
         machine_factor = budget.get("machine_factor")
         if machine_factor is not None:
             # Same exclusion applies: machine_factor never rides an aggregate
@@ -231,18 +236,19 @@ def load_cache_reports(paths: list[Path]) -> dict[str, dict]:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise ValueError(f"{path}: cannot read cache report: {error}") from error
-        if not isinstance(data, dict) or set(data) != {"phase", "tool", "misses"}:
-            raise ValueError(f"{path}: cache report must contain exactly phase, tool and misses")
+        if not isinstance(data, dict) or set(data) != {"phase", "tool", "misses", "preprocessed_hits"}:
+            raise ValueError(f"{path}: cache report must contain exactly phase, tool, misses and preprocessed_hits")
         phase, tool, misses = data["phase"], data["tool"], data["misses"]
         if not isinstance(phase, str) or not phase:
             raise ValueError(f"{path}: phase must be a non-empty string")
         if tool not in CACHE_TOOLS:
             raise ValueError(f"{path}: tool must be one of {', '.join(CACHE_TOOLS)}")
-        if isinstance(misses, bool) or not isinstance(misses, int) or misses < 0:
-            raise ValueError(f"{path}: misses must be a non-negative integer")
+        for field in ("misses", "preprocessed_hits"):
+            if isinstance(data[field], bool) or not isinstance(data[field], int) or data[field] < 0:
+                raise ValueError(f"{path}: {field} must be a non-negative integer")
         if phase in reports:
             raise ValueError(f"{path}: duplicate cache report for {phase}")
-        reports[phase] = {"tool": tool, "misses": misses}
+        reports[phase] = {"tool": tool, "misses": misses, "preprocessed_hits": data["preprocessed_hits"]}
     return reports
 
 
@@ -376,6 +382,7 @@ def check_phases(
         per_miss = budget.get("per_miss")
         report = (cache_reports or {}).get(budget["phase"]) if per_miss is not None else None
         adaptive_violation = ""
+        slow_detail = ""
         if per_miss is not None:
             if report is None:
                 errors.append(
@@ -386,8 +393,22 @@ def check_phases(
             else:
                 misses = report["misses"]
                 limit = per_miss["overhead_seconds"] + per_miss["max_seconds_per_miss"] * misses
+                hits = report["preprocessed_hits"]
+                if hits:
+                    hit_rate = per_miss["max_seconds_per_preprocessed_hit"]
+                    limit += hit_rate * hits
+                    slow_detail = (
+                        f"adaptive limit: {per_miss['overhead_seconds']:g}s overhead + "
+                        f"{per_miss['max_seconds_per_miss']:g}s/miss x {misses} misses + "
+                        f"{hit_rate:g}s/preprocessed hit x {hits} preprocessed hits = {limit:g}s"
+                    )
                 if seconds > limit:
-                    if misses:
+                    if slow_detail:
+                        adaptive_violation = (
+                            f"phase budget {budget['phase']!r} for job {job!r} took {seconds:.1f}s with {misses} "
+                            f"misses ({slow_detail}; compile-cost regression)"
+                        )
+                    elif misses:
                         adaptive_violation = (
                             f"phase budget {budget['phase']!r} for job {job!r} took {seconds:.1f}s with {misses} "
                             f"misses ({seconds / misses:.2f} s/miss > {per_miss['max_seconds_per_miss']:g}; "
@@ -453,7 +474,9 @@ def check_phases(
             if report is not None:
                 misses = report["misses"]
                 detail = f" with {misses} misses"
-                if misses:
+                if slow_detail:
+                    detail += f" ({slow_detail})"
+                elif misses:
                     detail += (
                         f" ({seconds / misses:.2f} s/miss healthy; broad closure — full-tree signature "
                         f"is ~{FULL_TREE_SIGNATURE_TUS} compile requests on the x86_64 reference leg)"
@@ -486,7 +509,8 @@ def check_phases(
                 )
             if report is not None:
                 misses = report["misses"]
-                notice += f", {misses} misses" + (f" ({seconds / misses:.2f} s/miss)" if misses else "")
+                notice += f", {misses} misses"
+                notice += f" ({slow_detail})" if slow_detail else (f" ({seconds / misses:.2f} s/miss)" if misses else "")
             notices.append(notice)
         # Observation, not judgment: one appended notice per machine_factor
         # phase with computable readings. implied C divides by the RAW factor

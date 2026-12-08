@@ -296,7 +296,7 @@ def parse_registry_snapshot(text: str) -> dict:
     calibration segment and no streak can silently span one.
     """
     data = json.loads(text)
-    if not isinstance(data, dict) or data.get("version") != 4:
+    if not isinstance(data, dict) or data.get("version") not in (4, 5):
         raise HarvestError("unsupported-registry-version")
     budgets: dict[tuple[str, str], dict] = {}
     for budget in data.get("phase_budgets", []):

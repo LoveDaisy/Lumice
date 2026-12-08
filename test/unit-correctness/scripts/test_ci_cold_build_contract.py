@@ -171,25 +171,27 @@ def workflow_text_jobs(job_name):
     return load_workflow()["jobs"][job_name]["steps"]
 
 
-def test_registry_v4_per_miss_shape_and_terminal_values():
+def test_registry_v5_per_miss_shape_and_terminal_values():
     registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
-    assert registry["version"] == 4
+    assert registry["version"] == 5
 
     # The four build entries' two-condition shape and re-anchored outer bounds.
     # The aggregates' 1740/3300 follow the 2026-10-31 ctest raise (480 -> 560/660,
     # PR #551): the aggregate is envelope + registered ctest budget, so the pin
     # moves with it (registry reasons carry the evidence run ids).
     expected = {
-        "Ubuntu x86_64": ({"overhead_seconds": 30, "max_seconds_per_miss": 5.0}, 1800, 2160),
-        "Ubuntu ARM64": ({"overhead_seconds": 15, "max_seconds_per_miss": 5.0}, 1020, 1380),
-        "macOS ARM64": ({"overhead_seconds": 20, "max_seconds_per_miss": 5.0}, 1200, 1740),
-        "Windows MSVC x86_64": ({"overhead_seconds": 105, "max_seconds_per_miss": 5.0}, 2640, 3300),
+        "Ubuntu x86_64": ({"overhead_seconds": 30, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.04}, 1800, 2160),
+        "Ubuntu ARM64": ({"overhead_seconds": 15, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.05}, 1020, 1380),
+        "macOS ARM64": ({"overhead_seconds": 20, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0.09}, 1200, 1740),
+        "Windows MSVC x86_64": ({"overhead_seconds": 105, "max_seconds_per_miss": 5.0, "max_seconds_per_preprocessed_hit": 0}, 2640, 3300),
     }
     for job, (per_miss, outer, agg_limit) in expected.items():
         build = next(
             budget for budget in registry["phase_budgets"]
             if budget["job"] == job and budget["phase"] == "build"
         )
+        tokens = ("no preprocessed-hit class", "limit unchanged") if job.startswith("Windows") else ("48046368941", "48059254793", "x1.25", "0.01", "cache keys differ")
+        assert all(token in build["reason"] for token in tokens), job
         assert build["per_miss"] == per_miss, job
         assert build["max_seconds"] == outer, job
         assert "members" not in build, job

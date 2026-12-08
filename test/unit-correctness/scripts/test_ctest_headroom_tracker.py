@@ -207,8 +207,32 @@ def test_segment_changes_when_the_budget_or_rulers_change_not_when_prose_does():
 
 
 def test_non_v4_snapshot_is_rejected_not_guessed():
-    with pytest.raises(tracker.HarvestError, match="unsupported-registry-version"):
-        tracker.parse_registry_snapshot('{"version": 3, "entries": [], "phase_budgets": []}')
+    with pytest.raises(tracker.HarvestError, match="^unsupported-registry-version$"):
+        tracker.parse_registry_snapshot('{"version": 6, "entries": [], "phase_budgets": []}')
+
+
+def test_v5_snapshot_keeps_v4_payload_and_segments():
+    v4 = registry_payload([machine_budget(MACOS_JOB, 560)])
+    assert tracker.parse_registry_snapshot(v4) == tracker.parse_registry_snapshot(v4.replace('"version": 4', '"version": 5'))
+
+
+def test_final_checker_formats_preserve_tracker_captures(main_checker):
+    if main_checker is None:
+        pytest.skip("frozen pre-v5 main source absent from shallow history")
+    import check_test_durations as checker
+    build = next(b for b in checker.load_registry(REPO_ROOT / "test/duration_registry.json")[1]
+                 if b["job"] == MACOS_JOB and b["phase"] == "build")
+    for seconds, factor in [(10, 1), (600, 1), (10, .5)]:
+        machine = machine_budget(MACOS_JOB, 560)
+        durations = {k: v * factor for k, v in machine["machine_factor"]["ruler_seconds"].items()}
+        for build_seconds, hits in [(10, 0), (45.242, 477), (100, 477)]:
+            reports = {"build": {"tool": "ccache", "misses": 1, "preprocessed_hits": hits}}
+            outputs = [c.check_phases(MACOS_JOB, {"build": build_seconds, "ctest": seconds}, [build, machine],
+                                     cache_reports=reports, durations=durations) for c in (main_checker, checker)]
+            parsed = [tracker.parse_checker_lines("\n".join(prefix + line for prefix, lines in
+                      zip(("::error::", "::notice::", "::warning::"), out) for line in lines)) for out in outputs]
+            assert parsed[0] == parsed[1] and parsed[0]
+            assert all(p["phase"] == "ctest" for p in parsed[1])
 
 
 # --- streak engine ------------------------------------------------------------------
