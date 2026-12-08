@@ -26,8 +26,8 @@ owned by this module.
 - An eight-entry session LRU retains literal input, frozen analysis generation,
   effective reference skeleton and completed snapshots. A new analysis capture or
   document Reset clears it. Trace/decomposition precede the independent sphere query
-  and optional BandSum; only
-  Path/Blend requests the raster, which remains cached across MC mode visits.
+  and optional BandSum; only the Path Density layer requests the raster, and a
+  completed raster remains cached across layer toggles.
 - Profiles retain member/source-curve/native-node identity. A selected-node ray
   or readout is shown only when its stored selection matches the current cursor;
   pending work cannot relabel the previous node's successful answer.
@@ -77,15 +77,18 @@ retains the physical maximum in power per steradian. This is not an exposure or
 convergence certificate. Unavailable cells are hatched. Pinned and truncated
 answers show their own explanation instead of a false black raster. Rank-zero
 answers additionally retain total power, refinement change and convergence flag.
-The main picture's MC / Path / Blend modes show the MC image, selected physical-class
-brightness, or a dimmed MC reference plus brightness. Raster lookup uses each
-fragment's world direction, independent of lens projection. Valid-only bilinear
-sampling excludes negative unavailable sentinels before weight normalization; a
-warm plum/crimson/amber/gold relative-log ramp distinguishes brightness from blue
-UI/blur ink. Unavailable cells
-are hatched, including pending/refused rasters; explanatory status remains visible.
-The mode is an explicit on-screen render argument, not an exported scene/view
-field: Render workspace, screenshots and full-sky exports never inherit it.
+The main picture's Layers menu holds independent toggles — MC Image (default on),
+Path Density (the selected physical class's on-demand BandSum raster), Arc Curves,
+Blur Band and Dispersion. MC Image and Path Density together blend 25% MC image
+with 75% path brightness; MC off leaves the dark sky carrying only the enabled
+density and vector layers, and Density off restores the plain MC image. Raster
+lookup uses each fragment's world direction, independent of lens projection.
+Valid-only bilinear sampling excludes negative unavailable sentinels before weight
+normalization; a warm plum/crimson/amber/gold relative-log ramp distinguishes
+brightness from blue UI/blur ink. Unavailable cells are hatched, including
+pending/refused rasters; explanatory status remains visible. These toggles are
+explicit on-screen render arguments, not exported scene/view fields: the Render
+workspace, screenshots and full-sky exports never inherit them.
 
 ## Views and interaction
 
