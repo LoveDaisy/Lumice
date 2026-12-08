@@ -1501,6 +1501,8 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
     // Reset observation only; the live parameter buffers still determine R.
     ResetCrystalViewToRepresentative();
   }
+  ImGui::SameLine();
+  Checkbox("Axes", &g_crystal_axes);
 
   // The state summary, from the edit buffers (what is being edited, not what the pool holds), so
   // it follows every slider before OK. Wrapped to the pane, and always exactly
@@ -1797,7 +1799,7 @@ static void RenderAxisModal(GuiState& state) {
   // A chip press is this row's single gesture — switch: the parameters currently in the buffers
   // are remembered under the label being left, the target label's memory loads (its definition
   // when nothing is remembered; a Custom target with neither renames only), the label follows,
-  // and observation O resets to identity; R follows the resulting live triple.
+  // and observation O resets to its default oblique view; R follows the resulting live triple.
   // The chip is a full context change. In contrast, parameter edits must not
   // move the pose is editing parameters, and that is still true). One gesture, one writer: the
   // sticky label never moves on its own, and pressing the already-highlighted chip does nothing.
@@ -1897,6 +1899,10 @@ static void RenderAxisModal(GuiState& state) {
   for (int i = 0; i < 3; ++i) {
     SetNextComboPopupTopMost();
     ImGui::BeginGroup();
+    const auto label_pos = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(label_pos.x + ImGui::CalcTextSize(names[i]).x + UiPx(9.0f),
+                                                       label_pos.y + ImGui::GetTextLineHeight() * 0.5f),
+                                                UiPx(3.0f), kAxisGizmoColors[i]);
     RenderAxisDist(names[i], g_axis_buf[i], 0.0f, i == 0 ? 180.0f : 360.0f, g_pull_adopted.axis[i]);
     ImGui::EndGroup();
     // EndGroup forwards activity from any contained widget (combo/slider/input).
@@ -2235,7 +2241,7 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
       SetWrappedTooltip(
-          "%sEditing shortcut, NOT an operator-equivalent path. Reversing endpoints generally produces a "
+          "%sQuick-input shortcut (not an equivalent path). Reversing entry and exit faces generally produces a "
           "different halo on oriented crystals.",
           reason ? (std::string(reason) + "\n").c_str() : "");
     }
@@ -2249,12 +2255,20 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
   if (!ImGui::BeginPopup("equivalent_paths")) {
     return;
   }
-  ImGui::TextUnformatted("Operator-equivalent paths");
+  ImGui::TextUnformatted("Equivalent raypaths");
   InfoIcon("equivalent_help",
-           "Operator-equivalent paths share exact outgoing halo direction/shape at every crystal "
-           "pose. Energy and feasibility may differ. This is not P/B/D expansion or reversal.");
-  const bool commuting_changed = Checkbox("Commuting rearrangements (L1-a)", &g_equiv_picker.commuting);
-  const bool parallel_changed = Checkbox("Parallel-face substitutions (L1-b)", &g_equiv_picker.parallel_sub);
+           "Same outgoing halo position/shape at every crystal orientation; energy and visibility may differ. "
+           "Distinct from P/B/D crystal symmetry and path reversal.");
+  const bool commuting_changed = Checkbox("Reorder commuting reflections", &g_equiv_picker.commuting);
+  if (ImGui::IsItemHovered()) {
+    SetWrappedTooltip(
+        "Reorder perpendicular or parallel internal reflections, such as basal faces 1/2 across "
+        "prism faces 3–8.");
+  }
+  const bool parallel_changed = Checkbox("Swap parallel opposite faces", &g_equiv_picker.parallel_sub);
+  if (ImGui::IsItemHovered()) {
+    SetWrappedTooltip("Replace internal reflections with parallel opposite faces, such as 1 <-> 2 or 3 <-> 6.");
+  }
   if (commuting_changed || parallel_changed) {
     g_equiv_picker.selected.clear();
   }

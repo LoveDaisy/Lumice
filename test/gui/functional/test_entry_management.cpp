@@ -1438,9 +1438,14 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::GetEditModalTarget().layer_idx, 0);
       IM_CHECK_EQ(gui::GetEditModalTarget().entry_idx, 0);
 
-      // The new crystal starts from representative observation O=I; R is live.
-      const float identity[16]{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-      IM_CHECK(std::memcmp(gui::g_crystal_rotation, identity, sizeof identity) == 0);
+      // The new crystal starts from the default oblique observation; R is live.
+      const float expected[16]{ 0.8829476f,  -0.0245698f, 0.4688282f, 0, 0, 0.9986295f, 0.0523360f, 0,
+                                -0.4694716f, -0.0462094f, 0.8817375f, 0, 0, 0,          0,          1 };
+      float max_error = 0;
+      for (int i = 0; i < 16; ++i) {
+        max_error = std::max(max_error, std::abs(gui::g_crystal_rotation[i] - expected[i]));
+      }
+      IM_CHECK_LT(max_error, 1e-5f);
       IM_CHECK_FLOAT_EQ_EPS(gui::GetLastAxisGizmoSnapshot().portrait.physical_rotation[4], 1.0f);
 
       ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##edit_modal");

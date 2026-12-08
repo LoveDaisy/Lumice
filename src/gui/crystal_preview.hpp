@@ -19,6 +19,11 @@ extern float g_crystal_rotation[16];
 extern float g_crystal_zoom;
 extern int g_crystal_style;
 extern int g_crystal_mesh_hash;
+extern bool g_crystal_axes;  // Session-only overlay visibility, never document state.
+
+// Shared by the canvas marks and the Axis row legend.
+inline constexpr ImU32 kAxisGizmoColors[]{ IM_COL32(232, 118, 118, 255), IM_COL32(82, 196, 174, 255),
+                                           IM_COL32(236, 184, 84, 255) };
 
 // Crystal preview helpers
 int CrystalParamHash(const CrystalConfig& c);
@@ -43,7 +48,7 @@ struct EulerGenerator {
 };
 
 struct EulerPortrait {
-  float physical_rotation[16]{};  // S R S^T, acting on the already swapped mesh.
+  float physical_rotation[16]{};  // Representative S R S^T; generators remain true-mean centered.
   EulerGenerator generators[3];   // Zenith, Azimuth, Roll (same order as Axis buffers).
   bool isotropic = false;
   bool polar = false;  // Roll and azimuth axes coincide as unoriented lines.
@@ -52,6 +57,16 @@ struct EulerPortrait {
 EulerPortrait ComputeEulerPortrait(const AxisDist params[3]);
 void ComposeCrystalPreviewRotation(const float observation[16], const float physical[16], float out[16]);
 
+struct AxisGizmoGeometry {
+  float exit_neg = 0;
+  float exit_pos = 0;
+  float radius = 0.36f;
+};
+
+// Convex ray exits and maximum perpendicular vertex radius, in the rotated world frame.
+AxisGizmoGeometry ComputeAxisGizmoGeometry(const LUMICE_CrystalMesh& mesh, const float physical[16],
+                                           const float axis[3], float margin);
+
 struct AxisGizmoSnapshot {
   bool submitted = false;
   EulerPortrait portrait;
@@ -59,6 +74,9 @@ struct AxisGizmoSnapshot {
   float render_rotation[16]{};  // O R, the actual mesh/face-label submission.
   AxisGizmoFocus highlight = AxisGizmoFocus::kNone;
   bool generator_present[3]{};
+  bool horizon_present = false;
+  int arrowheads[3]{};
+  int interior_segments[3]{};
   int foreground_segments[3]{};
   int rear_segments[3]{};
   int occluded_segments[3]{};

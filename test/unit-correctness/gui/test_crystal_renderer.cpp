@@ -23,6 +23,7 @@
 #include "gui/axis_presets.hpp"
 #include "gui/crystal_preview.hpp"
 #include "gui/crystal_renderer.hpp"
+#include "gui/gui_state.hpp"
 
 namespace {
 
@@ -274,6 +275,115 @@ TEST(EulerPortrait, GeneratorsMatchSignedFiniteDifferencesAtCompositePose) {
                       (2 * kStepDeg * gui::CrystalRenderer::kDeg2Rad),
                   velocity[row], 2e-4);
     }
+  }
+}
+
+TEST(EulerPortrait, RepresentativePosesKeepTheSwingCenteredOnTheTrueMean) {
+  namespace gui = lumice::gui;
+  gui::AxisDist params[3]{ { gui::AxisDistType::kGauss, 0, 1 },
+                           gui::kAzFullUniform,
+                           { gui::AxisDistType::kGauss, 0, 1 } };
+  const auto plate = gui::ComputeEulerPortrait(params);
+  EXPECT_NEAR(plate.physical_rotation[5], 1, 1e-6);
+  params[0].std = 40;
+  const auto lowitz = gui::ComputeEulerPortrait(params);
+  EXPECT_NEAR(lowitz.physical_rotation[5], std::cos(40 * gui::CrystalRenderer::kDeg2Rad), 1e-6);
+  EXPECT_EQ(lowitz.generators[0].span_deg, 80);
+  // Zenith radial is the true mean c axis, not the tilted display c axis.
+  EXPECT_NEAR(lowitz.generators[0].radial[0], 0, 1e-6);
+  EXPECT_NEAR(lowitz.generators[0].radial[1], 1, 1e-6);
+  for (float spread : { 3.0f, 3.001f, 4.0f, 6.0f, 20.0f, 60.0f }) {
+    params[0].std = spread;
+    const auto p = gui::ComputeEulerPortrait(params);
+    const float tilt = std::acos(std::clamp(p.physical_rotation[5], -1.0f, 1.0f)) / gui::CrystalRenderer::kDeg2Rad;
+    EXPECT_GE(tilt, 0);
+    EXPECT_LE(tilt, std::min(spread, 45.0f) + 1e-4f);
+  }
+  params[0] = { gui::AxisDistType::kGauss, 90, 1 };
+  const auto parry = gui::ComputeEulerPortrait(params);
+  params[2] = gui::kRollFreeUniform;
+  const auto column = gui::ComputeEulerPortrait(params);
+  EXPECT_NEAR(parry.physical_rotation[10], -1, 1e-6);  // Local prism side normal stays horizontal.
+  EXPECT_NEAR(column.physical_rotation[10], -std::cos(22 * gui::CrystalRenderer::kDeg2Rad), 1e-6);
+  EXPECT_NE(std::memcmp(column.physical_rotation, parry.physical_rotation, sizeof column.physical_rotation), 0);
+  params[0] = gui::kAzFullUniform;
+  const auto random = gui::ComputeEulerPortrait(params);
+  EXPECT_TRUE(random.isotropic);
+  float isometric[16];
+  gui::DefaultPreviewRotation(gui::AxisPreset::kRandom, nullptr, isometric);
+  EXPECT_EQ(std::memcmp(isometric, random.physical_rotation, sizeof isometric), 0);
+}
+
+TEST(EulerPortrait, ShapeAdaptiveGeometryUsesConvexExitsRatherThanBoundingRadius) {
+  namespace gui = lumice::gui;
+  float rotation[16];
+  Identity4x4(rotation);
+  const float vertical[]{ 0, 1, 0 }, horizontal[]{ 1, 0, 0 };
+  for (float height : { 0.25f, 3.5f, 1.0f }) {
+    SCOPED_TRACE(height);
+    gui::CrystalConfig config;
+    config.height.center = height;
+    LUMICE_CrystalMesh mesh{};
+    if (!gui::BuildCrystalMeshData(config, gui::kPreviewFixedSampleSeed, &mesh)) {
+      ADD_FAILURE() << "prism mesh failed at height " << height;
+      continue;
+    }
+    const auto axial = gui::ComputeAxisGizmoGeometry(mesh, rotation, vertical, 0.18f);
+    const auto transverse = gui::ComputeAxisGizmoGeometry(mesh, rotation, horizontal, 0.15f);
+    // Independent vertex extrema: for these centered regular prisms, an axial
+    // ray hits a basal face, while x hits the midpoint of a prism face.
+    float top = 0, right = 0, radial = 0;
+    for (int v = 0; v < mesh.vertex_count; ++v) {
+      const float* p = mesh.vertices + 3 * v;
+      top = std::max(top, p[1]);
+      right = std::max(right, p[0]);
+      radial = std::max(radial, std::hypot(p[0], p[2]));
+    }
+    EXPECT_NEAR(axial.exit_pos, top, 1e-6);
+    EXPECT_NEAR(axial.exit_neg, top, 1e-6);
+    EXPECT_NEAR(transverse.exit_pos, right, 1e-6);
+    EXPECT_NEAR(axial.radius, std::clamp(radial + 0.18f, 0.36f, 0.88f), 1e-6);
+    EXPECT_NE(axial.exit_pos, transverse.exit_pos);
+    // Rotate mesh AND query: distances and perpendicular radii cannot change.
+    const float rotated_axis[]{ 1, 0, 0 };
+    gui::DefaultPreviewRotation(gui::AxisPreset::kColumn, nullptr, rotation);
+    const auto rotated = gui::ComputeAxisGizmoGeometry(mesh, rotation, rotated_axis, 0.18f);
+    EXPECT_NEAR(rotated.exit_pos, axial.exit_pos, 1e-6);
+    EXPECT_NEAR(rotated.radius, axial.radius, 1e-6);
+    Identity4x4(rotation);
+  }
+  // A convex asymmetric pyramid has independent positive/negative ray exits.
+  gui::CrystalConfig pyramid;
+  pyramid.type = gui::CrystalType::kPyramid;
+  pyramid.prism_h.center = 0.6f;
+  pyramid.upper_h.center = 0.8f;
+  pyramid.lower_h.center = 0.2f;
+  LUMICE_CrystalMesh mesh{};
+  ASSERT_TRUE(gui::BuildCrystalMeshData(pyramid, gui::kPreviewFixedSampleSeed, &mesh));
+  const auto geometry = gui::ComputeAxisGizmoGeometry(mesh, rotation, vertical, 0.14f);
+  EXPECT_GT(geometry.exit_pos, geometry.exit_neg);
+  // Pin both exits to the convex half-space envelope, independently using
+  // line/triangle intersections rather than the production normal reduction.
+  for (int side : { -1, 1 }) {
+    double hit = 100;
+    for (int t = 0; t < mesh.triangle_count; ++t) {
+      const float* a = mesh.vertices + mesh.triangles[t * 3] * 3;
+      const float* b = mesh.vertices + mesh.triangles[t * 3 + 1] * 3;
+      const float* c = mesh.vertices + mesh.triangles[t * 3 + 2] * 3;
+      const double det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+      if (std::abs(det) < 1e-10) {
+        continue;
+      }
+      const double u = ((b[2] - c[2]) * -c[0] + (c[0] - b[0]) * -c[2]) / det;
+      const double v = ((c[2] - a[2]) * -c[0] + (a[0] - c[0]) * -c[2]) / det;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) {
+        const double distance = side * (u * a[1] + v * b[1] + (1 - u - v) * c[1]);
+        if (distance > 0) {
+          hit = std::min(hit, distance);
+        }
+      }
+    }
+    EXPECT_NEAR(side > 0 ? geometry.exit_pos : geometry.exit_neg, hit, 1e-6);
   }
 }
 

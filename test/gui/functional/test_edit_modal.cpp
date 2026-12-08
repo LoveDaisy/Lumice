@@ -73,9 +73,12 @@ gui::CrystalConfig& EntryCrystal() {
   return gui::g_state.crystals[gui::g_state.layers[0].entries[0].crystal_id];
 }
 
-bool IsIdentityRotation(const float rotation[16]) {
+bool IsDefaultObservation(const float rotation[16]) {
+  // Independent column-major Rx(3°) Ry(-28°), not a call to Reset View.
+  constexpr float expected[]{ 0.8829476f,  -0.0245698f, 0.4688282f, 0, 0, 0.9986295f, 0.0523360f, 0,
+                              -0.4694716f, -0.0462094f, 0.8817375f, 0, 0, 0,          0,          1 };
   for (int i = 0; i < 16; ++i) {
-    if (rotation[i] != (i % 5 == 0 ? 1.0f : 0.0f)) {
+    if (std::abs(rotation[i] - expected[i]) > 1e-5f) {
       return false;
     }
   }
@@ -1950,7 +1953,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       gui::ApplyTrackballRotation(45, 15);
       gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 1 }, gui::g_state);
       ctx->Yield(3);
-      IM_CHECK(IsIdentityRotation(gui::g_crystal_rotation));
+      IM_CHECK(IsDefaultObservation(gui::g_crystal_rotation));
       IM_CHECK_FLOAT_EQ_EPS(gui::GetLastAxisGizmoSnapshot().portrait.physical_rotation[4], 1.0f);
       gui::ApplyTrackballRotation(30, 20);
       float dragged[16];
@@ -1977,7 +1980,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/Plate##axis_label_chip");
       ctx->Yield(3);
       IM_CHECK_EQ(static_cast<int>(gui::GetEditModalBuffers().axis_preset), static_cast<int>(gui::AxisPreset::kPlate));
-      IM_CHECK(IsIdentityRotation(gui::g_crystal_rotation));
+      IM_CHECK(IsDefaultObservation(gui::g_crystal_rotation));
       IM_CHECK_FLOAT_EQ_EPS(gui::g_crystal_zoom, gui::kDefaultCrystalZoom);
       ctx->ItemInputValue("**/Zenith/##Mean_input", 37.0f);
       ctx->Yield(3);
@@ -1987,12 +1990,12 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK(std::memcmp(physical.physical_rotation, gui::GetLastAxisGizmoSnapshot().portrait.physical_rotation,
                            sizeof physical.physical_rotation) == 0);
-      IM_CHECK(IsIdentityRotation(gui::g_crystal_rotation));
+      IM_CHECK(IsDefaultObservation(gui::g_crystal_rotation));
       // Even the rename-only Custom switch resets observation, not the triple.
       gui::ApplyTrackballRotation(15, 10);
       ctx->ItemClick("**/Custom##axis_label_chip");
       ctx->Yield(3);
-      IM_CHECK(IsIdentityRotation(gui::g_crystal_rotation));
+      IM_CHECK(IsDefaultObservation(gui::g_crystal_rotation));
       IM_CHECK_EQ(gui::GetEditModalBuffers().axis[0].mean, 37.0f);
       ctx->ItemClick(kCancel);
       ctx->Yield(2);
@@ -2054,6 +2057,35 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
                                      g_fullframe_capture.height, 3);
       };
       IM_CHECK(capture("euler_portrait_rest.png"));
+      const auto axes_item = ctx->ItemInfo("**/Axes");
+      const auto reset_item = ctx->ItemInfo("**/Reset View##modal");
+      IM_CHECK(std::abs(axes_item.RectFull.GetCenter().y - reset_item.RectFull.GetCenter().y) <
+               ImGui::GetFrameHeight());
+      IM_CHECK_GT(axes_item.RectFull.Min.x, reset_item.RectFull.Max.x);
+      gui::g_state.dirty = false;
+      IM_CHECK(ctx->ItemIsChecked("**/Axes"));
+      ctx->ItemClick("**/Axes");
+      ctx->MouseMoveToPos(ctx->ItemInfo("**/Roll/##Mean_slider").RectFull.GetCenter());
+      ctx->Yield(3);
+      const auto hidden = gui::GetLastAxisGizmoSnapshot();
+      IM_CHECK(!hidden.horizon_present);
+      bool no_ink = true;
+      for (int i = 0; i < 3; ++i) {
+        no_ink &= !hidden.generator_present[i] &&
+                  hidden.foreground_segments[i] + hidden.rear_segments[i] + hidden.occluded_segments[i] == 0;
+      }
+      IM_CHECK(no_ink);
+      IM_CHECK(!gui::g_state.dirty);
+      ctx->ItemClick("**/Axes");
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
+      ctx->Yield(3);
+      const auto rest = gui::GetLastAxisGizmoSnapshot();
+      IM_CHECK(!rest.horizon_present);
+      IM_CHECK_EQ(rest.arrowheads[1], 1);
+      IM_CHECK_EQ(rest.arrowheads[2], 1);
+      IM_CHECK_EQ(rest.arrowheads[0], 2);
+      IM_CHECK(std::all_of(std::begin(rest.interior_segments), std::end(rest.interior_segments),
+                           [](int count) { return count == 0; }));
       const char* rows[] = { "Zenith", "Azimuth", "Roll" };
       const auto exercise_focus = [&](int i) -> bool {
         const std::string ref = std::string("**/") + rows[i] + "/##Mean_slider";
@@ -2061,6 +2093,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         ctx->MouseMoveToPos(centre);
         ctx->Yield(3);
         IM_CHECK_RETV(static_cast<int>(gui::GetLastAxisGizmoSnapshot().highlight) == i, false);
+        IM_CHECK_RETV(gui::GetLastAxisGizmoSnapshot().interior_segments[i] > 0, false);
         ctx->MouseDown(0);
         ctx->MouseMoveToPos(ImVec2(centre.x + 12, centre.y));
         ctx->Yield(3);
@@ -2083,6 +2116,28 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         }
       }
       IM_CHECK(capture("euler_portrait_roll_focus.png"));
+      const auto check_preset = [&](const char* chip, const char* image, bool roll_visible, bool isotropic) -> bool {
+        ctx->ItemClick(chip);
+        ctx->MouseMoveToPos(ImVec2(-100, -100));
+        ctx->Yield(3);
+        const auto s = gui::GetLastAxisGizmoSnapshot();
+        IM_CHECK_RETV(s.portrait.isotropic == isotropic, false);
+        IM_CHECK_RETV(s.generator_present[2] == roll_visible, false);
+        if (isotropic) {
+          IM_CHECK_RETV(!s.horizon_present, false);
+          bool empty = true;
+          for (int axis = 0; axis < 3; ++axis) {
+            empty &= s.foreground_segments[axis] + s.rear_segments[axis] + s.occluded_segments[axis] == 0;
+          }
+          IM_CHECK_RETV(empty, false);
+        }
+        return capture(image);
+      };
+      IM_CHECK(check_preset("**/Plate##axis_label_chip", "euler_plate.png", false, false));
+      IM_CHECK(check_preset("**/Lowitz##axis_label_chip", "euler_lowitz.png", false, false));
+      IM_CHECK(check_preset("**/Parry##axis_label_chip", "euler_parry.png", false, false));
+      IM_CHECK(check_preset("**/Random##axis_label_chip", "euler_random.png", false, true));
+      IM_CHECK(check_preset("**/Column##axis_label_chip", "euler_column.png", true, false));
       ctx->ItemClick(AxisDistComboId(ctx, "Zenith"));
       ctx->MouseMoveToPos(ImVec2(-100, -100));
       ctx->Yield(3);
