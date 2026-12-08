@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796705437668,
+  "lastUpdate": 1796705443624,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5ecd6e9eb61b3eb52edd1c4c9527849b0a6316b9",
-          "message": "Merge pull request #596 from LoveDaisy/feat/crystal-param-hash-signed-overflow\n\nfix(gui): move CrystalParamHash to uint32_t domain",
-          "timestamp": "2026-11-16T05:53:54+08:00",
-          "tree_id": "9e62e445f596c20f1ab5d717985d2d86536ae86e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5ecd6e9eb61b3eb52edd1c4c9527849b0a6316b9"
-        },
-        "date": 1794779928748,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 933680,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1009010.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1053903.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 582078.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "2cd2f085a930d16a2d25275a43cb4ede75694cbe",
           "message": "Merge pull request #597 from LoveDaisy/feat/lens-bump-projection-cast-ub\n\nfix(core): clamp single-lens bump cast inputs into int domain",
           "timestamp": "2026-11-16T07:33:03+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 922401.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1854de1c36a22efa5d8439c3704033d569fc4b9f",
+          "message": "Merge pull request #744 from LoveDaisy/goal/cut-release-5-0-0\n\nCut release 5.0.0",
+          "timestamp": "2026-12-08T12:42:40+08:00",
+          "tree_id": "d953b4c5532107fb444f3574d6fa35ab9b793f00",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1854de1c36a22efa5d8439c3704033d569fc4b9f"
+        },
+        "date": 1796705443044,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1153831,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1023679.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1160629.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 589640.7,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
