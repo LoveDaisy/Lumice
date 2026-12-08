@@ -560,17 +560,96 @@ jobs:
           codesign --verify --strict install/Lumice
           codesign --verify --strict install/LumiceGUI.app
 
-          # Package both binaries for notarization (single submission covers all)
+          # Package both binaries for separate notarization submissions
           ditto -c -k --keepParent install/LumiceGUI.app /tmp/notarize-gui.zip
           ditto -c -k install/Lumice /tmp/notarize-cli.zip
 
-          # Submit for notarization and wait (timeout 15 min)
-          xcrun notarytool submit /tmp/notarize-gui.zip \
-            --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" --wait --timeout 15m
-          xcrun notarytool submit /tmp/notarize-cli.zip \
-            --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" --wait --timeout 15m
+          # One indirection point lets offline tests replace only notarytool.
+          notarytool() {
+            if [[ -n "${NOTARYTOOL:-}" ]]; then
+              "$NOTARYTOOL" "$@" --apple-id "$APPLE_ID" \
+                --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID"
+            else
+              xcrun notarytool "$@" --apple-id "$APPLE_ID" \
+                --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID"
+            fi
+          }
+
+          submit_notarization() {
+            local output submission_id
+            if ! output=$(notarytool submit "$1" --output-format json); then
+              echo "Notarization submission failed for $1" >&2
+              printf '%s\n' "$output" >&2
+              return 1
+            fi
+            if ! submission_id=$(python3 -c \
+              'import json, sys, uuid; print(uuid.UUID(json.load(sys.stdin)["id"]))' \
+              <<< "$output" 2>/dev/null); then
+              echo "Notarization submission did not return a valid ID" >&2
+              printf '%s\n' "$output" >&2
+              return 1
+            fi
+            printf '%s\n' "$submission_id"
+          }
+
+          classify_notarization() {
+            local output="$1"
+            # Read the JSON verdict even if stderr adds diagnostics before or after it.
+            if [[ "$output" =~ \"status\"[[:space:]]*:[[:space:]]*\"(Accepted|Invalid|Rejected)\" ]]; then
+              printf '%s\n' "${BASH_REMATCH[1]}"
+              return
+            fi
+            # A server response is not a transport failure, even with a nested network error.
+            if [[ "$output" =~ statusCode:[[:space:]]*(Optional\()?([0-9]+) ]]; then
+              echo error
+            elif [[ "$output" =~ NSURLErrorDomain[[:space:]]Code=-(1001|1003|1004|1005|1006|1009)([^0-9]|$) ]]; then
+              echo transport
+            else
+              echo error
+            fi
+          }
+
+          wait_for_notarization() {
+            local submission_id="$1" attempt output result exit_code
+            local max_attempts=3
+            for ((attempt=1; attempt<=max_attempts; attempt++)); do
+              # 'wait', not 'info', supports bounded polling of an existing submission.
+              if output=$(notarytool wait "$submission_id" --timeout 15m --output-format json 2>&1); then
+                exit_code=0
+              else
+                exit_code=$?
+              fi
+              result=$(classify_notarization "$output")
+              case "$result" in
+                Accepted)
+                  echo "Notarization $submission_id: Accepted"
+                  return 0
+                  ;;
+                Invalid|Rejected)
+                  echo "Notarization $submission_id: $result" >&2
+                  if ! notarytool log "$submission_id"; then
+                    echo "Could not retrieve notarization log for $submission_id" >&2
+                  fi
+                  return 1
+                  ;;
+              esac
+              if [[ "$exit_code" -eq 0 || "$result" != transport ]]; then
+                echo "Notarization wait failed for $submission_id (not a transport failure)" >&2
+                printf '%s\n' "$output" >&2
+                return 1
+              fi
+              echo "Transport failure waiting for $submission_id (attempt $attempt/$max_attempts)" >&2
+            done
+            echo "Notarization wait exhausted $max_attempts attempts for $submission_id" >&2
+            printf '%s\n' "$output" >&2
+            return 1
+          }
+
+          # Upload both first so Apple's service processes them concurrently.
+          gui_submission_id=$(submit_notarization /tmp/notarize-gui.zip)
+          cli_submission_id=$(submit_notarization /tmp/notarize-cli.zip)
+          wait_for_notarization "$gui_submission_id"
+          wait_for_notarization "$cli_submission_id"
 
           # Staple ticket to .app (CLI cannot be stapled but ticket exists server-side)
           xcrun stapler staple install/LumiceGUI.app
