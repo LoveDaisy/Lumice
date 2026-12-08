@@ -1,0 +1,591 @@
+// Finite-distance single-scattering geometry. No allocation, STL types or backend state.
+// Include metal_stdlib before this header in MSL. All angles are radians, all lengths use
+// one common unit; input directions are unit vectors. Observer = 0, propagation L -> p -> 0.
+#ifndef LUMICE_DIVERGENT_SHARED_H_
+#define LUMICE_DIVERGENT_SHARED_H_
+
+#include "lm_shims.h"
+
+namespace lumice {
+namespace divergent {
+
+struct Vec3 {
+  float x, y, z;
+};
+struct Mat3 {
+  float m[9];  // Row-major, body -> world.
+};
+struct LampPoint {
+  Vec3 center;
+  Vec3 offset;  // Keep lamp-local offsets separate even when radius < ulp(center).
+};
+struct Lamp {
+  Vec3 center;  // D * e_L, D > radius >= 0. Uniform-volume ball, fixed total intensity.
+  float radius;
+};
+struct Beam {
+  int enabled;
+  float half_angle;
+  float tilt;     // From downward vertical.
+  float azimuth;  // Solver-frame tilt: 0 towards -x (observer), +pi/2 towards +y.
+};
+struct Medium {
+  float range;  // Observer-centered radius; <= 0 means unbounded.
+  int has_z_min;
+  float z_min;
+  int has_z_max;
+  float z_max;
+  float extinction;  // >= 0, inverse length.
+};
+struct Event {
+  Vec3 u, v;  // Unit body-frame incident and outgoing propagation directions.
+  float weight;
+};
+struct Placement {
+  Vec3 sky;
+  Vec3 incident;
+  Mat3 pose;
+  float a, b;
+  float light_distance;
+  float weight;  // Integrated sky flux, NOT radiance per steradian.
+};
+
+enum class Status { kOk, kEmpty, kDegenerate, kInvalid };
+enum class Sampler { kToroid, kPose, kUnsupported };
+struct OrientationSupport {
+  float zenith_width, roll_width;  // Radians; zero = exact atom.
+  int azimuth_is_atom;             // Pose closure requires an absolutely continuous azimuth law.
+};
+struct PoseRoots {
+  Status status;
+  int count;
+  Placement roots[2];
+  float azimuth[2];  // Actual azimuth = proposal azimuth + closure rotation; not wrapped.
+};
+
+LM_FN Vec3 Add(Vec3 a, Vec3 b) {
+  return { a.x + b.x, a.y + b.y, a.z + b.z };
+}
+LM_FN Vec3 Scale(Vec3 a, float s) {
+  return { a.x * s, a.y * s, a.z * s };
+}
+LM_FN float Dot(Vec3 a, Vec3 b) {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+LM_FN Vec3 Cross(Vec3 a, Vec3 b) {
+  return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+}
+LM_FN float Norm(Vec3 a) {
+  const float scale = LM_FMAX(LM_FABS(a.x), LM_FMAX(LM_FABS(a.y), LM_FABS(a.z)));
+  if (!(scale > 0.0f)) {
+    return 0.0f;
+  }
+  a = Scale(a, 1.0f / scale);
+  return scale * LM_SQRT(Dot(a, a));
+}
+LM_FN Vec3 Unit(Vec3 a) {
+  return Scale(a, 1.0f / Norm(a));
+}
+LM_FN Vec3 Apply(Mat3 r, Vec3 v) {
+  return { r.m[0] * v.x + r.m[1] * v.y + r.m[2] * v.z, r.m[3] * v.x + r.m[4] * v.y + r.m[5] * v.z,
+           r.m[6] * v.x + r.m[7] * v.y + r.m[8] * v.z };
+}
+LM_FN Vec3 RotateZ(Vec3 v, float c, float s) {
+  return { c * v.x - s * v.y, s * v.x + c * v.y, v.z };
+}
+LM_FN Mat3 RotatePoseZ(Mat3 r, float c, float s) {
+  Mat3 out;
+  for (int i = 0; i < 3; ++i) {
+    out.m[i] = c * r.m[i] - s * r.m[i + 3];
+    out.m[i + 3] = s * r.m[i] + c * r.m[i + 3];
+    out.m[i + 6] = r.m[i + 6];
+  }
+  return out;
+}
+
+// Two-component float arithmetic protects closure geometry and lamp coordinates.
+// Requires non-reassociating math, as used by the engine's safe-math Metal build. An explicit
+// fused residual preserves products on CPU/CUDA/MSL without requiring device double support.
+struct Wide {
+  float hi, lo;
+};
+struct WideVec {
+  Wide x, y, z;
+};
+LM_FN float FusedResidual(float a, float b, float product) {
+#if defined(__METAL_VERSION__)
+  return metal::fma(a, b, -product);
+#elif defined(__CUDACC__)
+  return fmaf(a, b, -product);
+#else
+  return std::fma(a, b, -product);
+#endif
+}
+LM_FN Wide WideSum(float a, float b) {
+  const float s = a + b;
+  const float v = s - a;
+  return { s, (a - (s - v)) + (b - v) };
+}
+LM_FN float Value(Wide a) {
+  return a.hi + a.lo;
+}
+LM_FN Wide Negate(Wide a) {
+  return { -a.hi, -a.lo };
+}
+LM_FN Wide WideAdd(Wide a, Wide b) {
+  const Wide s = WideSum(a.hi, b.hi);
+  return WideSum(s.hi, s.lo + (a.lo + b.lo));
+}
+LM_FN Wide WideSub(Wide a, Wide b) {
+  return WideAdd(a, Negate(b));
+}
+LM_FN Wide WideMul(Wide a, Wide b) {
+  const float p = a.hi * b.hi;
+  return WideSum(p, FusedResidual(a.hi, b.hi, p) + a.hi * b.lo + a.lo * b.hi + a.lo * b.lo);
+}
+LM_FN Wide WideDiv(Wide a, Wide b) {
+  const float q = a.hi / b.hi;
+  const Wide residual = WideSub(a, WideMul(b, { q, 0 }));
+  return WideSum(q, Value(residual) / b.hi);
+}
+LM_FN Wide WideSqrt(Wide a) {
+  const float root = LM_SQRT(LM_FMAX(0.0f, Value(a)));
+  if (!(root > 0.0f)) {
+    return { 0, 0 };
+  }
+  const Wide residual = WideSub(a, WideMul({ root, 0 }, { root, 0 }));
+  return WideSum(root, Value(residual) / (2.0f * root));
+}
+LM_FN Wide WideAbs(Wide a) {
+  return Value(a) < 0.0f ? Negate(a) : a;
+}
+LM_FN Wide WideMin(Wide a, Wide b) {
+  return Value(WideSub(a, b)) < 0.0f ? a : b;
+}
+LM_FN Wide WideMax(Wide a, Wide b) {
+  return Value(WideSub(a, b)) > 0.0f ? a : b;
+}
+LM_FN WideVec WideCross(WideVec a, WideVec b) {
+  return { WideSub(WideMul(a.y, b.z), WideMul(a.z, b.y)), WideSub(WideMul(a.z, b.x), WideMul(a.x, b.z)),
+           WideSub(WideMul(a.x, b.y), WideMul(a.y, b.x)) };
+}
+LM_FN WideVec WideCross(Vec3 a, Vec3 b) {
+  return WideCross(WideVec{ { a.x, 0 }, { a.y, 0 }, { a.z, 0 } }, WideVec{ { b.x, 0 }, { b.y, 0 }, { b.z, 0 } });
+}
+LM_FN WideVec WideApply(Mat3 r, Vec3 v) {
+  WideVec out;
+  out.x = WideAdd(WideAdd(WideMul({ r.m[0], 0 }, { v.x, 0 }), WideMul({ r.m[1], 0 }, { v.y, 0 })),
+                  WideMul({ r.m[2], 0 }, { v.z, 0 }));
+  out.y = WideAdd(WideAdd(WideMul({ r.m[3], 0 }, { v.x, 0 }), WideMul({ r.m[4], 0 }, { v.y, 0 })),
+                  WideMul({ r.m[5], 0 }, { v.z, 0 }));
+  out.z = WideAdd(WideAdd(WideMul({ r.m[6], 0 }, { v.x, 0 }), WideMul({ r.m[7], 0 }, { v.y, 0 })),
+                  WideMul({ r.m[8], 0 }, { v.z, 0 }));
+  return out;
+}
+LM_FN Wide WideDot(WideVec a, WideVec b) {
+  return WideAdd(WideAdd(WideMul(a.x, b.x), WideMul(a.y, b.y)), WideMul(a.z, b.z));
+}
+LM_FN WideVec WideRotateZ(WideVec v, Wide c, Wide s) {
+  return { WideSub(WideMul(c, v.x), WideMul(s, v.y)), WideAdd(WideMul(s, v.x), WideMul(c, v.y)), v.z };
+}
+LM_FN Vec3 Rounded(WideVec v) {
+  return { Value(v.x), Value(v.y), Value(v.z) };
+}
+// The entire closure chain (transform -> normal -> rotate -> displacement ->
+// length) stays compensated until output rounding. Protecting only the fold
+// normal cannot recover residuals lost before a positive-root or clipping test.
+LM_FN WideVec PoseNormal(Event event, Mat3 pose) {
+  // Cross(Ru,Rv) = cofactor(R) Cross(u,v), also for the supplied approximately
+  // orthogonal float matrix. Transform the small body normal, not two nearly
+  // parallel world directions: even two-float product errors would be amplified
+  // by 1/sin(delta) if their O(1) world products were subtracted first.
+  const Vec3 x = { pose.m[0], pose.m[3], pose.m[6] };
+  const Vec3 y = { pose.m[1], pose.m[4], pose.m[7] };
+  const Vec3 z = { pose.m[2], pose.m[5], pose.m[8] };
+  const WideVec cx = WideCross(y, z), cy = WideCross(z, x), cz = WideCross(x, y);
+  const WideVec body = WideCross(event.u, event.v);
+  return { WideDot({ cx.x, cy.x, cz.x }, body), WideDot({ cx.y, cy.y, cz.y }, body),
+           WideDot({ cx.z, cy.z, cz.z }, body) };
+}
+LM_FN Vec3 AccurateCross(Vec3 a, Vec3 b) {
+  const WideVec n = WideCross(a, b);
+  return { Value(n.x), Value(n.y), Value(n.z) };
+}
+LM_FN Wide HorizontalNorm(Wide x, Wide y) {
+  const float scale = LM_FMAX(LM_FABS(x.hi), LM_FABS(y.hi));
+  if (!(scale > 0.0f)) {
+    return { 0, 0 };
+  }
+  x = WideDiv(x, { scale, 0 });
+  y = WideDiv(y, { scale, 0 });
+  return WideMul(WideSqrt(WideAdd(WideMul(x, x), WideMul(y, y))), { scale, 0 });
+}
+LM_FN Wide WideNorm(WideVec v) {
+  return HorizontalNorm(HorizontalNorm(v.x, v.y), v.z);
+}
+
+// Stable even when dot(u,v) rounds to +/-1; collinear events have no unique pose.
+LM_FN float Deflection(Event event) {
+  return LM_ATAN2(Norm(AccurateCross(event.u, event.v)), Dot(event.u, event.v));
+}
+// Build right-handed orthonormal frames from primary axes and supplied plane normals.
+// Re-project normals through cross products: roundoff in a normal must never turn the
+// result into a shear. Toroids supply their analytic plane even for sub-ULP deflections.
+LM_FN bool PoseFromPlanes(Vec3 u, Vec3 nb, Vec3 s, Vec3 nw, LM_THREAD Mat3& out) {
+  if (!(Norm(u) > 0.0f && Norm(s) > 0.0f && Norm(nb) > 0.0f && Norm(nw) > 0.0f)) {
+    return false;
+  }
+  u = Unit(u);
+  s = Unit(s);
+  Vec3 cb = Cross(u, Unit(nb));
+  Vec3 cw = Cross(s, Unit(nw));
+  if (!(Norm(cb) > 0.0f && Norm(cw) > 0.0f)) {
+    return false;
+  }
+  cb = Unit(cb);
+  cw = Unit(cw);
+  nb = Cross(cb, u);
+  nw = Cross(cw, s);
+  const float body[9] = { u.x, u.y, u.z, nb.x, nb.y, nb.z, cb.x, cb.y, cb.z };
+  const float world[9] = { s.x, s.y, s.z, nw.x, nw.y, nw.z, cw.x, cw.y, cw.z };
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      out.m[3 * i + j] = world[i] * body[j] + world[3 + i] * body[3 + j] + world[6 + i] * body[6 + j];
+    }
+  }
+  return true;
+}
+
+LM_FN bool ReconstructPose(Vec3 u, Vec3 v, Vec3 s, Vec3 t, LM_THREAD Mat3& out) {
+  return PoseFromPlanes(u, AccurateCross(u, v), s, AccurateCross(s, t), out);
+}
+
+// Deterministic transverse frame, including either pole. No horizontal-distance division.
+LM_FN Vec3 Transverse(Vec3 axis) {
+  const Vec3 reference = LM_FABS(axis.z) < 0.75f ? Vec3{ 0.0f, 0.0f, 1.0f } : Vec3{ 1.0f, 0.0f, 0.0f };
+  return Unit(Cross(reference, axis));
+}
+LM_FN Vec3 BeamAxis(Lamp lamp, Beam beam) {
+  const float horizontal = Norm({ lamp.center.x, lamp.center.y, 0.0f });
+  const float cx = horizontal > 0.0f ? lamp.center.x / horizontal : 1.0f;
+  const float sx = horizontal > 0.0f ? lamp.center.y / horizontal : 0.0f;
+  const float st = LM_SIN(beam.tilt);
+  return RotateZ({ -st * LM_COS(beam.azimuth), st * LM_SIN(beam.azimuth), -LM_COS(beam.tilt) }, cx, sx);
+}
+LM_FN float SpatialWeight(Lamp lamp, Beam beam, Medium medium, Vec3 sky, Vec3 incident, float a, float b) {
+  if (!(a > 0.0f && b > 0.0f)) {
+    return 0.0f;
+  }
+  const float z = b * sky.z;
+  if ((medium.range > 0.0f && b > medium.range) || (medium.has_z_min && z < medium.z_min) ||
+      (medium.has_z_max && z > medium.z_max)) {
+    return 0.0f;
+  }
+  if (beam.enabled && Dot(incident, BeamAxis(lamp, beam)) < LM_COS(beam.half_angle)) {
+    return 0.0f;
+  }
+  return LM_EXP(-medium.extinction * (a + b));
+}
+
+// alpha in (0,delta), phi about the eye-lamp axis. Construct s without subtracting two
+// nearly equal positions at the lamp: s = -cos(delta-alpha)e + sin(delta-alpha)q.
+LM_FN Status ToroidGeometry(Vec3 light_point, Event event, float alpha, float phi, LM_THREAD Placement& out) {
+  out = {};
+  const float distance = Norm(light_point);
+  const float sd = Norm(AccurateCross(event.u, event.v));
+  const float delta = Deflection(event);
+  if (!(distance > 0.0f && sd > 0.0f && delta < LM_PI_F)) {
+    return Status::kDegenerate;
+  }
+  if (!(alpha > 0.0f && alpha < delta)) {
+    return Status::kEmpty;
+  }
+  const Vec3 axis = Scale(light_point, 1.0f / distance);
+  const Vec3 q0 = Transverse(axis);
+  const Vec3 q = Add(Scale(q0, LM_COS(phi)), Scale(Cross(axis, q0), LM_SIN(phi)));
+  out.sky = Add(Scale(axis, LM_COS(alpha)), Scale(q, LM_SIN(alpha)));
+  out.incident = Add(Scale(axis, -LM_COS(delta - alpha)), Scale(q, LM_SIN(delta - alpha)));
+  out.light_distance = distance;
+  out.a = distance * (LM_SIN(alpha) / sd);
+  out.b = distance * (LM_SIN(delta - alpha) / sd);
+  return PoseFromPlanes(event.u, AccurateCross(event.u, event.v), out.incident, Cross(axis, q), out.pose) ?
+             Status::kOk :
+             Status::kDegenerate;
+}
+
+// rho is supplied by the caller, evaluated at geometry.pose, relative to normalized Haar
+// measure (rho=1 for isotropic orientations). Keep geometry and density evaluation separate
+// so neither an STL callback nor a duplicate device orientation law is needed.
+LM_FN float ToroidWeight(Lamp lamp, Beam beam, Medium medium, Event event, Placement geometry, float haar_density,
+                         float alpha_span) {
+  const float sd = Norm(AccurateCross(event.u, event.v));
+  const float distance = geometry.light_distance;
+  if (!(sd > 0.0f && distance > 0.0f && alpha_span > 0.0f)) {
+    return 0.0f;
+  }
+  return (alpha_span / sd) / distance * event.weight * haar_density *
+         SpatialWeight(lamp, beam, medium, geometry.sky, geometry.incident, geometry.a, geometry.b);
+}
+// Returns the proposal/spatial weight with rho omitted. On kOk the caller MUST multiply
+// out.weight by rho(out.pose), relative to normalized Haar measure. The pose does not exist
+// until this call returns; a pose-dependent density must not be evaluated on the proposal.
+LM_FN Status SampleToroid(Lamp lamp, Beam beam, Medium medium, Vec3 light_point, Event event, float xi_alpha,
+                          float xi_phi, LM_THREAD Placement& out) {
+  const float delta = Deflection(event);
+  const Status status = ToroidGeometry(light_point, event, delta * xi_alpha, 2.0f * LM_PI_F * xi_phi, out);
+  if (status == Status::kOk) {
+    out.weight = ToroidWeight(lamp, beam, medium, event, out, 1.0f, delta);
+  }
+  return status;
+}
+
+// Uniform ball for Toroid and independent lamp averaging in a reference integrator.
+// Inputs are open-unit variates. exp(log(x)/3) is portable without adding another shim.
+LM_FN Vec3 SampleLamp(Lamp lamp, float xi_radius, float xi_z, float xi_phi) {
+  const float radius = lamp.radius * LM_EXP(LM_LOG(xi_radius) / 3.0f);
+  const float z = 2.0f * xi_z - 1.0f;
+  const float h = LM_SQRT(LM_FMAX(0.0f, (1.0f - z) * (1.0f + z)));
+  const float phi = 2.0f * LM_PI_F * xi_phi;
+  return Add(lamp.center, Scale({ h * LM_COS(phi), h * LM_SIN(phi), z }, radius));
+}
+
+// Solve a Rz(phi)s0 + b Rz(phi)t0 = -light_point. Eliminating a,b gives
+// A*cos(phi)+B*sin(phi)=-C; intersect that line with the unit circle. Keep the
+// fold gap amplitude-|C| compensated until its square root, not 1-|C/amplitude|.
+// importance_factor: exactly 0 computes 2/|J|; positive finite values replace it
+// for an importance-sampled lamp chord. Negative/NaN/infinite factors are invalid.
+LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose, float proposal_azimuth,
+                                  float importance_factor, bool has_chord_phase, float chord_transverse) {
+  PoseRoots out = {};
+  out.status = Status::kEmpty;
+  const Wide dx = Negate(WideSum(light_point.center.x, light_point.offset.x));
+  const Wide dy = Negate(WideSum(light_point.center.y, light_point.offset.y));
+  const Wide dz = Negate(WideSum(light_point.center.z, light_point.offset.z));
+  const WideVec displacement = { dx, dy, dz };
+  const float distance = Value(WideNorm(displacement));
+  if (!(distance > 0.0f && importance_factor >= 0.0f && importance_factor <= 3.402823466e38f)) {
+    out.status = Status::kInvalid;
+    return out;
+  }
+  const WideVec s = WideApply(pose, event.u);
+  const WideVec t = WideApply(pose, event.v);
+  const WideVec normal = PoseNormal(event, pose);
+  const float normal_scale = LM_FMAX(LM_FABS(normal.x.hi), LM_FMAX(LM_FABS(normal.y.hi), LM_FABS(normal.z.hi)));
+  if (!(normal_scale > 0.0f)) {
+    out.status = Status::kDegenerate;
+    return out;
+  }
+  // Scale rather than square a tiny sin(delta). The mixed determinant below
+  // stays O(sin(delta)), not O(sin(delta)^2), even for grazing events.
+  const WideVec n = { WideDiv(normal.x, { normal_scale, 0 }), WideDiv(normal.y, { normal_scale, 0 }),
+                      WideDiv(normal.z, { normal_scale, 0 }) };
+  const Wide aa = WideAdd(WideMul(normal.x, dx), WideMul(normal.y, dy));
+  const Wide bb = WideSub(WideMul(normal.x, dy), WideMul(normal.y, dx));
+  const Wide cc = WideMul(normal.z, dz);
+  const Wide amplitude = HorizontalNorm(aa, bb);
+  if (!(Value(amplitude) > 0.0f)) {
+    out.status = Status::kDegenerate;
+    return out;
+  }
+  const Wide gap = WideSub(amplitude, WideAbs(cc));
+  if (!has_chord_phase && !(Value(gap) > 0.0f)) {
+    out.status = Value(gap) == 0.0f ? Status::kDegenerate : Status::kEmpty;
+    return out;
+  }
+  const Wide target = WideDiv(Negate(cc), amplitude);
+  const Wide ca = WideDiv(aa, amplitude);
+  const Wide sa = WideDiv(bb, amplitude);
+  // Use the compensated displacement's phase whenever its gap is resolvable.
+  // The retained chord phase only rescues a height rounded onto/outside a fold;
+  // using that float phase in the interior would perturb grazing lengths by
+  // O(epsilon_float/sin(delta)), despite fully compensated length arithmetic.
+  const Wide transverse =
+      has_chord_phase && !(Value(gap) > 0.0f) ?
+          Wide{ chord_transverse, 0 } :
+          WideSqrt(WideMul(WideDiv(gap, amplitude), WideDiv(WideAdd(amplitude, WideAbs(cc)), amplitude)));
+  for (int k = 0; k < 2; ++k) {
+    const Wide side = k == 0 ? transverse : Negate(transverse);
+    Wide c = WideSub(WideMul(ca, target), WideMul(sa, side));
+    Wide sn = WideAdd(WideMul(sa, target), WideMul(ca, side));
+    const Wide rotation_norm = HorizontalNorm(c, sn);
+    c = WideDiv(c, rotation_norm);
+    sn = WideDiv(sn, rotation_norm);
+    const WideVec rs = WideRotateZ(s, c, sn);
+    const WideVec rt = WideRotateZ(t, c, sn);
+    const WideVec rn = WideRotateZ(n, c, sn);
+    // Apply the rotation's cofactor too, including its residual c^2+s^2 in z;
+    // never re-cross nearly parallel world directions to recover this normal.
+    WideVec rotated_normal = WideRotateZ(normal, c, sn);
+    rotated_normal.z = WideMul(normal.z, WideAdd(WideMul(c, c), WideMul(sn, sn)));
+    const Wide determinant = WideDot(rotated_normal, rn);
+    if (!(Value(determinant) > 0.0f)) {
+      out.status = Status::kDegenerate;
+      continue;
+    }
+    const Wide a = WideDiv(WideDot(WideCross(displacement, rt), rn), determinant);
+    const Wide b = WideDiv(WideDot(WideCross(rs, displacement), rn), determinant);
+    if (!(Value(a) > 0.0f && Value(b) > 0.0f)) {
+      continue;
+    }
+    // Only finished lengths/directions round to the public float placement.
+    // No rounded direction or distance feeds back into length recovery.
+    Placement p = {};
+    p.sky = Scale(Rounded(rt), -1.0f);
+    p.incident = Rounded(rs);
+    p.pose = RotatePoseZ(pose, Value(c), Value(sn));
+    p.a = Value(a);
+    p.b = Value(b);
+    p.light_distance = distance;
+    p.weight =
+        event.weight * (importance_factor > 0.0f ? importance_factor : 2.0f / Value(WideMul(amplitude, transverse)));
+    out.azimuth[out.count] = proposal_azimuth + LM_ATAN2(Value(sn), Value(c));
+    out.roots[out.count++] = p;
+  }
+  if (out.count > 0) {
+    out.status = Status::kOk;
+  }
+  return out;
+}
+// Point-lamp entry. A finite-sphere sample must instead pass the intact LampChord
+// to ClosePoseLamp, including its unrounded phase and importance factor.
+LM_FN PoseRoots ClosePose(Vec3 point, Event event, Mat3 pose, float proposal_azimuth, float importance_factor) {
+  const LampPoint light_point = { point, { 0, 0, 0 } };
+  return ClosePoseGeometry(light_point, event, pose, proposal_azimuth, importance_factor, false, 0);
+}
+
+// Finish each returned root with its OWN density per radian at roots.azimuth[i].
+// Zenith/roll were drawn from their exact target law; no evaluation of a singular
+// Haar density is involved when either is frozen. Never evaluate rho at proposal azimuth.
+LM_FN float PoseWeight(Lamp lamp, Beam beam, Medium medium, Placement root, float azimuth_density) {
+  return root.weight * (2.0f * LM_PI_F * azimuth_density) *
+         SpatialWeight(lamp, beam, medium, root.sky, root.incident, root.a, root.b);
+}
+
+struct LampChord {
+  Status status;
+  LampPoint point;   // Split coordinates, consumed together with factor/phase by ClosePoseLamp.
+  float factor;      // Replaces 2/|J|, includes normalized uniform-volume ball density.
+  float transverse;  // Positive cos(arcsine phase), retained before rounding sampled height.
+};
+
+// A chord and its phase/factor belong to the SAME event and proposal pose. Keeping them
+// together prevents closure from reclassifying an interior sample as a rounded tangent.
+LM_FN PoseRoots ClosePoseLamp(LampChord chord, Event event, Mat3 pose, float proposal_azimuth) {
+  if (chord.status != Status::kOk) {
+    PoseRoots out = {};
+    out.status = chord.status;
+    return out;
+  }
+  if (!(chord.factor > 0.0f && chord.factor <= 3.402823466e38f && chord.transverse > 0.0f &&
+        chord.transverse <= 1.0f)) {
+    PoseRoots out = {};
+    out.status = Status::kInvalid;
+    return out;
+  }
+  return ClosePoseGeometry(chord.point, event, pose, proposal_azimuth, chord.factor, true, chord.transverse);
+}
+
+// Horizontal disk density proportional to chord length: cz=xi^(1/3).
+// Conditional height density is proportional to 1/|J|, integrated by an arcsine.
+LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk, float xi_phi, float xi_height) {
+  LampChord out = {};
+  out.status = Status::kEmpty;
+  const WideVec center = { { lamp.center.x, 0 }, { lamp.center.y, 0 }, { lamp.center.z, 0 } };
+  if (!(lamp.radius > 0.0f && Value(WideSub(WideNorm(center), { lamp.radius, 0 })) > 0.0f)) {
+    out.status = Status::kInvalid;
+    return out;
+  }
+  const WideVec n = PoseNormal(event, pose);
+  if (!(Value(WideNorm(n)) > 0.0f)) {
+    out.status = Status::kDegenerate;
+    return out;
+  }
+  const Wide nz = WideAbs(n.z);
+  const Wide nh = HorizontalNorm(n.x, n.y);
+  const float cz = LM_EXP(LM_LOG(xi_disk) / 3.0f);
+  const float rr = lamp.radius * LM_SQRT(LM_FMAX(0.0f, (1.0f - cz) * (1.0f + cz)));
+  const float phi = 2.0f * LM_PI_F * xi_phi;
+  out.point = { lamp.center, { rr * LM_COS(phi), rr * LM_SIN(phi), 0.0f } };
+  const float c = lamp.radius * cz;
+  const Wide horizontal =
+      HorizontalNorm(WideSum(lamp.center.x, out.point.offset.x), WideSum(lamp.center.y, out.point.offset.y));
+  const Wide denom = WideMul(horizontal, nh);  // Includes sin(delta), unlike normalized normals.
+  if (!(c > 0.0f && Value(denom) > 0.0f)) {
+    out.status = Status::kDegenerate;
+    return out;
+  }
+  if (Value(nz) == 0.0f) {
+    out.point.offset.z = c * (2.0f * xi_height - 1.0f);
+    out.factor = 2.0f / Value(denom);
+    out.transverse = 1.0f;
+    out.status = Status::kOk;
+    return out;
+  }
+  const Wide limit = WideDiv(denom, nz);
+  const Wide low = WideMax(WideSum(lamp.center.z, -c), Negate(limit));
+  const Wide high = WideMin(WideSum(lamp.center.z, c), limit);
+  const Wide span = WideSub(high, low);
+  if (!(Value(span) > 0.0f)) {
+    return out;
+  }
+  // Compute distance to each fold before dividing by limit. Forming center +/- c,
+  // or 1 +/- height/limit, in a single float destroys a sub-ULP supported chord.
+  const float lo = Value(WideDiv(low, limit));
+  const float hi = Value(WideDiv(high, limit));
+  const float dx = Value(WideDiv(span, limit));
+  const float cl = LM_SQRT(LM_FMAX(0.0f, Value(WideDiv(WideAdd(limit, low), limit))) *
+                           LM_FMAX(0.0f, Value(WideDiv(WideSub(limit, low), limit))));
+  const float ch = LM_SQRT(LM_FMAX(0.0f, Value(WideDiv(WideAdd(limit, high), limit))) *
+                           LM_FMAX(0.0f, Value(WideDiv(WideSub(limit, high), limit))));
+  const float cs = cl + ch;
+  const float cosine_span = cl * ch + lo * hi;
+  // Large spans need no angle subtraction cancellation protection. Use their
+  // monotone endpoint angles so float endpoint rounding cannot flip atan2's
+  // numerator negative near pi. Small spans retain the difference-based form.
+  const float angle = cs == 0.0f         ? LM_PI_F :
+                      cosine_span < 0.0f ? LM_ATAN2(hi, ch) - LM_ATAN2(lo, cl) :
+                                           LM_ATAN2(dx * (cl + lo * (hi + lo) / cs), cosine_span);
+  const float ratio = angle / dx;
+  const float step = xi_height * angle;
+  const float half_sine = LM_SIN(0.5f * step);
+  const float sinc = step != 0.0f ? LM_SIN(step) / step : 1.0f;
+  // z = low*cos(step) + limit*cl*sin(step), rewritten as low + dz. The
+  // cos(step)-1 term is needed even when cos(step) itself rounds to exactly 1.
+  const Wide shift =
+      WideAdd(WideMul(low, { -2.0f * half_sine * half_sine, 0 }), WideMul(span, { cl * xi_height * ratio * sinc, 0 }));
+  out.point.offset.z = Value(WideAdd(WideSub(low, { lamp.center.z, 0 }), shift));
+  out.factor = (Value(span) / c) * ratio / Value(denom);
+  // Retain cos(theta) from the nearer endpoint, without 1-sin(theta)^2 or a
+  // cancellation near the opposite endpoint. It remains positive arbitrarily
+  // close to a fold, even if the full sampled height rounds to that fold.
+  const float remaining = (1.0f - xi_height) * angle;
+  out.transverse =
+      xi_height <= 0.5f ? cl * LM_COS(step) - lo * LM_SIN(step) : ch * LM_COS(remaining) + hi * LM_SIN(remaining);
+  out.transverse = LM_FMIN(1.0f, out.transverse);  // cos(theta) can overshoot 1 by float rounding only.
+  out.status = Status::kOk;
+  return out;
+}
+
+// Policy, not a change to the target law. Narrow = <=15 degrees on either axis.
+// A singular density cannot be routed to a full-dimensional sampler as a fallback.
+// Near-overhead pose closure is ill-conditioned: refuse singular laws, otherwise use Toroid.
+LM_FN Sampler SelectSampler(Lamp lamp, OrientationSupport support) {
+  const bool singular = support.zenith_width == 0.0f || support.roll_width == 0.0f || support.azimuth_is_atom;
+  const float distance = Norm(lamp.center);
+  if (!(distance > lamp.radius && lamp.radius >= 0.0f && support.zenith_width >= 0.0f && support.roll_width >= 0.0f)) {
+    return Sampler::kUnsupported;
+  }
+  const float horizontal = Norm({ lamp.center.x, lamp.center.y, 0.0f });
+  if (horizontal / distance < 0.00174533f) {  // 0.1 degree from either pole.
+    return singular ? Sampler::kUnsupported : Sampler::kToroid;
+  }
+  if (support.azimuth_is_atom) {
+    return Sampler::kUnsupported;
+  }
+  return support.zenith_width <= LM_PI_F / 12.0f || support.roll_width <= LM_PI_F / 12.0f ? Sampler::kPose :
+                                                                                            Sampler::kToroid;
+}
+
+}  // namespace divergent
+}  // namespace lumice
+#endif  // LUMICE_DIVERGENT_SHARED_H_
