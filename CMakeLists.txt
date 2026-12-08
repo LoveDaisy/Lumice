@@ -456,12 +456,19 @@ if(spdlog_ADDED)
 endif()
 
 # tl-expected: header-only expected<T,E> for C++17
+# The product is its executables; skip upstream's unconditional install rules so
+# releases that ship the whole install prefix do not carry dependency files.
 CPMAddPackage(
   NAME tl-expected
   URL https://github.com/TartanLlama/expected/archive/refs/tags/v1.1.0.tar.gz
   URL_HASH SHA256=1db357f46dd2b24447156aaf970c4c40a793ef12a8a9c2ad9e096d9801368df6
-  OPTIONS "EXPECTED_BUILD_TESTS OFF"
+  DOWNLOAD_ONLY YES
 )
+if(tl-expected_ADDED)
+  add_library(expected INTERFACE)
+  add_library(tl::expected ALIAS expected)
+  target_include_directories(expected INTERFACE ${tl-expected_SOURCE_DIR}/include)
+endif()
 
 # stb: header-only image writing (only stb_image_write.h used)
 CPMAddPackage(
@@ -503,11 +510,13 @@ if(BUILD_GUI)
   set(BUILD_SHARED_LIBS OFF)
 
   # GLFW: windowing and input
+  # The product is its executables; disable dependency installs because releases
+  # that ship the whole install prefix would otherwise include GLFW's files.
   CPMAddPackage(
     NAME glfw
     GITHUB_REPOSITORY glfw/glfw
     GIT_TAG 3.4
-    OPTIONS "GLFW_BUILD_DOCS OFF" "GLFW_BUILD_EXAMPLES OFF" "GLFW_BUILD_TESTS OFF"
+    OPTIONS "GLFW_BUILD_DOCS OFF" "GLFW_BUILD_EXAMPLES OFF" "GLFW_BUILD_TESTS OFF" "GLFW_INSTALL OFF"
   )
 
   # Dear ImGui: immediate-mode GUI (docking branch, no CMake support — download only)
