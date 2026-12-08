@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796761501841,
+  "lastUpdate": 1796761504518,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "14c782141958dfa028fa7a884b6858d45753a67b",
-          "message": "Merge pull request #618 from LoveDaisy/feat/gui-feedback-1118\n\nfix: address GUI raypath analysis feedback from November 18",
-          "timestamp": "2026-11-19T19:03:16+08:00",
-          "tree_id": "66ecc42f7e82780ba7e0c083dae012cfa0c90fa8",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/14c782141958dfa028fa7a884b6858d45753a67b"
-        },
-        "date": 1795086413775,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 97.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5a0e7c13c527f94f0e179a4f54512b53016840db",
           "message": "Merge pull request #620 from LoveDaisy/feat/reference-regen-output-decoding\n\nfix(scripts): tolerate non-UTF-8 bytes in regen external output capture",
           "timestamp": "2026-11-20T13:09:18+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f455cd741398cd3f71e9b208d6a2fc289ff791cc",
+          "message": "Merge pull request #754 from LoveDaisy/goal/add-lamp-schema-lightgeometry-c-api-v500-and-cpu\n\nAdd lamp schema, LightGeometry C API v500, and CPU divergent simulation",
+          "timestamp": "2026-12-09T04:08:18+08:00",
+          "tree_id": "0aa4dbb6fb6d5bc2d2beccb17da7f7914e8fc06e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/f455cd741398cd3f71e9b208d6a2fc289ff791cc"
+        },
+        "date": 1796761503825,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.2,
             "unit": "%"
           }
         ]
