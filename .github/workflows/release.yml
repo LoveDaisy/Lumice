@@ -577,14 +577,16 @@ jobs:
 
           submit_notarization() {
             local output submission_id
-            if ! output=$(notarytool submit "$1" --output-format json 2>&1); then
+            if ! output=$(notarytool submit "$1" --output-format json); then
               echo "Notarization submission failed for $1" >&2
+              printf '%s\n' "$output" >&2
               return 1
             fi
             if ! submission_id=$(python3 -c \
               'import json, sys, uuid; print(uuid.UUID(json.load(sys.stdin)["id"]))' \
               <<< "$output" 2>/dev/null); then
               echo "Notarization submission did not return a valid ID" >&2
+              printf '%s\n' "$output" >&2
               return 1
             fi
             printf '%s\n' "$submission_id"
@@ -633,11 +635,13 @@ jobs:
               esac
               if [[ "$exit_code" -eq 0 || "$result" != transport ]]; then
                 echo "Notarization wait failed for $submission_id (not a transport failure)" >&2
+                printf '%s\n' "$output" >&2
                 return 1
               fi
               echo "Transport failure waiting for $submission_id (attempt $attempt/$max_attempts)" >&2
             done
             echo "Notarization wait exhausted $max_attempts attempts for $submission_id" >&2
+            printf '%s\n' "$output" >&2
             return 1
           }
 
