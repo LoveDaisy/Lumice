@@ -716,7 +716,8 @@ TEST(CausticContinuation, LowitzPointImageArmsPairAcrossHessianSaddle) {
         EXPECT_NE(event.kind, CurveEventKind::kLocusSingularity);
       if (point)
         for (const auto& node : curve.nodes) {
-          EXPECT_LT(so3::AngleBetween(node.sky, curve.nodes.front().sky), 1e-10);
+          // 1e-9 rad covers 2 * 200 nodes * (residual_tol + 64 eps) * sigma1<=2 of accumulated sky error.
+          EXPECT_LT(so3::AngleBetween(node.sky, curve.nodes.front().sky), 1e-9);
         }
     }
     EXPECT_EQ(moving_crossings, 1);
