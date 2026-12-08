@@ -284,6 +284,49 @@ typedef struct LUMICE_ScatterLayer_ {
   int entry_count;
 } LUMICE_ScatterLayer;
 
+typedef enum LUMICE_LightSourceType_ { LUMICE_LIGHT_SUN = 0, LUMICE_LIGHT_LAMP = 1 } LUMICE_LightSourceType;
+
+typedef struct LUMICE_SunGeometry_ {
+  float altitude;  // Degrees
+  float azimuth;
+  float diameter;
+} LUMICE_SunGeometry;
+
+typedef struct LUMICE_LampBeam_ {
+  int enabled;       // 0 = omnidirectional, 1 = conical beam
+  float half_angle;  // Degrees, strictly (0,180) when enabled
+  float tilt;        // Degrees from downward vertical, [0,180]
+  float azimuth;     // Degrees: 0 towards observer, +90 to observer's right
+} LUMICE_LampBeam;
+
+typedef struct LUMICE_SpatialMedium_ {
+  float range;  // Observer-centered radius, 0 = unbounded
+  int has_z_min;
+  float z_min;  // Observer-relative height, read only when has_z_min == 1
+  int has_z_max;
+  float z_max;       // Observer-relative height, read only when has_z_max == 1
+  float extinction;  // Inverse length, >= 0
+} LUMICE_SpatialMedium;
+
+// All lengths share one unit. {0} plus distance > 0 is an unbounded,
+// omnidirectional point lamp in clear air. No NaN/negative sentinels.
+typedef struct LUMICE_LampGeometry_ {
+  float altitude;  // Degrees, [-90,90]
+  float azimuth;   // Degrees
+  float distance;  // > radius >= 0 (observer outside the uniform-volume ball)
+  float radius;
+  LUMICE_LampBeam beam;
+  LUMICE_SpatialMedium medium;
+} LUMICE_LampGeometry;
+
+typedef struct LUMICE_LightGeometry_ {
+  LUMICE_LightSourceType type;
+  union {
+    LUMICE_SunGeometry sun;
+    LUMICE_LampGeometry lamp;
+  } u;
+} LUMICE_LightGeometry;
+
 typedef struct LUMICE_SpectrumEntry_ {
   float wavelength;  // nm
   float weight;      // relative weight (unnormalized; core normalizes)
@@ -790,6 +833,16 @@ LUMICE_API LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene* scene, const
 // LUMICE_ERR_NULL_ARG for a NULL scene, LUMICE_ERR_INVALID_CONFIG / _INVALID_VALUE for an
 // invalid value.
 //
+// Geometry and spectrum are orthogonal: these setters never modify the other group.
+// Repeated writes are idempotent; geometry/spectrum call order does not matter.
+// Inactive union fields / disabled optional values are ignored and getters zero them.
+// Invalid geometry returns INVALID_VALUE without modifying the scene; cross-scene
+// restrictions (direction filters / unsupported orientation laws) are checked at commit.
+LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetLightGeometry(LUMICE_Scene* scene, const LUMICE_LightGeometry* geometry);
+LUMICE_API LUMICE_ErrorCode LUMICE_SceneGetLightGeometry(const LUMICE_Scene* scene, LUMICE_LightGeometry* out);
+// Selects a validated illuminant and replaces any custom spectrum. NULL -> NULL_ARG.
+LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetSpectrumPreset(LUMICE_Scene* scene, const char* illuminant);
+
 // Light source + spectrum interact: a discrete spectrum (SceneSetCustomSpectrum with count > 0)
 // takes precedence over the `spectrum` string, matching the core config's own rule.
 // So SceneSetLightSource does NOT overwrite a discrete spectrum already set, and the two

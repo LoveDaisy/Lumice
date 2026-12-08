@@ -142,8 +142,18 @@ inline bool operator==(const WlParam& a, const WlParam& b) {
   return a.wl_ == b.wl_ && a.weight_ == b.weight_;
 }
 
+inline bool operator==(const LampBeam& a, const LampBeam& b) {
+  return a.half_angle_ == b.half_angle_ && a.tilt_ == b.tilt_ && a.azimuth_ == b.azimuth_;
+}
+
+inline bool operator==(const LampParam& a, const LampParam& b) {
+  return a.altitude_ == b.altitude_ && a.azimuth_ == b.azimuth_ && a.distance_ == b.distance_ &&
+         a.radius_ == b.radius_ && a.range_ == b.range_ && a.z_min_ == b.z_min_ && a.z_max_ == b.z_max_ &&
+         a.extinction_ == b.extinction_ && a.beam_ == b.beam_;
+}
+
 inline bool operator==(const LightSourceConfig& a, const LightSourceConfig& b) {
-  return a.param_ == b.param_ && a.spectrum_ == b.spectrum_;
+  return a.param_ == b.param_ && a.spectrum_ == b.spectrum_ && a.lamp_ == b.lamp_;
 }
 
 // ---- Scene config ----

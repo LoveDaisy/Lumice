@@ -402,6 +402,10 @@ class TraceBackend {
  public:
   virtual ~TraceBackend() = default;
 
+  // Finite-distance Space-1/Space-2 tracing is opt-in. Existing GPU and CPU
+  // seam implementations fall back to Simulator's divergent host route.
+  virtual bool SupportsDivergent() const { return false; }
+
   // Open a session. The backend captures non-owning pointers to spec.scene
   // and every spec.renders[i]; the caller MUST keep them alive until
   // EndSession() returns.

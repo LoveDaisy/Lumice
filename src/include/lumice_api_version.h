@@ -639,6 +639,9 @@
 // pose-density refinement. Defaults set NULL; inputs are borrowed only during the call. Recompile.
 // ADDED (v4.78): operator-equivalent literal raypath expansion and deterministic
 // O(3) grouping in lumice_editor.h. Existing symbols and struct layouts unchanged.
-#define LUMICE_API_VERSION 478
+// ADDED (v5.00): orthogonal light geometry and spectrum API, finite-distance lamp
+// geometry/beam/medium value types and CPU single-scattering simulation. Existing
+// solar setter compatibility retained; version aligned with the 5.x product line.
+#define LUMICE_API_VERSION 500
 
 #endif  // LUMICE_API_VERSION_H_

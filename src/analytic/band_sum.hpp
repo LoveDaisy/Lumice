@@ -21,13 +21,13 @@
 #include <cstdint>
 #include <vector>
 
+#include "analytic/axis_pose_density.hpp"
 #include "analytic/discovery.hpp"
 #include "analytic/pose_density.hpp"
 #include "analytic/quantity_types.hpp"
 
 namespace lumice::analytic {
 
-class AxisPoseDensity;
 inline constexpr int kPollBandEstimate = 8;  // Axis-density post-sampling work, including twist panels
 
 // The pixel table of section 2.3: per pixel its centre direction, four corner directions in cyclic

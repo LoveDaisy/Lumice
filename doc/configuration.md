@@ -580,7 +580,8 @@ The scene configuration defines the simulation scene, including the light source
 
 #### light_source (Light Source Configuration)
 
-The light source is defined inline within the `scene` object.
+The light source is defined inline within the `scene` object. The following disk fields
+and optional azimuth defaults describe `sun`; `lamp` has its own physical fields below.
 
 ```json
 {
@@ -596,11 +597,47 @@ The light source is defined inline within the `scene` object.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `type` | string | yes | - | Light source type: "sun" |
+| `type` | string | yes | - | Light source type: "sun" or "lamp" (lamp fields below) |
 | `altitude` | float | yes | - | Altitude above the horizon (degrees) |
 | `azimuth` | float | no | 0.0 | Azimuth angle (degrees) |
 | `diameter` | float | no | 0.5 | Diameter (degrees), typically 0.5 for the real Sun |
 | `spectrum` | string or object array | yes | - | Spectrum configuration, see below |
+
+##### Finite-distance lamp (`type: "lamp"`)
+
+```json
+"light_source": {
+  "type": "lamp", "altitude": 15, "azimuth": 0,
+  "distance": 20, "radius": 0.15, "range": 100, "extinction": 0,
+  "z_min": -1.6, "z_max": 28.4,
+  "beam": { "half_angle": 70, "tilt": 0, "azimuth": 0 },
+  "spectrum": "D65"
+}
+```
+
+Required: `type`, `altitude`, `azimuth`, `distance`, `radius`, `range`, `extinction`,
+`spectrum`. All physical numbers must be finite. `altitude` is in [-90,90] degrees;
+`distance > radius >= 0` keeps the observer outside the uniform-volume emitting ball
+(`radius = 0` is a point source, with the same total intensity). `range >= 0` is the
+observer-centered medium radius; zero means unbounded. Optional `z_min` / `z_max`
+are independent observer-relative height limits, omitted for no limit; when both
+are present require `z_min <= z_max`. `extinction >= 0` attenuates both legs by
+`exp(-extinction * (lamp_to_crystal + crystal_to_observer))`. Lengths use one common
+unit and extinction uses its inverse.
+
+Omit `beam` for omnidirectional emission. When present all three angles are required:
+`half_angle` strictly in (0,180), `tilt` in [0,180] from downward vertical, and `azimuth`
+relative to the lamp/observer plane (0 towards the observer, +90 to their right).
+Angles are degrees. `spectrum` uses the same presets/custom arrays as Sun. A lamp
+has no `diameter` or solver `points` field; these keys are rejected.
+
+Only single scattering is supported: layer 0 is traced with all accepted exits emitted,
+irrespective of its continuation `prob`; later layers are not traced. Lamp scenes reject
+`direction` filters (including colour predicates) before tracing. Orientation azimuth
+must be continuous; fully frozen orientations are rejected. Within 0.1 degree of an
+overhead/underfoot lamp, zenith and roll must also be continuous. Wide/random laws and
+overhead lamps use toroid sampling; narrow/frozen zenith or roll use pose closure,
+including smooth nonuniform azimuth. Current GPU backends fall back to CPU for lamps.
 
 ##### spectrum (Spectrum Configuration)
 
@@ -1085,7 +1122,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 
 ### Required Field Validation
 
-- `scene.light_source`: `type`, `altitude`, `spectrum` are required
+- `scene.light_source`: `type`, `altitude`, `spectrum` are required; `lamp` additionally requires `azimuth`, `distance`, `radius`, `range`, `extinction`
 - `crystal`: `id`, `type`, `shape` are required
 - `filter`: `id`, `type` are required
 - `scene`: `light_source`, `ray_num`, `max_hits`, `scattering` are required
@@ -1103,7 +1140,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 ### Type Validation
 
 - `crystal[].type` must be "prism" or "pyramid"
-- `scene.light_source.type` must be "sun"
+- `scene.light_source.type` must be "sun" or "lamp"; lamps require the physical fields and support checks described above
 - `filter[].type` must be "none", "raypath", "entry_exit", "direction", "crystal", or "complex"
 - `render[].visible` must be "upper", "lower", or "full"
 - `render[].lens.type` must be "linear", "fisheye_equal_area", "fisheye_equidistant", "fisheye_stereographic", "dual_fisheye_equal_area", "dual_fisheye_equidistant", "dual_fisheye_stereographic", "rectangular", "fisheye_orthographic", "dual_fisheye_orthographic", or "globe"

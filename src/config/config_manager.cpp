@@ -13,6 +13,7 @@
 #include "config/filter_config.hpp"
 #include "config/light_config.hpp"
 #include "config/render_config.hpp"
+#include "core/axis_pose_density.hpp"
 #include "core/crystal.hpp"
 #include "core/def.hpp"
 #include "util/color_space.hpp"
@@ -361,6 +362,30 @@ SceneConfig ParseSceneConfig(const nlohmann::json& j_scene, const ConfigManager&
     scene.ms_.emplace_back(ParseScatteringInfo(j_scattering[i], m, i));
   }
 
+  if (scene.light_source_.lamp_) {
+    // Reject at the scene boundary, before any trace/filter backend is constructed.
+    for (const auto& [id, filter] : m.filters_) {
+      if (const auto* simple = std::get_if<SimpleFilterParam>(&filter.param_);
+          simple && std::holds_alternative<DirectionFilterParam>(*simple)) {
+        throw std::invalid_argument("lamp scenes do not support direction filters (filter " + std::to_string(id) + ")");
+      }
+    }
+    const auto lamp = MakeDivergentLamp(*scene.light_source_.lamp_);
+    for (const auto& layer : scene.ms_) {
+      for (const auto& setting : layer.setting_) {
+        const auto& axis = setting.crystal_.axis_;
+        const char* error = AxisPoseDensityError(axis);
+        if (*error != '\0') {
+          throw std::invalid_argument(std::string("lamp orientation: ") + error);
+        }
+        if (divergent::SelectSampler(lamp, DivergentOrientationSupport(axis)) == divergent::Sampler::kUnsupported) {
+          throw std::invalid_argument(
+              "lamp orientation unsupported: azimuth must be continuous; near-overhead lamps require free zenith and "
+              "roll");
+        }
+      }
+    }
+  }
   return scene;
 }
 
@@ -424,6 +449,15 @@ void from_json(const nlohmann::json& j, ConfigManager& m) {
   // regression on pre-336 configs).
   if (j.contains("raypath_color")) {
     j.at("raypath_color").get_to(m.raypath_color_);
+  }
+  if (m.scene_.light_source_.lamp_) {
+    for (const auto& cls : m.raypath_color_.classes_) {
+      for (const auto& match : cls.match_) {
+        if (std::holds_alternative<DirectionFilterParam>(match.predicate_)) {
+          throw std::invalid_argument("lamp scenes do not support direction predicates in raypath_color");
+        }
+      }
+    }
   }
 
   // A top-level filter nothing binds is inert: the config loads, renders, and its output is

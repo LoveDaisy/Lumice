@@ -45,7 +45,7 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 478        // ABI 版本，编码为 major*100 + minor（v4.78）
+#define LUMICE_API_VERSION 500        // ABI 版本，编码为 major*100 + minor（v5.00）
 // v4.78 追加算子等价字面光路展开与分组；没有结构体布局变化。
 // v4.77 为 Analyze Family/Caustic/Fiber options 追加可选 density_law（布局破坏性变更，须重新编译）。
 // v4.76 增加 FindRaypathSkyMirrors 与 AnalyzeMirrorResult（原生 trace 复用）。
@@ -464,6 +464,9 @@ LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene*, const LUMICE_ColorClas
 #### 场景设置：`LUMICE_SceneSet*`
 
 ```c
+LUMICE_ErrorCode LUMICE_SceneSetLightGeometry(LUMICE_Scene*, const LUMICE_LightGeometry*);
+LUMICE_ErrorCode LUMICE_SceneGetLightGeometry(const LUMICE_Scene*, LUMICE_LightGeometry* out);
+LUMICE_ErrorCode LUMICE_SceneSetSpectrumPreset(LUMICE_Scene*, const char* illuminant);
 LUMICE_ErrorCode LUMICE_SceneSetLightSource(LUMICE_Scene*, float sun_altitude, float sun_azimuth,
                                             float sun_diameter, const char* spectrum);
 LUMICE_ErrorCode LUMICE_SceneSetCustomSpectrum(LUMICE_Scene*, const LUMICE_SpectrumEntry*, int count);
@@ -477,7 +480,29 @@ LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene*, int raypath_color_mode)
 
 `LUMICE_SceneSetRayAllocation`（v4.38）设置 `scene.ray_allocation`——`doc/configuration.md` 里的逐晶体光线分配模式。`mode` 取 `LUMICE_RAY_ALLOCATION_PROPORTIONAL`（0，落盘字符串 `"proportional"`：每个晶体按人口占比分到光线）或 `LUMICE_RAY_ALLOCATION_ADAPTIVE`（1，`"adaptive"`：按各晶体实测的逐光线能量方差分配——期望画面不变，噪声在晶体之间更均匀）。它有意不做成位置参数的 `LUMICE_SceneSetSimParams` 的一个参数。从不调用它的句柄不写这个键，commit 时由 core 默认值决定；`LUMICE_SceneFromJson` / `ToJson` 仍逐字保留文档自己的拼写。
 
-光源与光谱存在交互，且设计上与调用顺序无关：离散光谱（`SetCustomSpectrum` 且 `count > 0`）优先于 `spectrum` 字符串，因此 `SetLightSource` **不会**覆盖已设置的离散光谱，两种调用顺序收敛到同一结果。`SetCustomSpectrum` 传 `count == 0` 清除离散光谱，回退到字符串（默认 `"D65"`）。
+**光源几何与光谱（v5.00）正交**：`LUMICE_LightGeometry.type` 取 `LUMICE_LIGHT_SUN = 0`
+或 `LUMICE_LIGHT_LAMP = 1`。带标签联合 `u` 的 `sun` 是 `LUMICE_SunGeometry`
+（altitude/azimuth/diameter）；`lamp` 是 `LUMICE_LampGeometry`
+（altitude/azimuth/distance/radius、`LUMICE_LampBeam beam`、`LUMICE_SpatialMedium medium`）。
+角度用度、长度使用同一单位。Beam 字段为 enabled/half_angle/tilt/azimuth；Medium 字段为
+range/has_z_min/z_min/has_z_max/z_max/extinction。可选标志只能取 0/1；禁用字段不读，getter 清零，
+不使用 NaN 哨兵。须有 `distance > radius >= 0`、`range/extinction >= 0`、有效高度上下界有序。
+有效 beam 的 half_angle 严格在 (0,180)、tilt 在 [0,180]，lamp altitude 在 [-90,90]；有效物理字段均须有限。
+
+```c
+LUMICE_LightGeometry geometry = {0};
+geometry.type = LUMICE_LIGHT_LAMP;
+geometry.u.lamp.distance = 20.0f; /* 全向点灯、无界透明介质 */
+LUMICE_SceneSetLightGeometry(scene, &geometry);
+LUMICE_SceneSetSpectrumPreset(scene, "D65");
+```
+
+`SetLightGeometry` 不改光谱；`SetSpectrumPreset` / `SetCustomSpectrum` 不改几何，与几何设置的调用
+顺序无关，重复写入幂等。显式设置预设会替换离散光谱；未知预设返回 `INVALID_VALUE` 且不修改场景，
+NULL 返回 `NULL_ARG`。`GetLightGeometry` 对 JSON 载入与逐项构造场景都返回规范几何。
+Lamp 的跨场景限制在 commit 校验：拒绝 direction 过滤器/染色谓词及不支持的取向，当前仅 CPU 单散射。
+
+旧 Sun setter 保持兼容。光源与光谱存在交互，且设计上与调用顺序无关：离散光谱（`SetCustomSpectrum` 且 `count > 0`）优先于 `spectrum` 字符串，因此 `SetLightSource` **不会**覆盖已设置的离散光谱，两种调用顺序收敛到同一结果。`SetCustomSpectrum` 传 `count == 0` 清除离散光谱，回退到字符串（默认 `"D65"`）。
 
 `SetSimParams` 接收 `infinite`（1 = 无限跑，0 = 跑满 `ray_num` 条光线后停）、`max_hits`，以及 `geom_clock`（几何重采样时钟 K；0 = 交由 core 推导默认值）。
 

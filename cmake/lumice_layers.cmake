@@ -26,6 +26,10 @@ set(LUMICE_LAYER_ORDER
 )
 
 set(LUMICE_LAYER_foundation_FILES
+  core/axis_pose_density.cpp
+  core/axis_pose_density.hpp
+  core/quadrature.cpp
+  core/quadrature.hpp
   core/buffer.hpp
   core/chain_id_table.cpp
   core/chain_id_table.hpp
@@ -60,6 +64,7 @@ set(LUMICE_LAYER_foundation_FILES
   core/parallel_rows.hpp
   core/raypath.cpp
   core/raypath.hpp
+  core/shared/divergent_shared.h
   core/shared/accum_shared.h
   core/shared/lat_path_selection.hpp
   core/shared/lm_shims.h
@@ -108,7 +113,6 @@ set(LUMICE_LAYER_analytic_FILES
   analytic/analytic_callback_sink.hpp
   analytic/analytic_capi.cpp
   analytic/analytic_lib.cpp
-  analytic/axis_pose_density.cpp
   analytic/axis_pose_density.hpp
   analytic/band_sum.cpp
   analytic/band_sum.hpp
@@ -246,6 +250,8 @@ set(LUMICE_LAYER_sim_FILES
   core/backend/wl_pool.hpp
   core/device_filter_desc.cpp
   core/device_filter_desc.hpp
+  core/divergent_sampler.cpp
+  core/divergent_sampler.hpp
   core/ev_anchor.hpp
   core/filter_spec.cpp
   core/filter_spec.hpp
@@ -253,7 +259,6 @@ set(LUMICE_LAYER_sim_FILES
   core/metal_filter_match_src.hpp
   core/metal_filter_match_src.mm
   core/scatter_accum.hpp
-  core/shared/divergent_shared.h
   core/shared/filter_shared.h
   core/simulator.cpp
   core/simulator.hpp

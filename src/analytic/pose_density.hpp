@@ -1,6 +1,8 @@
 #ifndef LUMICE_ANALYTIC_POSE_DENSITY_HPP_
 #define LUMICE_ANALYTIC_POSE_DENSITY_HPP_
 
+#include "core/quadrature.hpp"
+
 // Pose densities of the band sum (LI docs/band-sum-contract.md section 2.2, LI pose_density.py): a
 // density relative to the Haar probability measure on SO(3), read only through the zenith
 // components of the body axes, e_j = R_3j (the third row of the body -> world pose). With the c
@@ -39,9 +41,8 @@ struct PoseDensitySpec {
 // field 0.
 const char* PoseDensityError(const PoseDensitySpec& spec);
 
-// `nodes` Gauss-Legendre nodes and weights on [-1, 1], by Newton on P_n (no table). Exposed for the
-// unit test of the quadrature; the density uses 400.
-void GaussLegendre(int nodes, double* x, double* w);
+// Shared foundation quadrature; the band-sum density uses 400 nodes.
+using ::lumice::GaussLegendre;
 
 constexpr int kPoseDensityQuadratureNodes = 400;
 constexpr double kPoseDensityWindowSigmas = 12.0;

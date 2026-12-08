@@ -46,7 +46,7 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 478        // ABI version, encoded major*100 + minor (v4.78)
+#define LUMICE_API_VERSION 500        // ABI version, encoded major*100 + minor (v5.00)
 // v4.78 adds operator-equivalent literal path expansion/grouping; no layout changes.
 // v4.77 appends optional density_law to Analyze Family/Caustic/Fiber options (breaking; recompile).
 // v4.76 adds FindRaypathSkyMirrors and AnalyzeMirrorResult (native trace reuse).
@@ -718,6 +718,9 @@ incrementally and on one loaded through `SceneFromJson` / `SceneFromJsonFile`.
 #### Scene settings: `LUMICE_SceneSet*`
 
 ```c
+LUMICE_ErrorCode LUMICE_SceneSetLightGeometry(LUMICE_Scene*, const LUMICE_LightGeometry*);
+LUMICE_ErrorCode LUMICE_SceneGetLightGeometry(const LUMICE_Scene*, LUMICE_LightGeometry* out);
+LUMICE_ErrorCode LUMICE_SceneSetSpectrumPreset(LUMICE_Scene*, const char* illuminant);
 LUMICE_ErrorCode LUMICE_SceneSetLightSource(LUMICE_Scene*, float sun_altitude, float sun_azimuth,
                                             float sun_diameter, const char* spectrum);
 LUMICE_ErrorCode LUMICE_SceneSetCustomSpectrum(LUMICE_Scene*, const LUMICE_SpectrumEntry*, int count);
@@ -740,7 +743,34 @@ deliberately not a parameter of the positional `LUMICE_SceneSetSimParams`. A han
 calls it omits the key, so the core default applies at commit; `LUMICE_SceneFromJson` / `ToJson`
 still carry a document's own spelling verbatim.
 
-Light source and spectrum interact, and the interaction is order-independent by design: a discrete
+**Light geometry and spectrum (v5.00)** are independent value axes.
+`LUMICE_LightGeometry.type` is `LUMICE_LIGHT_SUN = 0` or `LUMICE_LIGHT_LAMP = 1`;
+its tagged union `u` holds `LUMICE_SunGeometry sun` (altitude/azimuth/diameter) or
+`LUMICE_LampGeometry lamp` (altitude/azimuth/distance/radius, `LUMICE_LampBeam beam`,
+`LUMICE_SpatialMedium medium`). All angles are degrees, all lengths share one unit.
+The lamp beam has `enabled`, `half_angle`, `tilt`, `azimuth`; the medium has `range`,
+`has_z_min`, `z_min`, `has_z_max`, `z_max`, `extinction`. Optional flags are 0/1.
+`distance > radius >= 0`, `range/extinction >= 0`; active height bounds must be ordered.
+Beam half-angle is strictly (0,180), tilt [0,180]; lamp altitude [-90,90]. Active
+physical fields must be finite. Disabled fields are ignored, not NaN sentinels.
+
+```c
+LUMICE_LightGeometry geometry = {0};
+geometry.type = LUMICE_LIGHT_LAMP;
+geometry.u.lamp.distance = 20.0f; /* omnidirectional point lamp, unbounded clear medium */
+LUMICE_SceneSetLightGeometry(scene, &geometry);
+LUMICE_SceneSetSpectrumPreset(scene, "D65");
+```
+
+`SetLightGeometry` preserves spectrum exactly. `SetSpectrumPreset` and `SetCustomSpectrum`
+preserve geometry exactly; their call order with geometry does not matter. Repeated identical
+writes are idempotent. A preset explicitly replaces any custom spectrum; an unknown preset
+returns `INVALID_VALUE` without mutation, and NULL returns `NULL_ARG`. `GetLightGeometry`
+zeroes inactive fields and returns the canonical geometry for both JSON-loaded and built scenes.
+Lamp cross-scene restrictions (no direction filters/colour predicates, supported orientation
+law) are validated at commit; lamps currently use CPU single scattering only.
+
+The legacy solar setter remains compatible. Light source and spectrum interact, and the interaction is order-independent by design: a discrete
 spectrum (`SetCustomSpectrum` with `count > 0`) takes precedence over the `spectrum` string, so
 `SetLightSource` does NOT overwrite a discrete spectrum already set. Both call orders converge to
 the same result. `SetCustomSpectrum` with `count == 0` clears the discrete spectrum and falls back

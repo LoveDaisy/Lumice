@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "config/crystal_config.hpp"
+#include "config/light_config.hpp"
 #include "config/raypath_color_config.hpp"  // ns::kDefaultCompositeMode (single-source default)
 #include "config/render_config.hpp"
 #include "core/crystal.hpp"
@@ -28,6 +29,52 @@
 
 namespace ns = lumice;
 
+
+LUMICE_ErrorCode JsonToLightGeometry(const nlohmann::json& light, LUMICE_LightGeometry* out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (!light.contains("type") || !light.contains("altitude")) {
+    return LUMICE_ERR_MISSING_FIELD;
+  }
+  const auto& type = light.at("type");
+  if (type != "sun" && type != "lamp") {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  try {
+    auto input = light;
+    input["spectrum"] = "D65";  // Geometry decoding never depends on the spectral axis.
+    const auto parsed = input.get<ns::LightSourceConfig>();
+    LUMICE_LightGeometry result{};
+    if (parsed.lamp_) {
+      const auto& p = *parsed.lamp_;
+      result.type = LUMICE_LIGHT_LAMP;
+      auto& l = result.u.lamp;
+      l.altitude = p.altitude_;
+      l.azimuth = p.azimuth_;
+      l.distance = p.distance_;
+      l.radius = p.radius_;
+      l.medium.range = p.range_;
+      l.medium.extinction = p.extinction_;
+      l.medium.has_z_min = p.z_min_.has_value();
+      l.medium.z_min = p.z_min_.value_or(0);
+      l.medium.has_z_max = p.z_max_.has_value();
+      l.medium.z_max = p.z_max_.value_or(0);
+      if (p.beam_) {
+        l.beam = { 1, p.beam_->half_angle_, p.beam_->tilt_, p.beam_->azimuth_ };
+      }
+    } else {
+      result.type = LUMICE_LIGHT_SUN;
+      result.u.sun = { parsed.param_.altitude_, parsed.param_.azimuth_, parsed.param_.diameter_ };
+    }
+    *out = result;
+    return LUMICE_OK;
+  } catch (const nlohmann::json::out_of_range&) {
+    return LUMICE_ERR_MISSING_FIELD;
+  } catch (const std::exception&) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+}
 
 // Decode a P/B/D symmetry string back into its bitmask. Unknown characters are ignored (same
 // tolerance as the previous inline loops); paired with SymmetryBitsToString above.
@@ -176,7 +223,7 @@ static LUMICE_ErrorCode JsonToDistribution(const nlohmann::json& j, LUMICE_Distr
   return LUMICE_OK;
 }
 
-static const char* MapSpectrumString(const std::string& s) {
+const char* MapSpectrumString(const std::string& s) {
   static const std::map<std::string, const char*> kSpectrumMap = {
     { "D65", "D65" }, { "D55", "D55" }, { "D50", "D50" }, { "D75", "D75" }, { "A", "A" }, { "E", "E" },
   };
@@ -659,9 +706,8 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
         "scene: key \"filter\" has no effect here — declare filters top-level and bind them per entry, on "
         "scene.scattering[].entries[].\"filter\"");
   }
-  // Light source: required, and so are its `type` / `altitude` / `spectrum` keys (core
-  // LightSourceConfig::from_json reads all three with .at()). A `type` other than "sun" is
-  // rejected rather than mirrored: core only logs and leaves its SunParam at the all-zero default.
+  // Common light-source keys are required. Geometry is decoded through the core
+  // physical schema; spectral validation below retains the existing preset/custom rules.
   {
     if (!scene.contains("light_source")) {
       return LUMICE_ERR_MISSING_FIELD;
@@ -670,15 +716,14 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
     if (!ls.contains("type") || !ls.contains("altitude") || !ls.contains("spectrum")) {
       return LUMICE_ERR_MISSING_FIELD;
     }
-    if (ls.at("type").get<std::string>() != "sun") {
-      return LUMICE_ERR_INVALID_VALUE;
+    const auto geometry_err = JsonToLightGeometry(ls, &out->light_geometry);
+    if (geometry_err != LUMICE_OK) {
+      return geometry_err;
     }
-    out->sun_altitude = ls.at("altitude").get<float>();
-    if (ls.contains("azimuth")) {
-      out->sun_azimuth = ls.at("azimuth").get<float>();
-    }
-    if (ls.contains("diameter")) {
-      out->sun_diameter = ls.at("diameter").get<float>();
+    if (out->light_geometry.type == LUMICE_LIGHT_SUN) {
+      out->sun_altitude = out->light_geometry.u.sun.altitude;
+      out->sun_azimuth = out->light_geometry.u.sun.azimuth;
+      out->sun_diameter = out->light_geometry.u.sun.diameter;
     }
     {
       const auto& sp = ls.at("spectrum");

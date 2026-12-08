@@ -5,6 +5,7 @@
 // Registered at the scene layer in cmake/lumice_layers.cmake, so it may include nothing above it.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -295,16 +296,62 @@ LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene* scene, const LUMICE_Col
 
 
 // ---------- Scalar / whole-group settings: Set* ----------
+static LUMICE_ErrorCode SetSceneLightGeometry(LUMICE_Scene* scene, const LUMICE_LightGeometry& geometry) {
+  try {
+    auto next = LightGeometryToJson(geometry);
+    next["spectrum"] = scene->root.at("scene").at("light_source").at("spectrum");
+    scene->root["scene"]["light_source"] = std::move(next);
+    return LUMICE_OK;
+  } catch (const std::exception&) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+}
+
+LUMICE_ErrorCode LUMICE_SceneSetLightGeometry(LUMICE_Scene* scene, const LUMICE_LightGeometry* geometry) {
+  if (!scene || !geometry) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (geometry->type == LUMICE_LIGHT_SUN) {
+    const auto& sun = geometry->u.sun;
+    if (!std::isfinite(sun.altitude) || !std::isfinite(sun.azimuth) || !std::isfinite(sun.diameter)) {
+      return LUMICE_ERR_INVALID_VALUE;
+    }
+  }
+  return SetSceneLightGeometry(scene, *geometry);
+}
+
+LUMICE_ErrorCode LUMICE_SceneGetLightGeometry(const LUMICE_Scene* scene, LUMICE_LightGeometry* out) {
+  if (!scene || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  return JsonToLightGeometry(scene->root.at("scene").at("light_source"), out);
+}
+
+LUMICE_ErrorCode LUMICE_SceneSetSpectrumPreset(LUMICE_Scene* scene, const char* illuminant) {
+  if (!scene || !illuminant) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const char* preset = MapSpectrumString(illuminant);
+  if (!preset) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  scene->root["scene"]["light_source"]["spectrum"] = preset;
+  return LUMICE_OK;
+}
 LUMICE_ErrorCode LUMICE_SceneSetLightSource(LUMICE_Scene* scene, float sun_altitude, float sun_azimuth,
                                             float sun_diameter, const char* spectrum) {
   if (!scene) {
     return LUMICE_ERR_NULL_ARG;
   }
+  LUMICE_LightGeometry geometry{};
+  geometry.type = LUMICE_LIGHT_SUN;
+  geometry.u.sun = { sun_altitude, sun_azimuth, sun_diameter };
+  // Preserve the positional setter's permissive Sun contract; the new API validates finiteness.
+  const auto error = SetSceneLightGeometry(scene, geometry);
+  if (error != LUMICE_OK) {
+    return error;
+  }
   auto& ls = scene->root["scene"]["light_source"];
-  ls["type"] = "sun";
-  ls["altitude"] = sun_altitude;
-  ls["azimuth"] = sun_azimuth;
-  ls["diameter"] = sun_diameter;
   // A discrete spectrum (an array set by SceneSetCustomSpectrum) wins over the string, mirroring
   // the ConfigScratch spectrum_count > 0 rule — do NOT clobber it here. Only write the string
   // when no discrete spectrum is currently set. This makes the two call orders converge.
