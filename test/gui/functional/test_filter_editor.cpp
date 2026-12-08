@@ -141,8 +141,8 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(ctx->ItemExists("//$FOCUSED/Expand equivalent paths..."));
       IM_CHECK(ctx->ItemExists("//$FOCUSED/Insert reversed path"));
       ctx->ItemClick("//$FOCUSED/Expand equivalent paths...");
-      IM_CHECK(ctx->ItemIsChecked("**/Commuting rearrangements (L1-a)"));
-      IM_CHECK(!ctx->ItemIsChecked("**/Parallel-face substitutions (L1-b)"));
+      IM_CHECK(ctx->ItemIsChecked("**/Reorder commuting reflections"));
+      IM_CHECK(!ctx->ItemIsChecked("**/Swap parallel opposite faces"));
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/3-1-4-5")));
       IM_CHECK(ctx->ItemIsChecked("**/3-4-1-5"));
       ctx->ItemClick("**/Insert##equivalent_insert");
@@ -200,7 +200,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       OpenFilterModal(ctx);
       OpenEquivalentPicker(ctx);
       IM_CHECK(!ctx->ItemExists("**/3-2-5"));
-      ctx->ItemClick("**/Parallel-face substitutions (L1-b)");
+      ctx->ItemClick("**/Swap parallel opposite faces");
       IM_CHECK(ctx->ItemExists("**/3-2-5"));
       IM_CHECK(!ctx->ItemIsChecked("**/3-2-5"));  // B already covers this variant
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
@@ -210,7 +210,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(RowTexts()[1], std::string("len:3  & 3-2-5 & entry:3"));
       ctx->ItemClick("**/" ICON_FA_ELLIPSIS "##row_actions_0");
       ctx->ItemClick("//$FOCUSED/Expand equivalent paths...");
-      ctx->ItemClick("**/Parallel-face substitutions (L1-b)");
+      ctx->ItemClick("**/Swap parallel opposite faces");
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/3-2-5")));
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
       ctx->KeyPress(ImGuiKey_Escape);
@@ -375,7 +375,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       SeedRows({ long_path.c_str() });
       OpenFilterModal(ctx);
       OpenEquivalentPicker(ctx);
-      ctx->ItemClick("**/Parallel-face substitutions (L1-b)");
+      ctx->ItemClick("**/Swap parallel opposite faces");
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
       ctx->ItemClick("**/Insert##equivalent_insert");
       IM_CHECK_EQ(RowTexts().size(), 1u);

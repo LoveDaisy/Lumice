@@ -63,7 +63,10 @@ static void Mul4x4Rot(const float a[16], const float b[16], float out[16]) {
 
 // clang-format off
 
-// ---- Edge shader: VS + GS + FS (geometry shader computes screen-space line distance for dashing) ----
+// ---- Edge shader: screen-space quads with explicit one-pixel AA coverage ----
+// Native GL_LINES + MSAA has driver-dependent sample coverage. Expanding a
+// zero-coverage border around the stroke makes triangle rasterization irrelevant
+// to its visible boundary; the fragment shader owns coverage and dash distance.
 static const char* const kEdgeVS = R"glsl(
 #version 330 core
 layout(location = 0) in vec3 a_pos;
@@ -76,35 +79,51 @@ void main() {
 static const char* const kEdgeGS = R"glsl(
 #version 330 core
 layout(lines) in;
-layout(line_strip, max_vertices = 2) out;
-noperspective out float v_line_dist;
+layout(triangle_strip, max_vertices = 4) out;
+noperspective out vec2 v_stroke;
+flat out float v_length;
 uniform vec2 u_viewport;
 void main() {
   vec2 sp0 = (gl_in[0].gl_Position.xy / gl_in[0].gl_Position.w + 1.0) * 0.5 * u_viewport;
   vec2 sp1 = (gl_in[1].gl_Position.xy / gl_in[1].gl_Position.w + 1.0) * 0.5 * u_viewport;
   float seg_len = length(sp1 - sp0);
-  gl_Position = gl_in[0].gl_Position;
-  v_line_dist = 0.0;
-  EmitVertex();
-  gl_Position = gl_in[1].gl_Position;
-  v_line_dist = seg_len;
-  EmitVertex();
+  // This is a screen-pixel degeneracy guard, independent of mesh scale.
+  if (seg_len < 0.0001) return;
+  vec2 along = (sp1 - sp0) / seg_len;
+  vec2 across = vec2(-along.y, along.x);
+  for (int end = 0; end < 2; ++end) {
+    for (int side = -1; side <= 1; side += 2) {
+      vec4 clip = gl_in[end].gl_Position;
+      vec2 pad = along * (end == 0 ? -1.5 : 1.5) + across * (float(side) * 1.5);
+      clip.xy += pad * (2.0 / u_viewport) * clip.w;
+      gl_Position = clip;
+      v_stroke = vec2(end == 0 ? -1.5 : seg_len + 1.5, float(side) * 1.5);
+      v_length = seg_len;
+      EmitVertex();
+    }
+  }
   EndPrimitive();
 }
 )glsl";
 
 static const char* const kEdgeFS = R"glsl(
 #version 330 core
-noperspective in float v_line_dist;
+noperspective in vec2 v_stroke;
+flat in float v_length;
 uniform vec3 u_color;
 uniform int u_dashed;
 out vec4 frag_color;
 void main() {
+  float along = v_stroke.x;
+  // One-pixel stroke with a one-pixel linear coverage ramp, including end caps.
+  float coverage = clamp(1.0 - abs(v_stroke.y), 0.0, 1.0)
+                 * clamp(min(along, v_length - along) + 0.5, 0.0, 1.0);
   if (u_dashed != 0) {
-    float pattern = mod(v_line_dist, 8.0);
-    if (pattern > 4.0) discard;
+    float pattern = mod(along + 2.0, 8.0) - 4.0;
+    coverage *= clamp(2.5 - abs(pattern), 0.0, 1.0);
   }
-  frag_color = vec4(u_color, 1.0);
+  if (coverage <= 0.0) discard;
+  frag_color = vec4(u_color, coverage);
 }
 )glsl";
 
@@ -503,6 +522,21 @@ void CrystalRenderer::Render(const float rotation[16], float zoom, CrystalStyle 
   }
 
   // --- Draw edges ---
+  // Coverage comes from the shader, not implementation-defined MSAA line samples.
+  const GLboolean prev_multisample = glIsEnabled(GL_MULTISAMPLE);
+  const GLboolean prev_blend = glIsEnabled(GL_BLEND);
+  GLint prev_src_rgb, prev_dst_rgb, prev_src_alpha, prev_dst_alpha, prev_eq_rgb, prev_eq_alpha;
+  glGetIntegerv(GL_BLEND_SRC_RGB, &prev_src_rgb);
+  glGetIntegerv(GL_BLEND_DST_RGB, &prev_dst_rgb);
+  glGetIntegerv(GL_BLEND_SRC_ALPHA, &prev_src_alpha);
+  glGetIntegerv(GL_BLEND_DST_ALPHA, &prev_dst_alpha);
+  glGetIntegerv(GL_BLEND_EQUATION_RGB, &prev_eq_rgb);
+  glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &prev_eq_alpha);
+  glDisable(GL_MULTISAMPLE);
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_BLEND);
+  glBlendEquation(GL_FUNC_ADD);
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glUseProgram(edge_shader_);
   glUniformMatrix4fv(glGetUniformLocation(edge_shader_, "u_mvp"), 1, GL_FALSE, mvp);
   glUniform2fv(glGetUniformLocation(edge_shader_, "u_viewport"), 1, viewport);
@@ -543,6 +577,16 @@ void CrystalRenderer::Render(const float rotation[16], float zoom, CrystalStyle 
       glUniform1i(glGetUniformLocation(edge_shader_, "u_dashed"), back_dashed ? 1 : 0);
       glDrawElements(GL_LINES, back_count * 2, GL_UNSIGNED_INT, nullptr);
     }
+  }
+
+  glBlendEquationSeparate(static_cast<GLenum>(prev_eq_rgb), static_cast<GLenum>(prev_eq_alpha));
+  glBlendFuncSeparate(static_cast<GLenum>(prev_src_rgb), static_cast<GLenum>(prev_dst_rgb),
+                      static_cast<GLenum>(prev_src_alpha), static_cast<GLenum>(prev_dst_alpha));
+  if (!prev_blend) {
+    glDisable(GL_BLEND);
+  }
+  if (prev_multisample) {
+    glEnable(GL_MULTISAMPLE);
   }
 
   // Resolve MSAA: blit from multisample FBO to resolve FBO

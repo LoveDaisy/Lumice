@@ -240,13 +240,19 @@ camera convention that is separate from the simulator camera in §9.1–9.5.
   positive sign tilts world `+z` (mesh `+y`) toward the camera so the
   crystal's top face is visible (looking down at the crystal from above).
 - **Observation vs physical pose (Edit Entry):** `g_crystal_rotation` stores only
-  the session observation rotation **O**, initially identity. The mesh's physical
-  pose **R** is derived every frame from the live Axis edit buffers' mean angles
-  via `ChainRotationToMatrix(az, zen, roll)`, irrespective of the sticky preset
+  the session observation rotation **O**, initially `Rx(+3°) Ry(−28°)` in mesh
+  coordinates: a 3/4 oblique view with the renderer's unchanged 15° tilt giving
+  an 18° total pitch. The mesh's representative pose **R** is derived every
+  frame from the live Axis edit buffers, irrespective of the sticky preset
   label or classifier thresholds. The already-swapped mesh uses `S R Sᵀ`.
-  Only a fully isotropic triple (all three Uniform ranges 360°) uses an isometric
-  sentinel: it has no distinguished orientation. This is an illustration of the
-  distribution centre, not a sampled simulation pose.
+  Plate stays flat; locked-roll Parry stays flat-top. A broad near-zero Zenith
+  swing with locked roll uses a display tilt up to `min(1σ, 45°)`, blending in
+  smoothly above spread 3° (Uniform uses half its width). Its generator arc stays
+  centered on the true mean, not the display tilt. Full Uniform roll uses a 22°
+  display offset away from the poles, distinguishing Column from Parry even
+  without axes. Only a fully isotropic triple (all three Uniform ranges 360°)
+  uses an isometric sentinel: it has no distinguished orientation. These are
+  illustrations, not sampled simulation poses; the parameters are never changed.
 - **Composition:** mesh and face-number overlay both receive `O · (S R Sᵀ)`;
   the renderer then applies its fixed camera tilt. Equivalently, model is
   `S R Sᵀ` and view rotation is `tilt · O`. World references and generator axes
@@ -255,7 +261,7 @@ camera convention that is separate from the simulator camera in §9.1–9.5.
 - **Interaction:** drag left-multiplies O with a Rodrigues rotation. Right drag
   rotates around mesh `+y` (world `+z`); downward drag rotates around mesh `+x`.
   Wheel changes observation zoom. Reset View, a different crystal and an Axis
-  label chip switch reset O to identity and zoom to default. Parameter edits
+  label chip switch reset O to the default oblique view and zoom to default. Parameter edits
   and Reset All do not change O; R follows their resulting live parameters.
   Reopening the same crystal retains O. Neither O nor the derived portrait is
   serialized. Entry-card thumbnails retain their separate
@@ -265,19 +271,30 @@ camera convention that is separate from the simulator camera in §9.1–9.5.
   to the same mesh/world frame. They are the angular velocities of the three
   Euler factors, not a family lookup. At `roll=0`, `w_zen` is collinear with the
   rotated local-y H3 long diagonal, automatically giving the Lowitz axis. At
-  the poles the roll/azimuth axis lines merge (the duplicate line is suppressed);
-  their distributions can still have distinct sweep radii.
+  the poles both the duplicate roll ring and axis are suppressed until Roll is
+  focused. Locked roll likewise has no resting ring.
 - **Distribution and depth:** zero spread has no arc; Gaussian shows a softly
   fading ±1σ swing, capped at ±90° for readability. Uniform uses its actual total
-  range (360° closes the ring); Zigzag uses ±amplitude, Laplacian ±scale, with
-  the same readable cap, not a claim about finite probability support. A neutral
-  horizon ring and subtle world +z reference remain visible even for isotropic
-  Random, whose directional generators are suppressed. Segments behind the
-  origin in eye space or occluded by the crystal's convex face half-spaces are
-  dimmed/dashed rather than painted with foreground strength. Face labels are
-  drawn last, using the shared `ProjectCrystalPointToImage` projection.
+  range; full spin (≥359°) is a 305° open arc with a single arrowhead. Bounded
+  swings have two arrowheads; Zigzag uses ±amplitude, Laplacian ±scale, with
+  the same readable cap, not a claim about finite probability support. Random
+  draws no gizmo lines. A faint neutral horizon is drawn only for narrow
+  Azimuth (<180°), never on top of a wide Azimuth ring. Zenith is coral,
+  Azimuth teal and Roll amber, matched by small pips beside the Axis row labels.
+  Resting axes are exterior stubs, starting 0.06 beyond each independent convex
+  ray exit and extending 0.24, clipped to the viewport. Ray exits use the live
+  mesh face planes: `min(n·p / n·a)` for each side with positive denominator.
+  Arc radii use the maximum perpendicular vertex radius plus axis-specific
+  margins (Zenith 0.14, Azimuth 0.18, Roll 0.15), clamped to [0.36, 0.88].
+  Rear-hemisphere and crystal-occluded segments are continuously drawn at
+  0.36× and 0.20× opacity instead of dashed gaps. Foreground strokes are 2 px,
+  or 2.6 px when focused. Face labels are drawn last, using the shared
+  `ProjectCrystalPointToImage` projection.
 - **Focus:** hovering or editing a Zenith/Azimuth/Roll row emphasizes that
-  generator and dims its siblings. The preview precedes the controls in the
+  generator, reveals a subtle interior axis segment at 0.35× opacity and dims
+  its siblings to 0.14 opacity. **Axes** on the existing Style / Reset View row
+  hides every gizmo even during focus, without changing document state or
+  adding modal height. It defaults ON and is session-only. The preview precedes the controls in the
   immediate-mode layout, so it consumes the preceding frame's transient row
   focus; the signal expires when the row is no longer submitted. Focus, span,
   pose and segment-count witnesses are reset at GUI test case boundaries.

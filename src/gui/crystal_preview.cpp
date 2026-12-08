@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 #include "gui/app.hpp"
 #include "gui/face_number_overlay.hpp"
@@ -31,6 +32,7 @@ float g_crystal_rotation[16] = {
 float g_crystal_zoom = kDefaultCrystalZoom;
 int g_crystal_style = GuiState{}.entry_edit_preview_style;
 int g_crystal_mesh_hash = 0;  // Hash of crystal params for change detection
+bool g_crystal_axes = true;
 
 void InitializeCrystalPreviewSession(const GuiState& startup_state) {
   g_crystal_style = startup_state.entry_edit_preview_style;
@@ -153,8 +155,14 @@ bool HasActiveShapeRandomization(const CrystalConfig& c) {
 }
 
 void ResetCrystalViewToRepresentative() {
-  std::memset(g_crystal_rotation, 0, sizeof(g_crystal_rotation));
-  g_crystal_rotation[0] = g_crystal_rotation[5] = g_crystal_rotation[10] = g_crystal_rotation[15] = 1;
+  // Edit Entry observation only: Rx(3°) Ry(-28°). The renderer still owns
+  // its fixed 15° camera tilt, shared with Inspector and thumbnails.
+  const float yaw = -28.0f * CrystalRenderer::kDeg2Rad;
+  const float pitch = 3.0f * CrystalRenderer::kDeg2Rad;
+  const float cy = std::cos(yaw), sy = std::sin(yaw);
+  const float cp = std::cos(pitch), sp = std::sin(pitch);
+  const float observation[16]{ cy, sp * sy, -cp * sy, 0, 0, cp, sp, 0, sy, -sp * cy, cp * cy, 0, 0, 0, 0, 1 };
+  std::memcpy(g_crystal_rotation, observation, sizeof observation);
   g_crystal_zoom = kDefaultCrystalZoom;
 }
 
@@ -199,6 +207,69 @@ EulerPortrait ComputeEulerPortrait(const AxisDist params[3]) {
     result.generators[i].soft = d.type != AxisDistType::kUniform;
     result.generators[i].span_deg = std::min(width, d.type == AxisDistType::kUniform ? 360.0f : 180.0f);
   }
+  // The generator portrait stays centered on the true means. Only the mesh
+  // illustration moves into a broad polar swing / equiprobable roll.
+  float zen_display = params[0].mean;
+  float roll_display = params[2].mean;
+  const bool roll_locked = params[2].std <= 3.0f;
+  if (std::abs(zen_display) < 1.0f && params[0].std > 3.0f && roll_locked) {
+    const float blend = std::clamp((params[0].std - 3.0f) / 3.0f, 0.0f, 1.0f);
+    const float half_span = params[0].std * (params[0].type == AxisDistType::kUniform ? 0.5f : 1.0f);
+    zen_display +=
+        std::min(half_span, 45.0f) * blend * blend * (3.0f - 2.0f * blend) * (1.0f - std::abs(params[0].mean));
+  }
+  if (params[2].type == AxisDistType::kUniform && params[2].std >= 360.0f && !result.polar) {
+    roll_display += 22.0f;
+  }
+  ChainRotationToMatrix(params[1].mean, zen_display, roll_display, core);
+  ApplyMeshSwapWrap(core, result.physical_rotation);
+  return result;
+}
+
+AxisGizmoGeometry ComputeAxisGizmoGeometry(const LUMICE_CrystalMesh& mesh, const float physical[16],
+                                           const float axis[3], float margin) {
+  // Rotate the query into local mesh space instead of materializing a second
+  // mesh. Dot products, convex ray exits and perpendicular radii are invariant
+  // under the orthonormal physical rotation.
+  double local_axis[3]{};
+  for (int col = 0; col < 3; ++col) {
+    for (int row = 0; row < 3; ++row) {
+      local_axis[col] += physical[col * 4 + row] * axis[row];
+    }
+  }
+  double exits[2]{ std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() };
+  for (int f = 0; f < mesh.face_count; ++f) {
+    if (mesh.face_vtx_counts[f] == 0) {
+      continue;
+    }
+    const auto* n = mesh.face_normals + f * 3;
+    const auto* p = mesh.vertices + 3 * mesh.face_vtx_pool[mesh.face_vtx_offsets[f]];
+    double offset = 0, slope = 0;
+    for (int j = 0; j < 3; ++j) {
+      offset += static_cast<double>(n[j]) * p[j];
+      slope += n[j] * local_axis[j];
+    }
+    // Normals and query axes are unit length. This is an angular parallel
+    // guard; no dimensional epsilon can erase a thin face's distance.
+    if (std::abs(slope) > 1e-8) {
+      const int side = slope > 0 ? 1 : 0;
+      exits[side] = std::min(exits[side], offset / std::abs(slope));
+    }
+  }
+  double radius_squared = 0;
+  for (int v = 0; v < mesh.vertex_count; ++v) {
+    const auto* p = mesh.vertices + 3 * v;
+    double along = 0, length_squared = 0;
+    for (int j = 0; j < 3; ++j) {
+      along += p[j] * local_axis[j];
+      length_squared += static_cast<double>(p[j]) * p[j];
+    }
+    radius_squared = std::max(radius_squared, length_squared - along * along);
+  }
+  AxisGizmoGeometry result;
+  result.exit_neg = std::isfinite(exits[0]) ? static_cast<float>(std::max(0.0, exits[0])) : 0;
+  result.exit_pos = std::isfinite(exits[1]) ? static_cast<float>(std::max(0.0, exits[1])) : 0;
+  result.radius = std::clamp(static_cast<float>(std::sqrt(radius_squared)) + margin, 0.36f, 0.88f);
   return result;
 }
 
@@ -219,6 +290,7 @@ void ResetAxisGizmoSnapshot() {
   g_axis_gizmo_snapshot = {};
   g_axis_gizmo_focus = AxisGizmoFocus::kNone;
   g_axis_gizmo_focus_frame = -1;
+  g_crystal_axes = true;
 }
 
 namespace {
@@ -291,13 +363,16 @@ void DrawAxisGizmo(const EulerPortrait& portrait, const float observation[16], f
   // only the last submitted frame's row focus; never retain it across hidden tabs.
   snapshot.highlight =
       g_axis_gizmo_focus_frame >= ImGui::GetFrameCount() - 1 ? g_axis_gizmo_focus : AxisGizmoFocus::kNone;
+  if (!g_crystal_axes || portrait.isotropic) {
+    return;
+  }
   float mvp[16], world_eye[16], crystal_eye[16];
   CrystalRenderer::ComputeMvp(observation, zoom, static_cast<int>(image_size.x), static_cast<int>(image_size.y), mvp);
   CrystalRenderer::ComputeModelView(observation, zoom, nullptr, world_eye);
   CrystalRenderer::ComputeModelView(snapshot.render_rotation, zoom, nullptr, crystal_eye);
   const auto occluder = MakeGizmoOccluder(mesh, crystal_eye);
   ink->PushClipRect(image_pos, ImVec2(image_pos.x + image_size.x, image_pos.y + image_size.y), true);
-  auto segment = [&](const float a[3], const float b[3], int generator, float alpha, bool focused, int step) {
+  auto segment = [&](const float a[3], const float b[3], int generator, float alpha, bool focused) {
     ImVec2 x, y;
     if (!ProjectCrystalPointToImage(a, mvp, image_pos, image_size, &x) ||
         !ProjectCrystalPointToImage(b, mvp, image_pos, image_size, &y)) {
@@ -317,65 +392,97 @@ void DrawAxisGizmo(const EulerPortrait& portrait, const float observation[16], f
          rear     ? snapshot.rear_segments[generator] :
                     snapshot.foreground_segments[generator]);
     }
-    const bool hidden = rear || occluded;
-    // Even behind the crystal retain a quiet dashed hint, never front-strength ink.
-    if (!hidden || step % 3 != 2) {
-      const auto color =
-          ImGui::GetColorU32(focused ? ImGuiCol_CheckMark : ImGuiCol_TextDisabled, alpha * (hidden ? 0.28f : 1.0f));
-      ink->AddLine(x, y, color, UiPx(focused ? 1.6f : 1.0f));
-    }
+    const float depth_alpha = occluded ? 0.20f : rear ? 0.36f : 1.0f;
+    const ImU32 hue = generator >= 0 ? kAxisGizmoColors[generator] : IM_COL32(155, 163, 174, 255);
+    ImVec4 color = ImGui::ColorConvertU32ToFloat4(hue);
+    color.w *= alpha * depth_alpha;
+    ink->AddLine(x, y, ImGui::GetColorU32(color), UiPx(generator < 0 ? 1.0f : focused ? 2.6f : 2.0f));
   };
   auto arc = [&](const EulerGenerator& g, float radius, float span, int index, float alpha, bool focused) {
     float tangent[3] = { g.axis[1] * g.radial[2] - g.axis[2] * g.radial[1],
                          g.axis[2] * g.radial[0] - g.axis[0] * g.radial[2],
                          g.axis[0] * g.radial[1] - g.axis[1] * g.radial[0] };
     // Short swings must not stack 120 subpixel AA strokes on the same pixels.
-    const int steps = std::max(1, static_cast<int>(std::ceil(span / 3.0f)));
-    float previous[3]{};
-    for (int step = 0; step <= steps; ++step) {
-      const float angle = (static_cast<float>(step) / steps - 0.5f) * span * CrystalRenderer::kDeg2Rad;
-      float point[3];
+    const bool spin = !g.soft && span >= 359.0f;
+    const float sweep = spin && index >= 0 ? 305.0f : span;
+    const int steps = std::max(1, static_cast<int>(std::ceil(sweep / 3.0f)));
+    auto point_at = [&](float angle, float point[3]) {
       for (int j = 0; j < 3; ++j) {
         point[j] = radius * (std::cos(angle) * g.radial[j] + std::sin(angle) * tangent[j]);
       }
+    };
+    float previous[3]{};
+    for (int step = 0; step <= steps; ++step) {
+      const float angle = (static_cast<float>(step) / steps - 0.5f) * sweep * CrystalRenderer::kDeg2Rad;
+      float point[3];
+      point_at(angle, point);
       if (step > 0) {
         const float fade =
             g.soft ? 0.35f + 0.65f * std::sin((static_cast<float>(step) - 0.5f) / steps * 3.14159265f) : 1.0f;
-        segment(previous, point, index, alpha * fade, focused, step);
+        segment(previous, point, index, alpha * fade, focused);
       }
       std::memcpy(previous, point, sizeof(point));
     }
-  };
-  const EulerGenerator horizon{ { 0, 1, 0 }, { 1, 0, 0 }, 360 };
-  arc(horizon, 0.68f, 360, -1, 0.42f, false);
-  for (int step = 0; step < 12; ++step) {
-    const float a[3]{ 0, step * 0.82f / 12, 0 }, b[3]{ 0, (step + 1) * 0.82f / 12, 0 };
-    segment(a, b, -1, 0.35f, false, step);
-  }
-  if (!portrait.isotropic) {
-    for (int i = 0; i < 3; ++i) {
-      const auto& g = portrait.generators[i];
-      const bool focused = snapshot.highlight == static_cast<AxisGizmoFocus>(i);
-      // At a pole the azimuth/roll line is one geometric object. Keep the
-      // distinct distribution radii, but do not overprint two identical axes.
-      const bool axis_visible = (g.span_deg > 1e-4f || focused) && !(i == 2 && portrait.polar && !focused);
-      snapshot.generator_present[i] = g.span_deg > 1e-4f || focused;
-      const float alpha = focused ? 1.0f : snapshot.highlight == AxisGizmoFocus::kNone ? 0.55f : 0.22f;
-      if (g.span_deg > 1e-4f) {
-        constexpr float kRadii[]{ 0.60f, 0.68f, 0.75f };
-        arc(g, kRadii[i], g.span_deg, i, alpha, focused);
-      }
-      if (axis_visible) {
-        // Subdivide the line as well, so its hidden half cannot overprint the mesh.
-        for (int step = 0; step < 24; ++step) {
-          float a[3], b[3];
-          for (int j = 0; j < 3; ++j) {
-            a[j] = g.axis[j] * (-0.82f + step * 1.64f / 24);
-            b[j] = g.axis[j] * (-0.82f + (step + 1) * 1.64f / 24);
-          }
-          segment(a, b, i, alpha * 0.8f, focused, step);
+    if (index >= 0) {
+      for (int end : { -1, 1 }) {
+        if (spin && end < 0) {
+          continue;
         }
+        const float angle = end * sweep * 0.5f * CrystalRenderer::kDeg2Rad;
+        float tip[3], base[3];
+        point_at(angle, tip);
+        const float arrow_length = std::min(0.075f, radius * sweep * CrystalRenderer::kDeg2Rad * 0.25f);
+        point_at(angle - end * arrow_length / radius, base);
+        for (int side : { -1, 1 }) {
+          float wing[3];
+          for (int j = 0; j < 3; ++j) {
+            wing[j] = base[j] + side * arrow_length * 0.45f * g.axis[j];
+          }
+          segment(tip, wing, index, alpha, focused);
+        }
+        ++snapshot.arrowheads[index];
       }
+    }
+  };
+  if (portrait.generators[1].span_deg < 180.0f) {
+    snapshot.horizon_present = true;
+    const EulerGenerator horizon{ { 0, 1, 0 }, { 1, 0, 0 }, 360 };
+    arc(horizon, 0.68f, 360, -1, 0.18f, false);
+  }
+  for (int i = 0; i < 3; ++i) {
+    const auto& g = portrait.generators[i];
+    const bool focused = snapshot.highlight == static_cast<AxisGizmoFocus>(i);
+    // At a pole suppress both the duplicate roll ring and line. A locked
+    // roll has no useful swing portrait until its control is focused.
+    const bool visible = focused || (g.span_deg > 1e-4f && !(i == 2 && (portrait.polar || g.span_deg <= 6.0f)));
+    snapshot.generator_present[i] = visible;
+    if (!visible) {
+      continue;
+    }
+    const float alpha = focused ? 1.0f : snapshot.highlight == AxisGizmoFocus::kNone ? 0.78f : 0.14f;
+    constexpr float kMargins[]{ 0.14f, 0.18f, 0.15f };
+    const auto geometry =
+        mesh ? ComputeAxisGizmoGeometry(*mesh, portrait.physical_rotation, g.axis, kMargins[i]) : AxisGizmoGeometry{};
+    if (g.span_deg > 1e-4f) {
+      arc(g, geometry.radius, g.span_deg, i, alpha, focused);
+    }
+    auto axis_line = [&](float from, float to, float opacity) {
+      for (int step = 0; step < 12; ++step) {
+        float a[3], b[3];
+        for (int j = 0; j < 3; ++j) {
+          a[j] = g.axis[j] * (from + (to - from) * step / 12);
+          b[j] = g.axis[j] * (from + (to - from) * (step + 1) / 12);
+        }
+        segment(a, b, i, opacity, focused);
+      }
+    };
+    constexpr float kGap = 0.06f, kStubLength = 0.24f;
+    // The clip rectangle trims exterior stubs at the viewport, including zoomed views.
+    axis_line(-geometry.exit_neg - kGap - kStubLength, -geometry.exit_neg - kGap, alpha);
+    axis_line(geometry.exit_pos + kGap, geometry.exit_pos + kGap + kStubLength, alpha);
+    if (focused) {
+      axis_line(-geometry.exit_neg, geometry.exit_pos, alpha * 0.35f);
+      snapshot.interior_segments[i] = 12;
     }
   }
   ink->PopClipRect();
