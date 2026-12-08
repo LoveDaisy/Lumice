@@ -139,11 +139,14 @@ inline bool GateStops(ChainDomain* domain, bool condition_failed, ChainFailure f
 // margins and the first failure. Either may be null. Gates look at the value part only, so a Jet
 // or Jet2 evaluation takes the branch the double one takes. `refractive_index` and
 // `incident_direction` are scalar-typed so the field layer can seed the index and the incident
-// direction as dual variables (Jet2<4>'s fourth and first three slots).
+// direction as dual variables (Jet2<4>'s fourth and first three slots). The optional exact_slab_fold
+// is M with M^T n_exit = -n_entry, certified by the caller at the float64 normal floor;
+// it cancels inverse refractions algebraically, not approximately for a small wedge.
 template <class S, ChainEvaluation kMode = ChainEvaluation::kFirstFailure>
 bool TracePathChain(const FaceNormalTable& table, const int* slots, int slot_count, S refractive_index,
                     const S incident_direction[3], const S pose[9], S outgoing[3], PathOutputs* detail,
-                    ChainDomain* domain, ChainInterfaceDiagnostics<S>* diagnostics = nullptr) {
+                    ChainDomain* domain, ChainInterfaceDiagnostics<S>* diagnostics = nullptr,
+                    const double* exact_slab_fold = nullptr) {
   using chain_detail::BodyToWorld;
   using chain_detail::GateStops;
   using chain_detail::Record;
@@ -270,8 +273,10 @@ bool TracePathChain(const FaceNormalTable& table, const int* slots, int slot_cou
 
   // Exit: refraction out of the crystal, normal toward the incident (inner) medium is -outward.
   BodyToWorld(pose, table.normal[slots[last]], normal);
-  const S exit_cos = so3::Dot3(normal, dir);
-  const S exit_disc = 1.0 - n * n * (1.0 - exit_cos * exit_cos);
+  // On a certified unfolded parallel slab, the exit refraction inverts entry.
+  // Evaluating 1 - n^2(1 - exit_cos^2) would subtract O(1) terms to obtain entry_cos^2.
+  const S exit_cos = exact_slab_fold ? Sqrt(entry_disc) : so3::Dot3(normal, dir);
+  const S exit_disc = exact_slab_fold ? entry_cos * entry_cos : 1.0 - n * n * (1.0 - exit_cos * exit_cos);
   if (diagnostics) {
     diagnostics->reached = slot_count;
     diagnostics->incidence[last] = exit_cos;
@@ -289,7 +294,15 @@ bool TracePathChain(const FaceNormalTable& table, const int* slots, int slot_cou
   if (GateStops<kMode>(domain, !(ValueOf(exit_disc) > 0.0), ChainFailure::kTirBoundary, ValueOf(exit_disc), &failed)) {
     return false;
   }
-  {
+  if (exact_slab_fold) {
+    S body[3], folded[3];
+    WorldToBody(pose, incident_direction, body);
+    for (int i = 0; i < 3; ++i) {
+      folded[i] = exact_slab_fold[3 * i] * body[0] + exact_slab_fold[3 * i + 1] * body[1] +
+                  exact_slab_fold[3 * i + 2] * body[2];
+    }
+    BodyToWorld(pose, folded, outgoing);
+  } else {
     // Beyond the exit Snell limit (exit_disc < 0) the root is NaN and so is the outgoing
     // direction — the smooth branch's own boundary, LI trace_path's convention (the field layer's
     // d_p_grazing / d_p_exit_limit exist to read values there).

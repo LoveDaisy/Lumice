@@ -24,6 +24,24 @@ bool IsSingleReflectionSlab(const Context2D& ctx) {
   return so3::Norm3(normal_sum) <= 64 * std::numeric_limits<double>::epsilon();
 }
 
+// Multiplication by a strictly positive interior factor preserves the zero set.
+// Both regular projection and the topology Hessian differentiate this one carrier.
+template <class S>
+S DefiningWeight(const Context2D& ctx, const ChainInterfaceDiagnostics<S>& diag) {
+  S w(1.0);
+  if (ctx.slot_count >= 2) {
+    w = diag.discriminant[0];
+    // A canceled slab exit has no Snell derivative cliff to desingularize.
+    if (!ctx.exact_slab)
+      w *= diag.discriminant[ctx.slot_count - 1];
+    // The single-reflection sun image is identically on internal grazing.
+    // Divide out that positive-interior factor, never regularize it with eps.
+    if (IsSingleReflectionSlab(ctx))
+      w = w / diag.incidence[1];
+  }
+  return w;
+}
+
 template <typename JetT>
 bool TraceChain2D(const Context2D& ctx, const double q_in[2], double param_out[3], double pose_out[9],
                   double* gen_cross_out, OpticalMarginVerdict* margin_out, JetT outgoing[3],
@@ -57,7 +75,7 @@ bool TraceChain2D(const Context2D& ctx, const double q_in[2], double param_out[3
   domain.margins = margin_buf;
   const bool chain_ok = TracePathChain<JetT, ChainEvaluation::kFirstFailure>(
       ctx.table, ctx.slots, ctx.slot_count, JetT(ctx.refractive_index), incident, pose_j, outgoing, nullptr, &domain,
-      diag_out);
+      diag_out, ctx.exact_slab ? ctx.slab_fold : nullptr);
   *margin_out = ClassifyChainMargins(chain_ok, domain, ctx.slot_count);
   return require_margin ? margin_out->valid : chain_ok;
 }
@@ -120,12 +138,11 @@ double MovingSkySpeedFloor(const Eval2DJet2& e, const CausticContinuationParams&
                   1e4 * ComputeRegularizedPoseErr(e, params.grad_tol) * std::max(e.sigma1, 1.0));
 }
 
-// At a transverse crossing J_reg = c L1 L2, the normal of L1 reverses with L2,
-// but its oriented parameter tangent and sky velocity do not. Transport that orientation
-// only on a moving branch; the other (constant-image) arm must never become part of it.
-// All coordinates here are in the same unwrapped continuation chart.
-bool IsSmoothMovingBridge(const Context2D& ctx, const double qa[2], const Eval2DJet2& ea, const double ta[2],
-                          const ProjectResult& b, const double tb[2]) {
+// Reverse seed coverage retains its moving-branch witness. This does not join
+// segments or decide junction topology; stationary seeds use the regular normal
+// projection above and must not be swallowed by a nearby moving branch.
+bool HasMovingCoverageWitness(const Context2D& ctx, const double qa[2], const Eval2DJet2& ea, const double ta[2],
+                              const ProjectResult& b, const double tb[2]) {
   const auto& p = ctx.params;
   const double cos_turn = std::cos(p.max_turning_angle);
   const double chord[2] = { b.q[0] - qa[0], b.q[1] - qa[1] };
@@ -174,6 +191,106 @@ bool IsSmoothMovingBridge(const Context2D& ctx, const double qa[2], const Eval2D
     }
   }
   return true;
+}
+
+// One first-order dual tier over Jet2 supplies the third sky derivatives needed
+// for Hessian(J). Only the topology pass pays for it; elementary order-2 rules
+// remain owned by Jet2 rather than being copied into a separate third-order AD.
+struct JunctionJet {
+  Jet2<2> a;
+  Jet2<2> v[2];
+  JunctionJet() = default;
+  JunctionJet(double x) : a(x) {}  // NOLINT(google-explicit-constructor)
+  static JunctionJet Variable(double x, int k) {
+    JunctionJet r(x);
+    r.a = Jet2<2>::Variable(x, k);
+    r.v[k] = 1.0;
+    return r;
+  }
+  friend JunctionJet operator+(JunctionJet x, const JunctionJet& y) {
+    x.a += y.a;
+    for (int k = 0; k < 2; ++k)
+      x.v[k] += y.v[k];
+    return x;
+  }
+  friend JunctionJet operator-(JunctionJet x) {
+    x.a = -x.a;
+    for (auto& d : x.v)
+      d = -d;
+    return x;
+  }
+  friend JunctionJet operator-(JunctionJet x, const JunctionJet& y) { return x + (-y); }
+  friend JunctionJet operator*(const JunctionJet& x, const JunctionJet& y) {
+    JunctionJet r;
+    r.a = x.a * y.a;
+    for (int k = 0; k < 2; ++k)
+      r.v[k] = x.v[k] * y.a + x.a * y.v[k];
+    return r;
+  }
+  friend JunctionJet operator/(const JunctionJet& x, const JunctionJet& y) {
+    JunctionJet r;
+    r.a = x.a / y.a;
+    for (int k = 0; k < 2; ++k)
+      r.v[k] = (x.v[k] - r.a * y.v[k]) / y.a;
+    return r;
+  }
+  JunctionJet& operator+=(const JunctionJet& y) { return *this = *this + y; }
+  JunctionJet& operator-=(const JunctionJet& y) { return *this = *this - y; }
+  JunctionJet& operator*=(const JunctionJet& y) { return *this = *this * y; }
+};
+double ValueOf(const JunctionJet& x) {
+  return x.a.a;
+}
+JunctionJet Sin(const JunctionJet& x) {
+  JunctionJet r;
+  r.a = Sin(x.a);
+  for (int k = 0; k < 2; ++k)
+    r.v[k] = Cos(x.a) * x.v[k];
+  return r;
+}
+JunctionJet Cos(const JunctionJet& x) {
+  JunctionJet r;
+  r.a = Cos(x.a);
+  for (int k = 0; k < 2; ++k)
+    r.v[k] = -Sin(x.a) * x.v[k];
+  return r;
+}
+JunctionJet Sqrt(const JunctionJet& x) {
+  JunctionJet r;
+  r.a = Sqrt(x.a);
+  for (int k = 0; k < 2; ++k)
+    r.v[k] = x.v[k] / (2.0 * r.a);
+  return r;
+}
+
+bool JunctionDefiningJet(const Context2D& ctx, const double q[2], Jet2<2>* result) {
+  JunctionJet ang[3];
+  for (int k = 0; k < 3; ++k) {
+    ang[k] = k == ctx.ax0 ? JunctionJet::Variable(WrapAxis(q[0], ctx.manifold.axes[k]), 0) :
+             k == ctx.ax1 ? JunctionJet::Variable(WrapAxis(q[1], ctx.manifold.axes[k]), 1) :
+                            JunctionJet(ctx.manifold.axes[k].value);
+  }
+  JunctionJet pose[9], outgoing[3];
+  EulerPose(ang[0], ang[1], ang[2], pose);
+  const JunctionJet incident[] = { -ctx.sun_dir[0], -ctx.sun_dir[1], -ctx.sun_dir[2] };
+  ChainInterfaceDiagnostics<JunctionJet> diag;
+  if (!TracePathChain(ctx.table, ctx.slots, ctx.slot_count, JunctionJet(ctx.refractive_index), incident, pose, outgoing,
+                      nullptr, nullptr, &diag, ctx.exact_slab ? ctx.slab_fold : nullptr)) {
+    return false;
+  }
+  Jet2<2> sky[3], x1[3], x2[3], cross[3];
+  for (int i = 0; i < 3; ++i) {
+    sky[i] = -outgoing[i].a;
+    x1[i] = -outgoing[i].v[0];
+    x2[i] = -outgoing[i].v[1];
+  }
+  for (int i = 0; i < 3; ++i) {
+    cross[i] = x1[(i + 1) % 3] * x2[(i + 2) % 3] - x1[(i + 2) % 3] * x2[(i + 1) % 3];
+  }
+  *result = so3::Dot3(sky, cross);
+  *result *= DefiningWeight(ctx, diag).a;
+  return std::isfinite(result->a) && std::isfinite(result->v[0]) && std::isfinite(result->v[1]) &&
+         std::isfinite(result->h[0][0]) && std::isfinite(result->h[0][1]) && std::isfinite(result->h[1][1]);
 }
 
 PoseCurveNode NodeFromEval2D(const Eval2DJet2& e, int ax0, int ax1, const double tau[2], double arclength) {
@@ -403,14 +520,7 @@ Eval2DJet2 Evaluate2DJet2(const Context2D& ctx, const double q_in[2], Corridor* 
   double w_val = 1.0;
   double grad_w[2] = { 0.0, 0.0 };
   if (ctx.slot_count >= 2) {
-    Jet2<2> w_jet = diag.discriminant[0] * diag.discriminant[ctx.slot_count - 1];
-    // A single reflection in a parallel slab has the undeviated sun image
-    // identically on its internal grazing boundary. Remove that boundary factor
-    // from the defining function, not from raw J or its singular values. The
-    // divisor is strictly positive in the optical interior; no epsilon is added.
-    if (IsSingleReflectionSlab(ctx)) {
-      w_jet = w_jet / diag.incidence[1];
-    }
+    const Jet2<2> w_jet = DefiningWeight(ctx, diag);
     w_val = w_jet.a;
     grad_w[0] = w_jet.v[0];
     grad_w[1] = w_jet.v[1];
@@ -555,8 +665,8 @@ ProjectResult ProjectOntoCaustic(const Context2D& ctx, const double q_start[2], 
 // Correct only normal to the seed tangent, in the transverse section containing an
 // already traced endpoint. Matching that endpoint checks the local branch identity.
 // Use the same-side endpoint so the corrector need not pass through grad J_reg = 0.
-static bool SeedReachesMovingEndpoint(const Context2D& ctx, const Seed2D& seed, const double normal[2],
-                                      const double tangent[2], const PoseCurveNode& node, double branch_tol) {
+static bool SeedReachesRegularEndpoint(const Context2D& ctx, const Seed2D& seed, const double normal[2],
+                                       const double tangent[2], const PoseCurveNode& node, double branch_tol) {
   const double d[2] = { DeltaAxis(node.param[ctx.ax0], seed.q[0], ctx.manifold.axes[ctx.ax0]),
                         DeltaAxis(node.param[ctx.ax1], seed.q[1], ctx.manifold.axes[ctx.ax1]) };
   const double length = std::hypot(d[0], d[1]);
@@ -583,7 +693,7 @@ static bool SeedReachesMovingEndpoint(const Context2D& ctx, const Seed2D& seed, 
       }
       double tb[2];
       TangentFromGrad(pr.eval.grad_j_reg, pr.eval.grad_reg_norm, static_cast<int>(direction), tb);
-      return IsSmoothMovingBridge(ctx, seed.q, seed.eval, ta, pr, tb);
+      return HasMovingCoverageWitness(ctx, seed.q, seed.eval, ta, pr, tb);
     }
     const double correction = -pr.eval.j_reg / derivative;
     pr.q[0] += correction * normal[0];
@@ -657,8 +767,8 @@ bool IsSeedCoveredByCurves(const Context2D& ctx, const Seed2D& seed, const std::
         }
       }
       if (seed.eval.grad_reg_norm >= ctx.params.grad_tol &&
-          (SeedReachesMovingEndpoint(ctx, seed, seed_nrm, seed_tau, na, branch_tol) ||
-           SeedReachesMovingEndpoint(ctx, seed, seed_nrm, seed_tau, nb, branch_tol))) {
+          (SeedReachesRegularEndpoint(ctx, seed, seed_nrm, seed_tau, na, branch_tol) ||
+           SeedReachesRegularEndpoint(ctx, seed, seed_nrm, seed_tau, nb, branch_tol))) {
         return true;
       }
     }
@@ -955,16 +1065,6 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
         } else {
           TangentFromGrad(pr.eval.grad_j_reg, pr.eval.grad_reg_norm, dir_sign, tau_next);
           turn_dot = tau_next[0] * tau_curr[0] + tau_next[1] * tau_curr[1];
-          bool flip_orientation = false;
-          if (turn_dot <= -cos_max_turn) {
-            const double transported[2] = { -tau_next[0], -tau_next[1] };
-            if (IsSmoothMovingBridge(ctx, q_curr, e_curr, tau_curr, pr, transported)) {
-              flip_orientation = true;
-              tau_next[0] = transported[0];
-              tau_next[1] = transported[1];
-              turn_dot = -turn_dot;
-            }
-          }
           const double dq0 = pr.q[0] - q_curr[0];
           const double dq1 = pr.q[1] - q_curr[1];
           adv = std::hypot(dq0, dq1);
@@ -972,10 +1072,10 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
 
           sky_turn_angle = 0.0;
           bool sky_turn_ok = true;
-          if (v_sky_curr_norm > params.speed_tol * e_curr.sigma1) {
+          if (v_sky_curr_norm > MovingSkySpeedFloor(e_curr, params)) {
             double v_sky_next[3];
             SkyVelocity2D(pr.eval, tau_next, v_sky_next);
-            if (so3::Norm3(v_sky_next) > params.speed_tol * pr.eval.sigma1) {
+            if (so3::Norm3(v_sky_next) > MovingSkySpeedFloor(pr.eval, params)) {
               sky_turn_angle = so3::AngleBetween(v_sky_curr, v_sky_next);
               sky_turn_ok = !(sky_turn_angle > params.max_turning_angle && sky_turn_angle < 2.5);
             }
@@ -983,10 +1083,7 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
 
           const bool at_min_step = !(h > eff_min_step * 2.0);
           if ((adv > 1e-15 && proj > 0.25 * adv && turn_dot >= cos_max_turn && sky_turn_ok) ||
-              (at_min_step && adv > 1e-15 && proj > 0.0 && turn_dot > 0.0)) {
-            if (flip_orientation) {
-              dir_sign = -dir_sign;
-            }
+              (at_min_step && adv > 1e-15 && proj > 0.0 && turn_dot >= cos_max_turn)) {
             accepted = true;
             break;
           }
@@ -1082,6 +1179,7 @@ HalfBranch2D TraceHalfBranch2D(const Context2D& ctx, const double q_seed[2], con
         finish_boundary(false, q_curr, e_curr, CurveEventKind::kLocusSingularity, -1);
       } else {
         out.budget_truncated = true;
+        out.corrector_stalled = true;
       }
       return out;
     }
@@ -1561,6 +1659,350 @@ PoseCurve StitchCausticCurve(const Context2D& ctx, const HalfBranch2D& forward, 
         curve.events.end());
   }
   return curve;
+}
+
+bool EvaluateJunctionHessian(const Context2D& ctx, const double q[2], double hessian[2][2]) {
+  Jet2<2> j;
+  if (!JunctionDefiningJet(ctx, q, &j))
+    return false;
+  for (int a = 0; a < 2; ++a)
+    for (int b = 0; b < 2; ++b)
+      hessian[a][b] = j.h[a][b];
+  return true;
+}
+
+namespace {
+struct JunctionArm {
+  size_t curve;
+  bool front;
+  double q[2];
+  double tangent[2];
+  double other_tangent[2];
+  double side;
+  double uncertainty;
+  bool counterpart = false;
+};
+
+bool FindJunctionArm(const Context2D& ctx, const PoseCurve& curve, JunctionArm* arm) {
+  const auto& node = arm->front ? curve.nodes.front() : curve.nodes.back();
+  const double start[] = { node.param[ctx.ax0], node.param[ctx.ax1] };
+  std::copy_n(start, 2, arm->q);
+  Jet2<2> j;
+  double eig_min = 0.0;
+  for (int iter = 0; iter <= ctx.params.max_newton_iters; ++iter) {
+    if (!InAxisBounds(arm->q[0], ctx.manifold.axes[ctx.ax0]) || !InAxisBounds(arm->q[1], ctx.manifold.axes[ctx.ax1]) ||
+        !JunctionDefiningJet(ctx, arm->q, &j))
+      return false;
+    const double a = j.h[0][0], b = j.h[0][1], c = j.h[1][1];
+    const double det = a * c - b * b;
+    if (!(det < 0.0))
+      return false;
+    const double radius = std::hypot(0.5 * (a - c), b);
+    const double positive = 0.5 * (a + c) + radius;
+    const double negative = 0.5 * (a + c) - radius;
+    eig_min = std::min(positive, -negative);
+    if (!(eig_min > ctx.params.grad_tol))
+      return false;
+    const double dq[] = { (b * j.v[1] - c * j.v[0]) / det, (b * j.v[0] - a * j.v[1]) / det };
+    const double correction = std::hypot(dq[0], dq[1]);
+    if (correction <= std::max(ctx.params.residual_tol, 16 * std::numeric_limits<double>::epsilon() *
+                                                            std::max(1.0, std::hypot(arm->q[0], arm->q[1]))))
+      break;
+    if (iter == ctx.params.max_newton_iters || correction > ctx.params.max_step ||
+        std::hypot(arm->q[0] + dq[0] - start[0], arm->q[1] + dq[1] - start[1]) > ctx.params.max_step)
+      return false;
+    arm->q[0] += dq[0];
+    arm->q[1] += dq[1];
+  }
+  const auto e = Evaluate2DJet2(ctx, arm->q, nullptr, false);
+  if (!e.valid || e.generator_cross < ctx.params.pole_tol || std::hypot(j.v[0], j.v[1]) > ctx.params.grad_tol ||
+      std::fabs(j.a) > RegularizedJNoise(e) + ctx.params.residual_tol * ctx.params.grad_tol)
+    return false;
+  arm->uncertainty = ctx.params.residual_tol + ctx.params.grad_tol / eig_min;
+  const double d[] = { DeltaAxis(start[0], arm->q[0], ctx.manifold.axes[ctx.ax0]),
+                       DeltaAxis(start[1], arm->q[1], ctx.manifold.axes[ctx.ax1]) };
+  if (std::hypot(d[0], d[1]) > ctx.params.max_step)
+    return false;
+  // Diagonalize H by an orthogonal rotation. Its null cone has two unoriented
+  // lines: sqrt(-lambda_minus) e_plus +/- sqrt(lambda_plus) e_minus.
+  const double angle = 0.5 * std::atan2(2 * j.h[0][1], j.h[0][0] - j.h[1][1]);
+  const double radius = std::hypot(0.5 * (j.h[0][0] - j.h[1][1]), j.h[0][1]);
+  const double mid = 0.5 * (j.h[0][0] + j.h[1][1]);
+  const double p = std::sqrt(radius - mid), m = std::sqrt(radius + mid);
+  double arm_chord[2] = { d[0], d[1] };
+  for (size_t i = 1; i < curve.nodes.size(); ++i) {
+    const auto& anchor = curve.nodes[arm->front ? i : curve.nodes.size() - 1 - i];
+    arm_chord[0] = DeltaAxis(anchor.param[ctx.ax0], arm->q[0], ctx.manifold.axes[ctx.ax0]);
+    arm_chord[1] = DeltaAxis(anchor.param[ctx.ax1], arm->q[1], ctx.manifold.axes[ctx.ax1]);
+    if (std::hypot(arm_chord[0], arm_chord[1]) >= ctx.params.initial_step)
+      break;
+  }
+  double best = -1.0;
+  double cone[2][2]{};
+  int selected = 0, index = 0;
+  for (double sign : { -1.0, 1.0 }) {
+    const double t[] = { p * std::cos(angle) - sign * m * std::sin(angle),
+                         p * std::sin(angle) + sign * m * std::cos(angle) };
+    const double norm = std::hypot(t[0], t[1]);
+    cone[index][0] = t[0] / norm;
+    cone[index][1] = t[1] / norm;
+    const double alignment =
+        std::fabs(t[0] * arm_chord[0] + t[1] * arm_chord[1]) / (norm * std::hypot(arm_chord[0], arm_chord[1]));
+    if (alignment > best) {
+      best = alignment;
+      selected = index;
+    }
+    ++index;
+  }
+  std::copy_n(cone[selected], 2, arm->tangent);
+  std::copy_n(cone[1 - selected], 2, arm->other_tangent);
+  arm->side = arm_chord[0] * arm->tangent[0] + arm_chord[1] * arm->tangent[1];
+  return best >= std::cos(ctx.params.max_turning_angle) && arm->side != 0.0;
+}
+
+void ReverseCurve(PoseCurve* curve) {
+  const double length = curve->nodes.back().arclength;
+  const int last = static_cast<int>(curve->nodes.size()) - 1;
+  std::reverse(curve->nodes.begin(), curve->nodes.end());
+  for (auto& node : curve->nodes) {
+    node.arclength = length - node.arclength;
+    for (auto& t : node.tangent)
+      t = -t;
+  }
+  std::reverse(curve->segments.begin(), curve->segments.end());
+  for (auto& seg : curve->segments) {
+    const int start = seg.start_idx;
+    seg.start_idx = last - seg.end_idx;
+    seg.end_idx = last - start;
+  }
+  std::reverse(curve->events.begin(), curve->events.end());
+  for (auto& event : curve->events)
+    event.arclength = length - event.arclength;
+}
+
+void ResolveEndSingularity(PoseCurve* curve, bool front) {
+  const double end = front ? 0.0 : curve->nodes.back().arclength;
+  const auto it = std::find_if(curve->events.begin(), curve->events.end(), [&](const CurveEvent& e) {
+    return e.kind == CurveEventKind::kLocusSingularity && std::fabs(e.arclength - end) <= 1e-12;
+  });
+  if (it != curve->events.end()) {
+    curve->events.erase(it);
+    --curve->coverage.unresolved_singularities;
+  }
+}
+}  // namespace
+
+RegularStops2D StopsForHalves(const HalfBranch2D& forward, const HalfBranch2D& backward) {
+  return { backward.corrector_stalled, forward.corrector_stalled,
+           (forward.budget_truncated && !forward.corrector_stalled) ||
+               (backward.budget_truncated && !backward.corrector_stalled) };
+}
+
+void PairCausticJunctions(const Context2D& ctx, CausticTraceResult* result, Corridor* corridor,
+                          const DiscoveryStop* stop, const std::vector<RegularStops2D>& stalls) {
+  auto certify_stalls = [&](PoseCurve* curve, RegularStops2D ends) {
+    if (curve->nodes.size() < 2 || CheckStop(stop))
+      return;
+    for (bool front : { false, true }) {
+      bool& pending = front ? ends.front_corrector : ends.back_corrector;
+      if (!pending)
+        continue;
+      JunctionArm arm{};
+      arm.front = front;
+      if (!FindJunctionArm(ctx, *curve, &arm))
+        continue;
+      pending = false;
+      CurveEvent event;
+      CopyNodeToEvent(front ? curve->nodes.front() : curve->nodes.back(), CurveEventKind::kLocusSingularity, -1,
+                      &event);
+      curve->events.push_back(event);
+      ++curve->coverage.unresolved_singularities;
+      ++result->coverage.unresolved_singularities;
+    }
+    curve->coverage.budget_truncated = ends.other_budget || ends.front_corrector || ends.back_corrector;
+    std::stable_sort(curve->events.begin(), curve->events.end(),
+                     [](const CurveEvent& a, const CurveEvent& b) { return a.arclength < b.arclength; });
+  };
+  for (size_t i = 0; i < stalls.size(); ++i)
+    certify_stalls(&result->curves[i], stalls[i]);
+  std::vector<JunctionArm> launched;
+  // Rebuild endpoint references after each join: indices never outlive a mutation.
+  while (!CheckStop(stop)) {
+    std::vector<JunctionArm> arms;
+    for (size_t i = 0; i < result->curves.size(); ++i) {
+      const auto& curve = result->curves[i];
+      if (curve.nodes.size() < 2 || curve.coverage.closed)
+        continue;
+      for (bool front : { false, true }) {
+        const auto& node = front ? curve.nodes.front() : curve.nodes.back();
+        const bool singular = std::any_of(curve.events.begin(), curve.events.end(), [&](const CurveEvent& e) {
+          return e.kind == CurveEventKind::kLocusSingularity && std::fabs(e.arclength - node.arclength) <= 1e-12;
+        });
+        JunctionArm arm{};
+        arm.curve = i;
+        arm.front = front;
+        if (singular && FindJunctionArm(ctx, curve, &arm))
+          arms.push_back(arm);
+      }
+    }
+    bool joined = false;
+    for (size_t i = 0; i < arms.size() && !joined; ++i) {
+      const auto& a = arms[i];
+      for (size_t k = i + 1; k < arms.size(); ++k) {
+        const auto& b = arms[k];
+        const double alignment = a.tangent[0] * b.tangent[0] + a.tangent[1] * b.tangent[1];
+        if (Dist2D(a.q, b.q, ctx.manifold.axes[ctx.ax0], ctx.manifold.axes[ctx.ax1]) >
+                std::min(a.uncertainty, b.uncertainty) ||
+            std::fabs(alignment) <= std::fabs(a.other_tangent[0] * b.tangent[0] + a.other_tangent[1] * b.tangent[1]) ||
+            std::fabs(alignment) <= std::fabs(b.other_tangent[0] * a.tangent[0] + b.other_tangent[1] * a.tangent[1]) ||
+            a.side * b.side * alignment >= 0.0)
+          continue;
+        auto& ca = result->curves[a.curve];
+        auto& cb = result->curves[b.curve];
+        const auto& na = a.front ? ca.nodes.front() : ca.nodes.back();
+        const auto& nb = b.front ? cb.nodes.front() : cb.nodes.back();
+        const double qa_event[] = { na.param[ctx.ax0], na.param[ctx.ax1] };
+        const double qb_event[] = { nb.param[ctx.ax0], nb.param[ctx.ax1] };
+        const auto ea = Evaluate2DJet2(ctx, qa_event, nullptr, false);
+        const auto eb = Evaluate2DJet2(ctx, qb_event, nullptr, false);
+        const auto ej = Evaluate2DJet2(ctx, a.q, nullptr, false);
+        // Pair only an event-free gap. A coincident corridor or TIR corner needs
+        // its own resolved event nodes, not an invented homogeneous bridge edge.
+        bool event_free = ea.valid && eb.valid && ej.valid;
+        if (corridor) {
+          const bool open = EvaluateCorridorOpen(corridor, ej.pose, ctx.sun_dir, ctx.refractive_index);
+          event_free &= open == EvaluateCorridorOpen(corridor, ea.pose, ctx.sun_dir, ctx.refractive_index) &&
+                        open == EvaluateCorridorOpen(corridor, eb.pose, ctx.sun_dir, ctx.refractive_index);
+        }
+        for (int slot = 1; slot + 1 < ctx.slot_count; ++slot) {
+          event_free &= ea.internal_disc[slot] * ej.internal_disc[slot] > 0 &&
+                        eb.internal_disc[slot] * ej.internal_disc[slot] > 0;
+        }
+        arms[i].counterpart = true;
+        arms[k].counterpart = true;
+        if (!event_free)
+          continue;
+        ResolveEndSingularity(&ca, a.front);
+        ResolveEndSingularity(&cb, b.front);
+        result->coverage.unresolved_singularities -= 2;
+        if (a.curve == b.curve) {
+          ca.coverage.closed = true;
+          result->coverage.closed = true;
+          // Close with a regular endpoint, never a node with undefined grad(J).
+          auto node = ca.nodes.front();
+          const double qa[] = { ca.nodes.back().param[ctx.ax0], ca.nodes.back().param[ctx.ax1] };
+          const double qb[] = { node.param[ctx.ax0], node.param[ctx.ax1] };
+          node.arclength =
+              ca.nodes.back().arclength + Dist2D(qa, qb, ctx.manifold.axes[ctx.ax0], ctx.manifold.axes[ctx.ax1]);
+          ca.nodes.push_back(node);
+          auto seg = ca.segments.back();
+          seg.start_idx = static_cast<int>(ca.nodes.size()) - 2;
+          seg.end_idx = seg.start_idx + 1;
+          ca.segments.push_back(seg);
+        } else {
+          if (a.front)
+            ReverseCurve(&ca);
+          if (!b.front)
+            ReverseCurve(&cb);
+          const double qa[] = { ca.nodes.back().param[ctx.ax0], ca.nodes.back().param[ctx.ax1] };
+          const double qb[] = { cb.nodes.front().param[ctx.ax0], cb.nodes.front().param[ctx.ax1] };
+          const double offset =
+              ca.nodes.back().arclength + Dist2D(qa, qb, ctx.manifold.axes[ctx.ax0], ctx.manifold.axes[ctx.ax1]);
+          const int shift = static_cast<int>(ca.nodes.size());
+          auto gap = ca.segments.back();
+          gap.start_idx = shift - 1;
+          gap.end_idx = shift;
+          gap.corridor_open = gap.corridor_open && cb.segments.front().corridor_open;
+          if (gap.kind != cb.segments.front().kind)
+            gap.kind = CurveSegmentKind::kArc;
+          ca.segments.push_back(gap);
+          for (auto node : cb.nodes) {
+            node.arclength += offset;
+            ca.nodes.push_back(node);
+          }
+          for (auto seg : cb.segments) {
+            seg.start_idx += shift;
+            seg.end_idx += shift;
+            ca.segments.push_back(seg);
+          }
+          for (auto event : cb.events) {
+            event.arclength += offset;
+            ca.events.push_back(event);
+          }
+          ca.coverage.unresolved_singularities += cb.coverage.unresolved_singularities;
+          ca.coverage.budget_truncated |= cb.coverage.budget_truncated;
+          result->curves.erase(result->curves.begin() + static_cast<std::ptrdiff_t>(b.curve));
+        }
+        joined = true;
+        break;
+      }
+    }
+    if (!joined) {
+      for (const auto& arm : arms) {
+        if (arm.counterpart)
+          continue;
+        const bool tried = std::any_of(launched.begin(), launched.end(), [&](const JunctionArm& previous) {
+          const double dot = arm.tangent[0] * previous.tangent[0] + arm.tangent[1] * previous.tangent[1];
+          return Dist2D(arm.q, previous.q, ctx.manifold.axes[ctx.ax0], ctx.manifold.axes[ctx.ax1]) <=
+                     std::min(arm.uncertainty, previous.uncertainty) &&
+                 std::fabs(dot) > std::fabs(arm.other_tangent[0] * previous.tangent[0] +
+                                            arm.other_tangent[1] * previous.tangent[1]) &&
+                 arm.side * previous.side * dot > 0;
+        });
+        if (tried)
+          continue;
+        launched.push_back(arm);
+        const double sign = arm.side > 0 ? -1.0 : 1.0;
+        const double guess[] = { arm.q[0] + sign * ctx.params.initial_step * arm.tangent[0],
+                                 arm.q[1] + sign * ctx.params.initial_step * arm.tangent[1] };
+        const auto seed = ProjectOntoCaustic(ctx, guess, ctx.params.initial_step);
+        if (seed.outcome != ProjectOutcome::kConverged || seed.eval.grad_reg_norm < ctx.params.grad_tol)
+          continue;
+        const double displacement[] = { DeltaAxis(seed.q[0], arm.q[0], ctx.manifold.axes[ctx.ax0]),
+                                        DeltaAxis(seed.q[1], arm.q[1], ctx.manifold.axes[ctx.ax1]) };
+        if (sign * (displacement[0] * arm.tangent[0] + displacement[1] * arm.tangent[1]) <= 0)
+          continue;
+        double tangent[2];
+        TangentFromGrad(seed.eval.grad_j_reg, seed.eval.grad_reg_norm, 1, tangent);
+        // A predictor must remain on its chosen null-cone branch, not project
+        // onto the neighboring line when the crossing angle is small.
+        if (std::fabs(tangent[0] * arm.tangent[0] + tangent[1] * arm.tangent[1]) <=
+            std::fabs(tangent[0] * arm.other_tangent[0] + tangent[1] * arm.other_tangent[1]))
+          continue;
+        if (result->curves.size() >= static_cast<size_t>(ctx.params.max_curves)) {
+          result->coverage.budget_truncated = true;
+          continue;
+        }
+        const auto forward = TraceHalfBranch2D(ctx, seed.q, seed.eval, 1, true, corridor, stop);
+        HalfBranch2D backward;
+        if (!forward.closed && !forward.stop_requested) {
+          backward = TraceHalfBranch2D(ctx, seed.q, seed.eval, -1, false, corridor, stop);
+        }
+        auto curve = StitchCausticCurve(ctx, forward, backward, result->coverage.seed_grid_n);
+        result->stop_requested |= forward.stop_requested || backward.stop_requested;
+        result->coverage.closed |= curve.coverage.closed;
+        result->coverage.unresolved_singularities += curve.coverage.unresolved_singularities;
+        certify_stalls(&curve, StopsForHalves(forward, backward));
+        if (!curve.nodes.empty()) {
+          result->curves.push_back(std::move(curve));
+          joined = true;
+          break;
+        }
+      }
+    }
+    if (!joined)
+      break;
+  }
+  for (auto& curve : result->curves) {
+    result->coverage.budget_truncated |= curve.coverage.budget_truncated;
+    std::vector<double> uncertainty;
+    uncertainty.reserve(curve.nodes.size());
+    for (const auto& node : curve.nodes) {
+      const double q[] = { node.param[ctx.ax0], node.param[ctx.ax1] };
+      uncertainty.push_back(ComputeRegularizedPoseErr(Evaluate2DJet2(ctx, q, nullptr, false), ctx.params.grad_tol));
+    }
+    ReclassifyPointImageEdges(ctx, uncertainty, &curve);
+  }
 }
 
 void RefineCausticCurve(const Context2D& ctx, Corridor* corridor, const DiscoveryStop* stop, PoseCurve* curve,
