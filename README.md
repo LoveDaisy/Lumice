@@ -26,6 +26,10 @@ Inspired by [HaloPoint 2.0](https://www.ursa.fi/blogi/ice-crystal-halos/author/m
 
   <img src="doc/figs/44-degree parhelia.jpg" width="500">
 
+* **Ray-path analysis.** Discover which paths contribute to a scene or sky region, then
+  inspect their sky curves, crystal poses and optical contributions in linked views —
+  see [Raypath Analysis and Path Inspector](doc/user-manual/06-raypath-analysis.md).
+
 ## Quick start
 
 Build the CLI and run the bundled example. Most readers should be up in five minutes.
