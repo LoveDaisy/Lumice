@@ -214,7 +214,6 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     { "angular_dist_picker",        FieldTier::kSession,    false },
     { "current_file_path",          FieldTier::kSession,    false },
     { "save_texture",               FieldTier::kSession,    false },
-    { "modal_immediate_mode",       FieldTier::kSession,    false },
 };
 
 // Derived / runtime-produced fields: NOT governed by a tier. The reconciler and effect layer must

@@ -168,8 +168,8 @@ static int g_modal_entry_idx = -1;
 // document state — nothing here reaches the .lmc, the export JSON or user_defaults; "keep this
 // retune for good" is the preset library's retune channel, not this map. Cleared by
 // ClearAxisPresetMemory(): ResetModalState() (test teardown) and unconditionally by
-// ResetFrontendState() (every reason replaces or restores the pool the ids point into). Cancel /
-// OK / closing the modal keep it — Cancel undoes the document write, not the exploration.
+// ResetFrontendState() (every reason replaces or restores the pool the ids point into).
+// Closing the editor keeps the exploration memory.
 static std::unordered_map<int, AxisPresetMemorySlots> g_axis_preset_memory;
 
 // The open modal's own crystal id, for keying g_axis_preset_memory. -1 when the modal's positional
@@ -240,8 +240,7 @@ static AxisDist g_axis_buf[3];  // zenith, azimuth, roll
 // definition loads, and resets observation O. Physical pose follows the live triple. One
 // parameter cache still serves the whole modal: its writers are the sliders, the chip row's
 // loads, Reset All's definition reload, the modal-open refill, and the Unlink re-read.
-// g_crystal_buf's own axis_preset copy is dead while the modal is open (CrystalTabFieldsEqual
-// never compares it; the commit writes the buffer's value).
+// g_crystal_buf's axis_preset copy is unused while open; the commit writes the label buffer.
 static AxisPreset g_axis_label_buf = AxisPreset::kRandom;
 
 // The column-major Tab ring over the Crystal tab's two property tables (gui/table_focus_ring.hpp).
@@ -407,7 +406,7 @@ static FilterConfig g_filter_top;
 static FilterConfig g_filter_top_snapshot;
 
 // Whether the bound entry HAD a filter the last time the buffers were synced with the pool (see
-// the baseline note below). Used by ApplyBuffersToEntry so an untouched OK on a previously-empty
+// the baseline note below). Used by ApplyBuffersToEntry so an untouched editor on a previously-empty
 // filter does not silently materialize a default-constructed filter into entry.filter. Combined
 // with the "effectively-empty → nullopt" commit rule this also closes the "Remove Filter" button
 // path together with g_filter_remove_intent.
@@ -419,11 +418,9 @@ static bool g_filter_remove_intent = false;
 // Every edit buffer above has a `_snapshot` twin (g_filter_top_snapshot / g_summand_rows_snapshot
 // sit next to their buffers; Crystal / Axis here). A snapshot is NOT "the value at modal open" —
 // it is the value the buffer was last synced with the POOL at, and the pull that runs every frame
-// (PullBuffersFromPool) moves it forward. Three readers depend on that meaning:
+// (PullBuffersFromPool) moves it forward. Two readers depend on that meaning:
 //   - the per-frame three-way merge (PullField / PullSummandRows): `base`, against which both the
 //     buffer (`ours`) and the pool (`theirs`) are compared to decide whose change a field carries;
-//   - the tab labels' " *" mark and IsFilterDirty: "does the buffer differ from what the pool had
-//     when we last looked", which under Staged mode is exactly "is there uncommitted work";
 //   - ApplyBuffersToEntry's `buf_changed` gate, through IsFilterDirty.
 // The buffers used to be synced with the pool exactly once, at open, and written back every frame
 // under Immediate mode — so anything else that wrote the same pool slot while the modal was up
@@ -470,10 +467,6 @@ static PullAdoptedFlags g_pull_adopted;
 // ours, so there is no second "which frame is it" to keep in step.
 static int g_pull_generation = -1;
 
-// Crystal modal: trackball state saved on open, restored on Cancel
-static float g_saved_rotation[16];
-static float g_saved_zoom;
-
 // Crystal modal: mesh hash for edit buffer change detection
 static int g_modal_mesh_hash = 0;
 // Crystal modal: sample_seed the cached mesh was last built with. Paired with g_modal_mesh_hash to
@@ -485,10 +478,6 @@ static unsigned long long g_modal_mesh_seed_built = kPreviewFixedSampleSeed;
 // instead of carrying a stale value across sessions (see gui-state-governance: local static timers
 // must be epoch-keyed, not bare timestamps).
 static unsigned long long g_modal_preview_epoch = 0;
-
-// Flag: the OpenPopup call must happen exactly once per modal open,
-// on the frame following the EditRequest.
-static bool g_pending_open = false;
 
 // ============================================================
 // Wedge angle presets for edit modal
@@ -977,7 +966,7 @@ void SetRowsFromSop(const SumOfProducts& sop) {
 // dropped. A blank row carries no predicate and must NOT lower to a match-all clause (which would
 // make an OR filter a silent no-op, or under filter_out hide every ray — the black-render footgun);
 // this generalizes the "empty ≡ no filter" UX from a single blank row to interior / extra blank
-// rows in a multi-row SoP. Blank rows validate as kValid, so they never gate OK; stripping them
+// rows in a multi-row SoP. Blank rows validate as kValid, so they never block commit; stripping them
 // here is the single point that keeps a forgotten empty row from corrupting the committed filter.
 // The one definition of "what the buffer says", used by the commit AND by the dirty comparison —
 // a blank row the user added is not a change to the filter, so it must not read as one.
@@ -1000,22 +989,6 @@ FilterConfig TopFieldsOf(const FilterConfig& src) {
   out.sym_b = src.sym_b;
   out.sym_d = src.sym_d;
   return out;
-}
-
-// The Crystal tab's fields, compared WITHOUT the axis triple CrystalConfig also carries.
-// g_crystal_buf.zenith/azimuth/roll are copies from open time that no widget ever edits (the Axis
-// tab edits g_axis_buf), so CrystalConfig::operator== would report the Crystal tab dirty for an
-// axis change that reached the pool from elsewhere. The field list is the one the pull merges.
-bool CrystalTabFieldsEqual(const CrystalConfig& a, const CrystalConfig& b) {
-  if (a.name != b.name || a.type != b.type || a.upper_alpha != b.upper_alpha || a.lower_alpha != b.lower_alpha) {
-    return false;
-  }
-  for (int slot = 0; slot < LUMICE_SHAPE_SCALAR_COUNT; ++slot) {
-    if (ShapeScalarAt(a, slot) != ShapeScalarAt(b, slot)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 // Re-base every buffer's baseline on the pool as it is NOW (see the baseline note at the
@@ -1059,10 +1032,9 @@ void SyncBaselineFromPool(const GuiState& state) {
 //                                  to reload a widget that is mid-edit on this field.)
 //   theirs != base, ours != base → both moved; keep ours (the user's), and base still follows
 //                                  theirs so the next frame compares against the pool as it is.
-// One rule for both modes. Under Immediate the buffer is pushed every frame, so ours == base holds
-// for everything but a row the commit gate refused, and an outside write is always adopted; under
-// Staged the user's uncommitted fields are kept and the clean ones follow the document, which is
-// what " *" means. The push→pull round trip is the third branch too: a frame after ours reached
+// The buffer is pushed every frame except invalid filter drafts. External writes are adopted
+// once the buffer agrees with its baseline; an uncommittable draft remains the user's.
+// The push→pull round trip is the third branch too: a frame after ours reached
 // the pool, theirs == ours != base, and base catches up with nothing adopted.
 template <typename T>
 bool PullField(T& ours, T& base, const T& theirs) {
@@ -1186,7 +1158,7 @@ void PullBuffersFromPool(GuiState& state) {
         PullField(ShapeScalarAt(g_crystal_buf, slot), ShapeScalarAt(g_crystal_buf_snapshot, slot),
                   ShapeScalarAt(pool_crystal, slot));
   }
-  // The axis triple lives in g_axis_buf; g_crystal_buf's own copy is dead (CrystalTabFieldsEqual).
+  // The axis triple lives in g_axis_buf; g_crystal_buf's own copy is unused.
   // The label lives in g_axis_label_buf for the same reason. Neither enum/struct field carries an
   // in-flight text widget, so no pull-adopted flag is needed: the chips re-derive from the buffer
   // every frame.
@@ -1237,26 +1209,12 @@ void OpenEditModal(const EditRequest& req, GuiState& state) {
     return;
   }
 
-  // Adopt the saved editing-mode preference exactly at a real close→open boundary. The mode is a
-  // property of the SESSION, not of the open call: a card click that re-binds an already-open
-  // editor (Immediate mode routes cross-card requests through here; app_panels.cpp) must not
-  // re-read the preference, and neither may the preference a Save publishes reach an editor that
-  // is already open — Settings promises "editors opened afterwards". Pick completion reopens
-  // through this same path after StartLinkPickMode genuinely closed the modal: a real boundary,
-  // and it adopts like one. Document replacement is covered by construction: every reset reason
-  // closes the modal (CloseEditModalOnDocumentReset), so the next open re-adopts whatever the
-  // holder holds — and the holder is outside GuiState, so no reset can rewrite it.
-  if (g_active_modal != ActiveModal::kOpen) {
-    state.modal_immediate_mode = !GetEditEntryStagedModePreference();
-  }
-
   auto& entry = state.layers[ly].entries[en];
   g_modal_layer_idx = ly;
   g_modal_entry_idx = en;
 
   // Initialize all three buffers (regardless of req.target) so any tab the user
-  // switches to shows the entry's current values. Modal-level OK commits all
-  // three atomically; Cancel discards all.
+  // switches to shows the entry's current values.
   //
   // Reallocation note: do NOT call state.crystals.reserve() here. External
   // callers may hold const references into the pool (e.g. tests that bind
@@ -1309,13 +1267,9 @@ void OpenEditModal(const EditRequest& req, GuiState& state) {
   // entry itself, not from any pool slot; the baseline below pins the snapshot to the same values.
   g_entry_buf = { entry.proportion, entry.enabled };
   // The first baseline (Crystal/Axis/Filter + filter presence) — the buffers were just copied
-  // from the pool, so buffer == baseline == pool on this frame. Trackball save is initialized
-  // separately below — it is Open-time state, not a baseline.
+  // from the pool, so buffer == baseline == pool on this frame.
   SyncBaselineFromPool(state);
 
-  // Save trackball state for Cancel restoration
-  std::memcpy(g_saved_rotation, g_crystal_rotation, sizeof(g_saved_rotation));
-  g_saved_zoom = g_crystal_zoom;
   g_modal_mesh_hash = 0;    // Force mesh update on first frame
   g_modal_preview_epoch++;  // New preview session: reset the animation ticker (epoch-keyed)
 
@@ -1334,7 +1288,6 @@ void OpenEditModal(const EditRequest& req, GuiState& state) {
   }
 
   g_active_modal = ActiveModal::kOpen;
-  g_pending_open = true;
   g_pending_tab_select = true;
 }
 
@@ -1505,7 +1458,7 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
   Checkbox("Axes", &g_crystal_axes);
 
   // The state summary, from the edit buffers (what is being edited, not what the pool holds), so
-  // it follows every slider before OK. Wrapped to the pane, and always exactly
+  // it follows every slider in the current frame. Wrapped to the pane, and always exactly
   // PreviewSummaryReservedHeight() tall: a one-line summary is padded to two lines' worth, because
   // the caller has already budgeted that much and the Expanded header alignment depends on it.
   //
@@ -1639,7 +1592,7 @@ static void RenderCrystalModal(GuiState& /*state*/) {
   //
   // No dirty / commit plumbing is needed for it: g_crystal_buf is a whole CrystalConfig held by
   // value, and CrystalConfig::operator== already compares `name`, so the existing snapshot-diff
-  // picks the field up on both the staged and immediate paths.
+  // picks the field up on both the edit path.
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("Name");
   ImGui::SameLine();
@@ -1759,14 +1712,11 @@ static void RenderCrystalModal(GuiState& /*state*/) {
 
   // -- Reset All (Crystal tab) --
   // Resets shape parameters to defaults. Preserves type/name/axis (axis lives
-  // in a sibling tab; the OK/Cancel atomicity contract still applies — Reset
-  // All only mutates g_crystal_buf, OK commits, Cancel discards).
+  // in a sibling tab); the frame tail applies the edited shape.
   ImGui::Spacing();
   if (ImGui::Button("Reset All##modal_cr", ImVec2(UiPx(120.0f), 0.0f))) {
     ResetCrystalShapeParams(cr);
   }
-
-  // OK / Cancel handled at modal level (RenderEditModals).
 }
 
 
@@ -1881,8 +1831,7 @@ static void RenderAxisModal(GuiState& state) {
   ImGui::Separator();
 
   // Axis distribution controls (zenith: 0-180, azimuth: 0-360, roll: 0-360).
-  // Return values intentionally ignored: modal operates on edit buffer, dirty state
-  // is only committed on OK button press (not on each slider change).
+  // Return values are intentionally ignored: the frame tail applies the edit buffers.
   //
   // SetNextComboPopupTopMost() before each combo: see helper definition for
   // mechanism + maintainer rules. Cross-file contract assumption:
@@ -1955,8 +1904,6 @@ static void RenderAxisModal(GuiState& state) {
   if (custom_label) {
     ImGui::EndDisabled();
   }
-
-  // OK / Cancel handled at modal level (RenderEditModals).
 }
 
 
@@ -1967,7 +1914,7 @@ static void RenderAxisModal(GuiState& state) {
 // Forward declaration — CurrentValidationKind() is defined in the anonymous
 // namespace further down (next to ApplyBuffersToEntry). Single source of truth
 // for "what crystal kind should the raypath validator use"; both this Filter
-// sub-panel and the modal-level OK gate consume it.
+// sub-panel and the Duplicate draft gate consume it.
 namespace {
 LUMICE_CrystalKind CurrentValidationKind();
 }
@@ -2670,7 +2617,7 @@ static void RenderSummandRowList() {
     PopDestructiveStyle();
 
     // Per-row inline validation hint (first non-valid across the list is
-    // enough to gate OK; still show every offending row so the user can fix
+    // enough to block commit; still show every offending row so the user can fix
     // them in any order).
     if (!is_empty) {
       switch (v.state) {
@@ -2875,12 +2822,12 @@ static void RenderSummandRowList() {
 
     // task-gui-feedback-affordances Step 3 (AC4): show the post-Cartesian
     // expanded clause count against LUMICE_MAX_CONFIG_CLAUSES so the user
-    // learns early — before hitting OK / Run — that a ';'-heavy row will
+    // learns early — before pressing Run — that a ';'-heavy row will
     // trip the ABI cap. Delegates to SummarizeSopExpansion, which shares
     // ExpandSopToClauses with the commit path (file_io.hpp — single source).
     // The commit path (DoRun's BuildScene branch) remains the ABI
     // enforcement point; this preview is diagnostic-only (issue.md D "越界
-    // 有可见提示"; plan §2/§3 D "仅标红，不禁用 OK").
+    // The preview warns; the scene builder owns the ABI limit.
     FilterConfig probe;  // throwaway wrapper — SummarizeSopExpansion only reads .param
     probe.param = live_sop;
     const SopExpansionSummary sop_summary = SummarizeSopExpansion(probe);
@@ -2891,7 +2838,7 @@ static void RenderSummandRowList() {
       ImGui::PushStyleColor(ImGuiCol_Text, DestructiveTextColor());
       ImGui::TextUnformatted(clause_line);
       ImGui::SameLine();
-      ImGui::TextUnformatted("(exceeds limit — the previous config will be kept on OK)");
+      ImGui::TextUnformatted("(exceeds limit — Run will keep the previous config)");
       ImGui::PopStyleColor();
     } else {
       ImGui::TextDisabled("%s", clause_line);
@@ -2922,10 +2869,8 @@ static void RenderSharedFilterControls(const SymmetryAvailability& avail) {
 }
 
 // Remove Filter — arms g_filter_remove_intent so ApplyBuffersToEntry writes
-// `filter_id = nullopt` on OK regardless of row validation state, and resets
+// `filter_id = nullopt` at this frame's commit regardless of row validation state, and resets
 // the row buffers to a single blank row (matches the "empty ≡ no filter" UX).
-// Delayed-commit pattern (intent flag preserved across Cancel restore path) —
-// see imgui-modal-test.md.
 static void RenderRemoveFilterButton() {
   if (ImGui::Button("Remove Filter##filter", ImVec2(UiPx(120.0f), 0.0f))) {
     // Recycle row identities only together with their keyboard and presentation session.
@@ -2956,8 +2901,6 @@ static void RenderFilterModal() {
   ImGui::Spacing();
 
   RenderRemoveFilterButton();
-
-  // OK / Cancel handled at modal level (RenderEditModals).
 }
 
 
@@ -3108,32 +3051,19 @@ namespace {
 // Defined further down, in the same anonymous namespace as the modal edit buffers it applies.
 void CommitAllBuffersImmediate(GuiState& state);
 
-// The one question the Staged OK button's disabled state and Duplicate's reject path both ask:
+// Duplicate must reject a rebind that would discard a non-committable draft:
 // does the Filter tab hold a draft the commit refuses to write? A blank row validates kValid (the
 // "empty ≡ no filter" rule lives in the committer, not here); a half-typed or malformed row
 // blocks. `g_filter_remove_intent` short-circuits it: an explicit removal always commits.
 //
-// Single predicate, two consumers, so the OK button and the reject path can never disagree — that
-// is the same "must never disagree" pairing SummandRowBlocksCommit was extracted for, one level
-// up. Returns the 0-based index of the first blocking row with its verdict (the OK gate spells the
-// tooltip from it), or index -1 when every row commits. CurrentValidationKind is the forward
-// declaration near the top of the file; its definition sits with the filter commit body below.
-struct BlockingSummandRow {
-  int index = -1;
-  GuiValidationResult verdict;
-};
-BlockingSummandRow FirstBlockingSummandRow() {
+bool FilterDraftCommittable() {
   if (g_filter_remove_intent) {
-    return {};
+    return true;
   }
   const auto kind = CurrentValidationKind();
-  for (size_t i = 0; i < g_summand_rows.size(); ++i) {
-    const auto v = ValidateSummandText(g_summand_rows[i].text, kind);
-    if (SummandRowBlocksCommit(v.state)) {
-      return { static_cast<int>(i), v };
-    }
-  }
-  return {};
+  return std::none_of(g_summand_rows.begin(), g_summand_rows.end(), [kind](const SummandRowBuf& row) {
+    return SummandRowBlocksCommit(ValidateSummandText(row.text, kind).state);
+  });
 }
 }  // namespace
 
@@ -3141,13 +3071,8 @@ void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx) {
   if (g_active_modal == ActiveModal::kOpen) {
     // Commit whichever entry the modal is bound to — that is the one whose buffers are in flight.
     //
-    // Today it is always `entry_idx`: the modal is a blocking popup, so a click aimed at another
-    // card behind it never reaches that card, and the only caller that can run with a modal open is
-    // the modal's own "Link to..." button, which passes the entry the modal is bound to. The commit
-    // is written against g_modal_* rather than against `entry_idx` anyway, because THAT is where
-    // the in-flight buffers belong — reading the argument here would make this correct only for as
-    // long as the two cannot diverge, which is a property of the popup being blocking rather than
-    // of anything in this function.
+    // A card's Link button may name a different entry: commit the current binding before
+    // closing its editor, then arm the requested source independently.
     CommitAllBuffersImmediate(state);
     g_active_modal = ActiveModal::kNone;
   }
@@ -3156,8 +3081,8 @@ void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx) {
 
 bool ModalEditCommittable() {
   // No modal open: nothing in flight, nothing a rebind could lose. With one open, the answer is
-  // the OK button's own gate — see FirstBlockingSummandRow.
-  return g_active_modal != ActiveModal::kOpen || FirstBlockingSummandRow().index < 0;
+  // filter draft validation — see FilterDraftCommittable.
+  return g_active_modal != ActiveModal::kOpen || FilterDraftCommittable();
 }
 
 void CommitModalEditBuffers(GuiState& state) {
@@ -3213,8 +3138,6 @@ void CloseEditModalOnDocumentReset() {
   g_entry_buf = {};  // {} is the field default (100.0 / enabled) via the struct's member initializers
   g_entry_buf_snapshot = {};
   g_pull_adopted = {};
-  // A deferred open was for the modal that just closed.
-  g_pending_open = false;
   g_pending_tab_select = false;
   g_modal_mesh_hash = 0;
   g_modal_preview_epoch++;  // New preview session: reset the animation ticker (epoch-keyed)
@@ -3224,13 +3147,7 @@ void ResetModalState() {
   ResetSpectrumModalStateGlobals();  // clear the spectrum-editor statics too (Major: test isolation)
   CloseEditModalOnDocumentReset();
   g_active_tab = ActiveTab::kCrystal;
-  // No mode reset here, and none is needed: modal_immediate_mode is re-adopted from the saved
-  // preference at every open boundary (OpenEditModal), so a stale session value cannot leak into
-  // the next case's editor. The preference holder itself is the harness's to reset
-  // (ResetUserDefaultsChannels), not this production teardown's.
   g_next_summand_row_uid = 0;
-  std::memset(g_saved_rotation, 0, sizeof(g_saved_rotation));
-  g_saved_zoom = 1.0f;
   // The window's height, which a user's drag keeps for the process; in a single-process suite that
   // is a case handing its drag to the next one. Following the content again is enough to undo it:
   // the next request is made with ImGuiCond_Always, which (unlike FirstUseEver) is never used up.
@@ -3349,8 +3266,7 @@ namespace {
 
 // Validation kind based on the in-flight Crystal-tab buffer (not the entry),
 // because the user may switch crystal type before committing — the validator
-// should match what will actually be written on OK. Single source of truth
-// for the Filter sub-panel and the modal-level OK gate.
+// must match the shape the frame will commit. Used by row validation and Duplicate's draft gate.
 LUMICE_CrystalKind CurrentValidationKind() {
   return (g_crystal_buf.type == CrystalType::kPrism) ? LUMICE_CRYSTAL_PRISM : LUMICE_CRYSTAL_PYRAMID;
 }
@@ -3361,9 +3277,7 @@ LUMICE_CrystalKind CurrentValidationKind() {
 // rows either. Since SummandText::operator== only compares `.text`, the parsed
 // factors cache is intentionally excluded — text is the single canonical form.
 //
-// Used by both the tab-label dirty mark in RenderEditModals AND the
-// `buf_changed` gate inside ApplyBuffersToEntry (commit decision) so both
-// consumers share one definition.
+// Used by ApplyBuffersToEntry to decide whether the rows carry a committable edit.
 bool IsFilterDirty() {
   if (g_filter_top != g_filter_top_snapshot) {
     return true;
@@ -3371,8 +3285,7 @@ bool IsFilterDirty() {
   return BuildCommittableSop(g_summand_rows) != g_summand_rows_snapshot;
 }
 
-// Result of applying edit buffers back to the entry. Used by both commit paths
-// to decide which dirty-notification side effects to fire.
+// Result of applying edit buffers back to the entry, for GUI-cache invalidation.
 //
 // ID-pool model: "entry_changed" covers both pool-content mutation (writing the
 // edited buffer back to state.crystals[entry.crystal_id]) AND entry-ref id
@@ -3383,13 +3296,8 @@ struct ApplyBuffersResult {
   bool entry_changed;  // crystal/axis/filter content or entry ids changed
 };
 
-// Single source of truth for buffer→entry field assignment. Both
-// CommitAllBuffers (Staged OK) and CommitAllBuffersImmediate (Immediate
-// per-frame) delegate here. Post task-classic-params-migration (T2) both callers
-// only branch on `entry_changed` (as a local early-return gate for GUI-cache
-// invalidation) — the resim/hard-reset lane is derived centrally by
-// gui_state_reconcile.cpp from field diffs, so neither caller writes MarkDirty /
-// MarkStructHardDirty here anymore.
+// Buffer→entry assignment. The caller invalidates GUI caches only when entry_changed;
+// gui_state_reconcile.cpp derives the resimulation/reset lane from document field diffs.
 //
 // Adding a new edit-buffer field? Update this function, SyncBaselineFromPool AND
 // PullBuffersFromPool in the same change (the three drive the commit path, the baseline and the
@@ -3429,7 +3337,7 @@ ApplyBuffersResult ApplyBuffersToEntry(GuiState& state) {
 
   // The pool writes below go through PropagateFilterIdToLinked / WriteFilterToPool (edit_modals.hpp),
   // the two primitives this function used to hold as local lambdas — promoted so the analysis
-  // panel's "Exclude this raypath" binds a filter the same way the OK button does.
+  // panel's "Exclude this raypath" binds a filter the same way the editor does.
 
   // H5 sum-of-products commit. Three exit paths:
   //   1. Explicit Remove Filter (intent flag): drop filter_id unconditionally,
@@ -3454,16 +3362,7 @@ ApplyBuffersResult ApplyBuffersToEntry(GuiState& state) {
       entry.filter_id = std::nullopt;
       PropagateFilterIdToLinked(state, entry.crystal_id, old_filter_id, entry.filter_id);
     } else if (g_filter_present_baseline || buf_changed) {
-      const auto kind = CurrentValidationKind();
-      bool all_valid = true;
-      for (const auto& row : g_summand_rows) {
-        const auto v = ValidateSummandText(row.text, kind);
-        if (SummandRowBlocksCommit(v.state)) {
-          all_valid = false;
-          break;
-        }
-      }
-      if (all_valid) {
+      if (FilterDraftCommittable()) {
         FilterConfig out;
         out.name = g_filter_top.name;
         out.action = g_filter_top.action;
@@ -3487,24 +3386,6 @@ ApplyBuffersResult ApplyBuffersToEntry(GuiState& state) {
   return { true, entry_changed };
 }
 
-// Staged OK path and Immediate per-frame path share the same commit body: apply
-// the buffer to the pool, then invalidate GUI-side caches (thumbnail + crystal
-// mesh hash). The resim/hard-reset lane is derived centrally by
-// gui_state_reconcile.cpp — pool content diffs promote to soft, filter pool /
-// presence changes promote to hard. That covers what the pre-T2 code did via
-// unconditional MarkDirty+MarkStructHardDirty (staged) and the local
-// filter_changed-gated MarkStructHardDirty (immediate); those two paths now share a
-// single source of truth, closing S6.
-void CommitAllBuffers(GuiState& state) {
-  const auto r = ApplyBuffersToEntry(state);
-  if (!r.valid || !r.entry_changed) {
-    return;
-  }
-  // Invalidate by crystal_id: all entries sharing this crystal get a fresh thumbnail.
-  g_thumbnail_cache.Invalidate(state.layers[g_modal_layer_idx].entries[g_modal_entry_idx].crystal_id);
-  g_crystal_mesh_hash = -1;
-}
-
 void CommitAllBuffersImmediate(GuiState& state) {
   const auto r = ApplyBuffersToEntry(state);
   if (!r.valid || !r.entry_changed) {
@@ -3514,38 +3395,12 @@ void CommitAllBuffersImmediate(GuiState& state) {
   g_crystal_mesh_hash = -1;
 }
 
-// Centralized cleanup for every path that causes BeginPopup* to return false
-// on the frame after a close was requested. Two branches:
-//   1. Immediate normal close (bottom Close / Esc / click-outside): changes
-//      are already committed every frame, so just clear g_active_modal.
-//      Trackball edits are user-intentional in Immediate mode — don't revert.
-//   2. Staged close (Cancel button / title-bar × / Esc): revert trackball to
-//      the Open-time snapshot and clear g_active_modal. This branch also
-//      covers the deleted-entry race (the in-body guard calls
-//      CloseCurrentPopup when indices go out of range); the trackball restore
-//      is idempotent and harmless when the entry is already gone.
-void HandlePopupClosed(GuiState& state) {
-  if (state.modal_immediate_mode) {
-    g_active_modal = ActiveModal::kNone;
-    // Terminal close: the keyboard session ends with it.
-    ClearSummandKeyboardSession();
-    return;
-  }
-  std::memcpy(g_crystal_rotation, g_saved_rotation, sizeof(g_crystal_rotation));
-  g_crystal_zoom = g_saved_zoom;
-  g_crystal_mesh_hash = -1;
-  g_active_modal = ActiveModal::kNone;
-  ClearSummandKeyboardSession();
-}
-
 // Renders the TabBar and the three tab bodies. Drawn only by the Compact layout (the Expanded
 // layout has no tab bar and calls the three content functions directly); layout-dependent geometry
 // is handled by the caller's BeginChild sizing.
 void RenderModalTabBar(GuiState& state, const char* crystal_label, const char* axis_label, const char* filter_label,
                        ImGuiTabItemFlags crystal_flags, ImGuiTabItemFlags axis_flags, ImGuiTabItemFlags filter_flags) {
-  // Note: the layout selector lives on the bottom button row (a view preference
-  // beside the mode badge in Staged; gui-polish-v15 round 2 UX feedback). See
-  // RenderEditModals below.
+  // The layout selector is a view preference on the bottom button row.
   //
   // task-fix-modal-edit-state-leak — per-entry ID scope for all tab *content*.
   // The "Edit Entry" window is a single persistent ImGui window reused for every
@@ -3621,15 +3476,9 @@ void RenderModalTabBar(GuiState& state, const char* crystal_label, const char* a
 // that actually grows, up to kMaxSummandRows) gets the rest of the column.
 constexpr float kModalAxisSectionRows = 12.0f;
 
-// Dirty-mark equivalent of RenderModalTabBar's " *"-suffixed tab labels: with no tab bar here to
-// carry the mark, it moves into the section header's own label. The header is the app's standard
-// one (ImGui::SeparatorText, as the right panel's groups and the Summary page use) — not a tab
-// look-alike: the three sections are all on screen at once, and a tab would promise a switch that
-// clicking it never makes.
-static void RenderModalSectionHeader(const char* title, bool dirty, bool show_dirty) {
-  const bool marked = show_dirty && dirty;
-  const std::string marked_label = marked ? std::string(title) + " *" : std::string();
-  ImGui::SeparatorText(marked ? marked_label.c_str() : title);
+// Section headers for the Expanded layout, also recorded for the layout smoke tests.
+static void RenderModalSectionHeader(const char* title) {
+  ImGui::SeparatorText(title);
   for (size_t i = 0; i < kModalSectionTitles.size(); ++i) {
     if (std::strcmp(kModalSectionTitles[i], title) == 0) {
       g_modal_section_header_y[i] = ImGui::GetItemRectMin().y;
@@ -3681,8 +3530,7 @@ static float EditModalFlexPaneHeight(float budget, float floor_h, float max_h) {
 
 // Expanded layout: preview+Crystal in a left column; Axis (short, fixed) stacked over Filter (gets
 // the remaining height) in a right column. No tab bar.
-static void RenderModalTwoColumn(GuiState& state, bool crystal_dirty, bool axis_dirty, bool filter_dirty,
-                                 bool show_dirty, float max_h) {
+static void RenderModalTwoColumn(GuiState& state, float max_h) {
   const int entry_layer = g_modal_layer_idx;
   const int entry_index = g_modal_entry_idx;
   assert(g_pull_generation == ImGui::GetFrameCount() &&
@@ -3716,7 +3564,7 @@ static void RenderModalTwoColumn(GuiState& state, bool crystal_dirty, bool axis_
   // to layout coordinates; the live style spacing and font metrics are already scaled.
   ImGui::BeginChild("##modal_expanded_left", ImVec2(UiPx(kModalColumnWidthCrystal), column_h), ImGuiChildFlags_None);
   RenderCrystalPreviewPane(state, preview_px);
-  RenderModalSectionHeader("Crystal", crystal_dirty, show_dirty);
+  RenderModalSectionHeader("Crystal");
   ImGui::PushID(entry_layer);
   ImGui::PushID(entry_index);
   RenderCrystalModal(state);
@@ -3728,7 +3576,7 @@ static void RenderModalTwoColumn(GuiState& state, bool crystal_dirty, bool axis_
 
   ImGui::BeginChild("##modal_expanded_right", ImVec2(UiPx(kModalColumnWidthAxisOrFilter), column_h),
                     ImGuiChildFlags_None);
-  RenderModalSectionHeader("Axis", axis_dirty, show_dirty);
+  RenderModalSectionHeader("Axis");
   ImGui::BeginChild("##modal_expanded_axis", ImVec2(-FLT_MIN, axis_h), ImGuiChildFlags_None);
   ImGui::PushID(entry_layer);
   ImGui::PushID(entry_index);
@@ -3736,7 +3584,7 @@ static void RenderModalTwoColumn(GuiState& state, bool crystal_dirty, bool axis_
   ImGui::PopID();
   ImGui::PopID();
   ImGui::EndChild();
-  RenderModalSectionHeader("Filter", filter_dirty, show_dirty);
+  RenderModalSectionHeader("Filter");
   const float filter_h = std::max(0.0f, column_h - above_filter_h - style.ItemSpacing.y - header_h);
   ImGui::BeginChild("##modal_expanded_filter", ImVec2(-FLT_MIN, filter_h), ImGuiChildFlags_None);
   // The crossing's Tab ownership, Expanded's half of the pair: inside the rows' own nav window
@@ -3757,16 +3605,6 @@ static void RenderModalTwoColumn(GuiState& state, bool crystal_dirty, bool axis_
 }  // namespace
 
 void RenderEditModals(GuiState& state, GLFWwindow* window) {
-  // Deferred OpenPopup: only Staged mode uses the popup stack. Immediate mode
-  // drives visibility directly via g_active_modal → title_x_open (see below),
-  // so it neither opens nor consults the popup stack.
-  if (g_pending_open && g_active_modal == ActiveModal::kOpen) {
-    if (!state.modal_immediate_mode) {
-      ImGui::OpenPopup("Edit Entry");
-    }
-    g_pending_open = false;
-  }
-
   // Index validity guard: if the target entry was deleted while modal is open, close it.
   if (g_active_modal == ActiveModal::kOpen) {
     bool valid = g_modal_layer_idx >= 0 && g_modal_layer_idx < static_cast<int>(state.layers.size()) &&
@@ -3777,8 +3615,13 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
     }
   }
 
+  if (g_active_modal != ActiveModal::kOpen) {
+    ClearSummandKeyboardSession();
+    return;
+  }
+
   // Pull: pool → buffers, before anything is drawn and before the Immediate push below. Every
-  // frame the modal is open, whichever mode and whichever tab — see PullBuffersFromPool.
+  // frame the editor is open, whichever tab — see PullBuffersFromPool.
   if (g_active_modal == ActiveModal::kOpen) {
     PullBuffersFromPool(state);
   }
@@ -3827,108 +3670,20 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
   if (requested_h >= 0.0f) {
     ImGui::SetNextWindowSize(ImVec2(min_w, requested_h), ImGuiCond_Always);
   }
-  // Mode dispatch: Staged → BeginPopupModal (blocks background, exposes title-bar ×
-  // via p_open). Immediate → ImGui::Begin (regular window — external clicks pass
-  // through, hover/focus work on background UI, window stays visible until an
-  // explicit close via the bottom Close button or the title-bar ×).
-  //
-  // title_x_open initialization is load-bearing for Immediate: Begin uses it as
-  // p_open, so code-driven close paths (Close button, title-bar ×)
-  // set g_active_modal = kNone → next frame title_x_open = false → Begin returns
-  // false → cleanup via HandlePopupClosed's !window_open branch. If this were
-  // kept as `true` unconditionally, code-driven close in Immediate would fail
-  // silently (window re-renders every frame with no assertion). Staged branch
-  // is neutral: BeginPopupModal's visibility is governed by the popup stack,
-  // p_open only controls whether the title-bar × renders.
-  // Dual semantics:
-  //   Immediate: doubles as Begin's p_open — drives window visibility. Initial
-  //              value (g_active_modal==kOpen) → true while modal is open,
-  //              → false the frame after any code-driven close (Close button /
-  //              title ×), cleanly triggering !window_open cleanup.
-  //   Staged:    governs only whether the title-bar × glyph renders;
-  //              BeginPopupModal's visibility is determined by the popup stack.
-  bool title_x_open = (g_active_modal == ActiveModal::kOpen);
-  bool window_open = false;
-  // Pin the dispatch mode for this frame: End/EndPopup must pair with the container we actually
-  // opened here, whatever the field reads later in the frame.
-  const bool dispatched_immediate = state.modal_immediate_mode;
-  // H0 outer guard: the Immediate path uses ImGui::Begin, which — unlike
-  // BeginPopupModal — keeps a registered ImGuiWindow in g.Windows and
-  // continues rendering a tomb-stone title bar even when *p_open==false,
-  // until the window is fully garbage-collected across frames. The standard
-  // ImGui pattern for closing a window is to skip the entire Begin/End block
-  // at the call site. Guard only the Immediate branch; Staged
-  // BeginPopupModal on an empty popup stack already returns false without
-  // leaving a stray title bar. Once this guard is in effect, the inner
-  // race-case exit (dispatched_immediate && g_active_modal != kOpen →
-  // End+return) is unreachable; it is retained as an idempotent safety net
-  // for deleted-entry paths and will become reachable again only if this
-  // guard is ever relaxed.
-  if (dispatched_immediate && !title_x_open) {
-    return;
-  }
-  if (dispatched_immediate) {
-    // Keep the window always-on-top when dragged out to an independent OS
-    // viewport. Without this, losing focus to the main GLFW window would
-    // let the host window cover the detached modal. ViewportFlagsOverrideSet
-    // applies only when the window actually becomes its own viewport; it is
-    // a no-op while docked to the main viewport.
-    ImGuiWindowClass window_class;
-    window_class.ViewportFlagsOverrideSet = ImGuiViewportFlags_TopMost;
-    ImGui::SetNextWindowClass(&window_class);
-    // Center the modal on the main viewport ONLY on the very first creation
-    // of this window within the process. After that, ImGui's in-memory
-    // window settings remember the user's dragged position across close/
-    // reopen cycles. ImGuiCond_Appearing would re-center every time the
-    // window re-appears, which is not what we want.
-    const ImGuiViewport* main_vp = ImGui::GetMainViewport();
-    ImVec2 center(main_vp->Pos.x + main_vp->Size.x * 0.5f, main_vp->Pos.y + main_vp->Size.y * 0.5f);
-    ImGui::SetNextWindowPos(center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    // NoDocking: with ImGuiConfigFlags_ViewportsEnable, this flag prevents docking into
-    // the main window while still allowing the window to live in its own OS viewport when
-    // dragged outside. Without NoDocking, users could accidentally dock the editor into a
-    // main-window split which is not the intended layout.
-    window_open = ImGui::Begin("Edit Entry", &title_x_open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse);
-  } else {
-    window_open = ImGui::BeginPopupModal("Edit Entry", &title_x_open, ImGuiWindowFlags_None);
-  }
-  if (!window_open) {
-    // ImGui contract: Begin always pairs with End regardless of return value.
-    // BeginPopupModal when it returns false must NOT be paired with EndPopup.
-    if (dispatched_immediate) {
-      ImGui::End();
-    }
-    // Either the container was never opened, or it was closed on the previous
-    // frame. If the latter, run centralized cleanup so trackball restore /
-    // g_active_modal reset converge through HandlePopupClosed.
-    if (g_active_modal == ActiveModal::kOpen) {
-      HandlePopupClosed(state);
-    }
-    return;
-  }
-  // Title-bar × close:
-  //   Staged: CloseCurrentPopup → next-frame !window_open → HandlePopupClosed's
-  //           Staged-cancel branch (trackball restore + g_active_modal reset).
-  //           Cancel button / × / Esc share this single path.
-  //   Immediate: no popup-stack entry to close — directly reset g_active_modal.
-  //           Next frame Begin returns false → !window_open cleanup branch.
-  if (!title_x_open) {
-    if (dispatched_immediate) {
-      g_active_modal = ActiveModal::kNone;
-    } else {
-      ImGui::CloseCurrentPopup();
-    }
-  }
-  // Race case: the entry was deleted (index guard above set kNone) or user
-  // just clicked the title-bar × in Immediate mode. Close the container body
-  // for this frame; next frame's !window_open path runs HandlePopupClosed.
-  if (g_active_modal != ActiveModal::kOpen) {
-    if (dispatched_immediate) {
-      ImGui::End();
-    } else {
-      ImGui::CloseCurrentPopup();
-      ImGui::EndPopup();
-    }
+  // A regular non-modal window: edits apply every frame and background input stays live.
+  bool title_x_open = true;
+  ImGuiWindowClass window_class;
+  window_class.ViewportFlagsOverrideSet = ImGuiViewportFlags_TopMost;
+  ImGui::SetNextWindowClass(&window_class);
+  const ImGuiViewport* main_vp = ImGui::GetMainViewport();
+  ImVec2 center(main_vp->Pos.x + main_vp->Size.x * 0.5f, main_vp->Pos.y + main_vp->Size.y * 0.5f);
+  ImGui::SetNextWindowPos(center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+  const bool window_open =
+      ImGui::Begin("Edit Entry", &title_x_open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse);
+  if (!window_open || !title_x_open) {
+    g_active_modal = ActiveModal::kNone;
+    ClearSummandKeyboardSession();
+    ImGui::End();
     return;
   }
 
@@ -3965,9 +3720,6 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
       // "Link to..." — commit current buffer, arm pick-mode, close modal.
       if (ImGui::SmallButton("Link to...##share")) {
         StartLinkPickMode(state, ly, en);
-        if (!state.modal_immediate_mode) {
-          ImGui::CloseCurrentPopup();
-        }
       }
       if (shared_with > 0) {
         ImGui::SameLine();
@@ -4001,8 +3753,7 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
   // the bar is drawn OUTSIDE the two column children, never inside ##modal_expanded_left (which
   // would break the preview_px derivation). Data plane is the g_entry_buf pair: pulled every
   // frame (the card's slider and toggle are the outside writers), pushed by the commit path like
-  // every other buffer. Staged shows no dirty mark here — the OK/Cancel row below IS the commit
-  // semantics; a second indicator would be a second place to disagree.
+  // every other buffer.
   {
     // "###": the visible glyph flips with the state — with "##" the id would hash the whole label
     // and the button would become a different widget the instant it is clicked (card slot 0's
@@ -4037,8 +3788,7 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
     }
     // Greyed while excluded — the number is inert, and the tooltip says the value is kept
     // (BeginDisabled only blocks interaction; the buffer keeps its value, card Weight row's
-    // convention). The grey predicate reads the BUFFER, not the entry: an uncommitted Staged
-    // toggle must grey the row immediately.
+    // convention). Read the buffer so the toggle greys the row in the same frame.
     ImGui::BeginDisabled(!g_entry_buf.enabled);
     SliderWithInput("Weight##modal_entry", &g_entry_buf.proportion, 0.0f, 100.0f, "%.1f", SliderScale::kLinear,
                     LabelPlacement::kLeading);
@@ -4049,27 +3799,9 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
     ImGui::Separator();
   }
 
-  // Per-tab dirty detection. The label picks up a trailing " *" when the
-  // in-flight buffer differs from the baseline (the pool as of the last sync). All
-  // labels share a fixed `###` suffix — with three hashes ImGui derives the
-  // internal ID purely from the `###suffix` portion, so the display string
-  // can vary ("Crystal" vs "Crystal *") without changing the tab's hash
-  // (otherwise the tab would lose its SelectedTabId the moment dirty flips,
-  // falling back to the first tab and hiding the user's work-in-progress).
-  // filter_dirty: delegate to IsFilterDirty() so the tab-label "*" and the
-  // commit-time `buf_changed` predicate share a single source of truth. Row
-  // text edits go directly through InputText → row.text (no separate char
-  // buffer to mirror any more under H5), so no pre-sync is needed here.
-  const bool crystal_dirty = !CrystalTabFieldsEqual(g_crystal_buf, g_crystal_buf_snapshot);
-  const bool axis_dirty = g_axis_buf[0] != g_axis_buf_snapshot[0] || g_axis_buf[1] != g_axis_buf_snapshot[1] ||
-                          g_axis_buf[2] != g_axis_buf_snapshot[2] || g_axis_label_buf != g_axis_label_buf_snapshot;
-  const bool filter_dirty = IsFilterDirty();
-  // Immediate mode: changes apply every frame, so "dirty" is not a meaningful
-  // state — suppress the * mark on all tabs regardless of buffer vs snapshot.
-  const bool show_dirty = !state.modal_immediate_mode;
-  const char* crystal_label = (show_dirty && crystal_dirty) ? "Crystal *###crystal_tab" : "Crystal###crystal_tab";
-  const char* axis_label = (show_dirty && axis_dirty) ? "Axis *###axis_tab" : "Axis###axis_tab";
-  const char* filter_label = (show_dirty && filter_dirty) ? "Filter *###filter_tab" : "Filter###filter_tab";
+  const char* crystal_label = "Crystal###crystal_tab";
+  const char* axis_label = "Axis###axis_tab";
+  const char* filter_label = "Filter###filter_tab";
 
   // Layout dispatch. Compact: preview on top (full width), tab bar below (full width, scrollable).
   // Expanded: two columns, no tab bar (RenderModalTwoColumn).
@@ -4106,78 +3838,19 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
     RenderModalTabBar(state, crystal_label, axis_label, filter_label, crystal_flags, axis_flags, filter_flags);
     ImGui::EndChild();
   } else {
-    RenderModalTwoColumn(state, crystal_dirty, axis_dirty, filter_dirty, show_dirty, max_h);
+    RenderModalTwoColumn(state, max_h);
   }
 
-  // Immediate mode: push buffer→entry every frame (diff-gated inside
-  // CommitAllBuffersImmediate; no-op when nothing changed). Esc / click-outside
-  // close are default BeginPopup behaviors — no explicit handling needed.
-  if (state.modal_immediate_mode) {
-    CommitAllBuffersImmediate(state);
-  }
-
+  // Push valid edits every frame; invalid filter drafts remain in the text buffers.
+  CommitAllBuffersImmediate(state);
   ImGui::Separator();
-  // Bottom row: mode-specific buttons + the view-preference group (layout
-  // selector, and in Staged the read-only mode badge) anchored to the right edge.
-  if (state.modal_immediate_mode) {
-    // Immediate: single Close (no Cancel semantics — changes are already applied).
-    // No CloseCurrentPopup: we are inside ImGui::Begin (regular window), the
-    // popup stack has no "Edit Entry" entry. Setting g_active_modal=kNone
-    // drives the next-frame cleanup via title_x_open=false → Begin returns
-    // false → !window_open branch.
-    if (ImGui::Button("Close##edit_modal", ImVec2(UiPx(80.0f), 0.0f))) {
-      g_active_modal = ActiveModal::kNone;
-    }
-  } else {
-    // Staged: OK / Cancel.
-    // OK gate: empty raypath is treated as "no filter" (ApplyBuffersToEntry
-    // writes nullopt), so validation only applies when the user actually
-    // typed something. This subsumes the previous "Remove intent" gating
-    // branch without a dedicated flag.
-    bool ok_disabled = false;
-    // ok_tooltip_storage owns the row-index-templated string; ok_tooltip points
-    // into it (or into a static literal). SetTooltip("%s", ok_tooltip) is only
-    // called after `.c_str()` is valid for the duration of the frame — the
-    // storage outlives the IsItemHovered check below.
-    std::string ok_tooltip_storage;
-    const char* ok_tooltip = nullptr;
-    // The gate reads the shared predicate (FirstBlockingSummandRow) rather than its own copy of
-    // the walk, so the button and Duplicate's reject path answer from one source.
-    const auto blocked = FirstBlockingSummandRow();
-    if (blocked.index >= 0) {
-      ok_disabled = true;
-      ok_tooltip_storage = SummandRowOkTooltip(static_cast<size_t>(blocked.index), blocked.verdict);
-      ok_tooltip = ok_tooltip_storage.c_str();
-    }
-
-    ImGui::BeginDisabled(ok_disabled);
-    // Use the wider of the two labels for both buttons so the OK/Cancel pair
-    // stays visually balanced regardless of glyph-width differences.
-    const char* kOkLabel = ICON_FA_CHECK " OK##edit_modal";
-    const char* kCancelLabel = ICON_FA_XMARK " Cancel##edit_modal";
-    float ok_cancel_width =
-        std::max(ImGui::CalcTextSize(kOkLabel, nullptr, true).x, ImGui::CalcTextSize(kCancelLabel, nullptr, true).x) +
-        ImGui::GetStyle().FramePadding.x * 2.0f;
-    if (ImGui::Button(kOkLabel, ImVec2(ok_cancel_width, 0))) {
-      CommitAllBuffers(state);
-      g_active_modal = ActiveModal::kNone;
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndDisabled();
-    if (ok_disabled && ok_tooltip != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      SetWrappedTooltip("%s", ok_tooltip);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(kCancelLabel, ImVec2(ok_cancel_width, 0))) {
-      // Cleanup (trackball restore, g_active_modal reset) is delegated to
-      // HandlePopupClosed on the next frame via the !window_open path, so
-      // Cancel / title-bar × / Esc all share a single code path.
-      ImGui::CloseCurrentPopup();
-    }
+  if (ImGui::Button("Close##edit_modal", ImVec2(UiPx(80.0f), 0.0f))) {
+    g_active_modal = ActiveModal::kNone;
+    ClearSummandKeyboardSession();
   }
 
-  // View-preference toggles (layout selector + Immediate), right-aligned on the button row.
-  // Neither marks the file dirty, both affect UI presentation only.
+  // The layout selector is a view preference, right-aligned on the button row.
+  // It never marks the file dirty.
   //
   // Right-aligned by moving the cursor to (content right edge - group width), NOT by reserving the
   // gap with a Dummy first. The Dummy spelling has a feedback loop in it that this one does not:
@@ -4188,9 +3861,6 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
   // cursor instead makes the row end exactly at the content edge whatever the window width is, so
   // the window neither grows nor shrinks and the layout's own floor stays its actual width.
   //
-  // The two widths below are exact rather than estimated: the combo is given its width explicitly,
-  // and the Staged badge's is its own measured text. Both follow font, DPI and style
-  // automatically, which a hand-tuned constant cannot.
   ImGui::SameLine();
   // Two-shape layout selector. Compact keeps most of the halo preview visible at the cost of one
   // tab click per section; Expanded shows Crystal, Axis and Filter at once and leaves almost no
@@ -4207,19 +3877,7 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
     layout_combo_w = std::max(layout_combo_w, ImGui::CalcTextSize(name).x);
   }
   layout_combo_w += ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-  // The in-window mode checkbox retired with the Settings move (AC1: one entry, in Settings): the
-  // mode a session runs in is adopted at its open boundary and shown read-only. Immediate keeps
-  // no badge at all — the absence IS the default's presentation, and a permanent "Immediate"
-  // label would spend width on a state the user has no reason to inspect. Staged is the
-  // deprecated minority mode, and its window says so where the checkbox used to sit (AC4: the
-  // window must state its mode) — visible text, not a tooltip-only fact, because the deprecation
-  // is a statement about the feature's future that a user who never hovers must still see.
-  static constexpr const char* kStagedBadge = "Staged (deprecated)";
-  const float staged_badge_w = ImGui::CalcTextSize(kStagedBadge).x;
-  const float mode_badge_w = dispatched_immediate ? 0.0f : staged_badge_w;
-  const float view_toggle_group_x =
-      ImGui::GetContentRegionMax().x -
-      (layout_combo_w + (mode_badge_w > 0.0f ? style.ItemSpacing.x + mode_badge_w : 0.0f));
+  const float view_toggle_group_x = ImGui::GetContentRegionMax().x - layout_combo_w;
   if (view_toggle_group_x > ImGui::GetCursorPosX()) {
     ImGui::SetCursorPosX(view_toggle_group_x);
   }
@@ -4240,27 +3898,11 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
   // The layouts' semantics ride one associated info icon (both entries' text); the combo's own
   // hover and the popup items' hover stay quiet per the two-tier rule.
   InfoIcon("modal_layout_help", "%s\n%s", kModalLayoutTooltips[0], kModalLayoutTooltips[1]);
-  if (mode_badge_w > 0.0f) {
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", kStagedBadge);
-    if (ImGui::IsItemHovered()) {
-      SetWrappedTooltip(
-          "This editor is in Staged mode: OK commits all sections, Cancel / Esc / the title-bar "
-          "close discard uncommitted changes. Staged is deprecated and is planned for removal in "
-          "5.0.0 — switch back in Settings, Application preferences (takes effect for editors "
-          "opened after you save).");
-    }
-  }
-
   // Next frame's height request, and what of it the flexible pane cannot take away.
   EndHeightFollow(g_edit_modal_height);
   g_edit_modal_fixed_part_h = MeasureCurrentWindowContentHeight() - g_edit_modal_flex_pane_h;
 
-  if (dispatched_immediate) {
-    ImGui::End();
-  } else {
-    ImGui::EndPopup();
-  }
+  ImGui::End();
 }
 
 // ========== Custom Spectrum Modal ==========

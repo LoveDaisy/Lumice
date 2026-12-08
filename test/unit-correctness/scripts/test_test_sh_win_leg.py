@@ -31,6 +31,7 @@ def tree(tmp_path):
     _write(tmp_path, "scripts/test.sh", SCRIPT.read_text())
     _write(tmp_path, "build/cmake_build/static/CMakeCache.txt", "CMAKE_BUILD_TYPE:STRING=Release\n")
     _write(tmp_path, "pyproject.toml", 'addopts = ["-m", "not slow"]\n')
+    _write(tmp_path, "build/Release/static/bin/gui_unit_test", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/cmake", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/ctest", "#!/bin/sh\nexit 0\n")
     _write(tmp_path, "bin/pytest", "#!/bin/sh\nexit 0\n")

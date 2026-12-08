@@ -218,12 +218,8 @@ void ResetTestState() {
   // Compact is the layout that has a tab bar, which is what the bulk of the edit_modal cases
   // address their clicks through (OpenCardEditor and friends reach for ###crystal_tab /
   // ###filter_tab); the Expanded layout has no tab bar at all, so a case that wants it says so
-  // explicitly. The mode is the SAVED PREFERENCE, not the session field: every open adopts it at
-  // the close→open boundary (OpenEditModal), so pinning the holder to factory (Immediate) is what
-  // gives a case the default user path; a case that wants Staged for its editor says so through
-  // the same holder (SetEditEntryStagedModePreference).
+  // explicitly. Editing is always Immediate; only layout is a session preference.
   gui::g_state.modal_layout_compact = true;
-  gui::SetEditEntryStagedModePreference(false);
   gui::g_preview_vp.active = false;
   gui::g_preview_vp.curve_labels.clear();
   gui::ResetWindowResizeEvents();
@@ -391,12 +387,8 @@ ScopedPopups::~ScopedPopups() {
   // editor has no statics of its own: it is opened straight from its button and needs only the
   // stack pop below.
   gui::ResetModalState();
-  // The two view preferences a case may have flipped to reach a layout or a mode, pinned back to
-  // the values ResetTestState() hands every case. Listed so this object is a complete statement of
-  // what it borrowed, not a list of what ResetTestState() happens to miss today. The mode goes
-  // through the preference holder (what the next open adopts), not the session field.
+  // Restore the layout preference a case may have changed, including on an early failure.
   gui::g_state.modal_layout_compact = true;
-  gui::SetEditEntryStagedModePreference(false);
   // ImGui's own stack is the part nothing else reaches. Level 0 rather than a search for our entry:
   // by the time a case is leaving, every popup on the stack was opened by it (a sync-group popup
   // nested inside the modal is the common second one), and restore_focus=false keeps this to a
@@ -1155,75 +1147,13 @@ int main(int argc, char** argv) {
     ImGui::NewFrame();
 
     // Render GUI panels (needed for test engine to find widgets)
-    // Must match src/gui/main.cpp main loop render calls
     int win_w = 0;
     int win_h = 0;
     glfwGetWindowSize(window, &win_w, &win_h);
     auto layout_width = static_cast<float>(win_w);
     auto layout_height = static_cast<float>(win_h);
 
-    gui::RenderTopBar(layout_width);
-    // One implementation with the app's frame loop (main.cpp): the Render-mode trio or the
-    // Analyze workspace's four columns, by GuiState::workspace.
-    gui::RenderWorkspacePanels(window, layout_width, layout_height);
-    if (g_enable_log_panel) {
-      gui::RenderLogPanel(layout_width, layout_height);
-    }
-    // task-345.5: Colors window was previously never rendered by the harness
-    // main loop, leaving its ImGui-level widgets (including new tooltips) zero-
-    // covered. Adding it here mirrors src/gui/main.cpp:346. RenderColorWindow
-    // early-returns when color_window_open is false, so cost for existing
-    // tests is negligible.
-    gui::RenderColorWindow(gui::g_state, gui::g_server);
-    // (The Raypath Analysis floating window is retired: its sections are the Analyze workspace's
-    // share-list region, drawn through RenderWorkspacePanels above.)
-    // The Summary window, mirrored from src/gui/main.cpp like the Colors window above; a no-op
-    // while config_summary_window_open is false.
-    gui::RenderConfigSummaryWindow(gui::g_state);
-    gui::RenderAnalyzeInspectorWindow(gui::g_state);
-    gui::RenderStatusBar(layout_width, layout_height);
-    // Intentional deviation from plan (which suggested nullptr): the test
-    // harness owns a real GLFW window (hidden in CI), so passing it yields
-    // a realistic monitor-aware size clamp when a display server is present.
-    // In fully headless CI `glfwGetMonitors` returns 0 → helper returns false
-    // → caller falls back to FLT_MAX, matching the plan-intended behavior.
-    gui::RenderEditModals(gui::g_state, window);
-    gui::RenderSpectrumModal(gui::g_state);
-    gui::RenderUnsavedPopup(window);
-    // task-cleanup-hardening code-review-01 M1: RenderSaveModifiedPopup was
-    // added to src/gui/main.cpp's frame loop (AC4) but never mirrored here,
-    // so its widgets (Run first / Save anyway / Cancel) were unreachable by
-    // any UI-driven gui_test — the existing p2_modal AC4 tests could only
-    // exercise DoSave()/PerformSave() directly. Mirrors main.cpp:352.
-    gui::RenderSaveModifiedPopup(window);
-    // Same omission, found again from the other end: the generic warning modal was in the
-    // product's frame loop and not in this one, so the only proposition about it that gui_test
-    // could state was about a flag.
-    gui::RenderGuiWarningPopup();
-    // Its import-specific sibling, absent here for the same reason and added with the rewrite of
-    // the suites that queue one. Two things make that safe now. The message it opens on is a
-    // file-scope string in app_panels.cpp, and ResetTestState() clears it, so an import performed
-    // by one case cannot open a modal in the middle of the next one. What a reset cannot close is
-    // a modal already on screen, so the case that opens this one dismisses it through its own OK
-    // button — an open modal swallows every subsequent ItemClick in the process.
-    gui::RenderLoadNoticePopup();
-    // The export-overwrite prompt, mirrored here from the same block of src/gui/main.cpp. A
-    // confirmation modal that only the product's loop renders is a confirmation no test can drive
-    // — and "the prompt never appeared, so the export silently did not happen" is precisely the
-    // failure mode it exists to prevent, so it has to be reachable from here.
-    gui::RenderExportOverwriteConfirmPopup();
-    gui::RenderScreenshotExportOptionsPopup();
-    // Mirrors src/gui/main.cpp's diagnostics popups for the same reason as the
-    // two above: an export prompt only the product renders cannot be driven.
-    gui::RenderDiagnosticsExportPopup();
-    gui::RenderDiagnosticsOverwriteConfirmPopup();
-    // The saved notice, same mirror: the full-chain case's last assertion is
-    // that the user who just chose a location sees the outcome and the path.
-    gui::RenderDiagnosticsSavedPopup();
-    // Mirrors src/gui/main.cpp: a Render*Panel that only the production loop calls is
-    // unreachable for every gui_test ("Unable to locate item"), a failure this repo has
-    // already paid for twice.
-    gui::RenderDefaultsPanel(gui::g_state);
+    gui::RenderAppFrame(window, layout_width, layout_height, g_enable_log_panel);
 
     // Field-tier effect reconcile at frame TAIL — mirrors src/gui/main.cpp M6 placement so widget
     // edits driven by ImGuiTestEngine land in state.dirty within the same frame (rather than one

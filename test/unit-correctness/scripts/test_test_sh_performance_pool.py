@@ -75,6 +75,9 @@ import sys
 Path("gui-command").write_text(json.dumps(sys.argv[1:]))
 '''))
     gui.chmod(0o755)
+    gui_unit = tmp_path / "build/Release/static/bin/gui_unit_test"
+    _write(gui_unit, "#!/bin/sh\nprintf 'headless executed\\n' > gui-unit-command\nexit 0\n")
+    gui_unit.chmod(0o755)
     _write(tmp_path / "load-mode", "idle")
     _write(bin_dir / "ps", "#!/bin/sh\n"
            'printf "probed\\n" >> ps-probed\n'
@@ -231,8 +234,15 @@ def test_busy_quick_and_gui_run_without_probing_or_waiting(tree, scope, load_axi
     assert gui_args[2].startswith("-perf_test,")
     assert gui_args[3:] == ["--no-user-config"]
     run, = (root / "build/quick-gate/runs").iterdir()
-    layers = ["build", "install", "gui-correctness"] if scope == "quick" else ["gui-correctness"]
+    layers = ["build", "install", "gui-unit", "gui-correctness"] if scope == "quick" else ["gui-correctness"]
+    if scope == "quick":
+        build = json.loads((run / "build.attempt-1.command.json").read_text())["argv"]
+        assert "gui_unit_test" in build
+        assert (root / "gui-unit-command").exists()
+        unit = json.loads((run / "gui-unit.attempt-1.command.json").read_text())
+        assert unit["argv"] == ["build/Release/static/bin/gui_unit_test"]
     if scope == "gui":
+        assert not (root / "gui-unit-command").exists()
         assert not (root / "build-commands").exists()
         assert not (run / "configure.attempt-1.command.json").exists()
         for layer in ("build", "install"):
@@ -400,3 +410,25 @@ def test_unreadable_testpaths_fails_before_any_layer(tree, setting):
     assert "could not read pyproject.toml testpaths" in result.stderr
     assert not calls
     assert "[RUN]" not in result.stdout
+
+
+@pytest.mark.parametrize("recovers", [False, True])
+def test_quick_headless_unit_red_retries_and_controls_later_layers(tree, recovers):
+    root, env = tree
+    env.update(CI="", LUMICE_SKIP_GUI_TESTS="")
+    stub = root / "build/Release/static/bin/gui_unit_test"
+    _write(stub, python_script("""from pathlib import Path
+import sys
+counter = Path("unit-invocations")
+count = int(counter.read_text()) + 1 if counter.exists() else 1
+counter.write_text(str(count))
+""" + f"sys.exit(0 if {recovers!r} and count == 2 else 9)\n"))
+    stub.chmod(0o755)
+    result, _ = _run(tree, "quick")
+    assert result.returncode == (0 if recovers else 1), result.stdout + result.stderr
+    assert (root / "unit-invocations").read_text() == "2"
+    assert (root / "gui-command").exists() == recovers
+    run, = (root / "build/quick-gate/runs").iterdir()
+    attempts = [json.loads((run / f"gui-unit.attempt-{n}.command.json").read_text()) for n in (1, 2)]
+    assert attempts[0]["argv"] == attempts[1]["argv"]
+    assert attempts[0]["rc"] == 9 and attempts[1]["rc"] == (0 if recovers else 9)

@@ -49,8 +49,7 @@
 #include "gui/edit_modals.hpp"  // IsEditModalOpen / OpenEditModal / GetEditModalTarget — the toggle must not also trip the card's click handler, and the delete cases below read the editor's binding
 #include "gui/gui_state.hpp"
 #include "gui/raypath_segments.hpp"  // ParseSummandText — the filter row below is built the way the loader builds it
-#include "gui/user_defaults.hpp"  // SetEditEntryStagedModePreference — the Staged premise publishes through the holder
-#include "imgui_internal.h"       // ImGuiWindow — a card's widgets are not addressable by path; see CardWindow
+#include "imgui_internal.h"          // ImGuiWindow — a card's widgets are not addressable by path; see CardWindow
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -841,56 +840,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // P-821.3 state 1, Staged transaction half. With Immediate off the pending edit is REAL — the
-  // buffer differs from the pool until something commits it — and Duplicate must commit it before
-  // the clone snapshots the pool. A Staged modal blocks card clicks, so this leg drives the same
-  // production entry the click path runs, in-frame: it is the data-transaction witness and
-  // deliberately NOT a mouse-reachability claim (plan §6, AC1 row).
-  {
-    ImGuiTest* t =
-        IM_REGISTER_TEST(engine, "entry_management", "staged_pending_edit_commits_into_the_duplicate_transaction");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      ctx->Yield(2);
-      const ScopedPopups popup_guard(ctx);
-      // Staged is the premise the transaction is about (an uncommitted draft OK-less), so it is
-      // published explicitly: the harness default is the factory preference (Immediate).
-      gui::SetEditEntryStagedModePreference(true);
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      const float h0 = gui::g_state.crystals[gui::g_state.layers[0].entries[0].crystal_id].height.center;
-      ctx->ItemInputValue("**/##Height##modal_cr_input", h0 + 1.25f);
-      ctx->Yield(2);
-      // The premise the transaction is about: Staged keeps the edit in the buffer, the pool is
-      // still the old value. Without this assertion the rest proves nothing about committing.
-      IM_CHECK_EQ(gui::GetEditModalBuffers().crystal.height.center, h0 + 1.25f);
-      IM_CHECK_EQ(gui::g_state.crystals[gui::g_state.layers[0].entries[0].crystal_id].height.center, h0);
 
-      const int below = gui::DuplicateEntryWithFocusFollow(gui::g_state, 0, 0);
-      IM_CHECK_EQ(below, 1);
-      ctx->Yield(2);
-
-      // Source committed, clone carries the committed value on its own slot.
-      IM_CHECK_EQ(gui::g_state.crystals[gui::g_state.layers[0].entries[0].crystal_id].height.center, h0 + 1.25f);
-      const int dup_cid = gui::g_state.layers[0].entries[1].crystal_id;
-      IM_CHECK_NE(dup_cid, gui::g_state.layers[0].entries[0].crystal_id);
-      IM_CHECK_EQ(gui::g_state.crystals[dup_cid].height.center, h0 + 1.25f);
-      // Editor rebound to the clone with its buffers reinstalled from the clone's slot.
-      IM_CHECK(gui::IsEditModalOpen());
-      IM_CHECK_EQ(gui::GetEditModalTarget().entry_idx, 1);
-      IM_CHECK_EQ(gui::GetEditModalBuffers().crystal.height.center, h0 + 1.25f);
-      // A further edit is Staged again: the buffer moves, both pool slots hold until OK.
-      ctx->ItemInputValue("**/##Height##modal_cr_input", h0 + 2.25f);
-      ctx->Yield(2);
-      IM_CHECK_EQ(gui::GetEditModalBuffers().crystal.height.center, h0 + 2.25f);
-      IM_CHECK_EQ(gui::g_state.crystals[dup_cid].height.center, h0 + 1.25f);
-      IM_CHECK_EQ(gui::g_state.crystals[gui::g_state.layers[0].entries[0].crystal_id].height.center, h0 + 1.25f);
-    };
-  }
-
-  // The reject half of the same gate: a pending draft the commit refuses to write (a half-typed
-  // filter row — exactly what disables the Staged OK button) must REJECT the duplicate wholesale,
-  // before any pool append and before the rebind — a rebind would reinstall the buffers from the
-  // clone and silently drop the draft. Same production entry, same in-frame form as above.
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "entry_management", "duplicate_rejects_while_a_filter_draft_cannot_commit");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -1114,11 +1064,10 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
         ctx->Yield(2);
         // Per iteration, because IM_ERRORF below is non-fatal but still sets the error status —
         // after which every ImGuiTestContext call would be a no-op, which is why the break below
-        // comes before the trailing Cancel click rather than after it: popup_guard's destructor
+        // comes before the trailing Close click rather than after it: popup_guard's destructor
         // closes the modal regardless, so that click has nothing left to do once this iteration
         // has already failed.
         const ScopedPopups popup_guard(ctx);
-        gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
         OpenCardEditor(ctx, 0, s.tab_ref);
         if (!ctx->ItemExists(s.tab_content)) {
           IM_ERRORF("opening on %s did not land on the tab that owns %s", s.tab_ref, s.tab_content);
@@ -1126,7 +1075,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
         if (ctx->IsError()) {
           break;
         }
-        ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##edit_modal");
+        ctx->ItemClick("**/Close##edit_modal");
         ctx->Yield(2);
       }
     };
@@ -1141,7 +1090,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ResetTestState();
       ctx->Yield(2);
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       IM_CHECK(!gui::IsEditModalOpen());
 
       ctx->MouseMoveToPos(CardBlankSpot(0));
@@ -1152,7 +1100,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::GetEditModalTarget().layer_idx, 0);
       IM_CHECK_EQ(gui::GetEditModalTarget().entry_idx, 0);
 
-      ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##edit_modal");
+      ctx->ItemClick("**/Close##edit_modal");
       ctx->Yield(2);
     };
   }
@@ -1193,10 +1141,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // P72's other half. Clicking the card the modal is already open on must be a no-op — not a
-  // reopen, which would throw away everything staged since it opened. The staged edit is what makes
-  // the two outcomes distinguishable: a spurious reopen re-reads the buffer from the entry, so the
-  // committed value would come back as the original rather than as the number typed.
   {
     ImGuiTest* t =
         IM_REGISTER_TEST(engine, "entry_management", "clicking_the_card_the_modal_is_already_on_keeps_the_buffer");
@@ -1212,11 +1156,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ctx->ItemInputValue("**/##Height##modal_cr_input", orig_h + 33.0f);
       ctx->Yield(2);
 
-      // The re-request is live only under Immediate (a Staged modal would swallow the click), and
-      // the factory preference is exactly that: the card click resolves to "already on this card",
-      // app_panels skips the reopen, and nothing — buffer, binding, committed value — resets.
-      // Immediate has no OK to commit with; the value's presence on the entry after the click IS
-      // the commit, and the OK-shaped commit half lives in the name case beside this one.
       ctx->MouseMoveToPos(CardBlankSpot(0));
       ctx->MouseClick(0);
       ctx->Yield(4);
@@ -1243,7 +1182,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ResetTestState();
       ctx->Yield(2);
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       const int shared_cid = gui::g_state.layers[0].entries[0].crystal_id;
       gui::EntryCard sibling;
       sibling.crystal_id = shared_cid;
@@ -1268,7 +1206,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       // The next edit lands on the fork, and the card left behind keeps what it had.
       ctx->ItemInputValue("**/##Height##modal_cr_input", shared_h + 7.0f);
       ctx->Yield(2);
-      ctx->ItemClick("**/" ICON_FA_CHECK " OK##edit_modal");
+      ctx->ItemClick("**/Close##edit_modal");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.crystals[forked_cid].height, shared_h + 7.0f);
       IM_CHECK_EQ(gui::g_state.crystals[shared_cid].height, shared_h);
@@ -1295,7 +1233,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/Link to...##share");
       ctx->Yield(4);
 
-      // Committed on the way out — a staged edit discarded here would be silent.
+      // The valid draft is committed before the editor closes to arm pick mode.
       IM_CHECK_EQ(gui::g_state.crystals[gui::g_state.layers[0].entries[0].crystal_id].height, orig_h + 2.0f);
       IM_CHECK(!gui::IsEditModalOpen());
       IM_CHECK(gui::g_state.pick_link_source.has_value());
@@ -1393,7 +1331,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ResetTestState();
       ctx->Yield(2);
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
 
       // The target carries a Column axis, so its default pose is a different matrix from the
       // source's Random one — without that, "the pose was reset" and "the pose was left alone"
@@ -1448,7 +1385,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       IM_CHECK_LT(max_error, 1e-5f);
       IM_CHECK_FLOAT_EQ_EPS(gui::GetLastAxisGizmoSnapshot().portrait.physical_rotation[4], 1.0f);
 
-      ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##edit_modal");
+      ctx->ItemClick("**/Close##edit_modal");
       ctx->Yield(2);
     };
   }
@@ -1558,7 +1495,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // A name typed in the modal reaches the crystal, and Cancel leaves it alone. CrystalConfig::name
+  // A name typed in the editor applies immediately and survives Close. CrystalConfig::name
   // has been in the document format all along with no control anywhere in the GUI writing it, so
   // this is the first path that ever puts one there — and it is what the Colours window shows when
   // it names a crystal.
@@ -1568,7 +1505,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ResetTestState();
       ctx->Yield(2);
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       const int cid = gui::g_state.layers[0].entries[0].crystal_id;
       IM_CHECK(gui::g_state.crystals[cid].name.empty());
 
@@ -1576,20 +1512,11 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       ctx->ItemInputValue("**/##crystal_name", "plate");
       ctx->Yield(2);
-      ctx->ItemClick("**/" ICON_FA_CHECK " OK##edit_modal");
+      ctx->ItemClick("**/Close##edit_modal");
       ctx->Yield(2);
       IM_CHECK_STR_EQ(gui::g_state.crystals[cid].name.c_str(), "plate");
       // The identity string every crystal-naming surface renders now carries it, id still leading.
       IM_CHECK_STR_EQ(gui::FormatCrystalIdentity(gui::g_state, cid).c_str(), "#0 · plate · Prism");
-
-      // Cancel is a discard like every other field on this tab, not a special case.
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      ctx->ItemInputValue("**/##crystal_name", "column");
-      ctx->Yield(2);
-      ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##edit_modal");
-      ctx->Yield(2);
-      IM_CHECK_STR_EQ(gui::g_state.crystals[cid].name.c_str(), "plate");
     };
   }
 
@@ -1603,7 +1530,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ResetTestState();
       ctx->Yield(2);
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       gui::EntryCard sibling;
       sibling.crystal_id = gui::g_state.layers[0].entries[0].crystal_id;
       gui::g_state.layers[0].entries.push_back(sibling);
@@ -1615,7 +1541,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       ctx->ItemInputValue("**/##row_text_0", "3-5");
       ctx->Yield(2);
-      ctx->ItemClick("**/" ICON_FA_CHECK " OK##edit_modal");
+      ctx->ItemClick("**/Close##edit_modal");
       ctx->Yield(2);
 
       IM_CHECK(gui::g_state.layers[0].entries[0].filter_id.has_value());
@@ -1634,7 +1560,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ResetTestState();
       ctx->Yield(2);
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       gui::FilterConfig f;
       f.SetRaypath(gui::RaypathParams{ "3-5" });
       gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], f);
@@ -1650,7 +1575,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       ctx->ItemClick("**/Remove Filter##filter");
       ctx->Yield(2);
-      ctx->ItemClick("**/" ICON_FA_CHECK " OK##edit_modal");
+      ctx->ItemClick("**/Close##edit_modal");
       ctx->Yield(2);
 
       IM_CHECK(!gui::g_state.layers[0].entries[0].filter_id.has_value());
@@ -2059,7 +1984,6 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ResetTestState();
       ctx->Yield(3);
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       GiveEntry0TheReportedFilter(ctx);
 
       const ImGuiTestItemInfo value = ctx->ItemInfo("**/##card_0_0_row_2_value");
@@ -2073,7 +1997,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::GetEditModalTarget().layer_idx, 0);
       IM_CHECK_EQ(gui::GetEditModalTarget().entry_idx, 0);
 
-      ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##edit_modal");
+      ctx->ItemClick("**/Close##edit_modal");
       ctx->Yield(2);
       IM_CHECK(!gui::IsEditModalOpen());
 

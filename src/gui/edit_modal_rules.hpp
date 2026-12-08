@@ -8,18 +8,13 @@
 // modal and clicking through to the state in question. They are pure functions of their arguments
 // — no globals, no ImGui — so a test can check each cap at cap-1 / cap / cap+1 directly.
 //
-// Extracted verbatim: each body is the expression that stood at its call site. The one that
-// gained a second consumer is SummandRowBlocksCommit: the OK-button gate (RenderFilterSubPanel's
-// action row) and the commit path (ApplyBuffersToEntry) each carried their own copy of "a row is
-// acceptable iff it validated kValid", which is exactly the pair that must never disagree — a row
-// the OK button accepts but the committer rejects is silently dropped. One owner now, read twice.
+// Validation is shared by the per-frame committer and Duplicate's draft-loss guard.
 
 #include <algorithm>
 #include <cstddef>
-#include <string>
 
-#include "gui/raypath_segments.hpp"  // GuiValidationResult
-#include "include/lumice_editor.h"   // LUMICE_RaypathValidationState
+#include "gui/gui_state.hpp"        // kSpectrumHardMax
+#include "include/lumice_editor.h"  // LUMICE_RaypathValidationState
 
 namespace lumice::gui {
 
@@ -47,20 +42,6 @@ inline bool AtSummandRowCap(std::size_t row_count) {
 // pass here — "empty ≡ no filter" is resolved by stripping them at commit time, not by this gate.
 inline bool SummandRowBlocksCommit(LUMICE_RaypathValidationState state) {
   return state != LUMICE_RAYPATH_VALID;
-}
-
-// What the disabled OK button says about the first row that blocks it. Empty string when the row
-// does not block — the caller keeps walking. kIncomplete is phrased as "still typing" rather than
-// as an error, because it is the state every half-typed raypath passes through.
-inline std::string SummandRowOkTooltip(std::size_t row_index, const GuiValidationResult& v) {
-  if (!SummandRowBlocksCommit(v.state)) {
-    return std::string();
-  }
-  const std::string prefix = "Row " + std::to_string(row_index + 1) + ": ";
-  if (v.state == LUMICE_RAYPATH_INCOMPLETE) {
-    return prefix + "finish typing (incomplete)";
-  }
-  return prefix + (v.message.empty() ? "invalid" : v.message);
 }
 
 // The custom-spectrum editor's "Add row" button has run out of room. kSpectrumHardMax mirrors

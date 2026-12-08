@@ -874,6 +874,11 @@ void ToggleCompositePreview(GuiState& state);
 // and the workspace branch is exactly the kind of change a second copy silently never sees.
 void RenderWorkspacePanels(GLFWwindow* window, float window_width, float window_height);
 
+// Submit the complete application UI in canonical order, after NewFrame and before effect
+// reconciliation / ImGui::Render. Hosts own event polling, lifecycle ticks and deferred GL work;
+// the test harness may suppress the log panel, but never maintains its own window/popup list.
+void RenderAppFrame(GLFWwindow* window, float window_width, float window_height, bool submit_log_panel = true);
+
 // ---- The shared picture assembly -----------------------------------------------------------------
 //
 // RenderPreviewPanel's picture body, extracted so the Analyze main view can publish the SAME

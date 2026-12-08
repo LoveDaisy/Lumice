@@ -90,7 +90,7 @@ namespace {
 // kSessionOnly and deliberately ineligible like every gesture field beside it (pick_link_source).
 // 94 after retiring the two Raypath-view rows, five Pose & trace rows and the derived
 // freshness row. Inspector visibility belongs to the existing session-only analysis struct.
-constexpr std::size_t kExpectedGovernedFieldCount = 94;
+constexpr std::size_t kExpectedGovernedFieldCount = 93;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;

@@ -233,6 +233,36 @@ naming convention / physical location**. Cadence names refer to the five actual 
   renders made in the same run, own no committed reference image, and must never enter
   `scripts/regen_gui_test_refs.py`'s `GROUPS` registry — see §4.10.
 
+#### §1.7.1 Upright three-tier GUI test pyramid
+
+GUI verification is an **upright pyramid**: most propositions belong to cheap headless
+logic tests, shared interaction contracts have one component owner, and a thin top tier
+proves the integration that genuinely needs GL or real gestures. These are verification
+roles, not three new CMake targets; the purpose/chain-length placement rules above still apply.
+
+| Tier | Owns | Harness and boundary |
+|---|---|---|
+| **1 — headless Presenter / Codec units (broad base)** | State transitions, interpretation, selection, validation, serialization and defaults | `gui_unit_test` (or header-only `unit_correctness_test`); collaborating headless units remain `composition_correctness_test`. No window, GL context or synthetic gesture just to read a value. |
+| **2 — shared component contracts** | The shared control's input/commit/focus/disabled semantics, sizing and text-fit rules | One owner tests each reusable component contract, using a minimal frame/input harness only where mechanically necessary. Consumers test their binding to the component, not another copy of its contract. |
+| **3 — real GL / gesture / visual-reference / parity smoke (thin top)** | Real backend submission, texture/viewport lifetime, cross-window routing, representative user gestures, whole-window visual references and GUI/CLI rendering parity | `gui_test`; retain independently justified integration scenarios and the comparison-ruler discipline of §4.11. The product and harness submit their UI through the same `RenderAppFrame`, rather than maintaining parallel window/popup lists. |
+
+**Retirement boundary.** Per-window widget-layout pixel micro-assertions (each label width,
+slider-cell edge, row spacing or glyph-fit copy at every call site) are retired in favor of
+single-owner shared-component contract tests. This is not a ban on whole-window visual
+references, genuine window/workarea operability checks, GL parity or cross-component gesture
+regressions: those can falsify an integration defect that a component in isolation cannot.
+A new consumer test must identify that distinct failure, not merely instantiate the same
+component in another window. Do not delete existing integration coverage on the strength of
+a proposed component test that has not landed.
+
+**Same-wave test subtraction.** A wave that migrates a control or retires a policy removes
+its superseded call-site tests and policy-only cases in the same delivery, instead of
+stacking new component tests above the old copies. Record the retained proposition and its
+new owner when coverage moves; preserve tests of surviving behavior (including Immediate
+edit drafts, validation and external-write synchronization). No duration-budget increase is
+implied by the pyramid, and no exhaustive per-widget backfill is required merely because a
+window exists.
+
 ### §1.8 `regression-sentinel`
 
 - **Purpose**: a specific historical bug does not come back.
@@ -1666,8 +1696,12 @@ cost distribution and states the tail it did not look at:
 ### §7.0.1 Local quick: build + whole GUI correctness, complementary to PR CI
 
 `quick` runs **without load windows or load probes**, at any machine load: build,
-install and the **whole GUI correctness pool**, in that order (configure first if needed).
-Only the product installation dependencies and `gui_test` are built. CTest and fast E2E
+install, **headless `gui_unit_test`**, then the **whole GUI correctness pool**, in that order
+(configure first if needed). Only the product installation dependencies, `gui_unit_test`
+and `gui_test` are built. The headless binary is the fast base of the GUI
+pyramid (§1.7.1), printed as `gui-unit` in the unified summary; it still executes when
+CI / `LUMICE_SKIP_GUI_TESTS` explicitly skips the real-GL pool. It uses the same retained
+logs, complete-layer retry and failure propagation as the GUI pool. Broad CTest and fast E2E
 are not local quick layers: CI already covers them, alongside the platform compilation,
 slow E2E, policy and format checks. Removing their duplicate local execution does not
 remove tests or alter CI. `full` retains build/install, CTest, fast E2E and both serial
@@ -1719,7 +1753,7 @@ The runner removes the probe entirely rather than maintaining an unused load cla
 The former `--window-budget`, `--quiet-seconds` and `--probe-interval` options are removed;
 passing one is an explicit usage error (exit 2), not an ignored scheduling request.
 
-**Retry and incomplete evidence.** A nonzero GUI-correctness exit in `quick` or `gui`
+**Retry and incomplete evidence.** A nonzero `gui-unit` or GUI-correctness exit in `quick` or `gui`
 retains its original raw log, then immediately runs the **identical complete layer command
 once**, with no partial-result reuse. A green retry permits the remaining requested layers
 to run; a second red is `FAIL`/exit **1** and stops later local layers. There is no
@@ -1771,8 +1805,8 @@ GUI closing authority; an isolated direct case run is not whole-pool evidence. T
 scheduled reference-machine throughput checks remain the slower drift backstop within
 their documented scope, not a substitute for unexecuted GUI correctness. This change
 alters no test body, pool filter, CI selection or §7.7 headroom output format. The registry's
-`local-quick` phase account names only `build-install` and `gui-correctness`, plus their
-aggregate; there was no local account before this change (the old `ctest`/`e2e` budgets
+`local-quick` phase account still names only `build-install` and `gui-correctness`, plus their
+aggregate; the separate `gui-unit` summary layer does not change that observational registry; there was no local account before this change (the old `ctest`/`e2e` budgets
 belong to CI and remain untouched). Its 180s GUI / 300s hot-closing figures are engineering
 targets recorded with evidence, not new correctness vetoes; cold builds are reported
 separately. No local duration-check invocation turns an exceeded target into PASS or FAIL.
@@ -1819,12 +1853,12 @@ The two slow node-id sets must be disjoint and their union must equal bare
 runs phase 2 even after a phase-1 failure, and retains the first failing pool's code in the
 layer summary. `quick`/`full` do not depend on the performance-root precondition.
 
-**Current local scope (2026-12-02).** The measurement table that follows is historical,
+**Current local scope (2026-12-09).** The measurement table that follows is historical,
 not current quick membership.
 
 | Scope | Current requested layers | GUI execution |
 |---|---|---|
-| `quick` | build + install + whole GUI correctness; opt-in Windows leg unchanged | four isolated processes |
+| `quick` | build + install + headless gui-unit + whole GUI correctness; opt-in Windows leg unchanged | four isolated processes |
 | `gui` | whole GUI correctness only, requires current binaries | four isolated processes |
 | `full` | build + install + CTest + fast E2E + GUI correctness + real-timing | original serial pools |
 | `pr` | full + shared freshness + slow correctness/performance | original serial pools |

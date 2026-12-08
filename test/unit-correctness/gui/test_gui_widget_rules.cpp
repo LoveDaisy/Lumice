@@ -397,20 +397,6 @@ TEST(EditModalRules, OnlyValidRowsPassTheCommitGate) {
   EXPECT_TRUE(SummandRowBlocksCommit(LUMICE_RAYPATH_INVALID));
 }
 
-TEST(EditModalRules, OkTooltipNamesTheOffendingRowAndItsReason) {
-  // A passing row produces no tooltip at all — the caller keeps walking.
-  EXPECT_TRUE(SummandRowOkTooltip(0, GuiValidationResult{ LUMICE_RAYPATH_VALID, "" }).empty());
-  // Rows are numbered from 1 for the user.
-  EXPECT_EQ(SummandRowOkTooltip(0, GuiValidationResult{ LUMICE_RAYPATH_INCOMPLETE, "" }),
-            "Row 1: finish typing (incomplete)");
-  EXPECT_EQ(SummandRowOkTooltip(2, GuiValidationResult{ LUMICE_RAYPATH_INCOMPLETE, "ignored" }),
-            "Row 3: finish typing (incomplete)");
-  // Invalid rows surface the validator's own message when it has one, and a generic word when not.
-  EXPECT_EQ(SummandRowOkTooltip(1, GuiValidationResult{ LUMICE_RAYPATH_INVALID, "face 9 out of range" }),
-            "Row 2: face 9 out of range");
-  EXPECT_EQ(SummandRowOkTooltip(1, GuiValidationResult{ LUMICE_RAYPATH_INVALID, "" }), "Row 2: invalid");
-}
-
 TEST(EditModalRules, SpectrumCapsBiteAtTheirBoundaries) {
   EXPECT_FALSE(AtSpectrumRowCap(0));
   EXPECT_FALSE(AtSpectrumRowCap(kSpectrumHardMax - 1));

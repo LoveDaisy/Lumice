@@ -1,31 +1,6 @@
-// The Edit modal's Filter tab: the sum-of-products row editor and the controls beside it.
-//
-// What this suite is for: the row editor is a buffer, not the document. Rows are authored into a
-// scratch list, validated per row, and only materialised into the entry's FilterConfig when OK
-// commits them — with Cancel, Remove Filter and Immediate mode each taking a different route
-// through that seam. Falsifying any of it needs a real modal on screen and real typing: the
-// buffers are file-scope statics inside edit_modals.cpp with no seam to write them from a test,
-// which is exactly the point (a test that could set them directly would not be testing the
-// editor). What the grammar means once committed is settled elsewhere and deliberately not
-// re-asserted here — ValidateSummandText in unit-correctness/gui/test_filter_sop_grammar.cpp, and
-// the reconstruction and clause arithmetic in
-// composition-correctness/gui/test_filter_reconstruct_chain.cpp.
-//
-// What a user sees when these break: OK stays grey with no way to tell which row is at fault, or
-// worse goes live on a row that cannot commit; deleting one OR row silently edits a different
-// one; Remove Filter appears to work and the filter comes back on the next save; a forgotten
-// blank row turns a filter into a match-all, which reads as "my filter does nothing" under
-// filter_in and as an all-black render under filter_out.
-//
-// Five propositions from the catalogue are NOT covered here and the reason is mechanical, the
-// same one recorded for the Colors window: the per-row validation hints, the static syntax hint,
-// the live SoP preview and the "Clauses: N / M" line are all drawn with TextColored /
-// TextWrapped / TextDisabled / TextUnformatted, which reach ItemAdd() with id == 0 and are never
-// registered with the test engine; and the row's validation tint is a style colour, not an item
-// flag, so ItemInfo cannot see it either. Their user-visible consequence IS covered, by the OK
-// gate below — that gate is driven by the same per-row validation the hints report, so a
-// validation regression surfaces here even though the text does not. The clause count's own
-// arithmetic is covered a layer down.
+// Filter editor interaction contracts: keyboard row sessions, expansion gestures and live commit.
+// Invalid drafts remain editable without changing the document; blank rows are editor affordances,
+// not match-all clauses. Grammar and reconstruction arithmetic have headless unit/chain owners.
 
 #include <string>
 #include <vector>
@@ -37,32 +12,19 @@
 #include "gui/file_io.hpp"           // SaveLmcFile / LoadLmcFile
 #include "gui/gui_state.hpp"
 #include "gui/raypath_segments.hpp"  // ParseSummandText / FormatSopExpansionPreview — the preview's own spelling
-#include "gui/user_defaults.hpp"     // SetEditEntryStagedModePreference — OpenFilterModal's mode premise
 #include "test_gui_shared.hpp"
 
 namespace {
 
-const char* const kOk = "**/" ICON_FA_CHECK " OK##edit_modal";
-const char* const kCancel = "**/" ICON_FA_XMARK " Cancel##edit_modal";
 const char* const kClose = "**/Close##edit_modal";  // Immediate's single exit button
 const char* const kAddRow = "**/+ Add OR row##summand_add";
 
 // Open the entry's Edit modal on its Filter tab. Four frames because the tab's SetSelected only
 // takes effect on the frame after the popup opens.
 //
-// This suite's subject is the Staged transaction — the OK gate, the Cancel discards, the
-// keyboard-row session that OK closes over — and OK/Cancel exist only in Staged, so opening
-// through here publishes the Staged preference by default. The two Immediate-commit cases pass
-// `staged=false` (the factory preference) and are the suite's only Close-button callers. No case
-// pins the session field: every open adopts the holder at the close→open boundary.
-void OpenFilterModal(ImGuiTestContext* ctx, bool staged = true) {
-  gui::SetEditEntryStagedModePreference(staged);
+void OpenFilterModal(ImGuiTestContext* ctx) {
   OpenCardEditor(ctx, 0, kFilterTabRef);
   ctx->Yield(4);
-}
-
-bool OkIsDisabled(ImGuiTestContext* ctx) {
-  return IsDisabled(ctx->ItemInfo(kOk));
 }
 
 // Give the entry a committed filter to edit, so a case can start from "there is something here"
@@ -152,7 +114,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(ctx->ItemExists("**/###equiv_cluster"));
       IM_CHECK(ctx->ItemExists("**/###equiv_chip_1"));  // insertion reveals the body
       IM_CHECK(!ctx->ItemExists("**/##row_text_0"));
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       const auto json = gui::SerializeGuiStateJson(gui::g_state);
       IM_CHECK(json.find("\"group\"") == std::string::npos);
       OpenFilterModal(ctx);
@@ -163,12 +125,13 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(RowTexts().size(), 1u);
       IM_CHECK(ctx->ItemExists("**/##row_text_0"));
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
+      SeedRows({ "3-1-4-5 & len:4", "3-4-1-5 & len:4" });
       const std::string path = GuiTestTempPath("filter_chip_reload.lmc").string();
       IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false));
       gui::LmcTexture texture;
       IM_CHECK(gui::LoadLmcFile(path, gui::g_state, texture));
-      OpenFilterModal(ctx, false);
+      OpenFilterModal(ctx);
       IM_CHECK(ctx->ItemExists("**/###equiv_cluster"));
       IM_CHECK(!ctx->ItemExists("**/###equiv_chip_1"));
       const bool dirty = gui::g_state.dirty;
@@ -187,7 +150,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(first.RectFull.Min.y, second.RectFull.Min.y);  // compact multi-column body
       IM_CHECK(last.RectFull.Min.y > first.RectFull.Min.y);      // wraps instead of widening the modal
       IM_CHECK(last.RectFull.Max.x <= first.Window->WorkRect.Max.x);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
     };
   }
   {
@@ -214,7 +177,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/3-2-5")));
       IM_CHECK(IsDisabled(ctx->ItemInfo("**/Insert##equivalent_insert")));
       ctx->KeyPress(ImGuiKey_Escape);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
     };
   }
   {
@@ -227,7 +190,6 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         const std::string second = std::string(single) + " & 3-4-1-5";
         SeedRows({ first.c_str(), second.c_str() });
         OpenFilterModal(ctx);
-        IM_CHECK(!OkIsDisabled(ctx));
         IM_CHECK(!ctx->ItemExists("**/###equiv_cluster"));
         IM_CHECK(ctx->ItemExists("**/##row_text_0"));
         IM_CHECK(ctx->ItemExists("**/##row_text_1"));
@@ -235,7 +197,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         const auto* editor = ImGui::GetInputTextState(ctx->ItemInfo("**/##row_text_0").ID);
         IM_CHECK(editor != nullptr);
         IM_CHECK_EQ(std::string(editor->TextA.Data, static_cast<size_t>(editor->TextLen)), first);
-        ctx->ItemClick(kOk);
+        ctx->ItemClick(kClose);
         IM_CHECK_EQ(CommittedFilter()->param[0].text, first);
         IM_CHECK_EQ(CommittedFilter()->param[0].factors.size(), 3u);
 
@@ -253,7 +215,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         ctx->ItemClick("**/###equiv_cluster");
         IM_CHECK(ctx->ItemExists("**/###equiv_chip_0"));
         IM_CHECK(ctx->ItemExists("**/###equiv_chip_1"));
-        ctx->ItemClick(kOk);
+        ctx->ItemClick(kClose);
         IM_CHECK_EQ(CommittedFilter()->param[0].text, first);
         IM_CHECK_EQ(CommittedFilter()->param[1].text, matching);
       };
@@ -308,7 +270,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_4").ID);
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->Yield(5);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       // Blur to an InputText must reveal the joined chip regardless of submission order:
       // the new editor may render before OR after the departing editor.
       SeedRows({ "3-1-4-5 & len:4", "3-4-1-5 & len:4", "entry:3", "entry:4" });
@@ -325,7 +287,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK(ctx->ItemExists("**/###equiv_chip_2"));
       IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_4").ID);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
     };
   }
   {
@@ -344,7 +306,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/" ICON_FA_ELLIPSIS "##row_actions_0");
       IM_CHECK(IsDisabled(ctx->ItemInfo("//$FOCUSED/Insert reversed path")));
       ctx->KeyPress(ImGuiKey_Escape);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       SeedRows({ "3-1-3", "3-1-5 & entry:3", "3-1-5 & exit:5" });
       OpenFilterModal(ctx);
       const auto check_disabled = [&](int uid) {
@@ -358,7 +320,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         }
         check_disabled(uid);
       }
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
     };
   }
   {
@@ -380,7 +342,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/Insert##equivalent_insert");
       IM_CHECK_EQ(RowTexts().size(), 1u);
       ctx->KeyPress(ImGuiKey_Escape);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       SeedRows({ "3-1-4-5" });
       auto& sop = gui::g_state.filters[*gui::g_state.layers[0].entries[0].filter_id].param;
       for (size_t i = 1; i < gui::kMaxSummandRows; ++i) {
@@ -392,34 +354,34 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/Insert##equivalent_insert");
       IM_CHECK_EQ(RowTexts().size(), gui::kMaxSummandRows);
       ctx->KeyPress(ImGuiKey_Escape);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
     };
   }
 
   // ---------------------------------------------------------------------------------------------
-  // The OK gate. This is the whole validation story's one addressable surface.
+  // Live validation: observe the committed document, not a confirmation button.
   // ---------------------------------------------------------------------------------------------
 
   // A row that cannot commit must stop the commit, and stop it in a recoverable way. Both halves
   // are needed: a gate that never releases is as broken as one that never closes, and the second
   // half is what proves the gate is reading the live buffer rather than latching once.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "ok_is_gated_by_a_row_that_cannot_commit");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "an_incomplete_row_waits_until_it_can_commit");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       ctx->Yield(2);
       OpenFilterModal(ctx);
-      IM_CHECK(!OkIsDisabled(ctx));  // a lone blank row is match-all, not an error
+      IM_CHECK(CommittedFilter() == nullptr);  // a blank editor carries no filter
 
       EditRowText(ctx, "**/##row_text_0", "3-");  // incomplete: a path with nothing after the dash
       ctx->Yield(2);
-      IM_CHECK(OkIsDisabled(ctx));
+      IM_CHECK(CommittedFilter() == nullptr);
 
       EditRowText(ctx, "**/##row_text_0", "3-5");
       ctx->Yield(2);
-      IM_CHECK(!OkIsDisabled(ctx));  // released again, so the gate re-reads every frame
+      IM_CHECK(CommittedFilter() != nullptr);  // completing the row applies it immediately
 
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       const auto* f = CommittedFilter();
       IM_CHECK(f != nullptr);
@@ -430,7 +392,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
   // A blank row beside a real one must not block either — blank means "no constraint from this
   // row", and treating it as an error would make the add-row button a trap.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "a_blank_row_beside_a_real_one_does_not_gate_ok");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "a_blank_row_beside_a_real_one_does_not_block_commit");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       ctx->Yield(2);
@@ -439,18 +401,15 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kAddRow);
       ctx->Yield(2);
       IM_CHECK(ctx->ItemExists("**/##row_text_1"));
-      IM_CHECK(!OkIsDisabled(ctx));
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
 
-  // The clause-count line is a diagnostic, not a gate — deliberately so, and the distinction is
-  // only observable on OK's flag since the line itself is unaddressable text. An over-cap row must
-  // leave OK live: the ABI limit is enforced at commit, and turning the preview into a second
-  // enforcement point would strand the user with a disabled button and an unreadable reason.
+  // An over-cap row remains editable and commits to the document; the scene builder owns the
+  // ABI-limit refusal, while the preview only warns.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "an_over_cap_clause_count_warns_without_gating_ok");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "an_over_cap_clause_count_does_not_block_editing");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       ctx->Yield(2);
@@ -460,12 +419,12 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       EditRowText(ctx, "**/##row_text_0",
                   "1;2;3;4;5;6;7;8;3-4 & 1;2;3;4;5;6;7;8;3-4 & 1;2;3;4;5;6;7;8;3-4 & 1;2;3;4;5;6;7;8;3-4");
       ctx->Yield(3);
-      IM_CHECK(!OkIsDisabled(ctx));
-      // And the modal survived rendering that preview — the over-cap branch pushes a style colour
+      IM_CHECK(CommittedFilter() != nullptr);
+      // The editor survived rendering that preview — the over-cap branch pushes a style colour
       // it must also pop, and an unbalanced pair takes the whole popup down with it.
-      IM_CHECK(ctx->ItemExists(kCancel));
+      IM_CHECK(ctx->ItemExists(kClose));
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -489,7 +448,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       AuthorRow(ctx, 0, "1-2");
       AuthorRow(ctx, 1, "3-4");
       AuthorRow(ctx, 2, "5-6");
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       const auto* seeded = CommittedFilter();
       IM_CHECK(seeded != nullptr);
@@ -510,9 +469,9 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(ctx->ItemExists("**/##row_text_3"));  // exactly one row back, and a new one
       IM_CHECK(!ctx->ItemExists("**/##row_text_4"));
       IM_CHECK(!IsDisabled(ctx->ItemInfo("**/" ICON_FA_XMARK "##row_delete_3")));
-      IM_CHECK(!OkIsDisabled(ctx));  // a lone blank row is match-all, not an error
+      IM_CHECK(CommittedFilter() == nullptr);  // a blank editor carries no filter
 
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       IM_CHECK(CommittedFilter() == nullptr);  // same result as blanking the last row's text
     };
@@ -538,7 +497,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(!ctx->ItemExists("**/##row_text_1"));
       IM_CHECK(ctx->ItemExists("**/##row_text_2"));  // uid 2 did NOT slide down into slot 1
 
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       const auto* f = CommittedFilter();
       IM_CHECK(f != nullptr);
@@ -576,7 +535,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(ctx->ItemExists("**/##row_text_19"));
       IM_CHECK(!IsDisabled(ctx->ItemInfo(kAddRow)));
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -620,7 +579,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(rows[0].c_str(), "1-2");  // the source row did not absorb them
       IM_CHECK_STR_EQ(rows[2].c_str(), "3-4");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -651,7 +610,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[2].c_str(), "7-8");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -683,7 +642,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "9-9");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -718,7 +677,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "7-7");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -754,7 +713,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(rows.size(), static_cast<size_t>(1));
       IM_CHECK_STR_EQ(rows[0].c_str(), "3-5");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -780,7 +739,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "3-5");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -820,7 +779,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       // cap-1/cap/cap+1) is unit-owned in test_gui_widget_rules.cpp, and the Enter side of the cap
       // is what this case exists to witness.
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -859,7 +818,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(ctx->ItemExists("**/##row_text_1"));
       IM_CHECK_STR_EQ(RowTexts()[1].c_str(), "5-6");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -886,7 +845,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(ctx->ItemExists("**/##row_text_1"));                            // the blank survived the trip
       IM_CHECK_NE(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_1").ID);  // ...without the focus
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(4);
       OpenFilterModal(ctx);
       IM_CHECK_NE(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_0").ID);  // rebuild stole nothing
@@ -895,7 +854,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "2-4");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -927,7 +886,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "1-1");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -947,11 +906,11 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       IM_CHECK(ctx->ItemExists("**/##row_text_1"));
 
-      ctx->KeyPress(ImGuiKey_Tab);  // focus loss first: the blank must live to reach OK
+      ctx->KeyPress(ImGuiKey_Tab);  // focus loss first: the blank must survive deactivation
       ctx->Yield(4);
       IM_CHECK(ctx->ItemExists("**/##row_text_1"));
 
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       const auto* f = CommittedFilter();
       IM_CHECK(f != nullptr);
@@ -1003,7 +962,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(rows[1].c_str(), "3-4");
       IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_0").ID);  // back to the source
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1048,7 +1007,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "1-9");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1090,7 +1049,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "1-27");
       IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_0").ID);
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1132,7 +1091,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "1-27");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1165,7 +1124,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(ctx->ItemExists("**/##row_text_2"));   // the ≥1-row invariant refilled one blank
       IM_CHECK_EQ(ImGui::GetActiveID(), (ImGuiID)0);  // and nothing stole the keyboard
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1196,7 +1155,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(rows[0].c_str(), "1-2");
       IM_CHECK_NE(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_0").ID);  // no focus steal either
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1227,7 +1186,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "");
       IM_CHECK_NE(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_0").ID);  // no focus steal
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1261,7 +1220,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(!ctx->ItemExists("**/##row_text_1"));
       IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_0").ID);  // back on the source
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1328,7 +1287,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(rows.size(), static_cast<size_t>(1));
       IM_CHECK_STR_EQ(rows[0].c_str(), "1-2");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1397,7 +1356,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(rows[2].c_str(), "7");  // the clicked later row got the typing
       IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_1").ID);  // the click decided, not the request
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1426,7 +1385,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "");
       IM_CHECK_NE(ImGui::GetActiveID(), ctx->ItemInfo("**/##row_text_0").ID);
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1467,7 +1426,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_STR_EQ(RowTexts()[2].c_str(), "5");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1604,7 +1563,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(!ctx->ItemExists("**/##row_text_1"));  // the blank took the Tab and the Enter
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "1-2");  // the source survived
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1758,7 +1717,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_NE(nav_after_settled, ctx->ItemInfo("**/##row_text_0").ID);  // it left the row list
       IM_CHECK_EQ(ImGui::GetActiveID(), (ImGuiID)0);
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1797,7 +1756,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(rows[0].c_str(), "71-2");  // inserted at the clicked caret (position 0)
       IM_CHECK_STR_EQ(rows[1].c_str(), "9");     // the blank kept its accepted keystroke
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1837,7 +1796,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       IM_CHECK_STR_EQ(RowTexts()[0].c_str(), "1-2");  // the expression survived the detour
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1885,7 +1844,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(rows.size(), static_cast<size_t>(1));
       IM_CHECK_STR_EQ(rows[0].c_str(), "1-2");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1906,8 +1865,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       AuthorRow(ctx, 0, "3-5");
       AuthorRow(ctx, 1, "entry:2 & exit:4");
       AuthorRow(ctx, 2, "3-5 & entry:2");
-      IM_CHECK(!OkIsDisabled(ctx));
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
 
       const auto* f = CommittedFilter();
@@ -1930,8 +1888,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       OpenFilterModal(ctx);
       EditRowText(ctx, "**/##row_text_0", "1-3;3-5");
       ctx->Yield(2);
-      IM_CHECK(!OkIsDisabled(ctx));
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
 
       const auto* f = CommittedFilter();
@@ -1955,7 +1912,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       AuthorRow(ctx, 0, "3-5");
       ctx->ItemClick(kAddRow);
       ctx->Yield(2);
-      ctx->ItemClick(kOk);  // row 1 left blank on purpose
+      ctx->ItemClick(kClose);  // row 1 left blank on purpose
       ctx->Yield(2);
 
       const auto* f = CommittedFilter();
@@ -1968,7 +1925,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       OpenFilterModal(ctx);
       EditRowText(ctx, "**/##row_text_0", "");
       ctx->Yield(2);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       IM_CHECK(CommittedFilter() == nullptr);
     };
@@ -1984,7 +1941,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       OpenFilterModal(ctx);
       AuthorRow(ctx, 0, "3-5");
       AuthorRow(ctx, 1, "1-2");
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       IM_CHECK(CommittedFilter() != nullptr);
 
@@ -1996,7 +1953,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       // Edit the second row and commit again: the rebuilt buffer is the one being edited.
       EditRowText(ctx, "**/##row_text_1", "4-6");
       ctx->Yield(2);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       const auto* f = CommittedFilter();
       IM_CHECK(f != nullptr);
@@ -2019,7 +1976,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       AuthorRow(ctx, 0, "3-5");
       AuthorRow(ctx, 1, "entry:2 & exit:4");
       AuthorRow(ctx, 2, "3-5 & entry:2");
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       const auto* committed = CommittedFilter();
       IM_CHECK(committed != nullptr);
@@ -2067,7 +2024,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       EditRowText(ctx, "**/##row_text_0", "3-1-5");
       ctx->Yield(2);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       const auto* out = CommittedFilter();
       IM_CHECK(out != nullptr);
@@ -2077,7 +2034,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       OpenFilterModal(ctx);
       ctx->ItemClick("**/Filter In##filter_action");
       ctx->Yield(2);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       const auto* in = CommittedFilter();
       IM_CHECK(in != nullptr);
@@ -2133,7 +2090,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         if (IsDisabled(ctx->ItemInfo("**/D##filter_modal"))) {
           wrong_icon += std::string(" ") + c.label + ":disabled";
         }
-        ctx->ItemClick(kCancel);
+        ctx->ItemClick(kClose);
         ctx->Yield(2);
       }
       IM_CHECK_STR_EQ(wrong_predicate.c_str(), "");
@@ -2188,7 +2145,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         if (gui::IsCurrentModalDApplicable() == c.expect_d_icon) {
           wrong += std::string(" ") + c.label + ":predicate";
         }
-        ctx->ItemClick(kCancel);
+        ctx->ItemClick(kClose);
         ctx->Yield(2);
       }
       IM_CHECK_STR_EQ(wrong.c_str(), "");
@@ -2245,7 +2202,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         if (b_icon != c.expect_b_icon) {
           wrong += std::string(" ") + c.label + ":b";
         }
-        ctx->ItemClick(kCancel);
+        ctx->ItemClick(kClose);
         ctx->Yield(2);
       }
       IM_CHECK_STR_EQ(wrong.c_str(), "");
@@ -2256,65 +2213,6 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
   // Remove Filter — a session-level intent, not a buffer edit.
   // ---------------------------------------------------------------------------------------------
 
-  // Remove arms an intent that OK honours regardless of what the rows say afterwards. Retyping
-  // after Remove used to re-create the filter, and the current single direction is deliberate:
-  // aborting a Remove is Cancel's job. Typing into the row after arming is how this case tells the
-  // two apart.
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "remove_filter_wins_over_whatever_the_rows_say");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      ctx->Yield(2);
-      SeedRaypathFilter("3-1-5");
-      ctx->Yield();
-      IM_CHECK(CommittedFilter() != nullptr);
-      OpenFilterModal(ctx);
-
-      // Always enabled: it is an intent flag, not something derived from row emptiness.
-      IM_CHECK(!IsDisabled(ctx->ItemInfo("**/Remove Filter##filter")));
-      ctx->ItemClick("**/Remove Filter##filter");
-      ctx->Yield(2);
-      // The row stays editable, and OK stays live — the intent bypasses row validation entirely.
-      IM_CHECK(!IsDisabled(ctx->ItemInfo("**/##row_text_0")));
-      IM_CHECK(!OkIsDisabled(ctx));
-
-      EditRowText(ctx, "**/##row_text_0", "1-2");  // typing must NOT resurrect the filter
-      ctx->Yield(2);
-      ctx->ItemClick(kOk);
-      ctx->Yield(2);
-      IM_CHECK(CommittedFilter() == nullptr);
-    };
-  }
-
-  // Cancel discards the intent along with the buffers, restoring the committed filter whole —
-  // symmetry flags included, since those live beside the rows and are just as easy to drop.
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "remove_then_cancel_puts_the_filter_back");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      ctx->Yield(2);
-      gui::FilterConfig f;
-      f.SetRaypath(gui::RaypathParams{ "3-1-5" });
-      f.sym_p = true;
-      f.sym_b = false;
-      f.sym_d = true;
-      gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], f);
-      ctx->Yield();
-
-      OpenFilterModal(ctx);
-      ctx->ItemClick("**/Remove Filter##filter");
-      ctx->Yield(2);
-      ctx->ItemClick(kCancel);
-      ctx->Yield(4);
-
-      const auto* restored = CommittedFilter();
-      IM_CHECK(restored != nullptr);
-      IM_CHECK_STR_EQ(restored->RaypathText().c_str(), "3-1-5");
-      IM_CHECK(restored->sym_p);
-      IM_CHECK(!restored->sym_b);
-      IM_CHECK(restored->sym_d);
-    };
-  }
 
   // Immediate mode has no OK to press, so the same click has to reach the document on the next
   // frame. The second assertion is the one that matters: applying the removal without routing it
@@ -2333,7 +2231,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield();
       IM_CHECK_EQ(gui::g_state.display_epoch_floor, 0u);  // guard: the floor has not moved yet
 
-      OpenFilterModal(ctx, /*staged=*/false);  // the Immediate-commit contract
+      OpenFilterModal(ctx);  // the Immediate-commit contract
       ctx->ItemClick("**/Remove Filter##filter");
       ctx->Yield(2);
 
@@ -2361,7 +2259,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield();
       IM_CHECK(CommittedFilter() != nullptr);
 
-      OpenFilterModal(ctx, /*staged=*/false);                                      // the Immediate-commit contract
+      OpenFilterModal(ctx);                                                        // the Immediate-commit contract
       IM_CHECK(!IsDisabled(ctx->ItemInfo("**/" ICON_FA_XMARK "##row_delete_0")));  // the only row, and live
       ctx->ItemClick("**/" ICON_FA_XMARK "##row_delete_0");
       ctx->Yield(2);
@@ -2412,7 +2310,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(want.find("OR of 2 row(s):") == 0);
       IM_CHECK_STR_EQ(ImGui::GetClipboardText(), want.c_str());
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }

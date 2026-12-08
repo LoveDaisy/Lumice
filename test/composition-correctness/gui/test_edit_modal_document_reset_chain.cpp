@@ -13,17 +13,8 @@
 // doc/gui/gui-state-governance.md §11 states for a positional reference whose index space is replaced
 // wholesale: there is nothing to compensate to.
 //
-// The frame-level half — that an Immediate modal really does not push into the new document — is
-// not covered by a dedicated test today; it follows mechanically from the gate above, not from a
-// separate mechanism: RenderEditModals (edit_modals.cpp) only calls PullBuffersFromPool and only
-// reaches the Immediate branch's push/draw when g_active_modal == ActiveModal::kOpen, and
-// CloseEditModalOnDocumentReset() (exercised by every case below) sets it to kNone before any
-// later frame renders. Once that guard is false there is no frame left in which the old buffers
-// could be pushed into the new pool. The same call site and gate are what the Staged case in
-// test/gui/functional/test_edit_modal.cpp (a_new_document_closes_the_editor_and_its_uncommitted_edit)
-// exercises for the Staged branch, and AC1's functional/*exclude* cases exercise the same
-// per-frame pull/push machinery this closes off — neither is a substitute for a dedicated
-// Immediate-mode frame-level case, which remains a gap should this gate ever be relaxed.
+// The real-frame companion is edit_modal/a_new_document_closes_the_editor_without_replaying_its_edit:
+// it edits, resets through DoNew and verifies the fresh document after later frame submissions.
 
 #include <gtest/gtest.h>
 
@@ -40,15 +31,9 @@ class EditModalDocumentResetChain : public ::testing::Test {
  protected:
   void SetUp() override {
     ResetModalState();
-    // The preference is process-wide across this binary's cases; factory baseline, including on
-    // the failing path (SetUp/TearDown run regardless of assertions).
-    SetEditEntryStagedModePreference(false);
     g_state = MakeNewDocumentState();
   }
-  void TearDown() override {
-    ResetModalState();
-    SetEditEntryStagedModePreference(false);
-  }
+  void TearDown() override { ResetModalState(); }
 
   static void OpenOnEntryZero() {
     const EditRequest req{ EditTarget::kCrystal, 0, 0 };
@@ -87,36 +72,5 @@ TEST_F(EditModalDocumentResetChain, RevertClosesTheOpenModal) {
   EXPECT_FALSE(IsEditModalOpen());
 }
 
-// The saved mode preference is the application's, not the document's: no reset reason may rewrite
-// it (AC5), and the next session opened after any reset adopts what it says — not the reset's
-// byproduct. The preference is set to the NON-factory value (Staged) so the witness cannot pass on
-// a build that merely leaves everything at factory; the session field is then only ever observed
-// through the adoption, which is the production read path.
-TEST_F(EditModalDocumentResetChain, NoResetReasonRewritesTheSavedModePreference) {
-  SetEditEntryStagedModePreference(true);
-  OpenOnEntryZero();
-  EXPECT_FALSE(g_state.modal_immediate_mode);  // guard: the open really adopted Staged
-
-  ResetFrontendState(g_state, FrontendResetReason::kNewDocument);
-  EXPECT_FALSE(IsEditModalOpen());
-  EXPECT_TRUE(GetEditEntryStagedModePreference());
-  // The session field is untouched by the reset (the contract the old case pinned): it still holds
-  // what the closed session adopted. The preference is what governs the next open.
-  EXPECT_FALSE(g_state.modal_immediate_mode);
-
-  // The next close→open boundary adopts the surviving preference, not the reset byproduct.
-  OpenOnEntryZero();
-  EXPECT_FALSE(g_state.modal_immediate_mode);
-
-  for (const FrontendResetReason reason :
-       { FrontendResetReason::kOpenLmcBlank, FrontendResetReason::kOpenJson, FrontendResetReason::kRevert }) {
-    // Non-fatal on purpose (check_loop_fatal_asserts): one reason failing must not hide the others.
-    ResetFrontendState(g_state, reason);
-    EXPECT_FALSE(IsEditModalOpen()) << static_cast<int>(reason);
-    EXPECT_TRUE(GetEditEntryStagedModePreference()) << static_cast<int>(reason);
-  }
-  OpenOnEntryZero();
-  EXPECT_FALSE(g_state.modal_immediate_mode);
-}
 }  // namespace
 }  // namespace lumice::gui

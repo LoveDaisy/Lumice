@@ -2,7 +2,7 @@
 #
 # test.sh — one entry point for the local test scopes.
 #
-#   quick : build + install + parallel gui_test correctness pool (+ opt-in Windows)
+#   quick : build + install + gui_unit_test + parallel gui_test correctness pool (+ opt-in Windows)
 #   gui   : standalone parallel GUI correctness evidence, no build/install
 #   full  : build + install + ctest + fast e2e + both serial gui_test pools
 #   pr    : full + shared-lib freshness + slow e2e (the CI e2e-slow shape)
@@ -131,7 +131,7 @@ quick_run_layer() { # name command...; repeat the identical complete layer at mo
       return 0
     fi
     case "${name}" in
-      ctest|fast-e2e|gui-correctness)
+      ctest|fast-e2e|gui-unit|gui-correctness)
         if [[ ${attempt} -eq 1 ]]; then
           printf 'quick: %s red (exit=%s); logs retained; retrying the complete layer once\n' "${name}" "${rc}"
           continue
@@ -355,7 +355,7 @@ usage() {
   echo "  ./scripts/test.sh quick [--evidence-dir <absolute-directory>]"
   echo ""
   echo "SCOPES:"
-  echo "  quick:  build + install + parallel gui_test correctness pool (--fixed-dt)"
+  echo "  quick:  build + install + gui_unit_test + parallel gui_test correctness pool (--fixed-dt)"
   echo "          + optional native Windows build/ctest leg, in parallel (quick only)"
   echo "  gui:    standalone parallel correctness pool; requires an already built gui_test"
   echo "  full:   build + install + ctest + fast e2e + serial correctness/real-timing GUI"
@@ -724,7 +724,7 @@ build_static_tests() {
   # Lumice/GUI are the static install dependencies: e2e's loader prefers the
   # install tree, so compiling tests alone would leave a stale CLI there.
   if [[ ${SCOPE} == quick ]]; then
-    run_layer build cmake --build build/cmake_build/static --parallel --target Lumice LumiceGUI gui_test \
+    run_layer build cmake --build build/cmake_build/static --parallel --target Lumice LumiceGUI gui_unit_test gui_test \
       || return $?
   else
     run_layer build cmake --build build/cmake_build/static --parallel --target \
@@ -1160,6 +1160,9 @@ if ! build_static_tests; then
   exit $?
 fi
 if [[ ${SCOPE} == quick ]]; then
+  if [[ ${QUICK_STOP} -eq 0 ]]; then
+    run_layer gui-unit "build/${BUILD_TYPE}/static/bin/gui_unit_test" || QUICK_STOP=1
+  fi
   if [[ ${QUICK_STOP} -eq 0 ]]; then run_gui_layer gui-correctness fixed || QUICK_STOP=1; fi
 else
   layer_ctest
