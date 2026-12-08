@@ -26,6 +26,10 @@ set(LUMICE_LAYER_ORDER
 )
 
 set(LUMICE_LAYER_foundation_FILES
+  core/axis_pose_density.cpp
+  core/axis_pose_density.hpp
+  core/quadrature.cpp
+  core/quadrature.hpp
   core/buffer.hpp
   core/chain_id_table.cpp
   core/chain_id_table.hpp
@@ -109,7 +113,6 @@ set(LUMICE_LAYER_analytic_FILES
   analytic/analytic_callback_sink.hpp
   analytic/analytic_capi.cpp
   analytic/analytic_lib.cpp
-  analytic/axis_pose_density.cpp
   analytic/axis_pose_density.hpp
   analytic/band_sum.cpp
   analytic/band_sum.hpp

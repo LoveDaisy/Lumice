@@ -1,4 +1,4 @@
-#include "analytic/axis_pose_density.hpp"
+#include "core/axis_pose_density.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,10 +8,10 @@
 #include <stdexcept>
 #include <utility>
 
-#include "analytic/pose_density.hpp"
 #include "core/math.hpp"
+#include "core/quadrature.hpp"
 
-namespace lumice::analytic {
+namespace lumice {
 namespace {
 
 constexpr double kPi = math::kPiD;
@@ -879,4 +879,4 @@ AxisDensityWindow AxisPoseDensity::RollWindow() const {
   return Window(2);
 }
 
-}  // namespace lumice::analytic
+}  // namespace lumice

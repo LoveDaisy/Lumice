@@ -10,10 +10,10 @@
 #include <variant>
 #include <vector>
 
-#include "analytic/axis_pose_density.hpp"
 #include "config/filter_config.hpp"
 #include "config/light_config.hpp"
 #include "config/render_config.hpp"
+#include "core/axis_pose_density.hpp"
 #include "core/crystal.hpp"
 #include "core/def.hpp"
 #include "util/color_space.hpp"
@@ -374,7 +374,7 @@ SceneConfig ParseSceneConfig(const nlohmann::json& j_scene, const ConfigManager&
     for (const auto& layer : scene.ms_) {
       for (const auto& setting : layer.setting_) {
         const auto& axis = setting.crystal_.axis_;
-        const char* error = analytic::AxisPoseDensityError(axis);
+        const char* error = AxisPoseDensityError(axis);
         if (*error != '\0') {
           throw std::invalid_argument(std::string("lamp orientation: ") + error);
         }

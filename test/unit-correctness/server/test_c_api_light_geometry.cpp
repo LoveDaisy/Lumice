@@ -112,6 +112,35 @@ TEST(LightGeometryApi, InvalidGeometryAndPresetAreAtomicAndOptionalFieldsAreNotS
   EXPECT_EQ(LUMICE_SceneSetLightGeometry(scene.get(), &lamp), LUMICE_ERR_INVALID_VALUE);
   EXPECT_EQ(LUMICE_SceneSetSpectrumPreset(scene.get(), "unknown"), LUMICE_ERR_INVALID_VALUE);
   EXPECT_EQ(SceneRoot(scene.get()), old);
+  for (float invalid : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                         -std::numeric_limits<float>::infinity() }) {
+    for (int field = 0; field < 3; ++field) {
+      LUMICE_LightGeometry sun{};
+      sun.u.sun = { 10, 20, 0.5f };
+      if (field == 0) {
+        sun.u.sun.altitude = invalid;
+      } else if (field == 1) {
+        sun.u.sun.azimuth = invalid;
+      } else {
+        sun.u.sun.diameter = invalid;
+      }
+      EXPECT_EQ(LUMICE_SceneSetLightGeometry(scene.get(), &sun), LUMICE_ERR_INVALID_VALUE);
+      EXPECT_EQ(SceneRoot(scene.get()), old);
+    }
+  }
+  // The positional setter retains its legacy permissive contract.
+  EXPECT_EQ(LUMICE_SceneSetLightSource(scene.get(), std::numeric_limits<float>::quiet_NaN(), 20, 0.5f, "D65"),
+            LUMICE_OK);
+  LUMICE_LightGeometry sun{};
+  sun.u.sun = { 10, 20, 0.5f };
+  EXPECT_EQ(LUMICE_SceneSetLightGeometry(scene.get(), &sun), LUMICE_OK);
+  LUMICE_Scene* restored_raw = nullptr;
+  const auto json = SceneRoot(scene.get()).dump();
+  EXPECT_EQ(LUMICE_SceneFromJson(json.c_str(), &restored_raw), LUMICE_OK);
+  ScenePtr restored(restored_raw, &LUMICE_SceneDestroy);
+  LUMICE_LightGeometry restored_geometry{};
+  EXPECT_EQ(LUMICE_SceneGetLightGeometry(restored.get(), &restored_geometry), LUMICE_OK);
+  EXPECT_EQ(LightGeometryToJson(restored_geometry), LightGeometryToJson(sun));
   lamp.u.lamp.medium.has_z_min = 0;
   lamp.u.lamp.medium.z_min = std::numeric_limits<float>::quiet_NaN();
   lamp.u.lamp.beam.half_angle = std::numeric_limits<float>::quiet_NaN();

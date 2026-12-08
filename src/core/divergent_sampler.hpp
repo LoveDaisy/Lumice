@@ -3,7 +3,7 @@
 
 #include <array>
 
-#include "analytic/axis_pose_density.hpp"
+#include "core/axis_pose_density.hpp"
 #include "core/lat_lut.hpp"
 #include "core/random.hpp"
 #include "core/scene_values.hpp"
@@ -21,6 +21,7 @@ class DivergentEventSampler {
     int count = 0;
   };
   DivergentEventSampler(const LampParam& lamp, const AxisDistribution& axis);
+  // Pose draws also use RandomNumberGenerator::GetInstance(); seed both streams for replay.
   Samples Sample(divergent::Event event, RandomNumberGenerator& rng) const;
   divergent::Sampler Kind() const { return kind_; }
 
@@ -30,7 +31,7 @@ class DivergentEventSampler {
   divergent::Medium medium_;
   divergent::Sampler kind_;
   AxisDistribution proposal_axis_;
-  analytic::AxisPoseDensity density_;
+  AxisPoseDensity density_;
   const LatLut* lat_lut_ = nullptr;  // Process-lifetime shared cache, never owned here.
 };
 
