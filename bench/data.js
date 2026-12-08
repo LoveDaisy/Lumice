@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796725844643,
+  "lastUpdate": 1796725847024,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "70305fd23cf25cb24d9987c106de61316b403a4f",
-          "message": "Merge pull request #598 from LoveDaisy/feat/realtiming-pool-expectation-drift\n\ntest(gui): re-pin four real-timing pool expectations drifted by the 778/779/785 waves",
-          "timestamp": "2026-11-16T09:40:03+08:00",
-          "tree_id": "137c9cb2e06f9ff7ec70a69102e1af2531cdd335",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/70305fd23cf25cb24d9987c106de61316b403a4f"
-        },
-        "date": 1794793415365,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "29ce75c3d157f08d2b306aa99c3643c57102c5f6",
           "message": "Merge pull request #601 from LoveDaisy/feat/profile-rows-unstable-red\n\ntest(task-profile-rows-unstable-red): stabilize the profile_rows real-timing case's two flake shapes",
           "timestamp": "2026-11-16T15:35:55+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 96.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6f03efe823bd83bcfd11eb13eaff2cbfb44dfab5",
+          "message": "Merge pull request #746 from LoveDaisy/goal/harden-macos-notarization-against-polling-timeou\n\nfix(release): retry transient notarization wait failures",
+          "timestamp": "2026-12-08T18:22:52+08:00",
+          "tree_id": "f07c909c955e184f31941507313c6dae622e23c8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6f03efe823bd83bcfd11eb13eaff2cbfb44dfab5"
+        },
+        "date": 1796725846422,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 83.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.3,
             "unit": "%"
           }
         ]
