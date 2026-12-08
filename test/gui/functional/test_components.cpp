@@ -208,6 +208,8 @@ struct KitProbe {
   char text[64] = "initial";
   int submissions = 0, cancellations = 0, tabs = 0, actions = 0;
   comp::CommandLayout commands{};
+  comp::Command::Role command_role = comp::Command::Role::kChoice;
+  float legacy_command_gap = 0;
   comp::FloatingWindowState window;
   comp::ModalDialogQueue dialogs;
   std::optional<comp::ModalResult> result;
@@ -286,13 +288,27 @@ void DrawKit(ImGuiTestContext*) {
   } else if (kit.mode == 2) {
     comp::Command commands[]{ { "a", "A" }, { "b", "B" }, { "c", "C" }, { "d", "D" }, { "e", "E" }, { "f", "F" } };
     for (auto& command : commands) {
-      command.role = comp::Command::Role::kChoice;
+      command.role = kit.command_role;
     }
     if (comp::DrawCommands("grid", { commands, 6 }, kit.commands)) {
       ++kit.actions;
     }
+    // Independent legacy row: negative SameLine spacing means the current style gap, not -1 px.
+    ImGui::Dummy(ImVec2(90, ImGui::GetFrameHeight()));
+    const float right = ImGui::GetItemRectMax().x;
+    ImGui::SameLine(0, kit.command_role == comp::Command::Role::kChoice ? 0 : -1);
+    ImGui::Dummy(ImVec2(90, ImGui::GetFrameHeight()));
+    kit.legacy_command_gap = ImGui::GetItemRectMin().x - right;
   } else if (kit.mode == 3) {
     if (auto result = comp::DrawModalDialog("dialogs", kit.dialogs, [](const comp::ModalDialog&) {
+          ImGui::InputText("Modal text", kit.text, sizeof(kit.text));
+          if (ImGui::Button("Open child")) {
+            ImGui::OpenPopup("Child popup");
+          }
+          if (ImGui::BeginPopup("Child popup")) {
+            ImGui::TextUnformatted("Child owns the first Escape");
+            ImGui::EndPopup();
+          }
           return ImGui::Button("Custom accept") ? std::optional<comp::ModalOutcome>(comp::ModalOutcome::kAccepted) :
                                                   std::nullopt;
         })) {
@@ -423,6 +439,20 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(ctx->ItemInfo("grid/a/###command").RectFull.Min.y, ctx->ItemInfo("grid/b/###command").RectFull.Min.y);
       IM_CHECK_GT(ctx->ItemInfo("grid/c/###command").RectFull.Min.y, ctx->ItemInfo("grid/b/###command").RectFull.Min.y);
+      // Wrapping is opt-in; default action/toggle spacing must match the original SameLine row.
+      kit.commands.wrap_width = 0;
+      kit.command_role = comp::Command::Role::kAction;
+      ctx->Yield(2);
+      const auto action_a = ctx->ItemInfo("grid/a/###command").RectFull;
+      const auto action_b = ctx->ItemInfo("grid/b/###command").RectFull;
+      IM_CHECK_EQ(action_a.Min.y, action_b.Min.y);
+      IM_CHECK_EQ(action_b.Min.x - action_a.Max.x, kit.legacy_command_gap);
+      kit.command_role = comp::Command::Role::kToggle;
+      ctx->Yield(2);
+      const auto toggle_a = ctx->ItemInfo("grid/a/###command").RectFull;
+      const auto toggle_b = ctx->ItemInfo("grid/b/###command").RectFull;
+      IM_CHECK_EQ(toggle_a.Min.y, toggle_b.Min.y);
+      IM_CHECK_EQ(toggle_b.Min.x - toggle_a.Max.x, kit.legacy_command_gap);
     };
   }
   {
@@ -511,6 +541,49 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(kit.result->id, 3u);
       IM_CHECK_EQ(kit.dialogs.Size(), 0u);
+      kit.result.reset();
+      kit.dialogs.Push({ 5, comp::ModalKind::kCustom, "Nested", "Nested popup cancellation" });
+      ctx->Yield(3);
+      auto* nested = ImGui::FindWindowByName("Nested###dialogs/5");
+      IM_CHECK(nested != nullptr);
+      ctx->SetRef(nested);
+      ctx->ItemClick("Open child");
+      ctx->Yield(2);
+      IM_CHECK_EQ(ImGui::GetCurrentContext()->OpenPopupStack.Size, 2);
+      IM_CHECK_EQ(ImGui::GetActiveID(), 0u);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.dialogs.Size(), 1u);
+      IM_CHECK(!kit.result.has_value());
+      IM_CHECK_EQ(ImGui::GetCurrentContext()->OpenPopupStack.Size, 1);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.dialogs.Size(), 0u);
+      IM_CHECK(kit.result.has_value());
+      IM_CHECK_EQ(kit.result->id, 5u);
+      IM_CHECK_EQ(kit.result->outcome, comp::ModalOutcome::kCancelled);
+      kit.result.reset();
+      kit.dialogs.Push({ 6, comp::ModalKind::kCustom, "Editor", "Text editor cancellation" });
+      ctx->Yield(3);
+      auto* editor = ImGui::FindWindowByName("Editor###dialogs/6");
+      IM_CHECK(editor != nullptr);
+      ctx->SetRef(editor);
+      ctx->ItemClick("Modal text");
+      ctx->KeyCharsReplace("temporary");
+      ctx->Yield(2);
+      IM_CHECK_NE(ImGui::GetActiveID(), 0u);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.dialogs.Size(), 1u);
+      IM_CHECK(!kit.result.has_value());
+      IM_CHECK_STR_EQ(kit.text, "initial");
+      IM_CHECK_EQ(ImGui::GetActiveID(), 0u);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.dialogs.Size(), 0u);
+      IM_CHECK(kit.result.has_value());
+      IM_CHECK_EQ(kit.result->id, 6u);
+      IM_CHECK_EQ(kit.result->outcome, comp::ModalOutcome::kCancelled);
       kit.dialogs.Push({ 4, comp::ModalKind::kNotice, "Withdrawn", "No longer needed" });
       ctx->Yield(3);
       kit.dialogs.Clear();
