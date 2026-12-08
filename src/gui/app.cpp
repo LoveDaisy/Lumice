@@ -20,10 +20,14 @@
 
 #include "gui/analyze_workspace.hpp"
 #include "gui/aspect_ratio_rules.hpp"
+#include "gui/color_window.hpp"
+#include "gui/config_summary_window.hpp"
+#include "gui/defaults_panel.hpp"
 #include "gui/diagnostics_platform.hpp"
 #include "gui/diagnostics_report.hpp"
 #include "gui/edit_modals.hpp"
 #include "gui/export_fbo_renderer.hpp"
+#include "gui/field_editor_registry.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gui_logger.hpp"
 #include "gui/gui_state_reconcile.hpp"
@@ -37,6 +41,36 @@
 #include "util/result_frame.hpp"
 
 namespace lumice::gui {
+
+void RenderAppFrame(GLFWwindow* window, float window_width, float window_height, bool submit_log_panel) {
+  RenderTopBar(window_width);
+  RenderWorkspacePanels(window, window_width, window_height);
+  if (submit_log_panel) {
+    RenderLogPanel(window_width, window_height);
+  }
+  RenderColorWindow(g_state, g_server);
+  RenderConfigSummaryWindow(g_state);
+  RenderAnalyzeInspectorWindow(g_state);
+  RenderStatusBar(window_width, window_height);
+  RenderEditModals(g_state, window);
+  RenderSpectrumModal(g_state);
+  RenderUnsavedPopup(window);
+  RenderSaveModifiedPopup(window);
+  RenderDefaultsPanel(g_state);
+  // Settings defers its blocking native file dialog until after its popup submission.
+  // Adoption follows the operation's result: choosing the same file still reloads it.
+  if (TakeBackgroundFileDialogRequest() && DoLoadBackground(window)) {
+    NotifyDefaultsBackgroundAdopted();
+  }
+  RenderLoadNoticePopup();
+  RenderExportOverwriteConfirmPopup();
+  RenderScreenshotExportOptionsPopup();
+  RenderDiagnosticsExportPopup();
+  RenderDiagnosticsOverwriteConfirmPopup();
+  RenderDiagnosticsSavedPopup();
+  RenderGuiWarningPopup();
+}
+
 
 LUMICE_AnnotationView PreviewAnnotationView(const GuiState& state, int width, int height) {
   return BuildAnnotationView(MakeAnnotationViewKey(AnnotationViewInputFor(state, state.renderer), width, height));

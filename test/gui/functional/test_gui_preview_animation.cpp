@@ -10,7 +10,7 @@
 //
 // The cases run on the FACTORY editing mode (Immediate): their propositions are mode-independent
 // (the preview animation is the same window content either way), and the exit below is the
-// button that mode actually shows — Close. Nothing here publishes the Staged preference.
+// button that mode actually shows — Close. Editing is always Immediate.
 
 // All cases run in the fast --fixed-dt pool: ImGuiTestEngine overrides IO.DeltaTime to a constant
 // 1/60s, so ceil(kCrystalPreviewAnimIntervalMs / (1000/60)) = 18 Yield frames deterministically

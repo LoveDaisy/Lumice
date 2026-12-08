@@ -1516,15 +1516,13 @@ void ResetPendingDeleteState() {
 // differs, and is a no-op when it does not. Three gates narrow this to exactly the follow
 // semantics, each an acceptance boundary rather than a convenience:
 //   - an open session in Immediate mode: a parameter gesture must not gain the background click's
-//     ability to OPEN the editor — with the editor closed this stays a plain in-place edit. The
-//     explicit Immediate gate also keeps the Staged contract written down (its BeginPopupModal
-//     blocks background input anyway; the gate holds without relying on that routing accident).
+//     ability to OPEN the editor — with the editor closed this stays a plain in-place edit.
 //   - not during a Link pick: the card under the pointer is a pick SOURCE there, not an edit
 //     target.
 //   - a different target: gestures on the card the session is already bound to arm nothing, so
 //     the steady state stays silent instead of re-arming a request every active frame.
-static void ArmEditTargetFollow(const GuiState& state, int layer_idx, int entry_idx, bool gesture, bool pick_active) {
-  if (!gesture || pick_active || !state.modal_immediate_mode || !IsEditModalOpen()) {
+static void ArmEditTargetFollow(int layer_idx, int entry_idx, bool gesture, bool pick_active) {
+  if (!gesture || pick_active || !IsEditModalOpen()) {
     return;
   }
   const EditModalTarget bound = GetEditModalTarget();
@@ -1882,7 +1880,7 @@ EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
   // Either half of the pair being interacted with counts: the slider and the input are two real
   // entries into the same gesture, and `active` is true from the frame the interaction starts —
   // before any value changes.
-  ArmEditTargetFollow(state, layer_idx, entry_idx, weight_active, pick_active);
+  ArmEditTargetFollow(layer_idx, entry_idx, weight_active, pick_active);
 
   // ---- Icon rail: four always-visible slots down the right edge ----
   //
@@ -1934,7 +1932,7 @@ EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
     }
     // The toggle click IS the gesture: the rebind lands on the click frame, so the editor's next
     // pull reads the post-toggle state (see the test for the disable/keep-value expectations).
-    ArmEditTargetFollow(state, layer_idx, entry_idx, toggle_clicked, pick_active);
+    ArmEditTargetFollow(layer_idx, entry_idx, toggle_clicked, pick_active);
     if (ImGui::IsItemHovered()) {
       SetWrappedTooltip("%s", ParticipationToggleTooltip(entry.enabled));
     }

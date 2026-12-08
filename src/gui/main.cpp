@@ -16,14 +16,8 @@
 #include <string_view>
 #include <thread>
 
-#include "gui/analyze_workspace.hpp"
 #include "gui/app.hpp"
-#include "gui/color_window.hpp"
-#include "gui/config_summary_window.hpp"
-#include "gui/defaults_panel.hpp"
-#include "gui/edit_modals.hpp"
 #include "gui/export_fbo_renderer.hpp"
-#include "gui/field_editor_registry.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gl_common.h"
 #include "gui/gl_init.h"
@@ -176,10 +170,6 @@ int main(int argc, char** argv) {
   // authoritative glfwGetWindowContentScale read once the window exists. Both go through the one
   // PlanWindowSizeForScale rule the runtime rebuild uses, so creation and rescale cannot disagree.
   gui::g_ui_scale_multiplier = gui::LoadUiScaleMultiplierAtStartup();
-  // The Edit Entry mode preference rides the same startup read: the holder must carry the saved
-  // value before the user can open their first editor, and the open boundary reads the holder —
-  // not the file — so a load that never runs would silently pin every session to the factory mode.
-  gui::LoadEditEntryStagedModeAtStartup();
   int init_w = gui::kInitWindowWidth;
   int init_h = gui::kInitWindowHeight;
   {
@@ -259,7 +249,6 @@ int main(int argc, char** argv) {
   ImGuiIO& io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   // Multi-viewport: lets Immediate-mode Edit Entry be dragged outside main window.
-  // Staged BeginPopupModal keeps main-viewport constraint by ImGui semantics.
   io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
   io.IniFilename = nullptr;  // Disable imgui.ini persistence (also suppresses viewport position persistence)
 
@@ -478,39 +467,7 @@ int main(int argc, char** argv) {
     auto layout_width = static_cast<float>(win_w);
     auto layout_height = static_cast<float>(win_h);
 
-    gui::RenderTopBar(layout_width);
-    // The frame's main-area panels: the Render-mode trio, or the Analyze workspace's four
-    // columns (the branch lives in the one shared function the test harness calls too).
-    // Everything below — log panel, tool windows, status bar, modals — is shared by both.
-    gui::RenderWorkspacePanels(window, layout_width, layout_height);
-    gui::RenderLogPanel(layout_width, layout_height);
-    gui::RenderColorWindow(gui::g_state, gui::g_server);
-    gui::RenderConfigSummaryWindow(gui::g_state);
-    gui::RenderAnalyzeInspectorWindow(gui::g_state);
-    gui::RenderStatusBar(layout_width, layout_height);
-    gui::RenderEditModals(gui::g_state, window);
-    gui::RenderSpectrumModal(gui::g_state);
-    gui::RenderUnsavedPopup(window);
-    gui::RenderSaveModifiedPopup(window);
-    gui::RenderDefaultsPanel(gui::g_state);
-    // The defaults panel's bg-path cell defers the blocking file dialog out of the popup's frame
-    // (field_editor_registry.hpp): it opens here, between ImGui UI submissions — the same shape
-    // PerformScreenshotExport's dialog already uses for the screenshot popup.
-    if (gui::TakeBackgroundFileDialogRequest()) {
-      // The result, not a path diff: re-selecting the SAME file also lands a load (re-upload,
-      // side effects reset), and that choice is as much "this value should be the default" as a
-      // new path is.
-      if (gui::DoLoadBackground(window)) {
-        gui::NotifyDefaultsBackgroundAdopted();
-      }
-    }
-    gui::RenderLoadNoticePopup();
-    gui::RenderExportOverwriteConfirmPopup();
-    gui::RenderScreenshotExportOptionsPopup();
-    gui::RenderDiagnosticsExportPopup();
-    gui::RenderDiagnosticsOverwriteConfirmPopup();
-    gui::RenderDiagnosticsSavedPopup();
-    gui::RenderGuiWarningPopup();
+    gui::RenderAppFrame(window, layout_width, layout_height);
 
     // Reset aspect ratio to Free when panel collapse state changes (window size doesn't adjust automatically).
     if (gui::g_state.left_panel_collapsed != prev_left_collapsed ||

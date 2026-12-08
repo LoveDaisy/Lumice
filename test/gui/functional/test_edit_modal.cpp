@@ -1,37 +1,6 @@
-// The Edit Entry modal — the one window where a crystal, its orientation and its filter are edited.
-//
-// What this suite is for. `edit_modals.cpp` draws a container that exists in two forms (a staged
-// `BeginPopupModal` whose OK is the only commit, and an Immediate `Begin` that writes every frame),
-// a persistent crystal preview beside a three-tab body, and a shape table whose rows carry a
-// randomization checkbox and a sync-group swatch. Almost nothing here can be settled without a real
-// frame: whether a tab kept its selection, whether the window actually went away, whether a value
-// that was propagated through a sync group survived the next frame's clamp, and whether a column is
-// wide enough for the text ImGui silently ellipsizes. Those are the questions below.
-//
-// Deliberately NOT here, with where each lives instead. Whether a filter's row text parses, what a
-// blank row lowers to, and when OK is gated are functional/test_filter_editor.cpp; the axis-preset
-// classifier and the factory-vs-user zenith it resolves to are
-// unit-correctness/gui/test_axis_presets.cpp; whether an edited document survives a save and reload
-// is composition-correctness/gui/test_document_roundtrip_chain.cpp; the modal's committed pixel
-// layout is visual/test_gui_modal_layout.cpp, whose four reference images this file must not
-// disturb. Nothing below restates any of them.
-//
-// One thing this file asserts that reads like core's job: the sync-group leader. It is here because
-// the GUI carries its own mirror of core's rule (it must, to show the user the value a join will
-// hand out before any commit happens), the two have drifted apart once already, and the only place
-// the drift is observable is the moment a row joins a group in this table.
-//
-// What a user sees when these break: an OK that silently discards what they typed, a Cancel that
-// does not, a preview showing the previous crystal's pose, a grouped row that snaps back to a
-// different number one frame after they set it, or a column of parameter names reading "Prism…".
-//
-// One convention, applied without exception below rather than case by case: every case that opens
-// the modal declares a `ScopedPopups` (test_gui_shared.hpp) right after its ResetTestState().
-// The rule is "opens the modal", not "opens the modal and has a fatal check before closing it" —
-// the narrower reading would make a reader work out, per case, why this one has a guard and that
-// one does not, and would silently become wrong the day somebody adds an assertion. The guard is
-// what closes the modal when a case leaves early; the ItemClick(OK/Cancel/Close) still written at
-// the end of most bodies is the pass path, and stays because it drives the real control.
+// Edit Entry's non-modal editing, real gestures, preview integration and window operability.
+// Pure parsing and codec contracts live in headless tests; this suite keeps scenarios that need
+// actual widget submission or input. ScopedPopups restores editor/popup state on early failures.
 
 #include <cmath>
 #include <cstddef>
@@ -48,11 +17,6 @@
 #include "gui/panels.hpp"
 #include "gui/raypath_segments.hpp"  // FromLegacyRaypath — an OR row written the way the pool holds it
 #include "gui/user_defaults.hpp"     // EffectiveAxisPresetZenith — what the chips and Reset load
-// imgui_internal.h is normally an anti-pattern. Three claims here have no public reading: window
-// z-order (ImGuiContext::Windows), whether the staged form is a real modal
-// (GetTopMostPopupModal), and whether a table column's text fits (ImGuiTableColumn's layout
-// bookkeeping). The relied-on semantics are documented in the convention block at the top of
-// src/gui/app_panels.cpp; an ImGui upgrade that changes either must update both.
 #include "imgui_internal.h"
 #include "support/scene_json_helpers.hpp"  // CommitSceneJson / PrismFacePlaneOffsets / CountDistinct
 #include "test_gui_shared.hpp"
@@ -64,8 +28,6 @@ using lumice::test::PrismFacePlaneOffsets;
 
 namespace {
 
-const char* const kOk = "**/" ICON_FA_CHECK " OK##edit_modal";
-const char* const kCancel = "**/" ICON_FA_XMARK " Cancel##edit_modal";
 const char* const kClose = "**/Close##edit_modal";  // Immediate mode's single exit button
 const char* const kHeightInput = "**/##Height##modal_cr_input";
 
@@ -91,56 +53,6 @@ bool IsDefaultObservation(const float rotation[16]) {
 bool TabIsDirty(ImGuiTestContext* ctx, const char* tab_ref) {
   const ImGuiTestItemInfo info = ctx->ItemInfo(tab_ref);
   return info.ID != 0 && std::strstr(info.DebugLabel, "*") != nullptr;
-}
-
-// One logical filter-presence edit driven through either commit path from an identical "finite rays
-// done" baseline, returning the effect-observable triple. A free function rather than a capturing
-// lambda because ImGuiTest::TestFunc is a raw function pointer typedef.
-struct CommitOutcome {
-  bool dirty;
-  gui::GuiState::SimState sim_state;
-  unsigned long long display_epoch_floor;
-};
-
-CommitOutcome RunFilterPresenceToggle(ImGuiTestContext* ctx, bool start_with_filter, bool immediate) {
-  ResetTestState();
-  const ScopedPopups popup_guard(ctx);
-  // The mode a NEWLY OPENED editor adopts is the saved preference (the open boundary reads it):
-  // Staged asked for here means publishing the preference, not pinning the session field a test
-  // could no longer reach through any user path.
-  gui::SetEditEntryStagedModePreference(!immediate);
-  if (start_with_filter) {
-    gui::FilterConfig f;
-    f.SetRaypath(gui::RaypathParams{ "3-1-5" });
-    gui::SetFilter(gui::g_state, gui::g_state.layers[0].entries[0], f);
-  }
-  gui::g_state.run_intent = gui::RunIntent::kLoaded;
-  gui::g_state.sim_state = gui::GuiState::SimState::kDone;
-  gui::g_state.snapshot_intensity = 0.5f;
-  gui::g_state.committed_epoch = 5;
-  gui::g_state.display_epoch_floor = 0;
-  gui::g_state.dirty = false;
-  gui::g_state.last_committed_state = gui::GuiState::ConfigSnapshot::From(gui::g_state);
-  ctx->Yield(2);
-
-  OpenCardEditor(ctx, 0, kFilterTabRef);
-  ctx->Yield(4);
-  ctx->ItemClick("**/###filter_tab");
-  ctx->Yield(4);
-  if (start_with_filter) {
-    ctx->ItemClick("**/Remove Filter##filter");
-  } else {
-    ctx->ItemInputValue("**/##row_text_0", "3-1-5");
-  }
-  ctx->Yield(2);
-  ctx->ItemClick(immediate ? kClose : kOk);
-  ctx->Yield(2);
-
-  const CommitOutcome out{ gui::g_state.dirty, gui::g_state.sim_state, gui::g_state.display_epoch_floor };
-  if (immediate) {
-    gui::SetEditEntryStagedModePreference(false);
-  }
-  return out;
 }
 
 // The id of one axis row's distribution combo.
@@ -330,11 +242,8 @@ struct ActiveBoxRow {
   float (*get_buf)(const gui::EditModalBuffers&);  // read it from the modal's buffers
 };
 
-// Drive one ActiveBoxRow through both branches of the merge under the box's own cursor, in Staged
-// mode (the branch that keeps the user's value is only reachable where the buffer is not pushed
-// every frame). Clean: the box is active and untouched, the pool moves, the box shows the pool's
-// value and stays active. Dirty: the box has been typed into, the pool moves again, the box keeps
-// what was typed. The typing in between is also the proof the reload left a usable box behind.
+// Drive an active box through an external reload, a live user edit and another external reload.
+// Each adopted value must survive the widget's private edit buffer without losing keyboard focus.
 bool DriveActiveBoxReload(ImGuiTestContext* ctx, const ActiveBoxRow& row, float v_pool, const char* v_typed_text,
                           float v_typed, float v_pool_again) {
   EntryCrystal().type = row.type;
@@ -369,10 +278,10 @@ bool DriveActiveBoxReload(ImGuiTestContext* ctx, const ActiveBoxRow& row, float 
   ctx->Yield(2);
   IM_CHECK_RETV(row.get_buf(gui::GetEditModalBuffers()) == v_typed, false);
 
-  // Dirty under the cursor: the user's value stays, the pool keeps its own (Staged: no push).
+  // The user edit committed; a later external write is adopted even while the box stays active.
   row.set_pool(v_pool_again);
   ctx->Yield(2);
-  IM_CHECK_RETV(row.get_buf(gui::GetEditModalBuffers()) == v_typed, false);
+  IM_CHECK_RETV(row.get_buf(gui::GetEditModalBuffers()) == v_pool_again, false);
   IM_CHECK_RETV(row.get_pool() == v_pool_again, false);
 
   if (row.under_face_distance) {
@@ -380,7 +289,7 @@ bool DriveActiveBoxReload(ImGuiTestContext* ctx, const ActiveBoxRow& row, float 
     ctx->ItemClose("**/Face Distance##modal");
     ctx->Yield(2);
   }
-  ctx->ItemClick(kCancel);
+  ctx->ItemClick(kClose);
   ctx->Yield(2);
   IM_CHECK_RETV(!gui::IsEditModalOpen(), false);
   return true;
@@ -447,7 +356,6 @@ std::string JoinNames(const std::vector<const char*>& names) {
 bool DraggedHeightKeepsTheActionRowInside(ImGuiTestContext* ctx, bool compact) {
   gui::g_state.modal_layout_compact = compact;
   ctx->Yield(2);
-  gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
   OpenCardEditor(ctx, 0, kCrystalTabRef);
   ctx->Yield(6);
   ImGuiWindow* win = ctx->GetWindowByRef("Edit Entry");
@@ -459,7 +367,7 @@ bool DraggedHeightKeepsTheActionRowInside(ImGuiTestContext* ctx, bool compact) {
   ctx->Yield(4);
   IM_CHECK_RETV(std::fabs(win->Size.y - dragged_h) <= 1.0f, false);  // (a)
   IM_CHECK_RETV(win->ScrollMax.y == 0.0f, false);                    // (b)
-  const ImGuiTestItemInfo ok = ctx->ItemInfo(kOk);
+  const ImGuiTestItemInfo ok = ctx->ItemInfo(kClose);
   IM_CHECK_RETV(ok.ID != 0, false);
   IM_CHECK_RETV(ok.RectFull.Max.y <= win->Rect().Max.y, false);  // (c)
 
@@ -467,13 +375,12 @@ bool DraggedHeightKeepsTheActionRowInside(ImGuiTestContext* ctx, bool compact) {
   ctx->Yield(4);
   IM_CHECK_RETV(win->Size.x == natural.x, false);  // (d)
 
-  ctx->ItemClick(kCancel);
+  ctx->ItemClick(kClose);
   ctx->Yield(2);
-  gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
   OpenCardEditor(ctx, 0, kCrystalTabRef);
   ctx->Yield(4);
   IM_CHECK_RETV(std::fabs(win->Size.y - dragged_h) <= 1.0f, false);  // (e)
-  ctx->ItemClick(kCancel);
+  ctx->ItemClick(kClose);
   ctx->Yield(2);
   return true;
 }
@@ -493,7 +400,6 @@ bool DraggedHeightKeepsTheActionRowInside(ImGuiTestContext* ctx, bool compact) {
 bool WorkAreaClampKeepsTheActionRowInside(ImGuiTestContext* ctx, bool compact) {
   gui::g_state.modal_layout_compact = compact;
   ctx->Yield(2);
-  gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
   OpenCardEditor(ctx, 0, kCrystalTabRef);
   ctx->Yield(6);
   ImGuiWindow* win = ctx->GetWindowByRef("Edit Entry");
@@ -505,14 +411,14 @@ bool WorkAreaClampKeepsTheActionRowInside(ImGuiTestContext* ctx, bool compact) {
   ctx->Yield(4);
   IM_CHECK_RETV(std::fabs(win->Size.y - clamped_h) <= 1.0f, false);  // (a) window itself shrinks
   IM_CHECK_RETV(win->ScrollMax.y == 0.0f, false);                    // (b) no window scrollbar
-  const ImGuiTestItemInfo ok = ctx->ItemInfo(kOk);
+  const ImGuiTestItemInfo ok = ctx->ItemInfo(kClose);
   IM_CHECK_RETV(ok.ID != 0, false);
   IM_CHECK_RETV(ok.RectFull.Max.y <= win->Rect().Max.y, false);  // (c) action row still inside
 
   gui::TestSetEditModalMaxHeightOverride(-1.0f);
   ctx->Yield(4);
   IM_CHECK_RETV(std::fabs(win->Size.y - natural_h) <= 1.0f, false);  // (d) lifting it restores content-fit
-  ctx->ItemClick(kCancel);
+  ctx->ItemClick(kClose);
   ctx->Yield(2);
   return true;
 }
@@ -525,7 +431,6 @@ bool ResetRestoresTheNaturalHeight(ImGuiTestContext* ctx, bool compact) {
   ResetTestState();
   gui::g_state.modal_layout_compact = compact;
   ctx->Yield(2);
-  gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
   OpenCardEditor(ctx, 0, kCrystalTabRef);
   ctx->Yield(6);
   ImGuiWindow* win = ctx->GetWindowByRef("Edit Entry");
@@ -534,17 +439,16 @@ bool ResetRestoresTheNaturalHeight(ImGuiTestContext* ctx, bool compact) {
   ctx->WindowResize("Edit Entry", ImVec2(win->Size.x, std::floor(natural_h - 150.0f)));
   ctx->Yield(4);
   IM_CHECK_RETV(win->Size.y < natural_h - 100.0f, false);  // the drag took
-  ctx->ItemClick(kCancel);
+  ctx->ItemClick(kClose);
   ctx->Yield(2);
 
   ResetTestState();
   gui::g_state.modal_layout_compact = compact;
   ctx->Yield(2);
-  gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
   OpenCardEditor(ctx, 0, kCrystalTabRef);
   ctx->Yield(6);
   IM_CHECK_RETV(win->Size.y == natural_h, false);
-  ctx->ItemClick(kCancel);
+  ctx->ItemClick(kClose);
   ctx->Yield(2);
   return true;
 }
@@ -749,10 +653,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ResetTestState();
       const ScopedPopups popups(ctx);
       const ScopedTooltipUiScale scale(ctx);
-      // This case's gestures end on the OK/Cancel row, which exists only in Staged; the case
-      // publishes the Staged premise itself (the factory preference is Immediate since the
-      // Settings move, and the ResetTestState boundary repins the factory for the next case).
-      gui::SetEditEntryStagedModePreference(true);
       ctx->Yield(2);
       constexpr const char* kText =
           "Switches to this label: remembers the current parameters under the one you leave, then "
@@ -767,6 +667,11 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         ctx->Yield(4);
         const char* scale_tag = multiplier == 1.0f ? "1x" : multiplier == 1.5f ? "15x" : "125x";
         OpenCardEditor(ctx, 0, kCrystalTabRef);
+        // Ordinary windows retain their last position across scale/layout changes. Park this
+        // fixture inside the client before measuring text or driving positional input.
+        ctx->WindowMove("Edit Entry",
+                        ImVec2(ImGui::GetMainViewport()->Pos.x + 16.0f, ImGui::GetMainViewport()->Pos.y + 16.0f));
+        ctx->Yield(2);
         if (compact) {
           ctx->ItemClick("**/###axis_tab");
         }  // Expanded draws the Axis section directly, without a tab bar.
@@ -890,7 +795,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         // physical desktop. All host/tooltip observations above still use the original scale.
         gui::SetUiScaleMultiplierImmediate(1.0f);
         ctx->Yield(4);
-        ctx->ItemClick(kCancel);
+        ctx->ItemClick(kClose);
         ctx->Yield(2);
         return true;
       };
@@ -907,9 +812,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ResetTestState();
       const ScopedPopups popups(ctx);
       const ScopedTooltipUiScale scale(ctx);
-      // The OK/Cancel row this case closes with exists only in Staged; publish the premise
-      // itself (see the premise policy above — the factory preference is Immediate).
-      gui::SetEditEntryStagedModePreference(true);
       const auto exercise = [&](float multiplier, bool compact, bool fit_only = false) -> bool {
         gui::SetUiScaleMultiplierImmediate(multiplier);
         gui::g_state.modal_layout_compact = compact;
@@ -926,6 +828,11 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         IM_CHECK_RETV(g_window_size_test.done.load(), false);
         gui::TestSetEditModalMaxHeightOverride(ImGui::GetIO().DisplaySize.y - gui::UiPx(16.0f));
         OpenCardEditor(ctx, 0, kCrystalTabRef);
+        // Ordinary windows retain their last position across scale/layout changes. Park this
+        // fixture inside the client before measuring text or driving positional input.
+        ctx->WindowMove("Edit Entry",
+                        ImVec2(ImGui::GetMainViewport()->Pos.x + 16.0f, ImGui::GetMainViewport()->Pos.y + 16.0f));
+        ctx->Yield(2);
         if (compact) {
           ctx->ItemClick("**/###axis_tab");
         }
@@ -1052,7 +959,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         };
         IM_CHECK_RETV(check_row(false, "normal"), false);
         if (fit_only) {
-          ctx->ItemClick(kCancel);
+          ctx->ItemClick(kClose);
           ctx->Yield(2);
           return true;
         }
@@ -1072,19 +979,24 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         ctx->ItemClick("**/Reset All##axis_reset");
         ctx->Yield(2);
         IM_CHECK_RETV(gui::GetEditModalBuffers().axis[0].mean == 90.0f, false);
-        const auto cancel = ctx->ItemInfo(kCancel);
+        const auto cancel = ctx->ItemInfo(kClose);
         IM_CHECK_RETV(cancel.ID != 0 && modal->InnerClipRect.Contains(cancel.RectFull), false);
-        ctx->ItemClick(kCancel);
+        ctx->ItemClick(kClose);
         ctx->Yield(2);
         gui::TestSetEditModalMaxHeightOverride(ImGui::GetIO().DisplaySize.y - gui::UiPx(16.0f));
         // Close/reopen at this same scale and layout, not only after a reset to the default.
         OpenCardEditor(ctx, 0, kCrystalTabRef);
+        // Ordinary windows retain their last position across scale/layout changes. Park this
+        // fixture inside the client before measuring text or driving positional input.
+        ctx->WindowMove("Edit Entry",
+                        ImVec2(ImGui::GetMainViewport()->Pos.x + 16.0f, ImGui::GetMainViewport()->Pos.y + 16.0f));
+        ctx->Yield(2);
         if (compact) {
           ctx->ItemClick("**/###axis_tab");
         }
         ctx->Yield(4);
         IM_CHECK_RETV(check_row(false, "reopen"), false);
-        ctx->ItemClick(kCancel);
+        ctx->ItemClick(kClose);
         ctx->Yield(2);
         return true;
       };
@@ -1126,44 +1038,12 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.layers.size(), count + 1);
     };
   }
-  // Premise policy (post-deprecation): the harness default is the FACTORY preference (Immediate),
-  // not a pinned Staged field. A case whose gestures need the OK/Cancel row — buttons that exist
-  // only in Staged — publishes the preference itself (SetEditEntryStagedModePreference(true)); a
-  // case shaped for Immediate runs on the factory default and sets nothing. Neither pins the
-  // session field: every open adopts the holder at the close→open boundary.
-  //
-  // ===================================================================================
-  // The container: what kind of window each mode opens, and how it closes.
-  // ===================================================================================
 
-  // P107 / P108. The two modes differ in exactly one structural way, and every behavioural
-  // difference below follows from it: staged is a real modal, Immediate is an ordinary window.
-  // Asserted on ImGui's own notion of "a modal is up" rather than by trying to click a background
-  // control, because a click the modal correctly swallows and a click that missed its target are
-  // the same observation.
-  //
-  // The mode comes from the saved preference through a REAL close→open boundary, both directions:
-  // Staged is published explicitly, Immediate is the factory default a fresh case starts from.
-  // There is no in-window switch to drive any more — the checkbox retired with the Settings move.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "staged_opens_a_real_modal_and_immediate_does_not");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "the_editor_is_a_non_modal_window");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);
-      ctx->Yield(2);
-
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      ImGuiWindow* blocking = ImGui::GetTopMostPopupModal();
-      IM_CHECK(blocking != nullptr);
-      IM_CHECK_STR_EQ(blocking->Name, "Edit Entry");
-
-      ctx->ItemClick(kCancel);
-      ctx->Yield(2);
-
-      // The factory preference is Immediate: the same editor reopened with it blocks nothing.
-      gui::SetEditEntryStagedModePreference(false);
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(4);
       IM_CHECK(ctx->ItemExists("**/###crystal_tab"));  // premise: it is still open
@@ -1250,10 +1130,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // P108. Immediate has no staged buffer, so neither exit can revert: what was typed is already on
-  // the entry. Both exits are driven because Esc travels a different ImGui path (nav-cancel) than
-  // the button, and the reopen re-reads from the entry rather than from a buffer that might have
-  // survived in memory.
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "closing_immediate_by_button_or_escape_keeps_the_edit");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -1354,7 +1230,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
 
       OpenCardEditor(ctx, 0, kAxisTabRef);
@@ -1382,7 +1257,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->Yield(2);
       ctx->SetRef("");
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1396,7 +1271,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
 
       auto expect_closed = [](const char* where) {
@@ -1413,16 +1287,16 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         return;
       }
 
-      // Both exits unbind: a Cancel that left the target set would keep a card highlighted with no
+      // Closing unbinds: a stale target would keep a card highlighted with no
       // modal on screen.
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(4);
       IM_CHECK(gui::IsEditModalOpen());
       IM_CHECK_EQ(gui::GetEditModalTarget().layer_idx, 0);
       IM_CHECK_EQ(gui::GetEditModalTarget().entry_idx, 0);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
-      expect_closed("after Cancel");
+      expect_closed("after Close");
 
       if (ctx->IsError()) {
         return;
@@ -1430,9 +1304,9 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(4);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
-      expect_closed("after OK");
+      expect_closed("after Close");
 
       if (ctx->IsError()) {
         return;
@@ -1458,48 +1332,16 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
   }
 
   // ===================================================================================
-  // Commit semantics: what OK, Cancel and the Immediate frame loop each write.
+  // Immediate frame commits and their effect on the displayed result.
   // ===================================================================================
 
-  // P116, both exits of the staged form, against a baseline captured before the modal opened rather
-  // than against the struct defaults — so neither half can pass by the entry having been reset.
+
+  // Opening and closing an untouched editor must not invalidate a finished render.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "ok_commits_the_buffer_and_cancel_discards_it");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "closing_without_a_change_leaves_the_result_on_screen");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
-      ctx->Yield(2);
-      const gui::CrystalConfig baseline = EntryCrystal();
-
-      // Cancel first, so the OK half below starts from a known-unchanged entry.
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(3);
-      ctx->ItemInputValue(kHeightInput, baseline.height.center + 3.0f);
-      ctx->Yield(2);
-      ctx->ItemClick(kCancel);
-      ctx->Yield(2);
-      IM_CHECK(EntryCrystal() == baseline);
-
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(3);
-      ctx->ItemInputValue(kHeightInput, 5.0f);
-      ctx->Yield(2);
-      ctx->ItemClick(kOk);
-      ctx->Yield(2);
-      IM_CHECK_EQ(EntryCrystal().height, 5.0f);
-    };
-  }
-
-  // The render-invalidation gate, negative branch. An OK that touched nothing must not wipe the
-  // accumulated preview or arm Revert: CommitAllBuffers used to MarkStructHardDirty unconditionally
-  // after any OK, which threw away a finished run because the user opened a modal and closed it.
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "ok_without_a_change_leaves_the_result_on_screen");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
 
       // "Finite rays just finished". run_intent=kLoaded is what makes kDone stick — the harness
@@ -1514,7 +1356,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
       OpenCardEditor(ctx, 0, kFilterTabRef);
       ctx->Yield(4);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
 
       IM_CHECK_EQ(static_cast<int>(gui::g_state.sim_state), static_cast<int>(gui::GuiState::SimState::kDone));
@@ -1529,11 +1371,10 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
   // all three effects (Modified, dirty, the epoch fence). The picture itself stays on screen — a
   // hard edit no longer clears it (doc/gui/gui-preview-lifecycle-architecture.md §7.1).
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "ok_with_a_change_marks_the_result_out_of_date");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "a_filter_change_marks_the_result_out_of_date");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
 
       gui::FilterConfig f;
@@ -1554,7 +1395,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       ctx->ItemClick("**/Remove Filter##filter");
       ctx->Yield(2);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
 
       IM_CHECK_EQ(static_cast<int>(gui::g_state.sim_state), static_cast<int>(gui::GuiState::SimState::kModified));
@@ -1567,32 +1408,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
   // P117's premise: the two commit paths are one mechanism, so the same logical edit must produce
   // the same effects through either. Add and remove are kept apart because they enter
   // ApplyBuffersToEntry through different branches (creation vs clearing).
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "both_commit_paths_agree_on_adding_a_filter");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      const CommitOutcome staged = RunFilterPresenceToggle(ctx, /*start_with_filter=*/false, /*immediate=*/false);
-      const CommitOutcome immediate = RunFilterPresenceToggle(ctx, /*start_with_filter=*/false, /*immediate=*/true);
-      IM_CHECK_EQ(staged.dirty, immediate.dirty);
-      IM_CHECK_EQ(static_cast<int>(staged.sim_state), static_cast<int>(immediate.sim_state));
-      IM_CHECK_EQ(staged.display_epoch_floor, immediate.display_epoch_floor);
-      // Non-vacuous witness: both fired the hard reset, rather than both doing nothing.
-      IM_CHECK(staged.dirty);
-      IM_CHECK_EQ(static_cast<int>(staged.sim_state), static_cast<int>(gui::GuiState::SimState::kModified));
-    };
-  }
 
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "both_commit_paths_agree_on_removing_a_filter");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      const CommitOutcome staged = RunFilterPresenceToggle(ctx, /*start_with_filter=*/true, /*immediate=*/false);
-      const CommitOutcome immediate = RunFilterPresenceToggle(ctx, /*start_with_filter=*/true, /*immediate=*/true);
-      IM_CHECK_EQ(staged.dirty, immediate.dirty);
-      IM_CHECK_EQ(static_cast<int>(staged.sim_state), static_cast<int>(immediate.sim_state));
-      IM_CHECK_EQ(staged.display_epoch_floor, immediate.display_epoch_floor);
-      IM_CHECK(staged.dirty);
-      IM_CHECK_EQ(static_cast<int>(staged.sim_state), static_cast<int>(gui::GuiState::SimState::kModified));
-    };
-  }
 
   // P108. An Immediate edit lands on the entry the same frame — no OK involved.
   {
@@ -1659,14 +1475,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // The model-layer invariant that survives the missing OK gate: FilterConfig never holds a
-  // non-valid raypath. Staged mode enforces it by disabling OK (functional/test_filter_editor.cpp);
-  // Immediate mode has no gate to disable, so ApplyBuffersToEntry has to refuse the write itself.
-  //
-  // Structured to avoid a vacuous pass: a valid baseline is committed first (so "unchanged" means
-  // something), each rejected value is followed by asserting the LAST GOOD text is still there
-  // (not merely that some filter exists), and a valid value afterwards proves the guard did not
-  // wedge the entry permanently.
   {
     ImGuiTest* t =
         IM_REGISTER_TEST(engine, "edit_modal", "an_invalid_raypath_never_reaches_the_entry_in_immediate_mode");
@@ -1731,7 +1539,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
 
       OpenCardEditor(ctx, 0, kCrystalTabRef);
@@ -1761,65 +1568,19 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       }
       IM_CHECK(std::memcmp(dragged, gui::g_crystal_rotation, sizeof dragged) == 0);
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
 
-  // P111. The marker is the only thing that tells a staged user which tab holds work OK will
-  // commit, and it must be absent in Immediate mode, where there is no uncommitted state for it to
-  // describe. Both are here because the second is a statement about the first.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "a_tab_marks_itself_dirty_only_while_staged");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "immediate_tabs_never_claim_uncommitted_changes");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
       ctx->Yield(2);
       const float orig_h = EntryCrystal().height.center;
-      // The staged half of the claim: dirty marks exist only while Staged, so the first
-      // session publishes the preference explicitly (the factory default is Immediate now).
-      gui::SetEditEntryStagedModePreference(true);
-
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      IM_CHECK(!TabIsDirty(ctx, "**/###crystal_tab"));
-      IM_CHECK(!TabIsDirty(ctx, "**/###axis_tab"));
-      IM_CHECK(!TabIsDirty(ctx, "**/###filter_tab"));
-
-      // Editing Crystal marks Crystal and nothing else.
-      ctx->ItemInputValue(kHeightInput, orig_h + 1.0f);
-      ctx->Yield(2);
-      IM_CHECK(TabIsDirty(ctx, "**/###crystal_tab"));
-      IM_CHECK(!TabIsDirty(ctx, "**/###axis_tab"));
-      IM_CHECK(!TabIsDirty(ctx, "**/###filter_tab"));
-
-      // The marker is a comparison against the open-time snapshot, not a "was touched" latch.
-      ctx->ItemInputValue(kHeightInput, orig_h);
-      ctx->Yield(2);
-      IM_CHECK(!TabIsDirty(ctx, "**/###crystal_tab"));
-
-      // Cancel discards, so a reopen starts clean...
-      ctx->ItemInputValue(kHeightInput, orig_h + 2.0f);
-      ctx->Yield(2);
-      ctx->ItemClick(kCancel);
-      ctx->Yield(2);
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      IM_CHECK(!TabIsDirty(ctx, "**/###crystal_tab"));
-
-      // ...and so does a reopen after OK, which mints a new snapshot rather than keeping the old.
-      ctx->ItemInputValue(kHeightInput, orig_h + 3.0f);
-      ctx->Yield(2);
-      ctx->ItemClick(kOk);
-      ctx->Yield(2);
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      IM_CHECK(!TabIsDirty(ctx, "**/###crystal_tab"));
-      ctx->ItemClick(kCancel);
-      ctx->Yield(2);
-
       // Immediate mode: every edit is already applied, so no tab may claim to be dirty.
-      gui::SetEditEntryStagedModePreference(false);
       ctx->Yield(2);
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(4);
@@ -1832,11 +1593,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
     };
   }
-
-  // (The in-window switch witness "switching_commit_mode_keeps_the_tab_and_commits_the_buffer"
-  // retired with the checkbox: no user path closes-and-reopens a live editor into the other mode
-  // any more, so nothing commits a Staged draft except OK — a contract the OK/Cancel and
-  // Duplicate-transaction cases already carry.)
 
   // The leak this guards is a mechanism, not a field: crystal-card clicks are a raw hit test rather
   // than a real ImGui widget, so an InputText that is mid-edit is never deactivated the normal way.
@@ -1940,7 +1696,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);
       auto column = EntryCrystal();
       column.zenith = { gui::AxisDistType::kGauss, 90, 1 };
       gui::EntryCard entry;
@@ -1961,7 +1716,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 1 }, gui::g_state);
       ctx->Yield(2);
       IM_CHECK(std::memcmp(dragged, gui::g_crystal_rotation, sizeof dragged) == 0);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -1971,7 +1726,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);
       ctx->Yield(2);
       OpenCardEditor(ctx, 0, kAxisTabRef);
       ctx->Yield(3);
@@ -1997,7 +1751,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK(IsDefaultObservation(gui::g_crystal_rotation));
       IM_CHECK_EQ(gui::GetEditModalBuffers().axis[0].mean, 37.0f);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -2007,7 +1761,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);
       ctx->Yield(2);
       OpenCardEditor(ctx, 0, kAxisTabRef);
       ctx->Yield(3);
@@ -2148,7 +1901,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/###crystal_tab");
       ctx->Yield(3);
       IM_CHECK_EQ(static_cast<int>(gui::GetLastAxisGizmoSnapshot().highlight), -1);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -2162,7 +1915,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       auto& cr = EntryCrystal();
       cr.zenith = gui::AxisDist{ gui::AxisDistType::kGauss, 0.0f, 150.0f };  // legal for Gauss (max 180)
       ctx->Yield(2);
@@ -2181,7 +1933,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
       IM_CHECK(ctx->ItemExists("**/Zenith/##Amplitude_input"));
       IM_CHECK(!ctx->ItemExists("**/Zenith/##Std_input"));
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       IM_CHECK_EQ(static_cast<int>(EntryCrystal().zenith.type), static_cast<int>(gui::AxisDistType::kZigzag));
       IM_CHECK_EQ(EntryCrystal().zenith.std, 90.0f);  // clamped into Zigzag's range on the switch
@@ -2204,7 +1956,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       EntryCrystal().zenith = gui::AxisDist{ gui::AxisDistType::kGauss, 33.0f, 7.0f };
       ctx->Yield(2);
       gui::AxisDist seeded[3];
@@ -2253,7 +2004,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       // the parameter rows is gone, and its absence is pinned here so it cannot grow back.
       IM_CHECK(!ctx->ItemExists("**/###apply_axis_preset"));
 
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       IM_CHECK_EQ(static_cast<int>(EntryCrystal().axis_preset), static_cast<int>(gui::AxisPreset::kRandom));
       if (!(EntryCrystal().zenith == seeded[0])) {
@@ -2274,7 +2025,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       EntryCrystal().zenith = gui::AxisDist{ gui::AxisDistType::kGauss, 33.0f, 7.0f };
       ctx->Yield(2);
       OpenCardEditor(ctx, 0, kCrystalTabRef);
@@ -2309,7 +2059,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         IM_ERRORF("%s", "the highlighted chip press moved the preview pose");
       }
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -2323,7 +2073,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(3);
@@ -2394,7 +2143,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         }
       }
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -2410,7 +2159,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       EntryCrystal().zenith = gui::AxisDist{ gui::AxisDistType::kGauss, 33.0f, 7.0f };  // P0, off D_R
       ctx->Yield(2);
       OpenCardEditor(ctx, 0, kCrystalTabRef);
@@ -2483,7 +2231,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         }
       }
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -2496,7 +2244,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
       // C1: drift its opening triple off every definition so its memories are recognizable.
       EntryCrystal().zenith = gui::AxisDist{ gui::AxisDistType::kGauss, 33.0f, 7.0f };
@@ -2539,7 +2286,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
           IM_ERRORF("%s", "premise: C1's own round trip failed, so the isolation asserts below are vacuous");
         }
       }
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
 
       // C2: the first Column press must load Column's DEFINITION — not C1's remembered triple.
@@ -2568,24 +2315,23 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         }
       }
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
 
-  // Cancel undoes the document write, not the exploration: a remembered triple survives it. The
+  // Closing preserves the exploration: a remembered triple survives it. The
   // judge is B's FIRST press after reopening — B is not the reopening label, so no leave has
   // overwritten its slot, and the remembered Q (not B's definition) must come back. (The wrong
-  // world where Cancel clears the memory loads B's definition here and reads byte-identical to
+  // world where Close clears the memory loads B's definition here and reads byte-identical to
   // the right one on every later A-B-A.) The trailing A-B-A then restores the reopening state
   // itself, which is only distinguishable from "loaded the definition" because the seed is
   // off-definition.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "cancel_keeps_the_chip_memory");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "closing_keeps_the_chip_memory");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       EntryCrystal().zenith = gui::AxisDist{ gui::AxisDistType::kGauss, 33.0f, 7.0f };
       ctx->Yield(2);
 
@@ -2606,14 +2352,14 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       }
       const auto& column = gui::AxisPresetEntryFor(gui::AxisPreset::kColumn);
       if (q[0] == gui::EffectiveAxisPresetZenith(column)) {
-        IM_ERRORF("%s", "premise: Q equals Column's definition, so the Cancel assertions below are vacuous");
+        IM_ERRORF("%s", "premise: Q equals Column's definition, so the Close assertions below are vacuous");
       }
       ctx->ItemClick("**/Random##axis_label_chip");
       ctx->Yield(2);
       if (!(gui::GetEditModalBuffers().axis[0] == gui::AxisDist{ gui::AxisDistType::kGauss, 33.0f, 7.0f })) {
-        IM_ERRORF("%s", "premise: A-B-A did not restore the seed before Cancel");
+        IM_ERRORF("%s", "premise: A-B-A did not restore the seed before Close");
       }
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
 
       // Reopen (the pool still holds the seeded Random crystal) and press Column first thing:
@@ -2630,7 +2376,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         IM_CHECK_EQ(static_cast<int>(after.axis_preset), static_cast<int>(gui::AxisPreset::kColumn));
         for (int i = 0; i < 3; ++i) {
           if (!(after.axis[i] == q[i])) {
-            IM_ERRORF("after Cancel, the first Column press did not restore the remembered Q at axis[%d]", i);
+            IM_ERRORF("after Close, the first Column press did not restore the remembered Q at axis[%d]", i);
           }
         }
       }
@@ -2646,7 +2392,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         }
       }
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -2665,7 +2411,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(3);
@@ -2702,7 +2447,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       gui::g_state.modal_layout_compact = true;
       ctx->Yield(2);
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -2719,7 +2464,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       auto& cr = EntryCrystal();
       cr.zenith = gui::AxisDist{ gui::AxisDistType::kUniform, 0.0f, 90.0f };
       ctx->Yield(2);
@@ -2733,7 +2477,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       // Far enough right that ImGui clamps at v_max whatever the slider's on-screen width.
       ctx->ItemDragWithDelta("**/Zenith/##Range_slider", ImVec2(2000.0f, 0.0f));
       ctx->Yield(3);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
 
       IM_CHECK_EQ(EntryCrystal().zenith.std, 360.0f);
@@ -2789,7 +2533,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
   // P57 as the shape rows see it. Each row declares a domain and a mapping in slider_mapping.hpp,
   // and what the user actually lands on when typing a number is the clamp. Four separate cases used
-  // to stand here, one per row and bound; they are the same act (type an out-of-domain value, OK,
+  // to stand here, one per row and bound; they are the same act (type an out-of-domain value, Close,
   // read back) over a table of rows, so the table is the honest shape.
   //
   // The input path applies std::clamp only — it does NOT exercise the non-linear drag mapping. A
@@ -2827,7 +2571,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       for (const Row& row : kRows) {
         ResetTestState();
         const ScopedPopups popup_guard(ctx);
-        gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
         ctx->Yield(2);
         EntryCrystal().type = row.type;
         ctx->Yield();
@@ -2836,7 +2579,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         ctx->Yield(3);
         ctx->ItemInputValue(row.input, row.typed);
         ctx->Yield();
-        ctx->ItemClick(kOk);
+        ctx->ItemClick(kClose);
         ctx->Yield(2);
 
         const float got =
@@ -2943,14 +2686,12 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
   // P92, all three of its clauses. Reset All restores the shape fields (including their sync-group
   // ids, which it clears by assigning whole ShapeDist values rather than by naming them), leaves
-  // name / type / axis alone, and writes only the buffer — so a Cancel afterwards leaves the entry
-  // exactly as it was.
+  // name / type / axis alone, and applies the reset immediately.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "reset_all_restores_the_shape_and_only_the_buffer");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "reset_all_restores_only_the_shape");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
 
       // A non-default baseline, so "back to defaults" has something to differ from.
@@ -2958,7 +2699,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->ItemInputValue(kHeightInput, 5.0f);
       ctx->Yield();
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       IM_CHECK_EQ(EntryCrystal().height, 5.0f);
 
@@ -2971,23 +2712,13 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       EntryCrystal().face_distance[4].sync_group = 1;
       const gui::CrystalConfig before_modal = EntryCrystal();
 
-      // First: Reset All followed by Cancel must leave the entry untouched.
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(3);
-      ctx->ItemClick("**/Reset All##modal_cr");
-      ctx->Yield();
-      ctx->ItemClick(kCancel);
-      ctx->Yield(2);
-      IM_CHECK(EntryCrystal() == before_modal);
-
-      // Then: the same Reset All followed by OK does commit it.
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(3);
       ctx->ItemInputValue(kHeightInput, 2.0f);
       ctx->Yield();
       ctx->ItemClick("**/Reset All##modal_cr");
       ctx->Yield();
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
 
       const gui::CrystalConfig defaults;
@@ -3043,7 +2774,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       // trips, so the modal this case pops has to be handed back by an object rather than by the
       // ItemClose/ItemClick pair at the end of the body.
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
 
       gui::g_state.modal_layout_compact = false;
       ctx->Yield(2);
@@ -3098,7 +2828,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       // No layout to restore: the case reached the harness's pinned layout (Compact) by flipping
       // INTO it, so it is already there.
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -3132,7 +2862,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       // of how the previous one ended.
       auto check_layout = [ctx](bool compact) {
         const ScopedPopups popup_guard(ctx);
-        gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
         // Same flag-flip dance as the case above, for the same reason.
         gui::g_state.modal_layout_compact = !compact;
         ctx->Yield(2);
@@ -3180,7 +2909,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
         ctx->ItemClose("**/Face Distance##modal");
         ctx->Yield(2);
-        ctx->ItemClick(kCancel);
+        ctx->ItemClick(kClose);
         ctx->Yield(2);
       };
 
@@ -3208,7 +2937,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       EntryCrystal().type = gui::CrystalType::kPyramid;
 
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
 
       // Same flag-flip dance as the two cases above: the width floor is applied on the frame
       // RenderEditModals observes the CHANGE, so the window has to be open before the flip.
@@ -3253,7 +2981,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       gui::g_state.modal_layout_compact = true;
       ctx->Yield(4);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -3272,7 +3000,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       constexpr int kRows = 20;
       SeedOutFilter("3-1-5");
       for (int i = 1; i < kRows; ++i) {
@@ -3309,7 +3036,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
       gui::g_state.modal_layout_compact = true;
       ctx->Yield(4);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -3332,7 +3059,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       EntryCrystal().type = gui::CrystalType::kPyramid;
       ctx->Yield(2);
 
@@ -3410,7 +3136,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       const std::string folded_walk = WalkRing(ctx, ImGuiKey_Tab, { ids[11], ids[0] }, boxes, ids);
       IM_CHECK_STR_EQ(folded_walk.c_str(), "Upper H spread > Prism H");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       IM_CHECK(!gui::IsEditModalOpen());
     };
@@ -3547,49 +3273,8 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // Grouping is edit-buffer state like every other shape field, so Cancel discards a regrouping.
   // Compared against a baseline captured just before the modal opened rather than against the
   // defaults, so it cannot pass by the entry being reset instead of preserved.
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "cancel_discards_a_regrouping");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();  // staged: OK/Cancel atomicity is what is under test
-      const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
-      ctx->Yield(2);
-
-      EntryCrystal().face_distance[0].sync_group = 2;
-      EntryCrystal().face_distance[1].sync_group = 2;
-      const gui::CrystalConfig baseline = EntryCrystal();
-
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      ctx->ItemOpen("**/Face Distance##modal");
-      ctx->Yield(2);
-
-      // A third row joins group 2 and one of its members leaves.
-      ctx->ItemClick("**/##sync_Face 6##modal_fd");
-      ctx->Yield(2);
-      ctx->ItemClick("**/###sync_group_2");
-      ctx->Yield(2);
-      ctx->ItemClick("**/##sync_Face 3##modal_fd");
-      ctx->Yield(2);
-      ctx->ItemClick("**/###sync_none");
-      ctx->Yield(2);
-      IM_CHECK(EntryCrystal() == baseline);  // staged: none of it reached the entry
-
-      ctx->ItemClose("**/Face Distance##modal");
-      ctx->Yield(2);
-      ctx->ItemClick(kCancel);
-      ctx->Yield(3);
-
-      // Whole-crystal comparison (ShapeDist::operator== includes sync_group), plus the two ids
-      // spelled out so a failure names the field rather than "the crystal differs".
-      IM_CHECK(EntryCrystal() == baseline);
-      IM_CHECK_EQ(EntryCrystal().face_distance[3].sync_group, 0);
-      IM_CHECK_EQ(EntryCrystal().face_distance[0].sync_group, 2);
-    };
-  }
 
   // The widget only ever sees the scalars the CURRENT crystal type draws, so a group id sitting on
   // the other type's scalar has to survive a type switch untouched and must not be handed out again.
@@ -4038,7 +3723,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK is what commits; this is the full user path
       ctx->Yield(2);
 
       OpenCardEditor(ctx, 0, kCrystalTabRef);
@@ -4077,7 +3761,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
       ctx->ItemClose("**/Face Distance##modal");
       ctx->Yield(2);
-      ctx->ItemClick(kOk);
+      ctx->ItemClick(kClose);
       ctx->Yield(3);
 
       // Two separate claims: the committed entry carries the grouping the clicks described, and the
@@ -4384,9 +4068,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         IM_CHECK_EQ(popup_item.Window->WindowClass.ViewportFlagsOverrideSet & ImGuiViewportFlags_TopMost,
                     ImGuiViewportFlags_TopMost);
 
-        // Selection round-trip: clicking a preset writes the row it belongs to (Immediate
-        // mode commits directly; the Staged counterpart has its own case below). A Selectable
-        // closes its popup by itself, so this is also the close behavior.
         char preset_ref[72];
         std::snprintf(preset_ref, sizeof(preset_ref), "**/%s", presets[pick].label);
         ctx->ItemClick(preset_ref);
@@ -4400,52 +4081,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     }
   }
 
-  // The same preset dropdown driven through the Staged commit path: clicking a preset must
-  // land in the staging buffer only — the entry still reads its old value until OK — and OK
-  // must commit exactly the picked angle. (The WindowClass pin rides along: the popup is the
-  // same BeginPopup call site in both commit modes.)
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "wedge_preset_popup_staged_commits_on_ok");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);
-      ctx->Yield(2);
-
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      ctx->ItemClick("**/Pyramid##modal");
-      ctx->Yield(3);
-
-      const float before = EntryCrystal().upper_alpha;
-      const std::vector<gui::WedgePreset> presets = gui::GetWedgePresets();
-      int pick = -1;
-      for (int p = 0; p < static_cast<int>(presets.size()); ++p) {
-        if (std::fabs(presets[p].value - before) > 0.5f) {
-          pick = p;
-          break;
-        }
-      }
-      IM_CHECK(pick >= 0);
-
-      ctx->ItemClick("**/##Upper A##modal_cr_arrow");
-      ctx->Yield(2);
-      const ImGuiTestItemInfo popup_item = ctx->ItemInfo("**/##custom_wedge_h");
-      IM_CHECK(popup_item.ID != 0 && popup_item.Window != nullptr);
-      IM_CHECK_EQ(popup_item.Window->WindowClass.ViewportFlagsOverrideSet & ImGuiViewportFlags_TopMost,
-                  ImGuiViewportFlags_TopMost);
-
-      char preset_ref[72];
-      std::snprintf(preset_ref, sizeof(preset_ref), "**/%s", presets[pick].label);
-      ctx->ItemClick(preset_ref);
-      ctx->Yield(3);
-      IM_CHECK_EQ(EntryCrystal().upper_alpha, before);  // staged: buffered, not committed
-
-      ctx->ItemClick(kOk);
-      ctx->Yield(3);
-      IM_CHECK_EQ(EntryCrystal().upper_alpha, presets[pick].value);
-    };
-  }
 
   // The sync-group picker popup (RenderSyncCell) is the second modal-internal BeginPopup call
   // site, and carries the same detached-modal contract as the wedge preset dropdown above: when
@@ -4553,52 +4188,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // Staged mode, the user has edited the crystal and not pressed OK, and the entry's filter changes
-  // in the pool: the crystal edit is kept and still marked, the filter follows the pool and is not
-  // marked (the user never touched it), and OK commits the edit beside the filter as it now is.
-  {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal",
-                                    "a_staged_crystal_edit_survives_an_outside_filter_change_which_it_shows");
-    t->TestFunc = [](ImGuiTestContext* ctx) {
-      ResetTestState();
-      const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
-      SeedOutFilter("1-3");
-      ctx->Yield(2);
-      const float orig_h = EntryCrystal().height.center;
-
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      ctx->ItemInputValue(kHeightInput, orig_h + 1.0f);
-      ctx->Yield(2);
-      IM_CHECK(TabIsDirty(ctx, "**/###crystal_tab"));
-      IM_CHECK(!TabIsDirty(ctx, "**/###filter_tab"));
-
-      AppendPoolRow("3-5");
-      ctx->Yield(2);
-      IM_CHECK(TabIsDirty(ctx, "**/###crystal_tab"));
-      IM_CHECK(!TabIsDirty(ctx, "**/###filter_tab"));
-      {
-        const gui::EditModalBuffers buffers = gui::GetEditModalBuffers();
-        IM_CHECK_EQ(buffers.crystal.height.center, orig_h + 1.0f);
-        ctx->LogInfo("editor rows: %s", JoinRows(buffers.filter_rows).c_str());
-        IM_CHECK_EQ(buffers.filter_rows.size(), 2u);
-        IM_CHECK_STR_EQ(buffers.filter_rows[1].c_str(), "3-5");
-      }
-      IM_CHECK_EQ(EntryCrystal().height.center, orig_h);  // staged: nothing pushed yet
-
-      // The arrived row is a real box on the Filter tab, not only a buffer entry.
-      ctx->ItemClick("**/###filter_tab");
-      ctx->Yield(2);
-      IM_CHECK(ctx->ItemExists("**/##row_text_1"));
-
-      ctx->ItemClick(kOk);
-      ctx->Yield(2);
-      IM_CHECK_EQ(EntryCrystal().height.center, orig_h + 1.0f);
-      IM_CHECK_EQ(EntryFilter().param.size(), 2u);
-      IM_CHECK_STR_EQ(EntryFilter().param[1].text.c_str(), "3-5");
-    };
-  }
 
   // Every text box the pull can replace a value under, table-driven (see ActiveBoxRow): the
   // crystal's shape scalars and wedge angles, and each axis row's two boxes. The point of the table
@@ -4610,7 +4199,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);
       ctx->Yield(2);
 
       using B = gui::EditModalBuffers;
@@ -4740,7 +4328,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);
       ctx->Yield(2);
 
       OpenCardEditor(ctx, 0, kCrystalTabRef);
@@ -4763,31 +4350,21 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
       EntryCrystal().name = "from the pool again";
       ctx->Yield(2);
-      IM_CHECK_STR_EQ(gui::GetEditModalBuffers().crystal.name.c_str(), "typed");
+      IM_CHECK_STR_EQ(gui::GetEditModalBuffers().crystal.name.c_str(), "from the pool again");
 
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
 
-  // The entry bar's weight + participation, both commit paths. OK half: an untouched commit that
-  // carries only these two fields must still reach the entry — EntryCard::operator== detects them
-  // for free, and this turns that inference into a checked fact. Cancel half: the same two edits
-  // discarded. The weight input is filled before the toggle click in the first half (toggling
-  // disables it) and after it in the second half (the modal reopens with the committed
-  // enabled=false, so the row starts greyed).
+  // The editor's entry-private fields apply immediately and survive Close.
   {
-    ImGuiTest* t =
-        IM_REGISTER_TEST(engine, "edit_modal", "staged_ok_commits_and_cancel_reverts_weight_and_participation");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "weight_and_participation_apply_without_a_confirmation");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);
       ctx->Yield(2);
       auto& entry = gui::g_state.layers[0].entries[0];
-      const float orig_prop = entry.proportion;
-      const bool orig_enabled = entry.enabled;
-
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       ctx->Yield(4);
       ctx->ItemInputValue("**/##Weight##modal_entry_input", 45.0f);
@@ -4798,32 +4375,10 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         const gui::EditModalBuffers buffers = gui::GetEditModalBuffers();
         IM_CHECK_EQ(buffers.entry_proportion, 45.0f);
         IM_CHECK(!buffers.entry_enabled);
-        IM_CHECK_EQ(entry.proportion, orig_prop);  // staged: nothing pushed yet
-        IM_CHECK_EQ(entry.enabled, orig_enabled);
+        IM_CHECK_EQ(entry.proportion, 45.0f);
+        IM_CHECK(!entry.enabled);
       }
-      ctx->ItemClick(kOk);
-      ctx->Yield(2);
-      IM_CHECK_EQ(entry.proportion, 45.0f);
-      IM_CHECK(!entry.enabled);
-
-      // Cancel half: reopen shows the committed values; the same two edits revert on Cancel.
-      OpenCardEditor(ctx, 0, kCrystalTabRef);
-      ctx->Yield(4);
-      {
-        const gui::EditModalBuffers buffers = gui::GetEditModalBuffers();
-        IM_CHECK_EQ(buffers.entry_proportion, 45.0f);
-        IM_CHECK(!buffers.entry_enabled);
-      }
-      ctx->ItemClick("**/###modal_entry_enabled");  // back to participating; re-enables the weight row
-      ctx->Yield(2);
-      ctx->ItemInputValue("**/##Weight##modal_entry_input", 70.0f);
-      ctx->Yield(2);
-      {
-        const gui::EditModalBuffers buffers = gui::GetEditModalBuffers();
-        IM_CHECK_EQ(buffers.entry_proportion, 70.0f);
-        IM_CHECK(buffers.entry_enabled);
-      }
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
       IM_CHECK_EQ(entry.proportion, 45.0f);
       IM_CHECK(!entry.enabled);
@@ -5122,21 +4677,12 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
     };
   }
-  // A document reset (New / Open / Revert) replaces the pool the open editor is bound to. The
-  // binding is positional and the buffers are copies of a document that no longer exists, so the
-  // editor closes rather than re-aim itself at whatever the new document has at the same numbers.
-  // Staged here, because that is where the copies still matter: the per-frame pull re-syncs a
-  // clean buffer to the new pool on its own, but a field the user has edited and not yet committed
-  // is kept by the merge, and an OK on an editor that outlived the reset would write the OLD
-  // document's edit into the NEW document's entry. Driven through the real DoNew, the way the top
-  // bar's New reaches it; the per-reason proposition is in
-  // test/composition-correctness/gui/test_edit_modal_document_reset_chain.cpp.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "a_new_document_closes_the_editor_and_its_uncommitted_edit");
+    ImGuiTest* t =
+        IM_REGISTER_TEST(engine, "edit_modal", "a_new_document_closes_the_editor_without_replaying_its_edit");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       ctx->Yield(2);
       const float fresh_h = EntryCrystal().height.center;
 
@@ -5144,14 +4690,13 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       ctx->ItemInputValue(kHeightInput, fresh_h + 6.5f);
       ctx->Yield(2);
-      IM_CHECK(TabIsDirty(ctx, "**/###crystal_tab"));
-      IM_CHECK_EQ(EntryCrystal().height.center, fresh_h);  // staged: not pushed
+      IM_CHECK_EQ(EntryCrystal().height.center, fresh_h + 6.5f);
 
       gui::DoNew();  // between frames, as the top bar's New is
       ctx->Yield(2);
       IM_CHECK(!gui::IsEditModalOpen());
       IM_CHECK_EQ(gui::GetEditModalTarget().layer_idx, -1);
-      IM_CHECK(!ctx->ItemExists(kOk));  // nothing left to commit the old edit through
+      IM_CHECK(!ctx->ItemExists(kClose));  // nothing left to commit the old edit through
       IM_CHECK_EQ(EntryCrystal().height.center, fresh_h);
     };
   }
@@ -5209,7 +4754,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       gui::g_state.modal_layout_compact = false;
       ctx->Yield(2);
       OpenCardEditor(ctx, 0, kCrystalTabRef);
@@ -5228,7 +4772,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       IM_CHECK_LE(std::fabs(gui::TestGetModalSectionHeaderY("Crystal") - gui::TestGetModalSectionHeaderY("Filter")),
                   1.0f);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }
@@ -5250,7 +4794,6 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::SetEditEntryStagedModePreference(true);  // OK/Cancel exist only in Staged
       gui::g_state.modal_layout_compact = true;
       gui::CrystalConfig& cr = EntryCrystal();
       cr.type = gui::CrystalType::kPyramid;
@@ -5271,7 +4814,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       const float measured = gui::TestGetSummaryMeasuredWrappedHeight();
       IM_CHECK_GT(measured, 0.0f);
       IM_CHECK_LE(measured, gui::TestPreviewSummaryReservedHeight() + 1.0f);
-      ctx->ItemClick(kCancel);
+      ctx->ItemClick(kClose);
       ctx->Yield(2);
     };
   }

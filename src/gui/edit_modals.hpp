@@ -40,7 +40,7 @@ enum class EditTarget;
 // after detecting a non-None EditRequest (before ResetEditRequest).
 void OpenEditModal(const EditRequest& req, GuiState& state);
 
-// Render all modal popups (Crystal/Axis/Filter). Called from the main loop
+// Render the non-modal Edit Entry window (Crystal/Axis/Filter). Called from the shared frame
 // outside any Begin/End block, in the same scope as RenderUnsavedPopup.
 // `window` is used to clamp the modal's max size to the workarea of the
 // monitor containing the window center; pass nullptr in headless test
@@ -124,8 +124,7 @@ EditTarget GetActiveTabAsEditTarget();
 // committing them first silently discards whatever the user just typed. That commit is why this
 // lives in edit_modals (the buffers and the open-modal statics are its), not in panels.
 //
-// Does NOT call ImGui::CloseCurrentPopup(): that is only legal from inside the popup's own scope,
-// so the modal call site adds it and the card call site does not.
+// The editor is a regular window: closing it never manipulates ImGui's popup stack.
 void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx);
 
 // The pending-edit half of Duplicate's focus transaction (owner ruling 2026-11-22, "duplicate what
@@ -133,15 +132,14 @@ void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx);
 // because with no editor open there is no in-flight edit to commit or lose.
 //
 // ModalEditCommittable: true when committing the open modal's buffers RIGHT NOW would commit them
-// whole — no Filter row is half-typed or malformed. This is the Staged OK button's own gate, read
-// through the same predicate that disables the button, so the button and this answer can never
-// disagree. Duplicate consults it BEFORE touching anything: its rebind step reinstalls the buffers
+// whole — no Filter row is half-typed or malformed. Duplicate consults it BEFORE touching
+// anything: its rebind step reinstalls the buffers
 // from the clone's pool slots, so a draft the commit refuses to write would be silently dropped by
 // that reinstall — the reject (keep the original session; the modal's existing row feedback does
 // the talking) must fire before any commit and before any pool append.
 //
 // CommitModalEditBuffers: pushes the open modal's buffers into the pool now — the same commit body
-// the OK button and the Immediate per-frame push run (diff-gated, so committing an untouched
+// the per-frame push runs (diff-gated, so committing an untouched
 // editor is a no-op) — WITHOUT closing the modal and WITHOUT arming pick mode. StartLinkPickMode
 // commits and closes; Duplicate commits and keeps the editor, because the very next step rebinds
 // it to the clone.
@@ -154,31 +152,18 @@ void CommitModalEditBuffers(GuiState& state);
 // the position names whatever the new document has at those numbers (or nothing), and the copies
 // describe a crystal the document no longer holds. There is nothing to compensate the binding to,
 // so it is dropped, together with the buffers and the pending flags that only mean something while
-// a modal is up. Leaves the user's view preferences (modal_immediate_mode, layout) alone: they are
-// session settings, not document state.
-//
-// Field-set note: ResetModalState() below (test teardown) is this PLUS the test-only forcing of
-// tab / uid counter / trackball save, and is implemented by calling this first so the two cannot
-// drift on the fields they share. A new edit-buffer field goes here. The session mode needs no
-// reset: it is re-adopted from the saved preference at every open boundary, so nothing stale can
-// survive a teardown into the next editor.
+// an editor is up. Leaves the user's layout preference alone: it is not document state.
 void CloseEditModalOnDocumentReset();
 
-// Reset all modal-internal static state (active modal, edit buffers, pending flags).
-// Called by test teardown (ResetTestState) to prevent state leakage between tests.
-// Delegates to CloseEditModalOnDocumentReset() for the document-bound part (see its field-set
-// note), then additionally forces the Crystal tab, the row-uid counter
-// and the trackball save back to their process-start values — things a test wants pinned and
-// production must not touch. (The editing mode is not among them: it is re-adopted from the
-// saved preference at every open; the preference holder's reset lives in the test harness.)
+// Reset all editor-internal static state for test isolation. Delegates the document-bound
+// buffers and binding to CloseEditModalOnDocumentReset, then resets tab, row ids and sizing.
 void ResetModalState();
 
 // Clears the axis modal's per-crystal preset memory (g_axis_preset_memory in edit_modals.cpp —
 // one triple per label, keyed by pool crystal id). Called by ResetModalState() (test teardown)
 // and unconditionally by ResetFrontendState() (production): the memory is keyed by pool crystal
 // id, and every reset reason replaces or restores the pool, so a stale entry would attach to
-// whichever crystal next lands on that id. Cancel / OK / closing the modal keep it — Cancel
-// undoes the document write, not the exploration.
+// whichever crystal next lands on that id. Closing the editor keeps the exploration memory.
 void ClearAxisPresetMemory();
 
 // Render the custom-spectrum editor modal (independent of the Crystal/Axis/Filter per-entry
@@ -320,7 +305,7 @@ bool IsBuiltInWedgeMillerIndex(int h, int k, int l);
 // Pure — no ImGui, no modal state — so the spelling is testable without a window.
 //
 // `axis` is {zenith, azimuth, roll} and is authoritative: the modal edits axes in a buffer of its
-// own (g_axis_buf), and the axis fields inside its crystal buffer are a stale copy until OK, so
+// own (g_axis_buf), and the axis fields inside its crystal buffer are a separate copy, so
 // `crystal`'s zenith/azimuth/roll are deliberately not read. `label` is the axis label the line
 // leads with — the stored sticky label, NOT a classification of `axis`: retuning the parameters
 // must not rename the line. Every piece is spelled by the formatter
