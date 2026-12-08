@@ -344,10 +344,11 @@ the *acceptance criterion is an O(1) normal parameter-space distance*:
 ```
 
 `grad_tol` (default `1e-9`) is the `||∇J_reg||` floor below which a locus point is an honest
-`kLocusSingularity` stop. Failure to preserve a regular tangent at the minimum step also leaves an
-unresolved locus stop, not a false iteration-budget exhaustion. Regular marching never flips its
-normal orientation to bridge a crossing; the separate topology pass in §5.1 resolves only certified
-saddles. Other stops remain visible in coverage.
+`kLocusSingularity` stop. An exhausted corrector or inability to preserve a regular tangent at the
+minimum step remains a budget stop unless stage two certifies a nearby stationary zero; numerical
+exhaustion alone never fabricates a geometric event. Regular marching never flips its normal
+orientation to bridge a crossing. The separate topology pass in §5.1 resolves only certified
+saddles; other stops remain visible in coverage.
 
 Two structural cancellations are handled before Newton projection. For an **unfolded parallel
 slab**, the entry normal and `−Mᵀ n_b` agree at the float64 floor (the fold product is owned by
