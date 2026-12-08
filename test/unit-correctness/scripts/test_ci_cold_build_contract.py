@@ -190,6 +190,8 @@ def test_registry_v5_per_miss_shape_and_terminal_values():
             budget for budget in registry["phase_budgets"]
             if budget["job"] == job and budget["phase"] == "build"
         )
+        tokens = ("no preprocessed-hit class", "limit unchanged") if job.startswith("Windows") else ("48046368941", "48059254793", "x1.25", "0.01", "cache keys differ")
+        assert all(token in build["reason"] for token in tokens), job
         assert build["per_miss"] == per_miss, job
         assert build["max_seconds"] == outer, job
         assert "members" not in build, job

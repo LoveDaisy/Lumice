@@ -1,6 +1,4 @@
 """Differential oracle: run main's checker for every existing zero-hit phase fixture."""
-import copy
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -37,8 +35,8 @@ def compare_zero_hit_fixtures(monkeypatch, main_checker):
         result = original(*args, **kwargs)
         reports = kwargs.get("cache_reports") or {}
         if main_checker is not None and not any(report.get("preprocessed_hits", 0) for report in reports.values()):
-            expected = main_checker.check_phases(*copy.deepcopy(args), **copy.deepcopy(kwargs))
-            assert json.dumps(result).encode() == json.dumps(expected).encode()
+            expected = main_checker.check_phases(*args, **kwargs)
+            assert repr(result).encode() == repr(expected).encode()
         return result
 
     monkeypatch.setattr(checker, "check_phases", compare)

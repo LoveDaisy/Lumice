@@ -8,8 +8,7 @@ Per-test reports are `{id: seconds}`. Phase reports come from
 `seconds <= overhead_seconds + max_seconds_per_miss * misses
 + max_seconds_per_preprocessed_hit * preprocessed_hits` (registry v5): each
 slow hit gains its calibrated allowance; misses still price compile cost.
-The registry rates use paired runs 48046368941 / 48059254793, a 25% margin,
-and upward rounding to 0.01 s. The
+Rates: paired runs 48046368941 / 48059254793, +25%, rounded up to 0.01 s. The
 absolute `max_seconds` remains an outer bound. A phase budget carrying a
 `machine_factor` block (ctest phases only) is judged on
 `seconds <= max_seconds * factor`, where factor is the median

@@ -7,8 +7,7 @@ judges `seconds <= overhead_seconds + max_seconds_per_miss * misses
 `{phase, tool, misses, preprocessed_hits}`. ccache's preprocessed hits run the
 real preprocessor; sccache has no such class and reports zero. Each slow lookup
 gains its calibrated allowance; compile cost is still priced by misses.
-The per-leg rates use paired runs 48046368941 / 48059254793, a 25% margin,
-and upward rounding to 0.01 s (derivations in the registry).
+Rates: paired runs 48046368941 / 48059254793, +25%, rounded up to 0.01 s (registry derivations).
 It must run after the build and
 before the cache-statistics diagnostics (on Windows, before sccache's
 `--stop-server`). The count it reads is the per-run increment, not a lifetime

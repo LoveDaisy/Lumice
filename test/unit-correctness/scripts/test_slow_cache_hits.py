@@ -20,7 +20,7 @@ def test_real_readings_and_boundaries(job, warm, slow, misses, hits):
     budget = next(b for b in budgets if b["job"] == job and b["phase"] == "build")
     tool = "sccache" if job.startswith("Windows") else "ccache"
     rate = budget["per_miss"]["max_seconds_per_preprocessed_hit"]
-    limit = budget["per_miss"]["overhead_seconds"] + 5 * misses + rate * hits
+    limit = budget["per_miss"]["overhead_seconds"] + budget["per_miss"]["max_seconds_per_miss"] * misses + rate * hits
     for seconds, count, fails in [(slow, hits, False), (limit, hits, False), (limit + .001, hits, True),
                                   (slow, 0, job == "macOS ARM64"), (warm, 0, False)]:
         report = {"build": {"tool": tool, "misses": misses, "preprocessed_hits": count}}
