@@ -93,6 +93,9 @@ std::optional<ModalResult> DrawModalDialog(
       }
     }
   }
+  if (queue.active_popup_id_ != popup_id) {
+    queue.escape_claimed_frame_ = -1;
+  }
   queue.active_popup_id_ = popup_id;
   if (!front) {
     return std::nullopt;
@@ -118,9 +121,17 @@ std::optional<ModalResult> DrawModalDialog(
         outcome = *action == "accept" ? ModalOutcome::kAccepted : ModalOutcome::kCancelled;
       }
     }
-    // Do not steal Esc from a nested popup or an active text editor's first cancel.
-    if (!editing && ImGui::GetTopMostPopupModal() == ImGui::GetCurrentWindow() &&
-        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    // NewFrame may already have closed a child popup or cleared an editor's active ID for Esc.
+    // Preserve that prior-frame claim so the same key edge cannot cancel this modal as well.
+    const int frame = ImGui::GetFrameCount();
+    const bool claimed_before_frame = queue.escape_claimed_frame_ == frame - 1;
+    const bool claimed_now =
+        editing || ImGui::GetActiveID() != 0 || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    if (claimed_now) {
+      queue.escape_claimed_frame_ = frame;
+    }
+    if (!claimed_before_frame && !claimed_now && ImGui::GetTopMostPopupModal() == ImGui::GetCurrentWindow() &&
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
       outcome = ModalOutcome::kCancelled;
     }
     if (!open) {

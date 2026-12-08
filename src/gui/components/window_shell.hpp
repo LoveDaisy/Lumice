@@ -59,7 +59,8 @@ class ModalDialogQueue {
   friend std::optional<ModalResult> DrawModalDialog(
       const char*, ModalDialogQueue&, const std::function<std::optional<ModalOutcome>(const ModalDialog&)>&);
   std::deque<ModalDialog> pending_;
-  ImGuiID active_popup_id_ = 0;  // presentation only; lets Clear close exactly this host's popup
+  ImGuiID active_popup_id_ = 0;    // presentation only; lets Clear close exactly this host's popup
+  int escape_claimed_frame_ = -1;  // presentation only; survives NewFrame's popup/editor cancellation
 };
 // Custom body is borrowed for this frame only. Every kind routes Esc and the title close to cancel;
 // no scene mutations, callbacks, buffers or model pointers are queued.
