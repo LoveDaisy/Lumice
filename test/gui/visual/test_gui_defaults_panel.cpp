@@ -207,9 +207,8 @@ void RegisterDefaultsPanelLayoutTests(ImGuiTestEngine* engine) {
         ctx->ItemOpen("**/###preset_Column");
         ctx->Yield(3);
       } else if (scene.kind == SceneKind::kFiltered) {
-        // KeyCharsReplaceEnter (inside ItemInputValue) presses Enter, which deactivates the input:
-        // an ACTIVE InputText draws a blinking caret, and a caret whose phase depends on the frame
-        // count is exactly the kind of pixel that makes a reference flake.
+        // The shared search deliberately keeps focus after Enter. Blur explicitly below before
+        // capturing, rather than depending on whether parking the window performs a real drag.
         ctx->ItemInputValue("**/###search", "renderer");
         ctx->Yield(3);
       }
@@ -220,6 +219,13 @@ void RegisterDefaultsPanelLayoutTests(ImGuiTestEngine* engine) {
 
       ctx->WindowMove(win->ID, ImVec2(kPanelParkX, kPanelParkY));
       ctx->Yield(2);
+      if (scene.kind == SceneKind::kFiltered) {
+        // This quiet strip belongs to the modal, outside the scrolling body and its controls.
+        ctx->MouseMoveToPos(ImVec2(win->Pos.x + 30.0f, win->Pos.y + 35.0f));
+        ctx->MouseClick(ImGuiMouseButton_Left);
+        ctx->Yield(2);
+        IM_CHECK_EQ(ImGui::GetActiveID(), 0u);
+      }
 
       // Park the mouse off-window: a hovered row or button bakes a highlight into the reference,
       // and every later no-hover run then fails. Must come after WindowMove, which drives the
