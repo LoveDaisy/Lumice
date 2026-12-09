@@ -218,58 +218,6 @@ ScreenshotExportSelection g_screenshot_export_selection;
 std::filesystem::path g_pending_export_json_path;
 std::string g_pending_export_json_content;
 
-float ComputeGridStep(float fov) {
-  // FOV here is full-angle in degrees (matches RenderConfig::fov / ViewProjection::fov).
-  // Aim: ~4–6 grid lines across the visible FOV; round to a "nice" step.
-  if (fov >= 120.0f)
-    return 30.0f;
-  if (fov >= 60.0f)
-    return 20.0f;
-  if (fov >= 30.0f)
-    return 10.0f;
-  if (fov >= 15.0f)
-    return 5.0f;
-  if (fov >= 6.0f)
-    return 2.0f;
-  if (fov >= 2.0f)
-    return 1.0f;
-  return 0.5f;
-}
-
-namespace {
-
-// The shared body of the two expansions below: the angles g*step for g over an index range, with
-// the g == 0 curve optionally left out. Written once because the two families differ only in that
-// range and that flag — a second hand-rolled loop is a second place for the range to drift.
-std::vector<float> GridAnglesOverIndexRange(float step, int index_lo, int index_hi, bool skip_zero) {
-  std::vector<float> out;
-  if (index_hi < index_lo) {
-    return out;
-  }
-  out.reserve(static_cast<size_t>(index_hi - index_lo + 1));
-  for (int g = index_lo; g <= index_hi; ++g) {
-    if (skip_zero && g == 0) {
-      continue;
-    }
-    out.push_back(static_cast<float>(g) * step);
-  }
-  return out;
-}
-
-}  // namespace
-
-std::vector<float> ComputeGridElevationAngles(float step) {
-  // ±80°, 0° excluded: the horizon owns that curve and carries its own colour.
-  const int g_max = static_cast<int>(std::round(80.0f / step));
-  return GridAnglesOverIndexRange(step, -g_max, g_max, /*skip_zero=*/true);
-}
-
-std::vector<float> ComputeGridLongitudeAngles(float step) {
-  // (-180°, 180°]: starting one index above -g_max is what keeps the anti-meridian from being
-  // emitted twice, once as -180° and once as +180°.
-  const int g_max = static_cast<int>(std::round(180.0f / step));
-  return GridAnglesOverIndexRange(step, -g_max + 1, g_max, /*skip_zero=*/false);
-}
 
 std::shared_ptr<ImGuiLogSink> g_imgui_log_sink;
 std::shared_ptr<spdlog::sinks::basic_file_sink_mt> g_file_log_sink;

@@ -52,8 +52,8 @@ EntryCard* SceneDocument::Find(EntryId id) {
   return const_cast<EntryCard*>(static_cast<const SceneDocument&>(*this).Find(id));
 }
 
-SummandText CompileSummand(std::string text, LUMICE_CrystalKind kind) {
-  const bool valid = ValidateSummandText(text, kind).state == LUMICE_RAYPATH_VALID;
+SummandText CompileSummand(std::string text, int kind) {
+  const bool valid = ValidateSummandText(text, static_cast<LUMICE_CrystalKind>(kind)).state == LUMICE_RAYPATH_VALID;
   auto factors = valid ? ParseSummandText(text) : std::vector<Factor>{};
   return { std::move(text), std::move(factors) };
 }

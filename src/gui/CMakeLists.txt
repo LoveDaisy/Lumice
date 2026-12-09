@@ -98,6 +98,10 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/field_editor_registry.cpp
     ${PROJ_SRC_DIR}/gui/panels.cpp
     ${PROJ_SRC_DIR}/gui/file_io.cpp
+    ${PROJ_SRC_DIR}/gui/file_dialogs.cpp
+    ${PROJ_SRC_DIR}/presenter/core_json_importer.cpp
+    ${PROJ_SRC_DIR}/presenter/engine_scene_bridge.cpp
+    ${PROJ_SRC_DIR}/presenter/project_codec.cpp
     ${PROJ_SRC_DIR}/gui/preview_renderer.cpp
     ${PROJ_SRC_DIR}/gui/screenshot_export_options.cpp
     ${PROJ_SRC_DIR}/gui/semantic_colors.cpp

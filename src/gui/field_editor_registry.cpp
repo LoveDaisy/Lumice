@@ -976,12 +976,15 @@ const std::unordered_map<std::string, FieldEditorEntry>& Registry() {
     // slider distance as one from 0.5 to 1.0, and kLog additionally requires min_val > 0.
     // All three share bg_alpha's WhenBackgroundShown gate, so "can I move the background" answers
     // the same in the panel and on the canvas.
-    map.emplace("bg_offset_x", FloatField([](GuiState& s) { return &s.bg_offset_x; }, FixedDomain(-2.0f, 2.0f), "%.3f",
+    map.emplace("bg_offset_x", FloatField([](GuiState& s) { return &s.bg_offset_x; },
+                                          FixedDomain(kBackgroundOffsetMin, kBackgroundOffsetMax), "%.3f",
                                           SliderScale::kLinear, WhenBackgroundShown));
-    map.emplace("bg_offset_y", FloatField([](GuiState& s) { return &s.bg_offset_y; }, FixedDomain(-2.0f, 2.0f), "%.3f",
+    map.emplace("bg_offset_y", FloatField([](GuiState& s) { return &s.bg_offset_y; },
+                                          FixedDomain(kBackgroundOffsetMin, kBackgroundOffsetMax), "%.3f",
                                           SliderScale::kLinear, WhenBackgroundShown));
-    map.emplace("bg_scale", FloatField([](GuiState& s) { return &s.bg_scale; }, FixedDomain(0.2f, 5.0f), "%.2f",
-                                       SliderScale::kLog, WhenBackgroundShown));
+    map.emplace("bg_scale", FloatField([](GuiState& s) { return &s.bg_scale; },
+                                       FixedDomain(kBackgroundScaleMin, kBackgroundScaleMax), "%.2f", SliderScale::kLog,
+                                       WhenBackgroundShown));
 
     // ---- auxiliary line overlay ----
     map.emplace("overlay_horizon_line", BoolField([](GuiState& s) { return &s.show_horizon_line; }));
