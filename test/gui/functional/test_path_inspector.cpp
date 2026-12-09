@@ -652,6 +652,268 @@ bool ScrubSized(ImGuiTestContext* ctx, ImVec2 size, float from, float to) {
   const std::array<double, 3> sky{ node.sky[0], node.sky[1], node.sky[2] };
   return runtime.Model().Selection().sky && *runtime.Model().Selection().sky == sky;
 }
+// Both collapsed scenes exercise the same scrub, spectral and fiber-return contract.
+void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections, double height, double altitude,
+                             const char* prefix) {
+  auto& runtime = *g_inspector.runtime;
+  auto input = fixture::InspectorPrism(true);
+  input.shape.height = input.ensemble.height.center = height;
+  input.faces = { 3, 1, 6 };
+  input.law.latitude = { 0, 0, 0 };
+  input.ensemble.zenith = { 0, 90, 0 };
+  const double angle = altitude * 3.14159265358979323846 / 180;
+  input.sun = { std::cos(angle), 0, std::sin(angle) };
+  runtime.Open(input);
+  IM_CHECK(WaitInspector(ctx));
+  int ci = -1, open = -1, closed = -1;
+  for (int i = 0; i < static_cast<int>(runtime.Model().Curves().curves.size()); ++i) {
+    const auto& c = runtime.Model().Curves().curves[i];
+    if (c.kind != LUMICE_ANALYZE_COLLAPSED_2D) {
+      continue;
+    }
+    double peak = 0;
+    open = closed = -1;
+    for (int n = 0; n < static_cast<int>(c.nodes.size()); ++n) {
+      LUMICE_AnalyzeCollapsedSummary s{};
+      LUMICE_AnalyzeGetCurveCollapsedSummary(runtime.Model().Curves().members[c.member_index].source.get(),
+                                             c.source_curve, n, &s);
+      if (s.integral > peak) {
+        peak = s.integral;
+        open = n;
+      }
+      if (!s.corridor_open && (closed < 0 || std::abs(n - static_cast<int>(c.nodes.size() / 2)) <
+                                                 std::abs(closed - static_cast<int>(c.nodes.size() / 2)))) {
+        closed = n;
+      }
+    }
+    if (open >= 0 && (height == 1 || closed >= 0)) {
+      ci = i;
+      break;
+    }
+  }
+  IM_CHECK(ci >= 0);
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, ci, open));
+  IM_CHECK(WaitInspector(ctx));
+  const auto scrub = [&](int node) {
+    InspectorFrame(ctx);
+    const auto item = ctx->ItemInfo("**/profile_scrub");
+    if (!item.Window || !item.Window->ClipRect.Contains(item.RectFull)) {
+      return false;
+    }
+    const auto& c = runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve];
+    const double fraction =
+        (c.nodes[node].arclength - c.nodes.front().arclength) / (c.nodes.back().arclength - c.nodes.front().arclength);
+    const double target = c.nodes[node].arclength;
+    const double pixel = (c.nodes.back().arclength - c.nodes.front().arclength) / item.RectFull.GetWidth();
+    ctx->MouseMoveToPos(ImVec2(item.RectFull.Min.x + item.RectFull.GetWidth() * fraction, item.RectFull.GetCenter().y));
+    ctx->MouseDown(0);
+    InspectorInputSettled(ctx);
+    ctx->MouseUp(0);
+    if (!WaitInspector(ctx)) {
+      return false;
+    }
+    InspectorFrame(ctx);
+    const auto selected = *runtime.Model().Selection().arc;
+    const auto& updated = runtime.Model().Curves().curves[selected.curve];
+    return std::abs(updated.nodes[selected.node].arclength - target) <= pixel && ProfileCursor(ctx);
+  };
+  sections.Next(height == 1 ? "column scrub, spectral events and Q2" : "thin column scrub and Q2");
+  const auto capture = [&](const char* stage) {
+    return CaptureInspector(ctx, (std::string(prefix) + stage + ".png").c_str());
+  };
+  if (height < 1) {
+    IM_CHECK(scrub(closed));
+    IM_CHECK(runtime.Snapshot().collapsed && !runtime.Snapshot().collapsed->summary.witness_open);
+    IM_CHECK_EQ(runtime.Snapshot().collapsed->summary.integral, 0);
+    IM_CHECK(!runtime.Snapshot().selected.expansion);
+    IM_CHECK_EQ(RayStrokeWidth(ctx, gui::viz::kCrystalEntry), 0);
+    IM_CHECK(capture("_closed"));
+  }
+  IM_CHECK(scrub(open));
+  IM_CHECK(runtime.Snapshot().collapsed->summary.witness_open);
+  IM_CHECK(runtime.Snapshot().selected.expansion && runtime.Snapshot().selected.expansion->ray.status == 0);
+  IM_CHECK(RayStrokeWidth(ctx, gui::viz::kCrystalEntry) > 0);
+  IM_CHECK(InspectorText(ctx).find("Total + components / log10") != std::string::npos);
+  IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
+  IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
+  {
+    const auto plot = ctx->ItemInfo("**/profile_scrub");
+    ctx->MouseMoveToPos(plot.RectFull.GetCenter());
+    InspectorFrame(ctx);
+    const auto* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+    IM_CHECK(tooltip && tooltip->Active);
+    const auto text = DrawnAscii(*tooltip->DrawList, tooltip->InnerRect);
+    IM_CHECK(text.find("<A>=") != std::string::npos && text.find("T_bar_A=") != std::string::npos);
+    IM_CHECK(text.find("1/J=") == std::string::npos);
+    IM_CHECK(text.find("Whole-fiberaverages") != std::string::npos);
+    IM_CHECK(text.find("notafiber-integratedcutoff") == std::string::npos);
+  }
+  if (height == 1) {
+    IM_CHECK(runtime.Snapshot().sphere && !runtime.Snapshot().sphere->spectral_requested);
+    ctx->ItemClick("**/bottom_view/sky/###command");
+    ToggleProfileOverlay(ctx);
+    IM_CHECK(WaitInspector(ctx));
+    IM_CHECK(!runtime.Snapshot().profiles.at(ci).spectral_events.empty());
+    const auto event = runtime.Snapshot().profiles.at(ci).spectral_events.front();
+    const auto& curve = runtime.Model().Curves().curves[ci];
+    const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+    const float x = plot.Min.x + plot.GetWidth() * (event.node.arclength - curve.nodes.front().arclength) /
+                                     (curve.nodes.back().arclength - curve.nodes.front().arclength);
+    ctx->MouseMoveToPos(ImVec2(x, plot.Min.y + gui::UiPx(7 + 12 * (event.wavelength_index % 2))));
+    InspectorFrame(ctx);
+    IM_CHECK_EQ(runtime.Display().hovered_event, 0);
+    ctx->MouseClick(0);
+    IM_CHECK(WaitInspector(ctx));
+    ctx->ItemClick("**/bottom_view/sphere/###command");
+    IM_CHECK(WaitInspector(ctx));
+    InspectorFrame(ctx);
+    IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
+    IM_CHECK(runtime.Snapshot().sphere->spectral_requested);
+    IM_CHECK_EQ(runtime.Snapshot().sphere->wavelength_kinks.size(), 2u);
+    // The other wavelength has no highlighted dot: its colored ink must be TIR rays.
+    IM_CHECK(SphereInk(ctx, views::SpectralColor(1 - event.wavelength_index, 2)) > 8);
+    ToggleProfileOverlay(ctx);
+  }
+  ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+  IM_CHECK(WaitInspector(ctx));
+  InspectorFrame(ctx);
+  IM_CHECK(ProfileInk(ctx, IM_COL32(120, 170, 255, 255)) > 8);
+  IM_CHECK(capture("_open"));
+  if (height == 1) {
+    const auto events = runtime.Snapshot().profiles.at(ci).spectral_events;
+    IM_CHECK_EQ(events.size(), 4u);
+    const auto& nodes = runtime.Model().Curves().curves[ci].nodes;
+    const auto& mark = events.front();
+    const auto event_position = [&] {
+      const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+      const float x = plot.Min.x + plot.GetWidth() * (mark.node.arclength - nodes.front().arclength) /
+                                       (nodes.back().arclength - nodes.front().arclength);
+      return ImVec2(x, plot.Min.y + gui::UiPx(7 + 12 * (mark.wavelength_index % 2)));
+    };
+    IM_CHECK(!runtime.Display().tir_markers && runtime.Display().rgb_transmission);
+    ctx->MouseMoveToPos(event_position());
+    InspectorFrame(ctx);
+    IM_CHECK_EQ(runtime.Display().hovered_event, -1);
+    const auto color = views::SpectralColor(mark.wavelength_index, 2);
+    const int hidden_ink = ProfileInk(ctx, color);
+    ToggleProfileOverlay(ctx);
+    IM_CHECK(WaitInspector(ctx));
+    ctx->MouseMoveToPos(event_position());
+    InspectorFrame(ctx);
+    IM_CHECK(runtime.Display().tir_markers && runtime.Display().rgb_transmission);
+    IM_CHECK_EQ(runtime.Display().hovered_event, 0);
+    IM_CHECK(ProfileInk(ctx, color) > hidden_ink);
+    ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+    IM_CHECK(WaitInspector(ctx));
+    ctx->MouseMoveToPos(event_position());
+    InspectorFrame(ctx);
+    IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
+    IM_CHECK_EQ(runtime.Display().hovered_event, 0);
+    IM_CHECK(ProfileInk(ctx, color) > hidden_ink);
+    ctx->MouseClick(0);
+    IM_CHECK(WaitInspector(ctx));
+    InspectorFrame(ctx);
+    IM_CHECK(runtime.Display().active_event >= 0);
+    const views::InspectorFrame frame{ runtime.Model(),   runtime.Input(),  runtime.Snapshot(),
+                                       runtime.Display(), runtime.Status(), false };
+    const auto* active = views::HighlightedEvent(frame);
+    IM_CHECK(active && active->face_id == mark.face_id);
+    IM_CHECK(InspectorText(ctx).find(views::SpectralLabel(*active, 2)) != std::string::npos);
+    IM_CHECK(SphereInk(ctx, views::SpectralColor(active->wavelength_index, 2)) > 8);
+    IM_CHECK(ProfileCursor(ctx));
+    IM_CHECK(capture("_spectral_event"));
+    ToggleProfileOverlay(ctx);
+    ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+    IM_CHECK(WaitInspector(ctx));
+    // Restore the open section before entering Q²; an event can be exactly at a closed corridor.
+    IM_CHECK(scrub(open));
+  }
+  ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+  InspectorFrame(ctx);
+  sections.Next(height == 1 ? "column Q2 and SO3 return" : "thin column Q2 and SO3 return");
+  const auto arc = *runtime.Model().Selection().arc;
+  const auto arc_sky = runtime.Model().Selection().sky;
+  const auto inspect = ctx->ItemInfo("**/profile_context/fiber/###command");
+  IM_CHECK(inspect.Window && inspect.Window->ClipRect.Contains(inspect.RectFull));
+  ctx->MouseMoveToPos(inspect.RectFull.GetCenter());
+  ctx->MouseClick(0);
+  IM_CHECK(WaitInspector(ctx));
+  InspectorFrame(ctx);
+  IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
+  IM_CHECK(InspectorText(ctx).find("Total + components / log10") != std::string::npos);
+  const auto& weights = runtime.Snapshot().collapsed->throughput;
+  const double threshold = 0.25 * *std::max_element(weights.begin(), weights.end());
+  IM_CHECK(scrub(std::find_if(weights.begin(), weights.end(), [threshold](double x) { return x > threshold; }) -
+                 weights.begin()));
+  const auto close_sky = [&](const auto& sky) {
+    return sky && std::equal(sky->begin(), sky->end(), arc_sky->begin(),
+                             [](double a, double b) { return std::abs(a - b) < 1e-8; });
+  };
+  IM_CHECK(close_sky(runtime.Model().Selection().sky));
+  IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
+  IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
+  IM_CHECK(capture("_q2"));
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  const auto domain = ctx->ItemInfo(ImHashStr("###selector", 0, ImHashStr("fiber_domain", 0, plot.Window->ID)));
+  IM_CHECK(domain.Window && domain.Window->ClipRect.Contains(domain.RectFull));
+  ctx->MouseMoveToPos(domain.RectFull.GetCenter());
+  ctx->MouseClick(0);
+  InspectorFrame(ctx);
+  const auto* popup = ImGui::FindWindowByName("##Combo_00");
+  IM_CHECK(popup && popup->Active);
+  const auto full = ctx->ItemInfo(ImHashStr("###choice", 0, ImHashStr("full", 0, popup->ID)));
+  ctx->MouseMoveToPos(full.RectFull.GetCenter());
+  ctx->MouseClick(0);
+  IM_CHECK(WaitInspector(ctx));
+  InspectorFrame(ctx);
+  IM_CHECK(close_sky(runtime.Snapshot().fiber_sky));
+  IM_CHECK(runtime.Model().Selection().arc);
+  IM_CHECK(!runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
+  IM_CHECK(InspectorText(ctx).find("Full SO(3) Fiber") != std::string::npos);
+  IM_CHECK(capture("_so3"));
+  ctx->ItemClick("**/profile_context/arc/###command");
+  IM_CHECK(WaitInspector(ctx));
+  InspectorFrame(ctx);
+  IM_CHECK_EQ(runtime.Model().Selection().arc->curve, arc.curve);
+  IM_CHECK_EQ(runtime.Model().Selection().arc->node, arc.node);
+  IM_CHECK(runtime.Model().Selection().sky == arc_sky);
+  IM_CHECK(ProfileCursor(ctx));
+  if (height == 1) {
+    // A completed SO(3) query must not label a different base node's Q^2 section.
+    const auto old_so3_sky = runtime.Snapshot().fiber_sky;
+    IM_CHECK(old_so3_sky.has_value());
+    const auto& target = runtime.Model().Curves().curves[arc.curve].nodes.at(20);
+    const std::array<double, 3> target_sky{ target.sky[0], target.sky[1], target.sky[2] };
+    IM_CHECK(std::abs(target_sky[0] - (*old_so3_sky)[0]) > 0.1);
+    IM_CHECK(scrub(20));
+    const auto next_arc = *runtime.Model().Selection().arc;
+    IM_CHECK_EQ(next_arc.node, 20);
+    ctx->ItemClick("**/profile_context/fiber/###command");
+    IM_CHECK(WaitInspector(ctx));
+    InspectorFrame(ctx);
+    IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
+    IM_CHECK(runtime.Snapshot().fiber_sky == old_so3_sky);
+    IM_CHECK(runtime.Snapshot().collapsed_origin.has_value());
+    IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->curve, next_arc.curve);
+    IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->node, next_arc.node);
+    IM_CHECK(runtime.Model().Selection().sky.has_value());
+    const auto& selected_sky = *runtime.Model().Selection().sky;
+    const double error = std::hypot(std::hypot(selected_sky[0] - target_sky[0], selected_sky[1] - target_sky[1]),
+                                    selected_sky[2] - target_sky[2]);
+    IM_CHECK(error < 1e-8);
+    char title[128];
+    const double altitude =
+        std::atan2(target_sky[2], std::hypot(target_sky[0], target_sky[1])) * 180 / 3.14159265358979323846;
+    const double azimuth = std::atan2(target_sky[1], target_sky[0]) * 180 / 3.14159265358979323846;
+    std::snprintf(title, sizeof(title), "Family fiber (Q^2) @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0", altitude, azimuth);
+    IM_CHECK(InspectorText(ctx).find(title) != std::string::npos);
+    IM_CHECK(capture("_q2_reentered"));
+    ctx->ItemClick("**/profile_context/arc/###command");
+    IM_CHECK(WaitInspector(ctx));
+    IM_CHECK_EQ(runtime.Model().Selection().arc->curve, next_arc.curve);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, next_arc.node);
+  }
+}
 }  // namespace
 
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
@@ -915,7 +1177,6 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(!ctx->ItemExists("**/sphere_orbit"));
     IM_CHECK(!ctx->ItemExists("reference_skeleton/###selector"));
     IM_CHECK(!ctx->ItemExists("query/stop/###command"));
-    const auto query_id = ctx->ItemInfo("query/retry/###command").ID;
     IM_CHECK(std::string(ctx->ItemInfo("query/retry/###command").DebugLabel).find("Retry###command") !=
              std::string::npos);
     IM_CHECK(InspectorText(ctx).find("Follow") == std::string::npos);
@@ -1224,6 +1485,27 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(runtime.Revision(), revision);
     IM_CHECK(!ctx->ItemExists("**/sky_pick"));
     IM_CHECK(CaptureInspector(ctx, "inspector_wide_sphere.png"));
+    g_inspector.runtime.reset();
+    ctx->Yield(2);
+  };
+
+  test = IM_REGISTER_TEST(engine, "path_inspector", "fiber_handoff_scrub_cancellation_and_standalone_fiber");
+  test->GuiFunc = DrawInspectorProbe;
+  test->TestFunc = [](ImGuiTestContext* ctx) {
+    InspectorSections sections{ ctx };
+    StartInspector(ctx);
+    g_inspector.deterministic_waits = true;
+    struct Cleanup {
+      ~Cleanup() { g_inspector = {}; }
+    } cleanup;
+    IM_CHECK(WaitInspector(ctx));
+    auto& runtime = *g_inspector.runtime;
+    ctx->ItemClick("**/bottom_view/sphere/###command");
+    InspectorFrame(ctx);
+    // Establish the native cursor locally; no earlier layout/camera case is required.
+    IM_CHECK(ScrubSized(ctx, ImVec2(1520, 840), 0.55f, 0.75f));
+    const auto scrubbed = *runtime.Model().Selection().arc;
+    const auto query_id = ctx->ItemInfo("query/retry/###command").ID;
     sections.Next("fiber handoff, scrub and cancellation");
     IM_CHECK(!ctx->ItemExists("**/fiber_query/expand/###command"));
     ctx->ItemClick("**/profile_context/fiber/###command");
@@ -1347,272 +1629,44 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(runtime.Snapshot().fiber_sky == std::make_optional(sky_point.vector));
     IM_CHECK(!ctx->ItemExists("**/profile_context/arc/###command"));
     IM_CHECK(CaptureInspector(ctx, "inspector_standalone_fiber.png"));
-    const auto collapsed_scene = [&](double height, double altitude, const char* prefix) {
-      auto input = fixture::InspectorPrism(true);
-      input.shape.height = input.ensemble.height.center = height;
-      input.faces = { 3, 1, 6 };
-      input.law.latitude = { 0, 0, 0 };
-      input.ensemble.zenith = { 0, 90, 0 };
-      const double angle = altitude * 3.14159265358979323846 / 180;
-      input.sun = { std::cos(angle), 0, std::sin(angle) };
-      runtime.Open(input);
-      IM_CHECK(WaitInspector(ctx));
-      int ci = -1, open = -1, closed = -1;
-      for (int i = 0; i < static_cast<int>(runtime.Model().Curves().curves.size()); ++i) {
-        const auto& c = runtime.Model().Curves().curves[i];
-        if (c.kind != LUMICE_ANALYZE_COLLAPSED_2D) {
-          continue;
-        }
-        double peak = 0;
-        open = closed = -1;
-        for (int n = 0; n < static_cast<int>(c.nodes.size()); ++n) {
-          LUMICE_AnalyzeCollapsedSummary s{};
-          LUMICE_AnalyzeGetCurveCollapsedSummary(runtime.Model().Curves().members[c.member_index].source.get(),
-                                                 c.source_curve, n, &s);
-          if (s.integral > peak) {
-            peak = s.integral;
-            open = n;
-          }
-          if (!s.corridor_open && (closed < 0 || std::abs(n - static_cast<int>(c.nodes.size() / 2)) <
-                                                     std::abs(closed - static_cast<int>(c.nodes.size() / 2)))) {
-            closed = n;
-          }
-        }
-        if (open >= 0 && (height == 1 || closed >= 0)) {
-          ci = i;
-          break;
-        }
-      }
-      IM_CHECK(ci >= 0);
-      runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, ci, open));
-      IM_CHECK(WaitInspector(ctx));
-      const auto scrub = [&](int node) {
-        InspectorFrame(ctx);
-        const auto item = ctx->ItemInfo("**/profile_scrub");
-        if (!item.Window || !item.Window->ClipRect.Contains(item.RectFull)) {
-          return false;
-        }
-        const auto& c = runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve];
-        const double fraction = (c.nodes[node].arclength - c.nodes.front().arclength) /
-                                (c.nodes.back().arclength - c.nodes.front().arclength);
-        const double target = c.nodes[node].arclength;
-        const double pixel = (c.nodes.back().arclength - c.nodes.front().arclength) / item.RectFull.GetWidth();
-        ctx->MouseMoveToPos(
-            ImVec2(item.RectFull.Min.x + item.RectFull.GetWidth() * fraction, item.RectFull.GetCenter().y));
-        ctx->MouseDown(0);
-        InspectorInputSettled(ctx);
-        ctx->MouseUp(0);
-        if (!WaitInspector(ctx)) {
-          return false;
-        }
-        InspectorFrame(ctx);
-        const auto selected = *runtime.Model().Selection().arc;
-        const auto& updated = runtime.Model().Curves().curves[selected.curve];
-        return std::abs(updated.nodes[selected.node].arclength - target) <= pixel && ProfileCursor(ctx);
-      };
-      sections.Next(height == 1 ? "column scrub, spectral events and Q2" : "thin column scrub and Q2");
-      const auto capture = [&](const char* stage) {
-        return CaptureInspector(ctx, (std::string(prefix) + stage + ".png").c_str());
-      };
-      if (height < 1) {
-        IM_CHECK(scrub(closed));
-        IM_CHECK(runtime.Snapshot().collapsed && !runtime.Snapshot().collapsed->summary.witness_open);
-        IM_CHECK_EQ(runtime.Snapshot().collapsed->summary.integral, 0);
-        IM_CHECK(!runtime.Snapshot().selected.expansion);
-        IM_CHECK_EQ(RayStrokeWidth(ctx, gui::viz::kCrystalEntry), 0);
-        IM_CHECK(capture("_closed"));
-      }
-      IM_CHECK(scrub(open));
-      IM_CHECK(runtime.Snapshot().collapsed->summary.witness_open);
-      IM_CHECK(runtime.Snapshot().selected.expansion && runtime.Snapshot().selected.expansion->ray.status == 0);
-      IM_CHECK(RayStrokeWidth(ctx, gui::viz::kCrystalEntry) > 0);
-      IM_CHECK(InspectorText(ctx).find("Total + components / log10") != std::string::npos);
-      IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
-      IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
-      {
-        const auto plot = ctx->ItemInfo("**/profile_scrub");
-        ctx->MouseMoveToPos(plot.RectFull.GetCenter());
-        InspectorFrame(ctx);
-        const auto* tooltip = ImGui::FindWindowByName("##Tooltip_00");
-        IM_CHECK(tooltip && tooltip->Active);
-        const auto text = DrawnAscii(*tooltip->DrawList, tooltip->InnerRect);
-        IM_CHECK(text.find("<A>=") != std::string::npos && text.find("T_bar_A=") != std::string::npos);
-        IM_CHECK(text.find("1/J=") == std::string::npos);
-        IM_CHECK(text.find("Whole-fiberaverages") != std::string::npos);
-        IM_CHECK(text.find("notafiber-integratedcutoff") == std::string::npos);
-      }
-      if (height == 1) {
-        IM_CHECK(runtime.Snapshot().sphere && !runtime.Snapshot().sphere->spectral_requested);
-        ctx->ItemClick("**/bottom_view/sky/###command");
-        ToggleProfileOverlay(ctx);
-        IM_CHECK(WaitInspector(ctx));
-        IM_CHECK(!runtime.Snapshot().profiles.at(ci).spectral_events.empty());
-        const auto event = runtime.Snapshot().profiles.at(ci).spectral_events.front();
-        const auto& curve = runtime.Model().Curves().curves[ci];
-        const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
-        const float x = plot.Min.x + plot.GetWidth() * (event.node.arclength - curve.nodes.front().arclength) /
-                                         (curve.nodes.back().arclength - curve.nodes.front().arclength);
-        ctx->MouseMoveToPos(ImVec2(x, plot.Min.y + gui::UiPx(7 + 12 * (event.wavelength_index % 2))));
-        InspectorFrame(ctx);
-        IM_CHECK_EQ(runtime.Display().hovered_event, 0);
-        ctx->MouseClick(0);
-        IM_CHECK(WaitInspector(ctx));
-        ctx->ItemClick("**/bottom_view/sphere/###command");
-        IM_CHECK(WaitInspector(ctx));
-        InspectorFrame(ctx);
-        IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
-        IM_CHECK(runtime.Snapshot().sphere->spectral_requested);
-        IM_CHECK_EQ(runtime.Snapshot().sphere->wavelength_kinks.size(), 2u);
-        // The other wavelength has no highlighted dot: its colored ink must be TIR rays.
-        IM_CHECK(SphereInk(ctx, views::SpectralColor(1 - event.wavelength_index, 2)) > 8);
-        ToggleProfileOverlay(ctx);
-      }
-      ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
-      IM_CHECK(WaitInspector(ctx));
-      InspectorFrame(ctx);
-      IM_CHECK(ProfileInk(ctx, IM_COL32(120, 170, 255, 255)) > 8);
-      IM_CHECK(capture("_open"));
-      if (height == 1) {
-        const auto events = runtime.Snapshot().profiles.at(ci).spectral_events;
-        IM_CHECK_EQ(events.size(), 4u);
-        const auto& nodes = runtime.Model().Curves().curves[ci].nodes;
-        const auto& mark = events.front();
-        const auto event_position = [&] {
-          const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
-          const float x = plot.Min.x + plot.GetWidth() * (mark.node.arclength - nodes.front().arclength) /
-                                           (nodes.back().arclength - nodes.front().arclength);
-          return ImVec2(x, plot.Min.y + gui::UiPx(7 + 12 * (mark.wavelength_index % 2)));
-        };
-        IM_CHECK(!runtime.Display().tir_markers && runtime.Display().rgb_transmission);
-        ctx->MouseMoveToPos(event_position());
-        InspectorFrame(ctx);
-        IM_CHECK_EQ(runtime.Display().hovered_event, -1);
-        const auto color = views::SpectralColor(mark.wavelength_index, 2);
-        const int hidden_ink = ProfileInk(ctx, color);
-        ToggleProfileOverlay(ctx);
-        IM_CHECK(WaitInspector(ctx));
-        ctx->MouseMoveToPos(event_position());
-        InspectorFrame(ctx);
-        IM_CHECK(runtime.Display().tir_markers && runtime.Display().rgb_transmission);
-        IM_CHECK_EQ(runtime.Display().hovered_event, 0);
-        IM_CHECK(ProfileInk(ctx, color) > hidden_ink);
-        ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
-        IM_CHECK(WaitInspector(ctx));
-        ctx->MouseMoveToPos(event_position());
-        InspectorFrame(ctx);
-        IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
-        IM_CHECK_EQ(runtime.Display().hovered_event, 0);
-        IM_CHECK(ProfileInk(ctx, color) > hidden_ink);
-        ctx->MouseClick(0);
-        IM_CHECK(WaitInspector(ctx));
-        InspectorFrame(ctx);
-        IM_CHECK(runtime.Display().active_event >= 0);
-        const views::InspectorFrame frame{ runtime.Model(),   runtime.Input(),  runtime.Snapshot(),
-                                           runtime.Display(), runtime.Status(), false };
-        const auto* active = views::HighlightedEvent(frame);
-        IM_CHECK(active && active->face_id == mark.face_id);
-        IM_CHECK(InspectorText(ctx).find(views::SpectralLabel(*active, 2)) != std::string::npos);
-        IM_CHECK(SphereInk(ctx, views::SpectralColor(active->wavelength_index, 2)) > 8);
-        IM_CHECK(ProfileCursor(ctx));
-        IM_CHECK(capture("_spectral_event"));
-        ToggleProfileOverlay(ctx);
-        ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
-        IM_CHECK(WaitInspector(ctx));
-        // Restore the open section before entering Q²; an event can be exactly at a closed corridor.
-        IM_CHECK(scrub(open));
-      }
-      ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
-      InspectorFrame(ctx);
-      sections.Next(height == 1 ? "column Q2 and SO3 return" : "thin column Q2 and SO3 return");
-      const auto arc = *runtime.Model().Selection().arc;
-      const auto arc_sky = runtime.Model().Selection().sky;
-      const auto inspect = ctx->ItemInfo("**/profile_context/fiber/###command");
-      IM_CHECK(inspect.Window && inspect.Window->ClipRect.Contains(inspect.RectFull));
-      ctx->MouseMoveToPos(inspect.RectFull.GetCenter());
-      ctx->MouseClick(0);
-      IM_CHECK(WaitInspector(ctx));
-      InspectorFrame(ctx);
-      IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
-      IM_CHECK(InspectorText(ctx).find("Total + components / log10") != std::string::npos);
-      const auto& weights = runtime.Snapshot().collapsed->throughput;
-      const double threshold = 0.25 * *std::max_element(weights.begin(), weights.end());
-      IM_CHECK(scrub(std::find_if(weights.begin(), weights.end(), [threshold](double x) { return x > threshold; }) -
-                     weights.begin()));
-      const auto close_sky = [&](const auto& sky) {
-        return sky && std::equal(sky->begin(), sky->end(), arc_sky->begin(),
-                                 [](double a, double b) { return std::abs(a - b) < 1e-8; });
-      };
-      IM_CHECK(close_sky(runtime.Model().Selection().sky));
-      IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
-      IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
-      IM_CHECK(capture("_q2"));
-      const auto plot = ctx->ItemInfo("**/profile_scrub");
-      const auto domain = ctx->ItemInfo(ImHashStr("###selector", 0, ImHashStr("fiber_domain", 0, plot.Window->ID)));
-      IM_CHECK(domain.Window && domain.Window->ClipRect.Contains(domain.RectFull));
-      ctx->MouseMoveToPos(domain.RectFull.GetCenter());
-      ctx->MouseClick(0);
-      InspectorFrame(ctx);
-      const auto* popup = ImGui::FindWindowByName("##Combo_00");
-      IM_CHECK(popup && popup->Active);
-      const auto full = ctx->ItemInfo(ImHashStr("###choice", 0, ImHashStr("full", 0, popup->ID)));
-      ctx->MouseMoveToPos(full.RectFull.GetCenter());
-      ctx->MouseClick(0);
-      IM_CHECK(WaitInspector(ctx));
-      InspectorFrame(ctx);
-      IM_CHECK(close_sky(runtime.Snapshot().fiber_sky));
-      IM_CHECK(runtime.Model().Selection().arc);
-      IM_CHECK(!runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
-      IM_CHECK(InspectorText(ctx).find("Full SO(3) Fiber") != std::string::npos);
-      IM_CHECK(capture("_so3"));
-      ctx->ItemClick("**/profile_context/arc/###command");
-      IM_CHECK(WaitInspector(ctx));
-      InspectorFrame(ctx);
-      IM_CHECK_EQ(runtime.Model().Selection().arc->curve, arc.curve);
-      IM_CHECK_EQ(runtime.Model().Selection().arc->node, arc.node);
-      IM_CHECK(runtime.Model().Selection().sky == arc_sky);
-      IM_CHECK(ProfileCursor(ctx));
-      if (height == 1) {
-        // A completed SO(3) query must not label a different base node's Q^2 section.
-        const auto old_so3_sky = runtime.Snapshot().fiber_sky;
-        IM_CHECK(old_so3_sky.has_value());
-        const auto& target = runtime.Model().Curves().curves[arc.curve].nodes.at(20);
-        const std::array<double, 3> target_sky{ target.sky[0], target.sky[1], target.sky[2] };
-        IM_CHECK(std::abs(target_sky[0] - (*old_so3_sky)[0]) > 0.1);
-        IM_CHECK(scrub(20));
-        const auto next_arc = *runtime.Model().Selection().arc;
-        IM_CHECK_EQ(next_arc.node, 20);
-        ctx->ItemClick("**/profile_context/fiber/###command");
-        IM_CHECK(WaitInspector(ctx));
-        InspectorFrame(ctx);
-        IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
-        IM_CHECK(runtime.Snapshot().fiber_sky == old_so3_sky);
-        IM_CHECK(runtime.Snapshot().collapsed_origin.has_value());
-        IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->curve, next_arc.curve);
-        IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->node, next_arc.node);
-        IM_CHECK(runtime.Model().Selection().sky.has_value());
-        const auto& selected_sky = *runtime.Model().Selection().sky;
-        const double error = std::hypot(std::hypot(selected_sky[0] - target_sky[0], selected_sky[1] - target_sky[1]),
-                                        selected_sky[2] - target_sky[2]);
-        IM_CHECK(error < 1e-8);
-        char title[128];
-        const double altitude =
-            std::atan2(target_sky[2], std::hypot(target_sky[0], target_sky[1])) * 180 / 3.14159265358979323846;
-        const double azimuth = std::atan2(target_sky[1], target_sky[0]) * 180 / 3.14159265358979323846;
-        std::snprintf(title, sizeof(title), "Family fiber (Q^2) @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0", altitude,
-                      azimuth);
-        IM_CHECK(InspectorText(ctx).find(title) != std::string::npos);
-        IM_CHECK(capture("_q2_reentered"));
-        ctx->ItemClick("**/profile_context/arc/###command");
-        IM_CHECK(WaitInspector(ctx));
-        IM_CHECK_EQ(runtime.Model().Selection().arc->curve, next_arc.curve);
-        IM_CHECK_EQ(runtime.Model().Selection().arc->node, next_arc.node);
-      }
-    };
+    g_inspector.runtime.reset();
+    ctx->Yield(2);
+  };
+
+  test = IM_REGISTER_TEST(engine, "path_inspector", "collapsed_column_sun20_scrub_spectral_q2_and_so3_return");
+  test->GuiFunc = DrawInspectorProbe;
+  test->TestFunc = [](ImGuiTestContext* ctx) {
+    InspectorSections sections{ ctx };
+    StartInspector(ctx);
+    g_inspector.deterministic_waits = true;
+    struct Cleanup {
+      ~Cleanup() { g_inspector = {}; }
+    } cleanup;
+    IM_CHECK(WaitInspector(ctx));
+    ctx->ItemClick("**/bottom_view/sphere/###command");
+    InspectorFrame(ctx);
     sections.Next("collapsed column sun20");
-    collapsed_scene(1, 20, "inspector_column_sun20");
+    CollapsedInspectorScene(ctx, sections, 1, 20, "inspector_column_sun20");
     IM_CHECK(!ctx->IsError());
+    g_inspector.runtime.reset();
+    ctx->Yield(2);
+  };
+
+  test = IM_REGISTER_TEST(engine, "path_inspector", "collapsed_thin_column_sun30_q2_and_density_capture");
+  test->GuiFunc = DrawInspectorProbe;
+  test->TestFunc = [](ImGuiTestContext* ctx) {
+    InspectorSections sections{ ctx };
+    StartInspector(ctx);
+    g_inspector.deterministic_waits = true;
+    struct Cleanup {
+      ~Cleanup() { g_inspector = {}; }
+    } cleanup;
+    IM_CHECK(WaitInspector(ctx));
+    auto& runtime = *g_inspector.runtime;
+    ctx->ItemClick("**/bottom_view/sphere/###command");
+    InspectorFrame(ctx);
     sections.Next("collapsed thin column sun30");
-    collapsed_scene(0.25, 30, "inspector_column_thin_sun30");
+    CollapsedInspectorScene(ctx, sections, 0.25, 30, "inspector_column_thin_sun30");
     IM_CHECK(!ctx->IsError());
     sections.Next("collapsed density and final capture");
     ctx->ItemClick("**/collapsed_density/collapsed_density/###command");
@@ -1622,7 +1676,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(CaptureInspector(ctx, "inspector_column_weighted.png"));
     // No background work or Inspector window is leaked into the next case.
     g_inspector.runtime.reset();
-    InspectorFrame(ctx);
+    ctx->Yield(2);
   };
 
   test = IM_REGISTER_TEST(engine, "path_inspector", "crystal_energy_overlay_encodes_cumulative_transmission");
