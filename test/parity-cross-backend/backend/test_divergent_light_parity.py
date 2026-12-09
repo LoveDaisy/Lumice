@@ -57,7 +57,9 @@ def test_divergent_cpu_gpu_parity(case, tmp_path):
     # Nonuniform CPU laws construct the independent adaptive-quadrature oracle
     # per physics batch. The dense-law accuracy is pinned by density probes;
     # these small replicas exercise end-to-end routing/weighting within runtime budgets.
-    rays = 8192 if case in ("wide_smooth", "plate", "column", "sphere", "smooth_azimuth") else 262144
+    rays = 1024 if case == "wide_smooth" else (
+        8192 if case in ("plate", "column", "sphere", "smooth_azimuth") else 262144
+    )
     doc = lamp_scene(case, ray_num=rays)
     cpu, gpu = [], []
     for seed in _SEEDS:

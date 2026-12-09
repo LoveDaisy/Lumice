@@ -2,9 +2,20 @@
 
 #include <cmath>
 
+#include "config/proj_config.hpp"
+#include "config/render_config.hpp"
 #include "core/axis_pose_density.hpp"
+#include "core/backend/trace_backend.hpp"
 #include "core/divergent_sampler.hpp"
 #include "core/math.hpp"
+#include "core/simulator.hpp"
+#if defined(__APPLE__)
+#include "core/backend/metal_trace_backend.hpp"
+#include "metal_test_helpers.hpp"
+#endif
+#if defined(LUMICE_CUDA_ENABLED)
+#include "core/backend/cuda_trace_backend.hpp"
+#endif
 
 namespace lumice {
 namespace {
@@ -70,6 +81,100 @@ TEST(DivergentDeviceDensity, IsotropicFactorAndReuseHaveAbsoluteAnchors) {
     EXPECT_NEAR(divergent::Dot(u, u), 1.0f, 3e-7f);
   }
 }
+
+#if defined(__APPLE__) || defined(LUMICE_CUDA_ENABLED)
+struct AllocationProbe {
+  RayAllocationEntryTally tally;
+  double landed;
+};
+
+template <class Backend>
+AllocationProbe RunAllocationProbe(float distance) {
+  SceneConfig scene;
+  scene.max_hits_ = 5;
+  scene.ray_allocation_ = SceneConfig::RayAllocationMode::kAdaptive;
+  LampParam lamp;
+  lamp.altitude_ = 25.0f;
+  lamp.distance_ = distance;
+  scene.light_source_.lamp_ = lamp;
+  scene.light_source_.spectrum_ = std::vector<WlParam>{ { 555.0f, 1.0f } };
+  ScatteringSetting setting;
+  PrismCrystalParam prism;
+  prism.h_ = { DistributionType::kNoRandom, 1.0f, 0.0f };
+  for (auto& d : prism.d_) {
+    d = { DistributionType::kNoRandom, 1.0f, 0.0f };
+  }
+  setting.crystal_.param_ = prism;
+  setting.crystal_.axis_.latitude_dist = setting.crystal_.axis_.azimuth_dist =
+      setting.crystal_.axis_.roll_dist = { DistributionType::kUniform, 0.0f, 360.0f };
+  setting.crystal_proportion_ = 1.0f;
+  MsInfo ms;
+  ms.prob_ = 0.0f;
+  ms.setting_.push_back(setting);
+  scene.ms_.push_back(ms);
+  RenderConfig render;
+  render.lens_.type_ = LensParam::kDualFisheyeEqualArea;
+  render.lens_.fov_ = 180.0f;
+  render.resolution_[0] = 128;
+  render.resolution_[1] = 64;
+  RayAllocationSnapshot snapshot;
+  snapshot.q = { { 1.0f } };
+  SessionSpec spec{};
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = { 555.0f, 1.0f };
+  spec.seed = 42;
+  spec.ray_num = 8192;
+  spec.ray_alloc = &snapshot;
+  Backend backend;
+  backend.BeginSession(spec);
+  HostRayBatch roots{};
+  roots.count = spec.ray_num;
+  auto handle = backend.TraceLayer(RootRaySource::FromHost(roots));
+  const auto tally = backend.GetLastBatchRayAllocationTally().at(0).at(0);
+  std::vector<float> pixels(128 * 64 * 3);
+  std::vector<XyzImageData> xyz{ { pixels.data(), 128, 64 } };
+  std::vector<float> landed;
+  backend.ReadbackXyzAccum(xyz, landed);
+  backend.EndSession();
+  return { tally, landed.at(0) };
+}
+
+template <class Backend>
+void CheckAllocationDistanceLaw() {
+  const auto a = RunAllocationProbe<Backend>(10.0f);
+  const auto b = RunAllocationProbe<Backend>(20.0f);
+  ASSERT_EQ(a.tally.rays, 8192u);
+  ASSERT_EQ(b.tally.rays, a.tally.rays);
+  ASSERT_GT(a.tally.sum_w, 0.0);
+  ASSERT_GT(a.tally.sum_w2, 0.0);
+  ASSERT_TRUE(std::isfinite(a.tally.sum_w2));
+  // With no clipping/extinction, rescaling all lamp lengths by 2 leaves
+  // placements unchanged and divides every event weight by 2. This independently
+  // pins BOTH allocation moments, including the often-unobserved squared sum.
+  EXPECT_NEAR(b.tally.sum_w / a.tally.sum_w, 0.5, 1e-5);
+  EXPECT_NEAR(b.tally.sum_w2 / a.tally.sum_w2, 0.25, 1e-5);
+  EXPECT_NEAR(a.tally.sum_w / a.landed, 1.0, 1e-4);
+  EXPECT_NEAR(b.tally.sum_w / b.landed, 1.0, 1e-4);
+}
+#endif
+
+#if defined(__APPLE__)
+TEST(DivergentAllocation, MetalDeviceMomentsObeyDistanceScalingAndImageLedger) {
+  if (metal_test::ShouldSkipMetalTests()) {
+    GTEST_SKIP() << "Metal disabled";
+  }
+  CheckAllocationDistanceLaw<MetalTraceBackend>();
+}
+#endif
+#if defined(LUMICE_CUDA_ENABLED)
+TEST(DivergentAllocation, CudaDeviceMomentsObeyDistanceScalingAndImageLedger) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "CUDA unavailable";
+  }
+  CheckAllocationDistanceLaw<CudaTraceBackend>();
+}
+#endif
 
 }  // namespace
 }  // namespace lumice
