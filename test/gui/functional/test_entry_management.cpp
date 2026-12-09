@@ -3,6 +3,7 @@
 
 #include "gui/crystal_card.hpp"
 #include "gui/edit_modals.hpp"
+#include "gui/group_swatch.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
@@ -65,8 +66,8 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
                            [&](const auto& v) { return v.col == color; });
       };
       IM_CHECK(has_ink(0, ImGui::GetColorU32(ImGuiCol_Border)));
-      IM_CHECK(has_ink(0, ImGui::GetColorU32(ImVec4(.36f, .55f, .75f, 1))));
-      IM_CHECK(has_ink(2, ImGui::GetColorU32(ImVec4(.75f, .55f, .36f, 1))));
+      IM_CHECK(has_ink(0, ImGui::GetColorU32(gui::GroupSwatchColor(1))));
+      IM_CHECK(has_ink(2, ImGui::GetColorU32(gui::GroupSwatchColor(2))));
       presenter.Select(entries[0].id);
       ctx->Yield(3);
       IM_CHECK(has_ink(0, ImGui::GetColorU32(gui::AccentColor(.75f))));

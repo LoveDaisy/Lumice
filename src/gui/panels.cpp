@@ -19,6 +19,7 @@
 #include "gui/edit_modals.hpp"
 #include "gui/entry_delete.hpp"
 #include "gui/field_editor_registry.hpp"
+#include "gui/group_swatch.hpp"
 #include "gui/gui_constants.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/input_text_reload.hpp"
@@ -739,32 +740,15 @@ void SetNextComboPopupTopMost() {
 }
 
 // ---- Axis distribution controls (shared with edit modals) ----
-//
-// CALLER CONTRACT: when invoked from a context where the parent window may
-// become a detached OS viewport (currently: Edit Entry modal in multi-viewport
-// mode), the caller must precede this call with `SetNextComboPopupTopMost()`.
-// Without that, the internal `##dist` Combo's popup defaults to NSWindow
-// layer=0 and gets rendered behind the modal at layer=3.
-//
-// IMPLEMENTATION CONTRACT: this function MUST NOT introduce a `Begin` /
-// `BeginChild` call before the Combo at line 297 — doing so would consume
-// the caller's queued NextWindowData (WindowClass) prematurely. If layout
-// wrapping is ever required, the SetNextComboPopupTopMost call must be moved
-// inside RenderAxisDist (after any wrapping Begin/BeginChild, immediately
-// before the Combo).
 bool RenderAxisDist(const char* label, AxisDist& axis, float mean_min, float mean_max) {
   ImGui::PushID(label);
   ImGui::TextUnformatted(label);
   std::array<components::Command, static_cast<size_t>(AxisDistType::kCount)> choices;
-  const char* labels[]{ "Gauss", "Uniform", "Zigzag", "Laplacian", "Gauss (legacy)" };
   for (size_t i = 0; i < choices.size(); ++i) {
-    choices[i] = { labels[i],
-                   labels[i],
-                   nullptr,
-                   true,
-                   nullptr,
-                   components::Command::Role::kChoice,
-                   axis.type == static_cast<AxisDistType>(i) };
+    const auto* name = AxisDistTypeLabel(static_cast<AxisDistType>(i));
+    choices[i] = {
+      name, name, nullptr, true, nullptr, components::Command::Role::kChoice, axis.type == static_cast<AxisDistType>(i)
+    };
   }
   bool changed = false;
   components::CommandLayout layout;
@@ -806,27 +790,6 @@ namespace {
 // The row names the popup's membership lists print are kShapeScalarLabels (shape_scalar_domain.hpp),
 // indexed by LUMICE_SHAPE_SCALAR_* — see the SLOT-ORDER TRAP note there.
 
-// Group colors are DERIVED from the group number, never stored (D7): a stored color would have to
-// round-trip through JSON, the C API and the .lmc format for a purely cosmetic property. Low
-// saturation so a filled cell stays readable behind the group number and does not fight the table's
-// own row striping. Groups beyond the table length wrap — a 7th group reusing group 1's color is a
-// cosmetic collision, not an error state, and the number in the swatch remains unambiguous (this is
-// also why the number is drawn at all: color alone is not accessible).
-const ImVec4 kSyncGroupPalette[] = {
-  ImVec4(0.36f, 0.55f, 0.75f, 1.00f),  // blue
-  ImVec4(0.75f, 0.55f, 0.36f, 1.00f),  // amber
-  ImVec4(0.45f, 0.68f, 0.48f, 1.00f),  // green
-  ImVec4(0.70f, 0.48f, 0.66f, 1.00f),  // orchid
-  ImVec4(0.42f, 0.66f, 0.70f, 1.00f),  // teal
-  ImVec4(0.76f, 0.52f, 0.48f, 1.00f),  // terracotta
-};
-constexpr int kSyncGroupPaletteCount = static_cast<int>(sizeof(kSyncGroupPalette) / sizeof(kSyncGroupPalette[0]));
-
-// Swatch fill for a non-zero group. Group 0 (independent) has no color — it renders as an outline.
-ImVec4 SyncGroupColor(int group) {
-  return kSyncGroupPalette[(group - 1) % kSyncGroupPaletteCount];
-}
-
 // Comma-separated names of `group`'s members as the current type draws them, empty if the group has
 // none. Scoped by IsShapeScalarVisible, so a row that is drawn but carries no Sync control (a prism
 // Height in a hand-authored group) IS listed: the popup item is a description of the group the user
@@ -861,7 +824,7 @@ void DrawSyncSwatch(const ImVec2& p_min, float side, int group) {
   // Number centered in the swatch, in whichever of black/white contrasts with the fill. Derived
   // from the fill's luminance rather than fixed, so a later palette edit cannot silently produce
   // an unreadable cell.
-  const ImVec4 fill = SyncGroupColor(group);
+  const ImVec4 fill = GroupSwatchColor(group);
   const float luma = 0.299f * fill.x + 0.587f * fill.y + 0.114f * fill.z;
   const ImU32 text_col = luma > 0.55f ? IM_COL32(0, 0, 0, 255) : IM_COL32(255, 255, 255, 255);
   char num[16];
@@ -942,7 +905,7 @@ bool RenderSyncCell(const char* label, CrystalConfig& cr, int slot) {
   const float side = ImGui::GetFrameHeight();
   const ImVec2 p_min = ImGui::GetCursorScreenPos();
 
-  const ImVec4 fill = group != 0 ? SyncGroupColor(group) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+  const ImVec4 fill = group != 0 ? GroupSwatchColor(group) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
   ImGui::PushStyleColor(ImGuiCol_Button, fill);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.80f : 0.25f));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.60f : 0.40f));
@@ -1011,7 +974,7 @@ bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter,
   // and a caller that ever emits rows unconditionally does not silently start tinting dormant groups.
   ImGui::TableNextColumn();
   if (visible && dist.sync_group != 0) {
-    const ImVec4 tint = SyncGroupColor(dist.sync_group);
+    const ImVec4 tint = GroupSwatchColor(dist.sync_group);
     ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(tint.x, tint.y, tint.z, 0.28f)));
   }
   ShapeTableParamLabel(label);

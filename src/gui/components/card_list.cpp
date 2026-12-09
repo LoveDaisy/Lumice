@@ -4,7 +4,7 @@
 #include <cstring>
 
 #include "IconsFontAwesome6.h"
-#include "gui/semantic_colors.hpp"
+#include "gui/group_swatch.hpp"
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
 
@@ -15,11 +15,6 @@ struct DragCard {
   uint64_t id;
 };
 constexpr const char* kPayload = "lumice.component.card";
-ImVec4 LinkColor(int group) {
-  constexpr ImVec4 kLinkPalette[]{ { .36f, .55f, .75f, 1 }, { .75f, .55f, .36f, 1 }, { .45f, .68f, .48f, 1 },
-                                   { .70f, .48f, .66f, 1 }, { .42f, .66f, .70f, 1 }, { .76f, .52f, .48f, 1 } };
-  return kLinkPalette[(group - 1) % IM_ARRAYSIZE(kLinkPalette)];
-}
 void Border(ImDrawList* ink, CanvasRect rect, bool dashed, ImU32 color, float thickness) {
   rect.min.x += UiPx(1);
   rect.min.y += UiPx(1);
@@ -164,8 +159,8 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
         const bool link = card.link_group && std::strcmp(command.key, "link") == 0;
         const bool dim = !card.enabled && std::strcmp(command.key, "toggle") == 0;
         if (link || dim) {
-          ImGui::PushStyleColor(ImGuiCol_Text,
-                                link ? LinkColor(card.link_group) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+          ImGui::PushStyleColor(ImGuiCol_Text, link ? GroupSwatchColor(card.link_group) :
+                                                      ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         }
         if (auto action = DrawCommands("", { &command, 1 },
                                        { !spec.vertical_actions, spec.vertical_actions ? action_width : 0 })) {
@@ -176,8 +171,8 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
           }
         }
         if (link) {
-          ink->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::GetColorU32(LinkColor(card.link_group)),
-                       UiPx(3));
+          ink->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                       ImGui::GetColorU32(GroupSwatchColor(card.link_group)), UiPx(3));
         }
         if (link || dim) {
           ImGui::PopStyleColor();
@@ -190,7 +185,7 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
       ImGui::PopStyleVar();
     } else if (!badge.empty()) {
       ImGui::SetCursorScreenPos({ inner.max.x - ImGui::CalcTextSize(badge.c_str()).x, inner.min.y });
-      ImGui::PushStyleColor(ImGuiCol_Text, LinkColor(card.link_group));
+      ImGui::PushStyleColor(ImGuiCol_Text, GroupSwatchColor(card.link_group));
       ImGui::TextUnformatted(badge.c_str());
       ImGui::PopStyleColor();
       ItemTooltip(card.link_tooltip);

@@ -20,6 +20,7 @@
 #include "gui/edit_modals.hpp"
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/gl_common.h"
+#include "gui/group_swatch.hpp"
 #include "gui/panorama_viewport.hpp"
 #include "gui/preview_coordinates.hpp"
 #include "gui/raypath_segments.hpp"
@@ -565,8 +566,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         return std::any_of(scroll->DrawList->VtxBuffer.begin(), scroll->DrawList->VtxBuffer.end(),
                            [&](const auto& v) { return v.col == color; });
       };
-      IM_CHECK(has_ink(ImGui::GetColorU32(ImVec4(.36f, .55f, .75f, 1))));
-      IM_CHECK(has_ink(ImGui::GetColorU32(ImVec4(.75f, .55f, .36f, 1))));
+      IM_CHECK(has_ink(ImGui::GetColorU32(gui::GroupSwatchColor(1))));
+      IM_CHECK(has_ink(ImGui::GetColorU32(gui::GroupSwatchColor(2))));
       presenter.Select(first);
       ctx->Yield(3);
       IM_CHECK(has_ink(ImGui::GetColorU32(gui::AccentColor(.75f))));

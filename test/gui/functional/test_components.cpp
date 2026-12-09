@@ -11,6 +11,7 @@
 #include "gui/components/controls.hpp"
 #include "gui/components/window_shell.hpp"
 #include "gui/destructive_style.hpp"
+#include "gui/group_swatch.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/theme.hpp"
@@ -644,7 +645,7 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ((kit.thumbnail_rect.min.y + kit.thumbnail_rect.max.y) * .5f, first.GetCenter().y);
       IM_CHECK_GT(count(first, ImGui::GetColorU32(ImGuiCol_Border)), 0);
       IM_CHECK_EQ(count(first, ImGui::GetColorU32(gui::AccentColor(.75f))), 0);
-      IM_CHECK_GT(count(first, ImGui::GetColorU32(ImVec4(.36f, .55f, .75f, 1))), 0);
+      IM_CHECK_GT(count(first, ImGui::GetColorU32(gui::GroupSwatchColor(1))), 0);
       ctx->MouseMoveToPos(first.GetCenter());
       ctx->Yield(3);
       IM_CHECK_GT(count(first, ImGui::GetColorU32(gui::AccentColor(.55f))), 0);
