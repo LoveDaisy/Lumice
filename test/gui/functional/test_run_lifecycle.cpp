@@ -464,7 +464,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
     ctx->Yield(4);
     ctx->ItemInputValue("**/Height##modal_cr/##Height##modal_cr###scalar_input", committed_h + 1.0f);
     ctx->Yield(2);
-    ctx->ItemClick("**/Close##edit_modal");  // Immediate mode: one exit button
+    ctx->WindowClose("//Edit Entry");  // Immediate mode: one exit button
     ctx->Yield(4);
     IM_CHECK_EQ(gui::g_state.crystals[cid].height.center, committed_h + 1.0f);  // premise
     IM_CHECK_EQ(static_cast<int>(gui::g_state.sim_state), static_cast<int>(SimState::kModified));

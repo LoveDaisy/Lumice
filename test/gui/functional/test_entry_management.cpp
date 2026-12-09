@@ -1,8 +1,10 @@
 // Real card wiring and gestures; identity and business permutations live in headless tests.
 #include <string>
 
+#include "gui/crystal_card.hpp"
 #include "gui/edit_modals.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/theme.hpp"
 #include "imgui_internal.h"
 #include "presenter/entry_editor_presenter.hpp"
 #include "test_gui_shared.hpp"
@@ -35,6 +37,47 @@ ImGuiID WeightId(int index) {
 }  // namespace
 
 void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
+  {
+    auto* t =
+        IM_REGISTER_TEST(engine, "entry_management", "linked_groups_tint_only_the_rail_and_follow_the_active_editor");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Prepare(ctx, 4);
+      const ScopedPopups guard(ctx);
+      auto presenter = gui::EntryEditorPresenter(gui::g_state, gui::g_state);
+      const auto& entries = gui::g_state.layers[0].entries;
+      presenter.LinkEntry(entries[1].id, entries[0].id);
+      presenter.LinkEntry(entries[3].id, entries[2].id);
+      gui::g_state.active_entry.reset();
+      ctx->MouseMoveToPos({ 0, 0 });
+      ctx->Yield(4);
+      const auto a = gui::DescribeCrystalCard(gui::g_state, entries[0]);
+      const auto b = gui::DescribeCrystalCard(gui::g_state, entries[2]);
+      IM_CHECK_EQ(a.link_group, 1);
+      IM_CHECK_EQ(b.link_group, 2);
+      IM_CHECK(a.number_link_group);
+      IM_CHECK(a.link_tooltip.find("Layer 1 / Entry 2") != std::string::npos);
+      const auto has_ink = [](int index, ImU32 color) {
+        const auto* card = CardWindow(index);
+        if (!card) {
+          return false;
+        }
+        return std::any_of(card->DrawList->VtxBuffer.begin(), card->DrawList->VtxBuffer.end(),
+                           [&](const auto& v) { return v.col == color; });
+      };
+      IM_CHECK(has_ink(0, ImGui::GetColorU32(ImGuiCol_Border)));
+      IM_CHECK(has_ink(0, ImGui::GetColorU32(ImVec4(.36f, .55f, .75f, 1))));
+      IM_CHECK(has_ink(2, ImGui::GetColorU32(ImVec4(.75f, .55f, .36f, 1))));
+      presenter.Select(entries[0].id);
+      ctx->Yield(3);
+      IM_CHECK(has_ink(0, ImGui::GetColorU32(gui::AccentColor(.75f))));
+      IM_CHECK(has_ink(1, ImGui::GetColorU32(gui::AccentColor(.50f))));
+      IM_CHECK(!has_ink(2, ImGui::GetColorU32(gui::AccentColor(.50f))));
+      gui::OpenEditModal({ gui::EditTarget::kCard, 0, 0 }, gui::g_state);
+      ctx->Yield(3);
+      IM_CHECK(has_ink(0, ImGui::GetColorU32(gui::AccentColor(1))));
+      IM_CHECK(has_ink(1, ImGui::GetColorU32(gui::AccentColor(.65f))));
+    };
+  }
   {
     auto* t = IM_REGISTER_TEST(engine, "entry_management", "each_crystal_slot_has_its_own_thumbnail_and_shares_it");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -78,10 +121,26 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       Prepare(ctx);
       const ScopedPopups guard(ctx);
+      const auto* card = CardWindow(0);
+      IM_CHECK(card != nullptr);
+      const auto toggle = ctx->ItemInfo(CardActionId(0, "toggle")).RectFull;
+      const auto link = ctx->ItemInfo(CardActionId(0, "link")).RectFull;
+      const auto copy = ctx->ItemInfo(CardActionId(0, "duplicate")).RectFull;
+      const auto remove = ctx->ItemInfo(CardActionId(0, "delete")).RectFull;
+      const auto weight = ctx->ItemInfo(WeightId(0)).RectFull;
+      IM_CHECK_EQ(toggle.Min.x, link.Min.x);
+      IM_CHECK_EQ(copy.Min.x, remove.Min.x);
+      IM_CHECK_GT(toggle.Min.y, card->Pos.y);
+      IM_CHECK_LT(remove.Max.y, card->Pos.y + card->Size.y);
+      IM_CHECK_GT(weight.Min.x, card->Pos.x + gui::UiPx(96));
+      IM_CHECK_LT(weight.Max.x, toggle.Min.x);
+      IM_CHECK_LT(weight.Max.y, card->Pos.y + card->Size.y);
+      IM_CHECK(card->DC.ChildWindows[0]->Flags & ImGuiWindowFlags_NoBackground);
+      IM_CHECK(!ctx->ItemExists(CardActionId(0, "edit")));
       ctx->ItemInputValue(WeightId(0), 37.0f);
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.layers[0].entries[0].proportion, 37.0f);
-      ctx->ItemClick(CardWindow(0)->GetID("###enabled"));
+      ctx->ItemClick(CardActionId(0, "toggle"));
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.layers[0].entries[0].enabled);
       IM_CHECK(!gui::IsEditModalOpen());
@@ -104,7 +163,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::g_state.pick_link_source);
       IM_CHECK_EQ(gui::g_state.Find(first)->crystal_id, gui::g_state.Find(second)->crystal_id);
       IM_CHECK(gui::IsEditModalOpen());
-      ctx->ItemClick("**/Unlink##share");
+      ctx->ItemClick("**/sharing/unlink/###command");
       ctx->Yield(2);
       IM_CHECK_NE(gui::g_state.Find(first)->crystal_id, gui::g_state.Find(second)->crystal_id);
       ctx->ItemInputValue("**/Height##modal_cr/##Height##modal_cr###scalar_input", 7.0f);

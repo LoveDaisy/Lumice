@@ -159,17 +159,12 @@ void RegisterModalLayoutTests(ImGuiTestEngine* engine) {
       IM_CHECK(win != nullptr);
       IM_CHECK(win->WasActive);
 
-      // Compact only: select the tab explicitly rather than relying on OpenEditModal's
-      // g_active_tab + g_pending_tab_select. That intent does NOT survive the layout toggle
-      // above — toggling builds a fresh ImGuiTabBar that falls back to its first tab (Crystal),
-      // long after the one-shot ImGuiTabItemFlags_SetSelected was consumed. Measured: without
-      // this click the two filter scenes captured the Crystal tab and came out byte-identical to
-      // crystal_prism, i.e. three scenes' worth of green covering one scene's worth of pixels.
-      //
-      // The Expanded layout has no tab bar at all — all three sections are drawn every frame —
-      // so there is nothing to click and the ref below would fail to find the item.
+      // Compact captures explicitly choose their section after the layout switch so differently
+      // named scenes cannot silently compare the same Crystal content. Expanded displays all
+      // three sections and has no section selector.
       if (scene.compact) {
-        ctx->ItemClick(scene.tab == gui::EditTarget::kFilter ? "**/###filter_tab" : "**/###crystal_tab");
+        ctx->ItemClick(scene.tab == gui::EditTarget::kFilter ? "**/edit_modal_tabs/filter/###command" :
+                                                               "**/edit_modal_tabs/crystal/###command");
         ctx->Yield(3);
       }
 
@@ -267,7 +262,7 @@ void RegisterModalLayoutTests(ImGuiTestEngine* engine) {
       // next frame — but leaving one open would hand the following test a frame of stale modal
       // for no reason. Placed after the capture so it cannot influence the compared pixels. The
       // factory preference is Immediate, so the exit is that mode's button.
-      ctx->ItemClick("**/Close##edit_modal");
+      ctx->WindowClose("//Edit Entry");
       ctx->Yield(2);
 
       IM_CHECK(lumice::test::CheckAgainstReference("modal_layout", scene.name, tmp_path, ref_path, g_keep_export_png,

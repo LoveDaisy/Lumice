@@ -1366,7 +1366,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       const float orig_h = gui::g_state.crystals[source_crystal_before].height.center;
       ctx->ItemInputValue("**/Height##modal_cr/##Height##modal_cr###scalar_input", orig_h + 2.0f);
       ctx->Yield(2);
-      ctx->ItemClick("**/Link to...##share");
+      ctx->ItemClick("**/sharing/link/###command");
       ctx->Yield(4);
       IM_CHECK(gui::g_state.pick_link_source.has_value());
       IM_CHECK_EQ(gui::g_state.Locate(*gui::g_state.pick_link_source).layer_idx, 0);
@@ -1390,7 +1390,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       // Esc cancels a pick armed in this workspace, as it does beside the cards.
       ctx->ItemClick(SceneCardRef(0, 0).c_str());
       ctx->Yield(4);
-      ctx->ItemClick("**/Link to...##share");
+      ctx->ItemClick("**/sharing/link/###command");
       ctx->Yield(4);
       IM_CHECK(gui::g_state.pick_link_source.has_value());
       ctx->KeyPress(ImGuiKey_Escape);

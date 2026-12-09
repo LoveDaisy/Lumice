@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <unordered_map>
 
@@ -128,6 +129,7 @@ EntryId EntryAt(GuiState& state, int layer, int entry) {
   return state.layers[layer].entries[entry].id;
 }
 std::unordered_map<uint64_t, components::CardListState> g_card_views;
+components::CardRelations g_card_relations;
 }  // namespace
 
 bool UnlinkEntryFromPool(GuiState& state, int layer_idx, int entry_idx) {
@@ -754,14 +756,22 @@ bool RenderAxisDist(const char* label, AxisDist& axis, float mean_min, float mea
   ImGui::PushID(label);
   ImGui::TextUnformatted(label);
   std::array<components::Command, static_cast<size_t>(AxisDistType::kCount)> choices;
+  const char* labels[]{ "Gauss", "Uniform", "Zigzag", "Laplacian", "Gauss (legacy)" };
   for (size_t i = 0; i < choices.size(); ++i) {
-    const auto* name = AxisDistTypeLabel(static_cast<AxisDistType>(i));
-    choices[i] = { name, name };
+    choices[i] = { labels[i],
+                   labels[i],
+                   nullptr,
+                   true,
+                   nullptr,
+                   components::Command::Role::kChoice,
+                   axis.type == static_cast<AxisDistType>(i) };
   }
   bool changed = false;
-  if (auto type = components::DrawSelector("##dist", AxisDistTypeLabel(axis.type), { choices.data(), choices.size() },
-                                           ImGui::GetContentRegionAvail().x)) {
-    axis.type = static_cast<AxisDistType>(*type);
+  components::CommandLayout layout;
+  layout.wrap_width = ImGui::GetContentRegionAvail().x / CurrentUiScale();
+  if (auto type = components::DrawCommands("axis_distribution", { choices.data(), choices.size() }, layout)) {
+    const auto choice = std::find_if(choices.begin(), choices.end(), [&](const auto& c) { return *type == c.key; });
+    axis.type = static_cast<AxisDistType>(std::distance(choices.begin(), choice));
     axis.std = std::min(axis.std, AxisSpreadMax(axis.type));
     changed = true;
   }
@@ -1123,6 +1133,7 @@ void ResetEditRequest() {
 void ResetPendingDeleteState() {
   g_edit_request = EditRequest{};
   g_card_views.clear();
+  g_card_relations = {};
 }
 
 
@@ -1137,8 +1148,48 @@ CrystalCard DescribeCrystalCard(const GuiState& state, const EntryCard& entry) {
   if (entry.filter_id) {
     filter = state.filters[*entry.filter_id];
   }
-  return { entry.id, FormatCrystalIdentity(state, entry.crystal_id),
-           std::string(AxisPresetLabel(crystal.axis_preset)) + " / " + weight, FilterSummary(filter), entry.enabled };
+  CrystalCard result{ entry.id, FormatCrystalIdentity(state, entry.crystal_id),
+                      std::string(AxisPresetLabel(crystal.axis_preset)) + " / " + weight, FilterSummary(filter),
+                      entry.enabled };
+  std::map<std::pair<int, int>, int> groups;
+  for (const auto& layer : state.layers) {
+    for (const auto& sibling : layer.entries) {
+      ++groups[{ sibling.crystal_id, sibling.filter_id.value_or(-1) }];
+    }
+  }
+  int group_count = 0;
+  for (const auto& group : groups) {
+    if (group.second < 2) {
+      continue;
+    }
+    ++group_count;
+    if (group.first == std::make_pair(entry.crystal_id, entry.filter_id.value_or(-1))) {
+      result.link_group = group_count;
+    }
+  }
+  result.number_link_group = group_count >= 2;
+  if (result.link_group) {
+    result.link_tooltip = "Shared with:";
+    for (size_t ly = 0; ly < state.layers.size(); ++ly) {
+      for (size_t en = 0; en < state.layers[ly].entries.size(); ++en) {
+        const auto& sibling = state.layers[ly].entries[en];
+        if (sibling.id != entry.id && sibling.crystal_id == entry.crystal_id && sibling.filter_id == entry.filter_id) {
+          result.link_tooltip += "\nLayer " + std::to_string(ly + 1) + " / Entry " + std::to_string(en + 1);
+        }
+      }
+    }
+  }
+  return result;
+}
+void ConfigureCrystalCardRelations(const GuiState& state, components::CardListSpec& spec) {
+  spec.relations = &g_card_relations;
+  spec.selected = state.active_entry ? std::optional<uint64_t>{ state.active_entry->value } : std::nullopt;
+  spec.editing = IsEditModalOpen();
+  if (state.active_entry) {
+    if (const auto* entry = state.Find(*state.active_entry)) {
+      spec.selected_link_group = DescribeCrystalCard(state, *entry).link_group;
+    }
+  }
 }
 void DrawCrystalCardThumbnail(const GuiState& state, const components::Card& card, components::CanvasRect rect) {
   const auto* entry = state.Find(EntryId{ card.id });
@@ -1165,14 +1216,19 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   for (const auto& entry : state.layers[layer_idx].entries) {
     models.push_back(DescribeCrystalCard(state, entry));
     actions.push_back(
-        { components::Command{ "edit", "Edit", ICON_FA_PEN }, components::Command{ "link", "Link to...", ICON_FA_LINK },
+        { components::Command{ "toggle", entry.enabled ? "Participates" : "Excluded",
+                               entry.enabled ? ICON_FA_TOGGLE_ON : ICON_FA_TOGGLE_OFF },
+          components::Command{ "link", "Link to...", ICON_FA_LINK },
           components::Command{ "duplicate", "Duplicate", ICON_FA_COPY },
           components::Command{ "delete", "Delete", ICON_FA_XMARK, state.layers[layer_idx].entries.size() > 1,
                                "A layer must keep at least one crystal." } });
+    actions.back()[3].tone = components::CommandLayout::Tone::kStop;
   }
   std::vector<components::Card> cards;
   for (size_t i = 0; i < models.size(); ++i) {
     cards.push_back(models[i].Record({ actions[i].data(), actions[i].size() }));
+    actions[i][1].notice =
+        models[i].link_group ? models[i].link_tooltip.c_str() : "Link to another entry's crystal and filter.";
   }
   components::CardListSpec spec;
   spec.mode = components::CardMode::kReorderable;
@@ -1184,23 +1240,59 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
           PickLinkRowStateFor(state, position.layer_idx, position.entry_idx) == PickLinkRowState::kValidTarget;
     }
   }
-  spec.height = 120;
-  spec.thumbnail_width = 62;
+  spec.height = 108;
+  spec.thumbnail_width = 96;
   spec.vertical_actions = true;
   spec.child_cards = true;
-  spec.selected = state.active_entry ? std::optional<uint64_t>{ state.active_entry->value } : std::nullopt;
+  ConfigureCrystalCardRelations(state, spec);
   spec.creation_sequence = state.created_entry_seq;
   spec.created_id =
       state.last_created_entry ? std::optional<uint64_t>{ state.last_created_entry->value } : std::nullopt;
   spec.thumbnail = [&](const components::Card& card, components::CanvasRect rect) {
     DrawCrystalCardThumbnail(state, card, rect);
   };
-  spec.footer_height = 30;
+  spec.body = [&](const components::Card& card, components::CanvasRect rect) {
+    const auto* entry = state.Find(EntryId{ card.id });
+    const auto& crystal = state.crystals[entry->crystal_id];
+    const char* labels[]{ "Crystal", "Axis", "Filter" };
+    const auto model = DescribeCrystalCard(state, *entry);
+    const char* values[]{ model.title.c_str(), AxisPresetLabel(crystal.axis_preset), model.badges.c_str() };
+    const float row = (rect.max.y - rect.min.y) / 3;
+    for (int i = 0; i < 3; ++i) {
+      const float y = rect.min.y + row * i + (row - ImGui::GetTextLineHeight()) * .5f;
+      ImGui::SetCursorScreenPos({ rect.min.x, y });
+      ImGui::TextDisabled("%s", labels[i]);
+      ImGui::SetCursorScreenPos({ rect.min.x + UiPx(kLabelColWidth) + LabelColumnGapX(), y });
+      ImGui::TextUnformatted(values[i]);
+      if (i == 1 && AxisLabelOutOfDomain(crystal.axis_preset, crystal.zenith, crystal.azimuth, crystal.roll)) {
+        ImGui::SameLine(0, UiPx(4));
+        ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION);
+        components::ItemTooltip(FormatAxisLabelMismatchTooltip(crystal.axis_preset, crystal.zenith, crystal.azimuth,
+                                                               crystal.roll,
+                                                               DescribeAxisPresetDomain(crystal.axis_preset))
+                                    .c_str());
+      }
+      if (i == 2 && entry->filter_id) {
+        const auto& filter = state.filters[*entry->filter_id];
+        std::string sop;
+        for (const auto& summand : filter.param) {
+          if (!sop.empty()) {
+            sop += " OR ";
+          }
+          sop += FormatSummandText(summand.factors);
+        }
+        components::ItemTooltip(sop.c_str());
+      }
+    }
+  };
+  spec.footer_height = ImGui::GetFrameHeight() / CurrentUiScale();
   spec.footer = [&](const components::Card& card) {
     auto* entry = state.Find(EntryId{ card.id });
-    if (auto value = components::DrawDomainScalar(
-            "weight", { "Weight", 0, 100, "%.1f", SliderScale::kLinear, entry->enabled, kWeightInertTooltip },
-            entry->proportion)) {
+    components::ScalarSpec weight{
+      "Weight", 0, 100, "%.1f", SliderScale::kLinear, entry->enabled, kWeightInertTooltip
+    };
+    weight.layout.label = LabelPlacement::kLeading;
+    if (auto value = components::DrawDomainScalar("weight", weight, entry->proportion)) {
       presenter.SetProportion(entry->id, *value);
       if (!state.pick_link_source) {
         presenter.Select(entry->id);
@@ -1232,10 +1324,6 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   if (edit.action) {
     const auto id = EntryId{ edit.action->id };
     const auto p = state.Locate(id);
-    if (edit.action->command == "edit") {
-      presenter.Select(id);
-      g_edit_request = { EditTarget::kCard, p.layer_idx, p.entry_idx };
-    }
     if (edit.action->command == "link") {
       StartLinkPickMode(state, p.layer_idx, p.entry_idx);
     }

@@ -16,7 +16,7 @@
 
 namespace {
 
-const char* const kClose = "**/Close##edit_modal";  // Immediate's single exit button
+const char* const kClose = "//Edit Entry/#CLOSE";  // Immediate's single exit button
 const char* const kAddRow = "**/+ Add OR row##summand_add";
 
 // Open the entry's Edit modal on its Filter tab. Four frames because the tab's SetSelected only
@@ -363,7 +363,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(CommittedFilter() == nullptr);
       IM_CHECK_EQ(gui::g_state.display_epoch_floor, gui::g_state.committed_epoch);
 
-      ctx->ItemClick("**/Close##edit_modal");
+      ctx->WindowClose("//Edit Entry");
       ctx->Yield(2);
     };
   }

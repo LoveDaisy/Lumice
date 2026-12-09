@@ -354,41 +354,58 @@ void DrawCrystalList(GuiState& state) {
   g_thumbnail_cache.ProcessUpdateQueue(state, kMaxThumbnailUpdatesPerFrame);
   const auto pick_source_at_entry = state.pick_link_source;
   state.EnsureEntityIds();
-  std::vector<CrystalCard> models;
+  size_t card_count = 0;
   for (const auto& layer : state.layers) {
+    card_count += layer.entries.size();
+  }
+  const float content_height = card_count * (UiPx(64) + ImGui::GetStyle().ItemSpacing.y) +
+                               state.layers.size() * (ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
+  ImGui::BeginChild("##scene_crystal_scroll", { 0, std::min(UiPx(252), content_height) }, ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoBackground);
+  for (size_t ly = 0; ly < state.layers.size(); ++ly) {
+    const auto& layer = state.layers[ly];
+    if (ly + 1 == state.layers.size() && IsProbZero(layer.probability)) {
+      ImGui::TextDisabled("Layer %d", static_cast<int>(ly + 1));
+    } else {
+      ImGui::TextDisabled("Layer %d · Prob %.2f", static_cast<int>(ly + 1), layer.probability);
+    }
+    std::vector<CrystalCard> models;
     for (const auto& entry : layer.entries) {
       models.push_back(DescribeCrystalCard(state, entry));
     }
-  }
-  std::vector<components::Card> cards;
-  for (const auto& model : models) {
-    cards.push_back(model.Record());
-  }
-  components::CardListSpec spec;
-  spec.mode = components::CardMode::kCompact;
-  spec.select_on_press = state.pick_link_source.has_value();
-  if (state.pick_link_source) {
-    for (auto& card : cards) {
-      const auto position = state.Locate(EntryId{ card.id });
-      card.selectable =
-          PickLinkRowStateFor(state, position.layer_idx, position.entry_idx) == PickLinkRowState::kValidTarget;
+    std::vector<components::Card> cards;
+    for (const auto& model : models) {
+      cards.push_back(model.Record());
     }
-  }
-  spec.thumbnail_width = 52;
-  spec.height = 76;
-  spec.selected = state.active_entry ? std::optional<uint64_t>{ state.active_entry->value } : std::nullopt;
-  spec.thumbnail = [&](const components::Card& card, components::CanvasRect rect) {
-    DrawCrystalCardThumbnail(state, card, rect);
-  };
-  const auto edit = components::DrawCardList("scene_crystals", { cards.data(), cards.size() }, spec, g_crystal_cards);
-  if (edit.selected) {
-    const auto p = state.Locate(EntryId{ *edit.selected });
+    components::CardListSpec spec;
+    spec.select_on_press = state.pick_link_source.has_value();
     if (state.pick_link_source) {
-      CompletePickLinkAtRow(state, p.layer_idx, p.entry_idx);
-    } else {
-      RequestEntryCardEdit(p.layer_idx, p.entry_idx);
+      for (auto& card : cards) {
+        const auto position = state.Locate(EntryId{ card.id });
+        card.selectable =
+            PickLinkRowStateFor(state, position.layer_idx, position.entry_idx) == PickLinkRowState::kValidTarget;
+      }
+    }
+    spec.thumbnail_width = 52;
+    spec.height = 64;
+    ConfigureCrystalCardRelations(state, spec);
+    spec.thumbnail = [&](const components::Card& card, components::CanvasRect rect) {
+      DrawCrystalCardThumbnail(state, card, rect);
+    };
+    const auto layer_key = std::to_string(layer.id.value);
+    ImGui::PushID(layer_key.c_str());
+    const auto edit = components::DrawCardList("scene_crystals", { cards.data(), cards.size() }, spec, g_crystal_cards);
+    ImGui::PopID();
+    if (edit.selected) {
+      const auto p = state.Locate(EntryId{ *edit.selected });
+      if (state.pick_link_source) {
+        CompletePickLinkAtRow(state, p.layer_idx, p.entry_idx);
+      } else {
+        RequestEntryCardEdit(p.layer_idx, p.entry_idx);
+      }
     }
   }
+  ImGui::EndChild();
   ProcessEditRequest(state);
   ReopenEditorOnPickCompletion(state, pick_source_at_entry);
 }
@@ -401,7 +418,7 @@ void DrawAnalysisList(GuiState& state) {
     components::DrawWorkspaceWarning("Scene or ROI changed. Run Analyze to refresh this captured table.");
   }
   ImGui::TextUnformatted("AnalysisList");
-  InfoIcon("analysis_measure",
+  InfoIcon("analysis_measure", "%s",
            "E % and Cum. % show energy shares and cumulative shares of the captured sky region. "
            "+/- % is relative Monte Carlo counting uncertainty; (-x) is the bounded-record takeover fraction. "
            "Click a raypath to preview on sky; double-click to open Path Inspector.");

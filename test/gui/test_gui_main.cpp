@@ -171,7 +171,7 @@ ImVec2 CardBlankSpot(int index) {
 
 std::string SceneCardRef(int layer_index, int entry_index) {
   const auto id = gui::g_state.layers[layer_index].entries[entry_index].id;
-  return "//##AnalyzeLeftPanel/scene_crystals/" + std::to_string(id.value) + "/###card";
+  return "//##AnalyzeLeftPanel/**/scene_crystals/" + std::to_string(id.value) + "/###card";
 }
 
 void OpenCardEditor(ImGuiTestContext* ctx, int index, const char* tab_ref) {

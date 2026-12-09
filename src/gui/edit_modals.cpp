@@ -879,8 +879,8 @@ static void RenderAxisModal(GuiState&) {
                  "Remembers the current label's parameters, loads the chosen label's memory or definition." };
   }
   ImGui::TextUnformatted("Label:");
+  ImGui::SameLine();
   components::CommandLayout layout;
-  layout.columns = 3;
   layout.wrap_width = ImGui::GetContentRegionAvail().x / CurrentUiScale();
   if (auto chosen = components::DrawCommands("axis_labels", { chips.data(), chips.size() }, layout)) {
     for (const auto& preset : kAxisPresets) {
@@ -1750,54 +1750,106 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
     auto presenter = Editor();
     const auto entry_id = *state.active_entry;
     auto* entry = presenter.ActiveEntry();
-    const int shared = CountEntriesSharing(state, entry->crystal_id, entry->filter_id) - 1;
-    ImGui::TextDisabled(shared ? "Shared with %d other entries" : "Not shared", shared);
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Link to...##share")) {
-      StartLinkPickMode(state, position.layer_idx, position.entry_idx);
-    }
-    if (shared) {
+    const int shared = CountEntriesSharing(state, entry->crystal_id, entry->filter_id);
+    const float row_right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const auto sharing = [&] {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextDisabled(shared > 1 ? "Shared (%d)" : "Not shared", shared);
       ImGui::SameLine();
-      if (ImGui::SmallButton("Unlink##share")) {
-        presenter.UnlinkEntry(entry_id);
+      const components::Command commands[]{ { "link", "Link to..." }, { "unlink", "Unlink" } };
+      if (auto action = components::DrawCommands("sharing", { commands, shared > 1 ? size_t{ 2 } : size_t{ 1 } })) {
+        if (*action == "link") {
+          StartLinkPickMode(state, position.layer_idx, position.entry_idx);
+        } else {
+          presenter.UnlinkEntry(entry_id);
+        }
       }
-    }
-    bool enabled = entry->enabled;
-    if (Checkbox("Participates##modal_entry", &enabled)) {
-      presenter.SetEnabled(entry_id, enabled);
-    }
-    components::ScalarSpec weight{ "Weight", 0, 100, "%.1f" };
-    weight.enabled = entry->enabled;
-    weight.disabled_reason = kWeightInertTooltip;
-    weight.layout.label = LabelPlacement::kLeading;
-    if (auto value = components::DrawDomainScalar("modal_weight", weight, entry->proportion)) {
-      presenter.SetProportion(entry_id, *value);
+    };
+    const auto layout_switch = [&] {
+      const float width = ToolbarGroupButtonWidth({ "Compact" }) + ToolbarGroupButtonWidth({ "Expanded" });
+      ImGui::SameLine();
+      ImGui::SetCursorScreenPos({ row_right - width, ImGui::GetCursorScreenPos().y });
+      const components::Command layouts[]{ { "compact", "Compact", nullptr, true, nullptr,
+                                             components::Command::Role::kChoice, state.modal_layout_compact },
+                                           { "expanded", "Expanded", nullptr, true, nullptr,
+                                             components::Command::Role::kChoice, !state.modal_layout_compact } };
+      if (auto choice = components::DrawCommands("modal_layout", { layouts, 2 })) {
+        state.modal_layout_compact = *choice == "compact";
+      }
+    };
+    const auto participation = [&] {
+      const components::Command toggle{ "participates",
+                                        "Participates",
+                                        entry->enabled ? ICON_FA_TOGGLE_ON : ICON_FA_TOGGLE_OFF,
+                                        true,
+                                        nullptr,
+                                        components::Command::Role::kToggle,
+                                        false,
+                                        entry->enabled ? "Participates in simulation. Click to exclude." :
+                                                         "Excluded from simulation. Click to include." };
+      if (!entry->enabled) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+      }
+      const bool toggled = components::DrawCommands("modal_entry", { &toggle, 1 }, { false }).has_value();
+      if (!entry->enabled) {
+        ImGui::PopStyleColor();
+      }
+      if (toggled) {
+        presenter.SetEnabled(entry_id, !entry->enabled);
+      }
+      ImGui::SameLine();
+    };
+    const auto weight = [&] {
+      components::ScalarSpec weight{ "Weight", 0, 100, "%.1f" };
+      weight.enabled = entry->enabled;
+      weight.disabled_reason = kWeightInertTooltip;
+      weight.layout.label = LabelPlacement::kLeading;
+      if (auto value = components::DrawDomainScalar("modal_weight", weight, entry->proportion)) {
+        presenter.SetProportion(entry_id, *value);
+      }
+    };
+    if (state.modal_layout_compact) {
+      sharing();
+      layout_switch();
+      participation();
+      weight();
+    } else {
+      participation();
+      const float weight_width = std::max(UiPx(240), ImGui::GetContentRegionAvail().x - UiPx(shared > 1 ? 410 : 360));
+      ImGui::BeginChild(
+          "##header_weight", { weight_width, ImGui::GetFrameHeight() }, ImGuiChildFlags_None,
+          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+      weight();
+      ImGui::EndChild();
+      ImGui::SameLine();
+      sharing();
+      layout_switch();
     }
     ImGui::Separator();
     if (state.modal_layout_compact) {
       RenderCrystalPreviewPane(state, UiPx(kModalPreviewImageSize));
-      components::DrawFlexPane("##modal_bottom_pane", g_edit.window.flex, 420, 100, 44, [&] {
-        const auto requested = g_edit.tab;
-        if (ImGui::BeginTabBar("##edit_modal_tabs")) {
-          const char* labels[]{ "Crystal###crystal_tab", "Axis###axis_tab", "Filter###filter_tab" };
-          for (int i = 0; i < 3; ++i) {
-            const auto tab = static_cast<ActiveTab>(i);
-            if (ImGui::BeginTabItem(labels[i], nullptr,
-                                    g_edit.pending_tab && requested == tab ? ImGuiTabItemFlags_SetSelected : 0)) {
-              if (g_edit.tab != tab) {
-                ClearSummandKeyboardSession();
-              }
-              g_edit.tab = tab;
-              RenderTabBody(state, tab);
-              ImGui::EndTabItem();
-            }
+      components::DrawFlexPane("##modal_bottom_pane", g_edit.window.flex, 420, 100, 0, [&] {
+        const components::Command tabs[]{ { "crystal", "Crystal", nullptr, true, nullptr,
+                                            components::Command::Role::kChoice, g_edit.tab == ActiveTab::kCrystal },
+                                          { "axis", "Axis", nullptr, true, nullptr, components::Command::Role::kChoice,
+                                            g_edit.tab == ActiveTab::kAxis },
+                                          { "filter", "Filter", nullptr, true, nullptr,
+                                            components::Command::Role::kChoice, g_edit.tab == ActiveTab::kFilter } };
+        if (auto choice = components::DrawCommands("edit_modal_tabs", { tabs, 3 })) {
+          const auto tab = *choice == "crystal" ? ActiveTab::kCrystal :
+                           *choice == "axis"    ? ActiveTab::kAxis :
+                                                  ActiveTab::kFilter;
+          if (g_edit.tab != tab) {
+            ClearSummandKeyboardSession();
           }
-          ImGui::EndTabBar();
-          g_edit.pending_tab = false;
+          g_edit.tab = tab;
         }
+        g_edit.pending_tab = false;
+        ImGui::Separator();
+        RenderTabBody(state, g_edit.tab);
       });
     } else {
-      components::DrawFlexPane("##modal_columns", g_edit.window.flex, 650, 280, 44, [&] {
+      components::DrawFlexPane("##modal_columns", g_edit.window.flex, 650, 280, 0, [&] {
         const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
         ImGui::BeginChild("##modal_expanded_left", { half, 0 });
         RenderCrystalPreviewPane(state, std::min(UiPx(320), half));
@@ -1809,17 +1861,6 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
         RenderSection("Filter", 2, [&] { RenderTabBody(state, ActiveTab::kFilter); });
         ImGui::EndChild();
       });
-    }
-    if (ImGui::Button("Close##edit_modal")) {
-      g_edit.open = false;
-    }
-    ImGui::SameLine();
-    const components::Command layouts[]{ { "compact", "Compact", nullptr, true, nullptr,
-                                           components::Command::Role::kChoice, state.modal_layout_compact },
-                                         { "expanded", "Expanded", nullptr, true, nullptr,
-                                           components::Command::Role::kChoice, !state.modal_layout_compact } };
-    if (auto choice = components::DrawCommands("modal_layout", { layouts, 2 })) {
-      state.modal_layout_compact = *choice == "compact";
     }
   });
   if (before.type != CurrentCrystal().type && Editor().ActiveFilter()) {
