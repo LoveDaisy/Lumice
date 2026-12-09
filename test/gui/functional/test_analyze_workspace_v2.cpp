@@ -20,6 +20,7 @@
 #include "gui/edit_modals.hpp"
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/gl_common.h"
+#include "gui/group_swatch.hpp"
 #include "gui/panorama_viewport.hpp"
 #include "gui/preview_coordinates.hpp"
 #include "gui/raypath_segments.hpp"
@@ -253,6 +254,18 @@ ImGuiWindow* ActiveWindow(const char* name) {
   for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
     if (window->Active && std::strcmp(window->Name, name) == 0) {
       return window;
+    }
+  }
+  return nullptr;
+}
+
+ImGuiWindow* CrystalScroll() {
+  auto* parent = ActiveWindow("##AnalyzeLeftPanel");
+  if (parent) {
+    for (auto* child : parent->DC.ChildWindows) {
+      if (child->ChildId == parent->GetID("##scene_crystal_scroll")) {
+        return child;
+      }
     }
   }
   return nullptr;
@@ -528,6 +541,53 @@ bool SameRowsAsFrame(std::uint8_t symmetry) {
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   {
     auto* t =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "crystal_layers_keep_a_bounded_independent_scroll_region");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      const WorkspaceCleanup cleanup(ctx);
+      StartWorkspace(ctx);
+      auto* scroll = CrystalScroll();
+      IM_CHECK(scroll != nullptr);
+      IM_CHECK_LT(scroll->Size.y, gui::UiPx(252));
+      IM_CHECK(DrawnAscii(*scroll->DrawList).find("Layer1") != std::string::npos);
+      auto presenter = gui::EntryEditorPresenter(gui::g_state, gui::g_state);
+      const auto first = gui::g_state.layers[0].entries[0].id;
+      const auto second = presenter.AddEntry(gui::g_state.layers[0].id);
+      presenter.LinkEntry(second, first);
+      gui::g_state.layers[0].probability = .5f;
+      for (int i = 0; i < 4; ++i) {
+        presenter.AddEntry(gui::g_state.layers[0].id);
+      }
+      const auto& entries = gui::g_state.layers[0].entries;
+      presenter.LinkEntry(entries[3].id, entries[2].id);
+      gui::g_state.active_entry.reset();
+      ctx->MouseMoveToPos({ 0, 0 });
+      ctx->Yield(4);
+      const auto has_ink = [&](ImU32 color) {
+        return std::any_of(scroll->DrawList->VtxBuffer.begin(), scroll->DrawList->VtxBuffer.end(),
+                           [&](const auto& v) { return v.col == color; });
+      };
+      IM_CHECK(has_ink(ImGui::GetColorU32(gui::GroupSwatchColor(1))));
+      IM_CHECK(has_ink(ImGui::GetColorU32(gui::GroupSwatchColor(2))));
+      presenter.Select(first);
+      ctx->Yield(3);
+      IM_CHECK(has_ink(ImGui::GetColorU32(gui::AccentColor(.75f))));
+      IM_CHECK(has_ink(ImGui::GetColorU32(gui::AccentColor(.50f))));
+      IM_CHECK_EQ(scroll->Size.y, gui::UiPx(252));
+      IM_CHECK_GT(scroll->ScrollMax.y, 0);
+      IM_CHECK(DrawnAscii(*scroll->DrawList).find("Layer1Prob0.50") != std::string::npos);
+      IM_CHECK(DrawnAscii(*scroll->DrawList).find("Weight") != std::string::npos);
+      const auto* parent = ctx->GetWindowByRef(kLeft);
+      IM_CHECK(parent != nullptr);
+      const float parent_scroll = parent->Scroll.y;
+      ctx->MouseMoveToPos(ImVec2(scroll->Pos.x + scroll->Size.x * .5f, scroll->Pos.y + scroll->Size.y * .7f));
+      ctx->MouseWheelY(-5);
+      ctx->Yield(4);
+      IM_CHECK_GT(scroll->Scroll.y, 0);
+      IM_CHECK_EQ(parent->Scroll.y, parent_scroll);
+    };
+  }
+  {
+    auto* t =
         IM_REGISTER_TEST(engine, "analyze_workspace_v2", "compact_crystal_card_selects_and_submits_its_thumbnail");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       const WorkspaceCleanup cleanup(ctx);
@@ -539,12 +599,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const int crystal_id = gui::g_state.Find(id)->crystal_id;
       const auto texture = gui::g_thumbnail_cache.GetTexture(crystal_id);
       IM_CHECK_NE(texture, 0u);
-      const auto ref = std::string("//##AnalyzeLeftPanel/scene_crystals/") + std::to_string(id.value) + "/###card";
+      const auto ref = SceneCardRef(0, 1);
       ctx->ItemClick(ref.c_str());
       ctx->Yield(4);
       IM_CHECK(gui::g_state.active_entry == id);
+      IM_CHECK(gui::IsEditModalOpen());
       bool submitted = false;
-      const auto* window = ctx->GetWindowByRef(kLeft);
+      const auto* window = CrystalScroll();
       IM_CHECK(window != nullptr);
       for (const auto& command : window->DrawList->CmdBuffer) {
         submitted |= command.GetTexID() == static_cast<ImTextureID>(texture) && command.ElemCount > 0;
@@ -1504,7 +1565,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(OnboardingHelp(ctx, "P", "Prism rotational symmetry"));
       IM_CHECK(OnboardingHelp(ctx, "B", "Basal (up/down) mirror symmetry"));
       IM_CHECK(OnboardingHelp(ctx, "D", "Vertical (left/right) mirror symmetry"));
-      IM_CHECK(OnboardingHelp(ctx, ICON_FA_CIRCLE_INFO "##analysis_measure", "Monte Carlo counting uncertainty"));
+      IM_CHECK(OnboardingHelp(ctx, ICON_FA_CIRCLE_INFO "##analysis_measure", "E % and Cum. % show energy shares"));
       const auto before = gui::WorkspaceInspector().Revision();
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       ctx->Yield(2);

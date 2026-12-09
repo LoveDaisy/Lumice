@@ -13,6 +13,16 @@ struct Card {
   bool enabled = true;
   Rows<Command> actions{};
   bool selectable = true;
+  int link_group = 0;  // zero = unshared; positive indices are assigned by the host
+  bool number_link_group = false;
+  const char* link_tooltip = nullptr;
+};
+// Shared across lists in a workspace. Hover is buffered once per frame so traversal order
+// cannot favor siblings drawn before or after the hovered card.
+struct CardRelations {
+  int frame = -1;
+  std::optional<uint64_t> hovered{}, next_hovered{};
+  int group = 0, next_group = 0;
 };
 struct CardListSpec {
   CardMode mode = CardMode::kCompact;
@@ -26,8 +36,14 @@ struct CardListSpec {
   bool select_on_press = false;
   bool vertical_actions = false;
   bool child_cards = false;
-  float footer_height = 0;  // interactive footer is excluded from the card selection target
+  float inner_padding = 6;  // design units, on all four sides
+  // Optional body replaces title/subtitle/badges within the padded middle column.
+  std::function<void(const Card&, CanvasRect)> body{};
+  float footer_height = 0;  // interactive footer, below body and strictly inside the middle column
   std::function<void(const Card&)> footer{};
+  CardRelations* relations = nullptr;
+  int selected_link_group = 0;
+  bool editing = false;
 };
 struct CardListState {
   uint64_t last_creation_sequence = 0;

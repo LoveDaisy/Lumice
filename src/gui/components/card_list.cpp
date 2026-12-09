@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <cstring>
 
-#include "gui/semantic_colors.hpp"
+#include "IconsFontAwesome6.h"
+#include "gui/group_swatch.hpp"
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
 
@@ -14,12 +15,34 @@ struct DragCard {
   uint64_t id;
 };
 constexpr const char* kPayload = "lumice.component.card";
+void Border(ImDrawList* ink, CanvasRect rect, bool dashed, ImU32 color, float thickness) {
+  rect.min.x += UiPx(1);
+  rect.min.y += UiPx(1);
+  rect.max.x -= UiPx(1);
+  rect.max.y -= UiPx(1);
+  if (!dashed) {
+    ink->AddRect(rect.min, rect.max, color, UiPx(4), 0, UiPx(thickness));
+    return;
+  }
+  const ImVec2 corners[]{ rect.min, { rect.max.x, rect.min.y }, rect.max, { rect.min.x, rect.max.y }, rect.min };
+  for (int i = 0; i < 4; ++i) {
+    DrawDashedCanvasLine(rect, corners[i], corners[i + 1], color, UiPx(thickness));
+  }
+}
 }  // namespace
 
 CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, CardListState& state) {
   CardListEdit edit;
   ImGui::PushID(id);
   const ImGuiID list = ImGui::GetID("list");
+  if (spec.relations && spec.relations->frame != ImGui::GetFrameCount()) {
+    auto& r = *spec.relations;
+    r.frame = ImGui::GetFrameCount();
+    r.hovered = r.next_hovered;
+    r.group = r.next_group;
+    r.next_hovered.reset();
+    r.next_group = 0;
+  }
   if (spec.creation_sequence != state.last_creation_sequence) {
     state.last_creation_sequence = spec.creation_sequence;
     state.pulse_id = spec.creation_sequence ? spec.created_id : std::nullopt;
@@ -31,37 +54,35 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     const std::string key = std::to_string(card.id);
     ImGui::PushID(key.c_str());
     if (spec.child_cards) {
-      ImGui::BeginChild("##card", ImVec2(0, UiPx(spec.height) + ImGui::GetStyle().WindowPadding.y * 2),
-                        ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+      ImGui::BeginChild(
+          "##card", ImVec2(0, UiPx(spec.height)), ImGuiChildFlags_None,
+          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+      ImGui::PopStyleVar();
     }
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const float full_width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-    const float height = UiPx(spec.height);
+    const float height = UiPx(spec.height), padding = UiPx(spec.inner_padding);
+    const ImVec2 end(start.x + full_width, start.y + height);
+    const CanvasRect inner{ { start.x + padding, start.y + padding }, { end.x - padding, end.y - padding } };
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float toggle_width = spec.mode == CardMode::kReorderable ? ImGui::GetFrameHeight() + spacing : 0;
     float action_width = 0;
     if (spec.mode == CardMode::kReorderable) {
       for (const auto& action : card.actions) {
         const char* caption = spec.vertical_actions && action.icon ? action.icon : action.caption;
-        const float width =
-            (action.slot_width > 0 ? action.slot_width : ToolbarGroupButtonWidth({ caption })) + spacing;
-        action_width = spec.vertical_actions ? std::max(action_width, width) : action_width + width;
+        const float width = action.slot_width > 0 ? action.slot_width : ToolbarGroupButtonWidth({ caption });
+        action_width = spec.vertical_actions ? std::max(action_width, width) : action_width + width + spacing;
       }
-      bool enabled = card.enabled;
-      if (Checkbox("###enabled", &enabled)) {
-        edit.toggle = CardToggle{ card.id, enabled };
-      }
-      ImGui::SameLine();
     }
-    const float content_width = std::max(1.0f, full_width - toggle_width - action_width);
-    const ImVec2 content = ImGui::GetCursorScreenPos();
+    const float body_right = inner.max.x - (action_width > 0 ? action_width + spacing : 0);
+    ImGui::SetCursorScreenPos(inner.min);
     ImGui::BeginDisabled(!card.selectable);
-    if (ImGui::InvisibleButton("###card", ImVec2(content_width, height - UiPx(spec.footer_height)),
-                               spec.select_on_press ? ImGuiButtonFlags_PressedOnClick : 0)) {
+    if (ImGui::InvisibleButton(
+            "###card", ImVec2(std::max(1.0f, body_right - inner.min.x), std::max(1.0f, inner.max.y - inner.min.y)),
+            spec.select_on_press ? ImGuiButtonFlags_PressedOnClick : 0)) {
       edit.selected = card.id;
     }
     ImGui::EndDisabled();
-    const bool hovered = ImGui::IsItemHovered();
     if (spec.mode == CardMode::kReorderable) {
       if (ImGui::BeginDragDropSource()) {
         const DragCard payload{ list, card.id };
@@ -84,61 +105,122 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
         ImGui::EndDragDropTarget();
       }
     }
-    const auto after = ImGui::GetCursorScreenPos();
     auto* ink = ImGui::GetWindowDrawList();
-    const ImVec2 end(start.x + full_width, content.y + height);
-    const bool selected = spec.selected == card.id;
-    const bool pulsing = state.pulse_id == card.id && state.pulse_remaining > 0;
-    const auto accent = AccentColor();
-    const ImU32 border = selected || pulsing ?
-                             ImGui::ColorConvertFloat4ToU32(accent) :
-                             ImGui::GetColorU32(hovered ? ImGuiCol_SeparatorHovered : ImGuiCol_Border);
-    ink->AddRect(start, end, border, UiPx(4), 0, UiPx(selected || pulsing ? 2 : 1));
-    if (selected) {
-      ink->AddLine(ImVec2(content.x + UiPx(3), content.y + UiPx(6)), ImVec2(content.x + UiPx(3), end.y - UiPx(6)),
-                   border, UiPx(3));
-    }
-    if (pulsing) {
-      ink->AddRect(ImVec2(start.x + UiPx(3), start.y + UiPx(3)), ImVec2(end.x - UiPx(3), end.y - UiPx(3)),
-                   ImGui::GetColorU32(ImVec4(accent.x, accent.y, accent.z, state.pulse_remaining / 0.8f)), UiPx(3));
-    }
-    ink->PushClipRect(content, ImVec2(content.x + content_width, content.y + height), true);
-    float text_x = content.x + UiPx(10);
+    float text_x = inner.min.x;
     if (spec.thumbnail && spec.thumbnail_width > 0) {
-      const CanvasRect slot{ ImVec2(text_x, content.y + UiPx(6)),
-                             ImVec2(text_x + UiPx(spec.thumbnail_width), end.y - UiPx(6)) };
+      const float side = std::min(UiPx(spec.thumbnail_width), inner.max.y - inner.min.y);
+      const float top = inner.min.y + (inner.max.y - inner.min.y - side) * .5f;
+      const CanvasRect slot{ { text_x, top }, { text_x + side, top + side } };
       ink->PushClipRect(slot.min, slot.max, true);
       spec.thumbnail(card, slot);
       ink->PopClipRect();
-      text_x = slot.max.x + UiPx(8);
+      text_x = slot.max.x + spacing;
     }
-    ImGui::SetCursorScreenPos(ImVec2(text_x, content.y + UiPx(6)));
-    ImGui::BeginGroup();
-    ImGui::TextUnformatted(card.title);
-    ImGui::TextDisabled("%s", card.subtitle);
-    if (card.badges && *card.badges) {
-      ImGui::TextUnformatted(card.badges);
-    }
-    ImGui::EndGroup();
-    ink->PopClipRect();
-    ImGui::SetCursorScreenPos(ImVec2(content.x + content_width + spacing, content.y));
-    if (spec.mode == CardMode::kReorderable && card.actions.size) {
-      CommandLayout layout;
-      layout.columns = spec.vertical_actions ? 1 : 0;
-      layout.show_text = !spec.vertical_actions;
-      if (auto action = DrawCommands("actions", card.actions, layout)) {
-        edit.action = CardAction{ card.id, *action };
+    const std::string badge =
+        card.link_group && action_width == 0 ?
+            std::string(ICON_FA_LINK) + (card.number_link_group ? " " + std::to_string(card.link_group) : "") :
+            "";
+    const float badge_space = badge.empty() ? 0 : ImGui::CalcTextSize(badge.c_str()).x + spacing;
+    const CanvasRect body{ { text_x, inner.min.y },
+                           { body_right - badge_space, inner.max.y - UiPx(spec.footer_height) } };
+    ink->PushClipRect(body.min, body.max, true);
+    if (spec.body) {
+      spec.body(card, body);
+    } else {
+      const int rows = card.badges && *card.badges ? 3 : 2;
+      const float text_height = rows * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().ItemSpacing.y;
+      ImGui::SetCursorScreenPos({ text_x, body.min.y + std::max(0.0f, (body.max.y - body.min.y - text_height) * .5f) });
+      ImGui::BeginGroup();
+      ImGui::TextUnformatted(card.title);
+      ImGui::TextDisabled("%s", card.subtitle);
+      if (rows == 3) {
+        ImGui::TextUnformatted(card.badges);
       }
+      ImGui::EndGroup();
     }
+    ink->PopClipRect();
     if (spec.footer && spec.footer_height > 0) {
-      ImGui::SetCursorScreenPos(ImVec2(content.x + UiPx(8), end.y - UiPx(spec.footer_height)));
-      ImGui::BeginChild("footer", ImVec2(std::max(1.0f, content_width - UiPx(16)), UiPx(spec.footer_height)),
-                        ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+      ImGui::SetCursorScreenPos({ text_x, body.max.y });
+      ImGui::BeginChild(
+          "footer", { std::max(1.0f, body_right - text_x), UiPx(spec.footer_height) }, ImGuiChildFlags_None,
+          ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
       spec.footer(card);
       ImGui::EndChild();
     }
-    ImGui::SetCursorScreenPos(ImVec2(start.x, std::max(after.y - ImGui::GetStyle().ItemSpacing.y, end.y)));
-    ImGui::Dummy(ImVec2(0, 0));
+    if (spec.mode == CardMode::kReorderable && card.actions.size) {
+      ImGui::SetCursorScreenPos({ body_right + spacing, inner.min.y });
+      ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, UiPx(2)));
+      ImGui::PushID("actions");
+      float action_x = body_right + spacing;
+      for (size_t i = 0; i < card.actions.size; ++i) {
+        ImGui::SetCursorScreenPos(
+            { action_x, inner.min.y + (spec.vertical_actions ? i * (ImGui::GetFrameHeight() + UiPx(2)) : 0) });
+        const auto& command = card.actions.data[i];
+        const bool link = card.link_group && std::strcmp(command.key, "link") == 0;
+        const bool dim = !card.enabled && std::strcmp(command.key, "toggle") == 0;
+        if (link || dim) {
+          ImGui::PushStyleColor(ImGuiCol_Text, link ? GroupSwatchColor(card.link_group) :
+                                                      ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        }
+        if (auto action = DrawCommands("", { &command, 1 },
+                                       { !spec.vertical_actions, spec.vertical_actions ? action_width : 0 })) {
+          if (*action == "toggle") {
+            edit.toggle = CardToggle{ card.id, !card.enabled };
+          } else {
+            edit.action = CardAction{ card.id, *action };
+          }
+        }
+        if (link) {
+          ink->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                       ImGui::GetColorU32(GroupSwatchColor(card.link_group)), UiPx(3));
+        }
+        if (link || dim) {
+          ImGui::PopStyleColor();
+        }
+        if (!spec.vertical_actions) {
+          action_x = ImGui::GetItemRectMax().x + spacing;
+        }
+      }
+      ImGui::PopID();
+      ImGui::PopStyleVar();
+    } else if (!badge.empty()) {
+      ImGui::SetCursorScreenPos({ inner.max.x - ImGui::CalcTextSize(badge.c_str()).x, inner.min.y });
+      ImGui::PushStyleColor(ImGuiCol_Text, GroupSwatchColor(card.link_group));
+      ImGui::TextUnformatted(badge.c_str());
+      ImGui::PopStyleColor();
+      ItemTooltip(card.link_tooltip);
+    }
+    const bool hovered =
+        ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseHoveringRect(start, end);
+    if (hovered && spec.relations) {
+      spec.relations->next_hovered = card.id;
+      spec.relations->next_group = card.link_group;
+    }
+    const bool selected = spec.selected == card.id;
+    const bool sibling = card.link_group && spec.selected && !selected && card.link_group == spec.selected_link_group;
+    const bool hover_sibling = card.link_group && spec.relations && spec.relations->group == card.link_group &&
+                               spec.relations->hovered != card.id && !hovered;
+    float alpha = 0, thickness = 1;
+    bool dashed = false;
+    if (hovered || hover_sibling) {
+      alpha = hovered ? .55f : .40f;
+      thickness = 1.5f;
+      dashed = !hovered;
+    }
+    if (selected || sibling) {
+      alpha = spec.editing ? (selected ? 1.0f : .65f) : (selected ? .75f : .50f);
+      thickness = selected || spec.editing ? 2 : 1.5f;
+      dashed = sibling;
+    }
+    // Final pass; every content slot and child clip is inset from this frame.
+    Border(ink, { start, end }, dashed,
+           alpha ? ImGui::GetColorU32(AccentColor(alpha)) : ImGui::GetColorU32(ImGuiCol_Border), thickness);
+    if (state.pulse_id == card.id && state.pulse_remaining > 0) {
+      ink->AddRect({ start.x + UiPx(3), start.y + UiPx(3) }, { end.x - UiPx(3), end.y - UiPx(3) },
+                   ImGui::GetColorU32(AccentColor(state.pulse_remaining / .8f)), UiPx(3));
+    }
+    ImGui::SetCursorScreenPos({ start.x, end.y });
+    ImGui::Dummy({ 0, 0 });
     if (spec.child_cards) {
       ImGui::EndChild();
     }

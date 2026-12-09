@@ -1585,10 +1585,10 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
       IM_CHECK(shaded != g_capture.pixels);  // Actual modal FBO, not a second test renderer.
       ctx->ItemClick("**/Reset View##modal");
       IM_CHECK_EQ(gui::g_crystal_style, 0);
-      ctx->ItemClick("**/Close##edit_modal");  // factory default is Immediate: Close is this exit
+      ctx->WindowClose("//Edit Entry");  // factory default is Immediate: Close is this exit
       OpenCardEditor(ctx, 0, kCrystalTabRef);
       IM_CHECK_EQ(gui::g_crystal_style, 0);
-      ctx->ItemClick("**/Close##edit_modal");  // factory default is Immediate: Close is this exit
+      ctx->WindowClose("//Edit Entry");  // factory default is Immediate: Close is this exit
       gui::DoNew();
       IM_CHECK_EQ(gui::g_crystal_style, 0);
       const auto lmc_path = panel.dir() / "preview_session.lmc";
@@ -3441,7 +3441,7 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       ctx->ItemClick("**/axis_labels/Column/###command");
       ctx->Yield(2);
-      ctx->ItemClick("**/Close##edit_modal");
+      ctx->WindowClose("//Edit Entry");
       ctx->Yield(3);
 
       const auto& edited = gui::CrystalOf(gui::g_state, gui::g_state.layers[0].entries[0]);
@@ -3494,7 +3494,7 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
       IM_CHECK(!ctx->ItemExists("**/###save_as_preset_plate"));
       IM_CHECK(!ctx->ItemExists("**/###save_as_preset_lowitz"));
 
-      ctx->ItemClick("**/Close##edit_modal");
+      ctx->WindowClose("//Edit Entry");
       ctx->Yield(3);
 
       // The crystal took the live edit; the library did not. A

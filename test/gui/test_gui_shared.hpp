@@ -346,9 +346,9 @@ std::string SceneCardRef(int layer_index, int entry_index);
 
 // The unified edit modal's three tab ids. Spelled once here rather than at each of the ~65 places
 // that open a tab, because they are also what OpenCardEditor dispatches on.
-constexpr const char* kCrystalTabRef = "**/###crystal_tab";
-constexpr const char* kAxisTabRef = "**/###axis_tab";
-constexpr const char* kFilterTabRef = "**/###filter_tab";
+constexpr const char* kCrystalTabRef = "**/edit_modal_tabs/crystal/###command";
+constexpr const char* kAxisTabRef = "**/edit_modal_tabs/axis/###command";
+constexpr const char* kFilterTabRef = "**/edit_modal_tabs/filter/###command";
 
 // Open card `index`'s editor on `tab_ref`, the way a user does it: click the card, then pick the
 // tab. There is no other way left — the card used to carry one Edit button per tab, and the tab

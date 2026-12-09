@@ -58,7 +58,7 @@ void RegisterFaceNumberOverlayTests(ImGuiTestEngine* engine) {
 
       // The factory preference is Immediate: Close is this window's exit (the proposition — the
       // modal's mesh populates with labelable faces — is mode-independent).
-      ctx->ItemClick("**/Close##edit_modal");
+      ctx->WindowClose("//Edit Entry");
       ctx->Yield(2);
     };
   }

@@ -11,6 +11,7 @@
 #include "gui/components/controls.hpp"
 #include "gui/components/window_shell.hpp"
 #include "gui/destructive_style.hpp"
+#include "gui/group_swatch.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/theme.hpp"
@@ -214,7 +215,10 @@ struct KitProbe {
   comp::ModalDialogQueue dialogs;
   std::optional<comp::ModalResult> result;
   comp::CardListSpec cards;
-  comp::CardListState card_state;
+  comp::CardListState card_state, sibling_list_state;
+  comp::CardRelations relations;
+  bool linked = false;
+  comp::CanvasRect thumbnail_rect{};
   std::optional<comp::CardReorder> reorder;
   int toggles = 0, thumbnails = 0;
 };
@@ -317,10 +321,19 @@ void DrawKit(ImGuiTestContext*) {
       kit.result = result;
     }
   } else if (kit.mode == 5) {
-    const comp::Command action[]{ { "edit", "Edit" }, { "copy", "Copy" } };
-    const comp::Card cards[]{ { 1, "One", "First crystal", "Plate", kit.boolean, { action, 2 } },
-                              { (uint64_t{ 1 } << 40) + 1, "Two", "Second crystal", "Column", true, { action, 2 } } };
-    auto edit = comp::DrawCardList("cards", { cards, 2 }, kit.cards, kit.card_state);
+    const comp::Command action[]{ { "edit", "Edit" }, { "copy", "Copy" }, { "toggle", "Participates" } };
+    comp::Card cards[]{ { 1, "One", "First crystal", "Plate", kit.boolean, { action, 3 } },
+                        { (uint64_t{ 1 } << 40) + 1, "Two", "Second crystal", "Column", true, { action, 3 } } };
+    for (auto& card : cards) {
+      card.link_group = kit.linked ? 1 : 0;
+      card.number_link_group = true;
+      card.link_tooltip = "Shared with: sibling";
+    }
+    auto edit =
+        comp::DrawCardList("cards", { cards, kit.linked ? size_t{ 1 } : size_t{ 2 } }, kit.cards, kit.card_state);
+    if (kit.linked) {
+      comp::DrawCardList("cards_sibling_list", { cards + 1, 1 }, kit.cards, kit.sibling_list_state);
+    }
     if (edit.selected) {
       kit.cards.selected = edit.selected;
     }
@@ -600,6 +613,72 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* t = IM_REGISTER_TEST(engine, "components",
+                               "card_relations_use_theme_tiers_and_dashed_siblings_without_static_borders");
+    t->GuiFunc = DrawKit;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      StartKit(ctx, 5);
+      kit.linked = true;
+      kit.cards.relations = &kit.relations;
+      kit.cards.thumbnail_width = 32;
+      kit.cards.thumbnail = [](const comp::Card& card, comp::CanvasRect slot) {
+        if (card.id == 1) {
+          kit.thumbnail_rect = slot;
+        }
+        ImGui::GetWindowDrawList()->AddRectFilled(slot.min, slot.max, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+      };
+      ctx->MouseMoveToPos({ 0, 0 });
+      ctx->Yield(3);
+      const auto first = ctx->ItemInfo("cards/1/###card").RectFull;
+      const auto second = ctx->ItemInfo("cards_sibling_list/1099511627777/###card").RectFull;
+      const auto count = [&](ImRect hit, ImU32 color) {
+        hit.Expand(gui::UiPx(6));
+        int n = 0;
+        for (const auto& v : ctx->GetWindowByRef("//Kit probe")->DrawList->VtxBuffer) {
+          n += hit.Contains(v.pos) && v.col == color;
+        }
+        return n;
+      };
+      IM_CHECK_EQ(kit.thumbnail_rect.min.x, first.Min.x);
+      IM_CHECK_EQ(kit.thumbnail_rect.max.x - kit.thumbnail_rect.min.x, gui::UiPx(32));
+      IM_CHECK_EQ(kit.thumbnail_rect.max.y - kit.thumbnail_rect.min.y, gui::UiPx(32));
+      IM_CHECK_EQ((kit.thumbnail_rect.min.y + kit.thumbnail_rect.max.y) * .5f, first.GetCenter().y);
+      IM_CHECK_GT(count(first, ImGui::GetColorU32(ImGuiCol_Border)), 0);
+      IM_CHECK_EQ(count(first, ImGui::GetColorU32(gui::AccentColor(.75f))), 0);
+      IM_CHECK_GT(count(first, ImGui::GetColorU32(gui::GroupSwatchColor(1))), 0);
+      ctx->MouseMoveToPos(first.GetCenter());
+      ctx->Yield(3);
+      IM_CHECK_GT(count(first, ImGui::GetColorU32(gui::AccentColor(.55f))), 0);
+      IM_CHECK_GT(count(second, ImGui::GetColorU32(gui::AccentColor(.40f))), 30);
+      ctx->MouseMoveToPos(second.GetCenter());
+      ctx->Yield(3);
+      IM_CHECK_GT(count(first, ImGui::GetColorU32(gui::AccentColor(.40f))), 30);
+      IM_CHECK_GT(count(second, ImGui::GetColorU32(gui::AccentColor(.55f))), 0);
+      kit.cards.selected = 1;
+      kit.cards.selected_link_group = 1;
+      ctx->MouseMoveToPos(second.GetCenter());
+      ctx->Yield(3);
+      const int primary = count(first, ImGui::GetColorU32(gui::AccentColor(.75f)));
+      IM_CHECK_GT(primary, 0);
+      IM_CHECK_GT(count(second, ImGui::GetColorU32(gui::AccentColor(.50f))), primary * 2);
+      IM_CHECK_EQ(count(second, ImGui::GetColorU32(gui::AccentColor(.55f))), 0);
+      kit.cards.editing = true;
+      ctx->Yield(2);
+      IM_CHECK_GT(count(first, ImGui::GetColorU32(gui::AccentColor(1))), 0);
+      IM_CHECK_GT(count(second, ImGui::GetColorU32(gui::AccentColor(.65f))), 30);
+      IM_CHECK_EQ(count(first, ImGui::GetColorU32(gui::AccentColor(.75f))), 0);
+      // The final non-transparent vertices are frame ink, after the thumbnails/text/badges.
+      const auto& vertices = ctx->GetWindowByRef("//Kit probe")->DrawList->VtxBuffer;
+      ImU32 last = 0;
+      for (const auto& v : vertices) {
+        if (v.col & IM_COL32_A_MASK) {
+          last = v.col;
+        }
+      }
+      IM_CHECK_EQ(last, ImGui::GetColorU32(gui::AccentColor(.65f)));
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "components", "cards_use_full_stable_ids_reorder_events_and_view_local_pulses");
     t->GuiFunc = DrawKit;
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -616,11 +695,12 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       IM_CHECK(kit.cards.selected == (uint64_t{ 1 } << 40) + 1);
       IM_CHECK_EQ(kit.toggles, 0);
       kit.cards.mode = comp::CardMode::kReorderable;
+      kit.cards.height = 88;
       kit.cards.creation_sequence = 1;
       kit.cards.created_id = 1;
       ctx->Yield(2);
       IM_CHECK(kit.card_state.pulse_id == 1);
-      ctx->ItemClick("cards/1/###enabled");
+      ctx->ItemClick("cards/1/actions/toggle/###command");
       ctx->Yield(2);
       IM_CHECK(kit.boolean);
       IM_CHECK_EQ(kit.toggles, 1);

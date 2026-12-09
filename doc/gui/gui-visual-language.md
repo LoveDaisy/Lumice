@@ -266,7 +266,7 @@ Run 绿 / Stop 红 / accent 在 265° 的深化方向上都在变远。色相 26
 
   | 可豁免 | 判据 | 实例 |
   |---|---|---|
-  | **数据色** | 取值由**用户或索引**决定，不由主题决定 | `panels.cpp` 的 `kSyncGroupPalette` 六色板；Overlay 面板里用户配的辅助线色 |
+  | **数据色** | 取值由**用户或索引**决定，不由主题决定 | `group_swatch.hpp` 的 `GroupSwatchColor` 六色板（Sync 与 Link 共用）；Overlay 面板里用户配的辅助线色 |
   | **画布内容色** | 画在**预览图 / 3D 渲染**之上或之下，对比对象是**图像**而不是面板 | `overlay_labels.cpp` 的标签黑底、`face_number_overlay.cpp` 的面号描边；以及 `crystal_renderer.cpp` 渲染晶体缩略图/预览时自己的 `glClearColor` 底色 |
   | **内容语义色** | 携带"这个值健康 / 需要注意 / 危险"的产品判断，与皮肤无关（正如 OS 深浅色切换通常不会改变错误红的色相） | `semantic_colors.hpp` 的 good / warning / destructive 三档，含绿色 Run 按钮与 `destructive_style.hpp` 的按钮三态 |
 

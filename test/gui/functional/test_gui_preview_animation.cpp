@@ -71,7 +71,7 @@ void RegisterPreviewAnimationTests(ImGuiTestEngine* engine) {
       // A new sample_seed after the tick must produce a different draw.
       IM_CHECK(before != after);
 
-      ctx->ItemClick("**/Close##edit_modal");  // factory default is Immediate: Close is this window's exit
+      ctx->WindowClose("//Edit Entry");  // factory default is Immediate: Close is this window's exit
       ctx->Yield(2);
     };
   }
@@ -105,7 +105,7 @@ void RegisterPreviewAnimationTests(ImGuiTestEngine* engine) {
         }
       }
 
-      ctx->ItemClick("**/Close##edit_modal");  // factory default is Immediate: Close is this window's exit
+      ctx->WindowClose("//Edit Entry");  // factory default is Immediate: Close is this window's exit
       ctx->Yield(2);
     };
   }
@@ -150,7 +150,7 @@ void RegisterPreviewAnimationTests(ImGuiTestEngine* engine) {
       ctx->Yield(kFramesPastOneTick * 2);
       const std::vector<float> advanced = SnapshotPreviewVertices();
 
-      ctx->ItemClick("**/Close##edit_modal");  // factory default is Immediate: Close is this window's exit
+      ctx->WindowClose("//Edit Entry");  // factory default is Immediate: Close is this window's exit
       ctx->Yield(2);
 
       // Reopen the same entry: the first built frame must match the fixed-seed reference exactly,
@@ -168,7 +168,7 @@ void RegisterPreviewAnimationTests(ImGuiTestEngine* engine) {
       // Sanity: the reset genuinely rewound — the reopened frame differs from the advanced one.
       IM_CHECK(reopened != advanced);
 
-      ctx->ItemClick("**/Close##edit_modal");  // factory default is Immediate: Close is this window's exit
+      ctx->WindowClose("//Edit Entry");  // factory default is Immediate: Close is this window's exit
       ctx->Yield(2);
     };
   }
@@ -205,7 +205,7 @@ void RegisterPreviewAnimationTests(ImGuiTestEngine* engine) {
       ctx->Yield(kFramesPastOneTick);
       IM_CHECK(std::memcmp(gui::g_crystal_rotation, rot_dragged, sizeof(rot_dragged)) == 0);
 
-      ctx->ItemClick("**/Close##edit_modal");  // factory default is Immediate: Close is this window's exit
+      ctx->WindowClose("//Edit Entry");  // factory default is Immediate: Close is this window's exit
       ctx->Yield(2);
     };
   }
