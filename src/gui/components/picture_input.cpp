@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include "gui/analyze_region_wheel.hpp"
 #include "gui/theme.hpp"

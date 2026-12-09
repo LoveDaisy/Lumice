@@ -74,6 +74,9 @@ void RenderAppFrame(GLFWwindow* window, float window_width, float window_height,
   RenderDiagnosticsOverwriteConfirmPopup();
   RenderDiagnosticsSavedPopup();
   RenderGuiWarningPopup();
+  // Preserve transient ownership even for legacy context menus that NewFrame closes before
+  // the next Escape observation. This is an ownership sample, not a second key router.
+  components::RememberPopupEscapeOwner();
 }
 
 
