@@ -51,80 +51,20 @@ bool DisplayStateEqualAtCurrentSize(const GuiState& state, const GuiState::Displ
   return true;
 }
 
-// task-classic-params-migration (T2) — filter presence-toggle detector. Any entry whose
-// filter_id transitions from nullopt→some or some→nullopt (relative to the commit baseline)
-// promotes the diff to hard-reset. Reason: pick-link (panels.cpp) and Remove-Filter
-// (edit_modals.cpp) only rebind entry.filter_id — they do NOT change state.filters (the pool),
-// so the existing `filters` / `layers` diffs alone would miss this topology change and
-// silently downgrade it to soft. Nulling this out was the root of S6's asymmetry between
-// staged and immediate commit paths.
-//
-// Shape-mismatch policy: when layers or per-layer entry counts differ, this function returns
-// false and lets the existing state.layers / state.filters diffs handle the cardinality change
-// (they already fire on any shape delta). ImGui is immediate-mode single-write-per-frame, so
-// a same-frame combination of "entry added" + "another entry's filter presence toggled" is
-// unreachable via UI interaction (each widget event writes one class of field per frame).
-//
-// Matching entries across the two snapshots. Reordering a layer (drag, or Duplicate placing its
-// copy below the original) keeps the entry count, so matching by INDEX would read a card with a
-// filter swapping places with one without as two presence toggles and throw the run away for
-// what is a soft change. Within a layer whose live crystal ids are all distinct, the crystal id is
-// the entry's identity, so entries are matched by it instead. A live id the baseline layer never
-// had is reported as a change — and that conservative branch is load-bearing, not defensive: it is
-// what keeps the id match from missing a real toggle when the baseline layer HAD duplicate ids
-// (e.g. a "Link to..." since undone). If the baseline had duplicates and live has none, live has N
-// distinct ids against at most N-1 in the baseline, so at least one live id is necessarily missing
-// there and lands in this branch. Narrowing it to "silently skip" would open exactly that hole.
-//
-// A layer whose live ids are NOT distinct (two cards linked to one crystal) has no per-entry
-// identity to match on, so it falls back to the index comparison — for the whole layer, which
-// means ANY reorder in such a layer may be over-reported as hard. That direction is safe (an extra
-// restart, never a missed one) and is the pre-existing behaviour for every reorder.
-bool LayerHasDuplicateCrystalId(const std::vector<EntryCard>& entries) {
-  std::unordered_set<int> seen;
-  for (const auto& e : entries) {
-    if (!seen.insert(e.crystal_id).second) {
-      return true;
+// Match effective filter presence by stable entry identity, even for shared crystals and reorder.
+bool AnyEntryFilterPresenceChanged(const GuiState& state, const GuiState::ConfigSnapshot& baseline) {
+  std::unordered_map<uint64_t, bool> base_presence;
+  for (const auto& layer : CompiledLayers(baseline.layers, baseline.filters)) {
+    for (const auto& entry : layer.entries) {
+      base_presence.emplace(entry.id.value, entry.filter_id.has_value());
     }
   }
-  return false;
-}
-
-bool LayerFilterPresenceChanged(const std::vector<EntryCard>& live_entries,
-                                const std::vector<EntryCard>& base_entries) {
-  if (LayerHasDuplicateCrystalId(live_entries)) {
-    for (size_t ei = 0; ei < live_entries.size(); ++ei) {
-      if (live_entries[ei].filter_id.has_value() != base_entries[ei].filter_id.has_value()) {
+  for (const auto& layer : CompiledLayers(state.layers, state.filters)) {
+    for (const auto& entry : layer.entries) {
+      const auto found = base_presence.find(entry.id.value);
+      if (found != base_presence.end() && found->second != entry.filter_id.has_value()) {
         return true;
       }
-    }
-    return false;
-  }
-  std::unordered_map<int, bool> base_has_filter;
-  for (const auto& e : base_entries) {
-    base_has_filter[e.crystal_id] = e.filter_id.has_value();
-  }
-  for (const auto& e : live_entries) {
-    const auto it = base_has_filter.find(e.crystal_id);
-    if (it == base_has_filter.end() || it->second != e.filter_id.has_value()) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool AnyEntryFilterPresenceChanged(const GuiState& state, const GuiState::ConfigSnapshot& baseline) {
-  if (state.layers.size() != baseline.layers.size()) {
-    return false;
-  }
-  for (size_t li = 0; li < state.layers.size(); ++li) {
-    const auto& live_entries = state.layers[li].entries;
-    const auto& base_entries = baseline.layers[li].entries;
-    if (live_entries.size() != base_entries.size()) {
-      continue;
-    }
-    if (LayerFilterPresenceChanged(live_entries, base_entries)) {
-      return true;
     }
   }
   return false;
@@ -177,8 +117,9 @@ void DiffAgainstCommitBaseline(const GuiState& state, GuiEffects& effects, bool 
   // preview re-derives its exposure scale from the mode every frame (mono_exposure_scale.hpp),
   // reading the already-simulated XYZ rather than asking for new rays, so flipping the Mode combo
   // must leave a finished run finished.
-  if (state.crystals != baseline.crystals || state.layers != baseline.layers || state.sun != baseline.sun ||
-      live_sim != baseline.sim || !baseline.renderer_resim.Matches(state.renderer)) {
+  if (state.crystals != baseline.crystals ||
+      CompiledLayers(state.layers, state.filters) != CompiledLayers(baseline.layers, baseline.filters) ||
+      state.sun != baseline.sun || live_sim != baseline.sim || !baseline.renderer_resim.Matches(state.renderer)) {
     effects.need_resim = true;
   }
 
@@ -186,7 +127,7 @@ void DiffAgainstCommitBaseline(const GuiState& state, GuiEffects& effects, bool 
   // AnyEntryFilterPresenceChanged closes S6's presence-toggle gap: pick-link and Remove-Filter
   // rebind entry.filter_id without touching the filters pool, so they would otherwise be
   // silently downgraded to soft (T2 plan §3 design 2).
-  if (state.filters != baseline.filters || RaypathColorStructChanged(state, baseline) ||
+  if (!CompiledFiltersEqual(state.filters, baseline.filters) || RaypathColorStructChanged(state, baseline) ||
       AnyEntryFilterPresenceChanged(state, baseline)) {
     effects.need_resim = true;
     effects.need_hard_reset = true;

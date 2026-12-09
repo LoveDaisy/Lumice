@@ -212,10 +212,9 @@ void DrawPathControls(bool quick_toggles) {
 
 presenter::AnalysisDocumentValue DocumentValue(const GuiState& state) {
   presenter::AnalysisDocumentValue out;
-  for (const auto& crystal : state.crystals) {
-    LUMICE_CrystalParam param{};
-    FillCrystalParam(crystal, &param);
-    out.crystals.push_back(param);
+  out.crystals.resize(static_cast<size_t>(state.crystals.NextKey()));
+  for (const auto id : state.crystals.Keys()) {
+    FillCrystalParam(state.crystals[id], &out.crystals[id.value]);
   }
   for (const auto& layer : state.layers) {
     std::vector<presenter::AnalysisDocumentEntry> entries;
@@ -224,7 +223,9 @@ presenter::AnalysisDocumentValue DocumentValue(const GuiState& state) {
     }
     out.layers.push_back(std::move(entries));
   }
-  for (const auto& filter : state.filters) {
+  out.filters.resize(static_cast<size_t>(state.filters.NextKey()));
+  for (const auto id : state.filters.Keys()) {
+    const auto& filter = state.filters[id];
     presenter::AnalysisFilterValue value;
     value.name = filter.name;
     value.action = filter.action;
@@ -232,7 +233,7 @@ presenter::AnalysisDocumentValue DocumentValue(const GuiState& state) {
     for (const auto& row : filter.param) {
       value.rows.push_back(row.text);
     }
-    out.filters.push_back(std::move(value));
+    out.filters[id.value] = std::move(value);
   }
   return out;
 }
@@ -852,7 +853,7 @@ std::optional<presenter::InspectorInput> AnalysisInspectorInput(const GuiState& 
   const auto& segment = chain->chain.front();
   const auto found = state.analysis.frozen_core_to_pool.find(segment.crystal_id);
   if (found == state.analysis.frozen_core_to_pool.end() || found->second < 0 ||
-      found->second >= static_cast<int>(state.analysis.frozen_crystals.size())) {
+      !state.analysis.frozen_crystals.Contains(found->second)) {
     reason = "The captured crystal is unavailable. Run Analyze again.";
     return std::nullopt;
   }
@@ -939,9 +940,12 @@ bool ExcludeAnalysisSelection(GuiState& state) {
     return false;
   }
   // Preserve all non-filter document values. Decode only the presenter's changed filter rows.
-  std::vector<FilterConfig> filters;
-  filters.reserve(document.filters.size());
+  auto filters = state.filters;
+  const auto original_limit = static_cast<size_t>(state.filters.NextKey());
   for (size_t slot = 0; slot < document.filters.size(); ++slot) {
+    if (slot < original_limit && !state.filters.Contains(static_cast<int>(slot))) {
+      continue;
+    }
     const auto& value = document.filters[slot];
     FilterConfig filter;
     filter.name = value.name;
@@ -954,14 +958,18 @@ bool ExcludeAnalysisSelection(GuiState& state) {
       // not a complete row encoding: an empty-text wildcard has one factor, whereas
       // an editor blank has none. Retain the complete unchanged row, including that
       // distinction, and parse only genuinely added or changed text.
-      if (slot < state.filters.size() && row < state.filters[slot].param.size() &&
+      if (state.filters.Contains(static_cast<int>(slot)) && row < state.filters[slot].param.size() &&
           state.filters[slot].param[row].text == value.rows[row]) {
         filter.param.push_back(state.filters[slot].param[row]);
       } else {
         filter.param.push_back({ value.rows[row], ParseSummandText(value.rows[row]) });
       }
     }
-    filters.push_back(std::move(filter));
+    if (filters.Contains(static_cast<int>(slot))) {
+      filters[slot] = std::move(filter);
+    } else {
+      filters.Insert(std::move(filter));
+    }
   }
   bool changed = filters != state.filters;
   state.filters = std::move(filters);

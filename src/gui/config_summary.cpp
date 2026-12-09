@@ -157,7 +157,7 @@ std::vector<std::string> ShapeColumns() {
 // The entry's crystal, or null for a dangling crystal id (the card prints "<missing>" for it and
 // there is nothing more to describe).
 const CrystalConfig* CrystalOfEntry(const GuiState& state, const EntryCard& entry) {
-  if (entry.crystal_id < 0 || static_cast<size_t>(entry.crystal_id) >= state.crystals.size()) {
+  if (!state.crystals.Contains(entry.crystal_id)) {
     return nullptr;
   }
   return &state.crystals[static_cast<size_t>(entry.crystal_id)];
@@ -205,8 +205,7 @@ ConfigSummaryTable BuildCrystalsTable(const GuiState& state, int layer_idx) {
     // multi-row filter is read in full, and a column that grew a line per row would undo the
     // table's one-entry-one-row shape for the one field that is rarely more than a row.
     std::optional<FilterConfig> filter;
-    if (entry.filter_id.has_value() && *entry.filter_id >= 0 &&
-        static_cast<size_t>(*entry.filter_id) < state.filters.size()) {
+    if (entry.filter_id.has_value() && state.filters.Contains(*entry.filter_id)) {
       filter = state.filters[static_cast<size_t>(*entry.filter_id)];
     }
     row.cells[kColFilter] = FilterSummary(filter);

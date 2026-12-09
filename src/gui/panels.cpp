@@ -10,6 +10,7 @@
 #include "IconsFontAwesome6.h"
 #include "gui/app.hpp"
 #include "gui/axis_presets.hpp"
+#include "gui/components/card_list.hpp"
 #include "gui/crystal_preview.hpp"
 #include "gui/destructive_style.hpp"
 #include "gui/edit_modals.hpp"
@@ -28,6 +29,7 @@
 #include "gui/tooltip.hpp"
 #include "gui/user_defaults.hpp"  // DescribeAxisPresetDomain — the badge tooltip's second line
 #include "imgui.h"
+#include "presenter/entry_editor_presenter.hpp"
 // imgui_internal.h for two things. ReloadInputTextIfActive: GetActiveID / GetInputTextState /
 // ReloadUserBufAndSelectAll have no public-header spelling (the reload is ImGui's own WIP remedy,
 // imgui_internal.h "Reload user buf (WIP #2890)"). ItemProbe: ItemSize / ItemAdd /
@@ -114,217 +116,56 @@ int CountEntriesSharing(const GuiState& state, int crystal_id, const std::option
   return count;
 }
 
+namespace {
+EntryId EntryAt(GuiState& state, int layer, int entry) {
+  state.EnsureEntityIds();
+  if (layer < 0 || layer >= static_cast<int>(state.layers.size()) || entry < 0 ||
+      entry >= static_cast<int>(state.layers[layer].entries.size())) {
+    return EntryId{};
+  }
+  return state.layers[layer].entries[entry].id;
+}
+components::CardListState g_creation_pulse;
+}  // namespace
+
 bool UnlinkEntryFromPool(GuiState& state, int layer_idx, int entry_idx) {
-  if (layer_idx < 0 || layer_idx >= static_cast<int>(state.layers.size())) {
-    return false;
-  }
-  auto& entries = state.layers[layer_idx].entries;
-  if (entry_idx < 0 || entry_idx >= static_cast<int>(entries.size())) {
-    return false;
-  }
-  auto& e = entries[entry_idx];
-  // Only fork pool slots that are currently shared (ref count ≥ 2 on the
-  // <crystal_id, filter_id> pair). Already-unique entries are a no-op.
-  if (CountEntriesSharing(state, e.crystal_id, e.filter_id) < 2) {
-    return false;
-  }
-  CrystalConfig cloned_crystal = state.crystals[e.crystal_id];
-  e.crystal_id = static_cast<int>(state.crystals.size());
-  state.crystals.push_back(std::move(cloned_crystal));
-  if (e.filter_id.has_value()) {
-    FilterConfig cloned_filter = state.filters[*e.filter_id];
-    e.filter_id = static_cast<int>(state.filters.size());
-    state.filters.push_back(std::move(cloned_filter));
-  }
-  return true;
+  return EntryEditorPresenter(state, state).UnlinkEntry(EntryAt(state, layer_idx, entry_idx));
 }
 
-bool ApplyPickLink(GuiState& state, GuiState::EntryRef source, GuiState::EntryRef target) {
-  if (source.layer_idx < 0 || source.layer_idx >= static_cast<int>(state.layers.size())) {
-    return false;
-  }
-  if (target.layer_idx < 0 || target.layer_idx >= static_cast<int>(state.layers.size())) {
-    return false;
-  }
-  const auto& source_entries = state.layers[source.layer_idx].entries;
-  auto& target_entries = state.layers[target.layer_idx].entries;
-  if (source.entry_idx < 0 || source.entry_idx >= static_cast<int>(source_entries.size())) {
-    return false;
-  }
-  if (target.entry_idx < 0 || target.entry_idx >= static_cast<int>(target_entries.size())) {
-    return false;
-  }
-  // Capture source ids before we mutate the target (in case source==target).
-  const int src_cid = source_entries[source.entry_idx].crystal_id;
-  const std::optional<int> src_fid = source_entries[source.entry_idx].filter_id;
-  auto& t = target_entries[target.entry_idx];
-  if (t.crystal_id == src_cid && t.filter_id == src_fid) {
-    return false;  // already shared, no-op
-  }
-  t.crystal_id = src_cid;
-  t.filter_id = src_fid;
-  return true;
+bool ApplyPickLink(GuiState& state, EntryId source, EntryId target) {
+  return EntryEditorPresenter(state, state).LinkEntry(target, source);
 }
-
-// ---- Structural edits of one layer's entry list ----
 
 int DropGapToMoveTarget(int from_idx, int insert_before) {
-  // Taking the card out first shifts every gap below it up by one.
   return insert_before > from_idx ? insert_before - 1 : insert_before;
 }
 
 void MoveEntryWithinLayer(GuiState& state, int layer_idx, int from_idx, int to_idx) {
-  if (layer_idx < 0 || layer_idx >= static_cast<int>(state.layers.size())) {
-    return;
-  }
-  auto& entries = state.layers[layer_idx].entries;
-  const int n = static_cast<int>(entries.size());
-  if (from_idx < 0 || from_idx >= n || to_idx < 0 || to_idx >= n || from_idx == to_idx) {
-    return;
-  }
-  if (from_idx < to_idx) {
-    std::rotate(entries.begin() + from_idx, entries.begin() + from_idx + 1, entries.begin() + to_idx + 1);
-  } else {
-    std::rotate(entries.begin() + to_idx, entries.begin() + from_idx, entries.begin() + from_idx + 1);
-  }
-  NotifyEntryMoved(state, layer_idx, from_idx, to_idx);
+  EntryEditorPresenter(state, state).ReorderEntry(EntryAt(state, layer_idx, from_idx), to_idx);
 }
 
 bool DeleteLayerEntry(GuiState& state, int layer_idx, int entry_idx) {
-  if (layer_idx < 0 || layer_idx >= static_cast<int>(state.layers.size())) {
-    return false;
-  }
-  auto& entries = state.layers[layer_idx].entries;
-  if (entry_idx < 0 || entry_idx >= static_cast<int>(entries.size()) || entries.size() <= 1) {
-    return false;
-  }
-  entries.erase(entries.begin() + entry_idx);
-  NotifyEntryDeleted(state, layer_idx, entry_idx);
-  return true;
+  return EntryEditorPresenter(state, state).DeleteEntry(EntryAt(state, layer_idx, entry_idx));
 }
 
 int DuplicateEntryBelow(GuiState& state, int layer_idx, int entry_idx) {
-  if (layer_idx < 0 || layer_idx >= static_cast<int>(state.layers.size())) {
+  CommitModalEditBuffers(state);
+  const auto copy = EntryEditorPresenter(state, state).DuplicateEntry(EntryAt(state, layer_idx, entry_idx));
+  if (!copy) {
     return -1;
   }
-  if (entry_idx < 0 || entry_idx >= static_cast<int>(state.layers[layer_idx].entries.size())) {
-    return -1;
-  }
-  // Duplicate = clone-to-pool: append new CrystalConfig (and new FilterConfig if present) so the
-  // dup'd entry is fully independent. Copy the source entry and pool slots BEFORE any push_back —
-  // a reallocation would leave references into those vectors dangling.
-  const EntryCard entry = state.layers[layer_idx].entries[entry_idx];
-  CrystalConfig cloned_crystal = state.crystals[entry.crystal_id];
-  std::optional<FilterConfig> cloned_filter;
-  if (entry.filter_id.has_value()) {
-    cloned_filter = state.filters[*entry.filter_id];
-  }
-  EntryCard new_entry;
-  new_entry.crystal_id = static_cast<int>(state.crystals.size());
-  new_entry.proportion = entry.proportion;
-  // Duplicate builds the clone field-by-field rather than copying the struct, so every
-  // EntryCard field needs a line here. Carrying `enabled` over keeps duplicate a pure clone:
-  // without it, duplicating an excluded card would hand back a participating one.
-  new_entry.enabled = entry.enabled;
-  state.crystals.push_back(std::move(cloned_crystal));
-  if (cloned_filter.has_value()) {
-    new_entry.filter_id = static_cast<int>(state.filters.size());
-    state.filters.push_back(std::move(*cloned_filter));
-  }
-  // Appending is the only insertion a vector offers without shifting anything; the move that
-  // follows is what places the copy, and it is the same primitive a drag-reorder uses, so the
-  // positional bindings are repaired by one rule whichever of the two produced the shift.
-  auto& entries = state.layers[layer_idx].entries;
-  entries.push_back(new_entry);
-  const int below = entry_idx + 1;
-  MoveEntryWithinLayer(state, layer_idx, static_cast<int>(entries.size()) - 1, below);
   g_thumbnail_cache.OnLayerStructureChanged();
-  return below;
+  if (IsEditModalOpen()) {
+    const auto p = state.Locate(*copy);
+    OpenEditModal({ GetActiveTabAsEditTarget(), p.layer_idx, p.entry_idx }, state);
+  }
+  return state.Locate(*copy).entry_idx;
 }
 
-int DuplicateEntryWithFocusFollow(GuiState& state, int layer_idx, int entry_idx) {
-  // The three states are read BEFORE anything moves: the duplicate shifts indices, and the modal's
-  // binding is a position (its compensation happens inside MoveEntryWithinLayer, below).
-  const bool modal_open = IsEditModalOpen();
-  const EditModalTarget target = GetEditModalTarget();
-  const bool modal_on_source = modal_open && target.layer_idx == layer_idx && target.entry_idx == entry_idx;
-
-  if (modal_on_source) {
-    // Reject before ANY mutation — commit, pool append and rebind are all later in this function.
-    // The reject keeps the session exactly as it is (the modal's own row feedback explains why the
-    // OK-style gate fired); a rebind here would reinstall the buffers from the clone and silently
-    // drop the draft the commit refuses to write, which is precisely the loss this gate exists to
-    // prevent (plan §2).
-    if (!ModalEditCommittable()) {
-      return -1;
-    }
-    // "Duplicate what you see": the pending edit becomes pool content BEFORE the clone snapshots
-    // the pool — here the order IS the semantics. Diff-gated inside, so an editor with nothing in
-    // flight commits nothing.
-    CommitModalEditBuffers(state);
-  }
-
-  const int below = DuplicateEntryBelow(state, layer_idx, entry_idx);
-  if (below < 0) {
-    return below;
-  }
-
-  if (modal_on_source) {
-    // Rebind LAST, after the final insert position exists (the move inside DuplicateEntryBelow
-    // shifted the binding back onto the source via NotifyEntryMoved; this re-aims it). Reuse of
-    // OpenEditModal is the point — it reinstalls every buffer and the baseline from the clone's
-    // fresh pool slots, resets the preview session and keeps the section the user was on
-    // (g_pending_tab_select), which is exactly the "keep editing, now on the copy" hand-off. Not
-    // promising the source's transient cursor selection or preview pose is plan §2's documented
-    // trade.
-    const EditRequest req{ GetActiveTabAsEditTarget(), layer_idx, below };
-    OpenEditModal(req, state);
-  } else if (!modal_open) {
-    // State 2: no editor session to continue, so the focus gesture is the flash. The frame-clock
-    // anchor is why the arm lives in this wrapper rather than in DuplicateEntryBelow — that one
-    // stays a pure state transform the unit tests drive without an ImGui context. One struct only:
-    // a second duplicate replaces it; the flash never becomes a history or a queue (plan §2).
-    state.duplicate_flash = GuiState::DuplicateFlash{ layer_idx, below, ImGui::GetTime() };
-  }
-  // State 3 (the modal is on another card): nothing here. NotifyEntryMoved kept its binding on its
-  // entry through the insert's shift — same objects, same in-flight buffers, active border with
-  // them — and no flash is armed, because the edit being open belongs to a different card.
-  return below;
-}
-
-float DuplicateFlashStrength(const GuiState& state, int layer_idx, int entry_idx) {
-  if (!state.duplicate_flash.has_value()) {
-    return 0.0f;
-  }
-  const GuiState::DuplicateFlash& flash = *state.duplicate_flash;
-  if (flash.layer_idx != layer_idx || flash.entry_idx != entry_idx) {
-    return 0.0f;  // the entry reference, not the pool crystal: cards sharing the clone's crystal
-                  // must not flash with it (plan §3).
-  }
-  const float age = static_cast<float>(ImGui::GetTime() - flash.start_time);
-  return std::clamp(1.0f - age / kDuplicateFlashSeconds, 0.0f, 1.0f);
-}
-
-void TickDuplicateFlash(GuiState& state) {
-  if (!state.duplicate_flash.has_value()) {
-    return;
-  }
-  const bool expired =
-      static_cast<float>(ImGui::GetTime() - state.duplicate_flash->start_time) >= kDuplicateFlashSeconds;
-  bool target_alive = false;
-  if (!expired) {
-    // Paranoia on the same terms the modal's own bounds guard uses: the Notify* compensation keeps
-    // the target denoting its entry through delete / move / layer-delete, so an out-of-range
-    // target here would mean a compensation path was missed — drop the flash rather than let a
-    // stale slot light whatever lands on those indices.
-    const int ly = state.duplicate_flash->layer_idx;
-    const int en = state.duplicate_flash->entry_idx;
-    target_alive = ly >= 0 && ly < static_cast<int>(state.layers.size()) && en >= 0 &&
-                   en < static_cast<int>(state.layers[ly].entries.size());
-  }
-  if (expired || !target_alive) {
-    state.duplicate_flash.reset();
-  }
+float CreationPulseStrength(const GuiState& state, int layer_idx, int entry_idx) {
+  return g_creation_pulse.pulse_id == state.layers[layer_idx].entries[entry_idx].id.value ?
+             std::clamp(g_creation_pulse.pulse_remaining / kCreationPulseSeconds, 0.0f, 1.0f) :
+             0.0f;
 }
 
 namespace {
@@ -1504,6 +1345,7 @@ void ResetEditRequest() {
 
 void ResetPendingDeleteState() {
   g_edit_request = EditRequest{};
+  g_creation_pulse = {};
 }
 
 
@@ -1521,8 +1363,12 @@ void ResetPendingDeleteState() {
 //     target.
 //   - a different target: gestures on the card the session is already bound to arm nothing, so
 //     the steady state stays silent instead of re-arming a request every active frame.
-static void ArmEditTargetFollow(int layer_idx, int entry_idx, bool gesture, bool pick_active) {
-  if (!gesture || pick_active || !IsEditModalOpen()) {
+static void ArmEditTargetFollow(GuiState& state, int layer_idx, int entry_idx, bool gesture, bool pick_active) {
+  if (!gesture || pick_active) {
+    return;
+  }
+  if (!IsEditModalOpen()) {
+    EntryEditorPresenter(state, state).Select(state.layers[layer_idx].entries[entry_idx].id);
     return;
   }
   const EditModalTarget bound = GetEditModalTarget();
@@ -1547,16 +1393,8 @@ EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
 
   ImGui::PushID(entry_idx);
 
-  // Active highlight: when the unified edit modal is bound to this entry,
-  // thicken the child border and tint it with the focus accent color so the
-  // user can trace which card the open modal corresponds to. The lifecycle is
-  // strictly tied to IsEditModalOpen() — close paths (OK / Cancel / auto-close
-  // via index-validity guard) flip the gate, no extra reset needed here.
-  bool active = false;
-  if (IsEditModalOpen()) {
-    auto target = GetEditModalTarget();
-    active = (target.layer_idx == layer_idx && target.entry_idx == entry_idx);
-  }
+  // Selection is independent of whether its non-modal inspector is visible.
+  const bool active = state.active_entry == entry.id;
   if (active) {
     // Plan B fallback: if the NavHighlight token's contrast against
     // ImGuiCol_Border becomes insufficient under a future theme, replace the
@@ -1599,14 +1437,8 @@ EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, UiPx(kActiveCardBorder));
   }
 
-  // ---- Duplicate flash: the one-shot focus gesture ----
-  // A duplicate made while the edit modal was CLOSED arms this card (panels.cpp,
-  // DuplicateEntryWithFocusFollow); the border fades once from the active form down to the plain
-  // one over kDuplicateFlashSeconds, so the clone answers "where did my focus gesture go" without
-  // a modal popping open (owner ruling 2026-11-22). It yields to `active` and `co_shared` — those
-  // name the open edit relationship, which outranks a gesture that finished; and it outranks
-  // hover, which only says the pointer happens to be here.
-  const float flash_strength = (!active && !co_shared) ? DuplicateFlashStrength(state, layer_idx, entry_idx) : 0.0f;
+  // Creation feedback is view-local; the document publishes only an identity and sequence.
+  const float flash_strength = CreationPulseStrength(state, layer_idx, entry_idx);
   if (flash_strength > 0.0f) {
     // Color and width move together, in the SAME unit space: the resting width is read live off
     // the style (it is the final value BeginChild consumes — the vendored ScaleAllSizes does not
@@ -1618,7 +1450,8 @@ EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
     const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_NavHighlight);
     const float plain_w = ImGui::GetStyle().ChildBorderSize;
     ImGui::PushStyleColor(ImGuiCol_Border, ImLerp(plain, accent, flash_strength));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, plain_w + (UiPx(kActiveCardBorder) - plain_w) * flash_strength);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize,
+                        plain_w + (UiPx(kActiveCardBorder + (active ? 1.0f : 0.0f)) - plain_w) * flash_strength);
   }
 
   // ---- Whole-card hover feedback ----
@@ -1880,7 +1713,7 @@ EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
   // Either half of the pair being interacted with counts: the slider and the input are two real
   // entries into the same gesture, and `active` is true from the frame the interaction starts —
   // before any value changes.
-  ArmEditTargetFollow(layer_idx, entry_idx, weight_active, pick_active);
+  ArmEditTargetFollow(state, layer_idx, entry_idx, weight_active, pick_active);
 
   // ---- Icon rail: four always-visible slots down the right edge ----
   //
@@ -1932,7 +1765,7 @@ EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
     }
     // The toggle click IS the gesture: the rebind lands on the click frame, so the editor's next
     // pull reads the post-toggle state (see the test for the disable/keep-value expectations).
-    ArmEditTargetFollow(layer_idx, entry_idx, toggle_clicked, pick_active);
+    ArmEditTargetFollow(state, layer_idx, entry_idx, toggle_clicked, pick_active);
     if (ImGui::IsItemHovered()) {
       SetWrappedTooltip("%s", ParticipationToggleTooltip(entry.enabled));
     }
@@ -2055,7 +1888,7 @@ EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
         // So in ApplyPickLink(source, target) the *clicked card* is the source
         // (model) and pick_link_source is the target (modified).
         const auto pick_source_ref = *state.pick_link_source;
-        ApplyPickLink(state, GuiState::EntryRef{ layer_idx, entry_idx }, pick_source_ref);
+        ApplyPickLink(state, state.layers[layer_idx].entries[entry_idx].id, pick_source_ref);
         state.pick_link_source.reset();
         // Effects derived centrally by ReconcileGuiEffects: rebinding entry.filter_id
         // shows up as a `layers` diff (soft), and filter presence-toggle (nullopt↔some)
@@ -2266,9 +2099,8 @@ void RenderLayer(GuiState& state, int layer_idx) {
         g_thumbnail_cache.OnLayerStructureChanged();
       }
     } else if (pending_duplicate_entry >= 0) {
-      // The product duplicate entry: every duplicate runs the three-state focus transaction
-      // (commit / rebind / flash) through this one call.
-      DuplicateEntryWithFocusFollow(state, layer_idx, pending_duplicate_entry);
+      // Flush immediate editor values before the presenter clones the source.
+      DuplicateEntryBelow(state, layer_idx, pending_duplicate_entry);
     } else if (pending_move_from >= 0) {
       MoveEntryWithinLayer(state, layer_idx, pending_move_from, pending_move_to);
     }
@@ -2281,10 +2113,7 @@ void RenderLayer(GuiState& state, int layer_idx) {
     char add_id[32];
     snprintf(add_id, sizeof(add_id), "+ Crystal##layer_%d", layer_idx);
     if (ImGui::SmallButton(add_id)) {
-      EntryCard new_entry;
-      new_entry.crystal_id = static_cast<int>(state.crystals.size());
-      state.crystals.emplace_back();
-      layer.entries.push_back(new_entry);
+      EntryEditorPresenter(state, state).AddEntry(layer.id);
       g_thumbnail_cache.OnLayerStructureChanged();
     }
   }
@@ -2296,10 +2125,14 @@ void RenderLayer(GuiState& state, int layer_idx) {
 // ========== Scattering Section (layer management) ==========
 
 void RenderScatteringSection(GuiState& state) {
-  // Expire an elapsed duplicate flash before any card reads it this frame, so the state answers
-  // "gone" on the first frame after its deadline instead of lingering until a draw happens to
-  // check.
-  TickDuplicateFlash(state);
+  state.EnsureEntityIds();
+  if (g_creation_pulse.last_creation_sequence != state.created_entry_seq) {
+    g_creation_pulse.last_creation_sequence = state.created_entry_seq;
+    g_creation_pulse.pulse_id =
+        state.last_created_entry ? std::optional<uint64_t>{ state.last_created_entry->value } : std::nullopt;
+    g_creation_pulse.pulse_remaining = state.created_entry_seq ? kCreationPulseSeconds : 0.0f;
+  }
+  g_creation_pulse.pulse_remaining = std::max(0.0f, g_creation_pulse.pulse_remaining - ImGui::GetIO().DeltaTime);
   for (int i = 0; i < static_cast<int>(state.layers.size()); i++) {
     RenderLayer(state, i);
     ImGui::Spacing();
@@ -2309,11 +2142,7 @@ void RenderScatteringSection(GuiState& state) {
 void AddScatteringLayer(GuiState& state) {
   // Bind the new layer's seed entry to a fresh pool slot — see the "+ Crystal"
   // handler for the same rationale (avoid implicit link to slot 0).
-  EntryCard new_entry;
-  new_entry.crystal_id = static_cast<int>(state.crystals.size());
-  state.crystals.emplace_back();
   Layer new_layer;
-  new_layer.entries.push_back(new_entry);
   // Footgun #2 guard: the layer that WAS the last layer is about to become
   // an intermediate layer. If its prob is (near-)zero, no rays will reach the
   // new layer — the newly added layer would be silently dead. Promote to a
@@ -2326,6 +2155,8 @@ void AddScatteringLayer(GuiState& state) {
     state.layers.back().probability = kDefaultContinuationProb;
   }
   state.layers.push_back(std::move(new_layer));
+  state.EnsureEntityIds();
+  EntryEditorPresenter(state, state).AddEntry(state.layers.back().id);
   g_thumbnail_cache.OnLayerStructureChanged();
 }
 
@@ -2358,7 +2189,7 @@ PickLinkRowState PickLinkRowStateFor(const GuiState& state, int layer_idx, int e
     // branch-free.
     return PickLinkRowState::kValidTarget;
   }
-  const auto& src_ref = *state.pick_link_source;
+  const auto src_ref = state.Locate(*state.pick_link_source);
   if (src_ref.layer_idx == layer_idx && src_ref.entry_idx == entry_idx) {
     return PickLinkRowState::kDisabledSelfOrShared;  // can't link to self
   }
@@ -2387,18 +2218,18 @@ bool CompletePickLinkAtRow(GuiState& state, int layer_idx, int entry_idx) {
   // adopts B's (the clicked row/card's) crystal/filter ids. So the *clicked* entry is the source
   // (model) and pick_link_source is the target (modified).
   const auto pick_source_ref = *state.pick_link_source;
-  const bool changed = ApplyPickLink(state, GuiState::EntryRef{ layer_idx, entry_idx }, pick_source_ref);
+  const bool changed = ApplyPickLink(state, state.layers[layer_idx].entries[entry_idx].id, pick_source_ref);
   state.pick_link_source.reset();
   // Effects derived centrally by ReconcileGuiEffects (see the cards' completion site for the
   // soft/hard split).
   return changed;
 }
 
-void ReopenEditorOnPickCompletion(GuiState& state, const std::optional<GuiState::EntryRef>& pick_source_at_entry) {
+void ReopenEditorOnPickCompletion(GuiState& state, const std::optional<EntryId>& pick_source_at_entry) {
   if (!pick_source_at_entry.has_value() || state.pick_link_source.has_value()) {
     return;  // nothing was armed, or the pick is still waiting for its target
   }
-  const auto& src = *pick_source_at_entry;
+  const auto src = state.Locate(*pick_source_at_entry);
   if (src.layer_idx < 0 || src.layer_idx >= static_cast<int>(state.layers.size())) {
     return;
   }

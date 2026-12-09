@@ -7,9 +7,15 @@
 #include <utility>
 #include <vector>
 
+#include "gui/gui_state.hpp"
 #include "gui/server_poller.hpp"
+#include "presenter/entry_editor_presenter.hpp"
 
 namespace lumice::test {
+
+inline gui::EntryEditorPresenter EntryPresenter(gui::GuiState& state) {
+  return gui::EntryEditorPresenter(state, state);
+}
 
 // A deterministic source of backend observations, not a second lifecycle implementation.
 // Feed Snapshot() to the real reconciler/presenter under test; epochs are deliberately NOT filtered

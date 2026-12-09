@@ -85,12 +85,10 @@ namespace {
 // SyncFromPoller's upload branch (a failed giant allocation must not be re-attempted at the poll
 // rate). A measurement of a failed attempt is not a setting, so deliberately ineligible as a
 // personal default, exactly like the cursor beside it.
-// 102 with duplicate_flash: the one-shot border fade a duplicate with the editor closed plays —
-// session-only visual feedback naming an entry by position, never persisted anywhere, so
-// kSessionOnly and deliberately ineligible like every gesture field beside it (pick_link_source).
+// Stable selection, creation signals and ID allocators are session-only, never personal defaults.
 // 94 after retiring the two Raypath-view rows, five Pose & trace rows and the derived
 // freshness row. Inspector visibility belongs to the existing session-only analysis struct.
-constexpr std::size_t kExpectedGovernedFieldCount = 93;
+constexpr std::size_t kExpectedGovernedFieldCount = 97;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;

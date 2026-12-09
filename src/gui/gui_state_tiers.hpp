@@ -197,9 +197,11 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
 
     // ==== T-session: runtime/session-only, not persisted, not dirty =============================
     { "pick_link_source",           FieldTier::kSession,    false },
-    // The duplicate feedback flash: which entry to flash and when it started — a one-shot visual
-    // gesture, not the document (see GuiState::DuplicateFlash for the lifecycle).
-    { "duplicate_flash",            FieldTier::kSession,    false },
+    { "active_entry",               FieldTier::kSession,    false },
+    { "last_created_entry",         FieldTier::kSession,    false },
+    { "created_entry_seq",          FieldTier::kSession,    false },
+    { "next_entry_id",              FieldTier::kSession,    false },
+    { "next_layer_id",              FieldTier::kSession,    false },
     { "color_window_open",          FieldTier::kSession,    false },
     { "defaults_panel_open",        FieldTier::kSession,    false },
     { "config_summary_window_open", FieldTier::kSession,    false },

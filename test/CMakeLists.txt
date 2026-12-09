@@ -200,6 +200,8 @@ add_executable(unit_correctness_test
   # workspace composition tests cover the presenter-to-document handoff.
   "${PROJ_TEST_DIR}/unit-correctness/util/test_sky_direction.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/util/test_raypath_analysis_display.cpp"
+  # Framework-free document values are also used by the non-GUI snapshot tests.
+  "${PROJ_SRC_DIR}/presenter/scene_document.cpp"
   # gui/
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_axis_presets.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_filter_sop_grammar.cpp"
@@ -495,6 +497,7 @@ if(BUILD_GUI)
     "${PROJ_TEST_DIR}/test_main.cpp"
     "${PROJ_SRC_DIR}/gui/imgui_te_stubs.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/gui_unit_test_env.cpp"
+    "${PROJ_TEST_DIR}/unit-correctness/gui/test_entry_editor_presenter.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_defaults_diff.cpp"
     # The Summary window's settings walk: which serialized root keys reach the page, decided by
     # the tier registry — the generativity claim as a permanent coverage assertion.
@@ -554,8 +557,6 @@ if(BUILD_GUI)
     # font as well as the style, and never compounds across calls. Needs an ImGui context and the
     # embedded fonts (lumice_gui_obj), no frame.
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_theme_scale.cpp"
-    "${PROJ_TEST_DIR}/unit-correctness/gui/test_edit_modal_delete_binding.cpp"
-    "${PROJ_TEST_DIR}/unit-correctness/gui/test_edit_modal_move_binding.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_view_look_at.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_wedge_presets.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_custom_wedge_input.cpp"
@@ -682,7 +683,6 @@ if(BUILD_GUI)
     # Duplicate's focus transaction (owner ruling 2026-11-22) -> panels x edit_modals x gui_state:
     # the editor commits before the clone snapshots the pool and rebinds to the copy; an editor on
     # another card is only compensated; the duplicate flash rides the same positional Notify* rule.
-    "${PROJ_TEST_DIR}/composition-correctness/gui/test_duplicate_focus_chain.cpp"
     "${PROJ_TEST_DIR}/composition-correctness/gui/test_preview_projection_chain.cpp"
     # Core anchors -> the family label builders -> the Screenshot export options: the text half,
     # gated per family apart from the lines.
