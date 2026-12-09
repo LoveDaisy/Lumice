@@ -57,6 +57,33 @@ class RowCells {
 void DrawRecords(const char* id, Rows<Column> columns, TableLayout layout,
                  const std::function<void(RowCells&)>& draw_rows);
 
+// A balanced property grid for continuation rows assembled by several domain helpers. Widths
+// are already-scaled window coordinates; this preserves the existing dense form geometry.
+struct GridColumn {
+  const char* heading;
+  ImGuiTableColumnFlags policy;
+  float width = 0;
+};
+class RecordGrid {
+ public:
+  RecordGrid(const char* id, Rows<GridColumn> columns, ImGuiTableFlags flags, bool headers = false, ImVec2 size = {});
+  ~RecordGrid();
+  explicit operator bool() const { return open_; }
+  RecordGrid(const RecordGrid&) = delete;
+  RecordGrid& operator=(const RecordGrid&) = delete;
+
+ private:
+  bool open_;
+};
+// Borrow the currently drawing grid; never retain a framework table pointer across frames.
+struct RecordCursor {
+  void Row() const;
+  void Next() const;
+  void Column(int index) const;
+  int ColumnIndex() const;
+  void Tint(ImU32 color) const;
+};
+
 struct SearchEdit {
   bool edited = false;
   bool find_next = false;  // Enter submitted; filtering and selection belong to the host
@@ -91,6 +118,7 @@ struct ScalarSpec {
   FieldLayout layout{};
   bool input_only = false;
   bool focus_input_now = false;
+  float input_width = 0;  // design units; input-only rows default to the available width
 };
 struct Choice {
   int value;
@@ -143,6 +171,8 @@ std::optional<int> DrawDomainInt(const char* id, const char* label, int value, i
 // Indexed collection colors have no static registry leaf. Share the same color editor,
 // without pretending an unrelated document field governs their applicability.
 std::optional<std::array<float, 3>> DrawColorField(const char* id, std::array<float, 3> value);
+// Dense Render swatch: the supplied label is the established item identity, with no RGB inputs.
+bool DrawColorSwatch(const char* label, float* rgb);
 
 struct ValidatedTextSpec {
   const char* hint = "";
@@ -203,6 +233,7 @@ struct CanvasEvent {
   float wheel = 0;
   bool stationary_release = false;
 };
+void DrawCopyableTextTarget(const char* id, CanvasRect rect, const std::string& text);
 CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes& routes, PressCapture& capture);
 
 struct NodeHit {
@@ -271,7 +302,33 @@ struct Command {
   float slot_width = 0;                       // stable state-switching slot, in window pixels
   std::optional<CommandLayout::Tone> tone{};  // unset inherits layout; kDefault explicitly neutralizes it
   const char* alternate_key = nullptr;        // optional Alt-click command, sampled at activation
+  bool allow_reselect = false;
 };
+// Individual commands preserve a host's established item identity. DrawCommands shares this
+// primitive; compact actions use text-height chrome for inline collection rows.
+bool DrawAction(const char* caption, ImVec2 size = {}, bool compact = false);
+inline bool DrawInlineAction(const char* caption) {
+  return DrawAction(caption, {}, true);
+}
+bool DrawChoiceItem(const char* caption, bool selected = false, ImGuiSelectableFlags flags = 0, ImVec2 size = {});
+bool DrawMenuAction(const char* caption, const char* shortcut = nullptr, bool selected = false, bool enabled = true);
+bool DrawRadioChoice(const char* caption, bool selected);
+inline bool DrawRadioChoice(const char* caption, int* value, int choice) {
+  if (!DrawRadioChoice(caption, *value == choice)) {
+    return false;
+  }
+  *value = choice;
+  return true;
+}
+inline bool DrawMenuAction(const char* caption, const char* shortcut, bool* selected, bool enabled = true) {
+  if (!DrawMenuAction(caption, shortcut, *selected, enabled)) {
+    return false;
+  }
+  *selected = !*selected;
+  return true;
+}
+bool DrawNamedChoice(const char* caption, int* value, const char* const* names, int count);
+bool DrawNamedChoice(const char* caption, int* value, const char* names);
 void DrawToolbarSeparator(float window_width);
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout = {});
 
@@ -280,6 +337,7 @@ float DrawPaneSplitter(const char* id, CanvasRect rect, bool vertical, float ext
 std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Command> choices, float width,
                                 bool enabled = true, const char* disabled_reason = nullptr);
 bool DrawDisclosure(const char* id, const char* caption);
+bool DrawDisclosure(const char* caption, ImGuiTreeNodeFlags flags = 0);
 void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness);
 std::optional<ImVec2> CanvasHover();  // immediately after RouteCanvasInput; respects the submitted item clip
 std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors, bool vertical = false);

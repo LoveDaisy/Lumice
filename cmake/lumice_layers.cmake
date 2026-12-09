@@ -340,6 +340,7 @@ set(LUMICE_LAYER_presenter_FILES
   presenter/scene_constants.hpp
   presenter/xyz_half_codec.hpp
   presenter/filter_text.hpp
+  presenter/armed_mode.hpp
   presenter/scene_document.hpp
   presenter/scene_document.cpp
   presenter/shape_scalar_domain.hpp

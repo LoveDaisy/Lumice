@@ -40,6 +40,47 @@ ImGuiID WeightId(int index) {
 void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
   {
     auto* t =
+        IM_REGISTER_TEST(engine, "entry_management", "escape_consumes_text_then_modal_then_pick_without_closing_tools");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Prepare(ctx);
+      const ScopedPopups guard(ctx);
+      gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 0 }, gui::g_state);
+      gui::g_state.color_window_open = true;
+      gui::g_state.spectrum_window_open = true;
+      ctx->Yield(5);
+      ctx->WindowFocus("Edit Entry");
+      ctx->ItemInput("**/##crystal_name");
+      ctx->KeyCharsReplace("escape draft");
+      ctx->Yield(2);
+      gui::g_state.armed_mode.Arm(gui::LinkPick{ gui::g_state.layers[0].entries[0].id.value });
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.armed_mode.Is<gui::LinkPick>());
+      IM_CHECK(gui::IsEditModalOpen());
+
+      gui::g_pending_action = gui::PendingAction::kNew;
+      gui::g_pending_save_kind = gui::PendingSaveKind::kSave;
+      gui::g_show_save_modified_popup = true;
+      ctx->Yield(4);
+      IM_CHECK(ImGui::FindWindowByName("Save Modified Config")->WasActive);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_pending_action, gui::PendingAction::kNone);
+      IM_CHECK_EQ(gui::g_pending_save_kind, gui::PendingSaveKind::kNone);
+      IM_CHECK(gui::g_state.armed_mode.Is<gui::LinkPick>());
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.armed_mode.Active());
+      IM_CHECK(gui::IsEditModalOpen());
+      IM_CHECK(gui::g_state.color_window_open);
+      IM_CHECK(gui::g_state.spectrum_window_open);
+      IM_CHECK(ImGui::FindWindowByName("Edit Entry")->WasActive);
+      IM_CHECK(ImGui::FindWindowByName("###Spectrum")->WasActive);
+    };
+  }
+
+  {
+    auto* t =
         IM_REGISTER_TEST(engine, "entry_management", "linked_groups_tint_only_the_rail_and_follow_the_active_editor");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       Prepare(ctx, 4);
@@ -157,11 +198,11 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       const auto second = gui::g_state.layers[0].entries[1].id;
       ctx->ItemClick(CardActionId(0, "link"));
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.pick_link_source == first);
+      IM_CHECK(gui::g_state.LinkSource() == first);
       ctx->MouseMoveToPos(CardBlankSpot(1));
       ctx->MouseClick(0);
       ctx->Yield(4);
-      IM_CHECK(!gui::g_state.pick_link_source);
+      IM_CHECK(!gui::g_state.LinkSource());
       IM_CHECK_EQ(gui::g_state.Find(first)->crystal_id, gui::g_state.Find(second)->crystal_id);
       IM_CHECK(gui::IsEditModalOpen());
       ctx->ItemClick("**/sharing/unlink/###command");

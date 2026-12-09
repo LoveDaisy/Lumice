@@ -94,3 +94,14 @@ void DrawWorkspaceWarning(const char* text) {
   ImGui::Separator();
 }
 }  // namespace lumice::gui::components
+
+namespace lumice::gui {
+void SetNextPanelGeometry(float x, float y, float w, float h) {
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + x, vp->Pos.y + y));
+  ImGui::SetNextWindowSize(ImVec2(w, h));
+  ImGui::SetNextWindowViewport(vp->ID);
+}
+
+
+}  // namespace lumice::gui

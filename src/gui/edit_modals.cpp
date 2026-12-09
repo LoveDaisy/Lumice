@@ -16,6 +16,10 @@
 #include "gui/app.hpp"
 #include "gui/axis_presets.hpp"
 #include "gui/components/controls.hpp"
+#include "gui/components/form_layout.hpp"
+#include "gui/components/object_orbit.hpp"
+#include "gui/components/picture_input.hpp"
+#include "gui/components/text_navigation.hpp"
 #include "gui/components/window_shell.hpp"
 #include "gui/config_summary.hpp"
 #include "gui/copyable_text.hpp"
@@ -140,16 +144,7 @@ struct EquivalentPicker {
   std::unordered_map<std::string, bool> selected;
 };
 EquivalentPicker g_equiv_picker;
-struct SummandHandoff {
-  bool active = false;
-  uint64_t target_uid = kNoSummandRowUid;
-  ImGuiID target_id = 0;   // resolved at arm time; stable while the same tab renders the list
-  int settled_frame = -1;  // the frame the target's box reported active; -1 until then. The
-};
-static SummandHandoff g_summand_handoff;
-static ImVector<ImWchar> g_summand_handoff_chars;
-
-void AppendCharsToRowBuffer(char* row_text, const ImVector<ImWchar>& chars);  // defined beside the row renderer
+static components::TextHandoff g_summand_handoff;
 
 // Find a row buffer by uid, or null when the uid is not in this frame's list.
 static SummandRowBuf* FindSummandRow(std::vector<SummandRowBuf>& rows, uint64_t uid) {
@@ -169,45 +164,17 @@ static ImGuiID ResolveSummandRowInputId(uint64_t uid) {
   snprintf(text_id, sizeof(text_id), "##row_text_%llu", static_cast<unsigned long long>(uid));
   ImGui::PushID(static_cast<int>(uid));
   ImGui::PushID("row_editor");
-  const ImGuiID id = ImGui::GetID(text_id);
+  const ImGuiID id = components::ControlIdentity(text_id);
   ImGui::PopID();
   ImGui::PopID();
   return id;
 }
 
 static void EndSummandHandoff() {
-  if (ImGuiContext* g = ImGui::GetCurrentContext()) {
-    if (g_summand_handoff.active && g->NavActivateId == g_summand_handoff.target_id) {
-      g->NavActivateId = g->NavActivateDownId = g->NavActivatePressedId = 0;
-      g->NavActivateFlags = ImGuiActivateFlags_None;
-    }
-    if (g_summand_handoff.settled_frame >= 0) {
-      if (ImGuiInputTextState* state = ImGui::GetInputTextState(g_summand_handoff.target_id)) {
-        if (state->WantReloadUserBuf) {
-          state->ReloadUserBufAndKeepSelection();
-        }
-      } else {
-        g->InputTextState.WantReloadUserBuf = false;
-      }
-    }
-  }
-  g_summand_handoff = {};
-  g_summand_handoff_chars.clear();
+  g_summand_handoff.Stop();
 }
-
-// Arm a new transaction, replacing any open one. One crossing at a time: the intercepted
-// crossing-Enter and the post-delete refocus both end the previous transaction first.
 static void ArmSummandHandoff(uint64_t target_uid) {
-  EndSummandHandoff();
-  g_summand_handoff.active = true;
-  g_summand_handoff.target_uid = target_uid;
-  g_summand_handoff.target_id = ResolveSummandRowInputId(target_uid);
-}
-
-// Deliver the transaction's parked keystrokes into a row buffer, exactly once, and clear them.
-static void DeliverSummandHandoffChars(char* row_text) {
-  AppendCharsToRowBuffer(row_text, g_summand_handoff_chars);
-  g_summand_handoff_chars.clear();
+  g_summand_handoff.Arm(target_uid, ResolveSummandRowInputId(target_uid));
 }
 
 void ClearSummandKeyboardSession() {
@@ -215,146 +182,67 @@ void ClearSummandKeyboardSession() {
 }
 
 
-CustomWedgeInputFeedback RenderMillerIndexInputRow(const char* storage_prefix, int* out_h, int* out_k, int* out_l) {
-  constexpr float kIndexInputWidth = 46.0f;
-  constexpr float kMessageWrapWidth = 260.0f;
-
-  ImGuiStorage* storage = ImGui::GetStateStorage();
-  char key_buf[96];
-  auto slot_key = [&](const char* suffix) {
-    std::snprintf(key_buf, sizeof(key_buf), "%s_custom_%s", storage_prefix, suffix);
-    return ImGui::GetID(key_buf);
-  };
-  const ImGuiID h_key = slot_key("h");
-  const ImGuiID k_key = slot_key("k");
-  const ImGuiID l_key = slot_key("l");
-
-  // {1,0,-1,1} is the first built-in preset, so the row opens on a triple that already converts —
-  // the angle line below is never blank on the first frame, and the user edits from a worked
-  // example rather than from zeros that read as an error.
-  int h = storage->GetInt(h_key, 1);
-  int k = storage->GetInt(k_key, 0);
-  int l = storage->GetInt(l_key, 1);
-
-  ImGui::TextUnformatted("Custom {h,k,i,l}");
-
-  bool edited = false;
-  // step = 0 suppresses InputInt's -/+ buttons: four of those would be wider than the popup and
-  // the boxes are typed into, not stepped through.
-  ImGui::SetNextItemWidth(UiPx(kIndexInputWidth));
-  edited |= ImGui::InputInt("##custom_wedge_h", &h, 0, 0);
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(UiPx(kIndexInputWidth));
-  edited |= ImGui::InputInt("##custom_wedge_k", &k, 0, 0);
-  ImGui::SameLine();
-  // i is shown, never typed. It is the redundant Miller-Bravais index, defined as -(h+k) — the C
-  // API says so and refuses to accept it for exactly that reason, since a passed i can contradict
-  // the other two. Displaying the derived value keeps the four-index notation the preset labels
-  // use while leaving no state in which i disagrees with h and k.
-  int i_derived = -(h + k);
-  ImGui::BeginDisabled();
-  ImGui::SetNextItemWidth(UiPx(kIndexInputWidth));
-  ImGui::InputInt("##custom_wedge_i", &i_derived, 0, 0);
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(UiPx(kIndexInputWidth));
-  edited |= ImGui::InputInt("##custom_wedge_l", &l, 0, 0);
-
-  if (edited) {
-    storage->SetInt(h_key, h);
-    storage->SetInt(k_key, k);
-    storage->SetInt(l_key, l);
-  }
-
-  const CustomWedgeInputFeedback fb = EvaluateCustomWedgeInput(h, k, l);
-
-  // Grade the whole block by what the verdict is, per gui/semantic_colors.hpp's three grades:
-  // VALID is the good answer, INVALID is an error, and NO_CONE / INCOMPLETE are neither — they are
-  // well-formed input this particular field cannot carry, which is what the warning grade is for.
-  const ImVec4 grade = (fb.state == LUMICE_MILLER_VALID)   ? GoodTextColor() :
-                       (fb.state == LUMICE_MILLER_INVALID) ? DestructiveTextColor() :
-                                                             WarningTextColor();
-
-  // Live preview: recomputed every frame from whatever is in the boxes right now, and deliberately
-  // NOT written to *value — seeing an angle and choosing it are two separate acts, so a triple
-  // being typed through cannot leave a half-finished number in the crystal.
-  if (fb.state == LUMICE_MILLER_VALID || fb.state == LUMICE_MILLER_NO_CONE) {
-    ImGui::TextColored(grade, "= %.3f\xc2\xb0", static_cast<double>(fb.angle_deg));
-  } else {
-    ImGui::TextColored(grade, "= --");
-  }
-
-  if (!fb.message.empty()) {
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + UiPx(kMessageWrapWidth));
-    ImGui::PushStyleColor(ImGuiCol_Text, grade);
-    ImGui::TextUnformatted(fb.message.c_str());
-    ImGui::PopStyleColor();
-    ImGui::PopTextWrapPos();
-  }
-
-  *out_h = h;
-  *out_k = k;
-  *out_l = l;
-  return fb;
-}
-
 namespace {
 
 // The custom Miller-index row at the bottom of the wedge-angle dropdown: the shared input row above,
 // plus the one thing that is specific to this caller — an Apply button that writes the converted
 // angle into `*value`. Returns true on the frame the user applies one.
 bool RenderCustomWedgeInput(const char* popup_id, float* value) {
+  std::optional<components::DisabledControls> presentation_disabled_4;
+
   int h = 0;
   int k = 0;
   int l = 0;
   const CustomWedgeInputFeedback fb = RenderMillerIndexInputRow(popup_id, &h, &k, &l);
 
   bool applied = false;
-  ImGui::BeginDisabled(!fb.can_apply);
-  if (ImGui::Button("Apply##custom_wedge")) {
+  presentation_disabled_4.emplace(!fb.can_apply);
+  if (components::DrawAction("Apply##custom_wedge")) {
     *value = fb.angle_deg;
     applied = true;
     // A Selectable inside a popup closes it by itself; a Button does not. Without this the angle
     // lands but the popup stays put, which reads as nothing having happened.
-    ImGui::CloseCurrentPopup();
+    components::DismissMenu();
   }
-  ImGui::EndDisabled();
+  presentation_disabled_4.reset();
   return applied;
 }
 
 bool SliderWithPresetEdit(const char* label, float* value, float min_val, float max_val, const char* fmt,
                           SliderScale scale, const WedgePreset* presets, int preset_count, bool trailing_label = true,
                           bool focus_input_now = false) {
+  std::optional<components::ControlWidth> presentation_width_6;
+  std::optional<components::ControlGroup> presentation_group_5;
+
   components::ScalarSpec spec{ label, min_val, max_val, fmt, scale };
   spec.layout.label = trailing_label ? LabelPlacement::kTrailing : LabelPlacement::kNone;
   spec.focus_input_now = focus_input_now;
   bool changed = false;
   const float width = ImGui::GetContentRegionAvail().x;
-  ImGui::BeginGroup();
+  presentation_group_5.emplace();
   // Leave a real action slot; the domain control's input remains the numeric owner.
-  ImGui::PushItemWidth(std::max(1.0f, width - UiPx(24)));
+  presentation_width_6.emplace(std::max(1.0f, width - UiPx(24)));
   if (auto edit = components::DrawDomainScalar(label, spec, *value)) {
     *value = *edit;
     changed = true;
   }
-  ImGui::PopItemWidth();
+  presentation_width_6.reset();
   const std::string popup_id = std::string(label) + "_presets";
-  if (ImGui::SmallButton((std::string("Presets##") + label).c_str())) {
-    ImGui::OpenPopup(popup_id.c_str());
+  if (components::DrawInlineAction((std::string("Presets##") + label).c_str())) {
+    components::RequestMenu(popup_id.c_str());
   }
   SetNextComboPopupTopMost();
-  if (ImGui::BeginPopup(popup_id.c_str())) {
+  if (const components::MenuPopup popup(popup_id.c_str()); popup) {
     for (int i = 0; i < preset_count; ++i) {
-      if (ImGui::Selectable(presets[i].label, std::abs(*value - presets[i].value) < 0.05f)) {
+      if (components::DrawChoiceItem(presets[i].label, std::abs(*value - presets[i].value) < 0.05f)) {
         *value = presets[i].value;
         changed = true;
       }
     }
     ImGui::Separator();
     changed |= RenderCustomWedgeInput(popup_id.c_str(), value);
-    ImGui::EndPopup();
   }
-  ImGui::EndGroup();
+  presentation_group_5.reset();
   return changed;
 }
 
@@ -443,19 +331,7 @@ void OpenEditModal(const EditRequest& req, GuiState& state) {
   g_modal_mesh_hash = 0;
   ++g_modal_preview_epoch;
 }
-static void HandleCrystalPreviewInteraction(bool hovered, bool active) {
-  ImGuiIO& io = ImGui::GetIO();
-  if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-    ApplyTrackballRotation(io.MouseDelta.x, io.MouseDelta.y);
-  }
-  if (hovered) {
-    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-    if (io.MouseWheel != 0.0f) {
-      g_crystal_zoom *= (1.0f - io.MouseWheel * 0.1f);
-      g_crystal_zoom = std::max(0.5f, std::min(10.0f, g_crystal_zoom));
-    }
-  }
-}
+static components::PressCapture g_crystal_press;
 
 // Constant: 3D preview image size in the Compact layout's top pane. WindowPadding is applied by the
 // surrounding child; see the dynamic child-size computation in RenderEditModals. The Expanded
@@ -480,7 +356,7 @@ static unsigned long long AdvancePreviewAnimSeed(bool has_random) {
     s_anim_seed = kPreviewFixedSampleSeed;
     return s_anim_seed;
   }
-  s_anim_accum_s += ImGui::GetIO().DeltaTime;
+  s_anim_accum_s += components::ReadViewTiming().delta_seconds;
   constexpr float kIntervalS = static_cast<float>(kCrystalPreviewAnimIntervalMs) / 1000.0f;
   if (s_anim_accum_s >= kIntervalS) {
     s_anim_accum_s -= kIntervalS;
@@ -508,6 +384,8 @@ std::string FormatCrystalPreviewSummary(const CrystalConfig& crystal, const Axis
 }
 
 static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
+  std::optional<components::ControlWidth> presentation_width_7;
+
   auto& cr = CurrentCrystal();
   const auto axes = CurrentAxes();
 
@@ -542,7 +420,7 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
   float avail_w = ImGui::GetContentRegionAvail().x;
   float offset_x = (avail_w - preview_px) * 0.5f;
   if (offset_x > 0.0f) {
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offset_x);
+    components::PlaceControlX(components::ReadLayout().cursor_x + offset_x);
   }
   ImVec2 preview_pos = ImGui::GetCursorScreenPos();
   ImGui::Image(tex_id, ImVec2(preview_px, preview_px), ImVec2(0, 1), ImVec2(1, 0));
@@ -562,42 +440,52 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
 
   // Overlay InvisibleButton to consume mouse clicks and prevent modal window drag.
   ImGui::SetCursorScreenPos(preview_pos);
-  ImGui::InvisibleButton("##modal_preview_interact", ImVec2(preview_px, preview_px));
-  HandleCrystalPreviewInteraction(ImGui::IsItemHovered(), ImGui::IsItemActive());
+  const auto input = components::RouteTrackballInput(
+      "##modal_preview_interact", { preview_pos, { preview_pos.x + preview_px, preview_pos.y + preview_px } },
+      g_crystal_press);
+  if (input.delta.x != 0 || input.delta.y != 0) {
+    ApplyTrackballRotation(input.delta.x, input.delta.y);
+  }
+  if (input.wheel != 0) {
+    g_crystal_zoom = std::clamp(g_crystal_zoom * (1.0f - input.wheel * .1f), .5f, 10.0f);
+  }
 
   // Style combo + Reset View (single row — Combo / SameLine / SmallButton).
   // SetNextComboPopupTopMost: see RenderAxisModal for rationale (combo popups
   // need same NSWindow level as the detached modal viewport).
-  ImGui::PushItemWidth(UiPx(120.0f));
+  presentation_width_7.emplace(UiPx(120.0f));
   SetNextComboPopupTopMost();
-  ImGui::Combo("##ModalCrystalStyle", &g_crystal_style, kCrystalStyleNames, kCrystalStyleCount);
-  ImGui::PopItemWidth();
+  components::DrawNamedChoice("##ModalCrystalStyle", &g_crystal_style, kCrystalStyleNames, kCrystalStyleCount);
+  presentation_width_7.reset();
   ImGui::SameLine();
-  if (ImGui::SmallButton("Reset View##modal")) {
+  if (components::DrawInlineAction("Reset View##modal")) {
     // Reset observation only; the live document parameters still determine R.
     ResetCrystalViewToRepresentative();
   }
   ImGui::SameLine();
   Checkbox("Axes", &g_crystal_axes);
 
-  const float summary_top_y = ImGui::GetCursorPosY();
+  const float summary_top_y = components::ReadLayout().cursor_y;
   ImGui::Spacing();
-  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+  std::optional<components::TextWrap> summary_wrap;
+  summary_wrap.emplace(components::ReadLayout().cursor_x + ImGui::GetContentRegionAvail().x);
   ImGui::TextDisabled("%s", AxisPresetLabel(CurrentCrystal().axis_preset));
   if (AxisLabelOutOfDomain(CurrentCrystal().axis_preset, axes.data()[0], axes.data()[1], axes.data()[2])) {
+    std::optional<components::ControlColors> presentation_color_8;
+
     // Zero-width joins rather than SameLine's ItemSpacing.x gap: this line is budgeted at two
     // wrapped lines in both layouts, and the worst-case summary has no 16 px of margin to spend
     // on two gaps (measured: the default gap wraps it onto a third line, which the pane clips).
     ImGui::SameLine(0.0f, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_Text, WarningTextColor());
+    presentation_color_8.emplace(ImGuiCol_Text, WarningTextColor());
     const std::string badge_id = ICON_FA_TRIANGLE_EXCLAMATION "###axis_label_mismatch";
     // Height pinned to the text line height as well: the icon font's own line is a couple of px
     // taller than the text's, and the summary's two-line budget counts text lines (measured, the
     // icon's natural height alone pushed the wrapped height 2 px past it).
-    ImGui::Selectable(badge_id.c_str(), false, ImGuiSelectableFlags_NoAutoClosePopups,
-                      ImVec2(ImGui::CalcTextSize(ICON_FA_TRIANGLE_EXCLAMATION).x, ImGui::GetTextLineHeight()));
-    ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) {
+    components::DrawChoiceItem(badge_id.c_str(), false, ImGuiSelectableFlags_NoAutoClosePopups,
+                               ImVec2(ImGui::CalcTextSize(ICON_FA_TRIANGLE_EXCLAMATION).x, ImGui::GetTextLineHeight()));
+    presentation_color_8.reset();
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip(
           "%s", FormatAxisLabelMismatchTooltip(CurrentCrystal().axis_preset, axes.data()[0], axes.data()[1],
                                                axes.data()[2], DescribeAxisPresetDomain(CurrentCrystal().axis_preset))
@@ -607,38 +495,40 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
   const std::string body = FormatCrystalPreviewSummaryBody(CurrentCrystal(), axes.data());
   ImGui::SameLine(0.0f, 0.0f);
   const float line1_tail_w = ImGui::GetContentRegionAvail().x;
-  ImFont* font = ImGui::GetFont();
   const char* body_begin = body.c_str();
   const char* body_end = body_begin + body.size();
-  const char* break1 =
-      font->CalcWordWrapPositionA(ImGui::GetFontSize() / font->FontSize, body_begin, body_end, line1_tail_w);
+  const char* break1 = body_begin + components::WrappedTextPrefix(body_begin, body_end, line1_tail_w);
   if (break1 == body_end) {
     ImGui::TextDisabled("%s", body_begin);
-    ImGui::PopTextWrapPos();
+    summary_wrap.reset();
   } else {
+    std::optional<components::TextWrap> presentation_wrap_9;
+
     ImGui::TextDisabled("%.*s", static_cast<int>(break1 - body_begin), body_begin);
-    ImGui::PopTextWrapPos();
+    summary_wrap.reset();
     // The remainder flows from the new line's start, so its wrap width is the pane's full width.
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+    presentation_wrap_9.emplace(components::ReadLayout().cursor_x + ImGui::GetContentRegionAvail().x);
     ImGui::TextDisabled("%s", break1);
-    ImGui::PopTextWrapPos();
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+    presentation_wrap_9.reset();
+    components::PlaceControlY(components::ReadLayout().cursor_y - ImGui::GetStyle().ItemSpacing.y);
   }
   // Real cursor advance at the real wrap width, before the pad-up-to-budget logic below can hide a
   // genuine overrun by forcing the cursor back down to summary_bottom_y.
   const float summary_bottom_y = summary_top_y + PreviewSummaryReservedHeight();
-  if (ImGui::GetCursorPosY() < summary_bottom_y) {
+  if (components::ReadLayout().cursor_y < summary_bottom_y) {
     // A zero-height item advances by ItemSpacing, so it is placed one ItemSpacing short of the end.
-    ImGui::SetCursorPosY(summary_bottom_y - ImGui::GetStyle().ItemSpacing.y);
+    components::PlaceControlY(summary_bottom_y - ImGui::GetStyle().ItemSpacing.y);
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
   }
 }
 
 static bool RenderWedgeTableRow(const char* label, float* value, TableFocusRing& ring) {
-  ImGui::TableNextRow();
-  ImGui::TableNextColumn();  // Parameter
+  std::optional<components::ControlFlag> presentation_flag_10;
+
+  components::RecordCursor{}.Row();
+  components::RecordCursor{}.Next();  // Parameter
   ShapeTableParamLabel(label);
-  ImGui::TableNextColumn();  // Value — slider + input + preset dropdown, filling the cell.
+  components::RecordCursor{}.Next();  // Value — slider + input + preset dropdown, filling the cell.
   // Fetched fresh every frame this row paints: the list now carries the user's saved shortcuts, so
   // it can change between frames (see GetWedgePresets in edit_modals.hpp).
   const std::vector<WedgePreset> presets = GetWedgePresets();
@@ -646,18 +536,18 @@ static bool RenderWedgeTableRow(const char* label, float* value, TableFocusRing&
   // by the rule that names it, the [slider][box][▼] group taken out of ImGui's own Tab walk.
   ImGui::PushID(label);
   const std::string input_id = std::string("##") + label + "###scalar_input";
-  const bool focus_value = ring.Register(RingColumn::kValue, ImGui::GetID(input_id.c_str()));
+  const bool focus_value = ring.Register(RingColumn::kValue, components::ControlIdentity(input_id.c_str()));
   ImGui::PopID();
-  ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
+  presentation_flag_10.emplace(ImGuiItemFlags_NoTabStop, true);
   bool changed = SliderWithPresetEdit(label, value, 0.1f, 90.0f, "%.3f", SliderScale::kLinear, presets.data(),
                                       static_cast<int>(presets.size()),
                                       /*trailing_label=*/false, focus_value);
-  ImGui::PopItemFlag();
+  presentation_flag_10.reset();
   constexpr int kWedgeContentColumns = 2;  // Parameter + Value
   for (int col = kWedgeContentColumns; col < kShapeTableColumnCount; ++col) {
-    ImGui::TableNextColumn();
+    components::RecordCursor{}.Next();
   }
-  IM_ASSERT(ImGui::TableGetColumnIndex() + 1 == kShapeTableColumnCount &&
+  IM_ASSERT(components::RecordCursor{}.ColumnIndex() + 1 == kShapeTableColumnCount &&
             "RenderWedgeTableRow must advance exactly kShapeTableColumnCount columns");
   return changed;
 }
@@ -692,11 +582,11 @@ static void RenderCrystalModal(GuiState& /*state*/) {
 
   // -- Crystal type --
   int type_int = static_cast<int>(cr.type);
-  if (ImGui::RadioButton("Prism##modal", &type_int, 0)) {
+  if (components::DrawRadioChoice("Prism##modal", &type_int, 0)) {
     cr.type = CrystalType::kPrism;
   }
   ImGui::SameLine();
-  if (ImGui::RadioButton("Pyramid##modal", &type_int, 1)) {
+  if (components::DrawRadioChoice("Pyramid##modal", &type_int, 1)) {
     cr.type = CrystalType::kPyramid;
   }
 
@@ -709,21 +599,16 @@ static void RenderCrystalModal(GuiState& /*state*/) {
 
   const ImGuiTableFlags kTableFlags =
       ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg;
-  const auto setup_shape_columns = []() {
-    ImGui::TableSetupColumn("Param", ImGuiTableColumnFlags_WidthFixed, UiPx(kShapeParamColWidth));
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    // Sync sits BEFORE Rand, not after Spread: sync is not a randomization sub-property. It forces
-    // the final value of a geometric parameter to be shared, and works with randomization off just
-    // as well as on — placing it after the Rand/Spread pair read as "a third knob of the randomizer".
-    ImGui::TableSetupColumn("Sync", ImGuiTableColumnFlags_WidthFixed, UiPx(kShapeSyncColWidth));
-    ImGui::TableSetupColumn("Rand", ImGuiTableColumnFlags_WidthFixed, UiPx(kShapeRandColWidth));
-    ImGui::TableSetupColumn("Spread", ImGuiTableColumnFlags_WidthFixed, UiPx(kShapeSpreadColWidth));
+  const components::GridColumn columns[] = {
+    { "Param", ImGuiTableColumnFlags_WidthFixed, UiPx(kShapeParamColWidth) },
+    { "Value", ImGuiTableColumnFlags_WidthStretch, 1 },
+    { "Sync", ImGuiTableColumnFlags_WidthFixed, UiPx(kShapeSyncColWidth) },
+    { "Rand", ImGuiTableColumnFlags_WidthFixed, UiPx(kShapeRandColWidth) },
+    { "Spread", ImGuiTableColumnFlags_WidthFixed, UiPx(kShapeSpreadColWidth) },
   };
 
-  if (ImGui::BeginTable("##shape_params", kShapeTableColumnCount, kTableFlags)) {
-    setup_shape_columns();
-    ImGui::TableHeadersRow();
-
+  if (const components::RecordGrid grid("##shape_params", { columns, kShapeTableColumnCount }, kTableFlags, true);
+      grid) {
     if (cr.type == CrystalType::kPrism) {
       RenderShapeDistTableRow("Height##modal_cr", presenter, LUMICE_SHAPE_SCALAR_HEIGHT, g_crystal_table_focus_ring);
     } else {
@@ -733,18 +618,16 @@ static void RenderCrystalModal(GuiState& /*state*/) {
       RenderWedgeTableRow("Upper A##modal_cr", &cr.upper_alpha, g_crystal_table_focus_ring);
       RenderWedgeTableRow("Lower A##modal_cr", &cr.lower_alpha, g_crystal_table_focus_ring);
     }
-    ImGui::EndTable();
   }
 
-  if (ImGui::CollapsingHeader("Face Distance##modal")) {
-    if (ImGui::BeginTable("##face_dist_params", kShapeTableColumnCount, kTableFlags)) {
-      setup_shape_columns();  // no TableHeadersRow — the params table above already labels the columns
+  if (components::DrawDisclosure("Face Distance##modal")) {
+    if (const components::RecordGrid grid("##face_dist_params", { columns, kShapeTableColumnCount }, kTableFlags);
+        grid) {
       for (int i = 0; i < 6; i++) {
         char label[32];
         snprintf(label, sizeof(label), "Face %d##modal_fd", i + 3);
         RenderShapeDistTableRow(label, presenter, LUMICE_SHAPE_SCALAR_FACE_0 + i, g_crystal_table_focus_ring);
       }
-      ImGui::EndTable();
     }
   }
   g_crystal_table_focus_ring.EndFrame();
@@ -753,13 +636,15 @@ static void RenderCrystalModal(GuiState& /*state*/) {
   // Resets shape parameters to defaults. Preserves type/name/axis (axis lives
   // in a sibling tab); the frame tail applies the edited shape.
   ImGui::Spacing();
-  if (ImGui::Button("Reset All##modal_cr", ImVec2(UiPx(120.0f), 0.0f))) {
+  if (components::DrawAction("Reset All##modal_cr", ImVec2(UiPx(120.0f), 0.0f))) {
     Editor().ResetShape();
   }
 }
 
 
 static void RenderAxisModal(GuiState&) {
+  std::optional<components::DisabledControls> presentation_disabled_12;
+
   auto& crystal = CurrentCrystal();
   std::array<components::Command, kAxisPresetCount> chips;
   for (size_t i = 0; i < chips.size(); ++i) {
@@ -798,26 +683,28 @@ static void RenderAxisModal(GuiState&) {
   const char* names[]{ "Zenith", "Azimuth", "Roll" };
   AxisGizmoFocus focus = AxisGizmoFocus::kNone;
   for (int i = 0; i < 3; ++i) {
-    ImGui::BeginGroup();
+    std::optional<components::ControlGroup> presentation_group_11;
+
+    presentation_group_11.emplace();
     auto proposal = *axes[i];
     if (RenderAxisDist(names[i], proposal, 0, i == 0 ? 180 : 360)) {
       Editor().SetAxis(i, proposal);
     }
-    ImGui::EndGroup();
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+    presentation_group_11.reset();
+    if (components::InspectItem().hovered || components::InspectItem().active) {
       focus = static_cast<AxisGizmoFocus>(i);
     }
   }
   SetAxisGizmoFocus(focus);
   const bool custom = crystal.axis_preset == AxisPreset::kCustom;
-  ImGui::BeginDisabled(custom);
-  if (ImGui::Button("Reset All##axis_reset")) {
+  presentation_disabled_12.emplace(custom);
+  if (components::DrawAction("Reset All##axis_reset")) {
     const auto& preset = AxisPresetEntryFor(crystal.axis_preset);
     Editor().ResetAxis({ EffectiveAxisPresetDist(preset, AxisSlot::kZenith),
                          EffectiveAxisPresetDist(preset, AxisSlot::kAzimuth),
                          EffectiveAxisPresetDist(preset, AxisSlot::kRoll) });
   }
-  ImGui::EndDisabled();
+  presentation_disabled_12.reset();
 }
 static int FirstFaceTheCrystalLacks(const char* row_text, const LUMICE_CrystalParam& crystal, int symmetry) {
   for (const auto& factor : ParseSummandText(row_text)) {
@@ -832,49 +719,9 @@ static int FirstFaceTheCrystalLacks(const char* row_text, const LUMICE_CrystalPa
   return 0;
 }
 
-void AppendCharsToRowBuffer(char* row_text, const ImVector<ImWchar>& chars) {
-  size_t used = std::strlen(row_text);
-  for (const ImWchar c : chars) {
-    if (c == 0) {
-      continue;
-    }
-    char utf8[5];
-    const char* encoded = ImTextCharToUtf8(utf8, static_cast<unsigned int>(c));
-    const size_t len = std::strlen(encoded);
-    if (used + len + 1 > kSummandRowBufSize) {
-      break;
-    }
-    std::memcpy(row_text + used, encoded, len);
-    used += len;
-  }
-  row_text[used] = '\0';
-}
-
 static void RenderSummandTabGuard(std::vector<SummandRowBuf>& rows) {
-  if (!g_summand_handoff.active || ImGui::GetActiveID() != 0 || !ImGui::IsKeyPressed(ImGuiKey_Tab)) {
-    return;
-  }
-  if (SummandRowBuf* target = FindSummandRow(rows, g_summand_handoff.target_uid)) {
-    // The keystrokes already accepted into the crossing land in the row (their content must read
-    // as if typed right before navigating away); this frame's own characters are part of the same
-    // round and land with them. Then the crossing ends and the user's Tab proceeds.
-    ImGuiIO& io = ImGui::GetIO();
-    DeliverSummandHandoffChars(target->text);
-    AppendCharsToRowBuffer(target->text, io.InputQueueCharacters);
-    io.InputQueueCharacters.resize(0);
-  }
-  const ImGuiID anchor_id = g_summand_handoff.target_id;  // read before End: it zeroes the transaction
-  EndSummandHandoff();
-  ImGuiContext* g = ImGui::GetCurrentContext();
-  if (g_summand_handoff.settled_frame < 0 || g->NavTabbingDir == 0) {
-    ImGui::SetFocusID(anchor_id, g->CurrentWindow);
-    ImGui::NavMoveRequestCancel();
-    g->NavTabbingDir = ImGui::GetIO().KeyShift ? -1 : +1;
-    ImGui::NavMoveRequestSubmit(ImGuiDir_None, g->NavTabbingDir < 0 ? ImGuiDir_Up : ImGuiDir_Down,
-                                ImGuiNavMoveFlags_IsTabbing | ImGuiNavMoveFlags_Activate,
-                                ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_KeepVisibleEdgeY);
-    g->NavTabbingCounter = -1;
-  }
+  auto* target = FindSummandRow(rows, g_summand_handoff.target_uid);
+  g_summand_handoff.TabAway(target ? target->text : nullptr, kSummandRowBufSize);
 }
 
 static bool EquivalentPathPresent(const std::vector<SummandRowBuf>& rows, const std::string& path) {
@@ -882,7 +729,7 @@ static bool EquivalentPathPresent(const std::vector<SummandRowBuf>& rows, const 
 }
 
 static void MarkEquivalentJoin(uint64_t uid) {
-  g_equiv_flash[uid] = ImGui::GetTime() + 1.2;
+  g_equiv_flash[uid] = components::ReadViewTiming().seconds + 1.2;
   g_equiv_reveal.push_back(uid);
 }
 
@@ -892,16 +739,18 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
                                     const LUMICE_CrystalParam& crystal, int symmetry,
                                     const std::vector<SummandRowBuf>& rows, std::vector<std::string>& additions,
                                     bool& reverse_insert) {
+  std::optional<components::DisabledControls> presentation_disabled_14;
+
   bool open_picker = false;
   const std::string action_id = ICON_FA_ELLIPSIS "##row_actions_" + std::to_string(row.uid);
-  if (ImGui::SmallButton(action_id.c_str())) {
-    ImGui::OpenPopup("row_actions");
+  if (components::DrawInlineAction(action_id.c_str())) {
+    components::RequestMenu("row_actions");
   }
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Path actions");
   }
-  if (ImGui::BeginPopup("row_actions")) {
-    open_picker = ImGui::MenuItem("Expand equivalent paths...");
+  if (const components::MenuPopup popup("row_actions"); popup) {
+    open_picker = components::DrawMenuAction("Expand equivalent paths...");
     auto faces = ParseRaypathSegment(desc.path);
     std::reverse(faces.begin(), faces.end());
     const std::string reversed = LiteralPathText(faces);
@@ -917,24 +766,24 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
     } else if (ReplaceEquivalentPath(row.text, desc, reversed).size() >= kSummandRowBufSize) {
       reason = "The reversed row exceeds the editor text capacity.";
     }
-    if (ImGui::MenuItem("Insert reversed path", nullptr, false, reason == nullptr)) {
+    if (components::DrawMenuAction("Insert reversed path", nullptr, false, reason == nullptr)) {
       additions.push_back(ReplaceEquivalentPath(row.text, desc, reversed));
       reverse_insert = true;
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip(
           "%sQuick-input shortcut (not an equivalent path). Reversing entry and exit faces generally produces a "
           "different halo on oriented crystals.",
           reason ? (std::string(reason) + "\n").c_str() : "");
     }
-    ImGui::EndPopup();
   }
   if (open_picker) {
     g_equiv_picker = {};
-    ImGui::OpenPopup("equivalent_paths");
+    components::RequestMenu("equivalent_paths");
   }
-  ImGui::SetNextWindowSizeConstraints(ImVec2(UiPx(340), 0), ImVec2(UiPx(580), UiPx(550)));
-  if (!ImGui::BeginPopup("equivalent_paths")) {
+  components::BoundNextMenu(ImVec2(UiPx(340), 0), ImVec2(UiPx(580), UiPx(550)));
+  const components::MenuPopup equivalent_popup("equivalent_paths");
+  if (!equivalent_popup) {
     return;
   }
   ImGui::TextUnformatted("Equivalent raypaths");
@@ -942,13 +791,13 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
            "Same outgoing halo position/shape at every crystal orientation; energy and visibility may differ. "
            "Distinct from P/B/D crystal symmetry and path reversal.");
   const bool commuting_changed = Checkbox("Reorder commuting reflections", &g_equiv_picker.commuting);
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip(
         "Reorder perpendicular or parallel internal reflections, such as basal faces 1/2 across "
         "prism faces 3–8.");
   }
   const bool parallel_changed = Checkbox("Swap parallel opposite faces", &g_equiv_picker.parallel_sub);
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Replace internal reflections with parallel opposite faces, such as 1 <-> 2 or 3 <-> 6.");
   }
   if (commuting_changed || parallel_changed) {
@@ -959,7 +808,7 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
   const auto expansion = ExpandEquivalentPaths(crystal, desc.path, flags, symmetry);
   if (!expansion.available) {
     ImGui::TextWrapped("Equivalent paths are unavailable for this path/crystal configuration.");
-    ImGui::EndPopup();
+
     return;
   }
   const auto& paths = expansion.paths;
@@ -967,17 +816,19 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
   std::vector<std::string> selected;
   // Keep refusal/Insert visible even for an overflowing 64-member answer.
   ImGui::BeginChild("##equiv_variants",
-                    ImVec2(UiPx(400), std::min(UiPx(240), paths.size() * ImGui::GetFrameHeightWithSpacing())),
+                    ImVec2(UiPx(400), std::min(UiPx(240), paths.size() * components::ReadLayout().line_with_spacing)),
                     ImGuiChildFlags_Borders);
   for (size_t i = 0; i < paths.size(); ++i) {
+    std::optional<components::DisabledControls> presentation_disabled_13;
+
     const auto& path = paths[i];
     const bool present = EquivalentPathPresent(rows, path);
     auto [it, inserted] = g_equiv_picker.selected.emplace(path, !present && !covered.at(i));
     ImGui::PushID(path.c_str());
-    ImGui::BeginDisabled(present);
+    presentation_disabled_13.emplace(present);
     Checkbox(path.c_str(), &it->second);
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    presentation_disabled_13.reset();
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("%s%s", path.c_str(),
                         present       ? "\nAlready in filter" :
                         covered.at(i) ? "\nCovered by P/B/D" :
@@ -995,18 +846,19 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
   ImGui::EndChild();
   const char* refusal = EquivalentInsertionRefusal(rows.size(), selected, expansion.overflow);
   if (refusal) {
-    ImGui::TextColored(WarningTextColor(), "%s", refusal);
+    components::DrawStatusText(WarningTextColor(), "%s", refusal);
   }
-  ImGui::BeginDisabled(refusal || selected.empty());
-  if (ImGui::Button("Insert##equivalent_insert")) {
+  presentation_disabled_14.emplace(refusal || selected.empty());
+  if (components::DrawAction("Insert##equivalent_insert")) {
     additions = std::move(selected);
-    ImGui::CloseCurrentPopup();
+    components::DismissMenu();
   }
-  ImGui::EndDisabled();
-  ImGui::EndPopup();
+  presentation_disabled_14.reset();
 }
 
 static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
+  std::optional<components::DisabledControls> presentation_disabled_19;
+
   const auto kind = CurrentValidationKind();
   const auto filter = CurrentFilter();
   LUMICE_CrystalParam crystal_param{};
@@ -1022,13 +874,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   size_t esc_delete_idx = static_cast<size_t>(-1);
   bool handoff_submitted_this_frame = false;
 
-  if (g_summand_handoff.active && ImGui::GetActiveID() == 0) {
-    ImGuiContext* g = ImGui::GetCurrentContext();
-    if (g->NavActivateId != 0 && g->NavActivateId != g_summand_handoff.target_id) {
-      g->NavActivateId = g->NavActivateDownId = g->NavActivatePressedId = 0;
-      g->NavActivateFlags = ImGuiActivateFlags_None;
-    }
-  }
+  g_summand_handoff.BeginFrame();
 
   const float frame_pad_x = ImGui::GetStyle().FramePadding.x;
   const float item_spacing_x = ImGui::GetStyle().ItemSpacing.x;
@@ -1039,7 +885,8 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   bool reverse_insert = false;
   size_t addition_source = 0;
 
-  if (g_equiv_edit_uid != kNoSummandRowUid && ImGui::GetActiveID() != ResolveSummandRowInputId(g_equiv_edit_uid) &&
+  if (g_equiv_edit_uid != kNoSummandRowUid &&
+      components::ActiveControl() != ResolveSummandRowInputId(g_equiv_edit_uid) &&
       !(g_summand_handoff.active && g_summand_handoff.target_uid == g_equiv_edit_uid)) {
     MarkEquivalentJoin(g_equiv_edit_uid);
     g_equiv_edit_uid = kNoSummandRowUid;
@@ -1053,7 +900,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     const auto& row = rows[i];
     descriptions.push_back(DescribeEquivalentRow(row.text, kind));
     // A focused editor (and a crossing into it) stays an ordinary row until blur/commit.
-    if (!descriptions.back().path.empty() && ImGui::GetActiveID() != ResolveSummandRowInputId(row.uid) &&
+    if (!descriptions.back().path.empty() && components::ActiveControl() != ResolveSummandRowInputId(row.uid) &&
         !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
       buckets[descriptions.back().residual].push_back(i);
     }
@@ -1091,6 +938,8 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   g_equiv_reveal.clear();
 
   for (size_t i = 0; i < rows.size(); ++i) {
+    std::optional<components::ControlWidth> presentation_width_17;
+
     if (representatives[i] != i) {
       continue;
     }
@@ -1102,7 +951,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
       const std::string label = std::string(open ? ICON_FA_CHEVRON_DOWN " " : ICON_FA_CHEVRON_RIGHT " ") + desc.path +
                                 " (" + std::to_string(clusters[i].size()) + " equiv)" +
                                 (desc.residual.empty() ? "" : " & " + desc.residual) + "###equiv_cluster";
-      if (ImGui::Button(
+      if (components::DrawAction(
               label.c_str(),
               ImVec2(std::max(UiPx(40), ImGui::GetContentRegionAvail().x - action_btn_w - item_spacing_x), 0))) {
         open = !open;
@@ -1117,31 +966,34 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
         bool first_chip = true;
         for (size_t member : clusters[i]) {
+          std::optional<components::TextWrap> presentation_wrap_16;
+          std::optional<components::ControlGroup> presentation_group_15;
+
           const auto& chip = rows[member];
           const std::string chip_label = ICON_FA_XMARK "###equiv_chip_" + std::to_string(chip.uid);
           const float width = ImGui::CalcTextSize(descriptions[member].path.c_str()).x + del_btn_w +
                               ImGui::GetStyle().ItemInnerSpacing.x;
-          if (!first_chip && ImGui::GetItemRectMax().x + item_spacing_x + width <= right) {
+          if (!first_chip && components::InspectItem().max.x + item_spacing_x + width <= right) {
             ImGui::SameLine();
           }
           const auto flash = g_equiv_flash.find(chip.uid);
-          const bool flashing = flash != g_equiv_flash.end() && flash->second > ImGui::GetTime();
+          const bool flashing = flash != g_equiv_flash.end() && flash->second > components::ReadViewTiming().seconds;
           // The path is a read-only chip; only its trailing cross deletes the OR member.
-          ImGui::BeginGroup();
-          ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
-                                 std::max(UiPx(20), right - ImGui::GetCursorScreenPos().x - del_btn_w -
-                                                        ImGui::GetStyle().ItemInnerSpacing.x));
+          presentation_group_15.emplace();
+          presentation_wrap_16.emplace(components::ReadLayout().cursor_x +
+                                       std::max(UiPx(20), right - ImGui::GetCursorScreenPos().x - del_btn_w -
+                                                              ImGui::GetStyle().ItemInnerSpacing.x));
           ImGui::TextUnformatted(descriptions[member].path.c_str());
-          ImGui::PopTextWrapPos();
+          presentation_wrap_16.reset();
           ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
           PushDestructiveStyle();
-          if (ImGui::SmallButton(chip_label.c_str())) {
+          if (components::DrawInlineAction(chip_label.c_str())) {
             delete_idx = member;
           }
           PopDestructiveStyle();
-          ImGui::EndGroup();
+          presentation_group_15.reset();
           if (flashing) {
-            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+            ImGui::GetWindowDrawList()->AddRect(components::InspectItem().min, components::InspectItem().max,
                                                 ImGui::GetColorU32(ImGuiCol_NavCursor), UiPx(3));
           }
           first_chip = false;
@@ -1161,44 +1013,18 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     char text_id[64];
     snprintf(text_id, sizeof(text_id), "##row_text_%llu", static_cast<unsigned long long>(row.uid));
     ImGui::PushID("row_editor");
-    const ImGuiID input_id = ImGui::GetID(text_id);
+    const ImGuiID input_id = components::ControlIdentity(text_id);
     ImGui::PopID();
-    ImGui::PushItemWidth(desc.path.empty() ? row_item_width : row_item_width - action_btn_w - item_spacing_x);
-    const ImGuiID active_id = ImGui::GetActiveID();
-    const bool handoff_row = g_summand_handoff.active && g_summand_handoff.target_id == input_id;
-    if (handoff_row && ((active_id != 0 && active_id != input_id) || ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
-      DeliverSummandHandoffChars(row.text);
-      EndSummandHandoff();
-    } else if (handoff_row && active_id == 0) {
-      ImGuiIO& io = ImGui::GetIO();
-      if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        EndSummandHandoff();
-        if (TrimRaypathSegment(row.text).empty()) {
-          esc_delete_idx = i;
-        }
-      } else if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
-        DeliverSummandHandoffChars(row.text);
-        AppendCharsToRowBuffer(row.text, io.InputQueueCharacters);
-        io.InputQueueCharacters.resize(0);
-        EndSummandHandoff();
-        if (!AtSummandRowCap(rows.size())) {
-          enter_insert_idx = i + 1;
-          enter_insert_source = row.uid;
-        }
-      } else {
-        if (io.InputQueueCharacters.size() > 0) {
-          for (const ImWchar c : io.InputQueueCharacters) {
-            g_summand_handoff_chars.push_back(c);
-          }
-          io.InputQueueCharacters.resize(0);
-        }
-        ImGuiContext* g = ImGui::GetCurrentContext();
-        if (g->NavActivateId != input_id) {
-          ImGui::SetKeyboardFocusHere(0);
-          handoff_submitted_this_frame = true;
-        }
-      }
+    presentation_width_17.emplace(desc.path.empty() ? row_item_width : row_item_width - action_btn_w - item_spacing_x);
+    const ImGuiID active_id = components::ActiveControl();
+    const auto crossing = g_summand_handoff.BeforeField(input_id, row.text, sizeof(row.text));
+    if (crossing == components::TextHandoff::Event::kCancel && TrimRaypathSegment(row.text).empty()) {
+      esc_delete_idx = i;
+    } else if (crossing == components::TextHandoff::Event::kEnter && !AtSummandRowCap(rows.size())) {
+      enter_insert_idx = i + 1;
+      enter_insert_source = row.uid;
     }
+    handoff_submitted_this_frame |= crossing == components::TextHandoff::Event::kFocus;
     // Row navigation consumes raw Enter, not validated submission: incomplete and invalid drafts
     // must navigate too. Only the input that actually processed Enter can claim the event.
     const ImGuiID active_before_input = active_id;  // this frame's owner of the box, entering the call
@@ -1214,16 +1040,8 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
                                         text_id,
                                         v.state == LUMICE_RAYPATH_INCOMPLETE })
             .entered;
-    if (g_summand_handoff.active && g_summand_handoff.settled_frame < 0 && g_summand_handoff.target_id == input_id &&
-        ImGui::GetActiveID() == input_id) {
-      DeliverSummandHandoffChars(row.text);
-      if (ImGuiInputTextState* state = ImGui::GetInputTextState(input_id)) {
-        state->ReloadUserBufAndMoveToEnd();
-      }
-      ImGui::SetShortcutRouting(ImGuiKey_Escape, ImGuiInputFlags_Repeat, input_id);
-      g_summand_handoff.settled_frame = ImGui::GetFrameCount();
-    }
-    if (ImGui::GetActiveID() == input_id) {
+    g_summand_handoff.AfterField(input_id, row.text, sizeof(row.text));
+    if (components::ActiveControl() == input_id) {
       g_equiv_edit_uid = row.uid;
     } else if (editing_uid == row.uid && !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
       MarkEquivalentJoin(row.uid);
@@ -1231,15 +1049,16 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
         g_equiv_edit_uid = kNoSummandRowUid;
       }
     }
-    ImGui::PopItemWidth();
+    presentation_width_17.reset();
 
     if (enter_accepted) {
       if (!AtSummandRowCap(rows.size())) {
         enter_insert_idx = i + 1;
         enter_insert_source = row.uid;
       }
-    } else if (active_before_input == input_id && ImGui::GetActiveID() == 0 && ImGui::IsKeyPressed(ImGuiKey_Escape) &&
-               !ImGui::IsMouseClicked(ImGuiMouseButton_Left) && TrimRaypathSegment(row.text).empty()) {
+    } else if (active_before_input == input_id && components::ActiveControl() == 0 &&
+               components::TextEscapeRequested() && !components::UnclaimedPrimaryPress() &&
+               TrimRaypathSegment(row.text).empty()) {
       esc_delete_idx = i;
     }
 
@@ -1258,7 +1077,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     // row included — deleting it lands on the same one-blank-row state as clearing its text, and
     // the refill below is what keeps the list from ever being empty.
     PushDestructiveStyle();
-    if (ImGui::SmallButton(del_id)) {
+    if (components::DrawInlineAction(del_id)) {
       delete_idx = i;
     }
     PopDestructiveStyle();
@@ -1270,10 +1089,12 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
           // Valid text can still name a face this shape does not have: the row then matches
           // nothing through it. A warning, not an error — the filter commits as written.
           if (const int face = FirstFaceTheCrystalLacks(row.text, crystal_param, filter_symmetry); face != 0) {
-            ImGui::PushStyleColor(ImGuiCol_Text, WarningTextColor());
+            std::optional<components::ControlColors> presentation_color_18;
+
+            presentation_color_18.emplace(ImGuiCol_Text, WarningTextColor());
             ImGui::TextWrapped("Row %zu: face %d does not exist on this crystal's shape, so this row matches nothing.",
                                i + 1, face);
-            ImGui::PopStyleColor();
+            presentation_color_18.reset();
           }
           break;
         case LUMICE_RAYPATH_INCOMPLETE:
@@ -1285,24 +1106,9 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     ImGui::PopID();
   }
 
-  if (handoff_submitted_this_frame && g_summand_handoff.active) {
-    const ImGuiID active_now = ImGui::GetActiveID();
-    if (active_now != 0 && active_now != g_summand_handoff.target_id) {
-      ImGui::NavMoveRequestCancel();
-      if (SummandRowBuf* target = FindSummandRow(rows, g_summand_handoff.target_uid)) {
-        DeliverSummandHandoffChars(target->text);
-      }
-      EndSummandHandoff();
-    }
-  }
-
-  // The guard frame has passed: the editor's own Escape route is live from here on (registered
-  // per frame by its active key handling), so the settled box owns every key through stock
-  // ImGui and the transaction has nothing left to own.
-  if (g_summand_handoff.active && g_summand_handoff.settled_frame >= 0 &&
-      ImGui::GetFrameCount() != g_summand_handoff.settled_frame) {
-    EndSummandHandoff();
-  }
+  auto* handoff_target = FindSummandRow(rows, g_summand_handoff.target_uid);
+  g_summand_handoff.EndFrame(handoff_submitted_this_frame, handoff_target ? handoff_target->text : nullptr,
+                             kSummandRowBufSize);
 
   if (esc_delete_idx != static_cast<size_t>(-1)) {
     const uint64_t dying_source = rows[esc_delete_idx].source_uid;
@@ -1381,12 +1187,12 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   // Add-row button: capped at kMaxSummandRows (soft UI cap; hard cap enforced by
   // BuildScene / BuildExportJsonOrWarn at the ABI boundary).
   const bool at_cap = AtSummandRowCap(rows.size());
-  ImGui::BeginDisabled(at_cap);
-  if (ImGui::Button("+ Add OR row##summand_add", ImVec2(UiPx(140.0f), 0.0f))) {
+  presentation_disabled_19.emplace(at_cap);
+  if (components::DrawAction("+ Add OR row##summand_add", ImVec2(UiPx(140.0f), 0.0f))) {
     AppendBlankSummandRow(rows);
   }
-  ImGui::EndDisabled();
-  if (at_cap && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+  presentation_disabled_19.reset();
+  if (at_cap && components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
     SetWrappedTooltip("Maximum OR rows reached (%zu)", kMaxSummandRows);
   }
 
@@ -1409,6 +1215,8 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
 
   const bool show_live_preview = rows.size() > 1 || (rows.size() == 1 && rows[0].text[0] != '\0');
   if (show_live_preview) {
+    std::optional<components::TextWrap> presentation_wrap_20;
+
     SumOfProducts live_sop = BuildSopFromRows(rows);
     // Row count here is small (soft cap = kMaxSummandRows, typically single
     // digits). Per-frame re-parse cost is negligible for immediate-mode UI;
@@ -1416,17 +1224,12 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     ImGui::Separator();
     ImGui::TextDisabled("Preview:");
     const std::string preview_text = FormatSopExpansionPreview(live_sop);
-    ImGui::PushTextWrapPos(0.0f);
+    presentation_wrap_20.emplace(0.0f);
     ImGui::TextUnformatted(preview_text.c_str());
-    ImGui::PopTextWrapPos();
-    const ImVec2 preview_min = ImGui::GetItemRectMin();
-    const ImVec2 preview_max = ImGui::GetItemRectMax();
-    const ImVec2 cursor_after_text = ImGui::GetCursorScreenPos();
-    ImGui::SetCursorScreenPos(preview_min);
-    ImGui::InvisibleButton("##filter_preview_copy_target",
-                           ImVec2(preview_max.x - preview_min.x, preview_max.y - preview_min.y));
-    CopyMenuForLastItem(preview_text.c_str());
-    ImGui::SetCursorScreenPos(cursor_after_text);
+    presentation_wrap_20.reset();
+    const ImVec2 preview_min = components::InspectItem().min;
+    const ImVec2 preview_max = components::InspectItem().max;
+    components::DrawCopyableTextTarget("##filter_preview_copy_target", { preview_min, preview_max }, preview_text);
 
     FilterConfig probe;  // throwaway wrapper — SummarizeSopExpansion only reads .param
     probe.param = live_sop;
@@ -1435,11 +1238,13 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     std::snprintf(clause_line, sizeof(clause_line), "Clauses: %zu / %d", sop_summary.clause_count,
                   LUMICE_MAX_CONFIG_CLAUSES);
     if (sop_summary.overflow) {
-      ImGui::PushStyleColor(ImGuiCol_Text, DestructiveTextColor());
+      std::optional<components::ControlColors> presentation_color_21;
+
+      presentation_color_21.emplace(ImGuiCol_Text, DestructiveTextColor());
       ImGui::TextUnformatted(clause_line);
       ImGui::SameLine();
       ImGui::TextUnformatted("(exceeds limit — Run will keep the previous config)");
-      ImGui::PopStyleColor();
+      presentation_color_21.reset();
     } else {
       ImGui::TextDisabled("%s", clause_line);
     }
@@ -1463,11 +1268,11 @@ static void RenderFilterModal() {
   auto filter = CurrentFilter();
   const auto before = filter;
   ImGui::Spacing();
-  if (ImGui::RadioButton("Filter In##filter_action", filter.action == 0)) {
+  if (components::DrawRadioChoice("Filter In##filter_action", filter.action == 0)) {
     filter.action = 0;
   }
   ImGui::SameLine();
-  if (ImGui::RadioButton("Filter Out##filter_action", filter.action == 1)) {
+  if (components::DrawRadioChoice("Filter Out##filter_action", filter.action == 1)) {
     filter.action = 1;
   }
   RenderSymmetryCheckboxes(filter.sym_p, filter.sym_b, filter.sym_d, SymmetryAvailabilityFor(CurrentCrystal()),
@@ -1475,7 +1280,7 @@ static void RenderFilterModal() {
   if (filter != before) {
     Editor().SetFilter(std::move(filter));
   }
-  if (ImGui::Button("Remove Filter##filter")) {
+  if (components::DrawAction("Remove Filter##filter")) {
     Editor().RemoveFilter();
     g_edit.editor.rows.clear();
     g_edit.editor.document_rows = 0;
@@ -1510,8 +1315,8 @@ void NotifyLayerDeleted(GuiState& state, int deleted_layer_idx) {
   if (state.active_entry && !state.Find(*state.active_entry)) {
     state.active_entry.reset();
   }
-  if (state.pick_link_source && !state.Find(*state.pick_link_source)) {
-    state.pick_link_source.reset();
+  if (state.LinkSource() && !state.Find(*state.LinkSource())) {
+    state.armed_mode.Disarm();
   }
   for (ColorClassConfig& cls : state.raypath_color) {
     for (ColorClassRefConfig& ref : cls.match) {
@@ -1528,7 +1333,7 @@ void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx) {
   state.EnsureEntityIds();
   if (layer_idx >= 0 && layer_idx < static_cast<int>(state.layers.size()) && entry_idx >= 0 &&
       entry_idx < static_cast<int>(state.layers[layer_idx].entries.size())) {
-    state.pick_link_source = state.layers[layer_idx].entries[entry_idx].id;
+    state.armed_mode.Arm(LinkPick{ (state.layers[layer_idx].entries[entry_idx].id).value });
   }
 }
 
@@ -1602,7 +1407,7 @@ void RenderTabBody(GuiState& state, ActiveTab tab) {
   ImGui::PopID();
 }
 void RenderSection(const char* title, int index, const std::function<void()>& body) {
-  ImGui::SeparatorText(title);
+  components::DrawSectionHeading(title);
   (void)index;
   body();
 }
@@ -1638,9 +1443,7 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
         std::max(static_cast<float>(kMinWindowHeight), static_cast<float>(monitor.h - kWindowDecorationMargin)) /
         CurrentUiScale();
   }
-  ImGuiWindowClass window_class;
-  window_class.ViewportFlagsOverrideSet = ImGuiViewportFlags_TopMost;
-  ImGui::SetNextWindowClass(&window_class);
+  components::SetFloatingToolTopMost();
   components::DrawFloatingWindow("Edit Entry", "Edit Entry", &g_edit.open, spec, g_edit.window, [&] {
     auto presenter = Editor();
     const auto entry_id = *state.active_entry;
@@ -1673,6 +1476,8 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
       }
     };
     const auto participation = [&] {
+      std::optional<components::ControlColors> presentation_color_22;
+
       const components::Command toggle{ "participates",
                                         "Participates",
                                         entry->enabled ? ICON_FA_TOGGLE_ON : ICON_FA_TOGGLE_OFF,
@@ -1683,11 +1488,11 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
                                         entry->enabled ? "Participates in simulation. Click to exclude." :
                                                          "Excluded from simulation. Click to include." };
       if (!entry->enabled) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        presentation_color_22.emplace(ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled));
       }
       const bool toggled = components::DrawCommands("modal_entry", { &toggle, 1 }, { false }).has_value();
       if (!entry->enabled) {
-        ImGui::PopStyleColor();
+        presentation_color_22.reset();
       }
       if (toggled) {
         presenter.SetEnabled(entry_id, !entry->enabled);

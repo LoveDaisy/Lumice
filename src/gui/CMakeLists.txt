@@ -81,6 +81,8 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/app_panels.cpp
     ${PROJ_SRC_DIR}/gui/color_window.cpp
     ${PROJ_SRC_DIR}/gui/components/controls.cpp
+    ${PROJ_SRC_DIR}/gui/components/scalar_controls.cpp
+    ${PROJ_SRC_DIR}/gui/components/text_navigation.cpp
     ${PROJ_SRC_DIR}/gui/components/card_list.cpp
     ${PROJ_SRC_DIR}/gui/components/window_shell.cpp
     ${PROJ_SRC_DIR}/gui/components/object_orbit.cpp

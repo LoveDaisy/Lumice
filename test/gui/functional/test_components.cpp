@@ -233,6 +233,10 @@ struct KitProbe {
 KitProbe kit;
 
 void DrawKit(ImGuiTestContext*) {
+  const auto escape = comp::ReadFrameEscape();
+  comp::SetFrameEscapeLayer(
+      gui::RouteEscape(escape.pressed, escape.text_claim, escape.modal_claim, gui::g_state.armed_mode));
+
   if (kit.mode == 4) {
     comp::WindowSpec spec;
     spec.default_size = ImVec2(460, 320);

@@ -1,8 +1,25 @@
 #pragma once
 
 #include "gui/components/controls.hpp"
+#include "presenter/armed_mode.hpp"
 
 namespace lumice::gui::components {
+
+struct RenderPictureInput {
+  CanvasEvent event;
+  ImVec2 cursor{};
+  bool hovered = false;
+  bool right_down = false;
+};
+RenderPictureInput RouteRenderPictureInput(CanvasRect rect, bool covered, bool locked, bool bg_active, bool bg_pick,
+                                           bool angular_pick, bool can_orbit, const FieldBinding& roll,
+                                           PressCapture& press);
+void ReconcileArmedPress(ArmedMode& mode);
+bool UnclaimedPrimaryPress();
+bool PointerOver(CanvasRect rect);
+void DrawCursorReadout(const std::string& text, ImVec2 offset);
+void DrawCursorSwatch(std::array<float, 3> rgb, float size, float offset);
+ImVec2 MainViewportSize();
 
 struct PictureInput {
   CanvasEvent event;

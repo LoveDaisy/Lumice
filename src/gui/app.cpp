@@ -21,6 +21,7 @@
 #include "gui/analyze_workspace.hpp"
 #include "gui/aspect_ratio_rules.hpp"
 #include "gui/color_window.hpp"
+#include "gui/components/window_shell.hpp"
 #include "gui/config_summary_window.hpp"
 #include "gui/defaults_panel.hpp"
 #include "gui/diagnostics_platform.hpp"
@@ -44,6 +45,9 @@
 namespace lumice::gui {
 
 void RenderAppFrame(GLFWwindow* window, float window_width, float window_height, bool submit_log_panel) {
+  const auto escape = components::ReadFrameEscape();
+  components::SetFrameEscapeLayer(
+      RouteEscape(escape.pressed, escape.text_claim, escape.modal_claim, g_state.armed_mode));
   RenderTopBar(window_width);
   RenderWorkspacePanels(window, window_width, window_height);
   if (submit_log_panel) {
@@ -109,7 +113,6 @@ void SetUiScaleMultiplierImmediate(float multiplier) {
 PreviewViewport g_preview_vp;
 PanoramaViewport g_panorama_vp;
 
-BgColorPickState g_bg_pick;
 
 // Async Stop plumbing (blueprint §5/§8, 1.6). DoStop offloads the blocking teardown sequence
 // (`poller.Stop() + LUMICE_StopServer`) onto this future so the UI thread returns immediately and
@@ -1784,6 +1787,7 @@ void LoadBackgroundWithDegrade(GuiState& state) {
 }
 
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
+  ResetRenderDialogs();
   ResetColorWindowView();
   // reason/payload consistency: baked payload is present iff and only if kOpenBaked.
   // A caller mismatch is a programming error — assert here so it fails fast in debug builds
@@ -1855,7 +1859,7 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // And an armed Angular Distance pick, by the same reasoning as the Summary window: the pick
   // would otherwise survive into the next document, with the next click adding a ring to a list
   // the user never aimed at.
-  state.angular_dist_picker.armed = false;
+  state.armed_mode.Reset();
   state.active_entry.reset();
   state.last_created_entry.reset();
   state.created_entry_seq = 0;

@@ -150,8 +150,8 @@ bool EntryEditorPresenter::DeleteEntry(EntryId id) {
     const auto& entries = document_.layers[p.layer_idx].entries;
     session_.active_entry = entries[std::min(static_cast<size_t>(p.entry_idx), entries.size() - 1)].id;
   }
-  if (session_.pick_link_source == id) {
-    session_.pick_link_source.reset();
+  if (session_.LinkSource() == id) {
+    session_.armed_mode.Disarm();
   }
   return true;
 }

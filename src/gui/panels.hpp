@@ -260,7 +260,6 @@ PickLinkRowState PickLinkRowStateFor(const GuiState& state, int layer_idx, int e
 // Complete the share from the clicked row/card (the model) into the armed pick's source (the
 // modified) — the cards' ApplyPickLink bind — and disarm the pick. False (nothing written) when
 // the row is not a valid target per PickLinkRowStateFor.
-void CancelPickLinkOnEscape(GuiState& state);
 bool CompletePickLinkAtRow(GuiState& state, int layer_idx, int entry_idx);
 
 // The host's post-pass after a pick completed this frame: re-open the entry editor on the pick's

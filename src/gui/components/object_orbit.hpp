@@ -24,6 +24,13 @@ struct ObjectOrbitEdit {
 // The visible near surface follows the pointer, as in Render's Globe camera.
 ObjectOrbitView ApplyObjectOrbit(ObjectOrbitView view, const ObjectOrbitEdit& edit);
 
+struct TrackballInput {
+  ImVec2 delta{};
+  float wheel = 0;
+};
+// Render's mesh preview applies its own quaternion trackball law to these admitted deltas.
+TrackballInput RouteTrackballInput(const char* id, CanvasRect rect, PressCapture& press);
+
 // Reuses canvas capture/cancellation and the existing manual wheel-region owner.
 // The host retains the capture, applies edits, and supplies an established wheel owner ID.
 // Optional event exposes the same admitted stationary release for source-node picking;

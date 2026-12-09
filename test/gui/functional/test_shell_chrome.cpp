@@ -1368,8 +1368,8 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       ctx->ItemClick("**/sharing/link/###command");
       ctx->Yield(4);
-      IM_CHECK(gui::g_state.pick_link_source.has_value());
-      IM_CHECK_EQ(gui::g_state.Locate(*gui::g_state.pick_link_source).layer_idx, 0);
+      IM_CHECK(gui::g_state.LinkSource().has_value());
+      IM_CHECK_EQ(gui::g_state.Locate(*gui::g_state.LinkSource()).layer_idx, 0);
       IM_CHECK_EQ(gui::IsEditModalOpen(), false);
 
       // Completing on the second layer's row rebinds the ARMED entry to the clicked row's ids
@@ -1379,7 +1379,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       const int model_crystal = gui::g_state.layers[1].entries[0].crystal_id;
       ctx->ItemClick(SceneCardRef(1, 0).c_str());
       ctx->Yield(4);
-      IM_CHECK(!gui::g_state.pick_link_source.has_value());
+      IM_CHECK(!gui::g_state.LinkSource().has_value());
       IM_CHECK_EQ(gui::g_state.layers[0].entries[0].crystal_id, model_crystal);
       IM_CHECK_EQ(gui::IsEditModalOpen(), true);
       IM_CHECK_EQ(gui::GetEditModalTarget().layer_idx, 0);
@@ -1392,10 +1392,10 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       ctx->ItemClick("**/sharing/link/###command");
       ctx->Yield(4);
-      IM_CHECK(gui::g_state.pick_link_source.has_value());
+      IM_CHECK(gui::g_state.LinkSource().has_value());
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->Yield(3);
-      IM_CHECK(!gui::g_state.pick_link_source.has_value());
+      IM_CHECK(!gui::g_state.LinkSource().has_value());
     };
   }
 

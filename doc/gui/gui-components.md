@@ -89,6 +89,29 @@ Edit Entry consumes the floating/flex shell, top-right layout choices and shared
 
 **2.16 Shared test fixtures.** Header-only `test/support/gui/scene_builder.hpp` builds local `GuiState` values without ImGui/engine allocation. `presenter_harness.hpp` supplies `FakeEngineSession` and `DriveMilliseconds`: explicit integer-time observations are delivered without filtering stale epochs, sleeping or reproducing production lifecycle policy; the test pumps its actual presenter/reconciler. Both headers can be used by headless `gui_unit_test` and `gui_test`. `gui_test_harness.hpp` supplies a unique RAII `TempDir`, isolated `ScopedFrameContext` and balanced `ScopedTestModal`. Isolated contexts must not be created inside a live GuiFunc. Lightweight component contracts live in `test/gui/functional/test_components.cpp`; no test in this kit creates `LUMICE_Server`.
 
+**2.17 Pick ownership and Escape.** `presenter/armed_mode.hpp` owns the framework-free
+`ArmedMode` variant in the session: Link, background-color, angular-distance and Analyze-point
+intent share one slot. Arming replaces the previous intent; `LinkSource()` derives its typed
+entry identity from that slot. The button-keyed post-pick guard belongs to the press and survives
+disarming or replacing an intent until that button is released. Document reset clears both.
+
+`RenderAppFrame` is the single Escape arbitration entry: active text undo (including a pending
+text-focus handoff), then the top modal's Cancel, then armed-mode disarm. The component shell
+observes framework ownership before view submission and remembers a child popup's prior-frame
+claim because ImGui may already remove it during `NewFrame`. Dialog hosts act on the returned
+outcome, including clearing deferred save/destructive actions. Escape never closes Edit Entry,
+Colors, Summary, Log, Path Inspector or Spectrum. Ordinary transient menus still own their
+framework cancellation; they cannot pass that same edge into an underlying modal or pick.
+
+The remaining Render hosts are strict component consumers. The original scalar/Miller-index
+widget implementations live in `components/scalar_controls.cpp`; `form_layout` supplies balanced
+presentation scopes rather than another widget or document state store. `RecordGrid` owns dense
+property-table pairing and declarative columns, while borrowed `RecordCursor` values let domain
+row helpers compose a continuation. Transient menu/choice shells own pairing and detached-window
+TopMost handling. `text_navigation` owns only keyboard focus crossings and parked characters;
+row insertion, validation and crystal/filter edits remain in the host/presenter. Render picture
+and mesh-preview presses use the shared canvas router, with separate host-owned captures.
+
 ## 3. Bare-call checker specification
 
 **3.1 Input and unit of adoption.** Use the index postimage for `--staged` (vs HEAD), commit B for `--range A..B` (CI supplies the merge base as A). Follow `scripts/check_new_refs.py` for zero-context added **destination** lines, `-M`, no copy detection; follow `scripts/check_new_gui_tests.py` for inspecting surrounding source, not just patch text. Inspect `src/gui/**/*.{h,hpp,inl,c,cc,cpp,m,mm}` including files directly under `src/gui`. Skip deletions. A detected rename inside the same policy zone checks edited lines only; a copy or new file checks the entire destination. Any change of zone (including a registry edit with no source diff) checks the entire destination against its new policy. A legacy-to-legacy rename may transfer its registry entry in the same diff. Never use unstaged working bytes to judge the index. Unreadable blob, malformed range or unbalanced matched call = checker error, not green.
