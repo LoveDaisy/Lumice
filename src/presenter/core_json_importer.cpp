@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -292,7 +293,7 @@ static void WarnUnsupportedByDesign(const std::string& field, const std::string&
   AppendDocumentLoadNotice(msg);
 }
 
-bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
+bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) try {
   json root;
   try {
     root = json::parse(json_str);
@@ -300,7 +301,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
     return false;
   }
 
-  state = SceneDocument{};
+  SceneDocument state;
 
   // Parse crystals and filters into temporary ID-indexed maps for scatter entry lookup
   std::map<int, CrystalConfig> crystal_map;
@@ -942,7 +943,11 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
   }
 
   state.EnsureEntityIds();
+  out_state = std::move(state);
   return true;
+} catch (const std::exception& error) {
+  GUI_LOG_ERROR("[FileIO] DeserializeFromJson rejected malformed document data: {}", error.what());
+  return false;
 }
 
 

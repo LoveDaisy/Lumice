@@ -51,6 +51,18 @@ TEST(CoreJsonImporter, DiagnosticsStayOnTheFrontendLoggerChannel) {
   EXPECT_NE(output.str().find("states no"), std::string::npos);
   TakeDocumentLoadNotices();
 }
+TEST(CoreJsonImporter, MalformedTypedValuesReturnFailureInsteadOfEscapingTheBoundary) {
+  SceneDocument state;
+  state.sun.altitude = 73;
+  const auto before = SerializeGuiStateJson(state);
+  EXPECT_FALSE(DeserializeFromJson(R"({"scene":5})", state));
+  EXPECT_EQ(SerializeGuiStateJson(state), before);
+  EXPECT_FALSE(DeserializeFromJson(R"({"crystal":[{"id":2,"type":"prism","shape":{"height":{"mean":[]}}}]})", state));
+  EXPECT_EQ(SerializeGuiStateJson(state), before);
+  EXPECT_FALSE(DeserializeGuiStateJson(R"({"renderer":{"fov":[]}})", state));
+  EXPECT_EQ(SerializeGuiStateJson(state), before);
+  TakeDocumentLoadNotices();
+}
 TEST(CoreJsonImporter, NonContiguousIdsBecomeSharedStablePoolReferences) {
   SceneDocument state;
   ASSERT_TRUE(DeserializeFromJson(ImportedScene().dump(), state));

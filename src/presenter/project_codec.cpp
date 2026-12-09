@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -1242,7 +1243,7 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
 
 // ========== Full SceneDocument JSON Deserialization ==========
 
-bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& state) {
+bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_state) try {
   json root;
   try {
     root = json::parse(json_str);
@@ -1250,7 +1251,7 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& state) 
     return false;
   }
 
-  state = SceneDocument{};
+  SceneDocument state;
   ResetRaypathCommaMigrationCount();
 
   // Layers — on-disk format is v2 inline (each entry embeds its crystal/filter
@@ -1548,7 +1549,11 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& state) 
   }
 
   state.EnsureEntityIds();
+  out_state = std::move(state);
   return true;
+} catch (const std::exception& error) {
+  GUI_LOG_ERROR("[FileIO] DeserializeGuiStateJson rejected malformed document data: {}", error.what());
+  return false;
 }
 
 
@@ -1981,7 +1986,7 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
   return out.good();
 }
 
-bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTexture& tex) {
+bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTexture& tex) try {
   tex = LmcTexture{};
 
   std::ifstream in(path, std::ios::binary);
@@ -2112,6 +2117,9 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
   // before this line, so a false return means `state` was never touched.
   state = std::move(new_state);
   return true;
+} catch (const std::exception& error) {
+  GUI_LOG_ERROR("[FileIO] LoadLmcFile rejected malformed document data: {}", error.what());
+  return false;
 }
 
 

@@ -33,6 +33,7 @@ struct ProjectTextureView {
   XyzTextureMeta meta;
 };
 std::string SerializeGuiStateJson(const SceneDocument& state);
+// Failed syntax or typed-schema reads leave the previous document untouched.
 bool DeserializeGuiStateJson(const std::string& json, SceneDocument& state);
 // Writes the current v6 container; the reader accepts versions 1 through 7.
 // Pixel pointers are borrowed only for this call, never uploaded or retained.

@@ -192,6 +192,9 @@ TEST(ProjectCodec, CorruptionLeavesPreviousDocumentUntouched) {
   expect_refused(Container(6, 1, HistoricalJson(6), { 1, 2, 3 }));
   expect_refused(Container(6, 11, HistoricalJson(6), std::vector<unsigned char>(32, 0)));
   expect_refused(Container(6, 0, "not json", {}));
+  // Valid JSON with the wrong schema must also fail atomically, not throw through the GUI.
+  expect_refused(Container(6, 0, R"({"layers":[5]})", {}));
+  expect_refused(Container(6, 0, R"({"renderer":{"fov":[]}})", {}));
   bad = good;
   const uint64_t impossible_size = std::numeric_limits<uint64_t>::max();
   std::memcpy(bad.data() + 20, &impossible_size, sizeof(impossible_size));
