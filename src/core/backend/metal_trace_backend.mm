@@ -520,6 +520,7 @@ struct MetalDeviceCache {
   id<MTLDevice>               device = nil;
   id<MTLCommandQueue>         queue = nil;
   id<MTLComputePipelineState> pso = nil;               // trace_layer_kernel
+  id<MTLComputePipelineState> divergent_pso = nil;     // trace_layer_kernel, lamp specialization
   id<MTLComputePipelineState> gen_root_pso = nil;      // gen_root_kernel
   id<MTLComputePipelineState> transit_root_pso = nil;  // transit_root_kernel
   id<MTLComputePipelineState> shuffle_pso = nil;       // shuffle_cont_kernel
@@ -565,8 +566,16 @@ MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
                name,
                names_cstr ? names_cstr : "");
   };
-  auto BuildPso = [&](const char* name) -> id<MTLComputePipelineState> {
-    id<MTLFunction> fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name]];
+  auto BuildPso = [&](const char* name, int divergent = -1) -> id<MTLComputePipelineState> {
+    id<MTLFunction> fn;
+    if (divergent >= 0) {
+      MTLFunctionConstantValues* values = [[MTLFunctionConstantValues alloc] init];
+      const bool enabled = divergent != 0;
+      [values setConstantValue:&enabled type:MTLDataTypeBool atIndex:0];
+      fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name] constantValues:values error:&err];
+    } else {
+      fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name]];
+    }
     if (fn == nil) {
       LogMissingFunction(name);
       throw BackendUnavailableError("MetalTraceBackend: kernel entry point missing");
@@ -584,7 +593,8 @@ MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
     }
     return pso;
   };
-  c.pso              = BuildPso("trace_layer_kernel");
+  c.pso              = BuildPso("trace_layer_kernel", 0);
+  c.divergent_pso    = BuildPso("trace_layer_kernel", 1);
   c.gen_root_pso     = BuildPso("gen_root_kernel");
   c.transit_root_pso = BuildPso("transit_root_kernel");
   c.shuffle_pso      = BuildPso("shuffle_cont_kernel");
@@ -1351,7 +1361,10 @@ void MetalTraceBackend::Impl::EnsureDevice() {
 }
 
 void MetalTraceBackend::Impl::EnsurePso() {
+  const MetalDeviceCache& c = GetOrBuildMetalDeviceCache(logger_);
+  const auto selected = spec.scene->light_source_.lamp_ ? c.divergent_pso : c.pso;
   if (pso != nil) {
+    pso = selected;
     return;
   }
   // task-metal-gui-commit-backpressure O2: PSOs come from the process cache
@@ -1360,8 +1373,7 @@ void MetalTraceBackend::Impl::EnsurePso() {
   // newComputePipelineStateWithFunction) so failure modes / log text / exception
   // type are unchanged; only the "when" is different (first BeginSession in the
   // process, not every BeginSession).
-  const MetalDeviceCache& c = GetOrBuildMetalDeviceCache(logger_);
-  pso               = c.pso;
+  pso               = selected;
   gen_root_pso_     = c.gen_root_pso;
   transit_root_pso_ = c.transit_root_pso;
   shuffle_pso_      = c.shuffle_pso;

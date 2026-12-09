@@ -734,6 +734,8 @@ inline void AccumRendererPlanes(constant KernelParams& prm,
   }
 }
 
+constant bool kDivergent [[function_constant(0)]];
+
 kernel void trace_layer_kernel(
     device const float*    root_d   [[buffer(0)]],
     device const float*    root_p   [[buffer(1)]],
@@ -1254,7 +1256,7 @@ kernel void trace_layer_kernel(
             // overlap) is atomically added; landed_weight only bumps on
             // bump_landed (primary, not overlap — parity with Pass 2).
             // Exposure anchor — same call, same reason, as the mid-exit tail above.
-            if (prm.divergent.enabled != 0u) {
+            if (kDivergent) {
               const lumice::divergent::Event event = { incident, { cdx, cdy, cdz }, cw };
               const auto samples = lumice::divergent::SampleEvent(prm.divergent, event, placement_stream,
                   rec_sink, rec_sink + prm.divergent.proposal.lat_lut_n,
@@ -1298,7 +1300,7 @@ kernel void trace_layer_kernel(
   for (uint k = 0u; k < rec_len; k++) {
     rec_csum += float(path[k]);
   }
-  if (prm.divergent.enabled == 0u) { rec_sink[tid] = rec_csum; }
+  if (!kDivergent) { rec_sink[tid] = rec_csum; }
 
   // Every valid lane reaches the epilogue, including zero-exit rays and the
   // active lanes of a partial SIMD-group: the hit loop only breaks, never
