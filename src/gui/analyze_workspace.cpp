@@ -326,6 +326,9 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
   const float region_width = full_region ? region_full : ToolbarGroupButtonWidth({ "Sky", "Point" });
   if (const auto action = components::DrawCommands("discovery_region", { regions, 2 }, { true, region_width })) {
     list.SetRegion(*action == "point" ? presenter::AnalysisRegion::kPoint : presenter::AnalysisRegion::kWholeSky);
+    if (*action == "whole" && state.armed_mode.Is<AnalyzePointPick>()) {
+      state.armed_mode.Disarm();
+    }
   }
   ImGui::SameLine();
   components::DrawPopupMenu(
@@ -352,7 +355,7 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
 
 void DrawCrystalList(GuiState& state) {
   g_thumbnail_cache.ProcessUpdateQueue(state, kMaxThumbnailUpdatesPerFrame);
-  const auto pick_source_at_entry = state.pick_link_source;
+  const auto pick_source_at_entry = state.LinkSource();
   state.EnsureEntityIds();
   size_t card_count = 0;
   for (const auto& layer : state.layers) {
@@ -378,8 +381,8 @@ void DrawCrystalList(GuiState& state) {
       cards.push_back(model.Record());
     }
     components::CardListSpec spec;
-    spec.select_on_press = state.pick_link_source.has_value();
-    if (state.pick_link_source) {
+    spec.select_on_press = state.LinkSource().has_value();
+    if (state.LinkSource()) {
       for (auto& card : cards) {
         const auto position = state.Locate(EntryId{ card.id });
         card.selectable =
@@ -398,7 +401,7 @@ void DrawCrystalList(GuiState& state) {
     ImGui::PopID();
     if (edit.selected) {
       const auto p = state.Locate(EntryId{ *edit.selected });
-      if (state.pick_link_source) {
+      if (state.LinkSource()) {
         CompletePickLinkAtRow(state, p.layer_idx, p.entry_idx);
       } else {
         RequestEntryCardEdit(p.layer_idx, p.entry_idx);
@@ -777,11 +780,24 @@ void DrawMainPicture(GLFWwindow* window) {
   if (g_path_active) {
     UploadPathRaster();
   }
+  auto& mode = g_state.armed_mode;
+  // ROI is a persistent selection; the slot owns only an admitted Point press. Losing
+  // that ownership (Escape or replacement) cancels the press until release, not the ROI.
+  const bool point_press = g_picture_press.action == "marker" || g_picture_press.action == "direct";
+  if (point_press && (!point || !mode.Is<AnalyzePointPick>())) {
+    g_picture_press.suppressed = true;
+    g_picture_press.action.clear();
+  }
   const auto input = components::RoutePictureInput(
-      rect, marker, point, PictureCameraGesturesLocked(g_state), g_state.angular_dist_picker.armed && !g_bg_pick.active,
+      rect, marker, point, PictureCameraGesturesLocked(g_state), mode.Is<AngularDistPick>(),
       !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active);
   g_main_picture_hovered = input.hovered;
   const auto& event = input.event;
+  if ((event.action == "direct" || event.action == "marker") && event.phase == components::CanvasPhase::kPress) {
+    mode.Arm(AnalyzePointPick{});
+  } else if (mode.Is<AnalyzePointPick>() && g_picture_press.action.empty()) {
+    mode.Disarm();
+  }
   if ((event.action == "direct" && event.phase == components::CanvasPhase::kPress) ||
       (event.action == "marker" && event.phase == components::CanvasPhase::kHeld)) {
     pick_cone(event.position);
@@ -794,7 +810,9 @@ void DrawMainPicture(GLFWwindow* window) {
   }
   if (input.angular_pick_hover) {
     ApplyAngularDistPickGesture(g_state, g_panorama_vp.params, ImVec2(input.cursor.x - min.x, input.cursor.y - min.y),
-                                gl.dpi_scale_x, gl.dpi_scale_y, gl.vp_w, gl.vp_h);
+                                gl.dpi_scale_x, gl.dpi_scale_y, gl.vp_w, gl.vp_h,
+                                event.action == "explicit" && event.phase == components::CanvasPhase::kPress,
+                                event.action == "explicit_cancel" && event.phase == components::CanvasPhase::kPress);
   }
   if (g_path_active) {
     views::InspectorEdits edits;
@@ -1045,7 +1063,6 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
 void RenderAnalyzeWorkspace(GLFWwindow* window, float width, float height) {
   SyncPathPreview(g_state);
   g_inspector.Poll();
-  CancelPickLinkOnEscape(g_state);
   // Store only the user's preferred design width; the shell owns all collapse geometry.
   static float list_width = 330;
   auto shell = components::ComputeWorkspaceShell(width, height, kRightPanelWidth, list_width,

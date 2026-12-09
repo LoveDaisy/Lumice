@@ -80,8 +80,7 @@ void DrawFixture(ImGuiTestContext*) {
   if (g_probe.picker_latch_on_release && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
     // Submit a completed Render pick's release latch immediately before the real
     // toolbar processes the workspace-switch release. It must not outlive its host.
-    gui::g_state.angular_dist_picker.swallow_drag_until_release = true;
-    gui::g_state.angular_dist_picker.swallow_button = ImGuiMouseButton_Left;
+    gui::g_state.armed_mode.FinishPress(ImGuiMouseButton_Left);
     g_probe.picker_latch_on_release = false;
   }
   if (g_probe.upload_picture) {
@@ -2045,11 +2044,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       gui::ArmAngularDistPicker(gui::g_state, gui::AngularDistFamily::kSun);
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.angular_dist_picker.armed);
+      IM_CHECK(gui::g_state.armed_mode.Is<gui::AngularDistPick>());
       ctx->ItemClick("Analyze");
       ctx->Yield(2);
-      IM_CHECK(!gui::g_state.angular_dist_picker.armed);
-      IM_CHECK(!gui::g_state.angular_dist_picker.swallow_drag_until_release);
+      IM_CHECK(!gui::g_state.armed_mode.Is<gui::AngularDistPick>());
+      IM_CHECK(!gui::g_state.armed_mode.Swallowing());
       ctx->SetRef(kList);
       ctx->ItemClick(kPoint);
       IM_CHECK(Enabled(ctx, kRun));
@@ -2078,8 +2077,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick("Analyze");
       ctx->Yield(2);
       IM_CHECK(!g_probe.picker_latch_on_release);
-      IM_CHECK(!gui::g_state.angular_dist_picker.armed);
-      IM_CHECK(!gui::g_state.angular_dist_picker.swallow_drag_until_release);
+      IM_CHECK(!gui::g_state.armed_mode.Is<gui::AngularDistPick>());
+      IM_CHECK(!gui::g_state.armed_mode.Swallowing());
       gui::g_state.analysis.list.SetConeCenter({}, false);
       ctx->SetRef("//##AnalyzePanorama");
       ctx->MouseMoveToPos(ctx->ItemInfo("mc_picture").RectFull.GetCenter());
@@ -2139,11 +2138,32 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(ImGui::GetMouseCursor(), ImGuiMouseCursor_Hand);
       ctx->MouseDown(0);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.armed_mode.Is<gui::AnalyzePointPick>());
       ctx->MouseMoveToPos(ImVec2(center.x + 35, center.y + 12));
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center != selected);
       IM_CHECK_EQ(gui::g_state.renderer.azimuth, azimuth);
+      const auto before_escape = gui::g_state.analysis.list.Parameters().cone_center;
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.armed_mode.Active());
+      IM_CHECK(gui::g_state.analysis.list.Parameters().region == pres::AnalysisRegion::kPoint);
+      ctx->MouseMoveToPos(ImVec2(center.x + 55, center.y + 20));
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == before_escape);
+      IM_CHECK_EQ(gui::g_state.renderer.azimuth, azimuth);
       ctx->MouseUp(0);
+      // Cancelling the press does not disable Point: another marker drag needs no reselect.
+      ctx->MouseMoveToPos(ImVec2(center.x + 35, center.y + 12));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(center.x + 45, center.y + 12));
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center != before_escape);
+      IM_CHECK_EQ(gui::g_state.renderer.azimuth, azimuth);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.armed_mode.Active());
       const auto moved = gui::g_state.analysis.list.Parameters().cone_center;
       // Off-marker left drag belongs to the camera, never to a cone placement.
       ctx->MouseMoveToPos(ImVec2(center.x - 65, center.y));
@@ -2166,7 +2186,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       ctx->ItemClick("**/" ICON_FA_CROSSHAIRS "##pick_circle");
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.angular_dist_picker.armed);
+      IM_CHECK(gui::g_state.armed_mode.Is<gui::AngularDistPick>());
       ctx->SetRef("//##AnalyzePanorama");
       ctx->MouseMoveToPos(ImVec2(center.x + 20, center.y - 15));
       ctx->Yield(2);
@@ -2175,8 +2195,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->KeyDown(ImGuiMod_Alt);
       ctx->MouseDown(0);
       ctx->Yield(2);
-      IM_CHECK(!gui::g_state.angular_dist_picker.armed);
-      IM_CHECK(gui::g_state.angular_dist_picker.swallow_drag_until_release);
+      IM_CHECK(!gui::g_state.armed_mode.Is<gui::AngularDistPick>());
+      IM_CHECK(gui::g_state.armed_mode.Swallowing());
       ctx->MouseMoveToPos(center);
       ctx->MouseWheel(ImVec2(0, 1));
       ctx->Yield(2);
@@ -2186,15 +2206,18 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->MouseUp(0);
       ctx->KeyUp(ImGuiMod_Alt);
       ctx->Yield(2);
-      IM_CHECK(!gui::g_state.angular_dist_picker.swallow_drag_until_release);
+      IM_CHECK(!gui::g_state.armed_mode.Swallowing());
       // A background pick lock suppresses the same camera routes.
       ctx->MouseDown(0);
-      gui::g_bg_pick.swallow_drag_until_release = true;
+      gui::g_state.armed_mode.FinishPress(ImGuiMouseButton_Left);
       ctx->MouseMoveToPos(ImVec2(center.x - 25, center.y));
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.renderer.azimuth, before_pick_azimuth);
       ctx->MouseUp(0);
       ctx->Yield(2);
+      // The persistent Point ROI resumes after the competing pick and its release guard.
+      IM_CHECK(gui::g_state.analysis.list.Parameters().region == pres::AnalysisRegion::kPoint);
+      IM_CHECK(!gui::g_state.armed_mode.Active());
       // Full-sky retains direct placement/marker drag while camera and wheel are inert.
       gui::g_state.renderer.lens_type = gui::kLensTypeRectangular;
       ctx->Yield(2);

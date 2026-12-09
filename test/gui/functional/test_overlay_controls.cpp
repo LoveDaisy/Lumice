@@ -595,7 +595,7 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         ctx->ItemClick("**/###view_dist_fold");
       }
       ctx->Yield(3);
-      ctx->ItemInputValue("**/##custom_angle", 15.0f);
+      ctx->ItemInputValue("**/custom_angle/###scalar_input", 15.0f);
       ctx->ItemClick("**/+##add_circle");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.view_dist_angles.size(), view_before.size() + 1);

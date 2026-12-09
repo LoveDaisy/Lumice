@@ -52,7 +52,7 @@ none stores a cursor, pane ratio, factor state or query.
 
 **2.11 Workspace shell.** `components/workspace_shell` owns the shared three-column collapse geometry and foreground restore strips for Render and Analyze. Hosts supply their expanded design widths and existing session collapse flags; the component retains neither. Render keeps its 400/300 widths and picture layout. Analyze adds an expanded-only right divider and a zero-padding picture host with a single inset toolbar row. Toolbar commands may use the existing icon tier when text would not fit; an available command's optional `notice` is transient hover feedback, not conceptual help. Scene freshness, capture lifetime and MC/path selection stay in the Analyze host, not the shell.
 
-**2.12 Render field kit.** `FieldLayout` uses the existing `LabelPlacement` owner from `panels.hpp`: trailing is the Render default, leading is for redesigned windows, and table cells may omit the label. `BindField` now accepts each primitive registry kind; `DrawScalar`, `DrawIntField`, `DrawBoolField`, `DrawChoiceField` and `DrawColorField` check that kind and use the edited input's applicability, disabled reason and inactive note. They borrow a value and return an optional edit; redraw and display clamping never publish. The choice host supplies its existing value/name domain (`Rows<Choice>`), including any serialization mapping. It must pass an effective display value where stored and effective differ. Color edits borrow RGB triples. Continuous edits are returned in the same frame; staging, commit-on-release and effects belong to the host.
+**2.12 Render field kit.** `FieldLayout` uses the existing `LabelPlacement` owner from `components/scalar_controls.hpp`: trailing is the Render default, leading is for redesigned windows, and table cells may omit the label. `BindField` now accepts each primitive registry kind; `DrawScalar`, `DrawIntField`, `DrawBoolField`, `DrawChoiceField` and `DrawColorField` check that kind and use the edited input's applicability, disabled reason and inactive note. They borrow a value and return an optional edit; redraw and display clamping never publish. The choice host supplies its existing value/name domain (`Rows<Choice>`), including any serialization mapping. It must pass an effective display value where stored and effective differ. Color edits borrow RGB triples. Continuous edits are returned in the same frame; staging, commit-on-release and effects belong to the host.
 
 `DrawDomainScalar(id, ScalarSpec, value)` is for indexed collection fields with no static document key (axis, shape, proportion and layer probability). The domain owner supplies bounds, format, scale and applicability, rather than inventing indexed keys in the registry. It reuses `SliderWithInput`, including both label placements, and suppresses display-only clamps. `DrawValidatedText` borrows a null-terminated host buffer and a current validation error. Invalid input receives semantic error fill plus a persistent hint; Enter submits only valid text via `TextEdit::submitted`, while `entered` separately reports the raw Enter event even for invalid drafts so hosts can navigate without accepting them; Esc restores ImGui's activation text and returns cancel, and Tab returns navigation without stealing framework focus traversal. A trailing-action slot reserves design width on the same input row. The component neither validates a domain nor stores another text copy.
 
@@ -88,6 +88,32 @@ or spectrum shadow list exists.
 Edit Entry consumes the floating/flex shell, top-right layout choices and shared Choice groups for tabs, axis labels and distributions. Compact has sharing/layout then participation/Weight rows; Expanded combines these in one header. The title-bar close is the sole close control; no bottom action row is reserved. All six axis labels sit beside `Label:` and wrap only when the live width requires it; the five distribution choices retain natural widths. The flex shell measures real fixed chrome after the first-frame budget and manual height ownership fills the retained window. Domain/preset/draft/equivalent-path policy remains in framework-free presenters; views retain only layout, focus, orbit and chip expansion.
 
 **2.16 Shared test fixtures.** Header-only `test/support/gui/scene_builder.hpp` builds local `GuiState` values without ImGui/engine allocation. `presenter_harness.hpp` supplies `FakeEngineSession` and `DriveMilliseconds`: explicit integer-time observations are delivered without filtering stale epochs, sleeping or reproducing production lifecycle policy; the test pumps its actual presenter/reconciler. Both headers can be used by headless `gui_unit_test` and `gui_test`. `gui_test_harness.hpp` supplies a unique RAII `TempDir`, isolated `ScopedFrameContext` and balanced `ScopedTestModal`. Isolated contexts must not be created inside a live GuiFunc. Lightweight component contracts live in `test/gui/functional/test_components.cpp`; no test in this kit creates `LUMICE_Server`.
+
+**2.17 Pick ownership and Escape.** `presenter/armed_mode.hpp` owns the framework-free
+`ArmedMode` variant in the session: Link, background-color, angular-distance and Analyze-point
+intent share one slot. The persistent Analyze ROI is independent: Point-region gestures are
+available whenever no competing pick/release guard owns input; an admitted Point press acquires
+`AnalyzePointPick` until release or cancellation. Escape cancels that press without changing or
+disabling the selected ROI, and no frame-entry re-arm is needed. Arming replaces the previous intent; `LinkSource()` derives its typed
+entry identity from that slot. The button-keyed post-pick guard belongs to the press and survives
+disarming or replacing an intent until that button is released. Document reset clears both.
+
+`RenderAppFrame` is the single Escape arbitration entry: active text undo (including a pending
+text-focus handoff), then the top modal's Cancel, then armed-mode disarm. The component shell
+observes framework ownership before view submission and remembers a child popup's prior-frame
+claim because ImGui may already remove it during `NewFrame`. Dialog hosts act on the returned
+outcome, including clearing deferred save/destructive actions. Escape never closes Edit Entry,
+Colors, Summary, Log, Path Inspector or Spectrum. Ordinary transient menus still own their
+framework cancellation; they cannot pass that same edge into an underlying modal or pick.
+
+The remaining Render hosts are strict component consumers. The original scalar/Miller-index
+widget implementations live in `components/scalar_controls.{hpp,cpp}`; `form_layout` supplies balanced
+presentation scopes rather than another widget or document state store. `RecordGrid` owns dense
+property-table pairing and declarative columns, while borrowed `RecordCursor` values let domain
+row helpers compose a continuation. Transient menu/choice shells own pairing and detached-window
+TopMost handling. `text_navigation` owns only keyboard focus crossings and parked characters;
+row insertion, validation and crystal/filter edits remain in the host/presenter. Render picture
+and mesh-preview presses use the shared canvas router, with separate host-owned captures.
 
 ## 3. Bare-call checker specification
 

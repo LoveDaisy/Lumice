@@ -173,40 +173,8 @@ struct GuiState : SceneDocument, EntryEditorSession, RenderSessionPresenter {
   };
   AnalyzeWorkspaceSession workspace;
 
-  // The Angular Distance section's "pick a radius on the preview" mode (angular_dist_picker.hpp).
-  // While armed, the preview's left click belongs to the pick — camera orbit and zoom, the
-  // background gestures and the analysis window's point pick are all locked out — and the cursor
-  // carries a preview ring about `family`'s centre through its own direction. A click on the sky
-  // adds that ring's radius to the family's list and disarms; Esc or a right click over the
-  // preview disarms with the list untouched.
-  //
-  // Session tier and not serialized: an armed pick is a gesture in flight, not a property of the
-  // document. It lives here rather than in a file-scope global (the eyedropper's g_bg_pick shape)
-  // so that every path that rebuilds GuiState — DoNew and therefore ResetTestState — drops it with
-  // the rest; ResetFrontendState additionally disarms it by name for the reasons that keep the
-  // struct (Open, Revert).
-  //
-  // Mutually exclusive with the eyedropper (g_bg_pick). The Analyze host also preserves
-  // any main-picture press already owned when this picker is armed.
-  struct AngularDistPicker {
-    bool armed = false;
-    AngularDistFamily family = AngularDistFamily::kSun;
-    // The eyedropper's latch (BgColorPickState::swallow_drag_until_release) for the same reason:
-    // the click that adds the ring fires on the mouse-DOWN frame, and the rest of that press must
-    // not reach the camera-orbit branch as a drag once the mode is off. Cleared on release.
-    bool swallow_drag_until_release = false;
-    // WHICH button's press the latch is holding off — the left click that confirms a pick, or the
-    // right click that cancels the armed mode (a plain int, not ImGui's type: this header is also
-    // compiled by unit TUs with no imgui include path; the values are the ImGuiMouseButton_Left /
-    // _Right constants, pinned by static_assert where imgui.h is present, in app_panels.cpp). The
-    // latch ends when THAT button comes up: the release that ends the press that set it, wherever
-    // the release happens. Keying the clear to the owning button is what keeps the two spellings
-    // independent — a right-click cancel followed by a left release (or the reverse order of
-    // buttons) must not clear the other press's latch early, and the left-confirm latch must keep
-    // clearing on left release exactly as it always did.
-    int swallow_button = 0;
-  };
-  AngularDistPicker angular_dist_picker;
+  // Pick ownership and its press-release guard live in EntryEditorSession::armed_mode.
+
 
   // The scene an analysis result DESCRIBES, as DoAnalyze saw it — the identity the panel's
   // freshness line compares against the live document each frame. Exactly the fields that

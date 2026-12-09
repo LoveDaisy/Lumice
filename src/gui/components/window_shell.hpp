@@ -7,6 +7,7 @@
 #include <string>
 
 #include "gui/secondary_window_sizing.hpp"
+#include "presenter/armed_mode.hpp"
 
 namespace lumice::gui::components {
 
@@ -41,6 +42,46 @@ void DrawFlexPane(const char* id, FlexPaneState& state, float preferred_height, 
 // Reset retained framework geometry at a host/test lifetime boundary. Sizes are design units.
 void ResetWindowLayout(const char* name, ImVec2 default_size);
 
+// Balanced transient menus. Unlike confirmation dialogs these are ordinary popup navigation;
+// the component owns pairing and the detached-window TopMost rule.
+class MenuPopup {
+ public:
+  explicit MenuPopup(const char* id);
+  ~MenuPopup();
+  explicit operator bool() const { return open_; }
+  MenuPopup(const MenuPopup&) = delete;
+  MenuPopup& operator=(const MenuPopup&) = delete;
+
+ private:
+  bool open_;
+};
+class ChoicePopup {
+ public:
+  ChoicePopup(const char* label, const char* preview, ImGuiComboFlags flags = 0);
+  ~ChoicePopup();
+  explicit operator bool() const { return open_; }
+  ChoicePopup(const ChoicePopup&) = delete;
+  ChoicePopup& operator=(const ChoicePopup&) = delete;
+
+ private:
+  bool open_;
+};
+void RequestMenu(const char* id);
+void DismissMenu();
+void BoundNextMenu(ImVec2 min_size, ImVec2 max_size);
+void SetFloatingToolTopMost();
+
+// Called exactly once at the app frame entry, before any view submits input or dialogs.
+struct EscapeInput {
+  bool pressed = false;
+  bool text_claim = false;
+  bool modal_claim = false;
+};
+EscapeInput ReadFrameEscape();
+void SetFrameEscapeLayer(EscapeLayer layer);
+bool TextEscapeRequested();
+void RememberPopupEscapeOwner();
+
 enum class ModalKind { kConfirmation, kNotice, kCustom };
 enum class ModalOutcome { kAccepted, kCancelled };
 struct ModalDialog {
@@ -57,6 +98,7 @@ struct ModalResult {
 class ModalDialogQueue {
  public:
   void Push(ModalDialog dialog);
+  void UpdateMessage(uint64_t id, std::string message);
   const ModalDialog* Front() const { return pending_.empty() ? nullptr : &pending_.front(); }
   size_t Size() const { return pending_.size(); }
   void Clear() { pending_.clear(); }
@@ -65,8 +107,7 @@ class ModalDialogQueue {
   friend std::optional<ModalResult> DrawModalDialog(
       const char*, ModalDialogQueue&, const std::function<std::optional<ModalOutcome>(const ModalDialog&)>&);
   std::deque<ModalDialog> pending_;
-  ImGuiID active_popup_id_ = 0;    // presentation only; lets Clear close exactly this host's popup
-  int escape_claimed_frame_ = -1;  // presentation only; survives NewFrame's popup/editor cancellation
+  ImGuiID active_popup_id_ = 0;  // presentation only; lets Clear close exactly this host's popup
 };
 // Custom body is borrowed for this frame only. Every kind routes Esc and the title close to cancel;
 // no scene mutations, callbacks, buffers or model pointers are queued.

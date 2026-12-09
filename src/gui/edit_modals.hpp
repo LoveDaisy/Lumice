@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "gui/components/scalar_controls.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/spectrum_window.hpp"
 #include "include/lumice_editor.h"
@@ -167,31 +168,7 @@ std::string FormatCrystalPreviewSummary(const CrystalConfig& crystal, const Axis
 std::string FormatCrystalPreviewSummaryBody(const CrystalConfig& crystal, const AxisDist axis[3]);
 
 
-// What the wedge dropdown's custom-input row should say about one Miller-index triple, in the form
-// the popup renders it: an angle to show, a message to show beside it, and whether Apply is live.
-//
-// It holds no rule of its own. Every field below is decided by
-// LUMICE_ConvertMillerIndexToWedgeAngle and then looked up on the (state, invalid_index) pair it
-// returns -- see the mapping table in edit_modals.cpp. Nothing here re-reads h/k/l to form a second
-// opinion about whether they are legal, which is the whole point: config, server and GUI each kept
-// a transcription of the bare formula once, and the copies then disagreed with core about what
-// h == 0 means.
-// The three Miller-index boxes plus their live feedback line, with no confirm button of its own.
-//
-// Split out of the dropdown's custom-input row so the Settings panel's "add a preset" row is the
-// SAME control rather than a second one that looks like it: what a triple means, which grade its
-// message carries and when it may be committed are decided here once, and the caller only decides
-// what its own button does with the verdict (write an angle into a crystal, or append a saved
-// preset).
-//
-// `storage_prefix` keys the boxes' contents in ImGui's per-window storage. Every concurrently live
-// caller must pass a distinct one — Upper A and Lower A already do, because SliderWithPresetEdit
-// runs twice per frame and a shared key would make what the user typed under one reappear under the
-// other.
-//
-// `out_h` / `out_k` / `out_l` receive what is in the boxes right now (never null); the return value
-// is that triple's verdict.
-CustomWedgeInputFeedback RenderMillerIndexInputRow(const char* storage_prefix, int* out_h, int* out_k, int* out_l);
+using components::RenderMillerIndexInputRow;
 
 }  // namespace lumice::gui
 

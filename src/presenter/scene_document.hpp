@@ -17,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+#include "presenter/armed_mode.hpp"
 #include "presenter/scene_constants.hpp"
 #include "util/contrast_headroom.hpp"
 
@@ -1397,7 +1398,11 @@ struct SceneDocument {
 
 struct EntryEditorSession {
   std::optional<EntryId> active_entry;
-  std::optional<EntryId> pick_link_source;
+  ArmedMode armed_mode;
+  std::optional<EntryId> LinkSource() const {
+    const auto* link = armed_mode.Get<LinkPick>();
+    return link ? std::optional<EntryId>{ EntryId{ link->source } } : std::nullopt;
+  }
   std::optional<EntryId> last_created_entry;
   uint64_t created_entry_seq = 0;
 };

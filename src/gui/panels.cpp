@@ -13,6 +13,9 @@
 #include "gui/app.hpp"
 #include "gui/axis_presets.hpp"
 #include "gui/components/card_list.hpp"
+#include "gui/components/form_layout.hpp"
+#include "gui/components/text_navigation.hpp"
+#include "gui/components/window_shell.hpp"
 #include "gui/crystal_card.hpp"
 #include "gui/crystal_preview.hpp"
 #include "gui/destructive_style.hpp"
@@ -49,59 +52,6 @@
 namespace lumice::gui {
 
 namespace {
-// Render a slider with nonlinear scale mapping (sqrt/log/loglinear/linear).
-// Must be called between PushItemWidth/PopItemWidth. Does NOT clamp — caller must clamp after.
-// Note: `fmt` is only used for kLinear mode; nonlinear modes display a blank slider label.
-static bool RenderNonlinearSlider(const char* slider_id, float* value, float min_val, float max_val, const char* fmt,
-                                  SliderScale scale) {
-  bool changed = false;
-  // ImGuiSliderFlags_NoInput disables Ctrl+Click → InputText across all
-  // SliderFloat / SliderInt calls to work around a macOS Screen Recording bug
-  // that pollutes modifier state and traps sliders in text-edit mode. Users
-  // enter values via the paired InputFloat on the right side of SliderWithInput.
-  if (scale == SliderScale::kSqrt && min_val >= 0.0f) {
-    float sqrt_val = std::sqrt(std::max(*value, 0.0f));
-    float sqrt_max = std::sqrt(max_val);
-    if (ImGui::SliderFloat(slider_id, &sqrt_val, 0.0f, sqrt_max, "", ImGuiSliderFlags_NoInput)) {
-      // The *Snapped inverses here are load-bearing, not tidiness: at a slider stop the plain
-      // round trip lands a few ULP short of the bound, which core's absolute-epsilon predicates
-      // read as a different value entirely. See slider_mapping.hpp for the full account.
-      *value = slider_mapping::SqrtNormToValueSnapped(sqrt_val, sqrt_max, max_val);
-      changed = true;
-    }
-  } else if (scale == SliderScale::kLog && min_val > 0.0f) {
-    float norm = slider_mapping::LogValueToNorm(*value, min_val, max_val);
-    if (ImGui::SliderFloat(slider_id, &norm, 0.0f, 1.0f, "", ImGuiSliderFlags_NoInput)) {
-      *value = slider_mapping::LogNormToValueSnapped(norm, min_val, max_val);
-      changed = true;
-    }
-  } else if (scale == SliderScale::kLogLinear && min_val >= 0.0f) {
-    // Any non-negative floor, not just exactly 0: the law's linear segment now runs
-    // [min_val, kLogLinearX0]. Its upper limit (min_val < kLogLinearX0) is not re-checked here
-    // because it is checked where the floors are written -- shape_scalar_domain.hpp static_asserts
-    // it over every kLogLinear row -- and a runtime test here could only fail after the value had
-    // already been drawn.
-    float norm = slider_mapping::LogLinearValueToNorm(*value, min_val, max_val);
-    if (ImGui::SliderFloat(slider_id, &norm, 0.0f, 1.0f, "", ImGuiSliderFlags_NoInput)) {
-      *value = slider_mapping::LogLinearNormToValueSnapped(norm, min_val, max_val);
-      changed = true;
-    }
-  } else {
-    // Linear: no *Snapped counterpart, and none is needed. The three branches above snap because
-    // they round-trip the value through a transform and its inverse, which lands a few ULP short
-    // of the bound at a stop. This branch hands `value` to ImGui untransformed, and ImGui itself
-    // special-cases the extents -- ScaleValueFromRatioT (imgui_widgets.cpp) opens with
-    // `if (t <= 0.0f ...) return v_min; if (t >= 1.0f) return v_max;`, so a stop yields the bound
-    // bit-for-bit. Verified against the vendored copy rather than inferred from the other
-    // branches, because it matters here: the Mean slider runs through this branch, and its value
-    // feeds the same family of absolute-epsilon predicates (IsRollMeanAtMultipleOf30, and the
-    // 90-degree latitude center inside IsFullSphereUniform) that a few ULP would flip exactly as
-    // the Range slider's drift once flipped IsFullSphereUniform.
-    changed |= ImGui::SliderFloat(slider_id, value, min_val, max_val, fmt, ImGuiSliderFlags_NoInput);
-  }
-  return changed;
-}
-
 // ---- Edit request state ----
 EditRequest g_edit_request;
 
@@ -177,441 +127,6 @@ namespace {
 
 }  // namespace
 
-
-// The horizontal gap between a field's controls and its name — the input->label gap under
-// kTrailing, the label->controls gap under kLeading, and the entry card's value-column offset.
-// One named quantity rather than a literal at each site, for two reasons: the placements are then
-// GUARANTEED to reserve the same width (a row switching between them cannot shift its
-// neighbours), and the choice of style constant lands in one place rather than four.
-//
-// That single-owner property, not the numeric value, is what stops a second convention from
-// existing — which is why the value could be settled independently of the layout work that
-// consumes it. It is settled: ItemInnerSpacing.x, because ImGui's own Combo hardcodes its label at
-// `bb.Max.x + ItemInnerSpacing.x` inside BeginCombo where no caller can reach it, so a hand-built
-// row can only share a vertical line with a combo row by following it. Full rationale in
-// panels.hpp.
-float LabelColumnGapX() {
-  return ImGui::GetStyle().ItemInnerSpacing.x;
-}
-
-void PushLabelColumnItemWidth() {
-  ImGui::PushItemWidth(-(UiPx(kLabelColWidth) + LabelColumnGapX()));
-}
-
-// Compute slider width and prepare IDs for the [slider] [input] Label layout.
-// Writes slider_id and input_id buffers, returns the computed slider width.
-// The id string of the input box SliderWithInput / SliderIntWithInput submit for `label`. The one
-// owner of that rule: PrepareSliderLayout builds the widget's id from it, and
-// ReloadSliderInputIfActive (input_text_reload.hpp) asks it which widget to reload.
-static void FormatSliderInputId(const char* label, char* input_id, size_t input_id_size) {
-  snprintf(input_id, input_id_size, "##%s_input", label);
-}
-
-// Under LabelPlacement::kNone the text label is omitted (table-cell mode): the width no longer
-// reserves kLabelColWidth nor its gap, so the [slider][input] pair fills the whole cell
-// (GetContentRegionAvail() == column width inside a BeginTable cell). kLeading and kTrailing return
-// the SAME width — the label column is reserved either way, only the draw order differs.
-static float PrepareSliderLayout(const char* label, char* display_label_out, size_t display_buf_size, char* slider_id,
-                                 size_t slider_id_size, char* input_id, size_t input_id_size, char* label_id,
-                                 size_t label_id_size, LabelPlacement label_placement = LabelPlacement::kTrailing,
-                                 float avail_override = 0.0f, bool* stacked_out = nullptr) {
-  // Strip ImGui ID suffix (e.g. "Azimuth##view" → display "Azimuth")
-  const char* hash_pos = strstr(label, "##");
-  if (hash_pos) {
-    auto len = static_cast<size_t>(hash_pos - label);
-    if (len >= display_buf_size)
-      len = display_buf_size - 1;
-    memcpy(display_label_out, label, len);
-    display_label_out[len] = '\0';
-  } else {
-    snprintf(display_label_out, display_buf_size, "%s", label);
-  }
-
-  snprintf(slider_id, slider_id_size, "##%s_slider", label);
-  FormatSliderInputId(label, input_id, input_id_size);
-  snprintf(label_id, label_id_size, "##%s_label", label);
-
-  float spacing = ImGui::GetStyle().ItemSpacing.x;
-  float label_gap = LabelColumnGapX();
-  float avail_w = avail_override > 0.0f ? avail_override : ImGui::GetContentRegionAvail().x;
-  // With a label (either side): subtract kLabelColWidth + the slider->input spacing + the
-  // control<->label gap. Without one (kNone, table-cell mode): only the slider->input spacing.
-  //
-  // The two gaps are different constants on purpose. The control<->label gap comes from
-  // LabelColumnGapX() (see panels.hpp for why that value and not ItemSpacing.x). It must stay
-  // paired with FinishSliderLayout's SameLine below and with BeginLeadingLabelLayout's cursor
-  // jump: the label's x is (right edge - kLabelColWidth) whatever value the pair takes -- the term
-  // cancels -- but the CONTROL's right edge is this value, so a mismatched pair moves the controls
-  // out of their column while leaving the labels looking correct.
-  const float reserved = label_placement == LabelPlacement::kNone ?
-                             (UiPx(kInputWidth) + spacing) :
-                             (UiPx(kInputWidth) + UiPx(kLabelColWidth) + spacing + label_gap);
-  // The stacked flag: the line cannot hold slider + input (+ label) with a usable track — the
-  // floor below would paper over it while the fixed parts rode past the clip. The caller (see
-  // SliderWithInput) then moves the label and the input to their own lines, one implementation,
-  // ids unchanged; wide layouts never arm it — only widths that previously overflowed do.
-  if (stacked_out != nullptr) {
-    *stacked_out = avail_w - reserved < UiPx(40.0f);
-  }
-  float slider_w = avail_w - reserved;
-  if (slider_w < UiPx(40.0f))
-    slider_w = UiPx(40.0f);
-  return slider_w;
-}
-
-// Submit a MEASUREMENT item: the layout advance, the item rect and the test-engine registration an
-// InvisibleButton of this size would produce, without the button behaviour.
-//
-// Why not simply InvisibleButton. "Invisible" is a statement about drawing, not about the pointer:
-// ButtonBehavior claims HoveredId for the item's whole rect, and ImGui then refuses hover to every
-// later item whose rect overlaps a hovered one (ItemHoverable, imgui.cpp). A probe sitting over a
-// row's text therefore took the pointer from whatever is drawn after that text, silently. On the
-// entry card that is the icon rail, which is submitted after all three text rows: a value wider
-// than its column — the clip rect shortens the picture and nothing else — left the Duplicate button
-// dead under the part the text had run into, with nothing on screen to explain it. The same
-// HoveredId also made the card's own click handler, which asks IsAnyItemHovered() before treating a
-// press as "the card was clicked", read bare text as a widget, so pressing a row's text stopped
-// opening the editor.
-//
-// What the probe is FOR is its rect: text is submitted under id 0, so a test cannot ask where a
-// row's label or value sits, and that position is exactly what the label-column and value-column
-// invariants are about (deriving it from a neighbouring widget plus a spacing constant would
-// compare the layout code against itself). ItemAdd supplies that rect and takes no pointer state
-// at all — it is the one of InvisibleButton's three internals that the test engine reads.
-//
-// The layout is submitted identically (CalcItemSize, then ItemSize, then ItemAdd), because these
-// probes are pixel-neutral by contract: a row must not change height depending on whether it
-// carries one. ImGuiItemFlags_NoNav is what InvisibleButton passes by default, so the probe also
-// takes no Tab stop and no nav focus, and the keyboard traversal order of every panel built from
-// these rows is unchanged.
-static void ItemProbe(const char* probe_id, const ImVec2& size) {
-  if (size.x <= 0.0f || size.y <= 0.0f) {  // nothing to measure (and no useful rect to register)
-    return;
-  }
-  ImGuiContext& g = *ImGui::GetCurrentContext();
-  ImGuiWindow* window = g.CurrentWindow;
-  const ImVec2 item_size = ImGui::CalcItemSize(size, 0.0f, 0.0f);
-  const ImVec2 item_min = window->DC.CursorPos;
-  const ImRect bb(item_min, ImVec2(item_min.x + item_size.x, item_min.y + item_size.y));
-  ImGui::ItemSize(item_size);
-  if (!ImGui::ItemAdd(bb, window->GetID(probe_id), nullptr, ImGuiItemFlags_NoNav)) {
-    return;  // clipped: InvisibleButton also reported nothing for this frame
-  }
-  IMGUI_TEST_ENGINE_ITEM_INFO(g.LastItemData.ID, probe_id, g.LastItemData.StatusFlags);
-}
-
-// Draw a row's label at its own position, with a probe over it so the GUI test engine can locate it.
-//
-// The probe's horizontal extent is the text's, exactly — same cursor x, same CalcTextSize — which
-// is the axis the label-column invariant is stated on; vertically it sits on the line box rather
-// than on the glyph box, because the text's baseline offset is only applied inside TextEx.
-//
-// Order matters and is not interchangeable. ImGui derives a line's height from the LAST item
-// submitted on it (ItemSize reads DC.CurrLineSize, which the previous ItemSize zeroed), so a
-// probe submitted after the text ends the row on the probe's text-height box instead of the
-// row's frame-height box — one pixel per row, accumulating down the panel into a visible shift.
-// Submitting the probe first and then handing the line back (SameLine restores CurrLineSize and
-// the baseline offset from the probe's PrevLine values; SetCursorScreenPos puts x back) leaves
-// TextUnformatted as the item that closes the line, exactly as before.
-static void TextWithLabelProbe(const char* display_label, const char* probe_id) {
-  const ImVec2 size = ImGui::CalcTextSize(display_label);
-  if (size.x > 0.0f && size.y > 0.0f) {  // nothing to probe for an empty label
-    const ImVec2 pos = ImGui::GetCursorScreenPos();
-    ItemProbe(probe_id, size);
-    ImGui::SameLine(0.0f, 0.0f);
-    ImGui::SetCursorScreenPos(pos);
-  }
-  ImGui::TextUnformatted(display_label);
-}
-
-// Draw the label BEFORE slider + input, then park the cursor at the start of the control column.
-// The jump is by absolute position rather than SameLine's advance so that a short label and a long
-// one put their controls in the same place — which is the entire reason the label column has a
-// fixed width. Returns nothing; the caller draws the controls at the cursor it leaves behind.
-//
-// The gap term is LabelColumnGapX(), the same owner FinishSliderLayout's SameLine takes: a leading
-// row and a trailing row reserve the same width, so switching a row between them cannot move its
-// neighbours' controls.
-static void BeginLeadingLabelLayout(const char* display_label, const char* label_id) {
-  const ImVec2 line_start = ImGui::GetCursorScreenPos();
-  // Centres the label text against the frame-height controls that follow it, the same way an ImGui
-  // widget's own label is centred. Without it the label sits at the top of the row while the
-  // slider fills it, and a column of leading labels reads as drifting upward.
-  ImGui::AlignTextToFramePadding();
-  TextWithLabelProbe(display_label, label_id);
-  ImGui::SameLine();
-  ImGui::SetCursorScreenPos(ImVec2(line_start.x + UiPx(kLabelColWidth) + LabelColumnGapX(), line_start.y));
-}
-
-// Render the label text after slider + input.
-static void FinishSliderLayout(const char* display_label, const char* label_id) {
-  ImGui::SameLine(0.0f, LabelColumnGapX());  // paired with PrepareSliderLayout
-  TextWithLabelProbe(display_label, label_id);
-}
-
-bool SliderWithInput(const char* label, float* value, float min_val, float max_val, const char* fmt, SliderScale scale,
-                     LabelPlacement label_placement, bool* committed, bool* active, float avail_override,
-                     bool focus_input_now) {
-  char display_buf[64];
-  char slider_id[64];
-  char input_id[64];
-  char label_id[64];
-  bool stacked = false;
-  float slider_w =
-      PrepareSliderLayout(label, display_buf, sizeof(display_buf), slider_id, sizeof(slider_id), input_id,
-                          sizeof(input_id), label_id, sizeof(label_id), label_placement, avail_override, &stacked);
-
-  const float old_value = *value;
-
-  if (stacked) {
-    // The line cannot hold slider + input + label with a usable track: the label owns the line
-    // above (wrapped at the same budget the width decision consumed — an avail_override caller's
-    // right edge holds here too, not a freshly re-read region), the slider takes that budget,
-    // the input drops below at its own width. kNone means the name already lives in another
-    // column — it stays undrawn here as everywhere else. Same widgets, same ids, same
-    // committed/active aggregation; only the geometry answers the width.
-    const float budget = avail_override > 0.0f ? avail_override : ImGui::GetContentRegionAvail().x;
-    if (label_placement != LabelPlacement::kNone) {
-      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + budget);
-      ImGui::TextWrapped("%s", display_buf);
-      ImGui::PopTextWrapPos();
-    }
-    ImGui::PushItemWidth(budget);
-    RenderNonlinearSlider(slider_id, value, min_val, max_val, fmt, scale);
-    const bool slider_committed = ImGui::IsItemDeactivatedAfterEdit();
-    const bool slider_active = ImGui::IsItemActive();
-    ImGui::PopItemWidth();
-
-    ImGui::PushItemWidth(std::min(UiPx(kInputWidth), budget));
-    if (focus_input_now) {
-      ImGui::SetKeyboardFocusHere(0);
-    }
-    ImGui::InputFloat(input_id, value, 0, 0, fmt);
-    const bool input_committed = ImGui::IsItemDeactivatedAfterEdit();
-    const bool input_active = ImGui::IsItemActive();
-    ImGui::PopItemWidth();
-
-    *value = std::clamp(*value, min_val, max_val);
-    if (committed) {
-      *committed = slider_committed || input_committed;
-    }
-    if (active) {
-      *active = slider_active || input_active;
-    }
-    return *value != old_value;
-  }
-
-  if (label_placement == LabelPlacement::kLeading) {
-    BeginLeadingLabelLayout(display_buf, label_id);
-  }
-  ImGui::PushItemWidth(slider_w);
-  RenderNonlinearSlider(slider_id, value, min_val, max_val, fmt, scale);
-  const bool slider_committed = ImGui::IsItemDeactivatedAfterEdit();
-  const bool slider_active = ImGui::IsItemActive();
-  ImGui::PopItemWidth();
-
-  ImGui::SameLine();
-  ImGui::PushItemWidth(UiPx(kInputWidth));
-  if (focus_input_now) {
-    ImGui::SetKeyboardFocusHere(0);  // 0 = the very next item, which is this box; never a count
-  }
-  ImGui::InputFloat(input_id, value, 0, 0, fmt);
-  const bool input_committed = ImGui::IsItemDeactivatedAfterEdit();
-  const bool input_active = ImGui::IsItemActive();
-  ImGui::PopItemWidth();
-
-  *value = std::clamp(*value, min_val, max_val);
-
-  if (committed) {
-    *committed = slider_committed || input_committed;
-  }
-  if (active) {
-    *active = slider_active || input_active;
-  }
-
-  if (label_placement == LabelPlacement::kTrailing) {
-    FinishSliderLayout(display_buf, label_id);
-  }
-  return *value != old_value;
-}
-
-void ReloadInputTextIfActive(ImGuiID id) {
-  // Only the active widget holds an edit in flight; GetInputTextState also answers for the LAST
-  // active box after it deactivated (ImGui keeps that state around to recycle the cursor), and a
-  // reload request parked on an inactive state would fire the next time the box is clicked into.
-  if (id == 0 || ImGui::GetActiveID() != id) {
-    return;
-  }
-  if (ImGuiInputTextState* state = ImGui::GetInputTextState(id)) {
-    state->ReloadUserBufAndSelectAll();
-  }
-}
-
-void ReloadSliderInputIfActive(const char* label) {
-  char input_id[64];
-  FormatSliderInputId(label, input_id, sizeof(input_id));
-  ReloadInputTextIfActive(ImGui::GetID(input_id));
-}
-
-bool DragFloatField(const char* label, float* value, float min_val, float max_val, const char* fmt, SliderScale scale) {
-  char drag_id[80];
-  snprintf(drag_id, sizeof(drag_id), "##%s", label);
-
-  ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
-  if (scale != SliderScale::kLinear) {
-    flags |= ImGuiSliderFlags_Logarithmic;
-  }
-  // Full domain per kDragTrackReferenceWidth pixels of drag, in both modes: ImGui divides a
-  // logarithmic drag's delta by (max - min) before applying it, which cancels the numerator here.
-  const float speed = (max_val - min_val) / UiPx(kDragTrackReferenceWidth);
-  const float old_value = *value;
-  ImGui::DragFloat(drag_id, value, speed, min_val, max_val, fmt, flags);
-
-  // ImGui does not give DragFloat a resize cursor on its own (unlike a window border or a table
-  // column boundary), so the affordance has to be set explicitly for hover and drag alike.
-  if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
-    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-  }
-
-  // Unconditional, and NOT redundant with ImGuiSliderFlags_AlwaysClamp: that flag constrains the
-  // values the widget itself produces, and deliberately leaves a value it was handed out of range
-  // alone. SliderWithInput ends with exactly this line, and things depend on it — a .lmc written by
-  // hand, or a lens switch that narrows a bound under a value that was legal a frame ago (the
-  // globe's elevation limit), reach the field without going through any control, and the control is
-  // what pulls them back in. Without it the page renders an out-of-domain value as if it were fine.
-  *value = std::clamp(*value, min_val, max_val);
-  // Same return contract as SliderWithInput: "the value is not what it was", clamp included, since
-  // a clamp is a change the caller has to commit like any other.
-  return *value != old_value;
-}
-
-// SliderInt + InputInt + label text, same layout as SliderWithInput.
-// Returns true if value changed.
-bool SliderIntWithInput(const char* label, int* value, int min_val, int max_val, LabelPlacement label_placement,
-                        bool* committed, bool* active) {
-  char display_buf[64];
-  char slider_id[64];
-  char input_id[64];
-  char label_id[64];
-  bool stacked = false;
-  float slider_w = PrepareSliderLayout(label, display_buf, sizeof(display_buf), slider_id, sizeof(slider_id), input_id,
-                                       sizeof(input_id), label_id, sizeof(label_id), label_placement, 0.0f, &stacked);
-
-  const int old_value = *value;
-
-  if (stacked) {
-    // The stacked twin of SliderWithInput's narrow form: label above (at the same budget the
-    // width decision consumed, and only when the placement draws a label at all), full-width
-    // track, the input on its own line — one shared shape, kNone stays label-free.
-    const float budget = ImGui::GetContentRegionAvail().x;
-    if (label_placement != LabelPlacement::kNone) {
-      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + budget);
-      ImGui::TextWrapped("%s", display_buf);
-      ImGui::PopTextWrapPos();
-    }
-    ImGui::PushItemWidth(budget);
-    ImGui::SliderInt(slider_id, value, min_val, max_val, "%d", ImGuiSliderFlags_NoInput);
-    const bool slider_committed_s = ImGui::IsItemDeactivatedAfterEdit();
-    const bool slider_active_s = ImGui::IsItemActive();
-    ImGui::PopItemWidth();
-
-    ImGui::PushItemWidth(std::min(UiPx(kInputWidth), budget));
-    ImGui::InputInt(input_id, value, 0, 0);
-    const bool input_committed_s = ImGui::IsItemDeactivatedAfterEdit();
-    const bool input_active_s = ImGui::IsItemActive();
-    ImGui::PopItemWidth();
-
-    *value = std::clamp(*value, min_val, max_val);
-    if (committed) {
-      *committed = slider_committed_s || input_committed_s;
-    }
-    if (active) {
-      *active = slider_active_s || input_active_s;
-    }
-    return *value != old_value;
-  }
-
-  if (label_placement == LabelPlacement::kLeading) {
-    BeginLeadingLabelLayout(display_buf, label_id);
-  }
-  ImGui::PushItemWidth(slider_w);
-  ImGui::SliderInt(slider_id, value, min_val, max_val, "%d", ImGuiSliderFlags_NoInput);
-  const bool slider_committed = ImGui::IsItemDeactivatedAfterEdit();
-  const bool slider_active = ImGui::IsItemActive();
-  ImGui::PopItemWidth();
-
-  ImGui::SameLine();
-  ImGui::PushItemWidth(UiPx(kInputWidth));
-  ImGui::InputInt(input_id, value, 0, 0);
-  const bool input_committed = ImGui::IsItemDeactivatedAfterEdit();
-  const bool input_active = ImGui::IsItemActive();
-  ImGui::PopItemWidth();
-
-  *value = std::clamp(*value, min_val, max_val);
-
-  if (committed) {
-    *committed = slider_committed || input_committed;
-  }
-  if (active) {
-    *active = slider_active || input_active;
-  }
-
-  if (label_placement == LabelPlacement::kTrailing) {
-    FinishSliderLayout(display_buf, label_id);
-  }
-  return *value != old_value;
-}
-
-// ---- Shared combo-popup fix (see panels.hpp) ----
-//
-// Mark the next popup's viewport as TopMost so it shares NSWindow level with the
-// modal when the modal is detached into its own OS viewport. Without this,
-// popups default to normal level (0) while the detached modal sits at
-// NSFloatingWindowLevel (3, set via the modal's own SetNextWindowClass /
-// ImGuiViewportFlags_TopMost in RenderEditModals), causing the popup to render
-// behind the modal — invisible and click-throughable. Must be called before
-// every modal-internal `BeginCombo` / `Combo` / `RenderAxisDist` call site, and
-// before every modal-internal `BeginPopup` whose window can outgrow its host
-// (currently the wedge preset dropdown in SliderWithPresetEdit, edit_modals.cpp,
-// and the sync-group picker in RenderSyncCell, panels.cpp below) — Begin
-// late-creates such a popup's own OS viewport without
-// TopMost (imgui.cpp:7794-7806 of v1.91.8-docking), the same level inversion.
-//
-// MAINTAINER: any new Combo / BeginCombo inside modal rendering functions
-// (RenderCrystalPreviewPane / RenderCrystalModal / RenderAxisModal /
-// RenderFilterModal, all in edit_modals.cpp) MUST be preceded by a call to
-// this helper. Forgetting the call has no compile-time error and silently
-// regresses to the original bug — only visible in detached-modal state which
-// CI cannot reproduce (hidden GLFW window pins GetMainViewport()->Pos to (0,0)).
-//
-// Mechanism: BeginCombo internally backs up and restores g.NextWindowData (see
-// imgui_widgets.cpp:1837/1906), so the flags set here propagate through to the
-// combo popup's `Begin` call inside `BeginComboPopup`. Validated against
-// macOS GLFW backend (CGWindowListCopyWindowInfo reports popup layer=3 after
-// applying this; without it layer=0). See ocornut/imgui#6216.
-//
-// For a direct `BeginPopup` call site the propagation is simpler: Begin itself
-// consumes g.NextWindowData, and the WindowClass override is applied when the
-// split-off viewport's flags are recomputed in WindowSyncOwnedViewport
-// (imgui.cpp:16352-16353). Queue the class after OpenPopup and immediately
-// before BeginPopup — both of BeginPopup's early-out paths clear NextWindowData
-// (imgui.cpp:12362 and BeginPopupEx's IsPopupOpen early-out), so the queued
-// class is consumed or dropped within the pair and never leaks to another
-// window. Pinned by the edit_modal wedge_preset_popup_* and
-// sync_group_popup_topmost_arm gui_test cases.
-//
-// UPGRADE NOTE: re-verify the NextWindowData backup/restore path in
-// imgui_widgets.cpp::BeginCombo when upgrading ImGui past v1.91.8-docking.
-// `ImGuiWindowClass.ViewportFlagsOverrideSet` is alpha API (per ocornut in
-// #7105) and the backup/restore pair (lines 1837/1906 above) may shift across
-// versions; if combo popups regress to layer=0 after an upgrade, audit those
-// two sites first. For the BeginPopup leg, re-verify imgui.cpp:7794-7806 and
-// WindowSyncOwnedViewport instead.
-void SetNextComboPopupTopMost() {
-  ImGuiWindowClass wc;
-  wc.ViewportFlagsOverrideSet = ImGuiViewportFlags_TopMost;
-  ImGui::SetNextWindowClass(&wc);
-}
 
 // ---- Axis distribution controls (shared with edit modals) ----
 bool RenderAxisDist(const char* label, AxisDist& axis, float mean_min, float mean_max) {
@@ -718,7 +233,7 @@ bool RenderSyncPopupItems(CrystalConfig& cr, int slot) {
   // and not an object — there is nothing to delete, and the last member leaving is what makes a
   // group disappear (D7). Leaving does NOT restore the pre-join value: no shadow copy is kept,
   // and the modal's Cancel is the undo path.
-  if (ImGui::Selectable("None###sync_none") && dist.sync_group != 0) {
+  if (components::DrawChoiceItem("None###sync_none") && dist.sync_group != 0) {
     dist.sync_group = 0;
     changed = true;
   }
@@ -740,7 +255,7 @@ bool RenderSyncPopupItems(CrystalConfig& cr, int slot) {
     snprintf(item, sizeof(item), "%d  (%s)###sync_group_%d", group, members.c_str(), group);
     // Re-selecting the row's current group is a no-op, not a re-snapshot: the row IS the value the
     // group would hand it back, and treating it as a join would be a needless self-overwrite.
-    if (ImGui::Selectable(item) && dist.sync_group != group) {
+    if (components::DrawChoiceItem(item) && dist.sync_group != group) {
       JoinSyncGroup(cr, slot, group);
       changed = true;
     }
@@ -751,7 +266,7 @@ bool RenderSyncPopupItems(CrystalConfig& cr, int slot) {
 
   // An explicit item rather than a side effect of clicking through the swatch: "make a new group"
   // is a distinct intent from "pick an existing one" (D7 settled the popup as the single path).
-  if (ImGui::Selectable("+  New group###sync_new")) {
+  if (components::DrawChoiceItem("+  New group###sync_new")) {
     JoinSyncGroup(cr, slot, NextUnusedSyncGroup(cr));
     changed = true;
   }
@@ -780,17 +295,21 @@ bool RenderSyncCell(const char* label, CrystalConfig& cr, int slot) {
   const ImVec2 p_min = ImGui::GetCursorScreenPos();
 
   const ImVec4 fill = group != 0 ? GroupSwatchColor(group) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-  ImGui::PushStyleColor(ImGuiCol_Button, fill);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.80f : 0.25f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.60f : 0.40f));
-  const bool clicked = ImGui::Button(btn_id, ImVec2(side, side));
-  ImGui::PopStyleColor(3);
+  bool clicked = false;
+  {
+    const components::ControlColors swatch_colors{
+      { ImGuiCol_Button, fill },
+      { ImGuiCol_ButtonHovered, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.80f : 0.25f) },
+      { ImGuiCol_ButtonActive, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.60f : 0.40f) }
+    };
+    clicked = components::DrawAction(btn_id, ImVec2(side, side));
+  }
   DrawSyncSwatch(p_min, side, group);
 
   char popup_id[96];
   snprintf(popup_id, sizeof(popup_id), "##sync_popup_%s", label);
   if (clicked) {
-    ImGui::OpenPopup(popup_id);
+    components::RequestMenu(popup_id);
   }
   // Same detached-modal contract as the wedge preset dropdown (see SetNextComboPopupTopMost and
   // the wedge arming in SliderWithPresetEdit): this popup's width grows with the membership text
@@ -802,9 +321,8 @@ bool RenderSyncCell(const char* label, CrystalConfig& cr, int slot) {
   // unrelated window on frames where the popup stays closed.
   SetNextComboPopupTopMost();
   bool changed = false;
-  if (ImGui::BeginPopup(popup_id)) {
+  if (const components::MenuPopup popup(popup_id); popup) {
     changed = RenderSyncPopupItems(cr, slot);
-    ImGui::EndPopup();
   }
   return changed;
 }
@@ -823,7 +341,7 @@ bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter,
   // No PushID wrapper: the center slider keeps its original `label`-derived id (so existing
   // ItemInputValue paths — e.g. "##Height##modal_cr_input" — stay valid), and each extra widget
   // gets a `label`-suffixed unique id so multiple rows do not collide and GUI tests can target each.
-  ImGui::TableNextRow();
+  components::RecordCursor{}.Row();
 
   // The two sides of the Sync widget, kept as separate variables on purpose (see the predicates'
   // comments): `syncable` is the CREATION affordance and gates the Sync cell alone; `visible` is the
@@ -846,48 +364,47 @@ bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter,
   // branch that draws it), so the guard is currently a tautology. It is spelled out anyway: this is
   // the mirror scope, naming it keeps the two sides of the widget symmetrical at the point of use,
   // and a caller that ever emits rows unconditionally does not silently start tinting dormant groups.
-  ImGui::TableNextColumn();
+  components::RecordCursor{}.Next();
   if (visible && dist.sync_group != 0) {
     const ImVec4 tint = GroupSwatchColor(dist.sync_group);
-    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(tint.x, tint.y, tint.z, 0.28f)));
+    components::RecordCursor{}.Tint(ImGui::GetColorU32(ImVec4(tint.x, tint.y, tint.z, 0.28f)));
   }
   ShapeTableParamLabel(label);
 
   // Col 1 — center value: slider + input, filling the (stretch) Value column. trailing_label=false
   // because the name already occupies Col 0.
-  ImGui::TableNextColumn();
+  components::RecordCursor{}.Next();
   // The box's id is computed here, in the same ID scope SliderWithInput submits it in, by the one
   // rule that names it (FormatSliderInputId) — the same derivation ReloadSliderInputIfActive makes.
   // NoTabStop over the pair takes the slider AND the box out of ImGui's own row-by-row Tab walk;
   // the ring's SetKeyboardFocusHere still lands on the box (see gui/table_focus_ring.hpp).
-  char value_input_id[64];
-  FormatSliderInputId(label, value_input_id, sizeof(value_input_id));
   ImGui::PushID(label);
   const std::string domain_input = std::string("##") + label + "###scalar_input";
-  const bool focus_value = ring.Register(RingColumn::kValue, ImGui::GetID(domain_input.c_str()));
+  const bool focus_value = ring.Register(RingColumn::kValue, components::ControlIdentity(domain_input.c_str()));
   ImGui::PopID();
-  ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
-  components::ScalarSpec center_spec{ label, center_min, center_max, center_fmt, center_scale };
-  center_spec.layout.label = LabelPlacement::kNone;
-  center_spec.focus_input_now = focus_value;
-  if (auto value = components::DrawDomainScalar(label, center_spec, dist.center)) {
-    dist.center = *value;
-    changed = true;
+  {
+    const components::ControlFlag control_flags{ ImGuiItemFlags_NoTabStop, true };
+    components::ScalarSpec center_spec{ label, center_min, center_max, center_fmt, center_scale };
+    center_spec.layout.label = LabelPlacement::kNone;
+    center_spec.focus_input_now = focus_value;
+    if (auto value = components::DrawDomainScalar(label, center_spec, dist.center)) {
+      dist.center = *value;
+      changed = true;
+    }
   }
-  ImGui::PopItemFlag();
 
   // Col 2 — sync group swatch + picker popup. Ahead of Rand/Spread because sync is not a property of
   // randomization: it constrains the row's final value and is equally usable with Rand off. Left
   // BLANK for a non-syncable scalar, the same way the wedge rows leave their inapplicable columns
   // blank (edit_modals.cpp RenderWedgeTableRow) — the column is still advanced so the grid stays a
   // rectangle.
-  ImGui::TableNextColumn();
+  components::RecordCursor{}.Next();
   const bool group_changed = syncable && RenderSyncCell(label, cr, slot);
 
   // Col 3 — Randomize checkbox. The GUI is uniform-only, so enabling sets type=Uniform; NO_RANDOM is
   // expressed via this checkbox being off. Text-less (the header names the column); the ## suffix
   // embeds `label` so the id is unique.
-  ImGui::TableNextColumn();
+  components::RecordCursor{}.Next();
   char ck_id[96];
   snprintf(ck_id, sizeof(ck_id), "##rnd_%s", label);
   bool randomize = dist.type != ShapeDistType::kNoRandom;
@@ -906,35 +423,33 @@ bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter,
   // out ("available to enable") and cannot be interacted with while dist is NO_RANDOM (spread==0),
   // preserving the disabled-state semantics. A plain number input (not a slider — saves horizontal
   // space in the narrow vertical layout). Same units as center; clamped to [0, center_max].
-  ImGui::BeginDisabled(!randomize);
-  ImGui::TableNextColumn();
-  char sp_id[96];
-  snprintf(sp_id, sizeof(sp_id), "##spread_%s", label);
-  // A member of the Tab ring only while enabled: a disabled box cannot take the keyboard, and a
-  // ring that named it would stall there. Not registered = not in the ring this frame, and the
-  // disabled box keeps ImGui's own "not focusable" handling, with no flag of ours on it.
-  ImGui::PushID(sp_id);
-  const bool focus_spread = randomize && ring.Register(RingColumn::kSpread, ImGui::GetID("###scalar_input"));
-  ImGui::PopID();
-  if (randomize) {
-    ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
+  {
+    const components::DisabledControls disabled{ !randomize };
+    components::RecordCursor{}.Next();
+    char sp_id[96];
+    snprintf(sp_id, sizeof(sp_id), "##spread_%s", label);
+    // A member of the Tab ring only while enabled: a disabled box cannot take the keyboard, and a
+    // ring that named it would stall there. Not registered = not in the ring this frame, and the
+    // disabled box keeps ImGui's own "not focusable" handling, with no flag of ours on it.
+    ImGui::PushID(sp_id);
+    const bool focus_spread =
+        randomize && ring.Register(RingColumn::kSpread, components::ControlIdentity("###scalar_input"));
+    ImGui::PopID();
+    {
+      const components::ControlFlag spread_tab_stop(ImGuiItemFlags_NoTabStop, true, randomize);
+      if (focus_spread) {
+        components::FocusNextControl();
+      }
+      components::NextControlWidth(-FLT_MIN);
+      components::ScalarSpec spread_spec{ "", 0, center_max, center_fmt };
+      spread_spec.layout.label = LabelPlacement::kNone;
+      spread_spec.input_only = true;
+      if (auto value = components::DrawDomainScalar(sp_id, spread_spec, dist.spread)) {
+        dist.spread = *value;
+        changed = true;
+      }
+    }
   }
-  if (focus_spread) {
-    ImGui::SetKeyboardFocusHere(0);
-  }
-  ImGui::SetNextItemWidth(-FLT_MIN);
-  components::ScalarSpec spread_spec{ "", 0, center_max, center_fmt };
-  spread_spec.layout.label = LabelPlacement::kNone;
-  spread_spec.input_only = true;
-  if (auto value = components::DrawDomainScalar(sp_id, spread_spec, dist.spread)) {
-    dist.spread = *value;
-    changed = true;
-  }
-  if (randomize) {
-    ImGui::PopItemFlag();
-  }
-
-  ImGui::EndDisabled();
 
   // A value edit on a row that is in a group writes through to the whole group. Evaluated after ALL
   // the cells, hence after the Sync cell, so an edit made in the same frame the row joined a group
@@ -951,7 +466,7 @@ bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter,
   // row consumed exactly that many columns. Bumping the constant + adding a TableSetupColumn without
   // updating this helper then trips here instead of silently misaligning the grid (the drift mode the
   // constant exists to stop; ImGui does not assert on a column-count mismatch on its own).
-  IM_ASSERT(ImGui::TableGetColumnIndex() + 1 == kShapeTableColumnCount &&
+  IM_ASSERT(components::RecordCursor{}.ColumnIndex() + 1 == kShapeTableColumnCount &&
             "RenderShapeDistTableRow must advance exactly kShapeTableColumnCount columns");
   return changed;
 }
@@ -1069,8 +584,8 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   }
   components::CardListSpec spec;
   spec.mode = components::CardMode::kReorderable;
-  spec.select_on_press = state.pick_link_source.has_value();
-  if (state.pick_link_source) {
+  spec.select_on_press = state.LinkSource().has_value();
+  if (state.LinkSource()) {
     for (auto& card : cards) {
       const auto position = state.Locate(EntryId{ card.id });
       card.selectable =
@@ -1131,7 +646,7 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
     weight.layout.label = LabelPlacement::kLeading;
     if (auto value = components::DrawDomainScalar("weight", weight, entry->proportion)) {
       presenter.SetProportion(entry->id, *value);
-      if (!state.pick_link_source) {
+      if (!state.LinkSource()) {
         presenter.Select(entry->id);
       }
     }
@@ -1141,7 +656,7 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   if (edit.selected) {
     const auto id = EntryId{ *edit.selected };
     const auto p = state.Locate(id);
-    if (state.pick_link_source) {
+    if (state.LinkSource()) {
       CompletePickLinkAtRow(state, p.layer_idx, p.entry_idx);
     } else {
       presenter.Select(id);
@@ -1151,7 +666,7 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   if (edit.toggle) {
     const auto id = EntryId{ edit.toggle->id };
     presenter.SetEnabled(id, edit.toggle->enabled);
-    if (!state.pick_link_source) {
+    if (!state.LinkSource()) {
       presenter.Select(id);
     }
   }
@@ -1184,7 +699,7 @@ void RenderLayer(GuiState& state, int layer_idx) {
   snprintf(header_label, sizeof(header_label), "Layer %d", layer_idx + 1);
 
   bool header_open =
-      ImGui::CollapsingHeader(header_label, ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowItemOverlap);
+      components::DrawDisclosure(header_label, ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowItemOverlap);
 
   // Right-aligned delete button on the header row. Only enabled when more than
   // one layer exists (the scattering model requires at least one layer).
@@ -1192,17 +707,17 @@ void RenderLayer(GuiState& state, int layer_idx) {
   snprintf(layer_del_id, sizeof(layer_del_id), ICON_FA_XMARK "##layer_%d", layer_idx);
   bool can_delete_layer = state.layers.size() > 1;
   float layer_del_w = ImGui::CalcTextSize(ICON_FA_XMARK).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-  ImGui::SameLine(ImGui::GetContentRegionMax().x - layer_del_w);
-  if (can_delete_layer) {
-    PushDestructiveStyle();
-  } else {
-    ImGui::BeginDisabled();
-  }
-  bool layer_delete_clicked = ImGui::SmallButton(layer_del_id);
-  if (can_delete_layer) {
-    PopDestructiveStyle();
-  } else {
-    ImGui::EndDisabled();
+  ImGui::SameLine(components::ReadLayout().content_max.x - layer_del_w);
+  bool layer_delete_clicked = false;
+  {
+    const components::DisabledControls deletion_unavailable(!can_delete_layer);
+    if (can_delete_layer) {
+      PushDestructiveStyle();
+    }
+    layer_delete_clicked = components::DrawInlineAction(layer_del_id);
+    if (can_delete_layer) {
+      PopDestructiveStyle();
+    }
   }
   if (layer_delete_clicked && can_delete_layer) {
     g_card_views.erase(layer.id.value);
@@ -1229,11 +744,12 @@ void RenderLayer(GuiState& state, int layer_idx) {
     bool is_last_layer = layer_idx == static_cast<int>(state.layers.size()) - 1;
     bool prob_is_zero = IsProbZero(layer.probability);
     bool disable_slider = is_last_layer && prob_is_zero;
-    ImGui::BeginDisabled(disable_slider);
-    ImGui::BeginGroup();
-    SliderWithInput(prob_id, &layer.probability, 0.0f, 1.0f, "%.2f");
-    ImGui::EndGroup();
-    ImGui::EndDisabled();
+    {
+      const components::DisabledControls disabled{ disable_slider };
+
+      const components::ControlGroup control_group{};
+      SliderWithInput(prob_id, &layer.probability, 0.0f, 1.0f, "%.2f");
+    }
     const char* prob_tip = nullptr;
     if (disable_slider) {
       prob_tip = "Last layer: all filter-pass rays are effective output; prob does not apply.";
@@ -1245,14 +761,14 @@ void RenderLayer(GuiState& state, int layer_idx) {
     } else {
       prob_tip = "Fraction of rays continuing to the next layer.";
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("%s", prob_tip);
     }
     bool show_warning_icon = (is_last_layer && !prob_is_zero) || (!is_last_layer && prob_is_zero);
     if (show_warning_icon) {
       ImGui::SameLine();
-      ImGui::TextColored(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION);
-      if (ImGui::IsItemHovered()) {
+      components::DrawStatusText(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION);
+      if (components::InspectItem().hovered) {
         SetWrappedTooltip("%s", prob_tip);
       }
     }
@@ -1269,8 +785,8 @@ void RenderLayer(GuiState& state, int layer_idx) {
       // Its own line rather than SameLine on the prob row: that row may already be showing a
       // CIRCLE_EXCLAMATION for the prob footguns, and two identical glyphs side by side saying
       // different things is worse than no icon at all.
-      ImGui::TextColored(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION
-                         " Every crystal is excluded or has Weight 0 — layer produces no rays");
+      components::DrawStatusText(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION
+                                 " Every crystal is excluded or has Weight 0 — layer produces no rays");
     }
 
     RenderEntryCards(state, layer_idx);
@@ -1282,7 +798,7 @@ void RenderLayer(GuiState& state, int layer_idx) {
     ImGui::Spacing();
     char add_id[32];
     snprintf(add_id, sizeof(add_id), "+ Crystal##layer_%d", layer_idx);
-    if (ImGui::SmallButton(add_id)) {
+    if (components::DrawInlineAction(add_id)) {
       EntryEditorPresenter(state, state).AddEntry(layer.id);
       g_thumbnail_cache.OnLayerStructureChanged();
     }
@@ -1346,13 +862,13 @@ void RequestEntryCardEdit(int layer_idx, int entry_idx) {
 }
 
 PickLinkRowState PickLinkRowStateFor(const GuiState& state, int layer_idx, int entry_idx) {
-  if (!state.pick_link_source.has_value()) {
+  if (!state.LinkSource().has_value()) {
     // No pick armed: every row is a plain editor-opening target; the state's only consumer
     // checks it under an armed pick, and kValidTarget is the answer that keeps that call site
     // branch-free.
     return PickLinkRowState::kValidTarget;
   }
-  const auto src_ref = state.Locate(*state.pick_link_source);
+  const auto src_ref = state.Locate(*state.LinkSource());
   if (src_ref.layer_idx == layer_idx && src_ref.entry_idx == entry_idx) {
     return PickLinkRowState::kDisabledSelfOrShared;  // can't link to self
   }
@@ -1367,29 +883,23 @@ PickLinkRowState PickLinkRowStateFor(const GuiState& state, int layer_idx, int e
   return PickLinkRowState::kValidTarget;
 }
 
-void CancelPickLinkOnEscape(GuiState& state) {
-  if (state.pick_link_source && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-    state.pick_link_source.reset();
-  }
-}
-
 bool CompletePickLinkAtRow(GuiState& state, int layer_idx, int entry_idx) {
   if (PickLinkRowStateFor(state, layer_idx, entry_idx) != PickLinkRowState::kValidTarget) {
     return false;
   }
-  // "Link A to B" semantics: A (the entry whose modal opened the picker — pick_link_source)
+  // "Link A to B" semantics: A (the entry whose modal opened the picker — the armed link source)
   // adopts B's (the clicked row/card's) crystal/filter ids. So the *clicked* entry is the source
-  // (model) and pick_link_source is the target (modified).
-  const auto pick_source_ref = *state.pick_link_source;
+  // (model) and the armed link source is the target (modified).
+  const auto pick_source_ref = *state.LinkSource();
   const bool changed = ApplyPickLink(state, state.layers[layer_idx].entries[entry_idx].id, pick_source_ref);
-  state.pick_link_source.reset();
+  state.armed_mode.Disarm();
   // Effects derived centrally by ReconcileGuiEffects (see the cards' completion site for the
   // soft/hard split).
   return changed;
 }
 
 void ReopenEditorOnPickCompletion(GuiState& state, const std::optional<EntryId>& pick_source_at_entry) {
-  if (!pick_source_at_entry.has_value() || state.pick_link_source.has_value()) {
+  if (!pick_source_at_entry.has_value() || state.LinkSource().has_value()) {
     return;  // nothing was armed, or the pick is still waiting for its target
   }
   const auto src = state.Locate(*pick_source_at_entry);
@@ -1414,97 +924,105 @@ void ReopenEditorOnPickCompletion(GuiState& state, const std::optional<EntryId>&
 // the two segments itself, with Simulation default-collapsed) ==========
 
 void RenderSunControls(GuiState& state) {
-  ImGui::SeparatorText("Sun");
-  ImGui::BeginGroup();
-  // AC2 migration path (scrum-gui-state-reconcile T0): widget only writes state.sun.altitude; the
-  // resulting dirty is derived by ReconcileGuiEffects in SyncFromPoller (diff on state.sun vs.
-  // last_committed_state.sun). The pre-migration DIRTY_IF wrapper is retired at this call site.
-  // Domain and format read from the field editor registry, not written here. `fmt` is passed
-  // explicitly even though it currently equals SliderWithInput's own default: relying on the
-  // default would leave the display precision as a second statement this call site makes on its
-  // own, which is the thing being removed. The LABEL comes from the same registry (PanelLabel),
-  // for the same reason and with one more reader: the Summary window prints the registry's word,
-  // so a control spelled here by hand could drift from the page a user holds up beside it.
-  const FieldEditorConstraint alt_c = ConstraintFor("sun.altitude", state);
-  SliderWithInput(PanelLabel("sun.altitude").c_str(), &state.sun.altitude, static_cast<float>(alt_c.min_value),
-                  static_cast<float>(alt_c.max_value), alt_c.fmt, alt_c.scale);
-  ImGui::EndGroup();
-  if (ImGui::IsItemHovered()) {
+  components::DrawSectionHeading("Sun");
+  {
+    const components::ControlGroup control_group{};
+    // The widget only writes state.sun.altitude; the
+    // resulting dirty is derived by ReconcileGuiEffects in SyncFromPoller (diff on state.sun vs.
+    // last_committed_state.sun). The pre-migration DIRTY_IF wrapper is retired at this call site.
+    // Domain and format read from the field editor registry, not written here. `fmt` is passed
+    // explicitly even though it currently equals SliderWithInput's own default: relying on the
+    // default would leave the display precision as a second statement this call site makes on its
+    // own, which is the thing being removed. The LABEL comes from the same registry (PanelLabel),
+    // for the same reason and with one more reader: the Summary window prints the registry's word,
+    // so a control spelled here by hand could drift from the page a user holds up beside it.
+    const FieldEditorConstraint alt_c = ConstraintFor("sun.altitude", state);
+    SliderWithInput(PanelLabel("sun.altitude").c_str(), &state.sun.altitude, static_cast<float>(alt_c.min_value),
+                    static_cast<float>(alt_c.max_value), alt_c.fmt, alt_c.scale);
+  }
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Sun elevation angle above the horizon");
   }
-  ImGui::BeginGroup();
-  // AC2 migration path: same rationale as sun.altitude above.
-  const FieldEditorConstraint dia_c = ConstraintFor("sun.diameter", state);
-  SliderWithInput(PanelLabel("sun.diameter").c_str(), &state.sun.diameter, static_cast<float>(dia_c.min_value),
-                  static_cast<float>(dia_c.max_value), dia_c.fmt, dia_c.scale);
-  ImGui::EndGroup();
-  if (ImGui::IsItemHovered()) {
+  {
+    const components::ControlGroup control_group{};
+    // AC2 migration path: same rationale as sun.altitude above.
+    const FieldEditorConstraint dia_c = ConstraintFor("sun.diameter", state);
+    SliderWithInput(PanelLabel("sun.diameter").c_str(), &state.sun.diameter, static_cast<float>(dia_c.min_value),
+                    static_cast<float>(dia_c.max_value), dia_c.fmt, dia_c.scale);
+  }
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Angular diameter of the sun disk. 0 = point source.");
   }
-  PushLabelColumnItemWidth();
-  // Combo carries kSpectrumCount presets + "Custom..." tail (item count = kSpectrumComboItemCount).
-  // Built once from kSpectrumNames so adding/renaming a preset only requires editing kSpectrumNames.
-  static const char* const* kSpectrumComboItems = [] {
-    static const char* items[kSpectrumComboItemCount];
-    for (int i = 0; i < kSpectrumCount; i++)
-      items[i] = kSpectrumNames[i];
-    items[kSpectrumCount] = "Custom...";
-    return items;
-  }();
-  // Custom opens an immediate editor and selects its retained probes.
-  int combo_sel = state.sun.spectrum_index;
-  if (ImGui::Combo(PanelLabel("sun.spectrum").c_str(), &combo_sel, kSpectrumComboItems, kSpectrumComboItemCount)) {
-    if (combo_sel == kCustomSpectrumIndex) {
-      OpenSpectrumWindow(state);  // Select custom and open its immediate editor.
-    } else {
-      state.sun.spectrum_index = combo_sel;
-      // Keep custom_spectrum intact — it is only read when spectrum_index==kCustomSpectrumIndex, so
-      // switching to a preset and back restores the user's edits instead of silently discarding them.
+  {
+    const components::ControlWidth control_width{ -(UiPx(kLabelColWidth) + LabelColumnGapX()) };
+    // Combo carries kSpectrumCount presets + "Custom..." tail (item count = kSpectrumComboItemCount).
+    // Built once from kSpectrumNames so adding/renaming a preset only requires editing kSpectrumNames.
+    static const char* const* kSpectrumComboItems = [] {
+      static const char* items[kSpectrumComboItemCount];
+      for (int i = 0; i < kSpectrumCount; i++)
+        items[i] = kSpectrumNames[i];
+      items[kSpectrumCount] = "Custom...";
+      return items;
+    }();
+    // Custom opens an immediate editor and selects its retained probes.
+    int combo_sel = state.sun.spectrum_index;
+    if (components::DrawNamedChoice(PanelLabel("sun.spectrum").c_str(), &combo_sel, kSpectrumComboItems,
+                                    kSpectrumComboItemCount)) {
+      if (combo_sel == kCustomSpectrumIndex) {
+        OpenSpectrumWindow(state);  // Select custom and open its immediate editor.
+      } else {
+        state.sun.spectrum_index = combo_sel;
+        // Keep custom_spectrum intact — it is only read when spectrum_index==kCustomSpectrumIndex, so
+        // switching to a preset and back restores the user's edits instead of silently discarding them.
+      }
+    }
+    if (components::InspectItem().hovered) {
+      SetWrappedTooltip(
+          "Light source spectrum for wavelength-dependent refraction.\n"
+          "\"Custom...\" opens an editor for a discrete wavelength/weight list.");
     }
   }
-  if (ImGui::IsItemHovered()) {
-    SetWrappedTooltip(
-        "Light source spectrum for wavelength-dependent refraction.\n"
-        "\"Custom...\" opens an editor for a discrete wavelength/weight list.");
-  }
-  ImGui::PopItemWidth();
   if (state.sun.spectrum_index == kCustomSpectrumIndex) {
-    if (ImGui::SmallButton("Edit spectrum...##spectrum_edit")) {
+    if (components::DrawInlineAction("Edit spectrum...##spectrum_edit")) {
       OpenSpectrumWindow(state);  // re-open editor for the existing custom spectrum
     }
   }
 }
 
 void RenderSimulationControls(GuiState& state) {
-  ImGui::SeparatorText("Simulation");
+  components::DrawSectionHeading("Simulation");
   Checkbox(PanelLabel("sim.infinite").c_str(), &state.sim.infinite);
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Run simulation continuously until manually stopped");
   }
-  ImGui::BeginGroup();
-  // One call, not one per branch. The two branches were identical apart from the BeginDisabled
-  // wrapper, and `enabled` (the registry's "infinite rays is on, so no ray total applies") is
-  // exactly the condition they split on — so the split has nothing left to express, and collapsing
-  // it removes the only way this field could still hold two constraints that disagree.
-  const FieldEditorConstraint rays_c = ConstraintFor("sim.ray_num_millions", state);
-  ImGui::BeginDisabled(!rays_c.enabled);
-  SliderWithInput(PanelLabel("sim.ray_num_millions").c_str(), &state.sim.ray_num_millions,
-                  static_cast<float>(rays_c.min_value), static_cast<float>(rays_c.max_value), rays_c.fmt, rays_c.scale);
-  ImGui::EndDisabled();
-  ImGui::EndGroup();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+  {
+    const components::ControlGroup control_group{};
+    // One call, not one per branch. The two branches were identical apart from the BeginDisabled
+    // wrapper, and `enabled` (the registry's "infinite rays is on, so no ray total applies") is
+    // exactly the condition they split on — so the split has nothing left to express, and collapsing
+    // it removes the only way this field could still hold two constraints that disagree.
+    const FieldEditorConstraint rays_c = ConstraintFor("sim.ray_num_millions", state);
+    {
+      const components::DisabledControls disabled{ !rays_c.enabled };
+      SliderWithInput(PanelLabel("sim.ray_num_millions").c_str(), &state.sim.ray_num_millions,
+                      static_cast<float>(rays_c.min_value), static_cast<float>(rays_c.max_value), rays_c.fmt,
+                      rays_c.scale);
+    }
+  }
+  if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
     SetWrappedTooltip(
         "Total rays across all spectrum wavelengths, in millions.\n"
         "The server distributes the total to each wavelength as\n"
         "ceil(total / N_wavelengths) per wavelength.");
   }
-  ImGui::BeginGroup();
-  // An int field has no fmt/scale to read — SliderIntWithInput takes neither.
-  const FieldEditorConstraint hits_c = ConstraintFor("sim.max_hits", state);
-  SliderIntWithInput(PanelLabel("sim.max_hits").c_str(), &state.sim.max_hits, static_cast<int>(hits_c.min_value),
-                     static_cast<int>(hits_c.max_value));
-  ImGui::EndGroup();
-  if (ImGui::IsItemHovered()) {
+  {
+    const components::ControlGroup control_group{};
+    // An int field has no fmt/scale to read — SliderIntWithInput takes neither.
+    const FieldEditorConstraint hits_c = ConstraintFor("sim.max_hits", state);
+    SliderIntWithInput(PanelLabel("sim.max_hits").c_str(), &state.sim.max_hits, static_cast<int>(hits_c.min_value),
+                       static_cast<int>(hits_c.max_value));
+  }
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Maximum number of crystal face hits per ray path");
   }
 
@@ -1528,17 +1046,12 @@ void RenderSimulationControls(GuiState& state) {
     // Disable the toggle while busy (simulating OR async Stop draining): the backend switch
     // reconstructs the server on the next DoRun, and an in-flight stop still holds it (R1).
     bool busy = state.sim_state == GuiState::SimState::kSimulating || state.sim_state == GuiState::SimState::kStopping;
-    if (busy) {
-      ImGui::BeginDisabled();
-    }
+    const components::DisabledControls backend_busy(busy);
     if (Checkbox("Use GPU", &state.use_gpu_backend)) {
       state.MarkDirty();
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("Use the GPU for simulation (falls back to CPU if incompatible)");
-    }
-    if (busy) {
-      ImGui::EndDisabled();
     }
   }
 }

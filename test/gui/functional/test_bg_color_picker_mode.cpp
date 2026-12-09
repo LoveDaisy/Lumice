@@ -134,22 +134,22 @@ void RegisterBgColorPickerModeTests(ImGuiTestEngine* engine) {
       InstallProbeBackground(ctx);
       IM_CHECK_EQ(gui::BgPhotoOnScreen(gui::g_state), true);
 
-      IM_CHECK_EQ(gui::g_bg_pick.active, false);
+      IM_CHECK_EQ(gui::g_state.armed_mode.Is<gui::BgColorPick>(), false);
       ctx->ItemClick(kPickButton);
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_bg_pick.active, true);
+      IM_CHECK_EQ(gui::g_state.armed_mode.Is<gui::BgColorPick>(), true);
       ctx->ItemClick(kPickButton);
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_bg_pick.active, false);
+      IM_CHECK_EQ(gui::g_state.armed_mode.Is<gui::BgColorPick>(), false);
 
       // Hiding the photo makes it unavailable again, and drops an armed mode.
       ctx->ItemClick(kPickButton);
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_bg_pick.active, true);
+      IM_CHECK_EQ(gui::g_state.armed_mode.Is<gui::BgColorPick>(), true);
       gui::g_state.bg_show = false;
       ctx->Yield(2);
       IM_CHECK_EQ(gui::BgPhotoOnScreen(gui::g_state), false);
-      IM_CHECK_EQ(gui::g_bg_pick.active, false);
+      IM_CHECK_EQ(gui::g_state.armed_mode.Is<gui::BgColorPick>(), false);
     };
   }
 
@@ -169,13 +169,13 @@ void RegisterBgColorPickerModeTests(ImGuiTestEngine* engine) {
 
       ctx->ItemClick(kPickButton);
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_bg_pick.active, true);
+      IM_CHECK_EQ(gui::g_state.armed_mode.Is<gui::BgColorPick>(), true);
 
       gui::g_state.renderer.tone = LUMICE_TONE_PRINT;
       ctx->Yield(2);
       IM_CHECK_EQ(gui::BgPhotoOnScreen(gui::g_state), false);
       IM_CHECK_EQ(gui::g_preview_vp.params.bg.enabled, false);
-      IM_CHECK_EQ(gui::g_bg_pick.active, false);
+      IM_CHECK_EQ(gui::g_state.armed_mode.Is<gui::BgColorPick>(), false);
       IM_CHECK_EQ(ctx->ItemExists(kPickButton), false);
 
       // `bg_show` was never touched, so Screen brings the photo — and the button — straight back.
@@ -218,7 +218,7 @@ void RegisterBgColorPickerModeTests(ImGuiTestEngine* engine) {
 
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_bg_pick.active, false);
+      IM_CHECK_EQ(gui::g_state.armed_mode.Is<gui::BgColorPick>(), false);
       IM_CHECK_EQ(gui::g_preview_vp.params.overlay.show_horizon, true);
       IM_CHECK_GT(gui::g_preview_vp.params.bg.alpha, 0.0f);
     };
@@ -239,7 +239,7 @@ void RegisterBgColorPickerModeTests(ImGuiTestEngine* engine) {
       // would land in a different block.
       const float kFrac[4][2] = { { 0.30f, 0.25f }, { 0.72f, 0.25f }, { 0.30f, 0.68f }, { 0.72f, 0.68f } };
       for (const auto& f : kFrac) {
-        if (!gui::g_bg_pick.active) {
+        if (!gui::g_state.armed_mode.Is<gui::BgColorPick>()) {
           ctx->ItemClick(kPickButton);
           ctx->Yield(2);
         }
@@ -267,7 +267,7 @@ void RegisterBgColorPickerModeTests(ImGuiTestEngine* engine) {
         }
         // Non-fatal: the next iteration re-arms the mode from whatever state this one left, so one
         // point failing here must not decide the verdict for the three that follow it.
-        if (gui::g_bg_pick.active) {
+        if (gui::g_state.armed_mode.Is<gui::BgColorPick>()) {
           IM_ERRORF("at frac (%.2f,%.2f): confirming a pick did not leave pick mode", f[0], f[1]);
         }
         // Once anything above has reported, every ctx-> call no-ops, so the remaining points would

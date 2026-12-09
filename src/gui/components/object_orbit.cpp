@@ -7,6 +7,23 @@
 
 namespace lumice::gui::components {
 
+TrackballInput RouteTrackballInput(const char* id, CanvasRect rect, PressCapture& press) {
+  const InputRoute orbit{ "trackball", rect };
+  const auto event = RouteCanvasInput(id, rect, { { &orbit, 1 } }, press);
+  TrackballInput input;
+  if (event.phase == CanvasPhase::kHeld && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+    input.delta = event.delta;
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+    input.wheel = ImGui::GetIO().MouseWheel;
+  }
+  // The router borrows a stable canvas without advancing layout. This preview is a form row:
+  // reserve its footprint before the style/reset controls, as its former hit target did.
+  ImGui::Dummy({ rect.max.x - rect.min.x, rect.max.y - rect.min.y });
+  return input;
+}
+
 ObjectOrbitView ApplyObjectOrbit(ObjectOrbitView view, const ObjectOrbitEdit& edit) {
   switch (edit.kind) {
     case ObjectOrbitEdit::Kind::kDrag:

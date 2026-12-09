@@ -263,7 +263,7 @@ TEST(BgColorPicker, PickBranchAssignsNothingButTheSkyColour) {
   const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   ASSERT_FALSE(src.empty());
 
-  const std::string open_marker = "if (g_bg_pick.active && is_hovered) {";
+  const std::string open_marker = "if (g_state.armed_mode.Is<BgColorPick>() && is_hovered) {";
   const size_t begin = src.find(open_marker);
   ASSERT_NE(begin, std::string::npos) << "the pick branch was renamed; update this scan with it";
   ASSERT_EQ(src.find(open_marker, begin + open_marker.size()), std::string::npos) << "expected exactly one branch";
@@ -296,10 +296,9 @@ TEST(BgColorPicker, PickBranchAssignsNothingButTheSkyColour) {
   }
 
   // `geom.*` is the local sample-geometry carrier being filled in — a stack value, not state.
-  // `rc.background` is the one document write; `g_bg_pick.*` is the mode's own flag, which lives
-  // outside GuiState precisely so that setting it is not a document write.
+  // `rc.background` is the one document write; the unified mode owns session-only release state.
   for (const std::string& t : targets) {
-    const bool allowed = t.rfind("geom.", 0) == 0 || t.rfind("g_bg_pick.", 0) == 0 || t == "rc.background";
+    const bool allowed = t.rfind("geom.", 0) == 0 || t == "rc.background";
     EXPECT_TRUE(allowed) << "the eyedropper branch assigns to `" << t
                          << "`; picking must write nothing to the document but renderer.background";
   }

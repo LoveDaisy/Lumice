@@ -2,12 +2,64 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include "gui/analyze_region_wheel.hpp"
 #include "gui/theme.hpp"
 #include "gui/tooltip.hpp"
 
 namespace lumice::gui::components {
+
+RenderPictureInput RouteRenderPictureInput(CanvasRect rect, bool covered, bool locked, bool bg_active, bool bg_pick,
+                                           bool angular_pick, bool can_orbit, const FieldBinding& roll,
+                                           PressCapture& press) {
+  const bool alt = ImGui::GetIO().KeyAlt;
+  const InputRoute routes[] = {
+    { "bg_pick", rect, ImGuiMouseButton_Left, 0, bg_pick },
+    { "angular_pick", rect, ImGuiMouseButton_Left, 0, angular_pick },
+    { "cancel_pick", rect, ImGuiMouseButton_Right, 0, angular_pick },
+    { "background_pan", rect, ImGuiMouseButton_Left, ImGuiMod_Alt, !locked && bg_active },
+    { "orbit", rect, ImGuiMouseButton_Left, 0, !locked && !alt && can_orbit },
+    { "roll", rect, ImGuiMouseButton_Right, 0, !locked && !alt, RouteKind::kRoll, &roll },
+  };
+  const char* wheel = locked ? nullptr : alt ? (bg_active ? "background_zoom" : nullptr) : "zoom";
+  const auto event =
+      RouteCanvasInput("##preview_interact", rect,
+                       { { routes, std::size(routes) }, RenderPictureWheelOwnerId(), wheel, !covered }, press);
+  return { event, ImGui::GetIO().MousePos, ImGui::IsItemHovered() && !covered,
+           ImGui::IsMouseDown(ImGuiMouseButton_Right) };
+}
+
+void ReconcileArmedPress(ArmedMode& mode) {
+  if (auto button = mode.SwallowedButton(); button && !ImGui::IsMouseDown(*button)) {
+    mode.Release(*button);
+  }
+}
+bool UnclaimedPrimaryPress() {
+  return ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+}
+bool PointerOver(CanvasRect rect) {
+  return ImGui::IsMouseHoveringRect(rect.min, rect.max);
+}
+ImVec2 MainViewportSize() {
+  return ImGui::GetMainViewport()->Size;
+}
+void DrawCursorReadout(const std::string& text, ImVec2 offset) {
+  const auto cursor = ImGui::GetIO().MousePos;
+  const ImVec2 at(cursor.x + offset.x, cursor.y + offset.y), size = ImGui::CalcTextSize(text.c_str());
+  const float pad = UiPx(2);
+  auto* ink = ImGui::GetWindowDrawList();
+  ink->AddRectFilled({ at.x - pad, at.y - pad }, { at.x + size.x + pad, at.y + size.y + pad }, IM_COL32(0, 0, 0, 170),
+                     2);
+  ink->AddText(at, IM_COL32_WHITE, text.c_str());
+}
+void DrawCursorSwatch(std::array<float, 3> rgb, float size, float offset) {
+  const auto cursor = ImGui::GetIO().MousePos;
+  const ImVec2 min(cursor.x + offset, cursor.y + offset), max(min.x + size, min.y + size);
+  auto* ink = ImGui::GetForegroundDrawList();
+  ink->AddRectFilled(min, max, ImGui::ColorConvertFloat4ToU32({ rgb[0], rgb[1], rgb[2], 1 }));
+  ink->AddRect(min, max, IM_COL32(255, 255, 255, 220));
+}
 
 PictureInput RoutePictureInput(CanvasRect rect, std::optional<ImVec2> marker, bool point, bool locked,
                                bool angular_pick, bool can_orbit, PressCapture& press, bool path_active) {
@@ -17,13 +69,14 @@ PictureInput RoutePictureInput(CanvasRect rect, std::optional<ImVec2> marker, bo
                CanvasRect{};
   const InputRoute routes[]{
     { "explicit", rect, ImGuiMouseButton_Left, 0, locked },
+    { "explicit_cancel", rect, ImGuiMouseButton_Right, 0, angular_pick },
     { "direct", rect, ImGuiMouseButton_Left, ImGuiMod_Alt, point && !locked },
     { "marker", marker_hit, ImGuiMouseButton_Left, 0, point && marker.has_value() && !locked },
     { "path", rect, ImGuiMouseButton_Left, 0, path_active && !locked && !ImGui::GetIO().KeyAlt },
     { "orbit", rect, ImGuiMouseButton_Left, 0, can_orbit && !locked },
   };
   const auto event = RouteCanvasInput("mc_picture", rect,
-                                      { { routes, 5 }, MainPictureWheelOwnerId(), locked ? nullptr : "zoom" }, press);
+                                      { { routes, 6 }, MainPictureWheelOwnerId(), locked ? nullptr : "zoom" }, press);
   const bool hovered = ImGui::IsItemHovered();
   const auto cursor = ImGui::GetIO().MousePos;
   if (!locked && point &&
@@ -33,8 +86,10 @@ PictureInput RoutePictureInput(CanvasRect rect, std::optional<ImVec2> marker, bo
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     SetWrappedTooltip("Drag the marker to move the cone. Alt/Option+click places it directly.");
   }
-  return { event, hovered && angular_pick && (press.action.empty() || press.action == "explicit"), cursor,
-           path_active && !locked && event.action == "path" && event.stationary_release, hovered };
+  return { event,
+           hovered && angular_pick &&
+               (press.action.empty() || press.action == "explicit" || press.action == "explicit_cancel"),
+           cursor, path_active && !locked && event.action == "path" && event.stationary_release, hovered };
 }
 
 void DrawPictureBusy(CanvasRect rect, bool hovered, ImVec2 cursor) {

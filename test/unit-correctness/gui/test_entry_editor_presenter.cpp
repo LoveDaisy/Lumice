@@ -117,13 +117,13 @@ TEST(EntryEditorPresenter, ReorderPreservesSelectionPickIdentityAndEveryEntry) {
   const auto b = s.layers[0].entries[1].id;
   const auto c = s.layers[0].entries[2].id;
   presenter.Select(b);
-  s.pick_link_source = c;
+  s.armed_mode.Arm(LinkPick{ (c).value });
   ASSERT_TRUE(presenter.ReorderEntry(a, 2));
   EXPECT_EQ(s.layers[0].entries[0].id, b);
   EXPECT_EQ(s.layers[0].entries[1].id, c);
   EXPECT_EQ(s.layers[0].entries[2].id, a);
   EXPECT_EQ(s.active_entry, b);
-  EXPECT_EQ(s.pick_link_source, c);
+  EXPECT_EQ(s.LinkSource(), c);
   ASSERT_TRUE(presenter.ReorderEntry(a, 0));
   EXPECT_EQ(s.layers[0].entries[0].id, a);
   EXPECT_FALSE(presenter.ReorderEntry(a, -1));
@@ -138,10 +138,10 @@ TEST(EntryEditorPresenter, DeleteChoosesNextThenPreviousAndGuardsLastEntry) {
   const auto b = s.layers[0].entries[1].id;
   const auto c = s.layers[0].entries[2].id;
   presenter.Select(b);
-  s.pick_link_source = b;
+  s.armed_mode.Arm(LinkPick{ (b).value });
   ASSERT_TRUE(presenter.DeleteEntry(b));
   EXPECT_EQ(s.active_entry, c);
-  EXPECT_FALSE(s.pick_link_source);
+  EXPECT_FALSE(s.LinkSource());
   ASSERT_TRUE(presenter.DeleteEntry(c));
   EXPECT_EQ(s.active_entry, a);
   EXPECT_FALSE(presenter.DeleteEntry(a));

@@ -22,6 +22,9 @@
 #include "gui/aspect_ratio_rules.hpp"
 #include "gui/color_window.hpp"
 #include "gui/components/controls.hpp"
+#include "gui/components/form_layout.hpp"
+#include "gui/components/picture_input.hpp"
+#include "gui/components/window_shell.hpp"
 #include "gui/components/workspace_shell.hpp"
 #include "gui/composite_exposure_push.hpp"
 #include "gui/config_summary_window.hpp"
@@ -364,11 +367,6 @@ namespace {
 // and ForegroundDrawList coordinates are in absolute OS screen space, not
 // relative to the main GLFW window. All fixed-layout panels must anchor to
 // the main viewport's origin to stay inside the host window.
-inline ImVec2 MainVpPos(float x, float y) {
-  const ImGuiViewport* vp = ImGui::GetMainViewport();
-  return ImVec2(vp->Pos.x + x, vp->Pos.y + y);
-}
-
 // The top bar's boundary between groups: a themed vertical rule (ImGuiCol_Separator, so it
 // follows the palette) whose surrounding gaps carry the adaptive group-gap rule
 // (toolbar_layout.hpp, §4.8) — the rule itself stays the 1 px ImGui draws. The target gap's
@@ -419,13 +417,6 @@ constexpr ToolbarCommand kToolbarSettings{ ICON_FA_GEAR " Settings###toolbar_set
 // is ImGuiCond_Always by ImGui's own default, so there is no stale frame for a scale change to
 // land on. Declared in app.hpp beside the Render*Panel family: the Analyze workspace's panels
 // (analyze_workspace.cpp) pin their geometry through the same helper.
-void SetNextPanelGeometry(float x, float y, float w, float h) {
-  const ImGuiViewport* vp = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + x, vp->Pos.y + y));
-  ImGui::SetNextWindowSize(ImVec2(w, h));
-  ImGui::SetNextWindowViewport(vp->ID);
-}
-
 void RenderTopBar(float window_width) {
   SetNextPanelGeometry(0, 0, window_width, UiPx(kTopBarHeight));
   ImGui::Begin("##TopBar", nullptr,
@@ -468,7 +459,7 @@ void RenderTopBar(float window_width) {
   {
     const char* left_toggle_label = g_state.left_panel_collapsed ? ICON_FA_CHEVRON_RIGHT "##left_panel_toggle" :
                                                                    ICON_FA_CHEVRON_LEFT "##left_panel_toggle";
-    if (ImGui::Button(left_toggle_label)) {
+    if (components::DrawAction(left_toggle_label)) {
       g_state.left_panel_collapsed = !g_state.left_panel_collapsed;
     }
     ToolbarGroupSeparator(window_width);
@@ -486,27 +477,29 @@ void RenderTopBar(float window_width) {
     // Stop is a destructive action in the same sense as delete/remove — it shares their palette
     // rather than keeping a second, slightly different red of its own.
     PushDestructiveStyle();
-    if (ImGui::Button(kStopLabel, ImVec2(run_stop_width, 0))) {
+    if (components::DrawAction(kStopLabel, ImVec2(run_stop_width, 0))) {
       DoStop();
     }
     PopDestructiveStyle();
   } else if (stopping) {
     // Async Stop in flight: greyed, disabled "Stopping…" (DoStop is idempotent, but the disabled
     // button makes the in-flight state unambiguous and blocks re-entry at the UI layer).
-    ImGui::BeginDisabled();
-    ImGui::Button(kStoppingLabel, ImVec2(run_stop_width, 0));
-    ImGui::EndDisabled();
+    {
+      const components::DisabledControls disabled{};
+      components::DrawAction(kStoppingLabel, ImVec2(run_stop_width, 0));
+    }
   } else {
     // The analysis run does not change the picture, so sim_state stays where the last render
     // left it and this branch is the one drawn; the button itself is what says "not now".
-    ImGui::BeginDisabled(g_state.analysis_run_in_progress);
-    PushGoodButtonStyle();
-    if (ImGui::Button(kRunLabel, ImVec2(run_stop_width, 0))) {
-      DoRun(/*user_initiated=*/true);
+    {
+      const components::DisabledControls disabled{ g_state.analysis_run_in_progress };
+      PushGoodButtonStyle();
+      if (components::DrawAction(kRunLabel, ImVec2(run_stop_width, 0))) {
+        DoRun(/*user_initiated=*/true);
+      }
+      PopGoodButtonStyle();
     }
-    PopGoodButtonStyle();
-    ImGui::EndDisabled();
-    if (g_state.analysis_run_in_progress && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (g_state.analysis_run_in_progress && components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("A raypath analysis is running. Wait for it, or stop it from the Analyze workspace's bar.");
     }
   }
@@ -520,16 +513,17 @@ void RenderTopBar(float window_width) {
     const ContinueBlocker blocker =
         WhyCannotContinue(g_server != nullptr, g_state.sim_state, g_state.analysis_run_in_progress, g_state.run_intent,
                           g_state.server_session_is_analysis, DocumentContinuable(g_state));
-    ImGui::BeginDisabled(blocker != ContinueBlocker::kNone);
-    // Its own colour, so it cannot be read as Run (green, start over) or Stop (red) in the same
-    // slot group; BeginDisabled's DisabledAlpha dims it like every other disabled control.
-    PushContinueButtonStyle();
-    if (ImGui::Button(kContinueLabel, ImVec2(run_stop_width, 0))) {
-      DoContinue();
+    {
+      const components::DisabledControls disabled{ blocker != ContinueBlocker::kNone };
+      // Its own colour, so it cannot be read as Run (green, start over) or Stop (red) in the same
+      // slot group; BeginDisabled's DisabledAlpha dims it like every other disabled control.
+      PushContinueButtonStyle();
+      if (components::DrawAction(kContinueLabel, ImVec2(run_stop_width, 0))) {
+        DoContinue();
+      }
+      PopContinueButtonStyle();
     }
-    PopContinueButtonStyle();
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       if (const char* why = ContinueBlockerTooltip(blocker)) {
         SetWrappedTooltip("%s", why);
       } else if (g_state.sim.infinite) {
@@ -549,58 +543,60 @@ void RenderTopBar(float window_width) {
   //
   // Six commands share one width-derived expression. File buttons retain their group width;
   // tooltips explain the commands even while New/Open are disabled.
-  ImGui::BeginDisabled(busy);
-  if (ImGui::Button(kToolbarNew.Label(show_command_text), ImVec2(file_op_width, 0))) {
-    CheckUnsavedAndDo(PendingAction::kNew);
+  {
+    const components::DisabledControls disabled{ busy };
+    if (components::DrawAction(kToolbarNew.Label(show_command_text), ImVec2(file_op_width, 0))) {
+      CheckUnsavedAndDo(PendingAction::kNew);
+    }
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
+      SetWrappedTooltip("New: start a new document.");
+    }
+    ImGui::SameLine();
+    if (components::DrawAction(kToolbarOpen.Label(show_command_text), ImVec2(file_op_width, 0))) {
+      CheckUnsavedAndDo(PendingAction::kOpen);
+    }
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
+      SetWrappedTooltip("Open: load a document from a file.");
+    }
   }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("New: start a new document.");
-  }
-  ImGui::SameLine();
-  if (ImGui::Button(kToolbarOpen.Label(show_command_text), ImVec2(file_op_width, 0))) {
-    CheckUnsavedAndDo(PendingAction::kOpen);
-  }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("Open: load a document from a file.");
-  }
-  ImGui::EndDisabled();
   ImGui::SameLine();
   {
-    if (ImGui::Button(kToolbarSave.Label(show_command_text), ImVec2(file_op_width, 0))) {
-      ImGui::OpenPopup("SaveMenu");
+    if (components::DrawAction(kToolbarSave.Label(show_command_text), ImVec2(file_op_width, 0))) {
+      components::RequestMenu("SaveMenu");
     }
-    if (ImGui::IsItemHovered()) {
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip("Save: document, copy, image exports, and config JSON.");
     }
-    if (ImGui::BeginPopup("SaveMenu")) {
+    if (const components::MenuPopup popup("SaveMenu"); popup) {
       bool has_server = g_server != nullptr && g_state.sim_state != GuiState::SimState::kIdle;
-      ImGui::BeginDisabled(busy);
-      if (ImGui::MenuItem("Save")) {
-        DoSave();
+      {
+        const components::DisabledControls disabled{ busy };
+        if (components::DrawMenuAction("Save")) {
+          DoSave();
+        }
+        if (components::DrawMenuAction("Save Copy")) {
+          DoSaveAs();
+        }
       }
-      if (ImGui::MenuItem("Save Copy")) {
-        DoSaveAs();
-      }
-      ImGui::EndDisabled();
       ImGui::Separator();
       // The Screenshot exports the ACTIVE picture face's publication (RenderScreenshot selects
       // it by the same predicate): in the Analyze workspace the main view's operation-bar
       // takeover leaves no publication this frame, and the menu says what the consumer would.
       const bool screenshot_available =
           g_state.workspace.mode == GuiState::WorkspaceMode::kAnalyze ? g_panorama_vp.active : g_preview_vp.active;
-      if (ImGui::MenuItem("Screenshot...", nullptr, false, screenshot_available)) {
+      if (components::DrawMenuAction("Screenshot...", nullptr, false, screenshot_available)) {
         DoExportPreviewPng();
       }
-      if (ImGui::MenuItem("Dual Fisheye Equal Area...", nullptr, false, has_server)) {
+      if (components::DrawMenuAction("Dual Fisheye Equal Area...", nullptr, false, has_server)) {
         DoExportDualFisheyeEqualAreaPng();
       }
-      if (ImGui::MenuItem("Equirectangular...", nullptr, false, has_server)) {
+      if (components::DrawMenuAction("Equirectangular...", nullptr, false, has_server)) {
         DoExportEquirectangularPng();
       }
-      if (ImGui::MenuItem("Config JSON...")) {
+      if (components::DrawMenuAction("Config JSON...")) {
         DoExportConfigJson();
       }
-      if (ImGui::MenuItem("Export Diagnostics...")) {
+      if (components::DrawMenuAction("Export Diagnostics...")) {
         // The one diagnostic entry, always reachable (a fault scene is worth
         // exporting even mid-failure, and the report is read-only). Opens the
         // options popup (raw-log opt-in), not the dialog directly — the choice
@@ -613,7 +609,7 @@ void RenderTopBar(float window_width) {
       // commands. The reasoning was sound and the placement still failed the only test that
       // matters: a user looking for their settings does not open a Save menu to find them, and in
       // practice did not. The entry is now a Settings button in the top bar — see RenderTopBar.
-      ImGui::MenuItem("Include Texture in .lmc", nullptr, &g_state.save_texture);
+      components::DrawMenuAction("Include Texture in .lmc", nullptr, &g_state.save_texture);
       // No "Include Overlay in Screenshot" here any more. Its history was of not agreeing with the
       // Overlay panel — it defaulted off, never persisted, and gated only the text while the lines
       // went out regardless. What replaced it is the options popup Screenshot... now opens
@@ -621,7 +617,6 @@ void RenderTopBar(float window_width) {
       // the panel on every open instead of defaulting off, held for that one export instead of
       // persisted beside the panel, and one box per family for the line and one for the label,
       // each able only to take away what the screen shows (screenshot_export_options.hpp).
-      ImGui::EndPopup();
     }
   }
 
@@ -638,39 +633,34 @@ void RenderTopBar(float window_width) {
   // raypath_color) — no new state source. Blue/purple tint avoids collision
   // with Run (green) / Stop (red).
   const bool tint_colors_button = ShouldTintColorsButton(g_state.raypath_color.empty());
-  if (tint_colors_button) {
-    // Accent, at the alphas the theme uses for a tint rather than a fill (theme.cpp's header_tint
-    // rule: a surface the size of a button says "look here" by being tinted, not by being flooded).
-    // It was three literal blues, which is why swapping the palette left this badge behind.
-    ImGui::PushStyleColor(ImGuiCol_Button, AccentColor(0.35f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, AccentColor(0.50f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, AccentColor(0.25f));
-  }
-  if (ImGui::Button(kToolbarColors.Label(show_command_text))) {
-    // task-348.3 AC3 (⑦): apply the "default enable on open with no classes" rule
-    // ONLY on the false→true transition of color_window_open. Doing it here (inside
-    // the click branch, guarded by `opening`) — not per-frame inside RenderColorWindow
-    // — is what makes the behavior "memory-preserving": the user can still manually
-    // toggle Colored off after opening, and subsequent focus changes / clicks that do
-    // not close-then-reopen the window will not overwrite that choice.
-    const bool opening = !g_state.color_window_open;
-    g_state.color_window_open = !g_state.color_window_open;
-    if (opening && ShouldDefaultEnableColorsOnOpen(g_state.raypath_color.empty())) {
-      g_state.show_composite_preview = true;
+  {
+    const components::ControlColors configured_colors({ { ImGuiCol_Button, AccentColor(0.35f) },
+                                                        { ImGuiCol_ButtonHovered, AccentColor(0.50f) },
+                                                        { ImGuiCol_ButtonActive, AccentColor(0.25f) } },
+                                                      tint_colors_button);
+    if (components::DrawAction(kToolbarColors.Label(show_command_text))) {
+      // Apply the default-enable-on-open rule
+      // ONLY on the false→true transition of color_window_open. Doing it here (inside
+      // the click branch, guarded by `opening`) — not per-frame inside RenderColorWindow
+      // — is what makes the behavior "memory-preserving": the user can still manually
+      // toggle Colored off after opening, and subsequent focus changes / clicks that do
+      // not close-then-reopen the window will not overwrite that choice.
+      const bool opening = !g_state.color_window_open;
+      g_state.color_window_open = !g_state.color_window_open;
+      if (opening && ShouldDefaultEnableColorsOnOpen(g_state.raypath_color.empty())) {
+        g_state.show_composite_preview = true;
+      }
     }
   }
-  if (tint_colors_button) {
-    ImGui::PopStyleColor(3);
-  }
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Colors: the raypath colour classes. Opens the Colors window.");
   }
   // The read-only Summary window has no state of its own to set on open.
   ImGui::SameLine();
-  if (ImGui::Button(kToolbarSummary.Label(show_command_text))) {
+  if (components::DrawAction(kToolbarSummary.Label(show_command_text))) {
     g_state.config_summary_window_open = !g_state.config_summary_window_open;
   }
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Summary: one page of the current configuration, for a screenshot. Opens the Summary window.");
   }
 
@@ -686,7 +676,7 @@ void RenderTopBar(float window_width) {
   // persistent "currently in colored mode" marker required by AC3: closing
   // Colors does not touch this window.
   ImGui::SameLine();
-  const float channel_start_x = ImGui::GetCursorPosX();
+  const float channel_start_x = components::ReadLayout().cursor_x;
   if (!g_state.raypath_color.empty()) {
     // task-349.3 (#4): revert 348.3 icon-only Button back to a plain-text Checkbox
     // (no ICON_FA_PALETTE prefix) so this display-time toggle reads visually
@@ -721,32 +711,30 @@ void RenderTopBar(float window_width) {
     const char* mode_label = composite_now ? "Colored" : "Full Spectrum";
     const std::string checkbox_id = std::string(mode_label) + "##CompositePreviewToggle";
     bool checked = composite_now;
-    if (composite_now) {
-      ImGui::PushStyleColor(ImGuiCol_FrameBg, AccentColor(0.55f));
-      ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, AccentColor(0.75f));
-      // The mark has to come off the accent-filled box it sits in, and the theme's own
-      // ImGuiCol_CheckMark IS the accent — so it would vanish. Text is the palette's answer to
-      // "legible on this app's surfaces"; a literal white is only the answer for a dark one.
-      ImGui::PushStyleColor(ImGuiCol_CheckMark, ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    }
-    // doc/rendering/print-mode-subtractive-ink.md §7 instance 2 — the top-bar half. Its twin is the Colors
-    // window's "Enable colors" checkbox (color_window.cpp), and the two read the same predicate and
-    // the same two tooltip constants in the same priority order so they cannot drift.
     const bool print_disabled = IsPrintTone(g_state.renderer);
     const bool channel_disabled = IsChannelBrDisplay(g_state.renderer);
-    ImGui::BeginDisabled(composite_empty || print_disabled || channel_disabled);
-    if (Checkbox(checkbox_id.c_str(), &checked)) {
-      ToggleCompositePreview(g_state);
-    }
-    ImGui::EndDisabled();
-    if (composite_now) {
-      ImGui::PopStyleColor(3);
+    {
+      // The check mark must contrast with the selected accent-filled checkbox.
+      const components::ControlColors composite_colors(
+          { { ImGuiCol_FrameBg, AccentColor(0.55f) },
+            { ImGuiCol_FrameBgHovered, AccentColor(0.75f) },
+            { ImGuiCol_CheckMark, components::ControlColor(ImGuiCol_Text) } },
+          composite_now);
+      // doc/rendering/print-mode-subtractive-ink.md §7 instance 2 — the top-bar half. Its twin is the Colors
+      // window's "Enable colors" checkbox (color_window.cpp), and the two read the same predicate and
+      // the same two tooltip constants in the same priority order so they cannot drift.
+      {
+        const components::DisabledControls disabled{ composite_empty || print_disabled || channel_disabled };
+        if (Checkbox(checkbox_id.c_str(), &checked)) {
+          ToggleCompositePreview(g_state);
+        }
+      }
     }
     // Tooltip logic (both enabled and disabled cases): AllowWhenDisabled so the
     // BeginDisabled() wrapper does not eat the hover. When disabled, show the
     // "no matches" reason (a12: shared string with the Colors-window mirror);
     // when enabled, show the existing "Currently: Colored / Full Spectrum" hint.
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       if (print_disabled) {
         SetWrappedTooltip("%s", kColorsDisabledPrintModeTooltip);
       } else if (channel_disabled) {
@@ -776,12 +764,13 @@ void RenderTopBar(float window_width) {
     // pip is the persistent per-row / aggregate warning surface.
     // Keep both the shorter Colored label and a silent warning inside the same fixed slot.
     ImGui::SameLine(0.0f, 0.0f);
-    ImGui::SetCursorPosX(channel_start_x + checkbox_width + style.ItemSpacing.x);
+    components::PlaceControlX(channel_start_x + checkbox_width + style.ItemSpacing.x);
     if (composite_empty) {
-      ImGui::PushStyleColor(ImGuiCol_Text, WarningTextColor());
-      ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION);
-      ImGui::PopStyleColor();
-      if (ImGui::IsItemHovered()) {
+      {
+        const components::ControlColors control_colors{ ImGuiCol_Text, WarningTextColor() };
+        ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION);
+      }
+      if (components::InspectItem().hovered) {
         SetWrappedTooltip(
             "No visible color class currently matches any rays -- the composite would be empty.\n"
             "Either no rays match (they may be blocked by a physical filter), or every matching\n"
@@ -807,36 +796,30 @@ void RenderTopBar(float window_width) {
   // session state only: no dirty/commit/run side effects; the current cell's click remains a no-op.
   {
     const bool analyze = g_state.workspace.mode == GuiState::WorkspaceMode::kAnalyze;
-    if (!analyze) {
-      PushCurrentSegmentStyle();
+    {
+      const components::CurrentSegmentStyle selected_workspace(!analyze);
+      if (components::DrawAction("Render", ImVec2(cell_width, 0)) && analyze) {
+        g_state.workspace.mode = GuiState::WorkspaceMode::kRender;
+        if (g_state.armed_mode.Is<AnalyzePointPick>()) {
+          g_state.armed_mode.Disarm();
+        }
+        // The main-picture press is cancelled centrally when its host disappears.
+      }
     }
-    if (ImGui::Button("Render", ImVec2(cell_width, 0)) && analyze) {
-      g_state.workspace.mode = GuiState::WorkspaceMode::kRender;
-      // The main-picture press is cancelled centrally when its host disappears.
-    }
-    if (!analyze) {
-      ImGui::PopStyleColor(4);
-    }
-    if (ImGui::IsItemHovered()) {
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip(analyze ? "Switch back to the Render workspace." : "The Render workspace is current.");
     }
     ImGui::SameLine(0.0f, 0.0f);
-    if (analyze) {
-      PushCurrentSegmentStyle();
+    {
+      const components::CurrentSegmentStyle selected_workspace(analyze);
+      if (components::DrawAction("Analyze", ImVec2(cell_width, 0)) && !analyze) {
+        g_state.workspace.mode = GuiState::WorkspaceMode::kAnalyze;
+        // Neither Render picker has a host in Analyze v2. Cancel both the armed
+        // intent and a completed pick's release latch at this host-loss boundary.
+        g_state.armed_mode.Reset();
+      }
     }
-    if (ImGui::Button("Analyze", ImVec2(cell_width, 0)) && !analyze) {
-      g_state.workspace.mode = GuiState::WorkspaceMode::kAnalyze;
-      // Neither Render picker has a host in Analyze v2. Cancel both the armed
-      // intent and a completed pick's release latch at this host-loss boundary.
-      g_bg_pick.active = false;
-      g_bg_pick.swallow_drag_until_release = false;
-      g_state.angular_dist_picker.armed = false;
-      g_state.angular_dist_picker.swallow_drag_until_release = false;
-    }
-    if (analyze) {
-      ImGui::PopStyleColor(4);
-    }
-    if (ImGui::IsItemHovered()) {
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip(analyze ?
                             "The Analyze workspace is current." :
                             "Which raypaths make the light in a region of the sky. Switches to the Analyze workspace.");
@@ -858,17 +841,17 @@ void RenderTopBar(float window_width) {
   // The panel's preset library is one section inside it, so retuning a preset is still reachable;
   // it no longer has a menu item of its own pointing straight at that section.
   ToolbarGroupSeparator(window_width);
-  if (ImGui::Button(kToolbarSettings.Label(show_command_text))) {
+  if (components::DrawAction(kToolbarSettings.Label(show_command_text))) {
     OpenDefaultsPanel(g_state, DefaultsPanelSection::kSettings);
   }
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip("Settings: personal defaults -- what a new document starts from. Opens the Settings panel.");
   }
 
   // The right toggle's width is needed before it is drawn: the ⚠ + Revert pair below is placed
   // against it. The max of both label states, so the button's left edge does not jitter when toggled.
   const float right_toggle_w = toggle_width;
-  const float right_edge = ImGui::GetWindowContentRegionMax().x;
+  const float right_edge = components::ReadLayout().content_max.x;
 
   // ⚠ + Revert — the "changed since the last run" status, at the bar's trailing end, flush against
   // the right toggle. Always submitted, hidden when not modified: Alpha=0 + BeginDisabled keeps it
@@ -887,31 +870,29 @@ void RenderTopBar(float window_width) {
     const bool modified = IsModified(g_state.sim_state);
     const float revert_pair_w = revert_pair_width;
     ImGui::SameLine();
-    ImGui::SetCursorPosX(
-        std::max(ImGui::GetCursorPosX(), right_edge - right_toggle_w - style.ItemSpacing.x - revert_pair_w));
-    if (!modified) {
-      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
-    }
-    ImGui::BeginDisabled(!modified);
-    ImGui::TextColored(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION);
-    // The tooltip explains what the ⚠ + Revert pair means. Source-agnostic wording (config changed,
-    // not "you added a color class") — main-scene edits and color-class edits reach kModified through
-    // the same ReconcileSimState pipeline, so a single tooltip covers both. Attached to the icon
-    // rather than the button so the button's own hover action (click to revert) is not shadowed.
-    // Only shown when modified, since the pair is BeginDisabled(alpha=0) otherwise.
-    if (modified && ImGui::IsItemHovered()) {
-      SetWrappedTooltip(
-          "Configuration changed since the last run.\n"
-          "Click Run to re-simulate, or Revert to discard the changes.");
-    }
-    ImGui::SameLine();
-    // A full-height Button, not SmallButton: the bar's buttons share one frame height.
-    if (ImGui::Button("Revert") && modified) {  // `&& modified`: redundant safety guard over BeginDisabled
-      DoRevert();
-    }
-    ImGui::EndDisabled();
-    if (!modified) {
-      ImGui::PopStyleVar();
+    components::PlaceControlX(
+        std::max(components::ReadLayout().cursor_x, right_edge - right_toggle_w - style.ItemSpacing.x - revert_pair_w));
+    {
+      const components::LayoutStyle status_visibility(ImGuiStyleVar_Alpha, modified ? ImGui::GetStyle().Alpha : 0.0f);
+      {
+        const components::DisabledControls disabled{ !modified };
+        components::DrawStatusText(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION);
+        // The tooltip explains what the ⚠ + Revert pair means. Source-agnostic wording (config changed,
+        // not "you added a color class") — main-scene edits and color-class edits reach kModified through
+        // the same ReconcileSimState pipeline, so a single tooltip covers both. Attached to the icon
+        // rather than the button so the button's own hover action (click to revert) is not shadowed.
+        // Only shown when modified, since the pair is BeginDisabled(alpha=0) otherwise.
+        if (modified && components::InspectItem().hovered) {
+          SetWrappedTooltip(
+              "Configuration changed since the last run.\n"
+              "Click Run to re-simulate, or Revert to discard the changes.");
+        }
+        ImGui::SameLine();
+        // A full-height Button, not SmallButton: the bar's buttons share one frame height.
+        if (components::DrawAction("Revert") && modified) {  // `&& modified`: redundant safety guard over BeginDisabled
+          DoRevert();
+        }
+      }
     }
   }
 
@@ -922,8 +903,8 @@ void RenderTopBar(float window_width) {
     const char* right_toggle_label = g_state.right_panel_collapsed ? ICON_FA_CHEVRON_LEFT "##right_panel_toggle" :
                                                                      ICON_FA_CHEVRON_RIGHT "##right_panel_toggle";
     ImGui::SameLine();
-    ImGui::SetCursorPosX(right_edge - right_toggle_w);
-    if (ImGui::Button(right_toggle_label)) {
+    components::PlaceControlX(right_edge - right_toggle_w);
+    if (components::DrawAction(right_toggle_label)) {
       g_state.right_panel_collapsed = !g_state.right_panel_collapsed;
     }
   }
@@ -946,7 +927,7 @@ constexpr float kAngularDistPickReadoutOffsetYPt = 12.0f;
 
 void RenderLeftPanel(float window_height) {
   const auto shell =
-      components::ComputeWorkspaceShell(ImGui::GetMainViewport()->Size.x, window_height, kLeftPanelWidth,
+      components::ComputeWorkspaceShell(components::MainViewportSize().x, window_height, kLeftPanelWidth,
                                         kRightPanelWidth, g_state.left_panel_collapsed, g_state.right_panel_collapsed);
   const float panel_height = shell.height;
 
@@ -957,11 +938,10 @@ void RenderLeftPanel(float window_height) {
 
   // Pick-mode: Esc cancels (read here before any ImGui::Begin so the key event
   // isn't consumed by inner widgets first).
-  CancelPickLinkOnEscape(g_state);
-  const bool pick_active_at_entry = g_state.pick_link_source.has_value();
+  const bool pick_active_at_entry = g_state.LinkSource().has_value();
   // Remember whether pick was active at the start of this frame so we can
   // detect "pick just completed" at the bottom and re-open the modal.
-  std::optional<EntryId> pick_source_at_entry = pick_active_at_entry ? g_state.pick_link_source : std::nullopt;
+  std::optional<EntryId> pick_source_at_entry = pick_active_at_entry ? g_state.LinkSource() : std::nullopt;
 
   SetNextPanelGeometry(0, shell.top, shell.left_width, panel_height);
   ImGui::Begin("##LeftPanel", nullptr,
@@ -973,11 +953,12 @@ void RenderLeftPanel(float window_height) {
   // the active-pick state and the Esc instruction. The actual click target is
   // each entry card (handled inside RenderEntryCard via InvisibleButton).
   if (pick_active_at_entry) {
-    const auto src = g_state.Locate(*g_state.pick_link_source);
-    ImGui::PushStyleColor(ImGuiCol_Text, WarningTextColor());
-    ImGui::TextWrapped("Pick mode: click an entry to share crystal/filter from Layer %d / Entry %d (Esc to cancel)",
-                       DisplayLayerNumber(src.layer_idx), DisplayEntryNumber(src.entry_idx));
-    ImGui::PopStyleColor();
+    const auto src = g_state.Locate(*g_state.LinkSource());
+    {
+      const components::ControlColors control_colors{ ImGuiCol_Text, WarningTextColor() };
+      ImGui::TextWrapped("Pick mode: click an entry to share crystal/filter from Layer %d / Entry %d (Esc to cancel)",
+                         DisplayLayerNumber(src.layer_idx), DisplayEntryNumber(src.entry_idx));
+    }
     ImGui::Separator();
   }
 
@@ -997,7 +978,7 @@ void RenderLeftPanel(float window_height) {
 
   // ---- Bottom toolbar: add layer only (per-layer delete lives on the header row) ----
   ImGui::Spacing();
-  if (ImGui::SmallButton("+ Layer")) {
+  if (components::DrawInlineAction("+ Layer")) {
     AddScatteringLayer(g_state);
   }
 
@@ -1008,8 +989,8 @@ void RenderLeftPanel(float window_height) {
   // If pick is still active after cards are rendered (no card's InvisibleButton consumed
   // the click), a left mouse click anywhere cancels pick. Covers clicking blank space in
   // the LeftPanel, the right panel, or any non-card widget. Esc was handled at frame start.
-  if (g_state.pick_link_source.has_value() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-    g_state.pick_link_source.reset();
+  if (g_state.LinkSource().has_value() && components::UnclaimedPrimaryPress()) {
+    g_state.armed_mode.Disarm();
     pick_source_at_entry.reset();  // suppress spurious modal re-open
   }
 
@@ -1072,29 +1053,38 @@ void RenderCircleAnglePopup(AngularDistFamily family, const float* presets, size
     const bool already = AngularDistCircleAlreadyPresent(angles, p);
     char label[16];
     std::snprintf(label, sizeof(label), "%.0f\xc2\xb0", p);
-    ImGui::BeginDisabled(already || at_limit);
-    if (ImGui::Button(label)) {
-      angles.push_back(p);
-      std::sort(angles.begin(), angles.end());
+    {
+      const components::DisabledControls disabled{ already || at_limit };
+      if (components::DrawAction(label)) {
+        angles.push_back(p);
+        std::sort(angles.begin(), angles.end());
+      }
     }
-    ImGui::EndDisabled();
     ImGui::SameLine();
   }
   ImGui::NewLine();
 
   // Custom angle input
   static float custom_angle = 22.0f;
-  ImGui::PushItemWidth(UiPx(60.0f));
-  ImGui::InputFloat("##custom_angle", &custom_angle, 0.0f, 0.0f, "%.1f");
-  ImGui::PopItemWidth();
-  ImGui::SameLine();
-  ImGui::BeginDisabled(at_limit);
-  if (ImGui::Button("+##add_circle")) {
-    custom_angle = ClampAngularDistCircleAngle(custom_angle);
-    angles.push_back(custom_angle);
-    std::sort(angles.begin(), angles.end());
+  {
+    const components::ControlWidth control_width{ UiPx(60.0f) };
+    components::ScalarSpec angle_spec{ "", 0, 180, "%.1f" };
+    angle_spec.layout.label = LabelPlacement::kNone;
+    angle_spec.input_only = true;
+    angle_spec.input_width = 60;
+    if (auto angle = components::DrawDomainScalar("custom_angle", angle_spec, custom_angle)) {
+      custom_angle = *angle;
+    }
   }
-  ImGui::EndDisabled();
+  ImGui::SameLine();
+  {
+    const components::DisabledControls disabled{ at_limit };
+    if (components::DrawAction("+##add_circle")) {
+      custom_angle = ClampAngularDistCircleAngle(custom_angle);
+      angles.push_back(custom_angle);
+      std::sort(angles.begin(), angles.end());
+    }
+  }
 
   // Pick the radius on the preview instead of typing it (angular_dist_picker.hpp). On the typed
   // input's row because it is the same act — adding one radius — by pointing rather than by number.
@@ -1105,15 +1095,14 @@ void RenderCircleAnglePopup(AngularDistFamily family, const float* presets, size
   if (allow_pick) {
     ImGui::SameLine();
     const bool can_pick = !at_limit && PreviewShowsPicture();
-    ImGui::BeginDisabled(!can_pick);
-    if (ImGui::Button(ICON_FA_CROSSHAIRS "##pick_circle")) {
-      ArmAngularDistPicker(g_state, family);
-      g_bg_pick.active = false;  // one click-taking mode at a time (gui_state.hpp); the analysis pick
-                                 // is disarmed inside ArmAngularDistPicker, the eyedropper lives here
-      ImGui::CloseCurrentPopup();
+    {
+      const components::DisabledControls disabled{ !can_pick };
+      if (components::DrawAction(ICON_FA_CROSSHAIRS "##pick_circle")) {
+        ArmAngularDistPicker(g_state, family);
+        components::DismissMenu();
+      }
     }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("%s", at_limit               ? "The list is full." :
                               !PreviewShowsPicture() ? "Needs a picture on the preview to point at." :
                                                        "Pick on preview: a ring follows the cursor; click to add it.\n"
@@ -1129,7 +1118,7 @@ void RenderCircleAnglePopup(AngularDistFamily family, const float* presets, size
     ImGui::SameLine();
     char del_label[32];
     std::snprintf(del_label, sizeof(del_label), "x##del_%d", i);
-    if (ImGui::SmallButton(del_label)) {
+    if (components::DrawInlineAction(del_label)) {
       remove_idx = i;
     }
   }
@@ -1158,7 +1147,7 @@ void RenderMarkersFamilyPopup() {
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("Radius");
   ImGui::SameLine();
-  ImGui::SetNextItemWidth(UiPx(kFieldWidth));
+  components::NextControlWidth(UiPx(kFieldWidth));
   DragFloatField("Radius##markers_family", &g_state.markers_radius_px, static_cast<float>(radius_c.min_value),
                  static_cast<float>(radius_c.max_value), radius_c.fmt, radius_c.scale);
 }
@@ -1221,21 +1210,14 @@ struct OverlayRowSpec {
 // this comment but test_overlay_controls.cpp's the_columns_line_up_and_no_name_is_cut_off, which
 // now measures the marker names against it too.
 constexpr int kOverlayTableColumnCount = 6;
-void SetupOverlayTableColumns() {
-  constexpr float kAlphaColWidth = 54.6f;
-  const float swatch_w = ImGui::GetFrameHeight();
-  const float check_w = ImGui::GetFrameHeight();
-  const float fold_w = ImGui::GetFrameHeight();
-  ImGui::TableSetupColumn("##color", ImGuiTableColumnFlags_WidthFixed, swatch_w);
-  // Id only, no header text: this column's header would sit directly under the "Overlay" the
-  // group's own CollapsingHeader already carries, and a word repeated one line below itself reads
-  // as a second, different thing. The other four headers name what their cells hold, which the
-  // group title does not say.
-  ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch);
-  ImGui::TableSetupColumn("Line", ImGuiTableColumnFlags_WidthFixed, std::max(check_w, ImGui::CalcTextSize("Line").x));
-  ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, std::max(check_w, ImGui::CalcTextSize("Label").x));
-  ImGui::TableSetupColumn("Alpha", ImGuiTableColumnFlags_WidthFixed, UiPx(kAlphaColWidth));
-  ImGui::TableSetupColumn("##fold", ImGuiTableColumnFlags_WidthFixed, fold_w);
+std::array<components::GridColumn, kOverlayTableColumnCount> OverlayTableColumns() {
+  const float cell = ImGui::GetFrameHeight();
+  return { { { "##color", ImGuiTableColumnFlags_WidthFixed, cell },
+             { "##name", ImGuiTableColumnFlags_WidthStretch },
+             { "Line", ImGuiTableColumnFlags_WidthFixed, std::max(cell, ImGui::CalcTextSize("Line").x) },
+             { "Label", ImGuiTableColumnFlags_WidthFixed, std::max(cell, ImGui::CalcTextSize("Label").x) },
+             { "Alpha", ImGuiTableColumnFlags_WidthFixed, UiPx(54.6f) },
+             { "##fold", ImGuiTableColumnFlags_WidthFixed, cell } } };
 }
 
 // The body every table of OverlayRowSpec rows shares: the six columns, the optional header row,
@@ -1252,47 +1234,46 @@ void RenderOverlayRowsTable(const char* table_id, const OverlayRowSpec* rows, in
   // than the names getting what is left over after an x anchor derived from the longest of them.
   constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
   const ImVec2 outer_size(ImGui::GetContentRegionAvail().x, 0.0f);
-  if (!ImGui::BeginTable(table_id, kOverlayTableColumnCount, kFlags, outer_size)) {
+  const auto columns = OverlayTableColumns();
+  const components::RecordGrid grid(table_id, { columns.data(), columns.size() }, kFlags, with_headers, outer_size);
+  if (!grid) {
     return;
-  }
-  SetupOverlayTableColumns();
-  if (with_headers) {
-    ImGui::TableHeadersRow();
   }
 
   for (int i = 0; i < count; ++i) {
     const OverlayRowSpec& row = rows[i];
-    ImGui::TableNextRow();
+    components::RecordCursor{}.Row();
 
-    ImGui::TableSetColumnIndex(0);
+    components::RecordCursor{}.Column(0);
     const FieldEditorConstraint color_c =
         row.color_field != nullptr ? ConstraintFor(row.color_field, g_state) : FieldEditorConstraint{};
-    ImGui::BeginDisabled(!color_c.enabled);
-    ImGui::ColorEdit3(row.color_id, row.color, ImGuiColorEditFlags_NoInputs);
-    ImGui::EndDisabled();
-    if (color_c.disabled_reason != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    {
+      const components::DisabledControls disabled{ !color_c.enabled };
+      components::DrawColorSwatch(row.color_id, row.color);
+    }
+    if (color_c.disabled_reason != nullptr && components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("%s", color_c.disabled_reason);
     }
 
-    ImGui::TableSetColumnIndex(1);
+    components::RecordCursor{}.Column(1);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(row.name);
 
-    ImGui::TableSetColumnIndex(2);
+    components::RecordCursor{}.Column(2);
     Checkbox(row.line_id, row.line);
 
     // Empty cell, on purpose — see OverlayRowSpec::label.
     if (row.label != nullptr) {
-      ImGui::TableSetColumnIndex(3);
+      components::RecordCursor{}.Column(3);
       Checkbox(row.label_id, row.label);
     }
 
-    ImGui::TableSetColumnIndex(4);
+    components::RecordCursor{}.Column(4);
     const FieldEditorConstraint alpha_c = ConstraintFor(row.alpha_field, g_state);
     // A single DragFloat rather than the [slider][input] pair the panel used: the pair needs about
     // twice this cell's width, and the width it would take comes straight off the name column
     // (doc/gui/gui-visual-language.md §7 records the cell-sized single control as the verified form).
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    components::NextControlWidth(-FLT_MIN);
     // row.alpha_id already carries its own leading "##" (e.g. "##grid_alpha"); DragFloatField
     // prepends another "##" itself, so the +2 here skips the one already present — without it the
     // resolved id would be "####grid_alpha", not the "##grid_alpha" that this table's own gui_test
@@ -1304,26 +1285,23 @@ void RenderOverlayRowsTable(const char* table_id, const OverlayRowSpec* rows, in
     if (!row.fold_family.has_value()) {
       continue;  // Empty fold cell: this overlay has no field the others lack.
     }
-    ImGui::TableSetColumnIndex(5);
+    components::RecordCursor{}.Column(5);
     // Unconditional, for every fold. Whether a row offers one is a property of the ROW — of whether
     // it owns a field the others lack — and the fold cells of a table's rows sit in one column,
     // directly above one another. A cell left empty by anything else than "this row has no extra
     // field" says the wrong thing in that column, which is what a condition on the circles being
     // drawn used to say here: it read as the angle editor having gone missing, not as a considered
     // state (test_overlay_controls.cpp pins this across both switches).
-    if (ImGui::SmallButton((std::string(ICON_FA_ELLIPSIS) + row.fold_id).c_str())) {
-      ImGui::OpenPopup(row.fold_id);
+    if (components::DrawInlineAction((std::string(ICON_FA_ELLIPSIS) + row.fold_id).c_str())) {
+      components::RequestMenu(row.fold_id);
     }
-    if (ImGui::IsItemHovered()) {
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip("Edit angles");
     }
-    if (ImGui::BeginPopup(row.fold_id)) {
+    if (const components::MenuPopup popup(row.fold_id); popup) {
       RenderCircleAnglePopup(*row.fold_family, row.fold_presets, row.fold_presets_count);
-      ImGui::EndPopup();
     }
   }
-
-  ImGui::EndTable();
 }
 
 // The two families of iso-angular rings — constant angular distance from the SUN (the 22°/46°
@@ -1349,14 +1327,14 @@ void RenderOverlayRowsTable(const char* table_id, const OverlayRowSpec* rows, in
 // reopens with it open; it defaults CLOSED.
 void RenderAngularDistSection() {
   // Same externally-owned open-state protocol as RenderMarkersSection, for the same reason.
-  ImGui::SetNextItemOpen(g_state.angular_dist_section_open, ImGuiCond_Always);
+  components::SetDisclosureOpen(g_state.angular_dist_section_open, ImGuiCond_Always);
   // AllowOverlap kept although nothing is drawn on this header: a button added to it later would
   // otherwise silently never receive its click — a CollapsingHeader spans the full content width
   // and claims hover first, and the failure is invisible in a rendered frame (the button still
   // LOOKS present). The Reference Points header carried this flag for exactly that reason while it
   // had buttons; it no longer does, so this is now the only header with it.
   const bool section_open =
-      ImGui::CollapsingHeader("Angular Distance from...##angular_dist", ImGuiTreeNodeFlags_AllowOverlap);
+      components::DrawDisclosure("Angular Distance from...##angular_dist", ImGuiTreeNodeFlags_AllowOverlap);
   g_state.angular_dist_section_open = section_open;
   if (!section_open) {
     return;
@@ -1403,13 +1381,13 @@ void RenderMarkersSection() {
   // every frame, then take the header's own return value back. A click lands between those two
   // steps, so the value read back is the post-click one and the field follows the user rather than
   // fighting them.
-  ImGui::SetNextItemOpen(g_state.markers_section_open, ImGuiCond_Always);
+  components::SetDisclosureOpen(g_state.markers_section_open, ImGuiCond_Always);
   // No overlap flag on the header, because nothing is drawn on it any more. The [All] / [None] /
   // [...] trio that used to sit right-aligned on this row needed that flag to be clickable at all
   // (a CollapsingHeader spans the full content width and claims hover first), and its absence
   // failed invisibly — the buttons still LOOKED present. Everything family-wide now lives in the
   // table's own first row, where it is an ordinary cell and needs no hit-test exception.
-  const bool section_open = ImGui::CollapsingHeader("Reference Points##markers");
+  const bool section_open = components::DrawDisclosure("Reference Points##markers");
   g_state.markers_section_open = section_open;
 
   if (!section_open) {
@@ -1418,13 +1396,15 @@ void RenderMarkersSection() {
 
   constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
   const ImVec2 outer_size(ImGui::GetContentRegionAvail().x, 0.0f);
-  if (!ImGui::BeginTable("##MarkersTable", kOverlayTableColumnCount, kFlags, outer_size)) {
+  const auto columns = OverlayTableColumns();
+  const components::RecordGrid grid("##MarkersTable", { columns.data(), columns.size() }, kFlags, false, outer_size);
+  if (!grid) {
     return;
   }
   // Columns set up but NO TableHeadersRow: the table one section above already carries "Line" and
   // "Label" over these same two columns, and a second copy of them three rows down would read as
   // two different pairs of columns rather than as one pair continued.
-  SetupOverlayTableColumns();
+
 
   // The "All" row: the family, as one row over the same six columns its six members use. It is
   // DERIVED — nothing here is a field of its own. Line and Label are the AND of the six `show` /
@@ -1441,11 +1421,11 @@ void RenderMarkersSection() {
   // case reaches it through the same `row + "_alpha"` spelling as the other five, with no special
   // path for this one.
   {
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
+    components::RecordCursor{}.Row();
+    components::RecordCursor{}.Column(0);
     // Empty swatch, as a statement: the family has no colour, each point has its own.
 
-    ImGui::TableSetColumnIndex(1);
+    components::RecordCursor{}.Column(1);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("All");
 
@@ -1460,7 +1440,7 @@ void RenderMarkersSection() {
       any_label = any_label || m.label;
     }
 
-    ImGui::TableSetColumnIndex(2);
+    components::RecordCursor{}.Column(2);
     // The AND goes in, not the OR — that is what makes "mixed → all on" fall out of ImGui's own
     // flip with no rule of this row's own (see TriStateCheckbox).
     if (TriStateCheckbox("##marker_line_all", &all_show, any_show && !all_show)) {
@@ -1469,57 +1449,57 @@ void RenderMarkersSection() {
       }
     }
 
-    ImGui::TableSetColumnIndex(3);
+    components::RecordCursor{}.Column(3);
     if (TriStateCheckbox("##marker_label_all", &all_label, any_label && !all_label)) {
       for (MarkerAppearance& m : g_state.markers) {
         m.label = all_label;
       }
     }
 
-    ImGui::TableSetColumnIndex(4);
+    components::RecordCursor{}.Column(4);
     // The same DragFloatField + registry constraint the other tables' alpha cells are, hand-written
     // here because this section has never shared RenderOverlayRowsTable's loop (its rows have a
     // different shape). The id it resolves to is "##markers_all_alpha" — see the note above.
     const FieldEditorConstraint alpha_c = ConstraintFor(kMarkersAlphaKey, g_state);
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    components::NextControlWidth(-FLT_MIN);
     DragFloatField("markers_all_alpha", &g_state.markers_alpha, static_cast<float>(alpha_c.min_value),
                    static_cast<float>(alpha_c.max_value), alpha_c.fmt, alpha_c.scale);
 
-    ImGui::TableSetColumnIndex(5);
+    components::RecordCursor{}.Column(5);
     // Triple hash for the same reason the other tables' row folds use one: the label carries a
     // visible glyph, and ImGui hashes the WHOLE label for "glyph##suffix", so the id would contain
     // the icon codepoint and renaming the icon would silently rename the item.
     constexpr const char* kFamilyFoldId = "###markers_family_fold";
-    if (ImGui::SmallButton((std::string(ICON_FA_ELLIPSIS) + kFamilyFoldId).c_str())) {
-      ImGui::OpenPopup(kFamilyFoldId);
+    if (components::DrawInlineAction((std::string(ICON_FA_ELLIPSIS) + kFamilyFoldId).c_str())) {
+      components::RequestMenu(kFamilyFoldId);
     }
-    if (ImGui::IsItemHovered()) {
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip("Marker radius");
     }
-    if (ImGui::BeginPopup(kFamilyFoldId)) {
+    if (const components::MenuPopup popup(kFamilyFoldId); popup) {
       RenderMarkersFamilyPopup();
-      ImGui::EndPopup();
     }
   }
 
   for (int i = 0; i < LUMICE_ANNOTATION_MARKER_COUNT; ++i) {
     MarkerAppearance& m = g_state.markers[i];
-    ImGui::TableNextRow();
+    components::RecordCursor{}.Row();
 
-    ImGui::TableSetColumnIndex(0);
+    components::RecordCursor{}.Column(0);
     // Through ConstraintFor for the same reason the Show checkbox above is: this swatch and the
     // defaults panel's row for the very same key must not answer "can I edit this" differently.
     // doc/rendering/print-mode-subtractive-ink.md §7 instance 4 is what makes them able to disagree.
     const FieldEditorConstraint marker_color_c = ConstraintFor(MarkerFieldKey(i, MarkerKeyPart::kColor), g_state);
-    ImGui::BeginDisabled(!marker_color_c.enabled);
-    ImGui::ColorEdit3((std::string("##marker_color_") + kMarkerSerialNames[i]).c_str(), m.color,
-                      ImGuiColorEditFlags_NoInputs);
-    ImGui::EndDisabled();
-    if (marker_color_c.disabled_reason != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    {
+      const components::DisabledControls disabled{ !marker_color_c.enabled };
+      components::DrawColorSwatch((std::string("##marker_color_") + kMarkerSerialNames[i]).c_str(), m.color);
+    }
+    if (marker_color_c.disabled_reason != nullptr &&
+        components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("%s", marker_color_c.disabled_reason);
     }
 
-    ImGui::TableSetColumnIndex(1);
+    components::RecordCursor{}.Column(1);
     ImGui::AlignTextToFramePadding();
     // "Switched on but this view does not image it" is a THIRD state, and it has to be
     // distinguishable from "switched off" — otherwise a user who ticks the subsun under
@@ -1534,17 +1514,17 @@ void RenderMarkersSection() {
         m.show && PreviewAnnotationAnchors().HasResult() && !PreviewAnnotationAnchors().MarkerPoint(i).valid;
     if (clipped) {
       ImGui::TextDisabled("%s", kMarkerDisplayNames[i]);
-      if (ImGui::IsItemHovered()) {
+      if (components::InspectItem().hovered) {
         SetWrappedTooltip("Not in this view — the lens or the visible-hemisphere setting crops it out.");
       }
     } else {
       ImGui::TextUnformatted(kMarkerDisplayNames[i]);
     }
 
-    ImGui::TableSetColumnIndex(2);
+    components::RecordCursor{}.Column(2);
     Checkbox((std::string("##marker_line_") + kMarkerSerialNames[i]).c_str(), &m.show);
 
-    ImGui::TableSetColumnIndex(3);
+    components::RecordCursor{}.Column(3);
     Checkbox((std::string("##marker_label_") + kMarkerSerialNames[i]).c_str(), &m.label);
 
     // Columns 4 (Alpha) and 5 (fold) stay EMPTY for every NAMED marker row, and both emptinesses
@@ -1553,8 +1533,6 @@ void RenderMarkersSection() {
     // which no marker does. The All row above is the one exception in both columns — it IS the
     // family, so the family's two fields are rightly its.
   }
-
-  ImGui::EndTable();
 }
 
 // The Overlay group: the three auxiliary lines drawn over the preview, as one table — plus, below
@@ -1612,235 +1590,241 @@ void RenderOverlayControlsGroup(GuiState& state) {
 // different windows (the two workspaces never render in one frame).
 void RenderViewControlsGroup(GuiState& state) {
   auto& r = state.renderer;
-  PushLabelColumnItemWidth();
-  ImGui::SeparatorText("Lens");
-  // Use BeginCombo + Selectable to honour kLensTypePresentationOrder (gui_state.hpp).
-  // The enum value (r.lens_type) is preserved unchanged; only the display order differs.
-  // Every label in this group and the Display group below is the registry's (PanelLabel), the
-  // same word the Summary window prints for the field — see panels.cpp's Sun block for why.
-  if (ImGui::BeginCombo(PanelLabel("renderer.lens_type", "view").c_str(), kLensTypeNames[r.lens_type])) {
-    for (int idx : kLensTypePresentationOrder) {
-      bool selected = (r.lens_type == idx);
-      if (ImGui::Selectable(kLensTypeNames[idx], selected)) {
-        // SelectLensType owns both the view transform and session-intent transition. .lmc loading
-        // and tests bypass the control by writing lens_type directly, so they keep their fov.
-        SelectLensType(state, idx);
+  {
+    const components::ControlWidth control_width{ -(UiPx(kLabelColWidth) + LabelColumnGapX()) };
+    components::DrawSectionHeading("Lens");
+    // Use BeginCombo + Selectable to honour kLensTypePresentationOrder (gui_state.hpp).
+    // The enum value (r.lens_type) is preserved unchanged; only the display order differs.
+    // Every label in this group and the Display group below is the registry's (PanelLabel), the
+    // same word the Summary window prints for the field — see panels.cpp's Sun block for why.
+    if (const components::ChoicePopup popup(PanelLabel("renderer.lens_type", "view").c_str(),
+                                            kLensTypeNames[r.lens_type]);
+        popup) {
+      for (int idx : kLensTypePresentationOrder) {
+        bool selected = (r.lens_type == idx);
+        if (components::DrawChoiceItem(kLensTypeNames[idx], selected)) {
+          // SelectLensType owns both the view transform and session-intent transition. .lmc loading
+          // and tests bypass the control by writing lens_type directly, so they keep their fov.
+          SelectLensType(state, idx);
+        }
+        if (selected) {
+        }
       }
-      if (selected) {
-        ImGui::SetItemDefaultFocus();
+    }
+    // Domain, format and disabled-when all come from the field editor registry rather than being
+    // written here — same for every slider below whose field is a registered document leaf. The
+    // bound is the lens' own MaxFov (the registry calls LUMICE_MaxFov), and `enabled` is the
+    // full-sky gate that used to be spelled `BeginDisabled(full_sky)` at this line.
+    const FieldEditorConstraint fov_c = ConstraintFor("renderer.fov", state);
+    {
+      const components::DisabledControls disabled{ !fov_c.enabled };
+      SliderWithInput(PanelLabel("renderer.fov", "view").c_str(), &r.fov, static_cast<float>(fov_c.min_value),
+                      static_cast<float>(fov_c.max_value), fov_c.fmt, fov_c.scale);
+    }
+    bool is_globe = (r.lens_type == kLensTypeGlobe);
+    components::DrawSectionHeading("Visibility");
+    // Same registry query as the FOV slider above, for the same reason. What used to stand here was
+    // a hand-paired nest — `BeginDisabled()` under `full_sky` on the outside, `BeginDisabled(
+    // is_globe)` under `!full_sky` on the inside — whose NET effect each widget saw had to be read
+    // off the interleaving of four `if`s. The two gates are already registered (renderer.visible →
+    // NotUnderFullSky, renderer.front → WhenFrontClipApplies), and each already folds the
+    // full-sky case in, so the call site needs no nesting: one flat pair per field.
+    const FieldEditorConstraint visible_c = ConstraintFor("renderer.visible", state);
+    {
+      const components::DisabledControls disabled{ !visible_c.enabled };
+      components::DrawRadioChoice("Upper##visible", &r.visible, kVisibleUpper);
+      ImGui::SameLine();
+      components::DrawRadioChoice("Full##visible", &r.visible, kVisibleFull);
+      ImGui::SameLine();
+      components::DrawRadioChoice("Lower##visible", &r.visible, kVisibleLower);
+    }
+    // Between the two pairs rather than inside either: SameLine only moves the draw cursor for the
+    // next widget, so it is unaffected by — and does not affect — the disabled stack.
+    ImGui::SameLine(0.0f, UiPx(20.0f));
+    const FieldEditorConstraint front_c = ConstraintFor("renderer.front", state);
+    {
+      const components::DisabledControls disabled{ !front_c.enabled };
+      // The tick shows the EFFECTIVE clip, not the stored choice: under a lens the clip does not
+      // apply to it reads unchecked while r.front keeps the choice for switching back
+      // (EffectiveFrontForLens). A click only lands while enabled, where the two agree, so writing it
+      // back to r.front records a real choice. field_editor_registry.cpp's BoolField does the same
+      // for the Settings row through its `effective` argument; change the two together.
+      bool front_effective = EffectiveFrontForLens(r.lens_type, r.front);
+      if (Checkbox(PanelLabel("renderer.front", "visible").c_str(), &front_effective)) {
+        r.front = front_effective;
+      }
+      // Two-branch hover, not an info icon: this row lives in the right panel's width-exact column,
+      // where no per-control icon fits.
+      if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
+        SetWrappedTooltip("%s", front_c.enabled ? "Show front hemisphere only\n(combine with Upper/Full/Lower)" :
+                                                  front_c.disabled_reason);
       }
     }
-    ImGui::EndCombo();
-  }
-  // Domain, format and disabled-when all come from the field editor registry rather than being
-  // written here — same for every slider below whose field is a registered document leaf. The
-  // bound is the lens' own MaxFov (the registry calls LUMICE_MaxFov), and `enabled` is the
-  // full-sky gate that used to be spelled `BeginDisabled(full_sky)` at this line.
-  const FieldEditorConstraint fov_c = ConstraintFor("renderer.fov", state);
-  ImGui::BeginDisabled(!fov_c.enabled);
-  SliderWithInput(PanelLabel("renderer.fov", "view").c_str(), &r.fov, static_cast<float>(fov_c.min_value),
-                  static_cast<float>(fov_c.max_value), fov_c.fmt, fov_c.scale);
-  ImGui::EndDisabled();
-  bool is_globe = (r.lens_type == kLensTypeGlobe);
-  ImGui::SeparatorText("Visibility");
-  // Same registry query as the FOV slider above, for the same reason. What used to stand here was
-  // a hand-paired nest — `BeginDisabled()` under `full_sky` on the outside, `BeginDisabled(
-  // is_globe)` under `!full_sky` on the inside — whose NET effect each widget saw had to be read
-  // off the interleaving of four `if`s. The two gates are already registered (renderer.visible →
-  // NotUnderFullSky, renderer.front → WhenFrontClipApplies), and each already folds the
-  // full-sky case in, so the call site needs no nesting: one flat pair per field.
-  const FieldEditorConstraint visible_c = ConstraintFor("renderer.visible", state);
-  ImGui::BeginDisabled(!visible_c.enabled);
-  ImGui::RadioButton("Upper##visible", &r.visible, kVisibleUpper);
-  ImGui::SameLine();
-  ImGui::RadioButton("Full##visible", &r.visible, kVisibleFull);
-  ImGui::SameLine();
-  ImGui::RadioButton("Lower##visible", &r.visible, kVisibleLower);
-  ImGui::EndDisabled();
-  // Between the two pairs rather than inside either: SameLine only moves the draw cursor for the
-  // next widget, so it is unaffected by — and does not affect — the disabled stack.
-  ImGui::SameLine(0.0f, UiPx(20.0f));
-  const FieldEditorConstraint front_c = ConstraintFor("renderer.front", state);
-  ImGui::BeginDisabled(!front_c.enabled);
-  // The tick shows the EFFECTIVE clip, not the stored choice: under a lens the clip does not
-  // apply to it reads unchecked while r.front keeps the choice for switching back
-  // (EffectiveFrontForLens). A click only lands while enabled, where the two agree, so writing it
-  // back to r.front records a real choice. field_editor_registry.cpp's BoolField does the same
-  // for the Settings row through its `effective` argument; change the two together.
-  bool front_effective = EffectiveFrontForLens(r.lens_type, r.front);
-  if (Checkbox(PanelLabel("renderer.front", "visible").c_str(), &front_effective)) {
-    r.front = front_effective;
-  }
-  // Two-branch hover, not an info icon: this row lives in the right panel's width-exact column,
-  // where no per-control icon fits.
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("%s", front_c.enabled ? "Show front hemisphere only\n(combine with Upper/Full/Lower)" :
-                                              front_c.disabled_reason);
-  }
-  ImGui::EndDisabled();
-  // The globe's far side, seen through the near one. Only drawn under Globe — the one lens that
-  // looks at the sky from outside and so has a far side at all — rather than greyed under the
-  // ten that do not; the registry note (GlobeBackFadeNote) still states the rule for the panel
-  // and the Summary.
-  if (is_globe) {
-    const FieldEditorConstraint fade_c = ConstraintFor("renderer.globe_back_fade", state);
-    ImGui::BeginDisabled(!fade_c.enabled);
-    SliderWithInput(PanelLabel("renderer.globe_back_fade", "visible").c_str(), &r.globe_back_fade,
-                    static_cast<float>(fade_c.min_value), static_cast<float>(fade_c.max_value), fade_c.fmt,
-                    fade_c.scale);
-    // Hover tooltip, not an info icon — the right panel's rows are width-exact: no per-control
-    // icon fits without breaking the column budget.
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      SetWrappedTooltip(
-          "Let the far side of the sphere, its light and its grid lines, show\n"
-          "through, fading like fog with distance from the camera.\n"
-          "The value is the fog length: larger fades more slowly.\n"
-          "0 shows the near side only; 0.3-0.6 is a light haze.");
+    // The globe's far side, seen through the near one. Only drawn under Globe — the one lens that
+    // looks at the sky from outside and so has a far side at all — rather than greyed under the
+    // ten that do not; the registry note (GlobeBackFadeNote) still states the rule for the panel
+    // and the Summary.
+    if (is_globe) {
+      const FieldEditorConstraint fade_c = ConstraintFor("renderer.globe_back_fade", state);
+      {
+        const components::DisabledControls disabled{ !fade_c.enabled };
+        SliderWithInput(PanelLabel("renderer.globe_back_fade", "visible").c_str(), &r.globe_back_fade,
+                        static_cast<float>(fade_c.min_value), static_cast<float>(fade_c.max_value), fade_c.fmt,
+                        fade_c.scale);
+        // Hover tooltip, not an info icon — the right panel's rows are width-exact: no per-control
+        // icon fits without breaking the column budget.
+        if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
+          SetWrappedTooltip(
+              "Let the far side of the sphere, its light and its grid lines, show\n"
+              "through, fading like fog with distance from the camera.\n"
+              "The value is the fog length: larger fades more slowly.\n"
+              "0 shows the near side only; 0.3-0.6 is a light haze.");
+        }
+      }
     }
-    ImGui::EndDisabled();
-  }
-  ImGui::SeparatorText("Pose");
-  if (is_globe) {
-    // Globe-only pose semantics as a section help marker (InfoIconLine: fresh line, not joined).
-    InfoIconLine("globe_pose_help",
-                 "In Globe lens, Az/El/Roll control the observer's orbit\n"
-                 "around the sphere, not the camera's own attitude.\n"
-                 "Roll is locked to 0 in this mode (slider is greyed out).");
-  }
-  // The elevation limit backs off one degree from the pole under Globe; that, like the full-sky
-  // gate the two share, is the registry's to state. Both entries carry the SAME gate
-  // (NotUnderFullSky), so which of the two `enabled` values wraps the pair cannot matter.
-  const FieldEditorConstraint el_c = ConstraintFor("renderer.elevation", state);
-  const FieldEditorConstraint az_c = ConstraintFor("renderer.azimuth", state);
-  ImGui::BeginDisabled(!el_c.enabled);
-  bool elevation_committed = false;
-  bool elevation_active = false;
-  const bool elevation_changed =
-      SliderWithInput(PanelLabel("renderer.elevation", "view").c_str(), &r.elevation,
-                      static_cast<float>(el_c.min_value), static_cast<float>(el_c.max_value), el_c.fmt, el_c.scale,
-                      LabelPlacement::kTrailing, &elevation_committed, &elevation_active);
-  bool azimuth_committed = false;
-  bool azimuth_active = false;
-  const bool azimuth_changed =
-      SliderWithInput(PanelLabel("renderer.azimuth", "view").c_str(), &r.azimuth, static_cast<float>(az_c.min_value),
-                      static_cast<float>(az_c.max_value), az_c.fmt, az_c.scale, LabelPlacement::kTrailing,
-                      &azimuth_committed, &azimuth_active);
-  if ((elevation_changed && (elevation_active || elevation_committed)) ||
-      (azimuth_changed && (azimuth_active || azimuth_committed))) {
-    UnlockLookAt(state);
-  }
-  ImGui::EndDisabled();
-  // roll's gate is the wider one (full-sky OR globe) — again read, not restated.
-  const FieldEditorConstraint roll_c = ConstraintFor("renderer.roll", state);
-  ImGui::BeginDisabled(!roll_c.enabled);
-  SliderWithInput(PanelLabel("renderer.roll", "view").c_str(), &r.roll, static_cast<float>(roll_c.min_value),
-                  static_cast<float>(roll_c.max_value), roll_c.fmt, roll_c.scale);
-  ImGui::EndDisabled();
-
-  ImGui::Separator();
-  // One row, three pieces: [Reset][combo][Lock], all full-frame-height widgets so the row reads
-  // as one line rather than a short button between two tall ones. Laid out by hand instead of
-  // through the pushed item width because three widgets share the line — but it answers to the
-  // SAME grid the rows above get from PushLabelColumnItemWidth(): controls end where the label
-  // column begins. Restating that line here (rather than reading GetContentRegionAvail(), which
-  // would run the row to the panel's content edge, off the grid) is the alignment contract; the
-  // test that holds it is look_at_controls_share_one_unclipped_row.
-  const float row_avail = ImGui::GetContentRegionAvail().x;  // before Reset: the whole line
-  if (ImGui::Button("Reset##view")) {
-    SelectLookAtTarget(state, LookAtId::kNone);
-    const ViewDefaults d = DefaultViewParamsFor(r.lens_type);
-    r.fov = d.fov;
-    r.elevation = d.elevation;
-    r.azimuth = d.azimuth;
-    r.roll = d.roll;
-  }
-
-  ImGui::SameLine();
-  constexpr const char* kLookAtId = "###view_look_at";
-  constexpr const char* kLockLabel = "Lock##view_look_at_lock";
-  const char* look_at_preview = LookAtDisplayName(state.look_at.target);
-  if (look_at_preview == nullptr) {
-    look_at_preview = LookAtDisplayName(LookAtId::kNone);
-  }
-  const ImGuiStyle& style = ImGui::GetStyle();
-  // Reset's width is read off the drawn button rather than estimated — the text's pixel width is
-  // ImGui's to know. The Lock checkbox budgets only its square: Checkbox lays itself out as
-  // square frame + ItemInnerSpacing + label, and because LabelColumnGapX() == ItemInnerSpacing.x
-  // (panels.cpp's settled value) the square's right edge lands on the control column's right
-  // edge — the same line the FOV input ends on — and the "Lock" text starts exactly on the
-  // trailing labels' text line. Both alignments are this one formula's consequence; the test
-  // that measures them is look_at_controls_share_one_unclipped_row.
-  const float reset_w = ImGui::GetItemRectSize().x;
-  const float lock_square_w = ImGui::GetFrameHeight();
-  // The width that keeps the longest menu entry unclipped, over the SAME set the popup renders —
-  // a floor taken over a prefix of the ids would quietly stop covering the longest name whenever
-  // it moved out of that prefix. At kRightPanelWidth's shipped value the grid width below always
-  // clears this floor; if a longer name or a style change ever flips that, the floor binds and
-  // the row ends PAST the label line rather than clip an entry — "unclipped" wins over aligned,
-  // the same priority look_at_controls_share_one_unclipped_row asserts, and its right-edge
-  // assertion going red is the signal that kRightPanelWidth is the knob to turn.
-  float preview_floor = 0.0f;
-  for (int i = 0; i < static_cast<int>(LookAtId::kCount); ++i) {
-    const char* name = LookAtDisplayName(static_cast<LookAtId>(i));
-    if (name == nullptr) {
-      continue;
+    components::DrawSectionHeading("Pose");
+    if (is_globe) {
+      // Globe-only pose semantics as a section help marker (InfoIconLine: fresh line, not joined).
+      InfoIconLine("globe_pose_help",
+                   "In Globe lens, Az/El/Roll control the observer's orbit\n"
+                   "around the sphere, not the camera's own attitude.\n"
+                   "Roll is locked to 0 in this mode (slider is greyed out).");
     }
-    preview_floor =
-        std::max(preview_floor, ImGui::CalcTextSize(name).x + ImGui::GetFrameHeight() + style.FramePadding.x);
-  }
-  const float col_right_offset = UiPx(kLabelColWidth) + LabelColumnGapX();
-  const float combo_w =
-      std::max(preview_floor, row_avail - col_right_offset - reset_w - lock_square_w - 2.0f * style.ItemSpacing.x);
-  ImGui::SetNextItemWidth(combo_w);
-  ImGui::BeginDisabled(!el_c.enabled);
-  if (ImGui::BeginCombo(kLookAtId, look_at_preview)) {
-    const bool none_selected = state.look_at.target == LookAtId::kNone;
-    if (ImGui::Selectable(LookAtDisplayName(LookAtId::kNone), none_selected)) {
+    // The elevation limit backs off one degree from the pole under Globe; that, like the full-sky
+    // gate the two share, is the registry's to state. Both entries carry the SAME gate
+    // (NotUnderFullSky), so which of the two `enabled` values wraps the pair cannot matter.
+    const FieldEditorConstraint el_c = ConstraintFor("renderer.elevation", state);
+    const FieldEditorConstraint az_c = ConstraintFor("renderer.azimuth", state);
+    {
+      const components::DisabledControls disabled{ !el_c.enabled };
+      bool elevation_committed = false;
+      bool elevation_active = false;
+      const bool elevation_changed =
+          SliderWithInput(PanelLabel("renderer.elevation", "view").c_str(), &r.elevation,
+                          static_cast<float>(el_c.min_value), static_cast<float>(el_c.max_value), el_c.fmt, el_c.scale,
+                          LabelPlacement::kTrailing, &elevation_committed, &elevation_active);
+      bool azimuth_committed = false;
+      bool azimuth_active = false;
+      const bool azimuth_changed =
+          SliderWithInput(PanelLabel("renderer.azimuth", "view").c_str(), &r.azimuth,
+                          static_cast<float>(az_c.min_value), static_cast<float>(az_c.max_value), az_c.fmt, az_c.scale,
+                          LabelPlacement::kTrailing, &azimuth_committed, &azimuth_active);
+      if ((elevation_changed && (elevation_active || elevation_committed)) ||
+          (azimuth_changed && (azimuth_active || azimuth_committed))) {
+        UnlockLookAt(state);
+      }
+    }
+    // roll's gate is the wider one (full-sky OR globe) — again read, not restated.
+    const FieldEditorConstraint roll_c = ConstraintFor("renderer.roll", state);
+    {
+      const components::DisabledControls disabled{ !roll_c.enabled };
+      SliderWithInput(PanelLabel("renderer.roll", "view").c_str(), &r.roll, static_cast<float>(roll_c.min_value),
+                      static_cast<float>(roll_c.max_value), roll_c.fmt, roll_c.scale);
+    }
+
+    ImGui::Separator();
+    // One row, three pieces: [Reset][combo][Lock], all full-frame-height widgets so the row reads
+    // as one line rather than a short button between two tall ones. Laid out by hand instead of
+    // through the pushed item width because three widgets share the line — but it answers to the
+    // SAME grid the rows above get from PushLabelColumnItemWidth(): controls end where the label
+    // column begins. Restating that line here (rather than reading GetContentRegionAvail(), which
+    // would run the row to the panel's content edge, off the grid) is the alignment contract; the
+    // test that holds it is look_at_controls_share_one_unclipped_row.
+    const float row_avail = ImGui::GetContentRegionAvail().x;  // before Reset: the whole line
+    if (components::DrawAction("Reset##view")) {
       SelectLookAtTarget(state, LookAtId::kNone);
+      const ViewDefaults d = DefaultViewParamsFor(r.lens_type);
+      r.fov = d.fov;
+      r.elevation = d.elevation;
+      r.azimuth = d.azimuth;
+      r.roll = d.roll;
     }
-    if (none_selected) {
-      ImGui::SetItemDefaultFocus();
+
+    ImGui::SameLine();
+    constexpr const char* kLookAtId = "###view_look_at";
+    constexpr const char* kLockLabel = "Lock##view_look_at_lock";
+    const char* look_at_preview = LookAtDisplayName(state.look_at.target);
+    if (look_at_preview == nullptr) {
+      look_at_preview = LookAtDisplayName(LookAtId::kNone);
     }
+    const ImGuiStyle& style = ImGui::GetStyle();
+    // Reset's width is read off the drawn button rather than estimated — the text's pixel width is
+    // ImGui's to know. The Lock checkbox budgets only its square: Checkbox lays itself out as
+    // square frame + ItemInnerSpacing + label, and because LabelColumnGapX() == ItemInnerSpacing.x
+    // (panels.cpp's settled value) the square's right edge lands on the control column's right
+    // edge — the same line the FOV input ends on — and the "Lock" text starts exactly on the
+    // trailing labels' text line. Both alignments are this one formula's consequence; the test
+    // that measures them is look_at_controls_share_one_unclipped_row.
+    const float reset_w = components::InspectItem().size.x;
+    const float lock_square_w = ImGui::GetFrameHeight();
+    // The width that keeps the longest menu entry unclipped, over the SAME set the popup renders —
+    // a floor taken over a prefix of the ids would quietly stop covering the longest name whenever
+    // it moved out of that prefix. At kRightPanelWidth's shipped value the grid width below always
+    // clears this floor; if a longer name or a style change ever flips that, the floor binds and
+    // the row ends PAST the label line rather than clip an entry — "unclipped" wins over aligned,
+    // the same priority look_at_controls_share_one_unclipped_row asserts, and its right-edge
+    // assertion going red is the signal that kRightPanelWidth is the knob to turn.
+    float preview_floor = 0.0f;
     for (int i = 0; i < static_cast<int>(LookAtId::kCount); ++i) {
-      const auto id = static_cast<LookAtId>(i);
-      const char* name = LookAtDisplayName(id);
+      const char* name = LookAtDisplayName(static_cast<LookAtId>(i));
       if (name == nullptr) {
         continue;
       }
-      if (id == kFirstHorizonLookAt) {
-        ImGui::SeparatorText("Horizon");
+      preview_floor =
+          std::max(preview_floor, ImGui::CalcTextSize(name).x + ImGui::GetFrameHeight() + style.FramePadding.x);
+    }
+    const float col_right_offset = UiPx(kLabelColWidth) + LabelColumnGapX();
+    const float combo_w =
+        std::max(preview_floor, row_avail - col_right_offset - reset_w - lock_square_w - 2.0f * style.ItemSpacing.x);
+    components::NextControlWidth(combo_w);
+    {
+      const components::DisabledControls disabled{ !el_c.enabled };
+      if (const components::ChoicePopup popup(kLookAtId, look_at_preview); popup) {
+        const bool none_selected = state.look_at.target == LookAtId::kNone;
+        if (components::DrawChoiceItem(LookAtDisplayName(LookAtId::kNone), none_selected)) {
+          SelectLookAtTarget(state, LookAtId::kNone);
+        }
+        if (none_selected) {
+        }
+        for (int i = 0; i < static_cast<int>(LookAtId::kCount); ++i) {
+          const auto id = static_cast<LookAtId>(i);
+          const char* name = LookAtDisplayName(id);
+          if (name == nullptr) {
+            continue;
+          }
+          if (id == kFirstHorizonLookAt) {
+            components::DrawSectionHeading("Horizon");
+          }
+          const bool selected = id == state.look_at.target;
+          if (components::DrawChoiceItem(name, selected)) {
+            SelectLookAtTarget(state, id);
+          }
+          if (selected) {
+          }
+        }
       }
-      const bool selected = id == state.look_at.target;
-      if (ImGui::Selectable(name, selected)) {
-        SelectLookAtTarget(state, id);
+      // Two-branch hover, not an info icon: this row is width-exact — the Lock square's
+      // column-aligned right edge is pinned by look_at_controls_share_one_unclipped_row, the combo
+      // floor already binds, and the only free variable left is the owner-owned kRightPanelWidth.
+      if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
+        SetWrappedTooltip("%s", el_c.enabled ? "Choose a named direction; Lock follows it as the scene changes." :
+                                               el_c.disabled_reason);
       }
-      if (selected) {
-        ImGui::SetItemDefaultFocus();
+      ImGui::SameLine();
+      const bool has_target = IsValidLookAtId(state.look_at.target);
+      {
+        const components::DisabledControls disabled{ !has_target };
+        bool locked = state.look_at.locked;
+        if (Checkbox(kLockLabel, &locked)) {
+          SetLookAtLocked(state, locked);
+        }
+        if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered && (!el_c.enabled || !has_target)) {
+          SetWrappedTooltip("%s",
+                            !el_c.enabled ? el_c.disabled_reason : "Choose a Look At target before enabling Lock.");
+        }
       }
     }
-    ImGui::EndCombo();
   }
-  // Two-branch hover, not an info icon: this row is width-exact — the Lock square's
-  // column-aligned right edge is pinned by look_at_controls_share_one_unclipped_row, the combo
-  // floor already binds, and the only free variable left is the owner-owned kRightPanelWidth.
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip(
-        "%s", el_c.enabled ? "Choose a named direction; Lock follows it as the scene changes." : el_c.disabled_reason);
-  }
-  ImGui::SameLine();
-  const bool has_target = IsValidLookAtId(state.look_at.target);
-  ImGui::BeginDisabled(!has_target);
-  bool locked = state.look_at.locked;
-  if (Checkbox(kLockLabel, &locked)) {
-    SetLookAtLocked(state, locked);
-  }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (!el_c.enabled || !has_target)) {
-    SetWrappedTooltip("%s", !el_c.enabled ? el_c.disabled_reason : "Choose a Look At target before enabling Lock.");
-  }
-  ImGui::EndDisabled();
-  ImGui::EndDisabled();
-
-  ImGui::PopItemWidth();
 }
 
 // The Display group's display-time subset (EV anchor / EV / its readout / tone / the ground
@@ -1858,11 +1842,12 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
   // select a mode, and a bare "Mode" on either would leave the other's meaning to be inferred
   // from position. This one names what it anchors and sits directly above the EV slider it
   // qualifies, so the two rows read as one pair.
-  ImGui::Combo(PanelLabel("renderer.ev_mode", "display").c_str(), &r.ev_mode, kEvModeNames, kEvModeCount);
+  components::DrawNamedChoice(PanelLabel("renderer.ev_mode", "display").c_str(), &r.ev_mode, kEvModeNames,
+                              kEvModeCount);
   // Hover tooltip, not an info icon — the right panel's rows are width-exact: no per-control
   // icon fits without breaking the column budget. The same shared group hosts in the Analyze
   // left column, equally narrow.
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip(
         "Which anchor display brightness is measured against.\n\n"
         "Relative: each snapshot is re-anchored to its own brightest pixels. This is the "
@@ -1874,12 +1859,13 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
         "re-run the simulation.");
   }
 
-  ImGui::BeginGroup();
-  const FieldEditorConstraint ev_c = ConstraintFor("renderer.exposure_offset", state);
-  SliderWithInput(PanelLabel("renderer.exposure_offset", "display").c_str(), &r.exposure_offset,
-                  static_cast<float>(ev_c.min_value), static_cast<float>(ev_c.max_value), ev_c.fmt, ev_c.scale);
-  ImGui::EndGroup();
-  if (ImGui::IsItemHovered()) {
+  {
+    const components::ControlGroup control_group{};
+    const FieldEditorConstraint ev_c = ConstraintFor("renderer.exposure_offset", state);
+    SliderWithInput(PanelLabel("renderer.exposure_offset", "display").c_str(), &r.exposure_offset,
+                    static_cast<float>(ev_c.min_value), static_cast<float>(ev_c.max_value), ev_c.fmt, ev_c.scale);
+  }
+  if (components::InspectItem().hovered) {
     if (r.ev_mode == 1) {
       // The auto anchor is still reported, because it is still computed and a user who came
       // from relative mode will look for it — but it is reported as NOT applied. Leaving it
@@ -1919,11 +1905,13 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
   // folds the whole label, text included, into the id, so a test that locates this item by its
   // rendered string IS asserting the rendered string. The triple form pins the id and throws the
   // text away, which is the opposite of what needs pinning here.
-  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-  ImGui::Selectable(
-      (lumice::gui::FormatMonoEvReadout(r.ev_mode, r.exposure_offset, state.ev_auto) + "##display_ev_readout").c_str(),
-      false, ImGuiSelectableFlags_Disabled);
-  ImGui::PopStyleColor();
+  {
+    const components::ControlColors control_colors{ ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled) };
+    components::DrawChoiceItem(
+        (lumice::gui::FormatMonoEvReadout(r.ev_mode, r.exposure_offset, state.ev_auto) + "##display_ev_readout")
+            .c_str(),
+        false, ImGuiSelectableFlags_Disabled);
+  }
 
   // The tone-reproduction operator, and directly under it the ONE ground control that operator
   // reads. Two rows, not three: `background` and `paper` are separate fields on purpose
@@ -1947,10 +1935,10 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
   // Labelled "Mode" now that the exposure combo above is "EV Anchor". Screen/Print is the pair
   // the user thinks in, and the two entries say what they do without the word "tone", which is
   // opaque to anyone who has not met tone mapping.
-  ImGui::Combo(PanelLabel("renderer.tone", "display_tone").c_str(), &r.tone, kToneNames, kToneCount);
+  components::DrawNamedChoice(PanelLabel("renderer.tone", "display_tone").c_str(), &r.tone, kToneNames, kToneCount);
   // Hover tooltip, not an info icon — the right panel's rows are width-exact: no per-control
   // icon fits without breaking the column budget.
-  if (ImGui::IsItemHovered()) {
+  if (components::InspectItem().hovered) {
     SetWrappedTooltip(
         "Which operator turns the simulated light into pixels.\n\n"
         "Screen: light is ADDED to the sky colour. This is the default and what the preview "
@@ -1983,11 +1971,10 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
   // operator uses — while both settings stay editable (here under their own tone, in the
   // defaults panel under any tone; the Summary lists both rows unconditionally).
   if (!IsPrintTone(r)) {
-    ImGui::ColorEdit3(PanelLabel("renderer.background", "display_sky_color").c_str(), r.background,
-                      ImGuiColorEditFlags_NoInputs);
+    components::DrawColorSwatch(PanelLabel("renderer.background", "display_sky_color").c_str(), r.background);
     // Hover tooltip, not an info icon — the right panel's rows are width-exact: no per-control
     // icon fits without breaking the column budget.
-    if (ImGui::IsItemHovered()) {
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip(
           "Colour of the empty sky, added to the halo in linear RGB before the\n"
           "gamma curve — so an empty pixel renders exactly the colour picked here.\n"
@@ -2013,16 +2000,14 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
     if (host_bg_pick) {
       ImGui::SameLine();
       const bool bg_pick_ok = BgPhotoOnScreen(state);
-      ImGui::BeginDisabled(!bg_pick_ok);
-      if (ImGui::Button(ICON_FA_EYE_DROPPER "##display_sky_pick")) {
-        g_bg_pick.active = !g_bg_pick.active;
-        if (g_bg_pick.active) {
-          state.angular_dist_picker.armed = false;  // one click-taking mode at a time (gui_state.hpp)
+      {
+        const components::DisabledControls disabled{ !bg_pick_ok };
+        if (components::DrawAction(ICON_FA_EYE_DROPPER "##display_sky_pick")) {
+          state.armed_mode.Toggle(BgColorPick{});
         }
       }
-      ImGui::EndDisabled();
       // AllowWhenDisabled: the disabled case is the one that most needs to say why.
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
         if (!g_preview.HasBackground()) {
           SetWrappedTooltip("No background photo loaded — use Load Bg under Background first.");
         } else if (!state.bg_show) {
@@ -2040,11 +2025,10 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
     // The label is "Paper Color", not "Paper" (field_editor_registry.cpp): it alternates in
     // place with "Sky Color" and the pair reads as one row wearing two faces only if both name a
     // colour.
-    ImGui::ColorEdit3(PanelLabel("renderer.paper", "display_paper_color").c_str(), r.paper,
-                      ImGuiColorEditFlags_NoInputs);
+    components::DrawColorSwatch(PanelLabel("renderer.paper", "display_paper_color").c_str(), r.paper);
     // Hover tooltip, not an info icon — the right panel's rows are width-exact: no per-control
     // icon fits without breaking the column budget.
-    if (ImGui::IsItemHovered()) {
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip(
           "Colour of the paper the ink is laid on under Print mode.\n\n"
           "A separate field from Sky Color, and white rather than black by default: ink\n"
@@ -2072,10 +2056,10 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
   // no reason to believe that is the explanation.
   if (ContrastHeadroomIsLowFor(r)) {
     const bool print_tone = IsPrintTone(r);
-    ImGui::TextColored(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION "%s",
-                       print_tone ? " Paper is nearly black — ink has nowhere to darken" :
-                                    " Sky is nearly white — the halo has nowhere to brighten");
-    if (ImGui::IsItemHovered()) {
+    components::DrawStatusText(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION "%s",
+                               print_tone ? " Paper is nearly black — ink has nowhere to darken" :
+                                            " Sky is nearly white — the halo has nowhere to brighten");
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip("%s", print_tone ?
                                   "Ink only ever darkens the paper, and never reaches black. With the paper "
                                   "this dark\nevery feature lands within a few 8-bit levels of the page, so "
@@ -2092,8 +2076,8 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
     // it changes is asserted without a window — see its unit tests. The two labels name the field
     // each arm moves, because "Fix" alone would not say which of the two controls above is about
     // to change under the user's hand.
-    if (ImGui::SmallButton(print_tone ? "Reset paper to white##display_headroom_fix" :
-                                        "Switch to Print##display_headroom_fix")) {
+    if (components::DrawInlineAction(print_tone ? "Reset paper to white##display_headroom_fix" :
+                                                  "Switch to Print##display_headroom_fix")) {
       ApplyHeadroomFix(r);
     }
   }
@@ -2127,7 +2111,7 @@ void RenderRightPanel(GLFWwindow* window, float window_width, float window_heigh
                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
   // ---- Scene Group ----
-  if (ImGui::CollapsingHeader("Scene", ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (components::DrawDisclosure("Scene", ImGuiTreeNodeFlags_DefaultOpen)) {
     RenderSceneControls(g_state);
   }
 
@@ -2135,163 +2119,172 @@ void RenderRightPanel(GLFWwindow* window, float window_width, float window_heigh
   auto& r = g_state.renderer;
 
   // ---- View Group ----
-  if (ImGui::CollapsingHeader("View", ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (components::DrawDisclosure("View", ImGuiTreeNodeFlags_DefaultOpen)) {
     RenderViewControlsGroup(g_state);
   }
 
   // ---- Display Group ----
-  if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
-    PushLabelColumnItemWidth();
-    ImGui::SeparatorText("Rendering");
-    ImGui::Combo(PanelLabel("renderer.sim_resolution", "display").c_str(), &r.sim_resolution_index,
-                 kSimResolutionLabels, kSimResolutionCount);
-    if (ImGui::IsItemHovered()) {
-      SetWrappedTooltip("Re-runs simulation; accumulated rays reset");
-    }
-    // The display-time rows below are the shared group — the same function the Analyze left
-    // column hosts (the exposure/ground fields both faces show).
-    RenderDisplayTimeControlsGroup(g_state, /*host_bg_pick=*/true);
-
-    ImGui::SeparatorText("Background");
-    if (ImGui::Button("Load Bg##display")) {
-      DoLoadBackground(window);
-    }
-    ImGui::SameLine();
-    bool no_bg = !g_preview.HasBackground();
-    // This disabled state covers the row and Show below — with no image there is nothing to show.
-    // It ends after Show; a second scope reopens it for Alpha onwards, because the combined aspect
-    // combo standing between the two must stay reachable with no image: its Match Background entry
-    // is the one that greys (rather than the whole control), and the greying IS the "load an image
-    // first" message.
-    ImGui::BeginDisabled(no_bg);
-    if (ImGui::Button("Clear##display_bg")) {
-      DoClearBackground();
-    }
-    ImGui::SameLine();
-    // Show's own gate, nested inside it and read through ConstraintFor rather than from the local
-    // `no_bg`, so this control and the defaults panel's row for the same field answer with ONE
-    // predicate. They used to be two — `no_bg` here, WhenBackgroundLoaded there — which agreed for
-    // as long as "is an image loaded" was the only reason to disable, and stopped agreeing the
-    // moment Print became a second one. A doubly-pushed disabled state is idempotent, so the nesting
-    // costs nothing; what it buys is the tooltip, which the outer scope cannot carry because the
-    // row's controls each have their own reason.
-    const FieldEditorConstraint bg_show_c = ConstraintFor("bg_show", g_state);
-    ImGui::BeginDisabled(!bg_show_c.enabled);
-    Checkbox("Show##display_bg", &g_state.bg_show);
-    ImGui::EndDisabled();
-    if (bg_show_c.disabled_reason != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      SetWrappedTooltip("%s", bg_show_c.disabled_reason);
-    }
-    ImGui::EndDisabled();
-
-    // The combined aspect combo — the retired "Aspect Ratio" section folded into one control: one
-    // entry per reachable (preset, orientation) pair, so the flip button it replaces has no second
-    // way to say what an entry already names. It lives in this section because Match Background
-    // reads the image Load Bg puts behind the render; greying that one entry with no image reads
-    // as cause and effect directly under the Load button. Entries, labels and highlight all
-    // derive from aspect_ratio_rules.hpp — this loop owns no second table, and the same functions
-    // are what the unit tests enumerate.
+  if (components::DrawDisclosure("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
     {
-      const std::vector<AspectComboEntry> entries = AspectComboEntries();
-      const std::string preview = AspectEntryLabel(g_state.aspect_preset, g_state.aspect_portrait);
-      if (ImGui::BeginCombo("Aspect##display_aspect", preview.c_str())) {
-        for (const AspectComboEntry& entry : entries) {
-          ImGui::BeginDisabled(AspectPresetOptionDisabled(entry.preset, g_preview.HasBackground()));
-          const bool selected =
-              entry.preset == g_state.aspect_preset &&
-              entry.portrait == AspectOrientationEffective(g_state.aspect_preset, g_state.aspect_portrait);
-          const std::string label = AspectEntryLabel(entry.preset, entry.portrait);
-          if (ImGui::Selectable(label.c_str(), selected)) {
-            // An entry IS the full state: both fields, then the apply path the two old controls
-            // shared. Picking a base entry of a flippable preset therefore resets the stored
-            // portrait bit — the combo no longer offers a way to leave it half-set, which is the
-            // point of the merge.
-            g_state.aspect_preset = entry.preset;
-            g_state.aspect_portrait = entry.portrait;
-            ApplyAspectRatio(window, g_state.aspect_preset, g_state.aspect_portrait);
-          }
-          if (selected) {
-            ImGui::SetItemDefaultFocus();
-          }
-          ImGui::EndDisabled();
+      const components::ControlWidth control_width{ -(UiPx(kLabelColWidth) + LabelColumnGapX()) };
+      components::DrawSectionHeading("Rendering");
+      components::DrawNamedChoice(PanelLabel("renderer.sim_resolution", "display").c_str(), &r.sim_resolution_index,
+                                  kSimResolutionLabels, kSimResolutionCount);
+      if (components::InspectItem().hovered) {
+        SetWrappedTooltip("Re-runs simulation; accumulated rays reset");
+      }
+      // The display-time rows below are the shared group — the same function the Analyze left
+      // column hosts (the exposure/ground fields both faces show).
+      RenderDisplayTimeControlsGroup(g_state, /*host_bg_pick=*/true);
+
+      components::DrawSectionHeading("Background");
+      if (components::DrawAction("Load Bg##display")) {
+        DoLoadBackground(window);
+      }
+      ImGui::SameLine();
+      bool no_bg = !g_preview.HasBackground();
+      // This disabled state covers the row and Show below — with no image there is nothing to show.
+      // It ends after Show; a second scope reopens it for Alpha onwards, because the combined aspect
+      // combo standing between the two must stay reachable with no image: its Match Background entry
+      // is the one that greys (rather than the whole control), and the greying IS the "load an image
+      // first" message.
+      {
+        const components::DisabledControls disabled{ no_bg };
+        if (components::DrawAction("Clear##display_bg")) {
+          DoClearBackground();
         }
-        ImGui::EndCombo();
+        ImGui::SameLine();
+        // Show's own gate, nested inside it and read through ConstraintFor rather than from the local
+        // `no_bg`, so this control and the defaults panel's row for the same field answer with ONE
+        // predicate. They used to be two — `no_bg` here, WhenBackgroundLoaded there — which agreed for
+        // as long as "is an image loaded" was the only reason to disable, and stopped agreeing the
+        // moment Print became a second one. A doubly-pushed disabled state is idempotent, so the nesting
+        // costs nothing; what it buys is the tooltip, which the outer scope cannot carry because the
+        // row's controls each have their own reason.
+        const FieldEditorConstraint bg_show_c = ConstraintFor("bg_show", g_state);
+        {
+          const components::DisabledControls disabled{ !bg_show_c.enabled };
+          Checkbox("Show##display_bg", &g_state.bg_show);
+        }
+        if (bg_show_c.disabled_reason != nullptr &&
+            components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
+          SetWrappedTooltip("%s", bg_show_c.disabled_reason);
+        }
+      }
+
+      // The combined aspect combo — the retired "Aspect Ratio" section folded into one control: one
+      // entry per reachable (preset, orientation) pair, so the flip button it replaces has no second
+      // way to say what an entry already names. It lives in this section because Match Background
+      // reads the image Load Bg puts behind the render; greying that one entry with no image reads
+      // as cause and effect directly under the Load button. Entries, labels and highlight all
+      // derive from aspect_ratio_rules.hpp — this loop owns no second table, and the same functions
+      // are what the unit tests enumerate.
+      {
+        const std::vector<AspectComboEntry> entries = AspectComboEntries();
+        const std::string preview = AspectEntryLabel(g_state.aspect_preset, g_state.aspect_portrait);
+        if (const components::ChoicePopup popup("Aspect##display_aspect", preview.c_str()); popup) {
+          for (const AspectComboEntry& entry : entries) {
+            {
+              const components::DisabledControls disabled{ AspectPresetOptionDisabled(entry.preset,
+                                                                                      g_preview.HasBackground()) };
+              const bool selected =
+                  entry.preset == g_state.aspect_preset &&
+                  entry.portrait == AspectOrientationEffective(g_state.aspect_preset, g_state.aspect_portrait);
+              const std::string label = AspectEntryLabel(entry.preset, entry.portrait);
+              if (components::DrawChoiceItem(label.c_str(), selected)) {
+                // An entry IS the full state: both fields, then the apply path the two old controls
+                // shared. Picking a base entry of a flippable preset therefore resets the stored
+                // portrait bit — the combo no longer offers a way to leave it half-set, which is the
+                // point of the merge.
+                g_state.aspect_preset = entry.preset;
+                g_state.aspect_portrait = entry.portrait;
+                ApplyAspectRatio(window, g_state.aspect_preset, g_state.aspect_portrait);
+              }
+              if (selected) {
+              }
+            }
+          }
+        }
+      }
+
+      // Screen-too-small warning: rendered only when the requested aspect could
+      // not be honored AND the user is still on a non-Free preset (the
+      // ApplyAspectRatio path already clears aspect_clamp on Free / kMatchBg-no-bg,
+      // but we re-check here so a stale signal from a missed callback path
+      // cannot leak through).
+      if (g_state.aspect_clamp.was_clamped && g_state.aspect_preset != AspectPreset::kFree) {
+        // Disabled Selectable for the static header (ImGui::Text* widgets are
+        // emitted with id=0 so they cannot be located by the GUI test engine;
+        // disabled Selectable still calls ItemAdd with a real ID derived from
+        // the label, so it is addressable while remaining non-interactive).
+        // Dynamic ratio detail follows as a plain Text below.
+        {
+          const components::ControlColors control_colors{ ImGuiCol_Text, WarningTextColor() };
+          components::DrawChoiceItem("Screen too small for this aspect", false, ImGuiSelectableFlags_Disabled);
+          if (g_state.aspect_clamp.achieved_preview_ratio > 0.0f) {
+            ImGui::Text("preview ~%.2f:1, export %.2f:1", g_state.aspect_clamp.achieved_preview_ratio,
+                        g_state.aspect_clamp.requested_preview_ratio);
+          } else {
+            ImGui::Text("No preview area, export %.2f:1", g_state.aspect_clamp.requested_preview_ratio);
+          }
+        }
+      }
+
+      // The disabled state the rest of the section shares — Alpha, the three transform sliders and
+      // the pan/zoom hint below.
+      {
+        const components::DisabledControls disabled{ no_bg };
+        // bg_alpha's own gate (WhenBackgroundShown) already covers BOTH "no image loaded" and "image
+        // hidden", so it subsumes the reopened disabled scope this sits inside; the scope itself is
+        // what keeps the pan/zoom hint honest when none is loaded.
+        const FieldEditorConstraint bg_alpha_c = ConstraintFor("bg_alpha", g_state);
+        {
+          const components::DisabledControls disabled{ !bg_alpha_c.enabled };
+          SliderWithInput("Alpha##display", &g_state.bg_alpha, static_cast<float>(bg_alpha_c.min_value),
+                          static_cast<float>(bg_alpha_c.max_value), bg_alpha_c.fmt, bg_alpha_c.scale);
+        }
+
+        // Fine adjustment for the same three fields the canvas gesture writes — not a second owner of
+        // the transform, the same `g_state` floats from the other end. A photograph is aligned by
+        // dragging until it is nearly right and then nudging, and a drag cannot nudge.
+        //
+        // `##display_bg`, not the `##display` two of their neighbours carry, is deliberate: the suffix
+        // names the BACKGROUND block, which is how Clear and Show were already addressed before these
+        // three existed. `Load Bg##display` and `Alpha##display` are the outliers, left alone because
+        // renaming a live ImGui id is not free — it is the address existing gui_test cases use.
+        const FieldEditorConstraint bg_ox_c = ConstraintFor("bg_offset_x", g_state);
+        {
+          const components::DisabledControls disabled{ !bg_ox_c.enabled };
+          SliderWithInput("Offset X##display_bg", &g_state.bg_offset_x, static_cast<float>(bg_ox_c.min_value),
+                          static_cast<float>(bg_ox_c.max_value), bg_ox_c.fmt, bg_ox_c.scale);
+        }
+        const FieldEditorConstraint bg_oy_c = ConstraintFor("bg_offset_y", g_state);
+        {
+          const components::DisabledControls disabled{ !bg_oy_c.enabled };
+          SliderWithInput("Offset Y##display_bg", &g_state.bg_offset_y, static_cast<float>(bg_oy_c.min_value),
+                          static_cast<float>(bg_oy_c.max_value), bg_oy_c.fmt, bg_oy_c.scale);
+        }
+        const FieldEditorConstraint bg_scale_c = ConstraintFor("bg_scale", g_state);
+        {
+          const components::DisabledControls disabled{ !bg_scale_c.enabled };
+          SliderWithInput("Zoom##display_bg", &g_state.bg_scale, static_cast<float>(bg_scale_c.min_value),
+                          static_cast<float>(bg_scale_c.max_value), bg_scale_c.fmt, bg_scale_c.scale);
+        }
+
+        // Always on screen rather than a first-run tooltip: this is a gesture reached a few times per
+        // alignment session and then not for weeks, so the moment it needs to be discoverable is the
+        // SECOND time, which is exactly when a one-shot hint is already gone. One dim line is cheap
+        // enough that it need not compete with a tooltip for that job.
+        // Short enough to survive the right panel's width: the sentence this replaced ("...pans the
+        // image, ...wheel zooms it.") ran past the panel edge and lost its last two words, which is a
+        // worse hint than no hint — a truncated instruction reads as a rendering fault.
+        ImGui::TextDisabled("%s+drag pans, %s+wheel zooms", kBgModifierName, kBgModifierName);
       }
     }
-
-    // Screen-too-small warning: rendered only when the requested aspect could
-    // not be honored AND the user is still on a non-Free preset (the
-    // ApplyAspectRatio path already clears aspect_clamp on Free / kMatchBg-no-bg,
-    // but we re-check here so a stale signal from a missed callback path
-    // cannot leak through).
-    if (g_state.aspect_clamp.was_clamped && g_state.aspect_preset != AspectPreset::kFree) {
-      // Disabled Selectable for the static header (ImGui::Text* widgets are
-      // emitted with id=0 so they cannot be located by the GUI test engine;
-      // disabled Selectable still calls ItemAdd with a real ID derived from
-      // the label, so it is addressable while remaining non-interactive).
-      // Dynamic ratio detail follows as a plain Text below.
-      ImGui::PushStyleColor(ImGuiCol_Text, WarningTextColor());
-      ImGui::Selectable("Screen too small for this aspect", false, ImGuiSelectableFlags_Disabled);
-      if (g_state.aspect_clamp.achieved_preview_ratio > 0.0f) {
-        ImGui::Text("preview ~%.2f:1, export %.2f:1", g_state.aspect_clamp.achieved_preview_ratio,
-                    g_state.aspect_clamp.requested_preview_ratio);
-      } else {
-        ImGui::Text("No preview area, export %.2f:1", g_state.aspect_clamp.requested_preview_ratio);
-      }
-      ImGui::PopStyleColor();
-    }
-
-    // The disabled state the rest of the section shares — Alpha, the three transform sliders and
-    // the pan/zoom hint below.
-    ImGui::BeginDisabled(no_bg);
-    // bg_alpha's own gate (WhenBackgroundShown) already covers BOTH "no image loaded" and "image
-    // hidden", so it subsumes the reopened disabled scope this sits inside; the scope itself is
-    // what keeps the pan/zoom hint honest when none is loaded.
-    const FieldEditorConstraint bg_alpha_c = ConstraintFor("bg_alpha", g_state);
-    ImGui::BeginDisabled(!bg_alpha_c.enabled);
-    SliderWithInput("Alpha##display", &g_state.bg_alpha, static_cast<float>(bg_alpha_c.min_value),
-                    static_cast<float>(bg_alpha_c.max_value), bg_alpha_c.fmt, bg_alpha_c.scale);
-    ImGui::EndDisabled();
-
-    // Fine adjustment for the same three fields the canvas gesture writes — not a second owner of
-    // the transform, the same `g_state` floats from the other end. A photograph is aligned by
-    // dragging until it is nearly right and then nudging, and a drag cannot nudge.
-    //
-    // `##display_bg`, not the `##display` two of their neighbours carry, is deliberate: the suffix
-    // names the BACKGROUND block, which is how Clear and Show were already addressed before these
-    // three existed. `Load Bg##display` and `Alpha##display` are the outliers, left alone because
-    // renaming a live ImGui id is not free — it is the address existing gui_test cases use.
-    const FieldEditorConstraint bg_ox_c = ConstraintFor("bg_offset_x", g_state);
-    ImGui::BeginDisabled(!bg_ox_c.enabled);
-    SliderWithInput("Offset X##display_bg", &g_state.bg_offset_x, static_cast<float>(bg_ox_c.min_value),
-                    static_cast<float>(bg_ox_c.max_value), bg_ox_c.fmt, bg_ox_c.scale);
-    ImGui::EndDisabled();
-    const FieldEditorConstraint bg_oy_c = ConstraintFor("bg_offset_y", g_state);
-    ImGui::BeginDisabled(!bg_oy_c.enabled);
-    SliderWithInput("Offset Y##display_bg", &g_state.bg_offset_y, static_cast<float>(bg_oy_c.min_value),
-                    static_cast<float>(bg_oy_c.max_value), bg_oy_c.fmt, bg_oy_c.scale);
-    ImGui::EndDisabled();
-    const FieldEditorConstraint bg_scale_c = ConstraintFor("bg_scale", g_state);
-    ImGui::BeginDisabled(!bg_scale_c.enabled);
-    SliderWithInput("Zoom##display_bg", &g_state.bg_scale, static_cast<float>(bg_scale_c.min_value),
-                    static_cast<float>(bg_scale_c.max_value), bg_scale_c.fmt, bg_scale_c.scale);
-    ImGui::EndDisabled();
-
-    // Always on screen rather than a first-run tooltip: this is a gesture reached a few times per
-    // alignment session and then not for weeks, so the moment it needs to be discoverable is the
-    // SECOND time, which is exactly when a one-shot hint is already gone. One dim line is cheap
-    // enough that it need not compete with a tooltip for that job.
-    // Short enough to survive the right panel's width: the sentence this replaced ("...pans the
-    // image, ...wheel zooms it.") ran past the panel edge and lost its last two words, which is a
-    // worse hint than no hint — a truncated instruction reads as a rendering fault.
-    ImGui::TextDisabled("%s+drag pans, %s+wheel zooms", kBgModifierName, kBgModifierName);
-    ImGui::EndDisabled();
-
-    ImGui::PopItemWidth();
   }
 
   // ---- Overlay Group ----
-  if (ImGui::CollapsingHeader("Overlay", ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (components::DrawDisclosure("Overlay", ImGuiTreeNodeFlags_DefaultOpen)) {
     RenderOverlayControlsGroup(g_state);
   }
 
@@ -2335,41 +2328,40 @@ bool RenderDisplayModeControl() {
       UiPx(kDisplayModeControlPadYPt), ImGui::GetTextLineHeight(), text_w);
   const ImVec2 frame_min(origin.x + layout.frame.x0, origin.y + layout.frame.y0);
   const ImVec2 frame_max(origin.x + layout.frame.x1, origin.y + layout.frame.y1);
-  const bool over_control = ImGui::IsMouseHoveringRect(frame_min, frame_max);
+  const bool over_control = components::PointerOver({ frame_min, frame_max });
 
   const FieldEditorConstraint dm_c = ConstraintFor("renderer.display_mode", g_state);
   int& mode = g_state.renderer.display_mode;
-  ImGui::PushStyleVar(ImGuiStyleVar_Alpha, over_control ? kDisplayModeControlHoverAlpha : kDisplayModeControlIdleAlpha);
-  ImGui::BeginGroup();
-  ImGui::BeginDisabled(!dm_c.enabled);
-  for (int i = 0; i < kDisplayModeCount; i++) {
-    const ControlRect& seg = layout.segments[static_cast<size_t>(i)];
-    ImGui::SetCursorScreenPos(ImVec2(origin.x + seg.x0, origin.y + seg.y0));
-    // The selected segment in the accent, at the alphas the Colors badge in the top bar uses for
-    // "this one is on".
-    const bool selected = mode == i;
-    if (selected) {
-      ImGui::PushStyleColor(ImGuiCol_Button, AccentColor(0.55f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, AccentColor(0.70f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, AccentColor(0.45f));
-    }
-    const std::string label = std::string(kDisplayModeNames[i]) + "##preview_display_mode";
-    if (ImGui::Button(label.c_str(), ImVec2(seg.x1 - seg.x0, seg.y1 - seg.y0))) {
-      mode = i;
-    }
-    if (selected) {
-      ImGui::PopStyleColor(3);
+  {
+    const components::LayoutStyle control_style{ ImGuiStyleVar_Alpha, over_control ? kDisplayModeControlHoverAlpha :
+                                                                                     kDisplayModeControlIdleAlpha };
+
+    const components::ControlGroup control_group{};
+    {
+      const components::DisabledControls disabled{ !dm_c.enabled };
+      for (int i = 0; i < kDisplayModeCount; i++) {
+        const ControlRect& seg = layout.segments[static_cast<size_t>(i)];
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + seg.x0, origin.y + seg.y0));
+        // The selected segment in the accent, at the alphas the Colors badge in the top bar uses for
+        // "this one is on".
+        const bool selected = mode == i;
+        const components::ControlColors selected_mode({ { ImGuiCol_Button, AccentColor(0.55f) },
+                                                        { ImGuiCol_ButtonHovered, AccentColor(0.70f) },
+                                                        { ImGuiCol_ButtonActive, AccentColor(0.45f) } },
+                                                      selected);
+        const std::string label = std::string(kDisplayModeNames[i]) + "##preview_display_mode";
+        if (components::DrawAction(label.c_str(), ImVec2(seg.x1 - seg.x0, seg.y1 - seg.y0))) {
+          mode = i;
+        }
+      }
     }
   }
-  ImGui::EndDisabled();
-  ImGui::EndGroup();
-  ImGui::PopStyleVar();
 
   // The modes' shared concept ("what is Channel B-R" and the three reading caveats) rides the
   // associated info icon per the two-tier rule; what stays on the control's hover is the gate's
   // current-state sentence — under Print the mode has no effect, and the hover is where the
   // restored gate says so.
-  if (dm_c.disabled_reason != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+  if (dm_c.disabled_reason != nullptr && components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
     SetWrappedTooltip("%s", dm_c.disabled_reason);
   }
   InfoIcon("preview_display_mode_help",
@@ -2646,7 +2638,7 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
   // until it is named here too. The mode is armed only from the Render workspace's Display
   // group, so on an Analyze-frame call site this branch is unreachable — carried anyway, so the
   // assembly is one honest implementation rather than one that assumes its caller.
-  if (g_bg_pick.active) {
+  if (state.armed_mode.Is<BgColorPick>()) {
     pp.bg.alpha = 0.0f;
     pp.overlay.show_horizon = false;
     pp.overlay.show_grid = false;
@@ -2705,54 +2697,49 @@ void ApplyCameraOrbitDrag(GuiState& state, const ImVec2& delta, int vp_w_px, int
 }
 
 void ApplyAngularDistPickGesture(GuiState& state, PreviewParams& pp, const ImVec2& cursor_rel_pt, float dpi_scale_x,
-                                 float dpi_scale_y, int vp_w_px, int vp_h_px) {
-  auto& picker = state.angular_dist_picker;
-  if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-    picker.armed = false;
+                                 float dpi_scale_y, int vp_w_px, int vp_h_px, bool confirm_pick, bool cancel_pick) {
+  auto& mode = state.armed_mode;
+  const auto* picker = mode.Get<AngularDistPick>();
+  if (!picker) {
+    return;
+  }
+  const auto family = picker->family;
+  if (cancel_pick) {
+    mode.Disarm();
     // The rest of THIS press belongs to the cancel: latch it to the right button, so the
     // frames of travel before the release reach nothing — neither the camera branches the
     // lock gates, nor a roll gesture whose press edge was consumed here. Cleared by the
     // button-keyed cleanup at the top of the panel, so the next independent press is free.
-    picker.swallow_button = ImGuiMouseButton_Right;
-    picker.swallow_drag_until_release = true;
+    mode.FinishPress(ImGuiMouseButton_Right);
     return;
   }
   const std::optional<CanvasPixel> px =
       PreviewPointToCanvasPixel(cursor_rel_pt.x, cursor_rel_pt.y, dpi_scale_x, dpi_scale_y, vp_w_px, vp_h_px);
   std::optional<float> angle;
   if (px.has_value()) {
-    angle = AngularDistAtCanvasPixel(picker.family, PreviewAnnotationView(state, vp_w_px, vp_h_px), pp.view_proj,
+    angle = AngularDistAtCanvasPixel(family, PreviewAnnotationView(state, vp_w_px, vp_h_px), pp.view_proj,
                                      state.sun.altitude, px->px, px->py);
   }
   if (angle.has_value()) {
-    InjectAngularDistPickPreview(picker.family, *angle, pp.overlay);
+    InjectAngularDistPickPreview(family, *angle, pp.overlay);
     // On the current window's draw list, like the analysis pick's crosshair: the number describes
     // a point OF the picture, so it is clipped to the picture. A plate behind it, because
     // it sits over whatever the sky is.
-    const ImGuiIO& io = ImGui::GetIO();
-    const std::string text = FormatAngularDistPickReadout(*angle);
-    const ImVec2 at(io.MousePos.x + UiPx(kAngularDistPickReadoutOffsetXPt),
-                    io.MousePos.y + UiPx(kAngularDistPickReadoutOffsetYPt));
-    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-    const float pad = UiPx(2.0f);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(ImVec2(at.x - pad, at.y - pad), ImVec2(at.x + size.x + pad, at.y + size.y + pad),
-                      IM_COL32(0, 0, 0, 170), 2.0f);
-    dl->AddText(at, IM_COL32(255, 255, 255, 255), text.c_str());
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-      const bool added = CommitAngularDistPick(AngularDistFamilyAngles(state, picker.family), *angle);
+    components::DrawCursorReadout(FormatAngularDistPickReadout(*angle),
+                                  { UiPx(kAngularDistPickReadoutOffsetXPt), UiPx(kAngularDistPickReadoutOffsetYPt) });
+    if (confirm_pick) {
+      const bool added = CommitAngularDistPick(AngularDistFamilyAngles(state, family), *angle);
       GUI_LOG_INFO("[Overlay] angular distance picked: {:.2f} deg ({} family){}", *angle,
-                   picker.family == AngularDistFamily::kSun ? "sun" : "lens-center",
+                   family == AngularDistFamily::kSun ? "sun" : "lens-center",
                    added ? "" : " — already in the list, not added again");
-      picker.armed = false;
+      mode.Disarm();
       // Every latch producer declares its owner: this spelling is the LEFT press's latch,
       // and the button-keyed cleanup at the top of the panel reads this field to decide
       // which release ends it. (The cancel spelling above writes Right.) Without the
       // write-back here, a cancel earlier in the session would leave the field pointing
       // at the right button, and this left latch would be cleared by the right button's
       // release — handing the rest of THIS left press to the orbit branch.
-      picker.swallow_button = ImGuiMouseButton_Left;
-      picker.swallow_drag_until_release = true;
+      mode.FinishPress(ImGuiMouseButton_Left);
     }
   }
 }
@@ -2779,7 +2766,7 @@ struct RollDragGesture {
   // and is what keeps those steps from contributing roll.
   bool has_reference = false;
   // The last valid sample, window-local logical points, and its screen angle around the centre
-  // (atan2, y down like everything else that talks to io.MousePos).
+  // (atan2, y down like everything else that talks to input.cursor).
   float ref_x = 0.0f;
   float ref_y = 0.0f;
   float ref_angle = 0.0f;
@@ -2790,13 +2777,14 @@ struct RollDragGesture {
 };
 
 RollDragGesture g_roll_drag;
+components::PressCapture g_preview_press;
 
 constexpr float kRadToDeg = 57.29577951308232f;
 
 // The latch-owning button is stored as a plain int in GuiState (no imgui types there); these are
 // the ImGui values it is set from, pinned so the pairing cannot drift apart silently.
 static_assert(ImGuiMouseButton_Left == 0 && ImGuiMouseButton_Right == 1,
-              "GuiState::AngularDistPicker::swallow_button stores these as 0/1");
+              "ArmedMode press guards use the framework left/right button numbering");
 
 // Distance from the origin to the segment (ax,ay)-(bx,by). Both endpoints are already outside the
 // dead zone when this is consulted, so the answer only decides whether the step's chord cut
@@ -2824,44 +2812,20 @@ float SegmentDistanceFromCentre(float ax, float ay, float bx, float by) {
 // this file's static above, which stays private.
 void ResetPreviewRollDrag() {
   g_roll_drag = RollDragGesture{};
+  g_preview_press.suppressed |= !g_preview_press.action.empty();
+  g_preview_press.action.clear();
 }
 
 void ReconcilePicturePickModes() {
-  // Eyedropper mode: two ways out that must be taken before anything else this frame reads the
-  // flag. Esc is read ahead of ImGui::Begin for the same reason the entry-link picker in the left
-  // panel reads it there — an inner widget would otherwise consume the key first. The second is
-  // not a user action at all: the photo can go away mid-pick (Show unticked, Clear pressed, a
-  // document opened from another panel), and leaving the mode armed over a preview that no longer
-  // shows a photo would swallow the next click for nothing.
-  if (g_bg_pick.active && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-    g_bg_pick.active = false;
+  auto& mode = g_state.armed_mode;
+  if ((mode.Is<BgColorPick>() && !BgPhotoOnScreen(g_state)) || (mode.Is<AngularDistPick>() && !PreviewShowsPicture())) {
+    mode.Disarm();
   }
-  if (g_bg_pick.active && !BgPhotoOnScreen(g_state)) {
-    g_bg_pick.active = false;
-  }
-  // The post-confirm latch ends with the press that set it, whatever happened in between.
-  if (g_bg_pick.swallow_drag_until_release && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-    g_bg_pick.swallow_drag_until_release = false;
-  }
-  // The Angular Distance picker (angular_dist_picker.hpp) has the same two ways out, for the same
-  // reasons: Esc, read here ahead of any widget; and the picture going away under it (a document
-  // switch, a texture cleared), which would leave a click armed over nothing to point at. Its drag
-  // latch ends with the press that set it, like the eyedropper's.
-  if (g_state.angular_dist_picker.armed && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || !PreviewShowsPicture())) {
-    g_state.angular_dist_picker.armed = false;
-  }
-  // The latch ends with the release of the button that set it — the press that set it, wherever
-  // that release happens (the eyedropper's latch shape above, generalized to the owning button:
-  // the cancel spelling sets it from a right click, the confirm spelling from a left one).
-  if (g_state.angular_dist_picker.swallow_drag_until_release &&
-      !ImGui::IsMouseDown(g_state.angular_dist_picker.swallow_button)) {
-    g_state.angular_dist_picker.swallow_drag_until_release = false;
-  }
+  components::ReconcileArmedPress(mode);
 }
 
 bool PictureCameraGesturesLocked(const GuiState& state) {
-  return g_bg_pick.active || g_bg_pick.swallow_drag_until_release || state.angular_dist_picker.armed ||
-         state.angular_dist_picker.swallow_drag_until_release;
+  return (state.armed_mode.Active() && !state.armed_mode.Is<AnalyzePointPick>()) || state.armed_mode.Swallowing();
 }
 
 void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_height) {
@@ -2870,7 +2834,7 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
   // going away under it (a document switch, a texture cleared) ends it too — a gesture whose
   // surface disappeared mid-press must not resume when the picture comes back while the button is
   // still down. Both are the same two exits the armed modes above take.
-  if (g_roll_drag.active && (!ImGui::IsMouseDown(ImGuiMouseButton_Right) || !PreviewShowsPicture())) {
+  if (g_roll_drag.active && !PreviewShowsPicture()) {
     g_roll_drag = RollDragGesture{};
   }
 
@@ -2899,21 +2863,22 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
   const int notice_kind = PreviewRecoveryNoticeKind();
   const bool retry_available = PreviewRecoveryRetryAvailable();
   if (notice_kind != 0 || retry_available) {
-    ImGui::SetCursorPos(ImVec2(UiPx(8), UiPx(8)));
-    ImGui::BeginGroup();
-    if (notice_kind != 0) {
-      ImGui::TextUnformatted(PreviewRecoveryNoticeText());
-    }
-    if (retry_available && ImGui::SmallButton("Retry preview")) {
-      RetryPreviewUpload();
-    }
-    if (notice_kind != 0) {
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Dismiss")) {
-        DismissPreviewRecoveryNotice();
+    components::PlaceControl(ImVec2(UiPx(8), UiPx(8)));
+    {
+      const components::ControlGroup control_group{};
+      if (notice_kind != 0) {
+        ImGui::TextUnformatted(PreviewRecoveryNoticeText());
+      }
+      if (retry_available && components::DrawInlineAction("Retry preview")) {
+        RetryPreviewUpload();
+      }
+      if (notice_kind != 0) {
+        ImGui::SameLine();
+        if (components::DrawInlineAction("Dismiss")) {
+          DismissPreviewRecoveryNotice();
+        }
       }
     }
-    ImGui::EndGroup();
   }
 
   // Renderer invariants, every frame (the shared body carries the history).
@@ -2974,15 +2939,15 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
     // give the interaction button AllowOverlap: either hands the control's presses back to it.
     const bool over_display_mode_control = RenderDisplayModeControl();
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    ImGui::InvisibleButton("##preview_interact", avail);
-
+    const ImVec2 canvas_min = ImGui::GetCursorScreenPos();
+    const auto roll_binding = components::BindField("renderer.roll", g_state);
+    const auto input = components::RouteRenderPictureInput(
+        { canvas_min, { canvas_min.x + avail.x, canvas_min.y + avail.y } }, over_display_mode_control,
+        PictureCameraGesturesLocked(g_state), BgPhotoOnScreen(g_state), g_state.armed_mode.Is<BgColorPick>(),
+        g_state.armed_mode.Is<AngularDistPick>(), !full_sky, roll_binding, g_preview_press);
+    const auto& event = input.event;
     {
-      // Masked over the display-mode control: IsItemHovered() here would still read true there,
-      // and every wheel and click-on-hover branch below keys on it.
-      bool is_hovered = ImGui::IsItemHovered() && !over_display_mode_control;
-      bool is_active = ImGui::IsItemActive();
-      ImGuiIO& io = ImGui::GetIO();
-
+      const bool is_hovered = input.hovered;
       // Four cases, closed: modifier held + background operable -> move the background; modifier
       // held + background NOT operable -> nothing at all; modifier not held -> the camera
       // behaviour below, unchanged. The `!bg_modifier` on the camera branches is what makes the
@@ -2997,30 +2962,28 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
       // ROI gestures belong to Analyze's main picture, not this Render surface.
       const ImVec2 vp_origin = ImGui::GetWindowPos();
       // An armed Angular Distance pick owns the click outright: the user is aiming a ring.
-      const bool angular_pick = g_state.angular_dist_picker.armed;
-      const bool gestures_locked = PictureCameraGesturesLocked(g_state);
+      const bool angular_pick = g_state.armed_mode.Is<AngularDistPick>();
       // Same predicate the eyedropper button is enabled by, and deliberately not a second copy of
       // the expression: "there is a photo on screen to act on" is one question, whether the act is
       // dragging it or sampling it.
-      const bool bg_active = BgPhotoOnScreen(g_state);
       // Alt/Option on every platform. Cmd on macOS is not an option: ImGui aliases Super+Left
       // into a right click before this handler runs — see kBgModifierName in preview_renderer.hpp.
-      const bool bg_modifier = io.KeyAlt;
 
-      if (!gestures_locked && bg_active && bg_modifier && is_active && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+
+      if (event.action == "background_pan" && event.phase == components::CanvasPhase::kHeld && g_preview_press.moved) {
         // Solve for "the texel under the cursor stays under the cursor". With
         // bg_uv = ndc * scale + offset, moving the cursor by dndc requires
         // offset_new = offset_old - dndc * scale; since `scale` already carries the zoom, this is
         // correct at every zoom level with no separate drag-gain curve.
         const BgUvTransform t = ComputeBgUvTransform(g_preview_vp.vp_w, g_preview_vp.vp_h, g_preview.GetBgAspect(),
                                                      g_state.bg_offset_x, g_state.bg_offset_y, g_state.bg_scale);
-        // io.MouseDelta is in ImGui points while vp_w/vp_h are framebuffer pixels; dpi_scale_x/
+        // event.delta is in ImGui points while vp_w/vp_h are framebuffer pixels; dpi_scale_x/
         // dpi_scale_y (the DPI factors captured above, NOT t.scale_x/t.scale_y) reconcile the two,
         // which is what keeps the image glued to the cursor on a HiDPI display rather than moving
         // at half speed. The relation itself (including the Y sign flip) lives in
         // ScreenDeltaToNdcDelta so that the eyedropper below measures screen against NDC the same
         // way this drag does, rather than growing a second copy of it.
-        const NdcPoint dndc = ScreenDeltaToNdcDelta(io.MouseDelta.x, io.MouseDelta.y, dpi_scale_x, dpi_scale_y,
+        const NdcPoint dndc = ScreenDeltaToNdcDelta(event.delta.x, event.delta.y, dpi_scale_x, dpi_scale_y,
                                                     g_preview_vp.vp_w, g_preview_vp.vp_h);
 
         // Clamp on this path too, not only in the sliders: a slider clamps what IT produces, it
@@ -3036,26 +2999,24 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
                      std::min(static_cast<float>(oy_c.max_value), g_state.bg_offset_y - dndc.y * t.scale_y));
       }
 
-      const bool wheel_standing = AnalyzeRegionWheelStanding();
-      AnalyzeRegionWheelClaim(is_hovered, RenderPictureWheelOwnerId());
-      if (!gestures_locked && wheel_standing && bg_active && bg_modifier && is_hovered && io.MouseWheel != 0.0f) {
+      if (event.action == "background_zoom" && event.phase == components::CanvasPhase::kWheel) {
         // Multiplicative, so one notch is the same proportional change everywhere on the range —
         // matching the kLog slider the same field is edited by.
         const FieldEditorConstraint scale_c = ConstraintFor("bg_scale", g_state);
-        const float zoomed = g_state.bg_scale * std::pow(1.1f, io.MouseWheel);
+        const float zoomed = g_state.bg_scale * std::pow(1.1f, event.wheel);
         g_state.bg_scale =
             std::max(static_cast<float>(scale_c.min_value), std::min(static_cast<float>(scale_c.max_value), zoomed));
       }
 
-      if (!gestures_locked && !bg_modifier && !full_sky && is_active && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+      if (event.action == "orbit" && event.phase == components::CanvasPhase::kHeld && g_preview_press.moved) {
         // The camera body (UnlockLookAt, the DPI/FOV-correct gain, the Globe sign flip, the
         // azimuth wrap and the elevation clamp) is the shared ApplyCameraOrbitDrag — the same
         // function the Analyze main view's camera arm runs.
-        ApplyCameraOrbitDrag(g_state, io.MouseDelta, g_preview_vp.vp_w, g_preview_vp.vp_h);
+        ApplyCameraOrbitDrag(g_state, event.delta, g_preview_vp.vp_w, g_preview_vp.vp_h);
       }
 
-      if (!gestures_locked && wheel_standing && !bg_modifier && is_hovered && io.MouseWheel != 0.0f) {
-        ApplyCameraWheelZoom(g_state, io.MouseWheel);
+      if (event.action == "zoom" && event.phase == components::CanvasPhase::kWheel) {
+        ApplyCameraWheelZoom(g_state, event.wheel);
       }
 
       // Right drag: camera roll, the slider's third sibling beside left-drag orbit and the FOV
@@ -3091,9 +3052,8 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
       // off-screen travel is ever back-computed. Like every gesture above, none of this touches
       // Look At — roll is a T-view framing value (gui-state-governance): no UnlockLookAt, no
       // dirty, no epoch, no re-sim.
-      const FieldEditorConstraint roll_c = ConstraintFor("renderer.roll", g_state);
-      const bool roll_admissible = !gestures_locked && !bg_modifier && roll_c.enabled;
-      if (!g_roll_drag.active && roll_admissible && is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      const bool roll_admissible = event.action == "roll" && event.phase != components::CanvasPhase::kCancel;
+      if (event.action == "roll" && event.phase == components::CanvasPhase::kPress) {
         // The press frame. Ownership decided here, once, from this frame's locks and modifiers;
         // the lens is recorded so a later switch ends the press. Admission FALLS THROUGH to the
         // sampling block below in the same frame: the press position itself is the first
@@ -3104,7 +3064,7 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
         g_roll_drag.lens_type = rc.lens_type;
       }
       if (g_roll_drag.active) {
-        if (!roll_admissible || rc.lens_type != g_roll_drag.lens_type) {
+        if (!input.right_down || !roll_admissible || rc.lens_type != g_roll_drag.lens_type) {
           g_roll_drag = RollDragGesture{};  // cancelled for the rest of this press
         } else if (!is_hovered) {
           g_roll_drag.has_reference = false;  // paused off the face; re-entry re-establishes
@@ -3114,8 +3074,8 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
           // window-local points as the cursor.
           const float cx = panel_width * 0.5f;
           const float cy = preview_height * 0.5f;
-          const float dx = io.MousePos.x - vp_origin.x - cx;
-          const float dy = io.MousePos.y - vp_origin.y - cy;
+          const float dx = input.cursor.x - vp_origin.x - cx;
+          const float dy = input.cursor.y - vp_origin.y - cy;
           const float dead_zone = UiPx(kRollDragDeadZonePt);
           if (dx * dx + dy * dy <= dead_zone * dead_zone) {
             g_roll_drag.has_reference = false;  // inside the dead zone: no angle, no accumulation
@@ -3156,7 +3116,7 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
       // The eyedropper's own branch, gated on the flag the four above are gated on the negation of:
       // exactly one of the seven (the analysis window's two below included) can run in a frame, and while picking, the
       // click that would have orbited the camera samples a colour instead.
-      if (g_bg_pick.active && is_hovered) {
+      if (g_state.armed_mode.Is<BgColorPick>() && is_hovered) {
         BgSampleGeometry geom;
         geom.dpi_scale_x = dpi_scale_x;
         geom.dpi_scale_y = dpi_scale_y;
@@ -3175,24 +3135,18 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
         // button would shift every sample by that much: small enough to read as the photo being
         // slightly off rather than as a bug. It is also the origin the overlay label anchors are
         // built against, for the same reason.
-        const std::optional<std::array<float, 3>> sampled =
-            SampleBgColorAtScreenPos(io.MousePos.x - vp_origin.x, io.MousePos.y - vp_origin.y, geom, g_state.bg_pixels);
+        const std::optional<std::array<float, 3>> sampled = SampleBgColorAtScreenPos(
+            input.cursor.x - vp_origin.x, input.cursor.y - vp_origin.y, geom, g_state.bg_pixels);
 
         if (sampled) {
           // Swatch of the value that WOULD be taken, not of the screen under the cursor: the
           // texture is minified through a mipmap chain, so the pixel on screen is a blend of
           // several source texels while the sample is one exact texel. Showing the sample is what
           // makes the preview honest about the click's outcome.
-          ImDrawList* fg = ImGui::GetForegroundDrawList();
-          const ImU32 swatch =
-              ImGui::ColorConvertFloat4ToU32(ImVec4((*sampled)[0], (*sampled)[1], (*sampled)[2], 1.0f));
-          const ImVec2 tl(io.MousePos.x + UiPx(kBgPickSwatchOffsetPt), io.MousePos.y + UiPx(kBgPickSwatchOffsetPt));
-          const ImVec2 br(tl.x + UiPx(kBgPickSwatchSizePt), tl.y + UiPx(kBgPickSwatchSizePt));
-          fg->AddRectFilled(tl, br, swatch);
-          fg->AddRect(tl, br, IM_COL32(255, 255, 255, 220));
+          components::DrawCursorSwatch(*sampled, UiPx(kBgPickSwatchSizePt), UiPx(kBgPickSwatchOffsetPt));
         }
 
-        if (sampled && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (sampled && event.action == "bg_pick" && event.phase == components::CanvasPhase::kPress) {
           // The one and only write this mode makes to the document, and it goes through the same
           // field the Sky Color swatch beside the eyedropper writes. No colour conversion: the
           // photo was composited after the gamma curve, so its bytes and `background` are both
@@ -3200,8 +3154,7 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
           rc.background[0] = (*sampled)[0];
           rc.background[1] = (*sampled)[1];
           rc.background[2] = (*sampled)[2];
-          g_bg_pick.active = false;
-          g_bg_pick.swallow_drag_until_release = true;
+          g_state.armed_mode.FinishPress(ImGuiMouseButton_Left);
         }
         // A click on the letterbox is deliberately inert — not a cancel: the user aimed at the
         // photo and missed its edge, and dropping them out of the mode would make the miss cost a
@@ -3217,10 +3170,12 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
       // is inert — not a cancel, for the eyedropper's reason: the miss should not cost a second
       // trip to the button. A right click over the preview cancels, as Esc does above. The body
       // is the shared ApplyAngularDistPickGesture — the same branch the Analyze main view runs.
-      if (angular_pick && !g_bg_pick.active && is_hovered) {
+      if (angular_pick && is_hovered) {
         ApplyAngularDistPickGesture(g_state, g_preview_vp.params,
-                                    ImVec2(io.MousePos.x - vp_origin.x, io.MousePos.y - vp_origin.y), dpi_scale_x,
-                                    dpi_scale_y, g_preview_vp.vp_w, g_preview_vp.vp_h);
+                                    ImVec2(input.cursor.x - vp_origin.x, input.cursor.y - vp_origin.y), dpi_scale_x,
+                                    dpi_scale_y, g_preview_vp.vp_w, g_preview_vp.vp_h,
+                                    event.action == "angular_pick" && event.phase == components::CanvasPhase::kPress,
+                                    event.action == "cancel_pick" && event.phase == components::CanvasPhase::kPress);
       }
 
       // (The cone pick's crosshair and the ROI marker/ring moved to the panorama with the rest
@@ -3229,7 +3184,7 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
   } else {
     ImVec2 avail = ImGui::GetContentRegionAvail();
     ImVec2 text_size = ImGui::CalcTextSize("Render Preview");
-    ImGui::SetCursorPos(ImVec2((avail.x - text_size.x) * 0.5f, (avail.y - text_size.y) * 0.5f));
+    components::PlaceControl(ImVec2((avail.x - text_size.x) * 0.5f, (avail.y - text_size.y) * 0.5f));
     ImGui::TextDisabled("Render Preview");
   }
 
@@ -3245,19 +3200,19 @@ void RenderStatusBar(float window_width, float window_height) {
   // Status indicator
   switch (g_state.sim_state) {
     case SimState::kIdle:
-      ImGui::TextColored(GoodTextColor(), "Ready");
+      components::DrawStatusText(GoodTextColor(), "Ready");
       break;
     case SimState::kSimulating:
       // Accent, because that is what the accent is for: the one thing on screen that is live right
       // now. Not a semantic grade — a run in progress is a fact, not a judgement about the
       // document, and doc/gui/gui-visual-language.md section 7 is explicit that folding progress into
       // the warning grade would dilute the grade that means "you need to look at this".
-      ImGui::TextColored(AccentColor(), "Simulating...");
+      components::DrawStatusText(AccentColor(), "Simulating...");
       break;
     case SimState::kStopping:
       // Winding down: the same frame greys and disables the Stop button, so the word takes the
       // dimmed text colour and says the same thing the button already says.
-      ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "Stopping...");
+      components::DrawStatusText(components::ControlColor(ImGuiCol_TextDisabled), "Stopping...");
       break;
     case SimState::kDone:
       // A finished, unmodified run is the resting state, so it takes the resting text colour. The
@@ -3267,7 +3222,7 @@ void RenderStatusBar(float window_width, float window_height) {
       ImGui::TextUnformatted("Done");
       break;
     case SimState::kModified:
-      ImGui::TextColored(WarningTextColor(), "Modified");
+      components::DrawStatusText(WarningTextColor(), "Modified");
       break;
   }
 
@@ -3281,7 +3236,7 @@ void RenderStatusBar(float window_width, float window_height) {
   const std::string query_segment = FormatQueryActiveSegment(WorkspaceInspector().Busy());
   if (!query_segment.empty()) {
     ImGui::SameLine();
-    ImGui::TextColored(AccentColor(), "%s", query_segment.c_str());
+    components::DrawStatusText(AccentColor(), "%s", query_segment.c_str());
   }
 
   // Stats
@@ -3320,7 +3275,7 @@ void RenderStatusBar(float window_width, float window_height) {
     const std::string sampling =
         FormatSamplingSegment(g_state.stats_crystal_num, g_state.stats_orientation_num, g_state.stats_sim_ray_num);
     ImGui::TextUnformatted(sampling.c_str());
-    if (ImGui::IsItemHovered()) {
+    if (components::InspectItem().hovered) {
       SetWrappedTooltip("%s", FormatSamplingTooltip(g_state.stats_crystal_num, g_state.stats_orientation_num,
                                                     g_state.stats_sim_ray_num)
                                   .c_str());
@@ -3358,8 +3313,8 @@ void RenderStatusBar(float window_width, float window_height) {
     const char* log_label = g_state.log_panel_open ? ICON_FA_CHEVRON_DOWN " Log" : ICON_FA_CHEVRON_RIGHT " Log";
     const float pad_x = ImGui::GetStyle().FramePadding.x * 2;
     const float log_w = ImGui::CalcTextSize(log_label).x + pad_x;
-    ImGui::SameLine(ImGui::GetWindowWidth() - log_w - ImGui::GetStyle().WindowPadding.x);
-    if (ImGui::SmallButton(log_label)) {
+    ImGui::SameLine(components::ReadLayout().width - log_w - ImGui::GetStyle().WindowPadding.x);
+    if (components::DrawInlineAction(log_label)) {
       g_state.log_panel_open = !g_state.log_panel_open;
     }
   }
@@ -3391,27 +3346,64 @@ void ClearLoadNotice() {
   g_pending_load_notice.clear();
 }
 
-void RenderLoadNoticePopup() {
-  static std::string active_msg;
-  if (!g_pending_load_notice.empty()) {
-    active_msg = std::move(g_pending_load_notice);
-    // A moved-from std::string is valid-but-unspecified, not guaranteed empty;
-    // clear() makes the trigger false next frame so the popup opens once.
-    g_pending_load_notice.clear();
-    ImGui::OpenPopup("Load Notice");
-  }
+namespace {
+components::ModalDialogQueue g_render_dialogs;
 
-  if (ImGui::BeginPopupModal("Load Notice", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextUnformatted("Please note the following about this load:");
-    ImGui::Separator();
-    ImGui::TextUnformatted(active_msg.c_str());
-    ImGui::Separator();
-    if (ImGui::Button("OK", ImVec2(UiPx(80.0f), 0.0f))) {
-      active_msg.clear();
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
+std::optional<std::string> DrawRenderDecision(uint64_t id, bool& request, const char* title, std::string message,
+                                              std::initializer_list<components::Command> commands,
+                                              const std::function<void()>& body = {}) {
+  if (request) {
+    g_render_dialogs.Push({ id, components::ModalKind::kCustom, title, std::move(message) });
+    request = false;
   }
+  if (!g_render_dialogs.Front()) {
+    components::DrawModalDialog("", g_render_dialogs);
+    return std::nullopt;
+  }
+  if (g_render_dialogs.Front()->id != id) {
+    return std::nullopt;
+  }
+  std::optional<std::string> action;
+  const auto result = components::DrawModalDialog("", g_render_dialogs, [&](const auto&) {
+    if (body) {
+      body();
+    }
+    ImGui::Separator();
+    bool first = true;
+    for (const auto& command : commands) {
+      if (!first) {
+        ImGui::SameLine();
+      }
+      first = false;
+      const components::DisabledControls disabled(!command.available);
+      if (components::DrawAction(command.caption)) {
+        action = command.key;
+      }
+    }
+    return action ?
+               std::optional<components::ModalOutcome>{ *action == "cancel" ? components::ModalOutcome::kCancelled :
+                                                                              components::ModalOutcome::kAccepted } :
+               std::nullopt;
+  });
+  if (result && result->outcome == components::ModalOutcome::kCancelled) {
+    return "cancel";
+  }
+  return action;
+}
+}  // namespace
+
+void ResetRenderDialogs() {
+  g_render_dialogs.Clear();
+}
+
+void RenderLoadNoticePopup() {
+  bool request = !g_pending_load_notice.empty();
+  const auto message = "Please note the following about this load:\n" + g_pending_load_notice;
+  if (request) {
+    g_render_dialogs.UpdateMessage(1, message);
+  }
+  DrawRenderDecision(1, request, "Load Notice", message, { { "ok", "OK" } });
+  g_pending_load_notice.clear();
 }
 
 // See app.hpp for why this sentence is a named constant and what is asserted about it.
@@ -3425,29 +3417,15 @@ const char* const kExportOverwriteWarningText =
 // cannot dismiss it — see the note there for why that holds for every modal in this app), because
 // the same thing is being protected: a write the user cannot undo.
 void RenderExportOverwriteConfirmPopup() {
-  if (g_show_export_overwrite_confirm_popup) {
-    ImGui::OpenPopup("Overwrite Config File");
-    g_show_export_overwrite_confirm_popup = false;
-  }
-
-  if (ImGui::BeginPopupModal("Overwrite Config File", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextUnformatted("A file already exists at:");
-    ImGui::TextUnformatted(PathToU8(g_pending_export_json_path).c_str());
-    ImGui::Separator();
-    ImGui::TextUnformatted(kExportOverwriteWarningText);
-    ImGui::Separator();
-
-    if (ImGui::Button("Overwrite", ImVec2(UiPx(120.0f), 0.0f))) {
+  if (const auto action = DrawRenderDecision(
+          2, g_show_export_overwrite_confirm_popup, "Overwrite Config File",
+          "A file already exists at:\n" + PathToU8(g_pending_export_json_path) + "\n\n" + kExportOverwriteWarningText,
+          { { "overwrite", "Overwrite" }, { "cancel", "Cancel" } })) {
+    if (*action == "overwrite") {
       ConfirmPendingConfigJsonExport();
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(UiPx(80.0f), 0.0f))) {
+    } else {
       CancelPendingConfigJsonExport();
-      ImGui::CloseCurrentPopup();
     }
-
-    ImGui::EndPopup();
   }
 }
 
@@ -3457,31 +3435,20 @@ void RenderExportOverwriteConfirmPopup() {
 // can carry private text, and "opt-in per export" means no remembered yes.
 void RenderDiagnosticsExportPopup() {
   if (g_show_diagnostics_export_popup) {
-    ImGui::OpenPopup("Export Diagnostics");
-    g_show_diagnostics_export_popup = false;
     g_diagnostics_include_logs = false;
   }
-
-  if (ImGui::BeginPopupModal("Export Diagnostics", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextUnformatted(
-        "Write a JSON report of this machine, the current document and\n"
-        "this session's texture-upload attempts to a file you choose.");
-    ImGui::Separator();
-    ImGui::Checkbox("Include raw log", &g_diagnostics_include_logs);
-    ImGui::TextDisabled("The raw log can contain file paths and similar details from\nyour session.");
-    ImGui::TextDisabled("Without it, the report contains no paths, file names or\nimage data.");
-    ImGui::Separator();
-
-    if (ImGui::Button("Export...", ImVec2(UiPx(120.0f), 0.0f))) {
-      ImGui::CloseCurrentPopup();
-      DoExportDiagnosticsReport(g_diagnostics_include_logs);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(UiPx(80.0f), 0.0f))) {
-      ImGui::CloseCurrentPopup();
-    }
-
-    ImGui::EndPopup();
+  if (const auto action = DrawRenderDecision(
+          3, g_show_diagnostics_export_popup, "Export Diagnostics",
+          "Write a JSON report of this machine, the current document and\n"
+          "this session's texture-upload attempts to a file you choose.",
+          { { "export", "Export..." }, { "cancel", "Cancel" } },
+          [&] {
+            Checkbox("Include raw log", &g_diagnostics_include_logs);
+            ImGui::TextDisabled("The raw log can contain file paths and similar details from\nyour session.");
+            ImGui::TextDisabled("Without it, the report contains no paths, file names or\nimage data.");
+          });
+      action && *action == "export") {
+    DoExportDiagnosticsReport(g_diagnostics_include_logs);
   }
 }
 
@@ -3490,29 +3457,16 @@ void RenderDiagnosticsExportPopup() {
 // a .json-import user to keep the .lmc instead) does not fit; what is lost is
 // the previous report.
 void RenderDiagnosticsOverwriteConfirmPopup() {
-  if (g_show_diagnostics_overwrite_confirm_popup) {
-    ImGui::OpenPopup("Overwrite Diagnostics File");
-    g_show_diagnostics_overwrite_confirm_popup = false;
-  }
-
-  if (ImGui::BeginPopupModal("Overwrite Diagnostics File", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextUnformatted("A file already exists at:");
-    ImGui::TextUnformatted(PathToU8(g_pending_diagnostics_path).c_str());
-    ImGui::Separator();
-    ImGui::TextUnformatted("The existing file will be replaced by this diagnostics\nreport and cannot be recovered.");
-    ImGui::Separator();
-
-    if (ImGui::Button("Overwrite", ImVec2(UiPx(120.0f), 0.0f))) {
+  if (const auto action = DrawRenderDecision(
+          4, g_show_diagnostics_overwrite_confirm_popup, "Overwrite Diagnostics File",
+          "A file already exists at:\n" + PathToU8(g_pending_diagnostics_path) +
+              "\n\nThe existing file will be replaced by this diagnostics\nreport and cannot be recovered.",
+          { { "overwrite", "Overwrite" }, { "cancel", "Cancel" } })) {
+    if (*action == "overwrite") {
       ConfirmPendingDiagnosticsExport();
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(UiPx(80.0f), 0.0f))) {
+    } else {
       CancelPendingDiagnosticsExport();
-      ImGui::CloseCurrentPopup();
     }
-
-    ImGui::EndPopup();
   }
 }
 
@@ -3521,20 +3475,8 @@ void RenderDiagnosticsOverwriteConfirmPopup() {
 // filterable and sits in a panel that defaults closed). Success only — a
 // write failure has its own modal and a cancel raises nothing.
 void RenderDiagnosticsSavedPopup() {
-  if (g_show_diagnostics_result_popup) {
-    ImGui::OpenPopup("Diagnostics Report Saved");
-    g_show_diagnostics_result_popup = false;
-  }
-
-  if (ImGui::BeginPopupModal("Diagnostics Report Saved", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextUnformatted("The diagnostics report was written to:");
-    ImGui::TextUnformatted(g_diagnostics_result_path.c_str());
-    ImGui::Separator();
-    if (ImGui::Button("OK", ImVec2(UiPx(80.0f), 0.0f))) {
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
-  }
+  DrawRenderDecision(5, g_show_diagnostics_result_popup, "Diagnostics Report Saved",
+                     "The diagnostics report was written to:\n" + g_diagnostics_result_path, { { "ok", "OK" } });
 }
 
 namespace {
@@ -3556,15 +3498,16 @@ struct ScreenshotOptionRow {
 constexpr const char* kScreenshotOptionOffReason = "Not shown on screen. Turn it on in the Overlay panel to export it.";
 
 void ScreenshotOptionCheckbox(const char* id, bool* sel, bool on) {
-  ImGui::BeginDisabled(!on);
-  // Shown as the intersection rather than the raw bit, so a family switched off while the popup is
-  // open (a document dropped onto the window) reads as out of the export, which it is.
-  bool shown = *sel && on;
-  if (ImGui::Checkbox(id, &shown)) {
-    *sel = shown;
+  {
+    const components::DisabledControls disabled{ !on };
+    // Shown as the intersection rather than the raw bit, so a family switched off while the popup is
+    // open (a document dropped onto the window) reads as out of the export, which it is.
+    bool shown = *sel && on;
+    if (Checkbox(id, &shown)) {
+      *sel = shown;
+    }
   }
-  ImGui::EndDisabled();
-  if (!on && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+  if (!on && components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
     SetWrappedTooltip("%s", kScreenshotOptionOffReason);
   }
 }
@@ -3572,97 +3515,78 @@ void ScreenshotOptionCheckbox(const char* id, bool* sel, bool on) {
 }  // namespace
 
 void RenderScreenshotExportOptionsPopup() {
-  constexpr const char* kPopupName = "Screenshot Export Options";
-  if (g_show_screenshot_export_options_popup) {
-    ImGui::OpenPopup(kPopupName);
-    g_show_screenshot_export_options_popup = false;
-  }
-
-  if (!ImGui::BeginPopupModal(kPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    return;
-  }
   ScreenshotExportSelection& sel = g_screenshot_export_selection;
-  ImGui::TextUnformatted("Include in this screenshot:");
+  const auto action = DrawRenderDecision(
+      6, g_show_screenshot_export_options_popup, "Screenshot Export Options",
+      "Include in this screenshot:", { { "export", "Export..." }, { "cancel", "Cancel" } }, [&] {
+        const ScreenshotOptionRow rows[] = {
+          { "Horizon", "##ss_horizon_line", &sel.horizon_line, g_state.show_horizon_line, "##ss_horizon_label",
+            &sel.horizon_label, g_state.show_horizon_label },
+          { "Grid", "##ss_grid_line", &sel.grid_line, g_state.show_grid_line, "##ss_grid_label", &sel.grid_label,
+            g_state.show_grid_label },
+          { "Lens Border", "##ss_lens_border_line", &sel.lens_border_line, g_state.show_lens_border_line, nullptr,
+            nullptr, false },
+          { "Sun Circles", "##ss_sun_circles_line", &sel.sun_circles_line, g_state.show_sun_circles_line,
+            "##ss_sun_circles_label", &sel.sun_circles_label, g_state.show_sun_circles_label },
+          { "Lens Center Circles", "##ss_view_dist_line", &sel.view_dist_line, g_state.show_view_dist_line,
+            "##ss_view_dist_label", &sel.view_dist_label, g_state.show_view_dist_label },
+          { "Reference Points", "##ss_markers_line", &sel.markers_line, AnyMarkerShown(g_state), "##ss_markers_label",
+            &sel.markers_label, AnyMarkerLabelShown(g_state) },
+        };
+        constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
+        const float check_w = ImGui::GetFrameHeight();
+        const components::GridColumn columns[] = {
+          { "##name", ImGuiTableColumnFlags_WidthFixed },
+          { "Line", ImGuiTableColumnFlags_WidthFixed, std::max(check_w, ImGui::CalcTextSize("Line").x) },
+          { "Label", ImGuiTableColumnFlags_WidthFixed, std::max(check_w, ImGui::CalcTextSize("Label").x) },
+        };
+        if (const components::RecordGrid grid("##screenshot_options", { columns, 3 }, kFlags, true); grid) {
+          for (const ScreenshotOptionRow& row : rows) {
+            components::RecordCursor{}.Row();
+            components::RecordCursor{}.Next();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(row.name);
+            components::RecordCursor{}.Next();
+            ScreenshotOptionCheckbox(row.line_id, row.line_sel, row.line_on);
+            components::RecordCursor{}.Next();
+            if (row.label_id != nullptr) {
+              ScreenshotOptionCheckbox(row.label_id, row.label_sel, row.label_on);
+            }
+          }
+        }
 
-  const ScreenshotOptionRow rows[] = {
-    { "Horizon", "##ss_horizon_line", &sel.horizon_line, g_state.show_horizon_line, "##ss_horizon_label",
-      &sel.horizon_label, g_state.show_horizon_label },
-    { "Grid", "##ss_grid_line", &sel.grid_line, g_state.show_grid_line, "##ss_grid_label", &sel.grid_label,
-      g_state.show_grid_label },
-    { "Lens Border", "##ss_lens_border_line", &sel.lens_border_line, g_state.show_lens_border_line, nullptr, nullptr,
-      false },
-    { "Sun Circles", "##ss_sun_circles_line", &sel.sun_circles_line, g_state.show_sun_circles_line,
-      "##ss_sun_circles_label", &sel.sun_circles_label, g_state.show_sun_circles_label },
-    { "Lens Center Circles", "##ss_view_dist_line", &sel.view_dist_line, g_state.show_view_dist_line,
-      "##ss_view_dist_label", &sel.view_dist_label, g_state.show_view_dist_label },
-    { "Reference Points", "##ss_markers_line", &sel.markers_line, AnyMarkerShown(g_state), "##ss_markers_label",
-      &sel.markers_label, AnyMarkerLabelShown(g_state) },
-  };
-  constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
-  if (ImGui::BeginTable("##screenshot_options", 3, kFlags)) {
-    const float check_w = ImGui::GetFrameHeight();
-    ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthFixed);
-    ImGui::TableSetupColumn("Line", ImGuiTableColumnFlags_WidthFixed, std::max(check_w, ImGui::CalcTextSize("Line").x));
-    ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed,
-                            std::max(check_w, ImGui::CalcTextSize("Label").x));
-    ImGui::TableHeadersRow();
-    for (const ScreenshotOptionRow& row : rows) {
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn();
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(row.name);
-      ImGui::TableNextColumn();
-      ScreenshotOptionCheckbox(row.line_id, row.line_sel, row.line_on);
-      ImGui::TableNextColumn();
-      if (row.label_id != nullptr) {
-        ScreenshotOptionCheckbox(row.label_id, row.label_sel, row.label_on);
-      }
-    }
-    ImGui::EndTable();
-  }
-
-  // The display mode is a choice between two pictures, not a layer, so either may be exported —
-  // under the preview control's own applicability (ConstraintFor, the one rule both read), and
-  // only where the texture on screen can draw it (ScreenshotDisplayModeRenderable).
-  ImGui::SeparatorText(PanelLabel("renderer.display_mode").c_str());
-  const FieldEditorConstraint dm_c = ConstraintFor("renderer.display_mode", g_state);
-  const ScreenshotFrameFacts facts = CurrentScreenshotFrameFacts();
-  for (int i = 0; i < kDisplayModeCount; i++) {
-    const bool renderable = ScreenshotDisplayModeRenderable(g_state, facts, i);
-    ImGui::BeginDisabled(!dm_c.enabled || !renderable);
-    const std::string label = std::string(kDisplayModeNames[i]) + "##ss_display_mode";
-    if (ImGui::RadioButton(label.c_str(), sel.display_mode == i)) {
-      sel.display_mode = i;
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      if (!dm_c.enabled) {
-        SetWrappedTooltip("%s", dm_c.disabled_reason);
-      } else if (!renderable) {
-        SetWrappedTooltip(
-            "With the Colored raypath composite on, Normal and Channel B-R are drawn from two different\n"
-            "pictures, and only the one on screen is loaded. Switch the mode on screen to export it.");
-      }
-    }
-    if (i + 1 < kDisplayModeCount) {
-      ImGui::SameLine();
-    }
-  }
-
-  ImGui::Separator();
-  if (ImGui::Button("Export...", ImVec2(UiPx(120.0f), 0.0f))) {
-    ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
-    // After the popup is closed: the file dialog is a blocking OS call, and the render reads the
-    // preview's own state, which this popup never wrote.
+        // The display mode is a choice between two pictures, not a layer, so either may be exported —
+        // under the preview control's own applicability (ConstraintFor, the one rule both read), and
+        // only where the texture on screen can draw it (ScreenshotDisplayModeRenderable).
+        components::DrawSectionHeading(PanelLabel("renderer.display_mode").c_str());
+        const FieldEditorConstraint dm_c = ConstraintFor("renderer.display_mode", g_state);
+        const ScreenshotFrameFacts facts = CurrentScreenshotFrameFacts();
+        for (int i = 0; i < kDisplayModeCount; i++) {
+          const bool renderable = ScreenshotDisplayModeRenderable(g_state, facts, i);
+          {
+            const components::DisabledControls disabled{ !dm_c.enabled || !renderable };
+            const std::string label = std::string(kDisplayModeNames[i]) + "##ss_display_mode";
+            if (components::DrawRadioChoice(label.c_str(), sel.display_mode == i)) {
+              sel.display_mode = i;
+            }
+          }
+          if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
+            if (!dm_c.enabled) {
+              SetWrappedTooltip("%s", dm_c.disabled_reason);
+            } else if (!renderable) {
+              SetWrappedTooltip(
+                  "With the Colored raypath composite on, Normal and Channel B-R are drawn from two different\n"
+                  "pictures, and only the one on screen is loaded. Switch the mode on screen to export it.");
+            }
+          }
+          if (i + 1 < kDisplayModeCount) {
+            ImGui::SameLine();
+          }
+        }
+      });
+  if (action && *action == "export") {
     PerformScreenshotExport(sel);
-    return;
   }
-  ImGui::SameLine();
-  if (ImGui::Button("Cancel", ImVec2(UiPx(80.0f), 0.0f))) {
-    ImGui::CloseCurrentPopup();
-  }
-  ImGui::EndPopup();
 }
 
 // Generic GUI warning modal (not import-specific). Fires ONCE per distinct warning episode:
@@ -3713,20 +3637,9 @@ void ConsumeGuiWarningPending() {
 
 void RenderGuiWarningPopup() {
   if (g_gui_warning_trigger) {
-    g_gui_warning_trigger = false;
-    ImGui::OpenPopup("Warning");
+    g_render_dialogs.UpdateMessage(7, g_gui_warning_current);
   }
-  if (ImGui::BeginPopupModal("Warning", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextUnformatted(g_gui_warning_current.c_str());
-    ImGui::Separator();
-    if (ImGui::Button("OK", ImVec2(UiPx(80.0f), 0.0f))) {
-      // Keep g_gui_warning_current set so the same persistent condition, re-detected on the
-      // next debounced commit, is deduped (does not re-open). ClearGuiWarning (on a successful
-      // commit) re-arms it.
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
-  }
+  DrawRenderDecision(7, g_gui_warning_trigger, "Warning", g_gui_warning_current, { { "ok", "OK" } });
 }
 
 // Executes the New/Open/Quit action queued in g_pending_action (if any) and
@@ -3752,142 +3665,45 @@ void ResolvePendingAction(GLFWwindow* window) {
 }
 
 void RenderUnsavedPopup(GLFWwindow* window) {
-  if (g_show_unsaved_popup) {
-    ImGui::OpenPopup("Unsaved Changes");
-    g_show_unsaved_popup = false;
-  }
-
-  if (ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::Text("You have unsaved changes. Save before continuing?");
-    ImGui::Separator();
-
-    if (ImGui::Button("Save", ImVec2(UiPx(80.0f), 0.0f))) {
-      // task-cleanup-hardening AC4 code-review-01 M1: route through the
-      // kModified gate (DoSave) instead of bypassing it via PerformSave. If
-      // sim_state == kModified, DoSave() defers to RenderSaveModifiedPopup and
-      // leaves g_pending_action queued — its three branches below decide
-      // whether the deferred New/Open/Quit actually runs. If not modified,
-      // DoSave() falls through to PerformSave() synchronously, same as before.
+  if (const auto action = DrawRenderDecision(
+          8, g_show_unsaved_popup, "Unsaved Changes", "You have unsaved changes. Save before continuing?",
+          { { "save", "Save" }, { "discard", "Don't Save" }, { "cancel", "Cancel" } })) {
+    if (*action == "save") {
       DoSave();
       if (!g_show_save_modified_popup) {
         ResolvePendingAction(window);
       }
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Don't Save", ImVec2(UiPx(100.0f), 0.0f))) {
+    } else if (*action == "discard") {
       ResolvePendingAction(window);
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(UiPx(80.0f), 0.0f))) {
+    } else {
       g_pending_action = PendingAction::kNone;
-      ImGui::CloseCurrentPopup();
     }
-
-    ImGui::EndPopup();
   }
 }
 
-// task-cleanup-hardening AC4: RenderSaveModifiedPopup — the "Save while
-// sim_state == kModified" prompt. The owner ruling (issue.md §偏离-E) is that
-// silently serializing "stale preview + fresh config + dirty=false" and
-// clearing Modified is a bug: the .lmc records a preview that does NOT match
-// its own config, and the user loses the visual warning that a re-run is
-// needed. This popup gates that flow — the user picks one of three:
-//   - "Run first"  : DoRun() to produce a fresh preview matching the current
-//                    config, then close the popup; the user re-invokes Save
-//                    when ready. Disabled if no live server (kIdle).
-//   - "Save anyway": PerformSave / PerformSaveAs (bypass the check). Freezes
-//                    the last committed run's preview into the .lmc — legit
-//                    when the user knowingly wants to snapshot pre-edit state.
-//   - "Cancel"     : Clears the pending save kind and closes; no side effect.
-//
-// code-review-01 M1: this popup can also be reached via RenderUnsavedPopup's
-// "Save" button (DoSave() defers here when kModified), which leaves a
-// g_pending_action (New/Open/Quit) queued. Only "Save anyway" — the branch
-// that actually performs a serialization — resumes that deferred action;
-// "Run first" and "Cancel" both clear it, since neither persists anything and
-// silently proceeding with New/Open/Quit would discard the edit the original
-// Unsaved-changes prompt was protecting. When this popup is opened directly
-// from the top-bar Save button, g_pending_action is always kNone already, so
-// clearing/switching on it here is a no-op in that path.
+// A cancelled save also abandons the chained destructive action.
 void RenderSaveModifiedPopup(GLFWwindow* window) {
-  // window is used by the "Save anyway" branch's chained kQuit case (see
-  // code-review-01 M1 doc comment above).
-  //
-  // code-review-02 M1 investigated whether Escape can dismiss this modal
-  // without going through any of the three buttons below, which would leave
-  // g_pending_save_kind / g_pending_action stale for a later, unrelated Save
-  // to misfire on. Verified NOT reachable in this codebase: Dear ImGui's
-  // NavUpdateCancelRequest() (imgui.cpp) only routes Escape to
-  // ClosePopupToLevel() when the topmost open popup does NOT have
-  // ImGuiWindowFlags_Modal set — BeginPopupModal always sets that flag, so
-  // Escape never reaches the close path for ANY modal in this app,
-  // regardless of p_open or window flags (io.ConfigFlags has
-  // ImGuiConfigFlags_NavEnableKeyboard on in both main.cpp:126 and
-  // test_gui_main.cpp:264, so the nav-active precondition is satisfied — the
-  // modal exclusion is what actually blocks it). Modals also block
-  // click-outside-to-close by design. The only exits are the three buttons.
-  // gui_test file_ops/escape_does_not_dismiss_the_modified_prompt
-  // (test/gui/functional/test_file_ops.cpp) pins this via a real
-  // ctx->KeyPress(ImGuiKey_Escape) against the live popup.
-  if (g_show_save_modified_popup) {
-    ImGui::OpenPopup("Save Modified Config");
-    g_show_save_modified_popup = false;
-  }
-
-  if (ImGui::BeginPopupModal("Save Modified Config", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::Text("The config has been modified since the last simulation run.");
-    ImGui::Text("The on-screen preview reflects the previous config, not the current one.");
-    ImGui::Separator();
-
-    // "Run first" is only meaningful when there is a live server to run on and no run is already
-    // inflight. The second half is the SAME "busy" notion the top bar gates New/Open/Save on —
-    // shared through sim_state_rules.hpp rather than restated here, which is what the note that
-    // used to sit at this line ("single-source would be nicer but the top bar's enable predicate
-    // is inlined and not exported") asked for. The two gates are still distinct predicates: this
-    // one additionally requires a live server.
-    const bool can_run = CanRunFromModal(g_server != nullptr, g_state.sim_state, g_state.analysis_run_in_progress);
-    ImGui::BeginDisabled(!can_run);
-    if (ImGui::Button("Run first", ImVec2(UiPx(100.0f), 0.0f))) {
-      DoRun(/*user_initiated=*/true);
-      g_pending_save_kind = PendingSaveKind::kNone;
-      // Abort any chained New/Open/Quit (see doc comment above) — Run doesn't
-      // persist anything, so proceeding now would still discard the edit.
-      g_pending_action = PendingAction::kNone;
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Save anyway", ImVec2(UiPx(120.0f), 0.0f))) {
-      switch (g_pending_save_kind) {
-        case PendingSaveKind::kSave:
-          PerformSave();
-          break;
-        case PendingSaveKind::kSaveAs:
-          PerformSaveAs();
-          break;
-        case PendingSaveKind::kNone:
-          break;
+  const bool can_run = CanRunFromModal(g_server != nullptr, g_state.sim_state, g_state.analysis_run_in_progress);
+  if (const auto action = DrawRenderDecision(
+          9, g_show_save_modified_popup, "Save Modified Config",
+          "The config has been modified since the last simulation run.\n"
+          "The on-screen preview reflects the previous config, not the current one.",
+          { { "run", "Run first", nullptr, can_run }, { "save", "Save anyway" }, { "cancel", "Cancel" } })) {
+    const auto kind = g_pending_save_kind;
+    g_pending_save_kind = PendingSaveKind::kNone;
+    if (*action == "save") {
+      if (kind == PendingSaveKind::kSave) {
+        PerformSave();
+      } else if (kind == PendingSaveKind::kSaveAs) {
+        PerformSaveAs();
       }
-      g_pending_save_kind = PendingSaveKind::kNone;
-      // Resume the New/Open/Quit deferred by RenderUnsavedPopup's Save button
-      // (see doc comment above) — a real save just happened, so it's safe to
-      // proceed. No-op when this popup was opened directly (g_pending_action
-      // is kNone in that path).
       ResolvePendingAction(window);
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(UiPx(80.0f), 0.0f))) {
-      g_pending_save_kind = PendingSaveKind::kNone;
-      // Abort any chained New/Open/Quit — see doc comment above.
+    } else {
       g_pending_action = PendingAction::kNone;
-      ImGui::CloseCurrentPopup();
+      if (*action == "run") {
+        DoRun(true);
+      }
     }
-
-    ImGui::EndPopup();
   }
 }
 
@@ -3921,22 +3737,24 @@ void RenderLogPanel(float window_width, float window_height) {
 
   ImGui::Text("GUI");
   ImGui::SameLine();
-  ImGui::PushItemWidth(UiPx(80.0f));
-  if (ImGui::Combo("##GuiLevel", &g_state.gui_log_level, kLevelNames, 7)) {
-    SetGuiLogLevel(static_cast<spdlog::level::level_enum>(g_state.gui_log_level));
+  {
+    const components::ControlWidth control_width{ UiPx(80.0f) };
+    if (components::DrawNamedChoice("##GuiLevel", &g_state.gui_log_level, kLevelNames, 7)) {
+      SetGuiLogLevel(static_cast<spdlog::level::level_enum>(g_state.gui_log_level));
+    }
   }
-  ImGui::PopItemWidth();
 
   ImGui::SameLine();
   ImGui::Text("Core");
   ImGui::SameLine();
-  ImGui::PushItemWidth(UiPx(80.0f));
-  if (ImGui::Combo("##CoreLevel", &g_state.core_log_level, kLevelNames, 7)) {
-    if (g_server) {
-      LUMICE_SetLogLevel(g_server, kLevelMap[g_state.core_log_level]);
+  {
+    const components::ControlWidth control_width{ UiPx(80.0f) };
+    if (components::DrawNamedChoice("##CoreLevel", &g_state.core_log_level, kLevelNames, 7)) {
+      if (g_server) {
+        LUMICE_SetLogLevel(g_server, kLevelMap[g_state.core_log_level]);
+      }
     }
   }
-  ImGui::PopItemWidth();
 
   ImGui::SameLine();
   if (Checkbox("File", &g_state.log_to_file)) {
@@ -3952,7 +3770,7 @@ void RenderLogPanel(float window_width, float window_height) {
   // Copy: every line the panel is showing, newline-joined. Read straight off the sink rather than
   // the frame cache below (which this row is drawn before): the sink admits a line by level when
   // it is written, so ForEachEntry already IS the level-filtered set the panel draws.
-  ImGui::SameLine(ImGui::GetWindowWidth() - 120);
+  ImGui::SameLine(components::ReadLayout().width - 120);
   CopyAllButton("Copy", [] {
     std::string out;
     g_imgui_log_sink->ForEachEntry([&out](size_t /*idx*/, const LogEntry& e) {
@@ -3961,8 +3779,8 @@ void RenderLogPanel(float window_width, float window_height) {
     });
     return out;
   });
-  ImGui::SameLine(ImGui::GetWindowWidth() - 60);
-  if (ImGui::Button("Clear")) {
+  ImGui::SameLine(components::ReadLayout().width - 60);
+  if (components::DrawAction("Clear")) {
     g_imgui_log_sink->Clear();
   }
 
@@ -3994,7 +3812,7 @@ void RenderLogPanel(float window_width, float window_height) {
       switch (entry.level) {
         case spdlog::level::trace:
         case spdlog::level::debug:
-          color = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+          color = components::ControlColor(ImGuiCol_TextDisabled);
           break;
         case spdlog::level::warn:
           color = WarningTextColor();
@@ -4004,25 +3822,24 @@ void RenderLogPanel(float window_width, float window_height) {
           color = DestructiveTextColor();
           break;
         default:
-          color = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+          color = components::ControlColor(ImGuiCol_Text);
           break;
       }
       // A Selectable rather than plain text so the line is an item with an id — what the
       // right-click menu hangs on (copyable_text.hpp) and what lets a test address the line. The
       // id is the line's index: two lines with the same text must not share one popup.
       ImGui::PushID(i);
-      ImGui::PushStyleColor(ImGuiCol_Text, color);
-      ImGui::Selectable(entry.message.c_str(), false);
-      ImGui::PopStyleColor();
+      {
+        const components::ControlColors control_colors{ ImGuiCol_Text, color };
+        components::DrawChoiceItem(entry.message.c_str(), false);
+      }
       CopyMenuForLastItem([&entry] { return std::vector<CopyMenuEntry>{ { "Copy line", entry.message } }; });
       ImGui::PopID();
     }
   }
 
   // Auto-scroll to bottom when new entries arrive
-  if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 20.0f) {
-    ImGui::SetScrollHereY(1.0f);
-  }
+  components::FollowLogTail();
 
   ImGui::EndChild();
   ImGui::End();

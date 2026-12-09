@@ -11,6 +11,7 @@
 
 #include "gui/analyze_workspace.hpp"
 #include "gui/annotation_anchors.hpp"
+#include "gui/components/workspace_shell.hpp"
 #include "gui/crystal_preview.hpp"
 #include "gui/crystal_renderer.hpp"
 #include "gui/diagnostics_report.hpp"
@@ -105,24 +106,6 @@ struct PreviewPictureTarget {
   int vp_h_px = 0;
 };
 
-// Sky-Color eyedropper mode: while active, the preview shows the background photo alone and a
-// click on it samples that photo's pixel into renderer.background.
-//
-// Deliberately NOT a GuiState field: the mode is display-time only, and the document must come
-// out of it byte-identical to how it went in (the one write is the sampled colour, on confirm,
-// through the same field the Sky Color swatch writes). Deliberately not a PreviewViewport field
-// either, though that is the closest existing carrier: every member of that struct is republished
-// unconditionally by RenderPreviewPanel each frame (level-triggered, see its comment), whereas
-// this flag is edge-triggered by a user action and has to survive the frames in between.
-struct BgColorPickState {
-  bool active = false;
-  // Set when a pick confirms, cleared when the left button comes back up. The confirm fires on the
-  // mouse-DOWN frame — that is what makes the swatch under the cursor and the colour taken the same
-  // thing — so without this latch the remainder of that same press, the few pixels of travel before
-  // the user lets go, would reach the camera-orbit branch as an ordinary drag and swing the view.
-  bool swallow_drag_until_release = false;
-};
-
 enum class PendingAction { kNone, kNew, kOpen, kQuit };
 
 // task-cleanup-hardening AC4 (Save-偏离-E owner ruling = 提示需 Run):
@@ -146,7 +129,6 @@ extern ServerPoller g_server_poller;
 extern PreviewViewport g_preview_vp;
 extern PanoramaViewport g_panorama_vp;
 
-extern BgColorPickState g_bg_pick;
 
 // Cancels the preview's in-flight roll press, if one is running. Called by ResetFrontendState
 // (every New / Open / Revert routes through it): a right-drag roll belongs to the document and
@@ -924,7 +906,7 @@ bool RenderDisplayModeControl();
 // editing semantics; same ids, different windows (the two workspaces never render in one frame).
 void RenderViewControlsGroup(GuiState& state);
 // Render-only eyedropper: `host_bg_pick` says whether this face's picture carries the
-// photo-sampling consumer the button arms (g_bg_pick). Only the Render preview does — the
+// photo-sampling consumer the button arms (the background pick mode). Only the Render preview does — the
 // Analyze main view has no photo-sampling gesture, so the shared group must not offer that
 // entry there: shared pick cancellation/locks do not make it a photo-sampling host.
 void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick);
@@ -949,7 +931,10 @@ void ApplyCameraOrbitDrag(GuiState& state, const ImVec2& delta_pt, int vp_w_px, 
 // exclusion, its own (masked) hover verdict, and the Esc and swallow latches at its frame
 // entry — so the body below is the branch the preview panel runs once those gates have passed.
 void ApplyAngularDistPickGesture(GuiState& state, PreviewParams& pp, const ImVec2& cursor_rel_pt, float dpi_scale_x,
-                                 float dpi_scale_y, int vp_w_px, int vp_h_px);
+                                 float dpi_scale_y, int vp_w_px, int vp_h_px, bool confirm_pick, bool cancel_pick);
+
+// Clear pending Render confirmation presentation at a document lifetime boundary.
+void ResetRenderDialogs();
 
 // Panel rendering
 void RenderTopBar(float window_width);
@@ -962,7 +947,7 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
 // RenderWorkspacePanels.
 void RenderAnalyzeWorkspace(GLFWwindow* window, float window_width, float window_height);
 // Pin a chrome panel to the main viewport (the definition in app_panels.cpp carries the why).
-void SetNextPanelGeometry(float x, float y, float w, float h);
+using components::SetNextPanelGeometry;
 void RenderStatusBar(float window_width, float window_height);
 void RenderUnsavedPopup(GLFWwindow* window);
 // task-cleanup-hardening AC4: Save-modified prompt. Rendered once per frame

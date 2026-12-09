@@ -94,7 +94,8 @@ namespace {
 // Not serialized, so no row can reach the panel.
 // 100 with retained preview-frame ownership and the epoch-keyed auto-commit gate moved into
 // the render session. Both are derived runtime values, never personal defaults.
-constexpr std::size_t kExpectedGovernedFieldCount = 100;
+// The single armed_mode session slot replaces both link and angular picker storage.
+constexpr std::size_t kExpectedGovernedFieldCount = 99;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;

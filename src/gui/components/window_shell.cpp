@@ -6,9 +6,87 @@
 
 #include "gui/components/controls.hpp"
 #include "gui/components/picture_input.hpp"
+#include "gui/components/text_navigation.hpp"
 #include "gui/theme.hpp"
 
 namespace lumice::gui::components {
+namespace {
+int g_escape_frame = -1;
+ImGuiContext* g_escape_context = nullptr;
+EscapeLayer g_escape_layer = EscapeLayer::kNone;
+ImGuiWindow* g_escape_modal = nullptr;
+ImGuiContext* g_popup_claim_context = nullptr;
+int g_popup_claim_frame = -1;
+}  // namespace
+
+EscapeInput ReadFrameEscape() {
+  auto& context = *ImGui::GetCurrentContext();
+  g_escape_context = &context;
+  g_escape_frame = ImGui::GetFrameCount();
+  g_escape_layer = EscapeLayer::kNone;
+  g_escape_modal = ImGui::GetTopMostPopupModal();
+  const auto text_id = context.InputTextState.ID;
+  const bool text = text_id && (context.ActiveId == text_id || context.ActiveIdPreviousFrame == text_id);
+  // A child combo/menu owns its cancellation, including the frame NewFrame already removed it.
+  const bool child_popup =
+      context.OpenPopupStack.Size > 0 && (!g_escape_modal || context.OpenPopupStack.back().Window != g_escape_modal);
+  return { ImGui::IsKeyPressed(ImGuiKey_Escape, false),
+           text || child_popup || TextHandoffPending() ||
+               (g_popup_claim_context == &context && g_popup_claim_frame == g_escape_frame - 1),
+           g_escape_modal != nullptr };
+}
+
+void SetFrameEscapeLayer(EscapeLayer layer) {
+  g_escape_layer = layer;
+}
+
+bool TextEscapeRequested() {
+  return g_escape_context == ImGui::GetCurrentContext() && g_escape_frame == ImGui::GetFrameCount() &&
+         g_escape_layer == EscapeLayer::kText;
+}
+
+
+void RememberPopupEscapeOwner() {
+  auto& context = *ImGui::GetCurrentContext();
+  const auto* modal = ImGui::GetTopMostPopupModal();
+  if (!context.OpenPopupStack.empty() && (!modal || context.OpenPopupStack.back().Window != modal)) {
+    g_popup_claim_context = &context;
+    g_popup_claim_frame = ImGui::GetFrameCount();
+  }
+}
+
+MenuPopup::MenuPopup(const char* id) {
+  SetNextComboPopupTopMost();
+  open_ = ImGui::BeginPopup(id);
+  RememberPopupEscapeOwner();
+}
+MenuPopup::~MenuPopup() {
+  if (open_) {
+    ImGui::EndPopup();
+  }
+}
+ChoicePopup::ChoicePopup(const char* label, const char* preview, ImGuiComboFlags flags) {
+  SetNextComboPopupTopMost();
+  open_ = ImGui::BeginCombo(label, preview, flags);
+  RememberPopupEscapeOwner();
+}
+ChoicePopup::~ChoicePopup() {
+  if (open_) {
+    ImGui::EndCombo();
+  }
+}
+void RequestMenu(const char* id) {
+  ImGui::OpenPopup(id);
+}
+void DismissMenu() {
+  ImGui::CloseCurrentPopup();
+}
+void BoundNextMenu(ImVec2 min_size, ImVec2 max_size) {
+  ImGui::SetNextWindowSizeConstraints(min_size, max_size);
+}
+void SetFloatingToolTopMost() {
+  SetNextComboPopupTopMost();
+}
 
 bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpec spec, FloatingWindowState& state,
                         const std::function<void()>& body) {
@@ -86,11 +164,21 @@ void ModalDialogQueue::Push(ModalDialog dialog) {
   pending_.push_back(std::move(dialog));
 }
 
+void ModalDialogQueue::UpdateMessage(uint64_t id, std::string message) {
+  for (auto& dialog : pending_) {
+    if (dialog.id == id) {
+      dialog.message = std::move(message);
+      return;
+    }
+  }
+}
+
 std::optional<ModalResult> DrawModalDialog(
     const char* id, ModalDialogQueue& queue,
     const std::function<std::optional<ModalOutcome>(const ModalDialog&)>& custom_body) {
   const auto* front = queue.Front();
-  const std::string name = front ? front->title + "###" + id + "/" + std::to_string(front->id) : "";
+  const std::string name =
+      front ? (*id ? front->title + "###" + id + "/" + std::to_string(front->id) : front->title) : "";
   const ImGuiID popup_id = front ? ImGui::GetID(name.c_str()) : 0;
   if (queue.active_popup_id_ && queue.active_popup_id_ != popup_id) {
     const auto& stack = ImGui::GetCurrentContext()->OpenPopupStack;
@@ -100,9 +188,6 @@ std::optional<ModalResult> DrawModalDialog(
         break;
       }
     }
-  }
-  if (queue.active_popup_id_ != popup_id) {
-    queue.escape_claimed_frame_ = -1;
   }
   queue.active_popup_id_ = popup_id;
   if (!front) {
@@ -126,7 +211,6 @@ std::optional<ModalResult> DrawModalDialog(
   bool open = true;
   std::optional<ModalOutcome> outcome;
   if (ImGui::BeginPopupModal(name.c_str(), &open, flags)) {
-    const bool editing = ImGui::GetActiveID() != 0;
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + UiPx(400));
     ImGui::TextUnformatted(dialog.message.c_str());
     ImGui::PopTextWrapPos();
@@ -139,18 +223,11 @@ std::optional<ModalResult> DrawModalDialog(
         outcome = *action == "accept" ? ModalOutcome::kAccepted : ModalOutcome::kCancelled;
       }
     }
-    // NewFrame may already have closed a child popup or cleared an editor's active ID for Esc.
-    // Preserve that prior-frame claim so the same key edge cannot cancel this modal as well.
-    const int frame = ImGui::GetFrameCount();
-    const bool claimed_before_frame = queue.escape_claimed_frame_ == frame - 1;
-    const bool claimed_now =
-        editing || ImGui::GetActiveID() != 0 || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    if (claimed_now) {
-      queue.escape_claimed_frame_ = frame;
-    }
-    if (!claimed_before_frame && !claimed_now && ImGui::GetTopMostPopupModal() == ImGui::GetCurrentWindow() &&
-        ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    RememberPopupEscapeOwner();
+    if (g_escape_context == ImGui::GetCurrentContext() && g_escape_frame == ImGui::GetFrameCount() &&
+        g_escape_layer == EscapeLayer::kModal && g_escape_modal == ImGui::GetCurrentWindow()) {
       outcome = ModalOutcome::kCancelled;
+      g_escape_layer = EscapeLayer::kNone;
     }
     if (!open) {
       outcome = ModalOutcome::kCancelled;

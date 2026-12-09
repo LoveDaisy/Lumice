@@ -196,7 +196,7 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     { "log_panel_open",             FieldTier::kView,       false },
 
     // ==== T-session: runtime/session-only, not persisted, not dirty =============================
-    { "pick_link_source",           FieldTier::kSession,    false },
+    { "armed_mode",           FieldTier::kSession,    false },
     { "active_entry",               FieldTier::kSession,    false },
     { "last_created_entry",         FieldTier::kSession,    false },
     { "created_entry_seq",          FieldTier::kSession,    false },
@@ -214,7 +214,6 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     { "workspace",                  FieldTier::kSession,    false },
     { "look_at",                    FieldTier::kSession,    false },
     // An Angular Distance pick in flight (armed + which family) — a gesture, not the document.
-    { "angular_dist_picker",        FieldTier::kSession,    false },
     { "current_file_path",          FieldTier::kSession,    false },
     { "save_texture",               FieldTier::kSession,    false },
 };

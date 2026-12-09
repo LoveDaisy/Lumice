@@ -8,10 +8,11 @@
 
 #include "IconsFontAwesome6.h"
 #include "gui/analyze_region_wheel.hpp"
+#include "gui/components/window_shell.hpp"
+#include "gui/copyable_text.hpp"
 #include "gui/destructive_style.hpp"
 #include "gui/field_editor_registry.hpp"
 #include "gui/input_text_reload.hpp"
-#include "gui/panels.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/theme.hpp"
 #include "gui/toolbar_layout.hpp"
@@ -324,6 +325,7 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
     if (spec.focus_input_now) {
       ImGui::SetKeyboardFocusHere();
     }
+    ImGui::SetNextItemWidth(spec.input_width > 0 ? UiPx(spec.input_width) : -FLT_MIN);
     edited = ImGui::InputFloat("###scalar_input", &shown, 0, 0, spec.format);
     if (has_label && spec.layout.label == LabelPlacement::kTrailing) {
       ImGui::SameLine();
@@ -448,6 +450,7 @@ std::optional<int> DrawChoiceField(const char* id, const FieldBinding& field, in
       }
       ImGui::PopID();
     }
+    RememberPopupEscapeOwner();
     ImGui::EndCombo();
   }
   ImGui::EndGroup();
@@ -464,6 +467,7 @@ std::optional<std::array<float, 3>> EditRgb(const char* label, std::array<float,
     channel = std::isfinite(channel) ? std::clamp(channel, 0.0f, 1.0f) : 0.0f;
   }
   const bool edited = ImGui::ColorEdit3(label, shown.data(), flags);
+  RememberPopupEscapeOwner();
   return edited && shown != value ? std::optional<std::array<float, 3>>(shown) : std::nullopt;
 }
 }  // namespace
@@ -488,6 +492,14 @@ std::optional<std::array<float, 3>> DrawColorField(const char* id, std::array<fl
   const auto edit = EditRgb("##color", value, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
   ImGui::PopID();
   return edit;
+}
+
+bool DrawColorSwatch(const char* label, float* rgb) {
+  if (auto edit = EditRgb(label, { rgb[0], rgb[1], rgb[2] }, ImGuiColorEditFlags_NoInputs)) {
+    std::copy(edit->begin(), edit->end(), rgb);
+    return true;
+  }
+  return false;
 }
 
 TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, ValidatedTextSpec spec) {
@@ -539,6 +551,14 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
   }
   ImGui::PopID();
   return edit;
+}
+
+void DrawCopyableTextTarget(const char* id, CanvasRect rect, const std::string& text) {
+  const auto saved = ImGui::GetCursorScreenPos();
+  ImGui::SetCursorScreenPos(rect.min);
+  ImGui::InvisibleButton(id, { rect.max.x - rect.min.x, rect.max.y - rect.min.y });
+  CopyMenuForLastItem(text.c_str());
+  ImGui::SetCursorScreenPos(saved);
 }
 
 CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes& routes, PressCapture& capture) {
@@ -717,6 +737,72 @@ void DrawToolbarSeparator(float window_width) {
   ImGui::SameLine(0, style.ItemSpacing.x + TopBarGroupGapRightExtraPx(spare));
 }
 
+RecordGrid::RecordGrid(const char* id, Rows<GridColumn> columns, ImGuiTableFlags flags, bool headers, ImVec2 size)
+    : open_(ImGui::BeginTable(id, static_cast<int>(columns.size), flags, size)) {
+  if (open_) {
+    for (const auto& column : columns) {
+      ImGui::TableSetupColumn(column.heading, column.policy, column.width);
+    }
+    if (headers) {
+      ImGui::TableHeadersRow();
+    }
+  }
+}
+RecordGrid::~RecordGrid() {
+  if (open_) {
+    ImGui::EndTable();
+  }
+}
+void RecordCursor::Row() const {
+  ImGui::TableNextRow();
+}
+void RecordCursor::Next() const {
+  ImGui::TableNextColumn();
+}
+void RecordCursor::Column(int index) const {
+  ImGui::TableSetColumnIndex(index);
+}
+int RecordCursor::ColumnIndex() const {
+  return ImGui::TableGetColumnIndex();
+}
+void RecordCursor::Tint(ImU32 color) const {
+  ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, color);
+}
+
+bool DrawAction(const char* caption, ImVec2 size, bool compact) {
+  return compact ? ImGui::SmallButton(caption) : ImGui::Button(caption, size);
+}
+
+bool DrawChoiceItem(const char* caption, bool selected, ImGuiSelectableFlags flags, ImVec2 size) {
+  const bool activated = ImGui::Selectable(caption, selected, flags, size);
+  if (selected) {
+    ImGui::SetItemDefaultFocus();
+  }
+  return activated;
+}
+
+bool DrawMenuAction(const char* caption, const char* shortcut, bool selected, bool enabled) {
+  return ImGui::MenuItem(caption, shortcut, selected, enabled);
+}
+
+bool DrawRadioChoice(const char* caption, bool selected) {
+  return ImGui::RadioButton(caption, selected);
+}
+
+bool DrawNamedChoice(const char* caption, int* value, const char* const* names, int count) {
+  SetNextComboPopupTopMost();
+  const bool changed = ImGui::Combo(caption, value, names, count);
+  RememberPopupEscapeOwner();
+  return changed;
+}
+
+bool DrawNamedChoice(const char* caption, int* value, const char* names) {
+  SetNextComboPopupTopMost();
+  const bool changed = ImGui::Combo(caption, value, names);
+  RememberPopupEscapeOwner();
+  return changed;
+}
+
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout) {
   ImGui::PushID(id);
   // Keep every wrapped row anchored at the group's actual placement, not the window's left edge.
@@ -756,8 +842,8 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     }
     ImGui::BeginDisabled(!command.available);
     const std::string label = caption + "###command";
-    if (ImGui::Button(label.c_str(), ImVec2(width, ImGui::GetFrameHeight())) &&
-        (!selected || command.role == Command::Role::kToggle)) {
+    if (DrawAction(label.c_str(), ImVec2(width, ImGui::GetFrameHeight())) &&
+        (!selected || command.role == Command::Role::kToggle || command.allow_reselect)) {
       edit = command.alternate_key && ImGui::GetIO().KeyAlt ? command.alternate_key : command.key;
     }
     ImGui::EndDisabled();
@@ -828,6 +914,7 @@ std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Comman
       ImGui::EndDisabled();
       ImGui::PopID();
     }
+    RememberPopupEscapeOwner();
     ImGui::EndCombo();
   }
   ImGui::PopID();
@@ -836,7 +923,11 @@ std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Comman
 
 bool DrawDisclosure(const char* id, const char* caption) {
   const std::string label = std::string(caption) + "###" + id;
-  return ImGui::CollapsingHeader(label.c_str());
+  return DrawDisclosure(label.c_str());
+}
+
+bool DrawDisclosure(const char* caption, ImGuiTreeNodeFlags flags) {
+  return ImGui::CollapsingHeader(caption, flags);
 }
 
 void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness) {
@@ -932,6 +1023,7 @@ void DrawPopupMenu(const char* id, const char* caption, const std::function<void
     if (enabled) {
       body();
     }
+    RememberPopupEscapeOwner();
     ImGui::EndPopup();
   }
 }
