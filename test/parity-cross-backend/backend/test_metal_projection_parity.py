@@ -37,6 +37,7 @@ import platform
 import pytest
 
 from test.e2e.capi_runner import BufferedSimResult, run_scene_capi_buffered
+from test.e2e._config_overrides import write_config_with_ray_num
 from test.e2e._parity_metrics import (
     _raw_corr_ds as _raw_corr_ds_impl,
     _DS_BH,
@@ -166,7 +167,7 @@ def test_metal_projection_parity(lens_type: str, _proj_configs):
 # --------------------------------------------------------------------------- #
 
 @pytest.mark.slow
-def test_metal_projection_no_fallback_detector():
+def test_metal_projection_no_fallback_detector(tmp_path):
     """A backend request the build cannot honour MUST read back as a different route.
 
     Since 315.3/315.4 relaxed IsCompatible to accept ALL lens types, lens type
@@ -191,7 +192,10 @@ def test_metal_projection_no_fallback_detector():
     """
     if os.environ.get("LUMICE_HAS_CUDA") == "1":
         pytest.skip("CUDA-capable build: a cuda request is honoured here, not refused")
-    cfg = get_project_root() / "test" / "e2e" / "configs" / "halo_22.json"
+    # Routing is decided before tracing; no image-quality statistic needs rays.
+    cfg = write_config_with_ray_num(
+        get_project_root() / "test" / "e2e" / "configs" / "halo_22.json", tmp_path, 1024
+    )
     r = _run(cfg, "cuda")
     assert r.routed_backend == "legacy", (
         "Expected the routing layer to refuse a CUDA request on a non-CUDA build and run "

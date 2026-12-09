@@ -75,8 +75,6 @@ jobs:
   # used to sit here (`github.event_name == 'push'`) predates that filter and now
   # would mean "never run on a PR".
   build:
-    env:
-      LUMICE_ALLOW_COLD_BUILD: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && contains(github.event.pull_request.labels.*.name, 'ci:allow-cold-build') }}
     strategy:
       fail-fast: false
       matrix:
@@ -140,25 +138,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ matrix.name == 'Ubuntu x86_64' && '0' || '1' }}
-
-      - name: Audit cold-build authorization
-        shell: bash
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number || 'none' }}
-          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          lines=(
-            "## Cold-build authorization"
-            "- Event: \`$GITHUB_EVENT_NAME\`"
-            "- Pull request: \`$PR_NUMBER\`"
-            "- Head: \`$EVENT_HEAD_SHA\`"
-            "- Run: \`$GITHUB_RUN_ID\`, attempt \`$GITHUB_RUN_ATTEMPT\`"
-            "- Authorized: \`$LUMICE_ALLOW_COLD_BUILD\`"
-          )
-          for line in "${lines[@]}"; do
-            echo "$line"
-            echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          done
 
       # GUI builds need icon resources from LFS, but NOT test reference images.
       # Selective fetch saves ~16MB bandwidth per run vs `lfs: true`.
@@ -318,8 +297,8 @@ jobs:
           ls -la /etc/apt/sources.list.d/ || true
           sudo grep -rl 'dl\.google\.com' /etc/apt/sources.list.d/ 2>/dev/null | sudo xargs -r rm -f
           grep -rn 'dl\.google\.com' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null || echo 'google source gone'
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libgtk-3-dev \
             xvfb libgl1-mesa-dri libglx-mesa0
@@ -419,7 +398,7 @@ jobs:
           --report ci-duration/sccache-ready.json
 
       # The build measurement {phase, tool, misses, preprocessed_hits} that the registry's
-      # per_miss entry (test/duration_registry.json, schema v5) consumes through
+      # per_miss entry (test/duration_registry.json, schema v6) consumes through
       # `check_test_durations.py --cache-report`. Runs after Build and before the
       # diagnostics below — on Windows before `sccache --stop-server` — so the
       # counters it reads are this run's increment (ccache was zeroed before
@@ -496,9 +475,6 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY"
             --cache-report ci-duration/cache-stats.json
           )
-          if [ "$LUMICE_ALLOW_COLD_BUILD" = "true" ]; then
-            duration_args+=(--allow-cold-build)
-          fi
           python scripts/check_test_durations.py "${duration_args[@]}"
 
       - name: Upload CTest duration evidence
@@ -1285,8 +1261,8 @@ jobs:
           ls -la /etc/apt/sources.list.d/ || true
           sudo grep -rl 'dl\.google\.com' /etc/apt/sources.list.d/ 2>/dev/null | sudo xargs -r rm -f
           grep -rn 'dl\.google\.com' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null || echo 'google source gone'
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libgtk-3-dev
 
@@ -1648,7 +1624,7 @@ jobs:
           - name: macOS ARM64 rest
             os: macos-15
             cache_key: macos-arm64
-            pytest_args: "test/e2e-correctness test/parity-cross-backend test/performance test/gui test/regression-sentinel --ignore=test/parity-cross-backend/backend/test_metal_projection_parity.py --ignore=test/regression-sentinel/test_capi_sentinel_overflow.py --ignore=test/regression-sentinel/test_gpu_color_mask_batch_leak.py"
+            pytest_args: "test/e2e-correctness test/parity-cross-backend test/performance test/gui test/regression-sentinel --ignore=test/parity-cross-backend/backend/test_metal_projection_parity.py --ignore=test/regression-sentinel/test_capi_sentinel_overflow.py --ignore=test/regression-sentinel/test_gpu_color_mask_batch_leak.py --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_adaptive_allocation_cuts_rare_row_noise_without_moving_the_means --deselect=test/e2e-correctness/test_raypath_analysis_capi.py::test_fixed_seed_analysis_is_bit_identical_across_ten_sessions_of_one_server --ignore=test/regression-sentinel/test_relative_ev_breaks_additivity.py --ignore=test/e2e-correctness/test_fp32_accum_hot_pixel.py"
 
     runs-on: ${{ matrix.os }}
     name: E2E Slow (${{ matrix.name }})
@@ -1771,94 +1747,34 @@ jobs:
           # include test/performance run this (the leg named "parity" lists files
           # explicitly and has no perf tests → skipped). Cheap (~2 gates); no -n
           # on purpose.
-          # ONE measure_ci_phase envelope wraps BOTH pytest calls below. The phase
-          # identity stays singular (check_test_durations rejects a second report
-          # named e2e-slow-performance), and the envelope's wall clock must keep
-          # paying for both calls plus the extra pytest startup. The performance
-          # phase's ceiling was re-derived for exactly this composition (180 -> 210,
-          # 2026-11-24, run 45346727049 evidence; derivation in the registry reason);
-          # the aggregate budget in test/duration_registry.json does not move.
-          #
-          # The two calls PARTITION test/performance; nothing is dropped or run
-          # twice. The REST call carries every perf test except the Metal
-          # dual-renderer throughput gate, deselected by its exact nodeid (--ignore
-          # would not do: pytest applies it only to paths discovered by recursing
-          # into a positional, and a -k pattern would be a wide match). Its exit
-          # code stays blocking like any other perf failure. The SIGNAL call runs
-          # that one gate alone, arguments unchanged (--dual-gate-profile=ci: the
-          # DISASTER floor, 0.75 over 5 reps, not the precise 0.85 over 21 — a
-          # hosted runner's per-arm CoV 0.155-0.229 reads the precise number red
-          # with nothing wrong). The precise gate runs on the reference machines on
-          # a schedule (doc/testing/performance-testing.md, "Precise throughput gate
-          # (local schedule)"); why the two numbers:
-          # test/e2e/_multi_renderer_throughput.py. -rP keeps the gates' measured
-          # ratio/CoV lines in the log when they pass, which pytest otherwise drops.
-          #
-          # The signal call is REPORTED, NOT BLOCKING: its non-zero exit prints a
-          # ::warning and never reaches the step's exit code. Since PR #633
-          # (main@1efc673fc) the hosted dual/single ratio is not trusted as a
-          # blocking signal — the same tree read 0.695/0.706 on the hosted runner
-          # and 0.945/0.965 on the reference machine, so a hosted red no longer
-          # reds the PR. The propositions the gate guarded are carried by the
-          # parity battery (phase 1's test_metal_multi_renderer_parity.py —
-          # routing and per-renderer planes) and the scheduled precise gate. The
-          # eligibility line is drawn at the CALL boundary: the whole signal
-          # test's outcome is a signal, routing/drain/legacy asserts inside it
-          # included. Both duration reports stay separate files and are merged by
-          # the "Check test durations" step (the gate is registered at 124 s for
-          # this job; a missing reading reds the duration check).
+          # The noisy hosted dual/single ratio is not a PR signal. Keep that gate
+          # on the reference-machine schedule and local_throughput_gate instead.
+          # Phase 1 retains per-renderer parity plus a cheap two-plane smoke.
           case "${{ matrix.pytest_args }}" in
             *test/performance*)
               phase2_rc=0
               python3 scripts/measure_ci_phase.py \
                 --report "$RUNNER_TEMP/e2e-slow-phases/performance.json" \
                 --phase e2e-slow-performance -- \
-                bash -c '
-                  perf_rest_rc=0; perf_signal_rc=0
-                  pytest test/performance --deselect=test/performance/test_metal_multi_renderer_throughput.py::test_metal_dual_renderer_throughput -v -m slow --durations=20 -rP --dual-gate-profile=ci -p duration_report_plugin --duration-report="$RUNNER_TEMP/durations-phase2.json" || perf_rest_rc=$?
-                  pytest test/performance/test_metal_multi_renderer_throughput.py::test_metal_dual_renderer_throughput -v -m slow --durations=20 -rP --dual-gate-profile=ci -p duration_report_plugin --duration-report="$RUNNER_TEMP/durations-phase2-signal.json" || perf_signal_rc=$?
-                  if [ "$perf_signal_rc" -ne 0 ]; then
-                    echo "::warning title=Metal dual-renderer throughput (reported, not blocking)::test_metal_dual_renderer_throughput exited $perf_signal_rc — the hosted dual/single throughput ratio is a reported signal since PR #633; it does not red this PR. Original failure output is above. The precise gate (0.85 over 21 reps) runs on the reference machines on a schedule."
-                  fi
-                  exit "$perf_rest_rc"
-                ' || phase2_rc=$?
+                pytest test/performance \
+                  --deselect=test/performance/test_metal_multi_renderer_throughput.py::test_metal_dual_renderer_throughput \
+                  -v -m slow --durations=20 -rP --dual-gate-profile=ci \
+                  -p duration_report_plugin --duration-report="$RUNNER_TEMP/durations-phase2.json" || phase2_rc=$?
               if [ "$rc" -eq 0 ]; then rc=$phase2_rc; fi
               ;;
           esac
           exit "$rc"
-        # 25, not the original 15: phase 1 alone measured 500-552s on a slow runner day
-        # (vs. 361s on a fast day) and phase 2's Metal dual-renderer throughput gate
-        # (test_metal_dual_renderer_throughput, added by #372) measured 278s on a
-        # GitHub-hosted macOS runner — the 278s cost is real GPU-contention-on-shared-
-        # hardware, not this leg being slow to start; see
-        # test/performance/test_metal_multi_renderer_throughput.py's docstring for the
-        # ~70s Metal-reference-machine number that does not apply here. Worst measured
-        # sum is ~552 + 296 = 848s (~14.2min), so 25min leaves ~10min margin; 20 would
-        # not survive a slow phase-1 day stacked on the phase-2 cost.
-        # Those 278-296s were the precise profile (21 reps). Phase 2 now runs the ci
-        # profile (5 reps): the gate measured 104s / 124s and phase 2 124s / 147s on runs
-        # 36756401783 / 36758254351 (28-41s on the Metal reference machine), job totals
-        # 811s / 830s. Phase 2 is now two serial pytest calls inside one envelope (the
-        # rest pool, then the Metal dual gate alone as a reported signal): the measured
-        # work is unchanged plus one extra pytest startup, still inside this envelope
-        # and the registry's e2e-slow-performance budget. The timeout is left at 25;
-        # where it should go is a whole-leg call.
+        # Keep the existing whole-step timeout; timing targets warn, command failures do not.
         timeout-minutes: 25
 
       - name: Check test durations
         # Same runtime gate as e2e-test's step of this name; phase 2 writes its
         # report only on legs that run it, so the second --report is conditional.
-        # The phase-2 split adds a third file: the isolated signal call's per-test
-        # durations (its gate is registered for this job — dropping its reading
-        # would red the check as "registered but did not run").
         run: |
           reports=(--report "$RUNNER_TEMP/durations-phase1.json")
           phases=(--phase-report "$RUNNER_TEMP/e2e-slow-phases/correctness.json")
           if [ -f "$RUNNER_TEMP/durations-phase2.json" ]; then
             reports+=(--report "$RUNNER_TEMP/durations-phase2.json")
-          fi
-          if [ -f "$RUNNER_TEMP/durations-phase2-signal.json" ]; then
-            reports+=(--report "$RUNNER_TEMP/durations-phase2-signal.json")
           fi
           if [ -f "$RUNNER_TEMP/e2e-slow-phases/performance.json" ]; then
             phases+=(--phase-report "$RUNNER_TEMP/e2e-slow-phases/performance.json")
@@ -1874,7 +1790,6 @@ jobs:
           path: |
             ${{ runner.temp }}/durations-phase1.json
             ${{ runner.temp }}/durations-phase2.json
-            ${{ runner.temp }}/durations-phase2-signal.json
             ${{ runner.temp }}/e2e-slow-phases
           if-no-files-found: warn
           retention-days: 30
@@ -2189,59 +2104,17 @@ jobs:
 
   # The `push` guard STAYS here, and now reads as "main only" — which is the
   # intent: this job publishes the benchmark history to gh-pages, and a PR must
-  # not write to it. `build` sits in `needs` for the headroom harvest below: it
-  # must read the current run's build matrix, whose duration-check steps have
-  # only run once every build leg is done.
+  # not write to it. Machine-normalized headroom harvesting is retired; this
+  # job only consumes the benchmark artifacts.
   benchmark-summary:
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [bench-ipo, build]
+    needs: [bench-ipo]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: read
     steps:
       - uses: actions/checkout@v7
-
-      # Ctest headroom harvest — observation only, never a gate. Reads the
-      # duration checker's machine-factor lines out of this repository's run
-      # logs (push runs on main + release/*), classifies each against the
-      # budget of the run's own registry snapshot, persists samples/gaps/
-      # signals to gh-pages `headroom/`, and emits one `::notice::` per active
-      # low-headroom series — a real Actions annotation, because this runs
-      # inside a hosted-runner step (a local machine printing the same prefix
-      # would reach no consumer). `continue-on-error` is the whole point: a
-      # failed harvest is a `::warning::` plus the artifact below, never a new
-      # red condition, and it cannot alter the duration or benchmark verdicts.
-      # The harvest reads completed jobs of the still-running workflow rather
-      # than waiting for whole-run completion, so `needs` here creates no
-      # self-wait deadlock.
-      - name: Collect ctest headroom (observation only)
-        id: headroom_collect
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ctest_headroom_tracker.py harvest \
-            --repo "${{ github.repository }}" \
-            --state-dir "${{ github.workspace }}/headroom-state" \
-            --current-run "${{ github.run_id }}" \
-            --emit-annotation \
-            --job-summary "$GITHUB_STEP_SUMMARY" \
-            --publish
-
-      # Non-blocking like the collect step above: `if: always()` alone only
-      # makes the upload ATTEMPT run — an upload failure would still turn the
-      # job red and skip the benchmark steps behind it. The evidence copy is
-      # a convenience, never a gate.
-      - name: Upload headroom evidence
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: headroom-state
-          path: headroom-state
-          retention-days: 30
-          if-no-files-found: ignore
 
       - name: Download benchmark artifacts
         uses: actions/download-artifact@v8

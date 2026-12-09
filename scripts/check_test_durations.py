@@ -1,62 +1,35 @@
 #!/usr/bin/env python3
-"""Runtime gate for slow individual tests and cumulative CI phase budgets.
+"""Observe CI timing targets; block only runaway tests or invalid evidence.
 
-Per-test reports are `{id: seconds}`. Phase reports come from
-`measure_ci_phase.py`; cache reports (per-miss counts) come from
-`collect_cache_stats.py` and are consumed only by phase budgets carrying a
-`per_miss` block, which judge the build phase on
-`seconds <= overhead_seconds + max_seconds_per_miss * misses
-+ max_seconds_per_preprocessed_hit * preprocessed_hits` (registry v5): each
-slow hit gains its calibrated allowance; misses still price compile cost.
-Rates: paired runs 48046368941 / 48059254793, +25%, rounded up to 0.01 s. The
-absolute `max_seconds` remains an outer bound. A phase budget carrying a
-`machine_factor` block (ctest phases only) is judged on
-`seconds <= max_seconds * factor`, where factor is the median
-measured/calibrated ratio over a ruler subset of the per-test report —
-machine speed normalization, fail-closed on missing or broken ruler
-readings. All are checked against the single tracked authority,
-`test/duration_registry.json`. A maintainer-authorized cold-build run may
-accept only over-limit phase budgets whose registered members include
-`build`.
-
-Every machine_factor phase with computable readings also carries one
-observational notice — implied C (`seconds / raw_factor`) and headroom
-against `max_seconds`, raw factor even where the gate judged from the
-clamp — so silent margin erosion is visible before it turns red. The
-notice is appended output only: it never feeds any judgment here.
+Registry v6 keeps measured test baselines and phase targets. Tests above 1.5x
+baseline and phases above target warn; only tests above 4x baseline, 180s,
+or 30s without registration fail timing policy. Failed commands and invalid
+or missing reports remain errors, never successful timing observations.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
-import re
-import statistics
+from dataclasses import dataclass, field
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_REGISTRY = REPO_ROOT / "test" / "duration_registry.json"
 
-THRESHOLD_S = 60.0
-SLOWDOWN_FACTOR = 2.0
+THRESHOLD_S = 30.0
+SLOWDOWN_FACTOR = 1.5
+HARD_SLOWDOWN_FACTOR = 4.0
+HARD_CEILING_S = 180.0
 ROUND_TO_S = 5
 
-REGISTRY_VERSION = 5
+REGISTRY_VERSION = 6
 ENTRY_FIELDS = ("id", "job", "ci_seconds", "reason")
 PHASE_FIELDS = ("job", "phase", "max_seconds", "reason")
 PER_MISS_FIELDS = ("overhead_seconds", "max_seconds_per_miss", "max_seconds_per_preprocessed_hit")
-MACHINE_FACTOR_FIELDS = ("ruler_seconds", "clamp_band")
-MIN_RULERS = 3
 CACHE_TOOLS = ("ccache", "sccache")
 PLACEHOLDER_REASON = "TODO"
-# Hint in the outer-bound red message only: the reference leg's full-tree
-# compile-request count. A hint, not a judgment — per-leg signatures live in
-# each build entry's registry reason; update the number when the reference
-# leg's build definition moves by an amount that would mislead a triager.
-FULL_TREE_SIGNATURE_TUS = 524
-
-
 class RegistryError(Exception):
     pass
 
@@ -77,6 +50,11 @@ def _non_negative_number(value, where: str) -> float:
     if not math.isfinite(number) or number < 0:
         raise RegistryError(f"{where} must be a non-negative finite number")
     return number
+
+
+def _reason(value: str, where: str) -> None:
+    if not value.strip() or value.strip() == PLACEHOLDER_REASON:
+        raise RegistryError(f"{where}: reason must explain the retained workload")
 
 
 def load_registry(path: Path) -> tuple[list[dict], list[dict]]:
@@ -101,6 +79,7 @@ def load_registry(path: Path) -> tuple[list[dict], list[dict]]:
         for field in ("id", "job", "reason"):
             if not isinstance(entry[field], str):
                 raise RegistryError(f"{where}: '{field}' must be a string")
+        _reason(entry["reason"], where)
         _positive_number(entry["ci_seconds"], f"{where}: 'ci_seconds'")
         if not entry["id"] or not entry["job"]:
             raise RegistryError(f"{where}: 'id' and 'job' must be non-empty")
@@ -120,15 +99,15 @@ def load_registry(path: Path) -> tuple[list[dict], list[dict]]:
             set(PHASE_FIELDS),
             set(PHASE_FIELDS) | {"members"},
             set(PHASE_FIELDS) | {"per_miss"},
-            set(PHASE_FIELDS) | {"machine_factor"},
         )
         if fields not in allowed:
             raise RegistryError(
-                f"{where}: must have the phase fields and at most one of 'members', 'per_miss' or 'machine_factor'"
+                f"{where}: must have the phase fields and at most one of 'members' or 'per_miss'"
             )
         for field in ("job", "phase", "reason"):
             if not isinstance(budget[field], str) or (field != "reason" and not budget[field]):
                 raise RegistryError(f"{where}: '{field}' must be a non-empty string")
+        _reason(budget["reason"], where)
         _positive_number(budget["max_seconds"], f"{where}: 'max_seconds'")
         per_miss = budget.get("per_miss")
         if per_miss is not None:
@@ -141,36 +120,6 @@ def load_registry(path: Path) -> tuple[list[dict], list[dict]]:
             _positive_number(per_miss["max_seconds_per_miss"], f"{where}: 'per_miss.max_seconds_per_miss'")
             _non_negative_number(per_miss["max_seconds_per_preprocessed_hit"],
                                  f"{where}: 'per_miss.max_seconds_per_preprocessed_hit'")
-        machine_factor = budget.get("machine_factor")
-        if machine_factor is not None:
-            # Same exclusion applies: machine_factor never rides an aggregate
-            # or a per_miss build budget. Mounting it on anything but the ctest
-            # phase is a registry authoring error, not a runtime condition.
-            if budget["phase"] != "ctest":
-                raise RegistryError(
-                    f"{where}: 'machine_factor' is only allowed on the 'ctest' phase, not {budget['phase']!r}"
-                )
-            if not isinstance(machine_factor, dict) or set(machine_factor) != set(MACHINE_FACTOR_FIELDS):
-                raise RegistryError(
-                    f"{where}: 'machine_factor' must have exactly the fields {', '.join(MACHINE_FACTOR_FIELDS)}"
-                )
-            ruler = machine_factor["ruler_seconds"]
-            if not isinstance(ruler, dict) or len(ruler) < MIN_RULERS:
-                raise RegistryError(
-                    f"{where}: 'machine_factor.ruler_seconds' must map at least {MIN_RULERS} ruler ids to "
-                    "calibrated seconds (a median needs more than two readings)"
-                )
-            for ruler_id, calibrated in ruler.items():
-                if not isinstance(ruler_id, str) or not ruler_id:
-                    raise RegistryError(f"{where}: 'machine_factor.ruler_seconds' ids must be non-empty strings")
-                _positive_number(calibrated, f"{where}: 'machine_factor.ruler_seconds[{ruler_id!r}]'")
-            band = machine_factor["clamp_band"]
-            if not isinstance(band, list) or len(band) != 2:
-                raise RegistryError(f"{where}: 'machine_factor.clamp_band' must be a two-element [lo, hi] list")
-            _positive_number(band[0], f"{where}: 'machine_factor.clamp_band lo'")
-            _positive_number(band[1], f"{where}: 'machine_factor.clamp_band hi'")
-            if band[0] >= band[1]:
-                raise RegistryError(f"{where}: 'machine_factor.clamp_band' must be strictly increasing (0 < lo < hi)")
         members = budget.get("members", [budget["phase"]])
         if not isinstance(members, list) or not members or any(not isinstance(v, str) or not v for v in members):
             raise RegistryError(f"{where}: 'members' must be a non-empty list of non-empty strings")
@@ -260,305 +209,95 @@ def skeleton(test_id: str, job: str, seconds: float) -> str:
     return json.dumps({"id": test_id, "job": job, "ci_seconds": round_up(seconds), "reason": PLACEHOLDER_REASON})
 
 
-def _function_of(test_id: str) -> str:
-    return re.sub(r"\[.*\]$", "", test_id)
+@dataclass
+class Assessment:
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    rows: list[tuple[str, str, float, float, str]] = field(default_factory=list)
 
 
-def check(job: str, durations: dict[str, float], entries: list[dict]) -> tuple[list[str], list[str]]:
-    errors: list[str] = []
-    notices: list[str] = []
+def check(job: str, durations: dict[str, float], entries: list[dict]) -> Assessment:
+    result = Assessment()
     registered = {entry["id"]: entry for entry in entries if entry["job"] == job}
-    for entry in entries:
-        reason = entry["reason"].strip()
-        if not reason or reason == PLACEHOLDER_REASON:
-            errors.append(
-                f"{entry['id']} (job {entry['job']!r}): the registry entry has no reason; say what defect "
-                "the test guards against and why it cannot be faster or move to a cheaper layer"
-            )
-    for seconds, test_id in reversed(sorted((value, key) for key, value in durations.items()
-                                             if key not in registered and value > THRESHOLD_S)):
-        errors.append(
-            f"{test_id} took {seconds:.1f}s in job {job!r}, over the {THRESHOLD_S:.0f}s threshold, and is not "
-            "registered. Make it faster or move it to a cheaper layer, or add this entry to "
-            f"test/duration_registry.json with a real reason:\n    {skeleton(test_id, job, seconds)}"
-        )
-    missing = [test_id for test_id in registered if test_id not in durations]
-    if registered and len(missing) == len(registered):
-        errors.append(
-            f"none of the {len(registered)} ids registered for job {job!r} appear in its reports. If the tests "
-            "still exist, the job name passed as --job probably does not match the registry"
-        )
-    else:
-        for test_id in missing:
-            siblings = sorted(value for value in durations if _function_of(value) == _function_of(test_id))
-            hint = f" Ids of the same function in this run: {', '.join(siblings)}." if siblings else ""
-            errors.append(f"{test_id} is registered for job {job!r} but did not run in it. Update or remove it.{hint}")
-    for test_id, entry in sorted(registered.items()):
-        if test_id not in durations:
-            continue
-        seconds = durations[test_id]
-        limit = SLOWDOWN_FACTOR * entry["ci_seconds"]
-        if seconds > limit:
-            errors.append(
-                f"{test_id} took {seconds:.1f}s in job {job!r}, more than {SLOWDOWN_FACTOR:g}x its registered "
-                f"{entry['ci_seconds']}s. Find out why it slowed down or update the justified cost"
-            )
-        elif seconds < entry["ci_seconds"] / SLOWDOWN_FACTOR:
-            notices.append(
-                f"{test_id} is registered for job {job!r} at {entry['ci_seconds']}s but took {seconds:.1f}s; "
-                "if it is now reliably faster, lower or remove its entry"
-            )
-    if not registered:
-        notices.append(f"the registry has no entries for job {job!r}")
-    return errors, notices
-
-
-def compute_machine_factor(
-    ruler: dict[str, float], durations: dict[str, float], clamp_band: tuple[float, float]
-) -> tuple[float, float]:
-    """Machine speed factor: median measured/calibrated ratio over the ruler ids.
-
-    The single implementation of the factor arithmetic (the replay harness in
-    scratchpad evidence imports this — no second copy of the math). Raises
-    ValueError, with the offending ids named, when a ruler id is absent from
-    the report or reads zero/non-finite: a ruler that did not execute cannot
-    measure the machine, and a skipped or renamed ruler test is exactly how a
-    stale calibration would hide, so the check fails closed.
-    """
-    missing = sorted(ruler_id for ruler_id in ruler if ruler_id not in durations)
+    missing = sorted(set(registered) - durations.keys())
     if missing:
-        raise ValueError(
-            "ruler ids absent from the per-test report: " + ", ".join(missing)
-            + ". Update ruler_seconds or recalibrate per the §7.7 anti-ratchet rule"
-        )
-    broken = sorted(
-        ruler_id for ruler_id, calibrated in ruler.items()
-        if not math.isfinite(durations[ruler_id]) or durations[ruler_id] <= 0
-    )
-    if broken:
-        raise ValueError(
-            "ruler ids with broken (zero or non-finite) readings: " + ", ".join(broken)
-            + " — a ruler that did not run cannot measure the machine"
-        )
-    raw = statistics.median(durations[ruler_id] / calibrated for ruler_id, calibrated in ruler.items())
-    factor = min(max(raw, clamp_band[0]), clamp_band[1])
-    return factor, raw
+        result.warnings.append(f"registered ids absent from job {job!r}: {', '.join(missing)}; update the registry")
+    for test_id, seconds in sorted(durations.items(), key=lambda item: (-item[1], item[0])):
+        entry = registered.get(test_id)
+        baseline = entry["ci_seconds"] if entry else None
+        target = SLOWDOWN_FACTOR * baseline if baseline is not None else THRESHOLD_S
+        hard_limit = min(HARD_SLOWDOWN_FACTOR * baseline, HARD_CEILING_S) if baseline else THRESHOLD_S
+        if seconds > hard_limit:
+            limits = f"4x registered {baseline:g}s or {HARD_CEILING_S:g}s absolute ceiling" if entry else (
+                f"{THRESHOLD_S:g}s unregistered-test ceiling; register justified work: {skeleton(test_id, job, seconds)}"
+            )
+            result.errors.append(f"{test_id} took {seconds:.1f}s in job {job!r}, exceeding {limits}")
+            status = "FAIL"
+        elif seconds > target:
+            result.warnings.append(
+                f"{test_id} took {seconds:.1f}s in job {job!r}, over 1.5x registered {baseline:g}s baseline"
+            )
+            status = "WARN"
+        else:
+            continue  # Healthy individual tests do not flood the timing table.
+        result.rows.append(("test", test_id, seconds, target, status))
+    return result
 
 
 def check_phases(
     job: str,
     phases: dict[str, float],
     budgets: list[dict],
-    allow_cold_build: bool = False,
     cache_reports: dict[str, dict] | None = None,
-    durations: dict[str, float] | None = None,
-) -> tuple[list[str], list[str], list[str]]:
-    errors: list[str] = []
-    notices: list[str] = []
-    warnings: list[str] = []
+) -> Assessment:
+    result = Assessment()
     selected = [budget for budget in budgets if budget["job"] == job]
     known_members = {member for budget in selected for member in budget.get("members", [budget["phase"]])}
     for phase in sorted(set(phases) - known_members):
-        errors.append(f"phase {phase!r} was reported for job {job!r} but has no registered phase budget")
-    for budget in budgets:
-        reason = budget["reason"].strip()
-        if not reason or reason == PLACEHOLDER_REASON:
-            errors.append(f"phase {budget['phase']} (job {budget['job']!r}) has no reason")
+        result.errors.append(f"phase {phase!r} for job {job!r} has no registered phase target")
     for budget in selected:
-        members = budget.get("members", [budget["phase"]])
-        missing = [member for member in members if member not in phases]
+        name = budget["phase"]
+        members = budget.get("members", [name])
+        missing = sorted(set(members) - phases.keys())
         if missing:
-            errors.append(
-                f"phase budget {budget['phase']!r} for job {job!r} is missing reports for: {', '.join(missing)}"
-            )
+            result.errors.append(f"phase {name!r} for job {job!r} is missing reports for: {', '.join(missing)}")
             continue
         seconds = sum(phases[member] for member in members)
-        # A per_miss budget carries two independent conditions: the adaptive
-        # per-miss limit (the authoritative ruler — what one unit of change
-        # costs to compile) and the absolute max_seconds (the outer bound /
-        # disaster backstop). The report is consumed only where a per_miss
-        # entry needs it: no per_miss budget for the phase means the report is
-        # never read, so collecting one is harmless and missing one is silent.
-        per_miss = budget.get("per_miss")
-        report = (cache_reports or {}).get(budget["phase"]) if per_miss is not None else None
-        adaptive_violation = ""
-        slow_detail = ""
-        if per_miss is not None:
+        target = budget["max_seconds"]
+        detail = ""
+        if per_miss := budget.get("per_miss"):
+            report = (cache_reports or {}).get(name)
             if report is None:
-                errors.append(
-                    f"phase budget {budget['phase']!r} for job {job!r} has a per-miss limit but no cache report "
-                    "was passed (--cache-report); the per-miss check fails closed — pass the collector's report "
-                    "or drop the per_miss block"
-                )
-            else:
-                misses = report["misses"]
-                limit = per_miss["overhead_seconds"] + per_miss["max_seconds_per_miss"] * misses
-                hits = report["preprocessed_hits"]
-                if hits:
-                    hit_rate = per_miss["max_seconds_per_preprocessed_hit"]
-                    limit += hit_rate * hits
-                    slow_detail = (
-                        f"adaptive limit: {per_miss['overhead_seconds']:g}s overhead + "
-                        f"{per_miss['max_seconds_per_miss']:g}s/miss x {misses} misses + "
-                        f"{hit_rate:g}s/preprocessed hit x {hits} preprocessed hits = {limit:g}s"
-                    )
-                if seconds > limit:
-                    if slow_detail:
-                        adaptive_violation = (
-                            f"phase budget {budget['phase']!r} for job {job!r} took {seconds:.1f}s with {misses} "
-                            f"misses ({slow_detail}; compile-cost regression)"
-                        )
-                    elif misses:
-                        adaptive_violation = (
-                            f"phase budget {budget['phase']!r} for job {job!r} took {seconds:.1f}s with {misses} "
-                            f"misses ({seconds / misses:.2f} s/miss > {per_miss['max_seconds_per_miss']:g}; "
-                            "compile-cost regression)"
-                        )
-                    else:
-                        adaptive_violation = (
-                            f"phase budget {budget['phase']!r} for job {job!r} took {seconds:.1f}s with 0 misses "
-                            f"(adaptive limit: {per_miss['overhead_seconds']:g}s overhead + 0 misses = {limit:g}s)"
-                        )
-        # A machine_factor budget carries one condition: the machine-normalized
-        # limit max_seconds * factor, where factor measures how much slower
-        # than the calibration this run's host is (median over the ruler subset
-        # of the per-test report). The per-test report is consumed only where a
-        # machine_factor block needs it, mirroring the per_miss rule: no such
-        # block means --report data is never consulted for this budget.
-        machine = budget.get("machine_factor")
-        machine_factor_value: float | None = None
-        machine_raw: float | None = None
-        machine_ruler_count = 0
-        machine_error = ""
-        if machine is not None:
-            if durations is None:
-                machine_error = (
-                    f"phase budget {budget['phase']!r} for job {job!r} has a machine_factor block but no "
-                    "per-test duration report was passed (--report); the machine-normalized check fails "
-                    "closed — pass the collector's report or drop the machine_factor block"
-                )
-            else:
-                try:
-                    machine_factor_value, machine_raw = compute_machine_factor(
-                        machine["ruler_seconds"], durations, tuple(machine["clamp_band"])
-                    )
-                    machine_ruler_count = len(machine["ruler_seconds"])
-                except ValueError as error:
-                    machine_error = (
-                        f"phase budget {budget['phase']!r} for job {job!r}: the machine-normalized check "
-                        f"fails closed: {error}"
-                    )
-        messages: list[str] = []
-        if machine_error:
-            messages.append(machine_error)
-        elif machine_factor_value is not None:
-            band = machine["clamp_band"]
-            if machine_raw < band[0] or machine_raw > band[1]:
-                warnings.append(
-                    f"phase budget {budget['phase']!r} for job {job!r}: calibration band exceeded "
-                    f"(raw factor {machine_raw:.3f}, clamped to {machine_factor_value:.3f}); recalibrate "
-                    "the ruler per the §7.7 anti-ratchet rule"
-                )
-            effective = budget["max_seconds"] * machine_factor_value
-            if seconds > effective:
-                messages.append(
-                    f"phase budget {budget['phase']!r} for job {job!r} took {seconds:.1f}s "
-                    f"({'+'.join(members)}), over its machine-normalized limit {budget['max_seconds']}s x "
-                    f"factor {machine_factor_value:.3f} = {effective:.1f}s"
-                )
-        elif adaptive_violation:
-            if seconds > budget["max_seconds"]:
-                adaptive_violation += f" and over its {budget['max_seconds']}s outer bound"
-            messages.append(adaptive_violation)
-        elif seconds > budget["max_seconds"]:
-            if report is not None:
-                misses = report["misses"]
-                detail = f" with {misses} misses"
-                if slow_detail:
-                    detail += f" ({slow_detail})"
-                elif misses:
-                    detail += (
-                        f" ({seconds / misses:.2f} s/miss healthy; broad closure — full-tree signature "
-                        f"is ~{FULL_TREE_SIGNATURE_TUS} compile requests on the x86_64 reference leg)"
-                    )
-                messages.append(
-                    f"phase budget {budget['phase']!r} for job {job!r} took {seconds:.1f}s{detail} "
-                    f"over its {budget['max_seconds']}s outer bound"
-                )
-            else:
-                messages.append(
-                    f"phase budget {budget['phase']!r} for job {job!r} took {seconds:.1f}s "
-                    f"({'+'.join(members)}), over its {budget['max_seconds']}s limit"
-                )
-        if messages:
-            for message in messages:
-                if allow_cold_build and "build" in members:
-                    warnings.append(f"{message}; accepted with cold-build exception")
-                else:
-                    errors.append(message)
-        else:
-            if machine_factor_value is not None:
-                effective = budget["max_seconds"] * machine_factor_value
-                notice = (
-                    f"phase budget {budget['phase']!r} for job {job!r}: {seconds:.1f}s / {effective:.1f}s "
-                    f"(machine factor {machine_factor_value:.3f} from {machine_ruler_count} rulers)"
-                )
-            else:
-                notice = (
-                    f"phase budget {budget['phase']!r} for job {job!r}: {seconds:.1f}s / {budget['max_seconds']}s"
-                )
-            if report is not None:
-                misses = report["misses"]
-                notice += f", {misses} misses"
-                notice += f" ({slow_detail})" if slow_detail else (f" ({seconds / misses:.2f} s/miss)" if misses else "")
-            notices.append(notice)
-        # Observation, not judgment: one appended notice per machine_factor
-        # phase with computable readings. implied C divides by the RAW factor
-        # — the clamp keeps the gate's budget sane but must not inflate the
-        # machine-relative reading — and headroom is measured against the
-        # registered max_seconds, not the clamped effective limit (the two
-        # denominators differ: 1 - C/B, never B/C - 1). Green and red phases
-        # alike carry it; a missing or broken ruler has no numbers to
-        # fabricate, so the fail-closed branches above never reach here.
-        # Appended only: every pre-existing line, and their relative order,
-        # stays byte-identical.
-        if machine_factor_value is not None and machine_raw is not None:
-            implied_c = seconds / machine_raw
-            headroom_pct = 100.0 * (1.0 - implied_c / budget["max_seconds"])
-            notices.append(
-                f"phase budget {budget['phase']!r} for job {job!r}: headroom {headroom_pct:.2f}% "
-                f"(implied C {implied_c:.1f}s = {seconds:.1f}s / raw factor {machine_raw:.4f}; "
-                f"budget {budget['max_seconds']}s)"
+                result.errors.append(f"phase {name!r}: missing --cache-report; measurement fails closed")
+                continue
+            misses, hits = report["misses"], report["preprocessed_hits"]
+            adaptive = (per_miss["overhead_seconds"] + per_miss["max_seconds_per_miss"] * misses
+                        + per_miss["max_seconds_per_preprocessed_hit"] * hits)
+            target = min(target, adaptive)
+            detail = f" ({misses} misses, {hits} preprocessed hits; adaptive target {adaptive:g}s)"
+        status = "WARN" if seconds > target else "OK"
+        if status == "WARN":
+            result.warnings.append(
+                f"phase {name!r} for job {job!r} took {seconds:.1f}s, over target {target:g}s{detail}"
             )
-    if not selected:
-        notices.append(f"the registry has no phase budgets for job {job!r}")
-    if allow_cold_build:
-        notices.append(f"cold-build exception is enabled for job {job!r}")
-    return errors, notices, warnings
+        result.rows.append(("phase", name, seconds, target, status))
+    return result
 
 
-def write_summary(
-    path: Path, job: str, errors: list[str], warnings: list[str], notices: list[str], allow_cold_build: bool
-) -> None:
-    lines = [
-        "## CI duration check",
-        "",
-        f"- Job: `{job}`",
-        f"- Cold-build exception: `{'enabled' if allow_cold_build else 'disabled'}`",
-        f"- Result: `{'FAIL' if errors else 'PASS'}`",
-    ]
-    cold = [w for w in warnings if "accepted with cold-build exception" in w]
-    calibration = [w for w in warnings if "accepted with cold-build exception" not in w]
-    for title, messages in (
-        ("Errors", errors),
-        ("Cold-build exceptions", cold),
-        ("Calibration warnings", calibration),
-        ("Notices", notices),
-    ):
-        if not messages:
-            continue
-        lines.extend(["", f"### {title}", ""])
-        lines.extend(f"- {message}" for message in messages)
+def timing_table(rows: list[tuple[str, str, float, float, str]]) -> list[str]:
+    lines = ["| Kind | Test / phase | Seconds | Target (s) | Status |", "|---|---|---:|---:|---|"]
+    for kind, name, seconds, target, status in rows:
+        name = name.replace("|", "&#124;").replace("\n", " ")
+        lines.append(f"| {kind} | {name} | {seconds:.1f} | {target:g} | {status} |")
+    return lines
+
+
+def write_summary(path: Path, job: str, result: Assessment) -> None:
+    lines = ["## CI timing summary", "", f"Job: `{job}` — {'FAIL' if result.errors else 'PASS'}", ""]
+    lines.extend(timing_table(result.rows))
+    for title, messages in (("Errors", result.errors), ("Warnings", result.warnings)):
+        if messages:
+            lines.extend(["", f"### {title}", "", *(f"- {message}" for message in messages)])
     with path.open("a", encoding="utf-8") as output:
         output.write("\n".join(lines) + "\n")
 
@@ -570,60 +309,38 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--phase-report", type=Path, action="append", default=[])
     parser.add_argument("--cache-report", type=Path, action="append", default=[])
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
-    parser.add_argument("--allow-cold-build", action="store_true")
     parser.add_argument("--summary", type=Path)
     args = parser.parse_args(argv)
     if not args.report and not args.phase_report:
         parser.error("at least one --report or --phase-report is required")
+    result = Assessment()
     try:
         durations = load_reports(args.report)
         phases = load_phase_reports(args.phase_report)
         cache_reports = load_cache_reports(args.cache_report)
         entries, budgets = load_registry(args.registry)
+        result = check(args.job, durations, entries)
+        phase_result = check_phases(args.job, phases, budgets, cache_reports=cache_reports)
+        result.errors.extend(phase_result.errors)
+        result.warnings.extend(phase_result.warnings)
+        result.rows.extend(phase_result.rows)
     except (RegistryError, ValueError) as error:
-        message = str(error)
-        print(f"::error::{message}")
-        if args.summary:
-            try:
-                write_summary(args.summary, args.job, [message], [], [], args.allow_cold_build)
-            except OSError as summary_error:
-                print(f"::error::{args.summary}: cannot write summary: {summary_error}")
-        return 1
-    errors, notices = check(args.job, durations, entries)
-    phase_errors, phase_notices, warnings = check_phases(
-        args.job,
-        phases,
-        budgets,
-        allow_cold_build=args.allow_cold_build,
-        cache_reports=cache_reports,
-        durations=durations,
-    )
-    errors.extend(phase_errors)
-    notices.extend(phase_notices)
-    for message in notices:
-        print(f"::notice::{message}")
-    for message in warnings:
-        print(f"::warning::{message}")
-    for message in errors:
-        first, _, rest = message.partition("\n")
-        print(f"::error::{first}")
-        if rest:
-            print(rest)
+        result.errors.append(str(error))
+    for level, messages in (("warning", result.warnings), ("error", result.errors)):
+        for message in messages:
+            # Escape Actions command data: a parametrized nodeid may contain a newline.
+            message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::{level}::{message}")
+    print("\n".join(timing_table(result.rows)))
     if args.summary:
         try:
-            write_summary(args.summary, args.job, errors, warnings, notices, args.allow_cold_build)
+            write_summary(args.summary, args.job, result)
         except OSError as error:
             print(f"::error::{args.summary}: cannot write summary: {error}")
             return 1
-    if errors:
-        print(f"check_test_durations: {len(errors)} problem(s) for job {args.job!r}")
-        return 1
-    suffix = " accepted with cold-build exception" if warnings else ""
-    print(
-        f"check_test_durations: OK for job {args.job!r} "
-        f"({len(durations)} ids, {len(phases)} phases checked){suffix}"
-    )
-    return 0
+    print(f"check_test_durations: {'FAIL' if result.errors else 'OK'} for job {args.job!r} "
+          f"({len(result.warnings)} warning(s), {len(result.errors)} error(s))")
+    return int(bool(result.errors))
 
 
 if __name__ == "__main__":

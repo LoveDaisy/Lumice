@@ -100,35 +100,22 @@ testing-architecture.md §4.12.
 
 ## Test-duration registry (runtime gate)
 
-`test/duration_registry.json` v4 gates two kinds of quantity. `entries` keeps
-the per-test rule: over 60 s in a wired job ⇒ registered `id` / `job` /
-`ci_seconds` + a real reason; over 2× the registered time, a stale id, malformed
-data or a `TODO` is red. `phase_budgets` limits measured wall-clock phases and
-serial aggregates: missing/unknown/duplicate phase reports and over-limit sums
-are red. A single-phase budget may carry a `per_miss` block — the build phase
-judges `seconds ≤ overhead_seconds + max_seconds_per_miss × misses` as the
-authoritative ruler (the miss count is the one factor the change controls),
-with the absolute `max_seconds` kept as the disaster backstop; aggregates never
-carry `per_miss` — or a `machine_factor` block (ctest budgets only): the ctest
-phase judges `seconds ≤ max_seconds × factor`, factor = median measured/
-calibrated ratio over a 7-id ruler subset of the per-test report (host-speed
-normalization; missing/broken ruler readings fail closed, out-of-band factors
-clamp loudly). The input does not exist at pre-commit time, so this gate is
-not part of `check_policies.py`, and there is no per-test/env/inline exemption.
-A new test job is not covered until it wires reports, checker and artifacts —
-nothing audits that automatically. Registry rules, the 60 s / 2× calibration
-and the per-miss constants: testing-architecture.md §7.7. The sole exception —
-the maintainer-authorized, one-run cold-build protocol for phase budgets
-containing `build` — never excuses test runtime or correctness, and a PR
-whole-run/job rerun cannot consume it again; its single authority is
-testing-architecture.md §7.8.
+`test/duration_registry.json` v6 holds per-job test baselines and phase targets.
+A registered test above 1.5× baseline or a phase above target emits `::warning`
+and a concise timing table, exit 0. Timing blocks only when a test exceeds 4×
+baseline or 180 s, or an unregistered test/fixture exceeds 30 s. Missing registered
+ids warn; malformed/missing phase/cache evidence, invalid registry data and
+nonzero measured-command exits remain errors. Build per-miss/slow-hit pricing is
+a soft target. Machine normalization and the seven-ruler table, headroom harvest,
+60-day anti-ratchet clauses and cold-build authorization are retired. There is no
+per-test/env/inline bypass. Full policy: testing-architecture.md §7.7–7.8.
 
 `unit_correctness_test` and `raypath_composition_test` keep their CTest names and
 `gtest-duration` labels while both CTest and the direct inner path use the same
 native-sharding entry (`scripts/gtest_parallel.py`). CTest marks both `RUN_SERIAL`;
 the XML it publishes retains the binary's original filename, and
 `collect_ctest_durations.py` resolves that name from the registered command so
-existing duration ids and the seven-ruler subset do not change. A one-process
+existing duration ids do not change. A one-process
 fallback still accounts for its real cases before publishing XML. Execution and
 failure/isolation details are in `doc/testing/testing-architecture.md` §7.10.
 

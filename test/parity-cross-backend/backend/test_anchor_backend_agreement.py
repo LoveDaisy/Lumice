@@ -178,7 +178,7 @@ def test_host_routes_publish_the_bit_identical_anchor(tmp_path):
 
 
 @pytest.mark.slow
-def test_device_fused_route_agrees_within_monte_carlo_noise():
+def test_device_fused_route_agrees_within_monte_carlo_noise(tmp_path):
     """device route vs legacy: judged against the statistic's own spread, not a fixed ulp.
 
     The device-fused route generates its rays ON DEVICE from its own RNG stream, so
@@ -194,6 +194,13 @@ def test_device_fused_route_agrees_within_monte_carlo_noise():
     lens-invariance case below is what pins the device route's exit-tail placement
     exactly, since there the seed is held fixed and the comparison IS exact.
     """
+    # A routing-time refusal can leave fell_back=False. Probe the actual route
+    # with a tiny budget before paying for any of the three CPU spread seeds.
+    probe_cfg = write_config_with_ray_num(CONFIGS_DIR / f"{_CONFIG}.json", tmp_path, 1024)
+    probe = _run(str(probe_cfg), _DEVICE_ROUTE)
+    if probe.routed_backend != _DEVICE_ROUTE or probe.fell_back:
+        pytest.skip(f"{_DEVICE_ROUTE}: device route unavailable on this host — routes not distinct")
+
     legacy = []
     for seed in _SPREAD_SEEDS:
         r = _run(str(CONFIGS_DIR / f"{_CONFIG}.json"), "legacy", seed=seed)
@@ -209,8 +216,8 @@ def test_device_fused_route_agrees_within_monte_carlo_noise():
     )
 
     m = _run(str(CONFIGS_DIR / f"{_CONFIG}.json"), _DEVICE_ROUTE)
-    if m.fell_back:
-        pytest.skip(f"{_DEVICE_ROUTE}: backend fell back to legacy on this host — routes not distinct")
+    if m.routed_backend != _DEVICE_ROUTE or m.fell_back:
+        pytest.fail(f"{_DEVICE_ROUTE}: device route disappeared after the availability probe")
     assert m.anchor_l99_sky > 0.0, (
         f"{_CONFIG}: the device-fused route published no anchor at all — its kernel is not "
         "accumulating the anchor plane, or the drain never reaches the consumer"
