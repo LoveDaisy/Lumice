@@ -249,8 +249,44 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       gui::g_state.raypath_color.push_back(MakeMatchAllClass(1, 0, 0, 0));
       gui::g_state.raypath_color[0].match[0].match_all = false;
       gui::g_state.raypath_color[0].match[0].predicate_text = "3-5";
+      gui::g_state.raypath_color.push_back(MakeMatchAllClass(0, 0, 1, 1));
+      gui::g_state.raypath_color[1].match[0].match_all = false;
+      gui::g_state.raypath_color[1].match[0].predicate_text = "3-1";
       SeedCommittedBaseline(ctx);
       OpenColorsWindow(ctx);
+
+      // Equal current text must not let another class adopt this field's undo transaction.
+      IM_CHECK(TypePredicateAndCheckAfterBlur(ctx, "3-1", "3-1"));
+      const ImGuiID a_predicate = ctx->ItemInfo("**/##pred").ID;
+      ctx->ItemClick("classes/1/###card");
+      ctx->Yield(2);
+      ctx->ItemClick("**/##pred");
+      ctx->Yield(2);
+      const ImGuiID b_predicate = ctx->ItemInfo("**/##pred").ID;
+      ctx->LogInfo("Class predicate identities: A=%08X B=%08X", a_predicate, b_predicate);
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_Z);
+      ctx->Yield(2);
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_Z);
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(gui::g_state.raypath_color[0].match[0].predicate_text.c_str(), "3-1");
+      IM_CHECK_STR_EQ(gui::g_state.raypath_color[1].match[0].predicate_text.c_str(), "3-1");
+      IM_CHECK_NE(a_predicate, b_predicate);
+      const auto* b_input = ImGui::GetInputTextState(b_predicate);
+      IM_CHECK(b_input != nullptr);
+      IM_CHECK_STR_EQ(b_input->TextA.Data, "3-1");
+
+      // Ordinary editing and undo still work within B; the fix must not simply disable undo.
+      ctx->KeyPress(ImGuiKey_End);
+      ctx->KeyPress(ImGuiKey_Backspace);
+      ctx->KeyChars("2");
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(gui::g_state.raypath_color[1].match[0].predicate_text.c_str(), "3-2");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_Z);
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_Z);
+      ctx->Yield(2);
+      IM_CHECK_STR_EQ(gui::g_state.raypath_color[1].match[0].predicate_text.c_str(), "3-1");
+      ctx->ItemClick("classes/0/###card");
+      ctx->Yield(2);
       IM_CHECK(TypePredicateAndCheckAfterBlur(ctx, "13-25", "13-25"));
       IM_CHECK(TypePredicateAndCheckAfterBlur(ctx, "13-25;", "13-25"));
       IM_CHECK(gui::g_state.sim_state == gui::GuiState::SimState::kModified);
