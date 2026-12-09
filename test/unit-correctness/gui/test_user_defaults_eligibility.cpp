@@ -88,7 +88,11 @@ namespace {
 // Stable selection, creation signals and ID allocators are session-only, never personal defaults.
 // 94 after retiring the two Raypath-view rows, five Pose & trace rows and the derived
 // freshness row. Inspector visibility belongs to the existing session-only analysis struct.
-constexpr std::size_t kExpectedGovernedFieldCount = 97;
+// 98 with spectrum_window_open (the redesigned non-modal Spectrum tool window's open flag),
+// registered kSession like color_window_open / config_summary_window_open / defaults_panel_open
+// before it and ineligible for the same reason: which windows are open is not part of the document.
+// Not serialized, so no row can reach the panel.
+constexpr std::size_t kExpectedGovernedFieldCount = 98;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;
