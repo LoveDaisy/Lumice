@@ -206,7 +206,7 @@ struct KitProbe {
   float scalar = 10000;
   std::array<float, 3> color{ 0.2f, 0.3f, 0.4f };
   char text[64] = "initial";
-  int submissions = 0, cancellations = 0, tabs = 0, actions = 0;
+  int enters = 0, submissions = 0, cancellations = 0, tabs = 0, actions = 0;
   comp::CommandLayout commands{};
   comp::Command::Role command_role = comp::Command::Role::kChoice;
   float legacy_command_gap = 0;
@@ -281,6 +281,7 @@ void DrawKit(ImGuiTestContext*) {
     };
     const auto edit = comp::DrawValidatedText("validated", kit.text, sizeof(kit.text), spec);
     kit.edits += edit.edited;
+    kit.enters += edit.entered;
     kit.submissions += edit.submitted;
     kit.cancellations += edit.cancelled;
     kit.tabs += edit.tabbed;
@@ -396,6 +397,7 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       ctx->KeyCharsReplace("accepted");
       ctx->KeyPress(ImGuiKey_Enter);
       ctx->Yield(2);
+      IM_CHECK_EQ(kit.enters, 1);
       IM_CHECK_EQ(kit.submissions, 1);
       IM_CHECK_STR_EQ(kit.text, "accepted");
       kit.invalid = true;
@@ -403,6 +405,7 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       ctx->KeyCharsReplace("bad");
       ctx->KeyPress(ImGuiKey_Enter);
       ctx->Yield(2);
+      IM_CHECK_EQ(kit.enters, 2);
       IM_CHECK_EQ(kit.submissions, 1);
       ctx->ItemClick("validated/###text");
       ctx->KeyCharsReplace("temporary");

@@ -452,9 +452,9 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
   }
   const bool escaped = was_active && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   const bool tabbed = was_active && ImGui::IsKeyPressed(ImGuiKey_Tab, false);
-  edit.submitted =
-      ImGui::InputTextWithHint(spec.input_id, spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue) &&
-      !invalid;
+  edit.entered =
+      ImGui::InputTextWithHint(spec.input_id, spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
+  edit.submitted = edit.entered && !invalid;
   edit.edited = ImGui::IsItemEdited();
   edit.cancelled = escaped;
   edit.tabbed = tabbed;

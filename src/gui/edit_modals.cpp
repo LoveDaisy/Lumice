@@ -1304,9 +1304,8 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
         }
       }
     }
-    // EnterReturnsTrue makes the return value the Enter event itself: true only on the frame this
-    // box, while active, processed the key. A row navigation already left can never claim it
-    // (code-review round 1, Major 2).
+    // Row navigation consumes raw Enter, not validated submission: incomplete and invalid drafts
+    // must navigate too. Only the input that actually processed Enter can claim the event.
     const ImGuiID active_before_input = active_id;  // this frame's owner of the box, entering the call
     const bool enter_accepted =
         components::DrawValidatedText("row_editor", row.text, sizeof(row.text),
@@ -1319,7 +1318,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
                                         {},
                                         text_id,
                                         v.state == LUMICE_RAYPATH_INCOMPLETE })
-            .submitted;
+            .entered;
     if (g_summand_handoff.active && g_summand_handoff.settled_frame < 0 && g_summand_handoff.target_id == input_id &&
         ImGui::GetActiveID() == input_id) {
       DeliverSummandHandoffChars(row.text);

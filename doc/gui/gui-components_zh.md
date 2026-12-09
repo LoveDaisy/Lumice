@@ -40,7 +40,7 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 
 **2.12 Render 字段组件。** `FieldLayout` 复用 `panels.hpp` 已有的 `LabelPlacement` 权威定义：Render 默认标签后置，新设计窗口可前置，表格格内可省略标签。`BindField` 接受各类 primitive 注册项；`DrawScalar`、`DrawIntField`、`DrawBoolField`、`DrawChoiceField`、`DrawColorField` 核对类型，读取当前编辑副本的适用性、禁用原因和当前不生效说明，借用值并返回 optional 编辑。重绘或显示钳值不写回。Choice 宿主提供已有的值/名称表及序列化映射；存值与生效值不同时，宿主传入生效显示值。颜色借用 RGB 三元组。连续编辑在同帧返回，staging、释放提交和副作用归宿主。
 
-`DrawDomainScalar(id, ScalarSpec, value)` 服务无静态文档键的集合索引字段（axis、shape、proportion、layer probability）。领域 owner 提供边界、格式、刻度和适用性，不向 registry 发明索引键。它复用 `SliderWithInput` 的标签前后置及显示钳值抑制。`DrawValidatedText` 借用以零结尾的宿主缓冲区与当前校验错误：错误用语义填色及常显说明表达，Enter 只提交合法文本，Esc 恢复 ImGui 激活时文本并返回取消，Tab 返回导航事件而不抢框架焦点遍历。尾随动作在同一输入行预留设计宽度；组件不校验领域、不另存文本镜像。
+`DrawDomainScalar(id, ScalarSpec, value)` 服务无静态文档键的集合索引字段（axis、shape、proportion、layer probability）。领域 owner 提供边界、格式、刻度和适用性，不向 registry 发明索引键。它复用 `SliderWithInput` 的标签前后置及显示钳值抑制。`DrawValidatedText` 借用以零结尾的宿主缓冲区与当前校验错误：错误用语义填色及常显说明表达，Enter 仅对合法文本返回 `TextEdit::submitted`，另以 `entered` 独立报告包含非法草稿在内的原始 Enter 事件，供宿主导航而不接受草稿；Esc 恢复 ImGui 激活时文本并返回取消，Tab 返回导航事件而不抢框架焦点遍历。尾随动作在同一输入行预留设计宽度；组件不校验领域、不另存文本镜像。
 
 `DrawDomainScalar` 另支持窄 Spread 格子的纯输入形态与显式键盘焦点请求，不另造数值控件。外部文档值变化时才重载活跃数值编辑事务。`DrawValidatedText` 尊重已排队的保留光标重载（Filter Enter 交接拥有该策略），不会用 select-all 覆盖它。
 
