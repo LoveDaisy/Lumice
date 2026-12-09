@@ -1371,7 +1371,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/Link to...##share");
       ctx->Yield(4);
       IM_CHECK(gui::g_state.pick_link_source.has_value());
-      IM_CHECK_EQ(gui::g_state.pick_link_source->layer_idx, 0);
+      IM_CHECK_EQ(gui::g_state.Locate(*gui::g_state.pick_link_source).layer_idx, 0);
       IM_CHECK_EQ(gui::IsEditModalOpen(), false);
 
       // Completing on the second layer's row rebinds the ARMED entry to the clicked row's ids

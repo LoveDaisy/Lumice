@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "gui/gui_state.hpp"
 #include "gui/raypath_segments.hpp"
 #include "include/lumice_base.h"
 

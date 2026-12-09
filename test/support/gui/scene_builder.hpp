@@ -36,7 +36,11 @@ class SceneBuilder {
     edit(state_);
     return *this;
   }
-  gui::GuiState Build() const { return state_; }
+  gui::GuiState Build() const {
+    auto result = state_;
+    result.EnsureEntityIds();
+    return result;
+  }
 
  private:
   gui::GuiState state_;

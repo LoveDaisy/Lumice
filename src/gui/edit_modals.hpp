@@ -66,47 +66,8 @@ struct EditModalTarget {
 };
 EditModalTarget GetEditModalTarget();
 
-// Keep the open modal's (layer_idx, entry_idx) binding meaning the same ENTRY across a delete.
-//
-// The binding names a position, so the one operation that can change what it means is an erase:
-// every later element shifts up one and the same numbers now denote a different entry. Call the
-// matching function immediately after erasing, from the delete site itself — that is the only place
-// that knows which index went away, and routing it through here keeps the rule in one function
-// instead of a bounds check at each of the places that read the binding.
-//
-// Three outcomes, in both flavours: the deleted item IS the bound one (close the modal — it has
-// nothing left to edit), the deleted item sat BEFORE it (decrement, so the binding follows its
-// entry down), or after it (nothing to do). A no-op when no modal is open: the stale indices left
-// behind are overwritten wholesale by the next OpenEditModal.
-//
-// Only the modal's own bounds guard in RenderEditModals catches the remaining case, the binding
-// falling off the end of the vector; everything short of that is in range and silently wrong,
-// because Immediate mode writes the edit buffers into the bound entry's pool slots every frame.
-//
-// Both flavours have consumers beyond the modal, none gated on a modal being open:
-//   - state.pick_link_source, the entry the "Link to..." eyedropper is armed on. It outlives the
-//     modal (arming it closes the modal) and the card delete buttons stay live while it is armed.
-//     Same three outcomes; when the deleted item IS the armed one, pick mode ends rather than
-//     re-aiming at the entry that slid into its place — silently linking to a card the user never
-//     armed is worse than asking them to arm again, and matches the Esc / click-outside cancel.
-//   - (layer flavour only) every ColorClassRefConfig in state.raypath_color holds a positional
-//     layer_idx into state.layers too. After an erase those refs are re-indexed by the same
-//     three-outcome rule (deleted layer -> the ref is left dangling at -1, so ResolveColorRef
-//     reports kLayerMissing; a layer before it -> untouched; after it -> decrement). Without this
-//     the ref keeps its old number and silently denotes the layer that shifted into that slot —
-//     and when that layer happens to reuse the same crystal pool slot, ResolveColorRef's two checks
-//     (bounds, crystal-in-layer) both pass and nothing tells the user.
-void NotifyEntryDeleted(GuiState& state, int layer_idx, int deleted_entry_idx);
+// Color references still use file-format layer positions; entry/editor bindings do not.
 void NotifyLayerDeleted(GuiState& state, int deleted_layer_idx);
-
-// The same bindings, after an entry of layer layer_idx was moved from from_idx to to_idx within
-// that layer (the element is reinserted at to_idx, everything in between shifts one step toward
-// from_idx). Every binding keeps denoting the entry it denoted before the move — nothing closes and
-// pick mode is not cancelled, because nothing was removed. Only MoveEntryWithinLayer (panels.hpp)
-// calls this; every insert-at-position and reorder of a layer's entries goes through that one
-// primitive, so the rule lives here once. Colour-class refs name layers, not entries, and are
-// unaffected by a move inside one layer.
-void NotifyEntryMoved(GuiState& state, int layer_idx, int from_idx, int to_idx);
 
 // Returns the EditTarget corresponding to the currently active tab. Returns
 // EditTarget::kCrystal when no modal is open because ResetModalState() resets
@@ -127,32 +88,11 @@ EditTarget GetActiveTabAsEditTarget();
 // The editor is a regular window: closing it never manipulates ImGui's popup stack.
 void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx);
 
-// The pending-edit half of Duplicate's focus transaction (owner ruling 2026-11-22, "duplicate what
-// you see"). Two primitives the card side composes; both answer no / no-op when no modal is open,
-// because with no editor open there is no in-flight edit to commit or lose.
-//
-// ModalEditCommittable: true when committing the open modal's buffers RIGHT NOW would commit them
-// whole — no Filter row is half-typed or malformed. Duplicate consults it BEFORE touching
-// anything: its rebind step reinstalls the buffers
-// from the clone's pool slots, so a draft the commit refuses to write would be silently dropped by
-// that reinstall — the reject (keep the original session; the modal's existing row feedback does
-// the talking) must fire before any commit and before any pool append.
-//
-// CommitModalEditBuffers: pushes the open modal's buffers into the pool now — the same commit body
-// the per-frame push runs (diff-gated, so committing an untouched
-// editor is a no-op) — WITHOUT closing the modal and WITHOUT arming pick mode. StartLinkPickMode
-// commits and closes; Duplicate commits and keeps the editor, because the very next step rebinds
-// it to the clone.
-bool ModalEditCommittable();
+// Flush the immediate editor's values, including non-blocking filter drafts.
 void CommitModalEditBuffers(GuiState& state);
 
-// Close the edit modal because the document it was bound into has been replaced or restored —
-// called unconditionally by ResetFrontendState() (production), for every reset reason. The modal
-// binds its entry by POSITION and holds copies of that entry's crystal and filter; after a reset
-// the position names whatever the new document has at those numbers (or nothing), and the copies
-// describe a crystal the document no longer holds. There is nothing to compensate the binding to,
-// so it is dropped, together with the buffers and the pending flags that only mean something while
-// an editor is up. Leaves the user's layout preference alone: it is not document state.
+// Drop document-bound widget buffers on New/Open/Revert. Stable IDs are local to a
+// document; restoring another document does not preserve an editor session on its values.
 void CloseEditModalOnDocumentReset();
 
 // Reset all editor-internal static state for test isolation. Delegates the document-bound

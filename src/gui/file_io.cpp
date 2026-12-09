@@ -364,7 +364,16 @@ static json SerializeFilterForGui(const FilterConfig& f, int id) {
   j["type"] = "sop";
   json summands = json::array();
   for (const auto& s : f.param) {
-    summands.push_back(s.text);
+    if (!s.factors.empty()) {
+      std::string text = FormatSummandText(s.factors);
+      // Keep a valid equivalent spelling, but never let stale/draft text override compiled values.
+      if (ValidateSummandText(s.text, LUMICE_CRYSTAL_PYRAMID).state == LUMICE_RAYPATH_VALID &&
+          ParseSummandText(s.text) == s.factors) {
+        text = s.text;
+      }
+      // An imported wildcard has one empty raypath factor, unlike a blank editor row.
+      summands.push_back(text.empty() ? "entry:" : text);
+    }
   }
   j["summands"] = std::move(summands);
 
@@ -1976,7 +1985,7 @@ ScenePtr BuildScene(const GuiState& state, SceneIntent intent, FilterOverflowInf
   // scene numbered it as the map says, so the map the analysis panel reads is the numbering the
   // committed scene actually has — asserted at the one place the two meet, not assumed.
   const std::map<int, int> crystal_pool_to_core = ComputeCrystalPoolToCoreIdMap(state);
-  std::vector<bool> crystal_added(state.crystals.size(), false);
+  std::map<int, bool> crystal_added;
   std::map<int, int> filter_pool_to_core;  // pool_id -> main_id
   int filter_count = 0;                    // filters added so far (ABI capacity pre-check)
 
@@ -2973,7 +2982,7 @@ bool DeserializeFromJson(const std::string& json_str, GuiState& state) {
             if (crystal_map.count(crystal_id_flat)) {
               auto it = crystal_id_to_pool.find(crystal_id_flat);
               if (it == crystal_id_to_pool.end()) {
-                entry.crystal_id = static_cast<int>(state.crystals.size());
+                entry.crystal_id = state.crystals.NextKey();
                 state.crystals.push_back(crystal_map[crystal_id_flat]);
                 crystal_id_to_pool.emplace(crystal_id_flat, entry.crystal_id);
               } else {
@@ -2982,7 +2991,7 @@ bool DeserializeFromJson(const std::string& json_str, GuiState& state) {
             } else {
               // Unknown crystal reference — fall back to a fresh default pool
               // slot so entry.crystal_id stays valid (avoid OOB on render).
-              entry.crystal_id = static_cast<int>(state.crystals.size());
+              entry.crystal_id = state.crystals.NextKey();
               state.crystals.emplace_back();
             }
             // Core seeds this field explicitly when it parses its own format —
@@ -2995,7 +3004,7 @@ bool DeserializeFromJson(const std::string& json_str, GuiState& state) {
             if (filter_id >= 0 && filter_map.count(filter_id)) {
               auto it = filter_id_to_pool.find(filter_id);
               if (it == filter_id_to_pool.end()) {
-                int pool_id = static_cast<int>(state.filters.size());
+                int pool_id = state.filters.NextKey();
                 state.filters.push_back(filter_map[filter_id]);
                 filter_id_to_pool.emplace(filter_id, pool_id);
                 entry.filter_id = pool_id;
@@ -3395,6 +3404,7 @@ bool DeserializeFromJson(const std::string& json_str, GuiState& state) {
     GUI_LOG_WARNING("[GUI] DeserializeFromJson: no render entries; using default renderer");
   }
 
+  state.EnsureEntityIds();
   return true;
 }
 
@@ -3420,7 +3430,7 @@ std::string SerializeGuiStateJson(const GuiState& state) {
       je["crystal"] = SerializeCrystal(state.crystals[entry.crystal_id], ser_crystal_id++);
       je["proportion"] = entry.proportion;
       je["enabled"] = entry.enabled;
-      if (entry.filter_id.has_value()) {
+      if (entry.filter_id.has_value() && !CompiledFilter(state.filters[*entry.filter_id]).param.empty()) {
         je["filter"] = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id++);
       }
       jl["entries"].push_back(je);
@@ -3572,7 +3582,7 @@ bool DeserializeGuiStateJson(const std::string& json_str, GuiState& state) {
           // names it by where it sits instead. A refused crystal (no `type`) lands in the same place
           // an entry with no inline crystal at all does: a default pool slot, so entry.crystal_id
           // stays valid. The document said nothing usable about this crystal either way.
-          entry.crystal_id = static_cast<int>(state.crystals.size());
+          entry.crystal_id = state.crystals.NextKey();
           std::optional<CrystalConfig> inline_crystal;
           if (je.contains("crystal")) {
             inline_crystal = ParseCrystal(je["crystal"], "layer " + std::to_string(state.layers.size()) + " entry " +
@@ -3592,7 +3602,7 @@ bool DeserializeGuiStateJson(const std::string& json_str, GuiState& state) {
             // and nothing enters the pool (NoFilterIfNoPredicate). Same end state as an entry whose
             // file carried no "filter" key at all, which is what the document actually says.
             if (std::optional<FilterConfig> fc = ParseFilterFromGuiJson(je["filter"])) {
-              entry.filter_id = static_cast<int>(state.filters.size());
+              entry.filter_id = state.filters.NextKey();
               state.filters.push_back(*std::move(fc));
             }
           }
@@ -3636,14 +3646,14 @@ bool DeserializeGuiStateJson(const std::string& json_str, GuiState& state) {
             if (crystal_map.count(crystal_id)) {
               auto it = crystal_id_to_pool.find(crystal_id);
               if (it == crystal_id_to_pool.end()) {
-                entry.crystal_id = static_cast<int>(state.crystals.size());
+                entry.crystal_id = state.crystals.NextKey();
                 state.crystals.push_back(crystal_map[crystal_id]);
                 crystal_id_to_pool.emplace(crystal_id, entry.crystal_id);
               } else {
                 entry.crystal_id = it->second;
               }
             } else {
-              entry.crystal_id = static_cast<int>(state.crystals.size());
+              entry.crystal_id = state.crystals.NextKey();
               state.crystals.emplace_back();
             }
             entry.proportion = je.value("proportion", EntryCard{}.proportion);
@@ -3655,7 +3665,7 @@ bool DeserializeGuiStateJson(const std::string& json_str, GuiState& state) {
             if (filter_id >= 0 && filter_map.count(filter_id)) {
               auto it = filter_id_to_pool.find(filter_id);
               if (it == filter_id_to_pool.end()) {
-                int pool_id = static_cast<int>(state.filters.size());
+                int pool_id = state.filters.NextKey();
                 state.filters.push_back(filter_map[filter_id]);
                 filter_id_to_pool.emplace(filter_id, pool_id);
                 entry.filter_id = pool_id;
@@ -3855,6 +3865,7 @@ bool DeserializeGuiStateJson(const std::string& json_str, GuiState& state) {
         g_raypath_comma_migrated_count);
   }
 
+  state.EnsureEntityIds();
   return true;
 }
 

@@ -613,7 +613,7 @@ void RenderRefRow(GuiState& state, ColorClassConfig& cls, size_t ref_idx, bool& 
   // this function) degrades gracefully to "D not applicable" without a crash.
   ImGui::SameLine();
   SymmetryAvailability avail{ 1, true, false, false };
-  if (ref.crystal_pool_id >= 0 && static_cast<size_t>(ref.crystal_pool_id) < state.crystals.size()) {
+  if (state.crystals.Contains(ref.crystal_pool_id)) {
     avail = SymmetryAvailabilityFor(state.crystals[static_cast<size_t>(ref.crystal_pool_id)]);
   }
   const bool sym_editable = IsRefSymmetryEditable(ref);

@@ -40,13 +40,19 @@ using gui::ReconcileGuiEffects;
 // equal for reasons that have nothing to do with the fields inside them.
 // Append entries to layer 0 as (crystal_id, filter_id) pairs, -1 meaning "no filter". The pools
 // are grown to cover every id named, so each entry refers to a slot that exists.
+gui::FilterConfig Rule() {
+  gui::FilterConfig filter;
+  filter.SetRaypath({ "3-5" });
+  return filter;
+}
+
 void AddEntries(GuiState& s, std::initializer_list<std::pair<int, int>> entries) {
   for (const auto& [cid, fid] : entries) {
     while (static_cast<int>(s.crystals.size()) <= cid) {
       s.crystals.emplace_back();
     }
     while (fid >= 0 && static_cast<int>(s.filters.size()) <= fid) {
-      s.filters.emplace_back();
+      s.filters.push_back(Rule());
     }
     gui::EntryCard e;
     e.crystal_id = cid;
@@ -55,12 +61,13 @@ void AddEntries(GuiState& s, std::initializer_list<std::pair<int, int>> entries)
     }
     s.layers[0].entries.push_back(e);
   }
+  s.EnsureEntityIds();
 }
 
 GuiState MakeBaselineState() {
   GuiState s;
   s.crystals.emplace_back();
-  s.filters.emplace_back();
+  s.filters.push_back(Rule());
   s.layers.emplace_back();
   s.raypath_color.emplace_back();
   s.last_committed_state = GuiState::ConfigSnapshot::From(s);
@@ -100,7 +107,7 @@ const Row kStructuralRows[] = {
   // whole struct.
   { "renderer.sim_resolution_index", "renderer", [](GuiState& s) { s.renderer.sim_resolution_index += 1; }, true, false,
     false },
-  { "filters", "filters", [](GuiState& s) { s.filters.emplace_back(); }, true, true, false },
+  { "filters", "filters", [](GuiState& s) { s.filters.push_back(Rule()); }, true, true, false },
   { "raypath_color cardinality", "raypath_color", [](GuiState& s) { s.raypath_color.emplace_back(); }, true, true,
     false },
   { "raypath_color combine rule", "raypath_color", [](GuiState& s) { s.raypath_color[0].combine = 1; }, true, true,
@@ -230,7 +237,7 @@ TEST(GuiStateReconcile, AttachingOrDetachingAFilterIsHardButRebindingIsNot) {
       [](GuiState& s) { s.layers[0].entries[0].filter_id.reset(); }, true },
     { "some(A) -> some(B)",
       [](GuiState& s) {
-        s.filters.emplace_back();
+        s.filters.push_back(Rule());
         s.layers[0].entries.emplace_back();
         s.layers[0].entries[0].filter_id = 0;
       },
@@ -252,27 +259,20 @@ TEST(GuiStateReconcile, AttachingOrDetachingAFilterIsHardButRebindingIsNot) {
         s.layers[0].entries[1].filter_id.reset();
       },
       true },
-    // Two cards linked to one crystal have no per-entry identity, so the layer falls back to the
-    // index comparison. Moving a filter from one to the other without moving either card is a real
-    // attach + detach, and must stay hard.
+    // Shared crystal slots do not merge entry identity. A real attach/detach remains hard.
     { "a filter moved between two cards on one crystal", [](GuiState& s) { AddEntries(s, { { 0, 0 }, { 0, -1 } }); },
       [](GuiState& s) {
         s.layers[0].entries[0].filter_id.reset();
         s.layers[0].entries[1].filter_id = 0;
       },
       true },
-    // Known, accepted over-report: swapping the two cards on one crystal reads as the same attach +
-    // detach under the index fallback. Safe direction (an extra restart, never a missed one).
+    // Reorder alone stays soft even when the cards share a crystal.
     { "two cards on one crystal swap places", [](GuiState& s) { AddEntries(s, { { 0, 0 }, { 0, -1 } }); },
-      [](GuiState& s) { std::swap(s.layers[0].entries[0], s.layers[0].entries[1]); }, true },
-    // And the fallback is per LAYER, not per pair: one linked pair anywhere in the layer puts every
-    // reorder in it on the index comparison, including a swap of two unrelated cards.
+      [](GuiState& s) { std::swap(s.layers[0].entries[0], s.layers[0].entries[1]); }, false },
     { "an unrelated swap in a layer that also holds a linked pair",
       [](GuiState& s) { AddEntries(s, { { 0, 0 }, { 0, -1 }, { 1, 0 }, { 2, -1 } }); },
-      [](GuiState& s) { std::swap(s.layers[0].entries[2], s.layers[0].entries[3]); }, true },
-    // A baseline layer with a linked pair, unlinked since while also reordered: live ids are all
-    // distinct, but one of them is new to the layer, and the conservative "unknown id" branch is
-    // what reports the detach that happened alongside.
+      [](GuiState& s) { std::swap(s.layers[0].entries[2], s.layers[0].entries[3]); }, false },
+    // Unlink/reorder still preserves entry identity and detects the accompanying detach.
     { "a linked pair unlinked, reordered and detached", [](GuiState& s) { AddEntries(s, { { 0, 0 }, { 0, -1 } }); },
       [](GuiState& s) {
         s.layers[0].entries[0].crystal_id = 1;
@@ -286,6 +286,7 @@ TEST(GuiStateReconcile, AttachingOrDetachingAFilterIsHardButRebindingIsNot) {
     SCOPED_TRACE(c.name);
     GuiState s = MakeBaselineState();
     c.setup(s);
+    s.EnsureEntityIds();
     s.last_committed_state = GuiState::ConfigSnapshot::From(s);
     c.mutate(s);
     const GuiEffects e = ReconcileGuiEffects(s);

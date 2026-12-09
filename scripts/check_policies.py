@@ -916,10 +916,10 @@ GUI_FIELD_SKIP_KEYWORDS_RE = re.compile(
 )
 
 
-def _extract_gui_state_top_level_fields(path: Path) -> tuple[set[str], int]:
+def _extract_gui_state_top_level_fields(path: Path, struct_name: str = "GuiState") -> tuple[set[str], int]:
     text = path.read_text(encoding="utf-8")
     stripped = strip_comments(text)
-    m = re.search(r"\bstruct\s+GuiState\s*\{", stripped)
+    m = re.search(r"\bstruct\s+" + re.escape(struct_name) + r"\s*(?::([^{}]+))?\{", stripped)
     if not m:
         return set(), -1
     open_line = stripped.count("\n", 0, m.start()) + 1
@@ -970,6 +970,17 @@ def _extract_gui_state_top_level_fields(path: Path) -> tuple[set[str], int]:
         fm = GUI_FIELD_LINE_RE.match(line)
         if fm:
             fields.add(fm.group("name"))
+    # The GUI shell inherits its framework-free document and entry session values.
+    # Read their declarations, not a duplicated list of inherited field names.
+    if m.group(1):
+        for base in m.group(1).split(","):
+            base = re.sub(r"\b(public|protected|private)\b", "", base).strip()
+            if base not in {"SceneDocument", "EntryEditorSession"}:
+                raise ValueError(f"Unregistered GuiState base: {base}")
+            inherited, _ = _extract_gui_state_top_level_fields(SRC / "presenter" / "scene_document.hpp", base)
+            if not inherited:
+                raise ValueError(f"Cannot extract GuiState base: {base}")
+            fields.update(inherited)
     return fields, open_line
 
 

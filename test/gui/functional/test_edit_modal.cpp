@@ -1476,8 +1476,7 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
   }
 
   {
-    ImGuiTest* t =
-        IM_REGISTER_TEST(engine, "edit_modal", "an_invalid_raypath_never_reaches_the_entry_in_immediate_mode");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "an_invalid_raypath_is_retained_without_compiled_factors");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
@@ -1490,24 +1489,21 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
 
       auto raypath_text = []() {
         const auto& id = gui::g_state.layers[0].entries[0].filter_id;
-        return id.has_value() ? gui::g_state.filters[*id].RaypathText() : std::string("<none>");
+        return id.has_value() ? gui::g_state.filters[*id].param[0].text : std::string("<none>");
       };
 
       ctx->ItemInputValue("**/##row_text_0", "3-1");
       ctx->Yield(2);
       IM_CHECK_STR_EQ(raypath_text().c_str(), "3-1");
 
-      // "abc" is syntactically invalid; "3-" is incomplete. ValidateSummandText separates them, and
-      // the commit guard treats both the same way (`state != kValid`), so both are driven.
+      // Both syntax errors and incomplete input persist as drafts without compiled factors.
       for (const char* rejected : { "abc", "3-" }) {
         ctx->ItemInputValue("**/##row_text_0", rejected);
         ctx->Yield(2);
-        if (raypath_text() != "3-1") {
-          IM_ERRORF("typing \"%s\" changed the committed raypath to \"%s\"", rejected, raypath_text().c_str());
-        }
-
-        if (ctx->IsError()) {
-          break;
+        const auto& filter = gui::g_state.filters[*gui::g_state.layers[0].entries[0].filter_id];
+        if (raypath_text() != rejected || !filter.param[0].factors.empty()) {
+          IM_ERRORF("typing '%s' did not retain an uncompiled draft", rejected);
+          return;
         }
       }
 
@@ -4141,9 +4137,8 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
   // The pull: the pool changes under an open modal (see the helpers' note above).
   // ===================================================================================
 
-  // Immediate mode, a row half typed (kIncomplete, so the commit gate holds it back from the pool)
-  // while an OR row arrives in the pool from elsewhere: the arriving row joins the list, the half
-  // row is neither dropped nor overwritten, and finishing it still lands it in the pool.
+  // A document draft and an externally arriving compiled row coexist without overwriting either.
+  // Finishing the draft changes its factors, not the row's identity in the editor.
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "edit_modal", "an_outside_row_arrives_beside_a_half_typed_row");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -4158,9 +4153,10 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/+ Add OR row##summand_add");
       ctx->Yield(2);
       ctx->ItemClick("**/##row_text_1");
-      ctx->KeyCharsAppend("3-");  // incomplete: refused by the commit gate, so it never reaches the pool
+      ctx->KeyCharsAppend("3-");
       ctx->Yield(2);
-      IM_CHECK_EQ(EntryFilter().param.size(), 1u);
+      IM_CHECK_EQ(EntryFilter().param.size(), 2u);
+      IM_CHECK(EntryFilter().param[1].factors.empty());
       IM_CHECK(ImGui::GetActiveID() != 0);
 
       AppendPoolRow("3-5");
@@ -4174,7 +4170,8 @@ void RegisterEditModalTests(ImGuiTestEngine* engine) {
         IM_CHECK_STR_EQ(rows[2].c_str(), "3-5");
       }
       IM_CHECK(ImGui::GetActiveID() != 0);
-      IM_CHECK_EQ(EntryFilter().param.size(), 2u);  // the half row still has not reached the pool
+      IM_CHECK_EQ(EntryFilter().param.size(), 3u);
+      IM_CHECK(EntryFilter().param[1].factors.empty());
 
       // Finishing the half row commits it beside the row that arrived.
       ctx->KeyCharsAppend("4");

@@ -23,12 +23,10 @@
 #include "include/lumice_render.h"  // LUMICE_RayCount (64-bit ray-count type)
 #include "include/lumice_scene.h"   // LUMICE_RayCount (64-bit ray-count type)
 #include "presenter/analysis_list.hpp"
+#include "presenter/scene_document.hpp"
 #include "util/contrast_headroom.hpp"
 
 namespace lumice::gui {
-
-// Crystal type
-enum class CrystalType { kPrism, kPyramid };
 
 // Last user run-intent (blueprint §5 CQS "last command" channel). This is one of the two
 // inputs to ReconcileSimState (the other being the last backend observation). The GUI sets
@@ -51,34 +49,6 @@ enum class CrystalType { kPrism, kPyramid };
 //                   DoRun writes run_intent = kRunning unconditionally on a successful commit
 //                   (app.cpp), naturally re-arming the latch for the next run.
 enum class RunIntent { kNone, kLoaded, kRunning, kStopping, kStopped, kRunCompleted };
-
-// Axis distribution type for crystal orientation.
-// Values must stay contiguous 0..N-1 — ImGui RadioButton relies on static_cast<int>.
-enum class AxisDistType { kGauss, kUniform, kZigzag, kLaplacian, kGaussLegacy, kCount };
-
-// The GUI enum above is a UI presentation order (it is what a RadioButton row indexes); the
-// LUMICE_DIST_* constants are the wire encoding. They are different orders, so every place that
-// hands a GUI distribution to the C API needs this translation — file_io.cpp when it builds a
-// LUMICE_Scene, symmetry_ui.cpp when it asks LUMICE_IsDApplicable. One owner, so a sixth type
-// cannot be added to one and forgotten in the other.
-inline int AxisDistTypeToWire(AxisDistType type) {
-  static_assert(static_cast<int>(AxisDistType::kCount) == 5, "Update AxisDistTypeToWire when adding new AxisDistType");
-  switch (type) {
-    case AxisDistType::kGauss:
-      return LUMICE_DIST_GAUSS;
-    case AxisDistType::kUniform:
-      return LUMICE_DIST_UNIFORM;
-    case AxisDistType::kZigzag:
-      return LUMICE_DIST_ZIGZAG;
-    case AxisDistType::kLaplacian:
-      return LUMICE_DIST_LAPLACIAN;
-    case AxisDistType::kGaussLegacy:
-      return LUMICE_DIST_GAUSS_LEGACY;
-    case AxisDistType::kCount:
-      break;
-  }
-  return LUMICE_DIST_GAUSS;
-}
 
 // Aspect ratio presets for preview window
 enum class AspectPreset { kFree, k16x9, k3x2, k4x3, k1x1, k2x1, kMatchBg };
@@ -114,187 +84,6 @@ inline float GetAspectRatio(AspectPreset preset) {
     case AspectPreset::kMatchBg:
     default:
       return 0.0f;
-  }
-}
-
-struct AxisDist {
-  AxisDistType type = AxisDistType::kUniform;
-  float mean = 0.0f;
-  float std = 0.0f;  // Gauss: standard deviation; Uniform: full range; Zigzag: amplitude; Laplacian: scale
-
-  friend bool operator==(const AxisDist& a, const AxisDist& b) {
-    return a.type == b.type && a.mean == b.mean && a.std == b.std;
-  }
-  friend bool operator!=(const AxisDist& a, const AxisDist& b) { return !(a == b); }
-};
-
-// The axis preset a crystal's user-chosen label names. Stored document state, NOT derived: the
-// label is whatever the user picked and survives parameter edits, so the parameter-range
-// classifier (ClassifyAxisPreset, axis_presets.hpp) never writes it — it only answers "do the
-// current parameters still read as this label" for the out-of-domain badge, and "what would an
-// old document without a stored label have been" for derive-once migration in file_io.cpp.
-// Lives beside AxisDist (not in axis_presets.hpp) because CrystalConfig holds it and
-// axis_presets.hpp already includes this header — the reverse include would be a cycle.
-enum class AxisPreset { kColumn, kPlate, kParry, kLowitz, kRandom, kCustom };
-
-// Crystal shape distribution type. Parallel to AxisDist but with a NO_RANDOM alternative that
-// axis distributions do not have (a crystal orientation is always a distribution; a shape scalar
-// may be a fixed deterministic value). Enum values are deliberately aligned 1:1 with the
-// LUMICE_DIST_* wire constants (NO_RANDOM=0 / UNIFORM=1 / GAUSS=2 / ZIGZAG=3 / LAPLACIAN=4 /
-// GAUSS_LEGACY=5) so mapping to LUMICE_Distribution is a static_cast, not a hand-written switch
-// (contrast FillAxisDist). The static_assert block after ShapeDist pins every value at compile
-// time, so any future divergence fails the build instead of silently producing the wrong dist.
-enum class ShapeDistType {
-  kNoRandom = 0,
-  kUniform = 1,
-  kGauss = 2,
-  kZigzag = 3,
-  kLaplacian = 4,
-  kGaussLegacy = 5,
-  kCount = 6
-};
-
-struct ShapeDist {
-  ShapeDistType type = ShapeDistType::kNoRandom;
-  float center = 0.0f;
-  float spread = 0.0f;
-  // Shape-scalar sync group (v4.13). 0 = independent; equal non-zero values across scalars of the
-  // same crystal mean "draw once, share the value" (core PrepareSyncGroups). The GUI keeps it
-  // EMBEDDED in each ShapeDist rather than as a CrystalConfig-level parallel array: CrystalConfig
-  // has exactly the ten ShapeDist members the core's kShapeScalarCount indexes, so embedding keeps
-  // "a scalar and its group" one object — copies, comparisons and the modal's edit buffer carry it
-  // for free. The parallel-array form the C API needs is produced at the two translation boundaries
-  // only, by FillSyncGroupArray / ApplySyncGroupArray below.
-  // Canonicalization / leader normalization are NOT done here — core's from_json owns them for both
-  // the preview path (LUMICE_GetCrystalMesh) and the commit path (LUMICE_SceneAddCrystal), so the
-  // GUI passes raw user numbering through verbatim and never becomes a second authority.
-  int sync_group = 0;
-
-  ShapeDist() = default;
-  ShapeDist(ShapeDistType t, float c, float s) : type(t), center(c), spread(s) {}
-  // Non-explicit: a bare scalar ⇔ a NO_RANDOM deterministic value is a convention the wire format
-  // already recognises (file_io.cpp's `is_number()` branch, core JSON's no_random bare-number
-  // encoding). This constructor only formalises it into C++ so the ~80 existing `c.height = 5.0f`
-  // style assignments and CrystalConfig's default member initialisers compile unchanged. Only the
-  // float→ShapeDist direction is provided — a reverse ShapeDist→float would silently drop
-  // type/spread, exactly the data-loss defect this scrum fixes.
-  // NB: providing these constructors makes ShapeDist a non-aggregate, so it is constructed as
-  // `ShapeDist{type, center, spread}` (this ctor) or `ShapeDist{value}` (the float ctor) — not via
-  // aggregate brace-elision.
-  ShapeDist(float v) : center(v) {}  // NOLINT(google-explicit-constructor)
-
-  friend bool operator==(const ShapeDist& a, const ShapeDist& b) {
-    return a.type == b.type && a.center == b.center && a.spread == b.spread && a.sync_group == b.sync_group;
-  }
-  friend bool operator!=(const ShapeDist& a, const ShapeDist& b) { return !(a == b); }
-};
-
-// ShapeDist → LUMICE_Distribution. Value alignment (see ShapeDistType comment) makes this a
-// static_cast rather than a switch; the static_asserts below guarantee the cast is exact.
-inline LUMICE_Distribution ToLumiceDistribution(const ShapeDist& src) {
-  return LUMICE_Distribution{ static_cast<int>(src.type), src.center, src.spread };
-}
-
-static_assert(static_cast<int>(ShapeDistType::kNoRandom) == LUMICE_DIST_NO_RANDOM,
-              "ShapeDistType/LUMICE_DIST_* misaligned");
-static_assert(static_cast<int>(ShapeDistType::kUniform) == LUMICE_DIST_UNIFORM,
-              "ShapeDistType/LUMICE_DIST_* misaligned");
-static_assert(static_cast<int>(ShapeDistType::kGauss) == LUMICE_DIST_GAUSS, "ShapeDistType/LUMICE_DIST_* misaligned");
-static_assert(static_cast<int>(ShapeDistType::kZigzag) == LUMICE_DIST_ZIGZAG, "ShapeDistType/LUMICE_DIST_* misaligned");
-static_assert(static_cast<int>(ShapeDistType::kLaplacian) == LUMICE_DIST_LAPLACIAN,
-              "ShapeDistType/LUMICE_DIST_* misaligned");
-static_assert(static_cast<int>(ShapeDistType::kGaussLegacy) == LUMICE_DIST_GAUSS_LEGACY,
-              "ShapeDistType/LUMICE_DIST_* misaligned");
-
-// GUI-only data structure: crystal geometry + axis distribution.
-struct CrystalConfig {
-  std::string name;
-  CrystalType type = CrystalType::kPrism;
-
-  // Prism
-  ShapeDist height = 1.0f;
-
-  // Pyramid
-  ShapeDist prism_h = 1.0f;
-  ShapeDist upper_h = 0.2f;
-  ShapeDist lower_h = 0.2f;
-  // Wedge angle (degrees). The default is Miller {1,0,-1,1}, i.e. what
-  // LUMICE_ConvertMillerIndexToWedgeAngle(1, 0, 1, 3) answers, rounded.
-  float upper_alpha = 28.0f;
-  float lower_alpha = 28.0f;
-
-  // Face distance (common to Prism and Pyramid — distance from center to each of the 6 prism faces).
-  // Each face is an independent ShapeDist so a per-face heterogeneous distribution config round-trips
-  // without collapsing (the core d_[6] is six independent Distributions).
-  ShapeDist face_distance[6] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
-
-  // Axis distribution (all default to uniform full rotation)
-  AxisDist zenith{ AxisDistType::kUniform, 0.0f, 360.0f };
-  AxisDist azimuth{ AxisDistType::kUniform, 0.0f, 360.0f };
-  AxisDist roll{ AxisDistType::kUniform, 0.0f, 360.0f };
-  // User-chosen sticky label. Default kRandom matches the default axis triple above (three
-  // uniform-360 axes classify as Random), so a fresh crystal needs no special case. Serialized to
-  // .lmc as axis.label; never derived from the parameters after load.
-  AxisPreset axis_preset = AxisPreset::kRandom;
-
-  friend bool operator==(const CrystalConfig& a, const CrystalConfig& b) {
-    return a.name == b.name && a.type == b.type && a.height == b.height && a.prism_h == b.prism_h &&
-           a.upper_h == b.upper_h && a.lower_h == b.lower_h && a.upper_alpha == b.upper_alpha &&
-           a.lower_alpha == b.lower_alpha &&
-           std::equal(std::begin(a.face_distance), std::end(a.face_distance), std::begin(b.face_distance)) &&
-           a.zenith == b.zenith && a.azimuth == b.azimuth && a.roll == b.roll && a.axis_preset == b.axis_preset;
-  }
-  friend bool operator!=(const CrystalConfig& a, const CrystalConfig& b) { return !(a == b); }
-};
-
-// ---- Shape-scalar sync groups: GUI embedded form <-> C API parallel-array form ----
-//
-// SLOT-ORDER TRAP: the LUMICE_SHAPE_SCALAR_* index space is NOT this struct's field declaration
-// order — UPPER_H is slot 1 and PRISM_H slot 2, the reverse of how CrystalConfig (and the GUI
-// modal) orders them. A translation written by field position instead of by name lands prism_h's
-// group on upper_h and vice versa, which JSON-round-trips cleanly and only shows up as the wrong
-// pair of pyramid heights moving together. So the mapping is spelled out ONCE, by named constant,
-// in ShapeScalarAt below; both directions and both call sites go through it.
-//
-// Single mapping authority. face_distance[0..5] occupies the six contiguous slots at the end.
-static_assert(LUMICE_SHAPE_SCALAR_FACE_5 == LUMICE_SHAPE_SCALAR_FACE_0 + 5 &&
-                  LUMICE_SHAPE_SCALAR_COUNT == LUMICE_SHAPE_SCALAR_FACE_0 + 6,
-              "LUMICE_SHAPE_SCALAR_FACE_* must be six contiguous slots ending the index space");
-inline const ShapeDist& ShapeScalarAt(const CrystalConfig& c, int slot) {
-  switch (slot) {
-    case LUMICE_SHAPE_SCALAR_HEIGHT:
-      return c.height;
-    case LUMICE_SHAPE_SCALAR_UPPER_H:
-      return c.upper_h;
-    case LUMICE_SHAPE_SCALAR_PRISM_H:
-      return c.prism_h;
-    case LUMICE_SHAPE_SCALAR_LOWER_H:
-      return c.lower_h;
-    default:
-      assert(slot >= LUMICE_SHAPE_SCALAR_FACE_0 && slot < LUMICE_SHAPE_SCALAR_COUNT);
-      return c.face_distance[slot - LUMICE_SHAPE_SCALAR_FACE_0];
-  }
-}
-inline ShapeDist& ShapeScalarAt(CrystalConfig& c, int slot) {
-  return const_cast<ShapeDist&>(ShapeScalarAt(static_cast<const CrystalConfig&>(c), slot));
-}
-
-// Embedded -> parallel array, for LUMICE_CrystalParam::sync_group[]. Both C API call sites
-// (file_io.cpp's commit path and crystal_preview.cpp's preview path) MUST produce the identical
-// array — a divergence would render one crystal in the preview and simulate a different one, with
-// nothing to notice it. Sharing this one function is what makes that mechanical rather than a
-// convention two files are expected to keep.
-// Values pass through verbatim; canonicalization belongs to core (see ShapeDist::sync_group).
-inline void FillSyncGroupArray(const CrystalConfig& c, int sync_group[LUMICE_SHAPE_SCALAR_COUNT]) {
-  for (int slot = 0; slot < LUMICE_SHAPE_SCALAR_COUNT; slot++) {
-    sync_group[slot] = ShapeScalarAt(c, slot).sync_group;
-  }
-}
-
-// Parallel array -> embedded. The inverse of FillSyncGroupArray, used by the .lmc parse path.
-inline void ApplySyncGroupArray(const int sync_group[LUMICE_SHAPE_SCALAR_COUNT], CrystalConfig& c) {
-  for (int slot = 0; slot < LUMICE_SHAPE_SCALAR_COUNT; slot++) {
-    ShapeScalarAt(c, slot).sync_group = sync_group[slot];
   }
 }
 
@@ -885,308 +674,6 @@ inline bool EffectiveFrontForLens(int lens_type, bool stored_front) {
   return (LensIsFullSky(lens_type) || lens_type == kLensTypeGlobe) ? false : stored_front;
 }
 
-// Filter action
-inline const char* const kFilterActionNames[] = { "Filter In", "Filter Out" };
-constexpr int kFilterActionCount = 2;
-
-constexpr char kRaypathSep = '-';
-constexpr const char* kRaypathSepStr = "-";
-
-// GUI-only filter parameter sub-structs, mirroring core
-// `lumice::SimpleFilterParam` alternatives. See data-model-and-serialization
-// task plan §"数据形态" for the explicit core ↔ GUI field-name mapping.
-
-struct RaypathParams {
-  // Dash-separated face indices (e.g. "3-5"); ';'-separated multi-segment OR
-  // (e.g. "3-5; 1-3"). See raypath_segments.hpp for the parser/validator.
-  // ',' is NOT a path connector and is rejected by the validator with a message naming '-' and
-  // ';' (raypath_validation.cpp). A document written before that was enforced may still carry the
-  // legacy ',' connector; DeserializeGuiStateJson rewrites it to '-' on load.
-  std::string raypath_text;
-
-  friend bool operator==(const RaypathParams& a, const RaypathParams& b) { return a.raypath_text == b.raypath_text; }
-  friend bool operator!=(const RaypathParams& a, const RaypathParams& b) { return !(a == b); }
-};
-
-struct EntryExitParams {
-  // GUI text buffers — validated via raypath_validation::ValidateFaceNumberListText
-  // and parsed to int(s) at the GUI→core / GUI→.lmc serialization boundary.
-  // Storing as string lets the user type partial input and lets validation
-  // surface "Face N not legal on Prism" messages just like the raypath
-  // sub-panel.  Empty text encodes the wildcard ("any face") branch.
-  // Multi-value OR is encoded as comma-separated face numbers (e.g. "3,4");
-  // the API translation layer expands the cartesian product into N×M
-  // EntryExit SimpleFilters wrapped by a ComplexFilter (mirrors the raypath
-  // multi-segment path).
-  std::string entry_text;
-  std::string exit_text;
-
-  // Length constraint UI mode and bounds. The four modes are decoded at the
-  // serializer boundary into (min_len, max_len):
-  //   0 = no constraint    → min=1, max=nullopt
-  //   1 = strict N         → min=max=min_len
-  //   2 = at most N        → min=1, max=max_len
-  //   3 = range [N,M]      → min=min_len, max=max_len
-  // Values are stored 1-based to match the core `size_t min_len_` semantics.
-  int length_mode = 0;
-  int min_len = 1;
-  int max_len = 1;
-
-  friend bool operator==(const EntryExitParams& a, const EntryExitParams& b) {
-    return a.entry_text == b.entry_text && a.exit_text == b.exit_text && a.length_mode == b.length_mode &&
-           a.min_len == b.min_len && a.max_len == b.max_len;
-  }
-  friend bool operator!=(const EntryExitParams& a, const EntryExitParams& b) { return !(a == b); }
-};
-
-// One AND-factor within a summand row. A Factor is a single simple filter
-// alternative (raypath or entry-exit); AND-composition of multiple Factors is
-// expressed by the containing SummandText, OR-composition of multiple summands
-// is expressed by the containing SumOfProducts. Renamed from the pre-uplift
-// FilterParamVariant (which conflated "the filter's sole param" with "a factor")
-// to make the sum-of-products shape explicit at the type level.
-using Factor = std::variant<RaypathParams, EntryExitParams>;
-
-// Format an EntryExitParams into the small-domain AND grammar text used by
-// SummandText.text. Defined near EntryExitParams so raypath_segments.hpp can
-// call it without pulling in a reverse include; the grammar itself is spec'd
-// in raypath_segments.hpp (ValidateSummandText / ParseSummandText).
-//
-// Format rule (per plan §3):
-//   - Always emit `entry:<entry_text>` as the type anchor (even if entry_text
-//     is empty), so a serialized SummandText row can never be confused with
-//     the "empty raypath" default.
-//   - Append ` & exit:<exit_text>` only when exit_text is non-empty.
-//   - Append ` & len:<spec>` when length_mode != 0. Spec encoding:
-//       mode 1 (strict N)     → "<min_len>"
-//       mode 2 (at most N)    → "<=<max_len>"
-//       mode 3 (range [N,M])  → "<min_len>-<max_len>"
-inline std::string FormatEntryExitFactorText(const EntryExitParams& ep) {
-  std::string out = "entry:" + ep.entry_text;
-  if (!ep.exit_text.empty()) {
-    out += " & exit:" + ep.exit_text;
-  }
-  if (ep.length_mode == 1) {
-    out += " & len:" + std::to_string(ep.min_len);
-  } else if (ep.length_mode == 2) {
-    out += " & len:<=" + std::to_string(ep.max_len);
-  } else if (ep.length_mode == 3) {
-    out += " & len:" + std::to_string(ep.min_len) + "-" + std::to_string(ep.max_len);
-  }
-  return out;
-}
-
-// One OR-row of an AND-of-factors clause. Most factors are a parse cache of the
-// small AND grammar in `text`, but empty text has TWO model meanings: an editor
-// blank has zero factors; an imported match-all has one empty RaypathParams.
-// Preserve unchanged rows as full values when adapting through a text-only view.
-// operator== intentionally compares editor text, not proof of equivalent filtering.
-struct SummandText {
-  std::string text;
-  std::vector<Factor> factors;
-
-  friend bool operator==(const SummandText& a, const SummandText& b) { return a.text == b.text; }
-  friend bool operator!=(const SummandText& a, const SummandText& b) { return !(a == b); }
-};
-
-// Sum-of-products container: an OR of AND-of-factors rows. Concrete type for
-// FilterConfig::param (replaces the pre-uplift Factor alias). An empty vector
-// is the canonical form of "this filter states no rule" — it expands to zero
-// clauses, which the commit path reads as "no filter" (see the FilterConfig
-// default below).
-using SumOfProducts = std::vector<SummandText>;
-
-// GUI-only data structure: filter configuration.
-//
-// Top-level fields (name/action/sym_*) apply to all filter types; per-summand
-// data lives inside `param` (sum-of-products of Factors). A default-constructed
-// FilterConfig states nothing: its SoP is empty.
-//
-// It used to default to a 1-row / 1-factor SoP holding an empty RaypathParams,
-// inherited from pre-variant builds where "empty raypath" WAS how the editor
-// spelled "no filter". That stopped being true once a factor with empty text
-// became the editor's match-all: the same shape now commits as core's `none`,
-// which under filter_out excludes every ray. The default is the empty vector so
-// that the type's own zero value is the harmless state rather than a match-all
-// one construction away. The editor still opens "no filter" as exactly one
-// blank row — that row is supplied by SetRowsFromSop (edit_modals.cpp) as a
-// display affordance, and is a separate thing from this model default.
-struct FilterConfig {
-  std::string name;
-  int action = 0;  // 0=filter_in, 1=filter_out
-  bool sym_p = true;
-  bool sym_b = true;
-  bool sym_d = true;
-  SumOfProducts param;
-
-  // Compat accessors — degenerate single-factor path.
-  //
-  // Current callers (file_io.cpp / edit_modals.cpp / panels.cpp) still operate
-  // on the pre-uplift "one filter = one simple" mental model. These helpers
-  // present the SoP as if it were a single-factor variant when it structurally
-  // is one, so the existing sites can be adapted mechanically (see plan §4
-  // Step 3) without touching their logic.
-  //
-  // ⚠️ Grammar-conformance caveat (task-gui-sop-data-model): SetRaypath /
-  // SetEntryExit write a SummandText whose `text` is the tolerant legacy
-  // form (may contain the ';' multi-segment OR sugar for raypath). Such
-  // rows are NOT guaranteed to round-trip through ParseSummandText — the
-  // canonical grammar-conformant conversion path is FromLegacyRaypath /
-  // FromLegacyEntryExit in raypath_segments.hpp (they split ';' into rows
-  // and emit one factor per row). SetRaypath / SetEntryExit are the "keep
-  // callers working" compat layer, not the canonical writer. Do not delete
-  // this comment without also retiring the compat callers.
-  //   NB (task-serialization-bidirectional, 333.3, landed): the GUI→core
-  //   serialization (file_io.cpp ExpandSopToClauses, the single source both
-  //   emit twins share) re-splits a factor's internal ';'/comma OR at emit
-  //   time, so a compat-written single-factor ';' row and a FromLegacy-split
-  //   multi-row SoP expand to the SAME core filters (and are operator==-equal
-  //   at the text layer). The `.lmc` writer persists SummandText.text verbatim.
-  bool IsDegenerateSingleFactor() const { return param.size() == 1 && param[0].factors.size() == 1; }
-  bool IsRaypath() const {
-    return IsDegenerateSingleFactor() && std::holds_alternative<RaypathParams>(param[0].factors[0]);
-  }
-  bool IsEntryExit() const {
-    return IsDegenerateSingleFactor() && std::holds_alternative<EntryExitParams>(param[0].factors[0]);
-  }
-  const Factor& DegenerateFactor() const {
-    assert(IsDegenerateSingleFactor() && "FilterConfig::DegenerateFactor() called on non-degenerate SoP");
-    return param[0].factors[0];
-  }
-  const std::string& RaypathText() const {
-    assert(IsRaypath() && "FilterConfig::RaypathText() called on non-raypath degenerate factor");
-    return std::get<RaypathParams>(param[0].factors[0]).raypath_text;
-  }
-  std::string& MutableRaypathText() {
-    assert(IsRaypath() && "FilterConfig::MutableRaypathText() called on non-raypath degenerate factor");
-    return std::get<RaypathParams>(param[0].factors[0]).raypath_text;
-  }
-  const EntryExitParams& EntryExitParamsValue() const {
-    assert(IsEntryExit() && "FilterConfig::EntryExitParamsValue() called on non-EE degenerate factor");
-    return std::get<EntryExitParams>(param[0].factors[0]);
-  }
-  // Compat writers — see the "grammar-conformance caveat" comment above for
-  // why these transparently pass rp.raypath_text through (including any ';'
-  // multi-segment sugar) instead of splitting into multiple rows.
-  void SetRaypath(RaypathParams rp) {
-    param.assign(1, SummandText{ rp.raypath_text, std::vector<Factor>{ Factor{ std::move(rp) } } });
-  }
-  void SetEntryExit(EntryExitParams ep) {
-    std::string text = FormatEntryExitFactorText(ep);
-    param.assign(1, SummandText{ std::move(text), std::vector<Factor>{ Factor{ std::move(ep) } } });
-  }
-
-  // Used by edit_modals.cpp to detect whether the user actually modified the
-  // filter buffer (so an untouched OK on a previously-empty filter doesn't
-  // silently materialize a default-constructed filter into entry.filter).
-  //
-  // ⚠️ When adding a new field above, also:
-  //   1. Compare it here in operator== (`param` vector is compared elementwise
-  //      via SummandText::operator==, which compares `text` only)
-  //   2. Update file_io.cpp serialization (SerializeFilterForGui/ParseFilterFromGuiJson)
-  //   3. Update edit_modals.cpp Filter tab UI to expose it
-  //   4. Update the Factor alternatives (variant) if a new simple-filter
-  //      factor type is added (also extend FromLegacyRaypath / FromLegacyEntryExit
-  //      / ValidateSummandText / ParseSummandText / FormatFactor in
-  //      raypath_segments.hpp accordingly)
-  friend bool operator==(const FilterConfig& a, const FilterConfig& b) {
-    return a.name == b.name && a.action == b.action && a.sym_p == b.sym_p && a.sym_b == b.sym_b && a.sym_d == b.sym_d &&
-           a.param == b.param;
-  }
-  friend bool operator!=(const FilterConfig& a, const FilterConfig& b) { return !(a == b); }
-};
-
-// Linked group invariants (post task-gui-linked-entries):
-//
-// Formal definition: two entries are "linked" iff they share BOTH crystal_id
-// AND filter_id. The fa-link badge shows when >= 2 entries share the same
-// (crystal_id, filter_id) pair. A linked group is the atomic share unit —
-// edits on any member must be observable on all members.
-//
-// Edit propagation rules — what stays linked automatically vs needs explicit
-// propagation:
-//   1. Crystal content edit (in-place CrystalConfig overwrite at the shared
-//      pool slot): AUTOMATIC. All entries sharing the crystal_id see the new
-//      content via the pool indirection.
-//   2. Filter content edit (in-place FilterConfig overwrite at the shared
-//      pool slot): AUTOMATIC. Same mechanism via shared filter_id.
-//   3. Filter add (entry.filter_id: None -> Some N): NEEDS PROPAGATION.
-//      The new pool slot is bound only to the editing entry by default;
-//      linked siblings (previously at (cid, None) with this entry) must
-//      also have their filter_id flipped to N — otherwise the group
-//      decoheres and the badge disappears.
-//   4. Filter remove (entry.filter_id: Some -> None): NEEDS PROPAGATION.
-//      Linked siblings must also have filter_id cleared.
-//
-// Crystal_id never changes through normal edits (the editing entry rewrites
-// its own pool slot, not the id). The only id-flipping operations are:
-//   - Pick-mode "Link to..." (ApplyPickLink in panels.cpp): editing entry
-//     adopts target's (crystal_id, filter_id) atomically.
-//   - "Unlink" (UnlinkEntryFromPool in panels.cpp): clones pool slot(s) to
-//     fork off a private copy.
-//   - "Duplicate" (panels.cpp): clone-to-pool produces a fully independent
-//     new entry.
-//   - Filter add/remove (above): only filter_id flips.
-//
-// Propagation owner: ApplyBuffersToEntry in edit_modals.cpp via the local
-// `propagate_filter_id_to_linked` lambda. Touch that lambda's call sites if
-// you add a new filter_id-flipping path.
-// See doc/raypath/filter-architecture.md §1 for the core/sim-side view of the same invariant.
-
-// GUI-only data structure: one crystal+filter entry card in the layer model.
-//
-// ID-pool model: EntryCard holds indices into GuiState::crystals / GuiState::filters
-// rather than owning CrystalConfig/FilterConfig inline. "Linking = identity" — N
-// entries sharing the same crystal_id automatically observe pool mutations on
-// the next render, no mirror logic needed.
-//
-// operator== compares ids + proportion + enabled only (intentional: pool
-// contents are compared via the pool itself in ConfigSnapshot/round-trip
-// tests). Adding a field here requires updating operator== too.
-struct EntryCard {
-  int crystal_id = 0;
-  std::optional<int> filter_id;
-  float proportion = 100.0f;
-
-  // "Participates in the simulation" toggle. GUI-only concept: it never
-  // crosses the C API — BuildScene translates enabled=false into the
-  // proportion=0 the engine already understands, leaving `proportion` itself
-  // untouched so the user's weight survives a disable/enable round trip.
-  //
-  // Semantics are "exclude, then re-run", NOT display-time subtraction: the
-  // excluded crystal's share of the fixed total ray count is redistributed to
-  // its siblings by PartitionCrystalRayNum, so the remaining crystals get more
-  // samples (less noise, and auto-EV brightness moves with it). This is why the
-  // card's toggle must not reuse the Colors panel's eye glyph, which does mean
-  // display-time subtraction.
-  bool enabled = true;
-
-  friend bool operator==(const EntryCard& a, const EntryCard& b) {
-    return a.crystal_id == b.crystal_id && a.filter_id == b.filter_id && a.proportion == b.proportion &&
-           a.enabled == b.enabled;
-  }
-  friend bool operator!=(const EntryCard& a, const EntryCard& b) { return !(a == b); }
-};
-// Apple Silicon + libc++ only. New EntryCard layout (post ID-pool migration):
-// int crystal_id (4) + optional<int> filter_id (8) + float proportion (4)
-// + bool enabled (1, padded to 4) = 20 bytes.
-// Pinning the Apple build catches accidental field additions during local dev;
-// Linux/Windows CI still compiles the struct.
-#if defined(__APPLE__) && defined(__aarch64__)
-static_assert(sizeof(EntryCard) == 20,
-              "EntryCard size changed (check id fields / proportion / enabled / operator== for new fields)");
-#endif
-
-struct Layer {
-  float probability = 0.0f;  // Probability of multi-scatter continuation (0 = single scatter), range [0,1]
-  std::vector<EntryCard> entries;
-
-  friend bool operator==(const Layer& a, const Layer& b) {
-    return a.probability == b.probability && a.entries == b.entries;
-  }
-  friend bool operator!=(const Layer& a, const Layer& b) { return !(a == b); }
-};
-
 // task-342.3 (scrum-raypath-color-design2): GUI-side raypath color model.
 // Mirrors LUMICE_ColorClassRef / LUMICE_ColorClass but with GUI-friendly types
 // (crystal pool ids instead of LUMICE C-API ids, predicate text instead of a
@@ -1393,46 +880,7 @@ inline constexpr const char* kAngularDistSectionOpenKey = "overlay_angular_dist_
 // alias when the current key is absent; nothing writes it, so a re-saved document migrates.
 inline constexpr const char* kLegacyAngularDistSectionOpenKey = "overlay_view_dist_section_open";
 
-struct GuiState {
-  // ID-pool model (restored from pre-card-redesign): EntryCard holds indices
-  // into these pools. Editing a pool slot is observed by every entry sharing
-  // its id on the next render. Pool is append-only within a session; orphan
-  // entries (no entry references them) are filtered out at save time and the
-  // pool is implicitly re-compacted on load.
-  std::vector<CrystalConfig> crystals;
-  std::vector<FilterConfig> filters;
-
-  // Pick-mode runtime state (eyedropper "Link to..."). Holds the source entry
-  // ref while the user picks a target card to share its crystal_id+filter_id
-  // with. Not serialized, not in ConfigSnapshot.
-  struct EntryRef {
-    int layer_idx;
-    int entry_idx;
-  };
-  std::optional<EntryRef> pick_link_source;
-
-  // Duplicate focus feedback (owner ruling 2026-11-22): duplicating a card with the edit modal
-  // CLOSED flashes the new card's border once (a ~kDuplicateFlashSeconds fade from the active
-  // accent down to the plain border) instead of auto-opening a modal on the clone. Session-only:
-  // never serialized, not in ConfigSnapshot, no dirty — a pure visual gesture. It names an ENTRY
-  // by position, not a pool crystal, so cards sharing the clone's crystal do not flash with it;
-  // it follows that entry through reorder / unrelated deletes via the NotifyEntryMoved /
-  // NotifyEntryDeleted / NotifyLayerDeleted compensation (the same rule pick_link_source rides),
-  // drops when the entry or its layer is deleted, and ResetFrontendState clears it on every
-  // document reset (New / Open / Revert). Only the most recent successful duplicate holds it —
-  // a second duplicate replaces it; it is never a queue or a history.
-  struct DuplicateFlash {
-    int layer_idx = -1;
-    int entry_idx = -1;
-    double start_time = 0.0;  // ImGui::GetTime() when armed. The fade is measured on ImGui's frame
-                              // clock so a --fixed-dt gui_test replay is deterministic; no wall
-                              // clock anywhere on this path.
-  };
-  std::optional<DuplicateFlash> duplicate_flash;
-
-  // Layers (entry cards reference crystals/filters via pool ids)
-  std::vector<Layer> layers;
-
+struct GuiState : SceneDocument, EntryEditorSession {
   // Scene
   SunConfig sun;
   SimConfig sim;
@@ -1763,7 +1211,7 @@ struct GuiState {
   struct RaypathAnalysisSession {
     presenter::AnalysisList list;
     bool started = false;
-    std::vector<CrystalConfig> frozen_crystals;
+    StableIdPool<CrystalId, CrystalConfig> frozen_crystals;
     std::map<int, int> frozen_core_to_pool;
     float frozen_sun_altitude = 20.0f;
     std::array<float, 3> analyzed_cone_center{};
@@ -1839,9 +1287,9 @@ struct GuiState {
   // banner is allowed to over-report, and exempting one field would need a second comparator whose
   // every future field would have to be weighed again. Not written as a special case on purpose.
   struct AnalysisSceneIdentity {
-    std::vector<CrystalConfig> crystals;
+    StableIdPool<CrystalId, CrystalConfig> crystals;
     std::vector<Layer> layers;
-    std::vector<FilterConfig> filters;
+    StableIdPool<FilterId, FilterConfig> filters;
     SunConfig sun;
     SimConfig sim;
     RenderConfigResimFields renderer_resim;
@@ -1973,8 +1421,8 @@ struct GuiState {
   //     discipline (code review + the field-sync audit comment above). Stronger
   //     protection was deferred (see plan.md S5b) as disproportionate to risk.
   struct ConfigSnapshot {
-    std::vector<CrystalConfig> crystals;
-    std::vector<FilterConfig> filters;
+    StableIdPool<CrystalId, CrystalConfig> crystals;
+    StableIdPool<FilterId, FilterConfig> filters;
     std::vector<Layer> layers;
     SunConfig sun;
     SimConfig sim;
@@ -2135,7 +1583,7 @@ inline const char* CrystalTypeName(CrystalType type) {
 // number move whenever an unrelated card is deleted.
 inline std::string FormatCrystalIdentity(const GuiState& state, int pool_id) {
   std::string out = "#" + std::to_string(pool_id);
-  if (pool_id < 0 || static_cast<size_t>(pool_id) >= state.crystals.size()) {
+  if (!state.crystals.Contains(pool_id)) {
     // The id still leads: a dangling ref's whole diagnostic value is WHICH id dangles.
     return out + " <missing>";
   }
@@ -2177,7 +1625,7 @@ inline std::string FormatCrystalIdentity(const GuiState& state, int pool_id) {
 // which is the same lesson the two shrinks above record.
 // Size then held at 176 when SimConfig gained `ray_allocation_adaptive` (v4.37): the bool sits in
 // the padding that followed `infinite`, so the snapshot did not move. Read off the compiler.
-static_assert(sizeof(GuiState::ConfigSnapshot) == 176,
+static_assert(sizeof(GuiState::ConfigSnapshot) == 192,
               "GuiState::ConfigSnapshot size changed; audit From()/ApplyTo() implementations below");
 #endif
 
@@ -2222,8 +1670,9 @@ inline GuiState::AnalysisSceneIdentity GuiState::AnalysisSceneIdentity::From(con
 }
 
 inline bool GuiState::AnalysisSceneIdentity::Matches(const GuiState& state) const {
-  return crystals == state.crystals && layers == state.layers && filters == state.filters && sun == state.sun &&
-         sim == state.sim && renderer_resim.Matches(state.renderer);
+  return crystals == state.crystals && CompiledLayers(layers, filters) == CompiledLayers(state.layers, state.filters) &&
+         CompiledFiltersEqual(filters, state.filters) && sun == state.sun && sim == state.sim &&
+         renderer_resim.Matches(state.renderer);
 }
 
 // Convenience helpers (intended for tests + ad-hoc call sites). Production
@@ -2244,7 +1693,7 @@ inline void SetFilter(GuiState& s, EntryCard& e, const FilterConfig& f) {
   if (e.filter_id.has_value()) {
     s.filters[*e.filter_id] = f;
   } else {
-    e.filter_id = static_cast<int>(s.filters.size());
+    e.filter_id = s.filters.NextKey();
     s.filters.push_back(f);
   }
 }
@@ -2268,6 +1717,7 @@ inline void SeedDefaultDocumentContents(GuiState& s) {
   EntryCard entry;  // crystal_id = 0, filter_id = nullopt, proportion = 100
   layer.entries.push_back(entry);
   s.layers.push_back(layer);
+  s.EnsureEntityIds();
 }
 
 inline GuiState InitDefaultState() {

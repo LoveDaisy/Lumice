@@ -362,9 +362,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
   // Live validation: observe the committed document, not a confirmation button.
   // ---------------------------------------------------------------------------------------------
 
-  // A row that cannot commit must stop the commit, and stop it in a recoverable way. Both halves
-  // are needed: a gate that never releases is as broken as one that never closes, and the second
-  // half is what proves the gate is reading the live buffer rather than latching once.
+  // Drafts persist immediately; only a complete expression contributes compiled factors.
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "an_incomplete_row_waits_until_it_can_commit");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -373,9 +371,11 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       OpenFilterModal(ctx);
       IM_CHECK(CommittedFilter() == nullptr);  // a blank editor carries no filter
 
-      EditRowText(ctx, "**/##row_text_0", "3-");  // incomplete: a path with nothing after the dash
+      EditRowText(ctx, "**/##row_text_0", "3-");
       ctx->Yield(2);
-      IM_CHECK(CommittedFilter() == nullptr);
+      IM_CHECK(CommittedFilter() != nullptr);
+      IM_CHECK_STR_EQ(CommittedFilter()->param[0].text.c_str(), "3-");
+      IM_CHECK(CommittedFilter()->param[0].factors.empty());
 
       EditRowText(ctx, "**/##row_text_0", "3-5");
       ctx->Yield(2);

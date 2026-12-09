@@ -604,6 +604,35 @@ representative path 的 computing/not requested/error/refused；健康路径不�
 
 ## 11. 视图侧副本与位置引用的重同步不变量
 
+### 当前条目身份与草稿边界
+
+`presenter/scene_document.hpp` owns the framework-free document values. `GuiState` inherits
+`SceneDocument` and `EntryEditorSession`; the tier checker reads both base declarations.
+`EntryId` / `LayerId` are document-local stable identities assigned on import, not serialized
+positions. Crystal/filter pools allocate monotonic keys; erasure never shifts another live key.
+Existing integer-facing pool references remain keys, not live-slot ordinals. File codecs compact
+reachable slots at the wire boundary without changing the runtime pools.
+
+`EntryEditorPresenter` owns entry commands. `active_entry` is the selection source of truth;
+Duplicate always selects the independent whole-value copy inserted below its source. Delete
+selects the next adjacent entry, or the previous one at the end, and refuses a layer's last entry.
+The editor resolves the selection each frame. Its retained widget buffers are borrowed views
+keyed by the loaded `EntryId`, reloaded on selection change; they are not positional bindings.
+The full widget-buffer replacement is separate from this domain boundary. Reorder needs no
+binding compensation. Creation publishes `{last_created_entry, created_entry_seq}`; pulse time
+belongs only to the drawing layer and resets with document/list lifetime.
+
+`SummandText.text` retains incomplete/invalid editor input across selection, close/reopen and
+Duplicate. `CompileSummand` validates before parsing, so an invalid suffix cannot compile a
+valid prefix. Invalid rows have empty `factors`. Reconciliation compares compiled factors and
+effective filter presence; engine translation skips empty factors; project saving formats only
+compiled rows. Raw draft-only changes therefore do not request a re-simulation or persist an
+invalid row. Removing a previously compiled predicate still changes the executable scene.
+
+The historical positional-compensation descriptions below explain the retired entry mechanism;
+color-class references still use wire-format layer positions and retain their deletion mapping.
+
+
 > 状态：as-built（2026-09-20）。触发缺陷：光路分析面板对某行点「Exclude this raypath」时，若 Immediate 模式的
 > 「Edit Entry」弹窗正开在同一 entry 上，filter 看不见变化也不生效（内测报告 + owner 本机复现）。修复落在
 > `src/gui/edit_modals.cpp`（`PullBuffersFromPool` / `PullField` / `PullSummandRows` / `SyncBaselineFromPool`）、

@@ -152,12 +152,18 @@ constexpr float kShapeSpreadColWidth = 60.0f;
 constexpr float kShapeSyncColWidth = 29.0f;
 
 static ActiveModal g_active_modal = ActiveModal::kNone;
-static int g_modal_layer_idx = -1;
+static GuiState* g_modal_state = nullptr;
+// Identity of the borrowed widget buffers, not a second application selection.
+static std::optional<EntryId> g_buffer_entry;
+static SceneDocument::Position ModalPosition() {
+  return g_modal_state && g_modal_state->active_entry ? g_modal_state->Locate(*g_modal_state->active_entry) :
+                                                        SceneDocument::Position{};
+}
 // Tracks the crystal_id currently loaded into the preview trackball state so we
 // can detect card-to-card switches inside OpenEditModal (see Bug 2 fix). -1 =
 // no crystal loaded yet; cleared in ResetModalState alongside layer/entry idx.
 static int g_modal_view_crystal_id = -1;
-static int g_modal_entry_idx = -1;
+
 
 // The Label chips' per-crystal preset memory (SwitchAxisChip in axis_presets.hpp): for each pool
 // crystal, one triple per label — the parameters the crystal last held when the user left that
@@ -172,15 +178,15 @@ static int g_modal_entry_idx = -1;
 // Closing the editor keeps the exploration memory.
 static std::unordered_map<int, AxisPresetMemorySlots> g_axis_preset_memory;
 
-// The open modal's own crystal id, for keying g_axis_preset_memory. -1 when the modal's positional
+// The active entry's crystal id, for keying g_axis_preset_memory. -1 when the stable
 // binding points outside the pool; on the real path the Axis tab only renders after OpenEditModal
 // bound a valid (layer, entry), so the guard is defensive rather than a known gap (mirrors
 // IsCurrentModalDApplicable's). Deliberately a fresh derivation, not g_modal_view_crystal_id —
 // that one is the trackball's open-time cache for card-switch pose resets, while keying the
 // memory wants the binding read at each press.
 static int AxisMemoryCrystalId(const GuiState& state) {
-  const int ly = g_modal_layer_idx;
-  const int en = g_modal_entry_idx;
+  const int ly = ModalPosition().layer_idx;
+  const int en = ModalPosition().entry_idx;
   const bool has_valid_entry = ly >= 0 && ly < static_cast<int>(state.layers.size()) && en >= 0 &&
                                en < static_cast<int>(state.layers[ly].entries.size());
   return has_valid_entry ? state.layers[ly].entries[en].crystal_id : -1;
@@ -918,13 +924,14 @@ namespace {
 // Build a SumOfProducts from the current row buffers. Each row's text is
 // re-parsed via ParseSummandText (tolerant parser: invalid tokens are dropped
 // so a mid-typing row still produces a coherent Factor vector).
+LUMICE_CrystalKind CurrentValidationKind();
+
 SumOfProducts BuildSopFromRows(const std::vector<SummandRowBuf>& rows) {
   SumOfProducts out;
   out.reserve(rows.size());
   for (const auto& row : rows) {
     std::string text = row.text;
-    auto factors = ParseSummandText(text);
-    out.push_back(SummandText{ std::move(text), std::move(factors) });
+    out.push_back(CompileSummand(std::move(text), CurrentValidationKind()));
   }
   return out;
 }
@@ -1003,8 +1010,8 @@ FilterConfig TopFieldsOf(const FilterConfig& src) {
 // Any new edit-buffer field added in the future must be appended here, in PullBuffersFromPool AND
 // in ApplyBuffersToEntry, to keep the baseline / pull / commit paths symmetric.
 void SyncBaselineFromPool(const GuiState& state) {
-  const int ly = g_modal_layer_idx;
-  const int en = g_modal_entry_idx;
+  const int ly = ModalPosition().layer_idx;
+  const int en = ModalPosition().entry_idx;
   if (ly < 0 || ly >= static_cast<int>(state.layers.size()) || en < 0 ||
       en >= static_cast<int>(state.layers[ly].entries.size())) {
     return;
@@ -1144,7 +1151,7 @@ void PullSummandRows(const SumOfProducts& theirs) {
 // current or the push overwrites a slot the user is not even looking at. The indices are valid by
 // the caller's guard.
 void PullBuffersFromPool(GuiState& state) {
-  const EntryCard& entry = state.layers[g_modal_layer_idx].entries[g_modal_entry_idx];
+  const EntryCard& entry = state.layers[ModalPosition().layer_idx].entries[ModalPosition().entry_idx];
   const CrystalConfig& pool_crystal = state.crystals[entry.crystal_id];
 
   g_pull_adopted.crystal_name = PullField(g_crystal_buf.name, g_crystal_buf_snapshot.name, pool_crystal.name);
@@ -1210,19 +1217,15 @@ void OpenEditModal(const EditRequest& req, GuiState& state) {
   }
 
   auto& entry = state.layers[ly].entries[en];
-  g_modal_layer_idx = ly;
-  g_modal_entry_idx = en;
+  state.EnsureEntityIds();
+  CommitModalEditBuffers(state);
+  state.active_entry = entry.id;
+  g_modal_state = &state;
+  g_buffer_entry = entry.id;
 
   // Initialize all three buffers (regardless of req.target) so any tab the user
   // switches to shows the entry's current values.
   //
-  // Reallocation note: do NOT call state.crystals.reserve() here. External
-  // callers may hold const references into the pool (e.g. tests that bind
-  // `auto& cr = state.crystals[...]` across a modal-open boundary); growing
-  // the vector would invalidate those. The modal's own reads below copy into
-  // local buffers immediately, so no long-lived pool reference is needed.
-  // Pick-mode push_back paths (Link / Unlink / Duplicate) happen *after* the
-  // modal closes, when no external references are held.
   const CrystalConfig& src_crystal = state.crystals[entry.crystal_id];
 
   // Bug 2 fix: card-to-card switch must reset preview pose to the target
@@ -2616,9 +2619,7 @@ static void RenderSummandRowList() {
     }
     PopDestructiveStyle();
 
-    // Per-row inline validation hint (first non-valid across the list is
-    // enough to block commit; still show every offending row so the user can fix
-    // them in any order).
+    // Draft feedback is local to the row; it never blocks navigation or duplication.
     if (!is_empty) {
       switch (v.state) {
         case LUMICE_RAYPATH_VALID:
@@ -2888,8 +2889,8 @@ static void RenderFilterModal() {
   // No valid entry: the D hint alone, as before shape was consulted.
   SymmetryAvailability avail{ 1, true, false, false };
   {
-    const int ly = g_modal_layer_idx;
-    const int en = g_modal_entry_idx;
+    const int ly = ModalPosition().layer_idx;
+    const int en = ModalPosition().entry_idx;
     if (ly >= 0 && ly < static_cast<int>(g_state.layers.size()) && en >= 0 &&
         en < static_cast<int>(g_state.layers[ly].entries.size())) {
       const auto& entry_ref = g_state.layers[ly].entries[en];
@@ -2921,7 +2922,7 @@ EditModalTarget GetEditModalTarget() {
   if (!IsEditModalOpen()) {
     return { -1, -1 };
   }
-  return { g_modal_layer_idx, g_modal_entry_idx };
+  return { ModalPosition().layer_idx, ModalPosition().entry_idx };
 }
 
 namespace {
@@ -2941,104 +2942,14 @@ int CompensatePositionalIndexForDeletion(int idx, int deleted_idx) {
   return idx;
 }
 
-// The move counterpart of the deletion rule above, for an element taken out at from_idx and
-// reinserted at to_idx (std::rotate semantics): the moved element follows itself to to_idx, every
-// element strictly between the two positions shifts one step toward from_idx, the rest stay put.
-// Nothing is removed, so unlike the deletion rule there is no -1 outcome.
-int CompensatePositionalIndexForMove(int idx, int from_idx, int to_idx) {
-  if (idx == from_idx) {
-    return to_idx;
-  }
-  if (from_idx < to_idx && idx > from_idx && idx <= to_idx) {
-    return idx - 1;
-  }
-  if (from_idx > to_idx && idx >= to_idx && idx < from_idx) {
-    return idx + 1;
-  }
-  return idx;
-}
 }  // namespace
 
-void NotifyEntryDeleted(GuiState& state, int layer_idx, int deleted_entry_idx) {
-  if (g_active_modal == ActiveModal::kOpen && layer_idx == g_modal_layer_idx) {
-    const int compensated = CompensatePositionalIndexForDeletion(g_modal_entry_idx, deleted_entry_idx);
-    if (compensated < 0) {
-      // Same close as the bounds guard in RenderEditModals performs — one behaviour, reached from
-      // the two directions a delete can come from.
-      g_active_modal = ActiveModal::kNone;
-    } else {
-      g_modal_entry_idx = compensated;
-    }
-  }
-  // Independent of the modal: the armed "Link to..." source names an entry by position too.
-  if (state.pick_link_source.has_value() && state.pick_link_source->layer_idx == layer_idx) {
-    const int compensated = CompensatePositionalIndexForDeletion(state.pick_link_source->entry_idx, deleted_entry_idx);
-    if (compensated < 0) {
-      state.pick_link_source.reset();  // the armed entry is gone: end pick mode (see edit_modals.hpp)
-    } else {
-      state.pick_link_source->entry_idx = compensated;
-    }
-  }
-  // And the duplicate flash names an entry by position too (GuiState::DuplicateFlash). Same rule
-  // as the pick source: the deleted target ends the flash, a target after the erase follows its
-  // entry down — a flash that stayed behind would light the card that moved into the slot.
-  if (state.duplicate_flash.has_value() && state.duplicate_flash->layer_idx == layer_idx) {
-    const int compensated = CompensatePositionalIndexForDeletion(state.duplicate_flash->entry_idx, deleted_entry_idx);
-    if (compensated < 0) {
-      state.duplicate_flash.reset();
-    } else {
-      state.duplicate_flash->entry_idx = compensated;
-    }
-  }
-}
-
-void NotifyEntryMoved(GuiState& state, int layer_idx, int from_idx, int to_idx) {
-  if (from_idx == to_idx) {
-    return;
-  }
-  if (g_active_modal == ActiveModal::kOpen && layer_idx == g_modal_layer_idx) {
-    g_modal_entry_idx = CompensatePositionalIndexForMove(g_modal_entry_idx, from_idx, to_idx);
-  }
-  if (state.pick_link_source.has_value() && state.pick_link_source->layer_idx == layer_idx) {
-    state.pick_link_source->entry_idx =
-        CompensatePositionalIndexForMove(state.pick_link_source->entry_idx, from_idx, to_idx);
-  }
-  // The duplicate flash rides the same rule (see NotifyEntryDeleted): it denotes the entry, not
-  // the slot, so a reorder keeps the fade on the card it armed on.
-  if (state.duplicate_flash.has_value() && state.duplicate_flash->layer_idx == layer_idx) {
-    state.duplicate_flash->entry_idx =
-        CompensatePositionalIndexForMove(state.duplicate_flash->entry_idx, from_idx, to_idx);
-  }
-}
-
 void NotifyLayerDeleted(GuiState& state, int deleted_layer_idx) {
-  if (g_active_modal == ActiveModal::kOpen) {
-    const int compensated = CompensatePositionalIndexForDeletion(g_modal_layer_idx, deleted_layer_idx);
-    if (compensated < 0) {
-      // Every entry the modal could have been editing went with the layer.
-      g_active_modal = ActiveModal::kNone;
-    } else {
-      g_modal_layer_idx = compensated;
-    }
+  if (state.active_entry && !state.Find(*state.active_entry)) {
+    state.active_entry.reset();
   }
-  // Independent of the modal: the armed "Link to..." source and the colour-class refs name layers
-  // by position too, and both outlive any modal, so they follow the erase every time.
-  if (state.pick_link_source.has_value()) {
-    const int compensated = CompensatePositionalIndexForDeletion(state.pick_link_source->layer_idx, deleted_layer_idx);
-    if (compensated < 0) {
-      state.pick_link_source.reset();  // the armed entry went with its layer: end pick mode
-    } else {
-      state.pick_link_source->layer_idx = compensated;
-    }
-  }
-  // The duplicate flash follows a surviving layer the same way; its own layer going away ends it.
-  if (state.duplicate_flash.has_value()) {
-    const int compensated = CompensatePositionalIndexForDeletion(state.duplicate_flash->layer_idx, deleted_layer_idx);
-    if (compensated < 0) {
-      state.duplicate_flash.reset();
-    } else {
-      state.duplicate_flash->layer_idx = compensated;
-    }
+  if (state.pick_link_source && !state.Find(*state.pick_link_source)) {
+    state.pick_link_source.reset();
   }
   for (ColorClassConfig& cls : state.raypath_color) {
     for (ColorClassRefConfig& ref : cls.match) {
@@ -3051,20 +2962,6 @@ namespace {
 // Defined further down, in the same anonymous namespace as the modal edit buffers it applies.
 void CommitAllBuffersImmediate(GuiState& state);
 
-// Duplicate must reject a rebind that would discard a non-committable draft:
-// does the Filter tab hold a draft the commit refuses to write? A blank row validates kValid (the
-// "empty ≡ no filter" rule lives in the committer, not here); a half-typed or malformed row
-// blocks. `g_filter_remove_intent` short-circuits it: an explicit removal always commits.
-//
-bool FilterDraftCommittable() {
-  if (g_filter_remove_intent) {
-    return true;
-  }
-  const auto kind = CurrentValidationKind();
-  return std::none_of(g_summand_rows.begin(), g_summand_rows.end(), [kind](const SummandRowBuf& row) {
-    return SummandRowBlocksCommit(ValidateSummandText(row.text, kind).state);
-  });
-}
 }  // namespace
 
 void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx) {
@@ -3076,17 +2973,15 @@ void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx) {
     CommitAllBuffersImmediate(state);
     g_active_modal = ActiveModal::kNone;
   }
-  state.pick_link_source = GuiState::EntryRef{ layer_idx, entry_idx };
-}
-
-bool ModalEditCommittable() {
-  // No modal open: nothing in flight, nothing a rebind could lose. With one open, the answer is
-  // filter draft validation — see FilterDraftCommittable.
-  return g_active_modal != ActiveModal::kOpen || FilterDraftCommittable();
+  state.EnsureEntityIds();
+  if (layer_idx >= 0 && layer_idx < static_cast<int>(state.layers.size()) && entry_idx >= 0 &&
+      entry_idx < static_cast<int>(state.layers[layer_idx].entries.size())) {
+    state.pick_link_source = state.layers[layer_idx].entries[entry_idx].id;
+  }
 }
 
 void CommitModalEditBuffers(GuiState& state) {
-  if (g_active_modal != ActiveModal::kOpen) {
+  if (g_active_modal != ActiveModal::kOpen || g_modal_state != &state || g_buffer_entry != state.active_entry) {
     return;
   }
   // The shared commit body (diff-gated: an untouched editor commits nothing). Deliberately NOT
@@ -3114,8 +3009,8 @@ void ResetSpectrumModalStateGlobals();
 
 void CloseEditModalOnDocumentReset() {
   g_active_modal = ActiveModal::kNone;
-  g_modal_layer_idx = -1;
-  g_modal_entry_idx = -1;
+  g_modal_state = nullptr;
+  g_buffer_entry.reset();
   g_modal_view_crystal_id = -1;
   g_crystal_buf = {};
   g_crystal_buf_snapshot = {};
@@ -3214,8 +3109,8 @@ float TestGetSummaryMeasuredWrappedHeight() {
 }
 
 bool IsCurrentModalDApplicable() {
-  const int ly = g_modal_layer_idx;
-  const int en = g_modal_entry_idx;
+  const int ly = ModalPosition().layer_idx;
+  const int en = ModalPosition().entry_idx;
   if (ly < 0 || ly >= static_cast<int>(g_state.layers.size())) {
     return false;
   }
@@ -3256,7 +3151,7 @@ void WriteFilterToPool(GuiState& state, EntryCard& entry, const FilterConfig& fi
     state.filters[*entry.filter_id] = filter;
   } else {
     const std::optional<int> old_filter_id = entry.filter_id;
-    entry.filter_id = static_cast<int>(state.filters.size());
+    entry.filter_id = state.filters.NextKey();
     state.filters.push_back(filter);
     PropagateFilterIdToLinked(state, entry.crystal_id, old_filter_id, entry.filter_id);
   }
@@ -3292,7 +3187,7 @@ bool IsFilterDirty() {
 // changes; the commit path computes it by comparing the pool slot before vs
 // after the write, plus the entry's own id fields.
 struct ApplyBuffersResult {
-  bool valid;          // false if g_modal_layer_idx / g_modal_entry_idx out of range
+  bool valid;          // false if ModalPosition().layer_idx / ModalPosition().entry_idx out of range
   bool entry_changed;  // crystal/axis/filter content or entry ids changed
 };
 
@@ -3303,8 +3198,8 @@ struct ApplyBuffersResult {
 // PullBuffersFromPool in the same change (the three drive the commit path, the baseline and the
 // per-frame pull; a field missing from the pull is a field the push overwrites blind).
 ApplyBuffersResult ApplyBuffersToEntry(GuiState& state) {
-  const int ly = g_modal_layer_idx;
-  const int en = g_modal_entry_idx;
+  const int ly = ModalPosition().layer_idx;
+  const int en = ModalPosition().entry_idx;
   if (ly < 0 || ly >= static_cast<int>(state.layers.size()) || en < 0 ||
       en >= static_cast<int>(state.layers[ly].entries.size())) {
     return { false, false };
@@ -3339,14 +3234,7 @@ ApplyBuffersResult ApplyBuffersToEntry(GuiState& state) {
   // the two primitives this function used to hold as local lambdas — promoted so the analysis
   // panel's "Exclude this raypath" binds a filter the same way the editor does.
 
-  // H5 sum-of-products commit. Three exit paths:
-  //   1. Explicit Remove Filter (intent flag): drop filter_id unconditionally,
-  //      skip row validation.
-  //   2. Effectively-empty SoP (no non-blank rows): drop filter_id — matches
-  //      the pre-task "empty raypath ≡ no filter" UX under H5 semantics.
-  //   3. At least one non-blank row, all rows validate as kValid: materialize
-  //      the (blank-stripped) SoP into the pool. Rows that are kIncomplete /
-  //      kInvalid gate the write out (mirrors the pre-task per-type kValid gate).
+  // Explicit removal clears the binding; otherwise preserve nonblank rows, including drafts.
   if (g_filter_remove_intent) {
     const std::optional<int> old_filter_id = entry.filter_id;
     entry.filter_id = std::nullopt;
@@ -3362,16 +3250,9 @@ ApplyBuffersResult ApplyBuffersToEntry(GuiState& state) {
       entry.filter_id = std::nullopt;
       PropagateFilterIdToLinked(state, entry.crystal_id, old_filter_id, entry.filter_id);
     } else if (g_filter_present_baseline || buf_changed) {
-      if (FilterDraftCommittable()) {
-        FilterConfig out;
-        out.name = g_filter_top.name;
-        out.action = g_filter_top.action;
-        out.sym_p = g_filter_top.sym_p;
-        out.sym_b = g_filter_top.sym_b;
-        out.sym_d = g_filter_top.sym_d;
-        out.param = std::move(sop);
-        WriteFilterToPool(state, entry, out);
-      }
+      FilterConfig out = g_filter_top;
+      out.param = std::move(sop);
+      WriteFilterToPool(state, entry, out);
     }
   }
 
@@ -3391,7 +3272,7 @@ void CommitAllBuffersImmediate(GuiState& state) {
   if (!r.valid || !r.entry_changed) {
     return;
   }
-  g_thumbnail_cache.Invalidate(state.layers[g_modal_layer_idx].entries[g_modal_entry_idx].crystal_id);
+  g_thumbnail_cache.Invalidate(state.layers[ModalPosition().layer_idx].entries[ModalPosition().entry_idx].crystal_id);
   g_crystal_mesh_hash = -1;
 }
 
@@ -3420,8 +3301,8 @@ void RenderModalTabBar(GuiState& state, const char* crystal_label, const char* a
   // can bleed one entry's edit into another. The TabBar / TabItem IDs are left
   // unscoped on purpose — the tab-selection state machine (g_pending_tab_select
   // + ImGuiTabItemFlags_SetSelected) is delicate and must keep a stable identity.
-  const int entry_layer = g_modal_layer_idx;
-  const int entry_index = g_modal_entry_idx;
+  const int entry_layer = ModalPosition().layer_idx;
+  const int entry_index = ModalPosition().entry_idx;
   // The tab bodies below read g_pull_adopted; it is only meaningful if this frame's pull wrote it.
   assert(g_pull_generation == ImGui::GetFrameCount() && "PullBuffersFromPool must run before the tab bar each frame");
   const ActiveTab tab_before_render = g_active_tab;
@@ -3531,8 +3412,8 @@ static float EditModalFlexPaneHeight(float budget, float floor_h, float max_h) {
 // Expanded layout: preview+Crystal in a left column; Axis (short, fixed) stacked over Filter (gets
 // the remaining height) in a right column. No tab bar.
 static void RenderModalTwoColumn(GuiState& state, float max_h) {
-  const int entry_layer = g_modal_layer_idx;
-  const int entry_index = g_modal_entry_idx;
+  const int entry_layer = ModalPosition().layer_idx;
+  const int entry_index = ModalPosition().entry_idx;
   assert(g_pull_generation == ImGui::GetFrameCount() &&
          "PullBuffersFromPool must run before the Expanded column layout each frame");
   const ImGuiStyle& style = ImGui::GetStyle();
@@ -3605,13 +3486,12 @@ static void RenderModalTwoColumn(GuiState& state, float max_h) {
 }  // namespace
 
 void RenderEditModals(GuiState& state, GLFWwindow* window) {
-  // Index validity guard: if the target entry was deleted while modal is open, close it.
   if (g_active_modal == ActiveModal::kOpen) {
-    bool valid = g_modal_layer_idx >= 0 && g_modal_layer_idx < static_cast<int>(state.layers.size()) &&
-                 g_modal_entry_idx >= 0 &&
-                 g_modal_entry_idx < static_cast<int>(state.layers[g_modal_layer_idx].entries.size());
-    if (!valid) {
+    const auto p = state.active_entry ? state.Locate(*state.active_entry) : SceneDocument::Position{};
+    if (p.layer_idx < 0) {
       g_active_modal = ActiveModal::kNone;
+    } else if (g_buffer_entry != state.active_entry) {
+      OpenEditModal({ GetActiveTabAsEditTarget(), p.layer_idx, p.entry_idx }, state);
     }
   }
 
@@ -3705,8 +3585,8 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
   // (crystal_id, filter_id) pair. "Link to..." starts pick-mode; "Unlink"
   // forks the pool slots so this entry becomes independent.
   {
-    const int ly = g_modal_layer_idx;
-    const int en = g_modal_entry_idx;
+    const int ly = ModalPosition().layer_idx;
+    const int en = ModalPosition().entry_idx;
     if (ly >= 0 && ly < static_cast<int>(state.layers.size()) && en >= 0 &&
         en < static_cast<int>(state.layers[ly].entries.size())) {
       const auto& cur_entry = state.layers[ly].entries[en];
@@ -3841,7 +3721,7 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
     RenderModalTwoColumn(state, max_h);
   }
 
-  // Push valid edits every frame; invalid filter drafts remain in the text buffers.
+  // Push values and non-blocking drafts every frame; only factors cross execution/save boundaries.
   CommitAllBuffersImmediate(state);
   ImGui::Separator();
   if (ImGui::Button("Close##edit_modal", ImVec2(UiPx(80.0f), 0.0f))) {
@@ -3908,7 +3788,7 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
 // ========== Custom Spectrum Modal ==========
 //
 // Separate from the per-entry Crystal/Axis/Filter modal above: spectrum is a global light-source
-// property with no entry index, so it does not share g_modal_layer_idx / g_active_modal state.
+// property with no entry index, so it does not share ModalPosition().layer_idx / g_active_modal state.
 // See plan.md §3 #2 for the rationale (avoid coupling the per-entry index invariants).
 
 namespace {

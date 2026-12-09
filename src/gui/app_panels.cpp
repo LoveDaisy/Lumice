@@ -81,7 +81,7 @@
 //
 //   Layer 3 (Floating; default raise behavior — NO NoBringToFrontOnFocus,
 //            so push_back on creation -> floats above the background cluster):
-//     - Staged "Edit Entry" (BeginPopupModal, on ImGui popup stack -> always top)
+//     - Non-modal "Edit Entry" (follows the active entry)
 //     - Immediate "Edit Entry" (ImGui::Begin regular window)
 //     - "Unsaved Changes" (BeginPopupModal)
 //     - "##LogPanel" — user-toggleable; raisable on click; sits naturally
@@ -961,8 +961,7 @@ void RenderLeftPanel(float window_height) {
   const bool pick_active_at_entry = g_state.pick_link_source.has_value();
   // Remember whether pick was active at the start of this frame so we can
   // detect "pick just completed" at the bottom and re-open the modal.
-  std::optional<GuiState::EntryRef> pick_source_at_entry =
-      pick_active_at_entry ? g_state.pick_link_source : std::nullopt;
+  std::optional<EntryId> pick_source_at_entry = pick_active_at_entry ? g_state.pick_link_source : std::nullopt;
 
   SetNextPanelGeometry(0, shell.top, shell.left_width, panel_height);
   ImGui::Begin("##LeftPanel", nullptr,
@@ -974,7 +973,7 @@ void RenderLeftPanel(float window_height) {
   // the active-pick state and the Esc instruction. The actual click target is
   // each entry card (handled inside RenderEntryCard via InvisibleButton).
   if (pick_active_at_entry) {
-    const auto& src = *g_state.pick_link_source;
+    const auto src = g_state.Locate(*g_state.pick_link_source);
     ImGui::PushStyleColor(ImGuiCol_Text, WarningTextColor());
     ImGui::TextWrapped("Pick mode: click an entry to share crystal/filter from Layer %d / Entry %d (Esc to cancel)",
                        DisplayLayerNumber(src.layer_idx), DisplayEntryNumber(src.entry_idx));

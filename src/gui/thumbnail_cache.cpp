@@ -98,7 +98,7 @@ void ThumbnailCache::ProcessUpdateQueue(const GuiState& state, int max_updates) 
     int crystal_id = static_cast<int>(key);
 
     // Bounds check: pool may have grown since enqueue, but crystal_id must be valid
-    if (crystal_id < 0 || crystal_id >= static_cast<int>(state.crystals.size())) {
+    if (!state.crystals.Contains(crystal_id)) {
       continue;
     }
 
