@@ -151,7 +151,9 @@ ImGuiWindow* CardWindow(int index) {
   ImGuiContext& g = *ImGui::GetCurrentContext();
   int seen = 0;
   for (ImGuiWindow* w : g.Windows) {
-    if (w->WasActive && (w->Flags & ImGuiWindowFlags_ChildWindow) != 0 && std::strstr(w->Name, "##card") != nullptr) {
+    const char* leaf = std::strrchr(w->Name, '/');
+    if (w->WasActive && (w->Flags & ImGuiWindowFlags_ChildWindow) != 0 && leaf &&
+        std::strncmp(leaf + 1, "##card_", 7) == 0) {
       if (seen == index) {
         return w;
       }
@@ -164,7 +166,12 @@ ImGuiWindow* CardWindow(int index) {
 ImVec2 CardBlankSpot(int index) {
   ImGuiWindow* w = CardWindow(index);
   IM_CHECK_RETV(w != nullptr, ImVec2(0, 0));
-  return ImVec2(w->Pos.x + 30.0f, w->Pos.y + w->Size.y * 0.75f);
+  return ImVec2(w->Pos.x + 55.0f, w->Pos.y + w->Size.y * 0.3f);
+}
+
+std::string SceneCardRef(int layer_index, int entry_index) {
+  const auto id = gui::g_state.layers[layer_index].entries[entry_index].id;
+  return "//##AnalyzeLeftPanel/scene_crystals/" + std::to_string(id.value) + "/###card";
 }
 
 void OpenCardEditor(ImGuiTestContext* ctx, int index, const char* tab_ref) {

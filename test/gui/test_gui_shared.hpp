@@ -342,6 +342,7 @@ ImGuiWindow* CardWindow(int index);
 // the constraint is that the returned point hits no item other than the drag handle, and no
 // compiler or gate enforces it.
 ImVec2 CardBlankSpot(int index);
+std::string SceneCardRef(int layer_index, int entry_index);
 
 // The unified edit modal's three tab ids. Spelled once here rather than at each of the ~65 places
 // that open a tab, because they are also what OpenCardEditor dispatches on.

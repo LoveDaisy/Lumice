@@ -12,6 +12,7 @@ struct Card {
   const char* badges = "";
   bool enabled = true;
   Rows<Command> actions{};
+  bool selectable = true;
 };
 struct CardListSpec {
   CardMode mode = CardMode::kCompact;
@@ -22,6 +23,11 @@ struct CardListSpec {
   std::function<void(const Card&, CanvasRect)> thumbnail{};
   uint64_t creation_sequence = 0;  // zero = no creation request
   std::optional<uint64_t> created_id{};
+  bool select_on_press = false;
+  bool vertical_actions = false;
+  bool child_cards = false;
+  float footer_height = 0;  // interactive footer is excluded from the card selection target
+  std::function<void(const Card&)> footer{};
 };
 struct CardListState {
   uint64_t last_creation_sequence = 0;

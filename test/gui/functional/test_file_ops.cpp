@@ -561,7 +561,7 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_state.current_file_path.empty());
       IM_CHECK_EQ(gui::g_state.workspace.mode, gui::GuiState::WorkspaceMode::kAnalyze);
       IM_CHECK_EQ(static_cast<int>(gui::g_state.layers[0].entries.size()), 1);
-      const ImGuiTestItemInfo fresh = ctx->ItemInfo("//##AnalyzeLeftPanel/scene_crystals/0:0/crystal/###select");
+      const ImGuiTestItemInfo fresh = ctx->ItemInfo(SceneCardRef(0, 0).c_str());
       IM_CHECK_NE(fresh.ID, 0u);
       IM_CHECK_EQ(static_cast<int>(gui::g_pending_action), static_cast<int>(gui::PendingAction::kNone));
     };

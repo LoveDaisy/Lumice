@@ -30,6 +30,10 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     pulse_present |= state.pulse_id == card.id;
     const std::string key = std::to_string(card.id);
     ImGui::PushID(key.c_str());
+    if (spec.child_cards) {
+      ImGui::BeginChild("##card", ImVec2(0, UiPx(spec.height) + ImGui::GetStyle().WindowPadding.y * 2),
+                        ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+    }
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const float full_width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
     const float height = UiPx(spec.height);
@@ -38,8 +42,10 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     float action_width = 0;
     if (spec.mode == CardMode::kReorderable) {
       for (const auto& action : card.actions) {
-        action_width +=
-            (action.slot_width > 0 ? action.slot_width : ToolbarGroupButtonWidth({ action.caption })) + spacing;
+        const char* caption = spec.vertical_actions && action.icon ? action.icon : action.caption;
+        const float width =
+            (action.slot_width > 0 ? action.slot_width : ToolbarGroupButtonWidth({ caption })) + spacing;
+        action_width = spec.vertical_actions ? std::max(action_width, width) : action_width + width;
       }
       bool enabled = card.enabled;
       if (Checkbox("###enabled", &enabled)) {
@@ -49,9 +55,12 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     }
     const float content_width = std::max(1.0f, full_width - toggle_width - action_width);
     const ImVec2 content = ImGui::GetCursorScreenPos();
-    if (ImGui::InvisibleButton("###card", ImVec2(content_width, height))) {
+    ImGui::BeginDisabled(!card.selectable);
+    if (ImGui::InvisibleButton("###card", ImVec2(content_width, height - UiPx(spec.footer_height)),
+                               spec.select_on_press ? ImGuiButtonFlags_PressedOnClick : 0)) {
       edit.selected = card.id;
     }
+    ImGui::EndDisabled();
     const bool hovered = ImGui::IsItemHovered();
     if (spec.mode == CardMode::kReorderable) {
       if (ImGui::BeginDragDropSource()) {
@@ -104,20 +113,35 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
       text_x = slot.max.x + UiPx(8);
     }
     ImGui::SetCursorScreenPos(ImVec2(text_x, content.y + UiPx(6)));
+    ImGui::BeginGroup();
     ImGui::TextUnformatted(card.title);
     ImGui::TextDisabled("%s", card.subtitle);
     if (card.badges && *card.badges) {
       ImGui::TextUnformatted(card.badges);
     }
+    ImGui::EndGroup();
     ink->PopClipRect();
     ImGui::SetCursorScreenPos(ImVec2(content.x + content_width + spacing, content.y));
     if (spec.mode == CardMode::kReorderable && card.actions.size) {
-      if (auto action = DrawCommands("actions", card.actions)) {
+      CommandLayout layout;
+      layout.columns = spec.vertical_actions ? 1 : 0;
+      layout.show_text = !spec.vertical_actions;
+      if (auto action = DrawCommands("actions", card.actions, layout)) {
         edit.action = CardAction{ card.id, *action };
       }
     }
+    if (spec.footer && spec.footer_height > 0) {
+      ImGui::SetCursorScreenPos(ImVec2(content.x + UiPx(8), end.y - UiPx(spec.footer_height)));
+      ImGui::BeginChild("footer", ImVec2(std::max(1.0f, content_width - UiPx(16)), UiPx(spec.footer_height)),
+                        ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+      spec.footer(card);
+      ImGui::EndChild();
+    }
     ImGui::SetCursorScreenPos(ImVec2(start.x, std::max(after.y - ImGui::GetStyle().ItemSpacing.y, end.y)));
     ImGui::Dummy(ImVec2(0, 0));
+    if (spec.child_cards) {
+      ImGui::EndChild();
+    }
     ImGui::PopID();
   }
   if (!pulse_present) {

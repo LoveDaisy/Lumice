@@ -89,6 +89,8 @@ struct ScalarSpec {
   const char* disabled_reason = nullptr;
   const char* inactive_note = nullptr;
   FieldLayout layout{};
+  bool input_only = false;
+  bool focus_input_now = false;
 };
 struct Choice {
   int value;
@@ -140,6 +142,8 @@ struct ValidatedTextSpec {
   float width = 0;              // design units; zero fills the remaining row
   float action_width = 0;       // design units reserved for the optional action
   std::function<void()> trailing_action{};
+  const char* input_id = "###text";
+  bool warning = false;  // incomplete drafts are feedback, not a destructive validation error
 };
 struct TextEdit {
   bool edited = false, submitted = false, cancelled = false, tabbed = false;

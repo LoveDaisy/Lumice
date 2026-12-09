@@ -16,6 +16,7 @@ struct FlexPaneState {
   float pane_height = 0;
   float minimum = 0;
   bool fill_available = false;
+  float maximum_height = 0;
 };
 struct FloatingWindowState {
   float previous_scale = 0;
@@ -28,6 +29,7 @@ struct WindowSpec {
   bool height_follows_content = false;
   bool fixed_width = false;
   ImGuiWindowFlags flags = 0;
+  float max_height = 0;  // optional host work-area bound in design units; zero uses the main viewport
 };
 bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpec spec, FloatingWindowState& state,
                         const std::function<void()>& body);

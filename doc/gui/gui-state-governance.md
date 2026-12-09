@@ -616,11 +616,15 @@ reachable slots at the wire boundary without changing the runtime pools.
 `EntryEditorPresenter` owns entry commands. `active_entry` is the selection source of truth;
 Duplicate always selects the independent whole-value copy inserted below its source. Delete
 selects the next adjacent entry, or the previous one at the end, and refuses a layer's last entry.
-The editor resolves the selection each frame. Its retained widget buffers are borrowed views
-keyed by the loaded `EntryId`, reloaded on selection change; they are not positional bindings.
-The full widget-buffer replacement is separate from this domain boundary. Reorder needs no
-binding compensation. Creation publishes `{last_created_entry, created_entry_seq}`; pulse time
-belongs only to the drawing layer and resets with document/list lifetime.
+The editor resolves the selection each frame and edits crystal, axis and entry fields through
+identity-resolved presenter operations. There is no retained crystal/axis/filter-metadata value
+buffer, baseline or frame-tail copy-back. Numeric controls own only their framework editing
+transaction and reload it when an external document edit arrives. Filter row adapters borrow
+`SummandText.text` for one frame and publish only an actual text/structure change; redraw cannot
+rewrite a document value. `EntryEditorView` retains row identities and blank-row affordances,
+not authored text. Preset exploration memory is per pool crystal and cleared at document resets.
+Reorder needs no binding compensation. Creation publishes `{last_created_entry, created_entry_seq}`;
+`DrawCardList` owns view-local pulse time, reset with the document/list lifetime.
 
 `SummandText.text` retains incomplete/invalid editor input across selection, close/reopen and
 Duplicate. `CompileSummand` validates before parsing, so an invalid suffix cannot compile a

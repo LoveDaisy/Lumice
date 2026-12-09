@@ -290,6 +290,7 @@ void DrawKit(ImGuiTestContext*) {
     for (auto& command : commands) {
       command.role = kit.command_role;
     }
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + gui::UiPx(40));
     if (comp::DrawCommands("grid", { commands, 6 }, kit.commands)) {
       ++kit.actions;
     }
@@ -315,9 +316,9 @@ void DrawKit(ImGuiTestContext*) {
       kit.result = result;
     }
   } else if (kit.mode == 5) {
-    const comp::Command action[]{ { "edit", "Edit" } };
-    const comp::Card cards[]{ { 1, "One", "First crystal", "Plate", kit.boolean, { action, 1 } },
-                              { (uint64_t{ 1 } << 40) + 1, "Two", "Second crystal", "Column", true, { action, 1 } } };
+    const comp::Command action[]{ { "edit", "Edit" }, { "copy", "Copy" } };
+    const comp::Card cards[]{ { 1, "One", "First crystal", "Plate", kit.boolean, { action, 2 } },
+                              { (uint64_t{ 1 } << 40) + 1, "Two", "Second crystal", "Column", true, { action, 2 } } };
     auto edit = comp::DrawCardList("cards", { cards, 2 }, kit.cards, kit.card_state);
     if (edit.selected) {
       kit.cards.selected = edit.selected;
@@ -468,6 +469,10 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       IM_CHECK(window->Flags & ImGuiWindowFlags_NoDocking);
       IM_CHECK(kit.window.height.follows_content);
       const float original_pane = kit.window.flex.pane_height;
+      const auto original_size = window->Size;
+      ctx->Yield(12);
+      IM_CHECK_EQ(window->Size.y, original_size.y);
+      IM_CHECK_EQ(kit.window.flex.pane_height, original_pane);
       ctx->WindowResize(window->ID, ImVec2(window->Size.x, window->Size.y + gui::UiPx(80)));
       ctx->Yield(2);
       IM_CHECK(!kit.window.height.follows_content);
@@ -616,6 +621,14 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(kit.boolean);
       IM_CHECK_EQ(kit.toggles, 1);
+      kit.cards.vertical_actions = true;
+      ctx->Yield(2);
+      const auto select = ctx->ItemInfo("cards/1/###card").RectFull;
+      const auto edit = ctx->ItemInfo("cards/1/actions/edit/###command").RectFull;
+      const auto copy = ctx->ItemInfo("cards/1/actions/copy/###command").RectFull;
+      IM_CHECK_EQ(edit.Min.x, copy.Min.x);
+      IM_CHECK_GE(copy.Min.x, select.Max.x);
+      IM_CHECK_GT(copy.Min.y, edit.Min.y);
       ctx->ItemClick("cards/1/actions/edit/###command");
       IM_CHECK_EQ(kit.actions, 1);
       const auto from = ctx->ItemInfo("cards/1/###card").RectFull.GetCenter();

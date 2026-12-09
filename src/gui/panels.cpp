@@ -6,11 +6,13 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 
 #include "IconsFontAwesome6.h"
 #include "gui/app.hpp"
 #include "gui/axis_presets.hpp"
 #include "gui/components/card_list.hpp"
+#include "gui/crystal_card.hpp"
 #include "gui/crystal_preview.hpp"
 #include "gui/destructive_style.hpp"
 #include "gui/edit_modals.hpp"
@@ -125,7 +127,7 @@ EntryId EntryAt(GuiState& state, int layer, int entry) {
   }
   return state.layers[layer].entries[entry].id;
 }
-components::CardListState g_creation_pulse;
+std::unordered_map<uint64_t, components::CardListState> g_card_views;
 }  // namespace
 
 bool UnlinkEntryFromPool(GuiState& state, int layer_idx, int entry_idx) {
@@ -149,7 +151,6 @@ bool DeleteLayerEntry(GuiState& state, int layer_idx, int entry_idx) {
 }
 
 int DuplicateEntryBelow(GuiState& state, int layer_idx, int entry_idx) {
-  CommitModalEditBuffers(state);
   const auto copy = EntryEditorPresenter(state, state).DuplicateEntry(EntryAt(state, layer_idx, entry_idx));
   if (!copy) {
     return -1;
@@ -162,11 +163,6 @@ int DuplicateEntryBelow(GuiState& state, int layer_idx, int entry_idx) {
   return state.Locate(*copy).entry_idx;
 }
 
-float CreationPulseStrength(const GuiState& state, int layer_idx, int entry_idx) {
-  return g_creation_pulse.pulse_id == state.layers[layer_idx].entries[entry_idx].id.value ?
-             std::clamp(g_creation_pulse.pulse_remaining / kCreationPulseSeconds, 0.0f, 1.0f) :
-             0.0f;
-}
 
 namespace {
 
@@ -754,113 +750,31 @@ void SetNextComboPopupTopMost() {
 // wrapping is ever required, the SetNextComboPopupTopMost call must be moved
 // inside RenderAxisDist (after any wrapping Begin/BeginChild, immediately
 // before the Combo).
-bool RenderAxisDist(const char* label, AxisDist& axis, float mean_min, float mean_max, bool reload_active_inputs) {
-  bool changed = false;
+bool RenderAxisDist(const char* label, AxisDist& axis, float mean_min, float mean_max) {
   ImGui::PushID(label);
-  // Both boxes on this row, inside the PushID(label) scope their ids are built in. Only one can be
-  // active, and the helper leaves the other alone; the type combo has no edit in flight to reload.
-  if (reload_active_inputs) {
-    ReloadSliderInputIfActive("Mean");
-    for (int t = 0; t < static_cast<int>(AxisDistType::kCount); ++t) {
-      ReloadSliderInputIfActive(AxisDistSpreadLabel(static_cast<AxisDistType>(t)));
-    }
+  ImGui::TextUnformatted(label);
+  std::array<components::Command, static_cast<size_t>(AxisDistType::kCount)> choices;
+  for (size_t i = 0; i < choices.size(); ++i) {
+    const auto* name = AxisDistTypeLabel(static_cast<AxisDistType>(i));
+    choices[i] = { name, name };
   }
-  ImGui::Text("%s", label);
-  ImGui::SameLine(UiPx(100.0f));
-
-  int dist_type = static_cast<int>(axis.type);
-  auto prev_type = axis.type;
-
-  if (ImGui::Combo("##dist", &dist_type, kAxisDistTypeComboItems)) {
-    axis.type = static_cast<AxisDistType>(dist_type);
+  bool changed = false;
+  if (auto type = components::DrawSelector("##dist", AxisDistTypeLabel(axis.type), { choices.data(), choices.size() },
+                                           ImGui::GetContentRegionAvail().x)) {
+    axis.type = static_cast<AxisDistType>(*type);
+    axis.std = std::min(axis.std, AxisSpreadMax(axis.type));
     changed = true;
   }
-
-  // Clamp std to new range when switching type.
-  if (axis.type != prev_type) {
-    float max_std = 0.0f;
-    switch (axis.type) {
-      case AxisDistType::kGauss:
-        max_std = 180.0f;
-        break;
-      case AxisDistType::kUniform:
-        max_std = 360.0f;
-        break;
-      case AxisDistType::kZigzag:
-        max_std = 90.0f;
-        break;
-      case AxisDistType::kLaplacian:
-        max_std = 90.0f;
-        break;
-      case AxisDistType::kGaussLegacy:
-        max_std = 180.0f;
-        break;
-      default:
-        max_std = 180.0f;
-        break;
-    }
-    axis.std = std::min(axis.std, max_std);
+  if (auto value = components::DrawDomainScalar("mean", { "Mean", mean_min, mean_max, "%.1f" }, axis.mean)) {
+    axis.mean = *value;
+    changed = true;
   }
-
-  changed |= SliderWithInput("Mean", &axis.mean, mean_min, mean_max);
-
-  // The spread control, whose label and band follow the distribution. Each arm spells its band and
-  // its format ONCE, as named constants, and hands the same tokens to the gate and to the widget --
-  // so the thing asserted about is the thing rendered. A second table listing what these call sites
-  // "should" use would be the shape this repo already paid for once: the shape-scalar domains lived
-  // as prose beside their call sites for exactly as long as it took the two to disagree.
-  //
-  // These four are covered because they are where the mismatch lives: a kSqrt slider quantizes
-  // neither by a constant amount nor by a constant fraction, and all four were paired with "%.1f",
-  // which at the measured 179 px width already froze for 3 (Std, Range) to 5 (Amplitude, Scale)
-  // pixels of drag. "%.3g" is the coarsest format the gate accepts for them -- see
-  // slider_format_rules.hpp for the criterion, and note that the low end of the travel is where the
-  // digits go: the first pixel of Amplitude reads 0.000312 rather than 0.0.
-  switch (axis.type) {
-    case AxisDistType::kGauss:
-    case AxisDistType::kGaussLegacy:
-    default: {
-      constexpr float kStdMin = 0.0f;
-      constexpr float kStdMax = 180.0f;
-      constexpr const char* kStdFmt = "%.3g";
-      static_assert(slider_format::FormatIsFineEnough(kStdFmt, SliderScale::kSqrt, kStdMin, kStdMax),
-                    "the Std slider's format is coarser than its kSqrt mapping resolves");
-      changed |=
-          SliderWithInput(AxisDistSpreadLabel(axis.type), &axis.std, kStdMin, kStdMax, kStdFmt, SliderScale::kSqrt);
-      break;
-    }
-    case AxisDistType::kUniform: {
-      constexpr float kRangeMin = 0.0f;
-      constexpr float kRangeMax = 360.0f;
-      constexpr const char* kRangeFmt = "%.3g";
-      static_assert(slider_format::FormatIsFineEnough(kRangeFmt, SliderScale::kSqrt, kRangeMin, kRangeMax),
-                    "the Range slider's format is coarser than its kSqrt mapping resolves");
-      changed |= SliderWithInput(AxisDistSpreadLabel(axis.type), &axis.std, kRangeMin, kRangeMax, kRangeFmt,
-                                 SliderScale::kSqrt);
-      break;
-    }
-    case AxisDistType::kZigzag: {
-      constexpr float kAmplitudeMin = 0.0f;
-      constexpr float kAmplitudeMax = 90.0f;
-      constexpr const char* kAmplitudeFmt = "%.3g";
-      static_assert(slider_format::FormatIsFineEnough(kAmplitudeFmt, SliderScale::kSqrt, kAmplitudeMin, kAmplitudeMax),
-                    "the Amplitude slider's format is coarser than its kSqrt mapping resolves");
-      changed |= SliderWithInput(AxisDistSpreadLabel(axis.type), &axis.std, kAmplitudeMin, kAmplitudeMax, kAmplitudeFmt,
-                                 SliderScale::kSqrt);
-      break;
-    }
-    case AxisDistType::kLaplacian: {
-      constexpr float kScaleMin = 0.0f;
-      constexpr float kScaleMax = 90.0f;
-      constexpr const char* kScaleFmt = "%.3g";
-      static_assert(slider_format::FormatIsFineEnough(kScaleFmt, SliderScale::kSqrt, kScaleMin, kScaleMax),
-                    "the Scale slider's format is coarser than its kSqrt mapping resolves");
-      changed |= SliderWithInput(AxisDistSpreadLabel(axis.type), &axis.std, kScaleMin, kScaleMax, kScaleFmt,
-                                 SliderScale::kSqrt);
-      break;
-    }
+  if (auto value = components::DrawDomainScalar(
+          "spread", { AxisDistSpreadLabel(axis.type), 0, AxisSpreadMax(axis.type), "%.3g", SliderScale::kSqrt },
+          axis.std)) {
+    axis.std = *value;
+    changed = true;
   }
-
   ImGui::PopID();
   return changed;
 }
@@ -901,150 +815,6 @@ constexpr int kSyncGroupPaletteCount = static_cast<int>(sizeof(kSyncGroupPalette
 // Swatch fill for a non-zero group. Group 0 (independent) has no color — it renders as an outline.
 ImVec4 SyncGroupColor(int group) {
   return kSyncGroupPalette[(group - 1) % kSyncGroupPaletteCount];
-}
-
-// Is this scalar drawn as a row for `type`? Mirrors RenderCrystalModal's type branch (Prism draws
-// Height; Pyramid draws Prism/Upper/Lower H; the six faces are drawn by both) — the same condition,
-// promoted from an implicit `if` in the renderer to a predicate the Sync widget can also ask.
-//
-// The question "does this shape-scalar slot physically exist on this crystal type" is core's to
-// answer, and this forwards it verbatim: LUMICE_IsShapeScalarApplicable reads the one slot table in
-// crystal_config.cpp that Canonicalize and Normalize also read. The GUI holds no copy of it. That
-// identity — not an agreement between two hand-kept tables — is what lets the MIRROR side of the Sync
-// widget (leader election, propagation, membership listing) reproduce core's rule rather than
-// approximate it; see FindGroupLeaderSlot.
-//
-// A group number on a scalar belonging to the OTHER crystal type is therefore not visible, and lies
-// dormant across a type switch — not cleared, not shown, not joined. That matches core, which zeroes
-// exactly those slots in CanonicalizeSyncGroups, and it is the smallest GUI-side behavior that
-// neither invents a cross-type editing model nor destroys data the user may switch back to.
-bool IsShapeScalarVisible(CrystalType type, int slot) {
-  const auto kind = (type == CrystalType::kPrism) ? LUMICE_CRYSTAL_PRISM : LUMICE_CRYSTAL_PYRAMID;
-  return LUMICE_IsShapeScalarApplicable(kind, slot) != 0;
-}
-
-// Can the user CREATE a sync membership on this scalar? Strictly narrower than IsShapeScalarVisible
-// (syncable ⊂ visible): sharing one drawn value only means something between scalars that are
-// commensurable — same unit, same semantics. Counting each type's randomizable scalars leaves exactly
-// two rows with nothing to pair with:
-//   - prism  HEIGHT  — the only axial length; the six face distances are dimensionless ratios.
-//   - pyramid PRISM_H — a c/a-axis length; upper_h/lower_h are 0..1 relative heights (those two ARE
-//     each other's pair, and are exactly the use case the generalized sync group exists for).
-// So a Sync control on those two rows would offer an operation that can never be meaningful.
-//
-// SCOPE — this predicate governs the CREATION side only: whether the row draws a Sync swatch, and
-// hence whether the user can open the picker on it to join a group or start a new one. It must NOT
-// reach the side of the widget that REPORTS existing state (leader election, propagation, membership
-// listing): core is the sole authority on sync semantics and the GUI mirrors it verbatim, so a
-// GUI-only affordance narrowing that also changed what the GUI reports would make the table show a
-// distribution the simulation does not use. That is exactly the divergence this narrowing once
-// caused, and the separation is now load-bearing rather than advisory — the mirror side is written
-// against IsShapeScalarVisible and does not read this predicate at all.
-//
-// Barring these two rows is therefore a UI affordance only: storage still permits such a group
-// (lumice_scene.h runs no commensurability check), a hand-authored config carrying one keeps it, and the
-// GUI reports it faithfully — it simply offers no way to build one. NextUnusedSyncGroup deliberately
-// does NOT use this predicate either: new ids must not collide with a dormant one.
-bool IsShapeScalarSyncable(CrystalType type, int slot) {
-  return IsShapeScalarVisible(type, slot) && slot != LUMICE_SHAPE_SCALAR_HEIGHT && slot != LUMICE_SHAPE_SCALAR_PRISM_H;
-}
-
-// The slot whose value the group carries: the lowest-indexed applicable member. This is not a GUI
-// approximation of the core rule — it IS the core rule (lumice_scene.h LUMICE_CrystalParam::sync_group:
-// "the group's first applicable member (lowest LUMICE_SHAPE_SCALAR_* index) consumes the RNG and
-// owns the distribution"), evaluated over the same applicable set: core's NormalizeSyncGroupsImpl
-// takes the argmin over the slots its slot table admits, and IsShapeScalarVisible queries that very
-// table through the C API (see its comment). So the value the user sees snap in on join is the value
-// core will actually draw
-// with. `exclude_slot` keeps a row from electing itself as its own leader while it is joining.
-//
-// The scan MUST stay scoped by IsShapeScalarVisible and never by IsShapeScalarSyncable. Electing a
-// leader over the narrower set answers a different question — "which member can the user edit" — and
-// for a hand-authored group such as height + face_0 it returns face_0 where core returns height. The
-// table would then display, and hand out on join, a distribution core overwrites on commit: the row
-// silently reverts and the rendered halo comes from a value never shown. A GUI predicate may
-// constrain what the user can CREATE; it may not change what the GUI REPORTS about state that
-// already exists. Groups containing a row with no Sync control are unreachable to the picker but
-// perfectly legal in storage, and this function is how they get reported truthfully.
-// Returns -1 when the group has no other member (or group == 0).
-int FindGroupLeaderSlot(const CrystalConfig& cr, int group, int exclude_slot) {
-  if (group == 0) {
-    return -1;
-  }
-  for (int s = 0; s < LUMICE_SHAPE_SCALAR_COUNT; ++s) {
-    if (s == exclude_slot || !IsShapeScalarVisible(cr.type, s)) {
-      continue;
-    }
-    if (ShapeScalarAt(cr, s).sync_group == group) {
-      return s;
-    }
-  }
-  return -1;
-}
-
-// Group id for "+ New group": one past the largest id anywhere in the crystal. Scans ALL ten slots,
-// including ones the current type does not draw, so a new group cannot collide with a dormant group
-// belonging to the other crystal type. Ids abandoned along the way are not recycled — core
-// renumbers on parse anyway (canonicalization), and reusing a number the user just emptied would
-// re-color a row they had visually separated.
-int NextUnusedSyncGroup(const CrystalConfig& cr) {
-  int max_group = 0;
-  for (int s = 0; s < LUMICE_SHAPE_SCALAR_COUNT; ++s) {
-    max_group = std::max(max_group, ShapeScalarAt(cr, s).sync_group);
-  }
-  return max_group + 1;
-}
-
-// Copy `slot`'s distribution onto the rest of its group (type, center and spread — NOT the group id
-// itself). Called after an edit to any row that is in a group: a subordinate row stays editable and
-// writing through it updates the whole group, which the owner picked over greying subordinates out.
-// Gated at BOTH ends by IsShapeScalarVisible — the source row as well as the destinations — because
-// core's normalization writes the leader's distribution over EVERY applicable member of the group,
-// with no notion of a member that is exempt. Propagating over the narrower syncable set would leave
-// the group internally disagreeing in exactly the members core then rewrites, so a commit would
-// silently move a row the user did not touch (and log the leader-override warning). Writing the whole
-// group instead makes core's normalize a no-op: it finds the members already equal, overrides
-// nothing, warns about nothing, and the GUI and the simulation hold the same state.
-//
-// The rows with no Sync control are thus still group writers and still written to. That is the
-// mirror side of the widget, and it is not in tension with the affordance narrowing: what a row
-// cannot do is JOIN a group (IsShapeScalarSyncable, at the swatch). Once it is in one — which only a
-// hand-authored config can arrange — it is a member like any other, and the Param-name tint in
-// RenderShapeDistTableRow is what keeps the value movement from being unexplained on screen.
-void PropagateToSyncGroup(CrystalConfig& cr, int slot) {
-  const ShapeDist src = ShapeScalarAt(cr, slot);
-  if (src.sync_group == 0 || !IsShapeScalarVisible(cr.type, slot)) {
-    return;
-  }
-  for (int s = 0; s < LUMICE_SHAPE_SCALAR_COUNT; ++s) {
-    if (s == slot || !IsShapeScalarVisible(cr.type, s)) {
-      continue;
-    }
-    ShapeDist& dst = ShapeScalarAt(cr, s);
-    if (dst.sync_group != src.sync_group) {
-      continue;
-    }
-    dst.type = src.type;
-    dst.center = src.center;
-    dst.spread = src.spread;
-  }
-}
-
-// Join `slot` to `group`, snapshotting the group leader's distribution into it. Joining is visibly
-// destructive of the row's own value — that self-explains the semantics better than a confirmation
-// dialog would, and Cancel on the modal is the undo. A group with no other member (a fresh "+ New
-// group") has no leader, so the row keeps its value and simply becomes the group's first member.
-void JoinSyncGroup(CrystalConfig& cr, int slot, int group) {
-  ShapeDist& dist = ShapeScalarAt(cr, slot);
-  dist.sync_group = group;
-  const int leader = FindGroupLeaderSlot(cr, group, slot);
-  if (leader < 0) {
-    return;
-  }
-  const ShapeDist& src = ShapeScalarAt(cr, leader);
-  dist.type = src.type;
-  dist.center = src.center;
-  dist.spread = src.spread;
 }
 
 // Comma-separated names of `group`'s members as the current type draws them, empty if the group has
@@ -1194,8 +964,8 @@ bool RenderSyncCell(const char* label, CrystalConfig& cr, int slot) {
 
 }  // namespace
 
-bool RenderShapeDistTableRow(const char* label, CrystalConfig& cr, int slot, bool reload_active_inputs,
-                             TableFocusRing& ring) {
+bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter, int slot, TableFocusRing& ring) {
+  CrystalConfig cr = *presenter.ActiveCrystal();                 // frame-local proposal, never a retained mirror
   const ShapeScalarDomain& domain = ShapeScalarDomainFor(slot);  // single domain authority
   const float center_min = domain.min_value;
   const float center_max = domain.max_value;
@@ -1239,19 +1009,24 @@ bool RenderShapeDistTableRow(const char* label, CrystalConfig& cr, int slot, boo
   // Col 1 — center value: slider + input, filling the (stretch) Value column. trailing_label=false
   // because the name already occupies Col 0.
   ImGui::TableNextColumn();
-  if (reload_active_inputs) {
-    ReloadSliderInputIfActive(label);
-  }
   // The box's id is computed here, in the same ID scope SliderWithInput submits it in, by the one
   // rule that names it (FormatSliderInputId) — the same derivation ReloadSliderInputIfActive makes.
   // NoTabStop over the pair takes the slider AND the box out of ImGui's own row-by-row Tab walk;
   // the ring's SetKeyboardFocusHere still lands on the box (see gui/table_focus_ring.hpp).
   char value_input_id[64];
   FormatSliderInputId(label, value_input_id, sizeof(value_input_id));
-  const bool focus_value = ring.Register(RingColumn::kValue, ImGui::GetID(value_input_id));
+  ImGui::PushID(label);
+  const std::string domain_input = std::string("##") + label + "###scalar_input";
+  const bool focus_value = ring.Register(RingColumn::kValue, ImGui::GetID(domain_input.c_str()));
+  ImGui::PopID();
   ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
-  changed |= SliderWithInput(label, &dist.center, center_min, center_max, center_fmt, center_scale,
-                             LabelPlacement::kNone, nullptr, nullptr, 0.0f, focus_value);
+  components::ScalarSpec center_spec{ label, center_min, center_max, center_fmt, center_scale };
+  center_spec.layout.label = LabelPlacement::kNone;
+  center_spec.focus_input_now = focus_value;
+  if (auto value = components::DrawDomainScalar(label, center_spec, dist.center)) {
+    dist.center = *value;
+    changed = true;
+  }
   ImGui::PopItemFlag();
 
   // Col 2 — sync group swatch + picker popup. Ahead of Rand/Spread because sync is not a property of
@@ -1288,13 +1063,12 @@ bool RenderShapeDistTableRow(const char* label, CrystalConfig& cr, int slot, boo
   ImGui::TableNextColumn();
   char sp_id[96];
   snprintf(sp_id, sizeof(sp_id), "##spread_%s", label);
-  if (reload_active_inputs) {
-    ReloadInputTextIfActive(ImGui::GetID(sp_id));
-  }
   // A member of the Tab ring only while enabled: a disabled box cannot take the keyboard, and a
   // ring that named it would stall there. Not registered = not in the ring this frame, and the
   // disabled box keeps ImGui's own "not focusable" handling, with no flag of ours on it.
-  const bool focus_spread = randomize && ring.Register(RingColumn::kSpread, ImGui::GetID(sp_id));
+  ImGui::PushID(sp_id);
+  const bool focus_spread = randomize && ring.Register(RingColumn::kSpread, ImGui::GetID("###scalar_input"));
+  ImGui::PopID();
   if (randomize) {
     ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
   }
@@ -1302,8 +1076,11 @@ bool RenderShapeDistTableRow(const char* label, CrystalConfig& cr, int slot, boo
     ImGui::SetKeyboardFocusHere(0);
   }
   ImGui::SetNextItemWidth(-FLT_MIN);
-  if (ImGui::InputFloat(sp_id, &dist.spread, 0, 0, center_fmt)) {
-    dist.spread = std::clamp(dist.spread, 0.0f, center_max);
+  components::ScalarSpec spread_spec{ "", 0, center_max, center_fmt };
+  spread_spec.layout.label = LabelPlacement::kNone;
+  spread_spec.input_only = true;
+  if (auto value = components::DrawDomainScalar(sp_id, spread_spec, dist.spread)) {
+    dist.spread = *value;
     changed = true;
   }
   if (randomize) {
@@ -1318,10 +1095,10 @@ bool RenderShapeDistTableRow(const char* label, CrystalConfig& cr, int slot, boo
   // the function rather than next to the Value column, and the reason moving the Sync cell earlier in
   // the column order does not disturb it. Joining itself does not go through here: that path
   // snapshots FROM the leader (JoinSyncGroup), it does not push TO the group.
-  if (changed) {
-    PropagateToSyncGroup(cr, slot);
-  }
   changed |= group_changed;
+  if (changed) {
+    presenter.SetShapeScalar(slot, ShapeScalarAt(cr, slot));
+  }
 
   // Make kShapeTableColumnCount load-bearing at the consumption site, not just a comment: assert the
   // row consumed exactly that many columns. Bumping the constant + adding a TableSetupColumn without
@@ -1345,632 +1122,131 @@ void ResetEditRequest() {
 
 void ResetPendingDeleteState() {
   g_edit_request = EditRequest{};
-  g_creation_pulse = {};
+  g_card_views.clear();
 }
 
 
 // ========== Entry Card ==========
 
-// Re-target an OPEN Immediate edit session onto this card when a real parameter gesture lands
-// here — the Weight slider or its paired input becoming active, the participation toggle being
-// clicked. The request goes through the same g_edit_request channel a card click uses, so the
-// consumer resolves it to the active tab (the session keeps its tab), rebinds when the target
-// differs, and is a no-op when it does not. Three gates narrow this to exactly the follow
-// semantics, each an acceptance boundary rather than a convenience:
-//   - an open session in Immediate mode: a parameter gesture must not gain the background click's
-//     ability to OPEN the editor — with the editor closed this stays a plain in-place edit.
-//   - not during a Link pick: the card under the pointer is a pick SOURCE there, not an edit
-//     target.
-//   - a different target: gestures on the card the session is already bound to arm nothing, so
-//     the steady state stays silent instead of re-arming a request every active frame.
-static void ArmEditTargetFollow(GuiState& state, int layer_idx, int entry_idx, bool gesture, bool pick_active) {
-  if (!gesture || pick_active) {
-    return;
+
+CrystalCard DescribeCrystalCard(const GuiState& state, const EntryCard& entry) {
+  const auto& crystal = state.crystals[entry.crystal_id];
+  char weight[48];
+  std::snprintf(weight, sizeof(weight), "Weight %.1f%s", entry.proportion, entry.enabled ? "" : " / Excluded");
+  std::optional<FilterConfig> filter;
+  if (entry.filter_id) {
+    filter = state.filters[*entry.filter_id];
   }
-  if (!IsEditModalOpen()) {
-    EntryEditorPresenter(state, state).Select(state.layers[layer_idx].entries[entry_idx].id);
-    return;
-  }
-  const EditModalTarget bound = GetEditModalTarget();
-  if (bound.layer_idx == layer_idx && bound.entry_idx == entry_idx) {
-    return;
-  }
-  g_edit_request = { EditTarget::kCard, layer_idx, entry_idx };
+  return { entry.id, FormatCrystalIdentity(state, entry.crystal_id),
+           std::string(AxisPresetLabel(crystal.axis_preset)) + " / " + weight, FilterSummary(filter), entry.enabled };
 }
-
-EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx) {
-  auto& entry = state.layers[layer_idx].entries[entry_idx];
-
-  // ---- Pick-mode: detect whether we're targeting this card ----
-  // When state.pick_link_source is set, every card becomes a click-target for
-  // completing the eyedropper share. Source card and already-shared cards are
-  // disabled (would be a no-op). The actual click handling happens at the
-  // bottom of RenderEntryCard via an InvisibleButton overlay that covers the
-  // card body.
-  const bool pick_active = state.pick_link_source.has_value();
-  const bool pick_target_disabled =
-      PickLinkRowStateFor(state, layer_idx, entry_idx) == PickLinkRowState::kDisabledSelfOrShared;
-
-  ImGui::PushID(entry_idx);
-
-  // Selection is independent of whether its non-modal inspector is visible.
-  const bool active = state.active_entry == entry.id;
-  if (active) {
-    // Plan B fallback: if the NavHighlight token's contrast against
-    // ImGuiCol_Border becomes insufficient under a future theme, replace the
-    // pushed color with IM_COL32(80, 160, 255, 255) per plan §7 Risk 1
-    // (cool-blue accent, no family clash with red Delete or neutral Duplicate).
-    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::GetStyleColorVec4(ImGuiCol_NavHighlight));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, UiPx(kActiveCardBorder));
+void DrawCrystalCardThumbnail(const GuiState& state, const components::Card& card, components::CanvasRect rect) {
+  const auto* entry = state.Find(EntryId{ card.id });
+  if (!entry) {
+    return;
   }
-
-  // ---- Co-shared highlight ----
-  // If an edit modal is open on a *different* card whose (crystal_id, filter_id)
-  // matches this card's, render a co-shared border tint so the user sees which
-  // cards their in-flight edit will affect. Distinct from `active` (modal owns
-  // *this* card) — uses a warmer accent to differentiate.
-  bool co_shared = false;
-  if (!active && IsEditModalOpen()) {
-    auto target = GetEditModalTarget();
-    if (target.layer_idx >= 0 && target.layer_idx < static_cast<int>(state.layers.size()) && target.entry_idx >= 0 &&
-        target.entry_idx < static_cast<int>(state.layers[target.layer_idx].entries.size())) {
-      const auto& tgt_entry = state.layers[target.layer_idx].entries[target.entry_idx];
-      if (entry.crystal_id == tgt_entry.crystal_id && entry.filter_id == tgt_entry.filter_id) {
-        co_shared = true;
-      }
-    }
-  }
-  if (co_shared) {
-    // The same accent the ACTIVE card's border uses, weakened: this card is in the same
-    // relationship to the open modal, just not the one being edited. Distinguishing it by
-    // INTENSITY rather than by a second hue is what keeps it inside the theme — the amber literal
-    // it replaced was a third colour the palette had never heard of, and it stayed amber whatever
-    // palette was installed. The alpha is theme.cpp's existing "accent at 0.55 marks a region
-    // about to be acted on" value (ImGuiCol_SeparatorHovered, ImGuiCol_ResizeGripHovered), which
-    // is the same statement this border makes.
-    //
-    // Telling the two apart never requires judging one border in isolation: a co-shared card only
-    // exists while a modal is open on ANOTHER card, so the full-strength one is always on screen
-    // beside it. Measured against the panel background (12,12,15) the active border peaks at
-    // (50,89,132) and this one at (33,54,79).
-    ImGui::PushStyleColor(ImGuiCol_Border, AccentColor(kCoSharedBorderAlpha));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, UiPx(kActiveCardBorder));
-  }
-
-  // Creation feedback is view-local; the document publishes only an identity and sequence.
-  const float flash_strength = CreationPulseStrength(state, layer_idx, entry_idx);
-  if (flash_strength > 0.0f) {
-    // Color and width move together, in the SAME unit space: the resting width is read live off
-    // the style (it is the final value BeginChild consumes — the vendored ScaleAllSizes does not
-    // rescale ChildBorderSize, so this is not a logical token to push through UiPx again), and
-    // only the logical kActiveCardBorder endpoint is converted. At strength 1 the border is the
-    // active card's form, at 0 it is exactly the resting look, so the fade ends on the state it
-    // started from with no pop at expiry at any UI scale.
-    const ImVec4 plain = ImGui::GetStyleColorVec4(ImGuiCol_Border);
-    const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_NavHighlight);
-    const float plain_w = ImGui::GetStyle().ChildBorderSize;
-    ImGui::PushStyleColor(ImGuiCol_Border, ImLerp(plain, accent, flash_strength));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize,
-                        plain_w + (UiPx(kActiveCardBorder + (active ? 1.0f : 0.0f)) - plain_w) * flash_strength);
-  }
-
-  // ---- Whole-card hover feedback ----
-  // The card opens its edit modal when clicked anywhere, and that was previously invisible: the
-  // three Edit buttons were the only thing on the card saying "this is editable", and they are
-  // gone. A border that brightens under the pointer is what replaces them — it makes the whole
-  // card read as one control, which is what it has always actually been.
-  //
-  // Hover is read from the PREVIOUS frame, and out of the parent window's storage rather than the
-  // child's, because the border colour has to be pushed BEFORE BeginChild — the child paints its
-  // own border, and by the time we are inside it the paint has happened. Same one-frame lag the
-  // hover-revealed buttons ran on; a border is even less sensitive to it than they were.
-  //
-  // It yields to `active` and `co_shared`: those two say something about the open modal, this one
-  // only says "the pointer is here", and stacking a third border strength on top of either would
-  // make the two that carry information harder to tell apart.
-  ImGuiStorage* card_storage = ImGui::GetStateStorage();
-  ImGuiID hover_persist_id = ImGui::GetID("##card_hover_persist");
-  bool hover_prev = card_storage->GetBool(hover_persist_id, false);
-  const bool hover_border = hover_prev && !active && !co_shared && flash_strength <= 0.0f;
-  if (hover_border) {
-    ImGui::PushStyleColor(ImGuiCol_Border, AccentColor(kCardHoverBorderAlpha));
-  }
-
-  ImGui::BeginChild("##card", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-
-  // Use frame-height spacing so each row reserves room for the Edit button (taller than text);
-  // otherwise Row 0-2 buttons would overlap the Weight slider in Row 3.
-  float row_h = ImGui::GetFrameHeightWithSpacing();
-  float spacing_x = ImGui::GetStyle().ItemSpacing.x;
-  float spacing_y = ImGui::GetStyle().ItemSpacing.y;
-
-  // Thumbnail display size matches the right column's content height:
-  // top of Row 0 (= thumb_pos.y) to bottom of Row 3 (= row_h*4 - spacing_y).
-  // Square (W=H) so the crystal aspect is preserved. kThumbnailSize is the FBO
-  // render resolution; ImGui scales the texture to thumb_display_size on draw.
-  float thumb_display_size = row_h * 4.0f - spacing_y;
-
-  // Left column: crystal thumbnail (or grey placeholder if not yet rendered)
-  ImVec2 thumb_pos = ImGui::GetCursorScreenPos();
-  ImDrawList* draw_list = ImGui::GetWindowDrawList();
-  auto thumb_tex = g_thumbnail_cache.GetTexture(entry.crystal_id);
-  ImVec2 thumb_br(thumb_pos.x + thumb_display_size, thumb_pos.y + thumb_display_size);
-  // An excluded entry draws its thumbnail dimmed so the card reads as "out" at a
-  // glance, from across the panel, without having to find the toggle glyph.
-  //
-  // One rule covers both branches of the thumbnail — the rendered image and the placeholder that
-  // stands in until the cache produces one: an excluded card draws its thumbnail area at
-  // kExcludedThumbAlpha. Written twice as two unrelated pairs of literals (a white tint dropped to
-  // alpha 70, and a second, darker grey), they were free to disagree, and the placeholder pair did
-  // not follow the palette at all.
-  //
-  // The tint stays white because for an image a white tint is the IDENTITY, not a colour choice —
-  // what varies here is opacity. The placeholder takes ImGuiCol_FrameBg, the theme's token for an
-  // inset well with nothing in it yet, and the border ImGuiCol_Border like every other framed thing
-  // in the app.
-  const float thumb_alpha = entry.enabled ? 1.0f : kExcludedThumbAlpha;
-  const ImU32 thumb_tint = ImGui::GetColorU32(IM_COL32(255, 255, 255, 255), thumb_alpha);
-  if (thumb_tex != 0) {
-    // OpenGL texture Y-axis is flipped relative to ImGui: uv0=(0,1) uv1=(1,0)
-    draw_list->AddImage(static_cast<ImTextureID>(thumb_tex), thumb_pos, thumb_br, ImVec2(0, 1), ImVec2(1, 0),
-                        thumb_tint);
+  auto* ink = ImGui::GetWindowDrawList();
+  const auto texture = g_thumbnail_cache.GetTexture(entry->crystal_id);
+  const float side = std::min(rect.max.x - rect.min.x, rect.max.y - rect.min.y);
+  const ImVec2 end(rect.min.x + side, rect.min.y + side);
+  const float alpha = entry->enabled ? 1 : kExcludedThumbAlpha;
+  if (texture) {
+    ink->AddImage(static_cast<ImTextureID>(texture), rect.min, end, { 0, 1 }, { 1, 0 },
+                  ImGui::GetColorU32(IM_COL32_WHITE, alpha));
   } else {
-    draw_list->AddRectFilled(thumb_pos, thumb_br, ImGui::GetColorU32(ImGuiCol_FrameBg, thumb_alpha));
+    ink->AddRectFilled(rect.min, end, ImGui::GetColorU32(ImGuiCol_FrameBg, alpha));
   }
-  draw_list->AddRect(thumb_pos, thumb_br, ImGui::GetColorU32(ImGuiCol_Border, thumb_alpha));
-
-  // ---- Drag handle: the thumbnail ----
-  //
-  // Reordering needs a real ImGui item to hang BeginDragDropSource on, and the card body is not one
-  // (its click is a hand-written rect test — see the AutoResizeY note at the click handling below).
-  // The thumbnail is the one region of the card that holds no control, so it becomes the handle:
-  // no new column, no width taken from the rows, nothing a rail button can be confused with. It is
-  // exactly the thumbnail's own square, which is also the extent the rows already reserve, so it
-  // does not change what AutoResizeY measures.
-  //
-  // Taking it over costs the thumbnail its share of the whole-card click (the card-area test skips
-  // any hovered item), so a click that never became a drag opens the editor from here instead —
-  // on release rather than on press, because on press it cannot yet know it is not a drag.
-  //
-  // Not submitted in pick mode: there a press anywhere is the pick gesture (or its cancel, in
-  // app_panels.cpp), and a handle that only answers on release would lose that press.
-  bool handle_click = false;
-  if (!pick_active) {
-    char handle_id[40];
-    snprintf(handle_id, sizeof(handle_id), "##drag_%d_%d", layer_idx, entry_idx);
-    ImGui::SetCursorScreenPos(thumb_pos);
-    const bool released_on_handle = ImGui::InvisibleButton(handle_id, ImVec2(thumb_display_size, thumb_display_size));
-    const float drag_threshold = ImGui::GetIO().MouseDragThreshold;
-    handle_click = released_on_handle && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < drag_threshold * drag_threshold;
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
-      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::IsItemActive()) {
-      SetWrappedTooltip("Drag to reorder this card within its layer. Click to edit.");
-    }
-    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-      const CardDragPayload payload{ layer_idx, entry_idx };
-      ImGui::SetDragDropPayload(kCardDragPayloadType, &payload, sizeof(payload));
-      ImGui::TextUnformatted(FormatCrystalIdentity(state, entry.crystal_id).c_str());
-      ImGui::EndDragDropSource();
+}
+void RenderEntryCards(GuiState& state, int layer_idx) {
+  auto presenter = EntryEditorPresenter(state, state);
+  const auto layer_id = state.layers[layer_idx].id;
+  std::vector<CrystalCard> models;
+  std::vector<std::array<components::Command, 4>> actions;
+  for (const auto& entry : state.layers[layer_idx].entries) {
+    models.push_back(DescribeCrystalCard(state, entry));
+    actions.push_back(
+        { components::Command{ "edit", "Edit", ICON_FA_PEN }, components::Command{ "link", "Link to...", ICON_FA_LINK },
+          components::Command{ "duplicate", "Duplicate", ICON_FA_COPY },
+          components::Command{ "delete", "Delete", ICON_FA_XMARK, state.layers[layer_idx].entries.size() > 1,
+                               "A layer must keep at least one crystal." } });
+  }
+  std::vector<components::Card> cards;
+  for (size_t i = 0; i < models.size(); ++i) {
+    cards.push_back(models[i].Record({ actions[i].data(), actions[i].size() }));
+  }
+  components::CardListSpec spec;
+  spec.mode = components::CardMode::kReorderable;
+  spec.select_on_press = state.pick_link_source.has_value();
+  if (state.pick_link_source) {
+    for (auto& card : cards) {
+      const auto position = state.Locate(EntryId{ card.id });
+      card.selectable =
+          PickLinkRowStateFor(state, position.layer_idx, position.entry_idx) == PickLinkRowState::kValidTarget;
     }
   }
-
-  // ---- Right column geometry ----
-  //
-  // Four rows, each `[label kLabelColWidth][gap][value ...]`, sharing one right edge, with a
-  // four-slot icon rail beyond it. The rail's slots are frame-height and the rows are
-  // frame-height-with-spacing, so four slots fill the card's height exactly — the rail is why the
-  // card is four rows tall and not some other number.
-  //
-  // Leading labels (label left, value right) rather than the trailing ones this card used to have:
-  // with the label at the END of the row, the value and its name sat ~190px apart with an Edit
-  // button between them, so reading "what kind of crystal is this" meant crossing the row. See
-  // doc/gui/gui-visual-language.md §5, which names leading labels as the resolution of exactly this.
-  //
-  // The three Edit buttons that used to occupy the middle column are gone. They were never three
-  // things: the modal they opened is ONE modal with a tab bar, and clicking anywhere on the card
-  // already opens it (EditTarget::kCard, resolved to a tab in app_panels.cpp), so each button was a
-  // shortcut to a tab. What they cost was the whole middle column of every row — which is what the
-  // filter summary's 12-character truncation was paying for — plus the ~190px label separation.
-  // What they provided, and what the whole-card hover highlight below has to replace, is the only
-  // visible evidence on the card that any of this is editable at all.
-  float frame_pad_x = ImGui::GetStyle().FramePadding.x;
-  float rail_glyph_w = std::max({ ImGui::CalcTextSize(ICON_FA_TOGGLE_ON).x, ImGui::CalcTextSize(ICON_FA_TOGGLE_OFF).x,
-                                  ImGui::CalcTextSize(ICON_FA_LINK).x, ImGui::CalcTextSize(ICON_FA_COPY).x,
-                                  ImGui::CalcTextSize(ICON_FA_XMARK).x });
-  float rail_btn_w = rail_glyph_w + frame_pad_x * 2.0f;
-  float rail_btn_h = ImGui::GetFrameHeight();
-
-  float right_x = thumb_pos.x + thumb_display_size + spacing_x;
-  float avail_w = ImGui::GetContentRegionAvail().x - thumb_display_size - spacing_x;
-  float rail_x = right_x + avail_w - rail_btn_w;
-  // Width of one row, label column included. Every row is laid out against this single number, so
-  // the four right edges cannot drift apart and the rail can never be overlapped by a value.
-  float row_w = std::max(UiPx(kLabelColWidth) + UiPx(kInputWidth), avail_w - rail_btn_w - spacing_x);
-  // Same gap owner the Weight row's own leading label uses (BeginLeadingLabelLayout), so the four
-  // rows put their values in one column rather than two.
-  float value_x = right_x + UiPx(kLabelColWidth) + LabelColumnGapX();
-  float value_w = std::max(UiPx(20.0f), right_x + row_w - value_x);
-
-  auto emit_row = [&](int row_idx, const char* row_label, const char* text_content, bool clip_text,
-                      const char* tooltip = nullptr) {
-    ImVec2 line_start(right_x, thumb_pos.y + row_h * static_cast<float>(row_idx));
-    ImGui::SetCursorScreenPos(line_start);
-    // Same vertical centring the Weight row's leading label gets from BeginLeadingLabelLayout, so
-    // all four labels sit on one grid whether their row holds text or a slider.
-    ImGui::AlignTextToFramePadding();
-    // Same addressable-label probe FinishSliderLayout / BeginLeadingLabelLayout use. This row
-    // shares its label column with the Weight row below, so the alignment invariant is only
-    // checkable if both ends of that column can be located from a real frame.
-    char label_probe_id[64];
-    snprintf(label_probe_id, sizeof(label_probe_id), "##card_%d_%d_row_%d_label", layer_idx, entry_idx, row_idx);
-    TextWithLabelProbe(row_label, label_probe_id);
-    ImGui::SetCursorScreenPos(ImVec2(value_x, line_start.y));
-    ImGui::AlignTextToFramePadding();
-    // The value column gets a probe for the same reason the label column does, and by the same
-    // mechanism (ItemProbe): a measurement item, not a widget, so an over-long value cannot take
-    // the pointer from the rail buttons drawn after it — see ItemProbe. Its x is computed HERE
-    // (value_x), while the Weight row below reaches the same column through
-    // BeginLeadingLabelLayout's own advance — two copies of one formula, which is exactly the
-    // shape the card's column invariant exists to catch.
-    char value_probe_id[64];
-    snprintf(value_probe_id, sizeof(value_probe_id), "##card_%d_%d_row_%d_value", layer_idx, entry_idx, row_idx);
-    {
-      // The FULL text's width, not the clipped one: the invariant is about the column's left edge,
-      // which is where the text starts, and a probe that shrank with the clip would stop meaning
-      // anything about the drawn text.
-      const ImVec2 probe_size = ImGui::CalcTextSize(text_content);
-      if (probe_size.x > 0.0f && probe_size.y > 0.0f) {
-        const ImVec2 probe_pos = ImGui::GetCursorScreenPos();
-        ItemProbe(value_probe_id, probe_size);
-        ImGui::SameLine(0.0f, 0.0f);
-        ImGui::SetCursorScreenPos(probe_pos);
+  spec.height = 120;
+  spec.thumbnail_width = 62;
+  spec.vertical_actions = true;
+  spec.child_cards = true;
+  spec.selected = state.active_entry ? std::optional<uint64_t>{ state.active_entry->value } : std::nullopt;
+  spec.creation_sequence = state.created_entry_seq;
+  spec.created_id =
+      state.last_created_entry ? std::optional<uint64_t>{ state.last_created_entry->value } : std::nullopt;
+  spec.thumbnail = [&](const components::Card& card, components::CanvasRect rect) {
+    DrawCrystalCardThumbnail(state, card, rect);
+  };
+  spec.footer_height = 30;
+  spec.footer = [&](const components::Card& card) {
+    auto* entry = state.Find(EntryId{ card.id });
+    if (auto value = components::DrawDomainScalar(
+            "weight", { "Weight", 0, 100, "%.1f", SliderScale::kLinear, entry->enabled, kWeightInertTooltip },
+            entry->proportion)) {
+      presenter.SetProportion(entry->id, *value);
+      if (!state.pick_link_source) {
+        presenter.Select(entry->id);
       }
-    }
-    if (clip_text) {
-      ImVec2 clip_min(value_x, line_start.y);
-      ImVec2 clip_max(value_x + value_w, line_start.y + row_h);
-      // The clip rect, not the character count, is what keeps a value out of the rail. Truncation
-      // exists to make a long value READ well, and is allowed to be approximate because this is
-      // here underneath it.
-      ImGui::PushClipRect(clip_min, clip_max, true);
-      ImGui::TextUnformatted(text_content);
-      ImGui::PopClipRect();
-    } else {
-      ImGui::TextUnformatted(text_content);
-    }
-    if (tooltip != nullptr && ImGui::IsItemHovered()) {
-      SetWrappedTooltip("%s", tooltip);
     }
   };
-
-  // Row 0: which crystal this is. The identity string (`#N · name · type`) is the same one the
-  // Colors window shows, from the same formatter — before it existed, a colour class naming
-  // `crystal#2` referred to something the left panel never printed anywhere.
-  const CrystalConfig& crystal_ref = state.crystals[entry.crystal_id];
-  const std::string identity = FormatCrystalIdentity(state, entry.crystal_id);
-  // Unconditional tooltip, unlike the Filter row's: a clipped identity has no "degenerate vs not"
-  // distinction to gate on, and a name long enough to clip is exactly when the full one is wanted.
-  emit_row(0, "Crystal", identity.c_str(), true, identity.c_str());
-
-  // Row 1: Axis label — the crystal's STORED sticky label, not a re-classification of its
-  // parameters: a label the user picked survives parameter edits, and the out-of-domain badge
-  // (AxisLabelOutOfDomain) is where a divergence from the parameters is shown instead — icon after
-  // the word, the full three-line tooltip on the row.
-  std::string preset = AxisPresetLabel(crystal_ref.axis_preset);
-  std::string axis_tooltip_storage;
-  const char* axis_tooltip = nullptr;
-  if (AxisLabelOutOfDomain(crystal_ref.axis_preset, crystal_ref.zenith, crystal_ref.azimuth, crystal_ref.roll)) {
-    preset += " " ICON_FA_TRIANGLE_EXCLAMATION;
-    axis_tooltip_storage =
-        FormatAxisLabelMismatchTooltip(crystal_ref.axis_preset, crystal_ref.zenith, crystal_ref.azimuth,
-                                       crystal_ref.roll, DescribeAxisPresetDomain(crystal_ref.axis_preset));
-    axis_tooltip = axis_tooltip_storage.c_str();
-  }
-  emit_row(1, "Axis", preset.c_str(), false, axis_tooltip);
-
-  // Row 2: Filter summary (may exceed value_w — clipped above).
-  // For non-degenerate SoP (>1 row or >1 factor), build a tooltip listing every
-  // row's canonical text so users can see the full predicate without opening
-  // the modal.
-  std::optional<FilterConfig> filter_opt;
-  if (entry.filter_id.has_value()) {
-    filter_opt = state.filters[*entry.filter_id];
-  }
-  std::string filter_text = FilterSummary(filter_opt);
-  std::string filter_tooltip_storage;
-  const char* filter_tooltip = nullptr;
-  if (filter_opt.has_value() && !filter_opt->IsDegenerateSingleFactor()) {
-    // Card tooltip visibility is intentionally gated by IsDegenerateSingleFactor()
-    // (i.e. only shown for genuinely non-degenerate multi-row / multi-factor
-    // filters), whereas the editor-side live preview uses a different, wider
-    // gate (any non-blank row). The formatting is shared via
-    // FormatSopExpansionPreview so both call sites cannot drift, but the
-    // visibility policy stays deliberately different — see edit_modals.cpp
-    // RenderSummandRowList for the editor gate rationale.
-    filter_tooltip_storage = gui::FormatSopExpansionPreview(filter_opt->param);
-    filter_tooltip = filter_tooltip_storage.c_str();
-  }
-  emit_row(2, "Filter", filter_text.c_str(), true, filter_tooltip);
-
-  // Row 3: Weight — SliderWithInput in leading-label mode, so its label lands in the same column
-  // as the three text rows above and its input's right edge on their shared right edge.
-  ImGui::SetCursorScreenPos(ImVec2(right_x, thumb_pos.y + row_h * 3.0f));
-  char prop_label[32];
-  snprintf(prop_label, sizeof(prop_label), "Weight##prop_%d_%d", layer_idx, entry_idx);
-  // Greyed out while excluded so it is visible that the number is currently inert — same
-  // disable-when-inert convention as the layer prob slider. BeginDisabled only blocks
-  // interaction; entry.proportion keeps its value, which is what makes the toggle reversible.
-  ImGui::BeginDisabled(!entry.enabled);
-  bool weight_active = false;
-  SliderWithInput(prop_label, &entry.proportion, 0.0f, 100.0f, "%.1f", SliderScale::kLinear, LabelPlacement::kLeading,
-                  nullptr, &weight_active, row_w);
-  ImGui::EndDisabled();
-  if (!entry.enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("%s", kWeightInertTooltip);
-  }
-  // Either half of the pair being interacted with counts: the slider and the input are two real
-  // entries into the same gesture, and `active` is true from the frame the interaction starts —
-  // before any value changes.
-  ArmEditTargetFollow(state, layer_idx, entry_idx, weight_active, pick_active);
-
-  // ---- Icon rail: four always-visible slots down the right edge ----
-  //
-  // Participating / Link to / Duplicate / Delete, one per row, all four permanently drawn. Delete
-  // and Duplicate used to fade in on hover and Link-to was not on the card at all (it lived inside
-  // the modal, one click deeper). Four constant slots beat "three plus one that comes and goes":
-  // a rail whose slot count changes with hover has no shape to learn, and an action nobody can see
-  // is an action nobody uses.
-  //
-  // Delete stays reachable at all times, which the fade previously guarded against. The guard is
-  // now positional: it is the BOTTOM slot, furthest from the toggle at the top, so a fast
-  // horizontal swipe across the card crosses the three harmless slots and not this one. A confirm
-  // step is still deliberately not added — BeginDisabled(!hover_prev) and clicked+hover_prev were
-  // both measured to break imgui_test_engine's MouseMove+Yield+ItemClick timing.
-  //
-  // AutoResizeY first-frame drift: the slot y coordinates anchor to thumb_pos.y (the card's first
-  // row), not to WindowSize.y, so they are stable on the first frame like the rows they align with.
-  auto rail_slot_pos = [&](int slot) { return ImVec2(rail_x, thumb_pos.y + row_h * static_cast<float>(slot)); };
-
-  // Slot 0 — participation toggle. Semantics: "exclude this crystal, then re-run". Turning it off
-  // does NOT subtract this crystal from the current image — it hands its share of the fixed total
-  // ray count back to its siblings on the next run, so the rest of the scene gets MORE samples.
-  // That is a different operation from the Colors panel's per-component eye, which is display-time
-  // subtraction, so the glyph here deliberately is not an eye.
-  //
-  // The thumbnail keeps carrying the same fact by dimming (kExcludedThumbAlpha), which is what
-  // makes "is this card in?" answerable from across the panel; moving the toggle off the thumbnail
-  // corner into the rail therefore loses no information.
-  {
-    // "###" and not "##": the visible glyph flips with the state, and with "##" the id hashes the
-    // whole label, so the button would become a different widget the instant it is clicked —
-    // losing ImGui's active-id continuity and leaving no stable path for a test to address. Same
-    // reasoning as the defaults panel's state-dependent cells.
-    char toggle_id[48];
-    snprintf(toggle_id, sizeof(toggle_id), "%s###enabled_%d_%d", entry.enabled ? ICON_FA_TOGGLE_ON : ICON_FA_TOGGLE_OFF,
-             layer_idx, entry_idx);
-    ImGui::SetCursorScreenPos(rail_slot_pos(0));
-    if (!entry.enabled) {
-      // Theme-owned disabled tone, not a semantic_colors.hpp grade: "excluded" is a state of
-      // this control, not a judgement about the crystal (see that header's scope note).
-      ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    }
-    const bool toggle_clicked = ImGui::Button(toggle_id, ImVec2(rail_btn_w, rail_btn_h));
-    if (!entry.enabled) {
-      ImGui::PopStyleColor();
-    }
-    if (toggle_clicked) {
-      entry.enabled = !entry.enabled;
-    }
-    // The toggle click IS the gesture: the rebind lands on the click frame, so the editor's next
-    // pull reads the post-toggle state (see the test for the disable/keep-value expectations).
-    ArmEditTargetFollow(state, layer_idx, entry_idx, toggle_clicked, pick_active);
-    if (ImGui::IsItemHovered()) {
-      SetWrappedTooltip("%s", ParticipationToggleTooltip(entry.enabled));
+  const auto edit =
+      components::DrawCardList("crystal_cards", { cards.data(), cards.size() }, spec, g_card_views[layer_id.value]);
+  if (edit.selected) {
+    const auto id = EntryId{ *edit.selected };
+    const auto p = state.Locate(id);
+    if (state.pick_link_source) {
+      CompletePickLinkAtRow(state, p.layer_idx, p.entry_idx);
+    } else {
+      presenter.Select(id);
+      g_edit_request = { EditTarget::kCard, p.layer_idx, p.entry_idx };
     }
   }
-
-  // Slot 1 — Link to... The button's identity is CONSTANT: this glyph, this click behaviour, at all
-  // times. Sharing state is drawn ON TOP of it as an accent outline rather than by swapping the
-  // glyph or the label, because "what does this button do" and "is this card sharing" are two
-  // independent facts and a control that answers both by changing shape answers neither reliably.
-  // (This slot replaces the separate static fa-link badge that used to sit below the hover
-  // buttons — same glyph, same sharing tooltip, now also clickable.)
-  const int shared_count = CountEntriesSharing(state, entry.crystal_id, entry.filter_id);
-  {
-    char link_id[32];
-    snprintf(link_id, sizeof(link_id), ICON_FA_LINK "##link_%d_%d", layer_idx, entry_idx);
-    const ImVec2 slot_pos = rail_slot_pos(1);
-    ImGui::SetCursorScreenPos(slot_pos);
-    if (ImGui::Button(link_id, ImVec2(rail_btn_w, rail_btn_h))) {
-      StartLinkPickMode(state, layer_idx, entry_idx);
-    }
-    if (shared_count >= 2) {
-      // Accent outline: the accent is already the theme's "look here, these belong together" tone,
-      // which is exactly what sharing is. Drawn after the button so it sits over the frame.
-      draw_list->AddRect(slot_pos, ImVec2(slot_pos.x + rail_btn_w, slot_pos.y + rail_btn_h),
-                         ImGui::GetColorU32(AccentColor()), ImGui::GetStyle().FrameRounding, 0,
-                         UiPx(kSharedOutlineThickness));
-    }
-    if (ImGui::IsItemHovered()) {
-      std::string tip = "Link to... — click, then click another card to adopt its crystal and filter.";
-      if (shared_count >= 2) {
-        std::string list;
-        for (int li = 0; li < static_cast<int>(state.layers.size()); ++li) {
-          for (int ei = 0; ei < static_cast<int>(state.layers[li].entries.size()); ++ei) {
-            const auto& other = state.layers[li].entries[ei];
-            if (other.crystal_id == entry.crystal_id && other.filter_id == entry.filter_id) {
-              if (li == layer_idx && ei == entry_idx) {
-                continue;  // skip self in the tooltip list
-              }
-              if (!list.empty()) {
-                list += "\n";
-              }
-              list += "Layer " + std::to_string(DisplayLayerNumber(li)) + " / Entry " +
-                      std::to_string(DisplayEntryNumber(ei));
-            }
-          }
-        }
-        if (list.empty()) {
-          list = "(no other entries)";
-        }
-        tip += "\n\nShared with:\n" + list;
-      }
-      SetWrappedTooltip("%s", tip.c_str());
+  if (edit.toggle) {
+    const auto id = EntryId{ edit.toggle->id };
+    presenter.SetEnabled(id, edit.toggle->enabled);
+    if (!state.pick_link_source) {
+      presenter.Select(id);
     }
   }
-
-  // Slot 2 — Duplicate.
-  char dup_id[32];
-  snprintf(dup_id, sizeof(dup_id), ICON_FA_COPY "##dup_%d_%d", layer_idx, entry_idx);
-  ImGui::SetCursorScreenPos(rail_slot_pos(2));
-  bool dup_clicked = ImGui::Button(dup_id, ImVec2(rail_btn_w, rail_btn_h));
-  if (ImGui::IsItemHovered()) {
-    SetWrappedTooltip("Duplicate this card into an independent copy.");
+  if (edit.reorder) {
+    presenter.ReorderEntry(EntryId{ edit.reorder->from_id }, state.Locate(EntryId{ edit.reorder->to_id }).entry_idx);
   }
-
-  // Slot 3 — Delete: red when enabled (destructive action); auto-greyed when
-  // disabled (only one entry in layer — cannot remove last entry).
-  char del_id[32];
-  snprintf(del_id, sizeof(del_id), ICON_FA_XMARK "##del_%d_%d", layer_idx, entry_idx);
-  ImGui::SetCursorScreenPos(rail_slot_pos(3));
-  bool can_delete_entry = state.layers[layer_idx].entries.size() > 1;
-  if (can_delete_entry) {
-    PushDestructiveStyle();
-  } else {
-    ImGui::BeginDisabled();
-  }
-  bool delete_clicked = ImGui::Button(del_id, ImVec2(rail_btn_w, rail_btn_h));
-  if (can_delete_entry) {
-    PopDestructiveStyle();
-  } else {
-    ImGui::EndDisabled();
-  }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("%s", can_delete_entry ? "Delete this card." : "A layer must keep at least one crystal.");
-  }
-
-  // Persist hover state for next frame (computed while still inside the child
-  // window so widget hover does not disqualify it), into the PARENT's storage — see the
-  // hover-feedback note above BeginChild for why it has to be readable from out there.
-  bool hover_now = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-  card_storage->SetBool(hover_persist_id, hover_now);
-
-
-  ImVec2 card_win_pos = ImGui::GetWindowPos();
-  ImVec2 card_win_sz = ImGui::GetWindowSize();
-
-  // ---- Card-area click handling ----
-  // Detect a click anywhere inside the card area via a non-layout-affecting
-  // rect query. We previously used SetCursorScreenPos(card_win_pos) +
-  // InvisibleButton(card_win_sz), but that combination drives an AutoResizeY
-  // feedback loop: GetWindowSize() includes the child's padding, the button
-  // advances the cursor by `pos + size`, AutoResizeY grows the child to fit,
-  // next frame GetWindowSize() returns the new larger size, and the card
-  // expands unboundedly while pick mode is active.
-  //
-  // !IsAnyItemHovered() preserves hit priority for the inner widgets
-  // (Edit / Duplicate / Delete): when one of them is hovered, the click is
-  // routed to it and pick-mode cancellation runs via the blank-area handler
-  // in app_panels.cpp instead.
-  if (pick_active) {
-    if (!pick_target_disabled) {
-      const ImVec2 card_max(card_win_pos.x + card_win_sz.x, card_win_pos.y + card_win_sz.y);
-      // IsWindowHovered() gates against floating windows (e.g. Colors) covering the card:
-      // ImGui's FindHoveredWindow already resolved z-order for this frame, and returns false
-      // here when the ##card child is not the top-most window under the cursor. AND with the
-      // existing rect test keeps no-overlap behavior identical (task-color-window-mouse-capture).
-      if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(card_win_pos, card_max) &&
-          ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
-        // "Link A to B" semantics: A (the entry whose modal opened the picker —
-        // pick_link_source) adopts B's (the clicked card's) crystal/filter ids.
-        // So in ApplyPickLink(source, target) the *clicked card* is the source
-        // (model) and pick_link_source is the target (modified).
-        const auto pick_source_ref = *state.pick_link_source;
-        ApplyPickLink(state, state.layers[layer_idx].entries[entry_idx].id, pick_source_ref);
-        state.pick_link_source.reset();
-        // Effects derived centrally by ReconcileGuiEffects: rebinding entry.filter_id
-        // shows up as a `layers` diff (soft), and filter presence-toggle (nullopt↔some)
-        // is caught by AnyEntryFilterPresenceChanged (hard) — see gui_state_reconcile.cpp.
-        // Pure some(A)→some(B) rebinding stays soft, matching pre-migration behavior.
-        // No explicit Invalidate: editing entry now shares clicked card's
-        // crystal_id; that crystal already has a cache entry from this frame.
-      }
+  if (edit.action) {
+    const auto id = EntryId{ edit.action->id };
+    const auto p = state.Locate(id);
+    if (edit.action->command == "edit") {
+      presenter.Select(id);
+      g_edit_request = { EditTarget::kCard, p.layer_idx, p.entry_idx };
     }
-  } else {
-    const ImVec2 card_max(card_win_pos.x + card_win_sz.x, card_win_pos.y + card_win_sz.y);
-    // See pick-mode branch above for IsWindowHovered() rationale.
-    if (handle_click || (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(card_win_pos, card_max) &&
-                         ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())) {
-      g_edit_request = { EditTarget::kCard, layer_idx, entry_idx };
+    if (edit.action->command == "link") {
+      StartLinkPickMode(state, p.layer_idx, p.entry_idx);
+    }
+    if (edit.action->command == "duplicate") {
+      DuplicateEntryBelow(state, p.layer_idx, p.entry_idx);
+    }
+    if (edit.action->command == "delete" && presenter.DeleteEntry(id)) {
+      g_thumbnail_cache.OnLayerStructureChanged();
     }
   }
-
-  ImGui::EndChild();  // ##card — must be unconditional
-
-  // ---- Drop target: the whole card, same layer only ----
-  //
-  // The upper half of the card means "above this card", the lower half "below it"; an accent line
-  // in the gap on that side is the indicator of where the card will land. A payload from another
-  // layer is not offered to the target at all — cross-layer moves are out of scope — so such a
-  // drag shows no indicator and its drop does nothing. Neither does a drop into either gap next to
-  // the dragged card itself, which would leave the order unchanged.
-  //
-  // The move is only reported here; RenderLayer applies it after its card loop (see
-  // EntryCardAction).
-  int move_from = -1;
-  int move_to = -1;
-  if (const ImGuiPayload* dragged = ImGui::GetDragDropPayload();
-      dragged != nullptr && dragged->IsDataType(kCardDragPayloadType)) {
-    const CardDragPayload src = *static_cast<const CardDragPayload*>(dragged->Data);
-    const ImRect card_rect(card_win_pos, ImVec2(card_win_pos.x + card_win_sz.x, card_win_pos.y + card_win_sz.y));
-    if (src.layer_idx == layer_idx && ImGui::BeginDragDropTargetCustom(card_rect, ImGui::GetID("##card_drop"))) {
-      const bool below = ImGui::GetMousePos().y > (card_rect.Min.y + card_rect.Max.y) * 0.5f;
-      const int to = DropGapToMoveTarget(src.entry_idx, entry_idx + (below ? 1 : 0));
-      if (to != src.entry_idx) {
-        // Cards are separated by one ItemSpacing after each card plus the Spacing() before the
-        // next, so the middle of the gap sits one ItemSpacing.y outside the card's edge.
-        const float gap_half = ImGui::GetStyle().ItemSpacing.y;
-        const float line_y = below ? card_rect.Max.y + gap_half : card_rect.Min.y - gap_half;
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(card_rect.Min.x, line_y), ImVec2(card_rect.Max.x, line_y),
-                                            ImGui::GetColorU32(AccentColor()), UiPx(kDropIndicatorThickness));
-        if (const ImGuiPayload* delivered =
-                ImGui::AcceptDragDropPayload(kCardDragPayloadType, ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
-            delivered != nullptr && delivered->IsDelivery()) {
-          move_from = src.entry_idx;
-          move_to = to;
-        }
-      }
-      ImGui::EndDragDropTarget();
-    }
-  }
-
-  if (hover_border) {
-    ImGui::PopStyleColor();
-  }
-  if (flash_strength > 0.0f) {
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-  }
-  if (active) {
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-  }
-  if (co_shared) {
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-  }
-
-  ImGui::PopID();
-  EntryCardAction action;
-  action.delete_requested = delete_clicked;
-  action.duplicate_requested = dup_clicked;
-  action.move_from = move_from;
-  action.move_to = move_to;
-  return action;
 }
-
 
 // ========== Layer ==========
 
@@ -2004,6 +1280,7 @@ void RenderLayer(GuiState& state, int layer_idx) {
     ImGui::EndDisabled();
   }
   if (layer_delete_clicked && can_delete_layer) {
+    g_card_views.erase(layer.id.value);
     state.layers.erase(state.layers.begin() + layer_idx);
     NotifyLayerDeleted(state, layer_idx);
     g_thumbnail_cache.OnLayerStructureChanged();
@@ -2071,39 +1348,7 @@ void RenderLayer(GuiState& state, int layer_idx) {
                          " Every crystal is excluded or has Weight 0 — layer produces no rays");
     }
 
-    // Render entry cards; every structural change a card asks for is deferred until the loop is
-    // done, so no card in this frame is drawn under an index that has already shifted. One frame
-    // carries at most one of them (a single click, or a single drop), but the order is fixed
-    // anyway: delete, then duplicate, then move — revisit it if a batch action ever appears.
-    int pending_delete_entry = -1;
-    int pending_duplicate_entry = -1;
-    int pending_move_from = -1;
-    int pending_move_to = -1;
-    for (int i = 0; i < static_cast<int>(layer.entries.size()); i++) {
-      ImGui::Spacing();
-      const EntryCardAction action = RenderEntryCard(state, layer_idx, i);
-      if (action.delete_requested) {
-        pending_delete_entry = i;
-      }
-      if (action.duplicate_requested) {
-        pending_duplicate_entry = i;
-      }
-      if (action.move_from >= 0) {
-        pending_move_from = action.move_from;
-        pending_move_to = action.move_to;
-      }
-    }
-
-    if (pending_delete_entry >= 0) {
-      if (DeleteLayerEntry(state, layer_idx, pending_delete_entry)) {
-        g_thumbnail_cache.OnLayerStructureChanged();
-      }
-    } else if (pending_duplicate_entry >= 0) {
-      // Flush immediate editor values before the presenter clones the source.
-      DuplicateEntryBelow(state, layer_idx, pending_duplicate_entry);
-    } else if (pending_move_from >= 0) {
-      MoveEntryWithinLayer(state, layer_idx, pending_move_from, pending_move_to);
-    }
+    RenderEntryCards(state, layer_idx);
 
     // Add entry button. Bind the new entry to a fresh pool slot so it is
     // independent by default — using EntryCard's default (crystal_id = 0)
@@ -2126,13 +1371,6 @@ void RenderLayer(GuiState& state, int layer_idx) {
 
 void RenderScatteringSection(GuiState& state) {
   state.EnsureEntityIds();
-  if (g_creation_pulse.last_creation_sequence != state.created_entry_seq) {
-    g_creation_pulse.last_creation_sequence = state.created_entry_seq;
-    g_creation_pulse.pulse_id =
-        state.last_created_entry ? std::optional<uint64_t>{ state.last_created_entry->value } : std::nullopt;
-    g_creation_pulse.pulse_remaining = state.created_entry_seq ? kCreationPulseSeconds : 0.0f;
-  }
-  g_creation_pulse.pulse_remaining = std::max(0.0f, g_creation_pulse.pulse_remaining - ImGui::GetIO().DeltaTime);
   for (int i = 0; i < static_cast<int>(state.layers.size()); i++) {
     RenderLayer(state, i);
     ImGui::Spacing();

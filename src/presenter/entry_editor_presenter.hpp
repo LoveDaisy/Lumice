@@ -1,6 +1,53 @@
 #pragma once
 
-#include "presenter/scene_document.hpp"
+#include <unordered_map>
+
+#include "presenter/axis_presets.hpp"
+
+// Text is borrowed from the document each frame; only blank-row affordances and keyboard
+// identities survive here. No crystal, axis, filter metadata or authored text is mirrored.
+namespace lumice::gui {
+struct FilterRowIdentity {
+  uint64_t uid = 0;
+  uint64_t source_uid = UINT64_MAX;
+  std::optional<size_t> document_row;
+};
+struct FilterRowEdit {
+  uint64_t uid = 0;
+  uint64_t source_uid = UINT64_MAX;
+  std::string text;
+};
+struct EntryEditorView {
+  std::optional<EntryId> entry;
+  std::vector<FilterRowIdentity> rows;
+  size_t document_rows = 0;
+  uint64_t next_row_uid = 0;
+  std::unordered_map<int, AxisPresetMemorySlots> axis_memory;
+};
+struct EquivalentRow {
+  std::string path, residual;
+  size_t begin = 0, end = 0;
+  bool endpoints = false;
+};
+EquivalentRow DescribeEquivalentRow(const std::string& text, LUMICE_CrystalKind kind);
+inline constexpr size_t kMaxSummandRows = 256;
+inline constexpr size_t kFilterTextCapacity = 256;
+inline bool AtSummandRowCap(size_t count) {
+  return count >= kMaxSummandRows;
+}
+struct EquivalentExpansion {
+  std::vector<std::string> paths;
+  std::vector<bool> covered_by_pbd;
+  bool available = false;
+  bool overflow = false;
+};
+EquivalentExpansion ExpandEquivalentPaths(const LUMICE_CrystalParam& crystal, const std::string& path, unsigned flags,
+                                          int symmetry);
+const char* EquivalentInsertionRefusal(size_t row_count, const std::vector<std::string>& additions, bool overflow);
+bool HasEquivalentPath(const SumOfProducts& rows, const std::string& path, LUMICE_CrystalKind kind);
+std::string LiteralPathText(const std::vector<int>& faces);
+std::string ReplaceEquivalentPath(const std::string& text, const EquivalentRow& row, const std::string& path);
+}  // namespace lumice::gui
 
 namespace lumice::gui {
 
@@ -32,6 +79,20 @@ class EntryEditorPresenter {
   bool LinkEntry(EntryId target, EntryId source) { return ops_.LinkEntry(target, source); }
   bool UnlinkEntry(EntryId entry) { return ops_.UnlinkEntry(entry); }
   const EntryCard* ActiveEntry() const;
+  EntryCard* ActiveEntry();
+  CrystalConfig* ActiveCrystal();
+  const FilterConfig* ActiveFilter() const;
+  void SetFilter(FilterConfig filter);
+  void RemoveFilter();
+  bool SetEnabled(EntryId id, bool enabled);
+  bool SetProportion(EntryId id, float proportion);
+  void ResetShape();
+  bool SetShapeScalar(int slot, ShapeDist value);
+  bool SetAxis(int slot, AxisDist value);
+  bool ChooseAxisPreset(AxisPreset target, const std::optional<AxisTriple>& definition, EntryEditorView& view);
+  void ResetAxis(const AxisTriple& definition);
+  std::vector<FilterRowEdit> FilterRows(EntryEditorView& view) const;
+  void EditFilterRows(const std::vector<FilterRowEdit>& rows, EntryEditorView& view);
 
  private:
   void Created(EntryId id);

@@ -17,6 +17,7 @@
 #include "gui/analyze_workspace.hpp"
 #include "gui/angular_dist_picker.hpp"
 #include "gui/destructive_style.hpp"
+#include "gui/edit_modals.hpp"
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/gl_common.h"
 #include "gui/panorama_viewport.hpp"
@@ -30,6 +31,7 @@
 #include "include/lumice_engine.h"
 #include "include/lumice_render.h"
 #include "presenter/analysis_list.hpp"
+#include "presenter/entry_editor_presenter.hpp"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -524,6 +526,33 @@ bool SameRowsAsFrame(std::uint8_t symmetry) {
 }  // namespace
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
+  {
+    auto* t =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "compact_crystal_card_selects_and_submits_its_thumbnail");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      const WorkspaceCleanup cleanup(ctx);
+      const ScopedPopups popups(ctx);
+      StartWorkspace(ctx);
+      const auto id = gui::EntryEditorPresenter(gui::g_state, gui::g_state).AddEntry(gui::g_state.layers[0].id);
+      gui::g_thumbnail_cache.OnLayerStructureChanged();
+      ctx->Yield(12);
+      const int crystal_id = gui::g_state.Find(id)->crystal_id;
+      const auto texture = gui::g_thumbnail_cache.GetTexture(crystal_id);
+      IM_CHECK_NE(texture, 0u);
+      const auto ref = std::string("//##AnalyzeLeftPanel/scene_crystals/") + std::to_string(id.value) + "/###card";
+      ctx->ItemClick(ref.c_str());
+      ctx->Yield(4);
+      IM_CHECK(gui::g_state.active_entry == id);
+      bool submitted = false;
+      const auto* window = ctx->GetWindowByRef(kLeft);
+      IM_CHECK(window != nullptr);
+      for (const auto& command : window->DrawList->CmdBuffer) {
+        submitted |= command.GetTexID() == static_cast<ImTextureID>(texture) && command.ElemCount > 0;
+      }
+      IM_CHECK(submitted);
+    };
+  }
+
   {
     auto* test =
         IM_REGISTER_TEST(engine, "analyze_workspace_v2", "point_default_dropdown_first_frame_and_clear_busy_path");
@@ -1534,7 +1563,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(ActiveWindow("##AnalyzeShareList")->Size.x >= gui::UiPx(269));
       drag_divider_to(divider.x);
       ctx->SetRef(kLeft);
-      IM_CHECK(FullyVisible(ctx, "**/0:0/crystal/###select"));
+      IM_CHECK(FullyVisible(ctx, SceneCardRef(0, 0).c_str()));
       IM_CHECK(ctx->ItemExists("**/##EV##display_input"));
       IM_CHECK(ctx->ItemExists("//##AnalyzeLeftPanel/Mode##display_tone"));
       IM_CHECK(CaptureWorkspace(ctx, "analyze_workspace_wide.png"));

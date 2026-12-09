@@ -42,13 +42,17 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 
 `DrawDomainScalar(id, ScalarSpec, value)` 服务无静态文档键的集合索引字段（axis、shape、proportion、layer probability）。领域 owner 提供边界、格式、刻度和适用性，不向 registry 发明索引键。它复用 `SliderWithInput` 的标签前后置及显示钳值抑制。`DrawValidatedText` 借用以零结尾的宿主缓冲区与当前校验错误：错误用语义填色及常显说明表达，Enter 只提交合法文本，Esc 恢复 ImGui 激活时文本并返回取消，Tab 返回导航事件而不抢框架焦点遍历。尾随动作在同一输入行预留设计宽度；组件不校验领域、不另存文本镜像。
 
-**2.13 命令换行。** `CommandLayout::columns` 每 N 项起新行，`wrap_width` 在下一项超过设计宽度前起新行；零关闭该限制，两者合用时先到者生效。稳定 ID、已选单选项无操作及原来的 command 样式保持。已有 toolbar 的 `slot_width` 仍为已缩放窗口坐标。
+`DrawDomainScalar` 另支持窄 Spread 格子的纯输入形态与显式键盘焦点请求，不另造数值控件。外部文档值变化时才重载活跃数值编辑事务。`DrawValidatedText` 尊重已排队的保留光标重载（Filter Enter 交接拥有该策略），不会用 select-all 覆盖它。
+
+**2.13 命令换行。** `CommandLayout::columns` 每 N 项起新行，`wrap_width` 在下一项超过设计宽度前起新行；零关闭该限制，两者合用时先到者生效。稳定 ID、已选单选项无操作及原来的 command 样式保持。换行锚定命令组实际放置的 x（包括偏移的卡片动作栏），不退回所在窗口左边界。已有 toolbar 的 `slot_width` 仍为已缩放窗口坐标。
 
 **2.14 浮窗与决策宿主。** `components/window_shell` 的 `DrawFloatingWindow` 统一稳定 ID 与可变标题、Begin/End 配对、`PrepareFloatingWindow`、NoDocking 和缩放后的默认/最小尺寸。宿主显式持有 `FloatingWindowState`，其中含 scale 跟踪、原有 `HeightFollowsContentState` 和 `FlexPaneState`，不引入松散文件静态量。可选内容跟高在手动改高度后停止，scale 变化重置测量。`DrawFlexPane` 为唯一可滚动主体，接受首选/最小设计高度与底栏预留；实测固定 chrome 参与下一帧窗口下限。布局或文档生命周期变化时宿主重置这些视图态。
 
 `ModalDialogQueue` 按稳定 uint64 身份排 confirmation/notice/custom 请求，不存 model 指针或回调；重复 pending ID 幂等。`DrawModalDialog` 仅借用本帧 custom body，串行呈现并按请求 ID 返回接受/取消。Confirmation 提供 Confirm/Cancel，notice 提供 OK，custom 由 body 返回结果；Esc 和标题关闭统一取消，嵌套 popup 保留自己的 Esc。业务写入与 staging 回退归宿主；`Clear()` 终止待呈现请求，不伪造业务接受。
 
-**2.15 卡片列表。** `components/card_list::DrawCardList` 借用完整 uint64 实体 ID，不缩成位置或 32 位身份。Compact 为只读可选卡片，含裁剪的被动 thumbnail/swatch 槽、标题、副标题及 badges；悬停描边和选中描边/侧条表达交互。Reorderable 增加 enable checkbox、行内 semantic commands 和同列表拖放，返回 `{from_id,to_id}` 而不修改排序。选择区域不与动作栏重叠，插入策略和选择身份由宿主持有。`CardListState` 只存瞬态 pulse：非零 creation sequence 变化时为仍存在的目标 ID 触发一次，按 DeltaTime 短暂淡出，目标消失即丢弃，同序号不重触发；场景 model 不含帧时间戳。列表生命周期变化时重置该视图态。
+**2.15 卡片列表。** `components/card_list::DrawCardList` 借用完整 uint64 实体 ID，不缩成位置或 32 位身份。Compact 为只读可选卡片，含裁剪的被动 thumbnail/swatch 槽、标题、副标题及 badges；悬停描边和选中描边/侧条表达交互。Reorderable 增加 enable checkbox、行内 semantic commands 和同列表拖放，返回 `{from_id,to_id}` 而不修改排序。选择区域不与动作栏重叠，插入策略和选择身份由宿主持有。`CardListState` 只存瞬态 pulse：非零 creation sequence 变化时为仍存在的目标 ID 触发一次，按 DeltaTime 短暂淡出，目标消失即丢弃，同序号不重触发；场景 model 不含帧时间戳。列表生命周期变化时重置该视图态。可选竖直动作栏和可交互底栏让卡片动作/Weight 不进入选择命中区；缩略图回调仍只有被动绘图。Link pick 显式采用按下时选择，避免宿主空白按下取消早于卡片事件；普通选择和拖放仍在释放时完成。Render 与 Analyze 共用 `CrystalCard` 展示投影及缩略图适配器，仅 Render 提供编辑动作和 Weight 底栏。
+
+Edit Entry 使用浮窗/Flex 外壳与换行命令组，六种 Axis 预设按三列呈现。Flex 外壳以可用工作区约束首选 pane 高度，再实测含实际底栏的固定 chrome；不会把首帧底栏预留反复从实测内容中扣除（否则每帧缩短窗口）。用户手动接管高度后填满保留尺寸。领域/预设/草稿/等价光路策略归无框架 presenter；视图只保留布局、焦点、轨道观察与 Chip 展开状态。
 
 **2.16 共享测试夹具。** Header-only 的 `test/support/gui/scene_builder.hpp` 在本地构建 `GuiState` 值，不依赖 ImGui 或分配 engine。`presenter_harness.hpp` 提供 `FakeEngineSession` 和 `DriveMilliseconds`：按整数毫秒交付显式 observation，不过滤过期 epoch、不 sleep、不复制产品生命周期策略；测试泵真实 presenter/reconciler。两者可由 headless `gui_unit_test` 与 `gui_test` 共用。`gui_test_harness.hpp` 提供唯一目录 RAII `TempDir`、隔离 `ScopedFrameContext` 与配对 `ScopedTestModal`；隔离 context 不可在 live GuiFunc 内创建。轻量组件契约位于 `test/gui/functional/test_components.cpp`，本组件集测试不创建 `LUMICE_Server`。
 
