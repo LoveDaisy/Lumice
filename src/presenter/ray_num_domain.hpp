@@ -1,5 +1,5 @@
-#ifndef LUMICE_GUI_RAY_NUM_DOMAIN_HPP
-#define LUMICE_GUI_RAY_NUM_DOMAIN_HPP
+#ifndef LUMICE_PRESENTER_RAY_NUM_DOMAIN_HPP
+#define LUMICE_PRESENTER_RAY_NUM_DOMAIN_HPP
 
 // The Rays(M) slider's domain: its range, its display format and the scale its slider traverses.
 // One definition for the TWO controls that draw it — the document's sim.ray_num_millions row
@@ -55,4 +55,4 @@ static_assert(slider_format::FormatIsFineEnough(kRayNumSliderFmt, kRayNumSliderS
 
 }  // namespace lumice::gui
 
-#endif  // LUMICE_GUI_RAY_NUM_DOMAIN_HPP
+#endif  // LUMICE_PRESENTER_RAY_NUM_DOMAIN_HPP

@@ -1,5 +1,5 @@
-#ifndef LUMICE_GUI_CONFIG_SUMMARY_HPP
-#define LUMICE_GUI_CONFIG_SUMMARY_HPP
+#ifndef LUMICE_PRESENTER_CONFIG_SUMMARY_PRESENTER_HPP
+#define LUMICE_PRESENTER_CONFIG_SUMMARY_PRESENTER_HPP
 
 // The content of the read-only "Summary" window (config_summary_window.cpp): one page of the
 // current document, laid out for a screenshot someone else can read without opening the app.
@@ -227,4 +227,4 @@ std::string DistributionLegend();
 
 }  // namespace lumice::gui
 
-#endif  // LUMICE_GUI_CONFIG_SUMMARY_HPP
+#endif  // LUMICE_PRESENTER_CONFIG_SUMMARY_PRESENTER_HPP

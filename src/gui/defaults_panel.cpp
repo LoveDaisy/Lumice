@@ -29,6 +29,12 @@ bool settings_open = true;
 bool external_edit = false;
 std::string status;
 std::array<int, 3> wedge{ 1, 0, 1 };
+struct WedgeEditDraft {
+  size_t index;
+  WedgeMillerTriple value;
+};
+std::optional<WedgeEditDraft> wedge_edit;
+bool wedge_edit_drawn = false;
 
 using components::Command;
 using components::RowCells;
@@ -92,10 +98,19 @@ void AppPreferences(const GuiState& state) {
                       kCrystalStyleNames[state.entry_edit_preview_style]);
 }
 
+void PublishWedgeEdit() {
+  if (!wedge_edit)
+    return;
+  status = model.WedgeRefusal(wedge_edit->index, wedge_edit->value);
+  model.SetWedge(wedge_edit->index, wedge_edit->value);
+}
+
 void PresetLibrary() {
   ImGui::TextWrapped(
       "Retune the library used for new crystals. Save keeps these presets; restoring a preset affects only it.");
   for (const auto& entry : kAxisPresets) {
+    if (!entry.override_json_name)
+      continue;
     const std::string id = std::string("preset_") + entry.label;
     const bool has_override = model.HasPresetOverride(entry.id);
     const std::string title = std::string(entry.label) + (has_override ? " (mine)" : "");
@@ -157,25 +172,29 @@ void PresetLibrary() {
       components::ItemTooltip(feedback.message.c_str());
     const Command remove_command{ "delete", "Delete" };
     components::DrawPopupMenu("edit_wedge", "Edit indices", [&] {
-      bool changed = false;
-      int* indices[]{ &triple.h, &triple.k, &triple.l };
+      wedge_edit_drawn = true;
+      if (!wedge_edit || wedge_edit->index != i)
+        wedge_edit = WedgeEditDraft{ i, triple };
+      auto& pending = wedge_edit->value;
+      bool committed = false;
+      int* indices[]{ &pending.h, &pending.k, &pending.l };
       const char* labels[]{ "h", "k", "l" };
       for (int j = 0; j < 3; ++j) {
-        if (auto value = components::DrawDomainInt(labels[j], labels[j], *indices[j], INT_MIN, INT_MAX)) {
+        bool ended = false;
+        if (auto value = components::DrawDomainInt(labels[j], labels[j], *indices[j], INT_MIN, INT_MAX, &ended)) {
           *indices[j] = *value;
-          changed = true;
         }
+        committed = committed || ended;
       }
-      if (changed) {
-        status = model.WedgeRefusal(i, triple);
-        model.SetWedge(i, triple);
-      }
+      if (committed)
+        PublishWedgeEdit();
     });
     if (auto action = components::DrawCommands("wedge_row", { &remove_command, 1 }))
       remove = static_cast<int>(i);
     ImGui::PopID();
   }
   if (remove >= 0) {
+    wedge_edit.reset();
     auto next = ReadWedgePresetsFromDoc(model.Working());
     next.erase(next.begin() + remove);
     WriteWedgePresetsToDoc(model.Working(), next);
@@ -241,7 +260,7 @@ void SettingsTable(GuiState& state) {
           } else
             ImGui::TextDisabled("%s", FormatDiffValue(diff.current_value).c_str());
         });
-        row.Text("origin", FormatDiffValue(diff.default_value).c_str());
+        row.Text("origin", FormatDiffValue(diff.factory_value).c_str());
         row.Text("source", diff.has_saved_override ? "Mine" : "Factory");
         row.Cell("note", [&] {
           if (model.ValueEdited(diff))
@@ -275,6 +294,7 @@ void SettingsTable(GuiState& state) {
 }  // namespace
 
 void OpenDefaultsPanel(GuiState& state, DefaultsPanelSection initial_section) {
+  wedge_edit.reset();
   model.Open(state, ReadActiveOverlayDoc());
   search[0] = 0;
   filter = 0;
@@ -294,6 +314,7 @@ void OpenDefaultsPanel(GuiState& state, DefaultsPanelSection initial_section) {
 
 void RenderDefaultsPanel(GuiState& state) {
   if (!state.defaults_panel_open) {
+    wedge_edit.reset();
     dialogs.Clear();
     components::DrawModalDialog("Defaults", dialogs);
     return;
@@ -303,6 +324,7 @@ void RenderDefaultsPanel(GuiState& state) {
     model.Refresh(state);
     external_edit = false;
   }
+  wedge_edit_drawn = false;
   const auto result =
       components::DrawModalDialog("Defaults", dialogs, [&](const auto&) -> std::optional<components::ModalOutcome> {
         ImGui::TextWrapped(
@@ -323,6 +345,10 @@ void RenderDefaultsPanel(GuiState& state) {
         if (settings_open)
           SettingsTable(state);
         ImGui::EndChild();
+        if (!wedge_edit_drawn) {
+          PublishWedgeEdit();
+          wedge_edit.reset();
+        }
         ImGui::Separator();
         ImGui::TextWrapped("%s", status.c_str());
         const Command commands[]{ { "defaults_save", "Save as my defaults" },
@@ -340,6 +366,8 @@ void RenderDefaultsPanel(GuiState& state) {
         }
         return std::nullopt;
       });
+  if (!wedge_edit_drawn || result)
+    wedge_edit.reset();
   if (result)
     state.defaults_panel_open = false;
 }
@@ -352,6 +380,8 @@ void ResetDefaultsPanelTestState() {
   status.clear();
   external_edit = false;
   wedge = { 1, 0, 1 };
+  wedge_edit.reset();
+  wedge_edit_drawn = false;
 }
 void NotifyDefaultsBackgroundAdopted() {
   external_edit = true;

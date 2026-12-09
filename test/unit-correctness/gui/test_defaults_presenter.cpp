@@ -2,6 +2,23 @@
 
 #include <limits>
 
+// Foreign forwarding-header guards must never suppress the presenter authority.
+#define LUMICE_GUI_USER_DEFAULTS_HPP
+#define LUMICE_GUI_DEFAULTS_DIFF_HPP
+#define LUMICE_GUI_CONFIG_SUMMARY_HPP
+#define LUMICE_GUI_STATE_TIERS_HPP
+#define LUMICE_GUI_AXIS_PRESETS_HPP
+#define LUMICE_GUI_RAY_NUM_DOMAIN_HPP
+#include "presenter/config_summary_presenter.hpp"
+#include "presenter/defaults_presenter.hpp"
+#include "presenter/ray_num_domain.hpp"
+#undef LUMICE_GUI_CONFIG_SUMMARY_HPP
+#undef LUMICE_GUI_STATE_TIERS_HPP
+#undef LUMICE_GUI_AXIS_PRESETS_HPP
+#undef LUMICE_GUI_RAY_NUM_DOMAIN_HPP
+#undef LUMICE_GUI_USER_DEFAULTS_HPP
+#undef LUMICE_GUI_DEFAULTS_DIFF_HPP
+// Re-inclusion exercises the presenter's own full-file guard.
 #include "presenter/defaults_presenter.hpp"
 #include "presenter/wedge_feedback.hpp"
 #include "support/user_defaults_test_env.hpp"

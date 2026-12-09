@@ -23,7 +23,7 @@ namespace lumice::gui {
 
 namespace {
 
-// Degradation bookkeeping for the current load. Same shape as file_io.cpp's
+// Degradation bookkeeping for the current load. Same shape as project_codec.cpp's
 // g_shape_dist_downgrade_count: a TU-local counter consumed (and zeroed) by its Take* function.
 // Override-file loading is single-threaded (startup / New / import), so no synchronization is
 // needed and no accumulator has to be threaded through every helper.
@@ -32,7 +32,7 @@ std::vector<std::string> g_downgrade_notices;
 
 // Loaded preset-library overrides, indexed by AxisPreset. Only the presets whose kAxisPresets row
 // carries an override key can ever be populated. The element type — one preset's three axes, each
-// axis' three faces present-or-absent — is user_defaults.hpp's AxisPresetOverride; the store's
+// axis' three faces present-or-absent — is defaults_presenter.hpp's AxisPresetOverride; the store's
 // only write shape is a wholesale slot replacement (never a per-face patch against the old
 // value), because a partial update to this exact global has cost this scrum three code-review
 // rounds before.
@@ -71,35 +71,6 @@ std::optional<std::string> ReadEnv(const char* key) {
   }
   return std::string(value);
 }
-
-// Re-assert that the DOCUMENT half of an override file did not decide an app-preference field.
-//
-// It is the boundary between namespace 1 (the SceneDocument half, applied by ApplyUserDefaultsOverlay)
-// and namespace 3 (the `app` root key), pinned in code. Most fields namespace 1 may not decide are
-// structurally unreachable from it anyway — kDisplay and the `kView \ serialized` set have no JSON
-// key at all, and the collections are cleared wholesale by the caller. This handles the ones that
-// are ordinary serializable scalars, where the file's top level has a well-formed place to put
-// them. Today those are `use_gpu_backend` and `worker_count`, both registered
-// app_preference_eligible.
-//
-// It does NOT rest on the claim that the deserializer would read such a key today: for neither of
-// them would it — the SceneDocument serializer is written key by key (file_io.cpp) and has no entry for
-// either field, so a top-level `use_gpu_backend` or `worker_count` is inert on the way in. The
-// reason to keep the reset anyway is that this is the one place where "namespace 1 cannot decide
-// this field" is stated as code, its cost is one assignment per field, and the alternative is that
-// the boundary holds only for as long as nobody adds a field to the serializer. An earlier version of this
-// comment asserted the deserializer WOULD read it; that was checked and is false, which is the
-// second reason the justification is stated as a boundary rather than as a defence against a
-// specific reader.
-//
-// ORDER: this must run BEFORE ApplyAppPreferencesOverride, never after — reversed, it would wipe
-// the personal default namespace 3 had just legitimately applied. Both calls are welded into
-// ResetIneligibleScalarsThenApplyAppOverride below so no call site has to know that.
-//
-// Keep kIneligibleScalarResetFieldCount (user_defaults.hpp) in step with this body; the AC1
-// test asserts the constant equals the population of the app_preference_eligible predicate, so
-// adding another such field turns that test red rather than leaving a silent hole here.
-
 
 // "Does this document say anything the user chose?" — the provenance stamp does not count.
 //
@@ -925,7 +896,7 @@ void EraseAxisPresetOverridesFromDoc(nlohmann::json& doc, AxisPreset preset) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// The `app` root key (namespace 3). See user_defaults.hpp for why it is a third root key rather
+// The `app` root key (namespace 3). See defaults_presenter.hpp for why it is a third root key rather
 // than another SceneDocument field in the document half.
 // ------------------------------------------------------------------------------------------------
 
@@ -1258,7 +1229,7 @@ SceneDocument LoadDefaultDocument(std::optional<std::filesystem::path> override_
   // Namespace 4 (collections): a key path into these carries a document-local index, so they
   // are never written as defaults — but clear them anyway so a hand-edited file cannot make a
   // new document start with someone else's crystals/layers/filters/raypath_color. Must track
-  // kCollectionFields (user_defaults.hpp) exactly — that list, not this line count, is the
+  // kCollectionFields (defaults_presenter.hpp) exactly — that list, not this line count, is the
   // single source of truth for which containers are namespace 4.
   state.crystals.clear();
   state.layers.clear();

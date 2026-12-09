@@ -33,6 +33,7 @@
 #include "gui/tooltip.hpp"
 #include "gui/user_defaults.hpp"  // DescribeAxisPresetDomain — the badge tooltip's second line
 #include "imgui.h"
+#include "presenter/config_summary_presenter.hpp"
 #include "presenter/entry_editor_presenter.hpp"
 // imgui_internal.h for two things. ReloadInputTextIfActive: GetActiveID / GetInputTextState /
 // ReloadUserBufAndSelectAll have no public-header spelling (the reload is ImGui's own WIP remedy,

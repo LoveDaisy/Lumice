@@ -1,4 +1,5 @@
 // Rendered smoke only: domain constraints, persistence and transaction edge cases live in headless tests.
+#include <cstdio>
 #include <filesystem>
 
 #include "gui/app.hpp"
@@ -9,6 +10,19 @@
 #include "test_gui_shared.hpp"
 
 namespace {
+bool capture_origin = false;
+std::string origin_text;
+void CaptureOrigin(ImGuiTestContext*) {
+  if (!capture_origin)
+    return;
+  ImGui::SetNextWindowPos({ -10000, -10000 }, ImGuiCond_Always);
+  ImGui::Begin("##DefaultsOriginCapture", nullptr,
+               ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                   ImGuiWindowFlags_NoFocusOnAppearing);
+  ImGui::LogToBuffer();
+  ImGui::GetCurrentContext()->LogWindow = nullptr;
+  ImGui::End();
+}
 class Panel {
  public:
   Panel(ImGuiTestContext* ctx, const char* tag)
@@ -17,6 +31,10 @@ class Panel {
     ResetTestState();
   }
   ~Panel() {
+    capture_origin = false;
+    g_frame_observer = {};
+    if (ImGui::GetCurrentContext()->LogEnabled)
+      ImGui::LogFinish();
     gui::g_state.defaults_panel_open = false;
     ctx_->Yield(3);
   }
@@ -51,9 +69,35 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
   }
   {
     auto* test = IM_REGISTER_TEST(engine, "defaults_panel", "save_commits_and_stays_open");
+    test->GuiFunc = CaptureOrigin;
     test->TestFunc = [](ImGuiTestContext* ctx) {
       Panel panel(ctx, "defaults_shell_save");
+      IM_CHECK(gui::WriteActiveOverlayDoc({ { "sun", { { "altitude", 37 } } } }));
+      gui::g_state.sun.altitude = 37;
       panel.Open();
+      ctx->ItemInputValue("**/###search", "sun.altitude");
+      ctx->Yield(3);
+      auto* host = ctx->ItemInfo("**/###search").Window;
+      auto* table = ImGui::TableFindByID(host->GetID("##defaults_settings_table"));
+      IM_CHECK(table != nullptr);
+      capture_origin = true;
+      g_frame_observer.before_swap = [] {
+        if (!capture_origin || !ImGui::GetCurrentContext()->LogEnabled)
+          return;
+        origin_text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        capture_origin = false;
+      };
+      ctx->Yield(2);
+      g_frame_observer = {};
+      const auto key = origin_text.rfind("sun.altitude");
+      IM_CHECK(key != std::string::npos);
+      const auto mine = origin_text.find("Mine", key);
+      IM_CHECK(mine != std::string::npos);
+      const auto row = origin_text.substr(key, mine - key);
+      fprintf(stderr, "[defaults-origin] %s\n", row.c_str());
+      IM_CHECK(row.find("37") != std::string::npos);
+      IM_CHECK(row.find("20") != std::string::npos);
       panel.Click("defaults_app_use_gpu");
       panel.Click("defaults_save");
       IM_CHECK(gui::g_state.defaults_panel_open);
@@ -84,8 +128,38 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
     auto* test = IM_REGISTER_TEST(engine, "defaults_panel", "section_entry_and_manual_toggle");
     test->TestFunc = [](ImGuiTestContext* ctx) {
       Panel panel(ctx, "defaults_shell_sections");
+      IM_CHECK(gui::WriteActiveOverlayDoc(
+          { { "presets", { { "wedge", nlohmann::json::array({ { { "h", 2 }, { "k", 0 }, { "l", 3 } } }) } } } }));
       panel.Open(gui::DefaultsPanelSection::kPresets);
       IM_CHECK(ctx->ItemExists("**/###preset_Column"));
+      IM_CHECK(!ctx->ItemExists("**/###preset_Custom"));
+      ctx->ScrollToBottom(ctx->ItemInfo("**/###preset_Column").Window->ID);
+      ctx->Yield(3);
+      ctx->ItemClick("**/$$0/Edit indices");
+      ctx->Yield(3);
+      ctx->SetRef("//$FOCUSED");
+      const auto field = ctx->ItemInfo("h/###integer_input").ID;
+      ctx->ItemClick("h/###integer_input");
+      ctx->KeyCharsReplace("1");
+      ctx->Yield(2);
+      const auto* first = ImGui::GetInputTextState(field);
+      IM_CHECK(first != nullptr);
+      IM_CHECK_STR_EQ(first->TextA.Data, "1");
+      ctx->KeyChars("0");
+      ctx->Yield(2);
+      const auto* complete = ImGui::GetInputTextState(field);
+      IM_CHECK(complete != nullptr);
+      IM_CHECK_STR_EQ(complete->TextA.Data, "10");
+      IM_CHECK_EQ(gui::ReadWedgePresetsFromDoc(gui::ReadActiveOverlayDoc())[0].h, 2);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(3);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->SetRef("");
+      ctx->Yield(3);
+      panel.Click("defaults_save");
+      IM_CHECK_EQ(gui::ReadWedgePresetsFromDoc(gui::ReadActiveOverlayDoc())[0].h, 10);
+      ctx->ScrollToTop(ctx->ItemInfo("**/defaults_presets/###command").Window->ID);
+      ctx->Yield(3);
       panel.Click("defaults_presets");
       IM_CHECK(!ctx->ItemExists("**/###preset_Column"));
       panel.Click("defaults_settings");

@@ -346,7 +346,8 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   return edited && spec.enabled && std::isfinite(shown) && shown != value ? std::optional<float>(shown) : std::nullopt;
 }
 
-std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum) {
+std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum,
+                                 bool* committed) {
   if (minimum > maximum)
     FatalAbort("Integer domain must have ordered bounds");
   ImGui::PushID(id);
@@ -363,6 +364,8 @@ std::optional<int> DrawDomainInt(const char* id, const char* label, int value, i
     ReloadInputTextIfActive(ImGui::GetID("###integer_input"));
   ImGui::SetNextItemWidth(-FLT_MIN);
   const bool edited = ImGui::InputInt("###integer_input", &shown, 0);
+  if (committed)
+    *committed = ImGui::IsItemDeactivatedAfterEdit();
   shown = std::clamp(shown, minimum, maximum);
   storage->SetBool(seen_id, true);
   storage->SetInt(value_id, edited ? shown : value);

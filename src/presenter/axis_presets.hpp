@@ -1,5 +1,5 @@
-#ifndef LUMICE_GUI_AXIS_PRESETS_HPP
-#define LUMICE_GUI_AXIS_PRESETS_HPP
+#ifndef LUMICE_PRESENTER_AXIS_PRESETS_HPP
+#define LUMICE_PRESENTER_AXIS_PRESETS_HPP
 
 #include <array>
 #include <cassert>
@@ -33,10 +33,9 @@ inline const char* AxisPresetLabel(AxisPreset p) {
   return "Custom";
 }
 
-// Zenith-std bounds of the classifier's tolerance domain. Shared by ClassifyAxisPreset below
-// and by the user-defaults preset-override clamp (src/gui/user_defaults.cpp), so the "what
-// counts as this preset" threshold and the "what may a user store" threshold cannot drift
-// apart as two independent literals:
+// Zenith-std bounds of the classifier's tolerance domain, shared with the domain descriptions
+// in defaults_presenter.cpp. These define the usual preset domain, not a storage clamp: saved
+// overrides remain verbatim and may lie outside it.
 //   Column / Plate / Parry require zenith.std < kColumnPlateParryZenithStdUpperBound
 //   Lowitz                 requires zenith.std > kLowitzZenithStdLowerBound
 // These are ZENITH bounds only. IsRollLocked's own `std < 10` below is a separate predicate
@@ -98,8 +97,8 @@ inline const char* AxisDistSpreadLabel(AxisDistType type) {
 }
 
 // AxisDistType <-> its JSON spelling, the one used by every document that stores a distribution
-// type: the .lmc / exported-config axis blocks (file_io.cpp) AND the user-defaults preset override
-// (presets.axis.<name>.zenith_type, user_defaults.cpp). One table, so the override file cannot come
+// type: the .lmc / exported-config axis blocks (project_codec.cpp) AND the user-defaults preset override
+// (presets.axis.<name>.zenith_type, defaults_presenter.cpp). One table, so the override file cannot come
 // to spell "laplacian" differently from the document the same session exports.
 //
 // Both functions are pure lookups with no logging and no fallback. The two callers disagree, on
@@ -141,7 +140,7 @@ inline std::optional<AxisDistType> AxisDistTypeFromJsonName(std::string_view spe
 //
 // Lives in the header (rather than in edit_modals.cpp, where it started) because three consumers
 // now read it: the axis modal's preset buttons, the preset-library panel (defaults_panel.cpp) and
-// the override store (user_defaults.cpp). It is a table of `constexpr` constants with no lifetime
+// the override store (defaults_presenter.cpp). It is a table of `constexpr` constants with no lifetime
 // of its own, so the exposure costs nothing; an accessor function would have to name
 // AxisPresetEntry in its signature anyway, exposing the same type through one more indirection.
 // GUI-internal: nothing here belongs in the C API.
@@ -159,7 +158,7 @@ struct AxisPresetEntry {
   // opened every face of the library to the user, for nothing else: Random stores its three
   // uniform-360 axes like any other preset (old override files predating its key resolve to the
   // factory definition). This pointer is THE single source for the storable question — the
-  // override store (user_defaults.cpp), the panel's editable cells and the "(mine)" marker all
+  // override store (defaults_presenter.cpp), the panel's editable cells and the "(mine)" marker all
   // read it rather than each restating a name list; the former has_adjustable_zenith_std flag
   // (which gated the two zenith faces only) was deleted with the zenith-only store, its
   // population having been this pointer's all along.
@@ -232,7 +231,7 @@ inline constexpr const AxisPresetEntry& AxisPresetEntryFor(AxisPreset preset) {
   return kAxisPresets[static_cast<std::size_t>(preset)];
 }
 
-// AxisPreset <-> its JSON spelling, used by the .lmc axis block's "label" key (file_io.cpp).
+// AxisPreset <-> its JSON spelling, used by the .lmc axis block's "label" key (project_codec.cpp).
 // Lowercase, matching AxisDistTypeJsonName above. Pure lookups with no logging and no fallback for
 // an unrecognised spelling: ParseCrystal is the only caller on the read side and states its own
 // answer (warn + derive-once), while the write side always produces a table name. Deliberately not
@@ -419,7 +418,7 @@ inline bool AxisLabelOutOfDomain(AxisPreset label, const AxisDist& zenith, const
 // The badge's three-line tooltip, exact readings throughout — the classifier is a precise
 // predicate, so a vague "may be outside" would smuggle the fuzziness the sticky label removed back
 // in through the wording. `domain_description` is the second line's text, PASSED IN rather than
-// derived here: the natural source (user_defaults.cpp's DescribeAxisPresetDomain) would make this
+// derived here: the natural source (defaults_presenter.cpp's DescribeAxisPresetDomain) would make this
 // header depend on user_defaults, which already depends on it. Callers pass
 // DescribeAxisPresetDomain(label); tests pass a stub. `label` is assumed out-of-domain —
 // callers gate on AxisLabelOutOfDomain, which owns the kCustom exemption.
@@ -654,4 +653,4 @@ inline void DefaultPreviewRotation(AxisPreset preset, const AxisDist params[3], 
 
 }  // namespace lumice::gui
 
-#endif  // LUMICE_GUI_AXIS_PRESETS_HPP
+#endif  // LUMICE_PRESENTER_AXIS_PRESETS_HPP

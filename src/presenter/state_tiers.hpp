@@ -1,5 +1,5 @@
-#ifndef LUMICE_GUI_STATE_TIERS_HPP
-#define LUMICE_GUI_STATE_TIERS_HPP
+#ifndef LUMICE_PRESENTER_STATE_TIERS_HPP
+#define LUMICE_PRESENTER_STATE_TIERS_HPP
 
 // Declarative field-tier registry for document and GUI session state.
 //
@@ -278,4 +278,4 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
 
 }  // namespace lumice::gui
 
-#endif  // LUMICE_GUI_STATE_TIERS_HPP
+#endif  // LUMICE_PRESENTER_STATE_TIERS_HPP

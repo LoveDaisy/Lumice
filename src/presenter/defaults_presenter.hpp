@@ -1,33 +1,21 @@
-#pragma once
-#ifndef LUMICE_GUI_USER_DEFAULTS_HPP
-#define LUMICE_GUI_USER_DEFAULTS_HPP
+#ifndef LUMICE_PRESENTER_DEFAULTS_PRESENTER_HPP
+#define LUMICE_PRESENTER_DEFAULTS_PRESENTER_HPP
 
-// User-level default values: field eligibility + the sparse override-file contract.
-//
-// Two orthogonal halves live here:
-//
-//   1. Eligibility (header-only, pure). "May this SceneDocument top-level field be stored as a
-//      personal default?" is DERIVED from the field-tier registry in gui_state_tiers.hpp —
-//      the single source that scripts/check_policies.py already forces every SceneDocument field
-//      into. There is deliberately NO hand-written "fields that may be defaults" list here:
-//      a second schema would drift the first time someone adds a field and forgets it.
-//
-//   2. The override store (declared here, defined in user_defaults.cpp). The on-disk artifact
-//      is a PARTIAL SceneDocument JSON plus a sibling "presets" section, living in the OS user
-//      config directory. The SceneDocument half needs no new merge logic: the existing
-//      deserializer is already "missing key = factory value" (file_io.cpp
-//      ParseRendererFromGuiJson et al.), so a sparse document read through it yields exactly
-//      "factory defaults with the user's keys applied".
-//
-// The split is not cosmetic. Half 1 has no dependency on file_io.cpp, so it is unit-testable
-// from unit_correctness_test (which links lumice_obj only); half 2 calls into file_io.cpp and
-// is therefore exercised from a target that links lumice_gui_obj — gui_unit_test for the cases
-// that need no frame, gui_test for the ones that do.
+// Framework-free personal defaults over SceneDocument: eligibility, persistence, diffing and transactions.
+// Eligibility is derived from state_tiers.hpp, never a second hand-written field list. Sparse
+// overrides reuse project_codec.cpp's document serializer; presets and application preferences
+// occupy separate namespaces. DefaultsPresenter generates rows from serialized current, factory
+// and effective values, and owns the modal editor's frozen provenance, pending document, selection
+// and value anchors. Reset stages changes; Commit publishes disk first, then caches and anchors.
+// The GUI owns widgets and session-preference application, not a second defaults implementation.
+// Headless gui_unit_test covers these interfaces without rendering a frame.
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -260,7 +248,7 @@ inline UserConfigSource ResolveUserConfigSource(UserConfigArgPresence presence, 
 }
 
 // ==================================================================================================
-// Part 2 — the override store (defined in user_defaults.cpp)
+// Part 2 — the override store (defined in defaults_presenter.cpp)
 // ==================================================================================================
 
 inline constexpr const char* kUserDefaultsFileName = "user_defaults.json";
@@ -284,7 +272,7 @@ inline constexpr const char* kUserDefaultsFileName = "user_defaults.json";
 // discriminator has to be in the stored files BEFORE that change, which is why it is written now
 // while nothing reads it.
 //
-// ⚠️ Coupling with kGuiStateSchemaVersion (file_io.hpp) — the `.lmc`/SceneDocument payload version.
+// ⚠️ Coupling with kGuiStateSchemaVersion (project_codec.hpp) — the `.lmc`/SceneDocument payload version.
 // TWO INDEPENDENT COUNTERS, deliberately NOT aligned; do not assume they move together, and do
 // not renumber one to match the other. They answer different questions over overlapping but
 // unequal key spaces (`presets.*` is overlay-only; `layers` is `.lmc`-only and is excluded from
@@ -331,7 +319,7 @@ std::optional<std::filesystem::path> GetUserConfigDir();
 // installed by SetUserConfigSourceForProcess (nullopt under --no-user-config, or when the OS gave
 // us no config directory to anchor to).
 //
-// Public so that the defaults panel's diff/write layer (defaults_diff.cpp) resolves the SAME
+// Public so that the defaults panel's diff/write layer (defaults_presenter.cpp) resolves the SAME
 // directory LoadDefaultDocument() reads from. Re-deriving the directory there instead would let
 // "the defaults the panel shows" and "the defaults a New document gets" drift apart silently,
 // which is exactly the split invariant I1 exists to prevent.
@@ -537,7 +525,7 @@ std::string FormatAxisPresetFloat(float value);
 
 // Drop every loaded preset override. LoadDefaultDocument() no longer needs this itself (it
 // replaces the whole override set with one unconditional assignment on every call — see its
-// definition in user_defaults.cpp), but tests still call it directly between cases in the same
+// definition in defaults_presenter.cpp), but tests still call it directly between cases in the same
 // process: without it, one test's overrides would leak into the next.
 void ResetUserAxisPresetOverrides();
 
@@ -674,7 +662,7 @@ int TakeUserDefaultsDowngradeCount();
 std::vector<std::string> TakeUserDefaultsDowngradeNotices();
 
 // Record one degradation: bumps the counter above and files `notice` for the same load's report.
-// THE way another translation unit contributes to this channel — defaults_diff.cpp writes here
+// THE way another translation unit contributes to this channel — defaults_presenter.cpp writes here
 // rather than reaching for a counter of its own, so a user sees one list, not two.
 void NoteUserDefaultsDowngrade(std::string notice);
 
@@ -771,40 +759,6 @@ SceneDocument LoadDefaultDocument(std::optional<std::filesystem::path> override_
 
 }  // namespace lumice::gui
 
-#endif  // LUMICE_GUI_USER_DEFAULTS_HPP
-
-#ifndef LUMICE_GUI_DEFAULTS_DIFF_HPP
-#define LUMICE_GUI_DEFAULTS_DIFF_HPP
-
-// The row set behind the "save current settings as my defaults" panel, plus the write-back
-// operation that panel commits (one rule for the whole row set: keep what is checked, drop what is
-// not).
-//
-// GENERATED, NEVER ENUMERATED. A row set is produced by walking two JSON trees — the CURRENT
-// SceneDocument and the EFFECTIVE DEFAULT (factory SceneDocument + the saved sparse override) — both
-// serialized through SerializeGuiStateJson. There is deliberately no per-field metadata table and
-// no hand-written key list: a second schema drifts the first time someone adds a SceneDocument field
-// and forgets it, and this panel's entire job is to show the user every field that COULD be a
-// default. A new serialized field appears here with zero changes to this file.
-//
-// The only hand-maintained knowledge is kDiffEngineExcludedRootKeys below, which is not a field
-// list (see its own comment).
-//
-// Layering: this half calls into file_io.cpp (SerializeGuiStateJson) and user_defaults.cpp
-// (GetActiveUserConfigDir / ReadOverlayJsonIfPresent / ApplyUserDefaultsOverlay /
-// WriteUserDefaultsFile), so it links with lumice_gui_obj and is exercised from gui_test, not
-// from unit_correctness_test — the same split user_defaults.hpp documents. It has NO ImGui
-// dependency, though: the panel (defaults_panel.hpp) is a separate layer on top, and every
-// assertion below can be made without rendering a frame.
-
-#include <map>
-#include <nlohmann/json.hpp>
-#include <set>
-#include <string>
-#include <vector>
-
-#include "presenter/scene_document.hpp"
-
 namespace lumice::gui {
 
 // One candidate default: a leaf of the serialized SceneDocument document.
@@ -867,7 +821,7 @@ inline constexpr const char* kDiffEngineExcludedRootKeys[] = { "layers", "schema
 // engine and LoadDefaultDocument() use. Re-deriving it there from GetActiveUserConfigDir() +
 // ReadOverlayJsonIfPresent() would put a second copy of the "no directory ⇒ empty" degradation
 // rule in the panel, and two resolution paths for one question is the drift invariant I1 exists
-// to prevent (see the note on GetActiveUserConfigDir in user_defaults.hpp).
+// to prevent (see the note on GetActiveUserConfigDir in defaults_presenter.hpp).
 nlohmann::json ReadActiveOverlayDoc();
 
 // Writes `doc` verbatim to the active user-config directory's override file. Public for the same
@@ -876,10 +830,9 @@ nlohmann::json ReadActiveOverlayDoc();
 // A second inline GetActiveUserConfigDir() + WriteUserDefaultsFile() at the call site would be the
 // same drift risk ReadActiveOverlayDoc's comment already flags for the read side.
 //
-// THE ONLY WRITER of the override file outside user_defaults.cpp's own WriteUserDefaultsFile, and
-// meant to stay that way: a second write path is a second answer to "what did the user save", and
-// this file has already carried one (an unreachable set of read-mutate-write wrappers left behind
-// by the panel's move to the copy model, complete with its own "this is the only place…" comment).
+// The sole production gateway to WriteUserDefaultsFile, and meant to stay that way: a second write path is a second
+// answer to "what did the user save", and this file has already carried one (an unreachable set of read-mutate-write
+// wrappers left behind by the panel's move to the copy model, complete with its own "this is the only place…" comment).
 // scripts/check_policies.py enforces the call-site count.
 bool WriteActiveOverlayDoc(const nlohmann::json& doc);
 
@@ -925,7 +878,7 @@ std::string FormatDiffValue(const nlohmann::json& value);
 //
 // Was the §2/§3 partition when the panel had two sections; it is now one half of the OR that
 // decides a row's INITIAL checkbox state (the other half is has_saved_override). Still a total,
-// two-valued predicate over one row set, which is the property test_defaults_diff.cpp asserts.
+// two-valued predicate over one row set, which is the property test_defaults_presenter.cpp asserts.
 bool RowNeedsAdoption(const DefaultDiffRow& row);
 
 // Whether pressing Save right now would change what the override file holds for this key, given
@@ -979,7 +932,6 @@ bool ApplyCheckedRowsToDoc(nlohmann::json& doc, const std::vector<DefaultDiffRow
 
 }  // namespace lumice::gui
 
-#endif  // LUMICE_GUI_DEFAULTS_DIFF_HPP
 
 namespace lumice::gui {
 // One Settings transaction. Snapshot anchors diff provenance; working holds unsaved preferences.
@@ -1011,3 +963,5 @@ class DefaultsPresenter {
   std::map<std::string, nlohmann::json> opening_values_;
 };
 }  // namespace lumice::gui
+
+#endif  // LUMICE_PRESENTER_DEFAULTS_PRESENTER_HPP
