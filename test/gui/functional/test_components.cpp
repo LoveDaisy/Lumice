@@ -28,6 +28,7 @@ struct Probe {
   int scalar_edits = 0, switches = 0, commands = 0, row_clicks = 0;
   bool layer = false, mixed = true, unavailable = false, explicit_choice = true;
   bool cancel = false, alt_route = false;
+  std::string last_command;
   bool stationary = false;
   comp::PressCapture capture;
   comp::CanvasEvent last;
@@ -90,11 +91,13 @@ void DrawProbe(ImGuiTestContext*) {
       ++g.scalar_edits;
     }
   } else if (g.mode == 2) {
-    const comp::Command commands[] = { { "explicit", "Explicit", nullptr, true, nullptr, comp::Command::Role::kChoice,
-                                         g.explicit_choice },
-                                       { "follow", "Follow", "F", true, nullptr, comp::Command::Role::kAction, false },
-                                       { "export", "Export", nullptr, false, "No result" } };
+    comp::Command commands[] = { { "explicit", "Explicit", nullptr, true, nullptr, comp::Command::Role::kChoice,
+                                   g.explicit_choice },
+                                 { "follow", "Follow", "F", true, nullptr, comp::Command::Role::kAction, false },
+                                 { "export", "Export", nullptr, false, "No result" } };
+    commands[1].alternate_key = "alternate";
     if (auto command = comp::DrawCommands("commands", { commands, 3 })) {
+      g.last_command = *command;
       ++g.commands;
       g.explicit_choice = *command != "follow";
     }
@@ -203,7 +206,7 @@ struct KitProbe {
   int mode = 0;
   comp::FieldLayout layout{};
   int integer = 2, choice = 0, edits = 0;
-  bool boolean = false, invalid = false, open = true;
+  bool boolean = false, invalid = false, open = true, text_enabled = true;
   float scalar = 10000;
   std::array<float, 3> color{ 0.2f, 0.3f, 0.4f };
   char text[64] = "initial";
@@ -276,6 +279,7 @@ void DrawKit(ImGuiTestContext*) {
   } else if (kit.mode == 1) {
     comp::ValidatedTextSpec spec;
     spec.hint = "Name";
+    spec.enabled = kit.text_enabled;
     spec.error = kit.invalid ? "Name is invalid" : nullptr;
     spec.action_width = 70;
     spec.trailing_action = [] {
@@ -433,6 +437,15 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("validated/Action");
       ctx->Yield(2);
       IM_CHECK_EQ(kit.actions, 1);
+      kit.text_enabled = false;
+      ctx->Yield(2);
+      IM_CHECK((ctx->ItemInfo("validated/###text").ItemFlags & ImGuiItemFlags_Disabled) != 0);
+      const int edits = kit.edits;
+      ctx->ItemClick("validated/###text");
+      ctx->KeyChars("ignored");
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.edits, edits);
+      IM_CHECK_STR_EQ(kit.text, "bad");
     };
   }
   {
@@ -797,6 +810,13 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       IM_CHECK(!g.explicit_choice);
       ctx->ItemClick("commands/follow/###command");
       IM_CHECK_EQ(g.commands, 2);
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->ItemClick("commands/follow/###command");
+      ctx->KeyUp(ImGuiMod_Alt);
+      IM_CHECK_EQ(g.commands, 3);
+      IM_CHECK_STR_EQ(g.last_command.c_str(), "alternate");
+      ctx->ItemClick("commands/follow/###command");
+      IM_CHECK_STR_EQ(g.last_command.c_str(), "follow");
     };
   }
   {

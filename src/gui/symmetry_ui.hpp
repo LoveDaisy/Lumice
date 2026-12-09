@@ -69,7 +69,7 @@ SymmetryAvailability SymmetryAvailabilityFor(const CrystalConfig& cr);
 // for D off-axis, that it does nothing); under kAnalysisPhysical the hover text
 // says the list merges only physically equivalent paths.
 void RenderSymmetryCheckboxes(bool& sym_p, bool& sym_b, bool& sym_d, const SymmetryAvailability& avail,
-                              SymmetryCheckboxMeaning meaning, const char* id_suffix);
+                              SymmetryCheckboxMeaning meaning, const char* id_suffix, bool enabled = true);
 
 }  // namespace lumice::gui
 

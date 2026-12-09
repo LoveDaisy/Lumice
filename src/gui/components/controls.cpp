@@ -412,6 +412,17 @@ std::optional<int> DrawChoiceField(const char* id, const FieldBinding& field, in
   return edit;
 }
 
+namespace {
+std::optional<std::array<float, 3>> EditRgb(const char* label, std::array<float, 3> value, ImGuiColorEditFlags flags) {
+  auto shown = value;
+  for (auto& channel : shown) {
+    channel = std::isfinite(channel) ? std::clamp(channel, 0.0f, 1.0f) : 0.0f;
+  }
+  const bool edited = ImGui::ColorEdit3(label, shown.data(), flags);
+  return edited && shown != value ? std::optional<std::array<float, 3>>(shown) : std::nullopt;
+}
+}  // namespace
+
 std::optional<std::array<float, 3>> DrawColorField(const char* id, const FieldBinding& field,
                                                    std::array<float, 3> value, FieldLayout layout) {
   CheckFieldKind(field, static_cast<int>(FieldEditorKind::kColor));
@@ -419,22 +430,33 @@ std::optional<std::array<float, 3>> DrawColorField(const char* id, const FieldBi
   ImGui::BeginDisabled(!field.enabled_);
   ImGui::BeginGroup();
   LeadingLabel(field.label_, layout);
-  auto shown = value;
-  for (auto& channel : shown) {
-    channel = std::isfinite(channel) ? std::clamp(channel, 0.0f, 1.0f) : 0.0f;
-  }
-  const bool edited =
-      ImGui::ColorEdit3(ControlLabel(field.label_, "color", layout).c_str(), shown.data(), ImGuiColorEditFlags_Float);
+  auto edit = EditRgb(ControlLabel(field.label_, "color", layout).c_str(), value, ImGuiColorEditFlags_Float);
   ImGui::EndGroup();
   ImGui::EndDisabled();
   FieldNote(field);
   ImGui::PopID();
-  return edited && field.enabled_ && shown != value ? std::optional<std::array<float, 3>>(shown) : std::nullopt;
+  return field.enabled_ ? edit : std::nullopt;
+}
+
+std::optional<std::array<float, 3>> DrawColorField(const char* id, std::array<float, 3> value) {
+  ImGui::PushID(id);
+  const auto edit = EditRgb("##color", value, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+  ImGui::PopID();
+  return edit;
 }
 
 TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, ValidatedTextSpec spec) {
   ImGui::PushID(id);
-  const bool invalid = spec.error && *spec.error;
+  ImGui::BeginDisabled(!spec.enabled);
+  const ImGuiID input_id = ImGui::GetID(spec.input_id);
+  const bool was_active = ImGui::GetActiveID() == input_id;
+  std::string draft_error;
+  if (spec.draft_error) {
+    const auto* input = was_active ? ImGui::GetInputTextState(input_id) : nullptr;
+    draft_error = spec.draft_error(input && input->TextA.Data ? input->TextA.Data : buffer);
+    spec.error = draft_error.c_str();
+  }
+  const bool invalid = spec.enabled && spec.error && *spec.error;
   if (invalid) {
     ImGui::PushStyleColor(ImGuiCol_FrameBg, spec.warning ? WarningFillColor(0.5f) : DestructiveFillColor(0.5f));
   }
@@ -442,9 +464,7 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
   ImGui::SetNextItemWidth(
       std::max(1.0f, (spec.width > 0 ? UiPx(spec.width) : ImGui::GetContentRegionAvail().x) - reserve));
   TextEdit edit;
-  const ImGuiID input_id = ImGui::GetID(spec.input_id);
-  const bool was_active = ImGui::GetActiveID() == input_id;
-  if (was_active) {
+  if (was_active && !spec.draft_error) {
     if (const auto* input = ImGui::GetInputTextState(input_id);
         input && !input->WantReloadUserBuf && input->TextA.Data && std::strcmp(input->TextA.Data, buffer) != 0) {
       ReloadInputTextIfActive(input_id);
@@ -454,7 +474,7 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
   const bool tabbed = was_active && ImGui::IsKeyPressed(ImGuiKey_Tab, false);
   edit.entered =
       ImGui::InputTextWithHint(spec.input_id, spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
-  edit.submitted = edit.entered && !invalid;
+  edit.submitted = edit.entered && (spec.draft_error ? spec.draft_error(buffer).empty() : !invalid);
   edit.edited = ImGui::IsItemEdited();
   edit.cancelled = escaped;
   edit.tabbed = tabbed;
@@ -462,6 +482,7 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
     ImGui::PopStyleColor();
     ItemTooltip(spec.error);
   }
+  ImGui::EndDisabled();
   if (spec.trailing_action) {
     ImGui::SameLine();
     spec.trailing_action();
@@ -692,7 +713,7 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     const std::string label = caption + "###command";
     if (ImGui::Button(label.c_str(), ImVec2(width, ImGui::GetFrameHeight())) &&
         (!selected || command.role == Command::Role::kToggle)) {
-      edit = command.key;
+      edit = command.alternate_key && ImGui::GetIO().KeyAlt ? command.alternate_key : command.key;
     }
     ImGui::EndDisabled();
     if (tone == CommandLayout::Tone::kRun) {
@@ -738,12 +759,19 @@ float DrawPaneSplitter(const char* id, CanvasRect rect, bool vertical, float ext
   return std::clamp(extent, minimum, std::max(minimum, maximum));
 }
 
-std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Command> choices, float width) {
+std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Command> choices, float width, bool enabled,
+                                const char* disabled_reason) {
   std::optional<int> edit;
   ImGui::PushID(id);
   ImGui::SetNextItemWidth(width);
   SetNextComboPopupTopMost();
-  if (ImGui::BeginCombo("###selector", preview)) {
+  ImGui::BeginDisabled(!enabled);
+  const bool opened = ImGui::BeginCombo("###selector", preview);
+  ImGui::EndDisabled();
+  if (!enabled) {
+    ItemTooltip(disabled_reason);
+  }
+  if (opened) {
     for (int i = 0; i < static_cast<int>(choices.size); ++i) {
       const auto& choice = choices.data[i];
       ImGui::PushID(choice.key);

@@ -136,6 +136,10 @@ std::optional<std::array<float, 3>> DrawColorField(const char* id, const FieldBi
                                                    std::array<float, 3> value, FieldLayout layout = {});
 std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float value);
 
+// Indexed collection colors have no static registry leaf. Share the same color editor,
+// without pretending an unrelated document field governs their applicability.
+std::optional<std::array<float, 3>> DrawColorField(const char* id, std::array<float, 3> value);
+
 struct ValidatedTextSpec {
   const char* hint = "";
   const char* error = nullptr;  // null/empty = valid; validation remains with the host
@@ -144,6 +148,10 @@ struct ValidatedTextSpec {
   std::function<void()> trailing_action{};
   const char* input_id = "###text";
   bool warning = false;  // incomplete drafts are feedback, not a destructive validation error
+  bool enabled = true;   // frozen values remain readable without accepting input
+  // Valid-prefix editors publish only valid text. ImGui owns their active draft; the host
+  // supplies its validator so invalid keystrokes stay editable rather than reloading a prefix.
+  std::function<std::string(const char*)> draft_error{};
 };
 struct TextEdit {
   bool edited = false, submitted = false, cancelled = false, tabbed = false;
@@ -258,13 +266,15 @@ struct Command {
   bool accent = false;                        // primary action within an otherwise neutral group
   float slot_width = 0;                       // stable state-switching slot, in window pixels
   std::optional<CommandLayout::Tone> tone{};  // unset inherits layout; kDefault explicitly neutralizes it
+  const char* alternate_key = nullptr;        // optional Alt-click command, sampled at activation
 };
 void DrawToolbarSeparator(float window_width);
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout = {});
 
 // Inspector composition primitives: values remain host-owned; all dimensions are window pixels.
 float DrawPaneSplitter(const char* id, CanvasRect rect, bool vertical, float extent, float minimum, float maximum);
-std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Command> choices, float width);
+std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Command> choices, float width,
+                                bool enabled = true, const char* disabled_reason = nullptr);
 bool DrawDisclosure(const char* id, const char* caption);
 void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness);
 std::optional<ImVec2> CanvasHover();  // immediately after RouteCanvasInput; respects the submitted item clip
