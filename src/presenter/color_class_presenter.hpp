@@ -1,0 +1,53 @@
+#pragma once
+
+#include "presenter/filter_text.hpp"
+
+namespace lumice::gui {
+
+// Physical slots bind server lanes. Display ordering must never move those slots.
+std::vector<size_t> ColorClassDisplayOrder(const SceneDocument& document);
+void CompactZOrder(SceneDocument& document);
+void SwapZOrder(SceneDocument& document, size_t a, size_t b);
+bool AnySolo(const std::vector<ColorClassConfig>& classes);
+bool EffectiveVisible(const ColorClassConfig& cls, bool any_solo);
+void HandleEyeClick(std::vector<ColorClassConfig>& classes, size_t phys, bool alt_down);
+// Unknown signal indices do not count as confirmed misses; empty classes do not warn.
+bool NoVisibleMatchedColorClass(const SceneDocument& document, const std::vector<int>& signal_flags);
+
+void SetRefMatchAll(ColorClassRefConfig& ref, bool match_all);
+bool IsRefSymmetryEditable(const ColorClassRefConfig& ref);
+GuiValidationResult ValidateSingleAtomText(const std::string& text);
+ColorClassConfig BuildClassFromFilter(int layer_idx, int crystal_pool_id, const FilterConfig& filter,
+                                      int& skipped_rows);
+std::vector<int> CrystalPoolsInLayer(const SceneDocument& document, int layer_idx);
+enum class ColorRefResolution { kResolved, kLayerMissing, kCrystalNotInLayer };
+ColorRefResolution ResolveColorRef(const SceneDocument& document, const ColorClassRefConfig& ref);
+
+struct ColorFilterPlacement {
+  int layer_idx;
+  int entry_idx;
+  int crystal_pool_id;
+  int filter_id;
+};
+std::vector<ColorFilterPlacement> CollectPlacementsWithFilter(const SceneDocument& document);
+
+// Mutations write only the document. Reconciliation, server publication and clocks belong to the host.
+class ColorClassPresenter {
+ public:
+  explicit ColorClassPresenter(SceneDocument& document) : document_(document) {}
+  size_t AddClass(ColorClassConfig cls = {});
+  bool DeleteClass(size_t physical);
+  void ClearClasses();
+  bool MovePriority(size_t physical, int delta);
+  void AddRef(ColorClassConfig& cls) const;
+  static bool DeleteRef(ColorClassConfig& cls, size_t index);
+  static bool SetCombine(ColorClassConfig& cls, int combine);
+  bool SetRefLayer(ColorClassRefConfig& ref, int layer) const;
+  static bool SetPredicate(ColorClassRefConfig& ref, const std::string& text);
+  size_t ImportFilter(const ColorFilterPlacement& placement, int& skipped_rows);
+
+ private:
+  SceneDocument& document_;
+};
+
+}  // namespace lumice::gui

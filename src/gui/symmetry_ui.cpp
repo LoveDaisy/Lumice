@@ -86,7 +86,8 @@ SymmetryAvailability SymmetryAvailabilityFor(const CrystalConfig& cr) {
 }
 
 void RenderSymmetryCheckboxes(bool& sym_p, bool& sym_b, bool& sym_d, const SymmetryAvailability& avail,
-                              SymmetryCheckboxMeaning meaning, const char* id_suffix) {
+                              SymmetryCheckboxMeaning meaning, const char* id_suffix, bool enabled) {
+  ImGui::BeginDisabled(!enabled);
   const bool physical = meaning == SymmetryCheckboxMeaning::kAnalysisPhysical;
   // P/B/D Checkboxes: unconditional under H5 (raypath / EE / AND mix all consume
   // crystal symmetry at the core layer). The pre-H5 `sym_active` gate was already
@@ -163,6 +164,7 @@ void RenderSymmetryCheckboxes(bool& sym_p, bool& sym_b, bool& sym_d, const Symme
     std::snprintf(id_buf, sizeof(id_buf), "d_tooltip_icon_%s", id_suffix);
     InfoIcon(id_buf, avail.d_axis ? kDShapeTooltipText : kDAxisTooltipText);
   }
+  ImGui::EndDisabled();
 }
 
 }  // namespace lumice::gui

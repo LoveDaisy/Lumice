@@ -1813,6 +1813,7 @@ void LoadBackgroundWithDegrade(GuiState& state) {
 }
 
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
+  ResetColorWindowView();
   // reason/payload consistency: baked payload is present iff and only if kOpenBaked.
   // A caller mismatch is a programming error — assert here so it fails fast in debug builds
   // instead of silently doing the wrong thing (UB deref if kOpenBaked && baked==nullptr, or

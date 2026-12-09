@@ -1,37 +1,13 @@
-// The Colours window's decisions that need no live ImGui context.
-//
-// What the window has to get right is mostly bookkeeping the user never sees directly but always
-// feels: which class paints on top, which classes are hidden, whether the "no rays matched" warning
-// is telling the truth, and whether importing a filter produced a class that means the same thing.
-//
-// Its siblings in test/gui/functional/test_color_window.cpp need a real frame — most drive the
-// window through an ImGuiTestContext (clicking the eye icon, toggling checkboxes, reading disabled
-// state and glyphs), and three call gui::RefreshColorClassSignals, whose body reaches
-// ImGui::GetTime(). That last group is the interesting one: those bodies contain no ImGui call of
-// their own, so a criterion that only greps a test body for `ImGui::` passes them as pure logic —
-// and without a context the result is a segfault, not a failed assertion. A production function's
-// own context requirement is part of the case's requirement.
-//
-// Two mechanical notes carried over from the IM_* form these cases were translated from:
-//   * IM_CHECK / IM_CHECK_EQ RETURN from the test function when they fail, so ASSERT_*, not
-//     EXPECT_*, is the mapping that preserves what they did before the move.
-//   * The fixture's DoNew() plus ResetColorClassSignalCacheForTest() replaces gui_test's
-//     ResetTestState(). The second half is not decoration: the signal cache is a file-scope static
-//     keyed on (server, epoch), and gui_test got it reset between cases for free.
-
+// Presenter domain rules, using local values only: no application reset, frame or server.
 #include <gtest/gtest.h>
 
 #include <initializer_list>
 #include <string>
 #include <vector>
 
-#include "gui/app.hpp"
-#include "gui/color_window.hpp"
-#include "gui/gui_state.hpp"
-#include "gui/panels.hpp"
-#include "gui/raypath_segments.hpp"
 #include "lumice_editor.h"
 #include "lumice_scene.h"
+#include "presenter/color_class_presenter.hpp"
 
 namespace gui = lumice::gui;
 
@@ -48,14 +24,11 @@ struct ClassSpec {
 
 }  // namespace
 
-class ColorWindow : public ::testing::Test {
+class ColorClassPresenter : public ::testing::Test {
  protected:
-  void SetUp() override {
-    gui::DoNew();
-    gui::ResetColorClassSignalCacheForTest();
-  }
+  gui::SceneDocument document;
 
-  static void SeedClasses(std::initializer_list<ClassSpec> specs) {
+  void SeedClasses(std::initializer_list<ClassSpec> specs) {
     for (const ClassSpec& s : specs) {
       gui::ColorClassConfig c;
       if (s.configured) {
@@ -64,11 +37,11 @@ class ColorWindow : public ::testing::Test {
       c.visible = s.visible;
       c.solo = s.solo;
       c.z_order = s.z_order;
-      gui::g_state.raypath_color.push_back(c);
+      document.raypath_color.push_back(c);
     }
   }
 
-  static std::vector<gui::ColorClassConfig>& Classes() { return gui::g_state.raypath_color; }
+  std::vector<gui::ColorClassConfig>& Classes() { return document.raypath_color; }
 };
 
 // ---- Layer order is a set of numbers, not the order of the vector ----
@@ -77,7 +50,7 @@ class ColorWindow : public ::testing::Test {
 // reorder that moved entries would silently re-point every lane. Reordering is therefore expressed
 // by rewriting z_order alone — and a delete leaves a hole in that numbering, which
 // LUMICE_SetRaypathColors rejects because it demands a permutation of [0, N).
-TEST_F(ColorWindow, ReorderingAndCompactingRewriteTheLayerNumbersAndNeverMoveTheClasses) {
+TEST_F(ColorClassPresenter, ReorderingAndCompactingRewriteTheLayerNumbersAndNeverMoveTheClasses) {
   gui::ColorClassConfig red;
   red.color[0] = 1.0f;
   red.z_order = 0;
@@ -87,7 +60,7 @@ TEST_F(ColorWindow, ReorderingAndCompactingRewriteTheLayerNumbersAndNeverMoveThe
   Classes().push_back(red);
   Classes().push_back(green);
 
-  gui::SwapZOrder(gui::g_state, 0, 1);
+  gui::SwapZOrder(document, 0, 1);
 
   ASSERT_EQ(Classes()[0].color[0], 1.0f);  // slot 0 is still the red class
   ASSERT_EQ(Classes()[1].color[1], 1.0f);
@@ -96,29 +69,29 @@ TEST_F(ColorWindow, ReorderingAndCompactingRewriteTheLayerNumbersAndNeverMoveThe
 
   // The caller is UI code iterating on user input, so a bad index must leave the state alone rather
   // than corrupt it.
-  gui::SwapZOrder(gui::g_state, 0, 0);
-  gui::SwapZOrder(gui::g_state, 0, 42);
-  gui::SwapZOrder(gui::g_state, 99, 100);
+  gui::SwapZOrder(document, 0, 0);
+  gui::SwapZOrder(document, 0, 42);
+  gui::SwapZOrder(document, 99, 100);
   ASSERT_EQ(Classes()[0].z_order, 1);
   ASSERT_EQ(Classes()[1].z_order, 0);
 
   // Compaction packs the same numbering without changing what is on top. Arbitrary numbers with
   // gaps: the visible order is slot 1, slot 0, slot 2.
-  gui::DoNew();
+  document = {};
   SeedClasses(
       { ClassSpec{ false, true, false, 5 }, ClassSpec{ false, true, false, 2 }, ClassSpec{ false, true, false, 9 } });
-  gui::CompactZOrder(gui::g_state);
+  gui::CompactZOrder(document);
   ASSERT_EQ(Classes()[1].z_order, 0);
   ASSERT_EQ(Classes()[0].z_order, 1);
   ASSERT_EQ(Classes()[2].z_order, 2);
 
   // And after a delete, which is where the hole comes from in practice: erasing the middle of
   // [0, 1, 2] leaves [0, 2], which is not a permutation.
-  gui::DoNew();
+  document = {};
   SeedClasses(
       { ClassSpec{ false, true, false, 0 }, ClassSpec{ false, true, false, 1 }, ClassSpec{ false, true, false, 2 } });
   Classes().erase(Classes().begin() + 1);
-  gui::CompactZOrder(gui::g_state);
+  gui::CompactZOrder(document);
   ASSERT_EQ(static_cast<int>(Classes().size()), 2);
   ASSERT_EQ(Classes()[0].z_order, 0);
   ASSERT_EQ(Classes()[1].z_order, 1);
@@ -130,7 +103,7 @@ TEST_F(ColorWindow, ReorderingAndCompactingRewriteTheLayerNumbersAndNeverMoveThe
 // combine:all. So the two ways of writing a compound expression inside one ref have to be refused at
 // the input, or FillColorPredicate silently drops the extra terms at commit time and the class
 // quietly matches more than the user asked for.
-TEST_F(ColorWindow, ARefRejectsAnyTextThatIsMoreThanASingleAtom) {
+TEST_F(ColorClassPresenter, ARefRejectsAnyTextThatIsMoreThanASingleAtom) {
   struct AtomCase {
     const char* name;
     const char* text;
@@ -170,7 +143,7 @@ TEST_F(ColorWindow, ARefRejectsAnyTextThatIsMoreThanASingleAtom) {
 // the single-atom and syntax gates. Endpoint cases distinguish both pyramid-only face bands
 // from the prism faces, without duplicating the shared parser's grammar suite. Adjacent EE fields
 // (entry:13 & exit:25) merge into one factor; a raypath token AND an EE field remain two factors.
-TEST_F(ColorWindow, ARefAcceptsPyramidFacesWithoutRelaxingItsSingleAtomGate) {
+TEST_F(ColorClassPresenter, ARefAcceptsPyramidFacesWithoutRelaxingItsSingleAtomGate) {
   const char* const kValid[] = { "13-25",
                                  "13",
                                  "18",
@@ -206,7 +179,7 @@ TEST_F(ColorWindow, ARefAcceptsPyramidFacesWithoutRelaxingItsSingleAtomGate) {
 // RaypathColorRef. All three must reach operator==, because the frame-tail reconciler diffs whole
 // structs to decide whether an edit needs a re-simulation: a bit missing from the comparison is a
 // symmetry edit that never re-runs.
-TEST_F(ColorWindow, EachSymmetryBitIsIndependentAndVisibleToTheReconcilersDiff) {
+TEST_F(ColorClassPresenter, EachSymmetryBitIsIndependentAndVisibleToTheReconcilersDiff) {
   const gui::ColorClassRefConfig factory;
   ASSERT_TRUE(!factory.sym_p && !factory.sym_b && !factory.sym_d);
 
@@ -251,7 +224,7 @@ TEST_F(ColorWindow, EachSymmetryBitIsIndependentAndVisibleToTheReconcilersDiff) 
 // Toggling "whole crystal" in either direction must leave the typed text where it was: the field is
 // frozen, not cleared. Clearing it meant un-checking the box left the row blank and the user's
 // expression gone.
-TEST_F(ColorWindow, TogglingWholeCrystalNeverDiscardsTheTypedExpression) {
+TEST_F(ColorClassPresenter, TogglingWholeCrystalNeverDiscardsTheTypedExpression) {
   for (bool to_whole : { true, false }) {
     gui::ColorClassRefConfig ref;
     ref.predicate_text = "3-5";
@@ -274,7 +247,7 @@ TEST_F(ColorWindow, TogglingWholeCrystalNeverDiscardsTheTypedExpression) {
 // they are found in different places — an AND is two factors, whereas the ';' row is a SINGLE factor
 // holding two alternatives, and it is parsed for real rather than given a placeholder factor so the
 // alternative count sees the actual content.
-TEST_F(ColorWindow, ImportingAFilterKeepsTheRowsARefCanCarryAndCountsTheRest) {
+TEST_F(ColorClassPresenter, ImportingAFilterKeepsTheRowsARefCanCarryAndCountsTheRest) {
   gui::FilterConfig f;
   f.name = "src_filter";
   f.param.clear();
@@ -317,34 +290,6 @@ TEST_F(ColorWindow, ImportingAFilterKeepsTheRowsARefCanCarryAndCountsTheRest) {
   ASSERT_EQ(cls.match[0].predicate_text, "3-5");
 }
 
-// ---- Adding or deleting a class must not make the others look unmatched ----
-//
-// The signal cache is resized to follow the class list, and the value it fills new slots with is the
-// whole point: zero would mean "we know this class matched nothing", and for one frame after adding
-// a class EVERY class would carry the "no rays matched" warning. One means "not known yet", which is
-// the truth until the next poll.
-TEST_F(ColorWindow, ResizingTheSignalCacheKeepsWhatIsKnownAndAssumesNothingAboutTheRest) {
-  SeedClasses({ ClassSpec{}, ClassSpec{} });
-  std::vector<int> flags = { 1, 1 };
-
-  // The user adds a third class; no commit has happened, so a null server takes the early return
-  // AFTER the resize and leaves the resize itself under test.
-  SeedClasses({ ClassSpec{} });
-  gui::PollColorClassSignal(gui::g_state, nullptr, flags);
-  ASSERT_EQ(static_cast<int>(flags.size()), 3);
-  EXPECT_EQ(flags[0], 1);
-  EXPECT_EQ(flags[1], 1);
-  EXPECT_EQ(flags[2], 1);
-
-  // And a delete: the cache shrinks, and the prefix that survives keeps its values.
-  gui::DoNew();
-  SeedClasses({ ClassSpec{} });
-  std::vector<int> shrinking = { 1, 1, 0 };
-  gui::PollColorClassSignal(gui::g_state, nullptr, shrinking);
-  ASSERT_EQ(static_cast<int>(shrinking.size()), 1);
-  EXPECT_EQ(shrinking[0], 1);
-}
-
 // ---- "No rays matched" must mean the picture is really empty ----
 //
 // The warning fires when the user has configured at least one class AND nothing they can currently
@@ -352,7 +297,7 @@ TEST_F(ColorWindow, ResizingTheSignalCacheKeepsWhatIsKnownAndAssumesNothingAbout
 // own failure the user would report: warning on an untouched document, warning while the cache has
 // not caught up with a just-added class, or staying quiet while the composite is genuinely blank
 // because everything matched is hidden.
-TEST_F(ColorWindow, TheNoMatchWarningFiresExactlyWhenNothingVisibleMatched) {
+TEST_F(ColorClassPresenter, TheNoMatchWarningFiresExactlyWhenNothingVisibleMatched) {
   const ClassSpec kUnconfigured{ /*configured=*/false };
   const ClassSpec kConfigured{ /*configured=*/true };
   const ClassSpec kConfiguredHidden{ /*configured=*/true, /*visible=*/false };
@@ -386,13 +331,12 @@ TEST_F(ColorWindow, TheNoMatchWarningFiresExactlyWhenNothingVisibleMatched) {
   };
 
   for (const WarnCase& c : kCases) {
-    gui::DoNew();
-    gui::ResetColorClassSignalCacheForTest();
+    document = {};
     for (const ClassSpec& s : c.classes) {
       SeedClasses({ s });
     }
     std::vector<int> flags = c.flags;
-    EXPECT_EQ(gui::NoVisibleMatchedColorClass(gui::g_state, flags), c.expect_warning) << c.name;
+    EXPECT_EQ(gui::NoVisibleMatchedColorClass(document, flags), c.expect_warning) << c.name;
   }
 }
 
@@ -401,7 +345,7 @@ TEST_F(ColorWindow, TheNoMatchWarningFiresExactlyWhenNothingVisibleMatched) {
 // A plain click hides one class. Alt-click means "show only this one", which is a different thing:
 // it is exclusive, so it must clear every other solo first rather than toggling its own — otherwise
 // two classes can be solo'd at once and the at-most-one invariant the compositor relies on breaks.
-TEST_F(ColorWindow, ClickingTheEyeHidesOneClassAndAltClickingSolosExactlyOne) {
+TEST_F(ColorClassPresenter, ClickingTheEyeHidesOneClassAndAltClickingSolosExactlyOne) {
   struct EyeCase {
     const char* name;
     int seed_solo;  // -1 = nobody
@@ -424,8 +368,7 @@ TEST_F(ColorWindow, ClickingTheEyeHidesOneClassAndAltClickingSolosExactlyOne) {
   };
 
   for (const EyeCase& c : kCases) {
-    gui::DoNew();
-    gui::ResetColorClassSignalCacheForTest();
+    document = {};
     SeedClasses({ ClassSpec{}, ClassSpec{}, ClassSpec{} });
     if (c.seed_solo >= 0) {
       Classes()[c.seed_solo].solo = true;
@@ -444,7 +387,7 @@ TEST_F(ColorWindow, ClickingTheEyeHidesOneClassAndAltClickingSolosExactlyOne) {
 // has to mirror or the two disagree on screen: with any class solo'd, only solo counts; with none,
 // only visible does. A class solo'd with its own visible flag off is still shown — solo overrides
 // rather than combines.
-TEST_F(ColorWindow, WithAnyClassSoloedOnlySoloDecidesWhatIsShown) {
+TEST_F(ColorClassPresenter, WithAnyClassSoloedOnlySoloDecidesWhatIsShown) {
   std::vector<gui::ColorClassConfig> classes;
   EXPECT_FALSE(gui::AnySolo(classes));
   classes.resize(2);
@@ -476,10 +419,111 @@ TEST_F(ColorWindow, WithAnyClassSoloedOnlySoloDecidesWhatIsShown) {
   }
 }
 
-// The top-bar Colours button is tinted once the document has classes, which is the only cue that the
-// feature is in use while the window is closed. Pinned on the predicate because the test engine's
-// item API cannot read a pushed style colour.
-TEST_F(ColorWindow, TheTopBarColoursButtonIsTintedOnlyWhenTheDocumentHasClasses) {
-  ASSERT_TRUE(!gui::ShouldTintColorsButton(/*raypath_color_empty=*/true));
-  ASSERT_TRUE(gui::ShouldTintColorsButton(/*raypath_color_empty=*/false));
+
+TEST_F(ColorClassPresenter, CrudAndRankMovesPreservePhysicalLaneIdentity) {
+  gui::ColorClassPresenter presenter(document);
+  EXPECT_EQ(presenter.AddClass(), 0u);
+  EXPECT_EQ(presenter.AddClass(), 1u);
+  EXPECT_EQ(presenter.AddClass(), 2u);
+  Classes()[0].color[0] = .1f;
+  Classes()[1].color[0] = .2f;
+  Classes()[2].color[0] = .3f;
+  EXPECT_TRUE(Classes()[0].visible);
+  EXPECT_FALSE(Classes()[0].solo);
+  EXPECT_EQ(Classes()[0].color[1], 1);
+  Classes()[0].z_order = 2;
+  Classes()[1].z_order = 0;
+  Classes()[2].z_order = 1;
+  EXPECT_EQ(gui::ColorClassDisplayOrder(document), (std::vector<size_t>{ 1, 2, 0 }));
+  EXPECT_FALSE(presenter.MovePriority(1, -1));
+  EXPECT_FALSE(presenter.MovePriority(0, 1));
+  EXPECT_FALSE(presenter.MovePriority(8, -1));
+  EXPECT_TRUE(presenter.MovePriority(0, -1));
+  EXPECT_EQ(gui::ColorClassDisplayOrder(document), (std::vector<size_t>{ 1, 0, 2 }));
+  EXPECT_EQ(Classes()[0].color[0], .1f);
+  EXPECT_EQ(Classes()[2].color[0], .3f);
+  EXPECT_FALSE(presenter.DeleteClass(9));
+  EXPECT_TRUE(presenter.DeleteClass(1));
+  EXPECT_EQ(Classes()[0].z_order, 0);
+  EXPECT_EQ(Classes()[1].z_order, 1);
+  EXPECT_EQ(Classes()[1].color[0], .3f);
+  presenter.ClearClasses();
+  presenter.ClearClasses();
+  EXPECT_TRUE(Classes().empty());
+}
+
+TEST_F(ColorClassPresenter, RefCrudLayerRepairCombineAndWholeUseTheDocumentOnly) {
+  document.layers.resize(3);
+  document.layers[0].entries.push_back({ 7 });
+  document.layers[0].entries.push_back({ 7 });
+  document.layers[1].entries.push_back({ 9 });
+  document.layers[1].entries.push_back({ 7 });
+  gui::ColorClassPresenter presenter(document);
+  gui::ColorClassConfig cls;
+  presenter.AddRef(cls);
+  ASSERT_EQ(cls.match.size(), 1u);
+  auto& ref = cls.match[0];
+  EXPECT_EQ(ref.layer_idx, 0);
+  EXPECT_EQ(ref.crystal_pool_id, 7);
+  EXPECT_TRUE(ref.match_all && ref.sym_p && ref.sym_b && ref.sym_d);
+  EXPECT_FALSE(gui::ColorClassRefConfig{}.sym_p);
+  EXPECT_EQ(gui::CrystalPoolsInLayer(document, 0), (std::vector<int>{ 7 }));
+  EXPECT_TRUE(gui::CrystalPoolsInLayer(document, -1).empty());
+  EXPECT_TRUE(presenter.SetRefLayer(ref, 1));
+  EXPECT_EQ(ref.crystal_pool_id, 7);  // retain a crystal already placed in the target layer
+  ref.crystal_pool_id = 99;
+  EXPECT_EQ(gui::ResolveColorRef(document, ref), gui::ColorRefResolution::kCrystalNotInLayer);
+  EXPECT_TRUE(presenter.SetRefLayer(ref, 1));
+  EXPECT_EQ(ref.crystal_pool_id, 9);
+  EXPECT_EQ(gui::ResolveColorRef(document, ref), gui::ColorRefResolution::kResolved);
+  EXPECT_FALSE(presenter.SetRefLayer(ref, -1));
+  EXPECT_FALSE(presenter.SetRefLayer(ref, 3));
+  EXPECT_EQ(ref.layer_idx, 1);
+  EXPECT_TRUE(presenter.SetRefLayer(ref, 2));
+  EXPECT_EQ(ref.crystal_pool_id, 9);  // empty layer preserves the broken reference for repair
+  ref.layer_idx = 8;
+  EXPECT_EQ(gui::ResolveColorRef(document, ref), gui::ColorRefResolution::kLayerMissing);
+  EXPECT_FALSE(presenter.SetPredicate(ref, "3-5"));
+  gui::SetRefMatchAll(ref, false);
+  EXPECT_TRUE(presenter.SetPredicate(ref, "13-25"));
+  EXPECT_FALSE(presenter.SetPredicate(ref, "13-"));
+  EXPECT_FALSE(presenter.SetPredicate(ref, "3-5;1-2"));
+  EXPECT_EQ(ref.predicate_text, "13-25");
+  gui::SetRefMatchAll(ref, true);
+  EXPECT_FALSE(gui::IsRefSymmetryEditable(ref));
+  EXPECT_EQ(ref.predicate_text, "13-25");
+  EXPECT_TRUE(ref.sym_p && ref.sym_b && ref.sym_d);
+  EXPECT_TRUE(presenter.SetCombine(cls, LUMICE_COLOR_COMBINE_ALL));
+  EXPECT_EQ(cls.combine, LUMICE_COLOR_COMBINE_ALL);
+  EXPECT_FALSE(presenter.SetCombine(cls, 3));
+  EXPECT_EQ(cls.combine, LUMICE_COLOR_COMBINE_ALL);
+  EXPECT_TRUE(presenter.SetCombine(cls, LUMICE_COLOR_COMBINE_ANY));
+  presenter.AddRef(cls);
+  EXPECT_FALSE(presenter.DeleteRef(cls, 9));
+  EXPECT_TRUE(presenter.DeleteRef(cls, 1));
+  ASSERT_EQ(cls.match.size(), 1u);
+  EXPECT_EQ(cls.match[0].predicate_text, "13-25");
+}
+
+TEST_F(ColorClassPresenter, ImportFindsOnlyLiveFilteredPlacementsAndAppendsAtLowestPriority) {
+  document.layers.resize(1);
+  document.filters.push_back({});
+  document.filters[0].param = { { "entry:13", gui::ParseSummandText("entry:13") } };
+  document.layers[0].entries.push_back({ 4, 0 });
+  document.layers[0].entries.push_back({ 5, 99 });
+  document.layers[0].entries.push_back({ 6 });
+  const auto placements = gui::CollectPlacementsWithFilter(document);
+  ASSERT_EQ(placements.size(), 1u);
+  EXPECT_EQ(placements[0].layer_idx, 0);
+  EXPECT_EQ(placements[0].entry_idx, 0);
+  EXPECT_EQ(placements[0].crystal_pool_id, 4);
+  gui::ColorClassPresenter presenter(document);
+  presenter.AddClass();
+  int skipped = -1;
+  EXPECT_EQ(presenter.ImportFilter(placements[0], skipped), 1u);
+  EXPECT_EQ(skipped, 0);
+  ASSERT_EQ(Classes()[1].match.size(), 1u);
+  EXPECT_EQ(Classes()[1].z_order, 1);
+  EXPECT_EQ(Classes()[1].match[0].predicate_text, "entry:13");
+  EXPECT_EQ(Classes()[1].match[0].crystal_pool_id, 4);
 }

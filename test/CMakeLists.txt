@@ -547,7 +547,6 @@ if(BUILD_GUI)
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_overlay_label_print_ink.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_lens_border_geometry.cpp"
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_composite_preview.cpp"
-    "${PROJ_TEST_DIR}/unit-correctness/gui/test_color_window_logic.cpp"
     # The faces a filter row names, as the modal checks them against LUMICE_CouldCrystalHaveFace.
     "${PROJ_TEST_DIR}/unit-correctness/gui/test_factor_face_numbers.cpp"
     # The GUI half of doc/rendering/print-mode-subtractive-ink.md §7's exclusion rule: which controls report

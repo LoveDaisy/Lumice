@@ -67,6 +67,7 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/views/inspector_crystal.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_profile.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_readouts.cpp
+    ${PROJ_SRC_DIR}/presenter/color_class_presenter.cpp
     ${PROJ_SRC_DIR}/presenter/scene_document.cpp
     ${PROJ_SRC_DIR}/presenter/entry_editor_presenter.cpp
     ${PROJ_SRC_DIR}/presenter/analysis_list.cpp

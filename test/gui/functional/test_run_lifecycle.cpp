@@ -728,13 +728,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     ctx->SetRef("//" ICON_FA_PALETTE " Colors");
 
-    // Colour: the swatch opens a picker popup; clicking the middle of its saturation/value square
-    // is never the pure-red corner it starts from, so the click always produces an edit. Two
-    // ID quirks stack here: `##color` is the PushID scope ColorEdit3 opens around itself (its only
-    // clickable child is ImGui's own "##ColorButton"), and ColorButton never reports a debug label,
-    // so a wildcard search by label can never find it. The literal path sidesteps both — `$$0`
-    // reproduces PushID(0)'s int hash, and literal resolution looks the item up by ID.
-    ctx->ItemClick("$$0/##color/##ColorButton");
+    // The selected class's shared swatch opens the real picker.
+    ctx->ItemClick("class_editor_0/class_color/##color/##ColorButton");
     ctx->Yield();
     ctx->ItemClick("**/sv");
     ctx->PopupCloseAll();
@@ -746,7 +741,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
     IM_CHECK_NE(gui::g_state.raypath_color[0].color[0], 1.0f);  // sanity: the click landed
 
     IM_CHECK(gui::g_state.raypath_color[0].visible);
-    ctx->ItemClick("**/" ICON_FA_EYE);
+    ctx->ItemClick("classes/0/actions/eye/###command");
     scan("visible");
 
     if (ctx->IsError()) {
@@ -757,7 +752,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
     // Solo is Alt+click. Rank 0 now draws the crossed-out eye (visible was just turned off) while
     // rank 1 still draws the plain one, so this lookup is unambiguous by construction.
     ctx->KeyDown(ImGuiMod_Alt);
-    ctx->ItemClick("**/" ICON_FA_EYE_SLASH);
+    ctx->ItemClick("classes/0/actions/eye/###command");
     ctx->KeyUp(ImGuiMod_Alt);
     scan("solo");
 
@@ -768,7 +763,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
 
     const int z0_before = gui::g_state.raypath_color[0].z_order;
     const int z1_before = gui::g_state.raypath_color[1].z_order;
-    ctx->ItemClick("**/" ICON_FA_ARROW_DOWN "##down");
+    ctx->ItemClick("classes/0/actions/down/###command");
     scan("z_order");
 
     if (ctx->IsError()) {
@@ -779,14 +774,20 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
 
     // Composite mode: the default is already painter, so a click on "painter" would observe no
     // transition at all. Establish dominant first, then observe the move back.
-    ctx->ComboClick("##ColorMode/dominant");
+    ctx->ItemClick("mode/###selector");
+    ctx->SetRef("//$FOCUSED");
+    ctx->ItemClick("0/###choice");
+    ctx->SetRef("//" ICON_FA_PALETTE " Colors");
     scan("mode:dominant");
 
     if (ctx->IsError()) {
       return;
     }
     IM_CHECK_EQ(gui::g_state.raypath_color_mode, 0);
-    ctx->ComboClick("##ColorMode/painter");
+    ctx->ItemClick("mode/###selector");
+    ctx->SetRef("//$FOCUSED");
+    ctx->ItemClick("2/###choice");
+    ctx->SetRef("//" ICON_FA_PALETTE " Colors");
     scan("mode:painter");
     IM_CHECK_EQ(gui::g_state.raypath_color_mode, 2);
 
