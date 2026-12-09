@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796845609451,
+  "lastUpdate": 1796845615756,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "390c995b286acbd17618dd50ae2adb3b2498a024",
-          "message": "Merge pull request #642 from LoveDaisy/feat/metal-gate-blocking-scope\n\nci(e2e-slow): Metal dual-renderer throughput ratio becomes a reported signal",
-          "timestamp": "2026-11-24T16:18:36+08:00",
-          "tree_id": "f4143a5d0a9e1378f579c84b5b9e1a36183c4021",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/390c995b286acbd17618dd50ae2adb3b2498a024"
-        },
-        "date": 1795508658726,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 789758.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1010660.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1041800.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 583879,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "73891fd38b1448ff47bc0a3976104785c9a48413",
           "message": "Merge pull request #646 from LoveDaisy/feat/ctest-headroom-tracker\n\nfeat(scripts): ctest headroom tracker — implied-C/headroom observation with streak signals",
           "timestamp": "2026-11-24T21:22:44+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 701177,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f493f32953e83c1c0ef0b5fec4cd5126ba644a1d",
+          "message": "Merge pull request #767 from LoveDaisy/goal/unify-armedmode-and-escape-router-promote-render\n\nUnify ArmedMode and Escape router, promote Render views to strict",
+          "timestamp": "2026-12-10T03:43:30+08:00",
+          "tree_id": "e9b0a9179778557f91fdcbd2e0ddf10eab75f7e2",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/f493f32953e83c1c0ef0b5fec4cd5126ba644a1d"
+        },
+        "date": 1796845615244,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 823938.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1001335,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 829496.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 690507.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
