@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796815028261,
+  "lastUpdate": 1796815030652,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2c7a6f417d3de05ec6e1adad2fb111874175abe7",
-          "message": "Merge pull request #628 from LoveDaisy/feat/analyze-presentation-first-batch\n\nfeat(gui): analyze presentation first batch",
-          "timestamp": "2026-11-23T09:50:08+08:00",
-          "tree_id": "db72a497c926bbf8ae62b1b32b9a14f657839492",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2c7a6f417d3de05ec6e1adad2fb111874175abe7"
-        },
-        "date": 1795398899452,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "0a1784dc996df84bf94c4ff774ba5f33d0560fac",
           "message": "Merge pull request #631 from LoveDaisy/feat/map-request-symmetry-bits\n\nfeat(capi,map): carry true symmetry bits in map requests",
           "timestamp": "2026-11-23T10:15:59+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 96.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "29b1b8469240207ff2e8dc506cef2ec76a7b03b9",
+          "message": "Merge pull request #761 from LoveDaisy/goal/soften-ci-duration-gate-slim-slow-tests-harden-l\n\nSoften CI duration gate, slim slow tests, harden Linux apt",
+          "timestamp": "2026-12-09T19:07:23+08:00",
+          "tree_id": "f90d5a06a4f411a827d56308cec8cdfc7b87e1ea",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/29b1b8469240207ff2e8dc506cef2ec76a7b03b9"
+        },
+        "date": 1796815030169,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.6,
             "unit": "%"
           }
         ]
