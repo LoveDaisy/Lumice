@@ -729,7 +729,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
     ctx->SetRef("//" ICON_FA_PALETTE " Colors");
 
     // The selected class's shared swatch opens the real picker.
-    ctx->ItemClick("class_color/##color/##ColorButton");
+    ctx->ItemClick("class_editor_0/class_color/##color/##ColorButton");
     ctx->Yield();
     ctx->ItemClick("**/sv");
     ctx->PopupCloseAll();

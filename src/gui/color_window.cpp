@@ -296,13 +296,16 @@ void RenderRef(GuiState& state, ColorClassPresenter& presenter, ColorClassRefCon
 }
 
 void RenderClassEditor(GuiState& state, ColorClassPresenter& presenter, size_t physical) {
+  // Match the card's physical identity, not its display rank, for the whole editing transaction.
+  const std::string editor_id = "class_editor_" + std::to_string(physical);
+  ImGui::PushID(editor_id.c_str());
   auto& cls = state.raypath_color[physical];
   ImGui::Separator();
   if (auto color = components::DrawColorField("class_color", { cls.color[0], cls.color[1], cls.color[2] })) {
     std::copy(color->begin(), color->end(), cls.color);
   }
   ImGui::SameLine();
-  ImGui::Text("Class %zu members", physical + 1);
+  ImGui::TextUnformatted("Class members");
   if (auto combine =
           Select("combine", cls.combine == LUMICE_COLOR_COMBINE_ALL ? "all" : "any", { "any", "all" }, 100)) {
     ColorClassPresenter::SetCombine(cls, *combine);
@@ -324,6 +327,7 @@ void RenderClassEditor(GuiState& state, ColorClassPresenter& presenter, size_t p
   if (components::DrawCommands("", { &add, 1 })) {
     presenter.AddRef(cls);
   }
+  ImGui::PopID();
 }
 
 void RenderBody(GuiState& state, LUMICE_Server* server) {

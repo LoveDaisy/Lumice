@@ -290,13 +290,13 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       IM_CHECK(TypePredicateAndCheckAfterBlur(ctx, "13-25", "13-25"));
       IM_CHECK(TypePredicateAndCheckAfterBlur(ctx, "13-25;", "13-25"));
       IM_CHECK(gui::g_state.sim_state == gui::GuiState::SimState::kModified);
-      ctx->ItemClick("0/whole/###command");
+      ctx->ItemClick("class_editor_0/0/whole/###command");
       ctx->Yield(2);
       IM_CHECK(gui::g_state.raypath_color[0].match[0].match_all);
       IM_CHECK((ctx->ItemInfo("**/##pred").ItemFlags & ImGuiItemFlags_Disabled) != 0);
       IM_CHECK_STR_EQ(gui::g_state.raypath_color[0].match[0].predicate_text.c_str(), "13-25");
-      ctx->ItemClick("0/whole/###command");
-      ctx->ItemClick("add_ref/###command");
+      ctx->ItemClick("class_editor_0/0/whole/###command");
+      ctx->ItemClick("class_editor_0/add_ref/###command");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.raypath_color[0].match.size(), size_t(2));
       IM_CHECK(gui::g_state.raypath_color[0].match[1].sym_p);
