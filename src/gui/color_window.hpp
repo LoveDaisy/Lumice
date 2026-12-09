@@ -10,7 +10,7 @@ void RenderColorWindow(GuiState& state, LUMICE_Server* server);
 void ResetColorWindowView();
 // On a deferred/failed push, leave the reconciler baseline unchanged so the next frame retries.
 // The poller wake refreshes display data only: never a restart or epoch reset.
-bool PushDisplayState(const GuiState& state, LUMICE_Server* server);
+bool PushDisplayState(const SceneDocument& state, LUMICE_Server* server);
 std::string FormatColorRefLayerLabel(const GuiState& state, const ColorClassRefConfig& ref);
 std::string FormatColorRefCrystalLabel(const GuiState& state, const ColorClassRefConfig& ref);
 const char* CrystalDisplayName(const GuiState& state, int pool_id);

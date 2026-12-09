@@ -379,31 +379,7 @@ void ApplyWindowGeometryForScale(GLFWwindow* window, float layout_scale) {
   ClampLiveWindowPosition(window, constraints);
 }
 
-// The poller payload behind the texture currently on screen, retained by SyncFromPoller at the
-// moment it uploads and released when the document changes (ResetFrontendState). It is what
-// Save serializes, and holding it — rather than acquiring a fresh result frame at Save time — is
-// what makes "the file holds the pixels that were on screen" true by construction: a fresh
-// acquire runs DoSnapshot, which may publish a newer accumulation than the one the last poll
-// uploaded, and the two would then differ by sampling noise. The payload's frame keeps its pixel
-// storage alive for as long as the payload is held (server_poller.hpp), across further
-// snapshots and across the server being stopped or destroyed, so this is a share of the frame's
-// lifetime, not a borrow.
-static std::shared_ptr<const TexturePayload> g_last_uploaded_payload;
-
-// The most recent frame whose upload FAILED, held as the recovery ladder's retry source (814
-// §3.2/§3.3). Its jobs, in the plan's own words: explicit retry uses "the retained newest
-// qualifying source — including the terminal frame the backend already finished and the poller
-// self-paused on, without re-running the simulation"; and a document whose first display failed
-// still has a saveable complete source with clear provenance (Save reads the mirror first, then
-// falls back to this — never the other way round, so a trusted displayed frame is never replaced
-// by a newer never-shown one). Document-bound: cleared by ResetFrontendState on every non-Revert
-// reason, and superseded the moment any upload succeeds (the displayed payload is then the
-// authoritative source and this holder releases its frame).
-static std::shared_ptr<const TexturePayload> g_pending_upload_source;
-// The retained source's own poller serial, kept beside it: the retry's success commit must
-// advance the exact-once cursor to THIS frame's serial (the incident record's serial is the
-// FIRST failure's, which lags once later frames update the retained source).
-static unsigned long long g_pending_upload_serial = 0;
+// Accepted and pending live frames belong to g_state.retained in RenderSessionPresenter.
 
 // The recovery ladder's runtime state (814 §3.2/§3.4). Machine-resource memory, deliberately
 // app-side rather than GuiState: it is runtime pause/strategy state like the latch, not document
@@ -573,12 +549,12 @@ static ResolvedPreviewSource ResolvePreviewSource() {
     out.effective_pixels = p.effective_pixels;
     out.serial = serial;
   };
-  if (g_last_uploaded_payload != nullptr &&
-      (g_last_uploaded_payload->xyz_buffer != nullptr || g_last_uploaded_payload->rgb_buffer != nullptr) &&
-      g_last_uploaded_payload->width > 0 && g_last_uploaded_payload->height > 0) {
-    fill_from_payload(*g_last_uploaded_payload, ResolvedPreviewSource::Role::kAcceptedLive,
+  if (g_state.retained.accepted != nullptr &&
+      (g_state.retained.accepted->xyz_buffer != nullptr || g_state.retained.accepted->rgb_buffer != nullptr) &&
+      g_state.retained.accepted->width > 0 && g_state.retained.accepted->height > 0) {
+    fill_from_payload(*g_state.retained.accepted, ResolvedPreviewSource::Role::kAcceptedLive,
                       g_state.last_uploaded_texture_serial);
-    out.payload = g_last_uploaded_payload;
+    out.payload = g_state.retained.accepted;
     return out;
   }
   // Priority 2: the document's own file bytes. The facts and the mirror were written together by
@@ -607,12 +583,12 @@ static ResolvedPreviewSource ResolvePreviewSource() {
     }
   }
   // Priority 3: the newest frame that never displayed.
-  if (g_pending_upload_source != nullptr &&
-      (g_pending_upload_source->xyz_buffer != nullptr || g_pending_upload_source->rgb_buffer != nullptr) &&
-      g_pending_upload_source->width > 0 && g_pending_upload_source->height > 0) {
-    fill_from_payload(*g_pending_upload_source, ResolvedPreviewSource::Role::kPendingUndisplayed,
-                      g_pending_upload_serial);
-    out.payload = g_pending_upload_source;
+  if (g_state.retained.pending != nullptr &&
+      (g_state.retained.pending->xyz_buffer != nullptr || g_state.retained.pending->rgb_buffer != nullptr) &&
+      g_state.retained.pending->width > 0 && g_state.retained.pending->height > 0) {
+    fill_from_payload(*g_state.retained.pending, ResolvedPreviewSource::Role::kPendingUndisplayed,
+                      g_state.retained.pending_serial);
+    out.payload = g_state.retained.pending;
     return out;
   }
   return out;  // kNone
@@ -906,8 +882,7 @@ static void RebuildPreviewAfterContextOom() {
     // SyncFromPoller arms goes up too — a live run's next frames must not self-authorize
     // another walk at the poll rate.
     g_recovery.exhausted = true;
-    g_state.upload_latched = true;
-    g_state.upload_latch_epoch = g_state.committed_epoch;
+    g_state.CompleteDisplay(false, false);
     GUI_LOG_ERROR(
         "[GUI] Export: the preview could not be rebuilt after the export's out-of-memory (stage={} "
         "gl_error=0x{:04X} request={}x{}) — preview unavailable, source retained, auto-upload latched",
@@ -920,20 +895,15 @@ static void RebuildPreviewAfterContextOom() {
   // would un-dedup the poller's stream). The display-mode record, the counters and the recovery
   // state describe the picture re-accepted above; the tier memory follows the same rule as
   // Retry (a plain single-shot re-upload lands at 0, a ladder walk at the tier it established).
-  g_state.last_uploaded_as_composite = use_composite;
+  g_state.CompleteDisplay(use_composite, true);
   g_recovery.xyz_tier = tier >= 0 ? tier : 0;
   g_recovery.exhausted = false;
-  g_state.texture_upload_count++;
-  g_state.upload_latched = false;
   if (src.role == ResolvedPreviewSource::Role::kFileMirror && !use_composite) {
     // The file's XYZ exposure facts: the same commit a Retry of this source makes. A failed
     // open never committed them, so without this the rebuilt display could be lit off the
     // previous document's stale state.
-    g_state.snapshot_intensity = g_file_source.snapshot_intensity;
-    g_state.snapshot_emitted_energy = g_file_source.emitted_energy;
-    g_state.effective_pixels = g_file_source.effective_pixels;
-    g_state.p99_raw_y = g_file_source.mono_anchor;
-    g_state.ev_auto = LUMICE_ComputeEvAuto(g_state.p99_raw_y, g_state.snapshot_intensity, g_state.target_white);
+    g_state.AdoptExposure(g_file_source.snapshot_intensity, g_file_source.emitted_energy,
+                          g_file_source.effective_pixels, g_file_source.mono_anchor);
   }
   GUI_LOG_INFO("[GUI] Export: the preview was rebuilt ({}x{}, {}) after the export's out-of-memory", src.width,
                src.height, use_composite ? "composite" : (tier >= 1 ? "xyz, recovery tier" : "xyz"));
@@ -1050,7 +1020,7 @@ static std::vector<unsigned char> RenderExportFromFullSource(const PreviewParams
 ScreenshotFrameFacts CurrentScreenshotFrameFacts() {
   ScreenshotFrameFacts facts;
   facts.has_background = g_preview.HasBackground();
-  facts.payload_is_composite = g_last_uploaded_payload != nullptr && g_last_uploaded_payload->is_composite;
+  facts.payload_is_composite = g_state.retained.accepted != nullptr && g_state.retained.accepted->is_composite;
   return facts;
 }
 
@@ -1821,6 +1791,10 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // silently ignoring a payload for the other reasons).
   assert((reason == FrontendResetReason::kOpenBaked) == (baked != nullptr));
 
+  if (reason != FrontendResetReason::kRevert) {
+    state.ResetDocument(reason == FrontendResetReason::kOpenBaked);
+  }
+
   // The diagnostics recorder's document identity: every non-revert reason is
   // a different document (New replaces, Open replaces, Revert is a config
   // restore of the SAME document).
@@ -1894,15 +1868,11 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // retention belong to the previous document's picture in every non-Revert reason.
   if (reason != FrontendResetReason::kRevert) {
     g_server_poller.InvalidateStagedTexture();
-    g_last_uploaded_payload.reset();
     // A document switch re-authorizes the upload cycle (814): a latch recorded by the previous
     // document's failed upload belongs to that document's generation, not to this one. The retry
     // source belongs to the old document too, and the ladder's established tier restarts — one
     // walk per document is the bounded shape, and a tier the previous document needed says
     // nothing about what the next one will.
-    state.upload_latched = false;
-    g_pending_upload_source.reset();
-    g_pending_upload_serial = 0;
     g_file_source = FilePreviewSource{};  // the old document's source fact leaves with the document
     g_recovery.xyz_tier = 0;
     g_recovery.exhausted = false;
@@ -2001,11 +1971,8 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
             // of the anchor, the intensity and target_white, and target_white is not persisted.
             // Committed only on a successful upload (814 AC1): exposure belongs to the frame that
             // was accepted.
-            state.snapshot_intensity = baked->meta.snapshot_intensity;
-            state.snapshot_emitted_energy = baked->meta.emitted_energy;
-            state.effective_pixels = baked->meta.effective_pixels;
-            state.p99_raw_y = baked->meta.mono_anchor;
-            state.ev_auto = LUMICE_ComputeEvAuto(state.p99_raw_y, state.snapshot_intensity, state.target_white);
+            state.AdoptExposure(baked->meta.snapshot_intensity, baked->meta.emitted_energy,
+                                baked->meta.effective_pixels, baked->meta.mono_anchor);
           } else {
             // The whole ladder ran out: the cycle's own first-failure record IS the incident (the
             // real stage, GL error and request size — nothing synthesized on top), the cycle
@@ -2184,7 +2151,6 @@ void DoOpen(const std::filesystem::path& path) {
       g_state.current_file_path.clear();  // Don't set .json path as save target
       g_state.dirty = true;               // Unsaved new project
       // Intent: no server run behind this import (→ kIdle via ReconcileSimState).
-      g_state.run_intent = RunIntent::kNone;
       // Frontend reset delegated to the single owner.
       ResetFrontendState(g_state, FrontendResetReason::kOpenJson);
       LoadBackgroundWithDegrade(g_state);
@@ -2218,12 +2184,10 @@ void DoOpen(const std::filesystem::path& path) {
     g_state.dirty = false;
     if (tex.HasPixels()) {
       // Intent: a baked static result (→ kDone via ReconcileSimState, no server run).
-      g_state.run_intent = RunIntent::kLoaded;
       ResetFrontendState(g_state, FrontendResetReason::kOpenBaked, &tex);
     } else {
       // Intent: no result to show (→ kIdle). Mirrors DoNew() / JSON-import
       // semantics: "no preview data = clear screen, wait for user to Run".
-      g_state.run_intent = RunIntent::kNone;
       ResetFrontendState(g_state, FrontendResetReason::kOpenLmcBlank);
     }
     AppendLoadNotice(TextureLoadNotice(tex));
@@ -2382,8 +2346,6 @@ void RunCalibrationInBackground(ScenePtr scene) {
   // the global — the joins at every reassignment site are what make the captured pointer stay
   // valid for the thread's whole life.
   g_calibration_future = std::async(std::launch::async, [srv = g_server, scene = std::move(scene)] {
-    constexpr double kCalibrationFraction = 0.4;  // Accept frames >= 40% of typical ray count per window
-
     auto t0 = std::chrono::steady_clock::now();
     auto err = LUMICE_CommitScene(srv, scene.get(), nullptr);
     if (err != LUMICE_OK) {
@@ -2433,20 +2395,14 @@ void RunCalibrationInBackground(ScenePtr scene) {
     GUI_LOG_DEBUG("[Calibration] waited {}ms, state={}, sim_ray_num={}", waited_ms,
                   final_state == LUMICE_SERVER_IDLE ? "IDLE" : "RUNNING", stats.sim_ray_num);
 
-    if (stats.sim_ray_num == 0 || elapsed_ms <= 0) {
+    const auto threshold = RenderSessionPresenter::CalibrationThreshold(stats.sim_ray_num, elapsed_ms,
+                                                                        kCalibrationWindowMs, kMinRaysFloor);
+    if (!threshold) {
       GUI_LOG_WARNING("[Calibration] no data produced in {:.0f}ms, using default threshold", elapsed_ms);
       return;
     }
-
-    // Compute: how many rays would be produced in the calibration window?
-    // Uses kCalibrationWindowMs (fixed) instead of kCommitIntervalMs so that changing
-    // the commit interval doesn't accidentally tighten/loosen the quality gate.
-    double rays_per_window = static_cast<double>(stats.sim_ray_num) * kCalibrationWindowMs / elapsed_ms;
-    auto threshold = std::max(kMinRaysFloor, static_cast<unsigned long long>(rays_per_window * kCalibrationFraction));
-
-    g_server_poller.SetCalibratedThreshold(threshold);
-    GUI_LOG_INFO("[Calibration] done in {:.0f}ms: {} rays, {:.0f} rays/window({}ms), threshold={}", elapsed_ms,
-                 stats.sim_ray_num, rays_per_window, kCalibrationWindowMs, threshold);
+    g_server_poller.SetCalibratedThreshold(*threshold);
+    GUI_LOG_INFO("[Calibration] done in {:.0f}ms: {} rays, threshold={}", elapsed_ms, stats.sim_ray_num, *threshold);
   });
 }
 
@@ -2611,6 +2567,52 @@ ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated) {
   return nullptr;
 }
 
+namespace {
+class RealEngineSession final : public IEngineSession {
+ public:
+  RealEngineSession(GuiState& state, LUMICE_Server* server, LUMICE_Scene* scene = nullptr)
+      : state_(state), server_(server), scene_(scene) {}
+  EngineCommit Commit() override {
+    int reused = 0;
+    const auto error = LUMICE_CommitScene(server_, scene_, &reused);
+    return ReadCommit(error, reused != 0);
+  }
+  EngineCommit Continue(bool infinite, LUMICE_RayCount rays) override {
+    return ReadCommit(LUMICE_ContinueRender(server_, infinite ? 1 : 0, rays), true);
+  }
+  void PausePolling() override { g_server_poller.Stop(); }
+  void StartPolling() override { g_server_poller.Start(server_); }
+  void WakeForRestart() override { g_server_poller.WakeForRestart(server_); }
+  void Stop() override {
+    state_.analysis.started = false;
+    g_stop_inflight.store(true);
+    g_stop_future = std::async(std::launch::async, [srv = server_] {
+      g_server_poller.Stop();
+      LUMICE_StopServer(srv);
+      g_stop_inflight.store(false);
+    });
+  }
+  bool PushDisplay(const SceneDocument& document) override { return PushDisplayState(document, server_); }
+
+ private:
+  EngineCommit ReadCommit(LUMICE_ErrorCode error, bool reused) {
+    LUMICE_SimLifecycleResult lifecycle{};
+    if (error == LUMICE_OK) {
+      LUMICE_GetSimLifecycle(server_, &lifecycle);
+    }
+    return { error, reused, lifecycle.epoch };
+  }
+  GuiState& state_;
+  LUMICE_Server* server_;
+  LUMICE_Scene* scene_;
+};
+}  // namespace
+
+void ApplyGuiEffects(GuiState& state, LUMICE_Server* server, const GuiEffects& effects) {
+  RealEngineSession engine(state, server);
+  state.ApplyEffects(state, &engine, effects);
+}
+
 bool DoRun(bool user_initiated) {
   if (!g_server) {
     return true;
@@ -2625,64 +2627,17 @@ bool DoRun(bool user_initiated) {
   // poller Start below must not happen while it is running (see JoinPendingCalibration).
   JoinPendingCalibration();
 
-  // task-metal-gui-commit-backpressure §3 design point 3/6: epoch-keyed backpressure gate.
-  // Rationale: kCommitIntervalMs=70ms is faster than Metal's first-batch consume latency
-  // (~150ms cold, ~50-80ms after the O2 PSO cache) — without a gate, continuous slider drag
-  // restarts the sim before StatsConsumer processes a single batch, starving the preview.
-  // Design:
-  //   - Gate only fires on the auto-commit path (`user_initiated == false`), and only when a Run
-  //     is actively RUNNING AND has not yet consumed any rays.
-  //     (LiveSimRays counts root rays consumed by StatsConsumer, reset in CommitConfig on both
-  //     rebuild and reuse branches, so `> 0` is equivalent to "first batch landed".)
-  //   - Why an explicit Run is exempt: what this gate defends against is a MACHINE cadence —
-  //     kCommitIntervalMs re-submits every 70ms, continuously and without gaps, for as long as a
-  //     slider is being dragged, which is what outruns the first-batch consume. A click is a
-  //     discrete human event and does not have that shape, so exempting it cannot reopen the
-  //     starvation this gate was built for. The reverse cost is real and is the reason the
-  //     exemption exists at all: gating an explicit Run drops the whole commit silently, so a
-  //     user who read the overflow modal, dismissed it and deliberately pressed Run again would
-  //     get nothing back — no re-run, no modal, no log line. Not gating it costs nothing today,
-  //     because the two user-initiated call sites (the top-bar Run button and the Save-Modified
-  //     popup's "Run first") are both drawn only while no Run is in flight, so back-to-back
-  //     explicit Runs into the RUNNING-but-unconsumed window are not reachable through the UI at
-  //     all; the exemption makes that already-true property hold by construction instead of by
-  //     the button-disabling convention alone. See DoRun's declaration in app.hpp for the
-  //     obligation this places on any NEW user-initiated caller.
-  //   - Timer is keyed by lifecycle.epoch, not a raw wall-clock static. Epoch changes → timer
-  //     resets, so a stale timer from a previous gui_test scenario cannot leak into a new one.
-  //     Contract (task-364 review): this relies on lifecycle.epoch being a per-server monotonic
-  //     generation counter that never reuses 0 for a live-but-unconsumed Run. It is minted by the
-  //     server on each Start/CommitConfig (see ServerImpl epoch increment); the failure mode if
-  //     that ever regressed to "new server restarts epoch at 0, colliding with the initial
-  //     gate_epoch==0" is fail-OPEN (gate opens early, worst case reverts to the pre-task-364
-  //     0-rays symptom in a narrow window) — never a deadlock. The `!gate_since.has_value()`
-  //     guard below also forces a fresh timer whenever the timer was cleared, covering the
-  //     epoch==0-collision edge without depending on the counter's absolute value.
-  //   - kQualityGateTimeoutMs (500ms) is a defensive ceiling reused from server_poller.cpp:
-  //     if a Run somehow never lands a batch (hung backend), the gate opens after 500ms with
-  //     a WARNING rather than blocking commits forever. See plan R2.
-  //   - Return false keeps g_state.dirty=true in main.cpp so the next 70ms tick retries with
-  //     g_state's latest values ("continuously reflect the latest edit" — plan §3 dp 3).
-  static uint64_t gate_epoch = 0;
-  static std::optional<std::chrono::steady_clock::time_point> gate_since;
   LUMICE_SimLifecycleResult lc0{};
   LUMICE_GetSimLifecycle(g_server, &lc0);
-  if (!user_initiated && lc0.lifecycle == LUMICE_LIFECYCLE_RUNNING) {
-    LUMICE_RayCount live_rays = 0;
-    LUMICE_GetSimRayCount(g_server, &live_rays);
-    if (live_rays == 0) {
-      auto now = std::chrono::steady_clock::now();
-      if (gate_epoch != lc0.epoch || !gate_since.has_value()) {
-        gate_epoch = lc0.epoch;
-        gate_since = now;
-      }
-      auto blocked_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - *gate_since).count();
-      if (blocked_ms < gui::kQualityGateTimeoutMs) {
-        return false;
-      }
-      GUI_LOG_WARNING("[GUI] DoRun: backpressure gate timeout ({}ms, epoch={}) — forcing commit with 0 rays landed",
-                      blocked_ms, lc0.epoch);
-    }
+  LUMICE_RayCount live_rays = 0;
+  LUMICE_GetSimRayCount(g_server, &live_rays);
+  const double now_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (g_state.DeferAutoCommit(user_initiated, lc0.epoch, lc0.lifecycle, live_rays, now_ms, kQualityGateTimeoutMs)) {
+    return false;
+  }
+  if (!user_initiated && lc0.lifecycle == LUMICE_LIFECYCLE_RUNNING && live_rays == 0) {
+    GUI_LOG_WARNING("[GUI] DoRun: backpressure timeout — forcing commit (epoch={})", lc0.epoch);
   }
 
   auto run_start = std::chrono::steady_clock::now();
@@ -2735,15 +2690,12 @@ bool DoRun(bool user_initiated) {
     return true;
   }
 
-  if (expect_rebuild) {
-    g_server_poller.Stop();  // Must pause before consumer destruction
+  RealEngineSession engine(g_state, g_server, scene.get());
+  const auto result = g_state.Run(engine, g_state, expect_rebuild);
+  const auto err = result.error;
+  if (err == LUMICE_OK && !expect_rebuild && !result.reused) {
+    GUI_LOG_WARNING("[GUI] DoRun: GUI predicted reuse but server rebuilt; poller rebound");
   }
-
-  // Backend preference is now a construction-time property of the server
-  // (see MaybeReconstructServerForConstructionProperties) — no per-DoRun SetPreferredBackend push.
-
-  int reused = 0;
-  LUMICE_ErrorCode err = LUMICE_CommitScene(g_server, scene.get(), &reused);
   if (err == LUMICE_OK) {
     // task-gui-feedback-affordances Step 7 (AC1): the ABI check above passed
     // (filter / raypath tracing / geometry all fit within their caps), but
@@ -2800,94 +2752,14 @@ bool DoRun(bool user_initiated) {
       // later re-occurrence of either warns again.
       ClearGuiWarning();
     }
-    g_state.last_committed_state = GuiState::ConfigSnapshot::From(g_state);
-    // task-color-migration §4 M6 (repush discipline): a fresh commit invalidates every edge-
-    // trigger baseline so the next frame's reconciler unconditionally re-pushes the full
-    // display-state payload (incl. z_order — the field the commit channel cannot carry, see
-    // §3 D2). This is the single fix for the "Run 后 z_order 不生效" bug (AC2, plan §1 偏离 B').
-    // Single entry point for all edge-trigger baselines — future third baseline picks up its
-    // reset here (a12: 统一原理优先于分类打补丁).
-    g_state.InvalidateEffectsBaselines();
-    // A new generation invalidates the retained retry source too (plan 814 §2: a new run's frames
-    // must not be retried against — or mixed with — the previous generation's failed frame). The
-    // ladder's established tier resets with it: the new run walks afresh, one bounded cycle, and
-    // whatever tier it needs it re-establishes there.
-    g_pending_upload_source.reset();
-    g_pending_upload_serial = 0;
     g_recovery.xyz_tier = 0;
     g_recovery.exhausted = false;
-    // Intent + epoch readback (I1): the synchronous commit above has already minted (or reused)
-    // the lifecycle epoch; read it back so ReconcileSimState keys the display on THIS generation.
-    // A filter change always rebuilds (epoch++), so the new epoch strictly exceeds any
-    // display_epoch_floor MarkStructHardDirty raised — the floor lifts itself with no explicit unlock.
-    LUMICE_SimLifecycleResult lc{};
-    LUMICE_GetSimLifecycle(g_server, &lc);
-    g_state.committed_epoch = lc.epoch;
-    g_state.run_intent = RunIntent::kRunning;
-    // The server is a render session again (a commit withdraws the analysis session, server.cpp
-    // CommitConfig), so the analysis intent is over; the result on show is deliberately kept — the
-    // user is most often re-running the scene they just edited FROM that list.
     g_state.analysis.started = false;
-    g_state.stats_ray_seg_num = 0;
-    g_state.stats_sim_ray_num = 0;
-    g_state.stats_crystal_num = 0;
-    g_state.stats_orientation_num = 0;
-    // Safety check: if GUI predicted reuse but server rebuilt consumers, the poller was not
-    // stopped and may hold dangling pointers. `expect_rebuild` is meant to be a superset of the
-    // server's `can_reuse` (server.cpp CommitConfig), which is the conjunction of four terms;
-    // how each one is covered, term by term, so this claim can be checked rather than believed:
-    //   1. `!consumers_.empty()` — consumers are empty only on a server that has never committed:
-    //      `backend_reconstructed` covers a server rebuilt this call, and
-    //      `!last_committed_state.has_value()` covers this process's first commit.
-    //   2. `!was_analysis` — `lc0.session_kind == LUMICE_SESSION_ANALYSIS` above, the server's own
-    //      mode read back before the commit flips it (this used to be the missing term: every
-    //      Run after an Analyze landed in this branch, deterministically).
-    //   3. per-renderer layout (`NeedsRebuild(RenderConfig)`: resolution / lens / lens_shift / view
-    //      / visible / front / overlap) — the kSimCommit scene submits ONE renderer whose every
-    //      layout field but the resolution is a constant (file_io.cpp BuildScene: fixed dual
-    //      equal-area full-sky texture, the view settings are shader uniforms), so
-    //      `renderer_resim.Matches` on `sim_resolution_index` is the whole of the diff.
-    //   4. `!class_table_changed` (a raypath-color class gained/lost or changed its
-    //      combine/member_bits) — NOT covered: nothing here looks at the color config's structure,
-    //      so a structural raypath-color edit committed without a resolution change can still
-    //      land in this branch. Known and left alone; this fallback is what carries it.
-    // So the branch is reachable through term 4 only. If it fires for another reason, a term
-    // has been added to `can_reuse` without an entry above.
-    if (!expect_rebuild && !reused) {
-      GUI_LOG_WARNING(
-          "[GUI] DoRun: predict/actual mismatch! GUI predicted reuse but server rebuilt. "
-          "Stopping poller to prevent dangling pointer.");
-      g_server_poller.Stop();
-    }
-    if (expect_rebuild || !reused) {
-      g_server_poller.Start(g_server);  // Rebuild: new consumers, reset server pointer
-    }
-    // Unconditionally ensure poller is running — covers all edge cases:
-    // DoStop→DoRun (poller was paused), PollOnce self-pause (finite rays done), etc.
-    // If already kRunning, this is a no-op (zero overhead). WakeForRestart (not
-    // WakeForRefresh): a fresh commit is a real re-arm, so valid=false publish is
-    // desired (consumers must ignore any stale terminal snapshot until the worker
-    // republishes for the new epoch).
-    g_server_poller.WakeForRestart(g_server);
-    // No staged-texture invalidate here: the epoch floor (raised by MarkStructHardDirty) already
-    // fences the old generation's payloads, and the freshly committed epoch (read back above)
-    // lifts that fence. Crystal-scrub reuse (no filter change) MUST keep carry-forward, so we
-    // deliberately do not drop the staged texture.
     auto run_end = std::chrono::steady_clock::now();
     GUI_LOG_INFO("[GUI] DoRun: config committed ({:.1f}ms)",
                  std::chrono::duration<double, std::milli>(run_end - run_start).count());
   } else {
     GUI_LOG_WARNING("[GUI] CommitConfig FAILED with error code {}", static_cast<int>(err));
-    // Restore poller if it was stopped for rebuild but CommitConfig failed.
-    // task-color-migration Minor 4: mechanical rename from the former EnsureRunning
-    // to WakeForRestart. Semantics of this failure-recovery branch are unchanged (the
-    // former name's behavior — publish valid=false on the wake edge — is preserved by
-    // WakeForRestart). A deeper review of this branch's behavior is out of scope for
-    // this task (§7 risk 5); if further changes are needed, they will be independently
-    // scoped.
-    if (expect_rebuild) {
-      g_server_poller.WakeForRestart(g_server);
-    }
   }
   // Both err==LUMICE_OK and err!=LUMICE_OK paths issued LUMICE_CommitScene;
   // "committed" here means "gate did not defer this attempt", not "commit succeeded".
@@ -2908,36 +2780,12 @@ bool DoContinue() {
   // calibration may still hold the server.
   JoinPendingStop();
   JoinPendingCalibration();
-  const bool infinite = g_state.sim.infinite;
-  const LUMICE_ErrorCode err =
-      LUMICE_ContinueRender(g_server, infinite ? 1 : 0, infinite ? 0 : SimRayCount(g_state.sim));
-  if (err != LUMICE_OK) {
-    // The button is gated on WhyCannotContinue, so a refusal is the surprise it is: logged, and
-    // nothing on the GUI side moves.
-    GUI_LOG_WARNING("[GUI] DoContinue: LUMICE_ContinueRender failed with error code {}", static_cast<int>(err));
+  RealEngineSession engine(g_state, g_server);
+  if (!g_state.Continue(engine, g_state)) {
+    GUI_LOG_WARNING("[GUI] DoContinue: engine refused continuation");
     return false;
   }
-  // The budget the server is now tracing is the panel's. Recording it in the Revert baseline keeps
-  // the resim diff honest: the ray budget was the one field the gate let differ, and after this it
-  // no longer does. Nothing else in the baseline moves — the scene it describes is unchanged.
-  if (g_state.last_committed_state) {
-    g_state.last_committed_state->sim.ray_num_millions = g_state.sim.ray_num_millions;
-    g_state.last_committed_state->sim.infinite = g_state.sim.infinite;
-  }
-  // From here on a continuation is a run like any other to the display side: a new epoch read
-  // back (the server advanced it), the kRunning intent, and the poller woken for the new epoch.
-  // What it deliberately does NOT do, unlike DoRun: zero the stats readouts, or raise the display
-  // epoch floor — the picture and the counts on screen stay until this run's first frame carries
-  // larger ones, because they are a prefix of what it will show.
-  LUMICE_SimLifecycleResult lc{};
-  LUMICE_GetSimLifecycle(g_server, &lc);
-  g_state.committed_epoch = lc.epoch;
-  g_state.run_intent = RunIntent::kRunning;
-  // The poller is paused after a Stop and self-paused after a completion; the consumers were not
-  // rebuilt, so its pointers are still valid and a wake is all it needs (DoRun's reuse path).
-  g_server_poller.WakeForRestart(g_server);
-  GUI_LOG_INFO("[GUI] DoContinue: continuing the render (epoch {}, {} more rays)", lc.epoch,
-               infinite ? std::string("unbounded") : std::to_string(SimRayCount(g_state.sim)));
+  GUI_LOG_INFO("[GUI] DoContinue: continuing the render (epoch {})", g_state.committed_epoch);
   return true;
 }
 
@@ -2957,23 +2805,8 @@ void DoStop() {
   // precedent as DoRun's top-of-function join; the queued wait is bounded by the calibration's
   // own 2 s cap and only ever engaged in the narrow startup window before it finishes.
   JoinPendingCalibration();
-  // Optimistic async Stop (blueprint §5/§8): set the intent synchronously so the UI paints
-  // "Stopping…" THIS frame, then offload the EXISTING blocking teardown sequence onto a background
-  // thread. The backend cannot interrupt the in-flight batch, so LUMICE_StopServer blocks until it
-  // drains (server.cpp active_workers_==0); doing it off the UI thread keeps the toolbar live.
-  // This writes the INTENT only — sim_state stays single-owner (ReconcileSimState in SyncFromPoller).
-  g_state.run_intent = RunIntent::kStopping;
-  // A Stop ends whichever run is in flight. For an analysis the intent is withdrawn here, at the
-  // command, rather than waited for from the poller: Stop() pauses the poller, so the last
-  // observation it published (RUNNING) would otherwise stand until the next wake and keep the
-  // in-progress flag up over a run that is over. The result adopted so far stays on show.
-  g_state.analysis.started = false;
-  g_stop_inflight.store(true);
-  g_stop_future = std::async(std::launch::async, [srv = g_server] {
-    g_server_poller.Stop();  // fast: wait out one readback poll (reuses the validated stop order)
-    LUMICE_StopServer(srv);  // slow: blocks on the in-flight batch drain — now off the UI thread
-    g_stop_inflight.store(false);
-  });
+  RealEngineSession engine(g_state, g_server);
+  g_state.RequestStop(engine);
   GUI_LOG_INFO("[GUI] DoStop: stopping (async)");
 }
 
@@ -3018,78 +2851,9 @@ bool DoAnalyze() {
 }
 
 void DoRevert() {
-  if (g_state.last_committed_state) {
-    const auto& snapshot = *g_state.last_committed_state;
-    // Restore configuration fields atomically, then fire GUI side effects.
-    // Order rationale: ApplyTo() is pure field assignment. Runtime state (run_intent,
-    // committed_epoch, poller counters, etc.) is intentionally preserved by ApplyTo.
-    snapshot.ApplyTo(g_state);
-    // Frontend reset delegated to the single owner (kRevert subset = OnLayerStructureChanged +
-    // InvalidateEffectsBaselines only; preview/staged/trackball preserved because Revert is
-    // config restore, not a document switch). InvalidateEffectsBaselines is task-color-migration
-    // §4 M6 (repush discipline): revert restores display fields but the server still holds the
-    // post-edit display state — invalidating the display-push baseline forces the next frame's
-    // reconciler to re-push the restored display payload so the server catches up to Revert.
-    // Fixes the "Revert 不重推颜色 display 态" bug (plan §1 偏离 C).
+  if (g_state.Revert(g_state)) {
     ResetFrontendState(g_state, FrontendResetReason::kRevert);
-    // Revert restores config == committed, so it is no longer dirty. This is load-bearing under
-    // the single-owner reconcile: with the old direct sim_state=kDone write gone, a leftover
-    // dirty=true would make ReconcileSimState re-derive kDone+dirty → kModified every frame
-    // (R5 — the revert would appear not to take). Clearing dirty settles it back to kDone.
-    g_state.dirty = false;
   }
-}
-
-// Terminal display state a drained Stop resolves to (single flip point). Blueprint §8 originally
-// abstracted this as "Idle", but that was reconsidered to kDone (2026-07-03, doc §8): the GUI's Save guards are
-// keyed on kIdle (RefreshCpuTextureForSave early-return + Save-menu `has_server`), so Stop→Idle
-// would regress save-after-stop, and kIdle would be overloaded with "never-run" vs
-// "stopped-with-result". kDone == current terminal behavior, so the Save guards need no migration.
-// A future flip back to kIdle is this one line + the Save-guard migration.
-constexpr GuiState::SimState kStopEndState = GuiState::SimState::kDone;
-
-// Single-owner sim_state reconcile (I2). Pure — see app.hpp for the contract. The §1.3 truth
-// table: intent picks a base state; a fresh COMPLETED observation is the only thing that pulls a
-// kRunning intent to kDone; a dirty edit on a kDone result surfaces as kModified.
-GuiState::SimState ReconcileSimState(RunIntent intent, uint64_t committed_epoch, const PreviewSnapshot* snap,
-                                     bool dirty) {
-  using S = GuiState::SimState;
-  // "Fresh" = the observation belongs to THIS committed generation (I1). A stale epoch (< committed,
-  // e.g. an old snapshot or a transient poll after a re-commit bumped the epoch) is discarded so a
-  // prior generation's COMPLETED never masquerades as this generation's completion. epoch > committed
-  // cannot happen (the GUI reads the epoch back synchronously on commit).
-  const bool fresh = snap != nullptr && snap->valid && snap->epoch == committed_epoch;
-  S base;
-  switch (intent) {
-    case RunIntent::kNone:
-      base = S::kIdle;  // fresh session / JSON import / .lmc without a baked texture
-      break;
-    case RunIntent::kLoaded:
-      base = S::kDone;  // static loaded result (no server run backing it)
-      break;
-    case RunIntent::kStopping:
-      base = S::kStopping;  // optimistic: async Stop is draining the in-flight batch (pure intent —
-                            // does NOT depend on a fresh observation, and is not demoted by dirty)
-      break;
-    case RunIntent::kStopped:
-      base = kStopEndState;  // drained terminal state; single flip point (see kStopEndState above)
-      break;
-    case RunIntent::kRunCompleted:
-      // task-color-migration §3 D4: intent-latched terminal state for a natural (finite) run
-      // completion. Once SyncFromPoller has advanced the intent to kRunCompleted (having observed
-      // a fresh COMPLETED snapshot at the committed epoch — see the Mealy edge below), the base
-      // stays kDone regardless of subsequent snapshot volatility. Structurally immune to a
-      // transient valid=false observation pulling the completed run back into kSimulating — the
-      // second layer of the AC1 activity-bug defense (belt-and-suspenders with WakeForRefresh).
-      base = S::kDone;
-      break;
-    case RunIntent::kRunning:
-      base = (fresh && snap->lifecycle == LUMICE_LIFECYCLE_COMPLETED) ? S::kDone : S::kSimulating;
-      break;
-  }
-  // A dirty edit layered on a completed result is kModified (old MarkDirty kDone→kModified rule).
-  // kIdle/kSimulating are never demoted by dirty.
-  return (base == S::kDone && dirty) ? S::kModified : base;
 }
 
 // The document's file source has been REPLACED as the complete-source authority by an ACCEPTED
@@ -3257,41 +3021,6 @@ static XyzUploadCycle RunXyzUploadCycle(const XyzSourceView& src, unsigned long 
   return out;
 }
 
-// Display upload gate (I1/I6) — pure predicate, see app.hpp. Uploads a payload only when it is a
-// fresh (unseen serial), non-empty frame (intensity>0 or a valid zero-ray terminal frame) whose
-// epoch clears display_epoch_floor. The floor (raised by MarkStructHardDirty) fences the old
-// generation; a null / cold-start payload is skipped so GL keeps the last frame (no black flicker).
-bool ShouldUploadPayload(const PreviewSnapshot& snap, unsigned long long last_uploaded_texture_serial,
-                         uint64_t display_epoch_floor) {
-  const auto& payload = snap.payload;
-  return payload != nullptr && snap.texture_serial != last_uploaded_texture_serial &&
-         (payload->snapshot_intensity > 0 || payload->texture_ray_count > 0) &&
-         payload->payload_epoch > display_epoch_floor;
-}
-
-// 814 upload failure latch — see app.hpp. Pure predicate, pinned for the same reason the other
-// gates are: the decision boundary is testable headlessly, and SyncFromPoller reads it instead of
-// re-deriving it inline.
-bool ShouldBlockUploadForLatch(bool upload_latched, unsigned long long latch_epoch,
-                               unsigned long long committed_epoch) {
-  return upload_latched && latch_epoch == committed_epoch;
-}
-
-// Stats-apply gate — see app.hpp. Deliberately reads snap.stats_epoch and NOT snap.epoch: the
-// bundle epoch is re-stamped on every poll, so it says nothing about which generation produced
-// the stats travelling with it.
-bool ShouldApplyStats(const PreviewSnapshot& snap, uint64_t committed_epoch) {
-  return snap.stats_epoch == committed_epoch && snap.stats_sim_ray_num > 0;
-}
-
-// task-345.4 effective composite/xyz choice — see app.hpp. Pure boolean AND: server must have
-// produced a composite (raypath_color active) AND the user preference must be "show composite".
-// When raypath_color is empty the poller leaves is_composite=false → this returns false → the
-// upload branch falls back to the XYZ float path (AC4 zero-regression).
-bool ShouldUseCompositeUpload(bool payload_is_composite, bool show_composite_preview) {
-  return payload_is_composite && show_composite_preview;
-}
-
 // The effective composite preference: the user's toggle MINUS the channel-B-R exclusion — the
 // diagnostic reads B-R off the NORMAL (full-spectrum) picture, so while it is on screen the
 // composite preference is read as off (the toggle itself is untouched and applies again the
@@ -3301,18 +3030,6 @@ bool ShouldUseCompositeUpload(bool payload_is_composite, bool show_composite_pre
 // the palette instead of the spectrum and recorded the display mode to match.
 static bool EffectiveShowCompositePreview() {
   return g_state.show_composite_preview && !IsChannelBrDisplay(g_state.renderer);
-}
-
-// task-345.4 fire-branch gate — see app.hpp. Combines the standard serial-dedup gate and the
-// mode-change OR-branch that keeps display-time preference flips responsive without a new poll.
-bool ShouldFireCompositeUpload(const PreviewSnapshot& snap, unsigned long long last_uploaded_texture_serial,
-                               uint64_t display_epoch_floor, bool show_composite_preview,
-                               bool last_uploaded_as_composite) {
-  const bool payload_available = snap.payload != nullptr;
-  const bool effective_composite =
-      payload_available && ShouldUseCompositeUpload(snap.payload->is_composite, show_composite_preview);
-  const bool mode_changed = payload_available && effective_composite != last_uploaded_as_composite;
-  return ShouldUploadPayload(snap, last_uploaded_texture_serial, display_epoch_floor) || mode_changed;
 }
 
 // task-348.3 (⑦) — see app.hpp. Pure predicate: no globals, no GL. Kept trivial on purpose
@@ -3459,7 +3176,7 @@ void SyncFromPoller() {
   // self-pauses, and loaded/idle states also need per-frame derivation. This is the ONLY sim_state
   // writer in production.
   const auto prev_state = g_state.sim_state;
-  g_state.sim_state = ReconcileSimState(g_state.run_intent, g_state.committed_epoch, snap.get(), g_state.dirty);
+  g_state.Observe(snap.get(), g_stop_inflight.load());
   if (prev_state != SimState::kDone && g_state.sim_state == SimState::kDone) {
     GUI_LOG_INFO("[GUI] Simulation done");
   }
@@ -3486,30 +3203,6 @@ void SyncFromPoller() {
       g_state.analysis.list.RefreshEntries(g_server);
       GUI_LOG_VERBOSE("[GUI] SyncFromPoller: analysis result adopted");
     }
-  }
-
-  // Mealy next-intent advance for the async Stop (blueprint §5/§8): once the background stop thread
-  // has drained (g_stop_inflight cleared, i.e. LUMICE_StopServer returned), promote the optimistic
-  // kStopping intent to the terminal kStopped. This writes the INTENT (a reconcile INPUT) only —
-  // sim_state is still written in exactly one place above (I2 preserved). Placed AFTER the reconcile
-  // so the terminal kStopEndState paints on the NEXT frame's reconcile.
-  if (g_state.run_intent == RunIntent::kStopping && !g_stop_inflight.load()) {
-    g_state.run_intent = RunIntent::kStopped;
-  }
-
-  // Mealy next-intent advance for a natural run completion (task-color-migration §3 D4 /
-  // doc/gui/gui-state-governance.md §4 支柱 2). Symmetric to the kStopping→kStopped promote above:
-  // the first time we observe a fresh COMPLETED snapshot at the committed epoch under a kRunning
-  // intent, latch the intent to kRunCompleted so subsequent frames stay kDone even if a later
-  // snapshot briefly observes valid=false. Same "writes INTENT only, reconcile is single-owner
-  // over sim_state" contract as the Stopping→Stopped promote. Placed AFTER the reconcile so the
-  // latched terminal state paints on the NEXT frame's reconcile.
-  //
-  // DoRun re-arms this by unconditionally writing run_intent=kRunning on a successful commit
-  // (see app.cpp:855), so any subsequent Run naturally invalidates the prior latch.
-  if (g_state.run_intent == RunIntent::kRunning && snap && snap->valid && snap->epoch == g_state.committed_epoch &&
-      snap->lifecycle == LUMICE_LIFECYCLE_COMPLETED) {
-    g_state.run_intent = RunIntent::kRunCompleted;
   }
 
   // task-color-degrade-gui-surfacing: poll the ASYNC GPU color-degrade tally and
@@ -3574,17 +3267,6 @@ void SyncFromPoller() {
     return;  // No observation yet (or a valid=false restart reset). State already reconciled.
   }
 
-  // Stats: apply only when the STATS THEMSELVES were produced under the committed generation (I1),
-  // so a stale carry-forward can't backfill the status bar with a prior run's counts. Keyed on the
-  // stats' own stamp rather than the bundle epoch — see ShouldApplyStats in app.hpp for why the
-  // bundle epoch cannot answer this.
-  if (ShouldApplyStats(*snap, g_state.committed_epoch)) {
-    g_state.stats_ray_seg_num = snap->stats_ray_seg_num;
-    g_state.stats_sim_ray_num = snap->stats_sim_ray_num;
-    g_state.stats_crystal_num = snap->stats_crystal_num;
-    g_state.stats_orientation_num = snap->stats_orientation_num;
-  }
-
   // Upload XYZ float texture (GL call — must be on main thread). Gate is the pure
   // ShouldFireCompositeUpload predicate (epoch-keyed serial dedup OR mode-change OR-branch — see
   // app.hpp comment). Single source of truth shared with the regression test so the exact production
@@ -3611,19 +3293,10 @@ void SyncFromPoller() {
   // document switch clears the latch explicitly in ResetFrontendState.
   const bool upload_latched =
       ShouldBlockUploadForLatch(g_state.upload_latched, g_state.upload_latch_epoch, g_state.committed_epoch);
-  // While latched, the fire gate below never runs — but the retained RETRY source must still
-  // track the newest qualifying frame (plan 814 §3.2: explicit retry uses "the retained newest
-  // qualifying source", which for a run that kept producing means the terminal frame, not the
-  // first mid-run failure). Pure bookkeeping: hold the newer payload, no GL call, no state
-  // commit.
-  if (upload_latched && payload != nullptr && snap->texture_serial != g_pending_upload_serial &&
-      snap->texture_serial != g_state.last_uploaded_texture_serial) {
-    g_pending_upload_source = payload;
-    g_pending_upload_serial = snap->texture_serial;
+  if (upload_latched) {
+    g_state.RetainPending(*snap);
   }
-  if (!upload_latched &&
-      ShouldFireCompositeUpload(*snap, g_state.last_uploaded_texture_serial, g_state.display_epoch_floor,
-                                show_composite, g_state.last_uploaded_as_composite)) {
+  if (g_state.UploadRequested(*snap, show_composite)) {
     GUI_LOG_VERBOSE("[GUI] SyncFromPoller: upload tex_rays={}, intensity={:.6f}, eff_pixels={}, factor={:.6f}",
                     payload->texture_ray_count, payload->snapshot_intensity, payload->effective_pixels,
                     payload->intensity_factor);
@@ -3712,10 +3385,7 @@ void SyncFromPoller() {
       // failure still recorded a frame as shown. The failed frame's own source is retained as the
       // retry ladder's input (explicit retry consumes it; Save falls back to it with clear
       // provenance), and the latch pauses auto-uploads for this generation.
-      g_pending_upload_source = payload;
-      g_pending_upload_serial = snap->texture_serial;
-      g_state.upload_latched = true;
-      g_state.upload_latch_epoch = g_state.committed_epoch;
+      g_state.CompleteUpload(*snap, effective_composite, false);
       GUI_LOG_ERROR(
           "[GUI] SyncFromPoller: texture upload failed (stage={} gl_error=0x{:04X} request={}x{}) — "
           "display state not advanced; auto-upload paused for this generation (serial {})",
@@ -3723,52 +3393,14 @@ void SyncFromPoller() {
           upload_result.request_height, snap->texture_serial);
     } else {
       // Retained for Save: the picture now on screen is this payload's, and the file must hold
-      // exactly it. See g_last_uploaded_payload. A failed frame held for retry is superseded: the
+      // exactly it. See g_state.retained.accepted. A failed frame held for retry is superseded: the
       // displayed payload is the authoritative source now.
-      g_pending_upload_source.reset();
-      g_last_uploaded_payload = payload;
       // The accepted payload is the document's authoritative complete source: the open's file
       // bits have no reader left — retire them (the boundary plan §3.3 names: "文件源被新 live
       // 接纳替代时淘汰相应旧表示").
       RetireFileSourceForAcceptedLive();
-      g_state.last_uploaded_as_composite = effective_composite;
-      g_state.snapshot_intensity = payload->snapshot_intensity;
-      g_state.snapshot_emitted_energy = payload->emitted_energy;
-      g_state.effective_pixels = payload->effective_pixels;
-      g_state.texture_upload_count++;
-      g_state.last_uploaded_texture_serial = snap->texture_serial;  // record exact-once cursor
-      g_state.upload_latched = false;
-      // And the recovery state: an ACCEPTED frame is the situation the exhausted flag describes
-      // being over. A DoContinue re-commit (new epoch) can un-latch an exhausted generation and
-      // its very next upload succeeds — without this clear, the panel would keep reporting the
-      // preview unavailable under a full-size picture that just got accepted.
+      g_state.CompleteUpload(*snap, effective_composite, true);
       g_recovery.exhausted = false;
-      // Auto-EV. The anchor is the SERVER's sky radiance (LUMICE_RawXyzResult::anchor_l99_sky),
-      // the same scalar RenderConsumer::ExposureScale divides by, so the preview and a CLI render
-      // of this document are exposed against one number rather than two that were argued to agree
-      // (see doc/rendering/adaptive-brightness.md and doc/rendering/ev-pipeline-architecture.md).
-      //
-      // Only the FIRST argument changed. snapshot_intensity stays the real value, because it is
-      // not a leftover: ComputeEvAuto puts it in the numerator, ComputeMonoExposure's kRelative
-      // branch divides the result by it again, and the two cancel exactly — leaving
-      // intensity_scale = 2^exposure_offset * target_linear / anchor_l99_sky, which is the CLI's
-      // expression divided by Omega_axis, which is what the shader's relative-illumination factor
-      // supplies per pixel. Passing 1 here instead would break that cancellation and leave a
-      // 1/snapshot_intensity gain on the preview.
-      //
-      // The anchor is a RADIANCE and this texture holds a radiance integrated over a texel, so it
-      // is converted into the texture's own units before it can anchor anything: one multiply by
-      // the source renderer's on-axis solid angle, which the server publishes for exactly this.
-      // The CLI divides by ITS view's solid angle at the same point (RenderConsumer::ExposureScale)
-      // — same bridge, opposite direction, because one holds a texture and the other a render.
-      // Omitting it is worth 15 stops on the all-sky texture, and ComputeEvAuto's +/-6 clamp turns
-      // that into a picture that merely looks a few stops dark rather than into an obvious black.
-      //
-      // The composite path keeps its own anchor and its own field (payload->p99_y); this branch is
-      // the mono one, and the two do not converge — see server_poller.cpp. That field is already a
-      // P99 over the composite lanes of this same buffer, so it needs no conversion.
-      g_state.p99_raw_y = payload->is_composite ? payload->p99_y : payload->axis_solid_angle * payload->anchor_l99_sky;
-      g_state.ev_auto = LUMICE_ComputeEvAuto(g_state.p99_raw_y, g_state.snapshot_intensity, g_state.target_white);
       GUI_LOG_VERBOSE("[GUI] SyncFromPoller: anchor={:.6f} (composite={}), ev_auto={:.3f}", g_state.p99_raw_y,
                       payload->is_composite, g_state.ev_auto);
     }
@@ -3811,10 +3443,10 @@ bool PreviewRecoveryRetryAvailable() {
   // exhausted (the re-walk). The file source closing both shapes is the r4 fix: a degraded or
   // failed OPEN used to leave no retry exit at all, because availability was phrased in live
   // payloads and an open never creates one.
-  if (g_pending_upload_source != nullptr) {
+  if (g_state.retained.pending != nullptr) {
     return true;
   }
-  if (!g_file_source.valid && g_last_uploaded_payload == nullptr) {
+  if (!g_file_source.valid && g_state.retained.accepted == nullptr) {
     return false;
   }
   return g_recovery.exhausted || g_recovery.xyz_tier > 0;
@@ -3830,10 +3462,9 @@ void RetryPreviewUpload() {
   // offer a retry the target resolver cannot name and vice versa. A file target re-uploads in
   // its own mode (r4: the file source could not re-attempt at all); its pixels come from the
   // CPU mirror, where the open wrote them.
-  std::shared_ptr<const TexturePayload> target = g_pending_upload_source;
-  unsigned long long target_serial = g_pending_upload_serial;
+  std::shared_ptr<const TexturePayload> target = g_state.retained.pending;
+  unsigned long long target_serial = g_state.retained.pending_serial;
   bool target_is_file = false;
-  bool from_accepted_live = false;
   if (target == nullptr) {
     if (!(g_recovery.exhausted || g_recovery.xyz_tier > 0)) {
       // Nothing retained, nothing degraded or exhausted: a new Run is the way back, and
@@ -3845,7 +3476,6 @@ void RetryPreviewUpload() {
     if (src.role == ResolvedPreviewSource::Role::kAcceptedLive) {
       target = src.payload;
       target_serial = src.serial;
-      from_accepted_live = true;
     } else if (src.role == ResolvedPreviewSource::Role::kFileMirror) {
       target_is_file = true;
     } else {
@@ -3866,7 +3496,6 @@ void RetryPreviewUpload() {
                          target_is_file ? g_file_source.height : target->height,
                          /*has_texture_serial=*/!target_is_file, target_serial, retry_payload,
                          /*has_bundle_epoch=*/false, 0);
-  g_state.upload_latched = false;
   g_recovery.exhausted = false;
   g_recovery.notice_dismissed = false;
   // The target's display mode, adjudicated ONCE (a review round caught the fork): the upload
@@ -3968,8 +3597,7 @@ void RetryPreviewUpload() {
     // does — without this, the next ordinary poll would silently self-authorize yet another
     // cycle, and the latch's one-cycle-per-authorization contract would be dead code.
     g_recovery.exhausted = true;
-    g_state.upload_latched = true;
-    g_state.upload_latch_epoch = g_state.committed_epoch;
+    g_state.CompleteDisplay(false, false);
     GUI_LOG_ERROR(
         "[GUI] Preview retry: every recovery candidate failed again (stage={} gl_error=0x{:04X} "
         "request={}x{}) — preview stays unavailable, auto-upload re-latched",
@@ -3989,44 +3617,18 @@ void RetryPreviewUpload() {
     // it would have without one. The baked uint8 modes carry their exposure in the bytes; only
     // the display facts change for them.
     if (g_file_source.mode == PreviewRenderer::TextureMode::kXyz) {
-      g_state.snapshot_intensity = g_file_source.snapshot_intensity;
-      g_state.snapshot_emitted_energy = g_file_source.emitted_energy;
-      g_state.effective_pixels = g_file_source.effective_pixels;
-      g_state.p99_raw_y = g_file_source.mono_anchor;
-      g_state.ev_auto = LUMICE_ComputeEvAuto(g_state.p99_raw_y, g_state.snapshot_intensity, g_state.target_white);
+      g_state.AdoptExposure(g_file_source.snapshot_intensity, g_file_source.emitted_energy,
+                            g_file_source.effective_pixels, g_file_source.mono_anchor);
     }
-    g_state.last_uploaded_as_composite = use_composite;
-  } else if (from_accepted_live) {
-    // The accepted pointer stays the accepted pointer; drop the retained copy if one existed.
-    g_pending_upload_source.reset();
-    g_pending_upload_serial = 0;
-    const TexturePayload& payload = *target;
-    RetireFileSourceForAcceptedLive();
-    g_state.last_uploaded_as_composite = use_composite;
-    g_state.snapshot_intensity = payload.snapshot_intensity;
-    g_state.snapshot_emitted_energy = payload.emitted_energy;
-    g_state.effective_pixels = payload.effective_pixels;
-    g_state.p99_raw_y = payload.is_composite ? payload.p99_y : payload.axis_solid_angle * payload.anchor_l99_sky;
-    g_state.ev_auto = LUMICE_ComputeEvAuto(g_state.p99_raw_y, g_state.snapshot_intensity, g_state.target_white);
+    g_state.CompleteDisplay(use_composite, true);
   } else {
-    // The retained frame is now the accepted one: move the hold, don't copy it.
-    const unsigned long long retried_serial = g_pending_upload_serial;
-    g_last_uploaded_payload = g_pending_upload_source;
-    g_pending_upload_source.reset();
-    g_pending_upload_serial = 0;
-    g_state.last_uploaded_texture_serial = retried_serial;
-    const TexturePayload& payload = *g_last_uploaded_payload;
+    PreviewSnapshot accepted;
+    accepted.payload = target;
+    accepted.texture_serial = target_serial;
+    g_state.CompleteUpload(accepted, use_composite, true);
     RetireFileSourceForAcceptedLive();
-    g_state.last_uploaded_as_composite = use_composite;
-    g_state.snapshot_intensity = payload.snapshot_intensity;
-    g_state.snapshot_emitted_energy = payload.emitted_energy;
-    g_state.effective_pixels = payload.effective_pixels;
-    g_state.p99_raw_y = payload.is_composite ? payload.p99_y : payload.axis_solid_angle * payload.anchor_l99_sky;
-    g_state.ev_auto = LUMICE_ComputeEvAuto(g_state.p99_raw_y, g_state.snapshot_intensity, g_state.target_white);
   }
   g_recovery.xyz_tier = tier >= 0 ? tier : 0;
-  g_state.texture_upload_count++;
-  g_state.upload_latched = false;
   GUI_LOG_INFO("[GUI] Preview retry: recovery succeeded ({}x{}, {})",
                target_is_file ? g_file_source.width : target->width,
                target_is_file ? g_file_source.height : target->height,

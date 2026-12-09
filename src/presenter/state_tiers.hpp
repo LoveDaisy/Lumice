@@ -232,6 +232,8 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     // Upload failure latch (814): runtime pause state owned by SyncFromPoller's upload branch.
     "upload_latched",
     "upload_latch_epoch",
+    "retained",
+    "commit_gate",
     // Stats readbacks (populated from poller snapshots)
     "stats_ray_seg_num",
     "stats_sim_ray_num",

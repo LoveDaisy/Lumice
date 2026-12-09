@@ -436,6 +436,22 @@ guard 和跨用例 reset 同样承担异步任务 join 的所有者责任。
 
 ## 10. 落地边界：最小核 vs 完整版
 
+### 10.0 当前前端承载边界（2026-12-10）
+
+`src/presenter/render_session_presenter.{hpp,cpp}` 现在承载前端的运行意图、派生 `SimState`、
+提交 epoch / 显示 floor、统计采纳、上传确认与失败 latch、已接受/待重试帧、auto-EV 和两类协调基线。
+`GuiState` 继承这个唯一运行态，不保留另一份镜像；`SceneDocument` 仍是文档内容的唯一权威。
+不可变 `PreviewSnapshot` / `TexturePayload` 类型位于 `presenter/render_session_snapshot.hpp`，
+其结果帧保活合同不变。`IEngineSession` 分开命令与结果，`app.cpp` 的真实适配器负责 C API、
+poller 和异步 Stop；OpenGL 上传返回以后才向 presenter 确认成功，失败不能推进显示读数。
+启动校准的线程、join 和不唤醒 poller 的边界不变；校准阈值与自动提交背压使用可注入的计时输入。
+
+状态机、epoch 栅栏、carry-forward、EV、失败 latch 和 frame-tail 分流由 headless
+`RenderSessionPresenter` 单元测试及 `test/support/gui/fake_engine_session.hpp` 验证。
+GUI 层保留 10 个纹理/故障/像素矩阵与 5 个真实 server/UI 冒烟；真实线程屏障及 UAF
+验证仍由未裁剪的 `test_server_poller.cpp` 承担。以下表格记录原蓝图的不变量状态，历史位置不作为当前符号归属。
+
+
 **最小落地核（先做，根治卡死，不推翻现有防闪逻辑）**：
 - 引入 ④ 廉价生命周期心跳，与 ② 快照物化解耦；
 - 生命周期跃迁改为**电平触发**（poller 不因自暂停而丢失终态；或 idle 慢心跳持续 reconcile）；

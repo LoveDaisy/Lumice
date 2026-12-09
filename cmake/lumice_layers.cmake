@@ -311,6 +311,9 @@ set(LUMICE_LAYER_capi_FILES
 # Standalone frontend interpretation, consuming capability headers only. Not part
 # of engine objects or the published analytic library.
 set(LUMICE_LAYER_presenter_FILES
+  presenter/render_session_presenter.hpp
+  presenter/render_session_presenter.cpp
+  presenter/render_session_snapshot.hpp
   presenter/color_class_presenter.cpp
   presenter/color_class_presenter.hpp
   presenter/field_schema.hpp
