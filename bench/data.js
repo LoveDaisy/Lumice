@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796815024078,
+  "lastUpdate": 1796815028261,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2c7a6f417d3de05ec6e1adad2fb111874175abe7",
-          "message": "Merge pull request #628 from LoveDaisy/feat/analyze-presentation-first-batch\n\nfeat(gui): analyze presentation first batch",
-          "timestamp": "2026-11-23T09:50:08+08:00",
-          "tree_id": "db72a497c926bbf8ae62b1b32b9a14f657839492",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2c7a6f417d3de05ec6e1adad2fb111874175abe7"
-        },
-        "date": 1795398897847,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 784614.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1013185.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1037300.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 583599.3,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "0a1784dc996df84bf94c4ff774ba5f33d0560fac",
           "message": "Merge pull request #631 from LoveDaisy/feat/map-request-symmetry-bits\n\nfeat(capi,map): carry true symmetry bits in map requests",
           "timestamp": "2026-11-23T10:15:59+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 570919.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "29b1b8469240207ff2e8dc506cef2ec76a7b03b9",
+          "message": "Merge pull request #761 from LoveDaisy/goal/soften-ci-duration-gate-slim-slow-tests-harden-l\n\nSoften CI duration gate, slim slow tests, harden Linux apt",
+          "timestamp": "2026-12-09T19:07:23+08:00",
+          "tree_id": "f90d5a06a4f411a827d56308cec8cdfc7b87e1ea",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/29b1b8469240207ff2e8dc506cef2ec76a7b03b9"
+        },
+        "date": 1796815027969,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 969207.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1002626,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1032561.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 720200.5,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
