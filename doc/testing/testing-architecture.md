@@ -2514,6 +2514,18 @@ registry errors. There is no per-test/environment/inline bypass.
   New jobs require explicit report/checker/artifact wiring. The GUI visual step,
   Windows shared-export tests and policy script tests are not independently timed here.
 
+**Deduplication follows assertions, not file names.** The hot-pixel file
+`test/e2e-correctness/test_fp32_accum_hot_pixel.py` mixes a backend-independent CMF
+ratio witness with a legacy-vs-Metal energy comparison. Only
+`test_legacy_hot_pixels_hold_the_cmf_ratio` is deselected on macOS rest; it still
+runs on Ubuntu. `test_legacy_hot_pixel_energy_matches_metal_to_one_percent` stays
+on macOS rest at its unchanged 10M-ray / 1% bar, with both legacy and Metal
+fixtures co-located. Ubuntu skips that comparison because Metal is unavailable.
+The legacy simulation therefore still costs time on both platforms: its macOS
+fixture is required coverage, not redundant CPU work. Workflow-selection tests
+collect the real recursive roots to guard this distinction against whole-file
+exclusions.
+
 This is a runtime check, not a pre-commit check: the input does not yet exist during
 `check_policies.py`. §7.3's pre-change cost justification still applies. Registry
 changes should reflect real measured workload, but the former 60-day anti-ratchet

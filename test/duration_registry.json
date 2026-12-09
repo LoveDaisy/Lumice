@@ -74,6 +74,12 @@
       "reason": "Metal exit-seam parity against legacy CPU for multi-scattering at ms_prob 0.8 with a raypath filter, which is where filter-fail rays must stop propagating across layers on both routes; sparse filtered output needs this budget to be judged."
     },
     {
+      "id": "test/e2e-correctness/test_fp32_accum_hot_pixel.py::<fixture:legacy_run>",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 30,
+      "reason": "The 10M-ray legacy fixture must run beside Metal for the hot-pixel energy comparison; only the independent CMF assertion is deduplicated to Ubuntu."
+    },
+    {
       "id": "test/parity-cross-backend/backend/test_anchor_backend_agreement.py::test_device_fused_route_agrees_within_monte_carlo_noise",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 35,

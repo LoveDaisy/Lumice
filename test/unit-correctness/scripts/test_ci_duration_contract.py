@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shlex
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -152,7 +155,7 @@ def test_slow_pool_deduplicates_cpu_work_without_dropping_device_anchor():
     cpu_tests = [
         "test_adaptive_allocation_cuts_rare_row_noise_without_moving_the_means",
         "test_fixed_seed_analysis_is_bit_identical_across_ten_sessions_of_one_server",
-        "test_relative_ev_breaks_additivity.py", "test_fp32_accum_hot_pixel.py",
+        "test_relative_ev_breaks_additivity.py", "test_legacy_hot_pixels_hold_the_cmf_ratio",
     ]
     assert all(name in rest and name not in ubuntu for name in cpu_tests)
     assert "test_anchor_backend_agreement" not in rest  # neither ignored nor deselected
@@ -165,6 +168,27 @@ def test_slow_pool_deduplicates_cpu_work_without_dropping_device_anchor():
     for name in ("e2e-slow", "cuda-compile"):
         guard = load_workflow()["jobs"][name].get("if", "")
         assert "paths" not in guard and "changes" not in guard
+
+
+@pytest.mark.parametrize("leg_name,cmf_selected", [("Ubuntu x86_64", True), ("macOS ARM64 rest", False)])
+def test_hot_pixel_collection_retains_metal_energy_comparison(leg_name, cmf_selected):
+    legs = load_workflow()["jobs"]["e2e-slow"]["strategy"]["matrix"]["include"]
+    leg = next(leg for leg in legs if leg["name"] == leg_name)
+    # Use the real recursive roots and exclusions: --ignore behaves differently
+    # for explicit file arguments and would hide a whole-file regression here.
+    args = [arg for arg in shlex.split(leg["pytest_args"]) if arg != "test/performance"]
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", *args, "--collect-only", "-q", "-m", "slow"],
+        cwd=REPO_ROOT, capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    selected = {line.strip() for line in result.stdout.splitlines() if line.startswith("test/")}
+    prefix = "test/e2e-correctness/test_fp32_accum_hot_pixel.py::"
+    assert (prefix + "test_legacy_hot_pixels_hold_the_cmf_ratio" in selected) == cmf_selected
+    assert prefix + "test_legacy_hot_pixel_energy_matches_metal_to_one_percent" in selected
+    entries = json.loads(REGISTRY_PATH.read_text())["entries"]
+    assert any(entry["id"] == prefix + "<fixture:legacy_run>" and
+               entry["job"] == f"E2E Slow ({leg_name})" for entry in entries)
 
 
 @pytest.mark.parametrize("route,fell_back", [("legacy", False), ("metal", True)])
