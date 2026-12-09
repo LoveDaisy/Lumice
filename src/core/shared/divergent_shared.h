@@ -5,6 +5,7 @@
 #define LUMICE_DIVERGENT_SHARED_H_
 
 #include "lm_shims.h"
+#include "pcg_shared.h"
 
 namespace lumice {
 namespace divergent {
@@ -584,6 +585,170 @@ LM_FN Sampler SelectSampler(Lamp lamp, OrientationSupport support) {
   }
   return support.zenith_width <= LM_PI_F / 12.0f || support.roll_width <= LM_PI_F / 12.0f ? Sampler::kPose :
                                                                                             Sampler::kToroid;
+}
+
+// The continuum density is evaluated on device; only its latitude normalizer is
+// prepared once on the host by AxisPoseDensity's native-coordinate quadrature.
+// Distribution tags are the pcg_shared.h wire tags, angles are radians.
+struct DensityAxis {
+  uint32_t type;
+  float center, spread;
+  float center_lo, spread_lo;  // Residuals of the degree-to-radian conversion.
+};
+struct PoseDensity {
+  DensityAxis azimuth, latitude, roll;
+  float latitude_normalizer;
+};
+LM_CONSTANT int kReuse = 4;
+
+LM_FN Wide PiWide() {
+  return { LM_PI_F, -8.742277657347586e-8f };
+}
+LM_FN float RawDensity(DensityAxis d, Wide x) {
+  const Wide center = { d.center, d.center_lo };
+  const Wide spread = { d.spread, d.spread_lo };
+  const Wide delta = WideSub(x, center);
+  if (d.type == lm_pcg::kDistUniform) {
+    const Wide half_width = WideMul(spread, { 0.5f, 0 });
+    return Value(WideAdd(delta, half_width)) >= 0.0f && Value(WideSub(delta, half_width)) < 0.0f ? 1.0f / d.spread :
+                                                                                                   0.0f;
+  }
+  if (d.type == lm_pcg::kDistGaussian || d.type == lm_pcg::kDistGaussianLegacy) {
+    const float z = Value(delta) / d.spread;
+    return LM_EXP(-0.5f * z * z) / (LM_SQRT(2.0f * LM_PI_F) * d.spread);
+  }
+  if (d.type == lm_pcg::kDistZigzag && Value(x) >= 0.0f) {
+    float density = 0.0f;
+    for (int sign = -1; sign <= 1; sign += 2) {
+      const Wide distance = WideAbs(WideSub(sign < 0 ? Negate(x) : x, center));
+      const Wide gap = WideSub(spread, distance);
+      if (Value(gap) >= 0.0f) {
+        density += 1.0f / (LM_PI_F * LM_SQRT(Value(gap) * Value(WideAdd(spread, distance))));
+      }
+    }
+    return density;
+  }
+  return 0.0f;
+}
+LM_FN float WrappedDensityWide(DensityAxis d, Wide x) {
+  const Wide turn = WideMul(PiWide(), { 2, 0 });
+  if (d.type == lm_pcg::kDistUniform && d.spread == 2.0f * LM_PI_F) {
+    return 1.0f / (2.0f * LM_PI_F);
+  }
+  const Wide delta = WideSub(x, { d.center, d.center_lo });
+  const int nearest = int(LM_FLOOR(-Value(delta) / turn.hi + 0.5f));
+  if (d.type == lm_pcg::kDistLaplacian) {
+    const float distance = LM_FABS(Value(WideAdd(delta, WideMul(turn, { float(nearest), 0 }))));
+    return (LM_EXP(-distance / d.spread) + LM_EXP(-(turn.hi - distance) / d.spread)) /
+           (2.0f * d.spread * (1.0f - LM_EXP(-turn.hi / d.spread)));
+  }
+  // At most 360-degree scales. Twelve sigma contains the host image sum's
+  // exp(-40) relative tail and is also sufficient for every compact law.
+  const int radius = (d.type == lm_pcg::kDistGaussian || d.type == lm_pcg::kDistGaussianLegacy) ?
+                         int(12.0f * d.spread / turn.hi) + 2 :
+                         4;
+  float density = 0.0f;
+  for (int i = nearest - radius; i <= nearest + radius; ++i) {
+    density += RawDensity(d, WideAdd(x, WideMul(turn, { float(i), 0 })));
+  }
+  return density;
+}
+LM_FN float WrappedDensity(DensityAxis d, float x, bool flipped = false) {
+  return WrappedDensityWide(d, flipped ? WideSub({ x, 0 }, PiWide()) : Wide{ x, 0 });
+}
+LM_FN float AngularDensityFactor(DensityAxis d, float x, bool flipped) {
+  return 2.0f * LM_PI_F * WrappedDensity(d, x, flipped);
+}
+LM_FN float DensityAngles(PoseDensity density, float azimuth, float latitude, float roll) {
+  float sum = 0.0f;
+  for (int sheet = 0; sheet < 2; ++sheet) {
+    const bool flip = sheet != 0;
+    const float lat =
+        WrappedDensityWide(density.latitude, flip ? WideSub(PiWide(), { latitude, 0 }) : Wide{ latitude, 0 });
+    const float az = AngularDensityFactor(density.azimuth, azimuth, flip);
+    const float r = AngularDensityFactor(density.roll, roll, flip);
+    // An absent sheet wins over an unbounded arcsine cusp (0 * infinity).
+    if (lat > 0.0f && az > 0.0f && r > 0.0f) {
+      sum += lat * az * r;
+    }
+  }
+  const float normalizer =
+      density.latitude.type == lm_pcg::kDistGaussianLegacy ? LM_COS(latitude) : density.latitude_normalizer;
+  return 2.0f * sum / normalizer;
+}
+LM_FN float DensityAtPose(PoseDensity density, Mat3 pose) {
+  const float latitude = LM_ATAN2(pose.m[8], Norm({ pose.m[6], pose.m[7], 0 }));
+  return DensityAngles(density, LM_ATAN2(pose.m[5], pose.m[2]), latitude, LM_ATAN2(-pose.m[7], pose.m[6]));
+}
+
+struct DeviceParams {
+  uint32_t enabled;
+  Lamp lamp;
+  Beam beam;
+  Medium medium;
+  OrientationSupport support;
+  PoseDensity density;
+  lm_pcg::GenRootKernelParams proposal;
+};
+struct DeviceSamples {
+  Placement placements[2 * kReuse];
+  int count;
+};
+LM_FN float OpenUniform(LM_THREAD lm_pcg::PcgStream& rng) {
+  // PCG has a 24-bit grid; midpoint variates stay strictly inside (0,1).
+  return LM_FMIN(lm_pcg::pcg_uniform(rng) + 0.5f / 16777216.0f, 1.0f - 1.0f / 16777216.0f);
+}
+LM_FN Vec3 UniformIncident(LM_THREAD lm_pcg::PcgStream& rng) {
+  const float z = 2.0f * OpenUniform(rng) - 1.0f;
+  const float phi = 2.0f * LM_PI_F * OpenUniform(rng);
+  const float h = LM_SQRT((1.0f - z) * (1.0f + z));
+  return { h * LM_COS(phi), h * LM_SIN(phi), z };
+}
+// All Space-2 physics, including fold-sheet conditional azimuth density, lives
+// here. Backends only filter the event and scatter these placements into planes.
+LM_FN DeviceSamples SampleEvent(DeviceParams params, Event event, LM_THREAD lm_pcg::PcgStream& rng,
+                                LM_DEVICE const float* theta, LM_DEVICE const float* cdf,
+                                LM_DEVICE const float* flip_lut) {
+  DeviceSamples samples = {};
+  event.weight /= float(kReuse);
+  const Sampler sampler = SelectSampler(params.lamp, params.support);
+  for (int reuse = 0; reuse < kReuse; ++reuse) {
+    if (sampler == Sampler::kToroid) {
+      const Vec3 point = SampleLamp(params.lamp, OpenUniform(rng), OpenUniform(rng), OpenUniform(rng));
+      Placement p = {};
+      if (SampleToroid(params.lamp, params.beam, params.medium, point, event, OpenUniform(rng), OpenUniform(rng), p) ==
+          Status::kOk) {
+        p.weight *= DensityAtPose(params.density, p.pose);
+        if (p.weight > 0.0f) {
+          samples.placements[samples.count++] = p;
+        }
+      }
+    } else if (sampler == Sampler::kPose) {
+      auto gp = params.proposal;
+      gp.az_type = lm_pcg::kDistUniform;
+      gp.az_mean_rad = 0.0f;
+      gp.az_std_rad = 2.0f * LM_PI_F;
+      float az, lat, roll;
+      bool flip = false;
+      lm_pcg::sample_lat_lon_roll(rng, gp, theta, cdf, flip_lut, az, lat, roll, nullptr, &flip);
+      Mat3 pose;
+      lm_pcg::build_crystal_rotation_9(az, lat, roll, pose.m);
+      const PoseRoots roots = params.lamp.radius > 0.0f ?
+                                  ClosePoseLamp(SamplePoseLamp(params.lamp, event, pose, OpenUniform(rng),
+                                                               OpenUniform(rng), OpenUniform(rng)),
+                                                event, pose, az) :
+                                  ClosePose(params.lamp.center, event, pose, az, 0);
+      for (int i = 0; i < roots.count; ++i) {
+        Placement p = roots.roots[i];
+        p.weight = PoseWeight(params.lamp, params.beam, params.medium, p,
+                              WrappedDensity(params.density.azimuth, roots.azimuth[i], flip));
+        if (p.weight > 0.0f) {
+          samples.placements[samples.count++] = p;
+        }
+      }
+    }
+  }
+  return samples;
 }
 
 }  // namespace divergent

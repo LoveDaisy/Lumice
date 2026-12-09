@@ -110,6 +110,7 @@ class CudaTraceBackend : public TraceBackend {
   // per-session, each renderer owns its own projection + accumulation targets,
   // and the trace kernel projects every emitted ray into each of them inside
   // the one dispatch (doc/backends/seam-design.md §4.2 as-built; same shape as Metal).
+  bool SupportsDivergent() const override { return true; }
   bool SupportsDeviceXyzAccum() const override;
   // One call per drain covers every renderer: `xyz[i]` (caller-sized to
   // renderer i's resolution) receives its plane, `landed_weight[i]` its

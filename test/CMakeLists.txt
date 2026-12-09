@@ -380,6 +380,7 @@ set_tests_properties("LumiceCapiHeaderSelfContainment" PROPERTIES LABELS "unit-c
 # parity_test (parity-cross-backend layer; label abbreviated per §5)
 add_executable(parity_test
   "${PROJ_TEST_DIR}/test_main.cpp"
+  "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_divergent_density.cpp"
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_metal_trace_parity.cpp"
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_metal_root_gen.cpp"
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_metal_trace_backend.cpp"
@@ -399,9 +400,11 @@ if(APPLE)
   # task-270.8 boundary-hardening: kFilterMatchTestKernelSrc moved out of
   # liblumice into metal_filter_match_test_src.mm (parity layer only).
   target_sources(parity_test PRIVATE
+    "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_divergent_metal_density.mm"
     "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_metal_filter_match_parity.mm"
     "${PROJ_TEST_DIR}/parity-cross-backend/backend/metal_filter_match_test_src.mm")
   set_source_files_properties(
+    "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_divergent_metal_density.mm"
     "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_metal_filter_match_parity.mm"
     "${PROJ_TEST_DIR}/parity-cross-backend/backend/metal_filter_match_test_src.mm"
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")

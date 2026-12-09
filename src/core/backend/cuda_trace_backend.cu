@@ -74,6 +74,8 @@
 #include "config/proj_config.hpp"
 #include "config/sim_data.hpp"
 #include "core/crystal.hpp"
+#include "core/divergent_sampler.hpp"
+#include "core/shared/divergent_shared.h"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
 #include "core/filter_spec.hpp"
@@ -623,6 +625,35 @@ __device__ inline void EmitToDeviceXyz(float* __restrict__ d_xyz_buf,
   }
 }
 
+// Placement is the only difference between lamp and solar accumulation.
+__device__ inline void EmitPlacedToDeviceXyz(
+    float* d_xyz_buf, float* landed_acc, const float exit_world[3],
+    float cmf_x, float cmf_y, float cmf_z, float w_emit,
+    const RendererPlaneDesc* d_renderers, uint32_t num_renderers,
+    float* d_class_lane_buf, const ColorGateParams& color_params, unsigned long long this_mask,
+    float* d_anchor_buf, const lm_proj::ProjParams& anchor_proj,
+    float& tally_w_acc, float& tally_w2_acc, divergent::DeviceParams params, divergent::Vec3 incident,
+    lm_pcg::PcgStream& rng, const float* theta, const float* cdf, const float* flip_lut) {
+  if (params.enabled == 0u) {
+    const float* direction = exit_world;
+    const float weight = w_emit;
+    EmitToDeviceXyz(d_xyz_buf, landed_acc, direction, cmf_x, cmf_y, cmf_z, weight,
+                      d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask,
+                      d_anchor_buf, anchor_proj, tally_w_acc, tally_w2_acc);
+    return;
+  }
+  const divergent::Event event = { incident, { exit_world[0], exit_world[1], exit_world[2] }, w_emit };
+  const auto samples = divergent::SampleEvent(params, event, rng, theta, cdf, flip_lut);
+  for (int i = 0; i < samples.count; ++i) {
+    const auto p = samples.placements[i];
+    const float direction[3] = { -p.sky.x, -p.sky.y, -p.sky.z };
+    const float weight = p.weight;
+    EmitToDeviceXyz(d_xyz_buf, landed_acc, direction, cmf_x, cmf_y, cmf_z, weight,
+                      d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask,
+                      d_anchor_buf, anchor_proj, tally_w_acc, tally_w2_acc);
+  }
+}
+
 // task-358.2 (cuda-color-parity): production per-raypath color pass. Mirrors
 // MSL `if (prm.has_color_groups != 0u) { ... }` (lumice_trace.metal color
 // pass). task-358.3 retired the sibling Fork-C `ApplyLayerComponentBits`
@@ -893,7 +924,10 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        // both by ci; nullptr on a proportional dispatch. See the
                                        // epilogue at the end of this kernel.
                                        float* __restrict__ d_tally_w,
-                                       float* __restrict__ d_tally_w2) {
+                                       float* __restrict__ d_tally_w2,
+                                       divergent::DeviceParams divergent_params,
+                                       const float* d_lat_lut_theta, const float* d_lat_lut_cdf,
+                                       const float* d_lat_lut_flip) {
   const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
   if (tid >= n_roots) {
     return;
@@ -988,6 +1022,8 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
       lm_pcg::pcg_advance_hi(gate_ray_base_final, gate_ray_base_final_hi, tid);
   const uint32_t gate_final_mixed_seed =
       lm_pcg::pcg_seed_with_high(gate_seed_final, gate_final_hi_epoch);
+  lm_pcg::PcgStream placement_stream = { gate_final_mixed_seed ^ 0x76a65b49u, gate_ray_base_final + tid, 0u };
+  const divergent::Vec3 incident = { d_dirs[tid * 3u], d_dirs[tid * 3u + 1u], d_dirs[tid * 3u + 2u] };
   lm_pcg::PcgStream gate_stream;
   gate_stream.seed       = gate_mixed_seed;
   gate_stream.global_idx = gate_ray_base + tid;
@@ -1120,10 +1156,11 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
             // each projected hit; d_class_lane_buf may be nullptr / a 4B dummy
             // when class_count==0 (kernel skips the inner loop). task-358.3:
             // this_mask now carries only Design-2 colour bits (Fork-C retired).
-            EmitToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
+            EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
                             cmf_x, cmf_y, cmf_z, w_refl_e,
                             d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                            anchor_proj, tally_w_acc, tally_w2_acc);
+                            anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                            d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
             // task-358.3 (renamed from capture_component): capture the mid-exit
             // ray's (this_mask, weight) for the CPU parity harness.
             if (capture_ray_mask != 0u) {
@@ -1168,10 +1205,11 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                               d_color_bit_map, path_rec, rec_len, d_poly_fn,
                                               gate_slot_e, poly_off, exit_world, crystal_config_id);
             }
-            EmitToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
+            EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
                             cmf_x, cmf_y, cmf_z, w_refl_e,
                             d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                            anchor_proj, tally_w_acc, tally_w2_acc);
+                            anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                            d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
             // task-358.3 (renamed from capture_component): final-layer capture
             // (mirror of the ms_mode==1 branch).
             if (capture_ray_mask != 0u) {
@@ -1340,10 +1378,11 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
               const float cmf_x = d_wl_pool[wl_idx].cmf_x;
               const float cmf_y = d_wl_pool[wl_idx].cmf_y;
               const float cmf_z = d_wl_pool[wl_idx].cmf_z;
-              EmitToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
+              EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
                               cmf_x, cmf_y, cmf_z, w_refr,
                               d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                              anchor_proj, tally_w_acc, tally_w2_acc);
+                              anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                            d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
               // task-358.3 (renamed from capture_component): per-bounce mid-
               // exit capture.
               if (capture_ray_mask != 0u) {
@@ -1382,10 +1421,11 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                                 d_color_bit_map, path_rec, rec_len, d_poly_fn,
                                                 gate_slot_r, poly_off, exit_world, crystal_config_id);
               }
-              EmitToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
+              EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
                               cmf_x, cmf_y, cmf_z, w_refr,
                               d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                              anchor_proj, tally_w_acc, tally_w2_acc);
+                              anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                            d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
               // task-358.3 (renamed from capture_component): final-layer capture
               // on the per-bounce refracted exit (gated by capture_ray_mask).
               if (capture_ray_mask != 0u) {
@@ -1790,8 +1830,10 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   // predicts trivially in production (d_lat_attempts always nullptr), and the
   // per-ray write below is likewise short-circuited.
   // 330.2 S6: unified LUT arrays (consumed only on the kLutInverseCdf branch).
-  lm_pcg::sample_lat_lon_roll(stream, gp, d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip, lon, lat, roll,
-                              d_lat_attempts != nullptr ? &attempts_local : nullptr);
+  if (gp.divergent == 0u) {
+    lm_pcg::sample_lat_lon_roll(stream, gp, d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip, lon, lat, roll,
+                                d_lat_attempts != nullptr ? &attempts_local : nullptr);
+  }
   if (d_lat_attempts != nullptr) {
     d_lat_attempts[tid + attempts_ci_start] = attempts_local;
   }
@@ -1803,6 +1845,11 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   lm_pcg::sample_sph_cap(stream, gp.sun_lon, gp.sun_lat, gp.sun_half_angle, d_world);
   float d_crystal[3];
   lm_pcg::apply_inverse_mat9(mat9, d_world, d_crystal);
+  if (gp.divergent != 0u) {
+    const auto u = divergent::UniformIncident(stream);
+    d_crystal[0] = u.x; d_crystal[1] = u.y; d_crystal[2] = u.z;
+    for (int i = 0; i < 9; ++i) { mat9[i] = i % 4 == 0 ? 1.0f : 0.0f; }
+  }
 
   // 2.5. K-shape per-ray pool pick (this task). Draws an independent PCG
   //      stream (seed-domain isolated via kGeomShapeStreamNonce so it can't
@@ -4633,7 +4680,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   // (ms_mode==0) writes every exit candidate to d_exit_; non-final layer
   // (ms_mode==1) routes each candidate through the per-emit PCG gate.
   const bool is_final_layer = (impl_->ms_layer_idx_ + 1u >= impl_->n_ms_layers_);
-  const uint8_t ms_mode = is_final_layer ? 0u : 1u;
+  const uint8_t ms_mode = (is_final_layer || impl_->scene_->light_source_.lamp_) ? 0u : 1u;
   const float ms_prob = is_final_layer ? 0.0f : ms_layer.prob_;
 
   // Continuation ping-pong slots: this layer READS the previous layer's
@@ -4823,7 +4870,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     impl_->UploadLatLut(ms_setting.crystal_.axis_);
 
     // ── Generate / transit this ci's root rays into root buf [0, ci_n) ──────
-    if (first_ms && !impl_->disable_device_gen_) {
+    if (first_ms && (!impl_->disable_device_gen_ || impl_->scene_->light_source_.lamp_)) {
       // Device root-gen (296.6): samples orientation + sun-cone dir + entry point
       // + per-ray wl on device for THIS ci's crystal geometry. gen_ray_count_ is
       // monotone so each (layer,ci,batch) consumes a disjoint PCG range.
@@ -4831,6 +4878,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
           BuildGenGpParams(ms_setting.crystal_.axis_, geom_tri_cnt, cin,
                            impl_->scene_->light_source_.param_, impl_->wl_pool_size_);
       gp.gen_seed     = impl_->gen_seed_;
+      gp.divergent = impl_->scene_->light_source_.lamp_ ? 1u : 0u;
       gp.alloc_correction = alloc.corrections[ci];
       // K-shape: tell the kernel how many pool shapes to draw from. The
       // shape-table pointer is passed separately below (constant per dispatch).
@@ -5075,6 +5123,11 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     // epilogue fails to compile instead of silently miscomputing warp/lane
     // (code-review round 1 Minor: the assumption previously lived only in a
     // comment inside the kernel).
+    divergent::DeviceParams divergent_params{};
+    if (impl_->scene_->light_source_.lamp_) {
+      divergent_params = MakeDeviceDivergentParams(*impl_->scene_->light_source_.lamp_, ms_setting.crystal_.axis_,
+                                                  BuildTransitGpParams(ms_setting.crystal_.axis_, geom_tri_cnt, cin));
+    }
     constexpr int kTraceBlockSize = 256;
     static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
     trace_single_ms_kernel<<<grid, kTraceBlockSize, 0, impl_->stream_>>>(
@@ -5104,7 +5157,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         // slot per renderer, and the renderer descriptors the exit tails loop over.
         impl_->d_xyz_buf_, impl_->d_landed_weight_,
         impl_->d_renderers_, static_cast<uint32_t>(impl_->planes_.size()),
-        impl_->final_ms_prob_,
+        impl_->scene_->light_source_.lamp_ ? 0.0f : impl_->final_ms_prob_,
         impl_->gate_seed_,
         gate_split.lo,
         gate_split.hi,
@@ -5137,7 +5190,8 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         // Online ray-allocation tally: this ci's (Σw, Σw²) slots, or nullptr on a
         // proportional layer (the kernel then skips the two atomics).
         alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci) * kAllocTallySlots : nullptr,
-        alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci + 1) * kAllocTallySlots : nullptr);
+        alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci + 1) * kAllocTallySlots : nullptr,
+        divergent_params, impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_);
     ck_reset(cudaGetLastError(), "kernel launch");
     // S2: ev_end_kernel_ recorded inside the loop captures real kernel time.
     // The original outside-loop placement (right next to ev_end_h2d_) collapsed

@@ -133,6 +133,7 @@ class MetalTraceBackend : public TraceBackend {
   // directly into a session-resident W*H*3 atomic_float buffer, and the
   // simulator reads it back once per batch via ReadbackXyzAccum instead
   // of materialising per-exit records.
+  bool SupportsDivergent() const override { return true; }
   bool SupportsDeviceXyzAccum() const override { return true; }
   void ReadbackXyzAccum(std::vector<XyzImageData>& xyz, std::vector<float>& landed_weight) override;
   void ReadbackFarXyzAccum(std::vector<std::vector<float>>& far_planes) override;

@@ -13,6 +13,7 @@ using namespace metal;
 // keeps its historical unqualified call sites via the `using namespace lm_pcg`
 // directive below.
 #include "../shared/pcg_shared.h"
+#include "../shared/divergent_shared.h"
 // task-metal-device-fused-consumer (S1): host/MSL/CUDA XYZ accumulation
 // primitive. AccumXyzToPixel is the only call site for atomic adds into
 // xyz_image and landed_weight; cross-batch host-side Neumaier sits in
@@ -618,6 +619,7 @@ struct KernelParams {
   // that every field before it keeps the offset it had; sized by the compile-
   // time cap because this is `constant`-space data, not a buffer.
   RendererPlaneDesc renderers[kMaxRenderersDeviceMsl];
+  lumice::divergent::DeviceParams divergent;
 };
 
 // Add one emitted ray's Y into the exposure-anchor plane.
@@ -842,6 +844,7 @@ kernel void trace_layer_kernel(
   float ox = root_p[tid * 3u + 0u];
   float oy = root_p[tid * 3u + 1u];
   float oz = root_p[tid * 3u + 2u];
+  const lumice::divergent::Vec3 incident = { dx, dy, dz };
   float w  = root_w[tid];
   uint to_face = root_tf[tid];
 
@@ -895,6 +898,10 @@ kernel void trace_layer_kernel(
   // `gen_seed_ XOR (ms_layer_idx, crystal_id)` (see `metal_trace_backend.mm`
   // `KernelParams` comment), so dispatches at different layers already draw
   // disjoint values without needing a per-branch nonce shift.
+  PcgStream placement_stream;
+  placement_stream.seed = prm.gate_seed ^ 0x76a65b49u;
+  placement_stream.global_idx = tid;
+  placement_stream.slot = 0u;
   PcgStream gate_stream;
   gate_stream.seed       = prm.gate_seed;
   gate_stream.global_idx = tid;
@@ -1247,17 +1254,30 @@ kernel void trace_layer_kernel(
             // overlap) is atomically added; landed_weight only bumps on
             // bump_landed (primary, not overlap — parity with Pass 2).
             // Exposure anchor — same call, same reason, as the mid-exit tail above.
-            AccumAnchorY(anchor_buf, anchor_proj_local, wx, wy, wz, cmf_y * cw);
-            // Then every renderer's plane — the SAME function the mid-exit tail
-            // calls, which is what keeps the two tails symmetric now (this_mask_f
-            // here is the final-layer mask, the mid-exit tail passes this_mask).
-            AccumRendererPlanes(prm, image, landed_acc, class_lane_buf, this_mask_f,
-                                wx, wy, wz, cmf_x, cmf_y, cmf_z, cw);
-            atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
-            exit_weight_acc += cw;
-            // Online ray-allocation tally: this ray reached the image.
-            tally_w_acc  += cw;
-            tally_w2_acc += cw * cw;
+            if (prm.divergent.enabled != 0u) {
+              const lumice::divergent::Event event = { incident, { cdx, cdy, cdz }, cw };
+              const auto samples = lumice::divergent::SampleEvent(prm.divergent, event, placement_stream,
+                  rec_sink, rec_sink + prm.divergent.proposal.lat_lut_n,
+                  rec_sink + 2u * prm.divergent.proposal.lat_lut_n);
+              for (int i = 0; i < samples.count; ++i) {
+                const auto p = samples.placements[i];
+                AccumAnchorY(anchor_buf, anchor_proj_local, -p.sky.x, -p.sky.y, -p.sky.z, cmf_y * p.weight);
+                AccumRendererPlanes(prm, image, landed_acc, class_lane_buf, this_mask_f,
+                                    -p.sky.x, -p.sky.y, -p.sky.z, cmf_x, cmf_y, cmf_z, p.weight);
+                atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
+                exit_weight_acc += p.weight;
+                tally_w_acc += p.weight;
+                tally_w2_acc += p.weight * p.weight;
+              }
+            } else {
+              AccumAnchorY(anchor_buf, anchor_proj_local, wx, wy, wz, cmf_y * cw);
+              AccumRendererPlanes(prm, image, landed_acc, class_lane_buf, this_mask_f,
+                                  wx, wy, wz, cmf_x, cmf_y, cmf_z, cw);
+              atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
+              exit_weight_acc += cw;
+              tally_w_acc += cw;
+              tally_w2_acc += cw * cw;
+            }
           }
           // filter_fail: implicit drop — no pixel write, no diagnostic counter bump.
         }
@@ -1278,7 +1298,7 @@ kernel void trace_layer_kernel(
   for (uint k = 0u; k < rec_len; k++) {
     rec_csum += float(path[k]);
   }
-  rec_sink[tid] = rec_csum;
+  if (prm.divergent.enabled == 0u) { rec_sink[tid] = rec_csum; }
 
   // Every valid lane reaches the epilogue, including zero-exit rays and the
   // active lanes of a partial SIMD-group: the hit loop only breaks, never
@@ -1441,8 +1461,12 @@ kernel void gen_root_kernel(
   thread int attempts_local = 1;
   // 330.2 S3: LUT arrays are nullptr until the buffers are bound (S3b) — safe because the
   // kLatPathLutInverseCdf branch is dormant until SelectLatPath is flipped (S5).
-  sample_lat_lon_roll(stream, gp, lat_lut_theta, lat_lut_cdf, lat_lut_flip, lon, lat, roll,
-                      attempts_ctrl.x != 0u ? &attempts_local : nullptr);
+  if (gp.divergent == 0u) {
+    sample_lat_lon_roll(stream, gp, lat_lut_theta, lat_lut_cdf, lat_lut_flip, lon, lat, roll,
+                        attempts_ctrl.x != 0u ? &attempts_local : nullptr);
+  } else {
+    lon = 0.0f; lat = LM_PI_2F; roll = 0.0f;
+  }
   if (attempts_ctrl.x != 0u) {
     lat_attempts[tid + attempts_ctrl.y] = attempts_local;
   }
@@ -1454,6 +1478,11 @@ kernel void gen_root_kernel(
   sample_sph_cap(stream, gp.sun_lon, gp.sun_lat, gp.sun_half_angle, d_world);
   float d_crystal[3];
   apply_inverse_mat9(mat9, d_world, d_crystal);
+  if (gp.divergent != 0u) {
+    const auto u = lumice::divergent::UniformIncident(stream);
+    d_crystal[0] = u.x; d_crystal[1] = u.y; d_crystal[2] = u.z;
+    for (int i = 0; i < 9; ++i) { mat9[i] = i % 4 == 0 ? 1.0f : 0.0f; }
+  }
 
   // 2.5. K-shape pool: pick this ray's shape via a SEED-DOMAIN-isolated PCG
   // draw (BuildGeomShapeStream / kGeomShapeStreamNonce). Independent seed
