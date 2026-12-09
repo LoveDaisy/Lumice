@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <type_traits>
 
 #include "gui/file_io.hpp"
 #include "gui/gui_state_reconcile.hpp"
+#include "presenter/shape_scalar_domain.hpp"
 #include "support/gui/presenter_harness.hpp"
 #include "support/gui/scene_builder.hpp"
 
@@ -235,6 +237,220 @@ TEST(EntryFilterDraft, DirtyEngineAndProjectSaveIgnoreUncompiledDraftRows) {
   stored.param.back().text = "3-5-";
   EXPECT_FALSE(ReconcileGuiEffects(s).need_resim);
   EXPECT_EQ(EngineJson(s), clean_json);
+}
+
+
+TEST(EntryEditorEditing, LiveCrystalAndPrivateScalarsHaveNoCopyBackBoundary) {
+  auto s = test::SceneBuilder().Build();
+  auto p = test::EntryPresenter(s);
+  const auto id = s.layers[0].entries[0].id;
+  ASSERT_TRUE(p.Select(id));
+  ASSERT_EQ(p.ActiveCrystal(), &s.crystals[s.Find(id)->crystal_id]);
+  p.ActiveCrystal()->name = "Edited";
+  ASSERT_TRUE(p.SetProportion(id, -5));
+  EXPECT_EQ(s.Find(id)->proportion, 0);
+  ASSERT_TRUE(p.SetProportion(id, 200));
+  EXPECT_EQ(s.Find(id)->proportion, 100);
+  EXPECT_FALSE(p.SetProportion(id, std::numeric_limits<float>::quiet_NaN()));
+  ASSERT_TRUE(p.SetEnabled(id, false));
+  EXPECT_FALSE(s.Find(id)->enabled);
+  EXPECT_EQ(s.crystals[s.Find(id)->crystal_id].name, "Edited");
+}
+
+TEST(EntryEditorEditing, ShapeDomainClampsUserProposalsAndResetKeepsMetadataAndAxis) {
+  auto s = test::SceneBuilder().Build();
+  auto p = test::EntryPresenter(s);
+  p.Select(s.layers[0].entries[0].id);
+  auto* c = p.ActiveCrystal();
+  c->name = "Keep";
+  c->axis_preset = AxisPreset::kCustom;
+  c->zenith.mean = 42;
+  c->type = CrystalType::kPyramid;
+  for (int slot = 0; slot < LUMICE_SHAPE_SCALAR_COUNT; ++slot) {
+    const auto& d = ShapeScalarDomainFor(slot);
+    ShapeDist proposal;
+    proposal.center = -1;
+    proposal.spread = 200;
+    proposal.type = ShapeDistType::kUniform;
+    p.SetShapeScalar(slot, proposal);
+    EXPECT_FLOAT_EQ(ShapeScalarAt(*c, slot).center, d.min_value);
+    EXPECT_FLOAT_EQ(ShapeScalarAt(*c, slot).spread, d.max_value);
+    proposal.center = 200;
+    proposal.type = ShapeDistType::kNoRandom;
+    p.SetShapeScalar(slot, proposal);
+    EXPECT_FLOAT_EQ(ShapeScalarAt(*c, slot).center, d.max_value);
+    EXPECT_FLOAT_EQ(ShapeScalarAt(*c, slot).spread, 0);
+  }
+  EXPECT_FALSE(p.SetShapeScalar(-1, {}));
+  p.ResetShape();
+  const CrystalConfig defaults;
+  for (int slot = 0; slot < LUMICE_SHAPE_SCALAR_COUNT; ++slot) {
+    EXPECT_EQ(ShapeScalarAt(*c, slot), ShapeScalarAt(defaults, slot));
+  }
+  EXPECT_EQ(c->name, "Keep");
+  EXPECT_EQ(c->axis_preset, AxisPreset::kCustom);
+  EXPECT_EQ(c->zenith.mean, 42);
+  EXPECT_EQ(c->type, CrystalType::kPyramid);
+}
+
+TEST(EntryEditorEditing, ShapeSyncJoinPropagatesOnlyApplicableMembersAndKeepsDormantValues) {
+  auto s = test::SceneBuilder().Build();
+  auto p = test::EntryPresenter(s);
+  p.Select(s.layers[0].entries[0].id);
+  auto& c = *p.ActiveCrystal();
+  c.height.center = 4;
+  c.height.sync_group = 1;  // hand-authored membership still participates in the physical group
+  c.upper_h.sync_group = 1;
+  c.upper_h.center = 0.3f;
+  JoinSyncGroup(c, LUMICE_SHAPE_SCALAR_FACE_0, 1);
+  EXPECT_EQ(c.face_distance[0].center, 4);
+  EXPECT_EQ(FindGroupLeaderSlot(c, 1, -1), LUMICE_SHAPE_SCALAR_HEIGHT);
+  auto proposal = c.face_distance[0];
+  proposal.center = 1.5f;
+  p.SetShapeScalar(LUMICE_SHAPE_SCALAR_FACE_0, proposal);
+  EXPECT_EQ(c.height.center, 1.5f);
+  EXPECT_EQ(c.upper_h.center, 0.3f);
+  EXPECT_FALSE(IsShapeScalarSyncable(c.type, LUMICE_SHAPE_SCALAR_HEIGHT));
+  EXPECT_EQ(NextUnusedSyncGroup(c), 2);
+}
+
+TEST(EntryEditorEditing, AxisChoiceRemembersPerCrystalAndCustomRenamesWithoutInventingDefinition) {
+  auto s = ThreeEntries();
+  auto p = test::EntryPresenter(s);
+  EntryEditorView view;
+  const auto first = s.layers[0].entries[0].id;
+  p.Select(first);
+  auto& c = *p.ActiveCrystal();
+  c.zenith.mean = 23;
+  const AxisTriple original{ c.zenith, c.azimuth, c.roll };
+  const AxisTriple plate{ { { AxisDistType::kGauss, 0, 1 }, kAzFullUniform, kRollFreeUniform } };
+  EXPECT_FALSE(p.ChooseAxisPreset(AxisPreset::kRandom, plate, view));
+  EXPECT_TRUE(view.axis_memory.empty());
+  ASSERT_TRUE(p.ChooseAxisPreset(AxisPreset::kPlate, plate, view));
+  EXPECT_EQ(c.zenith, plate[0]);
+  ASSERT_TRUE(p.ChooseAxisPreset(AxisPreset::kCustom, std::nullopt, view));
+  EXPECT_EQ(c.zenith, plate[0]);
+  c.zenith.mean = 67;
+  p.ChooseAxisPreset(AxisPreset::kRandom, original, view);
+  EXPECT_EQ(c.zenith, original[0]);
+  p.ChooseAxisPreset(AxisPreset::kCustom, std::nullopt, view);
+  EXPECT_EQ(c.zenith.mean, 67);
+  p.Select(s.layers[0].entries[1].id);
+  p.ChooseAxisPreset(AxisPreset::kPlate, plate, view);
+  EXPECT_EQ(p.ActiveCrystal()->zenith, plate[0]);
+  p.Select(first);
+  EXPECT_EQ(p.ActiveCrystal()->zenith.mean, 67);
+}
+
+TEST(EntryEditorEditing, AxisDistributionBoundsAreSharedByEveryEditingRoute) {
+  auto s = test::SceneBuilder().Build();
+  auto p = test::EntryPresenter(s);
+  p.Select(s.layers[0].entries[0].id);
+  for (int type = 0; type < static_cast<int>(AxisDistType::kCount); ++type) {
+    const auto t = static_cast<AxisDistType>(type);
+    p.SetAxis(0, { t, 500, 500 });
+    EXPECT_EQ(p.ActiveCrystal()->zenith.mean, 180);
+    EXPECT_EQ(p.ActiveCrystal()->zenith.std, AxisSpreadMax(t));
+    p.SetAxis(2, { t, 500, -1 });
+    EXPECT_EQ(p.ActiveCrystal()->roll.mean, 360);
+    EXPECT_EQ(p.ActiveCrystal()->roll.std, 0);
+  }
+  EXPECT_FALSE(p.SetAxis(3, {}));
+}
+
+TEST(EntryFilterRows, BlankAffordancesCarryOnlyIdentityAndRawDraftLivesInDocument) {
+  auto s = test::SceneBuilder().Build();
+  auto p = test::EntryPresenter(s);
+  p.Select(s.layers[0].entries[0].id);
+  EntryEditorView view;
+  auto rows = p.FilterRows(view);
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_FALSE(p.ActiveFilter());
+  const auto uid = rows[0].uid;
+  rows[0].text = "3-5-";
+  rows.push_back({ view.next_row_uid++, uid, "  " });
+  p.EditFilterRows(rows, view);
+  ASSERT_NE(p.ActiveFilter(), nullptr);
+  EXPECT_EQ(p.ActiveFilter()->param[0].text, "3-5-");
+  EXPECT_TRUE(p.ActiveFilter()->param[0].factors.empty());
+  EXPECT_EQ(p.FilterRows(view).size(), 2u);
+  // No text mirror: an outside writer replaces the same row while this view remains alive.
+  s.filters[*p.ActiveEntry()->filter_id].param[0] = CompileSummand("3-7", LUMICE_CRYSTAL_PRISM);
+  rows = p.FilterRows(view);
+  EXPECT_EQ(rows[0].uid, uid);
+  EXPECT_EQ(rows[0].text, "3-7");
+  rows[0].text = "";
+  p.EditFilterRows(rows, view);
+  EXPECT_FALSE(p.ActiveFilter());
+  EXPECT_EQ(p.FilterRows(view).size(), 2u);
+}
+
+TEST(EntryFilterRows, LinkedFilterCreationEditingAndRemovalKeepTheShareAtomic) {
+  auto s = ThreeEntries();
+  auto p = test::EntryPresenter(s);
+  const auto a = s.layers[0].entries[0].id, b = s.layers[0].entries[1].id;
+  ASSERT_TRUE(p.LinkEntry(b, a));
+  p.Select(a);
+  EntryEditorView view;
+  auto rows = p.FilterRows(view);
+  rows[0].text = "3-5 & len:2";
+  p.EditFilterRows(rows, view);
+  EXPECT_EQ(s.Find(a)->filter_id, s.Find(b)->filter_id);
+  ASSERT_NE(p.ActiveFilter(), nullptr);
+  EXPECT_EQ(p.ActiveFilter()->param[0].factors.size(), 2u);
+  rows[0].text = "garbage";
+  p.EditFilterRows(rows, view);
+  EXPECT_TRUE(p.ActiveFilter()->param[0].factors.empty());
+  p.RemoveFilter();
+  EXPECT_FALSE(s.Find(a)->filter_id);
+  EXPECT_FALSE(s.Find(b)->filter_id);
+}
+
+TEST(EntryEquivalentRows, ResidualIdentityAndVerbatimReplacementDoNotMergeDifferentPredicates) {
+  const std::string text = " entry:1 & 3-1-4-5 & len:4 ";
+  const auto row = DescribeEquivalentRow(text, LUMICE_CRYSTAL_PRISM);
+  ASSERT_EQ(row.path, "3-1-4-5");
+  EXPECT_TRUE(row.endpoints);
+  EXPECT_EQ(ReplaceEquivalentPath(text, row, "3-4-1-5"), " entry:1 & 3-4-1-5 & len:4 ");
+  EXPECT_EQ(row.residual, DescribeEquivalentRow("len:4 & 3-4-1-5 & entry:1", LUMICE_CRYSTAL_PRISM).residual);
+  EXPECT_NE(row.residual, DescribeEquivalentRow("len:5 & 3-4-1-5 & entry:1", LUMICE_CRYSTAL_PRISM).residual);
+  EXPECT_TRUE(DescribeEquivalentRow("3-1-", LUMICE_CRYSTAL_PRISM).path.empty());
+  EXPECT_TRUE(DescribeEquivalentRow("3-5;3-7", LUMICE_CRYSTAL_PRISM).path.empty());
+  EXPECT_TRUE(DescribeEquivalentRow("3-5 & 4-6", LUMICE_CRYSTAL_PRISM).path.empty());
+}
+
+
+TEST(EntryEquivalentRows, ExpansionFlagsAndPbdCoverageComeFromTheEngineOwner) {
+  LUMICE_CrystalParam crystal{};
+  FillCrystalParam(CrystalConfig{}, &crystal);
+  const auto expanded = ExpandEquivalentPaths(crystal, "3-1-4-5", LUMICE_RAYPATH_EXPAND_COMMUTING, 0);
+  ASSERT_TRUE(expanded.available);
+  EXPECT_FALSE(expanded.overflow);
+  EXPECT_NE(std::find(expanded.paths.begin(), expanded.paths.end(), "3-4-1-5"), expanded.paths.end());
+  EXPECT_EQ(expanded.paths.size(), expanded.covered_by_pbd.size());
+  const auto with_pbd =
+      ExpandEquivalentPaths(crystal, "3-1-4-5", LUMICE_RAYPATH_EXPAND_COMMUTING,
+                            LUMICE_RAYPATH_SYMMETRY_P | LUMICE_RAYPATH_SYMMETRY_B | LUMICE_RAYPATH_SYMMETRY_D);
+  ASSERT_TRUE(with_pbd.available);
+  EXPECT_EQ(with_pbd.paths, expanded.paths);
+  const auto parallel = ExpandEquivalentPaths(crystal, "3-1-4-5", LUMICE_RAYPATH_EXPAND_PARALLEL_SUB, 0);
+  ASSERT_TRUE(parallel.available);
+  EXPECT_NE(parallel.paths, expanded.paths);
+  const auto invalid = ExpandEquivalentPaths(crystal, "3-1-", LUMICE_RAYPATH_EXPAND_COMMUTING, 0);
+  EXPECT_FALSE(invalid.available);
+}
+
+TEST(EntryEquivalentRows, OverflowCapacityAndRowCapsRefuseTheWholeInsertion) {
+  EXPECT_EQ(EquivalentInsertionRefusal(1, { "3-5" }, false), nullptr);
+  EXPECT_NE(EquivalentInsertionRefusal(1, { "3-5" }, true), nullptr);
+  EXPECT_NE(EquivalentInsertionRefusal(kMaxSummandRows, { "3-5" }, false), nullptr);
+  EXPECT_EQ(EquivalentInsertionRefusal(kMaxSummandRows - 1, { "3-5" }, false), nullptr);
+  EXPECT_NE(EquivalentInsertionRefusal(1, { std::string(kFilterTextCapacity, '1') }, false), nullptr);
+  const SumOfProducts rows{ CompileSummand("entry:2 & 3-5;3-7", LUMICE_CRYSTAL_PRISM),
+                            CompileSummand("3-8-", LUMICE_CRYSTAL_PRISM) };
+  EXPECT_TRUE(HasEquivalentPath(rows, "3-5", LUMICE_CRYSTAL_PRISM));
+  EXPECT_TRUE(HasEquivalentPath(rows, "3-7", LUMICE_CRYSTAL_PRISM));
+  EXPECT_FALSE(HasEquivalentPath(rows, "3-8", LUMICE_CRYSTAL_PRISM));
 }
 
 TEST(EntrySceneCodec, ArbitraryWireIdsAndSparseRuntimeKeysRemapToCompactExportIds) {

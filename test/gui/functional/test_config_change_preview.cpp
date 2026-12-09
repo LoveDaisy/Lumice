@@ -28,7 +28,7 @@ namespace {
 using SimState = gui::GuiState::SimState;
 using RunIntent = gui::RunIntent;
 
-const char* const kDupFirstCard = "**/" ICON_FA_COPY "##dup_0_0";
+const char* const kDupFirstCard = "**/actions/duplicate/###command";
 
 struct ScopedProbeScene {
   ScopedProbeScene() {

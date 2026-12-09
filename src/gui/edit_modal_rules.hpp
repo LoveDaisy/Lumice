@@ -15,28 +15,9 @@
 
 #include "gui/gui_state.hpp"        // kSpectrumHardMax
 #include "include/lumice_editor.h"  // LUMICE_RaypathValidationState
+#include "presenter/entry_editor_presenter.hpp"
 
 namespace lumice::gui {
-
-// UI soft cap on OR rows: prevents unbounded row growth from the "+ Add" button before the real
-// ABI-layer limits kick in. The authoritative overflow gates live in file_io.cpp::BuildScene
-// (ExpandSopToClauses → clauses vec with LUMICE_MAX_CONFIG_CLAUSES cap) and
-// BuildExportJsonOrWarn; those remain the last-word validators. The ABI ceiling above this is far
-// higher (v4.9 raised LUMICE_MAX_CONFIG_CLAUSES to 4096), but this UI soft cap sits below it —
-// ImGui re-renders every row per frame without virtualization, so several-thousand rows would tank
-// the editor's frame rate. 256 covers real "few-hundred OR summands" use cases with comfortable
-// headroom while staying inside the practical UI budget.
-constexpr std::size_t kMaxSummandRows = 256;
-// Compile-time sentinel — the whole point of the v4.9 ABI widening is to let the GUI accept > 16
-// OR rows without the pre-v4.9 hard cap. If a future change accidentally lowers this back to the
-// historical 16, the intent is lost silently — the assert makes that regression a build-time
-// failure.
-static_assert(kMaxSummandRows > 16, "kMaxSummandRows must stay above the pre-v4.9 cap of 16");
-
-// The "+ Add OR row" button has run out of room.
-inline bool AtSummandRowCap(std::size_t row_count) {
-  return row_count >= kMaxSummandRows;
-}
 
 // Which validation verdicts stop a row from being committed. Blank rows validate as kValid and so
 // pass here — "empty ≡ no filter" is resolved by stripping them at commit time, not by this gate.

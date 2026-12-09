@@ -16,22 +16,6 @@ struct GuiState;
 struct EntryCard;
 struct FilterConfig;
 
-// The edit modal's filter-pool write primitives. Analyze v2 instead applies the
-// presenter's complete document-value edit, including all linked filter slots.
-//
-// PropagateFilterIdToLinked: after `entry`'s filter_id changed from `old_filter_id` to
-// `new_filter_id`, move every other entry that was linked with it — same crystal_id, same
-// old_filter_id — to the new id too, so the linked group (gui_state.hpp "Linked group
-// invariants") stays one share unit when a filter is added to or removed from a previously
-// filter-less group. A no-op when the id did not change (an in-place pool edit; siblings already
-// see it through the shared slot).
-void PropagateFilterIdToLinked(GuiState& state, int crystal_id, std::optional<int> old_filter_id,
-                               std::optional<int> new_filter_id);
-
-// WriteFilterToPool: bind `filter` to `entry` — overwrite the pool slot it already references, or
-// append a new slot, point the entry at it and propagate the new id to its linked siblings.
-void WriteFilterToPool(GuiState& state, EntryCard& entry, const FilterConfig& filter);
-
 struct GuiState;
 struct EditRequest;
 enum class EditTarget;
@@ -71,35 +55,26 @@ void NotifyLayerDeleted(GuiState& state, int deleted_layer_idx);
 
 // Returns the EditTarget corresponding to the currently active tab. Returns
 // EditTarget::kCrystal when no modal is open because ResetModalState() resets
-// g_active_tab to kCrystal on close. Intended solely for resolving the tab in
+// the active tab to kCrystal on close. Intended solely for resolving the tab in
 // kCard edit requests — do not use for other purposes.
 EditTarget GetActiveTabAsEditTarget();
 
 // Arm the "Link to..." eyedropper on (layer_idx, entry_idx): the next entry card the user clicks
 // becomes the model whose crystal / filter this entry adopts.
 //
-// Two entry points reach this — the entry card's rail button and the edit modal's own
-// "Link to..." — and they must not each carry their own copy of the sequence, because the part
-// that is easy to leave out is invisible when it is missing: if the modal is open, its edit
-// buffers hold changes that have not been applied to the pool yet, and arming pick mode without
-// committing them first silently discards whatever the user just typed. That commit is why this
-// lives in edit_modals (the buffers and the open-modal statics are its), not in panels.
-//
-// The editor is a regular window: closing it never manipulates ImGui's popup stack.
+// Shared by the card rail and editor. Ends only the presentation session; all edits already
+// reside in the document. It never manipulates ImGui's popup stack.
 void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx);
 
-// Flush the immediate editor's values, including non-blocking filter drafts.
-void CommitModalEditBuffers(GuiState& state);
-
-// Drop document-bound widget buffers on New/Open/Revert. Stable IDs are local to a
+// Drop document-bound presentation state on New/Open/Revert. Stable IDs are local to a
 // document; restoring another document does not preserve an editor session on its values.
 void CloseEditModalOnDocumentReset();
 
 // Reset all editor-internal static state for test isolation. Delegates the document-bound
-// buffers and binding to CloseEditModalOnDocumentReset, then resets tab, row ids and sizing.
+// view state and binding to CloseEditModalOnDocumentReset, then resets tab, row ids and sizing.
 void ResetModalState();
 
-// Clears the axis modal's per-crystal preset memory (g_axis_preset_memory in edit_modals.cpp —
+// Clears the axis modal's per-crystal preset memory (the editor view state —
 // one triple per label, keyed by pool crystal id). Called by ResetModalState() (test teardown)
 // and unconditionally by ResetFrontendState() (production): the memory is keyed by pool crystal
 // id, and every reset reason replaces or restores the pool, so a stale entry would attach to
@@ -129,35 +104,6 @@ void SeedSpectrumEditor(GuiState& state);
 enum class SpectrumCommitMode { kTransactionalOk, kOnDeactivation };
 bool RenderSpectrumEditorBody(GuiState& state, SpectrumCommitMode mode = SpectrumCommitMode::kTransactionalOk);
 
-// Screen y of the top edge of the Expanded layout's section header titled `title` ("Crystal",
-// "Axis" or "Filter") as last drawn; -1 for an unknown title or one not drawn yet.
-// Intended for GUI test assertions; production code should not call this.
-float TestGetModalSectionHeaderY(const char* title);
-
-// Overrides the monitor-derived max_h RenderEditModals would otherwise compute from
-// GetCurrentMonitorWorkArea, so a small work area (AC 1b's 1366x768 regression) can be exercised
-// deterministically without a physical small display or second monitor. A negative value (the
-// default, and what ResetModalState() restores) means "use the real monitor". Takes effect from
-// the next frame RenderEditModals runs.
-// Intended for GUI test assertions; production code should not call this.
-void TestSetEditModalMaxHeightOverride(float max_h);
-
-// The height RenderCrystalPreviewPane reserves under the preview's tool row for the summary line
-// (two wrapped lines' worth, whether the current text needs one line or two) -- the single value
-// both the Compact and Expanded layout formulas must agree on (see PreviewSummaryReservedHeight's
-// comment in edit_modals.cpp). Exposed so a test can compare it against the real, font-metric size
-// of a worst-case summary string rather than eyeballing a screenshot.
-// Intended for GUI test assertions; production code should not call this.
-float TestPreviewSummaryReservedHeight();
-
-// The actual wrapped height the summary line needed the last time RenderCrystalPreviewPane drew
-// it, measured from the real cursor advance at the real wrap width in effect there -- not
-// reconstructed from external layout constants. -1 if it has not drawn yet this process. Compare
-// against TestPreviewSummaryReservedHeight() to catch a worst-case summary string overflowing the
-// budget (silently clipped by the preview pane's NoScrollbar child, not scrolled or pushed).
-// Intended for GUI test assertions; production code should not call this.
-float TestGetSummaryMeasuredWrappedHeight();
-
 // Returns true when D acts on the committed crystal of the currently open modal entry: its axis
 // meets the D conditions (az uniform 360°, roll mean a multiple of 30°) AND its shape has the
 // mirror that roll selects (SymmetryAvailabilityFor(...).d).
@@ -165,23 +111,9 @@ float TestGetSummaryMeasuredWrappedHeight();
 // Intended for GUI test assertions; production code should not call this.
 bool IsCurrentModalDApplicable();
 
-// A copy of the open modal's edit buffers — what its Crystal / Axis / Filter tabs are showing —
-// so a test can compare what the user sees against the pool without reading widgets. Default
-// values when no modal is open. Intended for GUI test assertions; production code should not call
-// this: the buffers are the modal's own, and the pool is the document.
-struct EditModalBuffers {
-  CrystalConfig crystal;
-  AxisDist axis[3];                              // zenith, azimuth, roll
-  AxisPreset axis_preset = AxisPreset::kRandom;  // the label buffer (the sticky label being edited);
-                                                 // defaulted so the modal-closed early return reads a
-                                                 // well-defined value like every other member
-  FilterConfig filter_top;                       // name / action / sym_*; `param` is always empty here
-  std::vector<std::string> filter_rows;          // one string per OR row, blank rows included
-  float entry_proportion = 100.0f;               // the entry bar's Weight (entry-private scalar,
-                                                 // never part of a pool slot)
-  bool entry_enabled = true;                     // the entry bar's participation toggle
-};
-EditModalBuffers GetEditModalBuffers();
+// Read-only observation for GUI gesture tests: document-authored text plus blank-row affordances.
+// No retained text copy or write seam. Returns an empty list when the editor is closed.
+std::vector<std::string> GetFilterEditorTexts();
 
 // One row of the wedge-angle preset dropdown. It declares only the Miller indices (h, l; k is
 // always 0 — that is what the {h,0,-h,l} notation means, not an omission); `label` and `value` are
@@ -244,14 +176,9 @@ bool IsBuiltInWedgeMillerIndex(int h, int k, int l);
 // zenith distribution, then the crystal type and its height scalars (HeightScalarFieldsForCrystal).
 // Pure — no ImGui, no modal state — so the spelling is testable without a window.
 //
-// `axis` is {zenith, azimuth, roll} and is authoritative: the modal edits axes in a buffer of its
-// own (g_axis_buf), and the axis fields inside its crystal buffer are a separate copy, so
-// `crystal`'s zenith/azimuth/roll are deliberately not read. `label` is the axis label the line
-// leads with — the stored sticky label, NOT a classification of `axis`: retuning the parameters
-// must not rename the line. Every piece is spelled by the formatter
-// the Summary window uses for the same fact (AxisPresetLabel, FormatAxisDistCell, CrystalTypeName,
-// kShapeScalarLabels, FormatShapeDistCell), so the live line and that page cannot spell one
-// distribution two ways.
+// `axis` is the explicit {zenith, azimuth, roll} triple for the summary; `label` is the
+// stored sticky label, not a classification that would rename the line during parameter edits.
+// Uses the Summary window's shared distribution formatters.
 std::string FormatCrystalPreviewSummary(const CrystalConfig& crystal, const AxisDist axis[3], AxisPreset label);
 
 // The summary line WITHOUT its leading label prefix — " · zenith G 90(1) · Prism · Height 1.000".

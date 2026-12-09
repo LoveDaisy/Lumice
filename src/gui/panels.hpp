@@ -4,11 +4,12 @@
 // Full include (not forward declaration) because RenderAxisDist takes AxisDist by reference,
 // requiring the complete type definition. This propagates gui_state.hpp to all includers.
 #include "gui/gui_state.hpp"
+#include "util/slider_scale.hpp"
 
 namespace lumice::gui {
 
 // Slider scale modes for SliderWithInput
-enum class SliderScale { kLinear, kSqrt, kLog, kLogLinear };
+
 
 // ---- Trailing-label column ----
 
@@ -149,13 +150,9 @@ void SetNextComboPopupTopMost();
 
 // Render axis distribution controls (combo + mean + std sliders).
 // Returns true if any value changed. Does NOT call MarkDirty() — caller is responsible.
-// `reload_active_inputs`: true on a frame `axis` was replaced from outside the widgets (the edit
-// modal's pull from the pool) — see gui/input_text_reload.hpp for what that costs if omitted.
-bool RenderAxisDist(const char* label, AxisDist& axis, float mean_min, float mean_max, bool reload_active_inputs);
+// Shared domain fields reload active toolkit input on external document changes.
+bool RenderAxisDist(const char* label, AxisDist& axis, float mean_min, float mean_max);
 
-// The reload-if-active helpers `reload_active_inputs` above refers to are declared in
-// gui/input_text_reload.hpp, not here: this header is included by targets that never see ImGui
-// (unit_correctness_test reaches it through shape_scalar_domain.hpp), and ImGuiID is an ImGui type.
 
 // ---- Shape distribution controls (crystal geometry randomization) ----
 
@@ -192,28 +189,20 @@ void ShapeTableParamLabel(const char* label);
 // and advances exactly kShapeTableColumnCount columns — every row helper in this table (this one and
 // the file-local wedge row) must honor that column count or ImGui silently misaligns the grid.
 //
-// Takes the whole `cr` plus the LUMICE_SHAPE_SCALAR_* `slot` this row edits, rather than the single
-// ShapeDist& it used to: the Sync column's popup enumerates the OTHER scalars of the same crystal
-// (group membership lists, leader lookup, next free group number), so the row needs to see its
-// siblings. Resolution goes through gui_state.hpp's ShapeScalarAt — the one mapping authority —
-// so no second slot→field table exists to drift.
-// Callers MUST pass a named LUMICE_SHAPE_SCALAR_* constant, never a bare integer: the slot order is
-// NOT CrystalConfig's field order (UPPER_H is slot 1, PRISM_H slot 2 — see the SLOT-ORDER TRAP note
-// in gui_state.hpp), so a positional guess lands one pyramid height's grouping on the other.
+// Reads a live crystal through the presenter, edits a frame-local proposal and publishes only
+// the accepted scalar change through its domain operation. No retained document copy.
 // The center slider's range, format and scale are NOT passed in: they are a property of the slot,
 // read from gui/shape_scalar_domain.hpp. They used to be four arguments spelled out at every call
 // site, which made "what does Prism H allow" a fact about the caller rather than about the field.
 // Returns true if any value changed. Does NOT call MarkDirty() — caller is responsible.
-// `reload_active_inputs`: true on a frame the slot's ShapeDist was replaced from outside the widgets
-// (the edit modal's pull from the pool) — see gui/input_text_reload.hpp.
 // `ring`: the column-major Tab ring the row's Value box (always) and Spread box (while enabled)
 // belong to — see gui/table_focus_ring.hpp. The row only registers its boxes and places the focus
 // where the ring says; it never works out "which box is next" itself. Declared here as an
 // incomplete type on purpose: this header stays ImGui-free (see the note above RenderAxisDist),
 // and the ring's own header is not.
 class TableFocusRing;
-bool RenderShapeDistTableRow(const char* label, CrystalConfig& cr, int slot, bool reload_active_inputs,
-                             TableFocusRing& ring);
+class EntryEditorPresenter;
+bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter, int slot, TableFocusRing& ring);
 
 // Render filter summary text consumed by entry-card rows. Exposed so unit /
 // GUI tests can assert the rendered string directly. Format spec lives next
@@ -221,30 +210,6 @@ bool RenderShapeDistTableRow(const char* label, CrystalConfig& cr, int slot, boo
 std::string FilterSummary(const std::optional<FilterConfig>& f);
 
 // ---- Panel rendering ----
-
-// What a card asked its layer to do this frame. Structural changes are never applied inside the
-// card: RenderLayer applies them after its loop over the cards, so no card is drawn under an index
-// that has already shifted.
-struct EntryCardAction {
-  bool delete_requested = false;
-  bool duplicate_requested = false;
-  // A same-layer drop landed on this card: move the entry at move_from to move_to (final index,
-  // MoveEntryWithinLayer semantics). -1 when nothing was dropped.
-  int move_from = -1;
-  int move_to = -1;
-};
-
-// Drag-and-drop payload type of an entry card's drag handle; the payload is a CardDragPayload.
-inline constexpr const char* kCardDragPayloadType = "LUMICE_ENTRY_CARD";
-struct CardDragPayload {
-  int layer_idx;
-  int entry_idx;
-};
-
-// Final index for a card dragged from `from_idx` and dropped into the gap `insert_before` (0..n:
-// the gap above the card of that index, n = below the last card). Returns from_idx when the drop
-// would leave the order unchanged (either gap adjacent to the dragged card).
-int DropGapToMoveTarget(int from_idx, int insert_before);
 
 // ---- Card ↔ modal shared control copy ----
 //
@@ -266,9 +231,6 @@ inline const char* ParticipationToggleTooltip(bool enabled) {
                    "Excluded from the next run. Its Weight is kept and takes effect again when you "
                    "turn it back on.";
 }
-
-// Render a single entry card within a layer.
-EntryCardAction RenderEntryCard(GuiState& state, int layer_idx, int entry_idx);
 
 // Render a full layer (collapsing header + entry cards + controls).
 void RenderLayer(GuiState& state, int layer_idx);

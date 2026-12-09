@@ -1573,14 +1573,9 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
       IM_CHECK(g_capture.capture_done);
       IM_CHECK(!g_capture.pixels.empty());
       const auto shaded = g_capture.pixels;
-      ImGuiID modal_style_id = 0;
-      for (auto* child : ctx->GetWindowByRef("Edit Entry")->DC.ChildWindows) {
-        if (std::strstr(child->Name, "/##modal_top_pane_") != nullptr) {
-          modal_style_id = child->GetID("##ModalCrystalStyle");
-        }
-      }
-      IM_CHECK(modal_style_id != 0);
-      pick(modal_style_id, "Wireframe");
+      auto* edit_window = ctx->GetWindowByRef("Edit Entry");
+      IM_CHECK(edit_window != nullptr);
+      pick(edit_window->GetID("##ModalCrystalStyle"), "Wireframe");
       IM_CHECK_EQ(gui::g_crystal_style, 0);
       IM_CHECK(!gui::g_state.dirty);
       g_capture.Reset();
@@ -3444,7 +3439,7 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
       gui::EditRequest req{ gui::EditTarget::kAxis, /*layer_idx=*/0, /*entry_idx=*/0 };
       gui::OpenEditModal(req, gui::g_state);
       ctx->Yield(4);
-      ctx->ItemClick("**/Column##axis_label_chip");
+      ctx->ItemClick("**/axis_labels/Column/###command");
       ctx->Yield(2);
       ctx->ItemClick("**/Close##edit_modal");
       ctx->Yield(3);
@@ -3489,9 +3484,9 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
       // If any write-through survived, this is the edit it would carry into the library. The chip
       // press also loads the preset's definition; the std edit below overwrites it, so the value
       // the library must not receive stays unambiguous.
-      ctx->ItemClick("**/Column##axis_label_chip");
+      ctx->ItemClick("**/axis_labels/Column/###command");
       ctx->Yield(2);
-      ctx->ItemInputValue("**/Zenith/##Std_input", 0.3f);
+      ctx->ItemInputValue("**/spread/##Std###scalar_input", 0.3f);
       ctx->Yield(2);
 
       // Every preset that once had a button, not just the one an older case happened to click.

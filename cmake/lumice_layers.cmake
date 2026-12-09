@@ -26,6 +26,9 @@ set(LUMICE_LAYER_ORDER
 )
 
 set(LUMICE_LAYER_foundation_FILES
+  util/slider_scale.hpp
+  util/slider_mapping.hpp
+  util/slider_format_rules.hpp
   core/axis_pose_density.cpp
   core/axis_pose_density.hpp
   core/quadrature.cpp
@@ -311,6 +314,8 @@ set(LUMICE_LAYER_presenter_FILES
   presenter/filter_text.hpp
   presenter/scene_document.hpp
   presenter/scene_document.cpp
+  presenter/shape_scalar_domain.hpp
+  presenter/axis_presets.hpp
   presenter/entry_editor_presenter.hpp
   presenter/entry_editor_presenter.cpp
   presenter/analyze_viewmodel.cpp

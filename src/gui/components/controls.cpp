@@ -1,13 +1,16 @@
 #include "gui/components/controls.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 #include "IconsFontAwesome6.h"
 #include "gui/analyze_region_wheel.hpp"
 #include "gui/destructive_style.hpp"
 #include "gui/field_editor_registry.hpp"
+#include "gui/input_text_reload.hpp"
 #include "gui/panels.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/theme.hpp"
@@ -290,8 +293,31 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   ImGui::BeginDisabled(!spec.enabled);
   ImGui::BeginGroup();
   float shown = std::isfinite(value) ? std::clamp(value, spec.min, spec.max) : spec.min;
-  const bool edited = SliderWithInput((std::string(spec.label) + "###scalar").c_str(), &shown, spec.min, spec.max,
-                                      spec.format, spec.scale, spec.layout.label);
+  const std::string label = std::string(spec.label) + "###scalar";
+  auto* storage = ImGui::GetStateStorage();
+  const auto value_id = ImGui::GetID("last_value");
+  const auto seen_id = ImGui::GetID("seen_value");
+  if (storage->GetBool(seen_id) && storage->GetFloat(value_id) != value) {
+    if (spec.input_only) {
+      ReloadInputTextIfActive(ImGui::GetID("###scalar_input"));
+    } else {
+      ReloadSliderInputIfActive(label.c_str());
+    }
+  }
+  bool edited = false;
+  if (spec.input_only) {
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (spec.focus_input_now) {
+      ImGui::SetKeyboardFocusHere();
+    }
+    edited = ImGui::InputFloat("###scalar_input", &shown, 0, 0, spec.format);
+    shown = std::clamp(shown, spec.min, spec.max);
+  } else {
+    edited = SliderWithInput(label.c_str(), &shown, spec.min, spec.max, spec.format, spec.scale, spec.layout.label,
+                             nullptr, nullptr, 0, spec.focus_input_now);
+  }
+  storage->SetBool(seen_id, true);
+  storage->SetFloat(value_id, edited ? shown : value);
   ImGui::EndGroup();
   ImGui::EndDisabled();
   const char* note = spec.enabled ? spec.inactive_note : spec.disabled_reason;
@@ -410,19 +436,25 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
   ImGui::PushID(id);
   const bool invalid = spec.error && *spec.error;
   if (invalid) {
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, DestructiveFillColor(0.5f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, spec.warning ? WarningFillColor(0.5f) : DestructiveFillColor(0.5f));
   }
   const float reserve = spec.trailing_action ? UiPx(spec.action_width) + ImGui::GetStyle().ItemSpacing.x : 0;
   ImGui::SetNextItemWidth(
       std::max(1.0f, (spec.width > 0 ? UiPx(spec.width) : ImGui::GetContentRegionAvail().x) - reserve));
   TextEdit edit;
-  const ImGuiID input_id = ImGui::GetID("###text");
+  const ImGuiID input_id = ImGui::GetID(spec.input_id);
   const bool was_active = ImGui::GetActiveID() == input_id;
+  if (was_active) {
+    if (const auto* input = ImGui::GetInputTextState(input_id);
+        input && !input->WantReloadUserBuf && input->TextA.Data && std::strcmp(input->TextA.Data, buffer) != 0) {
+      ReloadInputTextIfActive(input_id);
+    }
+  }
   const bool escaped = was_active && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   const bool tabbed = was_active && ImGui::IsKeyPressed(ImGuiKey_Tab, false);
-  edit.submitted =
-      ImGui::InputTextWithHint("###text", spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue) &&
-      !invalid;
+  edit.entered =
+      ImGui::InputTextWithHint(spec.input_id, spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
+  edit.submitted = edit.entered && !invalid;
   edit.edited = ImGui::IsItemEdited();
   edit.cancelled = escaped;
   edit.tabbed = tabbed;
@@ -435,7 +467,7 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
     spec.trailing_action();
   }
   if (invalid) {
-    ImGui::PushStyleColor(ImGuiCol_Text, DestructiveTextColor());
+    ImGui::PushStyleColor(ImGuiCol_Text, spec.warning ? WarningTextColor() : DestructiveTextColor());
     ImGui::TextWrapped("%s", spec.error);
     ImGui::PopStyleColor();
   }
@@ -621,6 +653,8 @@ void DrawToolbarSeparator(float window_width) {
 
 std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, CommandLayout layout) {
   ImGui::PushID(id);
+  // Keep every wrapped row anchored at the group's actual placement, not the window's left edge.
+  ImGui::BeginGroup();
   std::optional<std::string> edit;
   float row_width = 0;
   int column = 0;
@@ -680,6 +714,7 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     }
     ImGui::PopID();
   }
+  ImGui::EndGroup();
   ImGui::PopID();
   return edit;
 }
@@ -707,6 +742,7 @@ std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Comman
   std::optional<int> edit;
   ImGui::PushID(id);
   ImGui::SetNextItemWidth(width);
+  SetNextComboPopupTopMost();
   if (ImGui::BeginCombo("###selector", preview)) {
     for (int i = 0; i < static_cast<int>(choices.size); ++i) {
       const auto& choice = choices.data[i];

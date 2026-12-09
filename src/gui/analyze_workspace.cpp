@@ -14,6 +14,7 @@
 #include "gui/components/controls.hpp"
 #include "gui/components/picture_input.hpp"
 #include "gui/components/workspace_shell.hpp"
+#include "gui/crystal_card.hpp"
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/gui_logger.hpp"
 #include "gui/panels.hpp"
@@ -39,6 +40,7 @@ constexpr double kConeCenterSameDirDot = 1.0 - 1e-6;
 AnalyzeRuntime g_inspector;
 float g_inspector_scale = 0;
 components::PressCapture g_picture_press;
+components::CardListState g_crystal_cards;
 std::uint64_t g_analysis_generation = 0;
 std::string g_path_key;
 int g_path_symmetry = 0;
@@ -349,27 +351,44 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
 }
 
 void DrawCrystalList(GuiState& state) {
+  g_thumbnail_cache.ProcessUpdateQueue(state, kMaxThumbnailUpdatesPerFrame);
   const auto pick_source_at_entry = state.pick_link_source;
-  const components::Column columns[]{ { "crystal", "Scene crystals" } };
-  components::DrawRecords("scene_crystals", { columns, 1 }, {}, [&](components::RowCells& rows) {
-    for (int l = 0; l < static_cast<int>(state.layers.size()); ++l) {
-      for (int e = 0; e < static_cast<int>(state.layers[l].entries.size()); ++e) {
-        const auto& entry = state.layers[l].entries[e];
-        const auto& crystal = state.crystals[entry.crystal_id];
-        const std::string key = std::to_string(l) + ":" + std::to_string(e);
-        const std::string label = "L" + std::to_string(l + 1) + " / " + std::to_string(e + 1) + ": " + crystal.name;
-        rows.Row(key.c_str(), [&](components::RowCells& row) {
-          if (row.Select("crystal", label.c_str(), false)) {
-            if (state.pick_link_source) {
-              CompletePickLinkAtRow(state, l, e);
-            } else {
-              RequestEntryCardEdit(l, e);
-            }
-          }
-        });
-      }
+  state.EnsureEntityIds();
+  std::vector<CrystalCard> models;
+  for (const auto& layer : state.layers) {
+    for (const auto& entry : layer.entries) {
+      models.push_back(DescribeCrystalCard(state, entry));
     }
-  });
+  }
+  std::vector<components::Card> cards;
+  for (const auto& model : models) {
+    cards.push_back(model.Record());
+  }
+  components::CardListSpec spec;
+  spec.mode = components::CardMode::kCompact;
+  spec.select_on_press = state.pick_link_source.has_value();
+  if (state.pick_link_source) {
+    for (auto& card : cards) {
+      const auto position = state.Locate(EntryId{ card.id });
+      card.selectable =
+          PickLinkRowStateFor(state, position.layer_idx, position.entry_idx) == PickLinkRowState::kValidTarget;
+    }
+  }
+  spec.thumbnail_width = 52;
+  spec.height = 76;
+  spec.selected = state.active_entry ? std::optional<uint64_t>{ state.active_entry->value } : std::nullopt;
+  spec.thumbnail = [&](const components::Card& card, components::CanvasRect rect) {
+    DrawCrystalCardThumbnail(state, card, rect);
+  };
+  const auto edit = components::DrawCardList("scene_crystals", { cards.data(), cards.size() }, spec, g_crystal_cards);
+  if (edit.selected) {
+    const auto p = state.Locate(EntryId{ *edit.selected });
+    if (state.pick_link_source) {
+      CompletePickLinkAtRow(state, p.layer_idx, p.entry_idx);
+    } else {
+      RequestEntryCardEdit(p.layer_idx, p.entry_idx);
+    }
+  }
   ProcessEditRequest(state);
   ReopenEditorOnPickCompletion(state, pick_source_at_entry);
 }
@@ -785,6 +804,7 @@ bool AnalysisPathPreviewActive() {
   return g_path_active;
 }
 void ResetAnalyzeWorkspace(bool revert) {
+  g_crystal_cards = {};
   g_path_key.clear();
   g_path_symmetry = 0;
   g_path_active = g_inspector_focus = g_captured_inspector_requested = false;

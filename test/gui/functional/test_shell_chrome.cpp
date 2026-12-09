@@ -1260,8 +1260,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
 
       // The default document's one entry, as a row (** = any host window).
-      const ImGuiTestItemInfo row =
-          ctx->ItemInfo("//##AnalyzeLeftPanel/scene_crystals/0:0/crystal/###select", ImGuiTestOpFlags_NoError);
+      const ImGuiTestItemInfo row = ctx->ItemInfo(SceneCardRef(0, 0).c_str(), ImGuiTestOpFlags_NoError);
       IM_CHECK_NE(row.ID, 0u);
       // The Sun controls are the Render right panel's own widgets, now hosted in this column —
       // SliderWithInput names its slider "##<label>_slider". The slider stays interactive at the
@@ -1273,7 +1272,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       IM_CHECK_GT(altitude.RectFull.GetWidth(), 40.0f);
 
       // A row click opens the entry editor — the modal the cards open, not a second editor.
-      ctx->ItemClick("//##AnalyzeLeftPanel/scene_crystals/0:0/crystal/###select");
+      ctx->ItemClick(SceneCardRef(0, 0).c_str());
       ctx->Yield(4);
       IM_CHECK_EQ(gui::IsEditModalOpen(), true);
       ctx->WindowClose("Edit Entry");
@@ -1287,8 +1286,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kWorkspaceToAnalyzeBtn);
       ctx->Yield(3);
       IM_CHECK_EQ(static_cast<int>(gui::g_state.layers.size()), 2);
-      const ImGuiTestItemInfo seeded =
-          ctx->ItemInfo("//##AnalyzeLeftPanel/scene_crystals/1:0/crystal/###select", ImGuiTestOpFlags_NoError);
+      const ImGuiTestItemInfo seeded = ctx->ItemInfo(SceneCardRef(1, 0).c_str(), ImGuiTestOpFlags_NoError);
       IM_CHECK_NE(seeded.ID, 0u);
     };
   }
@@ -1361,12 +1359,12 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(static_cast<int>(gui::g_state.layers.size()), 2);
 
       // Open the editor from the list, change a visible field, arm the pick from the modal.
-      ctx->ItemClick("//##AnalyzeLeftPanel/scene_crystals/0:0/crystal/###select");
+      ctx->ItemClick(SceneCardRef(0, 0).c_str());
       ctx->Yield(4);
       IM_CHECK_EQ(gui::IsEditModalOpen(), true);
       const int source_crystal_before = gui::g_state.layers[0].entries[0].crystal_id;
       const float orig_h = gui::g_state.crystals[source_crystal_before].height.center;
-      ctx->ItemInputValue("**/##Height##modal_cr_input", orig_h + 2.0f);
+      ctx->ItemInputValue("**/Height##modal_cr/##Height##modal_cr###scalar_input", orig_h + 2.0f);
       ctx->Yield(2);
       ctx->ItemClick("**/Link to...##share");
       ctx->Yield(4);
@@ -1379,7 +1377,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       // editor on the source entry, with the armed edit committed on the way out — onto the
       // crystal the source referenced before the rebind.
       const int model_crystal = gui::g_state.layers[1].entries[0].crystal_id;
-      ctx->ItemClick("//##AnalyzeLeftPanel/scene_crystals/1:0/crystal/###select");
+      ctx->ItemClick(SceneCardRef(1, 0).c_str());
       ctx->Yield(4);
       IM_CHECK(!gui::g_state.pick_link_source.has_value());
       IM_CHECK_EQ(gui::g_state.layers[0].entries[0].crystal_id, model_crystal);
@@ -1390,7 +1388,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
 
       // Esc cancels a pick armed in this workspace, as it does beside the cards.
-      ctx->ItemClick("//##AnalyzeLeftPanel/scene_crystals/0:0/crystal/###select");
+      ctx->ItemClick(SceneCardRef(0, 0).c_str());
       ctx->Yield(4);
       ctx->ItemClick("**/Link to...##share");
       ctx->Yield(4);
@@ -1416,7 +1414,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/+ Layer");
       ctx->ItemClick(kWorkspaceToAnalyzeBtn);
       ctx->Yield(3);
-      ctx->ItemClick("//##AnalyzeLeftPanel/scene_crystals/0:0/crystal/###select");
+      ctx->ItemClick(SceneCardRef(0, 0).c_str());
       ctx->Yield(4);
       IM_CHECK_EQ(gui::IsEditModalOpen(), true);
 
@@ -1425,8 +1423,7 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::IsEditModalOpen(), false);
       IM_CHECK_EQ(static_cast<int>(gui::g_state.layers.size()), 1);
       IM_CHECK_EQ(gui::g_state.workspace.mode, gui::GuiState::WorkspaceMode::kAnalyze);
-      const ImGuiTestItemInfo fresh =
-          ctx->ItemInfo("//##AnalyzeLeftPanel/scene_crystals/0:0/crystal/###select", ImGuiTestOpFlags_NoError);
+      const ImGuiTestItemInfo fresh = ctx->ItemInfo(SceneCardRef(0, 0).c_str(), ImGuiTestOpFlags_NoError);
       IM_CHECK_NE(fresh.ID, 0u);
     };
   }

@@ -462,7 +462,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
     gui::EditRequest req{ gui::EditTarget::kCrystal, /*layer_idx=*/0, /*entry_idx=*/0 };
     gui::OpenEditModal(req, gui::g_state);
     ctx->Yield(4);
-    ctx->ItemInputValue("**/##Height##modal_cr_input", committed_h + 1.0f);
+    ctx->ItemInputValue("**/Height##modal_cr/##Height##modal_cr###scalar_input", committed_h + 1.0f);
     ctx->Yield(2);
     ctx->ItemClick("**/Close##edit_modal");  // Immediate mode: one exit button
     ctx->Yield(4);

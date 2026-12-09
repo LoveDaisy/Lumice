@@ -1,6 +1,7 @@
 #include "gui/components/window_shell.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "gui/components/controls.hpp"
@@ -14,7 +15,7 @@ bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpe
   if (open && !*open) {
     return false;
   }
-  const std::string name = std::string(title) + "###" + id;
+  const std::string name = std::string(title) == id ? std::string(title) : std::string(title) + "###" + id;
   const bool scale_changed = state.previous_scale != CurrentUiScale();
   if (scale_changed) {
     ResetHeightFollow(state.height);
@@ -23,7 +24,8 @@ bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpe
   PrepareFloatingWindow(ImVec2(UiPx(spec.default_size.x), UiPx(spec.default_size.y)), state.previous_scale);
   const auto* viewport = ImGui::GetMainViewport();
   const float max_w = std::max(1.0f, viewport->WorkSize.x);
-  const float max_h = std::max(1.0f, ClampedSecondaryWindowMaxHeight(viewport->WorkSize.y));
+  const float max_h = std::max(
+      1.0f, spec.max_height > 0 ? UiPx(spec.max_height) : ClampedSecondaryWindowMaxHeight(viewport->WorkSize.y));
   const float min_w = std::min(UiPx(spec.min_size.x), max_w);
   const float min_h = std::min(std::max(UiPx(spec.min_size.y), state.flex.fixed_height + state.flex.minimum), max_h);
   const float width = std::clamp(UiPx(spec.default_size.x), min_w, max_w);
@@ -39,6 +41,7 @@ bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpe
       ImGui::SetNextWindowSize(ImVec2(spec.fixed_width ? width : retained_width, requested), ImGuiCond_Always);
     }
   }
+  state.flex.maximum_height = max_h;
   state.flex.fill_available = !spec.height_follows_content || !state.height.follows_content;
   const bool visible = ImGui::Begin(name.c_str(), open, spec.flags | ImGuiWindowFlags_NoDocking);
   if (visible) {
@@ -60,8 +63,13 @@ void DrawFlexPane(const char* id, FlexPaneState& state, float preferred_height, 
                   float footer_height, const std::function<void()>& body) {
   state.minimum = UiPx(minimum_height);
   const float available = ImGui::GetContentRegionAvail().y - UiPx(footer_height);
+  // Once measured, fixed chrome includes the real footer. Reusing the first-frame reserve
+  // while following measured content would shrink the window by reserve-minus-footer every frame.
+  const float room = state.fixed_height > 0 ?
+                         (state.fill_available ? ImGui::GetWindowHeight() : state.maximum_height) - state.fixed_height :
+                         available;
   state.pane_height =
-      std::max(state.minimum, state.fill_available ? available : std::min(UiPx(preferred_height), available));
+      std::floor(std::max(state.minimum, state.fill_available ? room : std::min(UiPx(preferred_height), room)));
   if (ImGui::BeginChild(id, ImVec2(0, state.pane_height))) {
     body();
   }
