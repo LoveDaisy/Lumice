@@ -22,7 +22,7 @@
 namespace lumice::gui {
 
 // Publication and polling remain host orchestration, never widget side effects.
-bool PushDisplayState(const GuiState& state, LUMICE_Server* server) {
+bool PushDisplayState(const SceneDocument& state, LUMICE_Server* server) {
   if (server == nullptr || state.raypath_color.empty()) {
     return false;
   }

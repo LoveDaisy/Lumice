@@ -975,9 +975,10 @@ def _extract_gui_state_top_level_fields(path: Path, struct_name: str = "GuiState
     if m.group(1):
         for base in m.group(1).split(","):
             base = re.sub(r"\b(public|protected|private)\b", "", base).strip()
-            if base not in {"SceneDocument", "EntryEditorSession"}:
+            if base not in {"SceneDocument", "EntryEditorSession", "RenderSessionPresenter"}:
                 raise ValueError(f"Unregistered GuiState base: {base}")
-            inherited, _ = _extract_gui_state_top_level_fields(SRC / "presenter" / "scene_document.hpp", base)
+            header = "render_session_presenter.hpp" if base == "RenderSessionPresenter" else "scene_document.hpp"
+            inherited, _ = _extract_gui_state_top_level_fields(SRC / "presenter" / header, base)
             if not inherited:
                 raise ValueError(f"Cannot extract GuiState base: {base}")
             fields.update(inherited)

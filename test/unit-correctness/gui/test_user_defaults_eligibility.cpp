@@ -92,7 +92,9 @@ namespace {
 // registered kSession like color_window_open / config_summary_window_open / defaults_panel_open
 // before it and ineligible for the same reason: which windows are open is not part of the document.
 // Not serialized, so no row can reach the panel.
-constexpr std::size_t kExpectedGovernedFieldCount = 98;
+// 100 with retained preview-frame ownership and the epoch-keyed auto-commit gate moved into
+// the render session. Both are derived runtime values, never personal defaults.
+constexpr std::size_t kExpectedGovernedFieldCount = 100;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;
