@@ -34,6 +34,7 @@
 #include "config/sim_data.hpp"
 #include "core/color_util.hpp"
 #include "core/crystal.hpp"
+#include "core/divergent_sampler.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
 #include "core/filter_spec.hpp"
@@ -288,6 +289,7 @@ struct KernelParams {
   // The session's renderers — `num_renderers` live entries. Placed LAST so every
   // field above keeps its offset. Mirrors the MSL array of the same name.
   RendererPlaneDesc renderers[kMaxRenderersDevice];
+  divergent::DeviceParams divergent;
 };
 // sizeof(ProjParams) == 72 (5 ints + 4 floats + float[9]). Two fields have left it in the 478
 // series: rectangular's `az0` (the lens now consumes the full camera pose out of `rot` like every
@@ -305,7 +307,7 @@ struct KernelParams {
 // alignment of 8 (color_class_bits), so no tail pad. That the two numbers move independently is
 // the whole reason both are asserted rather than one derived from the other.
 static_assert(sizeof(lm_proj::ProjParams) == 72u, "ProjParams layout drift — check projection_shared.h");
-static_assert(sizeof(KernelParams) == 640u,
+static_assert(sizeof(KernelParams) == 640u + sizeof(divergent::DeviceParams),
               "KernelParams size mismatch — update host struct to match Metal-side layout");
 
 // Device root-gen latitude path tags. Numeric wire encoding is single-sourced
@@ -369,8 +371,9 @@ struct GenRootKernelParams {
   // in core/shared/pcg_shared.h). Host-computed, device-multiplied, 1.0f under
   // proportional allocation. Appended at struct end like the field above.
   float    alloc_correction;
+  uint32_t divergent;
 };
-static_assert(sizeof(GenRootKernelParams) == 100u,
+static_assert(sizeof(GenRootKernelParams) == 104u,
               "GenRootKernelParams size mismatch — update host struct to match Metal-side layout");
 
 size_t ComputeOutCap(size_t n, size_t max_hits) {
@@ -517,6 +520,7 @@ struct MetalDeviceCache {
   id<MTLDevice>               device = nil;
   id<MTLCommandQueue>         queue = nil;
   id<MTLComputePipelineState> pso = nil;               // trace_layer_kernel
+  id<MTLComputePipelineState> divergent_pso = nil;     // trace_layer_kernel, lamp specialization
   id<MTLComputePipelineState> gen_root_pso = nil;      // gen_root_kernel
   id<MTLComputePipelineState> transit_root_pso = nil;  // transit_root_kernel
   id<MTLComputePipelineState> shuffle_pso = nil;       // shuffle_cont_kernel
@@ -562,8 +566,16 @@ MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
                name,
                names_cstr ? names_cstr : "");
   };
-  auto BuildPso = [&](const char* name) -> id<MTLComputePipelineState> {
-    id<MTLFunction> fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name]];
+  auto BuildPso = [&](const char* name, int divergent = -1) -> id<MTLComputePipelineState> {
+    id<MTLFunction> fn;
+    if (divergent >= 0) {
+      MTLFunctionConstantValues* values = [[MTLFunctionConstantValues alloc] init];
+      const bool enabled = divergent != 0;
+      [values setConstantValue:&enabled type:MTLDataTypeBool atIndex:0];
+      fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name] constantValues:values error:&err];
+    } else {
+      fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name]];
+    }
     if (fn == nil) {
       LogMissingFunction(name);
       throw BackendUnavailableError("MetalTraceBackend: kernel entry point missing");
@@ -581,7 +593,8 @@ MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
     }
     return pso;
   };
-  c.pso              = BuildPso("trace_layer_kernel");
+  c.pso              = BuildPso("trace_layer_kernel", 0);
+  c.divergent_pso    = BuildPso("trace_layer_kernel", 1);
   c.gen_root_pso     = BuildPso("gen_root_kernel");
   c.transit_root_pso = BuildPso("transit_root_kernel");
   c.shuffle_pso      = BuildPso("shuffle_cont_kernel");
@@ -1348,7 +1361,10 @@ void MetalTraceBackend::Impl::EnsureDevice() {
 }
 
 void MetalTraceBackend::Impl::EnsurePso() {
+  const MetalDeviceCache& c = GetOrBuildMetalDeviceCache(logger_);
+  const auto selected = spec.scene->light_source_.lamp_ ? c.divergent_pso : c.pso;
   if (pso != nil) {
+    pso = selected;
     return;
   }
   // task-metal-gui-commit-backpressure O2: PSOs come from the process cache
@@ -1357,8 +1373,7 @@ void MetalTraceBackend::Impl::EnsurePso() {
   // newComputePipelineStateWithFunction) so failure modes / log text / exception
   // type are unchanged; only the "when" is different (first BeginSession in the
   // process, not every BeginSession).
-  const MetalDeviceCache& c = GetOrBuildMetalDeviceCache(logger_);
-  pso               = c.pso;
+  pso               = selected;
   gen_root_pso_     = c.gen_root_pso;
   transit_root_pso_ = c.transit_root_pso;
   shuffle_pso_      = c.shuffle_pso;
@@ -2217,7 +2232,7 @@ size_t MetalTraceBackend::Impl::GenerateFirstLayerRootsForCi(const ScatteringSet
                                                               bool can_use_device_gen,
                                                               size_t attempts_ci_off,
                                                               float alloc_correction) {
-  if (can_use_device_gen) {
+  if (can_use_device_gen || spec.scene->light_source_.lamp_) {
     // code-review round 1 Major#2: stash the EFFECTIVE per-ci attempts offset
     // (base + running per-ci accumulation) for EncodeGenRoot to consume,
     // mirroring pending_gen_params_'s stash/consume within the same ci
@@ -2471,6 +2486,7 @@ GenRootKernelParams MetalTraceBackend::Impl::BuildGenRootParams(
   // every ray — so the identity is written here and the callers that deal by q
   // overwrite it with the entry's correction.
   gp.alloc_correction = 1.0f;
+  gp.divergent = spec.scene->light_source_.lamp_ ? 1u : 0u;
 
   const SunParam& sun = spec.scene->light_source_.param_;
   gp.sun_lon        = (sun.azimuth_ + 180.0f) * math::kDegreeToRad;
@@ -2867,7 +2883,25 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   assert(crystal_id < kMaxCrystalNum && "crystal_id out of range — check KernelParams layout");
   // face_seq_cap_ assertion removed in S1 device-fused (field unused, always 0).
 
-  EnsureRecSink(num_rays);
+  EnsureRecSink(std::max(num_rays, static_cast<size_t>(3 * LatLut::kNodes)));
+  if (spec.scene->light_source_.lamp_) {
+    const auto& setting = spec.scene->ms_[ms_layer_idx].setting_[crystal_id];
+    const auto gp = BuildGenRootParams(setting, num_rays);
+    lm_pcg::GenRootKernelParams proposal{};
+    static_assert(sizeof(proposal) == sizeof(gp), "root parameter wire mismatch");
+    std::memcpy(&proposal, &gp, sizeof(gp));
+    params.divergent = MakeDeviceDivergentParams(*spec.scene->light_source_.lamp_, setting.crystal_.axis_, proposal);
+    const auto base = SplitPcgRayBase(root_ray_count);
+    params.gate_seed = lm_pcg::pcg_seed_with_high(gen_seed_, base.hi) ^ lm_pcg::pcg_hash(base.lo) ^
+                       (crystal_id * 2654435761u);
+    if (proposal.lat_lut_n != 0u) {
+      const auto* lut = GetSharedLatLut(setting.crystal_.axis_.latitude_dist);
+      auto* packed = static_cast<float*>([rec_sink_buf contents]);
+      std::copy(lut->theta.begin(), lut->theta.end(), packed);
+      std::copy(lut->cdf.begin(), lut->cdf.end(), packed + LatLut::kNodes);
+      std::copy(lut->flip_prob.begin(), lut->flip_prob.end(), packed + 2 * LatLut::kNodes);
+    }
+  }
   EnsureContBuffer(out_slot);
   // task-331.5: capture ring must be bindable (Metal disallows nil buffers).
   // Sized to out_cap when capturing; a 1-element dummy otherwise (kernel's
@@ -3270,6 +3304,9 @@ void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
   // path in GenerateFirstLayerRootsForCi via the can_use_device_gen guard in
   // TraceLayer.
   impl_->gen_seed_ = static_cast<uint32_t>(spec.seed);
+  if (spec.scene->light_source_.lamp_ && impl_->gen_seed_ == 0u) {
+    impl_->gen_seed_ = impl_->rng.GetUniformIndex(0xffffffffu) + 1u;
+  }
 
   // task-282: BeginSession sets in_session=true above (line 2766) BEFORE the
   // Ensure* phase. If EnsurePso (or any downstream Ensure*) throws — e.g. the
@@ -3470,7 +3507,8 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
     // and costs nothing on M2 unified memory.
     impl_->EnsureRootBuffers(total_ray_num);
 
-    bool last_layer = (impl_->ms_idx + 1u == impl_->spec.scene->ms_.size());
+    bool last_layer = impl_->spec.scene->light_source_.lamp_ ||
+                      (impl_->ms_idx + 1u == impl_->spec.scene->ms_.size());
     uint32_t ms_mode = last_layer ? 0u : 1u;
     int out_slot = static_cast<int>(impl_->ms_idx & 1u);
     int in_slot = static_cast<int>((impl_->ms_idx - 1) & 1u);  // only used when !first_ms
@@ -3480,7 +3518,7 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
     // layer populates `last_ms_prob_`; both are consumed by the device emit
     // gate's `KernelParams.ms_prob` in DispatchLayer.
     if (last_layer) {
-      impl_->last_ms_prob_ = ms_info.prob_;
+      impl_->last_ms_prob_ = impl_->spec.scene->light_source_.lamp_ ? 0.0f : ms_info.prob_;
       impl_->last_ms_layer_idx_ = static_cast<uint8_t>(impl_->ms_idx);
     } else {
       impl_->hop_ms_prob_[out_slot] = ms_info.prob_;

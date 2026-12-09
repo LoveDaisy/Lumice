@@ -2325,7 +2325,7 @@ void Simulator::SimulateOneWavelengthWithBackend(TraceBackend& backend, const Sc
       }
     }
 
-    bool last_layer = (mi + 1 == scene.ms_.size());
+    bool last_layer = scene.light_source_.lamp_ || (mi + 1 == scene.ms_.size());
     if (last_layer) {
       // No Recombine on the final layer — handle goes out of scope.
       break;

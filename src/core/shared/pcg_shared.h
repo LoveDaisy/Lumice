@@ -195,6 +195,7 @@ struct GenRootKernelParams {
   // weights fall out bit-for-bit. Every host builder MUST set it explicitly: a
   // value-initialized struct leaves it 0, which zeroes every ray.
   float alloc_correction;
+  uint32_t divergent;  // Uniform body-frame incidence instead of a distant solar cap.
 };
 
 // --- PCG hash + stream ----------------------------------------------------
@@ -398,10 +399,10 @@ LM_FN uint32_t lat_lut_bin(float theta, LM_DEVICE const float* theta_nodes, uint
 // and cannot substitute). null → no write, hot-path cost is one branch
 // predicted off; production keeps passing null so the observation is compiled
 // out at the call site.
-LM_FN void sample_lat_lon_roll(LM_THREAD PcgStream& s, LM_CONSTANT_REF GenRootKernelParams& gp,
-                               LM_DEVICE const float* lat_lut_theta, LM_DEVICE const float* lat_lut_cdf,
-                               LM_DEVICE const float* lat_lut_flip, LM_THREAD float& out_lon, LM_THREAD float& out_lat,
-                               LM_THREAD float& out_roll, LM_THREAD int* out_attempts) {
+LM_FN void sample_lat_lon_roll(LM_THREAD PcgStream& s, GenRootKernelParams gp, LM_DEVICE const float* lat_lut_theta,
+                               LM_DEVICE const float* lat_lut_cdf, LM_DEVICE const float* lat_lut_flip,
+                               LM_THREAD float& out_lon, LM_THREAD float& out_lat, LM_THREAD float& out_roll,
+                               LM_THREAD int* out_attempts, LM_THREAD bool* out_flip = nullptr) {
   float phi = 0.0f;
   bool flip = false;
   float lon = 0.0f;
@@ -440,6 +441,9 @@ LM_FN void sample_lat_lon_roll(LM_THREAD PcgStream& s, LM_CONSTANT_REF GenRootKe
   out_lon = lon;
   out_lat = phi;
   out_roll = roll;
+  if (out_flip != nullptr) {
+    *out_flip = flip;
+  }
   if (out_attempts != nullptr) {
     *out_attempts = attempts_total;
   }

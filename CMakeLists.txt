@@ -662,6 +662,7 @@ if(APPLE)
       "${PROJ_SRC_DIR}/core/shared/optics_shared.h"
       "${PROJ_SRC_DIR}/core/shared/traversal_shared.h"
       "${PROJ_SRC_DIR}/core/shared/pcg_shared.h"
+      "${PROJ_SRC_DIR}/core/shared/divergent_shared.h"
       "${PROJ_SRC_DIR}/core/shared/accum_shared.h")
 
   # scrum-306.1 H7: optional shader debug info for the GPU profiler (off by default).
