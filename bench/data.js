@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796822138328,
+  "lastUpdate": 1796822141014,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "1efc673fc1346637961b1cbf3f127abe1539fe48",
-          "message": "Merge pull request #633 from LoveDaisy/chore/ci-release-push-trigger\n\nci: trigger the workflow on release/** pushes",
-          "timestamp": "2026-11-23T11:52:05+08:00",
-          "tree_id": "8ea5c55e318e2da81806571f958e790d6e2704c8",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1efc673fc1346637961b1cbf3f127abe1539fe48"
-        },
-        "date": 1795406193217,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "349a4270504e39cc3c291c4257052477bfb36888",
           "message": "Merge pull request #636 from LoveDaisy/feat/local-class-algebra\n\nfeat(raypath,capi): local-class algebra — point-selection representatives, log density facts, interpretive chain",
           "timestamp": "2026-11-24T02:07:01+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "36929305fa380fb0a7078329937bbe2c5bcad93a",
+          "message": "Merge pull request #764 from LoveDaisy/goal/extract-colorclasspresenter-migrate-colors-to-dr\n\nExtract ColorClassPresenter, migrate Colors to DrawCardList, slim tests",
+          "timestamp": "2026-12-09T21:12:30+08:00",
+          "tree_id": "5c8fd989764425bf6e4d015819a87c98cb19c4f9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/36929305fa380fb0a7078329937bbe2c5bcad93a"
+        },
+        "date": 1796822140484,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 96.1,
             "unit": "%"
           }
         ]
