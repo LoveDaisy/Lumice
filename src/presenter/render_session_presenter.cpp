@@ -199,9 +199,10 @@ void RenderSessionPresenter::ResetDisplayGenerationForBackendSwap() {
   InvalidateEffectsBaselines();
 }
 
-void RenderSessionPresenter::ResetDocument(bool has_baked_result) {
+void RenderSessionPresenter::ResetDocument(bool has_baked_result, bool document_dirty) {
   *this = RenderSessionPresenter{};
   run_intent = has_baked_result ? RunIntent::kLoaded : RunIntent::kNone;
+  dirty = document_dirty;
 }
 
 bool RenderSessionPresenter::DeferAutoCommit(bool user_initiated, uint64_t epoch, int lifecycle, LUMICE_RayCount rays,

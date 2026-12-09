@@ -347,13 +347,33 @@ TEST_F(RenderSessionPresenter, DocumentSwitchAndBackendSwapDropOldEpochSpaceAndR
   EXPECT_EQ(session.last_uploaded_texture_serial, 0u);
   EXPECT_FALSE(session.upload_latched);
   EXPECT_EQ(session.snapshot_intensity, 0);
-  session.ResetDocument(true);
+  session.ResetDocument(true, false);
   engine.Observe(session);
   EXPECT_EQ(session.sim_state, State::kDone);
   EXPECT_EQ(session.run_intent, Intent::kLoaded);
   EXPECT_FALSE(session.last_committed_state);
-  session.ResetDocument(false);
+  session.ResetDocument(false, false);
   engine.Observe(session);
+  EXPECT_EQ(session.sim_state, State::kIdle);
+}
+
+TEST_F(RenderSessionPresenter, DocumentResetSeparatesImportedUnsavedStatusFromBakedResultPresence) {
+  Run();
+  Upload();
+  Finish();
+  session.ResetDocument(false, true);  // JSON import is a new unsaved document, without a result.
+  engine.Observe(session);
+  EXPECT_TRUE(session.dirty);
+  EXPECT_EQ(session.sim_state, State::kIdle);
+  EXPECT_FALSE(session.last_committed_state);
+  EXPECT_FALSE(session.retained.accepted);
+  session.ResetDocument(true, false);  // Saved baked document has a result, but no unsaved edit.
+  engine.Observe(session);
+  EXPECT_FALSE(session.dirty);
+  EXPECT_EQ(session.sim_state, State::kDone);
+  session.ResetDocument(false, false);  // New / saved blank document.
+  engine.Observe(session);
+  EXPECT_FALSE(session.dirty);
   EXPECT_EQ(session.sim_state, State::kIdle);
 }
 
@@ -382,7 +402,7 @@ TEST_F(RenderSessionPresenter, RetentionTracksNewestFailedSourceButNeverReplaces
   Run();
   EXPECT_FALSE(session.retained.pending);                       // a new run cannot retry the failed old generation
   EXPECT_EQ(session.retained.accepted->snapshot_intensity, 9);  // anti-flicker carry-forward
-  session.ResetDocument(false);
+  session.ResetDocument(false, false);
   EXPECT_FALSE(session.retained.accepted);
   EXPECT_FALSE(session.retained.pending);
 }
@@ -433,7 +453,7 @@ TEST_F(RenderSessionPresenter, AutoCommitGateUsesInjectedTimeAndRearmsForEachEpo
   EXPECT_FALSE(session.DeferAutoCommit(true, 1, LUMICE_LIFECYCLE_RUNNING, 0, 602, 500));
   EXPECT_FALSE(session.DeferAutoCommit(false, 1, LUMICE_LIFECYCLE_RUNNING, 1, 603, 500));
   EXPECT_FALSE(session.DeferAutoCommit(false, 1, LUMICE_LIFECYCLE_COMPLETED, 0, 604, 500));
-  session.ResetDocument(false);
+  session.ResetDocument(false, false);
   EXPECT_TRUE(session.DeferAutoCommit(false, 1, LUMICE_LIFECYCLE_RUNNING, 0, 10000, 500));
 }
 

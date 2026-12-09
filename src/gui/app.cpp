@@ -1792,7 +1792,7 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   assert((reason == FrontendResetReason::kOpenBaked) == (baked != nullptr));
 
   if (reason != FrontendResetReason::kRevert) {
-    state.ResetDocument(reason == FrontendResetReason::kOpenBaked);
+    state.ResetDocument(reason == FrontendResetReason::kOpenBaked, state.dirty);
   }
 
   // The diagnostics recorder's document identity: every non-revert reason is

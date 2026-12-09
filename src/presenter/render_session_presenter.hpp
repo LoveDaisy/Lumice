@@ -142,7 +142,8 @@ struct RenderSessionPresenter {
   }
   void InvalidateEffectsBaselines() { last_pushed_display_state.reset(); }
   void ResetDisplayGenerationForBackendSwap();
-  void ResetDocument(bool has_baked_result);
+  // Result presence and unsaved document status are independent command inputs.
+  void ResetDocument(bool has_baked_result, bool document_dirty);
   EngineCommit Run(IEngineSession& engine, const SceneDocument& document, bool expect_rebuild);
   bool Continue(IEngineSession& engine, const SceneDocument& document);
   bool RequestStop(IEngineSession& engine);
