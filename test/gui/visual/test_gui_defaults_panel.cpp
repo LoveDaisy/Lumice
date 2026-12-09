@@ -196,9 +196,10 @@ void RegisterDefaultsPanelLayoutTests(ImGuiTestEngine* engine) {
         // folded and the row on its {1,0,-1,1} default, which is the state a user first sees.
         ctx->ScrollToBottom(PresetChildWindowId(ctx));
         ctx->Yield(3);
-        IM_CHECK(ctx->ItemInfo("**/###wedge_preset_add").RectClipped.GetHeight() > 0.0f);
-        IM_CHECK(!IsDisabled(ctx->ItemInfo("**/###wedge_preset_add")));
-        IM_CHECK(ctx->ItemInfo("**/###wedge_preset_delete_0").RectClipped.GetHeight() > 0.0f);
+        IM_CHECK(ctx->ItemInfo("**/wedge_preset_add/###command").RectClipped.GetHeight() > 0.0f);
+        // The initial {1,0,-1,1} is already built in; adding it would be a duplicate.
+        IM_CHECK(IsDisabled(ctx->ItemInfo("**/wedge_preset_add/###command")));
+        IM_CHECK(ctx->ItemInfo("**/$$0/wedge_row/delete/###command").RectClipped.GetHeight() > 0.0f);
       } else if (presets_scene) {
         // Column unfolded: the three axis rows, the disabled type/mean cells, the live std cell and
         // the warning column beside it. One preset is enough — the other five render through the
@@ -206,19 +207,25 @@ void RegisterDefaultsPanelLayoutTests(ImGuiTestEngine* engine) {
         ctx->ItemOpen("**/###preset_Column");
         ctx->Yield(3);
       } else if (scene.kind == SceneKind::kFiltered) {
-        // KeyCharsReplaceEnter (inside ItemInputValue) presses Enter, which deactivates the input:
-        // an ACTIVE InputText draws a blinking caret, and a caret whose phase depends on the frame
-        // count is exactly the kind of pixel that makes a reference flake.
-        ctx->ItemInputValue("**/###defaults_search", "renderer");
+        // The shared search deliberately keeps focus after Enter. Blur explicitly below before
+        // capturing, rather than depending on whether parking the window performs a real drag.
+        ctx->ItemInputValue("**/###search", "renderer");
         ctx->Yield(3);
       }
 
-      ImGuiWindow* win = ctx->GetWindowByRef(gui::kDefaultsPanelTitle);
+      ImGuiWindow* win = ImGui::FindWindowByName(gui::kDefaultsPanelTitle);
       IM_CHECK(win != nullptr);
       IM_CHECK(win->WasActive);
 
-      ctx->WindowMove(gui::kDefaultsPanelTitle, ImVec2(kPanelParkX, kPanelParkY));
+      ctx->WindowMove(win->ID, ImVec2(kPanelParkX, kPanelParkY));
       ctx->Yield(2);
+      if (scene.kind == SceneKind::kFiltered) {
+        // This quiet strip belongs to the modal, outside the scrolling body and its controls.
+        ctx->MouseMoveToPos(ImVec2(win->Pos.x + 30.0f, win->Pos.y + 35.0f));
+        ctx->MouseClick(ImGuiMouseButton_Left);
+        ctx->Yield(2);
+        IM_CHECK_EQ(ImGui::GetActiveID(), 0u);
+      }
 
       // Park the mouse off-window: a hovered row or button bakes a highlight into the reference,
       // and every later no-hover run then fails. Must come after WindowMove, which drives the
@@ -293,7 +300,7 @@ void RegisterDefaultsPanelLayoutTests(ImGuiTestEngine* engine) {
 
       // Close through the button, so the popup stack unwinds the way a user would leave it and the
       // next scene in this single-process suite starts from a closed panel.
-      ctx->ItemClick("**/###defaults_close");
+      ctx->ItemClick("**/defaults_close/###command");
       ctx->Yield(2);
 
       IM_CHECK(lumice::test::CheckAgainstReference("defaults_panel_layout", scene.name, tmp_path, ref_path,

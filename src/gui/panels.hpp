@@ -204,11 +204,6 @@ class TableFocusRing;
 class EntryEditorPresenter;
 bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter, int slot, TableFocusRing& ring);
 
-// Render filter summary text consumed by entry-card rows. Exposed so unit /
-// GUI tests can assert the rendered string directly. Format spec lives next
-// to the implementation in panels.cpp.
-std::string FilterSummary(const std::optional<FilterConfig>& f);
-
 // ---- Panel rendering ----
 
 // ---- Card ↔ modal shared control copy ----

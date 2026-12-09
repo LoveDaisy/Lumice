@@ -1,12 +1,13 @@
 #ifndef LUMICE_GUI_EDIT_MODALS_HPP
 #define LUMICE_GUI_EDIT_MODALS_HPP
-
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "gui/gui_state.hpp"
+#include "gui/spectrum_window.hpp"
 #include "include/lumice_editor.h"
+#include "presenter/wedge_feedback.hpp"
 
 struct GLFWwindow;
 
@@ -80,29 +81,6 @@ void ResetModalState();
 // id, and every reset reason replaces or restores the pool, so a stale entry would attach to
 // whichever crystal next lands on that id. Closing the editor keeps the exploration memory.
 void ClearAxisPresetMemory();
-
-// Render the custom-spectrum editor modal (independent of the Crystal/Axis/Filter per-entry
-// modal above). The Sun panel's Spectrum combo calls OpenSpectrumModal() when the user picks
-// "Custom..."; this function must be called each frame (from the main loop, next to
-// RenderEditModals) to actually paint the popup while it is open.
-void OpenSpectrumModal(GuiState& state);
-void RenderSpectrumModal(GuiState& state);
-
-// The editor body the modal hosts, shared with the defaults panel's spectrum cell (which opens
-// the same rows as a plain, non-modal popup anchored at its cell — the settings panel is itself
-// a modal, so a second modal would stack two input grabs on one field). Seeds the scratch buffer
-// from `state` (existing custom spectrum, else the uniform seed). `RenderSpectrumModal` calls it
-// through its own open path; OpenSpectrumModal's seeding is this function plus the pending flag.
-void SeedSpectrumEditor(GuiState& state);
-// Rows, add/remove, the soft-cap warning and the commit row. Returns true exactly when something
-// committed to `state` this frame. Two commit shapes, one body (the rows, the cap and the
-// validation are shared): the MODAL commits transactionally on its OK button (the one write of
-// custom_spectrum + spectrum_index — the invariant "index == custom implies non-empty buffer"
-// holds through it); the defaults panel's cell-hosted popup commits ON DEACTIVATION instead,
-// because a plain popup's buttons are what the engine's click cannot reliably reach (the wedge
-// editor hit the same wall) and because the panel's numeric cells already commit per edit.
-enum class SpectrumCommitMode { kTransactionalOk, kOnDeactivation };
-bool RenderSpectrumEditorBody(GuiState& state, SpectrumCommitMode mode = SpectrumCommitMode::kTransactionalOk);
 
 // Returns true when D acts on the committed crystal of the currently open modal entry: its axis
 // meets the D conditions (az uniform 360°, roll mean a multiple of 30°) AND its shape has the
@@ -198,24 +176,6 @@ std::string FormatCrystalPreviewSummaryBody(const CrystalConfig& crystal, const 
 // opinion about whether they are legal, which is the whole point: config, server and GUI each kept
 // a transcription of the bare formula once, and the copies then disagreed with core about what
 // h == 0 means.
-struct CustomWedgeInputFeedback {
-  LUMICE_MillerConversionState state = LUMICE_MILLER_INCOMPLETE;
-  // Meaningful for LUMICE_MILLER_VALID and LUMICE_MILLER_NO_CONE only; 0 elsewhere means "no
-  // opinion", not "zero degrees" -- the same contract the C API states for its out_angle_deg.
-  float angle_deg = 0.0f;
-  // True for LUMICE_MILLER_VALID alone. NO_CONE is excluded deliberately, not by omission: its
-  // honest answer is 0 degrees, and the wedge slider's domain starts at 0.1, so writing it would
-  // be silently clamped up into a different crystal. See edit_modals.cpp.
-  bool can_apply = false;
-  // Empty exactly when there is nothing to tell the user (LUMICE_MILLER_VALID).
-  std::string message;
-};
-
-// Declared here rather than left file-local so the unit test calls the very function the popup
-// calls. A test-only second copy of the mapping would be a second thing that can be right while
-// the one users see is wrong.
-CustomWedgeInputFeedback EvaluateCustomWedgeInput(int h, int k, int l);
-
 // The three Miller-index boxes plus their live feedback line, with no confirm button of its own.
 //
 // Split out of the dropdown's custom-input row so the Settings panel's "add a preset" row is the

@@ -170,7 +170,12 @@ void DrawRecords(const char* id, Rows<Column> columns, TableLayout layout,
   if (ImGui::BeginTable(id, static_cast<int>(columns.size), flags, ImVec2(0, UiPx(layout.scroll_height)))) {
     for (const Column& column : columns) {
       const float width = (column.width_policy & ImGuiTableColumnFlags_WidthFixed) ? UiPx(column.width) : column.width;
-      ImGui::TableSetupColumn((std::string(column.heading) + "###" + column.key).c_str(), column.width_policy, width);
+      // A heading ending in '#' needs a separator before the hidden ID, or ImGui would
+      // interpret the visible '#' as the start of '##' and hide the entry-number heading.
+      std::string heading = column.heading;
+      if (!heading.empty() && heading.back() == '#')
+        heading += ' ';
+      ImGui::TableSetupColumn((heading + "###" + column.key).c_str(), column.width_policy, width);
     }
     if (scroll && layout.header) {
       ImGui::TableSetupScrollFreeze(0, 1);
@@ -306,11 +311,24 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   }
   bool edited = false;
   if (spec.input_only) {
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool has_label = spec.label && spec.label[0] && spec.label[0] != '#';
+    if (has_label && spec.layout.label == LabelPlacement::kLeading) {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(spec.label);
+      ImGui::SameLine();
+    }
+    const float trailing = has_label && spec.layout.label == LabelPlacement::kTrailing ?
+                               ImGui::CalcTextSize(spec.label).x + ImGui::GetStyle().ItemSpacing.x :
+                               0;
+    ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - trailing));
     if (spec.focus_input_now) {
       ImGui::SetKeyboardFocusHere();
     }
     edited = ImGui::InputFloat("###scalar_input", &shown, 0, 0, spec.format);
+    if (has_label && spec.layout.label == LabelPlacement::kTrailing) {
+      ImGui::SameLine();
+      ImGui::TextUnformatted(spec.label);
+    }
     shown = std::clamp(shown, spec.min, spec.max);
   } else {
     edited = SliderWithInput(label.c_str(), &shown, spec.min, spec.max, spec.format, spec.scale, spec.layout.label,
@@ -326,6 +344,33 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
   }
   ImGui::PopID();
   return edited && spec.enabled && std::isfinite(shown) && shown != value ? std::optional<float>(shown) : std::nullopt;
+}
+
+std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum,
+                                 bool* committed) {
+  if (minimum > maximum)
+    FatalAbort("Integer domain must have ordered bounds");
+  ImGui::PushID(id);
+  if (label && label[0]) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine();
+  }
+  int shown = std::clamp(value, minimum, maximum);
+  auto* storage = ImGui::GetStateStorage();
+  const auto value_id = ImGui::GetID("last_value");
+  const auto seen_id = ImGui::GetID("seen_value");
+  if (storage->GetBool(seen_id) && storage->GetInt(value_id) != value)
+    ReloadInputTextIfActive(ImGui::GetID("###integer_input"));
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  const bool edited = ImGui::InputInt("###integer_input", &shown, 0);
+  if (committed)
+    *committed = ImGui::IsItemDeactivatedAfterEdit();
+  shown = std::clamp(shown, minimum, maximum);
+  storage->SetBool(seen_id, true);
+  storage->SetInt(value_id, edited ? shown : value);
+  ImGui::PopID();
+  return edited && shown != value ? std::optional<int>(shown) : std::nullopt;
 }
 
 std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value, FieldLayout layout) {

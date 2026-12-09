@@ -33,6 +33,7 @@
 #include "gui/secondary_window_sizing.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/shape_scalar_domain.hpp"
+#include "gui/spectrum_window.hpp"
 #include "gui/symmetry_ui.hpp"
 #include "gui/table_focus_ring.hpp"
 #include "gui/theme.hpp"
@@ -214,21 +215,6 @@ void ClearSummandKeyboardSession() {
 }
 
 
-namespace {
-
-constexpr struct {
-  int h;
-  int l;
-} kWedgePresetIndices[] = {
-  { 1, 1 },
-  { 2, 1 },
-  { 1, 3 },
-  { 1, 2 },
-};
-constexpr int kWedgePresetCount = static_cast<int>(std::size(kWedgePresetIndices));
-
-}  // namespace
-
 CustomWedgeInputFeedback RenderMillerIndexInputRow(const char* storage_prefix, int* out_h, int* out_k, int* out_l) {
   constexpr float kIndexInputWidth = 46.0f;
   constexpr float kMessageWrapWidth = 260.0f;
@@ -374,30 +360,6 @@ bool SliderWithPresetEdit(const char* label, float* value, float min_val, float 
 
 }  // namespace
 
-std::string FormatMillerIndices(int h, int k, int l) {
-  char buf[48];
-  std::snprintf(buf, sizeof(buf), "{%d,%d,%d,%d}", h, k, -(h + k), l);
-  return buf;
-}
-
-std::string FormatWedgePresetLabel(int h, int l, float angle_deg) {
-  char buf[64];
-  std::snprintf(buf, sizeof(buf), "%s %.3f\xc2\xb0", FormatMillerIndices(h, 0, l).c_str(),
-                static_cast<double>(angle_deg));
-  return buf;
-}
-
-bool IsBuiltInWedgeMillerIndex(int h, int k, int l) {
-  if (k != 0) {
-    return false;  // no built-in has one; {h,0,-h,l} is what the labels say
-  }
-  for (const auto& entry : kWedgePresetIndices) {
-    if (entry.h == h && entry.l == l) {
-      return true;
-    }
-  }
-  return false;
-}
 
 namespace {
 
@@ -450,73 +412,6 @@ std::vector<WedgePreset> GetWedgePresets() {
     FillWedgePresetRow(presets.back(), triple.h, triple.l, angle);
   }
   return presets;
-}
-
-namespace {
-
-constexpr int kMillerSlotH = 0;
-constexpr int kMillerSlotK = 1;
-constexpr int kMillerSlotL = 2;
-constexpr int kMillerSlotNone = -1;
-
-// The custom-input row always hands the owner all three indices: the boxes are integers, so there
-// is no "half typed" state for it to report as LUMICE_MILLER_INCOMPLETE.
-constexpr int kCustomWedgeProvidedCount = 3;
-
-}  // namespace
-
-CustomWedgeInputFeedback EvaluateCustomWedgeInput(int h, int k, int l) {
-  LUMICE_MillerConversionState state = LUMICE_MILLER_INVALID;
-  float angle = 0.0f;
-  int invalid_index = kMillerSlotNone;
-  // The one documented failure of this call is a NULL out-pointer, and both are addresses of
-  // locals here, so there is no error path to translate. The locals are initialised above anyway,
-  // which is what makes ignoring the code safe rather than merely convenient.
-  (void)LUMICE_ConvertMillerIndexToWedgeAngle(h, k, l, kCustomWedgeProvidedCount, &state, &angle, &invalid_index);
-
-  CustomWedgeInputFeedback fb;
-  fb.state = state;
-  fb.angle_deg = angle;
-  fb.can_apply = (state == LUMICE_MILLER_VALID);
-
-  // Everything below is a lookup on (state, invalid_index). No branch reads h, k or l.
-  switch (state) {
-    case LUMICE_MILLER_VALID:
-      break;  // Nothing to say: the angle beside the boxes is the whole answer.
-    case LUMICE_MILLER_NO_CONE:
-      fb.message =
-          "h = 0 means this side has no pyramidal cap. A wedge angle cannot express that; set the pyramid height to 0 "
-          "instead.";
-      break;
-    case LUMICE_MILLER_INCOMPLETE:
-      // Unreachable from three integer boxes; kept so the mapping covers the enum rather than the
-      // subset today's caller happens to produce.
-      fb.message = "Enter all three of h, k and l.";
-      break;
-    case LUMICE_MILLER_INVALID:
-      switch (invalid_index) {
-        case kMillerSlotH:
-          fb.message = "h must not be negative.";
-          break;
-        case kMillerSlotK:
-          fb.message =
-              "k must be 0. A second-order pyramidal face is rotated off the prism edges, which is not a shape this "
-              "crystal model can express.";
-          break;
-        case kMillerSlotL:
-          fb.message = "l must not be negative.";
-          break;
-        default:
-          // kMillerSlotNone. Deliberately names no box: both integers are well formed on their own
-          // and it is their RATIO that lands outside the buildable range, so highlighting either
-          // would point at a number that is not wrong.
-          fb.message =
-              "The h:l ratio makes a face outside the buildable range, so no wedge angle can be built from it.";
-          break;
-      }
-      break;
-  }
-  return fb;
 }
 
 
@@ -1651,7 +1546,7 @@ EditTarget GetActiveTabAsEditTarget() {
 
 namespace {
 // Defined further down alongside the spectrum-modal statics (same anonymous namespace, this TU).
-void ResetSpectrumModalStateGlobals();
+
 }  // namespace
 
 void CloseEditModalOnDocumentReset() {
@@ -1662,7 +1557,7 @@ void CloseEditModalOnDocumentReset() {
   ++g_modal_preview_epoch;
 }
 void ResetModalState() {
-  ResetSpectrumModalStateGlobals();
+  ResetSpectrumWindowState();
   CloseEditModalOnDocumentReset();
 }
 void ClearAxisPresetMemory() {
@@ -1874,195 +1769,6 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
   if (!g_edit.open) {
     ClearSummandKeyboardSession();
   }
-}
-
-namespace {
-
-bool g_spectrum_modal_open_pending = false;
-std::vector<WlWeight> g_spectrum_edit_buf;
-
-// Hard-coded uniform starting point (equal-weight probes across visible band). Not the actual
-// illuminant SPD — the GUI cannot include core light_config headers per the API boundary rule
-// (AGENTS.md). Real SPD resampling would need a new C API function; see plan.md §2 default #1.
-std::vector<WlWeight> BuildPresetSeed() {
-  constexpr int kSeedCount = 9;
-  constexpr float kLo = 400.0f, kHi = 720.0f;
-  std::vector<WlWeight> out;
-  out.reserve(kSeedCount);
-  for (int i = 0; i < kSeedCount; i++) {
-    float t = static_cast<float>(i) / static_cast<float>(kSeedCount - 1);
-    out.push_back({ kLo + t * (kHi - kLo), 1.0f });
-  }
-  return out;
-}
-
-// Reset spectrum-modal statics on test teardown (called from ResetModalState via forward decl).
-// These globals live in a later anonymous-namespace block than ResetModalState; both blocks are the
-// same anonymous namespace in this TU, so the forward declaration below resolves here.
-void ResetSpectrumModalStateGlobals() {
-  g_spectrum_modal_open_pending = false;
-  g_spectrum_edit_buf.clear();
-}
-
-}  // namespace
-
-void SeedSpectrumEditor(GuiState& state) {
-  // Seed the edit buffer with the current custom spectrum, if any; otherwise the preset seed.
-  if (!state.sun.custom_spectrum.empty()) {
-    g_spectrum_edit_buf = state.sun.custom_spectrum;
-  } else {
-    g_spectrum_edit_buf = BuildPresetSeed();
-  }
-}
-
-void OpenSpectrumModal(GuiState& state) {
-  g_spectrum_modal_open_pending = true;
-  SeedSpectrumEditor(state);
-}
-
-void RenderSpectrumModal(GuiState& state) {
-  if (g_spectrum_modal_open_pending) {
-    ImGui::OpenPopup("Custom Spectrum##spectrum_modal");
-    g_spectrum_modal_open_pending = false;
-  }
-
-  ImGui::SetNextWindowSize(ImVec2(UiPx(480.0f), 0.0f), ImGuiCond_Appearing);
-  // p_open (re-armed to true each frame) renders the title-bar × for style parity with the Edit Entry
-  // modal; clicking it sets title_x_open false and is handled as a Cancel-equivalent below.
-  bool title_x_open = true;
-  if (!ImGui::BeginPopupModal("Custom Spectrum##spectrum_modal", &title_x_open, ImGuiWindowFlags_AlwaysAutoResize)) {
-    return;
-  }
-
-  ImGui::TextUnformatted("Discrete wavelength/weight list");
-  ImGui::Separator();
-  RenderSpectrumEditorBody(state);
-
-  // Title-bar × = Cancel-equivalent: discard the edit buffer without committing. spectrum_index was
-  // never mutated on open, so there is nothing to restore — same exit path as Cancel/Escape.
-  if (!title_x_open) {
-    ImGui::CloseCurrentPopup();
-  }
-
-  ImGui::EndPopup();
-}
-
-bool RenderSpectrumEditorBody(GuiState& state, SpectrumCommitMode mode) {
-  auto commit_buffer = [&]() {
-    for (auto& e : g_spectrum_edit_buf) {
-      e.wavelength = ClampSpectrumWavelengthNm(e.wavelength);
-      e.weight = ClampSpectrumWeight(e.weight);
-    }
-    if (g_spectrum_edit_buf.empty()) {
-      return false;
-    }
-    state.sun.custom_spectrum = g_spectrum_edit_buf;
-    state.sun.spectrum_index = kCustomSpectrumIndex;
-    return true;
-  };
-
-  // Editable rows.
-  bool committed = false;
-  int remove_idx = -1;
-  for (int i = 0; i < static_cast<int>(g_spectrum_edit_buf.size()); i++) {
-    ImGui::PushID(i);
-    ImGui::SetNextItemWidth(UiPx(80.0f));
-    ImGui::InputFloat("wl(nm)##wl", &g_spectrum_edit_buf[i].wavelength, 0.0f, 0.0f, "%.1f");
-    const bool wl_ended = ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(UiPx(80.0f));
-    ImGui::InputFloat("weight##wt", &g_spectrum_edit_buf[i].weight, 0.0f, 0.0f, "%.3f");
-    const bool weight_ended = ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::SameLine();
-    PushDestructiveStyle();
-    const bool remove_clicked = ImGui::SmallButton(ICON_FA_XMARK "##rm");
-    PopDestructiveStyle();
-    if (remove_clicked) {
-      remove_idx = i;
-    }
-    ImGui::PopID();
-    // The cell popup's commit shape: each ended edit lands the whole (sanitized) buffer — the
-    // panel's Save stays the one write to disk, same as every other cell in that panel.
-    if (mode == SpectrumCommitMode::kOnDeactivation && (wl_ended || weight_ended)) {
-      committed = commit_buffer() || committed;
-    }
-  }
-  if (remove_idx >= 0) {
-    g_spectrum_edit_buf.erase(g_spectrum_edit_buf.begin() + remove_idx);
-    if (mode == SpectrumCommitMode::kOnDeactivation) {
-      committed = commit_buffer() || committed;
-    }
-  }
-
-  // Add row.
-  const int cur_count = static_cast<int>(g_spectrum_edit_buf.size());
-  const bool add_disabled = AtSpectrumRowCap(cur_count);
-  ImGui::BeginDisabled(add_disabled);
-  if (ImGui::Button(ICON_FA_PLUS " Add row")) {
-    float next_wl = 550.0f;
-    if (!g_spectrum_edit_buf.empty()) {
-      next_wl = ClampSpectrumWavelengthNm(g_spectrum_edit_buf.back().wavelength + 40.0f);
-    }
-    g_spectrum_edit_buf.push_back({ next_wl, 1.0f });
-    if (mode == SpectrumCommitMode::kOnDeactivation) {
-      committed = commit_buffer() || committed;
-    }
-  }
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  ImGui::Text("%d / %d entries", cur_count, kSpectrumHardMax);
-
-  if (cur_count > kSpectrumSoftWarnCount) {
-    ImGui::TextColored(WarningTextColor(), "Warning: %d > %d wavelengths — per-wavelength sampling becomes noisier.",
-                       cur_count, kSpectrumSoftWarnCount);
-  }
-
-  ImGui::Separator();
-
-  if (mode == SpectrumCommitMode::kOnDeactivation) {
-    ImGui::TextWrapped("Edits apply as you leave each box. Press Save in the panel to keep them.");
-    if (g_spectrum_edit_buf.empty()) {
-      ImGui::TextColored(WarningTextColor(),
-                         "At least one wavelength row is needed — nothing was applied while the list is empty.");
-    }
-    return committed;
-  }
-
-  // Action row: OK / Cancel (dialog-terminating) on the left; Reset (a non-terminating edit action)
-  // right-aligned on the same row so it reads as a distinct class and resists being mis-clicked as a
-  // third confirm button.
-  const bool ok_disabled = SpectrumCommitBlocked(g_spectrum_edit_buf.size());
-  ImGui::BeginDisabled(ok_disabled);
-  if (ImGui::Button(ICON_FA_CHECK " OK##spec_ok", ImVec2(UiPx(80.0f), 0.0f))) {
-    // Single transactional commit of the custom-spectrum state: this is the ONLY site that sets
-    // spectrum_index to kCustomSpectrumIndex, keeping the invariant (index==custom ⟹ buf non-empty)
-    // — OK is gated on a non-empty buffer (ok_disabled) above.
-    if (commit_buffer()) {
-      committed = true;
-      ImGui::CloseCurrentPopup();
-    }
-  }
-  ImGui::EndDisabled();
-  if (ok_disabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    SetWrappedTooltip("Need at least one wavelength row before OK.");
-  }
-  ImGui::SameLine();
-  if (ImGui::Button(ICON_FA_XMARK " Cancel##spec_cancel", ImVec2(UiPx(80.0f), 0.0f))) {
-    // Nothing to restore: spectrum_index was never mutated on open (only OK commits it), so Cancel /
-    // Escape / click-outside all naturally leave it at the prior valid preset. Just discard the buffer.
-    ImGui::CloseCurrentPopup();
-  }
-
-  ImGui::SameLine();
-  constexpr float kResetBtnW = 80.0f;
-  const float reset_x = ImGui::GetWindowContentRegionMax().x - UiPx(kResetBtnW);
-  if (reset_x > ImGui::GetCursorPosX()) {
-    ImGui::SetCursorPosX(reset_x);
-  }
-  if (ImGui::Button("Reset##spec_reset", ImVec2(UiPx(kResetBtnW), 0))) {
-    g_spectrum_edit_buf = BuildPresetSeed();
-  }
-  return committed;
 }
 
 }  // namespace lumice::gui

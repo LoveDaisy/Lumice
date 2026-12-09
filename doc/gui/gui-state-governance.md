@@ -206,6 +206,13 @@ marker/pick/direct-point 占用），地图区写入并读取清除，帧瞬态�
 
 > 回答另一个总纲："每个可编辑字段是否可以固化为用户个人默认？固化后如何生效、如何回出厂？"这一层不引入新的状态转换档位，而是把 §2 的档位表**复用为资格判定的单一权威**，避免第二份"哪些字段可默认"的手写清单与档位表本身漂移。承载这一层的是顶栏 `ICON_FA_GEAR " Settings"` 按钮打开的 `Settings` 面板（`src/gui/defaults_panel.cpp`，下称"面板"）——它已从一次性的"确认对话框"重构为**纯编辑器**，8.3/8.5 是这次重构落地的两条核心分工，写在这里是因为它们最容易被后人误读。
 
+**2026-12-09 承载位置更新**：字段档位表现在由 `src/presenter/state_tiers.hpp` 承载，
+GUI 旧头只转发。字段约束/标签在 `presenter/field_schema`，默认值持久化与 diff/事务在
+`presenter/defaults_presenter`，均只消费 `SceneDocument`。Settings 的 snapshot/working 两份文档
+和勾选/值基线由 `DefaultsPresenter` 持有；Save 成功才重锚，失败保留待存内容。`GuiState` 的
+后端、worker、预览样式应用仍在 `gui/user_defaults.cpp`；它消费与文档相同的一次文件读取，
+不会重复报告一份损坏文件。UI scale 的即时预览与显式 Save 持久化仍是两个独立动作。
+
 ### 8.1 四个命名空间
 
 | # | 命名空间 | 成员 | 处置 |

@@ -402,29 +402,20 @@ TEST(EditModalRules, SpectrumCapsBiteAtTheirBoundaries) {
   EXPECT_FALSE(AtSpectrumRowCap(kSpectrumHardMax - 1));
   EXPECT_TRUE(AtSpectrumRowCap(kSpectrumHardMax));
   EXPECT_TRUE(AtSpectrumRowCap(kSpectrumHardMax + 1));
-
-  EXPECT_TRUE(SpectrumCommitBlocked(0));
-  EXPECT_FALSE(SpectrumCommitBlocked(1));
 }
 
 TEST(EditModalRules, SpectrumValuesAreHeldToTheVisibleBand) {
-  // The seed for "Add row" and the sanitize pass on OK read the same band, which is the property
-  // that keeps "Add row" from proposing a value the commit then silently moves.
+  // New probes and immediate edits share the visible wavelength band.
   EXPECT_FLOAT_EQ(ClampSpectrumWavelengthNm(300.0f), kSpectrumWavelengthMinNm);
   EXPECT_FLOAT_EQ(ClampSpectrumWavelengthNm(kSpectrumWavelengthMinNm), kSpectrumWavelengthMinNm);
   EXPECT_FLOAT_EQ(ClampSpectrumWavelengthNm(550.0f), 550.0f);
   EXPECT_FLOAT_EQ(ClampSpectrumWavelengthNm(kSpectrumWavelengthMaxNm), kSpectrumWavelengthMaxNm);
   EXPECT_FLOAT_EQ(ClampSpectrumWavelengthNm(900.0f), kSpectrumWavelengthMaxNm);
-  // Idempotence is what makes "seed then sanitize" a no-op for an untouched row. Without it a row
-  // the user never edited would move on every OK.
+  // Reapplying the same domain leaves a probe unchanged.
   for (float nm : { -1e6f, 0.0f, 379.0f, kSpectrumWavelengthMinNm, 550.0f, kSpectrumWavelengthMaxNm, 781.0f, 1e6f }) {
     const float once = ClampSpectrumWavelengthNm(nm);
     EXPECT_FLOAT_EQ(ClampSpectrumWavelengthNm(once), once) << "input " << nm;
   }
-  // A negative weight would subtract light rather than dim the row.
-  EXPECT_FLOAT_EQ(ClampSpectrumWeight(-1.0f), 0.0f);
-  EXPECT_FLOAT_EQ(ClampSpectrumWeight(0.0f), 0.0f);
-  EXPECT_FLOAT_EQ(ClampSpectrumWeight(2.5f), 2.5f);
 }
 
 // The shape-scalar domain table. Before it was data, these numbers were written out at each of the

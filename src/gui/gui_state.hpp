@@ -231,6 +231,7 @@ struct GuiState : SceneDocument, EntryEditorSession {
   // own contents (search text, which rows are unchecked) do NOT live here — they are TU-local to
   // defaults_panel.cpp, are rebuilt every time the panel opens, and have no Revert semantics.
   bool defaults_panel_open = false;
+  bool spectrum_window_open = false;  // Immediate tool window; session-only.
 
   // The read-only "Summary" window (config_summary_window.cpp): one page of the current document
   // for a screenshot. Session-only like the two above. Unlike the analysis tool's selection, which stays
@@ -584,42 +585,6 @@ inline bool AnyMarkerRequested(const GuiState& s) {
 // is that no site types it.
 //
 // Placement note for whoever adds the next one: gui_state.hpp is "state structures", and
-// FormatCrystalIdentity is not a pure predicate on a struct the way IsProbZero / LayerProducesNoRays
-// are — it reads GuiState and returns a display string. Four of them is still within what this file
-// carries comfortably. If a fifth and sixth formatting free function want in here, that is the
-// signal to split them out into a gui_formatting.{hpp,cpp} instead of letting this file become
-// "state + formatting toolbox". This sentence is the search anchor for that moment; do not delete it.
-
-inline const char* CrystalTypeName(CrystalType type) {
-  return type == CrystalType::kPrism ? "Prism" : "Pyramid";
-}
-
-// The one spelling of "which crystal is this": `#N` (pool id), then the user's name when it has
-// one, then the type. Both the entry card's first row and the Colors window's crystal combos /
-// class summaries render it, so a user reading `#2 · plate · Prism` in the Colors window can find
-// the same string on a card.
-//
-// `#N` is ALWAYS present and is never replaced by the name, even when there is one: nothing stops
-// two crystals from carrying the same name, and two identical entries in a combo are worse than an
-// id-only label. N is the pool index (GuiState::crystals), which is the key the color refs actually
-// store — it is sparse (the pool is append-only; deleting a card never reclaims its slot) but
-// stable, and compacting it to make the numbers prettier would rewrite every ref's key and make the
-// number move whenever an unrelated card is deleted.
-inline std::string FormatCrystalIdentity(const GuiState& state, int pool_id) {
-  std::string out = "#" + std::to_string(pool_id);
-  if (!state.crystals.Contains(pool_id)) {
-    // The id still leads: a dangling ref's whole diagnostic value is WHICH id dangles.
-    return out + " <missing>";
-  }
-  const CrystalConfig& cr = state.crystals[static_cast<size_t>(pool_id)];
-  if (!cr.name.empty()) {
-    out += " · " + cr.name;
-  }
-  out += " · ";
-  out += CrystalTypeName(cr.type);
-  return out;
-}
-
 // Size guard for ConfigSnapshot. If any field changes here, From/ApplyTo below must
 // be audited for matching changes. Apple Silicon + libc++ only (std::vector size varies
 // across stdlib implementations).

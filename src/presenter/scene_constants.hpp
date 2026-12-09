@@ -1,6 +1,11 @@
 #pragma once
 #include <cstddef>
 namespace lumice::gui {
+// How many characters of a filter's raypath body the entry card's summary keeps before it cuts to
+// "...". A named constant rather than a literal at each of its two sites, so that the number and
+// the reasoning about the card column it was measured against (FilterSummary in config_summary_presenter.cpp) can be
+// found from either end — the previous literal could only be reached by grepping the function name.
+inline constexpr size_t kFilterSummaryBodyChars = 16;
 enum DocumentMarker {
   kDocumentMarkerZenith,
   kDocumentMarkerNadir,

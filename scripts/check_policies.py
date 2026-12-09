@@ -39,7 +39,7 @@ Checks:
      Create/Set / Release C API (or lumice::ConfigOwningGuard).
   8. gui-state-field-tier-registration — every top-level field of
      `struct GuiState` (src/gui/gui_state.hpp) must be registered in EXACTLY
-     one of the two tables in src/gui/gui_state_tiers.hpp: `kFieldTierTable`
+     one of the two tables in src/presenter/state_tiers.hpp: `kFieldTierTable`
      (a governed tier — struct-hard/soft, display, view, session) or
      `kDerivedFieldsExcludeList` (runtime-derived / not governed). Adding a
      new GuiState field without touching the tiers header is a violation.
@@ -90,7 +90,7 @@ Checks:
   13. user-defaults-single-write-path — the personal-defaults override file has
      ONE writer under src/: WriteUserDefaultsFile is called from exactly one
      place (defaults_diff.cpp's WriteActiveOverlayDoc), and kUserDefaultsFileName
-     is named only by the store that owns it (src/gui/user_defaults.*). The rule
+     is named only by the store that owns it (src/presenter/defaults_presenter.*). The rule
      exists because the file once had two write paths: the defaults panel's move
      to the copy model changed the callers and copied the implementation, leaving
      the superseded read-mutate-write wrappers in place — unreachable, and still
@@ -884,7 +884,7 @@ def _scan_config_copies(path: Path, type_name: str, patterns) -> list[Violation]
 
 # gui-state-field-tier-registration: coverage-union check between the top-level
 # fields of `struct GuiState` (src/gui/gui_state.hpp) and the two registries in
-# `src/gui/gui_state_tiers.hpp` (`kFieldTierTable` + `kDerivedFieldsExcludeList`).
+# `src/presenter/state_tiers.hpp` (`kFieldTierTable` + `kDerivedFieldsExcludeList`).
 # This closes the "silently un-governed field" loophole — the whole point of the
 # reconcile-foundation geodetics — by failing the build when a GuiState field is
 # missing from BOTH tables, is registered in BOTH, or has been removed from the
@@ -896,7 +896,7 @@ def _scan_config_copies(path: Path, type_name: str, patterns) -> list[Violation]
 # walk the struct body line-by-line, tracking depth so nested-struct / method
 # bodies are ignored, and match top-level field lines with a bespoke regex.
 GUI_STATE_HPP = SRC / "gui" / "gui_state.hpp"
-GUI_STATE_TIERS_HPP = SRC / "gui" / "gui_state_tiers.hpp"
+GUI_STATE_TIERS_HPP = SRC / "presenter" / "state_tiers.hpp"
 
 GUI_FIELD_LINE_RE = re.compile(
     r"^"
@@ -1057,7 +1057,7 @@ def check_gui_state_field_tier_registration() -> list[Violation]:
                 tiers_open_line,
                 "gui-state-field-tier-registration",
                 f"GuiState field `{name}` is not registered in kFieldTierTable "
-                "or kDerivedFieldsExcludeList (src/gui/gui_state_tiers.hpp); "
+                "or kDerivedFieldsExcludeList (src/presenter/state_tiers.hpp); "
                 "pick a FieldTier or add it to kDerivedFieldsExcludeList "
                 "(see doc/gui/gui-state-governance.md).",
             )
@@ -1523,10 +1523,10 @@ def check_msvc_string_literal_limit() -> list[Violation]:
 # the only place that turns a … into a written key" comment. Nothing failed, so
 # nothing surfaced it — the contracts they claimed to protect were simply no longer
 # being asserted about the code that runs.
-USER_DEFAULTS_STORE_HPP = SRC / "gui" / "user_defaults.hpp"
-USER_DEFAULTS_STORE_CPP = SRC / "gui" / "user_defaults.cpp"
+USER_DEFAULTS_STORE_HPP = SRC / "presenter" / "defaults_presenter.hpp"
+USER_DEFAULTS_STORE_CPP = SRC / "presenter" / "defaults_presenter.cpp"
 # Both files, not just the .cpp: the constant is DEFINED in the header
-# (user_defaults.hpp's kUserDefaultsFileName), so exempting only the .cpp would make
+# (defaults_presenter.hpp's kUserDefaultsFileName), so exempting only the .cpp would make
 # the rule fail on a clean tree.
 USER_DEFAULTS_FILENAME_OWNERS = frozenset({USER_DEFAULTS_STORE_HPP, USER_DEFAULTS_STORE_CPP})
 USER_DEFAULTS_WRITE_CALL = re.compile(r"\bWriteUserDefaultsFile\s*\(")
@@ -1612,7 +1612,7 @@ def check_user_defaults_single_write_path() -> list[Violation]:
                         path,
                         lineno,
                         "user-defaults-single-write-path",
-                        "kUserDefaultsFileName belongs to the store (src/gui/user_defaults.*). "
+                        "kUserDefaultsFileName belongs to the store (src/presenter/defaults_presenter.*). "
                         "Naming it elsewhere means composing the override file's path outside the "
                         "one function that owns reading and writing it — route through "
                         "ReadActiveOverlayDoc / WriteActiveOverlayDoc. See AGENTS.md.",

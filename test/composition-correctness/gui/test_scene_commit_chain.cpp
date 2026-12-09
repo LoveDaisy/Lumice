@@ -1,9 +1,9 @@
 // Composition chain: the document the simulator is actually given.
 //
-// Units in the chain: file_io × gui_state × raypath_segments × panels (and, as the far side of the
-// seam, the core scene the C API builds). panels is here for one reason and it is not scaffolding:
-// the entry card's filter summary is the only place the user sees what a filter says without
-// opening it, and it is computed from the same sum-of-products the commit path expands.
+// Units in the chain: document codecs/scene bridge × SceneDocument × filter text × summary
+// presenter (and, as the far side of the seam, the core scene the C API builds). The entry card's
+// filter summary is the only place the user sees what a filter says without opening it, and it
+// is computed from the same sum-of-products the commit path expands.
 //
 // What the collaboration produces that is observable: the scene handed to the simulator says what
 // the document on screen says. BuildScene is the single emitter, under two intents that answer two
@@ -39,6 +39,7 @@
 #include "lumice_base.h"
 #include "lumice_editor.h"
 #include "lumice_scene.h"
+#include "presenter/config_summary_presenter.hpp"
 #include "support/scene_json_helpers.hpp"
 
 namespace lumice::gui {

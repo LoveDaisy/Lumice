@@ -37,6 +37,10 @@ struct CopyMenuEntry {
   std::string text;
 };
 
+inline void CopyTextToClipboard(const std::string& text) {
+  ImGui::SetClipboardText(text.c_str());
+}
+
 // A right-click menu on the last submitted item, one MenuItem per entry the builder returns.
 // Returns true on the frame an entry was chosen (and its text written to the clipboard).
 inline bool CopyMenuForLastItem(const std::function<std::vector<CopyMenuEntry>()>& build_entries) {

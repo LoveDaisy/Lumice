@@ -37,7 +37,7 @@ enum class DefaultsPanelSection {
 // used to read "Save Current as Defaults", which described the panel when Save was the only thing
 // it did; the panel now EDITS these settings, and a title naming one of its buttons made the
 // entry point and the window it opens look like two different features.
-inline constexpr const char* kDefaultsPanelTitle = "Settings";
+inline constexpr const char* kDefaultsPanelTitle = "Settings###Defaults/1";
 
 // Fixed width, user-resizable height with both section floors and the pinned action row.
 inline constexpr float kDefaultsPanelWidth = 760.0f;
