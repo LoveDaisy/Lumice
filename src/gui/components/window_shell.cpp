@@ -112,10 +112,20 @@ std::optional<ModalResult> DrawModalDialog(
   if (!ImGui::IsPopupOpen(name.c_str())) {
     ImGui::OpenPopup(name.c_str());
   }
-  ImGui::SetNextWindowSizeConstraints(ImVec2(UiPx(280), 0), ImVec2(UiPx(640), ImGui::GetMainViewport()->WorkSize.y));
+  ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking;
+  if (dialog.window) {
+    const auto& spec = *dialog.window;
+    ImGui::SetNextWindowSizeConstraints(
+        { UiPx(spec.min_size.x), UiPx(spec.min_size.y) },
+        { spec.fixed_width ? UiPx(spec.default_size.x) : FLT_MAX, ImGui::GetMainViewport()->WorkSize.y });
+    ImGui::SetNextWindowSize({ UiPx(spec.default_size.x), UiPx(spec.default_size.y) }, ImGuiCond_FirstUseEver);
+    flags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | spec.flags;
+  } else {
+    ImGui::SetNextWindowSizeConstraints(ImVec2(UiPx(280), 0), ImVec2(UiPx(640), ImGui::GetMainViewport()->WorkSize.y));
+  }
   bool open = true;
   std::optional<ModalOutcome> outcome;
-  if (ImGui::BeginPopupModal(name.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
+  if (ImGui::BeginPopupModal(name.c_str(), &open, flags)) {
     const bool editing = ImGui::GetActiveID() != 0;
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + UiPx(400));
     ImGui::TextUnformatted(dialog.message.c_str());
@@ -158,6 +168,13 @@ std::optional<ModalResult> DrawModalDialog(
   const ModalResult result{ dialog.id, *outcome };
   queue.pending_.pop_front();
   return result;
+}
+
+void ResetWindowLayout(const char* name, ImVec2 size) {
+  if (auto* window = ImGui::FindWindowByName(name)) {
+    window->Size = window->SizeFull = { UiPx(size.x), UiPx(size.y) };
+    window->SetWindowSizeAllowFlags |= ImGuiCond_FirstUseEver;
+  }
 }
 
 }  // namespace lumice::gui::components

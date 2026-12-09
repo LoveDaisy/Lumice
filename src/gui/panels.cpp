@@ -169,133 +169,6 @@ int DuplicateEntryBelow(GuiState& state, int layer_idx, int entry_idx) {
 
 namespace {
 
-// Append " <In|Out>[ <sym>]" suffix shared by every filter type's summary.
-std::string FilterSummarySuffix(const FilterConfig& fc) {
-  std::string suffix = (fc.action == 0) ? " In" : " Out";
-  std::string sym;
-  if (fc.sym_p) {
-    sym += "P";
-  }
-  if (fc.sym_b) {
-    sym += "B";
-  }
-  if (fc.sym_d) {
-    sym += "D";
-  }
-  if (!sym.empty()) {
-    suffix += " " + sym;
-  }
-  return suffix;
-}
-
-}  // namespace
-
-// Generate filter summary text from filter config.
-//
-// Format dispatched by FilterParamVariant alternative:
-//   - Raypath:    "<raypath_text or *> <In|Out>[ <sym>]"        (e.g. "3-1-5 In PBD")
-//   - EntryExit:  "EE:<entry>-><exit> <In|Out>[ <sym>]"
-//
-// kFilterSummaryBodyChars-character truncation on the raypath body keeps the card text inside its
-// row. The number is a measurement of the card's value column, not a preference, so it moved when
-// the column did: the column was 121px while an Edit button shared the row with it, and is 151px
-// now that the button is gone, which is 16 body characters plus the ellipsis and the longest
-// direction/symmetry suffix. That is the whole reason the truncation is worth revisiting at all —
-// the button was spending a quarter of the row on making the filter less readable.
-//
-// Approximate on purpose, in both directions: the widest suffix (" Out PBD") overruns by about a
-// pixel, and an EntryExit body can be far longer than any of this, because what actually keeps a
-// value out of the icon rail is the card's clip rect. Truncation only decides where a long value
-// reads as CUT rather than as running off the edge.
-//
-// Pinned by `SceneCommitChain.ALongRaypathIsCutToTheCardsBodyLimit` in
-// test/composition-correctness/gui/test_scene_commit_chain.cpp. Other types
-// emit short prefixes that fit comfortably without truncation; if they ever
-// need truncation, add it per-type.
-//
-// Externally linked (declared in panels.hpp) so unit / GUI tests can assert
-// the rendered summary string directly. Implementation depends on
-// FilterSummarySuffix above (file-internal helper) — this is fine even
-// though the helper sits inside an anonymous namespace closed just above:
-// both live in the same TU.
-std::string FilterSummary(const std::optional<FilterConfig>& f) {
-  if (!f.has_value()) {
-    return "None";
-  }
-  const auto& fc = f.value();
-
-  std::string body;
-  if (fc.IsDegenerateSingleFactor()) {
-    body = std::visit(
-        [](const auto& p) -> std::string {
-          using T = std::decay_t<decltype(p)>;
-          if constexpr (std::is_same_v<T, RaypathParams>) {
-            if (p.raypath_text.empty()) {
-              return "*";
-            }
-            if (p.raypath_text.size() > kFilterSummaryBodyChars) {
-              return p.raypath_text.substr(0, kFilterSummaryBodyChars) + "...";
-            }
-            return p.raypath_text;
-          } else if constexpr (std::is_same_v<T, EntryExitParams>) {
-            // Format each end as "*" (wildcard / empty), the raw text (single
-            // value), or "{a,b,...}" (multi-value list). Length suffix encodes
-            // the four mode choices so the summary roundtrips with the edit
-            // modal's dropdown.
-            auto format_side = [](const std::string& t) -> std::string {
-              if (t.empty()) {
-                return "*";
-              }
-              if (t.find(',') == std::string::npos) {
-                return t;
-              }
-              return std::string("{") + t + "}";
-            };
-            std::string body = std::string("EE:") + format_side(p.entry_text) + "-" + format_side(p.exit_text);
-            switch (p.length_mode) {
-              case 1:
-                body += " L=" + std::to_string(p.min_len);
-                break;
-              case 2:
-                body += " L<=" + std::to_string(p.max_len);
-                break;
-              case 3:
-                body += " L=[" + std::to_string(p.min_len) + "," + std::to_string(p.max_len) + "]";
-                break;
-              case 0:
-              default:
-                break;
-            }
-            return body;
-          } else {
-            return "*";
-          }
-        },
-        fc.DegenerateFactor());
-  } else {
-    // Non-degenerate sum-of-products (multiple OR rows and/or AND factors).
-    // DegenerateFactor() would assert/UB here, so summarize without it: show the
-    // first row's canonical text (truncated) + "(+N more)" when more rows exist.
-    // This is the minimal non-crash display (333.3); the full multi-summand
-    // editor UI is 333.4.
-    std::string first = fc.param.empty() ? std::string{} : FormatSummandText(fc.param[0].factors);
-    if (first.empty()) {
-      first = "*";
-    }
-    if (first.size() > kFilterSummaryBodyChars) {
-      first = first.substr(0, kFilterSummaryBodyChars) + "...";
-    }
-    body = first;
-    if (fc.param.size() > 1) {
-      body += " (+" + std::to_string(fc.param.size() - 1) + " more)";
-    }
-  }
-
-  return body + FilterSummarySuffix(fc);
-}
-
-namespace {
-
 // Card layout: height is driven by ImGuiChildFlags_AutoResizeY so font/theme
 // changes adapt automatically (kThumbnailSize lives in gui_constants.hpp).
 // Destructive-button palette (delete/remove) lives in gui/destructive_style.hpp
@@ -1577,15 +1450,11 @@ void RenderSunControls(GuiState& state) {
     items[kSpectrumCount] = "Custom...";
     return items;
   }();
-  // Bind the combo to a local, NOT state.sun.spectrum_index: picking "Custom..." must not commit the
-  // custom index before the modal confirms. spectrum_index is only advanced to kCustomSpectrumIndex
-  // inside the modal's OK (single transactional commit), so dismissing via Escape / click-outside /
-  // Cancel leaves it at the prior valid preset. The combo re-reads spectrum_index each frame, so it
-  // shows the prior preset while the editor is open and flips to "Custom..." once OK commits.
+  // Custom opens an immediate editor and selects its retained probes.
   int combo_sel = state.sun.spectrum_index;
   if (ImGui::Combo(PanelLabel("sun.spectrum").c_str(), &combo_sel, kSpectrumComboItems, kSpectrumComboItemCount)) {
     if (combo_sel == kCustomSpectrumIndex) {
-      OpenSpectrumModal(state);  // intent-only: open the editor; OK is the sole commit point
+      OpenSpectrumWindow(state);  // Select custom and open its immediate editor.
     } else {
       state.sun.spectrum_index = combo_sel;
       // Keep custom_spectrum intact — it is only read when spectrum_index==kCustomSpectrumIndex, so
@@ -1600,7 +1469,7 @@ void RenderSunControls(GuiState& state) {
   ImGui::PopItemWidth();
   if (state.sun.spectrum_index == kCustomSpectrumIndex) {
     if (ImGui::SmallButton("Edit spectrum...##spectrum_edit")) {
-      OpenSpectrumModal(state);  // re-open editor for the existing custom spectrum
+      OpenSpectrumWindow(state);  // re-open editor for the existing custom spectrum
     }
   }
 }

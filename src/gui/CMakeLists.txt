@@ -85,10 +85,10 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/components/object_orbit.cpp
     ${PROJ_SRC_DIR}/gui/components/picture_input.cpp
     ${PROJ_SRC_DIR}/gui/components/workspace_shell.cpp
-    ${PROJ_SRC_DIR}/gui/config_summary.cpp
+    ${PROJ_SRC_DIR}/presenter/config_summary_presenter.cpp
     ${PROJ_SRC_DIR}/gui/config_summary_window.cpp
     ${PROJ_SRC_DIR}/gui/crystal_preview.cpp
-    ${PROJ_SRC_DIR}/gui/defaults_diff.cpp
+    ${PROJ_SRC_DIR}/presenter/field_schema.cpp
     ${PROJ_SRC_DIR}/gui/defaults_panel.cpp
     ${PROJ_SRC_DIR}/gui/destructive_style.cpp
     ${PROJ_SRC_DIR}/gui/diagnostics_platform.cpp
@@ -97,6 +97,7 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/export_fbo_renderer.cpp
     ${PROJ_SRC_DIR}/gui/edit_modals.cpp
     ${PROJ_SRC_DIR}/gui/field_editor_registry.cpp
+    ${PROJ_SRC_DIR}/gui/spectrum_window.cpp
     ${PROJ_SRC_DIR}/gui/panels.cpp
     ${PROJ_SRC_DIR}/gui/file_io.cpp
     ${PROJ_SRC_DIR}/gui/file_dialogs.cpp
@@ -119,6 +120,7 @@ add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/theme.cpp
     ${PROJ_SRC_DIR}/gui/tooltip.cpp
     ${PROJ_SRC_DIR}/gui/ui_scale.cpp
+    ${PROJ_SRC_DIR}/presenter/defaults_presenter.cpp
     ${PROJ_SRC_DIR}/gui/user_defaults.cpp
     ${PROJ_SRC_DIR}/gui/view_look_at.cpp
     ${PROJ_SRC_DIR}/gui/window_sizing.cpp

@@ -1,8 +1,8 @@
 // The Summary window (src/gui/config_summary_window.cpp) as the user reaches it: the top-bar
 // button opens and closes it, its own X closes it, every document reset closes it, and what it
-// draws is the page config_summary.cpp built — one two-column table per settings field, so the
-// rendered settings line count is the page's own field count (CountConfigSummaryFields) and not
-// a second enumeration; and per layer two document tables whose row counts are the page's own
+// draws is the presenter's page — one record table per settings group, whose total row count
+// is the page's own field count (CountConfigSummaryFields), not a second enumeration; and per
+// layer two document tables whose row counts are the page's own
 // tables' row counts.
 //
 // The page's CONTENT is asserted without a frame elsewhere (test_config_summary_rows.cpp for the
@@ -32,68 +32,42 @@ ImGuiWindow* SummaryWindow(ImGuiTestContext* ctx) {
   return (win != nullptr && win->WasActive) ? win : nullptr;
 }
 
-// The window's two-column table ("##summary_columns"), which seeds the ids of every table drawn
-// inside it: a table pushes its own id over the window's while its body is drawn
-// (imgui_tables.cpp BeginTableEx: PushOverrideID), so an inner table's id is seeded by the column
-// table's id, not the window's. Null when the window is not drawn.
-ImGuiTable* ColumnsTable(ImGuiTestContext* ctx) {
-  ImGuiWindow* win = SummaryWindow(ctx);
-  if (win == nullptr) {
+// Shared records now live in two independent content-height panes, not a layout table.
+ImGuiWindow* SummaryPane(ImGuiTestContext* ctx, const char* id) {
+  auto* host = SummaryWindow(ctx);
+  if (!host)
     return nullptr;
+  for (auto* child : host->DC.ChildWindows) {
+    if (child->ChildId == host->GetID(id))
+      return child;
   }
-  return ImGui::TableFindByID(win->GetID("##summary_columns"));
+  return nullptr;
 }
-
-// A table drawn INSIDE the columns table in the frame just ended, by its id, or null. ImGui
-// keeps a table's record in its pool for a while after it stops being submitted, so a bigger
-// document drawn by an earlier case (or earlier in this one) leaves tables behind that a bare
-// TableFindByID still returns; only one active this frame counts.
-ImGuiTable* InnerTableThisFrame(ImGuiTable* columns, const std::string& id) {
-  ImGuiTable* table = ImGui::TableFindByID(ImGui::GetIDWithSeed(id.c_str(), nullptr, columns->ID));
-  if (table == nullptr || table->LastFrameActive < ImGui::GetFrameCount() - 1) {
+ImGuiWindow* ColumnsTable(ImGuiTestContext* ctx) {
+  return SummaryPane(ctx, "summary_document");
+}
+ImGuiTable* InnerTableThisFrame(ImGuiWindow* pane, const std::string& id) {
+  if (!pane)
     return nullptr;
-  }
-  return table;
+  auto* table = ImGui::TableFindByID(pane->GetID(id.c_str()));
+  return table && table->LastFrameActive >= ImGui::GetFrameCount() - 1 ? table : nullptr;
 }
-
-// The settings line tables the window drew this frame: "##summary_group_<g>_line_<f>" for group
-// g's f-th field, counted while they exist. Each holds exactly one row (ImGuiTable::CurrentRow,
-// the index of the last row submitted, survives EndTable and must read 0), so the number of
-// tables IS the rendered line count. Returns -1 on a table with more than one row, which would
-// mean the window stopped drawing one line per table, or when the columns table is not drawn.
 int RenderedSettingsLineCount(ImGuiTestContext* ctx, int group_count) {
-  ImGuiTable* columns = ColumnsTable(ctx);
-  if (columns == nullptr) {
+  auto* pane = SummaryPane(ctx, "summary_settings");
+  if (!pane)
     return -1;
-  }
   int lines = 0;
   for (int g = 0; g < group_count; ++g) {
-    for (int l = 0;; ++l) {
-      ImGuiTable* table =
-          InnerTableThisFrame(columns, "##summary_group_" + std::to_string(g) + "_line_" + std::to_string(l));
-      if (table == nullptr) {
-        break;
-      }
-      if (table->CurrentRow != 0) {
-        return -1;
-      }
-      ++lines;
-    }
+    auto* table = InnerTableThisFrame(pane, "summary_group_" + std::to_string(g));
+    if (!table)
+      return -1;
+    lines += table->CurrentRow + 1;
   }
   return lines;
 }
-
-// The number of DATA rows a document table drew this frame, by its id ("##summary_crystals_<l>" /
-// "##summary_shape_<l>"): CurrentRow is the index of the last row submitted, and the header
-// row is row 0, so a table with N entries reads N. -1 when the table was not drawn this frame,
-// which is also what a layer with no entries produces (the window skips an empty table).
 int RenderedDocumentRows(ImGuiTestContext* ctx, const std::string& id) {
-  ImGuiTable* columns = ColumnsTable(ctx);
-  if (columns == nullptr) {
-    return -1;
-  }
-  ImGuiTable* table = InnerTableThisFrame(columns, id);
-  return table == nullptr ? -1 : table->CurrentRow;
+  auto* table = InnerTableThisFrame(SummaryPane(ctx, "summary_document"), id);
+  return table ? table->CurrentRow : -1;
 }
 
 // Both document tables of every layer of `page` are on screen with the page's own row counts,
@@ -213,7 +187,7 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
       // Positive control: with the height still following the content, a taller document
       // grows the window. Without this, "the drag was not overridden" below could pass because
       // nothing ever moves the height at all.
-      SeedManyLayerDocument(6);
+      SeedManyLayerDocument(12);
       ctx->Yield(3);
       const float fitted_tall = SummaryWindow(ctx)->Size.y;
       IM_CHECK_GT(fitted_tall, fitted_default);
@@ -226,7 +200,7 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
       ctx->WindowMove(kWindowRef, ImVec2(20.0f, 20.0f));
       ctx->Yield(2);
       IM_CHECK_EQ(SummaryWindow(ctx)->Size.y, fitted_default);
-      const float dragged = fitted_default + 120.0f;
+      const float dragged = fitted_default + 60.0f;
       IM_CHECK_LE(dragged, 900.0f);
       ctx->WindowResize(kWindowRef, ImVec2(1200.0f, dragged));
       ctx->Yield(2);
@@ -234,7 +208,7 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
 
       // Once dragged, the content no longer drives it: the same taller document that grew the
       // untouched window leaves this one alone.
-      SeedManyLayerDocument(6);
+      SeedManyLayerDocument(12);
       ctx->Yield(3);
       IM_CHECK_EQ(SummaryWindow(ctx)->Size.y, dragged);
 
@@ -356,9 +330,9 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(RenderedSettingsLineCount(ctx, default_groups), default_lines);
       // One group more than the page has must NOT exist: the window draws exactly the page.
       {
-        ImGuiTable* columns = ColumnsTable(ctx);
+        ImGuiWindow* columns = SummaryPane(ctx, "summary_settings");
         IM_CHECK(columns != nullptr);
-        const std::string beyond = "##summary_group_" + std::to_string(default_groups) + "_line_0";
+        const std::string beyond = "summary_group_" + std::to_string(default_groups);
         IM_CHECK(InnerTableThisFrame(columns, beyond) == nullptr);
       }
       // The default document: one layer, one entry — one row in each of its two tables.
@@ -454,7 +428,7 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
       IM_CHECK_STR_EQ(ImGui::GetClipboardText(), "");
 
       ctx->SetRef(kWindowRef);
-      ctx->ItemClick(ICON_FA_COPY " Copy as text");
+      ctx->ItemClick("**/copy_text/###command");
       ctx->Yield(2);
       const std::string default_text = gui::FormatConfigSummaryAsText(gui::BuildConfigSummary(gui::g_state));
       IM_CHECK_STR_EQ(ImGui::GetClipboardText(), default_text.c_str());
@@ -463,7 +437,7 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
 
       SeedTwoLayerDocument();
       ctx->Yield(3);
-      ctx->ItemClick(ICON_FA_COPY " Copy as text");
+      ctx->ItemClick("**/copy_text/###command");
       ctx->Yield(2);
       const std::string two_layer_text = gui::FormatConfigSummaryAsText(gui::BuildConfigSummary(gui::g_state));
       IM_CHECK(two_layer_text != default_text);

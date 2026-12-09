@@ -31,25 +31,14 @@ inline bool AtSpectrumRowCap(int row_count) {
   return row_count >= kSpectrumHardMax;
 }
 
-// The custom-spectrum editor's OK button. An empty list cannot become a spectrum, and committing
-// one would break the invariant "spectrum_index == custom ⟹ buffer non-empty".
-inline bool SpectrumCommitBlocked(std::size_t row_count) {
-  return row_count == 0;
-}
-
 // The visible band a custom-spectrum wavelength is held to. Two sites need it — the seed for a
-// newly added row and the sanitize pass on OK — and they must agree, or "Add row" can propose a
+// newly added row and the immediate wavelength editor — and they must agree, or "Add row" can propose a
 // value the commit then silently moves.
 constexpr float kSpectrumWavelengthMinNm = 380.0f;
 constexpr float kSpectrumWavelengthMaxNm = 780.0f;
 
 inline float ClampSpectrumWavelengthNm(float wavelength_nm) {
   return std::clamp(wavelength_nm, kSpectrumWavelengthMinNm, kSpectrumWavelengthMaxNm);
-}
-
-// Weights are amplitudes, so a negative one is not a dim row — it is a row that subtracts light.
-inline float ClampSpectrumWeight(float weight) {
-  return std::max(weight, 0.0f);
 }
 
 }  // namespace lumice::gui

@@ -32,6 +32,7 @@
 #include "gui/gui_logger.hpp"
 #include "gui/gui_state_reconcile.hpp"
 #include "gui/mono_exposure_scale.hpp"
+#include "gui/panels.hpp"
 #include "gui/preview_downgrade.hpp"
 #include "gui/theme.hpp"
 #include "gui/user_defaults.hpp"
@@ -53,7 +54,7 @@ void RenderAppFrame(GLFWwindow* window, float window_width, float window_height,
   RenderAnalyzeInspectorWindow(g_state);
   RenderStatusBar(window_width, window_height);
   RenderEditModals(g_state, window);
-  RenderSpectrumModal(g_state);
+  RenderSpectrumWindow(g_state);
   RenderUnsavedPopup(window);
   RenderSaveModifiedPopup(window);
   RenderDefaultsPanel(g_state);
@@ -1876,6 +1877,7 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // (which keeps that window open across kRevert): nothing in this window is worth keeping open,
   // and one rule that covers every reason is the shape the edit modal's close above settled on.
   state.config_summary_window_open = false;
+  state.spectrum_window_open = false;
   // And an armed Angular Distance pick, by the same reasoning as the Summary window: the pick
   // would otherwise survive into the next document, with the next click adding a ring to a list
   // the user never aimed at.

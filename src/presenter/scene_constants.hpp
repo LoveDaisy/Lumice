@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 namespace lumice::gui {
+inline constexpr size_t kFilterSummaryBodyChars = 16;
 enum DocumentMarker {
   kDocumentMarkerZenith,
   kDocumentMarkerNadir,

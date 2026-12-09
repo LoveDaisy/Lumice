@@ -135,6 +135,8 @@ std::optional<int> DrawChoiceField(const char* id, const FieldBinding& field, in
 std::optional<std::array<float, 3>> DrawColorField(const char* id, const FieldBinding& field,
                                                    std::array<float, 3> value, FieldLayout layout = {});
 std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float value);
+// Input-only, leading-label integer domain; never round-trip worker counts or indices through float.
+std::optional<int> DrawDomainInt(const char* id, const char* label, int value, int minimum, int maximum);
 
 // Indexed collection colors have no static registry leaf. Share the same color editor,
 // without pretending an unrelated document field governs their applicability.

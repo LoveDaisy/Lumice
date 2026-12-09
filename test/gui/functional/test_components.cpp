@@ -38,6 +38,7 @@ struct Probe {
   bool pick = false;
   int dash_vertices = 0, clipped_dash_vertices = 0;
   int visits = 0;
+  bool number_heading_visible = false;
   bool styles_restored = false;
   comp::CommandLayout::Tone group_tone = comp::CommandLayout::Tone::kDefault;
   ImU32 neutral = 0, stop = 0, run = 0;
@@ -59,10 +60,12 @@ void DrawProbe(ImGuiTestContext*) {
   ImGui::SetNextWindowSize(ImVec2(gui::UiPx(550), gui::UiPx(420)), ImGuiCond_Always);
   ImGui::Begin("Component probe", nullptr, ImGuiWindowFlags_NoSavedSettings);
   if (g.mode == 0) {
-    const comp::Column columns[] = { { "name", "Layer" }, { "graphics", "Graphics" }, { "labels", "Labels" } };
+    const comp::Column columns[] = { { "name", "#" }, { "graphics", "Graphics" }, { "labels", "Labels" } };
     g.visits = 0;
     comp::DrawRecords("records", { columns, 3 }, {}, [&](comp::RowCells& rows) {
       ++g.visits;
+      const char* heading = ImGui::TableGetColumnName(0);
+      g.number_heading_visible = ImGui::FindRenderedTextEnd(heading) > heading;
       rows.Row("layer", [&](comp::RowCells& row) {
         row.Text("name", "Physical layer");
         const auto state = g.unavailable ? comp::SwitchState::kUnavailable :
@@ -206,6 +209,8 @@ struct KitProbe {
   int mode = 0;
   comp::FieldLayout layout{};
   int integer = 2, choice = 0, edits = 0;
+  int exact_integer = 16777217;
+  bool input_only = false;
   bool boolean = false, invalid = false, open = true, text_enabled = true;
   float scalar = 10000;
   std::array<float, 3> color{ 0.2f, 0.3f, 0.4f };
@@ -270,12 +275,15 @@ void DrawKit(ImGuiTestContext*) {
       kit.color = *edit;
       ++kit.edits;
     }
-    if (auto edit = comp::DrawDomainScalar(
-            "domain", { "Mean", 0, 90, "%.2f", gui::SliderScale::kLinear, true, nullptr, "Indexed domain", kit.layout },
-            kit.scalar)) {
+    if (auto edit = comp::DrawDomainScalar("domain",
+                                           { "Mean", 0, 90, "%.2f", gui::SliderScale::kLinear, true, nullptr,
+                                             "Indexed domain", kit.layout, kit.input_only },
+                                           kit.scalar)) {
       kit.scalar = *edit;
       ++kit.edits;
     }
+    if (auto edit = comp::DrawDomainInt("exact_integer", "Index", kit.exact_integer, 0, INT_MAX))
+      kit.exact_integer = *edit;
   } else if (kit.mode == 1) {
     comp::ValidatedTextSpec spec;
     spec.hint = "Name";
@@ -403,6 +411,15 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       kit.input.renderer.tone = LUMICE_TONE_PRINT;
       ctx->Yield(2);
       IM_CHECK(!comp::BindField("overlay_grid_color", kit.input).Enabled());
+      IM_CHECK_EQ(kit.exact_integer, 16777217);
+      ctx->ItemInputValue("exact_integer/###integer_input", 16777219);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.exact_integer, 16777219);
+      kit.input_only = true;
+      ctx->Yield(2);
+      ctx->ItemInputValue("domain/###scalar_input", 23.5f);
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.scalar, 23.5f);
     };
   }
   {
@@ -753,6 +770,7 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       Start(ctx, 0);
       IM_CHECK_EQ(g.visits, 1);
+      IM_CHECK(g.number_heading_visible);
       IM_CHECK_EQ(g.switches, 0);
       IM_CHECK(!g.layer);
       ctx->ItemClick("records/layer/graphics/visibility/graphics/##switch");

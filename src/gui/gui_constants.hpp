@@ -126,7 +126,7 @@ constexpr float kInputWidth = 60.0f;
 // "...". A named constant rather than a literal at each of its two sites, so that the number and
 // the reasoning about the card column it was measured against (FilterSummary in panels.cpp) can be
 // found from either end — the previous literal could only be reached by grepping the function name.
-constexpr size_t kFilterSummaryBodyChars = 16;
+
 
 // Reference drag track length, in pixels: the horizontal distance a DragFloat traverses to
 // cross its whole domain. It is the width SliderWithInput's slider half gets, so a merged

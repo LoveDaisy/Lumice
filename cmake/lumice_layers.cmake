@@ -313,6 +313,16 @@ set(LUMICE_LAYER_capi_FILES
 set(LUMICE_LAYER_presenter_FILES
   presenter/color_class_presenter.cpp
   presenter/color_class_presenter.hpp
+  presenter/field_schema.hpp
+  presenter/field_schema.cpp
+  presenter/defaults_presenter.hpp
+  presenter/defaults_presenter.cpp
+  presenter/config_summary_presenter.hpp
+  presenter/config_summary_presenter.cpp
+  presenter/state_tiers.hpp
+  presenter/ray_num_domain.hpp
+  presenter/preview_style.hpp
+  presenter/wedge_feedback.hpp
   presenter/client_logger.hpp
   presenter/document_semantics.hpp
   presenter/aspect_ratio_rules.hpp

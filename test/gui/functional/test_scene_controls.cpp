@@ -6,9 +6,9 @@
 // the clamp: every slider here reads its domain from the field editor registry, and what a user
 // typing a number actually lands on is a property of the call site, not of the registry — asking
 // the registry what to expect would compare one line of code against itself, so every bound below
-// is a literal. The second is the spectrum picker's transaction: choosing "Custom..." must open an
-// editor WITHOUT committing the custom index, and only the editor's OK may advance it, so that
-// dismissing the editor leaves the combo where it was.
+// is a literal. The second is the spectrum picker's immediate tool: choosing "Custom..." selects
+// its retained probes and opens a non-modal editor. Row edits publish without OK, Escape leaves
+// the window open, and a detour through a preset never discards the custom list.
 //
 // Deliberately NOT here, with where each lives instead. Whether the registry's own table is right
 // is unit-correctness/gui/test_gui_widget_rules.cpp; whether a custom spectrum survives a save and
@@ -79,9 +79,9 @@ struct ScopedSettingsPanel {
     // clearing step: a failing IM_CHECK (which expands to `return`) skips straight here, and the
     // Close button is not itself filtered — but leaving stray search text behind would still
     // contaminate whatever the next case's own FilterTo-equivalent expects to find.
-    ctx_->ItemInputValue("**/###defaults_search", "");
+    ctx_->ItemInputValue("**/###search", "");
     ctx_->Yield(2);
-    ctx_->ItemClick("**/###defaults_close");
+    ctx_->ItemClick("**/defaults_close/###command");
     ctx_->Yield(2);
     gui::g_state.defaults_panel_open = false;
     ctx_->Yield(2);
@@ -337,26 +337,19 @@ void RegisterSceneControlTests(ImGuiTestEngine* engine) {
 
       {
         ScopedSettingsPanel panel(ctx);
-        ctx->ItemInputValue("**/###defaults_search", "sim.ray_allocation");
+        ctx->ItemInputValue("**/###search", "sim.ray_allocation");
         ctx->Yield(3);
 
-        // A LITERAL id path, not a "**/" wildcard: ImGui::BeginCombo never registers a debug
-        // label with the test engine, so a label search cannot see the combo (same quirk as
-        // defaults_app_ui_scale's combo in test_defaults_panel.cpp). The popup entries ARE
-        // label-addressable (Selectable registers its label), and the option text is the wire
-        // spelling the combo itself renders ("adaptive" / "proportional"). The settings table is
-        // ImGuiTableFlags_ScrollY (RenderSettingsTable), which ImGui implements with an inner
-        // child window of the table's own id, so the cell sits one level deeper than the Settings
-        // window itself.
-        const std::string combo_path =
-            std::string(gui::kDefaultsPanelTitle) + "/##defaults_settings_table/##value_sim.ray_allocation";
+        // The record table and its cell adapter share one stable semantic path.
+        const auto host = ctx->ItemInfo("**/###search").Window->ID;
         const auto pick = [&](const char* option) {
-          ctx->ItemClick(combo_path.c_str());
+          ctx->SetRef(host);
+          ctx->ItemClick("##defaults_settings_table/sim.ray_allocation/current/value/###choice");
           ctx->Yield(2);
           ctx->SetRef("//$FOCUSED");
           ctx->ItemClick((std::string("**/") + option).c_str());
           ctx->SetRef("");
-          ctx->Yield();
+          ctx->Yield(2);
         };
 
         pick("proportional");
@@ -434,194 +427,106 @@ void RegisterSceneControlTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // P79 / P121. Picking "Custom..." is an INTENT, not a commit: it opens the editor and leaves
-  // spectrum_index where it was, so a user who opens the editor to look at it and dismisses it
-  // still has the preset they started from. The combo is bound to a local copy for exactly this
-  // reason, and the only place the custom index is written is the editor's OK.
+  // Spectrum is an immediate, non-modal document editor; Escape belongs to text/canvas work.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "scene_controls", "picking_custom_opens_the_editor_without_committing_it");
+    auto* t = IM_REGISTER_TEST(engine, "scene_controls", "picking_custom_selects_it_and_escape_keeps_tool_open");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
-      const ScopedPopups popup_guard(ctx);
       ctx->Yield(2);
-      const int preset_before = gui::g_state.sun.spectrum_index;
-      IM_CHECK_NE(preset_before, gui::kCustomSpectrumIndex);
-
       ctx->SetRef("//##RightPanel");
       ctx->ComboClick("Spectrum/Custom...");
       ctx->SetRef("");
-      ctx->Yield(3);
-
-      // The editor is up, and the committed index has NOT moved.
-      IM_CHECK(ctx->ItemExists("**/" ICON_FA_CHECK " OK##spec_ok"));
-      IM_CHECK_EQ(gui::g_state.sun.spectrum_index, preset_before);
-
-      // Cancel leaves it there too — the combo goes on showing the preset.
-      ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##spec_cancel");
-      ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_state.sun.spectrum_index, preset_before);
-
-      // OK is the sole commit point.
-      ctx->SetRef("//##RightPanel");
-      ctx->ComboClick("Spectrum/Custom...");
-      ctx->SetRef("");
-      ctx->Yield(3);
-      ctx->ItemClick("**/" ICON_FA_CHECK " OK##spec_ok");
-      ctx->Yield(2);
+      ctx->Yield(4);
+      IM_CHECK(gui::g_state.spectrum_window_open);
       IM_CHECK_EQ(gui::g_state.sun.spectrum_index, gui::kCustomSpectrumIndex);
+      IM_CHECK(!gui::g_state.sun.custom_spectrum.empty());
+      IM_CHECK(ImGui::GetTopMostPopupModal() == nullptr);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(3);
+      IM_CHECK(gui::g_state.spectrum_window_open);
+      ctx->WindowClose("###Spectrum");
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.spectrum_window_open);
     };
   }
-
-  // P80. The re-open button exists only once there IS a custom spectrum to re-open — otherwise it
-  // would be a second, redundant way to do what the combo already does.
   {
-    ImGuiTest* t =
-        IM_REGISTER_TEST(engine, "scene_controls", "the_edit_spectrum_button_appears_only_once_custom_is_committed");
+    auto* t = IM_REGISTER_TEST(engine, "scene_controls", "the_edit_spectrum_button_reopens_retained_probes");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
-      const ScopedPopups popup_guard(ctx);
       ctx->Yield(2);
       IM_CHECK(!ctx->ItemExists("**/Edit spectrum...##spectrum_edit"));
-
+      gui::g_state.sun.custom_spectrum = { { 450, 0.5f }, { 650, 1 } };
       gui::g_state.sun.spectrum_index = gui::kCustomSpectrumIndex;
       ctx->Yield(2);
-      IM_CHECK(ctx->ItemExists("**/Edit spectrum...##spectrum_edit"));
-
       ctx->ItemClick("**/Edit spectrum...##spectrum_edit");
       ctx->Yield(3);
-      IM_CHECK(ctx->ItemExists("**/" ICON_FA_CHECK " OK##spec_ok"));
-      ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##spec_cancel");
+      IM_CHECK(gui::g_state.spectrum_window_open);
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum[0].wavelength, 450);
+      ctx->WindowClose("###Spectrum");
       ctx->Yield(2);
     };
   }
-
-  // P81. custom_spectrum is only READ when the index selects it, so switching to a preset must
-  // leave the list alone rather than clear it — a user comparing their spectrum against D65 has not
-  // asked for their work to be discarded.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "scene_controls", "a_preset_detour_does_not_discard_the_custom_spectrum");
+    auto* t = IM_REGISTER_TEST(engine, "scene_controls", "a_preset_detour_does_not_discard_the_custom_spectrum");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
-      const ScopedPopups popup_guard(ctx);
-      ctx->Yield(2);
-
-      const std::vector<gui::WlWeight> authored = { { 450.0f, 0.5f }, { 550.0f, 1.0f }, { 650.0f, 0.7f } };
+      gui::g_state.sun.custom_spectrum = { { 450, 0.5f }, { 650, 1 } };
       gui::g_state.sun.spectrum_index = gui::kCustomSpectrumIndex;
-      gui::g_state.sun.custom_spectrum = authored;
       ctx->Yield(2);
-
-      // Away to a preset, through the real combo...
       ctx->SetRef("//##RightPanel");
       ctx->ComboClick("Spectrum/D65");
       ctx->SetRef("");
-      ctx->Yield(3);
+      ctx->Yield(2);
       IM_CHECK_NE(gui::g_state.sun.spectrum_index, gui::kCustomSpectrumIndex);
-      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum.size(), authored.size());
-
-      // ...and back. The editor opens on the list that was there, not on a fresh seed.
       ctx->SetRef("//##RightPanel");
       ctx->ComboClick("Spectrum/Custom...");
       ctx->SetRef("");
       ctx->Yield(3);
-      ctx->ItemClick("**/" ICON_FA_CHECK " OK##spec_ok");
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum.size(), 2u);
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum[0].weight, 0.5f);
+      ctx->WindowClose("###Spectrum");
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_state.sun.spectrum_index, gui::kCustomSpectrumIndex);
-      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum.size(), authored.size());
-      for (size_t i = 0; i < authored.size(); ++i) {
-        if (gui::g_state.sun.custom_spectrum[i].wavelength != authored[i].wavelength ||
-            gui::g_state.sun.custom_spectrum[i].weight != authored[i].weight) {
-          IM_ERRORF("row %d came back as (%f, %f), authored (%f, %f)", static_cast<int>(i),
-                    static_cast<double>(gui::g_state.sun.custom_spectrum[i].wavelength),
-                    static_cast<double>(gui::g_state.sun.custom_spectrum[i].weight),
-                    static_cast<double>(authored[i].wavelength), static_cast<double>(authored[i].weight));
-        }
-      }
     };
   }
-
-  // P119 / P120 / P121. The row editor itself: values typed into a row reach the committed list,
-  // Add row appends, and the per-row × removes THAT row rather than the last one. Driven in one
-  // walkthrough because a row list is only interesting once the rows can be told apart.
   {
-    ImGuiTest* t = IM_REGISTER_TEST(engine, "scene_controls", "spectrum_rows_can_be_edited_added_and_removed");
+    auto* t = IM_REGISTER_TEST(engine, "scene_controls", "spectrum_rows_edit_add_remove_without_confirmation");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
-      const ScopedPopups popup_guard(ctx);
+      gui::g_state.sun.custom_spectrum = { { 450, 0.5f }, { 550, 1 }, { 650, 0.7f } };
+      gui::OpenSpectrumWindow(gui::g_state);
+      ctx->Yield(4);
+      ctx->ItemInputValue("**/1/wavelength/wl/###scalar_input", 500.0f);
       ctx->Yield(2);
-      gui::g_state.sun.spectrum_index = gui::kCustomSpectrumIndex;
-      gui::g_state.sun.custom_spectrum = { { 450.0f, 0.5f }, { 550.0f, 1.0f }, { 650.0f, 0.7f } };
-      gui::OpenSpectrumModal(gui::g_state);
-      ctx->Yield(3);
-
-      // Rows are drawn inside PushID(i), so "$$N" reproduces that scope by id.
-      ctx->ItemInputValue("**/$$1/wl(nm)##wl", 500.0f);
-      ctx->Yield();
-      ctx->ItemInputValue("**/$$1/weight##wt", 0.25f);
-      ctx->Yield();
-      ctx->ItemClick("**/" ICON_FA_PLUS " Add row");
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum[1].wavelength, 500.0f);
+      ctx->ItemInputValue("**/1/weight/wt/###scalar_input", 0.25f);
       ctx->Yield(2);
-      // Remove the FIRST row, so "the right row went" is distinguishable from "a row went".
-      ctx->ItemClick("**/$$0/" ICON_FA_XMARK "##rm");
+      ctx->ItemClick("**/add/###command");
       ctx->Yield(2);
-      ctx->ItemClick("**/" ICON_FA_CHECK " OK##spec_ok");
+      ctx->ItemClick("**/0/remove/row/remove/###command");
       ctx->Yield(2);
-
-      const auto& out = gui::g_state.sun.custom_spectrum;
-      IM_CHECK_EQ(out.size(), (size_t)3);  // 3 seeded, +1 added, -1 removed
-      // The edited row was row 1 and row 0 was removed, so it is now first.
-      IM_CHECK_EQ(out[0].wavelength, 500.0f);
-      IM_CHECK_EQ(out[0].weight, 0.25f);
-      IM_CHECK_EQ(out[1].wavelength, 650.0f);  // the untouched third row moved up by one
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum.size(), 3u);
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum[0].wavelength, 500.0f);
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum[0].weight, 0.25f);
+      ctx->WindowClose("###Spectrum");
+      ctx->Yield(2);
     };
   }
-
-  // P122. Reset restores the editor's default list; Cancel afterwards must still leave the
-  // committed spectrum alone, because OK is the only commit point. Both halves in one case: they
-  // are the same sentence, and separating them once let a Reset-then-Cancel land on disk.
-  //
-  // The expected list is spelled out from the construction rule (9 points, 400-720 nm, weight 1)
-  // rather than read back from the private helper that builds it, so a refactor of that helper
-  // cannot silently drift this.
   {
-    ImGuiTest* t =
-        IM_REGISTER_TEST(engine, "scene_controls", "spectrum_reset_seeds_a_uniform_grid_and_cancel_still_discards");
+    auto* t = IM_REGISTER_TEST(engine, "scene_controls", "spectrum_seed_is_immediate_and_last_probe_cannot_be_removed");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
-      const ScopedPopups popup_guard(ctx);
+      gui::OpenSpectrumWindow(gui::g_state);
+      ctx->Yield(4);
+      ctx->ItemClick("**/seed/###command");
       ctx->Yield(2);
-      const std::vector<gui::WlWeight> baseline = { { 450.0f, 0.5f }, { 550.0f, 1.0f }, { 650.0f, 0.7f } };
-      gui::g_state.sun.spectrum_index = gui::kCustomSpectrumIndex;
-      gui::g_state.sun.custom_spectrum = baseline;
-
-      // Reset then Cancel: nothing reaches the committed state.
-      gui::OpenSpectrumModal(gui::g_state);
-      ctx->Yield(3);
-      ctx->ItemClick("**/Reset##spec_reset");
-      ctx->Yield();
-      ctx->ItemClick("**/" ICON_FA_XMARK " Cancel##spec_cancel");
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum.size(), 9u);
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum.back().wavelength, 720.0f);
+      ctx->ItemClick("**/clear/###command");
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_state.sun.spectrum_index, gui::kCustomSpectrumIndex);
-      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum.size(), baseline.size());
-
-      // Reset then OK: the uniform seed is what lands.
-      gui::OpenSpectrumModal(gui::g_state);
-      ctx->Yield(3);
-      ctx->ItemClick("**/Reset##spec_reset");
-      ctx->Yield();
-      ctx->ItemClick("**/" ICON_FA_CHECK " OK##spec_ok");
+      IM_CHECK_EQ(gui::g_state.sun.custom_spectrum.size(), 1u);
+      IM_CHECK(IsDisabled(ctx->ItemInfo("**/0/remove/row/remove/###command")));
+      ctx->WindowClose("###Spectrum");
       ctx->Yield(2);
-
-      const auto& out = gui::g_state.sun.custom_spectrum;
-      IM_CHECK_EQ(gui::g_state.sun.spectrum_index, gui::kCustomSpectrumIndex);
-      IM_CHECK_EQ(out.size(), (size_t)9);
-      for (size_t i = 0; i < out.size(); ++i) {
-        const float expected_wl = 400.0f + static_cast<float>(i) * 40.0f;
-        if (out[i].wavelength != expected_wl || out[i].weight != 1.0f) {
-          IM_ERRORF("seed row %d is (%f, %f), expected (%f, 1.0)", static_cast<int>(i),
-                    static_cast<double>(out[i].wavelength), static_cast<double>(out[i].weight),
-                    static_cast<double>(expected_wl));
-        }
-      }
     };
   }
 

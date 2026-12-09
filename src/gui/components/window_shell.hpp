@@ -38,6 +38,9 @@ bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpe
 void DrawFlexPane(const char* id, FlexPaneState& state, float preferred_height, float minimum_height,
                   float footer_height, const std::function<void()>& body);
 
+// Reset retained framework geometry at a host/test lifetime boundary. Sizes are design units.
+void ResetWindowLayout(const char* name, ImVec2 default_size);
+
 enum class ModalKind { kConfirmation, kNotice, kCustom };
 enum class ModalOutcome { kAccepted, kCancelled };
 struct ModalDialog {
@@ -45,6 +48,7 @@ struct ModalDialog {
   ModalKind kind = ModalKind::kConfirmation;
   std::string title;
   std::string message;
+  std::optional<WindowSpec> window{};
 };
 struct ModalResult {
   uint64_t id;

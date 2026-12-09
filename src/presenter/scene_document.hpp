@@ -1409,4 +1409,34 @@ std::vector<Layer> CompiledLayers(const std::vector<Layer>& layers,
 FilterConfig CompiledFilter(const FilterConfig& filter);
 bool CompiledFiltersEqual(const StableIdPool<FilterId, FilterConfig>& a, const StableIdPool<FilterId, FilterConfig>& b);
 
+inline const char* CrystalTypeName(CrystalType type) {
+  return type == CrystalType::kPrism ? "Prism" : "Pyramid";
+}
+
+// The one spelling of "which crystal is this": `#N` (pool id), then the user's name when it has
+// one, then the type. Both the entry card's first row and the Colors window's crystal combos /
+// class summaries render it, so a user reading `#2 · plate · Prism` in the Colors window can find
+// the same string on a card.
+//
+// `#N` is ALWAYS present and is never replaced by the name, even when there is one: nothing stops
+// two crystals from carrying the same name, and two identical entries in a combo are worse than an
+// id-only label. N is the pool index (GuiState::crystals), which is the key the color refs actually
+// store — it is sparse (the pool is append-only; deleting a card never reclaims its slot) but
+// stable, and compacting it to make the numbers prettier would rewrite every ref's key and make the
+// number move whenever an unrelated card is deleted.
+inline std::string FormatCrystalIdentity(const SceneDocument& state, int pool_id) {
+  std::string out = "#" + std::to_string(pool_id);
+  if (!state.crystals.Contains(pool_id)) {
+    // The id still leads: a dangling ref's whole diagnostic value is WHICH id dangles.
+    return out + " <missing>";
+  }
+  const CrystalConfig& cr = state.crystals[static_cast<size_t>(pool_id)];
+  if (!cr.name.empty()) {
+    out += " · " + cr.name;
+  }
+  out += " · ";
+  out += CrystalTypeName(cr.type);
+  return out;
+}
+
 }  // namespace lumice::gui

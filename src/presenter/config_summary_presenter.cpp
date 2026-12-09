@@ -1,4 +1,4 @@
-#include "gui/config_summary.hpp"
+#include "presenter/config_summary_presenter.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -7,20 +7,147 @@
 #include <optional>
 #include <utility>
 
-#include "gui/axis_presets.hpp"
-#include "gui/defaults_diff.hpp"
-#include "gui/field_editor_registry.hpp"
-#include "gui/file_io.hpp"
-#include "gui/gui_logger.hpp"
-#include "gui/gui_state_tiers.hpp"
-#include "gui/panels.hpp"
-#include "gui/raypath_segments.hpp"
-#include "gui/shape_scalar_domain.hpp"
-#include "gui/user_defaults.hpp"  // DescribeAxisPresetDomain — the badge tooltip's second line
 #include "include/lumice_base.h"
 #include "include/lumice_scene.h"
+#include "presenter/axis_presets.hpp"
+#include "presenter/client_logger.hpp"
+#include "presenter/defaults_presenter.hpp"
+#include "presenter/defaults_presenter.hpp"  // DescribeAxisPresetDomain — the badge tooltip's second line
+#include "presenter/field_schema.hpp"
+#include "presenter/filter_text.hpp"
+#include "presenter/project_codec.hpp"
+#include "presenter/shape_scalar_domain.hpp"
+#include "presenter/state_tiers.hpp"
 
 namespace lumice::gui {
+
+namespace {
+
+// Append " <In|Out>[ <sym>]" suffix shared by every filter type's summary.
+std::string FilterSummarySuffix(const FilterConfig& fc) {
+  std::string suffix = (fc.action == 0) ? " In" : " Out";
+  std::string sym;
+  if (fc.sym_p) {
+    sym += "P";
+  }
+  if (fc.sym_b) {
+    sym += "B";
+  }
+  if (fc.sym_d) {
+    sym += "D";
+  }
+  if (!sym.empty()) {
+    suffix += " " + sym;
+  }
+  return suffix;
+}
+
+}  // namespace
+
+// Generate filter summary text from filter config.
+//
+// Format dispatched by FilterParamVariant alternative:
+//   - Raypath:    "<raypath_text or *> <In|Out>[ <sym>]"        (e.g. "3-1-5 In PBD")
+//   - EntryExit:  "EE:<entry>-><exit> <In|Out>[ <sym>]"
+//
+// kFilterSummaryBodyChars-character truncation on the raypath body keeps the card text inside its
+// row. The number is a measurement of the card's value column, not a preference, so it moved when
+// the column did: the column was 121px while an Edit button shared the row with it, and is 151px
+// now that the button is gone, which is 16 body characters plus the ellipsis and the longest
+// direction/symmetry suffix. That is the whole reason the truncation is worth revisiting at all —
+// the button was spending a quarter of the row on making the filter less readable.
+//
+// Approximate on purpose, in both directions: the widest suffix (" Out PBD") overruns by about a
+// pixel, and an EntryExit body can be far longer than any of this, because what actually keeps a
+// value out of the icon rail is the card's clip rect. Truncation only decides where a long value
+// reads as CUT rather than as running off the edge.
+//
+// Pinned by `SceneCommitChain.ALongRaypathIsCutToTheCardsBodyLimit` in
+// test/composition-correctness/gui/test_scene_commit_chain.cpp. Other types
+// emit short prefixes that fit comfortably without truncation; if they ever
+// need truncation, add it per-type.
+//
+// Externally linked (declared in panels.hpp) so unit / GUI tests can assert
+// the rendered summary string directly. Implementation depends on
+// FilterSummarySuffix above (file-internal helper) — this is fine even
+// though the helper sits inside an anonymous namespace closed just above:
+// both live in the same TU.
+std::string FilterSummary(const std::optional<FilterConfig>& f) {
+  if (!f.has_value()) {
+    return "None";
+  }
+  const auto& fc = f.value();
+
+  std::string body;
+  if (fc.IsDegenerateSingleFactor()) {
+    body = std::visit(
+        [](const auto& p) -> std::string {
+          using T = std::decay_t<decltype(p)>;
+          if constexpr (std::is_same_v<T, RaypathParams>) {
+            if (p.raypath_text.empty()) {
+              return "*";
+            }
+            if (p.raypath_text.size() > kFilterSummaryBodyChars) {
+              return p.raypath_text.substr(0, kFilterSummaryBodyChars) + "...";
+            }
+            return p.raypath_text;
+          } else if constexpr (std::is_same_v<T, EntryExitParams>) {
+            // Format each end as "*" (wildcard / empty), the raw text (single
+            // value), or "{a,b,...}" (multi-value list). Length suffix encodes
+            // the four mode choices so the summary roundtrips with the edit
+            // modal's dropdown.
+            auto format_side = [](const std::string& t) -> std::string {
+              if (t.empty()) {
+                return "*";
+              }
+              if (t.find(',') == std::string::npos) {
+                return t;
+              }
+              return std::string("{") + t + "}";
+            };
+            std::string body = std::string("EE:") + format_side(p.entry_text) + "-" + format_side(p.exit_text);
+            switch (p.length_mode) {
+              case 1:
+                body += " L=" + std::to_string(p.min_len);
+                break;
+              case 2:
+                body += " L<=" + std::to_string(p.max_len);
+                break;
+              case 3:
+                body += " L=[" + std::to_string(p.min_len) + "," + std::to_string(p.max_len) + "]";
+                break;
+              case 0:
+              default:
+                break;
+            }
+            return body;
+          } else {
+            return "*";
+          }
+        },
+        fc.DegenerateFactor());
+  } else {
+    // Non-degenerate sum-of-products (multiple OR rows and/or AND factors).
+    // DegenerateFactor() would assert/UB here, so summarize without it: show the
+    // first row's canonical text (truncated) + "(+N more)" when more rows exist.
+    // This is the minimal non-crash display (333.3); the full multi-summand
+    // editor UI is 333.4.
+    std::string first = fc.param.empty() ? std::string{} : FormatSummandText(fc.param[0].factors);
+    if (first.empty()) {
+      first = "*";
+    }
+    if (first.size() > kFilterSummaryBodyChars) {
+      first = first.substr(0, kFilterSummaryBodyChars) + "...";
+    }
+    body = first;
+    if (fc.param.size() > 1) {
+      body += " (+" + std::to_string(fc.param.size() - 1) + " more)";
+    }
+  }
+
+  return body + FilterSummarySuffix(fc);
+}
+
 
 namespace {
 
@@ -156,7 +283,7 @@ std::vector<std::string> ShapeColumns() {
 
 // The entry's crystal, or null for a dangling crystal id (the card prints "<missing>" for it and
 // there is nothing more to describe).
-const CrystalConfig* CrystalOfEntry(const GuiState& state, const EntryCard& entry) {
+const CrystalConfig* CrystalOfEntry(const SceneDocument& state, const EntryCard& entry) {
   if (!state.crystals.Contains(entry.crystal_id)) {
     return nullptr;
   }
@@ -164,7 +291,7 @@ const CrystalConfig* CrystalOfEntry(const GuiState& state, const EntryCard& entr
 }
 
 // The Crystals table of layer `layer_idx`: one row per entry, in the layer's order.
-ConfigSummaryTable BuildCrystalsTable(const GuiState& state, int layer_idx) {
+ConfigSummaryTable BuildCrystalsTable(const SceneDocument& state, int layer_idx) {
   const Layer& layer = state.layers[static_cast<size_t>(layer_idx)];
   ConfigSummaryTable table;
   table.columns = CrystalsColumns();
@@ -220,7 +347,7 @@ ConfigSummaryTable BuildCrystalsTable(const GuiState& state, int layer_idx) {
 // The Shape table of layer `layer_idx`: row i is entry i, as in the Crystals table. The edit
 // modal's Crystal tab, column for column: the type's own scalars (a prism fills Height, a pyramid
 // the other five, the rest left empty), then the six faces.
-ConfigSummaryTable BuildShapeTable(const GuiState& state, int layer_idx) {
+ConfigSummaryTable BuildShapeTable(const SceneDocument& state, int layer_idx) {
   const Layer& layer = state.layers[static_cast<size_t>(layer_idx)];
   ConfigSummaryTable table;
   table.columns = ShapeColumns();
@@ -276,7 +403,7 @@ bool ConfigSummaryIncludesRootKey(std::string_view key) {
   return false;
 }
 
-std::vector<ConfigSummaryRow> BuildConfigSummaryRows(const GuiState& state) {
+std::vector<ConfigSummaryRow> BuildConfigSummaryRows(const SceneDocument& state) {
   json doc;
   try {
     doc = json::parse(SerializeGuiStateJson(state));
@@ -326,7 +453,7 @@ void SetConfigSummaryVersionForTest(std::string version) {
   g_version_override_for_test = std::move(version);
 }
 
-ConfigSummary BuildConfigSummary(const GuiState& state) {
+ConfigSummary BuildConfigSummary(const SceneDocument& state) {
   ConfigSummary summary;
   summary.version = g_version_override_for_test.value_or(LUMICE_GetVersionString());
 
@@ -339,7 +466,7 @@ ConfigSummary BuildConfigSummary(const GuiState& state) {
   for (auto& row : BuildConfigSummaryRows(state)) {
     const std::string root = row.key_path.substr(0, row.key_path.find('.'));
     const std::string leaf = row.key_path.size() > root.size() ? row.key_path.substr(root.size() + 1) : root;
-    const FieldEditorEntry* editor = FindFieldEditor(row.key_path);
+    const FieldSchemaEntry* editor = FindFieldSchema(row.key_path);
     const char* declared_label = LabelFor(row.key_path);
     ConfigSummaryField field{ declared_label != nullptr ? declared_label : Humanize(leaf), FormatDiffValue(row.value) };
 
@@ -350,7 +477,7 @@ ConfigSummary BuildConfigSummary(const GuiState& state) {
     }
     // The panel's BeginDisabled expression, read rather than restated: a leaf the panel greys or
     // does not draw right now is not printed. An unregistered leaf has no gate and is always on.
-    if (editor != nullptr && !editor->Constraint(state).enabled) {
+    if (editor != nullptr && !editor->Constraint(state, false).enabled) {
       continue;
     }
     auto it = groups.begin();
