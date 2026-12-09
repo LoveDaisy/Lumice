@@ -699,6 +699,50 @@ void RegisterExportPreviewTests(ImGuiTestEngine* engine) {
       const double psnr = DriveRepeatAndComparePsnr(ctx, /*preset_lens=*/-1, /*with_overlay=*/true);
       fprintf(stderr, "[export] labelled determinism PSNR = %.2f dB\n", psnr);
       IM_CHECK(psnr >= 30.0);
+
+      // Screen/export parity runs at DPI 1 only. Preserve the independent Retina-size and fixed-anchor
+      // detector here: identical exports at one DPI cannot catch both being rendered at half size.
+      const int w = gui::g_preview_vp.vp_w;
+      const int h = gui::g_preview_vp.vp_h;
+      IM_CHECK(w > 0);
+      IM_CHECK(h > 0);
+
+      // One baseline for both arms: same size, same params, no labels. The DPI reaches only the
+      // label pass, so the scene underneath is identical and subtracts out exactly.
+      std::vector<unsigned char> base;
+      IM_CHECK(DriveSizedRender(ctx, w, h, 1.0f, /*synth_label=*/false, &base));
+
+      std::vector<unsigned char> at_1x;
+      IM_CHECK(DriveSizedRender(ctx, w, h, 1.0f, /*synth_label=*/true, &at_1x));
+      std::vector<unsigned char> at_2x;
+      IM_CHECK(DriveSizedRender(ctx, w, h, 2.0f, /*synth_label=*/true, &at_2x));
+
+      const InkMetrics ink_1x = MeasureInk(base, at_1x, w, h);
+      const InkMetrics ink_2x = MeasureInk(base, at_2x, w, h);
+      IM_CHECK(ink_1x.ok);
+      IM_CHECK(ink_2x.ok);
+
+      const double wr = ink_2x.sigma_x / ink_1x.sigma_x;
+      const double hr = ink_2x.sigma_y / ink_1x.sigma_y;
+      fprintf(stderr,
+              "[export] label ink 1x sigma = %.2f x %.2f (box %dx%d), 2x sigma = %.2f x %.2f (box %dx%d), "
+              "ratios = %.3f / %.3f\n",
+              ink_1x.sigma_x, ink_1x.sigma_y, ink_1x.box_w, ink_1x.box_h, ink_2x.sigma_x, ink_2x.sigma_y, ink_2x.box_w,
+              ink_2x.box_h, wr, hr);
+
+      // Relative error against the exact factor of 2, width and height separately. ONE tolerance,
+      // stated as one number: a second, looser way of saying the same thing is how a judgement gets
+      // diluted without anyone deciding to dilute it. If a measurement ever shows this cannot catch
+      // a half-size regression, the answer is to TIGHTEN it, never to widen it.
+      IM_CHECK(std::abs(wr - 2.0) / 2.0 <= 0.05);
+      IM_CHECK(std::abs(hr - 2.0) / 2.0 <= 0.05);
+
+      // The conversion must move the size WITHOUT moving the label: the anchors are stated in
+      // logical points in both arms, so the ink stays centred on the same device pixel. This is the
+      // half that stays green under the old defect, and pinning it is what stops a "fix" that
+      // scales the text by rescaling the whole coordinate system.
+      IM_CHECK(std::abs(ink_2x.cx - ink_1x.cx) <= 2.0);
+      IM_CHECK(std::abs(ink_2x.cy - ink_1x.cy) <= 2.0);
     };
   }
 }
