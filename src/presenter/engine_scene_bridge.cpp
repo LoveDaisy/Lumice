@@ -15,6 +15,7 @@
 
 #include "presenter/aspect_ratio_rules.hpp"
 #include "presenter/axis_presets.hpp"
+#include "presenter/client_logger.hpp"
 #include "presenter/document_json.hpp"
 #include "presenter/document_semantics.hpp"
 #include "presenter/engine_scene_bridge.hpp"
@@ -23,7 +24,6 @@
 #include "util/color_space.hpp"
 #include "util/lens_focal.hpp"
 #include "util/lens_fov_default.hpp"
-#include "util/logger.hpp"
 #include "util/path_utils.hpp"
 namespace lumice::gui {
 using json = nlohmann::json;
@@ -178,12 +178,12 @@ static EELenBounds DecodeLengthMode(int mode, int min_len, int max_len) {
 // Clamp a GUI int to the C API ID range and warn on overflow.
 static int ClampIdValue(int v, const char* field_name) {
   if (v < 0) {
-    LOG_WARNING("[Filter] {} = {} clamped to 0 (LUMICE_MAX_ID range [0, {}])", field_name, v, LUMICE_MAX_ID);
+    GUI_LOG_WARNING("[Filter] {} = {} clamped to 0 (LUMICE_MAX_ID range [0, {}])", field_name, v, LUMICE_MAX_ID);
     return 0;
   }
   constexpr int max_id = LUMICE_MAX_ID;
   if (v > max_id) {
-    LOG_WARNING("[Filter] {} = {} clamped to {} (LUMICE_MAX_ID range [0, {}])", field_name, v, max_id, max_id);
+    GUI_LOG_WARNING("[Filter] {} = {} clamped to {} (LUMICE_MAX_ID range [0, {}])", field_name, v, max_id, max_id);
     return max_id;
   }
   return v;
@@ -452,12 +452,12 @@ bool BuildExportJsonOrWarn(const SceneDocument& state, std::string* out_json, st
     // the formatting choice where the audience is.
     size_t len = 0;
     if (LUMICE_SceneToJson(scene.get(), nullptr, 0, &len) != LUMICE_OK) {
-      LOG_WARNING("[FileIO] BuildExportJsonOrWarn: LUMICE_SceneToJson failed to size the document");
+      GUI_LOG_WARNING("[FileIO] BuildExportJsonOrWarn: LUMICE_SceneToJson failed to size the document");
       return false;
     }
     std::string buf(len + 1, '\0');
     if (LUMICE_SceneToJson(scene.get(), buf.data(), buf.size(), nullptr) != LUMICE_OK) {
-      LOG_WARNING("[FileIO] BuildExportJsonOrWarn: LUMICE_SceneToJson failed to serialize the scene");
+      GUI_LOG_WARNING("[FileIO] BuildExportJsonOrWarn: LUMICE_SceneToJson failed to serialize the scene");
       return false;
     }
     buf.resize(len);
@@ -775,19 +775,20 @@ static bool AddColorClasses(const SceneDocument& state, const std::map<int, int>
       // one straight to the scene. The window now shows the stored value as broken; this is the
       // matching promise on the commit side, that a broken one is not quietly committed either.
       if (ref.layer_idx < 0 || static_cast<size_t>(ref.layer_idx) >= state.layers.size()) {
-        LOG_WARNING("[FileIO] raypath_color[{}].match[{}] references layer {} which is not in the scene; skipped.", i,
-                    j, ref.layer_idx);
+        GUI_LOG_WARNING("[FileIO] raypath_color[{}].match[{}] references layer {} which is not in the scene; skipped.",
+                        i, j, ref.layer_idx);
         continue;
       }
       if (crystal_pool_to_core.find(ref.crystal_pool_id) == crystal_pool_to_core.end()) {
-        LOG_WARNING("[FileIO] raypath_color[{}].match[{}] references crystal pool {} not present in scene; skipped.", i,
-                    j, ref.crystal_pool_id);
+        GUI_LOG_WARNING(
+            "[FileIO] raypath_color[{}].match[{}] references crystal pool {} not present in scene; skipped.", i, j,
+            ref.crystal_pool_id);
         continue;
       }
       LUMICE_ColorPredicate probe{};
       if (!FillColorPredicate(&probe, ref)) {
-        LOG_WARNING("[FileIO] raypath_color[{}].match[{}] predicate not a single atom (\"{}\"); skipped.", i, j,
-                    ref.predicate_text);
+        GUI_LOG_WARNING("[FileIO] raypath_color[{}].match[{}] predicate not a single atom (\"{}\"); skipped.", i, j,
+                        ref.predicate_text);
         continue;
       }
       keep_refs[i].push_back(j);
@@ -898,7 +899,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
                     ColorClassOverflowInfo* color_overflow, GridOverflowInfo* grid_overflow) {
   ScenePtr scene(LUMICE_SceneCreate());
   if (!scene) {
-    LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneCreate failed");
+    GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneCreate failed");
     return nullptr;
   }
 
@@ -945,15 +946,15 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
         FillCrystalParam(state.crystals[entry.crystal_id], &param);
         int scene_cid = -1;
         if (LUMICE_SceneAddCrystal(scene.get(), &param, &scene_cid) != LUMICE_OK) {
-          LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddCrystal rejected crystal pool {}", entry.crystal_id);
+          GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddCrystal rejected crystal pool {}", entry.crystal_id);
           return nullptr;
         }
         if (scene_cid != cid) {
           // The scene's numbering rule and ComputeCrystalPoolToCoreIdMap's have parted — a
           // committed config would then name crystals the analysis panel maps to other slots.
           // Fail the build loudly rather than commit a scene the GUI's own map cannot read.
-          LOG_ERROR("[FileIO] BuildScene: scene assigned crystal id {} to pool {} but the pool map expected {}",
-                    scene_cid, entry.crystal_id, cid);
+          GUI_LOG_ERROR("[FileIO] BuildScene: scene assigned crystal id {} to pool {} but the pool map expected {}",
+                        scene_cid, entry.crystal_id, cid);
           return nullptr;
         }
         crystal_added[static_cast<size_t>(entry.crystal_id)] = true;
@@ -1010,7 +1011,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
     }
     int layer_id = -1;
     if (LUMICE_SceneAddScatterLayer(scene.get(), &dst_layer, &layer_id) != LUMICE_OK) {
-      LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddScatterLayer rejected layer {}", i);
+      GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddScatterLayer rejected layer {}", i);
       return nullptr;
     }
   }
@@ -1236,9 +1237,9 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
             grid_overflow->count =
                 static_cast<int>(over == GridOverflowInfo::Family::kElevation ? elevation.size() : longitude.size());
           }
-          LOG_WARNING("[FileIO] BuildScene: grid line count {} exceeds the export limit {}",
-                      over == GridOverflowInfo::Family::kElevation ? elevation.size() : longitude.size(),
-                      LUMICE_MAX_CONFIG_GRID_LINES);
+          GUI_LOG_WARNING("[FileIO] BuildScene: grid line count {} exceeds the export limit {}",
+                          over == GridOverflowInfo::Family::kElevation ? elevation.size() : longitude.size(),
+                          LUMICE_MAX_CONFIG_GRID_LINES);
           return nullptr;
         }
         FillGridLines(elevation, state.grid_color, state.grid_alpha, dst.elevation_grid, &dst.elevation_grid_count);
@@ -1337,7 +1338,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
     // by repeating the GUI's single colour and alpha, exactly as grid.angular_dist does.
     int renderer_id = -1;
     if (LUMICE_SceneAddRenderer(scene.get(), &dst, &renderer_id) != LUMICE_OK) {
-      LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddRenderer failed");
+      GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddRenderer failed");
       return nullptr;
     }
   }
@@ -1364,7 +1365,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
   }
   if (LUMICE_SceneSetLightSource(scene.get(), state.sun.altitude, 0.0f, state.sun.diameter, spectrum_name) !=
       LUMICE_OK) {
-    LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetLightSource failed");
+    GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetLightSource failed");
     return nullptr;
   }
   if (use_custom_spectrum) {
@@ -1373,8 +1374,8 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
     // count == 0 would CLEAR the spectrum back to "D65" and clobber the preset name above.
     int n = std::min(static_cast<int>(state.sun.custom_spectrum.size()), kSpectrumHardMax);
     if (static_cast<int>(state.sun.custom_spectrum.size()) > kSpectrumHardMax) {
-      LOG_WARNING("[FileIO] custom spectrum truncated from {} to {} entries", state.sun.custom_spectrum.size(),
-                  kSpectrumHardMax);
+      GUI_LOG_WARNING("[FileIO] custom spectrum truncated from {} to {} entries", state.sun.custom_spectrum.size(),
+                      kSpectrumHardMax);
     }
     std::vector<LUMICE_SpectrumEntry> entries(static_cast<size_t>(n));
     for (int i = 0; i < n; i++) {
@@ -1382,7 +1383,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
       entries[i].weight = state.sun.custom_spectrum[i].weight;
     }
     if (LUMICE_SceneSetCustomSpectrum(scene.get(), entries.data(), n) != LUMICE_OK) {
-      LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetCustomSpectrum failed");
+      GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetCustomSpectrum failed");
       return nullptr;
     }
   }
@@ -1391,7 +1392,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
   // pre-handle path left the memset-0 field untouched) and exposes no control for it.
   if (LUMICE_SceneSetSimParams(scene.get(), state.sim.infinite ? 1 : 0, SimRayCount(state.sim), state.sim.max_hits,
                                /*geom_clock=*/0) != LUMICE_OK) {
-    LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetSimParams failed");
+    GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetSimParams failed");
     return nullptr;
   }
   // Written on BOTH intents: the commit arm so the run allocates the way the document says, the
@@ -1402,7 +1403,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
   if (LUMICE_SceneSetRayAllocation(scene.get(), state.sim.ray_allocation_adaptive ?
                                                     LUMICE_RAY_ALLOCATION_ADAPTIVE :
                                                     LUMICE_RAY_ALLOCATION_PROPORTIONAL) != LUMICE_OK) {
-    LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetRayAllocation failed");
+    GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetRayAllocation failed");
     return nullptr;
   }
 

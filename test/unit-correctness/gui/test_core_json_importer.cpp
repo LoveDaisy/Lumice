@@ -1,7 +1,10 @@
 #include <gtest/gtest.h>
+#include <spdlog/sinks/ostream_sink.h>
 
 #include <nlohmann/json.hpp>
+#include <sstream>
 
+#include "presenter/client_logger.hpp"
 #include "presenter/core_json_importer.hpp"
 #include "presenter/engine_scene_bridge.hpp"
 #include "presenter/project_codec.hpp"
@@ -25,6 +28,28 @@ Json ImportedScene() {
                "view":{"elevation":12,"azimuth":23,"roll":34},"intensity_factor":4}],
     "raypath_color":{"mode":"painter","classes":[{"color":[1,0,0],"match":[{"layer":0,"crystal":900}]}]}
   })");
+}
+TEST(CoreJsonImporter, DiagnosticsStayOnTheFrontendLoggerChannel) {
+  std::ostringstream output;
+  auto& logger = GetGuiLogger();
+  const auto old_sinks = logger.sinks();
+  const auto old_level = logger.level();
+  struct Restore {
+    spdlog::logger& logger;
+    std::vector<spdlog::sink_ptr> sinks;
+    spdlog::level::level_enum level;
+    ~Restore() {
+      logger.sinks() = std::move(sinks);
+      logger.set_level(level);
+    }
+  } restore{ logger, old_sinks, old_level };
+  logger.sinks() = { std::make_shared<spdlog::sinks::ostream_sink_mt>(output) };
+  logger.set_level(spdlog::level::trace);
+  SceneDocument state;
+  EXPECT_TRUE(DeserializeFromJson(R"({"crystal":[{}]})", state));
+  logger.flush();
+  EXPECT_NE(output.str().find("states no"), std::string::npos);
+  TakeDocumentLoadNotices();
 }
 TEST(CoreJsonImporter, NonContiguousIdsBecomeSharedStablePoolReferences) {
   SceneDocument state;

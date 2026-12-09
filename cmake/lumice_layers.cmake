@@ -311,6 +311,7 @@ set(LUMICE_LAYER_capi_FILES
 # Standalone frontend interpretation, consuming capability headers only. Not part
 # of engine objects or the published analytic library.
 set(LUMICE_LAYER_presenter_FILES
+  presenter/client_logger.hpp
   presenter/document_semantics.hpp
   presenter/aspect_ratio_rules.hpp
   presenter/core_json_importer.cpp

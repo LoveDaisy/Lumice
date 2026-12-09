@@ -14,12 +14,12 @@
 #include <vector>
 
 #include "presenter/axis_presets.hpp"
+#include "presenter/client_logger.hpp"
 #include "presenter/document_json.hpp"
 #include "presenter/document_semantics.hpp"
 #include "presenter/project_codec.hpp"
 #include "util/lens_focal.hpp"
 #include "util/lens_fov_default.hpp"
-#include "util/logger.hpp"
 #include "util/path_utils.hpp"
 namespace lumice::gui {
 using json = nlohmann::json;
@@ -46,8 +46,8 @@ static void DecodeEELengthFromJson(const json& jf, int& length_mode, int& min_le
   } else if (has_max && !has_min) {
     length_mode = 2;  // upper bound only
   } else if (has_min && !has_max) {
-    LOG_WARNING("[FileIO] entry_exit filter with min_len={} but no max_len; mapping to range mode with max={}", min_v,
-                kEELenAbsoluteMax);
+    GUI_LOG_WARNING("[FileIO] entry_exit filter with min_len={} but no max_len; mapping to range mode with max={}",
+                    min_v, kEELenAbsoluteMax);
     length_mode = 3;
   } else {
     length_mode = 3;
@@ -288,7 +288,7 @@ static void WarnUnsupportedByDesign(const std::string& field, const std::string&
       "carry: " + gui_behavior + ". That is deliberate — the command-line renderer keeps the " +
       "freedom this editor does not, so the two are not expected to match field for field. The " +
       "value was dropped; the source file is untouched. Use the original config with the CLI to keep this setting.";
-  LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+  GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
   AppendDocumentLoadNotice(msg);
 }
 
@@ -358,7 +358,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
             " has an explicitly empty \"raypath\" array, which matches no ray at all — the editor has no way to "
             "write that, and its empty row means the opposite, so the filter was dropped rather than shown as its "
             "reverse. Any entry using it now has no filter. Use the original config with the CLI to keep this rule.";
-        LOG_WARNING("[FileIO] {}", msg);
+        GUI_LOG_WARNING("[FileIO] {}", msg);
         AppendDocumentLoadNotice(msg);
         continue;
       }
@@ -383,7 +383,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
         DecodeEELengthFromJson(jf, p.length_mode, p.min_len, p.max_len);
         f.SetEntryExit(p);
       } else {
-        LOG_WARNING("[FileIO] Unknown filter type '{}' on core JSON import, defaulting to empty raypath", type_str);
+        GUI_LOG_WARNING("[FileIO] Unknown filter type '{}' on core JSON import, defaulting to empty raypath", type_str);
         f.SetRaypath(RaypathParams{});
       }
       filter_map[id] = f;
@@ -405,7 +405,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
       if (TryReconstructComplexFilter(jf, raw_filter_json, rebuilt, fail_reason)) {
         filter_map[id] = rebuilt;
       } else {
-        LOG_WARNING("[FileIO] {}", fail_reason);
+        GUI_LOG_WARNING("[FileIO] {}", fail_reason);
         AppendDocumentLoadNotice(
             fail_reason +
             ". This filter was omitted. Rebuild a supported rule in the Filter tab, or use the original "
@@ -453,7 +453,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
         const std::string msg = std::string("scene.light_source states no \"spectrum\"; loaded as ") +
                                 kSpectrumNames[SunConfig{}.spectrum_index] +
                                 " (core rejects this document outright, since it requires it).";
-        LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+        GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
         AppendDocumentLoadNotice(msg + " Set the intended spectrum in the source config or Sun panel.");
       }
     }
@@ -507,7 +507,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
           const std::string msg = "Scattering layer " + std::to_string(layer_idx) +
                                   " is missing \"prob\"; loaded as 0 (the value core used before the "
                                   "field became required).";
-          LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+          GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
           AppendDocumentLoadNotice(msg +
                                    " Set the intended scattering probability in the source config or layer editor.");
         }
@@ -604,7 +604,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
               const std::string msg = "raypath_color class " + std::to_string(ci) +
                                       " states no usable \"color\" (three numbers); the class is dropped rather "
                                       "than given one nobody chose (core rejects this document outright).";
-              LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+              GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
               AppendDocumentLoadNotice(
                   msg + " Re-add the class with its intended colour in the Colors panel or source config.");
               continue;
@@ -636,7 +636,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
                 const int crystal_json = jr.value("crystal", -1);
                 auto it = crystal_id_to_pool.find(crystal_json);
                 if (it == crystal_id_to_pool.end()) {
-                  LOG_WARNING(
+                  GUI_LOG_WARNING(
                       "[FileIO] DeserializeFromJson: raypath_color class {} references crystal id {} not present "
                       "in scattering; ref skipped.",
                       ci, crystal_json);
@@ -689,7 +689,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
                     // the GUI editor's expressible set (plan §2 Out of scope); skip loudly
                     // rather than degrade to match-all (which would silently WIDEN the class
                     // to the whole crystal).
-                    LOG_WARNING(
+                    GUI_LOG_WARNING(
                         "[FileIO] DeserializeFromJson: raypath_color class {} ref type '{}' unsupported in GUI; "
                         "ref skipped.",
                         ci, type_str);
@@ -726,7 +726,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
         const std::string msg = std::string("render[0].lens states no \"type\"; loaded as ") +
                                 kLensTypeJsonNames[RenderConfig{}.lens_type] +
                                 " (core rejects this document outright, since it requires it).";
-        LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+        GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
         AppendDocumentLoadNotice(msg + " Choose the intended lens in the GUI or correct the source config.");
       }
       if (jlens.contains("fov")) {
@@ -782,7 +782,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
                                   "mm, too short for this lens type to convert to a fov; loaded as " +
                                   std::to_string(static_cast<int>(r.fov)) +
                                   " degrees (core's default for this lens type; core rejects this document outright).";
-          LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+          GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
           AppendDocumentLoadNotice(msg + " Set the intended FOV in the GUI or correct the source config.");
         }
       } else {
@@ -796,7 +796,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
         const std::string msg = std::string("render[0].lens states neither \"fov\" nor \"f\"; loaded as ") +
                                 std::to_string(static_cast<int>(r.fov)) +
                                 " degrees (core's default for this lens type, and what the CLI renders it at).";
-        LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+        GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
         AppendDocumentLoadNotice(msg + " Set the intended FOV in the GUI or correct the source config.");
       }
     }
@@ -840,7 +840,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
           "render[0].grid is not read on import: the coordinate grid — its per-family angle lists "
           "in particular — has no editor equivalent, and the overlay keeps its current settings. "
           "Set the intended grid overlay in the GUI, or round-trip the GUI state through a .lmc file.";
-      LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+      GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
       AppendDocumentLoadNotice(msg);
     }
 
@@ -932,13 +932,13 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& state) {
                               "), which has no effect while render.tone is print -- print lays one neutral ink and "
                               "does not read this field. The value was kept; it takes effect again under "
                               "tone=screen.";
-      LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+      GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
       AppendDocumentLoadNotice(msg);
     }
 
     state.renderer = r;
   } else {
-    LOG_WARNING("[GUI] DeserializeFromJson: no render entries; using default renderer");
+    GUI_LOG_WARNING("[GUI] DeserializeFromJson: no render entries; using default renderer");
   }
 
   state.EnsureEntityIds();

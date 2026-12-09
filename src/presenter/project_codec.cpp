@@ -17,13 +17,13 @@
 #include <vector>
 
 #include "presenter/axis_presets.hpp"
+#include "presenter/client_logger.hpp"
 #include "presenter/core_json_importer.hpp"
 #include "presenter/document_json.hpp"
 #include "presenter/document_semantics.hpp"
 #include "presenter/xyz_half_codec.hpp"
 #include "util/lens_focal.hpp"
 #include "util/lens_fov_default.hpp"
-#include "util/logger.hpp"
 #include "util/path_utils.hpp"
 extern "C" unsigned char* stbi_zlib_compress(unsigned char*, int, int*, int);
 namespace lumice::gui {
@@ -71,7 +71,7 @@ std::vector<WlWeight> ParseWlWeightArray(const nlohmann::json& arr) {
 // gauss, an unrecognised spelling is logged and read as gauss.
 static const char* AxisDistTypeToString(AxisDistType t) {
   if (static_cast<int>(t) < 0 || t >= AxisDistType::kCount) {
-    LOG_ERROR("[FileIO] Unknown AxisDistType: {}", static_cast<int>(t));
+    GUI_LOG_ERROR("[FileIO] Unknown AxisDistType: {}", static_cast<int>(t));
     return AxisDistTypeJsonName(AxisDistType::kGauss);
   }
   return AxisDistTypeJsonName(t);
@@ -100,7 +100,7 @@ const char* ShapeDistTypeToString(ShapeDistType t) {
     case ShapeDistType::kGaussLegacy:
       return "gauss_legacy";
     default:
-      LOG_ERROR("[FileIO] Unknown ShapeDistType: {}", static_cast<int>(t));
+      GUI_LOG_ERROR("[FileIO] Unknown ShapeDistType: {}", static_cast<int>(t));
       return "no_random";
   }
 }
@@ -322,7 +322,7 @@ static AxisDistType ParseAxisDistType(const std::string& t) {
   if (const auto parsed = AxisDistTypeFromJsonName(t)) {
     return *parsed;
   }
-  LOG_ERROR("[FileIO] Unknown axis dist type '{}', falling back to gauss", t);
+  GUI_LOG_ERROR("[FileIO] Unknown axis dist type '{}', falling back to gauss", t);
   return AxisDistType::kGauss;
 }
 
@@ -339,7 +339,7 @@ static ShapeDistType ParseShapeDistType(const std::string& t) {
     return ShapeDistType::kLaplacian;
   if (t == "gauss_legacy")
     return ShapeDistType::kGaussLegacy;
-  LOG_ERROR("[FileIO] Unknown shape dist type '{}', falling back to uniform", t);
+  GUI_LOG_ERROR("[FileIO] Unknown shape dist type '{}', falling back to uniform", t);
   return ShapeDistType::kUniform;
 }
 
@@ -439,7 +439,7 @@ static ShapeDist ParseShapeDist(const json& j, float default_center, const std::
                               " is written as an object with no \"type\"; loaded as " +
                               ShapeDistTypeToString(ShapeDist{}.type) +
                               " (core rejects this document outright, since Distribution requires \"type\").";
-      LOG_WARNING("[FileIO] ParseShapeDist: {}", msg);
+      GUI_LOG_WARNING("[FileIO] ParseShapeDist: {}", msg);
       AppendDocumentLoadNotice(msg +
                                " Re-enter the intended shape distribution in the source config before loading it.");
     } else {
@@ -478,7 +478,7 @@ static AxisDist ParseAxisDist(const json& j, const std::string& crystal_label, c
                               " is written as an object with no \"type\"; loaded as " +
                               AxisDistTypeToString(AxisDist{}.type) +
                               " (core rejects this document outright now that \"type\" is required).";
-      LOG_WARNING("[FileIO] ParseAxisDist: {}", msg);
+      GUI_LOG_WARNING("[FileIO] ParseAxisDist: {}", msg);
       AppendDocumentLoadNotice(
           msg + " Re-enter the intended orientation distribution in the source config before loading it.");
     } else {
@@ -506,7 +506,7 @@ std::optional<CrystalConfig> ParseCrystal(const json& j, const std::string& crys
                             " states no \"type\"; the crystal is dropped rather than "
                             "loaded as a prism (core rejects this document outright, "
                             "since \"type\" decides how the rest of the crystal reads).";
-    LOG_WARNING("[FileIO] ParseCrystal: {}", msg);
+    GUI_LOG_WARNING("[FileIO] ParseCrystal: {}", msg);
     AppendDocumentLoadNotice(msg + " Set the intended crystal type in the source config before loading it.");
     return std::nullopt;
   }
@@ -584,7 +584,7 @@ std::optional<CrystalConfig> ParseCrystal(const json& j, const std::string& crys
             const std::string msg = crystal_label + " shape." + indices_key + " states " + idx.dump() +
                                     ", which is not a usable wedge angle: " + reason + ". Keeping " +
                                     FormatAngleDegrees(alpha) + " degrees.";
-            LOG_WARNING("[FileIO] ParseCrystal: {}", msg);
+            GUI_LOG_WARNING("[FileIO] ParseCrystal: {}", msg);
             AppendDocumentLoadNotice(msg + " Correct the wedge angle in the source config or the crystal editor.");
           }
         }
@@ -668,7 +668,7 @@ std::optional<CrystalConfig> ParseCrystal(const json& j, const std::string& crys
     if (label_malformed) {
       const std::string msg = crystal_label + " axis.label states " + label_as_written +
                               ", which is not a known axis preset; deriving it from the parameters instead.";
-      LOG_WARNING("[FileIO] ParseCrystal: {}", msg);
+      GUI_LOG_WARNING("[FileIO] ParseCrystal: {}", msg);
       AppendDocumentLoadNotice(msg);
     }
     c.axis_preset = ClassifyAxisPreset(c.zenith, c.azimuth, c.roll);
@@ -693,7 +693,7 @@ void ParseCrystalIntoMap(const json& jc, std::map<int, CrystalConfig>& crystal_m
         "A crystal states no \"id\"; it is dropped rather than filed under a "
         "guessed one (core rejects this document outright, and the id is what "
         "the scattering entries reference).";
-    LOG_WARNING("[FileIO] ParseCrystalIntoMap: {}", msg);
+    GUI_LOG_WARNING("[FileIO] ParseCrystalIntoMap: {}", msg);
     AppendDocumentLoadNotice(msg +
                              " Give this crystal an id and repair its scattering references in the source config.");
     return;
@@ -722,7 +722,7 @@ int LensTypeFromString(const std::string& s) {
     if (s == kLensTypeJsonNames[i])
       return i;
   }
-  LOG_WARNING("[FileIO] Unrecognized renderer.lens_type \"{}\"; loading as linear.", s);
+  GUI_LOG_WARNING("[FileIO] Unrecognized renderer.lens_type \"{}\"; loading as linear.", s);
   AppendDocumentLoadNotice("renderer.lens_type states an unrecognized value \"" + s +
                            "\"; loaded as linear. Choose the intended lens in the GUI or correct the source config.");
   return 0;  // default: linear
@@ -758,7 +758,7 @@ int ToneFromString(const std::string& s) {
     if (s == kToneJsonNames[i])
       return i;
   }
-  LOG_WARNING("[FileIO] Unrecognized renderer.tone \"{}\"; loading as screen.", s);
+  GUI_LOG_WARNING("[FileIO] Unrecognized renderer.tone \"{}\"; loading as screen.", s);
   AppendDocumentLoadNotice("renderer.tone states an unrecognized value \"" + s +
                            "\"; loaded as screen. Choose Screen or Print in the GUI or correct the source config.");
   return 0;
@@ -771,7 +771,7 @@ int DisplayModeFromString(const std::string& s) {
     if (s == kDisplayModeJsonNames[i])
       return i;
   }
-  LOG_WARNING("[FileIO] Unrecognized renderer.display_mode \"{}\"; loading as normal.", s);
+  GUI_LOG_WARNING("[FileIO] Unrecognized renderer.display_mode \"{}\"; loading as normal.", s);
   AppendDocumentLoadNotice(
       "renderer.display_mode states an unrecognized value \"" + s +
       "\"; loaded as normal. Choose a supported display mode in the GUI or correct the source config.");
@@ -971,7 +971,7 @@ std::string MigrateAndCountRaypathComma(const std::string& text) {
 static std::optional<FilterConfig> NoFilterIfNoPredicate(FilterConfig f) {
   if (f.param.empty()) {
     ++g_filter_no_predicate_downgrade_count;
-    LOG_WARNING("[FileIO] Filter '{}' describes no rule; loading the entry without a filter.", f.name);
+    GUI_LOG_WARNING("[FileIO] Filter '{}' describes no rule; loading the entry without a filter.", f.name);
     return std::nullopt;
   }
   return f;
@@ -997,7 +997,7 @@ std::optional<FilterConfig> ParseFilterFromGuiJson(const json& jf) {
         text_value = &js["text"];
       }
       if (!text_value->is_string()) {
-        LOG_WARNING("[FileIO] Filter summands entry has no string text; skipping row.");
+        GUI_LOG_WARNING("[FileIO] Filter summands entry has no string text; skipping row.");
         continue;
       }
       std::string text = MigrateAndCountRaypathComma(text_value->get<std::string>());
@@ -1029,8 +1029,8 @@ std::optional<FilterConfig> ParseFilterFromGuiJson(const json& jf) {
                                                         (v.state == DocumentValidation::kIncomplete ?
                                                              std::string("the row starts or ends on a path separator") :
                                                              std::string("invalid"));
-        LOG_WARNING("[FileIO] Filter '{}' row \"{}\" is not a valid filter expression ({}); skipping row.", f.name,
-                    text, reason);
+        GUI_LOG_WARNING("[FileIO] Filter '{}' row \"{}\" is not a valid filter expression ({}); skipping row.", f.name,
+                        text, reason);
         continue;
       }
       sop.push_back(SummandText{ text, ParseDocumentSummand(text) });
@@ -1080,7 +1080,7 @@ std::optional<FilterConfig> ParseFilterFromGuiJson(const json& jf) {
     f.param = DocumentLegacyEntryExit(p);
   } else {
     if (type != "raypath") {
-      LOG_WARNING("[FileIO] Unknown filter type '{}', defaulting to raypath", type);
+      GUI_LOG_WARNING("[FileIO] Unknown filter type '{}', defaulting to raypath", type);
     }
     // DocumentLegacyRaypath splits ';' multi-segment sugar into canonical OR rows.
     f.param = DocumentLegacyRaypath(
@@ -1406,7 +1406,7 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& state) 
     // Neither new-format "renderer" object nor legacy "renderers" array with data found.
     // Symmetric with DeserializeFromJson's empty-render-array branch, so that malformed or
     // legacy files leave an observable trace for debugging.
-    LOG_WARNING("[GUI] DeserializeGuiStateJson: no renderer key found; using default renderer");
+    GUI_LOG_WARNING("[GUI] DeserializeGuiStateJson: no renderer key found; using default renderer");
   }
 
   // Aspect ratio (view preference, defaults to Free for old files)
@@ -1541,7 +1541,7 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& state) 
   // in each caller so that adding a caller cannot silently drop the notice; this function has
   // exactly two exits, and the other one (JSON parse failure) precedes any migration.
   if (RaypathCommaMigrationCount() > 0) {
-    LOG_WARNING(
+    GUI_LOG_WARNING(
         "[FileIO] This data used the retired ',' raypath connector in {} place(s); rewritten to "
         "'-' on load (the original path is unchanged). Re-save to store the new spelling.",
         RaypathCommaMigrationCount());
@@ -1783,7 +1783,7 @@ static bool EncodeHeldXyzHalfTextureSection(const uint16_t* half, int w, int h, 
 static bool ParseXyzTextureHeader(const std::vector<unsigned char>& section, size_t bytes_per_component,
                                   LmcXyzTextureHeader& hdr) {
   if (section.size() < kLmcXyzTextureHeaderSize) {
-    LOG_ERROR("[LMC] XYZ texture section shorter than its header ({} bytes)", section.size());
+    GUI_LOG_ERROR("[LMC] XYZ texture section shorter than its header ({} bytes)", section.size());
     return false;
   }
   const unsigned char* p = section.data();
@@ -1800,17 +1800,17 @@ static bool ParseXyzTextureHeader(const std::vector<unsigned char>& section, siz
   // ask for a multi-gigabyte inflate buffer.
   constexpr uint32_t kMaxDim = 1u << 15;
   if (hdr.width == 0 || hdr.height == 0 || hdr.width > kMaxDim || hdr.height > kMaxDim) {
-    LOG_ERROR("[LMC] XYZ texture header declares invalid dimensions {}x{}", hdr.width, hdr.height);
+    GUI_LOG_ERROR("[LMC] XYZ texture header declares invalid dimensions {}x{}", hdr.width, hdr.height);
     return false;
   }
   const uint64_t expected_bytes = static_cast<uint64_t>(hdr.width) * hdr.height * 3 * bytes_per_component;
   if (hdr.raw_byte_count != expected_bytes || expected_bytes > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
-    LOG_ERROR("[LMC] XYZ texture header raw_byte_count {} does not match {}x{}x3 components of {} bytes",
-              hdr.raw_byte_count, hdr.width, hdr.height, bytes_per_component);
+    GUI_LOG_ERROR("[LMC] XYZ texture header raw_byte_count {} does not match {}x{}x3 components of {} bytes",
+                  hdr.raw_byte_count, hdr.width, hdr.height, bytes_per_component);
     return false;
   }
   if (section.size() == kLmcXyzTextureHeaderSize) {
-    LOG_ERROR("[LMC] XYZ texture section has no zlib stream");
+    GUI_LOG_ERROR("[LMC] XYZ texture section has no zlib stream");
     return false;
   }
   return true;
@@ -1819,14 +1819,14 @@ static bool ParseXyzTextureHeader(const std::vector<unsigned char>& section, siz
 static bool InflateXyzTextureStream(const std::vector<unsigned char>& section, void* dst, size_t expected_bytes) {
   const size_t zlen = section.size() - kLmcXyzTextureHeaderSize;
   if (zlen > static_cast<size_t>(std::numeric_limits<int>::max())) {
-    LOG_ERROR("[LMC] XYZ texture zlib stream too long ({} bytes)", zlen);
+    GUI_LOG_ERROR("[LMC] XYZ texture zlib stream too long ({} bytes)", zlen);
     return false;
   }
   const int inflated = stbi_zlib_decode_buffer(static_cast<char*>(dst), static_cast<int>(expected_bytes),
                                                reinterpret_cast<const char*>(section.data() + kLmcXyzTextureHeaderSize),
                                                static_cast<int>(zlen));
   if (inflated < 0 || static_cast<size_t>(inflated) != expected_bytes) {
-    LOG_ERROR("[LMC] XYZ texture zlib stream inflated to {} bytes, expected {}", inflated, expected_bytes);
+    GUI_LOG_ERROR("[LMC] XYZ texture zlib stream inflated to {} bytes, expected {}", inflated, expected_bytes);
     return false;
   }
   return true;
@@ -1890,7 +1890,7 @@ static bool DecodeXyzHalfTextureSection(const std::vector<unsigned char>& sectio
     return false;
   }
   if (!(hdr.scale > 0.0f) || !std::isfinite(hdr.scale)) {
-    LOG_ERROR("[LMC] XYZ float16 texture header declares invalid scale {}", hdr.scale);
+    GUI_LOG_ERROR("[LMC] XYZ float16 texture header declares invalid scale {}", hdr.scale);
     return false;
   }
   const size_t component_count = static_cast<size_t>(hdr.width) * hdr.height * 3;
@@ -1986,7 +1986,7 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
 
   std::ifstream in(path, std::ios::binary);
   if (!in.is_open()) {
-    LOG_ERROR("[LMC] Cannot open file: {}", PathToU8(path));
+    GUI_LOG_ERROR("[LMC] Cannot open file: {}", PathToU8(path));
     return false;
   }
 
@@ -2001,22 +2001,22 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
 
   if (!ReadU32(in, magic) || !ReadU32(in, version) || !ReadU32(in, flags) || !ReadU64(in, json_offset) ||
       !ReadU64(in, json_size) || !ReadU64(in, tex_offset) || !ReadU64(in, tex_size)) {
-    LOG_ERROR("[LMC] Failed to read header");
+    GUI_LOG_ERROR("[LMC] Failed to read header");
     return false;
   }
 
   if (magic != kLmcMagic) {
-    LOG_ERROR("[LMC] Invalid magic: 0x{:08x}", magic);
+    GUI_LOG_ERROR("[LMC] Invalid magic: 0x{:08x}", magic);
     return false;
   }
 
   constexpr uint32_t kMaxReadableLmcVersion = 7;  // v7 differs only in filter row presentation metadata.
   if (version > kMaxReadableLmcVersion) {
-    LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kMaxReadableLmcVersion);
+    GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kMaxReadableLmcVersion);
     return false;
   }
   if (version < 1) {
-    LOG_ERROR("[LMC] Invalid version: {}", version);
+    GUI_LOG_ERROR("[LMC] Invalid version: {}", version);
     return false;
   }
   // v=1 files are read via the same DeserializeGuiStateJson path: the parser is
@@ -2036,7 +2036,7 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
   };
   if (!section_fits(json_offset, json_size) ||
       ((flags & kLmcFlagHasTexture) != 0 && !section_fits(tex_offset, tex_size))) {
-    LOG_ERROR("[LMC] Section lies outside the file");
+    GUI_LOG_ERROR("[LMC] Section lies outside the file");
     return false;
   }
 
@@ -2045,7 +2045,7 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
   in.seekg(static_cast<std::streamoff>(json_offset));
   in.read(json_payload.data(), static_cast<std::streamsize>(json_size));
   if (!in) {
-    LOG_ERROR("[LMC] Failed to read JSON section");
+    GUI_LOG_ERROR("[LMC] Failed to read JSON section");
     return false;
   }
 
@@ -2057,7 +2057,7 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
   // failure branch.
   SceneDocument new_state;
   if (!DeserializeGuiStateJson(json_payload, new_state)) {
-    LOG_ERROR("[LMC] Failed to parse JSON");
+    GUI_LOG_ERROR("[LMC] Failed to parse JSON");
     return false;
   }
 
@@ -2070,14 +2070,14 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
   const bool flag_xyz_half = (flags & kLmcFlagTextureXyzHalf) != 0;
   if (flag_has_tex) {
     if (tex_size == 0) {
-      LOG_ERROR("[LMC] Texture flag set but size is 0");
+      GUI_LOG_ERROR("[LMC] Texture flag set but size is 0");
       return false;
     }
     std::vector<unsigned char> tex_buf(tex_size);
     in.seekg(static_cast<std::streamoff>(tex_offset));
     in.read(reinterpret_cast<char*>(tex_buf.data()), static_cast<std::streamsize>(tex_size));
     if (!in) {
-      LOG_ERROR("[LMC] Failed to read texture section");
+      GUI_LOG_ERROR("[LMC] Failed to read texture section");
       return false;
     }
 
@@ -2096,7 +2096,7 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
       unsigned char* decoded =
           stbi_load_from_memory(tex_buf.data(), static_cast<int>(tex_buf.size()), &tex_w, &tex_h, &channels, 3);
       if (!decoded) {
-        LOG_ERROR("[LMC] Failed to decode texture PNG");
+        GUI_LOG_ERROR("[LMC] Failed to decode texture PNG");
         return false;
       }
       size_t byte_count = static_cast<size_t>(tex_w) * tex_h * 3;
