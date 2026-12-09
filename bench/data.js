@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796839175793,
+  "lastUpdate": 1796839182104,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "8d161eba2c6c4dde9e29651ca26b4ba7e5bc8be4",
-          "message": "Merge pull request #639 from LoveDaisy/feat/map-session-test-contract\n\ntest(gui): decouple map lifecycle cases from the full-budget compute",
-          "timestamp": "2026-11-24T15:14:15+08:00",
-          "tree_id": "b15b27b5a50961505b81cf5b4afd60f0895365f4",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/8d161eba2c6c4dde9e29651ca26b4ba7e5bc8be4"
-        },
-        "date": 1795504690144,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 912379.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1010740.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 716404.5,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 819095.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "390c995b286acbd17618dd50ae2adb3b2498a024",
           "message": "Merge pull request #642 from LoveDaisy/feat/metal-gate-blocking-scope\n\nci(e2e-slow): Metal dual-renderer throughput ratio becomes a reported signal",
           "timestamp": "2026-11-24T16:18:36+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 689115.3,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d2b6347f0475d5d6e5c80889f345d66c23078d36",
+          "message": "Merge pull request #766 from LoveDaisy/goal/extract-rendersessionpresenter-and-fakeengineses\n\nExtract RenderSessionPresenter and FakeEngineSession, slim lifecycle tests",
+          "timestamp": "2026-12-10T01:56:47+08:00",
+          "tree_id": "ee422c94a9fb8e49aad3447810ab4b3bf028ac4b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d2b6347f0475d5d6e5c80889f345d66c23078d36"
+        },
+        "date": 1796839181535,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1097477.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1000438.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1033475.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 701177,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
