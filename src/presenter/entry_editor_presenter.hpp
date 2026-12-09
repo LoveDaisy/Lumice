@@ -2,6 +2,7 @@
 
 #include <unordered_map>
 
+#include "include/lumice_editor.h"
 #include "presenter/axis_presets.hpp"
 
 // Text is borrowed from the document each frame; only blank-row affordances and keyboard

@@ -38,10 +38,11 @@
 // deterministic capture size, so that hint is not negotiable from here); everywhere else the
 // harness runs at a 1:1 surface too. So `g_preview_vp.dpi_scale_*` is 1.0 in every gui_test case
 // that will ever run, and the halved-export-text defect could be reintroduced without this
-// comparison moving a byte. The DPI axis is covered by `export/label_size_scales_with_the_target_dpi`
-// in test/gui/functional/test_export.cpp, which drives RenderExportToRgba at an explicit dpi_scale
-// of 2 and measures the rendered glyph extent. The two cases are complements: that one varies the
-// DPI and looks at one arm, this one holds the DPI at 1 and compares two arms.
+// comparison moving a byte. The DPI axis is covered by the synthetic-label assertions in
+// `export/the_labelled_export_renders_the_same_pixels_twice` in test/gui/functional/test_export.cpp,
+// which drives RenderExportToRgba at an explicit dpi_scale of 2 and measures the rendered glyph extent.
+// The two cases are complements: that one varies the DPI and looks at one arm, this one holds the
+// DPI at 1 and compares two arms.
 //
 // ================================ Why the inset is zero, and stays =============================
 //
