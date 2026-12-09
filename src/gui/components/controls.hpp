@@ -8,7 +8,7 @@
 #include <optional>
 #include <string>
 
-#include "gui/panels.hpp"
+#include "gui/components/scalar_controls.hpp"
 #include "imgui.h"
 
 namespace lumice::gui {
@@ -103,7 +103,6 @@ struct LayerEdit {
 };
 std::optional<LayerEdit> DrawLayerSwitches(RowCells& row, const char* key, LayerSwitch graphics, LayerSwitch labels);
 
-using ::lumice::gui::LabelPlacement;
 struct FieldLayout {
   LabelPlacement label = LabelPlacement::kTrailing;
 };

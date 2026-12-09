@@ -17,6 +17,8 @@ WorkspaceShell ComputeWorkspaceShell(float width, float height, float left_width
                                      bool left_collapsed, bool right_collapsed, float divider_width = 0);
 void RenderCollapsedStrip(const char* label, float x, float y, float height, bool* collapsed);
 
+void SetNextPanelGeometry(float x, float y, float w, float h);
+
 // Balanced Begin/End pair: only the picture host loses padding, never its neighboring panels.
 void BeginWorkspacePicture(const char* name, const WorkspaceShell& shell, ImGuiWindowFlags flags);
 void EndWorkspacePicture();

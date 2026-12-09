@@ -93,9 +93,6 @@ void DrawWorkspaceWarning(const char* text) {
   ImGui::PopStyleColor();
   ImGui::Separator();
 }
-}  // namespace lumice::gui::components
-
-namespace lumice::gui {
 void SetNextPanelGeometry(float x, float y, float w, float h) {
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + x, vp->Pos.y + y));
@@ -104,4 +101,4 @@ void SetNextPanelGeometry(float x, float y, float w, float h) {
 }
 
 
-}  // namespace lumice::gui
+}  // namespace lumice::gui::components

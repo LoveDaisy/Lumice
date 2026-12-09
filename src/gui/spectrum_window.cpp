@@ -22,7 +22,7 @@ bool DrawSpectrumEditor(GuiState& state) {
   auto& probes = state.sun.custom_spectrum;
   bool changed = false;
   int remove = -1;
-  const components::FieldLayout leading{ LabelPlacement::kLeading };
+  const components::FieldLayout leading{ components::LabelPlacement::kLeading };
   const components::Column columns[]{ { "wavelength", "", ImGuiTableColumnFlags_WidthStretch, 1.2f },
                                       { "weight", "" },
                                       { "remove", "", ImGuiTableColumnFlags_WidthFixed, 80 } };

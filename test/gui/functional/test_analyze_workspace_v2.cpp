@@ -2138,11 +2138,32 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(ImGui::GetMouseCursor(), ImGuiMouseCursor_Hand);
       ctx->MouseDown(0);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.armed_mode.Is<gui::AnalyzePointPick>());
       ctx->MouseMoveToPos(ImVec2(center.x + 35, center.y + 12));
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center != selected);
       IM_CHECK_EQ(gui::g_state.renderer.azimuth, azimuth);
+      const auto before_escape = gui::g_state.analysis.list.Parameters().cone_center;
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.armed_mode.Active());
+      IM_CHECK(gui::g_state.analysis.list.Parameters().region == pres::AnalysisRegion::kPoint);
+      ctx->MouseMoveToPos(ImVec2(center.x + 55, center.y + 20));
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center == before_escape);
+      IM_CHECK_EQ(gui::g_state.renderer.azimuth, azimuth);
       ctx->MouseUp(0);
+      // Cancelling the press does not disable Point: another marker drag needs no reselect.
+      ctx->MouseMoveToPos(ImVec2(center.x + 35, center.y + 12));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(center.x + 45, center.y + 12));
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.list.Parameters().cone_center != before_escape);
+      IM_CHECK_EQ(gui::g_state.renderer.azimuth, azimuth);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.armed_mode.Active());
       const auto moved = gui::g_state.analysis.list.Parameters().cone_center;
       // Off-marker left drag belongs to the camera, never to a cone placement.
       ctx->MouseMoveToPos(ImVec2(center.x - 65, center.y));
@@ -2194,10 +2215,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.renderer.azimuth, before_pick_azimuth);
       ctx->MouseUp(0);
       ctx->Yield(2);
-      // Arming the angle intent replaced Point; explicitly reselect Point to pick again.
-      ctx->ItemClick(kPoint);
-      ctx->Yield(2);
-      IM_CHECK(gui::g_state.armed_mode.Is<gui::AnalyzePointPick>());
+      // The persistent Point ROI resumes after the competing pick and its release guard.
+      IM_CHECK(gui::g_state.analysis.list.Parameters().region == pres::AnalysisRegion::kPoint);
+      IM_CHECK(!gui::g_state.armed_mode.Active());
       // Full-sky retains direct placement/marker drag while camera and wheel are inert.
       gui::g_state.renderer.lens_type = gui::kLensTypeRectangular;
       ctx->Yield(2);

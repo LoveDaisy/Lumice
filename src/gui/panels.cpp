@@ -283,10 +283,6 @@ bool RenderSyncPopupItems(CrystalConfig& cr, int slot) {
 // it would drift out from under them. Same reason the swatch is a Button and not a ColorButton:
 // Button registers with the test engine, so the cell is reachable by a real click.
 bool RenderSyncCell(const char* label, CrystalConfig& cr, int slot) {
-  std::optional<components::ControlColors> presentation_color_3;
-  std::optional<components::ControlColors> presentation_color_2;
-  std::optional<components::ControlColors> presentation_color_1;
-
   const int group = ShapeScalarAt(cr, slot).sync_group;
 
   char btn_id[96];
@@ -299,13 +295,15 @@ bool RenderSyncCell(const char* label, CrystalConfig& cr, int slot) {
   const ImVec2 p_min = ImGui::GetCursorScreenPos();
 
   const ImVec4 fill = group != 0 ? GroupSwatchColor(group) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-  presentation_color_1.emplace(ImGuiCol_Button, fill);
-  presentation_color_2.emplace(ImGuiCol_ButtonHovered, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.80f : 0.25f));
-  presentation_color_3.emplace(ImGuiCol_ButtonActive, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.60f : 0.40f));
-  const bool clicked = components::DrawAction(btn_id, ImVec2(side, side));
-  presentation_color_3.reset();
-  presentation_color_2.reset();
-  presentation_color_1.reset();
+  bool clicked = false;
+  {
+    const components::ControlColors swatch_colors{
+      { ImGuiCol_Button, fill },
+      { ImGuiCol_ButtonHovered, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.80f : 0.25f) },
+      { ImGuiCol_ButtonActive, ImVec4(fill.x, fill.y, fill.z, group != 0 ? 0.60f : 0.40f) }
+    };
+    clicked = components::DrawAction(btn_id, ImVec2(side, side));
+  }
   DrawSyncSwatch(p_min, side, group);
 
   char popup_id[96];
@@ -332,10 +330,6 @@ bool RenderSyncCell(const char* label, CrystalConfig& cr, int slot) {
 }  // namespace
 
 bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter, int slot, TableFocusRing& ring) {
-  std::optional<components::ControlFlag> presentation_flag_4;
-  std::optional<components::ControlFlag> presentation_flag_6;
-  std::optional<components::DisabledControls> presentation_disabled_5;
-
   CrystalConfig cr = *presenter.ActiveCrystal();                 // frame-local proposal, never a retained mirror
   const ShapeScalarDomain& domain = ShapeScalarDomainFor(slot);  // single domain authority
   const float center_min = domain.min_value;
@@ -388,15 +382,16 @@ bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter,
   const std::string domain_input = std::string("##") + label + "###scalar_input";
   const bool focus_value = ring.Register(RingColumn::kValue, components::ControlIdentity(domain_input.c_str()));
   ImGui::PopID();
-  presentation_flag_4.emplace(ImGuiItemFlags_NoTabStop, true);
-  components::ScalarSpec center_spec{ label, center_min, center_max, center_fmt, center_scale };
-  center_spec.layout.label = LabelPlacement::kNone;
-  center_spec.focus_input_now = focus_value;
-  if (auto value = components::DrawDomainScalar(label, center_spec, dist.center)) {
-    dist.center = *value;
-    changed = true;
+  {
+    const components::ControlFlag control_flags{ ImGuiItemFlags_NoTabStop, true };
+    components::ScalarSpec center_spec{ label, center_min, center_max, center_fmt, center_scale };
+    center_spec.layout.label = LabelPlacement::kNone;
+    center_spec.focus_input_now = focus_value;
+    if (auto value = components::DrawDomainScalar(label, center_spec, dist.center)) {
+      dist.center = *value;
+      changed = true;
+    }
   }
-  presentation_flag_4.reset();
 
   // Col 2 — sync group swatch + picker popup. Ahead of Rand/Spread because sync is not a property of
   // randomization: it constrains the row's final value and is equally usable with Rand off. Left
@@ -428,36 +423,33 @@ bool RenderShapeDistTableRow(const char* label, EntryEditorPresenter& presenter,
   // out ("available to enable") and cannot be interacted with while dist is NO_RANDOM (spread==0),
   // preserving the disabled-state semantics. A plain number input (not a slider — saves horizontal
   // space in the narrow vertical layout). Same units as center; clamped to [0, center_max].
-  presentation_disabled_5.emplace(!randomize);
-  components::RecordCursor{}.Next();
-  char sp_id[96];
-  snprintf(sp_id, sizeof(sp_id), "##spread_%s", label);
-  // A member of the Tab ring only while enabled: a disabled box cannot take the keyboard, and a
-  // ring that named it would stall there. Not registered = not in the ring this frame, and the
-  // disabled box keeps ImGui's own "not focusable" handling, with no flag of ours on it.
-  ImGui::PushID(sp_id);
-  const bool focus_spread =
-      randomize && ring.Register(RingColumn::kSpread, components::ControlIdentity("###scalar_input"));
-  ImGui::PopID();
-  if (randomize) {
-    presentation_flag_6.emplace(ImGuiItemFlags_NoTabStop, true);
+  {
+    const components::DisabledControls disabled{ !randomize };
+    components::RecordCursor{}.Next();
+    char sp_id[96];
+    snprintf(sp_id, sizeof(sp_id), "##spread_%s", label);
+    // A member of the Tab ring only while enabled: a disabled box cannot take the keyboard, and a
+    // ring that named it would stall there. Not registered = not in the ring this frame, and the
+    // disabled box keeps ImGui's own "not focusable" handling, with no flag of ours on it.
+    ImGui::PushID(sp_id);
+    const bool focus_spread =
+        randomize && ring.Register(RingColumn::kSpread, components::ControlIdentity("###scalar_input"));
+    ImGui::PopID();
+    {
+      const components::ControlFlag spread_tab_stop(ImGuiItemFlags_NoTabStop, true, randomize);
+      if (focus_spread) {
+        components::FocusNextControl();
+      }
+      components::NextControlWidth(-FLT_MIN);
+      components::ScalarSpec spread_spec{ "", 0, center_max, center_fmt };
+      spread_spec.layout.label = LabelPlacement::kNone;
+      spread_spec.input_only = true;
+      if (auto value = components::DrawDomainScalar(sp_id, spread_spec, dist.spread)) {
+        dist.spread = *value;
+        changed = true;
+      }
+    }
   }
-  if (focus_spread) {
-    components::FocusNextControl();
-  }
-  components::NextControlWidth(-FLT_MIN);
-  components::ScalarSpec spread_spec{ "", 0, center_max, center_fmt };
-  spread_spec.layout.label = LabelPlacement::kNone;
-  spread_spec.input_only = true;
-  if (auto value = components::DrawDomainScalar(sp_id, spread_spec, dist.spread)) {
-    dist.spread = *value;
-    changed = true;
-  }
-  if (randomize) {
-    presentation_flag_6.reset();
-  }
-
-  presentation_disabled_5.reset();
 
   // A value edit on a row that is in a group writes through to the whole group. Evaluated after ALL
   // the cells, hence after the Sync cell, so an edit made in the same frame the row joined a group
@@ -699,8 +691,6 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
 // ========== Layer ==========
 
 void RenderLayer(GuiState& state, int layer_idx) {
-  std::optional<components::DisabledControls> presentation_disabled_7;
-
   auto& layer = state.layers[layer_idx];
 
   ImGui::PushID(layer_idx);
@@ -718,16 +708,16 @@ void RenderLayer(GuiState& state, int layer_idx) {
   bool can_delete_layer = state.layers.size() > 1;
   float layer_del_w = ImGui::CalcTextSize(ICON_FA_XMARK).x + ImGui::GetStyle().FramePadding.x * 2.0f;
   ImGui::SameLine(components::ReadLayout().content_max.x - layer_del_w);
-  if (can_delete_layer) {
-    PushDestructiveStyle();
-  } else {
-    presentation_disabled_7.emplace();
-  }
-  bool layer_delete_clicked = components::DrawInlineAction(layer_del_id);
-  if (can_delete_layer) {
-    PopDestructiveStyle();
-  } else {
-    presentation_disabled_7.reset();
+  bool layer_delete_clicked = false;
+  {
+    const components::DisabledControls deletion_unavailable(!can_delete_layer);
+    if (can_delete_layer) {
+      PushDestructiveStyle();
+    }
+    layer_delete_clicked = components::DrawInlineAction(layer_del_id);
+    if (can_delete_layer) {
+      PopDestructiveStyle();
+    }
   }
   if (layer_delete_clicked && can_delete_layer) {
     g_card_views.erase(layer.id.value);
@@ -739,9 +729,6 @@ void RenderLayer(GuiState& state, int layer_idx) {
   }
 
   if (header_open) {
-    std::optional<components::ControlGroup> presentation_group_9;
-    std::optional<components::DisabledControls> presentation_disabled_8;
-
     // Multi-scatter probability slider — four states covering both footguns:
     //   (a) last layer & prob≈0  → slider disabled (locked at correct 0)
     //   (b) last layer & prob>0  → slider enabled + warning icon (came from a
@@ -757,11 +744,12 @@ void RenderLayer(GuiState& state, int layer_idx) {
     bool is_last_layer = layer_idx == static_cast<int>(state.layers.size()) - 1;
     bool prob_is_zero = IsProbZero(layer.probability);
     bool disable_slider = is_last_layer && prob_is_zero;
-    presentation_disabled_8.emplace(disable_slider);
-    presentation_group_9.emplace();
-    SliderWithInput(prob_id, &layer.probability, 0.0f, 1.0f, "%.2f");
-    presentation_group_9.reset();
-    presentation_disabled_8.reset();
+    {
+      const components::DisabledControls disabled{ disable_slider };
+
+      const components::ControlGroup control_group{};
+      SliderWithInput(prob_id, &layer.probability, 0.0f, 1.0f, "%.2f");
+    }
     const char* prob_tip = nullptr;
     if (disable_slider) {
       prob_tip = "Last layer: all filter-pass rays are effective output; prob does not apply.";
@@ -936,65 +924,64 @@ void ReopenEditorOnPickCompletion(GuiState& state, const std::optional<EntryId>&
 // the two segments itself, with Simulation default-collapsed) ==========
 
 void RenderSunControls(GuiState& state) {
-  std::optional<components::ControlGroup> presentation_group_10;
-  std::optional<components::ControlGroup> presentation_group_11;
-  std::optional<components::ControlWidth> presentation_width_12;
-
   components::DrawSectionHeading("Sun");
-  presentation_group_10.emplace();
-  // AC2 migration path (scrum-gui-state-reconcile T0): widget only writes state.sun.altitude; the
-  // resulting dirty is derived by ReconcileGuiEffects in SyncFromPoller (diff on state.sun vs.
-  // last_committed_state.sun). The pre-migration DIRTY_IF wrapper is retired at this call site.
-  // Domain and format read from the field editor registry, not written here. `fmt` is passed
-  // explicitly even though it currently equals SliderWithInput's own default: relying on the
-  // default would leave the display precision as a second statement this call site makes on its
-  // own, which is the thing being removed. The LABEL comes from the same registry (PanelLabel),
-  // for the same reason and with one more reader: the Summary window prints the registry's word,
-  // so a control spelled here by hand could drift from the page a user holds up beside it.
-  const FieldEditorConstraint alt_c = ConstraintFor("sun.altitude", state);
-  SliderWithInput(PanelLabel("sun.altitude").c_str(), &state.sun.altitude, static_cast<float>(alt_c.min_value),
-                  static_cast<float>(alt_c.max_value), alt_c.fmt, alt_c.scale);
-  presentation_group_10.reset();
+  {
+    const components::ControlGroup control_group{};
+    // The widget only writes state.sun.altitude; the
+    // resulting dirty is derived by ReconcileGuiEffects in SyncFromPoller (diff on state.sun vs.
+    // last_committed_state.sun). The pre-migration DIRTY_IF wrapper is retired at this call site.
+    // Domain and format read from the field editor registry, not written here. `fmt` is passed
+    // explicitly even though it currently equals SliderWithInput's own default: relying on the
+    // default would leave the display precision as a second statement this call site makes on its
+    // own, which is the thing being removed. The LABEL comes from the same registry (PanelLabel),
+    // for the same reason and with one more reader: the Summary window prints the registry's word,
+    // so a control spelled here by hand could drift from the page a user holds up beside it.
+    const FieldEditorConstraint alt_c = ConstraintFor("sun.altitude", state);
+    SliderWithInput(PanelLabel("sun.altitude").c_str(), &state.sun.altitude, static_cast<float>(alt_c.min_value),
+                    static_cast<float>(alt_c.max_value), alt_c.fmt, alt_c.scale);
+  }
   if (components::InspectItem().hovered) {
     SetWrappedTooltip("Sun elevation angle above the horizon");
   }
-  presentation_group_11.emplace();
-  // AC2 migration path: same rationale as sun.altitude above.
-  const FieldEditorConstraint dia_c = ConstraintFor("sun.diameter", state);
-  SliderWithInput(PanelLabel("sun.diameter").c_str(), &state.sun.diameter, static_cast<float>(dia_c.min_value),
-                  static_cast<float>(dia_c.max_value), dia_c.fmt, dia_c.scale);
-  presentation_group_11.reset();
+  {
+    const components::ControlGroup control_group{};
+    // AC2 migration path: same rationale as sun.altitude above.
+    const FieldEditorConstraint dia_c = ConstraintFor("sun.diameter", state);
+    SliderWithInput(PanelLabel("sun.diameter").c_str(), &state.sun.diameter, static_cast<float>(dia_c.min_value),
+                    static_cast<float>(dia_c.max_value), dia_c.fmt, dia_c.scale);
+  }
   if (components::InspectItem().hovered) {
     SetWrappedTooltip("Angular diameter of the sun disk. 0 = point source.");
   }
-  presentation_width_12.emplace(-(UiPx(kLabelColWidth) + LabelColumnGapX()));
-  // Combo carries kSpectrumCount presets + "Custom..." tail (item count = kSpectrumComboItemCount).
-  // Built once from kSpectrumNames so adding/renaming a preset only requires editing kSpectrumNames.
-  static const char* const* kSpectrumComboItems = [] {
-    static const char* items[kSpectrumComboItemCount];
-    for (int i = 0; i < kSpectrumCount; i++)
-      items[i] = kSpectrumNames[i];
-    items[kSpectrumCount] = "Custom...";
-    return items;
-  }();
-  // Custom opens an immediate editor and selects its retained probes.
-  int combo_sel = state.sun.spectrum_index;
-  if (components::DrawNamedChoice(PanelLabel("sun.spectrum").c_str(), &combo_sel, kSpectrumComboItems,
-                                  kSpectrumComboItemCount)) {
-    if (combo_sel == kCustomSpectrumIndex) {
-      OpenSpectrumWindow(state);  // Select custom and open its immediate editor.
-    } else {
-      state.sun.spectrum_index = combo_sel;
-      // Keep custom_spectrum intact — it is only read when spectrum_index==kCustomSpectrumIndex, so
-      // switching to a preset and back restores the user's edits instead of silently discarding them.
+  {
+    const components::ControlWidth control_width{ -(UiPx(kLabelColWidth) + LabelColumnGapX()) };
+    // Combo carries kSpectrumCount presets + "Custom..." tail (item count = kSpectrumComboItemCount).
+    // Built once from kSpectrumNames so adding/renaming a preset only requires editing kSpectrumNames.
+    static const char* const* kSpectrumComboItems = [] {
+      static const char* items[kSpectrumComboItemCount];
+      for (int i = 0; i < kSpectrumCount; i++)
+        items[i] = kSpectrumNames[i];
+      items[kSpectrumCount] = "Custom...";
+      return items;
+    }();
+    // Custom opens an immediate editor and selects its retained probes.
+    int combo_sel = state.sun.spectrum_index;
+    if (components::DrawNamedChoice(PanelLabel("sun.spectrum").c_str(), &combo_sel, kSpectrumComboItems,
+                                    kSpectrumComboItemCount)) {
+      if (combo_sel == kCustomSpectrumIndex) {
+        OpenSpectrumWindow(state);  // Select custom and open its immediate editor.
+      } else {
+        state.sun.spectrum_index = combo_sel;
+        // Keep custom_spectrum intact — it is only read when spectrum_index==kCustomSpectrumIndex, so
+        // switching to a preset and back restores the user's edits instead of silently discarding them.
+      }
+    }
+    if (components::InspectItem().hovered) {
+      SetWrappedTooltip(
+          "Light source spectrum for wavelength-dependent refraction.\n"
+          "\"Custom...\" opens an editor for a discrete wavelength/weight list.");
     }
   }
-  if (components::InspectItem().hovered) {
-    SetWrappedTooltip(
-        "Light source spectrum for wavelength-dependent refraction.\n"
-        "\"Custom...\" opens an editor for a discrete wavelength/weight list.");
-  }
-  presentation_width_12.reset();
   if (state.sun.spectrum_index == kCustomSpectrumIndex) {
     if (components::DrawInlineAction("Edit spectrum...##spectrum_edit")) {
       OpenSpectrumWindow(state);  // re-open editor for the existing custom spectrum
@@ -1003,38 +990,38 @@ void RenderSunControls(GuiState& state) {
 }
 
 void RenderSimulationControls(GuiState& state) {
-  std::optional<components::DisabledControls> presentation_disabled_14;
-  std::optional<components::ControlGroup> presentation_group_13;
-  std::optional<components::ControlGroup> presentation_group_15;
-
   components::DrawSectionHeading("Simulation");
   Checkbox(PanelLabel("sim.infinite").c_str(), &state.sim.infinite);
   if (components::InspectItem().hovered) {
     SetWrappedTooltip("Run simulation continuously until manually stopped");
   }
-  presentation_group_13.emplace();
-  // One call, not one per branch. The two branches were identical apart from the BeginDisabled
-  // wrapper, and `enabled` (the registry's "infinite rays is on, so no ray total applies") is
-  // exactly the condition they split on — so the split has nothing left to express, and collapsing
-  // it removes the only way this field could still hold two constraints that disagree.
-  const FieldEditorConstraint rays_c = ConstraintFor("sim.ray_num_millions", state);
-  presentation_disabled_14.emplace(!rays_c.enabled);
-  SliderWithInput(PanelLabel("sim.ray_num_millions").c_str(), &state.sim.ray_num_millions,
-                  static_cast<float>(rays_c.min_value), static_cast<float>(rays_c.max_value), rays_c.fmt, rays_c.scale);
-  presentation_disabled_14.reset();
-  presentation_group_13.reset();
+  {
+    const components::ControlGroup control_group{};
+    // One call, not one per branch. The two branches were identical apart from the BeginDisabled
+    // wrapper, and `enabled` (the registry's "infinite rays is on, so no ray total applies") is
+    // exactly the condition they split on — so the split has nothing left to express, and collapsing
+    // it removes the only way this field could still hold two constraints that disagree.
+    const FieldEditorConstraint rays_c = ConstraintFor("sim.ray_num_millions", state);
+    {
+      const components::DisabledControls disabled{ !rays_c.enabled };
+      SliderWithInput(PanelLabel("sim.ray_num_millions").c_str(), &state.sim.ray_num_millions,
+                      static_cast<float>(rays_c.min_value), static_cast<float>(rays_c.max_value), rays_c.fmt,
+                      rays_c.scale);
+    }
+  }
   if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
     SetWrappedTooltip(
         "Total rays across all spectrum wavelengths, in millions.\n"
         "The server distributes the total to each wavelength as\n"
         "ceil(total / N_wavelengths) per wavelength.");
   }
-  presentation_group_15.emplace();
-  // An int field has no fmt/scale to read — SliderIntWithInput takes neither.
-  const FieldEditorConstraint hits_c = ConstraintFor("sim.max_hits", state);
-  SliderIntWithInput(PanelLabel("sim.max_hits").c_str(), &state.sim.max_hits, static_cast<int>(hits_c.min_value),
-                     static_cast<int>(hits_c.max_value));
-  presentation_group_15.reset();
+  {
+    const components::ControlGroup control_group{};
+    // An int field has no fmt/scale to read — SliderIntWithInput takes neither.
+    const FieldEditorConstraint hits_c = ConstraintFor("sim.max_hits", state);
+    SliderIntWithInput(PanelLabel("sim.max_hits").c_str(), &state.sim.max_hits, static_cast<int>(hits_c.min_value),
+                       static_cast<int>(hits_c.max_value));
+  }
   if (components::InspectItem().hovered) {
     SetWrappedTooltip("Maximum number of crystal face hits per ray path");
   }
@@ -1056,22 +1043,15 @@ void RenderSimulationControls(GuiState& state) {
   // ImGui::Checkbox renders its label to the right and ignores the item-width
   // stack, so no PushItemWidth wrapper is needed here.
   if (LUMICE_IsBackendAvailable(LUMICE_BACKEND_METAL) || LUMICE_IsBackendAvailable(LUMICE_BACKEND_CUDA)) {
-    std::optional<components::DisabledControls> presentation_disabled_16;
-
     // Disable the toggle while busy (simulating OR async Stop draining): the backend switch
     // reconstructs the server on the next DoRun, and an in-flight stop still holds it (R1).
     bool busy = state.sim_state == GuiState::SimState::kSimulating || state.sim_state == GuiState::SimState::kStopping;
-    if (busy) {
-      presentation_disabled_16.emplace();
-    }
+    const components::DisabledControls backend_busy(busy);
     if (Checkbox("Use GPU", &state.use_gpu_backend)) {
       state.MarkDirty();
     }
     if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("Use the GPU for simulation (falls back to CPU if incompatible)");
-    }
-    if (busy) {
-      presentation_disabled_16.reset();
     }
   }
 }

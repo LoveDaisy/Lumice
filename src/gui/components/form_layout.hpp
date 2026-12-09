@@ -41,9 +41,12 @@ class TextWrap {
 class ControlColors {
  public:
   ControlColors(ImGuiCol key, ImVec4 value) : count_(1) { ImGui::PushStyleColor(key, value); }
-  ControlColors(std::initializer_list<std::pair<ImGuiCol, ImVec4>> colors) : count_(static_cast<int>(colors.size())) {
-    for (const auto& color : colors) {
-      ImGui::PushStyleColor(color.first, color.second);
+  ControlColors(std::initializer_list<std::pair<ImGuiCol, ImVec4>> colors, bool enabled = true)
+      : count_(enabled ? static_cast<int>(colors.size()) : 0) {
+    if (enabled) {
+      for (const auto& color : colors) {
+        ImGui::PushStyleColor(color.first, color.second);
+      }
     }
   }
   ~ControlColors() { ImGui::PopStyleColor(count_); }
@@ -55,17 +58,39 @@ class ControlColors {
 };
 class CurrentSegmentStyle {
  public:
-  CurrentSegmentStyle() { PushCurrentSegmentStyle(); }
-  ~CurrentSegmentStyle() { ImGui::PopStyleColor(4); }
+  explicit CurrentSegmentStyle(bool selected = true) : selected_(selected) {
+    if (selected_) {
+      PushCurrentSegmentStyle();
+    }
+  }
+  ~CurrentSegmentStyle() {
+    if (selected_) {
+      ImGui::PopStyleColor(4);
+    }
+  }
   CurrentSegmentStyle(const CurrentSegmentStyle&) = delete;
   CurrentSegmentStyle& operator=(const CurrentSegmentStyle&) = delete;
+
+ private:
+  bool selected_;
 };
 class ControlFlag {
  public:
-  ControlFlag(ImGuiItemFlags flag, bool enabled) { ImGui::PushItemFlag(flag, enabled); }
-  ~ControlFlag() { ImGui::PopItemFlag(); }
+  ControlFlag(ImGuiItemFlags flag, bool value, bool enabled = true) : enabled_(enabled) {
+    if (enabled_) {
+      ImGui::PushItemFlag(flag, value);
+    }
+  }
+  ~ControlFlag() {
+    if (enabled_) {
+      ImGui::PopItemFlag();
+    }
+  }
   ControlFlag(const ControlFlag&) = delete;
   ControlFlag& operator=(const ControlFlag&) = delete;
+
+ private:
+  bool enabled_;
 };
 class LayoutStyle {
  public:

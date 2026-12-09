@@ -13,7 +13,6 @@
 #include "gui/destructive_style.hpp"
 #include "gui/field_editor_registry.hpp"
 #include "gui/input_text_reload.hpp"
-#include "gui/panels.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/theme.hpp"
 #include "gui/toolbar_layout.hpp"

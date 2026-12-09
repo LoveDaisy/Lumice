@@ -7,6 +7,7 @@
 #include "gui/angular_dist_picker.hpp"
 #include "gui/app.hpp"
 #include "gui/components/controls.hpp"
+#include "gui/panels.hpp"
 #include "gui/spectrum_window.hpp"
 #include "gui/view_look_at.hpp"
 
@@ -17,7 +18,7 @@ bool background_request = false;
 bool DrawBoundField(const std::string& key, const FieldSchemaEntry& schema, GuiState& state, const char* id) {
   using components::Choice;
   const auto binding = [&] { return components::BindField(key.c_str(), state); };
-  const components::FieldLayout layout{ LabelPlacement::kNone };
+  const components::FieldLayout layout{ components::LabelPlacement::kNone };
   bool changed = false;
   auto choice = [&](int value, const char* const* names, int count) {
     std::vector<Choice> choices;

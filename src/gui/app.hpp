@@ -11,6 +11,7 @@
 
 #include "gui/analyze_workspace.hpp"
 #include "gui/annotation_anchors.hpp"
+#include "gui/components/workspace_shell.hpp"
 #include "gui/crystal_preview.hpp"
 #include "gui/crystal_renderer.hpp"
 #include "gui/diagnostics_report.hpp"
@@ -946,7 +947,7 @@ void RenderPreviewPanel(GLFWwindow* window, float window_width, float window_hei
 // RenderWorkspacePanels.
 void RenderAnalyzeWorkspace(GLFWwindow* window, float window_width, float window_height);
 // Pin a chrome panel to the main viewport (the definition in app_panels.cpp carries the why).
-void SetNextPanelGeometry(float x, float y, float w, float h);
+using components::SetNextPanelGeometry;
 void RenderStatusBar(float window_width, float window_height);
 void RenderUnsavedPopup(GLFWwindow* window);
 // task-cleanup-hardening AC4: Save-modified prompt. Rendered once per frame

@@ -317,19 +317,16 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
   const float run_width = full ? run_full : ToolbarGroupButtonWidth({ ICON_FA_PLAY, ICON_FA_STOP });
   const float options_width = components::PopupMenuButtonWidth(full ? "Options" : ICON_FA_SLIDERS);
   const bool full_region = width >= region_full * 2 + options_width + run_width + spacing * 2 + tail;
-  components::Command regions[]{
+  const components::Command regions[]{
     { "whole", full_region ? "Whole sky" : "Sky", nullptr, true, nullptr, components::Command::Role::kChoice, !point,
       "Whole sky: analyze paths across the entire sky." },
     { "point", "Point", nullptr, true, nullptr, components::Command::Role::kChoice, point,
       "Point: analyze paths near a sky direction.\nDrag the marker on the image or Alt/Option+click to move it." },
   };
-  regions[1].allow_reselect = true;
   const float region_width = full_region ? region_full : ToolbarGroupButtonWidth({ "Sky", "Point" });
   if (const auto action = components::DrawCommands("discovery_region", { regions, 2 }, { true, region_width })) {
     list.SetRegion(*action == "point" ? presenter::AnalysisRegion::kPoint : presenter::AnalysisRegion::kWholeSky);
-    if (*action == "point") {
-      state.armed_mode.Arm(AnalyzePointPick{});
-    } else if (state.armed_mode.Is<AnalyzePointPick>()) {
+    if (*action == "whole" && state.armed_mode.Is<AnalyzePointPick>()) {
       state.armed_mode.Disarm();
     }
   }
@@ -783,12 +780,24 @@ void DrawMainPicture(GLFWwindow* window) {
   if (g_path_active) {
     UploadPathRaster();
   }
-  const auto input =
-      components::RoutePictureInput(rect, marker, point && g_state.armed_mode.Is<AnalyzePointPick>(),
-                                    PictureCameraGesturesLocked(g_state), g_state.armed_mode.Is<AngularDistPick>(),
-                                    !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active);
+  auto& mode = g_state.armed_mode;
+  // ROI is a persistent selection; the slot owns only an admitted Point press. Losing
+  // that ownership (Escape or replacement) cancels the press until release, not the ROI.
+  const bool point_press = g_picture_press.action == "marker" || g_picture_press.action == "direct";
+  if (point_press && (!point || !mode.Is<AnalyzePointPick>())) {
+    g_picture_press.suppressed = true;
+    g_picture_press.action.clear();
+  }
+  const auto input = components::RoutePictureInput(
+      rect, marker, point, PictureCameraGesturesLocked(g_state), mode.Is<AngularDistPick>(),
+      !LensIsFullSky(g_state.renderer.lens_type), g_picture_press, g_path_active);
   g_main_picture_hovered = input.hovered;
   const auto& event = input.event;
+  if ((event.action == "direct" || event.action == "marker") && event.phase == components::CanvasPhase::kPress) {
+    mode.Arm(AnalyzePointPick{});
+  } else if (mode.Is<AnalyzePointPick>() && g_picture_press.action.empty()) {
+    mode.Disarm();
+  }
   if ((event.action == "direct" && event.phase == components::CanvasPhase::kPress) ||
       (event.action == "marker" && event.phase == components::CanvasPhase::kHeld)) {
     pick_cone(event.position);

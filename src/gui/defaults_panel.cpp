@@ -54,10 +54,18 @@ std::optional<int> Select(const char* id, int value, const char* const* names, i
 }
 std::optional<float> Number(const char* id, const char* label, float value, float low = -FLT_MAX, float high = FLT_MAX,
                             const char* format = "%.7g") {
-  return components::DrawDomainScalar(
-      id,
-      { label, low, high, format, SliderScale::kLinear, true, nullptr, nullptr, { LabelPlacement::kLeading }, true },
-      value);
+  return components::DrawDomainScalar(id,
+                                      { label,
+                                        low,
+                                        high,
+                                        format,
+                                        SliderScale::kLinear,
+                                        true,
+                                        nullptr,
+                                        nullptr,
+                                        { components::LabelPlacement::kLeading },
+                                        true },
+                                      value);
 }
 
 void AppPreferences(const GuiState& state) {

@@ -13,6 +13,7 @@
     "src/gui/components/workspace_shell.cpp",
     "src/gui/components/workspace_shell.hpp",
     "src/gui/components/scalar_controls.cpp",
+    "src/gui/components/scalar_controls.hpp",
     "src/gui/components/form_layout.hpp",
     "src/gui/components/text_navigation.cpp",
     "src/gui/components/text_navigation.hpp"

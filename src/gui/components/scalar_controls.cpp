@@ -1,3 +1,5 @@
+#include "gui/components/scalar_controls.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -5,16 +7,14 @@
 
 #include "gui/components/controls.hpp"
 #include "gui/components/form_layout.hpp"
-#include "gui/edit_modals.hpp"
 #include "gui/gui_constants.hpp"
 #include "gui/input_text_reload.hpp"
-#include "gui/panels.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/slider_mapping.hpp"
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
 
-namespace lumice::gui {
+namespace lumice::gui::components {
 
 namespace {
 // Render a slider with nonlinear scale mapping (sqrt/log/loglinear/linear).
@@ -83,7 +83,7 @@ static bool RenderNonlinearSlider(const char* slider_id, float* value, float min
 // consumes it. It is settled: ItemInnerSpacing.x, because ImGui's own Combo hardcodes its label at
 // `bb.Max.x + ItemInnerSpacing.x` inside BeginCombo where no caller can reach it, so a hand-built
 // row can only share a vertical line with a combo row by following it. Full rationale in
-// panels.hpp.
+// scalar_controls.hpp.
 float LabelColumnGapX() {
   return ImGui::GetStyle().ItemInnerSpacing.x;
 }
@@ -132,7 +132,7 @@ static float PrepareSliderLayout(const char* label, char* display_label_out, siz
   // control<->label gap. Without one (kNone, table-cell mode): only the slider->input spacing.
   //
   // The two gaps are different constants on purpose. The control<->label gap comes from
-  // LabelColumnGapX() (see panels.hpp for why that value and not ItemSpacing.x). It must stay
+  // LabelColumnGapX() (see scalar_controls.hpp for why that value and not ItemSpacing.x). It must stay
   // paired with FinishSliderLayout's SameLine below and with BeginLeadingLabelLayout's cursor
   // jump: the label's x is (right edge - kLabelColWidth) whatever value the pair takes -- the term
   // cancels -- but the CONTROL's right edge is this value, so a mismatched pair moves the controls
@@ -329,24 +329,6 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
   return *value != old_value;
 }
 
-void ReloadInputTextIfActive(ImGuiID id) {
-  // Only the active widget holds an edit in flight; GetInputTextState also answers for the LAST
-  // active box after it deactivated (ImGui keeps that state around to recycle the cursor), and a
-  // reload request parked on an inactive state would fire the next time the box is clicked into.
-  if (id == 0 || ImGui::GetActiveID() != id) {
-    return;
-  }
-  if (ImGuiInputTextState* state = ImGui::GetInputTextState(id)) {
-    state->ReloadUserBufAndSelectAll();
-  }
-}
-
-void ReloadSliderInputIfActive(const char* label) {
-  char input_id[64];
-  FormatSliderInputId(label, input_id, sizeof(input_id));
-  ReloadInputTextIfActive(ImGui::GetID(input_id));
-}
-
 bool DragFloatField(const char* label, float* value, float min_val, float max_val, const char* fmt, SliderScale scale) {
   char drag_id[80];
   snprintf(drag_id, sizeof(drag_id), "##%s", label);
@@ -456,7 +438,7 @@ bool SliderIntWithInput(const char* label, int* value, int min_val, int max_val,
   return *value != old_value;
 }
 
-// ---- Shared combo-popup fix (see panels.hpp) ----
+// ---- Shared combo-popup fix (see scalar_controls.hpp) ----
 //
 // Mark the next popup's viewport as TopMost so it shares NSWindow level with the
 // modal when the modal is detached into its own OS viewport. Without this,
@@ -509,8 +491,6 @@ void SetNextComboPopupTopMost() {
 
 
 CustomWedgeInputFeedback RenderMillerIndexInputRow(const char* storage_prefix, int* out_h, int* out_k, int* out_l) {
-  std::optional<components::DisabledControls> presentation_disabled_1;
-
   constexpr float kIndexInputWidth = 46.0f;
   constexpr float kMessageWrapWidth = 260.0f;
 
@@ -547,10 +527,11 @@ CustomWedgeInputFeedback RenderMillerIndexInputRow(const char* storage_prefix, i
   // the other two. Displaying the derived value keeps the four-index notation the preset labels
   // use while leaving no state in which i disagrees with h and k.
   int i_derived = -(h + k);
-  presentation_disabled_1.emplace();
-  components::NextControlWidth(UiPx(kIndexInputWidth));
-  ImGui::InputInt("##custom_wedge_i", &i_derived, 0, 0);
-  presentation_disabled_1.reset();
+  {
+    const components::DisabledControls disabled{};
+    components::NextControlWidth(UiPx(kIndexInputWidth));
+    ImGui::InputInt("##custom_wedge_i", &i_derived, 0, 0);
+  }
   ImGui::SameLine();
   components::NextControlWidth(UiPx(kIndexInputWidth));
   edited |= ImGui::InputInt("##custom_wedge_l", &l, 0, 0);
@@ -580,14 +561,12 @@ CustomWedgeInputFeedback RenderMillerIndexInputRow(const char* storage_prefix, i
   }
 
   if (!fb.message.empty()) {
-    std::optional<components::ControlColors> presentation_color_3;
-    std::optional<components::TextWrap> presentation_wrap_2;
+    {
+      const components::TextWrap wrap{ components::ReadLayout().cursor_x + UiPx(kMessageWrapWidth) };
 
-    presentation_wrap_2.emplace(components::ReadLayout().cursor_x + UiPx(kMessageWrapWidth));
-    presentation_color_3.emplace(ImGuiCol_Text, grade);
-    ImGui::TextUnformatted(fb.message.c_str());
-    presentation_color_3.reset();
-    presentation_wrap_2.reset();
+      const components::ControlColors control_colors{ ImGuiCol_Text, grade };
+      ImGui::TextUnformatted(fb.message.c_str());
+    }
   }
 
   *out_h = h;
@@ -596,5 +575,26 @@ CustomWedgeInputFeedback RenderMillerIndexInputRow(const char* storage_prefix, i
   return fb;
 }
 
+
+}  // namespace lumice::gui::components
+
+namespace lumice::gui {
+void ReloadInputTextIfActive(ImGuiID id) {
+  // Only the active widget holds an edit in flight; GetInputTextState also answers for the LAST
+  // active box after it deactivated (ImGui keeps that state around to recycle the cursor), and a
+  // reload request parked on an inactive state would fire the next time the box is clicked into.
+  if (id == 0 || ImGui::GetActiveID() != id) {
+    return;
+  }
+  if (ImGuiInputTextState* state = ImGui::GetInputTextState(id)) {
+    state->ReloadUserBufAndSelectAll();
+  }
+}
+
+void ReloadSliderInputIfActive(const char* label) {
+  char input_id[64];
+  components::FormatSliderInputId(label, input_id, sizeof(input_id));
+  ReloadInputTextIfActive(ImGui::GetID(input_id));
+}
 
 }  // namespace lumice::gui

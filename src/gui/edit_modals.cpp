@@ -188,61 +188,59 @@ namespace {
 // plus the one thing that is specific to this caller — an Apply button that writes the converted
 // angle into `*value`. Returns true on the frame the user applies one.
 bool RenderCustomWedgeInput(const char* popup_id, float* value) {
-  std::optional<components::DisabledControls> presentation_disabled_4;
-
   int h = 0;
   int k = 0;
   int l = 0;
   const CustomWedgeInputFeedback fb = RenderMillerIndexInputRow(popup_id, &h, &k, &l);
 
   bool applied = false;
-  presentation_disabled_4.emplace(!fb.can_apply);
-  if (components::DrawAction("Apply##custom_wedge")) {
-    *value = fb.angle_deg;
-    applied = true;
-    // A Selectable inside a popup closes it by itself; a Button does not. Without this the angle
-    // lands but the popup stays put, which reads as nothing having happened.
-    components::DismissMenu();
+  {
+    const components::DisabledControls disabled{ !fb.can_apply };
+    if (components::DrawAction("Apply##custom_wedge")) {
+      *value = fb.angle_deg;
+      applied = true;
+      // A Selectable inside a popup closes it by itself; a Button does not. Without this the angle
+      // lands but the popup stays put, which reads as nothing having happened.
+      components::DismissMenu();
+    }
   }
-  presentation_disabled_4.reset();
   return applied;
 }
 
 bool SliderWithPresetEdit(const char* label, float* value, float min_val, float max_val, const char* fmt,
                           SliderScale scale, const WedgePreset* presets, int preset_count, bool trailing_label = true,
                           bool focus_input_now = false) {
-  std::optional<components::ControlWidth> presentation_width_6;
-  std::optional<components::ControlGroup> presentation_group_5;
-
   components::ScalarSpec spec{ label, min_val, max_val, fmt, scale };
   spec.layout.label = trailing_label ? LabelPlacement::kTrailing : LabelPlacement::kNone;
   spec.focus_input_now = focus_input_now;
   bool changed = false;
   const float width = ImGui::GetContentRegionAvail().x;
-  presentation_group_5.emplace();
-  // Leave a real action slot; the domain control's input remains the numeric owner.
-  presentation_width_6.emplace(std::max(1.0f, width - UiPx(24)));
-  if (auto edit = components::DrawDomainScalar(label, spec, *value)) {
-    *value = *edit;
-    changed = true;
-  }
-  presentation_width_6.reset();
-  const std::string popup_id = std::string(label) + "_presets";
-  if (components::DrawInlineAction((std::string("Presets##") + label).c_str())) {
-    components::RequestMenu(popup_id.c_str());
-  }
-  SetNextComboPopupTopMost();
-  if (const components::MenuPopup popup(popup_id.c_str()); popup) {
-    for (int i = 0; i < preset_count; ++i) {
-      if (components::DrawChoiceItem(presets[i].label, std::abs(*value - presets[i].value) < 0.05f)) {
-        *value = presets[i].value;
+  {
+    const components::ControlGroup control_group{};
+    // Leave a real action slot; the domain control's input remains the numeric owner.
+    {
+      const components::ControlWidth control_width{ std::max(1.0f, width - UiPx(24)) };
+      if (auto edit = components::DrawDomainScalar(label, spec, *value)) {
+        *value = *edit;
         changed = true;
       }
     }
-    ImGui::Separator();
-    changed |= RenderCustomWedgeInput(popup_id.c_str(), value);
+    const std::string popup_id = std::string(label) + "_presets";
+    if (components::DrawInlineAction((std::string("Presets##") + label).c_str())) {
+      components::RequestMenu(popup_id.c_str());
+    }
+    SetNextComboPopupTopMost();
+    if (const components::MenuPopup popup(popup_id.c_str()); popup) {
+      for (int i = 0; i < preset_count; ++i) {
+        if (components::DrawChoiceItem(presets[i].label, std::abs(*value - presets[i].value) < 0.05f)) {
+          *value = presets[i].value;
+          changed = true;
+        }
+      }
+      ImGui::Separator();
+      changed |= RenderCustomWedgeInput(popup_id.c_str(), value);
+    }
   }
-  presentation_group_5.reset();
   return changed;
 }
 
@@ -384,8 +382,6 @@ std::string FormatCrystalPreviewSummary(const CrystalConfig& crystal, const Axis
 }
 
 static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
-  std::optional<components::ControlWidth> presentation_width_7;
-
   auto& cr = CurrentCrystal();
   const auto axes = CurrentAxes();
 
@@ -453,10 +449,11 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
   // Style combo + Reset View (single row — Combo / SameLine / SmallButton).
   // SetNextComboPopupTopMost: see RenderAxisModal for rationale (combo popups
   // need same NSWindow level as the detached modal viewport).
-  presentation_width_7.emplace(UiPx(120.0f));
-  SetNextComboPopupTopMost();
-  components::DrawNamedChoice("##ModalCrystalStyle", &g_crystal_style, kCrystalStyleNames, kCrystalStyleCount);
-  presentation_width_7.reset();
+  {
+    const components::ControlWidth control_width{ UiPx(120.0f) };
+    SetNextComboPopupTopMost();
+    components::DrawNamedChoice("##ModalCrystalStyle", &g_crystal_style, kCrystalStyleNames, kCrystalStyleCount);
+  }
   ImGui::SameLine();
   if (components::DrawInlineAction("Reset View##modal")) {
     // Reset observation only; the live document parameters still determine R.
@@ -467,49 +464,50 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
 
   const float summary_top_y = components::ReadLayout().cursor_y;
   ImGui::Spacing();
-  std::optional<components::TextWrap> summary_wrap;
-  summary_wrap.emplace(components::ReadLayout().cursor_x + ImGui::GetContentRegionAvail().x);
-  ImGui::TextDisabled("%s", AxisPresetLabel(CurrentCrystal().axis_preset));
-  if (AxisLabelOutOfDomain(CurrentCrystal().axis_preset, axes.data()[0], axes.data()[1], axes.data()[2])) {
-    std::optional<components::ControlColors> presentation_color_8;
-
-    // Zero-width joins rather than SameLine's ItemSpacing.x gap: this line is budgeted at two
-    // wrapped lines in both layouts, and the worst-case summary has no 16 px of margin to spend
-    // on two gaps (measured: the default gap wraps it onto a third line, which the pane clips).
-    ImGui::SameLine(0.0f, 0.0f);
-    presentation_color_8.emplace(ImGuiCol_Text, WarningTextColor());
-    const std::string badge_id = ICON_FA_TRIANGLE_EXCLAMATION "###axis_label_mismatch";
-    // Height pinned to the text line height as well: the icon font's own line is a couple of px
-    // taller than the text's, and the summary's two-line budget counts text lines (measured, the
-    // icon's natural height alone pushed the wrapped height 2 px past it).
-    components::DrawChoiceItem(badge_id.c_str(), false, ImGuiSelectableFlags_NoAutoClosePopups,
-                               ImVec2(ImGui::CalcTextSize(ICON_FA_TRIANGLE_EXCLAMATION).x, ImGui::GetTextLineHeight()));
-    presentation_color_8.reset();
-    if (components::InspectItem().hovered) {
-      SetWrappedTooltip(
-          "%s", FormatAxisLabelMismatchTooltip(CurrentCrystal().axis_preset, axes.data()[0], axes.data()[1],
-                                               axes.data()[2], DescribeAxisPresetDomain(CurrentCrystal().axis_preset))
-                    .c_str());
-    }
-  }
   const std::string body = FormatCrystalPreviewSummaryBody(CurrentCrystal(), axes.data());
-  ImGui::SameLine(0.0f, 0.0f);
-  const float line1_tail_w = ImGui::GetContentRegionAvail().x;
   const char* body_begin = body.c_str();
   const char* body_end = body_begin + body.size();
-  const char* break1 = body_begin + components::WrappedTextPrefix(body_begin, body_end, line1_tail_w);
-  if (break1 == body_end) {
-    ImGui::TextDisabled("%s", body_begin);
-    summary_wrap.reset();
-  } else {
-    std::optional<components::TextWrap> presentation_wrap_9;
-
-    ImGui::TextDisabled("%.*s", static_cast<int>(break1 - body_begin), body_begin);
-    summary_wrap.reset();
+  const char* break1 = body_begin;
+  {
+    const components::TextWrap summary_wrap(components::ReadLayout().cursor_x + ImGui::GetContentRegionAvail().x);
+    ImGui::TextDisabled("%s", AxisPresetLabel(CurrentCrystal().axis_preset));
+    if (AxisLabelOutOfDomain(CurrentCrystal().axis_preset, axes.data()[0], axes.data()[1], axes.data()[2])) {
+      // Zero-width joins rather than SameLine's ItemSpacing.x gap: this line is budgeted at two
+      // wrapped lines in both layouts, and the worst-case summary has no 16 px of margin to spend
+      // on two gaps (measured: the default gap wraps it onto a third line, which the pane clips).
+      ImGui::SameLine(0.0f, 0.0f);
+      {
+        const components::ControlColors control_colors{ ImGuiCol_Text, WarningTextColor() };
+        const std::string badge_id = ICON_FA_TRIANGLE_EXCLAMATION "###axis_label_mismatch";
+        // Height pinned to the text line height as well: the icon font's own line is a couple of px
+        // taller than the text's, and the summary's two-line budget counts text lines (measured, the
+        // icon's natural height alone pushed the wrapped height 2 px past it).
+        components::DrawChoiceItem(
+            badge_id.c_str(), false, ImGuiSelectableFlags_NoAutoClosePopups,
+            ImVec2(ImGui::CalcTextSize(ICON_FA_TRIANGLE_EXCLAMATION).x, ImGui::GetTextLineHeight()));
+      }
+      if (components::InspectItem().hovered) {
+        SetWrappedTooltip(
+            "%s", FormatAxisLabelMismatchTooltip(CurrentCrystal().axis_preset, axes.data()[0], axes.data()[1],
+                                                 axes.data()[2], DescribeAxisPresetDomain(CurrentCrystal().axis_preset))
+                      .c_str());
+      }
+    }
+    ImGui::SameLine(0.0f, 0.0f);
+    const float line1_tail_w = ImGui::GetContentRegionAvail().x;
+    break1 = body_begin + components::WrappedTextPrefix(body_begin, body_end, line1_tail_w);
+    if (break1 == body_end) {
+      ImGui::TextDisabled("%s", body_begin);
+    } else {
+      ImGui::TextDisabled("%.*s", static_cast<int>(break1 - body_begin), body_begin);
+    }
+  }
+  if (break1 != body_end) {
     // The remainder flows from the new line's start, so its wrap width is the pane's full width.
-    presentation_wrap_9.emplace(components::ReadLayout().cursor_x + ImGui::GetContentRegionAvail().x);
-    ImGui::TextDisabled("%s", break1);
-    presentation_wrap_9.reset();
+    {
+      const components::TextWrap wrap{ components::ReadLayout().cursor_x + ImGui::GetContentRegionAvail().x };
+      ImGui::TextDisabled("%s", break1);
+    }
     components::PlaceControlY(components::ReadLayout().cursor_y - ImGui::GetStyle().ItemSpacing.y);
   }
   // Real cursor advance at the real wrap width, before the pad-up-to-budget logic below can hide a
@@ -523,8 +521,6 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
 }
 
 static bool RenderWedgeTableRow(const char* label, float* value, TableFocusRing& ring) {
-  std::optional<components::ControlFlag> presentation_flag_10;
-
   components::RecordCursor{}.Row();
   components::RecordCursor{}.Next();  // Parameter
   ShapeTableParamLabel(label);
@@ -538,11 +534,13 @@ static bool RenderWedgeTableRow(const char* label, float* value, TableFocusRing&
   const std::string input_id = std::string("##") + label + "###scalar_input";
   const bool focus_value = ring.Register(RingColumn::kValue, components::ControlIdentity(input_id.c_str()));
   ImGui::PopID();
-  presentation_flag_10.emplace(ImGuiItemFlags_NoTabStop, true);
-  bool changed = SliderWithPresetEdit(label, value, 0.1f, 90.0f, "%.3f", SliderScale::kLinear, presets.data(),
-                                      static_cast<int>(presets.size()),
-                                      /*trailing_label=*/false, focus_value);
-  presentation_flag_10.reset();
+  bool changed = false;
+  {
+    const components::ControlFlag control_flags{ ImGuiItemFlags_NoTabStop, true };
+    changed = SliderWithPresetEdit(label, value, 0.1f, 90.0f, "%.3f", SliderScale::kLinear, presets.data(),
+                                   static_cast<int>(presets.size()),
+                                   /*trailing_label=*/false, focus_value);
+  }
   constexpr int kWedgeContentColumns = 2;  // Parameter + Value
   for (int col = kWedgeContentColumns; col < kShapeTableColumnCount; ++col) {
     components::RecordCursor{}.Next();
@@ -643,8 +641,6 @@ static void RenderCrystalModal(GuiState& /*state*/) {
 
 
 static void RenderAxisModal(GuiState&) {
-  std::optional<components::DisabledControls> presentation_disabled_12;
-
   auto& crystal = CurrentCrystal();
   std::array<components::Command, kAxisPresetCount> chips;
   for (size_t i = 0; i < chips.size(); ++i) {
@@ -683,28 +679,28 @@ static void RenderAxisModal(GuiState&) {
   const char* names[]{ "Zenith", "Azimuth", "Roll" };
   AxisGizmoFocus focus = AxisGizmoFocus::kNone;
   for (int i = 0; i < 3; ++i) {
-    std::optional<components::ControlGroup> presentation_group_11;
-
-    presentation_group_11.emplace();
-    auto proposal = *axes[i];
-    if (RenderAxisDist(names[i], proposal, 0, i == 0 ? 180 : 360)) {
-      Editor().SetAxis(i, proposal);
+    {
+      const components::ControlGroup control_group{};
+      auto proposal = *axes[i];
+      if (RenderAxisDist(names[i], proposal, 0, i == 0 ? 180 : 360)) {
+        Editor().SetAxis(i, proposal);
+      }
     }
-    presentation_group_11.reset();
     if (components::InspectItem().hovered || components::InspectItem().active) {
       focus = static_cast<AxisGizmoFocus>(i);
     }
   }
   SetAxisGizmoFocus(focus);
   const bool custom = crystal.axis_preset == AxisPreset::kCustom;
-  presentation_disabled_12.emplace(custom);
-  if (components::DrawAction("Reset All##axis_reset")) {
-    const auto& preset = AxisPresetEntryFor(crystal.axis_preset);
-    Editor().ResetAxis({ EffectiveAxisPresetDist(preset, AxisSlot::kZenith),
-                         EffectiveAxisPresetDist(preset, AxisSlot::kAzimuth),
-                         EffectiveAxisPresetDist(preset, AxisSlot::kRoll) });
+  {
+    const components::DisabledControls disabled{ custom };
+    if (components::DrawAction("Reset All##axis_reset")) {
+      const auto& preset = AxisPresetEntryFor(crystal.axis_preset);
+      Editor().ResetAxis({ EffectiveAxisPresetDist(preset, AxisSlot::kZenith),
+                           EffectiveAxisPresetDist(preset, AxisSlot::kAzimuth),
+                           EffectiveAxisPresetDist(preset, AxisSlot::kRoll) });
+    }
   }
-  presentation_disabled_12.reset();
 }
 static int FirstFaceTheCrystalLacks(const char* row_text, const LUMICE_CrystalParam& crystal, int symmetry) {
   for (const auto& factor : ParseSummandText(row_text)) {
@@ -739,8 +735,6 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
                                     const LUMICE_CrystalParam& crystal, int symmetry,
                                     const std::vector<SummandRowBuf>& rows, std::vector<std::string>& additions,
                                     bool& reverse_insert) {
-  std::optional<components::DisabledControls> presentation_disabled_14;
-
   bool open_picker = false;
   const std::string action_id = ICON_FA_ELLIPSIS "##row_actions_" + std::to_string(row.uid);
   if (components::DrawInlineAction(action_id.c_str())) {
@@ -819,15 +813,14 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
                     ImVec2(UiPx(400), std::min(UiPx(240), paths.size() * components::ReadLayout().line_with_spacing)),
                     ImGuiChildFlags_Borders);
   for (size_t i = 0; i < paths.size(); ++i) {
-    std::optional<components::DisabledControls> presentation_disabled_13;
-
     const auto& path = paths[i];
     const bool present = EquivalentPathPresent(rows, path);
     auto [it, inserted] = g_equiv_picker.selected.emplace(path, !present && !covered.at(i));
     ImGui::PushID(path.c_str());
-    presentation_disabled_13.emplace(present);
-    Checkbox(path.c_str(), &it->second);
-    presentation_disabled_13.reset();
+    {
+      const components::DisabledControls disabled{ present };
+      Checkbox(path.c_str(), &it->second);
+    }
     if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("%s%s", path.c_str(),
                         present       ? "\nAlready in filter" :
@@ -848,17 +841,16 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
   if (refusal) {
     components::DrawStatusText(WarningTextColor(), "%s", refusal);
   }
-  presentation_disabled_14.emplace(refusal || selected.empty());
-  if (components::DrawAction("Insert##equivalent_insert")) {
-    additions = std::move(selected);
-    components::DismissMenu();
+  {
+    const components::DisabledControls disabled{ refusal || selected.empty() };
+    if (components::DrawAction("Insert##equivalent_insert")) {
+      additions = std::move(selected);
+      components::DismissMenu();
+    }
   }
-  presentation_disabled_14.reset();
 }
 
 static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
-  std::optional<components::DisabledControls> presentation_disabled_19;
-
   const auto kind = CurrentValidationKind();
   const auto filter = CurrentFilter();
   LUMICE_CrystalParam crystal_param{};
@@ -938,8 +930,6 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   g_equiv_reveal.clear();
 
   for (size_t i = 0; i < rows.size(); ++i) {
-    std::optional<components::ControlWidth> presentation_width_17;
-
     if (representatives[i] != i) {
       continue;
     }
@@ -966,9 +956,6 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
         bool first_chip = true;
         for (size_t member : clusters[i]) {
-          std::optional<components::TextWrap> presentation_wrap_16;
-          std::optional<components::ControlGroup> presentation_group_15;
-
           const auto& chip = rows[member];
           const std::string chip_label = ICON_FA_XMARK "###equiv_chip_" + std::to_string(chip.uid);
           const float width = ImGui::CalcTextSize(descriptions[member].path.c_str()).x + del_btn_w +
@@ -979,19 +966,21 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
           const auto flash = g_equiv_flash.find(chip.uid);
           const bool flashing = flash != g_equiv_flash.end() && flash->second > components::ReadViewTiming().seconds;
           // The path is a read-only chip; only its trailing cross deletes the OR member.
-          presentation_group_15.emplace();
-          presentation_wrap_16.emplace(components::ReadLayout().cursor_x +
-                                       std::max(UiPx(20), right - ImGui::GetCursorScreenPos().x - del_btn_w -
-                                                              ImGui::GetStyle().ItemInnerSpacing.x));
-          ImGui::TextUnformatted(descriptions[member].path.c_str());
-          presentation_wrap_16.reset();
-          ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-          PushDestructiveStyle();
-          if (components::DrawInlineAction(chip_label.c_str())) {
-            delete_idx = member;
+          {
+            const components::ControlGroup control_group{};
+
+            const components::TextWrap wrap{ components::ReadLayout().cursor_x +
+                                             std::max(UiPx(20), right - ImGui::GetCursorScreenPos().x - del_btn_w -
+                                                                    ImGui::GetStyle().ItemInnerSpacing.x) };
+            ImGui::TextUnformatted(descriptions[member].path.c_str());
+
+            ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+            PushDestructiveStyle();
+            if (components::DrawInlineAction(chip_label.c_str())) {
+              delete_idx = member;
+            }
+            PopDestructiveStyle();
           }
-          PopDestructiveStyle();
-          presentation_group_15.reset();
           if (flashing) {
             ImGui::GetWindowDrawList()->AddRect(components::InspectItem().min, components::InspectItem().max,
                                                 ImGui::GetColorU32(ImGuiCol_NavCursor), UiPx(3));
@@ -1015,41 +1004,46 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     ImGui::PushID("row_editor");
     const ImGuiID input_id = components::ControlIdentity(text_id);
     ImGui::PopID();
-    presentation_width_17.emplace(desc.path.empty() ? row_item_width : row_item_width - action_btn_w - item_spacing_x);
-    const ImGuiID active_id = components::ActiveControl();
-    const auto crossing = g_summand_handoff.BeforeField(input_id, row.text, sizeof(row.text));
-    if (crossing == components::TextHandoff::Event::kCancel && TrimRaypathSegment(row.text).empty()) {
-      esc_delete_idx = i;
-    } else if (crossing == components::TextHandoff::Event::kEnter && !AtSummandRowCap(rows.size())) {
-      enter_insert_idx = i + 1;
-      enter_insert_source = row.uid;
-    }
-    handoff_submitted_this_frame |= crossing == components::TextHandoff::Event::kFocus;
-    // Row navigation consumes raw Enter, not validated submission: incomplete and invalid drafts
-    // must navigate too. Only the input that actually processed Enter can claim the event.
-    const ImGuiID active_before_input = active_id;  // this frame's owner of the box, entering the call
-    const bool enter_accepted =
-        components::DrawValidatedText("row_editor", row.text, sizeof(row.text),
-                                      { "",
-                                        validation_hint,
-                                        std::max(1.0f, ImGui::GetContentRegionAvail().x - del_btn_w - item_spacing_x -
-                                                           (desc.path.empty() ? 0 : action_btn_w + item_spacing_x)) /
-                                            CurrentUiScale(),
-                                        0,
-                                        {},
-                                        text_id,
-                                        v.state == LUMICE_RAYPATH_INCOMPLETE })
-            .entered;
-    g_summand_handoff.AfterField(input_id, row.text, sizeof(row.text));
-    if (components::ActiveControl() == input_id) {
-      g_equiv_edit_uid = row.uid;
-    } else if (editing_uid == row.uid && !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
-      MarkEquivalentJoin(row.uid);
-      if (g_equiv_edit_uid == row.uid) {
-        g_equiv_edit_uid = kNoSummandRowUid;
+    bool enter_accepted = false;
+    ImGuiID active_before_input = 0;
+    {
+      const components::ControlWidth control_width{ desc.path.empty() ?
+                                                        row_item_width :
+                                                        row_item_width - action_btn_w - item_spacing_x };
+      const ImGuiID active_id = components::ActiveControl();
+      const auto crossing = g_summand_handoff.BeforeField(input_id, row.text, sizeof(row.text));
+      if (crossing == components::TextHandoff::Event::kCancel && TrimRaypathSegment(row.text).empty()) {
+        esc_delete_idx = i;
+      } else if (crossing == components::TextHandoff::Event::kEnter && !AtSummandRowCap(rows.size())) {
+        enter_insert_idx = i + 1;
+        enter_insert_source = row.uid;
+      }
+      handoff_submitted_this_frame |= crossing == components::TextHandoff::Event::kFocus;
+      // Row navigation consumes raw Enter, not validated submission: incomplete and invalid drafts
+      // must navigate too. Only the input that actually processed Enter can claim the event.
+      active_before_input = active_id;  // this frame's owner of the box, entering the call
+      enter_accepted =
+          components::DrawValidatedText("row_editor", row.text, sizeof(row.text),
+                                        { "",
+                                          validation_hint,
+                                          std::max(1.0f, ImGui::GetContentRegionAvail().x - del_btn_w - item_spacing_x -
+                                                             (desc.path.empty() ? 0 : action_btn_w + item_spacing_x)) /
+                                              CurrentUiScale(),
+                                          0,
+                                          {},
+                                          text_id,
+                                          v.state == LUMICE_RAYPATH_INCOMPLETE })
+              .entered;
+      g_summand_handoff.AfterField(input_id, row.text, sizeof(row.text));
+      if (components::ActiveControl() == input_id) {
+        g_equiv_edit_uid = row.uid;
+      } else if (editing_uid == row.uid && !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
+        MarkEquivalentJoin(row.uid);
+        if (g_equiv_edit_uid == row.uid) {
+          g_equiv_edit_uid = kNoSummandRowUid;
+        }
       }
     }
-    presentation_width_17.reset();
 
     if (enter_accepted) {
       if (!AtSummandRowCap(rows.size())) {
@@ -1089,12 +1083,11 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
           // Valid text can still name a face this shape does not have: the row then matches
           // nothing through it. A warning, not an error — the filter commits as written.
           if (const int face = FirstFaceTheCrystalLacks(row.text, crystal_param, filter_symmetry); face != 0) {
-            std::optional<components::ControlColors> presentation_color_18;
-
-            presentation_color_18.emplace(ImGuiCol_Text, WarningTextColor());
-            ImGui::TextWrapped("Row %zu: face %d does not exist on this crystal's shape, so this row matches nothing.",
-                               i + 1, face);
-            presentation_color_18.reset();
+            {
+              const components::ControlColors control_colors{ ImGuiCol_Text, WarningTextColor() };
+              ImGui::TextWrapped(
+                  "Row %zu: face %d does not exist on this crystal's shape, so this row matches nothing.", i + 1, face);
+            }
           }
           break;
         case LUMICE_RAYPATH_INCOMPLETE:
@@ -1187,11 +1180,12 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   // Add-row button: capped at kMaxSummandRows (soft UI cap; hard cap enforced by
   // BuildScene / BuildExportJsonOrWarn at the ABI boundary).
   const bool at_cap = AtSummandRowCap(rows.size());
-  presentation_disabled_19.emplace(at_cap);
-  if (components::DrawAction("+ Add OR row##summand_add", ImVec2(UiPx(140.0f), 0.0f))) {
-    AppendBlankSummandRow(rows);
+  {
+    const components::DisabledControls disabled{ at_cap };
+    if (components::DrawAction("+ Add OR row##summand_add", ImVec2(UiPx(140.0f), 0.0f))) {
+      AppendBlankSummandRow(rows);
+    }
   }
-  presentation_disabled_19.reset();
   if (at_cap && components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
     SetWrappedTooltip("Maximum OR rows reached (%zu)", kMaxSummandRows);
   }
@@ -1215,8 +1209,6 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
 
   const bool show_live_preview = rows.size() > 1 || (rows.size() == 1 && rows[0].text[0] != '\0');
   if (show_live_preview) {
-    std::optional<components::TextWrap> presentation_wrap_20;
-
     SumOfProducts live_sop = BuildSopFromRows(rows);
     // Row count here is small (soft cap = kMaxSummandRows, typically single
     // digits). Per-frame re-parse cost is negligible for immediate-mode UI;
@@ -1224,9 +1216,10 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     ImGui::Separator();
     ImGui::TextDisabled("Preview:");
     const std::string preview_text = FormatSopExpansionPreview(live_sop);
-    presentation_wrap_20.emplace(0.0f);
-    ImGui::TextUnformatted(preview_text.c_str());
-    presentation_wrap_20.reset();
+    {
+      const components::TextWrap wrap{ 0.0f };
+      ImGui::TextUnformatted(preview_text.c_str());
+    }
     const ImVec2 preview_min = components::InspectItem().min;
     const ImVec2 preview_max = components::InspectItem().max;
     components::DrawCopyableTextTarget("##filter_preview_copy_target", { preview_min, preview_max }, preview_text);
@@ -1238,13 +1231,12 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     std::snprintf(clause_line, sizeof(clause_line), "Clauses: %zu / %d", sop_summary.clause_count,
                   LUMICE_MAX_CONFIG_CLAUSES);
     if (sop_summary.overflow) {
-      std::optional<components::ControlColors> presentation_color_21;
-
-      presentation_color_21.emplace(ImGuiCol_Text, DestructiveTextColor());
-      ImGui::TextUnformatted(clause_line);
-      ImGui::SameLine();
-      ImGui::TextUnformatted("(exceeds limit — Run will keep the previous config)");
-      presentation_color_21.reset();
+      {
+        const components::ControlColors control_colors{ ImGuiCol_Text, DestructiveTextColor() };
+        ImGui::TextUnformatted(clause_line);
+        ImGui::SameLine();
+        ImGui::TextUnformatted("(exceeds limit — Run will keep the previous config)");
+      }
     } else {
       ImGui::TextDisabled("%s", clause_line);
     }
@@ -1476,8 +1468,6 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
       }
     };
     const auto participation = [&] {
-      std::optional<components::ControlColors> presentation_color_22;
-
       const components::Command toggle{ "participates",
                                         "Participates",
                                         entry->enabled ? ICON_FA_TOGGLE_ON : ICON_FA_TOGGLE_OFF,
@@ -1487,12 +1477,11 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
                                         false,
                                         entry->enabled ? "Participates in simulation. Click to exclude." :
                                                          "Excluded from simulation. Click to include." };
-      if (!entry->enabled) {
-        presentation_color_22.emplace(ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled));
-      }
-      const bool toggled = components::DrawCommands("modal_entry", { &toggle, 1 }, { false }).has_value();
-      if (!entry->enabled) {
-        presentation_color_22.reset();
+      bool toggled = false;
+      {
+        const components::ControlColors participation_color(
+            { { ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled) } }, !entry->enabled);
+        toggled = components::DrawCommands("modal_entry", { &toggle, 1 }, { false }).has_value();
       }
       if (toggled) {
         presenter.SetEnabled(entry_id, !entry->enabled);
