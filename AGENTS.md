@@ -197,21 +197,15 @@ fails the check.
   empty macros — use descriptive suffixes such as `near_pt` / `far_dir`. Full rule statements and
   exemptions: the scripts' docstrings (near/far's single authority), testing-architecture.md §4.9
   and §7.9 for the test-specific rules.
-- **Test-duration registry — a runtime gate, not a diff-scoped checker.** `test/duration_registry.json`
-  is the single authority for two kinds of quantity — per-test time and phase budgets — and its v5
-  shape adds a calibrated per-preprocessed-hit term to the build phase's adaptive per-miss ruler beside the absolute backstop; it retains the ctest
-  phase's machine-speed normalization (`machine_factor`: the budget scales by the median
-  measured/calibrated ratio of a 7-id ruler subset of the per-test report). The runtime
-  input does not exist at pre-commit time, so the gate is not part of `check_policies.py`; there is no
-  per-test/env/inline exemption. The sole exception is the maintainer-authorized, one-run cold-build
-  protocol for phase budgets containing `build`; it never excuses test runtime or correctness,
-  and a PR whole-run/job
-  rerun cannot consume it again. Operating rules: `test/AGENTS.md`; full rules, the 60 s / 2×
-  calibration and the per-miss constants: `doc/testing/testing-architecture.md` §7.7. The cold-build protocol's
-  single authority is §7.8. The §7.7 headroom observation layer (the checker's appended implied-C/
-  headroom notice and the cross-line `ctest_headroom_tracker.py` aggregation behind
-  `benchmark-summary`) is observation only — read that §7.7 subsection before touching duration-check
-  output formats, the tracker, or anything that would break the two shared old notice formats.
+- **Test-duration registry — a runtime check, not a diff-scoped checker.**
+  `test/duration_registry.json` v6 holds test baselines and phase targets. A phase
+  target overrun or test above 1.5× baseline emits `::warning` and a timing table,
+  not a duration-only failure. A test above 4× baseline or 180 s, or an unregistered
+  test above 30 s, is blocking. Malformed/missing evidence and failed commands still
+  fail closed. Build cache-miss/slow-hit pricing remains a soft target; seven-id
+  machine normalization, headroom harvesting, 60-day anti-ratchet administration and
+  the cold-build exception are retired. Operating rules: `test/AGENTS.md`; full
+  policy and measurement boundaries: `doc/testing/testing-architecture.md` §7.7–7.8.
 - E2E split essentials: `./scripts/test.sh <quick|gui|full|pr|inner>` is the recommended entry point for a
   local run (one call, a single per-layer summary ending in one `RESULT:` line). `quick` builds and
   installs the products plus `gui_test`, then runs the whole GUI correctness pool in four isolated

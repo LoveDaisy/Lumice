@@ -183,7 +183,7 @@ def _assert_routed(r: BufferedSimResult, expected_backend: str, config_name: str
 # --------------------------------------------------------------------------- #
 
 @pytest.mark.slow
-def test_metal_fallback_detector():
+def test_metal_fallback_detector(tmp_path):
     """A backend request the build cannot honour MUST read back as a different
     route through the same LUMICE_GetActiveBackend every metal assertion reads.
 
@@ -213,7 +213,9 @@ def test_metal_fallback_detector():
     """
     if os.environ.get("LUMICE_HAS_CUDA") == "1":
         pytest.skip("CUDA-capable build: a cuda request is honoured here, not refused")
-    r = _run("halo_22", "cuda")
+    # Routing is decided before tracing; no image-quality statistic needs rays.
+    cfg = write_config_with_ray_num(CONFIGS_DIR / "halo_22.json", tmp_path, 1024)
+    r = _run("halo_22", "cuda", config_path=cfg)
     assert r.routed_backend == "legacy", (
         "Expected the routing layer to refuse a CUDA request on a non-CUDA build and run "
         f"legacy, but LUMICE_GetActiveBackend reports {r.routed_backend!r}. "

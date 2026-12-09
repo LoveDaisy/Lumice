@@ -1804,7 +1804,7 @@ correctness pool, not that whole pool. The local whole GUI pool is the complemen
 GUI closing authority; an isolated direct case run is not whole-pool evidence. The
 scheduled reference-machine throughput checks remain the slower drift backstop within
 their documented scope, not a substitute for unexecuted GUI correctness. This change
-alters no test body, pool filter, CI selection or §7.7 headroom output format. The registry's
+alters no test body, pool filter, CI selection or duration-report attribution. The registry's
 `local-quick` phase account still names only `build-install` and `gui-correctness`, plus their
 aggregate; the separate `gui-unit` summary layer does not change that observational registry; there was no local account before this change (the old `ctest`/`e2e` budgets
 belong to CI and remain untouched). Its 180s GUI / 300s hot-closing figures are engineering
@@ -2442,295 +2442,119 @@ claim about the suite being CPU-starved a guess rather than a measurement. The h
 why this one job uses exactly `pytest-xdist -n 2`. It is not evidence for `-n auto`, for changing
 local `pytest`, or for copying the value to a different runner without measuring that runner first.
 
-### §7.7 The duration registry: slow tests and cumulative phases are argued for mechanically
+### §7.7 The duration registry: soft targets and catastrophic test ceilings
 
-§7.3 asks the author a question before a change and makes them reconcile the answer after it. It
-cannot stop anything: two slow tests that together cost about 12.8 minutes of CI entered the PR layer
-while it was in force. This section is the mechanical half. It does not replace §7.3, which still
-decides when the question is asked (before the change, not after CI has turned red).
+`test/duration_registry.json` v6 is the single authority for per-job test baselines
+(`entries`) and wall-clock targets (`phase_budgets`). `scripts/check_test_durations.py`
+prints Actions annotations and a concise Markdown timing table (kind, test/phase,
+measured seconds, target, status). The same table is appended to `--summary` when
+supplied. Healthy individual tests are omitted from the table; every measured phase
+is included. Warnings do not change the command's exit code.
 
-**The rule.** Registry v5 has two sections in one authority. `entries` keeps the per-test rule: in
-every wired CI job, each test that took longer than **T = 60 s** in that run must have an entry with
-a reason. `phase_budgets` names measured wall-clock phases and aggregates of serial phases; every
-required member must be reported exactly once, an unregistered reported phase is an error, and the
-sum must not exceed `max_seconds`. A single-phase budget may carry a `per_miss` block
-(`overhead_seconds`, `max_seconds_per_miss`, `max_seconds_per_preprocessed_hit` — never on an aggregate), which gives the build phase a
-second condition, described below, or a `machine_factor` block (ctest phases only), which gives the
-ctest phase a machine-speed-normalized condition, also described below. The per-miss rule catches a
-suite made of many individually
-sub-minute tests — the shape the per-test threshold is structurally unable to see.
+**Timing policy (strictly greater than, not greater than or equal).**
 
-**Raising a phase budget.** A `max_seconds` raise is an owner decision recorded in the raised entry's `reason`: the dominant term of the measured overshoot (change-class compile closure, test-time growth, runner tier), the run ids that evidence it, and whether the value is transitional. The standing trigger: a second raise of the same entry within 60 days requires a structural task — shrinking the compile closure (header split, unity build) or the test's own work — rather than a third raise. The first exercise is the 2026-10-19 raise of both Ubuntu x86_64 entries (PR #513): 420/720 were calibrated from a warm scripts-only run (build step 15s) whose sample contained no source-heavy PR class, and the gate's first week went red on every such PR (421.1–602.7s, zero test failures, 121–208 cache misses at 2.58–4.06 s/miss) while warm main runs build in ~21s. An absolute-second ruler conflates change class, tree mass and runner tier; per-miss normalization is the designated successor measurement, and it replaced the transitional values the same day — a judgment replacement, not a second raise of the same ruler. The successor's own first adjustment came the first day it met real traffic: run 39197233020 (a broad math-headers closure at 375 misses, 1.93 s/miss — healthy) red the Ubuntu x86_64 disaster bound by 2.5s, because 720 had been derived from a sample maximum the healthy envelope then outgrew, while macOS/Windows were still judged by legacy absolute bounds with no per-miss ruler at all. That same-day re-anchoring (dominant term: a deployment gap, not tree growth) extended the two-condition ruler to all four build legs and re-derived every outer bound from the healthy envelope (below). The trigger now binds every one of the successor's constants: a second adjustment of any leg's `overhead_seconds`, `max_seconds_per_miss`, or outer bounds within 60 days of 2026-10-19 requires a structural task, not another adjustment.
+| Measurement | Warning, exit 0 | Catastrophic timing failure, exit 1 |
+|---|---|---|
+| Registered test or shared fixture | More than 1.5× its `ci_seconds` baseline | More than 4× baseline **or** more than 180 s, whichever is reached first |
+| Unregistered test or shared fixture | — | More than 30 s |
+| Phase or serial aggregate | More than its target | No duration-only failure; the workflow's command/job timeout still bounds hangs |
 
-**The build phase's per-miss ruler.** An absolute `max_seconds` for a build phase puts three factors no single number can hold into one judgment: what the change touches (its compile closure), how much tree the closure recompiles, and which runner tier served the run. The five reds above were all that shape — zero test failures each — so every build-matrix leg's `build` budget now judges two conditions, and either violation turns the job red with the dominant term named:
+The unregistered ceiling prevents a newly added giant test from landing unnoticed;
+it applies to any measured id without a registration for that job, including a renamed
+test. A registration names `id`, `job`, positive `ci_seconds` and a short `reason`
+explaining the defect/workload it preserves. The error prints a rounded baseline
+skeleton; replace its `TODO` with a real reason. Keep registrations synchronized with
+renames, deduplication and material cost reductions. Missing registered ids warn,
+rather than blocking an otherwise correct PR; platform-skipped tests remain present
+at approximately zero. Registration never exempts a test from the absolute 180 s cap.
 
-- **The adaptive per-miss limit** `seconds ≤ overhead_seconds + max_seconds_per_miss × misses + max_seconds_per_preprocessed_hit × preprocessed_hits` is the authoritative ruler: misses price compilation, while preprocessed hits price lookups that run the real preprocessor instead of resolving directly from the manifest. Calibration on the reference leg: `overhead_seconds = 30` (warm zero-miss builds measure 15–21 s, ×1.4) and `max_seconds_per_miss = 5.0` (worst observed legal class 4.06 s/miss on PR #513's 121-miss GUI closure, ×1.15 runner tier, +7%). The three legs added on 2026-10-19 keep K = 5.0 (a thin-sample leg does not invent its own K) and carry per-leg overheads from their own measured warm baselines; all five era reds replay green under it, and so does a warm build.
-- **The absolute `max_seconds` is the disaster backstop, and it is derived, not observed** (below). A red here with a healthy ratio reads "broad closure" in the error: an honest signal that the run exceeds the owner's wall-clock budget, disposed through §7.6/§7.8, never through a silent registry bump. The `build+ctest` aggregates stay absolute: an aggregate is the owner's wall clock, not compile cost, so they never carry `per_miss`.
+These thresholds intentionally separate noisy performance signals from runaway work.
+Hosted runner timing varied up to 1.9× in prior slow-suite samples; that is useful
+warning evidence, not proof that the code regressed. Neither warning is an assertion
+failure. The 4×/180 s and unregistered 30 s ceilings bound accidental giant tests and
+completed runaway work; timeouts remain necessary to terminate a test that never
+returns and thus never publishes its final duration.
 
-**Deriving the outer bounds (every leg, 2026-10-19).** The reference leg's first backstop was pinned at the worst observed legal build (602.7 s × 1.15 = 693 → 720) — a sample maximum, and run 39197233020 outgrew it while healthy. Outer bounds are therefore derived from the healthy envelope rather than from any observed maximum. Inputs per leg: the warm overhead, the leg's measured broad-closure sample — the largest healthy closure seen on that leg (run 39197233020 supplied all four), and the leg's full-tree compile-request signature (524/314/523/520 requests, measured on each leg's build definition). Then `envelope = 1.15 × (overhead + broad-closure seconds + tail)`, where the unmeasured tail (signature minus the sampled closure) is priced at the leg's own worst-class estimate: the reference leg's worst-class-to-broad ratio (4.06/1.93) applied at the leg's own scale — never a cross-leg constant, because a worst-class rate priced on the expensive Windows scale is ≈5.8 s/miss, not 4.06. `max_seconds` is that envelope × 1.15 (closure-diversity headroom: the next broad closure touches a different slice of the tree), rounded up to 60 s. Two structural constraints hold the value between its neighbors: it must clear every observed healthy build on the leg by ≥15%, and — on legs with their own broad-closure calibration, which after this re-anchoring is all four — it must sit below the adaptive limit's value at a full tree (`overhead + K × signature`), so the honest-signal reading still triggers first and a broad closure is never silently absorbed. The per-leg inputs, arithmetic and resulting values live in each build entry's registry reason (1800/1020/1200/2640 s; the aggregates add the job's registered ctest budget: 2160/1380/1680/3120 s; the measured aggregates of run 39197233020 sit at 929.1/619.3/791.8/1463.5 s). The owner's former twelve-minute PR budget for the serial segment is superseded as of 2026-10-19: broad-closure classes legitimately reach ~24 minutes on the slower legs (Windows measured 1463.5 s, healthy, zero test failures), so the wall-clock preference is carried by the outer bounds' honest-signal role and the §7.6/§7.8 disposal paths, not by a hard 12-minute ceiling.
+**Build targets.** Existing `max_seconds` values remain targets, not hard ceilings.
+A single-phase `build` entry can retain `per_miss` pricing:
 
-**Where the miss count comes from.** After the build, every cache-using leg runs `scripts/collect_cache_stats.py`, which writes `ci-duration/cache-stats.json` (`{phase, tool, misses, preprocessed_hits}` — it rides to the artifacts in the existing `ci-duration` upload) from ccache `--print-stats` or sccache `--show-stats --stats-format=json`: the same statistics shapes the seed audit parses (§7.8's last paragraph), and the per-run increment — ccache is zeroed (`ccache -z`) before Configure, and the sccache server process starts fresh in every job. The two tools' miss counts are the same measurement: ccache's `cache_miss` and the sum of sccache's per-language `cache_misses.counts` both count the compilations this run actually missed; sccache's non-compilable requests carry their own counters and never enter the miss total. sccache `cache_write_errors` warn without failing anywhere — a failed cache write does not distort the miss count, because the compilation happened and counted as a miss. Every build leg's registry entry carries a `per_miss` block, so every leg collects strictly (a leg that would judge per-miss may not degrade its own measurement to a warning) and every leg passes `--cache-report` to the checker; a per-miss budget whose report is absent fails closed — a miss count that cannot be read is a red, never a silent skip.
+`adaptive = overhead_seconds + max_seconds_per_miss × misses + max_seconds_per_preprocessed_hit × preprocessed_hits`
 
-**Slow-hit calibration (v5).** Runs 48046368941 / 48059254793 measured macOS ARM64 12.967 / 45.242 s with 0 / 477 preprocessed hits, Ubuntu x86_64 10.703 / 25.168 s with 0 / 472, and Ubuntu ARM64 1.678 / 12.224 s with 0 / 269. Miss counts were unchanged (1, 1, 0). Incremental seconds per hit, times 1.25 and rounded upward to 0.01 s, give 0.09 / 0.04 / 0.05 s respectively. These are paired estimates, not identical restored seeds (cache keys differ). The collector requires ccache `preprocessed_cache_hit`; sccache has no such class and reports 0 with coefficient 0. Missing/malformed counters fail closed. This is the structural successor under the 60-day clause: no existing constant changes. Zero slow hits preserve the old limit and output byte-for-byte. With slow hits, both green and red lines show the added term, not an elapsed-time/miss ratio. Turning N lookups into slow hits gains N times the constant; compile cost is still judged by misses, and the absolute outer bound and cold-build protocol are unchanged. Heavy misses costing more than 5 s remain a separate decision.
+The warning target is the smaller of `adaptive` and `max_seconds`. Cache counters
+come from `collect_cache_stats.py` (`phase`, `tool`, `misses`, `preprocessed_hits`),
+collected after the build and before stopping the cache server. The retained coefficients
+are observations: overhead 30/15/20/105 s for Ubuntu x86_64 / Ubuntu ARM64 / macOS ARM64 /
+Windows, 5 s/miss, slow-hit coefficients 0.04/0.05/0.09/0 s. Slow-hit estimates came
+from paired runs 48046368941 / 48059254793, with 25% margin rounded upward to 0.01 s;
+sccache has no preprocessed-hit class. Aggregates sum their serial phase wall clocks,
+never pytest worker-seconds, and carry no adaptive pricing.
 
-**Sensitivity, honestly.** One K spans classes whose per-miss costs differ (2.58–4.06 s/miss observed on the reference leg). K = 5.0 detects a ≥23% per-miss regression on the worst class, ≥7% at its slow-runner-tier boundary — but a lighter class (the raypath closure at 2.90 s/miss) stays green through a ≤72% per-miss regression before its adaptive limit trips. That cross-class blind spot is accepted for v1 and recorded here rather than papered over; every PR's cache-stats artifact keeps adding calibration samples, and tightening K — or weighting misses per TU against `.ninja_log` timings, which couples the gate to build-system internals — is a reviewed registry change under the anti-ratchet trigger above, never a silent one. The three legs added on 2026-10-19 inherit K = 5.0 and this blind spot until their own samples accumulate; their `overhead_seconds`, by contrast, are per-leg measurements (each leg's observed warm builds ×1.4 — the Windows leg's sccache-warm builds cost ~7× the ccache legs'), because an inherited overhead would false-red a 0-miss warm run on the expensive leg.
+**Evidence integrity is separate from timing policy.** Malformed registries or reports,
+missing required phase/cache reports, unknown or duplicate phases, invalid numbers,
+and nonzero measured-command exits still fail closed. An unreadable measurement is
+not a successful fast run. Empty/placeholder reasons and duplicate id/job entries are
+registry errors. There is no per-test/environment/inline bypass.
 
-**The ctest phase's machine-speed ruler.** The build phase prices what one unit of change costs to compile; the ctest phase has no such workload unit — the suite is the same every run, so nearly all of its run-to-run variance is the host's speed. The 2026-10-22/23 wave made that variance bite: Windows measured 502–528 s and Ubuntu 386–467 s against absolute 480/360 s ceilings with zero test failures, because the hosted fleet had drifted a tier slower than the ceilings were calibrated on (row-level median ratios cluster at 1.0/~1.25 on Windows, 1.0/~1.2/~1.6 on Ubuntu — the same two/three-tier structure the 726 adjudication had already documented as slow = fast × 1.253). Re-anchoring the constants to the current fleet would be the wrong shape: the next drift bites again. So the four ctest budgets carry a `machine_factor` block and judge `seconds ≤ max_seconds × factor`, where `factor` is the median measured/calibrated ratio over a **ruler subset** of the same per-test report the checker already reads (`compute_machine_factor` in `scripts/check_test_durations.py` is the single implementation of the arithmetic; calibration replays import it, never re-derive it). The subset is seven deterministic pure-compute tests (2 s+ each, chosen by cross-run ratio concentration, screened for wall-clock-driven workloads and source churn — the criteria and the rejected candidates are in each leg's registry reason), with per-leg calibrated seconds. This is per-miss normalization's analogue: the authoritative ruler measures what the run's host actually is, and the absolute ceiling survives only as the clamp band's upper edge.
+**Measurement boundaries and wiring.**
 
-- **Fail-closed layering.** A ruler id absent from the per-test report, or reading zero/non-finite (a skipped or renamed ruler test), is a red naming the ids — a ruler that did not execute cannot measure the machine, and that red is the design forcing a paired recalibration. A raw factor outside the `clamp_band` ([0.8, 2.0]) clamps to the band edge and emits a `::warning` with the raw and clamped values plus a summary line — never a silent clamp; the band's upper edge doubles as the disaster backstop, since a normalized budget of 2× the absolute ceiling still turns red on arithmetic. The per-test report is consumed only where a `machine_factor` block needs it, mirroring the per-miss rule.
-- **Calibration and the anti-ratchet.** The ruler ids, calibrated seconds and band are registry constants, and the 60-day trigger applies to all three: a second adjustment within 60 days of 2026-10-23 requires a structural task with paired samples (before/after readings of the same suite on both tiers). The per-run factor rides in the green notice (`machine factor 1.263 from 7 rulers`), so every run accumulates a free calibration sample and drift is visible in the run history before it bites.
-- **Sensitivity, honestly.** Normalization is structurally blind to a slowdown that lands uniformly on exactly the code the rulers execute: a ×1.3 regression on the ruler-executed paths and a ×1.3 slower host read identically (the negative controls are pinned in the calibration evidence: +30% on non-ruler rows of a green sample stays red; +30% on ruler rows only is absorbed). The compensating controls are the per-test 2× entries (a genuinely slowed test trips its own entry long before the phase), the absolute-budget performance legs (`e2e-slow-performance`, the benchmark history), and the per-run factor in the notice. The 726 two-tier determinism is dissolved by this mechanism, not by re-anchoring: the tier ratio is now *measured per run* instead of being baked into the constant.
+- gTest invocations receive unique `GTEST_OUTPUT` directories. CTest's `gtest-duration`
+  metadata, JUnit and XML are reconciled by `collect_ctest_durations.py` into stable
+  `<CTest name>::<suite>.<case>` ids. Startup and global/suite setup are not case time;
+  raw JUnit/XML and `LastTest.log` retain the surrounding evidence.
+- `duration_report_plugin.py` measures pytest setup + call + teardown. Module/class/
+  package/session fixture setup is reported separately as `<definition>::<fixture:NAME>`
+  (parameter index appended where needed); multiple workers merge by maximum, not sum.
+  Shared teardown and lazy work outside fixtures remain charged to the current test.
+- `measure_ci_phase.py` wraps the real command with a monotonic clock, streams output,
+  preserves its exit code and refuses to overwrite a report. A phase is process wall
+  clock, never a sum of case times.
+- The four build legs measure build, CTest and their serial aggregate; `e2e-test`
+  measures fast E2E; the three slow legs measure correctness and, where selected,
+  isolated performance plus their serial sum. Raw evidence uploads with `if: always()`.
+  New jobs require explicit report/checker/artifact wiring. The GUI visual step,
+  Windows shared-export tests and policy script tests are not independently timed here.
 
+**Deduplication follows assertions, not file names.** The hot-pixel file
+`test/e2e-correctness/test_fp32_accum_hot_pixel.py` mixes a backend-independent CMF
+ratio witness with a legacy-vs-Metal energy comparison. Only
+`test_legacy_hot_pixels_hold_the_cmf_ratio` is deselected on macOS rest; it still
+runs on Ubuntu. `test_legacy_hot_pixel_energy_matches_metal_to_one_percent` stays
+on macOS rest at its unchanged 10M-ray / 1% bar, with both legacy and Metal
+fixtures co-located. Ubuntu skips that comparison because Metal is unavailable.
+The legacy simulation therefore still costs time on both platforms: its macOS
+fixture is required coverage, not redundant CPU work. Workflow-selection tests
+collect the real recursive roots to guard this distinction against whole-file
+exclusions.
 
-`scripts/check_test_durations.py` compares both kinds of report with the same registry near the end
-of the job. The per-test side turns the job red when, for that job:
+This is a runtime check, not a pre-commit check: the input does not yet exist during
+`check_policies.py`. §7.3's pre-change cost justification still applies. Registry
+changes should reflect real measured workload, but the former 60-day anti-ratchet
+administration is retired. Do not raise a baseline just to hide a warning.
 
-1. a test **not registered** for the job took more than T;
-2. a **registered** test took more than **2×** its registered `ci_seconds`;
-3. a registered test **did not run** in the job at all: renamed, moved or deleted. (A test skipped on
-   that runner still counts as present, at ~0 s, so a platform skip is never read as stale.) If none
-   of a job's entries appear, the message says the `--job` name in `ci.yml` probably does not match
-   the registry's `job` field, rather than listing every entry as stale;
-4. the registry is malformed (unknown or missing field, duplicate `id`+`job`, non-positive seconds),
-   or an entry's `reason` is empty or the placeholder `TODO`.
+**Retired normalization and headroom hooks.** The seven-id `machine_factor` table,
+normalized CTest verdicts, implied-C/headroom notices and `ctest_headroom_tracker.py`
+harvest are retired together with their dedicated tests and `benchmark-summary`
+wiring. No current consumer expects the old notice formats. Existing published
+headroom history is left untouched; benchmark publication under `bench/` continues.
+Raw CTest seconds and the timing table are the current observation surface.
 
-A registered test that ran in **less than half** its registered `ci_seconds` is a notice, not a red:
-the entry is probably set too high, and an entry set too high lets the test slow down unnoticed.
-Whether to lower or delete it is the author's decision. A registered test that merely ran under T
-says nothing — most entries do (see below).
+### §7.8 Cold builds and compiler-cache publication
 
-**What is measured.** There are three boundaries, and none is allowed to impersonate another:
+The one-run cold-build exception is retired: phase target overruns now warn for
+all runs, so there is no `ci:allow-cold-build` label protocol, authorization audit,
+or `--allow-cold-build` bypass. Cold builds keep their real elapsed seconds and
+cache counts. Test assertions, compilation/linking errors, missing evidence and
+catastrophic per-test ceilings remain blocking regardless of cache state.
 
-- **gTest cases:** the invocation supplies a unique output directory through GoogleTest's
-  `GTEST_OUTPUT`; CTest metadata marks each participating test with the `gtest-duration` label and
-  supplies its executable name, so there is no second workflow list of gTest targets or report paths.
-  CTest also writes JUnit for the selected run, and `scripts/collect_ctest_durations.py` reconciles
-  metadata, JUnit and XML before producing stable ids of the form `<CTest name>::<suite>.<case>`.
-  Missing/bad/empty gTest XML, a metadata/run mismatch, two CTest cases sharing one report, duplicate
-  ids and non-finite durations are errors. A local CTest invocation that does not request duration
-  evidence writes no XML. gTest's case timer does not include process startup or suite/global setup;
-  the raw CTest JUnit and `LastTest.log` are retained beside it rather than adding a suite total to the
-  case table and calling the sum wall clock.
-- **pytest cases and fixtures:** setup + call + teardown of each test, written by the pytest plugin
-  `scripts/duration_report_plugin.py`, which CI loads explicitly (`PYTHONPATH=scripts pytest -p
-  duration_report_plugin --duration-report=PATH`); nothing else loads it, and without the option it
-  does nothing. Setup is counted because that is where the most expensive fixtures spend their time.
-- **phases:** `scripts/measure_ci_phase.py` uses a monotonic clock around the real command, streams
-  its output unchanged and propagates its exit code. Each invocation writes a unique report and
-  refuses to overwrite one, so stale output cannot satisfy a later run. Phase seconds are process
-  wall clock; they are never a sum of pytest worker-seconds or gTest case times.
-
-One refinement makes pytest fixture attribution stable under `pytest-xdist`: the setup of a
-**module-, class-, package- or
-session-scoped fixture** is not charged to the test that happened to create it, but reported as an
-entry of its own, `<where it is defined>::<fixture:NAME>` (with `[<param index>]` for a parametrized
-fixture), taking the largest value if several workers each created it. Under xdist's default
-`--dist load`, which test first requests a shared fixture on a worker changes from run to run
-(measured: the same module fixture landed on a different parametrized case on each of three `-n 3`
-runs), so charging it to the test would make that test's number jump by the fixture's cost for no
-reason in the code. `--dist loadfile` would also stabilise it, but by putting a whole file on one
-worker, which lengthens the very wall clock this gate protects. A shared fixture over T is registered
-like a test, by its fixture id. A unittest-style `setUpClass` shows up the same way, as
-`...::<fixture:_unittest_setUpClass_fixture_<Class>>`. What is not split out: a shared fixture's
-teardown, and lazy one-time costs outside fixtures (the first library load in a process), which stay
-with whichever test incurred them.
-
-**Why these numbers.** They are set by how much one test's wall clock moves between CI runs with
-nothing changed, measured on this workflow's own runners before the gate was switched on:
-up to **1.53×** across the five `e2e-test -n 2` calibration and acceptance runs used to reset that
-job's six registered values (the final three whole test steps were 255 / 323 / 250 s), and up to
-**1.9×** on the `e2e-slow` legs, whose `-n 3` workers contend for the runner's cores and, on macOS,
-its GPU (a test measured at 44.8 s in one run and 84.1 s in another on the Ubuntu leg; a test that
-never exceeded 20 s in four macOS runs took 35.2 s in the fifth). The old serial fast-leg sample
-reached 1.25×; it is historical now and is not the basis for the current registry values. A
-threshold therefore has to sit about 2× above the slowest test it leaves
-unregistered, or unrelated PRs go red on runner noise. The gate was first switched on at T = 30 s
-and did exactly that on its first trial run, which is why T is **60 s**; the smaller figure first
-proposed for it only works where runs are that much quieter. 2× for a registered test is chosen
-against the same spread: 1.5× would go red on noise, and not checking at all would let an entry
-registered at 40 s grow to 400 s in silence. Registered values are the **largest** of several CI
-runs, rounded up to a multiple of 5 s. For the same reason the registry's initial contents are
-every (job, test) that reached **24 s** in any sampled run (T/2.5, so that even a 1.9× excursion of
-an unregistered test stays under T), not only those over T: most of those entries read under T on
-most runs, and that is expected. Both factors are constants in the script, so changing them is a
-reviewable diff, not a setting.
-
-**Registering a test.** The red message for an unregistered test prints the exact line to paste,
-with `ci_seconds` already filled in and `reason` set to `TODO`, which the checker rejects — so the
-line cannot be committed as printed. Replace `TODO` with one sentence: which defect the test guards
-against, and why it cannot be faster or move to a cheaper layer. Before registering, consider doing
-neither: making the test faster, or moving it to a layer that runs less often, removes the cost
-instead of recording it. When you **rename or move** a registered test (`git mv test/a.py test/b.py`,
-renaming a function, changing a parametrize id), change its `id` in the same commit; the stale rule
-will otherwise go red and name the new id it can see for the same function. When an entry's test is
-made cheaper, lower or delete the entry in the same change.
-
-**Where it runs.** The four build-matrix jobs collect every selected CTest target and the gTest cases
-inside the six gTest binaries that exist for that matrix entry; the GUI-only two are expected only
-when `BUILD_GUI=ON`. Their registered raw phases are `build` and `ctest`, with a `build+ctest`
-aggregate. `e2e-test` registers the whole `e2e` phase. The three `e2e-slow` legs register the
-parallel correctness pool and, on legs that have it, the serial performance pool plus their sum.
-All raw JUnit/XML/JSON and `LastTest.log` files are uploaded with `if: always()` so a red remains
-diagnosable. `e2e-test` additionally runs a **shadow bench probe** (`scripts/run_bench_probe.py`)
-before the suite: a fixed 2M-ray single-pass `Lumice benchmark` — the same measurement the gh-pages
-benchmark history records — whose `probe.json` (uploaded `if: always()`) records which compute tier
-that run's suite is about to execute on. Shadow means it never fails the job — an unusable probe is
-a `::warning` — and nothing consumes `probe.json` to decide pass/fail; it exists so the step's
-budget can eventually be read as workload (seconds × tier) instead of raw wall clock across the
-hosted-runner pool's discrete CPU tiers, a change that will be its own reviewed decision.
-
-**Not covered:** the CI `gui_test` visual step (its selected groups run after the main CTest phase),
-`windows-shared-export`'s slow files, and the `policy` job's script unit tests. A new pytest or CTest
-job is not covered until it emits reports, calls the checker and uploads the raw evidence; nothing
-mechanically audits that every future job did so.
-
-**A runtime check, not a diff check.** The four checkers AGENTS.md lists (`check_policies.py`,
-`check_new_refs.py`, `check_new_gui_tests.py`, `check_loop_fatal_asserts.py`) read the source or a
-diff, so they also run in the pre-commit hook. This one reads what a CI job just measured; its input
-does not exist anywhere else, so it cannot run before commit and is not part of `check_policies.py`.
-
-**No per-test exemption, and the checker is the rule.** There is no flag, environment variable or
-inline marker to let a slow test through; the only way is a registry entry, and the registry's diff is
-the evidence a reviewer reads. The narrowly authorized exception for *phase budgets containing the
-build phase* is defined separately in §7.8 and does not alter this per-test rule. If the check passes,
-the change is compliant with respect to test duration — review does not add duration demands beyond
-it. If a threshold is wrong, change the constant in the script.
-
-**Relation to §7.3.** The per-test side still has no ceiling: a test over T may stay, but only after
-its cost and defect are argued in a reviewed entry. Phase budgets are different — they are the
-mechanical allocation of the owner-set run policies (the serial segment's former twelve-minute
-preference was superseded on 2026-10-19; see the outer-bound derivation above), so exceeding one is not cured by
-registering every constituent case. First identify redundant work, changed workload, cache state or
-runner contention; changing a phase limit is itself a reviewed budget decision. The complete run
-still has costs outside those phases, which is why the GitHub cohort remains the final judge.
-
-The gate's own cost is a few seconds for XML conversion and JSON checks; it adds no job or runner.
-
-**The headroom observation layer.** The gate judges single runs; the recurrence it cannot see is
-slow margin erosion — a phase whose normalized cost creeps from 90% to 99% of its budget stays
-green the whole way, then produces a burst of reds. Two observational instruments (no new judgment)
-were added for that; the gate's verdicts, constants, ruler and calibration semantics are untouched
-by both.
-
-1. *The checker's appended notice.* Every `machine_factor` phase with computable readings now also
-   prints one notice: `headroom <h>% (implied C <T>/<raw factor>; budget <B>s)`, where
-   `C = seconds / raw_factor` and `h = 100 × (1 − C/B)`. The raw factor is the one that was
-   **clamped out** when calibration trips — dividing by the clamped factor would fake up to ~9%
-   less implied C on the exact samples where accuracy matters most — and the denominator is the
-   registered `max_seconds`, not the clamped effective limit (`1 − C/B`, never `B/C − 1`).
-   Green and red phases alike carry the line; a missing or broken ruler fabricates nothing. The
-   notice is appended output only: it feeds no judgment here or in CI.
-2. *The cross-line tracker* (`scripts/ctest_headroom_tracker.py`, wired into `benchmark-summary`
-   behind `continue-on-error`). It reads the checker's printed lines out of the run logs of **push
-   runs on `main` and existing `release/*` branches** — the two-line-old v4 formats only (green
-   notice, machine-normalized red, clamp warning), so release coverage does not depend on item 1
-   being ported there — and recomputes the same `C`/`h` per run against the budget of **the run's
-   own registry snapshot** (read via the contents API at the run's `head_sha`; never the current
-   main constants). PR runs are a different population and never enter a push-run series. When a
-   `(line, job, phase)` series reads `h < 6%` — a provisional ~2σ placeholder pending the noise
-   decomposition task — on **≥ 2 consecutive samples**, the harvest emits one `::notice::`
-   annotation on the aggregation run's page and persists an event to `headroom/` on gh-pages; that
-   record plus the per-run samples/gaps is the owner's consumption entry. Nothing is opened or
-   retuned automatically: disposition stays with the owner (zero-sum audit or raise evaluation).
-
-Sequence rules, which are what make "2 consecutive" mean anything: one sample per (run, job, phase)
-from **attempt 1** (a rerun never replaces or extends the first result); log readings are
-displayed-precision approximations, kept next to their original lines, and a reading whose rounding
-interval straddles the threshold is recorded *threshold-uncertain*; a **gap** (cancelled run,
-expired log, unreadable snapshot, no parsable reading) breaks continuity in both directions — it
-neither fakes health nor accumulates a streak, so low/gap/low never pairs; a budget/ruler/clamp
-change opens a **new calibration segment** and no streak spans one; a threshold change resets
-continuity under a new config identity rather than carrying an old signal silently. The two lines
-are independent series: release samples come from release branches' own snapshots. The release
-lines' population is the **extant branch set**, read fresh every harvest: a deleted release
-branch's history stays in the ledger but leaves the population and never fires or annotates again;
-a failed branch read defers release-line signals with a named warning and is never read as "all
-retired".
-
-**v1 boundary (no backfill, by design).** The tracker consumes only the identities the run listing
-presents in the same round; it never resolves a run's identity by id. A run the budget never
-reached is fenced with a retryable `run-unprocessed` line-wide gap and re-collected from the
-listing while it stays in the window; a run pinned by the pre-shrink pending queue is discharged
-once as a **permanent** `run-abandoned` gap — recorded, never backfilled. Every missing-evidence
-case therefore errs toward missing signal, never toward fabricated health. One accepted
-limitation follows the same direction: whole-run availability is judged by the run's **latest**
-attempt conclusion, so an attempt-2 cancellation masks an attempt-1 reading a stricter
-attempt-1 lookup would have kept. Re-introducing bounded identity re-resolution — readable-first
-collection, then a pending phase with its own request *and* time budget, filtered by the extant
-population — is an explicit future task, not an extension of this one; this task's six-round
-review trend bundle is the design risk map for it.
-
-Known costs, disclosed: release runs are harvested when the next `main` push aggregates — a quiet
-main line delays release visibility and no daily reminder exists (the aggregation rides the
-existing `benchmark-summary` trigger on purpose; a scheduled second trigger was rejected in plan
-review). A failed harvest or publish prints `::warning::` and is never a red condition; its state
-directory uploads as an `if: always()` artifact and the next harvest re-collects from the published
-cursor. The published state replaces only the `headroom/` directory on gh-pages; benchmark history
-under `bench/` is untouched.
-
-### §7.8 The one-run cold-build exception
-
-This exception exists for one measured failure shape: a pull request's compiler cache missed, the
-build and tests completed correctly, and only the registered `build` budget (or a serial aggregate
-that explicitly contains `build`) exceeded its limit. It accepts that one run's compilation cost; it
-does **not** change any number in `test/duration_registry.json`, subtract time, zero a report or claim
-the original budget was met. The log and job summary retain the measured seconds, the registered
-limit and the words `accepted with cold-build exception`.
-
-**What can be accepted.** `scripts/check_test_durations.py --allow-cold-build` changes only an
-over-limit `phase_budgets` row whose `members` contains `build`, and it covers both of such a row's
-conditions — the adaptive per-miss limit and the absolute outer bound (§7.7). Every non-build member
-of such an aggregate has its own direct budget, so a slow `ctest` remains red even when `build+ctest`
-is marked as a cold-build exception — and the ctest budget's own machine-normalized limit (§7.7) is
-outside this exception's scope entirely: a cold cache can inflate a build, but it cannot make the
-host's CPU slower, so a `machine_factor` budget that exceeds `max_seconds × factor` is never
-cold-build-acceptable (its fail-closed paths — a missing per-test report, an absent or broken ruler
-reading — likewise stay red). Per-test registration, non-build phases and aggregates,
-missing/duplicate or unknown reports, a missing per-miss cache report, malformed registry data, empty
-reasons, and every nonzero phase command exit remain red. Compilation, linking and test assertions run
-normally. In particular, the Ubuntu GUI visual step still has to execute and pass; the exception merely
-lets a valid cold build reach it.
-
-**How one PR run is authorized.** The label `ci:allow-cold-build` is a momentary input used to create
-one new `pull_request` `synchronize` run, not a permission that stays on the PR. The maintainer sequence
-is fixed:
-
-1. add the label;
-2. push the intended commit so GitHub creates a new run carrying that event payload;
-3. observe that run's id, head SHA and event; and
-4. remove the label immediately, without waiting for Configure, Build or the final result.
-
-Adding or removing the label alone does not trigger this workflow. The build job defines the decision
-once as `event_name == pull_request && run_attempt == 1 && payload has the label`; its first audit step,
-before Configure, records the event, PR, head, run id/attempt and result. A whole-run or single-job
-rerun reuses the old event payload but has `run_attempt > 1`, so it mechanically receives **no
-exception**. Do not rerun an authorized PR run to consume the permission again. If a later commit has
-a separately confirmed cold-cache fact, repeat all four steps to create another independently
-auditable run. Evidence for revocation is the label's removed state plus the authorized run's immutable
-payload/audit; do not spend another hosted build merely to demonstrate that removal.
-
-**Compiler-cache publication is independent of test success.** Pull requests remain restore-only.
-On a `push` to `main`, after Build succeeds and before Test starts, the job reads machine-readable
-compiler-cache statistics and verifies real stored entries. ccache additionally requires at least one
-local write per miss (`write < miss` means some miss persisted nothing; the per-miss manifest update
-can be legitimately skipped when the manifest already lists the result key, as in a restored seed whose
-result files were evicted, so two writes per miss is not a legal floor); sccache 0.17.0 reports
-`cache_write_errors` after awaiting writes before the compiler response. Only a non-cancelled main run,
-a successful Build and readiness check, and a non-exact restore may save under the paired restore
-action's primary key. A failed or skipped Build, bad/unknown statistics, write-accounting mismatch,
-empty cache, exact hit or cancellation before publication does not save. A later test, duration or GUI red still leaves that compiler seed
-available; caching compiler outputs is not a claim that tests passed. CPM and every other cache keep
-their existing lifecycle.
-
-**Hosted acceptance closes the loop.** The authorized PR run must pass all unaffected correctness and
-test-duration gates and must show the Ubuntu GUI visual group actually ran. Its build-containing budget
-may still read over 10, 12 or 15 minutes; record that as the owner-accepted cold-build exception, never
-as compliance with the original limit. After merge, `main` receives no PR exception. Its first run may
-remain red on the original cold budget, but a successful verified Build must publish the new main seed.
-Only then may that same main run be rerun as a warm-cache probe: unlike a PR authorization rerun, this
-rerun consumes no exception and exists to verify the exact new seed restores and every original phase
-budget passes. If the warm run remains red, diagnose it; the cold-build exception is spent and cannot
-be carried forward.
+Compiler-cache publication stays independent of test success. Pull requests remain
+restore-only. On `push` to `main`, after a successful Build and before Test, the
+readiness check validates machine-readable statistics and stored cache entries.
+ccache requires at least one local write per miss; sccache write errors are
+reported. Only a non-cancelled successful build/readiness check with a non-exact
+restore saves under the restore action's primary key. Failed/skipped builds,
+bad statistics, empty caches, exact hits and cancellation do not publish. A later
+test or GUI failure does not invalidate a verified compiler seed; cache publication
+is not a claim that tests passed. CPM keeps its existing lifecycle.
 
 ### §7.9 The test-TU cost gate: declared compile mass, and hub touches made visible
 

@@ -153,6 +153,7 @@ for the dual scene (a fixed seed pins legacy to one worker).
 
 from __future__ import annotations
 
+import json
 import platform
 from pathlib import Path
 
@@ -222,3 +223,21 @@ def test_metal_multi_renderer_parity(scene: Scene, tmp_path):
         f"log tail: {metal.log_lines[-5:]}"
     )
     check_multi_renderer_parity(scene, lens, legacy, metal, "metal")
+
+
+@pytest.mark.slow
+def test_metal_dual_renderer_functional_smoke(tmp_path):
+    """Two distinct device planes complete without a throughput measurement."""
+    doc = json.loads((_CONFIGS_DIR / "multi_lens.json").read_text())
+    doc["scene"]["ray_num"] = 20_000
+    doc["render"] = doc["render"][:2]
+    for renderer in doc["render"]:
+        renderer["resolution"] = [64, 64]
+    cfg = tmp_path / "dual_smoke.json"
+    cfg.write_text(json.dumps(doc))
+    result = _run(cfg, "metal", 2)
+    assert result.routed_backend == "metal" and not result.fell_back
+    assert len(result.flt_bufs) == len(result.rgb_bufs) == 2
+    assert all(float(plane[..., 1].sum()) > 0 for plane in result.flt_bufs)
+    assert all(float(plane.sum()) > 0 for plane in result.rgb_bufs)
+    assert (result.flt_bufs[0] != result.flt_bufs[1]).any(), "different lenses published the same plane"

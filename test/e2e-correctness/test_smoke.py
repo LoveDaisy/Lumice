@@ -16,6 +16,12 @@ if HAS_PILLOW:
 # TODO: relocate configs when follow-up task completes
 CONFIGS_DIR = get_project_root() / "test" / "e2e" / "configs"
 REFERENCES_DIR = get_project_root() / "test" / "e2e-correctness" / "references"
+
+# Test-only budgets; showcase configs and all image thresholds stay unchanged.
+# Three runs against the committed references: color at 25M = 43.79–43.82 dB
+# (bar 40.5), multi_scatter at 4M = 33.52–33.57 dB (bar 30.5). Both retain the
+# original 3 dB calibration margin; 20M color / 2M multi_scatter do not.
+_SMOKE_RAY_NUM = {"color": 25_000_000, "multi_scatter": 4_000_000}
 # Where a PSNR miss leaves its evidence: the rendered image next to a copy of the reference it
 # was judged against. `output_dir` is a per-case temp directory, so without this the one image
 # that reads low is gone by the time anyone asks whether it was whole-frame noise or a local
@@ -197,6 +203,11 @@ class TestSmoke(LumiceTestCase):
     def _check_one_config(self, cfg_path):
         """Run one config and verify exit code, outputs and PSNR."""
         config_name = cfg_path.stem
+        if config_name in _SMOKE_RAY_NUM:
+            doc = json.loads(cfg_path.read_text())
+            doc["scene"]["ray_num"] = _SMOKE_RAY_NUM[config_name]
+            cfg_path = Path(self.output_dir) / f"{config_name}_smoke.json"
+            cfg_path.write_text(json.dumps(doc))
         result = self.run_lumice(
             ["-f", str(cfg_path), "-o", self.output_dir]
         )

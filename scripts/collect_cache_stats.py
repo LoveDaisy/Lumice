@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Collect this run's compiler-cache misses and slow hits for the build budget.
 
-The build phase's registry budget (`test/duration_registry.json`, schema v5)
-judges `seconds <= overhead_seconds + max_seconds_per_miss * misses
+The build phase's registry target (`test/duration_registry.json`, schema v6)
+warns above `overhead_seconds + max_seconds_per_miss * misses
 + max_seconds_per_preprocessed_hit * preprocessed_hits`; this script writes
 `{phase, tool, misses, preprocessed_hits}`. ccache's preprocessed hits run the
 real preprocessor; sccache has no such class and reports zero. Each slow lookup
