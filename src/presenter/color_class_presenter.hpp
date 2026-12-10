@@ -39,6 +39,7 @@ class ColorClassPresenter {
   bool DeleteClass(size_t physical);
   void ClearClasses();
   bool MovePriority(size_t physical, int delta);
+  bool InsertPriority(size_t physical, size_t target, bool insert_after);
   void AddRef(ColorClassConfig& cls) const;
   static bool DeleteRef(ColorClassConfig& cls, size_t index);
   static bool SetCombine(ColorClassConfig& cls, int combine);

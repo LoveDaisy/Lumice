@@ -452,6 +452,29 @@ TEST_F(ColorClassPresenter, CrudAndRankMovesPreservePhysicalLaneIdentity) {
   EXPECT_TRUE(Classes().empty());
 }
 
+TEST_F(ColorClassPresenter, GapInsertionMovesPriorityWithoutSwappingOrMovingPhysicalLanes) {
+  gui::ColorClassPresenter presenter(document);
+  for (int i = 0; i < 4; ++i) {
+    presenter.AddClass();
+    Classes()[i].color[0] = static_cast<float>(i);
+  }
+  EXPECT_TRUE(presenter.InsertPriority(0, 2, true));
+  EXPECT_EQ(gui::ColorClassDisplayOrder(document), (std::vector<size_t>{ 1, 2, 0, 3 }));
+  EXPECT_TRUE(presenter.InsertPriority(3, 2, false));
+  EXPECT_EQ(gui::ColorClassDisplayOrder(document), (std::vector<size_t>{ 1, 3, 2, 0 }));
+  EXPECT_FALSE(presenter.InsertPriority(3, 1, true));
+  EXPECT_FALSE(presenter.InsertPriority(3, 2, false));
+  EXPECT_FALSE(presenter.InsertPriority(3, 3, false));
+  EXPECT_FALSE(presenter.InsertPriority(3, 3, true));
+  EXPECT_FALSE(presenter.InsertPriority(8, 1, true));
+  EXPECT_FALSE(presenter.InsertPriority(1, 8, false));
+  EXPECT_TRUE(presenter.MovePriority(1, 3));
+  EXPECT_EQ(gui::ColorClassDisplayOrder(document), (std::vector<size_t>{ 3, 2, 0, 1 }));
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_EQ(Classes()[i].color[0], static_cast<float>(i));
+  }
+}
+
 TEST_F(ColorClassPresenter, RefCrudLayerRepairCombineAndWholeUseTheDocumentOnly) {
   document.layers.resize(3);
   document.layers[0].entries.push_back({ 7 });

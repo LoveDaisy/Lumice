@@ -225,7 +225,8 @@ struct KitProbe {
   comp::CardListSpec cards;
   comp::CardListState card_state, sibling_list_state;
   comp::CardRelations relations;
-  bool linked = false;
+  bool linked = false, selectable = true;
+  float thumbnail_alpha = 0, body_alpha = 0;
   comp::CanvasRect thumbnail_rect{};
   std::optional<comp::CardReorder> reorder;
   int toggles = 0, thumbnails = 0;
@@ -341,6 +342,7 @@ void DrawKit(ImGuiTestContext*) {
     comp::Card cards[]{ { 1, "One", "First crystal", "Plate", kit.boolean, { action, 3 } },
                         { (uint64_t{ 1 } << 40) + 1, "Two", "Second crystal", "Column", true, { action, 3 } } };
     for (auto& card : cards) {
+      card.selectable = kit.selectable;
       card.link_group = kit.linked ? 1 : 0;
       card.number_link_group = true;
       card.link_tooltip = "Shared with: sibling";
@@ -748,8 +750,10 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       IM_CHECK_GT(copy.Min.y, edit.Min.y);
       ctx->ItemClick("cards/1/actions/edit/###command");
       IM_CHECK_EQ(kit.actions, 1);
-      const auto from = ctx->ItemInfo("cards/1/###card").RectFull.GetCenter();
-      const auto to = ctx->ItemInfo("cards/1099511627777/###card").RectFull.GetCenter();
+      const auto from_rect = ctx->ItemInfo("cards/1/###card").RectFull;
+      const auto to_rect = ctx->ItemInfo("cards/1099511627777/###card").RectFull;
+      const ImVec2 from(from_rect.Min.x + gui::UiPx(16), from_rect.GetCenter().y);
+      const ImVec2 to(to_rect.GetCenter().x, to_rect.Max.y - gui::UiPx(3));
       ctx->MouseMoveToPos(from);
       ctx->MouseDown(0);
       ctx->MouseMoveToPos(to);
@@ -766,6 +770,122 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       kit.cards.creation_sequence = 2;
       ctx->Yield(2);
       IM_CHECK(kit.card_state.pulse_id == 1);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "components", "thumbnail_drag_admission_gap_ink_and_passive_body_dimming");
+    t->GuiFunc = DrawKit;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      StartKit(ctx, 5);
+      kit.cards.mode = comp::CardMode::kReorderable;
+      kit.cards.vertical_actions = true;
+      kit.cards.height = 88;
+      kit.cards.thumbnail_width = 32;
+      kit.cards.thumbnail = [](const comp::Card& card, comp::CanvasRect rect) {
+        if (card.id == 1) {
+          kit.thumbnail_rect = rect;
+          kit.thumbnail_alpha = ImGui::GetStyle().Alpha;
+        }
+        ImGui::GetWindowDrawList()->AddRectFilled(rect.min, rect.max, ImGui::GetColorU32(ImGuiCol_Text));
+      };
+      ctx->Yield(2);
+      const auto first = ctx->ItemInfo("cards/1/###card").RectFull;
+      const auto second = ctx->ItemInfo("cards/1099511627777/###card").RectFull;
+      const ImVec2 thumb((kit.thumbnail_rect.min.x + kit.thumbnail_rect.max.x) * .5f, first.GetCenter().y);
+      const ImVec2 upper(second.GetCenter().x, second.Min.y + 2);
+      const ImVec2 lower(second.GetCenter().x, second.Max.y - 2);
+      const auto has_line = [&](float y = -1) {
+        const auto* ink = ctx->GetWindowByRef("//Kit probe")->DrawList;
+        return std::any_of(ink->VtxBuffer.begin(), ink->VtxBuffer.end(), [&](const ImDrawVert& v) {
+          return v.col == ImGui::GetColorU32(gui::AccentColor()) && (y < 0 || std::abs(v.pos.y - y) <= gui::UiPx(2));
+        });
+      };
+      ctx->MouseMoveToPos(thumb);
+      ctx->Yield(2);
+      IM_CHECK_EQ(ImGui::GetMouseCursor(), ImGuiMouseCursor_Hand);
+      ctx->MouseClick(0);
+      IM_CHECK(kit.cards.selected == 1);
+      kit.cards.selected.reset();
+      ctx->MouseMoveToPos(first.GetCenter());
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(lower);
+      ctx->Yield(2);
+      IM_CHECK(ImGui::GetDragDropPayload() == nullptr);
+      IM_CHECK_NE(ImGui::GetMouseCursor(), ImGuiMouseCursor_Hand);
+      ctx->MouseUp(0);
+      IM_CHECK(!kit.reorder);
+      ctx->MouseMoveToPos(thumb);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(upper);
+      ctx->Yield(3);
+      IM_CHECK(ImGui::GetDragDropPayload() != nullptr);
+      IM_CHECK(!has_line());  // before the next card is the source's second no-op gap
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(!kit.reorder);
+      ctx->MouseMoveToPos(thumb);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos({ first.GetCenter().x, first.Min.y + 2 });
+      ctx->Yield(2);
+      IM_CHECK(!has_line());  // before the source is its first no-op gap
+      ctx->MouseMoveToPos(lower);
+      ctx->Yield(3);
+      IM_CHECK(has_line(second.Max.y + gui::UiPx(kit.cards.inner_padding) + ImGui::GetStyle().ItemSpacing.y * .5f));
+      IM_CHECK_EQ(ImGui::GetMouseCursor(), ImGuiMouseCursor_Hand);
+      IM_CHECK(ImGui::GetCurrentContext()->DragDropAcceptFlags & ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(kit.reorder && kit.reorder->insert_after);
+      kit.reorder.reset();
+      ctx->MouseMoveToPos({ thumb.x, second.GetCenter().y });
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos({ first.GetCenter().x, first.Min.y + 2 });
+      ctx->Yield(3);
+      IM_CHECK(has_line());
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(kit.reorder && !kit.reorder->insert_after && kit.reorder->to_id == 1);
+      // Pick-link mode and unselectable cards never advertise or admit a reorder.
+      kit.cards.select_on_press = true;
+      ctx->MouseMoveToPos(thumb);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(lower);
+      ctx->Yield(2);
+      IM_CHECK(ImGui::GetDragDropPayload() == nullptr);
+      ctx->MouseUp(0);
+      kit.cards.select_on_press = false;
+      kit.selectable = false;
+      ctx->MouseMoveToPos(thumb);
+      ctx->Yield(2);
+      IM_CHECK_NE(ImGui::GetMouseCursor(), ImGuiMouseCursor_Hand);
+      kit.selectable = true;
+      // Alpha affects passive ink, never input availability or action-rail paint.
+      kit.cards.body = [](const comp::Card& card, comp::CanvasRect rect) {
+        if (card.id == 1) {
+          kit.body_alpha = ImGui::GetStyle().Alpha;
+        }
+        ImGui::SetCursorScreenPos(rect.min);
+        ImGui::TextUnformatted(card.title);
+      };
+      ctx->Yield(2);
+      IM_CHECK_EQ(kit.body_alpha, ImGui::GetStyle().Alpha * ImGui::GetStyle().DisabledAlpha);
+      IM_CHECK_EQ(kit.thumbnail_alpha, kit.body_alpha);
+      ctx->ItemClick("cards/1/actions/toggle/###command");
+      ctx->Yield(2);
+      IM_CHECK(kit.boolean);
+      IM_CHECK_EQ(kit.body_alpha, ImGui::GetStyle().Alpha);
+      // No-thumbnail lists keep their original whole-card source.
+      kit.cards.thumbnail = {};
+      kit.reorder.reset();
+      ctx->Yield(2);
+      ctx->MouseMoveToPos(first.GetCenter());
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(lower);
+      ctx->Yield(3);
+      IM_CHECK(ImGui::GetDragDropPayload() != nullptr);
+      ctx->MouseUp(0);
+      ctx->Yield(2);
+      IM_CHECK(kit.reorder.has_value());
     };
   }
   {

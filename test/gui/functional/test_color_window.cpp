@@ -348,6 +348,44 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
     };
   }
   {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "color_window", "swatch_drag_inserts_priority_without_swapping_lanes");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      gui::g_state.raypath_color.push_back(MakeMatchAllClass(1, 0, 0, 0));
+      gui::g_state.raypath_color.push_back(MakeMatchAllClass(0, 1, 0, 1));
+      gui::g_state.raypath_color.push_back(MakeMatchAllClass(0, 0, 1, 2));
+      OpenColorsWindow(ctx);
+      const auto first = ctx->ItemInfo("classes/0/###card").RectFull;
+      const auto third = ctx->ItemInfo("classes/2/###card").RectFull;
+      const ImVec2 swatch(first.Min.x + gui::UiPx(14), first.GetCenter().y);
+      ctx->MouseMoveToPos(swatch);
+      ctx->MouseClick(0);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos({ swatch.x, third.Max.y - gui::UiPx(2) });
+      ctx->Yield(3);
+      ctx->MouseUp(0);
+      ctx->Yield(3);
+      IM_CHECK_EQ(gui::g_state.raypath_color[1].z_order, 0);
+      IM_CHECK_EQ(gui::g_state.raypath_color[2].z_order, 1);
+      IM_CHECK_EQ(gui::g_state.raypath_color[0].z_order, 2);
+      const auto moved = ctx->ItemInfo("classes/0/###card").RectFull;
+      const auto middle = ctx->ItemInfo("classes/2/###card").RectFull;
+      ctx->MouseMoveToPos({ swatch.x, moved.GetCenter().y });
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos({ swatch.x, middle.Min.y + gui::UiPx(2) });
+      ctx->Yield(3);
+      ctx->MouseUp(0);
+      ctx->Yield(3);
+      IM_CHECK_EQ(gui::g_state.raypath_color[1].z_order, 0);
+      IM_CHECK_EQ(gui::g_state.raypath_color[0].z_order, 1);
+      IM_CHECK_EQ(gui::g_state.raypath_color[2].z_order, 2);
+      IM_CHECK_EQ(gui::g_state.raypath_color[0].color[0], 1);
+      IM_CHECK_EQ(gui::g_state.raypath_color[1].color[1], 1);
+      IM_CHECK_EQ(gui::g_state.raypath_color[2].color[2], 1);
+      CloseColorsWindow(ctx);
+    };
+  }
+  {
     ImGuiTest* t =
         IM_REGISTER_TEST(engine, "color_window", "signal_cache_preserves_unknowns_and_invalidates_its_domain");
     t->TestFunc = [](ImGuiTestContext* ctx) {

@@ -190,8 +190,28 @@ bool ColorClassPresenter::MovePriority(size_t physical, int delta) {
   if (destination < 0 || static_cast<size_t>(destination) >= order.size()) {
     return false;
   }
-  SwapZOrder(document_, physical, order[static_cast<size_t>(destination)]);
-  return delta != 0;
+  return delta != 0 && InsertPriority(physical, order[static_cast<size_t>(destination)], delta > 0);
+}
+bool ColorClassPresenter::InsertPriority(size_t physical, size_t target, bool insert_after) {
+  auto order = ColorClassDisplayOrder(document_);
+  const auto from = std::find(order.begin(), order.end(), physical);
+  const auto to = std::find(order.begin(), order.end(), target);
+  if (from == order.end() || to == order.end()) {
+    return false;
+  }
+  const auto gap = to + (insert_after ? 1 : 0);
+  if (gap == from || gap == from + 1) {
+    return false;
+  }
+  if (gap > from) {
+    std::rotate(from, from + 1, gap);
+  } else {
+    std::rotate(gap, from, from + 1);
+  }
+  for (size_t rank = 0; rank < order.size(); ++rank) {
+    document_.raypath_color[order[rank]].z_order = static_cast<int>(rank);
+  }
+  return true;
 }
 void ColorClassPresenter::AddRef(ColorClassConfig& cls) const {
   const auto pools = CrystalPoolsInLayer(document_, 0);

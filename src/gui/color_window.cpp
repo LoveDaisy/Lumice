@@ -425,7 +425,7 @@ void RenderBody(GuiState& state, LUMICE_Server* server) {
     local.selected = *edit.selected;
   }
   if (edit.reorder) {
-    SwapZOrder(state, edit.reorder->from_id, edit.reorder->to_id);
+    presenter.InsertPriority(edit.reorder->from_id, edit.reorder->to_id, edit.reorder->insert_after);
   }
   if (edit.action) {
     const auto physical = static_cast<size_t>(edit.action->id);

@@ -27,6 +27,29 @@ ImGuiID CardActionId(int index, const char* command) {
   }
   return ImHashStr("###command", 0, ImHashStr(command, 0, card->GetID("actions")));
 }
+// Inspect actual glyph ink in the leading-label column, including the separate Weight child.
+bool LabelsUseColor(ImGuiWindow* card, ImU32 color) {
+  if (!card || card->DC.ChildWindows.empty()) {
+    return false;
+  }
+  const auto* footer = card->DC.ChildWindows[0];
+  const float left = footer->Pos.x, right = left + gui::UiPx(12);
+  const auto white = ImGui::GetFontTexUvWhitePixel();
+  const auto check = [&](const ImDrawList* ink) {
+    int glyphs = 0;
+    for (const auto& v : ink->VtxBuffer) {
+      if (v.pos.x < left || v.pos.x > right || (v.uv.x == white.x && v.uv.y == white.y)) {
+        continue;
+      }
+      if (v.col != color) {
+        return false;
+      }
+      ++glyphs;
+    }
+    return glyphs > 0;
+  };
+  return check(card->DrawList) && check(footer->DrawList);
+}
 ImGuiID WeightId(int index) {
   auto* card = CardWindow(index);
   if (!card || card->DC.ChildWindows.empty()) {
@@ -178,6 +201,7 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       IM_CHECK_LT(weight.Max.x, toggle.Min.x);
       IM_CHECK_LT(weight.Max.y, card->Pos.y + card->Size.y);
       IM_CHECK(card->DC.ChildWindows[0]->Flags & ImGuiWindowFlags_NoBackground);
+      IM_CHECK(LabelsUseColor(CardWindow(0), ImGui::GetColorU32(ImGuiCol_Text)));
       IM_CHECK(!ctx->ItemExists(CardActionId(0, "edit")));
       ctx->ItemInputValue(WeightId(0), 37.0f);
       ctx->Yield(2);
@@ -185,8 +209,15 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ctx->ItemClick(CardActionId(0, "toggle"));
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.layers[0].entries[0].enabled);
+      IM_CHECK(LabelsUseColor(CardWindow(0), ImGui::GetColorU32(ImGuiCol_Text, ImGui::GetStyle().DisabledAlpha)));
+      IM_CHECK(ctx->ItemInfo(WeightId(0)).ItemFlags & ImGuiItemFlags_Disabled);
+      IM_CHECK(!(ctx->ItemInfo(CardActionId(0, "toggle")).ItemFlags & ImGuiItemFlags_Disabled));
       IM_CHECK(!gui::IsEditModalOpen());
       IM_CHECK_EQ(gui::g_state.layers[0].entries[0].proportion, 37.0f);
+      ctx->ItemClick(CardActionId(0, "toggle"));
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.layers[0].entries[0].enabled);
+      IM_CHECK(LabelsUseColor(CardWindow(0), ImGui::GetColorU32(ImGuiCol_Text)));
     };
   }
   {
@@ -240,7 +271,9 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
     t->TestFunc = [](ImGuiTestContext* ctx) {
       Prepare(ctx, 3);
       const auto first = gui::g_state.layers[0].entries[0].id;
-      const auto from = CardBlankSpot(0), to = CardBlankSpot(2);
+      const auto from = CardBlankSpot(0);
+      const auto target = CardWindow(2)->Rect();
+      const ImVec2 to(from.x, target.Max.y - gui::UiPx(8));
       ctx->MouseMoveToPos(from);
       ctx->MouseDown(0);
       ctx->Yield(2);
@@ -249,6 +282,17 @@ void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
       ctx->MouseUp(0);
       ctx->Yield(4);
       IM_CHECK(gui::g_state.layers[0].entries[2].id == first);
+      IM_CHECK(!gui::IsEditModalOpen());
+      const auto middle = gui::g_state.layers[0].entries[1].id;
+      const auto target_upper = CardWindow(1)->Rect();
+      ctx->MouseMoveToPos(CardBlankSpot(2));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos({ from.x, target_upper.Min.y + gui::UiPx(8) });
+      ctx->Yield(3);
+      ctx->MouseUp(0);
+      ctx->Yield(3);
+      IM_CHECK(gui::g_state.layers[0].entries[1].id == first);
+      IM_CHECK(gui::g_state.layers[0].entries[2].id == middle);
       IM_CHECK(!gui::IsEditModalOpen());
     };
   }

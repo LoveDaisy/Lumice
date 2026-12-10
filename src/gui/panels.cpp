@@ -552,12 +552,11 @@ void DrawCrystalCardThumbnail(const GuiState& state, const components::Card& car
   const auto texture = g_thumbnail_cache.GetTexture(entry->crystal_id);
   const float side = std::min(rect.max.x - rect.min.x, rect.max.y - rect.min.y);
   const ImVec2 end(rect.min.x + side, rect.min.y + side);
-  const float alpha = entry->enabled ? 1 : kExcludedThumbAlpha;
   if (texture) {
     ink->AddImage(static_cast<ImTextureID>(texture), rect.min, end, { 0, 1 }, { 1, 0 },
-                  ImGui::GetColorU32(IM_COL32_WHITE, alpha));
+                  ImGui::GetColorU32(IM_COL32_WHITE));
   } else {
-    ink->AddRectFilled(rect.min, end, ImGui::GetColorU32(ImGuiCol_FrameBg, alpha));
+    ink->AddRectFilled(rect.min, end, ImGui::GetColorU32(ImGuiCol_FrameBg));
   }
 }
 void RenderEntryCards(GuiState& state, int layer_idx) {
@@ -613,7 +612,7 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
     for (int i = 0; i < 3; ++i) {
       const float y = rect.min.y + row * i + (row - ImGui::GetTextLineHeight()) * .5f;
       ImGui::SetCursorScreenPos({ rect.min.x, y });
-      ImGui::TextDisabled("%s", labels[i]);
+      ImGui::TextUnformatted(labels[i]);
       ImGui::SetCursorScreenPos({ rect.min.x + UiPx(kLabelColWidth) + LabelColumnGapX(), y });
       ImGui::TextUnformatted(values[i]);
       if (i == 1 && AxisLabelOutOfDomain(crystal.axis_preset, crystal.zenith, crystal.azimuth, crystal.roll)) {
@@ -671,7 +670,10 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
     }
   }
   if (edit.reorder) {
-    presenter.ReorderEntry(EntryId{ edit.reorder->from_id }, state.Locate(EntryId{ edit.reorder->to_id }).entry_idx);
+    const auto from = state.Locate(EntryId{ edit.reorder->from_id });
+    const auto to = state.Locate(EntryId{ edit.reorder->to_id });
+    const int gap = to.entry_idx + (edit.reorder->insert_after ? 1 : 0);
+    presenter.ReorderEntry(EntryId{ edit.reorder->from_id }, gap - (from.entry_idx < gap ? 1 : 0));
   }
   if (edit.action) {
     const auto id = EntryId{ edit.action->id };

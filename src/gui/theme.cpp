@@ -180,8 +180,8 @@ constexpr Palette kIceTruePalette{
   /*button_hover*/ { 0.175f, 0.240f, 0.350f, 1.00f },
   /*button_active*/ { 0.105f, 0.145f, 0.215f, 1.00f },
   /*border*/ { 0.000f, 0.000f, 0.000f, 0.55f },
-  /*title_bg*/ { 0.055f, 0.060f, 0.072f, 1.00f },
-  /*title_active*/ { 0.082f, 0.088f, 0.102f, 1.00f },
+  /*title_bg*/ { 0.105f, 0.120f, 0.148f, 1.00f },
+  /*title_active*/ { 0.145f, 0.195f, 0.275f, 1.00f },
   /*accent*/ { 0.350f, 0.620f, 0.920f, 1.00f },
   /*grab*/ { 0.500f, 0.530f, 0.580f, 1.00f },
   /*header_tint*/ { 0.350f, 0.620f, 0.950f, 0.160f },
@@ -250,7 +250,7 @@ void ApplyPalette(ImGuiStyle& style, const Palette& p) {
   c[ImGuiCol_TitleBg] = p.title_bg;
   c[ImGuiCol_TitleBgActive] = p.title_active;
   c[ImGuiCol_TitleBgCollapsed] = p.title_bg;
-  c[ImGuiCol_MenuBarBg] = p.title_active;
+  c[ImGuiCol_MenuBarBg] = p.child_bg;
   c[ImGuiCol_ScrollbarBg] = WithAlpha(p.window_bg, 0.0f);
   c[ImGuiCol_ScrollbarGrab] = WithAlpha(p.grab, 0.35f);
   c[ImGuiCol_ScrollbarGrabHovered] = WithAlpha(p.grab, 0.55f);
@@ -308,7 +308,7 @@ void ApplyPalette(ImGuiStyle& style, const Palette& p) {
   c[ImGuiCol_PlotHistogramHovered] = WithAlpha(p.accent, 0.85f);
   // ImGui::TextLink* has no call site here either; accent is the same emphasis a link would want.
   c[ImGuiCol_TextLink] = p.accent;
-  c[ImGuiCol_TableHeaderBg] = p.title_active;
+  c[ImGuiCol_TableHeaderBg] = p.child_bg;
   c[ImGuiCol_TableBorderStrong] = p.border;
   c[ImGuiCol_TableBorderLight] = ImVec4(1.0f, 1.0f, 1.0f, 0.06f);
   c[ImGuiCol_TableRowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
