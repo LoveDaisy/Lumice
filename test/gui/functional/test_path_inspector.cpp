@@ -728,6 +728,25 @@ void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections,
     IM_CHECK(!runtime.Snapshot().selected.expansion);
     IM_CHECK_EQ(RayStrokeWidth(ctx, gui::viz::kCrystalEntry), 0);
     IM_CHECK(capture("_closed"));
+    const auto closed_arc = *runtime.Model().Selection().arc;
+    ctx->ItemClick("**/profile_context/fiber/###command");
+    IM_CHECK(WaitInspector(ctx));
+    InspectorFrame(ctx);
+    IM_CHECK(runtime.Model().Selection().arc.has_value());
+    IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
+    IM_CHECK(runtime.Snapshot().fiber_sky.has_value());
+    IM_CHECK(
+        std::none_of(runtime.Model().Curves().curves.begin(), runtime.Model().Curves().curves.end(), [](const auto& c) {
+          return c.kind == LUMICE_ANALYZE_SKY_FIBER && lumice::presenter::InspectorCurveSelectable(c);
+        }));
+    IM_CHECK(InspectorText(ctx).find("Fiber (Q^2)") != std::string::npos);
+    IM_CHECK(!ctx->ItemInfo("**/factors/geometry/geometry/###command", ImGuiTestOpFlags_NoError).Window);
+    IM_CHECK(ProfileCursor(ctx));
+    IM_CHECK(capture("_closed_fallback"));
+    ctx->ItemClick("**/profile_context/arc/###command");
+    IM_CHECK(WaitInspector(ctx));
+    IM_CHECK_EQ(runtime.Model().Selection().arc->curve, closed_arc.curve);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, closed_arc.node);
   }
   IM_CHECK(scrub(open));
   IM_CHECK(runtime.Snapshot().collapsed->summary.witness_open);
@@ -839,38 +858,31 @@ void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections,
   ctx->MouseClick(0);
   IM_CHECK(WaitInspector(ctx));
   InspectorFrame(ctx);
-  IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
-  IM_CHECK(InspectorText(ctx).find("Total + components / log10") != std::string::npos);
-  const auto& weights = runtime.Snapshot().collapsed->throughput;
-  const double threshold = 0.25 * *std::max_element(weights.begin(), weights.end());
-  IM_CHECK(scrub(std::find_if(weights.begin(), weights.end(), [threshold](double x) { return x > threshold; }) -
-                 weights.begin()));
+  const auto fiber_cursor = *runtime.Model().Selection().arc;
+  const auto& fiber_curve = runtime.Model().Curves().curves[fiber_cursor.curve];
+  IM_CHECK_EQ(fiber_curve.kind, LUMICE_ANALYZE_SKY_FIBER);
+  IM_CHECK(fiber_curve.fiber_membership == lumice::presenter::FiberDomainMembership::kInFamily);
+  IM_CHECK(!fiber_curve.collapsed_fiber);
+  IM_CHECK(runtime.Snapshot().collapsed_origin.has_value());
+  IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->curve, arc.curve);
+  IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->node, arc.node);
+  IM_CHECK(runtime.Snapshot().profiles.count(fiber_cursor.curve) == 1);
+  IM_CHECK(InspectorText(ctx).find("Fiber (Q^2)") != std::string::npos);
+  IM_CHECK(InspectorText(ctx).find("1/J") != std::string::npos);
+  IM_CHECK(ctx->ItemInfo("**/factors/geometry/geometry/###command").Window);
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  IM_CHECK(!ctx->ItemInfo(ImHashStr("###selector", 0, ImHashStr("fiber_domain", 0, plot.Window->ID)),
+                          ImGuiTestOpFlags_NoError)
+                .Window);
+  IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
+  IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
+  IM_CHECK(ProfileInk(ctx, IM_COL32(210, 142, 5, 255)) > 8);  // Native 1/J ink, not just a legend.
   const auto close_sky = [&](const auto& sky) {
     return sky && std::equal(sky->begin(), sky->end(), arc_sky->begin(),
                              [](double a, double b) { return std::abs(a - b) < 1e-8; });
   };
-  IM_CHECK(close_sky(runtime.Model().Selection().sky));
-  IM_CHECK(ProfileInk(ctx, IM_COL32(231, 102, 36, 255)) > 8);
-  IM_CHECK(ProfileInk(ctx, IM_COL32(0, 168, 136, 255)) > 8);
-  IM_CHECK(capture("_q2"));
-  const auto plot = ctx->ItemInfo("**/profile_scrub");
-  const auto domain = ctx->ItemInfo(ImHashStr("###selector", 0, ImHashStr("fiber_domain", 0, plot.Window->ID)));
-  IM_CHECK(domain.Window && domain.Window->ClipRect.Contains(domain.RectFull));
-  ctx->MouseMoveToPos(domain.RectFull.GetCenter());
-  ctx->MouseClick(0);
-  InspectorFrame(ctx);
-  const auto* popup = ImGui::FindWindowByName("##Combo_00");
-  IM_CHECK(popup && popup->Active);
-  const auto full = ctx->ItemInfo(ImHashStr("###choice", 0, ImHashStr("full", 0, popup->ID)));
-  ctx->MouseMoveToPos(full.RectFull.GetCenter());
-  ctx->MouseClick(0);
-  IM_CHECK(WaitInspector(ctx));
-  InspectorFrame(ctx);
   IM_CHECK(close_sky(runtime.Snapshot().fiber_sky));
-  IM_CHECK(runtime.Model().Selection().arc);
-  IM_CHECK(!runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
-  IM_CHECK(InspectorText(ctx).find("Full SO(3) Fiber") != std::string::npos);
-  IM_CHECK(capture("_so3"));
+  IM_CHECK(capture("_unified_fiber"));
   ctx->ItemClick("**/profile_context/arc/###command");
   IM_CHECK(WaitInspector(ctx));
   InspectorFrame(ctx);
@@ -891,8 +903,8 @@ void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections,
     ctx->ItemClick("**/profile_context/fiber/###command");
     IM_CHECK(WaitInspector(ctx));
     InspectorFrame(ctx);
-    IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
-    IM_CHECK(runtime.Snapshot().fiber_sky == old_so3_sky);
+    IM_CHECK_EQ(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].kind, LUMICE_ANALYZE_SKY_FIBER);
+    IM_CHECK(runtime.Snapshot().fiber_sky != old_so3_sky);
     IM_CHECK(runtime.Snapshot().collapsed_origin.has_value());
     IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->curve, next_arc.curve);
     IM_CHECK_EQ(runtime.Snapshot().collapsed_origin->node, next_arc.node);
@@ -905,7 +917,7 @@ void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections,
     const double altitude =
         std::atan2(target_sky[2], std::hypot(target_sky[0], target_sky[1])) * 180 / 3.14159265358979323846;
     const double azimuth = std::atan2(target_sky[1], target_sky[0]) * 180 / 3.14159265358979323846;
-    std::snprintf(title, sizeof(title), "Family fiber (Q^2) @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0", altitude, azimuth);
+    std::snprintf(title, sizeof(title), "Fiber (Q^2) @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0", altitude, azimuth);
     IM_CHECK(InspectorText(ctx).find(title) != std::string::npos);
     IM_CHECK(capture("_q2_reentered"));
     ctx->ItemClick("**/profile_context/arc/###command");
@@ -2048,14 +2060,13 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     IM_CHECK(WaitInspector(ctx));
     ctx->Yield(2);
-    IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
+    IM_CHECK_EQ(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].kind, LUMICE_ANALYZE_SKY_FIBER);
     const auto section = runtime.Snapshot().collapsed;
     IM_CHECK(section && !section->curve.nodes.empty());
     IM_CHECK(section->profile.nodes.front().profile->main.valid);
     IM_CHECK(section->profile.nodes.back().profile->main.valid);
     IM_CHECK(section->curve.nodes.back().arclength - section->curve.nodes.front().arclength <
              2 * 3.14159265358979323846);
-    IM_CHECK_EQ(runtime.Model().Selection().arc->node, section->witness);
     IM_CHECK(ProfileCursor(ctx));
     // Real scrub + lazy spectrum refresh must leave the shared ray/u cursor on that same pose.
     const auto plot = ctx->ItemInfo("**/profile_scrub");
@@ -2065,7 +2076,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     ctx->MouseUp(0);
     IM_CHECK(WaitInspector(ctx));
     const auto cursor = *runtime.Model().Selection().arc;
-    IM_CHECK(cursor.node != section->witness);
+    IM_CHECK(cursor.node >= 0);
     IM_CHECK(ProfileCursor(ctx));
     const auto q2_node = runtime.Model().Curves().curves[cursor.curve].nodes[cursor.node];
     ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
@@ -2077,5 +2088,59 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::equal(q2_node.u, q2_node.u + 3, refreshed_node.u));
     IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, refreshed.node);
     IM_CHECK(runtime.Snapshot().selected.expansion && runtime.Snapshot().selected.expansion->ray.status == 0);
+
+    // A collapsed Column path can also reach this sky through tilted SO(3) branches.
+    auto multi = fixture::InspectorPrism(true);
+    multi.faces = { 3, 5, 7, 4 };
+    multi.law.latitude = { 0, 0, 0 };
+    multi.ensemble.zenith = { 0, 90, 0 };
+    runtime.Open(multi);
+    IM_CHECK(WaitInspector(ctx));
+    runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, runtime.Model().Selection().arc->curve, 50));
+    IM_CHECK(WaitInspector(ctx));
+    const auto arc = *runtime.Model().Selection().arc;
+    ctx->ItemClick("**/profile_context/fiber/###command");
+    IM_CHECK(WaitInspector(ctx));
+    InspectorFrame(ctx);
+    IM_CHECK(runtime.Model().Selection().arc.has_value());
+    const int selected = runtime.Model().Selection().arc->curve;
+    IM_CHECK(runtime.Model().Curves().curves[selected].fiber_membership ==
+             lumice::presenter::FiberDomainMembership::kInFamily);
+    const auto fiber_plot = ctx->ItemInfo("**/profile_scrub");
+    const auto branch =
+        ctx->ItemInfo(ImHashStr("###selector", 0, ImHashStr("profile_branch", 0, fiber_plot.Window->ID)));
+    IM_CHECK(branch.Window && branch.Window->ClipRect.Contains(branch.RectFull));
+    ctx->MouseMoveToPos(branch.RectFull.GetCenter());
+    ctx->MouseClick(0);
+    InspectorFrame(ctx);
+    const auto* popup = ImGui::FindWindowByName("##Combo_00");
+    IM_CHECK(popup && popup->Active);
+    const auto listed = DrawnAscii(*popup->DrawList, popup->InnerRect);
+    IM_CHECK(listed.find("Family(Q^2)") != std::string::npos);
+    IM_CHECK(listed.find("Off-familySO(3)") != std::string::npos);
+    int off = -1;
+    for (const int i : lumice::presenter::InspectorCurveOrder(runtime.Model().Curves().curves)) {
+      const auto& curve = runtime.Model().Curves().curves[i];
+      if (curve.fiber_membership == lumice::presenter::FiberDomainMembership::kOffFamily &&
+          lumice::presenter::InspectorCurveSelectable(curve)) {
+        off = i;
+        break;
+      }
+    }
+    IM_CHECK(off >= 0);
+    const auto choice = ctx->ItemInfo(ImHashStr("###choice", 0, ImHashStr(std::to_string(off).c_str(), 0, popup->ID)));
+    IM_CHECK(choice.Window);
+    ctx->MouseMoveToPos(choice.RectFull.GetCenter());
+    ctx->MouseClick(0);
+    IM_CHECK(WaitInspector(ctx));
+    InspectorFrame(ctx);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->curve, off);
+    IM_CHECK(InspectorText(ctx).find("Off-family SO(3) Fiber") != std::string::npos);
+    IM_CHECK(ctx->ItemInfo("**/factors/geometry/geometry/###command").Window);
+    IM_CHECK(CaptureInspector(ctx, "inspector_unified_off_family.png"));
+    ctx->ItemClick("**/profile_context/arc/###command");
+    IM_CHECK(WaitInspector(ctx));
+    IM_CHECK_EQ(runtime.Model().Selection().arc->curve, arc.curve);
+    IM_CHECK_EQ(runtime.Model().Selection().arc->node, arc.node);
   };
 }

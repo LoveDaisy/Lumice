@@ -33,6 +33,7 @@ struct CurveEvent {
   LUMICE_AnalyzeEvent value{};
   std::string label;
 };
+enum class FiberDomainMembership { kUnknown, kInFamily, kOffFamily };
 struct Curve {
   int member_index = 0;
   int source_curve = 0;
@@ -44,7 +45,11 @@ struct Curve {
   LUMICE_AnalyzeCoverage coverage{};
   std::optional<LUMICE_AnalyzeFiberBranch> fiber_branch;
   bool collapsed_fiber = false;  // Owned Q^2 samples, not an SO(3) discovery branch.
+  FiberDomainMembership fiber_membership = FiberDomainMembership::kUnknown;
 };
+// Pose-space membership only; Euler coordinates stored on a curve are not authoritative.
+bool PoseLiesInManifold(const double pose[9], const LUMICE_AnalyzeManifold& manifold, double tol = 1e-4);
+FiberDomainMembership ClassifyFiberMembership(const Curve& curve, const LUMICE_AnalyzeManifold& manifold);
 // Shared only within the presenter. Construct with TakeResult on a fresh owning
 // slot, never on a copied C handle alias.
 using AnalyzeResult = std::shared_ptr<LUMICE_AnalyzeResult>;

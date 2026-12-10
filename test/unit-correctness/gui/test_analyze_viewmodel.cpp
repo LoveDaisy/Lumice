@@ -290,6 +290,92 @@ std::array<double, 9> Pose(double azimuth, double zenith, double roll) {
            st * sr,
            ct };
 }
+TEST(AnalyzeViewModel, FiberMembershipUsesPoseAndBothLowitzSheetsWithoutPoleGauges) {
+  LUMICE_AnalyzeManifold column{}, lowitz{}, parry{}, plate{}, random{};
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(2, 0, &column), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(4, 0.3, &lowitz), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(3, 0.3, &parry), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(1, 0, &plate), LUMICE_OK);
+  ASSERT_EQ(LUMICE_AnalyzeManifoldFamily(0, 0, &random), LUMICE_OK);
+  const auto belongs = [](const auto& manifold, double az, double zen, double roll) {
+    return vm::PoseLiesInManifold(Pose(az, zen, roll).data(), manifold);
+  };
+  EXPECT_TRUE(belongs(column, 0.7, kPi / 2, -1.2));
+  EXPECT_FALSE(belongs(column, 0.7, kPi / 2 + 0.02, -1.2));
+  EXPECT_TRUE(belongs(column, 0.7, kPi / 2 + 5e-5, -1.2));
+  EXPECT_FALSE(vm::PoseLiesInManifold(Pose(0.7, kPi / 2 + 5e-5, -1.2).data(), column, 1e-6));
+  for (double zen : { -2.7, -0.4, -1e-10, 0.0, 1e-10, 0.4, 2.7, kPi }) {
+    EXPECT_TRUE(belongs(lowitz, 0.8, zen, 0.3)) << zen;
+  }
+  EXPECT_FALSE(belongs(lowitz, 0.8, -0.4, 0.5));
+  EXPECT_TRUE(belongs(parry, 0.8, kPi / 2, 0.3 + 2 * kPi));
+  EXPECT_FALSE(belongs(parry, 0.8, kPi / 2, 0.3 + kPi));  // A plane alone cannot identify signed roll.
+  EXPECT_FALSE(belongs(parry, 0.8, 0.4, 0.3));
+  EXPECT_TRUE(belongs(plate, -2.4, 0, 1.7));
+  EXPECT_TRUE(belongs(plate, 1.2, 1e-10, -0.6));
+  EXPECT_FALSE(belongs(plate, 1.2, 0.01, -0.6));
+  EXPECT_TRUE(belongs(random, 1.2, 0.4, -0.6));
+
+  // Column 2 fixes azimuth with the production az-pi convention, not its antipode.
+  auto bounded = column;
+  bounded.axes[0] = { 0, 0.7, 0, 0, 0 };
+  EXPECT_TRUE(belongs(bounded, 0.7, kPi / 2, 0.2));
+  EXPECT_FALSE(belongs(bounded, 0.7 + kPi, kPi / 2, 0.2));
+  bounded.axes[1] = { 1, 0, 0.2, 0.8, 0 };
+  EXPECT_TRUE(belongs(bounded, 0.7, 0.5, 0.2));
+  EXPECT_FALSE(belongs(bounded, 0.7, 1.0, 0.2));
+  auto pole = plate;
+  pole.axes[0] = { 0, 0.7, 0, 0, 0 };
+  pole.axes[2] = { 0, 0.2, 0, 0, 0 };
+  EXPECT_TRUE(belongs(pole, 0.4, 0, 0.5));  // Same az+roll at the north pole.
+  EXPECT_FALSE(belongs(pole, 0.4, 0, 0.6));
+  pole.axes[1].value = kPi;
+  EXPECT_TRUE(belongs(pole, 0.4, kPi, -0.1));  // Same az-roll at the south pole.
+  EXPECT_FALSE(belongs(pole, 0.4, kPi, 0.1));
+
+  vm::Curve curve;
+  EXPECT_EQ(vm::ClassifyFiberMembership(curve, column), vm::FiberDomainMembership::kUnknown);
+  for (double zen : { -0.4, 0.4, kPi, 0.0 }) {
+    LUMICE_AnalyzeNode node{};
+    const auto pose = Pose(0.8, zen, 0.3);
+    std::copy(pose.begin(), pose.end(), node.pose);
+    std::fill_n(node.param, 3, 999);  // Membership must not read native chart parameters.
+    curve.nodes.push_back(node);
+  }
+  EXPECT_EQ(vm::ClassifyFiberMembership(curve, lowitz), vm::FiberDomainMembership::kInFamily);
+  EXPECT_EQ(vm::ClassifyFiberMembership(curve, random), vm::FiberDomainMembership::kUnknown);
+  EXPECT_EQ(vm::ClassifyFiberMembership(curve, column), vm::FiberDomainMembership::kOffFamily);
+  const auto tilted = Pose(0.8, 0.4, 0.5);
+  std::copy(tilted.begin(), tilted.end(), curve.nodes.back().pose);
+  EXPECT_EQ(vm::ClassifyFiberMembership(curve, lowitz), vm::FiberDomainMembership::kOffFamily);
+  for (const auto& manifold : { column, parry, plate }) {
+    curve.nodes.resize(1);
+    const auto pose = Pose(0.8, manifold.axes[1].value, manifold.axes[2].free_axis ? 1.7 : manifold.axes[2].value);
+    std::copy(pose.begin(), pose.end(), curve.nodes[0].pose);
+    EXPECT_EQ(vm::ClassifyFiberMembership(curve, manifold), vm::FiberDomainMembership::kInFamily);
+    curve.nodes[0].pose[8] = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_EQ(vm::ClassifyFiberMembership(curve, manifold), vm::FiberDomainMembership::kOffFamily);
+  }
+}
+
+TEST(AnalyzeViewModel, FamilyFibersPrecedeOffFamilyBranchesWithExplicitLabels) {
+  vm::Curve off;
+  off.kind = LUMICE_ANALYZE_SKY_FIBER;
+  off.layer = vm::CurveLayer::kFiber;
+  off.segments = { { 0, 1, 0 } };
+  off.fiber_membership = vm::FiberDomainMembership::kOffFamily;
+  auto family = off;
+  family.fiber_membership = vm::FiberDomainMembership::kInFamily;
+  family.segments.clear();  // Even incomplete diagnostics keep the family grouping priority.
+  auto unknown = off;
+  unknown.fiber_membership = vm::FiberDomainMembership::kUnknown;
+  const std::vector<vm::Curve> curves{ off, family, unknown, family };
+  EXPECT_EQ(vm::InspectorCurveOrder(curves), (std::vector<int>{ 1, 3, 2, 0 }));
+  EXPECT_EQ(vm::InspectorCurveLabel(curves, 1), "Family (Q^2) / Sky-point fiber #1");
+  EXPECT_EQ(vm::InspectorCurveLabel(curves, 0), "Off-family SO(3) / Sky-point fiber #4");
+  EXPECT_EQ(vm::InspectorCurveLabel(unknown, 2), "Sky-point fiber #2");
+}
+
 Path MakePath(double n = kN, std::vector<int> faces = { 3, 5 }) {
   const auto shape = Shape();
   LUMICE_AnalyzePath* raw = nullptr;

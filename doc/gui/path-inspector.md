@@ -158,7 +158,8 @@ workspace, screenshots and full-sky exports never inherit them.
   exponentiating deep tails. Family1D uses `1/sigma1` and optionally includes rho
   in its Total; full SO(3) SkyFiber uses `1/J`. Caustic geometry is the positive
   fold concentration, using `abs(beta)`, not signed beta as a log factor; signed
-  lateral beta remains a diagnostic readout. Collapsed modes have no geometric factor.
+  lateral beta remains a diagnostic readout. Collapsed Arc and sampled fallback
+  sections have no geometric factor.
   **RGB** compares the first/last explicit indices via the transmission ratio;
   red circles and blue squares retain spectral-event identity without color alone.
   An independent right axis shows `T_B/T_R` on a reciprocal-symmetric log span
@@ -171,7 +172,9 @@ workspace, screenshots and full-sky exports never inherit them.
   undefined values break ink, never become physical zeros or extinction claims.
   A labeled selector chooses
   native arcs or Fiber components. Arc context offers **Inspect Fiber**, hot-seeding
-  the exact locked node unless that same sky point already has a completed query.
+  the exact locked node. Non-collapsed arcs may reuse a completed same-sky query;
+  collapsed arcs always use the unified linked-query worker so an independent
+  same-sky result cannot bypass family classification or the closed-section fallback.
   Fiber context labels the queried altitude/azimuth independently of subsequent native
   node scrubs. **Back to Arc** restores the last arc node of this path/skeleton and
   active member, falling back to an available arc when there is no retained node.
@@ -203,14 +206,19 @@ workspace, screenshots and full-sky exports never inherit them.
   The u-Sphere shows the selected base node's one-dimensional `u(t0,f)` trajectory:
   bright/thick open intervals, dim/thin closed intervals, and the witness dot.
   Pending sections never reuse the previous base node's fiber.
-  **Inspect Fiber** enters **Family fiber (Q^2)** at its native witness sample,
-  plotting single-crystal AT and its A/T components on the shared log10 axis
-  against fiber angle in radians. Scrubbing holds
-  the sky target while moving the crystal and u-dot through the full cross-section.
-  Its coordinate title follows that Q² cursor, never a retained SO(3) query's target.
-  The explicit domain selector switches to **Full SO(3) Fiber**, retaining the
-  independent full-dimensional discovery behavior. **Back to Arc** restores the
-  exact saved base branch/node, including while a domain query is pending.
+  **Inspect Fiber** evaluates the Q² section and full SO(3) discovery in one worker
+  pass, publishing the selected native branch together with its complete profile.
+  Branches contained in the reference manifold are labeled **Family (Q^2)** and
+  selected before **Off-family SO(3)** branches. Both use native SO(3) arclength,
+  rho/A/T/**1/J**/Total and spectral comparison; membership is a pose-space label,
+  not a restricted Jacobian or density measure. The header follows the selected
+  branch, without a separate domain selector. Scrubbing holds the queried sky
+  target while moving the crystal and u-dot.
+  If finite discovery returns no selectable branch, the evaluated Q² section
+  remains inspectable with its single-crystal A/T/AT factors against fiber angle,
+  without inventing 1/J for that fallback. Its coordinate title follows the Q²
+  cursor, never an older query's target. **Back to Arc** restores the exact saved
+  base branch/node, including while a Fiber query is pending.
 - **Spectral events** are roots on the fixed reference curve, not same-seed
   chromatic position retracing. RGB shows the ratio of effective whole-fiber
   transmissions on Collapsed Arc, and single-pose transmissions on Q² Fiber. Worker-owned
@@ -226,7 +234,7 @@ workspace, screenshots and full-sky exports never inherit them.
   One transient event drives concentric rings at its **exact** sky position and
   u crossing, with a thicker matching wavelength/step TIR curve on the globe.
   Back-side crossings are labeled, not projected onto the front. Overlays / TIR
-  still controls sphere ink. Member, branch, skeleton, path or domain changes clear
+  still controls sphere ink. Member, branch, skeleton, path or context changes clear
   both hover and active event immediately; event selection is never cached.
   Red/blue dashed globe curves are the comparison paths' actual `C_k(lambda)`;
   finite/refused kink searches make no completeness claim. The sampled Q² section
@@ -248,8 +256,9 @@ Hot-seed expansion retains the chosen arc cursor. Independent sky queries use
 full-dimensional Fiber discovery across every sky-distinct member even if the
 reference skeleton is restricted. All discovered components are profiled with the
 actual density. Member totals (including multiplicity), then component integrals,
-rank the automatic native Fiber/node focus; unavailable integrals and ties use
-stable source order. The selected node is a discovered result, never a hot seed
+rank the automatic native Fiber/node focus for independent sky-point queries;
+collapsed-origin queries instead prioritize the first selectable in-family branch.
+Unavailable integrals and ties use stable source order. The selected node is a discovered result, never a hot seed
 invented from a nearby arc. Header percentages describe discovered contributions
 only and are unavailable for incomplete integrals. A replacement Fiber removes
 prior Fiber curves and their retained sources instead

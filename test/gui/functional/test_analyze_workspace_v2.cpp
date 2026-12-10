@@ -884,9 +884,11 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
       ctx->Yield(2);
       IM_CHECK(runtime.Snapshot().collapsed && runtime.Snapshot().collapsed->wavelength_integrals.size() == 2);
-      IM_CHECK(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].collapsed_fiber);
-      IM_CHECK(RenderedText(ctx).find("TIR event scan unavailable on sampled Q^2 section") != std::string::npos);
-      IM_CHECK(CaptureWorkspace(ctx, "spectral_q2_at_unavailable_scan.png"));
+      const int fiber = runtime.Model().Selection().arc->curve;
+      IM_CHECK_EQ(runtime.Model().Curves().curves[fiber].kind, LUMICE_ANALYZE_SKY_FIBER);
+      IM_CHECK(runtime.Snapshot().profiles.at(fiber).spectral_requested);
+      IM_CHECK(RenderedText(ctx).find("1/J") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "spectral_unified_fiber.png"));
       ctx->ItemClick("**/profile_context/arc/###command");
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
       IM_CHECK_EQ(runtime.Display().active_event, -1);

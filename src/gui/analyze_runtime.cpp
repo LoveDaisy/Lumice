@@ -274,8 +274,7 @@ void AnalyzeRuntime::SetInspectorOpen(bool open) {
 }
 bool AnalyzeRuntime::MainViewBusy() const {
   const auto relevant = [](Work work) {
-    return work == Work::kTrace || work == Work::kSelection || work == Work::kFiber || work == Work::kFamilyFiber ||
-           work == Work::kBandSum;
+    return work == Work::kTrace || work == Work::kSelection || work == Work::kFiber || work == Work::kBandSum;
   };
   return !cancelled_ &&
          ((pending_ && relevant(*pending_)) || (worker_.valid() && worker_epoch_ == epoch_ && relevant(active_work_)));
@@ -580,9 +579,38 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
     next->raster.error = out.error = error;
   }
+  const auto evaluate_section = [&](presenter::NodeSelection origin) {
+    const bool refresh = !next->collapsed_origin || next->collapsed_origin->curve != origin.curve ||
+                         next->collapsed_origin->node != origin.node ||
+                         (spectral && next->collapsed && !next->collapsed->profile.spectral_requested);
+    if (refresh) {
+      auto section = std::make_shared<presenter::CollapsedSection>();
+      out.error = presenter::QueryCollapsedSection(input, model.Curves(), origin.curve, origin.node, manifold, *section,
+                                                   ticket.get(), spectral);
+      if (out.error == LUMICE_OK) {
+        next->collapsed = std::move(section);
+        next->collapsed_origin = origin;
+      }
+    }
+    return refresh;
+  };
   if ((work == Work::kFiber || standalone_after_trace) && !stopped() && out.error == LUMICE_OK) {
     presenter::CurveSet fiber;
+    if (model.Selection().arc && model.Curves().curves[model.Selection().arc->curve].collapsed_fiber &&
+        next->collapsed_origin) {
+      model.SelectArcNode(next->collapsed_origin->curve, next->collapsed_origin->node);
+    }
     const auto selection = model.Selection();
+    const bool collapsed_link =
+        selection.arc && model.Curves().curves[selection.arc->curve].kind == LUMICE_ANALYZE_COLLAPSED_2D;
+    if (collapsed_link) {
+      evaluate_section(*selection.arc);
+      if (out.error != LUMICE_OK || stopped()) {
+        out.model = std::move(model);
+        out.snapshot = std::move(next);
+        return out;
+      }
+    }
     presenter::CurveSet point_paths;
     point_paths = WithoutFibers(model.Curves());
     point_paths.curves.clear();
@@ -607,6 +635,11 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
         out.error = presenter::ProfilePointPayload(fiber, input.shape, input.refractive_index, density.get(),
                                                    input.sun.data(), next->point);
       }
+      if (collapsed_link) {
+        for (auto& curve : fiber.curves) {
+          curve.fiber_membership = presenter::ClassifyFiberMembership(curve, manifold);
+        }
+      }
       auto combined = WithoutFibers(model.Curves());
       const int offset = static_cast<int>(combined.members.size());
       combined.members.insert(combined.members.end(), fiber.members.begin(), fiber.members.end());
@@ -617,7 +650,23 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
         combined.curves.push_back(std::move(curve));
       }
       auto fiber_focus = focus.selection;
-      if (focus_fiber && selection.arc) {
+      if (collapsed_link) {
+        fiber_focus.reset();
+        for (const int i : presenter::InspectorCurveOrder(fiber.curves)) {
+          if (presenter::InspectorCurveSelectable(fiber.curves[i])) {
+            const auto& origin = model.Curves().curves[selection.arc->curve].nodes[selection.arc->node];
+            fiber_focus = presenter::NodeSelection{ i, presenter::InspectorNearestPose(fiber.curves[i], origin) };
+            break;
+          }
+        }
+        if (!fiber_focus && next->collapsed && !next->collapsed->curve.nodes.empty()) {
+          // Finite SO(3) discovery needs open seeds. A closed corridor still has a
+          // valid Q^2 section and must remain inspectable, without a fictitious J.
+          combined.curves.push_back(next->collapsed->curve);
+          fiber_focus =
+              presenter::NodeSelection{ static_cast<int>(fiber.curves.size()), std::max(0, next->collapsed->witness) };
+        }
+      } else if (focus_fiber && selection.arc) {
         // The returned hot component owns a real seed node. Keep the return address
         // separately; every linked view must now consume the same native Fiber cursor.
         for (int i = 0; i < static_cast<int>(fiber.curves.size()); ++i) {
@@ -651,6 +700,9 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
         }
       }
       next->profiles.clear();
+      if (collapsed_link && fiber_focus && fiber_focus->curve == static_cast<int>(fiber.curves.size())) {
+        next->profiles[curve_offset + fiber_focus->curve] = next->collapsed->profile;
+      }
       next->note = next->point.text;
       next->fiber_sky = out.error == LUMICE_OK ? selection.sky : std::nullopt;
     }
@@ -744,7 +796,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     const double coordinate = curve.nodes[selected.node].arclength;
     const auto origin = family_fiber ? *next->collapsed_origin : selected;
     if (curve.kind == LUMICE_ANALYZE_COLLAPSED_2D) {
-      const bool base_profile = !family_fiber && work != Work::kFamilyFiber;
+      const bool base_profile = !family_fiber;
       load_profile(origin.curve, base_profile);
       const auto& profile = next->profiles.at(origin.curve);
       if (base_profile && enrich_collapsed &&
@@ -752,21 +804,9 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
         out.error = presenter::QueryCollapsedLineDensity(input, model.Curves(), origin.curve, manifold,
                                                          next->profiles.at(origin.curve), ticket.get(), spectral);
       }
-      const bool refresh = !next->collapsed_origin || next->collapsed_origin->curve != origin.curve ||
-                           next->collapsed_origin->node != origin.node ||
-                           (spectral && next->collapsed && !next->collapsed->profile.spectral_requested);
-      if (refresh) {
-        auto section = std::make_shared<presenter::CollapsedSection>();
-        out.error = presenter::QueryCollapsedSection(input, model.Curves(), origin.curve, origin.node, manifold,
-                                                     *section, ticket.get(), spectral);
-        // Refused enrichment must not detach an existing Q² cursor from its native origin.
-        if (out.error == LUMICE_OK) {
-          next->collapsed = std::move(section);
-          next->collapsed_origin = origin;
-        }
-      }
+      const bool refresh = evaluate_section(origin);
       if (next->collapsed && out.error == LUMICE_OK) {
-        if ((work == Work::kFamilyFiber || (family_fiber && refresh)) && !next->collapsed->curve.nodes.empty()) {
+        if ((family_fiber && refresh) && !next->collapsed->curve.nodes.empty()) {
           auto combined = WithoutFibers(model.Curves());
           const int index = static_cast<int>(combined.curves.size());
           combined.curves.push_back(next->collapsed->curve);
@@ -822,8 +862,8 @@ void AnalyzeRuntime::ResetPointDerivedSnapshot() {
 void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
   using Kind = InspectorEdit::Kind;
   if (edit.kind == Kind::kMember || edit.kind == Kind::kSkeleton || edit.kind == Kind::kFollow ||
-      edit.kind == Kind::kSkyPoint || edit.kind == Kind::kProfile || edit.kind == Kind::kFiberDomain ||
-      edit.kind == Kind::kFiber || edit.kind == Kind::kRetry || edit.kind == Kind::kArcNode) {
+      edit.kind == Kind::kSkyPoint || edit.kind == Kind::kProfile || edit.kind == Kind::kFiber ||
+      edit.kind == Kind::kRetry || edit.kind == Kind::kArcNode) {
     display_.active_event = display_.hovered_event = -1;
   }
   const auto activate_member = [&](int member) {
@@ -947,15 +987,6 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         Start();
       }
       break;
-    case Kind::kFiberDomain:
-      if (edit.index == 0 && arc_context_) {
-        model_.SelectArcNode(arc_context_->curve, arc_context_->node);
-        display_.profile = InspectorProfile::kFiber;
-        Request(Work::kFamilyFiber);
-      } else if (edit.index == 1) {
-        Request(Work::kFiber);
-      }
-      break;
     case Kind::kFiber:
       if (model_.Selection().arc &&
           model_.Curves().curves[model_.Selection().arc->curve].layer != presenter::CurveLayer::kFiber) {
@@ -1033,16 +1064,17 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         const auto selected = model_.Selection().arc;
         if (selected && model_.Curves().curves[selected->curve].layer != presenter::CurveLayer::kFiber) {
           arc_context_ = selected;
-          if (model_.Curves().curves[selected->curve].kind == LUMICE_ANALYZE_COLLAPSED_2D) {
-            Request(Work::kFamilyFiber);
-            break;
-          }
         }
-        if (model_.Selection().sky && snapshot_->fiber_sky == model_.Selection().sky) {
+        const bool collapsed_arc = selected &&
+                                   model_.Curves().curves[selected->curve].layer != presenter::CurveLayer::kFiber &&
+                                   model_.Curves().curves[selected->curve].kind == LUMICE_ANALYZE_COLLAPSED_2D;
+        // A same-sky result alone does not certify collapsed membership or the Q^2 fallback.
+        // Keep those invariants in the unified linked-Fiber worker, not this reuse shortcut.
+        if (!collapsed_arc && model_.Selection().sky && snapshot_->fiber_sky == model_.Selection().sky) {
           // Reuse only the Fiber of this exact sky point, not an older point's branches.
           const auto& curves = model_.Curves().curves;
           const auto faces = ActiveFaces(input_, model_, *snapshot_);
-          for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
+          for (const int i : presenter::InspectorCurveOrder(curves)) {
             if (curves[i].layer == presenter::CurveLayer::kFiber &&
                 model_.Curves().members[curves[i].member_index].faces == faces &&
                 presenter::InspectorCurveSelectable(curves[i])) {
@@ -1071,8 +1103,7 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
           choice.node = retained ? arc_context_->node : 0;
           Apply(choice);
           // Returning during a pending sky query must also fence its automatic Fiber focus.
-          if (pending_ == Work::kFiber || pending_ == Work::kFamilyFiber ||
-              ((active_work_ == Work::kFiber || active_work_ == Work::kFamilyFiber) && Busy())) {
+          if (pending_ == Work::kFiber || (active_work_ == Work::kFiber && Busy())) {
             Request(Work::kSelection);
           }
         }
