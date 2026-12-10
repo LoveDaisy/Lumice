@@ -24,6 +24,7 @@
 #include "gui/gui_logger.hpp"
 #include "gui/gui_state_reconcile.hpp"
 #include "gui/log_sink.hpp"
+#include "gui/native_window_theme.hpp"
 #include "gui/theme.hpp"
 #include "gui/ui_scale.hpp"
 #include "gui/user_defaults.hpp"
@@ -207,12 +208,15 @@ int main(int argc, char** argv) {
   // window is how they got mixed up. GLFW copies the title, so the string need not outlive the
   // call.
   const std::string window_title = std::string("Lumice ") + LUMICE_GetVersionString();
+  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);  // Apply native styling before the first visible frame.
   GLFWwindow* window = glfwCreateWindow(init_w, init_h, window_title.c_str(), nullptr, nullptr);
   if (!window) {
     GUI_LOG_ERROR("Failed to create GLFW window");
     glfwTerminate();
     return 1;
   }
+  gui::ApplyNativeDarkTitlebar(window);
+  glfwShowWindow(window);
 
   // The authoritative monitor scale, now that there is a window to ask about. This is the explicit
   // initialisation of g_monitor_scale_*: the callback below only ever REPLACES it, so a user-
