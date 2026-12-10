@@ -1205,8 +1205,19 @@ TEST(AnalyzeCapi, RandomRadialPhysicalCatalogAndNestedLocusOwnership) {
         }
       }
       ASSERT_NE(feature, nullptr);
-      EXPECT_TRUE(feature->corridor_open);
-      EXPECT_TRUE(feature->has_witness);
+      if (kind == 2 && faces.size() == 4) {
+        EXPECT_EQ(feature->onset_source, 5);
+        EXPECT_EQ(feature->onset_profile, 2);
+        EXPECT_NEAR(feature->delta_rad, 2 * kPi / 3, 1e-12);
+        EXPECT_FALSE(feature->corridor_open);
+        EXPECT_FALSE(feature->has_witness);
+        EXPECT_EQ(feature->locus_count, 0);
+        EXPECT_NEAR(view.optical_max_rad, 2 * kPi / 3, 1e-12);
+        EXPECT_LT(view.corridor_max_rad, view.optical_max_rad);
+      } else {
+        EXPECT_TRUE(feature->corridor_open);
+        EXPECT_TRUE(feature->has_witness);
+      }
       if (kind == 1) {
         EXPECT_NEAR(feature->delta_rad, kPi, 1e-12);
         ASSERT_GT(feature->locus_count, 0);

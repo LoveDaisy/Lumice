@@ -102,19 +102,25 @@ TEST(RandomRadial, AntisolarPolesAndSlabRotationRing) {
                   OnsetSource::kSlabCircle);
       ASSERT_NE(f, nullptr);
       EXPECT_NEAR(f->delta_rad, pole ? kPi : 2 * kPi / 3, 1e-12);
-      EXPECT_TRUE(f->corridor_open);
-      EXPECT_TRUE(f->has_witness);
-      ASSERT_FALSE(f->locus_u.empty());
-      for (const auto& u : f->locus_u) {
-        EXPECT_NEAR(path.EvaluateU(u.data()).d_value, f->delta_rad, 1e-12);
-        EXPECT_GT(path.EvaluateAreaU(u.data()).value, path.corridor().Eps());
-      }
       if (pole) {
+        EXPECT_TRUE(f->corridor_open);
+        EXPECT_TRUE(f->has_witness);
+        ASSERT_FALSE(f->locus_u.empty());
+        for (const auto& u : f->locus_u) {
+          EXPECT_NEAR(path.EvaluateU(u.data()).d_value, f->delta_rad, 1e-12);
+          EXPECT_GT(path.EvaluateAreaU(u.data()).value, path.corridor().Eps());
+        }
         ASSERT_GE(r.bins.size(), 8u);
         EXPECT_GT(r.bins.back().radiance, 2 * r.bins[r.bins.size() - 8].radiance);
         EXPECT_TRUE(std::isfinite(r.bins.back().radiance));
       } else {
+        EXPECT_EQ(f->onset_source, OnsetSource::kSlabCircle);
         EXPECT_EQ(f->onset_profile, OnsetProfile::kInverseSqrtDivergence);
+        EXPECT_FALSE(f->corridor_open);
+        EXPECT_FALSE(f->has_witness);
+        EXPECT_TRUE(f->locus_u.empty());
+        EXPECT_NEAR(r.optical_max_rad, 2 * kPi / 3, 1e-12);
+        EXPECT_LT(r.corridor_max_rad, r.optical_max_rad);
       }
     }();
   }
@@ -178,6 +184,7 @@ TEST(RandomRadial, ThinPlateClosedOnsetAndAdaptiveCoverage) {
   EXPECT_EQ(r.lattice_used, Options().adaptive_lattice_n);
   EXPECT_TRUE(r.has_corridor_open);
   EXPECT_GT(r.corridor_min_rad, r.optical_min_rad);
+  EXPECT_NEAR(r.optical_max_rad, 2 * kPi / 3, 1e-12);
   EXPECT_LT(r.corridor_max_rad, r.optical_max_rad);
 }
 
