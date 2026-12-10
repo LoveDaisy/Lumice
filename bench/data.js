@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796924425584,
+  "lastUpdate": 1796924428226,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "846c30008635ac506d0664114c44b96142b87da4",
-          "message": "Merge pull request #651 from LoveDaisy/feat/caustic-marker-declutter\n\nfix(analyze-map): declutter caustic markers with own layer group and pile aggregation",
-          "timestamp": "2026-11-26T03:35:17+08:00",
-          "tree_id": "d7afd09f3cd1e70dcff66b286135f5160cf3c1c4",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/846c30008635ac506d0664114c44b96142b87da4"
-        },
-        "date": 1795636856700,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 88.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "2075f95b8a98f5716d7e6792cb070ecfae282307",
           "message": "Merge pull request #655 from LoveDaisy/feat/raypath-layers-ui\n\nfeat(analyze-map): themed table replaces the bare layer switches",
           "timestamp": "2026-11-26T07:44:03+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e7a79275cb89431750f7a221860bd8e83cd144ff",
+          "message": "Merge pull request #773 from LoveDaisy/goal/unify-collapsed-q-2-and-so-3-fiber-view-with-1-j\n\nUnify collapsed Q^2 and SO(3) fiber view with 1/J",
+          "timestamp": "2026-12-11T01:37:30+08:00",
+          "tree_id": "a6b1cd00125dbb74eb1621b4db9ad31069000594",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e7a79275cb89431750f7a221860bd8e83cd144ff"
+        },
+        "date": 1796924427546,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 96.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.8,
             "unit": "%"
           }
         ]
