@@ -186,6 +186,12 @@ endif()
 add_executable(LumiceGUI
     ${PROJ_SRC_DIR}/gui/main.cpp
     ${PROJ_SRC_DIR}/gui/imgui_te_stubs.cpp)
+# Native decoration belongs only to the desktop executable, not the headless test targets.
+if(APPLE)
+  target_sources(LumiceGUI PRIVATE ${PROJ_SRC_DIR}/gui/native_window_theme_macos.mm)
+else()
+  target_sources(LumiceGUI PRIVATE ${PROJ_SRC_DIR}/gui/native_window_theme.cpp)
+endif()
 # `lumice` (shared: the dylib; static: the archive) — the product keeps reaching core
 # through the C API only.
 target_link_libraries(LumiceGUI PRIVATE lumice_gui_obj lumice)
