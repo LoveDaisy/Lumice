@@ -41,11 +41,14 @@ void BlurEnvelope(const InspectorFrame& frame, int index, const presenter::Curve
   const auto& nodes = profile->second.nodes;
   auto* ink = ImGui::GetWindowDrawList();
   for (const auto& segment : curve.segments) {
+    if (segment.kind == 1) {  // A point image has no curve-normal envelope.
+      continue;
+    }
     ImVec2 previous_upper{}, previous_lower{};
     int previous_index = -2;
     for (int i = segment.start_idx + 1; i <= segment.end_idx; ++i) {
       if (i <= 0 || i >= static_cast<int>(curve.nodes.size()) || i >= static_cast<int>(nodes.size()) ||
-          !nodes[i].raw_blur || !nodes[i].raw_blur->projection_available || nodes[i].raw_blur->status != 0) {
+          !nodes[i].raw_blur || !presenter::InspectorBlurEnvelopeValid(*nodes[i].raw_blur)) {
         continue;
       }
       const auto& u = curve.nodes[i - 1].sky;
@@ -57,7 +60,7 @@ void BlurEnvelope(const InspectorFrame& frame, int index, const presenter::Curve
       const double normal[]{ u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] };
       const double norm = std::hypot(normal[0], std::hypot(normal[1], normal[2]));
       const double sigma = nodes[i].raw_blur->sigma_perp;
-      if (norm < 1e-10 || !std::isfinite(sigma) || sigma < 0) {
+      if (norm < 1e-10) {
         continue;
       }
       double upper[3], lower[3];

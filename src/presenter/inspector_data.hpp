@@ -15,6 +15,10 @@ struct Release {
 using Path = std::unique_ptr<LUMICE_AnalyzePath, Release<LUMICE_AnalyzePath, LUMICE_AnalyzePathDestroy>>;
 using Density = std::unique_ptr<LUMICE_AnalyzeDensity, Release<LUMICE_AnalyzeDensity, LUMICE_AnalyzeDensityDestroy>>;
 
+// Display-only validity bound for the first-order tangent-space blur envelope.
+inline constexpr double kMaxLinearBlurEnvelopeRad = 30.0 * 3.14159265358979323846 / 180.0;
+bool InspectorBlurEnvelopeValid(const LUMICE_AnalyzeBlur& blur);
+
 // Incomplete Fiber branches are diagnostics, not ordinary selectable components.
 bool InspectorCurveSelectable(const Curve& curve);
 bool InspectorPointImage(const Curve& curve);

@@ -10,16 +10,13 @@
 #include <sstream>
 #include <utility>
 
+#include "presenter/inspector_data.hpp"
+
 namespace lumice {
 namespace presenter {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegrees = 180 / kPi;
-template <class T, void (*Destroy)(T**)>
-struct Release {
-  void operator()(T* value) const { Destroy(&value); }
-};
-using Path = std::unique_ptr<LUMICE_AnalyzePath, Release<LUMICE_AnalyzePath, LUMICE_AnalyzePathDestroy>>;
 using Result = std::unique_ptr<LUMICE_AnalyzeResult, Release<LUMICE_AnalyzeResult, LUMICE_AnalyzeResultDestroy>>;
 
 std::ostringstream Text() {
@@ -134,7 +131,8 @@ SkeletonChoice RecommendSkeleton(const LUMICE_AnalyzeAxisLaw& law) {
   // classifier: canonical latitude centers select a reference; custom centers
   // retain the full random reference unless a roll anchor suggests Lowitz.
   // This does not assert that a broad/noncanonical law lies on the reference.
-  const bool full_latitude = law.latitude.type == LUMICE_DIST_UNIFORM && law.latitude.spread == 180;
+  const bool full_latitude =
+      FullTurn(law.latitude) || (law.latitude.type == LUMICE_DIST_UNIFORM && law.latitude.spread == 180);
   const bool roll_anchored = !FullTurn(law.roll);
   const double roll = static_cast<double>(law.roll.center) / kDegrees;
   if (full_latitude && !roll_anchored) {
@@ -623,6 +621,9 @@ BlurSummary SummarizeBlur(const LUMICE_AnalyzeBlur& blur) {
       out.perpendicular_deg = blur.sigma_perp * kDegrees;
       out.parallel_deg = blur.sigma_parallel * kDegrees;
       text << "; perpendicular=" << *out.perpendicular_deg << " deg, parallel=" << *out.parallel_deg << " deg";
+      if (std::isfinite(blur.sigma_perp) && blur.sigma_perp > kMaxLinearBlurEnvelopeRad) {
+        text << "; exceeds small-angle linear regime (envelope hidden)";
+      }
     } else {
       text << "; curve-normal/tangent projection unavailable";
     }
