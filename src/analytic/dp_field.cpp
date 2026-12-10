@@ -221,7 +221,7 @@ RoutedDeviationStatus RoutedDeviation(const FieldSample& sample, bool slab_path,
 
 DeviationField::DeviationField(const FaceNormalTable& normals, const FacePolygonTable& polygons, const int* slots,
                                int slot_count, double refractive_index)
-    : table_(&normals), slot_count_(slot_count), refractive_index_(refractive_index),
+    : table_(&normals), polygons_(&polygons), slot_count_(slot_count), refractive_index_(refractive_index),
       fold_(BuildFoldScreen(normals, slots, slot_count)), corridor_(normals, polygons, slots, slot_count) {
   for (int i = 0; i < slot_count; i++) {
     slots_[i] = slots[i];

@@ -12,6 +12,7 @@
 #include "analytic/caustic_continuation.hpp"
 #include "analytic/curve_profile.hpp"
 #include "analytic/dp_critical.hpp"
+#include "analytic/random_radial.hpp"
 #include "analytic/sky_blur_field.hpp"
 #include "include/lumice_analyze.h"
 
@@ -247,7 +248,24 @@ struct ProfileNodeSnapshot {
 }  // namespace
 
 struct LUMICE_AnalyzeResult_ {
-  enum class Kind { kBoundary, kKinks, kTrace, kProfile, kFiber, kCritical, kBandSum, kSpectralTir, kCollapsedFiber };
+  enum class Kind {
+    kBoundary,
+    kKinks,
+    kTrace,
+    kProfile,
+    kFiber,
+    kCritical,
+    kBandSum,
+    kSpectralTir,
+    kCollapsedFiber,
+    kRandomRadial
+  };
+  a::RandomRadialResult radial;
+  std::vector<LUMICE_AnalyzeRandomRadialBin> radial_bins;
+  std::vector<LUMICE_AnalyzeRandomRadialWavelengthBin> radial_wavelength_bins;
+  std::vector<LUMICE_AnalyzeRandomRadialFeature> radial_features;
+  std::vector<std::vector<double>> radial_loci;
+  LUMICE_AnalyzeRandomRadial radial_view{};
   a::SpectralTirResult spectral_tir;
   std::vector<LUMICE_AnalyzeSpectralTirEvent> spectral_events;
   a::CollapsedFiber collapsed;
@@ -287,6 +305,80 @@ struct LUMICE_AnalyzeResult_ {
   // Views borrow only owned storage. Lazy collapsed profiles publish once under their mutex;
   // no published snapshot is ever changed or relocated.
   void DoSnapshot() {
+    if (kind == Kind::kRandomRadial) {
+      for (const auto& b : radial.bins) {
+        LUMICE_AnalyzeRandomRadialBin v{ b.delta_lo_rad, b.delta_hi_rad,        b.delta_center_rad,
+                                         b.radiance,     b.mean_area,           b.effective_transmission,
+                                         b.sample_count, b.has_witness,         {},
+                                         b.witness_area, b.witness_transmission };
+        Copy(b.witness_u, v.witness_u);
+        radial_bins.push_back(v);
+      }
+      for (const auto& wavelength : radial.wavelength_bins) {
+        for (const auto& b : wavelength) {
+          radial_wavelength_bins.push_back({ b.radiance, b.effective_transmission });
+        }
+      }
+      radial_loci.resize(radial.features.size());
+      for (size_t i = 0; i < radial.features.size(); ++i) {
+        const auto& f = radial.features[i];
+        auto& locus = radial_loci[i];
+        for (const auto& u : f.locus_u) {
+          locus.insert(locus.end(), u.begin(), u.end());
+        }
+        LUMICE_AnalyzeRandomRadialFeature v{};
+        v.kind = static_cast<int>(f.kind);
+        v.delta_rad = f.delta_rad;
+        v.onset_location = static_cast<int>(f.onset_location);
+        v.onset_source = static_cast<int>(f.onset_source);
+        v.onset_profile = static_cast<int>(f.onset_profile);
+        v.gradient_norm = f.gradient_norm;
+        v.has_measure_limit = f.has_measure_limit;
+        v.measure_limit = f.measure_limit;
+        v.multiplicity = f.multiplicity;
+        v.corridor_open = f.corridor_open;
+        v.has_witness = f.has_witness;
+        Copy(f.witness_u, v.witness_u);
+        v.witness_area = f.witness_area;
+        v.witness_transmission = f.witness_transmission;
+        v.locus_u = Data(locus);
+        v.locus_count = Count(f.locus_u.size());
+        v.mass = f.mass;
+        v.has_chromatic_match = f.has_chromatic_match;
+        v.delta_red_rad = f.delta_red_rad;
+        v.delta_blue_rad = f.delta_blue_rad;
+        v.shift_rad = f.shift_rad;
+        v.spread_rad = f.spread_rad;
+        v.contrast = f.contrast;
+        v.lit_fraction = f.lit_fraction;
+        v.color = static_cast<int>(f.color);
+        v.source_kind = static_cast<int>(f.source_kind);
+        v.visible_by_default_snapshot = f.visible_by_default_snapshot;
+        radial_features.push_back(v);
+      }
+      radial_view = { radial.rank_zero,
+                      radial.has_optical_domain,
+                      radial.has_corridor_open,
+                      radial.optical_min_rad,
+                      radial.optical_max_rad,
+                      radial.corridor_min_rad,
+                      radial.corridor_max_rad,
+                      radial.domain_min_rad,
+                      radial.domain_max_rad,
+                      radial.lattice_used,
+                      radial.optical_samples,
+                      radial.kept_samples,
+                      radial.adaptive_refined,
+                      radial.boundary_complete,
+                      radial.chromatic_complete,
+                      radial.stop_requested,
+                      Data(radial_bins),
+                      Count(radial_bins.size()),
+                      Data(radial_wavelength_bins),
+                      Count(radial.wavelength_bins.size()),
+                      Data(radial_features),
+                      Count(radial_features.size()) };
+    }
     if (kind == Kind::kBandSum) {
       band_view.brightness = Data(brightness);
       band_view.pixel_count = Count(brightness.size());
@@ -1208,6 +1300,54 @@ LUMICE_ErrorCode LUMICE_AnalyzeGetProfile(const LUMICE_AnalyzeResult* result, co
   *coverage = Wire(result->profile.coverage);
   return LUMICE_OK;
 }
+LUMICE_ErrorCode LUMICE_AnalyzeRandomRadialDefaults(LUMICE_AnalyzeRandomRadialOptions* out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const a::RandomRadialOptions options;
+  *out = { options.lattice_n, options.adaptive_lattice_n, options.adaptive_min_kept, options.bin_count,
+           options.include_chromatic_edges };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeRandomRadialControlled(const LUMICE_AnalyzePath* path,
+                                                      const LUMICE_AnalyzePath* const* wavelengths,
+                                                      int wavelength_count,
+                                                      const LUMICE_AnalyzeRandomRadialOptions* options,
+                                                      const LUMICE_AnalyzeControl* control,
+                                                      LUMICE_AnalyzeResult** out) {
+  if (!path || !out || (wavelength_count > 0 && !wavelengths)) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || wavelength_count < 0 ||
+      (options && options->include_chromatic_edges != 0 && options->include_chromatic_edges != 1)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto wl = Wavelengths(*path, wavelengths, wavelength_count);
+    a::RandomRadialOptions native;
+    if (options) {
+      native = { options->lattice_n, options->adaptive_lattice_n, options->adaptive_min_kept, options->bin_count,
+                 options->include_chromatic_edges != 0 };
+    }
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kRandomRadial);
+    r->radial = a::RandomRadial(path->value, wl, native, control ? &stop : nullptr);
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetRandomRadial(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeRandomRadial* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kRandomRadial) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->radial_view;
+  return LUMICE_OK;
+}
+
 LUMICE_ErrorCode LUMICE_AnalyzeScanCurveTirControlled(const LUMICE_AnalyzePath* path,
                                                       const LUMICE_AnalyzeResult* curves, int curve_index,
                                                       const LUMICE_AnalyzeManifold* manifold, const double sun[3],

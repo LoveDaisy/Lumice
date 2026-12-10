@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 500        // ABI version, encoded major*100 + minor (v5.00)
+#define LUMICE_API_VERSION 501        // ABI version, encoded major*100 + minor (v5.01)
+// v5.01 adds Random radial profiles and raw feature catalogs; existing layouts unchanged.
 // v4.78 adds operator-equivalent literal path expansion/grouping; no layout changes.
 // v4.77 appends optional density_law to Analyze Family/Caustic/Fiber options (breaking; recompile).
 // v4.76 adds FindRaypathSkyMirrors and AnalyzeMirrorResult (native trace reuse).
@@ -204,6 +205,35 @@ readers) remains available to the GUI discovery list and `Lumice analyze`.
   `AnalyzeGetBandMap` distinguishes pinned, truncated and unavailable raster values and retains
   rank-zero total power and convergence facts. None is a fabricated black map or a statistical
   convergence certificate.
+
+- `LUMICE_AnalyzeRandomRadialDefaults` / `LUMICE_AnalyzeRandomRadialControlled` /
+  `LUMICE_AnalyzeGetRandomRadial` (v5.01) reduce one literal path under **Haar-uniform
+  Random SO(3)** to a radial profile, independent of sun direction and pose density.
+  Defaults are 20,000 initial / 80,000 adaptive sphere samples, 4,000 kept-sample
+  refinement trigger, 256 bins and chromatic-edge assessment enabled. A non-rank-zero
+  query refines at most once for sparse kept samples (including zero hits in a known
+  optical domain). Coverage counters describe the final scan, not both scans added together.
+  Optical bounds come from the boundary walk and focusing onsets; a refused walk leaves
+  them NaN even if sampled optical points exist. `boundary_complete` is a boundary-walk
+  fact, not a certificate that the multistart interior search found every critical point.
+  Corridor bounds are sampled extrema, not a proof about unsampled narrow corridors.
+  The grid spans the corridor bounds when open, otherwise the available optical bounds.
+  Bin radiance is `sum(A*T)/N / (2*pi*(cos(lo)-cos(hi)))`, evaluated in its stable
+  trigonometric form at the poles. Units are the same power/sr per unit incident irradiance
+  as BandSum. `mean_area` is conditional on kept samples; effective transmission is
+  `sum(A*T)/sum(A)`, NaN without area. Witnesses maximize sampled `A*T` in their bin.
+  Comparison paths must have the same crystal shape and literal faces, ordered red to blue;
+  their own `D_P`, area and transmission populate a common, wavelength-major flat grid
+  (`wavelength_bins[w*bin_count+b]`). Comparison power outside the main path's grid is not
+  included. The raw catalog retains point masses, pole singularities, critical rings and
+  **all assessed** chromatic edges, including those whose historical
+  `visible_by_default_snapshot` is false. That snapshot is not a catalog filter or a new
+  display criterion. Critical wavelength matching is available only for unambiguous
+  onset tuples. Open-locus points are sampled directions, not interpolable connected arcs.
+  Rank zero skips terrain searches and integrates only total Haar point-mass power;
+  zero-width bins have NaN radiance, never a fabricated finite Dirac density.
+  A cooperative stop retains counters but publishes no partial profile/catalog.
+  `chromatic_complete` is zero when edge assessment is disabled, inapplicable or incomplete.
 
 Calls on a path must be externally serialized. Create/query calls borrow inputs only during
 that call; every returned result owns an immutable snapshot independent of the input path,

@@ -1085,4 +1085,171 @@ TEST(AnalyzeCapi, SpectralEventsAndCollapsedSnapshots) {
   EXPECT_TRUE(sample.node.sky_speed > 0 && sample.node.sigma1 == sample.node.sky_speed);
   EXPECT_EQ(LUMICE_AnalyzeGetSpectralTir(nullptr, &tir), LUMICE_ERR_NULL_ARG);
 }
+TEST(AnalyzeCapi, RandomRadialFrozenViewsAndValidation) {
+  EXPECT_GE(LUMICE_API_VERSION, 501);
+  auto path = MakePath(), red = MakePath({ 3, 5 }, 1.307), blue = MakePath({ 3, 5 }, 1.317);
+  const LUMICE_AnalyzePath* wavelengths[]{ red.get(), blue.get() };
+  LUMICE_AnalyzeRandomRadialOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeRandomRadialDefaults(&options), LUMICE_OK);
+  EXPECT_EQ(options.lattice_n, 20000);
+  EXPECT_EQ(options.adaptive_lattice_n, 80000);
+  EXPECT_EQ(options.adaptive_min_kept, 4000);
+  EXPECT_EQ(options.bin_count, 256);
+  EXPECT_EQ(options.include_chromatic_edges, 1);
+  options.lattice_n = 2000;
+  options.adaptive_lattice_n = 10000;
+  options.bin_count = 32;
+  options.include_chromatic_edges = 0;
+  LUMICE_AnalyzeResult* r = nullptr;
+  const auto query = [&](const LUMICE_AnalyzeControl* control) {
+    return LUMICE_AnalyzeRandomRadialControlled(path.get(), wavelengths, 2, &options, control, &r);
+  };
+  ASSERT_EQ(query(nullptr), LUMICE_OK);
+  Result result(r);
+  LUMICE_AnalyzeRandomRadial view{};
+  ASSERT_EQ(LUMICE_AnalyzeGetRandomRadial(r, &view), LUMICE_OK);
+  EXPECT_EQ(view.bin_count, 32);
+  EXPECT_EQ(view.wavelength_count, 2);
+  ASSERT_NE(view.wavelength_bins, nullptr);
+  EXPECT_EQ(view.stop_requested, 0);
+  EXPECT_TRUE(view.boundary_complete);
+  EXPECT_GT(view.kept_samples, 0);
+  EXPECT_NEAR(view.optical_min_rad, 2 * std::asin(1.31 / 2) - kPi / 3, 1e-9);
+  EXPECT_EQ(query(nullptr), LUMICE_ERR_INVALID_VALUE);  // live output slot retained
+  EXPECT_EQ(r, result.get());
+  r = nullptr;
+  options.bin_count = 0;
+  EXPECT_EQ(query(nullptr), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(r, nullptr);
+  options.bin_count = 32;
+  options.include_chromatic_edges = 2;
+  EXPECT_EQ(query(nullptr), LUMICE_ERR_INVALID_VALUE);
+  options.include_chromatic_edges = 0;
+  options.adaptive_lattice_n = 1;
+  EXPECT_EQ(query(nullptr), LUMICE_ERR_INVALID_VALUE);
+  options.adaptive_lattice_n = 10000;
+  auto wrong = MakePath({ 1, 3 });
+  wavelengths[0] = wrong.get();
+  EXPECT_EQ(query(nullptr), LUMICE_ERR_INVALID_VALUE);
+  auto wrong_shape = MakePath({ 3, 5 }, 1.307, 0.2);
+  wavelengths[0] = wrong_shape.get();
+  EXPECT_EQ(query(nullptr), LUMICE_ERR_INVALID_VALUE);
+  wavelengths[0] = nullptr;
+  EXPECT_EQ(query(nullptr), LUMICE_ERR_INVALID_VALUE);
+  wavelengths[0] = red.get();
+  EXPECT_EQ(LUMICE_AnalyzeRandomRadialDefaults(nullptr), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeRandomRadialControlled(nullptr, nullptr, 0, nullptr, nullptr, &r), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeRandomRadialControlled(path.get(), nullptr, 2, nullptr, nullptr, &r), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeRandomRadialControlled(path.get(), nullptr, -1, nullptr, nullptr, &r),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeGetRandomRadial(nullptr, &view), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(view.bins, nullptr);
+  EXPECT_EQ(view.bin_count, 0);
+  LUMICE_AnalyzeResult* boundary = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathBoundary(path.get(), &boundary), LUMICE_OK);
+  Result other(boundary);
+  EXPECT_EQ(LUMICE_AnalyzeGetRandomRadial(boundary, &view), LUMICE_ERR_INVALID_VALUE);
+  LUMICE_AnalyzeControl* control = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeControlCreate(&control), LUMICE_OK);
+  LUMICE_AnalyzeControlCancel(control);
+  ASSERT_EQ(query(control), LUMICE_OK);
+  Result stopped(r);
+  ASSERT_EQ(LUMICE_AnalyzeGetRandomRadial(r, &view), LUMICE_OK);
+  EXPECT_EQ(view.stop_requested, 1);
+  EXPECT_EQ(view.lattice_used, 0);
+  EXPECT_EQ(view.bins, nullptr);
+  EXPECT_EQ(view.features, nullptr);
+  LUMICE_AnalyzeControlDestroy(&control);
+  ASSERT_EQ(LUMICE_AnalyzeGetRandomRadial(result.get(), &view), LUMICE_OK);
+  const auto* bins = view.bins;
+  const auto* wbins = view.wavelength_bins;
+  const double saved = bins[0].radiance;
+  path.reset();
+  red.reset();
+  blue.reset();
+  LUMICE_AnalyzeRandomRadial again{};
+  ASSERT_EQ(LUMICE_AnalyzeGetRandomRadial(result.get(), &again), LUMICE_OK);
+  EXPECT_EQ(again.bins, bins);
+  EXPECT_EQ(again.wavelength_bins, wbins);
+  EXPECT_DOUBLE_EQ(again.bins[0].radiance, saved);
+  EXPECT_TRUE(std::isfinite(again.wavelength_bins[again.bin_count].radiance));
+}
+
+TEST(AnalyzeCapi, RandomRadialPhysicalCatalogAndNestedLocusOwnership) {
+  const auto run = [](Path& path, const LUMICE_AnalyzePath* const* wavelengths = nullptr, int count = 0) {
+    LUMICE_AnalyzeRandomRadialOptions options{ 2000, 12000, 500, 32, 1 };
+    LUMICE_AnalyzeResult* r = nullptr;
+    EXPECT_EQ(LUMICE_AnalyzeRandomRadialControlled(path.get(), wavelengths, count, &options, nullptr, &r), LUMICE_OK);
+    return Result(r);
+  };
+  for (const auto faces :
+       { std::initializer_list<int>{ 3, 1, 5, 7 }, { 3, 5, 1, 7 }, { 1, 3, 4, 2 }, { 1, 3 }, { 1, 2 }, { 3, 6 } }) {
+    [&] {
+      auto path = MakePath(faces);
+      SCOPED_TRACE(::testing::Message() << "entry=" << *faces.begin() << " exit=" << *(faces.end() - 1));
+      auto result = run(path);
+      LUMICE_AnalyzeRandomRadial view{};
+      ASSERT_EQ(LUMICE_AnalyzeGetRandomRadial(result.get(), &view), LUMICE_OK);
+      ASSERT_GT(view.feature_count, 0);
+      const int kind = faces.size() == 2 && *faces.begin() != 1       ? 0 :
+                       faces.size() == 2 && *(faces.begin() + 1) == 2 ? 0 :
+                       faces.size() == 4 && *faces.begin() == 3       ? 1 :
+                                                                        2;
+      const LUMICE_AnalyzeRandomRadialFeature* feature = nullptr;
+      for (int i = 0; i < view.feature_count; ++i) {
+        const bool expected_ring =
+            kind != 2 || (faces.size() == 4 ? view.features[i].onset_source == 5 : view.features[i].onset_source == 0);
+        if (view.features[i].kind == kind && expected_ring) {
+          feature = &view.features[i];
+          break;
+        }
+      }
+      ASSERT_NE(feature, nullptr);
+      if (kind == 2 && faces.size() == 4) {
+        EXPECT_EQ(feature->onset_source, 5);
+        EXPECT_EQ(feature->onset_profile, 2);
+        EXPECT_NEAR(feature->delta_rad, 2 * kPi / 3, 1e-12);
+        EXPECT_FALSE(feature->corridor_open);
+        EXPECT_FALSE(feature->has_witness);
+        EXPECT_EQ(feature->locus_count, 0);
+        EXPECT_NEAR(view.optical_max_rad, 2 * kPi / 3, 1e-12);
+        EXPECT_LT(view.corridor_max_rad, view.optical_max_rad);
+      } else {
+        EXPECT_TRUE(feature->corridor_open);
+        EXPECT_TRUE(feature->has_witness);
+      }
+      if (kind == 1) {
+        EXPECT_NEAR(feature->delta_rad, kPi, 1e-12);
+        ASSERT_GT(feature->locus_count, 0);
+        const auto* locus = feature->locus_u;
+        const double coordinate = locus[0];
+        path.reset();
+        EXPECT_DOUBLE_EQ(feature->locus_u[0], coordinate);
+        EXPECT_EQ(feature->locus_u, locus);
+      } else if (kind == 0) {
+        EXPECT_TRUE(view.rank_zero);
+        EXPECT_DOUBLE_EQ(view.optical_max_rad, 0);
+        EXPECT_GT(feature->mass, 0);
+      }
+    }();
+  }
+  auto path = MakePath({ 3, 1, 6 });
+  auto red = MakePath({ 3, 1, 6 }, 1.307), blue = MakePath({ 3, 1, 6 }, 1.317);
+  const LUMICE_AnalyzePath* wavelengths[]{ red.get(), blue.get() };
+  auto result = run(path, wavelengths, 2);
+  LUMICE_AnalyzeRandomRadial view{};
+  ASSERT_EQ(LUMICE_AnalyzeGetRandomRadial(result.get(), &view), LUMICE_OK);
+  bool found = false;
+  for (int i = 0; i < view.feature_count; ++i) {
+    const auto& f = view.features[i];
+    if (f.kind == 3 && f.source_kind == 0) {
+      found = true;
+      EXPECT_EQ(f.color, 0);
+      EXPECT_NEAR(f.delta_blue_rad, 2 * std::asin(std::sqrt(1.317 * 1.317 - 1)), 0.002);
+      EXPECT_GT(f.shift_rad, 0);
+      EXPECT_GT(f.lit_fraction, 0);
+    }
+  }
+  EXPECT_TRUE(found);
+}
 }  // namespace

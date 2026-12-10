@@ -216,6 +216,7 @@ class DeviationField {
   // The construction inputs, for the walk layers (the boundary walk's identity detection reads
   // the face numbers, its incidence normals the table's slots — one field, one sequence).
   const FaceNormalTable& table() const { return *table_; }
+  const FacePolygonTable& polygons() const { return *polygons_; }
   const int* slots() const { return slots_; }
   // The entry face's body normal n_a: the axis of the orthographic chart the topology audit
   // projects U_P onto (U_P lies in its open hemisphere, the entry incidence gate).
@@ -263,6 +264,7 @@ class DeviationField {
 
  private:
   const FaceNormalTable* table_;
+  const FacePolygonTable* polygons_;
   int slots_[kMaxFaceCount];
   int slot_count_;
   double refractive_index_;

@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 500        // ABI 版本，编码为 major*100 + minor（v5.00）
+#define LUMICE_API_VERSION 501        // ABI 版本，编码为 major*100 + minor（v5.01）
+// v5.01 追加 Random 径向剖面与原始特征目录；现有结构体布局不变。
 // v4.78 追加算子等价字面光路展开与分组；没有结构体布局变化。
 // v4.77 为 Analyze Family/Caustic/Fiber options 追加可选 density_law（布局破坏性变更，须重新编译）。
 // v4.76 增加 FindRaypathSkyMirrors 与 AnalyzeMirrorResult（原生 trace 复用）。
@@ -165,6 +166,26 @@ latitude，而非 zenith。包括 Controlled 变体在内，查询只在调用�
 - `LUMICE_AnalyzeManifoldFamily` 提供参考姿态流形；`LUMICE_AnalyzeDensityCreate` 另行持有真实轴分布。改变参考骨架不会改变真实密度，密度相对于归一化 Haar 概率（固定支撑上只计自由坐标）。
 - `LUMICE_AnalyzeTraceFamily1D` / `TraceCausticLocus`、`LinkFiber`、`Profile`、`ExpandNode`、`ComputeChromaticShift` 与 `SkyBlur` 等使用原生结果身份和节点，不把旧 survey/report 文档转成新模型。
 - `LUMICE_AnalyzeBandSum` 计算调用者提供的球面像元上的单条字面光路亮度，单位为单位入射辐照度下的 power/sr，不是物理类汇总或显示曝光。`AnalyzeGetBandMap` 区分 pinned、truncated、不可用像元与 rank-zero 总光量及其收敛信息，不能把它们画成黑图或宣称统计收敛。
+
+- `LUMICE_AnalyzeRandomRadialDefaults` / `LUMICE_AnalyzeRandomRadialControlled` /
+  `LUMICE_AnalyzeGetRandomRadial`（v5.01）将单条字面光路在 **Haar 均匀 Random SO(3)**
+  下约化为径向剖面，不依赖太阳方向或姿态密度。缺省为初扫 20,000 / 自适应 80,000 个球面样本、
+  4,000 个开放样本的加密触发量、256 格、开启色边评估。非 rank-zero 查询在开放样本稀疏时
+  最多加密一次（包括已知光学域非空但零命中）；覆盖计数只描述最后一遍，而非两遍相加。
+  光学界来自边界追踪与聚焦 onset；边界拒答时保留 NaN，即使格点找到光学有效点也不伪造精确界。
+  `boundary_complete` 只陈述边界追踪事实，不证明多起点 Newton 找齐全部内部临界点。
+  走廊界是采样极值，不证明任意窄的未采样走廊不存在。网格采用开放走廊界，否则采用可用光学界。
+  每格亮度为 `sum(A*T)/N / (2*pi*(cos(lo)-cos(hi)))`，极点处使用数值稳定的等价三角形式。
+  单位与 BandSum 相同，为单位入射辐照度下的 power/sr；`mean_area` 是开放样本的条件平均，
+  有效透射率为 `sum(A*T)/sum(A)`，无面积时为 NaN；见证点最大化该格采样 `A*T`。
+  比较路径必须形状与字面面序列一致，按红到蓝排列；各自的 `D_P`、面积与透射率落入同一网格，
+  按 `wavelength_bins[w*bin_count+b]` 展平；落在主波长网格外的比较波长功率不计入网格。
+  原始目录保留点质量、极点奇异、临界环和**所有已评估**色边，包含历史
+  `visible_by_default_snapshot` 为假的项；该快照不充当目录过滤器或新展示判据。
+  临界波长匹配仅在 onset 元组无歧义时可用。开放轨迹点是采样方向，不是可插值的连通弧。
+  rank-zero 跳过地形搜索，仅求积总 Haar 点质量；零宽格亮度为 NaN，不伪造有限 Dirac 密度。
+  协作取消保留计数，但不发布部分剖面/目录；未启用、不适用或未完成色边评估时
+  `chromatic_complete` 为零。
 
 路径上的调用须外部串行化。创建/查询只在调用期间借用输入；每个返回结果拥有独立的不可变快照，释放输入路径、密度或上游结果不会使它失效。
 getter 可重叠读取；借用数组和字符串只活到所属结果的 `LUMICE_AnalyzeResultDestroy`，销毁前须结束全部读取。
