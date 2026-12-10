@@ -139,6 +139,49 @@ inline const char* ContinueBlockerTooltip(ContinueBlocker blocker) {
   return nullptr;
 }
 
+// Analyze measures the scene behind a clean MC picture. ROI and read-symmetry
+// edits are session-only, so a completed/stopped/loaded picture remains eligible.
+// The toolbar uses Stop while busy; direct callers must still reject a new run.
+enum class AnalyzeBlocker { kNone, kNoServer, kBusy, kNoRender, kSceneChanged, kNoConeCenter };
+
+inline AnalyzeBlocker WhyCannotRunAnalyze(bool has_server, GuiState::SimState state, bool analysis_in_progress,
+                                          bool point_mode, bool cone_center_valid) {
+  if (!has_server) {
+    return AnalyzeBlocker::kNoServer;
+  }
+  if (IsBackendBusy(state, analysis_in_progress)) {
+    return AnalyzeBlocker::kBusy;
+  }
+  if (state == GuiState::SimState::kIdle) {
+    return AnalyzeBlocker::kNoRender;
+  }
+  if (state != GuiState::SimState::kDone) {
+    return AnalyzeBlocker::kSceneChanged;
+  }
+  if (point_mode && !cone_center_valid) {
+    return AnalyzeBlocker::kNoConeCenter;
+  }
+  return AnalyzeBlocker::kNone;
+}
+
+inline const char* AnalyzeBlockerTooltip(AnalyzeBlocker blocker) {
+  switch (blocker) {
+    case AnalyzeBlocker::kNone:
+      return nullptr;
+    case AnalyzeBlocker::kNoServer:
+      return "No simulation backend.";
+    case AnalyzeBlocker::kBusy:
+      return "A run is in progress. Stop it or wait for completion first.";
+    case AnalyzeBlocker::kNoRender:
+      return "Render the scene with Run first.";
+    case AnalyzeBlocker::kSceneChanged:
+      return "Scene changed since the last Run. Click Run in the top bar first (or Revert).";
+    case AnalyzeBlocker::kNoConeCenter:
+      return "Pick a sky point on the MC image first.";
+  }
+  return nullptr;
+}
+
 }  // namespace lumice::gui
 
 #endif  // LUMICE_GUI_SIM_STATE_RULES_HPP

@@ -260,7 +260,9 @@ bool CaptureNeedsRefresh(const GuiState& state, const presenter::AnalysisListPay
 
 const char* ExcludeReason(const GuiState& state, const presenter::AnalysisDocumentValue& document) {
   if (!SceneMatches(state)) {
-    return "The scene changed. Run Analyze again before writing an exclusion.";
+    return IsModified(state.sim_state) ?
+               "The scene changed. Click Run in the top bar first, then Run Analyze before writing an exclusion." :
+               "The scene changed. Run Analyze again before writing an exclusion.";
   }
   return presenter::AnalysisExcludeReason(state.analysis.list.ExcludeEligibility(document));
 }
@@ -335,11 +337,13 @@ void DrawAnalyzeToolbar(GuiState& state, float width) {
       "discovery_options", full ? "Options###discovery_options" : ICON_FA_SLIDERS "###discovery_options",
       [&] { DrawDiscoveryOptions(state); }, true, nullptr, "ROI radius and Analyze ray budget");
   ImGui::SameLine();
+  const auto& parameters = list.Parameters();
+  const auto blocker =
+      WhyCannotRunAnalyze(g_server != nullptr, state.sim_state, state.analysis_run_in_progress,
+                          parameters.region == presenter::AnalysisRegion::kPoint, parameters.cone_center_valid);
   const components::Command run{ busy ? "stop" : "run", busy ? "Stop" : "Run Analyze",
-                                 busy ? ICON_FA_STOP : ICON_FA_PLAY,
-                                 busy || (g_server && (!point || list.Parameters().cone_center_valid)),
-                                 !g_server ? "Render the scene with Run first." :
-                                             "Pick a sky point on the MC image first." };
+                                 busy ? ICON_FA_STOP : ICON_FA_PLAY, busy || blocker == AnalyzeBlocker::kNone,
+                                 AnalyzeBlockerTooltip(blocker) };
   if (components::DrawCommands(
           "discovery_run", { &run, 1 },
           { full, run_width, busy ? components::CommandLayout::Tone::kStop : components::CommandLayout::Tone::kRun })) {
@@ -418,7 +422,10 @@ void DrawAnalysisList(GuiState& state) {
   auto& list = session.list;
   list.RefreshEntries(g_server);
   if (const auto captured = list.Payload(); captured && CaptureNeedsRefresh(state, *captured)) {
-    components::DrawWorkspaceWarning("Scene or ROI changed. Run Analyze to refresh this captured table.");
+    components::DrawWorkspaceWarning(
+        IsModified(state.sim_state) ?
+            "Scene or ROI changed. Click Run in the top bar first, then Run Analyze to refresh this captured table." :
+            "Scene or ROI changed. Run Analyze to refresh this captured table.");
   }
   ImGui::TextUnformatted("AnalysisList");
   InfoIcon("analysis_measure", "%s",
@@ -501,19 +508,14 @@ void DrawAnalysisList(GuiState& state) {
   }
   const std::string query = session.search.data();
   const bool filtering = !query.empty();
-  const auto matches = [&](const char* label) {
-    return std::search(label, label + std::strlen(label), query.begin(), query.end(), [](char a, char b) {
-             const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
-             return fold(a) == fold(b);
-           }) != label + std::strlen(label);
-  };
+  const auto matches = [&](const LUMICE_RaypathHistogramEntry& entry) { return list.MatchesSearch(entry, query); };
   size_t total = 0, matched = 0;
   for (int i : list.Display().display_order) {
     if (!(list.Display().display_energy[i] > 0)) {
       continue;
     }
     ++total;
-    if (!filtering || matches(payload->entries[i].display)) {
+    if (!filtering || matches(payload->entries[i])) {
       if (search.find_next && matched == 0) {
         list.Select(std::string(payload->entries[i].display));
         session.scroll_to = payload->entries[i].display;
@@ -557,15 +559,16 @@ void DrawAnalysisList(GuiState& state) {
         for (size_t r = 0; r < display.display_order.size(); ++r) {
           const int i = display.display_order[r];
           const auto& entry = payload->entries[i];
-          if (!(display.display_energy[i] > 0) || (filtering && !matches(entry.display))) {
+          if (!(display.display_energy[i] > 0) || (filtering && !matches(entry))) {
             continue;
           }
+          const auto label = list.RowLabel(entry);
           const bool scroll = session.scroll_to && *session.scroll_to == entry.display;
           rows.Row(
               entry.display,
               [&](components::RowCells& row) {
                 bool activated = false;
-                if (row.Select("path", entry.display, list.Selection() && *list.Selection() == entry.display,
+                if (row.Select("path", label.c_str(), list.Selection() && *list.Selection() == entry.display,
                                &activated, "Click to preview on sky; double-click to open Path Inspector.")) {
                   list.Select(std::string(entry.display));
                   if (activated) {
@@ -878,6 +881,11 @@ void CaptureAnalysisScene(GuiState& state, const LUMICE_RaypathAnalysisRequest& 
   for (const auto& [pool, core] : ComputeCrystalPoolToCoreIdMap(state)) {
     state.analysis.frozen_core_to_pool.emplace(core, pool);
   }
+  std::vector<bool> layer_multi_crystal;
+  for (const auto& layer : state.layers) {
+    layer_multi_crystal.push_back(layer.entries.size() > 1);
+  }
+  list.SetSceneDisplay(state.analysis.frozen_core_to_pool, std::move(layer_multi_crystal));
   std::copy(request.cone_center, request.cone_center + 3, state.analysis.analyzed_cone_center.begin());
   state.analysis_result.analyzed_scene = GuiState::AnalysisSceneIdentity::From(state);
   state.analysis.message.clear();
@@ -1038,7 +1046,10 @@ bool ExcludeAnalysisSelection(GuiState& state) {
   if (changed) {
     state.MarkStructHardDirty();
   }
-  state.analysis.message = "Excluded in the scene filter. Run Analyze again to measure the change.";
+  state.analysis.message =
+      IsModified(state.sim_state) || changed ?
+          "Excluded in the scene filter. Click Run in the top bar first, then Run Analyze to measure the change." :
+          "Excluded in the scene filter. Run Analyze again to measure the change.";
   return true;
 }
 

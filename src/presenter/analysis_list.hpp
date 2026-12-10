@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -98,6 +99,12 @@ class AnalysisList {
   // no selected row. A newer read moves the generation cursor ahead of the poller.
   bool ApplyRead(const std::shared_ptr<const AnalysisListPayload>& payload);
 
+  // Frozen at capture, never derived from the live document while displaying old rows.
+  void SetSceneDisplay(std::map<int, int> core_to_pool, std::vector<bool> layer_multi_crystal);
+  std::string RowLabel(const LUMICE_RaypathHistogramEntry& entry) const;
+  bool MatchesSearch(const LUMICE_RaypathHistogramEntry& entry, std::string_view query) const;
+
+  // Raw engine text is the key, independent of the GUI-facing crystal labels.
   void Select(std::optional<std::string> display) { selected_ = std::move(display); }
   const std::optional<std::string>& Selection() const { return selected_; }
   const LUMICE_RaypathHistogramEntry* SelectedEntry() const;
@@ -106,9 +113,7 @@ class AnalysisList {
 
   AnalysisExcludeEligibility ExcludeEligibility(const AnalysisDocumentValue& document) const;
   // An idempotent successful click returns true even when it changes no values.
-  // row_label is the adapter's optional display label for the new filter's free
-  // text name; matching and CSV always use the raw engine text, never that label.
-  bool Exclude(AnalysisDocumentValue& document, std::string_view row_label = {}) const;
+  bool Exclude(AnalysisDocumentValue& document) const;
 
  private:
   void RecomputeDisplay();
@@ -117,6 +122,8 @@ class AnalysisList {
   std::shared_ptr<const AnalysisListPayload> payload_;
   RaypathDisplayOrder display_;
   std::optional<std::string> selected_;
+  std::map<int, int> core_to_pool_;
+  std::vector<bool> layer_multi_crystal_;
   bool fetched_once_ = false;
   unsigned long long fetched_generation_ = 0;
   std::uint8_t fetched_symmetry_ = 0;

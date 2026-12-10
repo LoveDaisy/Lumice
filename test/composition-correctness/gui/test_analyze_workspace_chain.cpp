@@ -153,6 +153,9 @@ TEST_F(AnalyzeWorkspaceChain, InspectorInputResolvesFrozenCoreIdAndNominalShapeN
   state.crystals = { gui::CrystalConfig{} };
   state.layers = { gui::Layer{ 0, { gui::EntryCard{ 0 } } } };
   state.sun.altitude = -45;
+  ASSERT_NE(state.analysis.list.SelectedEntry(), nullptr);
+  EXPECT_EQ(state.analysis.list.RowLabel(*state.analysis.list.SelectedEntry()), "#2(3-5)");
+  EXPECT_NE(state.analysis.list.Csv("frozen").find("#2(3-5),"), std::string::npos);
   std::string reason = "old refusal";
   const auto input = gui::AnalysisInspectorInput(state, reason);
   ASSERT_TRUE(input) << reason;
@@ -552,7 +555,7 @@ TEST_F(AnalyzeWorkspaceChain, ExcludeTouchesAllReferencesToMappedCrystalAndProdu
   EXPECT_EQ(state.sun.altitude, sun);
   EXPECT_TRUE(state.dirty);
   EXPECT_EQ(state.display_epoch_floor, 9u);
-  EXPECT_NE(state.analysis.message.find("Run Analyze again"), std::string::npos);
+  EXPECT_NE(state.analysis.message.find("Click Run in the top bar first, then Run Analyze"), std::string::npos);
   // A text-only row with an empty parse cache looks correct in the editor but
   // disappears when the same document crosses the real scene builder.
   const auto json = ExportedJson(state);
@@ -688,10 +691,10 @@ TEST_F(AnalyzeWorkspaceChain, CsvAccountsForTheBoundedOtherBucketAndBothKindsOfU
   EXPECT_NE(csv.find("# total_energy: 100\n"), std::string::npos);
   EXPECT_NE(csv.find("# record_full_hits: 4\n"), std::string::npos);
   EXPECT_NE(csv.find("Raypath,Energy,Cumulative %,+/-\n"), std::string::npos);
-  EXPECT_NE(csv.find("C0:3-5,60.0000,60.0000,10.00 (-8.33)\n"), std::string::npos);
-  EXPECT_NE(csv.find("C1:1-2,30.0000,90.0000,20.00\n"), std::string::npos);
+  EXPECT_NE(csv.find("#2(3-5),60.0000,60.0000,10.00 (-8.33)\n"), std::string::npos);
+  EXPECT_NE(csv.find("#1(1-2),30.0000,90.0000,20.00\n"), std::string::npos);
   EXPECT_NE(csv.find("other (not recorded),10.0000,100.0000,-\n"), std::string::npos);
-  EXPECT_LT(csv.find("C0:3-5,"), csv.find("C1:1-2,"));
+  EXPECT_LT(csv.find("#2(3-5),"), csv.find("#1(1-2),"));
   EXPECT_FALSE(state.analysis.list.SelectedChain());
   EXPECT_FALSE(state.analysis.inspector_open);
 }
@@ -725,7 +728,7 @@ TEST_F(AnalyzeWorkspaceChain, ConeProjectionCsvUsesCapturedCenterAndRecordedRing
   EXPECT_DOUBLE_EQ(CsvMetadataNumber(narrow, "cone_centre_altitude_deg"), 0);
   EXPECT_DOUBLE_EQ(CsvMetadataNumber(narrow, "cone_centre_azimuth_deg"), 0);
   EXPECT_NE(narrow.find("# cone_rings_summed: 1 / 30"), std::string::npos);
-  EXPECT_NE(narrow.find("C0:3-5,66.6667,66.6667,"), std::string::npos);
+  EXPECT_NE(narrow.find("#2(3-5),66.6667,66.6667,"), std::string::npos);
   list.SetConeCenter({ 0, -1, 0 }, true);
   list.SetDisplayRadius(15);
   const auto wide = list.Csv("cone");

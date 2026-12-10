@@ -232,6 +232,9 @@ TEST(RunWarningChain, RunAndAnalyzeRefuseAnOverflowingDocumentTheSameWay) {
   internal_test::ConsumeGuiWarningPending();
   ClearGuiWarning();
 
+  // This emitter test bypasses the toolbar with an otherwise eligible completed picture.
+  g_state.sim_state = GuiState::SimState::kDone;
+  g_state.analysis.list.SetConeCenter({ 1, 0, 0 }, true);
   g_state.analysis.started = false;  // the assertion below is on THIS call's doing
   EXPECT_FALSE(DoAnalyze()) << "a document the emitter refuses is not analysed";
   EXPECT_EQ(PeekGuiWarning(), run_warning) << "Analyze's refusal is Run's, word for word";
