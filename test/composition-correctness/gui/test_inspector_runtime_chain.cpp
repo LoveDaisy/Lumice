@@ -12,7 +12,7 @@ namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
 
-TEST(InspectorRuntimeChain, SpectralEnrichmentFollowsCurrentIntentAcrossTraceAndQ2Adoption) {
+TEST(InspectorRuntimeChain, SpectralEnrichmentFollowsCurrentIntentAcrossTraceAndUnifiedFiberAdoption) {
   auto input = fixture::InspectorPrism(true);
   input.faces = { 3, 1, 6 };
   input.law.latitude = { 0, 0, 0.1f };
@@ -49,7 +49,11 @@ TEST(InspectorRuntimeChain, SpectralEnrichmentFollowsCurrentIntentAcrossTraceAnd
   ASSERT_TRUE(fixture::DrainInspector(late));
   const auto cursor = *late.Model().Selection().arc;
   const auto& curve = late.Model().Curves().curves[cursor.curve];
-  EXPECT_TRUE(curve.collapsed_fiber);
+  EXPECT_TRUE(curve.collapsed_fiber);  // This trace's default node has no open SO(3) seed.
+  EXPECT_TRUE(late.Snapshot().fiber_sky);
+  EXPECT_TRUE(std::none_of(late.Model().Curves().curves.begin(), late.Model().Curves().curves.end(), [](const auto& c) {
+    return c.kind == LUMICE_ANALYZE_SKY_FIBER && vm::InspectorCurveSelectable(c);
+  }));
   EXPECT_NEAR(curve.nodes[cursor.node].arclength, coordinate, 1e-10);
   ASSERT_TRUE(late.Snapshot().selected.profile);
   EXPECT_EQ(late.Snapshot().selected.profile->wavelengths.size(), 2u);
@@ -61,6 +65,66 @@ TEST(InspectorRuntimeChain, SpectralEnrichmentFollowsCurrentIntentAcrossTraceAnd
   EXPECT_EQ(late.Snapshot().sphere, sphere);  // Warm toggles do not repeat a search.
   EXPECT_STREQ(gui::views::SpectralName(1, 3), "Comparison");
   EXPECT_EQ(gui::views::SpectralGlyph(1, 3), gui::components::EventKind::kDiamond);
+}
+
+TEST(InspectorRuntimeChain, CollapsedFiberAdoptsFamilyFirstAndRetainsOffFamilyNativeProfiles) {
+  auto input = fixture::InspectorPrism(true);
+  input.faces = { 3, 5, 7, 4 };
+  input.law.latitude = { 0, 0, 0 };
+  input.ensemble.zenith = { 0, 90, 0 };
+  gui::AnalyzeRuntime runtime;
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  // Interior node 50 has both horizontal and tilted open native components;
+  // the default peak (node 167) has only the horizontal component.
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, runtime.Model().Selection().arc->curve, 50));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto origin = *runtime.Model().Selection().arc;
+  ASSERT_EQ(runtime.Model().Curves().curves[origin.curve].kind, LUMICE_ANALYZE_COLLAPSED_2D);
+  const auto sky = runtime.Model().Selection().sky;
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  ASSERT_TRUE(runtime.Snapshot().collapsed_origin);
+  EXPECT_EQ(runtime.Snapshot().collapsed_origin->curve, origin.curve);
+  EXPECT_EQ(runtime.Snapshot().collapsed_origin->node, origin.node);
+  EXPECT_EQ(runtime.Snapshot().fiber_sky, sky);
+  const auto curves = runtime.Model().Curves().curves;
+  int family = -1, off = -1;
+  for (const int i : vm::InspectorCurveOrder(curves)) {
+    if (!vm::InspectorCurveSelectable(curves[i]) || curves[i].kind != LUMICE_ANALYZE_SKY_FIBER) {
+      continue;
+    }
+    if (curves[i].fiber_membership == vm::FiberDomainMembership::kInFamily && family < 0) {
+      family = i;
+    }
+    if (curves[i].fiber_membership == vm::FiberDomainMembership::kOffFamily && off < 0) {
+      off = i;
+    }
+  }
+  ASSERT_GE(family, 0);
+  ASSERT_GE(off, 0);
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, family);
+  for (int i : { family, off }) {
+    runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, i, 0));
+    if (!fixture::DrainInspector(runtime)) {
+      ADD_FAILURE() << runtime.Status();
+      return;
+    }
+    const auto& profile = runtime.Snapshot().profiles.at(i);
+    EXPECT_EQ(profile.error, LUMICE_OK);
+    EXPECT_EQ(profile.nodes.size(), curves[i].nodes.size());
+    EXPECT_TRUE(std::any_of(profile.nodes.begin(), profile.nodes.end(), [](const auto& node) {
+      return node.profile && node.profile->geometry.status == 1 && node.profile->geometry.inverse_normal_jacobian > 0 &&
+             node.profile->wavelengths.size() == 2;
+    }));
+  }
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 0));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, origin.curve);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, origin.node);
+  EXPECT_EQ(runtime.Model().Selection().sky, sky);
 }
 
 TEST(InspectorRuntimeChain, RefusedQ2SpectrumRetainsTheBaselineFiberOrigin) {

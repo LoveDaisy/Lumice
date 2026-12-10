@@ -301,25 +301,97 @@ bool InspectorPointImage(const Curve& curve) {
                      [](const auto& s) { return s.kind == kPointImageSegment; });
 }
 
+bool PoseLiesInManifold(const double pose[9], const LUMICE_AnalyzeManifold& manifold, double tol) {
+  constexpr double pi = 3.14159265358979323846;
+  if (!std::all_of(pose, pose + 9, [](double value) { return std::isfinite(value); })) {
+    return false;
+  }
+  const auto& az = manifold.axes[0];
+  const auto& zen = manifold.axes[1];
+  const auto& roll = manifold.axes[2];
+  const double sine = std::hypot(pose[6], pose[7]);
+  const double theta = std::atan2(sine, pose[8]);
+  const auto angle_matches = [&](double value, const LUMICE_AnalyzePoseAxis& axis) {
+    if (!axis.free_axis) {
+      return std::abs(std::remainder(value - axis.value, 2 * pi)) <= tol;
+    }
+    return axis.periodic || std::abs(std::remainder(value - (axis.min_val + axis.max_val) / 2, 2 * pi)) <=
+                                (axis.max_val - axis.min_val) / 2 + tol;
+  };
+  if ((!zen.free_axis && std::abs(theta - zen.value) > tol) ||
+      (zen.free_axis && !zen.periodic && (theta < zen.min_val - tol || theta > zen.max_val + tol))) {
+    return false;
+  }
+  if (sine <= 1e-9) {
+    // At the poles only az+roll (north) or az-roll (south) is observable.
+    // Test the image of the allowed intervals, not arbitrary atan2(0,0) gauges.
+    if ((az.free_axis && az.periodic) || (roll.free_axis && roll.periodic)) {
+      return true;
+    }
+    const double sign = pose[8] >= 0 ? 1 : -1;
+    const double az_center = az.free_axis ? (az.min_val + az.max_val) / 2 : az.value;
+    const double roll_center = roll.free_axis ? (roll.min_val + roll.max_val) / 2 : roll.value;
+    const double width =
+        (az.free_axis ? az.max_val - az.min_val : 0) + (roll.free_axis ? roll.max_val - roll.min_val : 0);
+    const double observed = std::atan2(pose[3], pose[0]) + (sign > 0 ? pi : 0);
+    return std::abs(std::remainder(observed - az_center - sign * roll_center, 2 * pi)) <= width / 2 + tol;
+  }
+  if (zen.free_axis && zen.periodic && !roll.free_axis && az.free_axis && az.periodic) {
+    // Lowitz's full-circle torus includes both zenith sheets; its pinned-roll
+    // plane remains well-conditioned at either pole without dividing by sin(zen).
+    return std::abs(pose[6] * std::sin(roll.value) + pose[7] * std::cos(roll.value)) <= tol;
+  }
+  // Rz(az-pi) Ry(-zen) Rz(roll): column 2 is +sin(zen)*(cos(az),sin(az)).
+  const double azimuth = std::atan2(pose[5], pose[2]);
+  const double rolling = std::atan2(-pose[7], pose[6]);
+  if (angle_matches(azimuth, az) && angle_matches(rolling, roll)) {
+    return true;
+  }
+  return zen.free_axis && zen.periodic && angle_matches(azimuth + pi, az) && angle_matches(rolling + pi, roll);
+}
+
+FiberDomainMembership ClassifyFiberMembership(const Curve& curve, const LUMICE_AnalyzeManifold& manifold) {
+  if (curve.nodes.empty() || std::all_of(std::begin(manifold.axes), std::end(manifold.axes),
+                                         [](const auto& axis) { return axis.free_axis; })) {
+    return FiberDomainMembership::kUnknown;
+  }
+  return std::all_of(curve.nodes.begin(), curve.nodes.end(),
+                     [&](const auto& node) { return PoseLiesInManifold(node.pose, manifold); }) ?
+             FiberDomainMembership::kInFamily :
+             FiberDomainMembership::kOffFamily;
+}
+
 std::vector<int> InspectorCurveOrder(const std::vector<Curve>& curves) {
   std::vector<int> order;
   for (int i = 0; i < static_cast<int>(curves.size()); ++i) {
     order.push_back(i);
   }
   const auto rank = [&](int i) {
-    if (std::any_of(curves[i].segments.begin(), curves[i].segments.end(),
-                    [](const auto& s) { return s.kind == kArcSegment; })) {
+    if (curves[i].layer == CurveLayer::kFiber || std::any_of(curves[i].segments.begin(), curves[i].segments.end(),
+                                                             [](const auto& s) { return s.kind == kArcSegment; })) {
       return 0;
     }
     return InspectorPointImage(curves[i]) ? 2 : 1;
   };
-  std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return rank(a) < rank(b); });
+  const auto membership_rank = [&](int i) {
+    return curves[i].layer != CurveLayer::kFiber                           ? 1 :
+           curves[i].fiber_membership == FiberDomainMembership::kInFamily  ? 0 :
+           curves[i].fiber_membership == FiberDomainMembership::kOffFamily ? 2 :
+                                                                             1;
+  };
+  std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+    return std::make_pair(rank(a), membership_rank(a)) < std::make_pair(rank(b), membership_rank(b));
+  });
   return order;
 }
 
 std::string InspectorCurveLabel(const Curve& curve, int ordinal) {
   if (curve.kind == LUMICE_ANALYZE_SKY_FIBER) {
-    return "Sky-point fiber #" + std::to_string(curve.fiber_branch ? curve.fiber_branch->component_index : ordinal);
+    const char* prefix = curve.fiber_membership == FiberDomainMembership::kInFamily  ? "Family (Q^2) / " :
+                         curve.fiber_membership == FiberDomainMembership::kOffFamily ? "Off-family SO(3) / " :
+                                                                                       "";
+    return std::string(prefix) + "Sky-point fiber #" +
+           std::to_string(curve.fiber_branch ? curve.fiber_branch->component_index : ordinal);
   }
   if (InspectorPointImage(curve) && !curve.nodes.empty()) {
     const auto& sky = curve.nodes.front().sky;

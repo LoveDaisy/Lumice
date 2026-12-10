@@ -38,8 +38,12 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     const auto& p = *sky;
     const double alt = std::atan2(p[2], std::hypot(p[0], p[1])) * 180 / kInspectorPi;
     const double az = std::atan2(p[1], p[0]) * 180 / kInspectorPi;
-    ImGui::Text("%s @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0%s", family_fiber ? "Family fiber (Q^2)" : "Full SO(3) Fiber",
-                alt, az, !family_fiber && !frame.data.fiber_sky && frame.busy ? " / querying..." : "");
+    const auto membership = index >= 0 ? curves[index].fiber_membership : presenter::FiberDomainMembership::kUnknown;
+    const char* title = family_fiber || membership == presenter::FiberDomainMembership::kInFamily ? "Fiber (Q^2)" :
+                        membership == presenter::FiberDomainMembership::kOffFamily ? "Off-family SO(3) Fiber" :
+                                                                                     "Full SO(3) Fiber";
+    ImGui::Text("%s @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0%s", title, alt, az,
+                !family_fiber && !frame.data.fiber_sky && frame.busy ? " / querying..." : "");
   } else {
     ImGui::TextUnformatted(fiber ? "3D Fiber / select a sky point" : "Arc");
   }
@@ -61,18 +65,6 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                                             "Inspect orientations at this sky direction." };
     if (comp::DrawCommands("profile_context", { &transition, 1 })) {
       edits.push_back(ModeEdit(InspectorEdit::Kind::kProfile, fiber ? 0 : 1));
-    }
-  }
-  if (fiber && frame.data.collapsed && frame.data.collapsed_origin &&
-      ActiveMemberCurve(frame, frame.data.collapsed->curve)) {
-    ImGui::SameLine();
-    const comp::Command domains[]{
-      { "family", "Family fiber (Q^2)", nullptr, true, nullptr, comp::Command::Role::kChoice, family_fiber },
-      { "full", "Full SO(3) Fiber", nullptr, true, nullptr, comp::Command::Role::kChoice, !family_fiber }
-    };
-    if (auto choice = comp::DrawSelector("fiber_domain", family_fiber ? domains[0].caption : domains[1].caption,
-                                         { domains, 2 }, UiPx(180))) {
-      edits.push_back(ModeEdit(InspectorEdit::Kind::kFiberDomain, *choice));
     }
   }
   std::vector<std::string> labels, keys;

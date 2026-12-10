@@ -70,7 +70,6 @@ struct InspectorEdit {
     kSkeleton,
     kFollow,
     kFiber,
-    kFiberDomain,
     kCollapsedDensity,
     kInfo,
     kSplit,
@@ -138,7 +137,7 @@ class AnalyzeRuntime {
   components::PressCapture crystal_press, profile_press, sphere_press;
 
  private:
-  enum class Work { kTrace, kSelection, kFiber, kFamilyFiber, kDensityProfile, kTerrain, kBandSum, kSphere };
+  enum class Work { kTrace, kSelection, kFiber, kDensityProfile, kTerrain, kBandSum, kSphere };
   struct Completion;
   struct CacheEntry {
     presenter::InspectorInput input;
