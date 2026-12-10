@@ -194,6 +194,51 @@ bool AnalysisList::RefreshEntries(LUMICE_Server* server) {
   return ApplyRead(next);
 }
 
+void AnalysisList::SetSceneDisplay(std::map<int, int> core_to_pool, std::vector<bool> layer_multi_crystal) {
+  core_to_pool_ = std::move(core_to_pool);
+  layer_multi_crystal_ = std::move(layer_multi_crystal);
+}
+
+std::string AnalysisList::RowLabel(const LUMICE_RaypathHistogramEntry& entry) const {
+  if (entry.chain_len <= 0 || entry.chain_len > LUMICE_MAX_RAYPATH_CHAIN_LAYERS ||
+      static_cast<size_t>(entry.chain_len) > layer_multi_crystal_.size()) {
+    return entry.display;
+  }
+  std::string label;
+  for (int i = 0; i < entry.chain_len; ++i) {
+    const auto& segment = entry.chain[i];
+    const auto pool = core_to_pool_.find(segment.crystal_id);
+    if (pool == core_to_pool_.end() || pool->second < 0 || segment.segment_len <= 0 ||
+        segment.segment_len > LUMICE_MAX_RAYPATH_SEGMENT_LEN) {
+      return entry.display;
+    }
+    if (i > 0) {
+      label += " -> ";
+    }
+    const bool multi_crystal = layer_multi_crystal_[static_cast<size_t>(i)];
+    if (multi_crystal) {
+      label += '#' + std::to_string(pool->second);
+    }
+    const bool parentheses = multi_crystal || entry.chain_len > 1;
+    if (parentheses) {
+      label += '(';
+    }
+    label += FacesText(segment.segment, segment.segment_len);
+    if (parentheses) {
+      label += ')';
+    }
+  }
+  return label;
+}
+
+bool AnalysisList::MatchesSearch(const LUMICE_RaypathHistogramEntry& entry, std::string_view query) const {
+  const auto label = RowLabel(entry);
+  return query.empty() || std::search(label.begin(), label.end(), query.begin(), query.end(), [](char a, char b) {
+                            const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+                            return fold(a) == fold(b);
+                          }) != label.end();
+}
+
 const LUMICE_RaypathHistogramEntry* AnalysisList::SelectedEntry() const {
   if (payload_ && selected_) {
     for (const auto& entry : payload_->entries) {
@@ -232,7 +277,12 @@ std::string AnalysisList::Csv(std::string_view exported_at) const {
   in.other_energy = payload_->info.other_energy;
   in.other_count = payload_->info.other_count;
   in.truncated_chain_count = payload_->info.truncated_chain_count;
-  return BuildRaypathAnalysisCsv(payload_->entries, display_, in, exported_at);
+  std::vector<std::string> labels;
+  labels.reserve(payload_->entries.size());
+  for (const auto& entry : payload_->entries) {
+    labels.push_back(RowLabel(entry));
+  }
+  return BuildRaypathAnalysisCsv(payload_->entries, display_, in, exported_at, labels);
 }
 
 const char* AnalysisExcludeReason(AnalysisExcludeEligibility eligibility) {
@@ -267,7 +317,7 @@ AnalysisExcludeEligibility AnalysisList::ExcludeEligibility(const AnalysisDocume
   return Census(document, *pool).any_in ? AnalysisExcludeEligibility::kEntryHasInFilter :
                                           AnalysisExcludeEligibility::kOk;
 }
-bool AnalysisList::Exclude(AnalysisDocumentValue& document, std::string_view row_label) const {
+bool AnalysisList::Exclude(AnalysisDocumentValue& document) const {
   if (ExcludeEligibility(document) != AnalysisExcludeEligibility::kOk) {
     return false;
   }
@@ -284,7 +334,7 @@ bool AnalysisList::Exclude(AnalysisDocumentValue& document, std::string_view row
   }
   if (census.unfiltered > 0) {
     AnalysisFilterValue filter;
-    filter.name = "Exclude " + (row_label.empty() ? std::string(entry.display) : std::string(row_label));
+    filter.name = "Exclude " + RowLabel(entry);
     filter.action = 1;
     const auto symmetry = payload_->entries_symmetry;
     auto physical = ClassMembers(document.crystals[static_cast<size_t>(pool)], segment, symmetry,

@@ -1741,10 +1741,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(text.find("Cum. %") != std::string::npos);
       IM_CHECK(text.find("+/- %") != std::string::npos);
       IM_CHECK(NumericColumnsFit());
-      IM_CHECK(text.find("| C0:3-5 | 60.000 | 60.000 | 10.00 (-8.33) |") != std::string::npos);
-      IM_CHECK(text.find("| C1:1-2 | 30.000 | 90.000 | 10.00 (-6.67) |") != std::string::npos);
+      IM_CHECK(text.find("| #1(3-5) | 60.000 | 60.000 | 10.00 (-8.33) |") != std::string::npos);
+      IM_CHECK(text.find("| #2(1-2) | 30.000 | 90.000 | 10.00 (-6.67) |") != std::string::npos);
       IM_CHECK(text.find("| other (not recorded) | 10.000 | 100.000 |") != std::string::npos);
-      IM_CHECK(text.find("C0:3-5") < text.find("C1:1-2"));
+      IM_CHECK(text.find("#1(3-5)") < text.find("#2(1-2)"));
       IM_CHECK(Enabled(ctx, "analysis_export/csv/###command"));
       IM_CHECK(!ctx->ItemExists(RowRef("other").c_str()));
       IM_CHECK(!gui::g_state.analysis.list.Selection());
@@ -1756,6 +1756,24 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100, 90) }, 0, 12)));
       ctx->Yield(3);
       IM_CHECK(NumericColumnsFit());
+      // Deleted pool 0 and reordered cards must not renumber stable crystal identities.
+      auto& state = gui::g_state;
+      state.crystals.Erase(gui::CrystalId{ 0 });
+      std::swap(state.layers[0].entries[0], state.layers[0].entries[2]);
+      state.layers.push_back(gui::Layer{ 0, { gui::EntryCard{ 1 } } });
+      auto chain = Entry("C0(1-3) -> (3-5)", 30, 0, 0, { 1, 3 });
+      chain.chain_len = 2;
+      chain.chain[1] = { 1, { 3, 5 }, 2 };
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 70), chain }, 0, 13)));
+      ctx->Yield(3);
+      const auto reordered = RenderedText(ctx);
+      IM_CHECK(reordered.find("#2 · Other pool crystal") != std::string::npos);
+      IM_CHECK(reordered.find("#1 · Captured plate") != std::string::npos);
+      IM_CHECK(reordered.find("| #2(3-5) | 70.000") != std::string::npos);
+      IM_CHECK(reordered.find("| #2(1-3) -> (3-5) | 30.000") != std::string::npos);
+      ctx->ItemInputValue(kSearch, "#2");
+      IM_CHECK(RenderedText(ctx).find("2 / 2 matches") != std::string::npos);
+      IM_CHECK(state.analysis.list.Csv("reordered").find("#2(1-3) -> (3-5),30.0000") != std::string::npos);
     };
   }
   {
@@ -1774,7 +1792,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(host);
       const float parent_scroll = host->Scroll.y;
       ctx->ItemClick(kSearch);
-      ctx->KeyChars("c0");
+      ctx->KeyChars("#1");
       ctx->Yield(3);
       IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C1:1-2"));
       IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), revision);
@@ -1782,7 +1800,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!ctx->ItemExists(RowRef("C1:1-2").c_str()));
       auto text = RenderedText(ctx);
       IM_CHECK(text.find("1 / 2 matches") != std::string::npos);
-      IM_CHECK(text.find("| C0:3-5 | 60.000 | 60.000 | 10.00 (-8.33) |") != std::string::npos);
+      IM_CHECK(text.find("| #1(3-5) | 60.000 | 60.000 | 10.00 (-8.33) |") != std::string::npos);
       IM_CHECK(text.find("other (not recorded)") == std::string::npos);
       IM_CHECK_EQ(ImGui::GetActiveID(), ctx->ItemInfo(kSearch).ID);
       ctx->KeyPress(ImGuiKey_Enter);
@@ -1805,10 +1823,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_STR_EQ(gui::g_state.analysis.search.data(), "");
       IM_CHECK(RenderedText(ctx).find("other (not recorded)") != std::string::npos);
-      ctx->KeyCharsReplace("c1");
+      ctx->KeyCharsReplace("#2");
       ctx->Yield(2);
       text = RenderedText(ctx);
-      IM_CHECK(text.find("| C1:1-2 | 30.000 | 90.000 | 10.00 (-6.67) |") != std::string::npos);
+      IM_CHECK(text.find("| #2(1-2) | 30.000 | 90.000 | 10.00 (-6.67) |") != std::string::npos);
       IM_CHECK(FullyVisible(ctx, "analysis_search/###clear"));
       ctx->ItemClick("analysis_search/###clear");
       ctx->Yield(2);
@@ -1817,9 +1835,9 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(ctx->ItemExists(RowRef("C1:1-2").c_str()));
       IM_CHECK(RenderedText(ctx).find("other (not recorded)") != std::string::npos);
       // Enter chooses the first of multiple matches, and filtered rows retain normal activation.
-      ctx->ItemInputValue(kSearch, "C");
+      ctx->ItemInputValue(kSearch, "#");
       IM_CHECK(*gui::g_state.analysis.list.Selection() == std::string("C0:3-5"));
-      ctx->ItemInputValue(kSearch, "c1");
+      ctx->ItemInputValue(kSearch, "#2");
       ctx->ItemDoubleClick(RowRef("C1:1-2").c_str());
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.inspector_open);
@@ -1881,6 +1899,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(state.filters.size(), 1u);
       IM_CHECK_EQ(state.filters[0].action, 1);
+      IM_CHECK_STR_EQ(state.filters[0].name.c_str(), "Exclude #1(3-5)");
+      IM_CHECK(state.analysis.message.find("Click Run in the top bar first, then Run Analyze") != std::string::npos);
       IM_CHECK(!state.filters[0].param.empty());
       IM_CHECK(state.layers[0].entries[0].filter_id);
       IM_CHECK(state.layers[0].entries[1].filter_id);
@@ -2398,6 +2418,17 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       IM_CHECK(StartServer(ctx));
+      IM_CHECK(gui::g_state.sim_state == gui::GuiState::SimState::kIdle);
+      IM_CHECK(!Enabled(ctx, kRun));
+      IM_CHECK(OnboardingHelp(ctx, kRun, "Render the scene with Run first."));
+      IM_CHECK(!gui::DoAnalyze());
+      IM_CHECK(!gui::g_state.analysis.started);
+      gui::g_state.sim.infinite = false;
+      gui::g_state.sim.ray_num_millions = 0.125f;
+      ctx->SetRef("//##TopBar");
+      ctx->ItemClick(ICON_FA_PLAY " Run");
+      gui::g_state.dirty = false;  // This harness has no auto-commit tick.
+      IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
       gui::g_state.analysis.list.SetBudget(0.125f, false);
       ctx->SetRef(kList);
       IM_CHECK(Enabled(ctx, kRun));
@@ -2443,6 +2474,15 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       gui::g_state.sun.altitude += 5;
       ctx->Yield(3);
       IM_CHECK(StaleWarningVisible(ctx));
+      IM_CHECK(gui::g_state.sim_state == gui::GuiState::SimState::kModified);
+      IM_CHECK(!Enabled(ctx, kRun));
+      IM_CHECK(
+          OnboardingHelp(ctx, kRun, "Scene changed since the last Run. Click Run in the top bar first (or Revert)."));
+      IM_CHECK(RenderedText(ctx).find("Click Run in the top bar first, then Run Analyze") != std::string::npos);
+      IM_CHECK(!gui::DoAnalyze());
+      IM_CHECK(list.Payload() == captured);
+      gui::g_state.analysis.message.clear();
+      ctx->MouseMoveToPos(ImVec2(-100, -100));
       IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK(PictureToolbarFits(ctx, false));
       IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
@@ -2451,11 +2491,14 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       gui::g_state.sim.ray_num_millions = 0.125f;
       ctx->SetRef("//##TopBar");
       ctx->ItemClick(ICON_FA_PLAY " Run");
+      gui::g_state.dirty = false;  // This harness has no auto-commit tick.
       IM_CHECK(WaitFor(ctx, [] { return gui::g_state.sim_state == gui::GuiState::SimState::kDone; }, 45));
       IM_CHECK(!gui::g_state.server_session_is_analysis);
       IM_CHECK(list.Payload() == captured);
       IM_CHECK(list.Csv("stale") == csv);
       IM_CHECK(StaleWarningVisible(ctx));
+      IM_CHECK(RenderedText(ctx).find("Click Run in the top bar first") == std::string::npos);
+      IM_CHECK(Enabled(ctx, kRun));
       IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK_EQ(gui::WorkspaceInspector().Revision(), cancelled);
       IM_CHECK(gui::AnalyzeMainCanvasLayers().show_mc);
@@ -2481,6 +2524,12 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
       IM_CHECK(StartServer(ctx));
+      // This case exercises Analyze's Stop slot, not MC execution. Model a loaded
+      // completed picture via the lifecycle input, rather than writing the derived state.
+      gui::g_state.run_intent = gui::RunIntent::kLoaded;
+      gui::g_state.dirty = false;
+      ctx->Yield(3);
+      IM_CHECK(gui::g_state.sim_state == gui::GuiState::SimState::kDone);
       OpenOptions(ctx);
       ctx->ItemClick("Until stopped");
       ClosePopup(ctx);
@@ -2517,6 +2566,10 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_state.analysis.list.Payload());
       IM_CHECK(!gui::g_state.analysis.list.Payload()->entries.empty());
       IM_CHECK(WaitFor(ctx, [&] { return Enabled(ctx, kRun) && !ctx->ItemExists(kStop); }));
+      ctx->ItemClick(kWhole);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.sim_state == gui::GuiState::SimState::kDone);
+      IM_CHECK(Enabled(ctx, kRun));
       const auto held = gui::g_state.analysis.list.Payload();
       ctx->Yield(4);
       IM_CHECK(gui::g_state.analysis.list.Payload() == held);

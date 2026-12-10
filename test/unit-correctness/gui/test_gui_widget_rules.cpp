@@ -98,6 +98,30 @@ TEST(SimStateRules, BackendBusyIsBusyOrAnalysisInProgress) {
   }
 }
 
+TEST(SimStateRules, AnalyzeNeedsACleanCompletedPictureAndAValidPointWhenRequested) {
+  for (const auto state : kAllSimStates) {
+    for (const bool has_server : { false, true }) {
+      for (const bool analysis_busy : { false, true }) {
+        for (const bool point : { false, true }) {
+          for (const bool cone_valid : { false, true }) {
+            const bool allowed =
+                has_server && state == GuiState::SimState::kDone && !analysis_busy && (!point || cone_valid);
+            const auto blocker = WhyCannotRunAnalyze(has_server, state, analysis_busy, point, cone_valid);
+            EXPECT_EQ(blocker == AnalyzeBlocker::kNone, allowed);
+            EXPECT_EQ(AnalyzeBlockerTooltip(blocker) == nullptr, allowed);
+          }
+        }
+      }
+    }
+  }
+  EXPECT_STREQ(AnalyzeBlockerTooltip(WhyCannotRunAnalyze(true, GuiState::SimState::kIdle, false, false, false)),
+               "Render the scene with Run first.");
+  EXPECT_STREQ(AnalyzeBlockerTooltip(WhyCannotRunAnalyze(true, GuiState::SimState::kModified, false, true, false)),
+               "Scene changed since the last Run. Click Run in the top bar first (or Revert).");
+  EXPECT_EQ(WhyCannotRunAnalyze(true, GuiState::SimState::kDone, false, true, false), AnalyzeBlocker::kNoConeCenter);
+  EXPECT_EQ(WhyCannotRunAnalyze(false, GuiState::SimState::kDone, false, false, true), AnalyzeBlocker::kNoServer);
+}
+
 constexpr RunIntent kAllRunIntents[] = { RunIntent::kNone,     RunIntent::kLoaded,  RunIntent::kRunning,
                                          RunIntent::kStopping, RunIntent::kStopped, RunIntent::kRunCompleted };
 

@@ -35,6 +35,7 @@
 #include "gui/mono_exposure_scale.hpp"
 #include "gui/panels.hpp"
 #include "gui/preview_downgrade.hpp"
+#include "gui/sim_state_rules.hpp"
 #include "gui/theme.hpp"
 #include "gui/user_defaults.hpp"
 #include "gui/window_sizing.hpp"
@@ -2818,7 +2819,12 @@ void DoStop() {
 }
 
 bool DoAnalyze() {
-  if (!g_server) {
+  const auto& parameters = g_state.analysis.list.Parameters();
+  const auto blocker =
+      WhyCannotRunAnalyze(g_server != nullptr, g_state.sim_state, g_state.analysis_run_in_progress,
+                          parameters.region == presenter::AnalysisRegion::kPoint, parameters.cone_center_valid);
+  if (blocker != AnalyzeBlocker::kNone) {
+    g_state.analysis.message = AnalyzeBlockerTooltip(blocker);
     return false;
   }
   // Same reason DoRun joins first: a Stop may still be draining on the background thread, and the

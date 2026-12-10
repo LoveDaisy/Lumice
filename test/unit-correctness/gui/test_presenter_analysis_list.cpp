@@ -67,8 +67,8 @@ std::shared_ptr<AnalysisListPayload> ExcludePayload(std::uint8_t symmetry = 3) {
   segment.crystal_id = 1;
   segment.segment[0] = 3;
   segment.segment[1] = 5;
-  // Deliberately different from the segment: the key/name is display text, but
-  // filter tokens are structural faces. No presenter reparses a rendered label.
+  // Deliberately different from the segment: filter tokens are structural faces,
+  // never reparsed from the raw selection key or a GUI-facing label.
   return payload;
 }
 
@@ -332,6 +332,70 @@ TEST(PresenterAnalysisList, NoResultCsvAndRawChainCsvKeepTheirInterchangeSpellin
   EXPECT_NE(list.Csv("t").find("C1(3-5) -> C4(1-3),100.0000,100.0000,10.00\n"), std::string::npos);
 }
 
+TEST(PresenterAnalysisList, FrozenPoolLabelsDriveDisplaySearchCsvAndExcludeWithoutChangingSelectionKeys) {
+  AnalysisList list;
+  // Dense core ids 0/1/2 refer to reordered, sparse stable pool ids 8/2/5.
+  list.SetSceneDisplay({ { 0, 8 }, { 1, 2 }, { 2, 5 } }, { true, false, true });
+  auto payload = Payload(1, { 5, 3 });
+  auto& single = payload->entries[0];
+  single.chain[0] = { 1, { 3, 5 }, 2 };
+  std::snprintf(single.display, sizeof(single.display), "C1(3-5)");
+  auto& chain = payload->entries[1];
+  chain.chain_len = 3;
+  chain.chain[0] = { 0, { 1, 3 }, 2 };
+  chain.chain[1] = { 1, { 3, 5 }, 2 };
+  chain.chain[2] = { 2, { 1, 2 }, 2 };
+  std::snprintf(chain.display, sizeof(chain.display), "C0(1-3) -> (3-5) -> C2(1-2)");
+  ASSERT_TRUE(list.Adopt(payload));
+  EXPECT_EQ(list.RowLabel(single), "#2(3-5)");
+  EXPECT_EQ(list.RowLabel(chain), "#8(1-3) -> (3-5) -> #5(1-2)");
+  EXPECT_TRUE(list.MatchesSearch(single, "#2("));
+  EXPECT_FALSE(list.MatchesSearch(single, "C1"));
+  EXPECT_TRUE(list.MatchesSearch(chain, "(3-5) -> #5"));
+  EXPECT_NE(list.Csv("t").find("#2(3-5),62.5000,"), std::string::npos);
+  EXPECT_NE(list.Csv("t").find("#8(1-3) -> (3-5) -> #5(1-2),37.5000,"), std::string::npos);
+  list.Select(single.display);
+  EXPECT_EQ(list.SelectedEntry(), &single);
+  list.SetReadSymmetry(0);
+  auto reread = std::make_shared<AnalysisListPayload>(*payload);
+  reread->entries_symmetry = 0;
+  ASSERT_TRUE(list.ApplyRead(reread));
+  EXPECT_EQ(list.Selection(), std::optional<std::string>{ "C1(3-5)" });
+  EXPECT_EQ(list.RowLabel(*list.SelectedEntry()), "#2(3-5)");
+  AnalysisDocumentValue document;
+  document.crystals.resize(9, Prism());
+  document.layers = { { { 8, {} }, { 2, {} }, { 5, {} } } };
+  ASSERT_TRUE(list.Exclude(document));
+  ASSERT_EQ(document.filters.size(), 1u);
+  EXPECT_EQ(document.filters[0].name, "Exclude #2(3-5)");
+  EXPECT_EQ(document.layers[0][1].filter_slot, 0);
+  EXPECT_STREQ(single.display, "C1(3-5)") << "the immutable engine payload is not relabelled";
+  list.SetSceneDisplay({ { 0, 8 }, { 1, 2 }, { 2, 5 } }, { false, false, false });
+  EXPECT_EQ(list.RowLabel(single), "3-5");
+  EXPECT_EQ(list.RowLabel(chain), "(1-3) -> (3-5) -> (1-2)");
+  EXPECT_EQ(list.SelectedEntry(), &reread->entries[0]);
+}
+
+TEST(PresenterAnalysisList, MissingDisplayContextFallsBackToTheWholeRawLabel) {
+  AnalysisList list;
+  auto payload = Payload(1, { 5 });
+  auto& entry = payload->entries[0];
+  entry.chain_len = 2;
+  entry.chain[0] = { 0, { 1, 3 }, 2 };
+  entry.chain[1] = { 1, { 3, 5 }, 2 };
+  std::snprintf(entry.display, sizeof(entry.display), "C0(1-3) -> C1(3-5)");
+  ASSERT_TRUE(list.Adopt(payload));
+  for (const auto& map :
+       { std::map<int, int>{}, std::map<int, int>{ { 0, 8 } }, std::map<int, int>{ { 0, 8 }, { 1, -1 } } }) {
+    list.SetSceneDisplay(map, { true, true });
+    EXPECT_EQ(list.RowLabel(entry), entry.display);
+    EXPECT_TRUE(list.MatchesSearch(entry, "c1"));
+    EXPECT_NE(list.Csv("t").find(std::string(entry.display) + ','), std::string::npos);
+  }
+  list.SetSceneDisplay({ { 0, 8 }, { 1, 2 } }, { true });
+  EXPECT_EQ(list.RowLabel(entry), entry.display) << "missing layer metadata does not partially relabel a chain";
+}
+
 TEST(PresenterAnalysisList, ExcludeDeniesEachUnsupportedCaseWithoutWriting) {
   AnalysisList list;
   auto document = Document();
@@ -368,9 +432,10 @@ TEST(PresenterAnalysisList, ExcludeBindsAllUnfilteredEntriesAndUsesShownSymmetry
   list.Select("1-2");
   list.SetReadSymmetry(7);
   auto document = Document();
-  ASSERT_TRUE(list.Exclude(document, "#0(1-2)"));
+  list.SetSceneDisplay({ { 0, 1 }, { 1, 0 } }, { true, false });
+  ASSERT_TRUE(list.Exclude(document));
   ASSERT_EQ(document.filters.size(), 1u);
-  EXPECT_EQ(document.filters[0].name, "Exclude #0(1-2)");
+  EXPECT_EQ(document.filters[0].name, "Exclude #0(3-5)");
   EXPECT_EQ(document.filters[0].action, 1);
   EXPECT_EQ(document.filters[0].symmetry, 3);
   EXPECT_EQ(document.filters[0].rows, (std::vector<std::string>{ "3-5" }));
@@ -380,7 +445,7 @@ TEST(PresenterAnalysisList, ExcludeBindsAllUnfilteredEntriesAndUsesShownSymmetry
   ASSERT_TRUE(list.Exclude(document));
   EXPECT_EQ(document.filters.size(), 1u);
   EXPECT_EQ(document.filters[0].rows.size(), 1u);
-  EXPECT_NE(list.Csv("t").find("1-2,"), std::string::npos) << "filter name never changes interchange text";
+  EXPECT_NE(list.Csv("t").find("#0(3-5),"), std::string::npos);
 }
 
 TEST(PresenterAnalysisList, EveryDistinctOutSlotAppendsOnceWithItsOwnSymmetry) {

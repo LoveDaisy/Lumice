@@ -12,7 +12,10 @@ selected sky region?
 
 - The scene crystal list shares the Render document model; it is not a second
   editable scene. Scene changes and Exclude write through the document owner.
-- Analyze Run/Stop is explicit. The host owns the MC discovery run and stop
+- Analyze Run/Stop is explicit. Run Analyze requires a clean completed, stopped or
+  loaded MC picture (`sim_state == kDone`); a new or modified scene must Run first
+  (or Revert its edits). A busy slot remains Stop. ROI changes and repeated Analyze
+  runs do not modify the MC lifecycle. The host owns the MC discovery run and stop
   handshake. Display changes, row selection and Inspector opening are not Run.
 - The main canvas has independent MC Image (default on), Path Density (on-demand
   BandSum), Arc Curves, Blur Band and Dispersion layers. MC and Density together
@@ -37,6 +40,11 @@ selected sky region?
   it directly. Ordinary off-marker left-drag remains a camera gesture, not ROI.
 - AnalysisList is the sole interpreter of result identity, energy share,
   cumulative share, uncertainty, P/B/D grouping, CSV rows and Exclude eligibility.
+  On multi-crystal layers, GUI row labels use the crystal cards' stable `#N` pool
+  identities frozen at capture; single-crystal layers keep bare face notation.
+  Table, live search, CSV and Exclude names share that label. Raw engine text stays
+  the selection/reveal key and the unchanged CLI/C API spelling; missing frozen
+  mapping falls back to that raw text rather than guessing from the live scene.
   Search live-filters positive-energy rows by case-insensitive substring, showing
   matched / full row counts and an explicit no-match message. Original E %, Cum. %
   and +/- % remain tied to the full captured payload; filtering never renormalizes

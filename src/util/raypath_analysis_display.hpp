@@ -246,11 +246,11 @@ inline std::string RaypathAnalysisUncertainty(const LUMICE_RaypathHistogramEntry
 // A CSV row uses the same displayed ring energies, order, denominator and uncertainty
 // as the table. CSV percentages retain additional decimals for downstream tools.
 inline std::string FormatRaypathAnalysisCsvRow(const LUMICE_RaypathHistogramEntry& e, double energy,
-                                               double cumulative_pct, double total) {
+                                               double cumulative_pct, double total, std::string_view label = {}) {
   using raypath_analysis_display_detail::EscapeCsvField;
   using raypath_analysis_display_detail::Fmt;
   using raypath_analysis_display_detail::Pct;
-  std::string out = EscapeCsvField(e.display);
+  std::string out = EscapeCsvField(label.empty() ? std::string_view(e.display) : label);
   out += ',' + Pct(total > 0.0 ? energy / total * 100.0 : 0.0);
   out += ',' + Pct(cumulative_pct);
   out += ',' + RaypathAnalysisUncertainty(e);
@@ -259,7 +259,7 @@ inline std::string FormatRaypathAnalysisCsvRow(const LUMICE_RaypathHistogramEntr
 
 inline std::string BuildRaypathAnalysisCsv(const std::vector<LUMICE_RaypathHistogramEntry>& entries,
                                            const RaypathDisplayOrder& view, const RaypathAnalysisCsvInputs& in,
-                                           std::string_view exported_at) {
+                                           std::string_view exported_at, const std::vector<std::string>& labels = {}) {
   using raypath_analysis_display_detail::Energy;
   using raypath_analysis_display_detail::Fmt;
   using raypath_analysis_display_detail::Pct;
@@ -295,7 +295,8 @@ inline std::string BuildRaypathAnalysisCsv(const std::vector<LUMICE_RaypathHisto
     if (!(energy > 0.0)) {
       continue;  // the table hides these rows too
     }
-    out += FormatRaypathAnalysisCsvRow(e, energy, view.display_cumulative_pct[row], total);
+    const std::string_view label = static_cast<size_t>(idx) < labels.size() ? labels[idx] : std::string_view{};
+    out += FormatRaypathAnalysisCsvRow(e, energy, view.display_cumulative_pct[row], total, label);
     out += '\n';
   }
   if (in.other_count > 0) {
