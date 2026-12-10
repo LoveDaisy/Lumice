@@ -151,6 +151,8 @@ set(LUMICE_LAYER_analytic_FILES
   analytic/path_evaluation.hpp
   analytic/path_intrinsic.cpp
   analytic/path_intrinsic.hpp
+  analytic/random_radial.cpp
+  analytic/random_radial.hpp
   analytic/diagnostic_capi.cpp
   analytic/diagnostic_batch.cpp
   analytic/diagnostic_batch.hpp

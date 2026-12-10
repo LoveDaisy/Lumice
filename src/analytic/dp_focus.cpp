@@ -120,9 +120,18 @@ bool FamilyPinned(const FaceNormalTable& table, const int* slots, int slot_count
 
 std::vector<InteriorCriticalPoint> InteriorCriticalPointsOf(const DeviationField& field,
                                                             const InteriorNewtonOptions& options) {
+  const auto stopped = [&] {
+    if (options.stop && options.stop->token) {
+      options.stop->token->NotePoll(9);  // interior critical search
+    }
+    return options.stop && options.stop->Stopped();
+  };
   // Seeds: the U_P points of the plain Fibonacci lattice (LI lattice_newton_critical_points).
   std::vector<double> seeds;
   for (int i = 0; i < options.lattice_n; i++) {
+    if (i % 256 == 0 && stopped()) {
+      return {};
+    }
     double u[3];
     FibonacciAntipodePoint(options.lattice_n, i, u);
     if (InsideUp(field, u)) {
@@ -142,6 +151,9 @@ std::vector<InteriorCriticalPoint> InteriorCriticalPointsOf(const DeviationField
   // the way jnp.linalg.solve's Linf/NaN there does.
   std::vector<double> ends(static_cast<size_t>(seed_count) * 3);
   for (int s = 0; s < seed_count; s++) {
+    if (stopped()) {
+      return {};
+    }
     double u[3] = { seeds[3 * s], seeds[3 * s + 1], seeds[3 * s + 2] };
     for (int it = 0; it < options.iterations; it++) {
       const FieldJet jet = field.Differentiate(u);
@@ -454,7 +466,11 @@ std::vector<CriticalOnset> MergeOnsets(std::vector<CriticalOnset> onsets) {
 }  // namespace
 
 std::vector<CriticalOnset> FieldOnsets(const DeviationField& field, const DegenerateFoldSet* fold_set,
-                                       const BoundaryLoopData& loop, const InteriorNewtonOptions& newton) {
+                                       const BoundaryLoopData& loop, const InteriorNewtonOptions& newton,
+                                       std::vector<InteriorCriticalPoint>* interior_points) {
+  if (interior_points) {
+    interior_points->clear();
+  }
   std::vector<CriticalOnset> onsets;
   if (field.fold().degenerate && fold_set != nullptr) {
     onsets = SlabOnsets(field, *fold_set, kFocusingCircleSamples);
@@ -462,8 +478,12 @@ std::vector<CriticalOnset> FieldOnsets(const DeviationField& field, const Degene
     // The Newton set of the non-slab branch; the slab branch's interior points are the fold set's
     // axis members, already in SlabOnsets (their kind is degenerate but their onset is the cone
     // point, LI reports them once, there).
-    for (const InteriorCriticalPoint& point : InteriorCriticalPointsOf(field, newton)) {
+    auto points = InteriorCriticalPointsOf(field, newton);
+    for (const InteriorCriticalPoint& point : points) {
       onsets.push_back(InteriorOnset(point));
+    }
+    if (interior_points) {
+      *interior_points = std::move(points);
     }
   }
 

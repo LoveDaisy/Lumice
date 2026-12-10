@@ -596,6 +596,80 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeSkyBlur(const LUMICE_AnalyzePath* path
                                                   const LUMICE_AnalyzeNode* node, int curve_kind,
                                                   LUMICE_AnalyzeBlur* out);
 
+// Haar-uniform Random SO(3) reduction. No sun direction, density or class expansion.
+// Counts must be positive (adaptive_min_kept may be zero); adaptive_lattice_n >= lattice_n.
+// include_chromatic_edges is 0/1. NULL options select defaults. Comparison paths must
+// have identical shape/literal faces, ordered red to blue; count zero permits NULL.
+typedef struct LUMICE_AnalyzeRandomRadialOptions_ {
+  int lattice_n, adaptive_lattice_n, adaptive_min_kept, bin_count;
+  int include_chromatic_edges;
+} LUMICE_AnalyzeRandomRadialOptions;
+
+typedef struct LUMICE_AnalyzeRandomRadialBin_ {
+  double delta_lo_rad, delta_hi_rad, delta_center_rad;
+  double radiance, mean_area, effective_transmission;
+  int sample_count, has_witness;
+  double witness_u[3], witness_area, witness_transmission;
+} LUMICE_AnalyzeRandomRadialBin;
+typedef struct LUMICE_AnalyzeRandomRadialWavelengthBin_ {
+  double radiance, effective_transmission;
+} LUMICE_AnalyzeRandomRadialWavelengthBin;
+
+typedef struct LUMICE_AnalyzeRandomRadialFeature_ {
+  int kind;  // 0 point mass, 1 pole singularity, 2 critical ring, 3 chromatic edge ring
+  double delta_rad;
+  int onset_location;  // 0 interior, 1 boundary
+  int onset_source;    // 0 minimum, 1 maximum, 2 saddle, 3 degenerate, 4 slab axis,
+                       // 5 slab circle, 6 boundary extremum, 7 corner
+  int onset_profile;   // 0 finite jump, 1 log, 2 inverse sqrt, 3 cone point,
+                       // 4 crease, 5 boundary onset, 6 degenerate
+  double gradient_norm;
+  int has_measure_limit;
+  double measure_limit;
+  int multiplicity, corridor_open, has_witness;
+  double witness_u[3], witness_area, witness_transmission;
+  const double* locus_u;  // locus_count x 3 open sampled points, not connected arcs
+  int locus_count;
+  double mass;  // point mass only: total Haar mean A*T, not radiance
+  int has_chromatic_match;
+  double delta_red_rad, delta_blue_rad, shift_rad, spread_rad, contrast, lit_fraction;
+  int color;                        // 0 blue, 1 red, 2 white, 3 none
+  int source_kind;                  // chromatic only: 0 weight kink, 1 moving gate
+  int visible_by_default_snapshot;  // legacy Diagnose criterion, never a catalog filter
+} LUMICE_AnalyzeRandomRadialFeature;
+
+typedef struct LUMICE_AnalyzeRandomRadial_ {
+  int rank_zero, has_optical_domain, has_corridor_open;
+  double optical_min_rad, optical_max_rad, corridor_min_rad, corridor_max_rad;
+  double domain_min_rad, domain_max_rad;
+  int lattice_used, optical_samples, kept_samples;
+  int adaptive_refined, boundary_complete, chromatic_complete, stop_requested;
+  const LUMICE_AnalyzeRandomRadialBin* bins;
+  int bin_count;
+  // Flat wavelength-major storage: [wavelength_index * bin_count + bin_index].
+  const LUMICE_AnalyzeRandomRadialWavelengthBin* wavelength_bins;
+  int wavelength_count;
+  const LUMICE_AnalyzeRandomRadialFeature* features;
+  int feature_count;
+} LUMICE_AnalyzeRandomRadial;
+
+// Power/sr per unit incident irradiance: mean(A*T in bin) divided by its exact
+// spherical-zone solid angle. mean_area is conditional on kept samples; effective
+// transmission is sum(A*T)/sum(A), NaN without area. Zero-width (Dirac) bins have
+// NaN radiance. Optical bounds use boundary/focus; unavailable bounds are NaN.
+// Corridor bounds are finite-lattice extrema, NOT a continuous completeness claim.
+// lattice_used/optical_samples/kept_samples describe the final (possibly refined)
+// scan. A stop retains counters but publishes no partial bins/features. boundary_complete
+// describes the boundary walk only (rank zero bypasses it); interior Newton is numerical.
+// chromatic_complete is zero when edge assessment was not requested, inapplicable or refused.
+// All arrays, including nested loci, belong to the result, not the input handles.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeRandomRadialDefaults(LUMICE_AnalyzeRandomRadialOptions* out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeRandomRadialControlled(
+    const LUMICE_AnalyzePath* path, const LUMICE_AnalyzePath* const* wavelengths, int wavelength_count,
+    const LUMICE_AnalyzeRandomRadialOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetRandomRadial(const LUMICE_AnalyzeResult* result,
+                                                          LUMICE_AnalyzeRandomRadial* out);
+
 #ifdef __cplusplus
 }
 #endif

@@ -23,7 +23,7 @@ LUMICE_LightGeometry LampGeometry() {
 }  // namespace
 
 TEST(LightGeometryApi, VersionZeroInitializationAndLosslessJsonRoundTrip) {
-  static_assert(LUMICE_API_VERSION == 500, "lamp API version must be 500");
+  static_assert(LUMICE_API_VERSION >= 500, "lamp API requires version 500 or later");
   auto scene = MakeScene();
   auto geometry = LampGeometry();
   ASSERT_EQ(LUMICE_SceneSetLightGeometry(scene.get(), &geometry), LUMICE_OK);

@@ -642,6 +642,8 @@
 // ADDED (v5.00): orthogonal light geometry and spectrum API, finite-distance lamp
 // geometry/beam/medium value types and CPU single-scattering simulation. Existing
 // solar setter compatibility retained; version aligned with the 5.x product line.
-#define LUMICE_API_VERSION 500
+// ADDED (v5.01): Haar Random radial profiles, threshold-free feature catalog and
+// controlled query/frozen reader in lumice_analyze.h. Existing layouts/signatures unchanged.
+#define LUMICE_API_VERSION 501
 
 #endif  // LUMICE_API_VERSION_H_

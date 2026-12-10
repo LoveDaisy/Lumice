@@ -142,8 +142,9 @@ bool FamilyPinned(const FaceNormalTable& table, const int* slots, int slot_count
 
 struct InteriorNewtonOptions {
   int lattice_n = kFocusingLatticeN;
-  int iterations = 40;         // LI's fixed count; the loop is branch-free there
-  double max_step_rad = 0.05;  // the damping cap of every Newton step
+  int iterations = 40;                  // LI's fixed count; the loop is branch-free there
+  double max_step_rad = 0.05;           // the damping cap of every Newton step
+  const DiscoveryStop* stop = nullptr;  // cancellation returns no partial critical set
 };
 
 // Every interior critical point of a NON-slab path: seeds are the U_P points of the Fibonacci
@@ -177,7 +178,8 @@ struct FocusingOptions {
 // by value.
 std::vector<CriticalOnset> FieldOnsets(const DeviationField& field, const DegenerateFoldSet* fold_set,
                                        const BoundaryLoopData& loop,
-                                       const InteriorNewtonOptions& newton = InteriorNewtonOptions());
+                                       const InteriorNewtonOptions& newton = InteriorNewtonOptions(),
+                                       std::vector<InteriorCriticalPoint>* interior_points = nullptr);
 
 // (min, max) of |grad D_P| on the U_P points of a `lattice_n` Fibonacci lattice — a sampled
 // bound, not a proof; false when no lattice point is inside or every norm is non-finite (LI
