@@ -158,9 +158,15 @@ struct WorkspaceCleanup {
   }
 };
 
-bool StartServer(ImGuiTestContext* ctx) {
+bool StartServer(ImGuiTestContext* ctx, bool completed_picture = false) {
   gui::g_server = LUMICE_CreateServer();
   gui::ResetServerConstructionTrackers();
+  if (completed_picture) {
+    // Layout/pick tests model a loaded picture through lifecycle input, not a
+    // write to derived SimState. The real-run case separately covers Idle -> Done.
+    gui::g_state.run_intent = gui::RunIntent::kLoaded;
+    gui::g_state.dirty = false;
+  }
   ctx->Yield(2);
   return gui::g_server != nullptr;
 }
@@ -620,7 +626,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup{ ctx };
-      IM_CHECK(StartServer(ctx));
+      IM_CHECK(StartServer(ctx, /*completed_picture=*/true));
       const auto& parameters = gui::g_state.analysis.list.Parameters();
       IM_CHECK(parameters.region == pres::AnalysisRegion::kPoint);
       IM_CHECK(parameters.cone_center_valid && Enabled(ctx, kRun));
@@ -2054,7 +2060,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup{ ctx };
-      IM_CHECK(StartServer(ctx));
+      IM_CHECK(StartServer(ctx, /*completed_picture=*/true));
       gui::g_state.renderer.lens_type = gui::kLensTypeFisheyeEqualArea;
       gui::g_state.renderer.fov = 120;
       g_probe.upload_picture = true;
@@ -2114,7 +2120,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     test->TestFunc = [](ImGuiTestContext* ctx) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup{ ctx };
-      IM_CHECK(StartServer(ctx));
+      IM_CHECK(StartServer(ctx, /*completed_picture=*/true));
       SeedMappedScene();
       IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       ctx->ItemClick(RowRef("C0:3-5").c_str());
@@ -2523,12 +2529,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       StartWorkspace(ctx);
       const WorkspaceCleanup cleanup{ ctx };
       SeedMappedScene();
-      IM_CHECK(StartServer(ctx));
-      // This case exercises Analyze's Stop slot, not MC execution. Model a loaded
-      // completed picture via the lifecycle input, rather than writing the derived state.
-      gui::g_state.run_intent = gui::RunIntent::kLoaded;
-      gui::g_state.dirty = false;
-      ctx->Yield(3);
+      IM_CHECK(StartServer(ctx, /*completed_picture=*/true));
       IM_CHECK(gui::g_state.sim_state == gui::GuiState::SimState::kDone);
       OpenOptions(ctx);
       ctx->ItemClick("Until stopped");
