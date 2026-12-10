@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796914774189,
+  "lastUpdate": 1796914776710,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "183da9daba02fa2ee60fc32b50f0bf60412e6e5a",
-          "message": "Merge pull request #649 from LoveDaisy/chore/release-477-main-backfill\n\ndocs(changelog): backfill 4.7.7 section",
-          "timestamp": "2026-11-25T05:54:37+08:00",
-          "tree_id": "9403fad84a0837cffad25ce35cb2ec8e7d0b86f7",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/183da9daba02fa2ee60fc32b50f0bf60412e6e5a"
-        },
-        "date": 1795558218091,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 86.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ab73dccde5f9f36162d9599e10b674ec95e2a17a",
           "message": "Merge pull request #653 from LoveDaisy/feat/policy-gate-timebomb-fixture\n\ntest(scripts): decouple tracker policy-gate fixtures from the wall clock",
           "timestamp": "2026-11-26T03:04:35+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9ec2d64a2b5258ac5ad8a352e489f5983c587873",
+          "message": "Merge pull request #771 from LoveDaisy/goal/fix-random-skeleton-classification-and-guard-lar\n\nFix Random skeleton classification and guard large-angle blur envelopes",
+          "timestamp": "2026-12-10T22:56:31+08:00",
+          "tree_id": "7379306c06e2f373ec9cadc657dfde614c94eec3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/9ec2d64a2b5258ac5ad8a352e489f5983c587873"
+        },
+        "date": 1796914776056,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 92.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.3,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.5,
             "unit": "%"
           }
         ]
