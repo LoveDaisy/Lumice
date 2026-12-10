@@ -172,7 +172,9 @@ workspace, screenshots and full-sky exports never inherit them.
   undefined values break ink, never become physical zeros or extinction claims.
   A labeled selector chooses
   native arcs or Fiber components. Arc context offers **Inspect Fiber**, hot-seeding
-  the exact locked node unless that same sky point already has a completed query.
+  the exact locked node. Non-collapsed arcs may reuse a completed same-sky query;
+  collapsed arcs always use the unified linked-query worker so an independent
+  same-sky result cannot bypass family classification or the closed-section fallback.
   Fiber context labels the queried altitude/azimuth independently of subsequent native
   node scrubs. **Back to Arc** restores the last arc node of this path/skeleton and
   active member, falling back to an available arc when there is no retained node.

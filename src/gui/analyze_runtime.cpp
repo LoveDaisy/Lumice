@@ -1065,7 +1065,12 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         if (selected && model_.Curves().curves[selected->curve].layer != presenter::CurveLayer::kFiber) {
           arc_context_ = selected;
         }
-        if (model_.Selection().sky && snapshot_->fiber_sky == model_.Selection().sky) {
+        const bool collapsed_arc = selected &&
+                                   model_.Curves().curves[selected->curve].layer != presenter::CurveLayer::kFiber &&
+                                   model_.Curves().curves[selected->curve].kind == LUMICE_ANALYZE_COLLAPSED_2D;
+        // A same-sky result alone does not certify collapsed membership or the Q^2 fallback.
+        // Keep those invariants in the unified linked-Fiber worker, not this reuse shortcut.
+        if (!collapsed_arc && model_.Selection().sky && snapshot_->fiber_sky == model_.Selection().sky) {
           // Reuse only the Fiber of this exact sky point, not an older point's branches.
           const auto& curves = model_.Curves().curves;
           const auto faces = ActiveFaces(input_, model_, *snapshot_);
