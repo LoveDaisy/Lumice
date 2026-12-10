@@ -491,6 +491,10 @@ TEST(AnalyzeViewModel, SkeletonHintsAreOverridableAndNeverRewriteTheLaw) {
   };
   const Row rows[]{
     { { 1, 0, 180 }, { 1, 0, 360 }, vm::Skeleton::kRandom, 3 },
+    // The default Random zenith (uniform, 0, 360) maps to latitude center 90.
+    { { LUMICE_DIST_UNIFORM, 90, 360 }, { LUMICE_DIST_UNIFORM, 0, 360 }, vm::Skeleton::kRandom, 3 },
+    { { LUMICE_DIST_UNIFORM, 0, 360 }, { LUMICE_DIST_UNIFORM, 0, 360 }, vm::Skeleton::kRandom, 3 },
+    { { LUMICE_DIST_UNIFORM, 90, 360 }, { LUMICE_DIST_NO_RANDOM, 30, 0 }, vm::Skeleton::kLowitz, 2 },
     { { 5, 90, 3 }, { 1, 0, 360 }, vm::Skeleton::kPlate, 1 },
     { { 5, 0, 3 }, { 1, 0, 360 }, vm::Skeleton::kColumn, 2 },
     { { 5, 0, 3 }, { 0, 30, 0 }, vm::Skeleton::kParry, 1 },
@@ -499,6 +503,7 @@ TEST(AnalyzeViewModel, SkeletonHintsAreOverridableAndNeverRewriteTheLaw) {
   vm::AnalyzeViewModel model;
   for (const auto& row : rows) {
     const LUMICE_AnalyzeAxisLaw law{ { 1, 0, 360 }, row.latitude, row.roll };
+    EXPECT_EQ(vm::RecommendSkeleton(law).family, row.expected);
     model.SetRecommendation(law);
     EXPECT_EQ(model.Recommendation().family, row.expected);
     LUMICE_AnalyzeManifold manifold{};
@@ -1076,6 +1081,61 @@ TEST(AnalyzeViewModel, BlurSummaryUsesDegreesAndDoesNotInventAnUnavailableProjec
   EXPECT_FALSE(summary.perpendicular_deg.has_value());
   EXPECT_FALSE(summary.azimuth_deg.has_value());
   EXPECT_NE(summary.text.find("projection unavailable"), std::string::npos);
+}
+
+TEST(AnalyzeViewModel, BlurEnvelopeRequiresAnAvailableSmallAngleProjection) {
+  LUMICE_AnalyzeBlur blur{};
+  blur.projection_available = 1;
+  const double radians = kPi / 180;
+  EXPECT_DOUBLE_EQ(vm::kMaxLinearBlurEnvelopeRad, 30 * radians);
+  for (double sigma : { 0.0, 15 * radians, vm::kMaxLinearBlurEnvelopeRad }) {
+    blur.sigma_perp = sigma;
+    EXPECT_TRUE(vm::InspectorBlurEnvelopeValid(blur)) << sigma;
+  }
+  for (double sigma : { std::nextafter(vm::kMaxLinearBlurEnvelopeRad, 1.0), 30.1 * radians, 90 * radians, 120 * radians,
+                        -0.001, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() }) {
+    blur.sigma_perp = sigma;
+    EXPECT_FALSE(vm::InspectorBlurEnvelopeValid(blur)) << sigma;
+  }
+  blur.sigma_perp = 0;
+  blur.status = 1;
+  EXPECT_FALSE(vm::InspectorBlurEnvelopeValid(blur));
+  blur.status = 0;
+  blur.projection_available = 0;
+  EXPECT_FALSE(vm::InspectorBlurEnvelopeValid(blur));
+}
+
+TEST(AnalyzeViewModel, WideBlurSummaryRetainsAnglesAndExplainsHiddenEnvelope) {
+  LUMICE_AnalyzeBlur blur{};
+  blur.projection_available = blur.azimuth_available = 1;
+  blur.sigma_major = 2;
+  blur.sigma_minor = 0.25;
+  blur.sigma_perp = 120 * kPi / 180;
+  blur.sigma_parallel = 0.5;
+  blur.major_azimuth = 0.75;
+  const auto summary = vm::SummarizeBlur(blur);
+  EXPECT_TRUE(summary.projection_available && summary.azimuth_available);
+  EXPECT_DOUBLE_EQ(summary.major_deg, 2 * 180 / kPi);
+  EXPECT_DOUBLE_EQ(summary.minor_deg, 0.25 * 180 / kPi);
+  ASSERT_TRUE(summary.perpendicular_deg && summary.parallel_deg && summary.azimuth_deg);
+  EXPECT_NEAR(*summary.perpendicular_deg, 120, 1e-12);
+  EXPECT_DOUBLE_EQ(*summary.parallel_deg, 0.5 * 180 / kPi);
+  EXPECT_DOUBLE_EQ(*summary.azimuth_deg, 0.75 * 180 / kPi);
+  EXPECT_NE(summary.text.find("perpendicular=120 deg"), std::string::npos);
+  const char* note = "; exceeds small-angle linear regime (envelope hidden)";
+  EXPECT_NE(summary.text.find(note), std::string::npos);
+  EXPECT_DOUBLE_EQ(blur.sigma_perp, 120 * kPi / 180);
+  for (double sigma : { 0.0, vm::kMaxLinearBlurEnvelopeRad, std::numeric_limits<double>::quiet_NaN(),
+                        std::numeric_limits<double>::infinity() }) {
+    blur.sigma_perp = sigma;
+    EXPECT_EQ(vm::SummarizeBlur(blur).text.find(note), std::string::npos);
+  }
+  blur.sigma_perp = 2;
+  blur.projection_available = 0;
+  EXPECT_EQ(vm::SummarizeBlur(blur).text.find(note), std::string::npos);
+  blur.projection_available = 1;
+  blur.status = 1;
+  EXPECT_EQ(vm::SummarizeBlur(blur).text.find(note), std::string::npos);
 }
 
 TEST(AnalyzeViewModel, EmptyCorridorRetainsAnAvailableZeroFactorAndProduct) {

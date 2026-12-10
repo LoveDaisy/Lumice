@@ -977,6 +977,34 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "default_random_opens_inspector_in_three_dimensions");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      gui::g_state.crystals[1] = gui::CrystalConfig{};
+      const auto& crystal = gui::g_state.crystals[1];
+      IM_CHECK(crystal.axis_preset == gui::AxisPreset::kRandom);
+      IM_CHECK(crystal.zenith.type == gui::AxisDistType::kUniform);
+      IM_CHECK_EQ(crystal.zenith.mean, 0);
+      IM_CHECK_EQ(crystal.zenith.std, 360);
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 80) })));
+      ctx->ItemClick(RowRef("C0:3-5").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      ctx->ItemClick(kInspect);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.analysis.inspector_open && ActiveWindow("Path Inspector"));
+      IM_CHECK(runtime.Model().Recommendation().family == pres::Skeleton::kRandom);
+      IM_CHECK(runtime.Model().Curves().point_query_required);
+      IM_CHECK_EQ(runtime.Input().law.latitude.center, 90);
+      IM_CHECK_EQ(runtime.Input().law.latitude.spread, 360);
+      IM_CHECK(RenderedText(ctx).find("Select an arc or click a sky point to query a Fiber") != std::string::npos);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "analyze_workspace_v2", "diffuse_sky_fiber_repicks_preserve_discovery_scope");
     test->GuiFunc = DrawFixture;
     test->TestFunc = [](ImGuiTestContext* ctx) {

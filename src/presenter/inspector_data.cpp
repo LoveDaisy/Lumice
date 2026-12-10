@@ -381,6 +381,11 @@ int InspectorNearestPose(const Curve& curve, const LUMICE_AnalyzeNode& seed) {
   return found == curve.nodes.end() ? -1 : static_cast<int>(found - curve.nodes.begin());
 }
 
+bool InspectorBlurEnvelopeValid(const LUMICE_AnalyzeBlur& blur) {
+  return blur.status == 0 && blur.projection_available != 0 && std::isfinite(blur.sigma_perp) &&
+         blur.sigma_perp >= 0.0 && blur.sigma_perp <= kMaxLinearBlurEnvelopeRad;
+}
+
 bool InspectorCurveSelectable(const Curve& curve) {
   return !curve.nodes.empty() && (curve.collapsed_fiber || curve.layer != CurveLayer::kFiber ||
                                   (curve.fiber_branch && !curve.fiber_branch->incomplete));
