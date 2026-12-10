@@ -67,7 +67,7 @@ TEST(InspectorRuntimeChain, SpectralEnrichmentFollowsCurrentIntentAcrossTraceAnd
   EXPECT_EQ(gui::views::SpectralGlyph(1, 3), gui::components::EventKind::kDiamond);
 }
 
-TEST(InspectorRuntimeChain, CollapsedFiberAdoptsFamilyFirstAndRetainsOffFamilyNativeProfiles) {
+TEST(InspectorRuntimeChain, CollapsedFiberReclassifiesIndependentSameSkyCacheBeforeAdoption) {
   auto input = fixture::InspectorPrism(true);
   input.faces = { 3, 5, 7, 4 };
   input.law.latitude = { 0, 0, 0 };
@@ -83,6 +83,21 @@ TEST(InspectorRuntimeChain, CollapsedFiberAdoptsFamilyFirstAndRetainsOffFamilyNa
   const auto origin = *runtime.Model().Selection().arc;
   ASSERT_EQ(runtime.Model().Curves().curves[origin.curve].kind, LUMICE_ANALYZE_COLLAPSED_2D);
   const auto sky = runtime.Model().Selection().sky;
+  ASSERT_TRUE(sky);
+  auto pick = fixture::InspectorCommand(Kind::kSkyPoint);
+  pick.vector = *sky;
+  runtime.Apply(pick);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Snapshot().fiber_sky, sky);
+  ASSERT_TRUE(std::any_of(runtime.Model().Curves().curves.begin(), runtime.Model().Curves().curves.end(),
+                          [](const auto& curve) {
+                            return curve.kind == LUMICE_ANALYZE_SKY_FIBER && vm::InspectorCurveSelectable(curve) &&
+                                   curve.fiber_membership == vm::FiberDomainMembership::kUnknown;
+                          }));
+  // Equal sky coordinates do not certify the collapsed-origin branch semantics.
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, origin.curve, origin.node));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_EQ(runtime.Snapshot().fiber_sky, runtime.Model().Selection().sky);
   runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   ASSERT_TRUE(runtime.Model().Selection().arc);
@@ -120,6 +135,60 @@ TEST(InspectorRuntimeChain, CollapsedFiberAdoptsFamilyFirstAndRetainsOffFamilyNa
              node.profile->wavelengths.size() == 2;
     }));
   }
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 0));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, origin.curve);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, origin.node);
+  EXPECT_EQ(runtime.Model().Selection().sky, sky);
+}
+
+TEST(InspectorRuntimeChain, CollapsedFiberRetainsFallbackAfterEmptyIndependentSameSkyCache) {
+  auto input = fixture::InspectorPrism(true);
+  input.faces = { 3, 5, 7, 4 };
+  input.law.latitude = { 0, 0, 0 };
+  input.ensemble.zenith = { 0, 90, 0 };
+  gui::AnalyzeRuntime runtime;
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  // This interior node has a valid closed Q^2 section but no selectable SO(3) branch.
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, runtime.Model().Selection().arc->curve, 20));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  const auto origin = *runtime.Model().Selection().arc;
+  const auto sky = runtime.Model().Selection().sky;
+  ASSERT_TRUE(sky);
+  auto pick = fixture::InspectorCommand(Kind::kSkyPoint);
+  pick.vector = *sky;
+  runtime.Apply(pick);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_EQ(runtime.Snapshot().fiber_sky, sky);
+  ASSERT_EQ(gui::InspectorProfileCurveIndex(runtime.Model(), gui::InspectorProfile::kFiber, input.faces), -1);
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, origin.curve, origin.node));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_EQ(runtime.Snapshot().fiber_sky, runtime.Model().Selection().sky);
+  ASSERT_TRUE(runtime.Snapshot().collapsed);
+  ASSERT_FALSE(runtime.Snapshot().collapsed->curve.nodes.empty());
+  EXPECT_FALSE(runtime.Snapshot().collapsed->summary.witness_open);
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  const auto selected = *runtime.Model().Selection().arc;
+  const auto& curve = runtime.Model().Curves().curves[selected.curve];
+  EXPECT_TRUE(curve.collapsed_fiber);
+  EXPECT_EQ(curve.layer, vm::CurveLayer::kFiber);
+  EXPECT_EQ(gui::InspectorProfileCurveIndex(runtime.Model(), gui::InspectorProfile::kFiber, input.faces),
+            selected.curve);
+  ASSERT_TRUE(runtime.Snapshot().collapsed_origin);
+  EXPECT_EQ(runtime.Snapshot().collapsed_origin->curve, origin.curve);
+  EXPECT_EQ(runtime.Snapshot().collapsed_origin->node, origin.node);
+  EXPECT_EQ(runtime.Snapshot().fiber_sky, sky);
+  const auto& profile = runtime.Snapshot().profiles.at(selected.curve);
+  EXPECT_EQ(profile.error, LUMICE_OK);
+  EXPECT_EQ(profile.nodes.size(), curve.nodes.size());
+  EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, profile, selected.node, false).log_values[3]));
+  ASSERT_TRUE(runtime.Snapshot().detail_selection);
+  EXPECT_EQ(runtime.Snapshot().detail_selection->curve, selected.curve);
+  EXPECT_EQ(runtime.Snapshot().detail_selection->node, selected.node);
   runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 0));
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   EXPECT_EQ(runtime.Model().Selection().arc->curve, origin.curve);
