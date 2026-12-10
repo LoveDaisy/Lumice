@@ -19,6 +19,7 @@
 // rather than a quiet default in the next screenshot.
 
 #include "gui/theme.hpp"
+#include "gui/theme_test_hooks.hpp"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -71,5 +72,27 @@ void RegisterThemeCoverageTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(hist.y, check.y);
     IM_CHECK_EQ(hist.z, check.z);
     IM_CHECK_EQ(hist.w, check.w);
+
+    // One slot per palette field; the secondary palette must expose an unthemed pixel.
+    ImGuiStyle contrast;
+    gui::ApplyContrastPaletteForTest(contrast);
+    const ImGuiCol fields[]{ ImGuiCol_Text,    ImGuiCol_TextDisabled,  ImGuiCol_WindowBg,       ImGuiCol_ChildBg,
+                             ImGuiCol_PopupBg, ImGuiCol_FrameBg,       ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive,
+                             ImGuiCol_Button,  ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive,   ImGuiCol_Border,
+                             ImGuiCol_TitleBg, ImGuiCol_TitleBgActive, ImGuiCol_CheckMark,      ImGuiCol_SliderGrab,
+                             ImGuiCol_Header };
+    bool separated = true;
+    for (auto field : fields) {
+      const auto a = probe.Colors[field], b = contrast.Colors[field];
+      const float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+      separated &= dx * dx + dy * dy + dz * dz >= .3f * .3f;
+    }
+    IM_CHECK(separated);
+    const auto title = probe.Colors[ImGuiCol_TitleBg], active = probe.Colors[ImGuiCol_TitleBgActive];
+    const auto child = probe.Colors[ImGuiCol_ChildBg];
+    IM_CHECK(title.x > child.x && title.y > child.y && title.z > child.z);
+    IM_CHECK(active.x > title.x && active.y > title.y && active.z > title.z);
+    IM_CHECK_EQ(probe.Colors[ImGuiCol_MenuBarBg].z, child.z);
+    IM_CHECK_EQ(probe.Colors[ImGuiCol_TableHeaderBg].z, child.z);
   };
 }

@@ -6,6 +6,7 @@
 #include "IconsFontAwesome6.h"
 #include "gui/group_swatch.hpp"
 #include "gui/theme.hpp"
+#include "gui/tooltip.hpp"
 #include "imgui_internal.h"
 
 namespace lumice::gui::components {
@@ -53,6 +54,7 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     pulse_present |= state.pulse_id == card.id;
     const std::string key = std::to_string(card.id);
     ImGui::PushID(key.c_str());
+    auto* gap_ink = ImGui::GetWindowDrawList();
     if (spec.child_cards) {
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
       ImGui::BeginChild(
@@ -75,6 +77,12 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
       }
     }
     const float body_right = inner.max.x - (action_width > 0 ? action_width + spacing : 0);
+    const bool has_thumbnail = spec.thumbnail && spec.thumbnail_width > 0;
+    const float side = has_thumbnail ? std::min(UiPx(spec.thumbnail_width), inner.max.y - inner.min.y) : 0;
+    const float top = inner.min.y + (inner.max.y - inner.min.y - side) * .5f;
+    const ImRect handle = has_thumbnail ? ImRect({ inner.min.x, top }, { inner.min.x + side, top + side }) :
+                                          ImRect(inner.min, { body_right, inner.max.y });
+    const bool reorderable = spec.mode == CardMode::kReorderable && card.selectable && !spec.select_on_press;
     ImGui::SetCursorScreenPos(inner.min);
     ImGui::BeginDisabled(!card.selectable);
     if (ImGui::InvisibleButton(
@@ -83,22 +91,42 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
       edit.selected = card.id;
     }
     ImGui::EndDisabled();
-    if (spec.mode == CardMode::kReorderable) {
-      if (ImGui::BeginDragDropSource()) {
+    if (reorderable) {
+      // Classify the press origin relative to the item, so scrolling cannot move the
+      // handle away from its own captured press. Crossing from body to handle never reclassifies it.
+      const auto offset = ImGui::GetCurrentContext()->ActiveIdClickOffset;
+      const ImVec2 press(inner.min.x + offset.x, inner.min.y + offset.y);
+      bool dragging = false;
+      if (handle.Contains(press) && ImGui::BeginDragDropSource()) {
         const DragCard payload{ list, card.id };
         ImGui::SetDragDropPayload(kPayload, &payload, sizeof(payload));
         ImGui::TextUnformatted(card.title);
         ImGui::EndDragDropSource();
+        dragging = true;
       }
-      if (ImGui::BeginDragDropTarget()) {
-        if (const auto* payload = ImGui::AcceptDragDropPayload(kPayload)) {
-          if (payload->DataSize == sizeof(DragCard)) {
-            DragCard source{};
-            std::memcpy(&source, payload->Data, sizeof(source));
-            const bool exists =
-                std::any_of(cards.begin(), cards.end(), [&](const Card& c) { return c.id == source.id; });
-            if (source.list == list && exists && source.id != card.id) {
-              edit.reorder = CardReorder{ source.id, card.id };
+      if (dragging || (ImGui::IsItemHovered() && handle.Contains(ImGui::GetIO().MousePos))) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        SetWrappedTooltip("Drag to reorder. Click to edit.");
+      }
+      if (ImGui::BeginDragDropTargetCustom(ImRect(start, { body_right, end.y }), ImGui::GetID("drop"))) {
+        const auto* payload = ImGui::GetDragDropPayload();
+        if (payload && payload->IsDataType(kPayload) && payload->DataSize == sizeof(DragCard)) {
+          DragCard source{};
+          std::memcpy(&source, payload->Data, sizeof(source));
+          const auto from = std::find_if(cards.begin(), cards.end(), [&](const Card& c) { return c.id == source.id; });
+          const bool after = ImGui::GetIO().MousePos.y >= (start.y + end.y) * .5f;
+          const auto gap = &card - cards.begin() + (after ? 1 : 0);
+          if (source.list == list && from != cards.end() && gap != from - cards.begin() &&
+              gap != from - cards.begin() + 1) {
+            constexpr auto flags = ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
+            if (const auto* accepted = ImGui::AcceptDragDropPayload(kPayload, flags)) {
+              const float half_gap = ImGui::GetStyle().ItemSpacing.y * .5f;
+              const float y = after ? end.y + half_gap : start.y - half_gap;
+              gap_ink->AddLine({ start.x + UiPx(2), y }, { end.x - UiPx(2), y }, ImGui::GetColorU32(AccentColor()),
+                               UiPx(2));
+              if (accepted->IsDelivery()) {
+                edit.reorder = CardReorder{ source.id, card.id, after };
+              }
             }
           }
         }
@@ -106,11 +134,12 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
       }
     }
     auto* ink = ImGui::GetWindowDrawList();
+    if (!card.enabled) {
+      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * ImGui::GetStyle().DisabledAlpha);
+    }
     float text_x = inner.min.x;
-    if (spec.thumbnail && spec.thumbnail_width > 0) {
-      const float side = std::min(UiPx(spec.thumbnail_width), inner.max.y - inner.min.y);
-      const float top = inner.min.y + (inner.max.y - inner.min.y - side) * .5f;
-      const CanvasRect slot{ { text_x, top }, { text_x + side, top + side } };
+    if (has_thumbnail) {
+      const CanvasRect slot{ handle.Min, handle.Max };
       ink->PushClipRect(slot.min, slot.max, true);
       spec.thumbnail(card, slot);
       ink->PopClipRect();
@@ -139,6 +168,11 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
       ImGui::EndGroup();
     }
     ink->PopClipRect();
+    if (!card.enabled) {
+      ImGui::PopStyleVar();
+    }
+    // The interactive footer owns its availability and disabled-control alpha.
+    // Keep it outside the passive-body scope so unavailable controls dim exactly once.
     if (spec.footer && spec.footer_height > 0) {
       ImGui::SetCursorScreenPos({ text_x, body.max.y });
       ImGui::BeginChild(

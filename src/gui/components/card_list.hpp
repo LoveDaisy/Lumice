@@ -52,6 +52,7 @@ struct CardListState {
 };
 struct CardReorder {
   uint64_t from_id, to_id;
+  bool insert_after = false;  // target gap in the current (pre-removal) list
 };
 struct CardToggle {
   uint64_t id;
