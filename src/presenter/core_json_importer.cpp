@@ -421,6 +421,14 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
 
     if (js.contains("light_source")) {
       auto& jl = js["light_source"];
+      if (jl.contains("type") && jl["type"] == "lamp") {
+        const std::string msg =
+            "This document uses a lamp light source. The GUI supports Sun only, so the "
+            "document was not loaded. Use the original config with the CLI to render lamp scenes.";
+        GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+        AppendDocumentLoadNotice(msg);
+        return false;
+      }
       state.sun.altitude = jl.value("altitude", SunConfig{}.altitude);
       state.sun.diameter = jl.value("diameter", SunConfig{}.diameter);
       // Exact comparison, no epsilon: an absent key and a written `0` both parse to exactly 0.0f,
