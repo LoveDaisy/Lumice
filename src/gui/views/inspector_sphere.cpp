@@ -236,6 +236,36 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
              ImGui::GetColorU32(ImGuiCol_Text), std::string("Interior ") + kinds[kind] + " / D=" + Number(point.value));
     }
   }
+  if (RadialMode(frame) && frame.data.radial) {
+    if (frame.display.sphere_contours) {
+      for (const auto& contour : presenter::ExtractSphereContour(data.grid, frame.data.radial_delta_rad)) {
+        globe.Polyline(contour.points, viz::kArcActive, 2);
+      }
+    }
+    const int feature = frame.data.radial_feature;
+    if (feature >= 0 && feature < static_cast<int>(frame.data.radial->features.size())) {
+      const auto& f = frame.data.radial->features[feature];
+      if (f.value.kind == 1 || f.value.onset_source == 5) {
+        for (const auto& p : f.locus) {
+          if (globe.Depth(p) >= 0) {
+            ink->AddCircleFilled(globe.Project(p), UiPx(2), viz::kArcActive);
+          }
+        }
+      }
+    }
+    if (frame.data.radial_node) {
+      const auto& u = frame.data.radial_node->u;
+      const Vec p{ u[0], u[1], u[2] };
+      const auto position = globe.Project(p);
+      if (globe.Depth(p) >= 0) {
+        ink->AddCircleFilled(position, UiPx(4), viz::kArcActive);
+      } else {
+        ink->AddCircle(position, UiPx(4), viz::kArcActive);
+      }
+      ink->AddText(Plus(position, ImVec2(UiPx(8), 0)), ImGui::GetColorU32(ImGuiCol_Text),
+                   globe.Depth(p) >= 0 ? "witness u" : "witness u / back");
+    }
+  }
   const auto* active_event = HighlightedEvent(frame);
   if (frame.display.sphere_tir) {
     for (const auto& kink : data.kinks) {

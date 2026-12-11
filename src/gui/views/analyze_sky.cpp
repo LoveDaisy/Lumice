@@ -122,6 +122,145 @@ void Chromatic(const InspectorFrame& frame, const SkyProjection& project, comp::
     }
   }
 }
+
+std::optional<InspectorEdit> RadialSky(const InspectorFrame& frame, const SkyProjection& project,
+                                       comp::PickRequest pick, comp::CanvasTooltip& hover) {
+  if (!frame.data.radial || frame.model.EffectiveSkeleton().family != presenter::Skeleton::kRandom) {
+    return {};
+  }
+  const auto& data = *frame.data.radial;
+  const auto& s = frame.input.sun;
+  std::array<double, 3> up{ -s[2] * s[0], -s[2] * s[1], 1 - s[2] * s[2] };
+  double norm = std::hypot(up[0], up[1], up[2]);
+  if (norm < 1e-12) {
+    up = { 1, 0, 0 };
+    norm = 1;
+  }
+  for (double& v : up) {
+    v /= norm;
+  }
+  const double side[]{ s[1] * up[2] - s[2] * up[1], s[2] * up[0] - s[0] * up[2], s[0] * up[1] - s[1] * up[0] };
+  auto sky = [&](double delta, double az) {
+    std::array<double, 3> p{};
+    for (int j = 0; j < 3; ++j) {
+      p[j] = std::cos(delta) * s[j] + std::sin(delta) * (std::cos(az) * up[j] + std::sin(az) * side[j]);
+    }
+    return p;
+  };
+  auto* ink = ImGui::GetWindowDrawList();
+  double nearest = UiPx(8);
+  std::optional<InspectorEdit> hit;
+  auto ring = [&](double delta, int feature, ImU32 color, bool dashed, bool star, const std::string& label) {
+    if (!std::isfinite(delta)) {
+      return;
+    }
+    auto candidate = ModeEdit(InspectorEdit::Kind::kRadialCursor, feature);
+    candidate.vector[0] = delta;
+    if (star) {
+      const auto p = project(sky(delta, 0).data());
+      if (!Finite(p)) {
+        return;
+      }
+      for (int axis = 0; axis < 4; ++axis) {
+        const double a = axis * kInspectorPi / 4;
+        const ImVec2 offset(UiPx(6) * std::cos(a), UiPx(6) * std::sin(a));
+        ink->AddLine(Plus(p, offset), Plus(p, ImVec2(-offset.x, -offset.y)), color, UiPx(1.5));
+      }
+      if (pick.hovered) {
+        hover.Consider(pick.position, p, p, label, 3, UiPx(10));
+        const double distance = std::hypot(p.x - pick.position.x, p.y - pick.position.y);
+        if (distance <= nearest) {
+          nearest = distance;
+          hit = candidate;
+        }
+      }
+      return;
+    }
+    ImVec2 previous{ NAN, NAN };
+    for (int i = 0; i <= 360; ++i) {
+      const auto p = project(sky(delta, i * 2 * kInspectorPi / 360).data());
+      if (project.Connected(previous, p) && (!dashed || (i / 3) % 2 == 0)) {
+        ink->AddLine(previous, p, color, UiPx(1.5));
+        if (pick.hovered) {
+          hover.Consider(pick.position, previous, p, label, 2, UiPx(8));
+          const double dx = p.x - previous.x, dy = p.y - previous.y;
+          const double length2 = dx * dx + dy * dy;
+          const double t =
+              length2 > 0 ?
+                  std::clamp(((pick.position.x - previous.x) * dx + (pick.position.y - previous.y) * dy) / length2, 0.0,
+                             1.0) :
+                  0;
+          const double distance =
+              std::hypot(pick.position.x - previous.x - t * dx, pick.position.y - previous.y - t * dy);
+          if (distance < nearest && (feature >= 0 || !hit)) {
+            nearest = distance;
+            hit = candidate;
+          }
+        }
+      }
+      previous = p;
+    }
+  };
+  const auto gaps = presenter::RadialGaps(data);
+  for (int i = 0; i < static_cast<int>(data.features.size()); ++i) {
+    const auto& f = data.features[i].value;
+    if (!presenter::RadialFeatureVisible(f, frame.display.optical_bounds)) {
+      continue;
+    }
+    std::string label =
+        presenter::RadialFeatureLabel(data, i) + " / delta=" + Number(f.delta_rad * 180 / kInspectorPi, " deg");
+    if (f.has_chromatic_match) {
+      label += " / Red=" + Number(f.delta_red_rad * 180 / kInspectorPi) +
+               " / Blue=" + Number(f.delta_blue_rad * 180 / kInspectorPi);
+    }
+    const auto& summary = data.summary;
+    const double gap =
+        summary.has_corridor_open ?
+            std::max({ summary.corridor_min_rad - f.delta_rad, f.delta_rad - summary.corridor_max_rad, 0.0 }) :
+            NAN;
+    const bool closed = f.kind == 2 && !f.corridor_open;
+    if (closed) {
+      label += std::string(gap < kInspectorPi / 180 ? " / near grazing" : "") +
+               " / gap Delta=" + Number(gap * 180 / kInspectorPi, " deg");
+    }
+    const auto closed_color = gap < kInspectorPi / 180 ? viz::kArcActive : ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    ring(f.delta_rad, i,
+         f.kind == 3 ? (f.color == 0 ? viz::kDispersionBlue : viz::kDispersionRed) :
+         RadialMode(frame) && i == frame.data.radial_feature ? viz::kArcActive :
+         closed                                              ? closed_color :
+                                                               viz::kArc,
+         closed, f.kind == 0 || f.kind == 1, label);
+  }
+  const auto& r = data.summary;
+  for (int end = 0; end < 2; ++end) {
+    const double corridor = end == 0 ? r.corridor_min_rad : r.corridor_max_rad;
+    if (r.has_corridor_open && presenter::RadialCoincidentRing(data, corridor) < 0) {
+      ring(corridor, -1, viz::kArc, true, false,
+           end == 0 ? "Corridor min (finite lattice)" : "Corridor max (finite lattice)");
+    }
+    if (frame.display.optical_bounds && r.has_optical_domain) {
+      const bool grazing = gaps[end] < kInspectorPi / 180;
+      ring(end == 0 ? r.optical_min_rad : r.optical_max_rad, -1,
+           grazing ? viz::kArcActive : ImGui::GetColorU32(ImGuiCol_TextDisabled), true, false,
+           std::string(end == 0 ? "Optical min" : "Optical max") + (grazing ? " / near grazing" : "") +
+               " / gap Delta=" + Number(gaps[end] * 180 / kInspectorPi, " deg"));
+    }
+  }
+  if (RadialMode(frame) && frame.data.radial_initialized) {
+    // Cursor ink is not another feature hit target; it does not mask catalog selection.
+    const auto saved = hit;
+    ring(frame.data.radial_delta_rad, -1, viz::kArcActive, false, false, "Live delta ring");
+    hit = saved;
+    if (frame.data.radial_sky) {
+      const auto point = project(frame.data.radial_sky->data());
+      if (Finite(point)) {
+        ink->AddCircleFilled(point, UiPx(4), viz::kArcActive);
+        ink->AddCircle(point, UiPx(6), ImGui::GetColorU32(ImGuiCol_FrameBg), 0, UiPx(2));
+      }
+    }
+  }
+  return hit;
+}
 }  // namespace
 
 void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& view, comp::CanvasRect rect, float sx,
@@ -217,11 +356,12 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       hit = result;
     }
   }
+  const auto radial_hit = show_arc_curves ? RadialSky(frame, project, pick, hover) : std::nullopt;
   Chromatic(frame, project, pick, hover);
   // Independent Fiber sky cursor is a diamond + crosshair, never the cone's ring/dot.
   const bool fiber_cursor =
       !selection || (show_arc_curves && curves[selection->curve].layer == presenter::CurveLayer::kFiber);
-  if (fiber_cursor && frame.model.Selection().sky) {
+  if (!RadialMode(frame) && fiber_cursor && frame.model.Selection().sky) {
     const auto point = project(frame.model.Selection().sky->data());
     if (Finite(point)) {
       if (pick.hovered) {
@@ -244,7 +384,9 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
     comp::DrawValueTooltip(hover.text);
   }
   if (pick.admitted) {
-    if (hit) {
+    if (radial_hit) {
+      edits.push_back(*radial_hit);
+    } else if (hit) {
       auto edit = ModeEdit(InspectorEdit::Kind::kArcNode, static_cast<int>(hit->curve));
       edit.node = static_cast<int>(hit->node);
       edits.push_back(edit);

@@ -1,6 +1,7 @@
 #ifndef LUMICE_PRESENTER_INSPECTOR_DATA_HPP_
 #define LUMICE_PRESENTER_INSPECTOR_DATA_HPP_
 
+#include <limits>
 #include <memory>
 
 #include "presenter/analyze_viewmodel.hpp"
@@ -165,6 +166,46 @@ struct SphereContour {
   double level = 0;  // radians; independent short polylines, never joined across gaps
   std::vector<SpherePoint> points;
 };
+struct SphereGridSample {
+  SpherePoint u{};
+  double value = std::numeric_limits<double>::quiet_NaN();
+};
+struct SphereGrid {
+  int width = 0;
+  std::vector<SphereGridSample> samples;
+};
+// Linear interpolation on the retained coarse grid; display approximation, not a solver.
+std::vector<SphereContour> ExtractSphereContour(const SphereGrid& grid, double delta_rad);
+
+struct RadialFeature {
+  LUMICE_AnalyzeRandomRadialFeature value{};  // Pointer fields are cleared; locus owns the samples.
+  std::vector<SpherePoint> locus;
+};
+struct RandomRadialData {
+  LUMICE_ErrorCode error = LUMICE_OK;
+  LUMICE_AnalyzeRandomRadial summary{};  // Pointer fields are cleared; vectors own the payload.
+  std::vector<LUMICE_AnalyzeRandomRadialBin> bins;
+  std::vector<LUMICE_AnalyzeRandomRadialWavelengthBin> wavelength_bins;
+  std::vector<RadialFeature> features;
+};
+RandomRadialData QueryRandomRadial(const InspectorInput& input, QueryTicket* ticket = nullptr);
+bool RadialFeatureVisible(const LUMICE_AnalyzeRandomRadialFeature& feature, bool optical_bounds);
+// Index of the nearest open critical ring within a quarter degree, or -1.
+int RadialCoincidentRing(const RandomRadialData& data, double bound_rad);
+std::array<double, 2> RadialGaps(const RandomRadialData& data);
+std::string RadialFeatureLabel(const RandomRadialData& data, int feature);
+using RadialPose = std::array<double, 9>;
+std::optional<RadialPose> BuildRadialMeridianPose(const SpherePoint& witness_u, const SpherePoint& d_out_body,
+                                                  const SpherePoint& sun,
+                                                  const std::optional<RadialPose>& prev_pose = {});
+struct RadialNode {
+  std::optional<LUMICE_AnalyzeNode> node;
+  NodeDetails details;
+};
+// ExpandNode needs only u. All exact ray/optics reads stay on the query worker.
+RadialNode QueryRadialNode(const InspectorInput& input, const RandomRadialData& data, double delta_rad, int feature,
+                           const std::optional<RadialPose>& prev_pose = {}, QueryTicket* ticket = nullptr);
+
 struct SphereData {
   LUMICE_ErrorCode error = LUMICE_OK;
   std::vector<std::string> notes;
@@ -184,6 +225,7 @@ struct SphereData {
   // Describes coarse sampling, not a completeness certificate or a zero-field claim.
   std::string contour_status = "Contours unavailable";
   std::vector<SphereContour> contours;
+  SphereGrid grid;
 };
 // Owns every copied result; cancellation is polled between queries, grid rows and
 // contour levels, and passed into the critical search's cooperative callback.

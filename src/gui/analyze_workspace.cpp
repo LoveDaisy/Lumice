@@ -182,8 +182,10 @@ void DrawPathControls(bool quick_toggles) {
       "Show red/blue position and TIR separation." },
     { "tir_markers", "TIR Markers", nullptr, g_path_active, reason, components::Command::Role::kToggle,
       display.tir_markers, "Show total internal reflection onset markers." },
+    { "optical_bounds", "Optical Bounds", nullptr, g_path_active, reason, components::Command::Role::kToggle,
+      display.optical_bounds, "Show optical bounds and closed radial critical rings." },
   };
-  if (const auto changed = components::DrawOverlayMenu("canvas_layers", { layers, 6 }, "Layers###canvas_layers")) {
+  if (const auto changed = components::DrawOverlayMenu("canvas_layers", { layers, 7 }, "Layers###canvas_layers")) {
     switch (*changed) {
       case 0:
         g_canvas_layers.show_mc = !g_canvas_layers.show_mc;
@@ -198,7 +200,8 @@ void DrawPathControls(bool quick_toggles) {
         InspectorEdit edit;
         edit.kind = *changed == 3 ? InspectorEdit::Kind::kBlur :
                     *changed == 4 ? InspectorEdit::Kind::kChromatic :
-                                    InspectorEdit::Kind::kTirMarkers;
+                    *changed == 5 ? InspectorEdit::Kind::kTirMarkers :
+                                    InspectorEdit::Kind::kOpticalBounds;
         edit.enabled = !layers[*changed].selected;
         g_inspector.Apply(edit);
         break;

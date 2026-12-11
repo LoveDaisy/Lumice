@@ -19,7 +19,7 @@ enum class InspectorProfile { kArc, kFiber };
 struct InspectorDisplay {
   bool info = true, full_range = false, rgb_transmission = false;
   bool collapsed_density = false, sky_map = true;
-  bool tir_markers = false;
+  bool tir_markers = false, optical_bounds = false;
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
   unsigned factors = 31;
   int crystal_frame = 0;                            // 0: world, 1: crystal body
@@ -51,6 +51,14 @@ struct InspectorSnapshot {
   std::optional<LUMICE_AnalyzeDecomposition> decomposition;
   std::shared_ptr<const presenter::SphereData> sphere;
   std::map<std::vector<int>, std::shared_ptr<const presenter::SphereData>> spheres;
+  std::shared_ptr<const presenter::RandomRadialData> radial;
+  std::map<std::vector<int>, std::shared_ptr<const presenter::RandomRadialData>> radials;
+  int radial_bin = -1, radial_feature = -1;
+  double radial_delta_rad = 0;
+  bool radial_initialized = false;
+  std::optional<LUMICE_AnalyzeNode> radial_node;
+  std::optional<presenter::RadialPose> radial_pose;
+  std::optional<std::array<double, 3>> radial_sky;
   int active_member = 0;  // Base sky-distinct representative, never an appended Fiber source.
   std::vector<std::optional<double>> member_contributions;  // Weighted integrals at the queried sky point.
   std::vector<presenter::Claim> terrain;
@@ -64,6 +72,8 @@ struct InspectorEdit {
   enum class Kind {
     kNone,
     kArcNode,
+    kRadialCursor,
+    kOpticalBounds,
     kMember,
     kSkyPoint,
     kLayer,
@@ -137,7 +147,7 @@ class AnalyzeRuntime {
   components::PressCapture crystal_press, profile_press, sphere_press;
 
  private:
-  enum class Work { kTrace, kSelection, kFiber, kDensityProfile, kTerrain, kBandSum, kSphere };
+  enum class Work { kTrace, kSelection, kFiber, kDensityProfile, kTerrain, kBandSum, kSphere, kRandomRadial };
   struct Completion;
   struct CacheEntry {
     presenter::InspectorInput input;
@@ -146,6 +156,7 @@ class AnalyzeRuntime {
     presenter::AnalyzeViewModel model;
     std::shared_ptr<InspectorSnapshot> snapshot;
     bool band_complete, terrain_complete;
+    InspectorProfile profile;
     std::string status;
   };
   bool BandSumEnabled() const { return band_sum_enabled_ || (inspector_sky_requested_ && display_.sky_map); }

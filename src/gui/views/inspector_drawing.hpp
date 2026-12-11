@@ -132,7 +132,14 @@ inline const std::vector<int>& ActiveMemberFaces(const InspectorFrame& frame) {
 inline bool ActiveMemberCurve(const InspectorFrame& frame, const presenter::Curve& curve) {
   return frame.model.Curves().members[curve.member_index].faces == ActiveMemberFaces(frame);
 }
+inline bool RadialMode(const InspectorFrame& frame) {
+  return frame.model.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
+         frame.display.profile != InspectorProfile::kFiber;
+}
 inline bool CurrentDetails(const InspectorFrame& frame) {
+  if (RadialMode(frame)) {
+    return frame.data.radial_node.has_value();
+  }
   const auto selection = frame.model.Selection().arc;
   const auto details = frame.data.detail_selection;
   return selection && details && selection->curve == details->curve && selection->node == details->node;

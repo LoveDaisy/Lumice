@@ -18,7 +18,7 @@ struct InspectorProbe {
   bool synthetic_profile = false, synthetic_crystal = false, capture_text = false;
   bool deterministic_waits = false, waiting_for_worker = false;
   int status_mode = 0, profile_kind = 0, reach_status = -1, pole_mode = 0;
-  bool clip_profile = false, other_member_fiber = true;
+  bool clip_profile = false, other_member_fiber = true, radial_sky = false;
   ImRect footer;
   std::string text;
   std::shared_ptr<const lumice::presenter::SphereData> sphere_override;
@@ -176,7 +176,28 @@ void DrawInspectorProbe(ImGuiTestContext*) {
     if (g_inspector.capture_text) {
       ImGui::LogToBuffer();
     }
-    views::DrawPathInspector(runtime);
+    views::DrawPathInspector(
+        runtime, g_inspector.radial_sky ?
+                     views::InspectorSkyDraw{ [](const views::InspectorFrame& frame, gui::components::CanvasRect rect,
+                                                 gui::components::PressCapture& press, views::InspectorEdits& edits) {
+                       views::CanvasBackground(rect);
+                       const gui::components::InputRoute route{ "pick", rect };
+                       const auto event =
+                           gui::components::RouteCanvasInput("radial_sky_pick", rect, { { &route, 1 } }, press);
+                       const auto hover = gui::components::CanvasHover();
+                       LUMICE_AnnotationView view{};
+                       view.width = static_cast<int>(views::Width(rect));
+                       view.height = static_cast<int>(views::Height(rect));
+                       view.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
+                       view.lens_fov = 360;
+                       view.visible = LUMICE_VISIBLE_FULL;
+                       gui::components::PickRequest pick;
+                       pick.position = hover ? *hover : event.position;
+                       pick.hovered = hover.has_value();
+                       pick.admitted = event.stationary_release;
+                       views::DrawAnalyzeSky(frame, view, rect, 1, 1, pick, edits);
+                     } } :
+                     views::InspectorSkyDraw{});
     if (g_inspector.capture_text) {
       g_inspector.text = ImGui::GetCurrentContext()->LogBuffer.c_str();
       ImGui::LogFinish();
@@ -930,6 +951,147 @@ void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections,
 
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
   {
+    auto* radial = IM_REGISTER_TEST(engine, "path_inspector", "random_radial_scrub_spectrum_features_and_warning");
+    radial->GuiFunc = DrawInspectorProbe;
+    radial->TestFunc = [](ImGuiTestContext* ctx) {
+      StartInspector(ctx);
+      g_inspector.deterministic_waits = true;
+      struct Cleanup {
+        ~Cleanup() { g_inspector = {}; }
+      } cleanup;
+      auto& runtime = *g_inspector.runtime;
+      g_inspector.radial_sky = true;
+      runtime.Open(fixture::InspectorPrism(true));
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.Snapshot().radial && runtime.Snapshot().radial_node);
+      IM_CHECK(InspectorText(ctx).find("Radial I(delta)") != std::string::npos);
+      const auto revision = runtime.Revision();
+      const auto payload = runtime.Snapshot().radial;
+      ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
+      IM_CHECK(WaitInspector(ctx));
+      InspectorFrame(ctx);
+      IM_CHECK(runtime.Display().rgb_transmission);
+      IM_CHECK(ProfileInk(ctx, gui::viz::kDispersionRed) > 10);
+      IM_CHECK(ProfileInk(ctx, gui::viz::kDispersionBlue) > 10);
+      ctx->ItemClick("**/###profile_overlays");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("###optical_bounds");
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->SetRef("Inspector test");
+      InspectorFrame(ctx);
+      IM_CHECK(runtime.Display().optical_bounds);
+      IM_CHECK_EQ(runtime.Revision(), revision);
+      IM_CHECK(runtime.Snapshot().radial == payload);
+      const auto plot = ctx->ItemInfo("**/profile_scrub");
+      const auto before = *runtime.Snapshot().radial_pose;
+      ctx->MouseMoveToPos(ImVec2(plot.RectFull.Min.x + plot.RectFull.GetWidth() * 0.2f, plot.RectFull.GetCenter().y));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(plot.RectFull.Min.x + plot.RectFull.GetWidth() * 0.5f, plot.RectFull.GetCenter().y));
+      ctx->MouseUp(0);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.Snapshot().radial_node);
+      IM_CHECK(*runtime.Snapshot().radial_pose != before);
+      IM_CHECK(runtime.Snapshot().selected.expansion);
+      IM_CHECK(CaptureInspector(ctx, "inspector_radial_sky.png"));
+      auto sky_pixel = [&](const double* sky) {
+        const auto item = ctx->ItemInfo("**/radial_sky_pick");
+        LUMICE_AnnotationView view{};
+        view.width = static_cast<int>(item.RectFull.GetWidth());
+        view.height = static_cast<int>(item.RectFull.GetHeight());
+        view.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
+        view.lens_fov = 360;
+        view.visible = LUMICE_VISIBLE_FULL;
+        const float direction[]{ -static_cast<float>(sky[0]), -static_cast<float>(sky[1]),
+                                 -static_cast<float>(sky[2]) };
+        float x = 0, y = 0;
+        int valid = 0;
+        LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
+        return ImVec2(item.RectFull.Min.x + x, item.RectFull.Min.y + y);
+      };
+      const auto& f = payload->features.front().value;
+      const auto& sun = runtime.Input().sun;
+      const double ring_sky[]{ sun[0] * std::cos(f.delta_rad), -std::sin(f.delta_rad), sun[2] * std::cos(f.delta_rad) };
+      ctx->MouseMoveToPos(sky_pixel(ring_sky));
+      ctx->MouseClick(0);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK_EQ(runtime.Snapshot().radial_feature, 0);
+      const double saved_delta = runtime.Snapshot().radial_delta_rad;
+      // The sun is empty sky for this prism literal; it has no radial point mass.
+      ctx->MouseMoveToPos(sky_pixel(sun.data()));
+      ctx->MouseClick(0);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
+      ctx->ItemClick("**/profile_context/arc/###command");
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK_EQ(runtime.Snapshot().radial_delta_rad, saved_delta);
+      IM_CHECK(runtime.Snapshot().radial_node);
+      ctx->ItemClick("**/bottom_view/sphere/###command");
+      InspectorFrame(ctx);
+      IM_CHECK(CaptureInspector(ctx, "inspector_radial_prism.png"));
+      auto input = fixture::InspectorPrism(true);
+      input.faces = { 3, 1, 5, 7 };
+      runtime.Open(input);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.Snapshot().radial_feature >= 0);
+      const auto& features = runtime.Snapshot().radial->features;
+      const auto found_pole =
+          std::find_if(features.begin(), features.end(), [](const auto& f) { return f.value.kind == 1; });
+      IM_CHECK(found_pole != features.end());
+      const int pole = static_cast<int>(found_pole - features.begin());
+      const auto row =
+          std::string("**/radial_features/") + std::to_string(pole) + "/feature/radial_feature/select/###command";
+      // Move off the pole first, then let the rendered feature row restore all views.
+      auto cursor = views::ModeEdit(Kind::kRadialCursor, -1);
+      cursor.vector[0] = 170 * views::kInspectorPi / 180;
+      runtime.Apply(cursor);
+      IM_CHECK(WaitInspector(ctx));
+      ctx->ItemClick(row.c_str());
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK_EQ(runtime.Snapshot().radial_feature, pole);
+      IM_CHECK(runtime.Snapshot().radial_node && runtime.Snapshot().selected.expansion);
+      IM_CHECK(CaptureInspector(ctx, "inspector_radial_pole.png"));
+      runtime.Apply(cursor);
+      IM_CHECK(WaitInspector(ctx));
+      ctx->ItemClick("**/bottom_view/sky/###command");
+      InspectorFrame(ctx);
+      const auto& pole_sun = runtime.Input().sun;
+      const double antisun[]{ -pole_sun[0], -pole_sun[1], -pole_sun[2] };
+      ctx->MouseMoveToPos(sky_pixel(antisun));
+      ctx->MouseClick(0);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK_EQ(runtime.Snapshot().radial_feature, pole);
+      // Real non-uniform law with an explicit Random reference override.
+      runtime.Open(fixture::InspectorPrism());
+      runtime.Apply(fixture::InspectorCommand(Kind::kSkeleton, static_cast<int>(lumice::presenter::Skeleton::kRandom)));
+      IM_CHECK(WaitInspector(ctx));
+      InspectorFrame(ctx);
+      const auto plot_info = ctx->ItemInfo("**/profile_scrub");
+      const auto* glyph = ImGui::GetFont()->FindGlyphNoFallback(0xf071);
+      IM_CHECK(glyph);
+      std::optional<ImVec2> warning;
+      const auto& vertices = plot_info.Window->DrawList->VtxBuffer;
+      for (int i = 0; i + 2 < vertices.Size; ++i) {
+        const auto& a = vertices[i];
+        const auto& b = vertices[i + 2];
+        if (a.col == ImGui::GetColorU32(gui::WarningTextColor()) && a.uv.x == glyph->U0 && a.uv.y == glyph->V0 &&
+            b.uv.x == glyph->U1 && b.uv.y == glyph->V1) {
+          warning = ImVec2((a.pos.x + b.pos.x) / 2, (a.pos.y + b.pos.y) / 2);
+          break;
+        }
+      }
+      IM_CHECK(warning.has_value());
+      ctx->MouseMoveToPos(*warning);
+      ctx->SleepNoSkip(0.6f, 1.0f / 60);
+      bool explanation = false;
+      for (const auto* window : ImGui::GetCurrentContext()->Windows) {
+        if (window->Active && (window->Flags & ImGuiWindowFlags_Tooltip)) {
+          explanation |= DrawnAscii(*window->DrawList, window->Rect()).find("HaarSO(3)reference") != std::string::npos;
+        }
+      }
+      IM_CHECK(explanation);
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "path_inspector", "semantic_branches_prefer_arcs_and_explain_point_fibers");
     test->GuiFunc = DrawInspectorProbe;
     test->TestFunc = [](ImGuiTestContext* ctx) {
@@ -1629,7 +1791,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(!runtime.Cancelled() && runtime.Revision() > before_retry);
     IM_CHECK(WaitInspector(ctx));
     sections.Next("standalone fiber");
-    // A 3D Random path has no forward Arc and needs no synthetic return target.
+    // A 3D Random path keeps its real radial return address across independent sky Fibers.
     runtime.Open(fixture::InspectorPrism(true));
     IM_CHECK(WaitInspector(ctx));
     auto sky_point = views::ModeEdit(Kind::kSkyPoint, 0);
@@ -1639,7 +1801,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     InspectorFrame(ctx);
     IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
     IM_CHECK(runtime.Snapshot().fiber_sky == std::make_optional(sky_point.vector));
-    IM_CHECK(!ctx->ItemExists("**/profile_context/arc/###command"));
+    IM_CHECK(ctx->ItemExists("**/profile_context/arc/###command"));
     IM_CHECK(CaptureInspector(ctx, "inspector_standalone_fiber.png"));
     g_inspector.runtime.reset();
     ctx->Yield(2);

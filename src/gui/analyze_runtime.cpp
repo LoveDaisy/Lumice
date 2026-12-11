@@ -99,6 +99,14 @@ void SetActiveMember(InspectorSnapshot& snapshot, const presenter::AnalyzeViewMo
       break;
     }
   }
+  const auto radial = snapshot.radials.find(faces);
+  if (snapshot.radial != (radial == snapshot.radials.end() ? nullptr : radial->second)) {
+    snapshot.radial = radial == snapshot.radials.end() ? nullptr : radial->second;
+    snapshot.radial_initialized = false;
+    snapshot.radial_node.reset();
+    snapshot.radial_pose.reset();
+    snapshot.radial_sky.reset();
+  }
   const auto found = snapshot.spheres.find(faces);
   snapshot.sphere = found == snapshot.spheres.end() ? nullptr : found->second;
 }
@@ -212,7 +220,7 @@ void AnalyzeRuntime::SaveCache() {
     return entry.generation == generation_ && SameSkeleton(entry.skeleton, skeleton) && SameInput(entry.input, input_);
   });
   cache_.push_front(
-      { input_, generation_, skeleton, model_, snapshot_, band_complete_, terrain_complete_,
+      { input_, generation_, skeleton, model_, snapshot_, band_complete_, terrain_complete_, display_.profile,
         status_.rfind("Query failed:", 0) == 0 ? status_ : "Ready (cached; finite searches; inspect coverage)" });
   if (cache_.size() > 8) {
     cache_.pop_back();
@@ -244,6 +252,7 @@ void AnalyzeRuntime::Activate() {
     snapshot_ = found->snapshot;
     band_complete_ = found->band_complete;
     terrain_complete_ = found->terrain_complete;
+    display_.profile = found->profile;
     status_ = found->status;
     ready_ = true;
     cache_.splice(cache_.begin(), cache_, found);
@@ -274,7 +283,8 @@ void AnalyzeRuntime::SetInspectorOpen(bool open) {
 }
 bool AnalyzeRuntime::MainViewBusy() const {
   const auto relevant = [](Work work) {
-    return work == Work::kTrace || work == Work::kSelection || work == Work::kFiber || work == Work::kBandSum;
+    return work == Work::kTrace || work == Work::kSelection || work == Work::kFiber || work == Work::kBandSum ||
+           work == Work::kRandomRadial;
   };
   return !cancelled_ &&
          ((pending_ && relevant(*pending_)) || (worker_.valid() && worker_epoch_ == epoch_ && relevant(active_work_)));
@@ -404,6 +414,9 @@ void AnalyzeRuntime::Start() {
   if (pending_ == Work::kTrace) {
     work = Work::kTrace;
     pending_.reset();
+  } else if (ready_ && model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
+             (!snapshot_->radial || (!snapshot_->radial_initialized && display_.profile != InspectorProfile::kFiber))) {
+    work = Work::kRandomRadial;
   } else if (ready_ && inspector_open_ &&
              (!snapshot_->sphere ||
               (SpectralEnabled() && !snapshot_->sphere->spectral_requested && snapshot_->sphere->error == LUMICE_OK))) {
@@ -473,12 +486,14 @@ void AnalyzeRuntime::Poll() {
           snapshot_->terrain.clear();
         }
         if (result->work == Work::kTrace) {
+          display_.profile = InspectorProfile::kArc;
           if (model_.Selection().arc) {
             display_.profile =
                 model_.Curves().curves[model_.Selection().arc->curve].layer == presenter::CurveLayer::kFiber ?
                     InspectorProfile::kFiber :
                     InspectorProfile::kArc;
-          } else if (model_.Curves().point_query_required) {
+          } else if (snapshot_->fiber_sky || (model_.Curves().point_query_required &&
+                                              model_.EffectiveSkeleton().family != presenter::Skeleton::kRandom)) {
             display_.profile = InspectorProfile::kFiber;
           }
         }
@@ -506,6 +521,13 @@ void AnalyzeRuntime::Poll() {
         snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
         snapshot_->spheres[worker_faces_] = std::move(sphere);
         SetActiveMember(*snapshot_, model_, snapshot_->active_member);
+      } else if (active_work_ == Work::kRandomRadial) {
+        auto radial = std::make_shared<presenter::RandomRadialData>();
+        radial->error = LUMICE_ERR_UNKNOWN;
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        snapshot_->radials[worker_faces_] = radial;
+        snapshot_->radial = std::move(radial);
+        snapshot_->radial_initialized = true;
       } else if (active_work_ == Work::kTerrain && worker_faces_ == ActiveFaces(input_, model_, *snapshot_)) {
         terrain_complete_ = true;
       }
@@ -747,6 +769,74 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
       next->decomposition = decomposition;
     }
   }
+  if (work == Work::kRandomRadial && focus_fiber) {
+    next->radial =
+        std::make_shared<presenter::RandomRadialData>(presenter::QueryRandomRadial(active_input, ticket.get()));
+    next->radials[active_input.faces] = next->radial;
+    out.error = next->radial->error;
+    next->selected = previous->selected;
+    next->detail_selection = previous->detail_selection;
+    out.model = std::move(model);
+    out.snapshot = std::move(next);
+    return out;
+  }
+  if (model.EffectiveSkeleton().family == presenter::Skeleton::kRandom && !focus_fiber &&
+      (work == Work::kRandomRadial || work == Work::kSelection)) {
+    if (!next->radial) {
+      next->radial =
+          std::make_shared<presenter::RandomRadialData>(presenter::QueryRandomRadial(active_input, ticket.get()));
+      next->radials[active_input.faces] = next->radial;
+    }
+    const auto& radial = *next->radial;
+    out.error = radial.error;
+    if (!next->radial_initialized) {
+      next->radial_feature = -1;
+      next->radial_bin = -1;
+      for (int i = 0; i < static_cast<int>(radial.features.size()); ++i) {
+        const auto& f = radial.features[i].value;
+        if (f.kind == 0 || ((f.kind == 1 || f.kind == 2) && f.corridor_open)) {
+          next->radial_feature = i;
+          next->radial_delta_rad = f.delta_rad;
+          break;
+        }
+      }
+      if (next->radial_feature < 0) {
+        double peak = -1;
+        for (int i = 0; i < static_cast<int>(radial.bins.size()); ++i) {
+          if (radial.bins[i].radiance > peak) {
+            peak = radial.bins[i].radiance;
+            next->radial_bin = i;
+            next->radial_delta_rad = radial.bins[i].delta_center_rad;
+          }
+        }
+      }
+      next->radial_initialized = true;
+    }
+    double nearest = std::numeric_limits<double>::infinity();
+    for (int i = 0; i < static_cast<int>(radial.bins.size()); ++i) {
+      const double distance = std::abs(radial.bins[i].delta_center_rad - next->radial_delta_rad);
+      if (distance < nearest) {
+        nearest = distance;
+        next->radial_bin = i;
+      }
+    }
+    const auto selected = presenter::QueryRadialNode(active_input, radial, next->radial_delta_rad, next->radial_feature,
+                                                     next->radial_pose, ticket.get());
+    next->selected = selected.details;
+    next->radial_node = selected.node;
+    next->radial_sky.reset();
+    model.ClearSelection();
+    if (selected.node) {
+      presenter::RadialPose pose;
+      std::copy(std::begin(selected.node->pose), std::end(selected.node->pose), pose.begin());
+      next->radial_pose = pose;
+      next->radial_sky = std::array<double, 3>{ selected.node->sky[0], selected.node->sky[1], selected.node->sky[2] };
+      model.SelectSkyPoint(*next->radial_sky);
+    }
+    out.model = std::move(model);
+    out.snapshot = std::move(next);
+    return out;
+  }
   const auto curve_manifold = [&](int index) {
     auto result = manifold;
     if (model.Curves().curves[index].layer == presenter::CurveLayer::kFiber &&
@@ -883,6 +973,32 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     crystal_press.suppressed = profile_press.suppressed = sphere_press.suppressed = true;
   }
   switch (edit.kind) {
+    case Kind::kOpticalBounds:
+      display_.optical_bounds = edit.enabled;
+      break;
+    case Kind::kRadialCursor:
+      if (model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom && snapshot_->radial &&
+          std::isfinite(edit.vector[0])) {
+        const auto& radial = *snapshot_->radial;
+        const int feature = edit.index >= 0 && edit.index < static_cast<int>(radial.features.size()) ? edit.index : -1;
+        const double delta =
+            feature >= 0 ? radial.features[feature].value.delta_rad : std::clamp(edit.vector[0], 0.0, kPi);
+        if (display_.profile != InspectorProfile::kFiber && snapshot_->radial_initialized &&
+            snapshot_->radial_feature == feature && snapshot_->radial_delta_rad == delta) {
+          break;
+        }
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        snapshot_->radial_feature = feature;
+        snapshot_->radial_delta_rad = delta;
+        snapshot_->radial_initialized = true;
+        snapshot_->radial_node.reset();
+        snapshot_->radial_sky.reset();
+        snapshot_->selected = {};
+        display_.profile = InspectorProfile::kArc;
+        model_.ClearSelection();
+        Request(Work::kSelection);
+      }
+      break;
     case Kind::kArcNode: {
       const auto before = model_.Selection().arc;
       const int node = edit.node < 0 ? 0 : edit.node;
@@ -938,7 +1054,11 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
         }
       }
       activate_member(edit.index);
-      if (selected >= 0) {
+      if (model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
+          display_.profile != InspectorProfile::kFiber) {
+        model_.ClearSelection();
+        Request(Work::kRandomRadial);
+      } else if (selected >= 0) {
         auto choice = edit;
         choice.kind = Kind::kArcNode;
         choice.index = selected;
@@ -1091,6 +1211,11 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
           query.kind = Kind::kFiber;
           Apply(query);
         }
+      } else if (model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom) {
+        snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
+        snapshot_->radial_node.reset();
+        model_.ClearSelection();
+        Request(Work::kSelection);
       } else {
         const auto faces = ActiveFaces(input_, model_, *snapshot_);
         const int fallback = InspectorProfileCurveIndex(model_, InspectorProfile::kArc, faces);
