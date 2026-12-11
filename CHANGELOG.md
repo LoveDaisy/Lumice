@@ -169,8 +169,10 @@ it was thinking of and false of the C struct beside it.
   `altitude`, `azimuth`, `distance`, `radius`, `range`, `extinction` and `spectrum`; optional
   `z_min`, `z_max` and `beam` describe the medium and emission cone. All lengths share one unit.
   This is single scattering only; direction filters and unsupported frozen orientation laws
-  are rejected. The GUI Sun editor does not expose lamp geometry. See the lamp schema and
-  restrictions in [the configuration reference](https://github.com/LoveDaisy/Lumice/blob/v5.0.1/doc/configuration.md#finite-distance-lamp-type-lamp).
+  are rejected. Lamp scenes are configured for the CLI: the GUI has no lamp fields and does
+  not import lamp geometry, so a lamp document opened in the GUI renders as a Sun at the
+  lamp's altitude. See the lamp schema and restrictions in
+  [the configuration reference](https://github.com/LoveDaisy/Lumice/blob/v5.0.1/doc/configuration.md#finite-distance-lamp-type-lamp).
 
 ### GUI
 

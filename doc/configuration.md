@@ -637,7 +637,7 @@ irrespective of its continuation `prob`; later layers are not traced. Lamp scene
 must be continuous; fully frozen orientations are rejected. Within 0.1 degree of an
 overhead/underfoot lamp, zenith and roll must also be continuous. Wide/random laws and
 overhead lamps use toroid sampling; narrow/frozen zenith or roll use pose closure,
-including smooth nonuniform azimuth. Current GPU backends fall back to CPU for lamps.
+including smooth nonuniform azimuth. Lamp scenes run on the CPU backend and on the Metal and CUDA backends; a backend without lamp support falls back to CPU.
 
 ##### spectrum (Spectrum Configuration)
 
