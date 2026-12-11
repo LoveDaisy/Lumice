@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796957361218,
+  "lastUpdate": 1796957363950,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "69d5e0e8d16b6a7134876bbf120530716abe9acc",
-          "message": "Merge pull request #660 from LoveDaisy/goal/add-2d-j-0-caustic-continuation-and-posecurve-in\n\nfeat(analytic): add 2D J=0 caustic continuation and unified PoseCurve",
-          "timestamp": "2026-11-27T20:18:13+08:00",
-          "tree_id": "92cce1de4d6d2d6168871034b0d63f748257f900",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/69d5e0e8d16b6a7134876bbf120530716abe9acc"
-        },
-        "date": 1795782970954,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 76.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "db80d09847e73993c42c92dd86a70188c8154bf8",
           "message": "Merge pull request #661 from LoveDaisy/goal/refactor-caustic-continuation-to-o-1-residual-co\n\nrefactor(analytic): switch caustic continuation to O(1) J_reg contract and split modules",
           "timestamp": "2026-11-28T02:30:54+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "90a5992e15abdd9d76d5fee037f275fc6e0d74dc",
+          "message": "Merge pull request #778 from LoveDaisy/goal/block-local-merges-into-main\n\nBlock local merges into main",
+          "timestamp": "2026-12-11T10:46:05+08:00",
+          "tree_id": "1fe8f7cbe8fa43e78a1cc3c32bd101a4bb0cd9aa",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/90a5992e15abdd9d76d5fee037f275fc6e0d74dc"
+        },
+        "date": 1796957363150,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.6,
             "unit": "%"
           }
         ]
