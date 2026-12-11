@@ -165,32 +165,102 @@ bool ComputeCorridorProjectionBasis(bool external, const double entry_normal[3],
   return true;
 }
 
-// Minimum 2D Separating-Axis-Theorem signed overlap between two projected convex polygons stored
-// as (x, y) pairs in [begin_a, end_a) and [begin_b, end_b). Positive when overlapping, zero when
-// touching, smoothly negative when disjoint.
-double PairwiseSatOverlap2D(const double* xy, const double* axes, int begin_a, int end_a, int begin_b, int end_b) {
-  double min_overlap = std::numeric_limits<double>::infinity();
-  auto test_edges = [&](int edge_begin, int edge_end, int other_begin, int other_end) {
-    for (int vi = edge_begin; vi < edge_end; ++vi) {
-      const double nx = axes[5 * vi], ny = axes[5 * vi + 1];
-      if (axes[5 * vi + 2] <= 1e-15) {
-        continue;
+struct CorridorHalfplane {
+  double a[2];
+  double b;
+  int vertex;
+  int next;
+  double winding;
+};
+
+// Dual of max r: min sum(lambda_i*b_i), sum(lambda_i*a_i)=0,
+// sum(lambda_i)=1, lambda_i>=0. In two dimensions an extreme dual solution
+// needs at most three normals. Enumerating enclosing triples and antipodal
+// pairs is a deterministic small 3-variable LP, including nonunique optima.
+// Unlike free-variable simplex pivots, it never builds nearly singular bases
+// out of the repeated/opposite edge normals common to unfolded prisms.
+void SolveCorridorInradius(const CorridorHalfplane* planes, int count, double center[2], double* radius, double dual[3],
+                           int active[3]) {
+  constexpr double kRoundoff = 32 * std::numeric_limits<double>::epsilon();
+  *radius = std::numeric_limits<double>::infinity();
+  std::fill_n(dual, 3, 0.0);
+  auto cross = [](const double a[2], const double b[2]) { return a[0] * b[1] - a[1] * b[0]; };
+  for (int i = 0; i < count; ++i) {
+    for (int j = i + 1; j < count; ++j) {
+      const auto& a = planes[i];
+      const auto& b = planes[j];
+      if (std::hypot(a.a[0] + b.a[0], a.a[1] + b.a[1]) <= kRoundoff) {
+        const double value = .5 * (a.b + b.b);
+        if (value < *radius) {
+          *radius = value;
+          active[0] = i;
+          active[1] = j;
+          active[2] = j;
+          dual[0] = dual[1] = .5;
+          dual[2] = 0;
+        }
       }
-      const double min_a = axes[5 * vi + 3], max_a = axes[5 * vi + 4];
-      double min_b = std::numeric_limits<double>::infinity();
-      double max_b = -std::numeric_limits<double>::infinity();
-      for (int k = other_begin; k < other_end; k++) {
-        const double p = xy[2 * k] * nx + xy[2 * k + 1] * ny;
-        min_b = std::min(min_b, p);
-        max_b = std::max(max_b, p);
+      for (int k = j + 1; k < count; ++k) {
+        const auto& c = planes[k];
+        const double ab[2] = { b.a[0] - a.a[0], b.a[1] - a.a[1] };
+        const double ac[2] = { c.a[0] - a.a[0], c.a[1] - a.a[1] };
+        const double determinant = cross(ab, ac);
+        // Unit normals make this a dimensionless conditioning check. Near a
+        // collapsed enclosing triangle its antipodal pair supplies the limit.
+        if (std::fabs(determinant) <= kRoundoff) {
+          continue;
+        }
+        const double weights[3] = { cross(b.a, c.a) / determinant, cross(c.a, a.a) / determinant,
+                                    cross(a.a, b.a) / determinant };
+        if (weights[0] <= 0 || weights[1] <= 0 || weights[2] <= 0) {
+          continue;
+        }
+        const double value = weights[0] * a.b + weights[1] * b.b + weights[2] * c.b;
+        if (value < *radius) {
+          *radius = value;
+          active[0] = i;
+          active[1] = j;
+          active[2] = k;
+          std::copy_n(weights, 3, dual);
+        }
       }
-      const double axis_overlap = std::min(max_a, max_b) - std::max(min_a, min_b);
-      min_overlap = std::min(min_overlap, axis_overlap);
     }
-  };
-  test_edges(begin_a, end_a, begin_b, end_b);
-  test_edges(begin_b, end_b, begin_a, end_a);
-  return std::isfinite(min_overlap) ? min_overlap : std::numeric_limits<double>::quiet_NaN();
+  }
+  assert(std::isfinite(*radius));
+  if (!center) {
+    return;
+  }
+  const auto& a = planes[active[0]];
+  const auto& b = planes[active[1]];
+  const auto& c = planes[active[2]];
+  if (dual[2] > 0) {
+    const double ab[2] = { b.a[0] - a.a[0], b.a[1] - a.a[1] };
+    const double ac[2] = { c.a[0] - a.a[0], c.a[1] - a.a[1] };
+    const double determinant = cross(ab, ac);
+    center[0] = ((b.b - a.b) * ac[1] - (c.b - a.b) * ab[1]) / determinant;
+    center[1] = (ab[0] * (c.b - a.b) - ac[0] * (b.b - a.b)) / determinant;
+  } else {
+    // An antipodal pair fixes one center coordinate. Intersect the remaining
+    // constraints on its optimal line, choosing a feasible center even when
+    // more than three edges are active or the optimum is a line segment.
+    const double offset = .5 * (a.b - b.b);
+    center[0] = offset * a.a[0];
+    center[1] = offset * a.a[1];
+    double lo = -std::numeric_limits<double>::infinity(), hi = -lo;
+    for (int i = 0; i < count; ++i) {
+      const auto& h = planes[i];
+      const double slope = cross(a.a, h.a);
+      const double rhs = h.b - *radius - h.a[0] * center[0] - h.a[1] * center[1];
+      if (slope > kRoundoff) {
+        hi = std::min(hi, rhs / slope);
+      } else if (slope < -kRoundoff) {
+        lo = std::max(lo, rhs / slope);
+      }
+    }
+    const double t = .5 * lo + .5 * hi;
+    center[0] -= t * a.a[1];
+    center[1] += t * a.a[0];
+  }
 }
 
 }  // namespace
@@ -370,6 +440,13 @@ EntryMeasure Corridor::Evaluate(const double s_body[3], double refractive_index,
 }
 
 double Corridor::OverlapMargin(const double s_body[3], double refractive_index) const {
+  return OverlapMargin(s_body, refractive_index, nullptr);
+}
+
+double Corridor::OverlapMargin(const double s_body[3], double refractive_index, double grad_s[3]) const {
+  if (grad_s) {
+    std::fill_n(grad_s, 3, 0.0);
+  }
   const bool external = offsets_.size() == 2;
   double cos_i = 0.0;
   double cos_t = 0.0;
@@ -381,58 +458,115 @@ double Corridor::OverlapMargin(const double s_body[3], double refractive_index) 
     return std::numeric_limits<double>::quiet_NaN();
   }
   if (external) {
+    if (grad_s) {
+      for (int j = 0; j < 3; ++j) {
+        grad_s[j] = -entry_normal_[j];
+      }
+    }
     return cos_i;
   }
 
   const int total_verts = static_cast<int>(points_.size() / 3);
   constexpr int kStackVertCap = 128;
-  double stack_xy[7 * kStackVertCap];
-  std::vector<double> heap_xy;
-  double* xy = stack_xy;
+  CorridorHalfplane stack_planes[kStackVertCap];
+  std::vector<CorridorHalfplane> heap_planes;
+  auto* planes = stack_planes;
   if (total_verts > kStackVertCap) {
-    heap_xy.resize(static_cast<size_t>(7 * total_verts));
-    xy = heap_xy.data();
+    heap_planes.resize(total_verts);
+    planes = heap_planes.data();
   }
-  for (int v = 0; v < total_verts; v++) {
-    const double* p = &points_[3 * static_cast<size_t>(v)];
-    xy[2 * v] = so3::Dot3(p, u);
-    xy[2 * v + 1] = so3::Dot3(p, w);
-  }
-
-  const int polygon_count = static_cast<int>(offsets_.size()) - 1;
-  // Each edge axis and its source interval are shared by every polygon pair.
-  double* axes = xy + 2 * total_verts;
-  for (int p = 0; p < polygon_count; ++p) {
+  double d[3];
+  so3::Cross3(u, w, d);
+  int count = 0;
+  for (int p = 0; p + 1 < static_cast<int>(offsets_.size()); ++p) {
+    // The oriented area vector, unlike a translated shoelace sum, does not
+    // subtract large projected offsets to determine the polygon's winding.
+    const double* origin = &points_[3 * offsets_[p]];
+    double signed_area = 0;
+    for (int v = offsets_[p] + 1; v + 1 < offsets_[p + 1]; ++v) {
+      double a[3], b[3], cross[3];
+      for (int j = 0; j < 3; ++j) {
+        a[j] = points_[3 * v + j] - origin[j];
+        b[j] = points_[3 * (v + 1) + j] - origin[j];
+      }
+      so3::Cross3(a, b, cross);
+      signed_area += so3::Dot3(cross, d);
+    }
+    const double winding = signed_area < 0 ? -1 : 1;
     for (int v = offsets_[p]; v < offsets_[p + 1]; ++v) {
       const int next = v + 1 < offsets_[p + 1] ? v + 1 : offsets_[p];
-      const double ex = xy[2 * next] - xy[2 * v], ey = xy[2 * next + 1] - xy[2 * v + 1];
-      const double len = std::hypot(ex, ey);
-      const double nx = len <= 1e-15 ? 0 : -ey / len, ny = len <= 1e-15 ? 0 : ex / len;
-      double lower = std::numeric_limits<double>::infinity(), upper = -lower;
-      for (int k = offsets_[p]; k < offsets_[p + 1]; ++k) {
-        const double projection = xy[2 * k] * nx + xy[2 * k + 1] * ny;
-        lower = std::min(lower, projection);
-        upper = std::max(upper, projection);
+      const double* a = &points_[3 * v];
+      double edge[3];
+      for (int j = 0; j < 3; ++j) {
+        edge[j] = points_[3 * next + j] - a[j];
       }
-      axes[5 * v] = nx;
-      axes[5 * v + 1] = ny;
-      axes[5 * v + 2] = len;
-      axes[5 * v + 3] = lower;
-      axes[5 * v + 4] = upper;
+      const double ex = so3::Dot3(edge, u), ey = so3::Dot3(edge, w);
+      const double length = std::hypot(ex, ey);
+      // A truly collapsed edge supplies no half-plane. No absolute length
+      // cutoff: a small crystal must have the same normalized LP as a large one.
+      if (!(length > 0)) {
+        continue;
+      }
+      auto& h = planes[count++];
+      h.a[0] = winding * ey / length;
+      h.a[1] = -winding * ex / length;
+      h.b = h.a[0] * so3::Dot3(a, u) + h.a[1] * so3::Dot3(a, w);
+      h.vertex = v;
+      h.next = next;
+      h.winding = winding;
     }
   }
-  double min_margin = std::numeric_limits<double>::infinity();
-  for (int pa = 0; pa < polygon_count; pa++) {
-    for (int pb = pa + 1; pb < polygon_count; pb++) {
-      const double pair_m =
-          PairwiseSatOverlap2D(xy, axes, offsets_[pa], offsets_[pa + 1], offsets_[pb], offsets_[pb + 1]);
-      if (!std::isfinite(pair_m)) {
-        return std::numeric_limits<double>::quiet_NaN();
-      }
-      min_margin = std::min(min_margin, pair_m);
+  double center[2], radius, dual[3];
+  int active[3];
+  SolveCorridorInradius(planes, count, grad_s ? center : nullptr, &radius, dual, active);
+  if (!grad_s) {
+    return radius;
+  }
+
+  // In 3D the outward normal is a = winding*(edge x d)/|edge x d|,
+  // b=a.v. Envelope theorem: dr=sum lambda_i da_i.(v_i-q).
+  // Terms from dq (including rotating u/w) cancel since sum lambda_i a_i=0.
+  // This differentiates no helper axis and remains valid across its switch.
+  double grad_d[3]{};
+  for (int i = 0; i < 3; ++i) {
+    if (!(dual[i] > 0)) {
+      continue;
+    }
+    const auto& h = planes[active[i]];
+    const double* v = &points_[3 * h.vertex];
+    double edge[3], normal[3], offset[3];
+    for (int j = 0; j < 3; ++j) {
+      edge[j] = points_[3 * h.next + j] - v[j];
+      normal[j] = h.a[0] * u[j] + h.a[1] * w[j];
+      offset[j] = v[j] - center[0] * u[j] - center[1] * w[j];
+    }
+    const double normal_offset = so3::Dot3(normal, offset);
+    for (int j = 0; j < 3; ++j) {
+      offset[j] -= normal[j] * normal_offset;
+    }
+    double cross[3];
+    so3::Cross3(offset, edge, cross);
+    const double length = std::hypot(so3::Dot3(edge, u), so3::Dot3(edge, w));
+    for (int j = 0; j < 3; ++j) {
+      grad_d[j] += dual[i] * h.winding * cross[j] / length;
     }
   }
-  return std::isfinite(min_margin) ? min_margin : std::numeric_limits<double>::quiet_NaN();
+  const double eta = 1 / refractive_index;
+  const double root = std::sqrt(1 - eta * eta * (1 - cos_i * cos_i));
+  double internal[3];
+  for (int j = 0; j < 3; ++j) {
+    internal[j] = eta * s_body[j] + (eta * cos_i - root) * entry_normal_[j];
+  }
+  const double norm = so3::Norm3(internal);
+  const double radial = so3::Dot3(grad_d, d);
+  for (int j = 0; j < 3; ++j) {
+    grad_d[j] = (grad_d[j] - radial * d[j]) / norm;
+  }
+  const double normal_component = so3::Dot3(grad_d, entry_normal_);
+  for (int j = 0; j < 3; ++j) {
+    grad_s[j] = eta * grad_d[j] - (eta - eta * eta * cos_i / root) * normal_component * entry_normal_[j];
+  }
+  return radius;
 }
 
 namespace {

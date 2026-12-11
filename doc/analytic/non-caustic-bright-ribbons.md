@@ -117,12 +117,16 @@ one-sided brightness cliff, with resolved high/low-side `T` contrast and local
 `Corridor::Evaluate` in `src/analytic/entry_measure.hpp` and
 `src/analytic/entry_measure.cpp` computes the common projected convex-polygon
 intersection area, subject to its numerical area threshold. `Corridor::OverlapMargin`
-provides a continuous signed **pairwise** SAT overlap margin on optically admitted
-poses: positive for pairwise interior overlap, zero at pair contact, negative
-when a pair separates; optical refusal gives NaN. Its argument is the incident
-propagation direction in the body frame, `-u` in the convention above.
-Pairwise overlap is not, for arbitrary polygon collections, a certificate of
-positive common area; `Evaluate` remains the area authority.
+provides the continuous signed **common Chebyshev inradius** on optically admitted
+poses: the deterministic LP `max r` subject to every unit-normal edge half-plane
+`a_i.p + r <= b_i`. It is the sole geometric-boundary authority: positive exactly
+for positive raw common area, zero at degenerate contact, negative for empty
+intersection; optical refusal gives NaN. Its analytic gradient uses active
+constraints and dual envelope weights, independently of the projection-basis
+helper axis. Its argument is the incident propagation direction in the body frame,
+`-u` in the convention above. `Evaluate` retains the area and intersection-polygon
+authority and its unchanged LI-parity threshold; the distinction at the area gate
+is documented in `entry_measure.hpp`.
 
 `BoundaryWalker`, `WalkZeroSet` and `WalkBoundary` in
 `src/analytic/dp_boundary.hpp` and `src/analytic/dp_boundary.cpp` supply
@@ -130,8 +134,7 @@ piecewise-smooth zero-set walking and corner handling for `∂U_P`, not for
 finite-corridor walls. No current solver traces complete `OverlapMargin = 0`
 loops on the `u`-sphere or `Q²` and pushes them to the sky. Such a solver must
 handle vertex-edge corners and validate its relation to the actual target
-`∂{A > 0}`, rather than equating every `A = 0` pose or pair-contact curve with
-a support boundary.
+`∂{A > 0}`, rather than equating every `A = 0` pose with a support boundary.
 
 ### C. Sky-radiance ridges
 
