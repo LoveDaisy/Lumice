@@ -151,6 +151,116 @@ it was thinking of and false of the C struct beside it.
 
 </details>
 
+## [5.0.1] - 2026-12-11
+
+### ⚠️ Breaking Changes
+
+- **Edit Entry no longer offers Staged mode** (#753). In 5.0.0, users who enabled Staged
+  edited a blocking dialog and used OK to commit, or Cancel/Escape/title close to discard.
+  Edit Entry is now always non-modal and applies valid edits immediately; closing it does not
+  undo them, and the stored Staged preference is ignored. Save a copy before exploratory edits
+  if you need to return to the original; do not rely on closing the editor to discard changes.
+
+### CLI
+
+- **Added: finite-distance lamp halo rendering** (#752, #754, #758). Render halos from a point
+  or finite-radius lamp, with an optional conical beam, bounded crystal medium and extinction,
+  on CPU, Metal or CUDA. In JSON, set `scene.light_source.type` to `"lamp"` and supply
+  `altitude`, `azimuth`, `distance`, `radius`, `range`, `extinction` and `spectrum`; optional
+  `z_min`, `z_max` and `beam` describe the medium and emission cone. All lengths share one unit.
+  This is single scattering only; direction filters and unsupported frozen orientation laws
+  are rejected. The GUI Sun editor does not expose lamp geometry. See the lamp schema and
+  restrictions in [the configuration reference](https://github.com/LoveDaisy/Lumice/blob/v5.0.1/doc/configuration.md#finite-distance-lamp-type-lamp).
+
+### GUI
+
+- **Changed: crystal cards and Edit Entry use a more compact layout** (#760, #762). Render
+  cards put Crystal/Axis/Filter summaries beside a larger thumbnail, with Weight below and
+  participation, Link, Duplicate and Delete in a separate action rail. Shared entries have
+  colored Link cues and dashed sibling outlines. Analyze groups compact cards by layer in a
+  scrollable list. Edit Entry moves Compact/Expanded to the header, keeps axis/distribution
+  choices visible, and closes through the title bar rather than a bottom action row.
+
+- **Changed: Duplicate selects an independent copy and retains filter drafts** (#756). The
+  copy is inserted below its source and becomes the active entry, including when the editor
+  is open. Incomplete filter text survives selection, close/reopen and duplication, but only
+  valid compiled predicates affect simulation or are saved.
+
+- **Changed: Colors uses a selectable card list with one class editor** (#764). Select a class
+  card to edit its color and references below the list; visibility, Alt-click Solo and priority
+  actions remain on the card, separate from the selection target.
+
+- **Changed: Custom Spectrum is a non-modal immediate-edit tool** (#765). Wavelength/weight
+  edits, adding/removing probes and uniform seeding apply directly while the rest of the GUI
+  stays usable. The resizable window has no OK/Cancel transaction, Escape leaves it open, and
+  the final probe cannot be removed.
+
+- **Changed: picking tools and Escape have one consistent owner** (#767). Starting Link,
+  background-color or angular-distance picking replaces the previous pick. Escape first undoes
+  active text, then cancels the top modal, then cancels a pick; it does not close floating tools.
+  Cancelling an Analyze point press retains the chosen ROI rather than disabling Point mode.
+
+- **Changed: title bars match the dark workspace** (#768, #769). The native main-window title
+  bar adopts dark styling on supported macOS/Windows systems; floating tools distinguish active
+  and inactive title bars without tinting menu and table-header backgrounds to match.
+
+- **Changed: card reordering shows the insertion gap** (#769). Drag crystal thumbnails or
+  Colors swatches and drop above/below a target using the accent gap line. Clicking still
+  selects, dragging the text body does not reorder, and excluded crystal cards dim their
+  thumbnail and summary while leaving actions available.
+
+- **Changed: Analyze labels use the crystal cards' #N identities** (#770). Multi-crystal
+  layers use captured stable crystal IDs in the table, search, CSV and generated Exclude names;
+  single-crystal layers retain bare face notation. CLI/C API path spelling is unchanged.
+
+- **Changed: Run Analyze requires a clean MC picture** (#770). For a new or modified scene,
+  use the top-bar Run first, or Revert the edits. A completed, stopped or loaded picture permits
+  discovery; changing the ROI does not require another render. Disabled controls explain the
+  missing step, and a busy discovery still offers Stop.
+
+- **Changed: collapsed-arc Fiber inspection unifies family and full SO(3) branches** (#773).
+  Inspect Fiber now presents native branches in one list, prioritizing Family (Q^2) ahead of
+  Off-family SO(3), without a separate domain switch. Both use SO(3) arclength and rho/A/T/1/J/Total
+  profiles. If finite discovery finds no selectable branch, the sampled Q^2 section remains
+  inspectable with A/T/AT, without inventing a Jacobian. Back to Arc restores the saved node.
+
+- **Changed: large-angle linear blur envelopes are hidden** (#771). Point images and
+  perpendicular spreads above 30 degrees no longer draw a misleading curve-normal band;
+  Text Information retains the spread and explains when it exceeds the small-angle regime.
+
+- **Fixed: Random orientations select the full 3D Inspector reference** (#771). A fully random
+  latitude/roll law no longer falls through to a restricted reference family.
+
+- **Fixed: Inspector caustic curves no longer split at supported transverse crossings** (#750).
+  Moving and point-image arms are paired through certified X-junctions, including the Lowitz
+  `4-2-8-6` case; simultaneous slab grazing no longer creates a false interior caustic stop.
+  Unresolved or degenerate crossings still report their finite-search limits.
+
+- **Fixed: AnalysisList help displays percentage labels literally** (#762). The E %, Cum. %
+  and uncertainty explanation no longer treats those percent signs as formatting directives.
+
+- **Fixed: malformed documents are rejected without replacing the current scene** (#763).
+  Wrong JSON value types are caught during import, and `.lmc` section bounds are checked before
+  allocating or reading their declared sizes, rather than allowing an exception or oversized
+  allocation to escape from the loader.
+
+### Engine C API
+
+- **Added: light geometry and Random radial analysis APIs (478 → 501)** (#754, #772).
+  `LUMICE_API_VERSION` advances from 478 to 501. `lumice_scene.h` adds orthogonal geometry
+  get/set and spectrum-preset operations plus Sun/lamp/beam/medium types; the existing Sun
+  setter remains. `lumice_analyze.h` adds a controlled Haar-uniform Random SO(3) radial query
+  and frozen reader, with deflection bins, area/transmission, point masses, critical/chromatic
+  rings and coverage flags. Existing signatures and struct layouts are unchanged: existing
+  compiled consumers retain their ABI; compile and link against the new headers/library to
+  use the additions. `LUMICE_ANALYTIC_API_VERSION` remains 8.
+
+### Release packages
+
+- **Changed: archives no longer include unused dependency development files** (#747).
+  Packages that ship the install prefix omit GLFW/tl-expected headers, static libraries and
+  CMake metadata; the Lumice executables and required runtime payload remain.
+
 ## [5.0.0] - 2026-12-08
 
 ### ⚠️ Breaking Changes
@@ -3194,6 +3304,7 @@ it was thinking of and false of the C struct beside it.
 - Basic ice crystal halo simulation
 - Support for common crystal types (hexagonal prism, plate, column)
 
+[5.0.1]: https://github.com/LoveDaisy/Lumice/compare/v5.0.0...v5.0.1
 [5.0.0]: https://github.com/LoveDaisy/Lumice/compare/v4.7.8...v5.0.0
 [4.7.8]: https://github.com/LoveDaisy/Lumice/compare/v4.7.7...v4.7.8
 [4.7.7]: https://github.com/LoveDaisy/Lumice/compare/v4.7.6...v4.7.7
