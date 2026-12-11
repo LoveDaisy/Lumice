@@ -75,17 +75,19 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
   }
   const auto* curve = SelectedCurve(frame);
   const auto selection = frame.model.Selection().arc;
-  if (!curve || !selection || selection->node < 0 || selection->node >= static_cast<int>(curve->nodes.size())) {
+  if (RadialMode(frame) ?
+          !frame.data.radial_node :
+          (!curve || !selection || selection->node < 0 || selection->node >= static_cast<int>(curve->nodes.size()))) {
     CanvasText(rect, "Select an arc or fiber node to view the 3D crystal and ray path.");
     ReserveCanvas(rect);
     return;
   }
-  if (!presenter::InspectorCurveSelectable(*curve)) {
+  if (curve && !RadialMode(frame) && !presenter::InspectorCurveSelectable(*curve)) {
     CanvasText(rect, "Incomplete Fiber branch: diagnostic only, not an ordinary component ray.");
     ReserveCanvas(rect);
     return;
   }
-  const auto& node = curve->nodes[selection->node];
+  const auto& node = RadialMode(frame) ? *frame.data.radial_node : curve->nodes[selection->node];
   const auto& mesh = frame.data.mesh;
   double radius = 0;
   for (int i = 0; i < mesh.vertex_count; ++i) {
@@ -204,6 +206,10 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
                            interface.factor >= 0 && interface.factor <= 1 ?
                        energy * interface.factor :
                        std::numeric_limits<double>::quiet_NaN();
+        } else if (RadialMode(frame) && i < expansion.interface_count &&
+                   std::isfinite(expansion.interface_factors[i]) && expansion.interface_factors[i] >= 0 &&
+                   expansion.interface_factors[i] <= 1) {
+          energy *= expansion.interface_factors[i];
         } else {
           energy = std::numeric_limits<double>::quiet_NaN();
         }
@@ -223,7 +229,7 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
         line(ray.contacts[ray.contact_count - 1], outgoing, viz::kCrystalExit, energies.back());
       }
       const auto& members = frame.model.Curves().members;
-      const auto& faces = members[curve->member_index].faces;
+      const auto& faces = RadialMode(frame) ? ActiveMemberFaces(frame) : members[curve->member_index].faces;
       for (int i = 0; i < ray.contact_count; ++i) {
         const auto point = projection.Project(ray.contacts[i]);
         if (!Finite(point)) {

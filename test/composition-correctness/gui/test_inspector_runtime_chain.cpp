@@ -12,6 +12,93 @@ namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
 
+TEST(InspectorRuntimeChain, RandomRadialCatalogCursorAndFiberReturnKeepLiteralScale) {
+  auto input = fixture::InspectorPrism(true);
+  gui::AnalyzeRuntime runtime;
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().radial);
+  const auto radial = runtime.Snapshot().radial;
+  EXPECT_EQ(radial->error, LUMICE_OK);
+  ASSERT_FALSE(radial->bins.empty());
+  EXPECT_EQ(radial->wavelength_bins.size(), radial->bins.size() * 2);
+  ASSERT_GE(runtime.Snapshot().radial_feature, 0);
+  const auto& feature = radial->features[runtime.Snapshot().radial_feature].value;
+  EXPECT_EQ(feature.kind, 2);
+  EXPECT_TRUE(feature.corridor_open);
+  EXPECT_NEAR(feature.delta_rad * 180 / 3.141592653589793, 21.84, 0.1);
+  ASSERT_TRUE(runtime.Snapshot().radial_pose);
+  ASSERT_TRUE(runtime.Snapshot().radial_node);
+  ASSERT_TRUE(runtime.Snapshot().selected.expansion);
+  EXPECT_EQ(runtime.Snapshot().selected.expansion->ray.status, 0);
+  const double saved = runtime.Snapshot().radial_delta_rad;
+  auto cursor = fixture::InspectorCommand(Kind::kRadialCursor, -1);
+  cursor.vector[0] = 30 * 3.141592653589793 / 180;
+  runtime.Apply(cursor);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().radial_node);
+  const auto sky = *runtime.Snapshot().radial_sky;
+  const double dot = sky[0] * input.sun[0] + sky[1] * input.sun[1] + sky[2] * input.sun[2];
+  EXPECT_NEAR(std::acos(std::clamp(dot, -1.0, 1.0)), cursor.vector[0], 1e-8);
+  const double scrubbed = runtime.Snapshot().radial_delta_rad;
+  auto point = fixture::InspectorCommand(Kind::kSkyPoint);
+  point.vector = sky;
+  runtime.Apply(point);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kFiber);
+  runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 0));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Display().profile, gui::InspectorProfile::kArc);
+  EXPECT_DOUBLE_EQ(runtime.Snapshot().radial_delta_rad, scrubbed);
+  EXPECT_NE(saved, scrubbed);
+  EXPECT_EQ(runtime.Snapshot().radial, radial);
+  EXPECT_TRUE(runtime.Snapshot().radial_node);
+
+  for (const auto& faces : { std::vector<int>{ 3, 1, 5, 7 }, { 3, 1, 6 }, { 1, 3, 4, 2 }, { 1, 2 } }) {
+    input.faces = faces;
+    runtime.Open(input);
+    if (!fixture::DrainInspector(runtime) || !runtime.Snapshot().radial) {
+      ADD_FAILURE() << "Radial member did not complete";
+      continue;
+    }
+    const auto& data = *runtime.Snapshot().radial;
+    if (data.error != LUMICE_OK) {
+      ADD_FAILURE() << "Radial API error " << data.error;
+      continue;
+    }
+    const int kind = faces == std::vector<int>{ 3, 1, 5, 7 } ? 1 :
+                     faces == std::vector<int>{ 3, 1, 6 }    ? 3 :
+                     faces.size() == 2                       ? 0 :
+                                                               2;
+    const auto found = std::find_if(data.features.begin(), data.features.end(), [&](const auto& f) {
+      return f.value.kind == kind && (faces != std::vector<int>{ 1, 3, 4, 2 } || f.value.onset_source == 5);
+    });
+    if (found == data.features.end()) {
+      ADD_FAILURE() << "Missing kind " << kind;
+      continue;
+    }
+    if (kind == 1) {
+      EXPECT_NEAR(found->value.delta_rad, 3.141592653589793, 1e-8);
+      EXPECT_FALSE(found->locus.empty());
+    } else if (kind == 3) {
+      EXPECT_EQ(found->value.color, 0);
+      EXPECT_FALSE(found->value.corridor_open);
+      EXPECT_TRUE(vm::RadialFeatureVisible(found->value, false));
+    } else if (kind == 0) {
+      EXPECT_TRUE(data.summary.rank_zero);
+      EXPECT_NEAR(found->value.delta_rad, 0, 1e-12);
+      EXPECT_TRUE(runtime.Snapshot().radial_pose);
+    } else {
+      EXPECT_NEAR(found->value.delta_rad * 180 / 3.141592653589793, 120, 1e-6);
+      EXPECT_FALSE(found->value.corridor_open);
+      EXPECT_FALSE(vm::RadialFeatureVisible(found->value, false));
+      EXPECT_TRUE(vm::RadialFeatureVisible(found->value, true));
+      const auto gaps = vm::RadialGaps(data);
+      EXPECT_GT(std::max(gaps[0], gaps[1]), 0);
+    }
+  }
+}
+
 TEST(InspectorRuntimeChain, SpectralEnrichmentFollowsCurrentIntentAcrossTraceAndUnifiedFiberAdoption) {
   auto input = fixture::InspectorPrism(true);
   input.faces = { 3, 1, 6 };

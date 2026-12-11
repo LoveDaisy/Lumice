@@ -65,12 +65,95 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
   const auto* selected = SelectedCurve(frame);
   const bool has_member =
       selected && selected->member_index >= 0 && selected->member_index < static_cast<int>(curves.members.size());
-  const auto& faces = has_member ? curves.members[selected->member_index].faces : frame.input.faces;
+  const auto& faces = has_member ? curves.members[selected->member_index].faces : ActiveMemberFaces(frame);
   std::string word;
   for (int face : faces) {
     word += (word.empty() ? "" : " -> ") + std::to_string(face);
   }
   Readout("literal_path", "Literal path", word.empty() ? "unavailable" : word);
+  if (frame.data.radial && frame.model.EffectiveSkeleton().family == presenter::Skeleton::kRandom) {
+    const auto& data = *frame.data.radial;
+    const auto& r = data.summary;
+    const auto gaps = presenter::RadialGaps(data);
+    ImGui::Separator();
+    ImGui::TextUnformatted("Radial Summary");
+    const int member = frame.data.active_member;
+    const int multiplicity =
+        member >= 0 && member < static_cast<int>(curves.members.size()) ? curves.members[member].multiplicity : 1;
+    ImGui::TextWrapped("x%d equivalent paths; curve scale is ONE literal path (Haar SO(3) reference).", multiplicity);
+    Readout("radial_corridor", "Corridor bounds [deg]",
+            r.has_corridor_open ? Number(r.corridor_min_rad * 180 / kInspectorPi) + " .. " +
+                                      Number(r.corridor_max_rad * 180 / kInspectorPi) :
+                                  "unavailable");
+    Readout("radial_optical", "Optical bounds [deg]",
+            r.has_optical_domain ? Number(r.optical_min_rad * 180 / kInspectorPi) + " .. " +
+                                       Number(r.optical_max_rad * 180 / kInspectorPi) :
+                                   "unavailable");
+    Readout("radial_gaps", "Gap Delta min / max [deg]",
+            Number(gaps[0] * 180 / kInspectorPi) + " / " + Number(gaps[1] * 180 / kInspectorPi));
+    ImGui::TextWrapped(
+        "Coverage: lattice %d; optical %d; kept %d; refined %d; boundary complete %d; chromatic complete %d; stopped "
+        "%d.",
+        r.lattice_used, r.optical_samples, r.kept_samples, r.adaptive_refined, r.boundary_complete,
+        r.chromatic_complete, r.stop_requested);
+    ImGui::TextWrapped("Corridor bounds are finite-lattice extrema, not a continuous completeness certificate.");
+    Readout("radial_delta", "Cursor delta [deg]", Number(frame.data.radial_delta_rad * 180 / kInspectorPi));
+    if (frame.data.radial_bin >= 0 && frame.data.radial_bin < static_cast<int>(data.bins.size())) {
+      const auto& b = data.bins[frame.data.radial_bin];
+      Readout("radial_i", "I [power/sr]", Number(b.radiance));
+      Readout("radial_a", "<A> / T_bar_A", Number(b.mean_area) + " / " + Number(b.effective_transmission));
+      if (frame.display.rgb_transmission && r.wavelength_count > 0) {
+        const int n = static_cast<int>(data.bins.size());
+        Readout("radial_rgb", "I_R / I_B [power/sr]",
+                Number(data.wavelength_bins[frame.data.radial_bin].radiance) + " / " +
+                    Number(data.wavelength_bins[(r.wavelength_count - 1) * n + frame.data.radial_bin].radiance));
+      }
+    }
+    ImGui::TextUnformatted("Radial Features");
+    const comp::Column columns[]{ { "feature", "Feature" }, { "delta", "delta [deg]" } };
+    comp::DrawRecords("radial_features", { columns, 2 }, {}, [&](comp::RowCells& rows) {
+      for (int i = 0; i < static_cast<int>(data.features.size()); ++i) {
+        const auto& f = data.features[i].value;
+        const auto key = std::to_string(i);
+        rows.Row(key.c_str(), [&](comp::RowCells& row) {
+          row.Cell("feature", [&] {
+            const auto label = presenter::RadialFeatureLabel(data, i);
+            const comp::Command command{ "select",
+                                         label.c_str(),
+                                         nullptr,
+                                         true,
+                                         nullptr,
+                                         comp::Command::Role::kAction,
+                                         i == frame.data.radial_feature };
+            if (comp::DrawCommands("radial_feature", { &command, 1 })) {
+              edits.push_back(ModeEdit(InspectorEdit::Kind::kRadialCursor, i));
+            }
+            std::string tooltip = label;
+            if (f.has_chromatic_match) {
+              tooltip += " / Red=" + Number(f.delta_red_rad * 180 / kInspectorPi) +
+                         " / Blue=" + Number(f.delta_blue_rad * 180 / kInspectorPi);
+            }
+            if (f.kind == 0) {
+              tooltip += " / Point mass=" + Number(f.mass);
+            }
+            comp::ItemTooltip(tooltip.c_str());
+          });
+          row.Text("delta", Number(f.delta_rad * 180 / kInspectorPi).c_str());
+        });
+      }
+    });
+    if (frame.data.radial_node && RadialMode(frame)) {
+      const auto& node = *frame.data.radial_node;
+      Readout("radial_u", "Witness u", Number(node.u[0]) + ", " + Number(node.u[1]) + ", " + Number(node.u[2]));
+      if (frame.data.selected.expansion) {
+        const auto& e = *frame.data.selected.expansion;
+        for (int i = 0; i < e.interface_count; ++i) {
+          ImGui::Text("F%d interface factor = %s", i < static_cast<int>(faces.size()) ? faces[i] : -1,
+                      Number(e.interface_factors[i]).c_str());
+        }
+      }
+    }
+  }
   const bool current = CurrentDetails(frame);
   const auto& details = frame.data.selected;
   const auto& decomposition = current && details.decomposition ? details.decomposition : frame.data.decomposition;

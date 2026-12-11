@@ -765,10 +765,7 @@ void SphereKinks(const Path& path, SphereData& out) {
     out.kinks.push_back(std::move(row));
   }
 }
-struct SphereSample {
-  SpherePoint u{};
-  double value = std::numeric_limits<double>::quiet_NaN();
-};
+using SphereSample = SphereGridSample;
 SphereSample EvaluateSphere(const Path& path, SpherePoint u, SphereData& out) {
   SphereSample sample{ u };
   LUMICE_AnalyzeFieldSample field{};
@@ -833,7 +830,9 @@ void SphereContours(const Path& path, QueryTicket* ticket, SphereData& out) {
     return;
   }
   const SpherePoint b{ n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0] };
-  std::vector<SphereSample> grid(kWidth * kWidth);
+  out.grid.width = kWidth;
+  out.grid.samples.resize(kWidth * kWidth);
+  auto& grid = out.grid.samples;
   double minimum = std::numeric_limits<double>::infinity(), maximum = -minimum;
   for (int y = 0; y < kWidth; ++y) {
     if (Stopped(ticket, out)) {
@@ -881,6 +880,294 @@ void SphereContours(const Path& path, QueryTicket* ticket, SphereData& out) {
                                                 "Coarse contours (uncertified)";
 }
 }  // namespace
+
+namespace {
+double RadialDot(const SpherePoint& a, const SpherePoint& b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+SpherePoint RadialCross(const SpherePoint& a, const SpherePoint& b) {
+  return { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+}
+SpherePoint RadialTangent(const SpherePoint& axis, SpherePoint v) {
+  const double dot = RadialDot(axis, v);
+  for (int j = 0; j < 3; ++j) {
+    v[j] -= dot * axis[j];
+  }
+  return v;
+}
+}  // namespace
+
+std::vector<SphereContour> ExtractSphereContour(const SphereGrid& grid, double delta_rad) {
+  std::vector<SphereContour> out;
+  const int w = grid.width;
+  if (w < 2 || grid.samples.size() != static_cast<size_t>(w * w) || !std::isfinite(delta_rad)) {
+    return out;
+  }
+  for (int y = 0; y + 1 < w; ++y) {
+    for (int x = 0; x + 1 < w; ++x) {
+      const int i = y * w + x;
+      for (const auto& t : { std::array<int, 3>{ i, i + 1, i + w + 1 }, { i, i + w + 1, i + w } }) {
+        std::vector<SpherePoint> crossings;
+        if (std::any_of(t.begin(), t.end(), [&](int j) { return !std::isfinite(grid.samples[j].value); })) {
+          continue;
+        }
+        for (int edge = 0; edge < 3; ++edge) {
+          const auto& a = grid.samples[t[edge]];
+          const auto& b = grid.samples[t[(edge + 1) % 3]];
+          if ((a.value < delta_rad) != (b.value < delta_rad)) {
+            crossings.push_back(Blend(a.u, b.u, (delta_rad - a.value) / (b.value - a.value)));
+          }
+        }
+        if (crossings.size() == 2) {
+          out.push_back({ delta_rad, std::move(crossings) });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+RandomRadialData QueryRandomRadial(const InspectorInput& input, QueryTicket* ticket) {
+  RandomRadialData out;
+  Context context;
+  out.error = MakeContext(input, input.faces, context);
+  if (out.error != LUMICE_OK) {
+    return out;
+  }
+  LUMICE_AnalyzeResult* raw = nullptr;
+  out.error = LUMICE_AnalyzeRandomRadialControlled(context.path.get(), context.wavelength_views.data(),
+                                                   static_cast<int>(context.wavelength_views.size()), nullptr,
+                                                   ticket ? ticket->Control() : nullptr, &raw);
+  const auto result = TakeResult(raw);
+  if (out.error == LUMICE_OK) {
+    out.error = LUMICE_AnalyzeGetRandomRadial(result.get(), &out.summary);
+  }
+  if (out.error == LUMICE_OK) {
+    const auto& r = out.summary;
+    out.bins = Copy(r.bins, r.bin_count);
+    out.wavelength_bins = Copy(r.wavelength_bins, r.wavelength_count * r.bin_count);
+    for (int i = 0; i < r.feature_count; ++i) {
+      RadialFeature f{ r.features[i], Points(r.features[i].locus_u, r.features[i].locus_count) };
+      f.value.locus_u = nullptr;
+      out.features.push_back(std::move(f));
+    }
+  }
+  out.summary.bins = nullptr;
+  out.summary.wavelength_bins = nullptr;
+  out.summary.features = nullptr;
+  return out;
+}
+bool RadialFeatureVisible(const LUMICE_AnalyzeRandomRadialFeature& f, bool optical_bounds) {
+  // Only critical rings and poles have populated corridor_open. Chromatic edges
+  // and Dirac masses are catalog objects in their own right, not closed corridors.
+  return f.kind == 0 || f.kind == 1 || f.kind == 3 || (f.kind == 2 && (f.corridor_open || optical_bounds));
+}
+int RadialCoincidentRing(const RandomRadialData& data, double bound_rad) {
+  int best = -1;
+  double distance = 0.25 * 3.14159265358979323846 / 180;
+  for (int i = 0; i < static_cast<int>(data.features.size()); ++i) {
+    const auto& f = data.features[i].value;
+    const double gap = std::abs(f.delta_rad - bound_rad);
+    if (f.kind == 2 && f.corridor_open && gap <= distance + 8 * std::numeric_limits<double>::epsilon()) {
+      best = i;
+      distance = gap;
+    }
+  }
+  return best;
+}
+std::array<double, 2> RadialGaps(const RandomRadialData& data) {
+  const auto& r = data.summary;
+  const double missing = std::numeric_limits<double>::quiet_NaN();
+  return r.has_optical_domain && r.has_corridor_open ?
+             std::array<double, 2>{ std::max(0.0, r.corridor_min_rad - r.optical_min_rad),
+                                    std::max(0.0, r.optical_max_rad - r.corridor_max_rad) } :
+             std::array<double, 2>{ missing, missing };
+}
+std::string RadialFeatureLabel(const RandomRadialData& data, int feature) {
+  if (feature < 0 || feature >= static_cast<int>(data.features.size())) {
+    return "Radial cursor";
+  }
+  const auto& f = data.features[feature].value;
+  const char* kinds[]{ "Point mass", "Pole singularity", "Critical ring", "Chromatic edge ring" };
+  const char* profiles[]{
+    "finite jump", "log", "inverse sqrt", "cone point", "crease", "boundary onset", "degenerate"
+  };
+  std::string label = kinds[std::clamp(f.kind, 0, 3)];
+  if (f.kind == 2) {
+    label += f.corridor_open ? " / open" : " / closed";
+    label += " / " + std::string(profiles[std::clamp(f.onset_profile, 0, 6)]);
+    if (f.onset_source == 5) {
+      label += " / Slab circle";
+    }
+    if (RadialCoincidentRing(data, data.summary.corridor_min_rad) == feature) {
+      label += " / corridor min";
+    }
+    if (RadialCoincidentRing(data, data.summary.corridor_max_rad) == feature) {
+      label += " / corridor max";
+    }
+  } else if (f.kind == 3) {
+    label += f.color == 0 ? " / Blue" : f.color == 1 ? " / Red" : " / White";
+  }
+  return label;
+}
+
+std::optional<RadialPose> BuildRadialMeridianPose(const SpherePoint& witness_u, const SpherePoint& d_out_body,
+                                                  const SpherePoint& sun, const std::optional<RadialPose>& prev_pose) {
+  auto u = witness_u, s = sun;
+  SpherePoint x{ -d_out_body[0], -d_out_body[1], -d_out_body[2] };
+  if (!Unit(u) || !Unit(s) || !Unit(x)) {
+    return std::nullopt;
+  }
+  auto body = RadialTangent(u, x);
+  auto up = RadialTangent(s, { 0, 0, 1 });
+  if (!Unit(up)) {
+    up = RadialTangent(s, { 1, 0, 0 });
+    Unit(up);
+  }
+  // Unit directions make this a dimensionless angular degeneracy threshold.
+  if (!Unit(body)) {
+    const SpherePoint reference = std::abs(u[2]) < 0.9 ? SpherePoint{ 0, 0, 1 } : SpherePoint{ 1, 0, 0 };
+    body = RadialTangent(u, reference);
+    Unit(body);
+    const auto c = RadialCross(u, body);
+    if (prev_pose) {
+      // Closest twist in SO(2): maximize trace(R_prev^T R) subject to R*u=s.
+      SpherePoint pb{}, pc{};
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          pb[i] += (*prev_pose)[i * 3 + j] * body[j];
+          pc[i] += (*prev_pose)[i * 3 + j] * c[j];
+        }
+      }
+      const auto q = RadialCross(pc, s);
+      for (int i = 0; i < 3; ++i) {
+        up[i] = pb[i] + q[i];
+      }
+      up = RadialTangent(s, up);
+      if (!Unit(up)) {
+        return std::nullopt;
+      }
+    } else {
+      // Minimal Rodrigues map; antipodal vectors need a chosen perpendicular axis.
+      const double dot = std::clamp(RadialDot(u, s), -1.0, 1.0);
+      const auto v = RadialCross(u, s);
+      if (dot > -1 + 1e-12) {
+        const auto vb = RadialCross(v, body), vvb = RadialCross(v, vb);
+        for (int i = 0; i < 3; ++i) {
+          up[i] = body[i] + vb[i] + vvb[i] / (1 + dot);
+        }
+      } else {
+        up = body;  // pi around body maps u to -u and retains this tangent.
+      }
+      up = RadialTangent(s, up);
+      if (!Unit(up)) {
+        return std::nullopt;
+      }
+    }
+  }
+  const auto bc = RadialCross(u, body), sc = RadialCross(s, up);
+  RadialPose pose{};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      pose[i * 3 + j] = s[i] * u[j] + up[i] * body[j] + sc[i] * bc[j];
+    }
+  }
+  return pose;
+}
+
+RadialNode QueryRadialNode(const InspectorInput& input, const RandomRadialData& data, double delta_rad, int feature,
+                           const std::optional<RadialPose>& prev_pose, QueryTicket* ticket) {
+  RadialNode out;
+  Path path;
+  out.details.error = MakePath(input, input.faces, input.refractive_index, path);
+  if (out.details.error != LUMICE_OK || QueryTicket::ShouldStop(ticket)) {
+    return out;
+  }
+  SpherePoint u{};
+  bool found = false;
+  if (feature >= 0 && feature < static_cast<int>(data.features.size()) && data.features[feature].value.has_witness) {
+    u = Point(data.features[feature].value.witness_u);
+    found = true;
+  } else {
+    double nearest = std::numeric_limits<double>::infinity();
+    for (const auto& bin : data.bins) {
+      if (bin.has_witness && std::abs(bin.delta_center_rad - delta_rad) < nearest) {
+        nearest = std::abs(bin.delta_center_rad - delta_rad);
+        u = Point(bin.witness_u);
+        found = true;
+      }
+    }
+  }
+  if (!found) {
+    out.details.notes.push_back("No open radial witness at this feature / bin.");
+    return out;
+  }
+  // In-bin witnesses are not bin centers. Correct u on the actual field before
+  // assigning the requested sky delta; line search never crosses invalid optics.
+  bool converged = false;
+  for (int iteration = 0; iteration < 32 && !QueryTicket::ShouldStop(ticket); ++iteration) {
+    LUMICE_AnalyzeFieldSample sample{};
+    LUMICE_AnalyzeFieldJet jet{};
+    if (LUMICE_AnalyzePathEvaluateU(path.get(), u.data(), &sample, &jet) != LUMICE_OK || sample.location == 2) {
+      break;
+    }
+    const double residual = sample.d_value - delta_rad;
+    if (std::abs(residual) < 1e-8) {
+      converged = true;
+      break;
+    }
+    const SpherePoint gradient = Point(jet.tangent_gradient);
+    const double g2 = RadialDot(gradient, gradient);
+    if (!std::isfinite(g2) || g2 < 1e-20) {
+      break;
+    }
+    bool improved = false;
+    for (double step = 1; step >= 1.0 / 1024; step *= 0.5) {
+      SpherePoint next{};
+      for (int j = 0; j < 3; ++j) {
+        next[j] = u[j] - step * residual * gradient[j] / g2;
+      }
+      if (!Unit(next)) {
+        continue;
+      }
+      LUMICE_AnalyzeFieldSample check{};
+      if (LUMICE_AnalyzePathEvaluateU(path.get(), next.data(), &check, nullptr) == LUMICE_OK && check.location != 2 &&
+          std::abs(check.d_value - delta_rad) < std::abs(residual)) {
+        u = next;
+        improved = true;
+        break;
+      }
+    }
+    if (!improved) {
+      break;
+    }
+  }
+  if (!converged || QueryTicket::ShouldStop(ticket)) {
+    out.details.notes.push_back("Exact delta witness unavailable; no approximate pose substituted.");
+    return out;
+  }
+  LUMICE_AnalyzeNode node{};
+  std::copy(u.begin(), u.end(), node.u);
+  LUMICE_AnalyzeExpansion expansion{};
+  out.details.error = LUMICE_AnalyzeExpandNode(path.get(), &node, &expansion);
+  if (out.details.error != LUMICE_OK || expansion.direction_count < 1) {
+    return out;
+  }
+  const auto pose =
+      BuildRadialMeridianPose(u, Point(expansion.directions[expansion.direction_count - 1]), input.sun, prev_pose);
+  if (!pose) {
+    return out;
+  }
+  std::copy(pose->begin(), pose->end(), node.pose);
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      node.sky[i] -= node.pose[i * 3 + j] * expansion.directions[expansion.direction_count - 1][j];
+    }
+  }
+  out.node = node;
+  out.details.expansion = expansion;
+  return out;
+}
 
 SphereData QueryInspectorSphere(const InspectorInput& input, QueryTicket* ticket) {
   SphereData out;

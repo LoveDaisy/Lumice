@@ -1355,6 +1355,100 @@ TEST(AnalyzeViewModel, CursorTransitionsUseOneSkyPointAndTheSelectedLiteralMembe
   EXPECT_TRUE(model.Curves().curves.empty());
   EXPECT_FALSE(model.Selection().sky.has_value());
 }
+TEST(AnalyzeViewModel, RadialMeridianFrameIsProperAndPoleTwistIsContinuous) {
+  const vm::SpherePoint u{ 0, 0, 1 };
+  const double delta = 0.7;
+  const vm::SpherePoint outgoing{ -std::sin(delta), 0, -std::cos(delta) };
+  const auto check = [&](const vm::RadialPose& r, const vm::SpherePoint& sun) {
+    double worst = 0;
+    for (int i = 0; i < 3; ++i) {
+      EXPECT_NEAR(r[i * 3 + 2], sun[i], 1e-12);
+      for (int j = 0; j < 3; ++j) {
+        double dot = 0;
+        for (int k = 0; k < 3; ++k) {
+          dot += r[k * 3 + i] * r[k * 3 + j];
+        }
+        worst = std::max(worst, std::abs(dot - (i == j ? 1 : 0)));
+      }
+    }
+    EXPECT_LT(worst, 1e-12);
+    const double det =
+        r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
+    EXPECT_NEAR(det, 1, 1e-12);
+  };
+  for (const auto& sun : { vm::SpherePoint{ 0.8, 0, 0.6 }, vm::SpherePoint{ 0, 0, 1 }, vm::SpherePoint{ 0, 0, -1 } }) {
+    const auto pose = vm::BuildRadialMeridianPose(u, outgoing, sun);
+    if (!pose) {
+      ADD_FAILURE();
+      continue;
+    }
+    check(*pose, sun);
+    vm::SpherePoint sky{};
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        sky[i] -= (*pose)[i * 3 + j] * outgoing[j];
+      }
+    }
+    if (sun[0] != 0) {
+      EXPECT_NEAR(sky[1], 0, 1e-12);
+      EXPECT_GT(sky[2], std::cos(delta) * sun[2]);
+    } else {
+      EXPECT_GT(sky[0], 0);  // x-hat fallback at zenith/nadir.
+    }
+    for (double pole : { 0.0, 1e-14, kPi - 1e-14, kPi }) {
+      const vm::SpherePoint d{ -std::sin(pole), 0, -std::cos(pole) };
+      const auto next = vm::BuildRadialMeridianPose(u, d, sun, pose);
+      if (!next) {
+        ADD_FAILURE();
+        continue;
+      }
+      check(*next, sun);
+      for (int i = 0; i < 9; ++i) {
+        EXPECT_NEAR((*next)[i], (*pose)[i], 1e-12);
+      }
+      const auto minimal = vm::BuildRadialMeridianPose(u, d, sun);
+      if (!minimal) {
+        ADD_FAILURE();
+        continue;
+      }
+      check(*minimal, sun);
+    }
+  }
+  EXPECT_FALSE(vm::BuildRadialMeridianPose({}, outgoing, u));
+}
+
+TEST(AnalyzeViewModel, RadialVisibilityDedupAndGapsRespectFeatureKinds) {
+  vm::RandomRadialData data;
+  data.summary.has_corridor_open = data.summary.has_optical_domain = 1;
+  data.summary.optical_min_rad = 20 * kPi / 180;
+  data.summary.optical_max_rad = 160 * kPi / 180;
+  data.summary.corridor_min_rad = 20.2 * kPi / 180;
+  data.summary.corridor_max_rad = 158 * kPi / 180;
+  data.features.resize(4);
+  auto& critical = data.features[0].value;
+  critical.kind = 2;
+  critical.corridor_open = 1;
+  critical.delta_rad = 20 * kPi / 180;
+  data.features[1].value.kind = 3;  // corridor_open deliberately false.
+  data.features[2].value.kind = 0;
+  data.features[3].value.kind = 2;
+  EXPECT_EQ(vm::RadialCoincidentRing(data, 20.25 * kPi / 180), 0);
+  EXPECT_EQ(vm::RadialCoincidentRing(data, 20.26 * kPi / 180), -1);
+  EXPECT_NE(vm::RadialFeatureLabel(data, 0).find("corridor min"), std::string::npos);
+  EXPECT_TRUE(vm::RadialFeatureVisible(data.features[1].value, false));
+  EXPECT_TRUE(vm::RadialFeatureVisible(data.features[2].value, false));
+  auto pole = data.features[2].value;
+  pole.kind = 1;
+  EXPECT_TRUE(vm::RadialFeatureVisible(pole, false));
+  EXPECT_FALSE(vm::RadialFeatureVisible(data.features[3].value, false));
+  EXPECT_TRUE(vm::RadialFeatureVisible(data.features[3].value, true));
+  const auto gaps = vm::RadialGaps(data);
+  EXPECT_NEAR(gaps[0] * 180 / kPi, 0.2, 1e-12);
+  EXPECT_NEAR(gaps[1] * 180 / kPi, 2, 1e-12);
+  data.summary.has_corridor_open = 0;
+  EXPECT_TRUE(std::isnan(vm::RadialGaps(data)[0]));
+}
+
 TEST(AnalyzeViewModel, SphereOwnsBoundaryTerrainAndFeasibleContourSegments) {
   vm::InspectorInput input;
   input.shape = Shape();
@@ -1401,6 +1495,23 @@ TEST(AnalyzeViewModel, SphereOwnsBoundaryTerrainAndFeasibleContourSegments) {
   EXPECT_DOUBLE_EQ(retained.corners[0].residual, corner.residual);
   EXPECT_DOUBLE_EQ(retained.extrema[0].value, boundary.extrema[0].value);
   ASSERT_FALSE(retained.contours.empty());
+  EXPECT_EQ(retained.grid.width, 37);
+  ASSERT_EQ(retained.grid.samples.size(), 37u * 37u);
+  const double live_level = 30 * kPi / 180;
+  const auto live = vm::ExtractSphereContour(retained.grid, live_level);
+  ASSERT_FALSE(live.empty());
+  double live_error = 0;
+  for (const auto& segment : live) {
+    for (const auto& u : segment.points) {
+      LUMICE_AnalyzeFieldSample field{};
+      EXPECT_EQ(LUMICE_AnalyzePathEvaluateU(path.get(), u.data(), &field, nullptr), LUMICE_OK);
+      live_error = std::max(live_error, std::abs(field.d_value - live_level));
+    }
+  }
+  // The central stereographic cells span about 6 degrees; linear retained-grid
+  // interpolation resolves this level within 2 degrees, not the refined-query tolerance.
+  EXPECT_LT(live_error, 2 * kPi / 180);
+  EXPECT_TRUE(vm::ExtractSphereContour({}, live_level).empty());
   EXPECT_NE(retained.contour_status.find("uncertified"), std::string::npos);
   int invalid_points = 0;
   double worst_level_error = 0;

@@ -1,3 +1,5 @@
+#include "gui/components/form_layout.hpp"
+#include "gui/semantic_colors.hpp"
 #include "gui/views/inspector_drawing.hpp"
 
 namespace lumice::gui::views {
@@ -14,6 +16,222 @@ std::array<ImU32, 6> Colors() {
                                        IM_COL32(0, 168, 136, 255),  IM_COL32(210, 142, 5, 255),
                                        IM_COL32(235, 98, 99, 255),  IM_COL32(120, 170, 255, 255) };
 }
+
+void DrawRadialProfile(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Radial I(delta)");
+  if (presenter::RecommendSkeleton(frame.input.law).family != presenter::Skeleton::kRandom) {
+    ImGui::SameLine();
+    comp::DrawStatusText(WarningTextColor(), ICON_FA_TRIANGLE_EXCLAMATION);
+    comp::ItemTooltip(
+        "Haar SO(3) reference: the radial curve assumes uniformly random orientations. "
+        "Sky Density still uses the active non-uniform pose law.");
+  }
+  InfoIcon("radial_help",
+           "Single literal path, Haar SO(3) radiance per steradian. No multiplicity scaling.\n"
+           "Click/drag delta to synchronize the sky ring, body-incidence contour and exact meridian crystal.");
+  const comp::Command ranges[]{
+    { "fit", "Fit", nullptr, true, nullptr, comp::Command::Role::kChoice, !frame.display.full_range },
+    { "full", "Full", nullptr, true, nullptr, comp::Command::Role::kChoice, frame.display.full_range }
+  };
+  if (auto choice = comp::DrawCommands("profile_range", { ranges, 2 })) {
+    auto edit = ModeEdit(InspectorEdit::Kind::kRange, 0);
+    edit.enabled = *choice == "full";
+    edits.push_back(edit);
+  }
+  const comp::Command overlays[]{ { "optical_bounds", "Optical Bounds", nullptr, true, nullptr,
+                                    comp::Command::Role::kToggle, frame.display.optical_bounds,
+                                    "Show optical bounds and closed critical rings on the profile and Sky Map." } };
+  if (comp::DrawOverlayMenu("profile_overlays", { overlays, 1 }, "Overlays###profile_overlays")) {
+    auto edit = ModeEdit(InspectorEdit::Kind::kOpticalBounds, 0);
+    edit.enabled = !frame.display.optical_bounds;
+    edits.push_back(edit);
+  }
+  const char* names[]{ "Total (I)", "<A>", "T_bar_A", "I_R / I_B" };
+  const char* keys[]{ "total", "area", "transmission", "rgb_tp" };
+  const int slots[]{ 4, 1, 2, 5 };
+  auto colors = Colors();
+  colors[4] = ImGui::GetColorU32(ImGuiCol_Text);
+  std::vector<comp::Command> legend;
+  std::vector<ImU32> swatches;
+  for (int i = 0; i < 4; ++i) {
+    legend.push_back({ keys[i], names[i], nullptr, true, nullptr, comp::Command::Role::kAction,
+                       i == 3 ? frame.display.rgb_transmission : (frame.display.factors & (1u << slots[i])) != 0 });
+    swatches.push_back(i == 3 ? viz::kDispersionRed : colors[slots[i]]);
+  }
+  if (auto picked =
+          comp::DrawCurveLegend("factors", { legend.data(), legend.size() }, { swatches.data(), swatches.size() })) {
+    const int slot = slots[*picked];
+    auto edit = ModeEdit(slot == 5 ? InspectorEdit::Kind::kRgb : InspectorEdit::Kind::kFactor, slot);
+    edit.enabled = !frame.display.rgb_transmission;
+    edits.push_back(edit);
+  }
+  const auto rect = Canvas("delta [deg] / log10 / single-path Haar reference");
+  CanvasBackground(rect);
+  if (!frame.data.radial || frame.data.radial->error != LUMICE_OK || frame.data.radial->summary.stop_requested) {
+    CanvasText(rect, frame.busy ? "Radial analysis pending" : "Radial analysis unavailable / stopped");
+    ReserveCanvas(rect);
+    return;
+  }
+  const auto& data = *frame.data.radial;
+  const auto& r = data.summary;
+  if (r.rank_zero) {
+    std::string message = "Point mass at sun (delta = 0 deg). No finite radiance density.";
+    for (const auto& f : data.features) {
+      if (f.value.kind == 0) {
+        message += "\nTotal Haar mean A*T = " + Number(f.value.mass);
+      }
+    }
+    CanvasText(rect, message);
+    ReserveCanvas(rect);
+    return;
+  }
+  const double xmin = r.domain_min_rad, xmax = r.domain_max_rad;
+  if (!std::isfinite(xmin) || !std::isfinite(xmax) || xmax <= xmin || data.bins.empty()) {
+    CanvasText(rect, "No finite radial domain / bins. See Radial Summary.");
+    ReserveCanvas(rect);
+    return;
+  }
+  std::vector<presenter::InspectorPlotSample> samples;
+  std::vector<double> xs;
+  const auto log = [](double v) { return v > 0 ? std::log10(v) : NAN; };
+  const int n = static_cast<int>(data.bins.size());
+  for (int i = 0; i < n; ++i) {
+    const auto& b = data.bins[i];
+    presenter::InspectorPlotSample sample{};
+    // Radial has no rho/geometry factors: those fit-only slots carry the two
+    // spectral radiances without concatenating unrelated x-coordinate runs.
+    sample.log_values = { r.wavelength_count > 0 ? log(data.wavelength_bins[i].radiance) : NAN, log(b.mean_area),
+                          log(b.effective_transmission),
+                          r.wavelength_count > 0 ?
+                              log(data.wavelength_bins[(r.wavelength_count - 1) * n + i].radiance) :
+                              NAN,
+                          log(b.radiance) };
+    samples.push_back(sample);
+    xs.push_back(b.delta_center_rad);
+  }
+  const unsigned fit_factors = (frame.display.factors & 22u) | (frame.display.rgb_transmission ? 9u : 0u);
+  const auto axis = presenter::InspectorLeftAxis(samples, xs, fit_factors, frame.display.full_range);
+  const comp::CanvasRect plot{ Plus(rect.min, ImVec2(UiPx(48), UiPx(kPlotTop))),
+                               Plus(rect.max, ImVec2(-UiPx(12), -UiPx(kPlotBottom))) };
+  if (Width(plot) <= 1 || Height(plot) <= 1) {
+    ReserveCanvas(rect);
+    return;
+  }
+  auto project = [&](double x, double y) {
+    return ImVec2(plot.min.x + static_cast<float>((x - xmin) / (xmax - xmin) * Width(plot)),
+                  plot.max.y - static_cast<float>(axis.Normalize(y) * Height(plot)));
+  };
+  const comp::InputRoute route{ "scrub", plot };
+  const auto event = comp::RouteCanvasInput("profile_scrub", plot, { { &route, 1 } }, press);
+  const auto hover = comp::CanvasHover();
+  auto* ink = ImGui::GetWindowDrawList();
+  const auto text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+  ink->PushClipRect(rect.min, rect.max, true);
+  const int stride = std::max(
+      1, static_cast<int>(std::ceil((axis.upper - axis.lower) * ImGui::GetTextLineHeight() * 1.4 / Height(plot))));
+  for (int tick = static_cast<int>(axis.lower); tick <= axis.upper; tick += stride) {
+    const float y = project(xmin, tick).y;
+    ink->AddLine({ plot.min.x, y }, { plot.max.x, y }, ImGui::GetColorU32(ImGuiCol_Border));
+    ink->AddText({ rect.min.x + UiPx(2), y - ImGui::GetTextLineHeight() / 2 }, text,
+                 ("1e" + std::to_string(tick)).c_str());
+  }
+  const auto end_label = Number(xmax * 180 / kInspectorPi, " deg");
+  ink->AddText({ plot.min.x, plot.max.y + UiPx(2) }, text, Number(xmin * 180 / kInspectorPi).c_str());
+  ink->AddText({ plot.max.x - ImGui::CalcTextSize(end_label.c_str()).x, plot.max.y + UiPx(2) }, text,
+               end_label.c_str());
+  ink->PushClipRect(plot.min, plot.max, true);
+  for (int series : { 4, 1, 2, 5, 6 }) {
+    if (series < 5 ? !(frame.display.factors & (1u << series)) :
+                     (!frame.display.rgb_transmission || r.wavelength_count < 1)) {
+      continue;
+    }
+    auto value = [&](int i) {
+      return series < 5 ? samples[i].log_values[series] :
+                          log(data.wavelength_bins[(series == 5 ? 0 : r.wavelength_count - 1) * n + i].radiance);
+    };
+    const ImU32 color = series == 5 ? viz::kDispersionRed : series == 6 ? viz::kDispersionBlue : colors[series];
+    for (int i = 1; i < n; ++i) {
+      std::array<double, 2> a{ xs[i - 1], axis.Normalize(value(i - 1)) }, b{ xs[i], axis.Normalize(value(i)) };
+      if (presenter::ClipInspectorSegment(a, b)) {
+        const auto start = project(a[0], axis.lower + a[1] * (axis.upper - axis.lower));
+        const auto end = project(b[0], axis.lower + b[1] * (axis.upper - axis.lower));
+        if (series == 6 || series == 2) {
+          if ((i / 3) % 2 == 0) {
+            ink->AddLine(start, end, color, UiPx(2));
+          }
+        } else {
+          ink->AddLine(start, end, color, UiPx(series == 4 ? 2.5 : 2));
+        }
+      }
+    }
+  }
+  auto reference = [&](double delta, ImU32 color, bool dashed) {
+    if (!std::isfinite(delta)) {
+      return;
+    }
+    const auto a = project(delta, axis.lower), b = project(delta, axis.upper);
+    if (dashed) {
+      comp::DrawDashedCanvasLine(plot, a, b, color, UiPx(1));
+    } else {
+      ink->AddLine(a, b, color);
+    }
+  };
+  for (int i = 0; i < static_cast<int>(data.features.size()); ++i) {
+    const auto& f = data.features[i].value;
+    if (presenter::RadialFeatureVisible(f, frame.display.optical_bounds)) {
+      reference(f.delta_rad, f.kind == 3 ? (f.color == 0 ? viz::kDispersionBlue : viz::kDispersionRed) : viz::kArc,
+                f.kind == 2 && !f.corridor_open);
+    }
+  }
+  for (const double bound : { r.corridor_min_rad, r.corridor_max_rad }) {
+    if (r.has_corridor_open && presenter::RadialCoincidentRing(data, bound) < 0) {
+      reference(bound, viz::kArc, true);
+    }
+  }
+  if (frame.display.optical_bounds && r.has_optical_domain) {
+    reference(r.optical_min_rad, text, true);
+    reference(r.optical_max_rad, text, true);
+  }
+  reference(frame.data.radial_delta_rad, viz::kArcActive, false);
+  ink->PopClipRect();
+  ink->PopClipRect();
+  if (hover || event.phase == comp::CanvasPhase::kPress || event.phase == comp::CanvasPhase::kHeld ||
+      event.stationary_release) {
+    const float x = hover ? hover->x : event.position.x;
+    double delta = xmin + std::clamp((x - plot.min.x) / Width(plot), 0.0f, 1.0f) * (xmax - xmin);
+    int feature = -1;
+    double distance = UiPx(7);
+    for (int i = 0; i < static_cast<int>(data.features.size()); ++i) {
+      const auto& f = data.features[i].value;
+      const double d = std::abs(project(f.delta_rad, axis.upper).x - x);
+      if (presenter::RadialFeatureVisible(f, frame.display.optical_bounds) && d < distance) {
+        distance = d;
+        feature = i;
+      }
+    }
+    if (feature >= 0) {
+      delta = data.features[feature].value.delta_rad;
+    }
+    if (event.phase == comp::CanvasPhase::kPress || event.phase == comp::CanvasPhase::kHeld ||
+        event.stationary_release) {
+      auto edit = ModeEdit(InspectorEdit::Kind::kRadialCursor, feature);
+      edit.vector[0] = delta;
+      edits.push_back(edit);
+    }
+    if (hover) {
+      const auto bin = std::min_element(data.bins.begin(), data.bins.end(), [&](const auto& a, const auto& b) {
+        return std::abs(a.delta_center_rad - delta) < std::abs(b.delta_center_rad - delta);
+      });
+      comp::DrawValueTooltip(presenter::RadialFeatureLabel(data, feature) +
+                             "\ndelta = " + Number(delta * 180 / kInspectorPi, " deg") +
+                             "\nTotal (I) = " + Number(bin->radiance) + "\n<A> = " + Number(bin->mean_area) +
+                             "\nT_bar_A = " + Number(bin->effective_transmission));
+      comp::DrawDashedCanvasLine(plot, { x, plot.min.y }, { x, plot.max.y }, text, UiPx(1));
+    }
+  }
+  ReserveCanvas(rect);
+}
 }  // namespace
 
 float InspectorProfileMinHeight() {
@@ -23,6 +241,10 @@ float InspectorProfileMinHeight() {
 }
 
 void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press, InspectorEdits& edits) {
+  if (RadialMode(frame)) {
+    DrawRadialProfile(frame, press, edits);
+    return;
+  }
   const int index = InspectorProfileCurveIndex(frame.model, frame.display.profile, ActiveMemberFaces(frame));
   const auto& curves = frame.model.Curves().curves;
   const bool fiber = frame.display.profile == InspectorProfile::kFiber;
@@ -50,11 +272,11 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   InfoIcon("profile_gestures",
            "Click or drag on the plot to scrub the cursor across Sky Map, u-Sphere, and 3D Crystal.\n"
            "Click legend items to show/hide curves.");
-  if (!fiber || has_arc) {
+  if (!fiber || has_arc || frame.data.radial) {
     ImGui::SameLine();
     const auto* selected = SelectedCurve(frame);
     const comp::Command transition{ fiber ? "arc" : "fiber",
-                                    fiber ? "Back to Arc" : "Inspect Fiber",
+                                    fiber ? (frame.data.radial ? "Back to Radial" : "Back to Arc") : "Inspect Fiber",
                                     nullptr,
                                     fiber || (selected && selected->layer != presenter::CurveLayer::kFiber &&
                                               presenter::InspectorCurveSelectable(*selected)),

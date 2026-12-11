@@ -178,7 +178,8 @@ workspace, screenshots and full-sky exports never inherit them.
   Fiber context labels the queried altitude/azimuth independently of subsequent native
   node scrubs. **Back to Arc** restores the last arc node of this path/skeleton and
   active member, falling back to an available arc when there is no retained node.
-  A 3D Random path has no Back action and works as standalone sky-point Fiber.
+  A 3D Random path defaults to Radial and returns from a standalone sky-point Fiber
+  with **Back to Radial**, preserving its saved delta/feature cursor.
   Native Euler/SO(3) arclength is not sky arclength. Closed loops center their
   contribution peak for display while picks retain original native-node identity;
   periodic endpoint copies stay connected. Arc display runs in increasing sky
@@ -314,3 +315,44 @@ and captures wide and narrow frames. Main-picture picks, ROI/camera arbitration,
 selection gating and the shared Inspector handoff live with the workspace GUI tests;
 renderer tests independently check world-direction raster cells and export isolation. Its captures are evidence for human
 inspection, not an aesthetic approval or refreshed golden-image oracle.
+
+
+## Random SO(3) radial reference
+
+A Random skeleton schedules the existing controlled radial query immediately after
+class tracing, for the active literal representative. Its copied bins, comparison
+wavelengths and feature loci share the runtime snapshot/LRU; class multiplicity
+never scales this single-path Haar reference. Explicit comparison indices enter
+the initial query even with RGB disabled. A non-uniform law manually displayed
+with a Random skeleton receives a warning: the radial plot is Haar-uniform while
+Sky Density retains the actual law.
+
+Radial I(delta) uses the finite-corridor domain (optical fallback), one absolute
+log10 axis, Fit/Full, Total (I), conditional aperture <A>, effective transmission
+T_bar_A and optional red/blue radiance. Blue and transmission have dashed ink;
+readouts retain numerical values. A rank-zero result is a point-mass summary, not
+an invented finite density. Critical rings, chromatic edge rings and poles retain
+their distinct types. Only critical rings and poles interpret corridor_open;
+chromatic edges and point masses must not be filtered by that bit.
+
+Sky small circles are centered on the source sun and split at projection seams,
+including dual-fisheye hemisphere boundaries. Open critical rings, chromatic
+edges, pole/mass stars and dashed finite-corridor bounds are visible by default.
+A corridor bound within 0.25 degrees of an open critical ring is represented by
+that ring's combined label. **Optical Bounds** (default off) additionally shows
+optical bounds and closed critical rings, with near-grazing gap information.
+All radial sky ink and its picks obey Arc Curves. Empty sky still queries a full
+SO(3) Fiber; catalog picks and Back to Radial return to the shared radial cursor.
+
+Scrubbing updates a highlighted sky circle and the fixed upper-meridian witness,
+a live coarse-grid D_P(u)=delta contour, and the exact crystal/ray. The retained
+37-by-37 stereographic grid is interpolated in memory without draw-time C API
+calls; its live contour is a display approximation, not a coverage certificate.
+The worker corrects a bin's witness onto the requested field level, expands it
+through AnalyzeExpandNode, then forms a proper orthonormal body-to-sky frame.
+At the poles the remaining twist is chosen closest to the previous pose (minimal
+Rodrigues without a previous pose). A failed correction or a closed feature
+without an exact witness leaves the crystal/ray unavailable, never relabels a
+nearby pose. Radial Summary exposes bounds, gaps, scan counters, cursor values and
+the literal/class scale distinction; every feature remains listed and selectable,
+including explicitly marked closed critical rings.
