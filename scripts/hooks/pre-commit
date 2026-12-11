@@ -1,7 +1,8 @@
 #!/bin/sh
 #
 # Lumice pre-commit hook — non-interactive local mirror of the CI policy +
-# format-check jobs.
+# format-check jobs, plus guards against main-worktree code commits and commits
+# completing a local merge into main.
 # scripts/install-hooks.sh installs <git-common-dir>/hooks/pre-commit as a fixed
 # delegator; it invokes THIS checkout's script and checkers, including live,
 # uncommitted hook edits. A broken edit can block this branch's own commits.
@@ -27,16 +28,18 @@ cd "$REPO_ROOT" || exit 0
 #    and nowhere else; do not restate it in shell here. A checkout that predates
 #    the script says so out loud and skips (loud, so nobody mistakes "not
 #    installed" for "checked and clean") instead of failing every commit.
+#    The same entry point also refuses commits completing a merge into main,
+#    including after pre-merge-commit refused or merge --no-commit stopped.
 if [ -f scripts/hooks/worktree-guard.py ]; then
   if command -v python3 >/dev/null 2>&1; then
     if ! python3 scripts/hooks/worktree-guard.py pre-commit; then
       exit 1
     fi
   else
-    echo "pre-commit: python3 not found; main-worktree guard skipped." >&2
+    echo "pre-commit: python3 not found; main-worktree and local-merge guards skipped." >&2
   fi
 else
-  echo "pre-commit: scripts/hooks/worktree-guard.py not in this checkout; main-worktree guard skipped." >&2
+  echo "pre-commit: scripts/hooks/worktree-guard.py not in this checkout; main-worktree and local-merge guards skipped." >&2
 fi
 
 # 1) Deterministic policy checks (whole tree — fast) plus the six diff-scoped

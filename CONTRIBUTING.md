@@ -37,13 +37,23 @@ build tree), where `<flavor>` is `shared` with `-s` and `static` without it
 ### Git hooks (recommended, one-time)
 
 ```bash
-./scripts/install-hooks.sh    # non-interactive pre-commit: policy checks + clang-format on staged files
+./scripts/install-hooks.sh    # pre-commit checks + pre-merge-commit guard
 ```
 
 This mirrors the CI `policy` + `format-check` jobs locally so failures surface
-before you push. It only adds a `pre-commit` hook and leaves the git-lfs hooks
-intact. Bypass a single commit with `git commit --no-verify`. The CI jobs are
-authoritative regardless of whether the hook is installed.
+before you push. It installs fixed `pre-commit` and `pre-merge-commit` delegators,
+each running the invoking checkout's live script, and leaves git-lfs hooks intact.
+The existing main-worktree commit guard remains in place. Local merge commits
+into exactly `main` are refused in every checkout: merge the pull request on
+GitHub after its CI instead (`gh pr merge`, or the engine's PR + CI delivery).
+Merge-mode `git pull` is refused too; `pre-commit` blocks completing an in-progress
+merge, including after refusal or `--no-commit`. Use `git merge --abort` to discard
+that state. Fast forwards (`git pull --ff-only`) and merges into other branches
+are unaffected. The rule is in `AGENTS.md`, "Collaboration Constraints".
+Only git's own `--no-verify` bypasses these gates; no custom switch exists.
+Missing checkout scripts or python3 report skipped guards on stderr. Rerun the
+installer to deploy updates; merging alone does not reinstall hooks. The CI jobs
+are authoritative regardless of whether hooks are installed.
 
 ### Running Tests
 

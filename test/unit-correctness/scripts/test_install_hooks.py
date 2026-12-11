@@ -24,8 +24,8 @@ def git(cwd: Path, env: dict[str, str], *args: str) -> str:
     return run(cwd, env, "git", *args).stdout.strip()
 
 
-def write_hook(repo: Path, identity: str, code: int = 0) -> Path:
-    hook = repo / "scripts/hooks/pre-commit"
+def write_hook(repo: Path, identity: str, code: int = 0, name: str = "pre-commit") -> Path:
+    hook = repo / "scripts/hooks" / name
     hook.parent.mkdir(parents=True, exist_ok=True)
     hook.write_text(
         f'#!/bin/sh\nprintf \'%s\\n\' "{identity}" "$@" >&2\nexit {code}\n',
@@ -60,6 +60,7 @@ def sandbox(tmp_path: Path):
     (repo / "scripts").mkdir()
     shutil.copyfile(INSTALLER, repo / "scripts/install-hooks.sh")
     write_hook(repo, "MAIN")
+    write_hook(repo, "MAIN", name="pre-merge-commit")
     # Isolate the installer's existing optional settings report from user files.
     (repo / "scripts/hooks/worktree-guard.py").write_text(
         'import sys\nassert sys.argv[1:] == ["check-settings"]\n', encoding="utf-8",
@@ -90,17 +91,18 @@ def snapshot(path: Path):
     )
 
 
+@pytest.mark.parametrize("hook_name", ["pre-commit", "pre-merge-commit"])
 @pytest.mark.parametrize("old_kind", ["symlink", "copy"])
 @pytest.mark.parametrize("install_from", ["main", "linked"])
 def test_migration_is_idempotent_and_preserves_sources_and_lfs(
-    sandbox, old_kind: str, install_from: str,
+    sandbox, old_kind: str, install_from: str, hook_name: str,
 ) -> None:
     repo, linked, env, hook_dir = sandbox
-    target = repo / "scripts/hooks/pre-commit"
-    original = {path: snapshot(path) for path in (target, linked / "scripts/hooks/pre-commit")}
-    entry = hook_dir / "pre-commit"
+    target = repo / "scripts/hooks" / hook_name
+    original = {path: snapshot(path) for path in (target, linked / "scripts/hooks" / hook_name)}
+    entry = hook_dir / hook_name
     if old_kind == "symlink":
-        entry.symlink_to("../../scripts/hooks/pre-commit")
+        entry.symlink_to(f"../../scripts/hooks/{hook_name}")
     else:
         shutil.copyfile(target, entry)
         entry.chmod(0o755)
@@ -120,18 +122,23 @@ def test_migration_is_idempotent_and_preserves_sources_and_lfs(
     content = entry.read_bytes()
     assert str(repo).encode() not in content and str(linked).encode() not in content
     run(checkout, env, "sh", "-n", str(entry))
+    installed = {hook_dir / name for name in ("pre-commit", "pre-merge-commit")}
+    contents = {p: p.read_bytes() for p in installed}
     install(checkout, env, hook_dir)
     assert not entry.is_symlink() and entry.read_bytes() == content
-    assert set(hook_dir.iterdir()) == {entry, *sentinels}
+    assert {p: p.read_bytes() for p in installed} == contents
+    assert all(os.access(p, os.X_OK) for p in installed)
+    assert set(hook_dir.iterdir()) == installed | set(sentinels)
     assert {path: snapshot(path) for path in original} == original
     assert {path: snapshot(path) for path in sentinels} == sentinels
 
 
-def test_runtime_routes_each_checkout_and_propagates_arguments_and_failure(sandbox) -> None:
+@pytest.mark.parametrize("hook_name", ["pre-commit", "pre-merge-commit"])
+def test_runtime_routes_each_checkout_and_propagates_arguments_and_failure(sandbox, hook_name) -> None:
     repo, linked, env, hook_dir = sandbox
     install(repo, env, hook_dir)
-    entry = hook_dir / "pre-commit"
-    write_hook(linked, "LINKED", 23)
+    entry = hook_dir / hook_name
+    write_hook(linked, "LINKED", 23, name=hook_name)
     nested = linked / "sub directory"
     nested.mkdir()
     rejected = run(nested, env, "sh", str(entry), "one argument", "", "*", check=False)
@@ -140,6 +147,9 @@ def test_runtime_routes_each_checkout_and_propagates_arguments_and_failure(sandb
     accepted = run(repo, env, "sh", str(entry))
     assert accepted.stderr == "MAIN\n"
 
+    # Real merge scenarios are covered separately with the production guard.
+    if hook_name != "pre-commit":
+        return
     # Real commits prove Git reaches the shared entry, not merely a direct sh call.
     before = git(linked, env, "rev-parse", "HEAD")
     rejected = run(linked, env, "git", "commit", "--allow-empty", "-qm", "reject", check=False)
@@ -150,12 +160,13 @@ def test_runtime_routes_each_checkout_and_propagates_arguments_and_failure(sandb
     assert git(repo, env, "rev-parse", "HEAD") != before
 
 
-def test_missing_orchestrator_is_loud_success_not_a_clean_check(sandbox) -> None:
+@pytest.mark.parametrize("hook_name", ["pre-commit", "pre-merge-commit"])
+def test_missing_orchestrator_is_loud_success_not_a_clean_check(sandbox, hook_name) -> None:
     repo, linked, env, hook_dir = sandbox
     install(repo, env, hook_dir)
-    (linked / "scripts/hooks/pre-commit").unlink()
-    result = run(linked, env, "sh", str(hook_dir / "pre-commit"))
-    assert "scripts/hooks/pre-commit" in result.stderr
+    (linked / "scripts/hooks" / hook_name).unlink()
+    result = run(linked, env, "sh", str(hook_dir / hook_name))
+    assert f"scripts/hooks/{hook_name}" in result.stderr
     assert "not in this checkout" in result.stderr and "skipped" in result.stderr
     assert not result.stdout
     assert "passed" not in result.stderr.lower() and "clean" not in result.stderr.lower()
@@ -163,7 +174,7 @@ def test_missing_orchestrator_is_loud_success_not_a_clean_check(sandbox) -> None
     # Start below the ceiling: Git does not apply it to the initial directory.
     outside_dir = repo.parent / "not a checkout"
     outside_dir.mkdir()
-    outside = run(outside_dir, env, "sh", str(hook_dir / "pre-commit"), check=False)
+    outside = run(outside_dir, env, "sh", str(hook_dir / hook_name), check=False)
     assert outside.returncode != 0
     assert "not a git repository" in outside.stderr
     assert "skipped" not in outside.stderr

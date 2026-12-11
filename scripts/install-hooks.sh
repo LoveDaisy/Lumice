@@ -12,21 +12,20 @@
 # global one chains back to `<git-common-dir>/hooks`, or when the repo sets
 # `core.hooksPath` locally to its own `.git/hooks` — this script says so and
 # leaves that choice to the user rather than editing config.
-# Installs a fixed pre-commit delegator: each invocation runs the committing
-# checkout's scripts/hooks/pre-commit (guard + policy + format), not the copy in
-# the checkout that installed it. A checkout without that script loudly skips.
+# Installs fixed pre-commit and pre-merge-commit delegators: each invocation
+# runs its checkout's live script (commit guards + policy + format, or merge
+# guard), not the installer's checkout. Missing scripts loudly skip.
 # The existing git-lfs hooks (post-checkout / post-commit / post-merge / pre-push)
-# are left untouched — we only add pre-commit, which git-lfs does not use.
+# are left untouched — git-lfs uses neither of these hooks.
 #
 # Run after cloning, or rerun THIS installer to migrate old symlink/copy entries:
 #   ./scripts/install-hooks.sh
 # Merging does not reinstall; running an older installer restores its mechanism.
-# Bypass the hook for one commit:  git commit --no-verify
+# Bypass once with git's own flag: git commit --no-verify / git merge --no-verify
 
 set -e
 REPO_ROOT=$(git rev-parse --show-toplevel)
 HOOK_DIR="$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)/hooks"
-HOOK_DST="$HOOK_DIR/pre-commit"
 mkdir -p "$HOOK_DIR"
 
 GLOBAL_HOOKS_PATH=$(git config --global --get core.hooksPath || true)
@@ -44,23 +43,28 @@ fi
 
 # Replace the directory entry, never write through an old symlink into its
 # checkout. Stage beside the destination so the rename leaves no partial hook.
-HOOK_TMP=$(mktemp "$HOOK_DIR/pre-commit.XXXXXX")
+HOOK_TMP=
 trap 'rm -f "$HOOK_TMP"' EXIT
 trap 'exit 1' HUP INT TERM
-cat > "$HOOK_TMP" <<'EOF'
+for HOOK_NAME in pre-commit pre-merge-commit; do
+  HOOK_DST="$HOOK_DIR/$HOOK_NAME"
+  HOOK_TMP=$(mktemp "$HOOK_DIR/$HOOK_NAME.XXXXXX")
+  cat > "$HOOK_TMP" <<'EOF'
 #!/bin/sh
 REPO_ROOT=$(git rev-parse --show-toplevel) || exit 1
-if [ ! -f "$REPO_ROOT/scripts/hooks/pre-commit" ]; then
-  echo "pre-commit: scripts/hooks/pre-commit not in this checkout; checks skipped." >&2
+HOOK_NAME=${0##*/}
+if [ ! -f "$REPO_ROOT/scripts/hooks/$HOOK_NAME" ]; then
+  echo "$HOOK_NAME: scripts/hooks/$HOOK_NAME not in this checkout; checks skipped." >&2
   exit 0
 fi
-exec sh "$REPO_ROOT/scripts/hooks/pre-commit" "$@"
+exec sh "$REPO_ROOT/scripts/hooks/$HOOK_NAME" "$@"
 EOF
-chmod +x "$HOOK_TMP"
-mv -f "$HOOK_TMP" "$HOOK_DST"
+  chmod +x "$HOOK_TMP"
+  mv -f "$HOOK_TMP" "$HOOK_DST"
+  echo "Installed fixed $HOOK_NAME delegator in $HOOK_DST"
+done
 
-echo "Installed fixed pre-commit delegator in $HOOK_DST"
-echo "Done. Each commit runs its checkout's scripts/hooks/pre-commit and checkers."
+echo "Done. Each hook runs its checkout's scripts/hooks entry point and checkers."
 echo "A checkout without that script reports that checks were skipped."
 
 # The guard's Claude Code side lives in a git-ignored settings file that no diff

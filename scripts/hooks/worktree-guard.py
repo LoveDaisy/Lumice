@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-r"""Main-worktree guard for src/ and test/: one predicate, two entry points.
+r"""Repository guards: main-worktree edits/commits and local merges into main.
+
+    python3 scripts/hooks/worktree-guard.py pre-merge-commit    # refuse a local merge into main
+
+Local merges into refs/heads/main bypass the PR + CI delivery gate. The
+pre-merge-commit entry point checks HEAD via git symbolic-ref, regardless of
+checkout or file set. At that hook MERGE_HEAD does not yet exist; pre-commit
+checks the same branch predicate when MERGE_HEAD exists, blocking a later
+commit that would finish a refused, conflicted or --no-commit merge. Fast
+forwards do not run either merge check. Only git's --no-verify bypasses it.
+The existing edit/worktree guard and settings below are independent.
 
     python3 scripts/hooks/worktree-guard.py pre-commit          # from the git pre-commit hook
     python3 scripts/hooks/worktree-guard.py claude-pretooluse   # from a Claude Code PreToolUse hook
@@ -192,6 +202,38 @@ def is_guarded_path(rel: str) -> bool:
 
 
 # --------------------------------------------------------------------------
+# local merge guard (shared by both git hook entry points)
+# --------------------------------------------------------------------------
+
+
+def run_merge_guard(*, completing: bool = False) -> int:
+    cwd = os.getcwd()
+    try:
+        if completing:
+            merge_head = _git(cwd, "rev-parse", "--git-path", "MERGE_HEAD")
+            if merge_head is None:
+                print("worktree-guard: cannot resolve MERGE_HEAD; refusing to guess", file=sys.stderr)
+                return 1
+            if not os.path.isfile(os.path.join(cwd, merge_head)):
+                return 0
+        branch = _git(cwd, "symbolic-ref", "--quiet", "HEAD")
+    except GitUnavailable as exc:
+        print(f"worktree-guard: cannot run git ({exc}); refusing to guess", file=sys.stderr)
+        return 1
+    if branch != "refs/heads/main":
+        return 0
+    print(
+        f"worktree-guard: refusing a local merge into main ({RULE_LOCATION}).\n"
+        "main advances through a pull request merged on GitHub after its CI, not a local merge.\n"
+        "Use `git merge --abort` to discard an in-progress merge; merge the pull request on\n"
+        "GitHub after its CI (for example, `gh pr merge`).\n"
+        "This gate has no switch of its own. The only escape is git's explicit `--no-verify`.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --------------------------------------------------------------------------
 # pre-commit entry point
 # --------------------------------------------------------------------------
 
@@ -222,6 +264,8 @@ def run_pre_commit() -> int:
         if toplevel is None:
             print("worktree-guard: not inside a git repository; nothing to check", file=sys.stderr)
             return 0
+        if run_merge_guard(completing=True):
+            return 1
         in_main = is_main_worktree(cwd, toplevel)
         # -z: NUL-separated and unquoted, so a path that core.quotePath would
         # otherwise wrap in quotes and escape cannot slip past the first-
@@ -450,6 +494,7 @@ def run_check_settings() -> int:
 
 
 MODES = {
+    "pre-merge-commit": run_merge_guard,
     "pre-commit": run_pre_commit,
     "claude-pretooluse": run_claude_pretooluse,
     "print-settings": run_print_settings,
