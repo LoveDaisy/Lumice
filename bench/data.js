@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796953995635,
+  "lastUpdate": 1796953998441,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "6f2d696ad1743bef647f6647b1b87f3bdb7e276d",
-          "message": "Merge pull request #658 from LoveDaisy/feat/parry-survey-nonterminal-hang\n\ntest(gui): single-source the survey partial-budget note (Parry survey hang verdict)",
-          "timestamp": "2026-11-26T17:24:07+08:00",
-          "tree_id": "5db2995bb95caa5a58cf49210337423e630afc4d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6f2d696ad1743bef647f6647b1b87f3bdb7e276d"
-        },
-        "date": 1795686119487,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 109.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 97.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ade1b7284b5b65885cc0128475b9945a45d1cf42",
           "message": "Merge pull request #659 from LoveDaisy/feat/arc-recovery-engine\n\nfeat: ordered fold-arc recovery — the caustic cards become drawable, pickable arcs",
           "timestamp": "2026-11-26T23:28:25+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9de5e23ce62068a8bfc52dc2f74be03d1a05603f",
+          "message": "Merge pull request #776 from LoveDaisy/goal/amend-changelog-rules-found-by-the-5-0-1-cut\n\nAmend CHANGELOG rules found by the 5.0.1 cut",
+          "timestamp": "2026-12-11T09:49:19+08:00",
+          "tree_id": "8fa9a82cf6f877ef72c103e7e636a6c053a1eb6b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/9de5e23ce62068a8bfc52dc2f74be03d1a05603f"
+        },
+        "date": 1796953997641,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.5,
             "unit": "%"
           }
         ]
