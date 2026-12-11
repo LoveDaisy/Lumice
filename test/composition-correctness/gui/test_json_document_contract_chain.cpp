@@ -177,6 +177,67 @@ TEST(JsonImportContractChain, AnImportedJsonIsNotTheSaveTarget) {
   EXPECT_EQ(g_state.current_file_path, lmc_doc.path) << "a .lmc open must still set the save target";
 }
 
+TEST(JsonImportContractChain, LampJsonIsRejectedWithoutReplacingTheSession) {
+  auto doc = nlohmann::json::parse(UniformHeightDoc());
+  doc["scene"]["light_source"]["type"] = "lamp";
+  doc["scene"]["light_source"]["distance"] = 100;
+  const TempFile file = WriteTempFile("lumice_lamp_import_rejected.json", doc.dump());
+  GuiState current;
+  current.sun.altitude = 47.0f;
+  current.current_file_path = "unchanged.lmc";
+  current.dirty = true;
+  current.workspace.mode = GuiState::WorkspaceMode::kAnalyze;
+  const std::string before = SerializeGuiStateJson(current);
+
+  ClearLoadNotice();
+  EXPECT_FALSE(DeserializeFromJson(doc.dump(), current));
+  EXPECT_EQ(SerializeGuiStateJson(current), before);
+  g_state = current;
+  ClearLoadNotice();
+  DoOpen(file.path);
+  EXPECT_EQ(SerializeGuiStateJson(g_state), before);
+  EXPECT_EQ(g_state.current_file_path, "unchanged.lmc");
+  EXPECT_TRUE(g_state.dirty);
+  EXPECT_EQ(g_state.workspace.mode, GuiState::WorkspaceMode::kAnalyze);
+  const std::string notice = PeekLoadNotice();
+  EXPECT_NE(notice.find("lamp light source"), std::string::npos) << notice;
+  EXPECT_NE(notice.find("Sun only"), std::string::npos) << notice;
+  EXPECT_NE(notice.find("CLI"), std::string::npos) << notice;
+  ClearLoadNotice();
+}
+
+TEST(JsonImportContractChain, ExplicitAndImplicitSunJsonStillImport) {
+  auto doc = nlohmann::json::parse(UniformHeightDoc());
+  doc["scene"]["light_source"]["distance"] = 100;
+  GuiState explicit_sun;
+  ClearLoadNotice();
+  ASSERT_TRUE(DeserializeFromJson(doc.dump(), explicit_sun));
+  EXPECT_FLOAT_EQ(explicit_sun.sun.altitude, 20.0f);
+  EXPECT_TRUE(PeekLoadNotice().empty()) << PeekLoadNotice();
+  doc["scene"]["light_source"].erase("type");
+  GuiState implicit_sun;
+  ASSERT_TRUE(DeserializeFromJson(doc.dump(), implicit_sun));
+  EXPECT_EQ(SerializeGuiStateJson(implicit_sun), SerializeGuiStateJson(explicit_sun));
+  EXPECT_TRUE(PeekLoadNotice().empty()) << PeekLoadNotice();
+  ClearLoadNotice();
+}
+
+// Native LMC uses the GUI-state codec, not the core JSON light-source importer.
+TEST(JsonImportContractChain, NativeLmcSunStillOpensThroughItsOwnCodec) {
+  GuiState source;
+  source.sun.altitude = 43.0f;
+  const TempFile file{ std::filesystem::temp_directory_path() / "lumice_native_sun_import.lmc" };
+  ASSERT_TRUE(SaveLmcFile(file.path, source, g_preview, /*save_texture=*/false));
+  g_state.sun.altitude = 12.0f;
+  ClearLoadNotice();
+  DoOpen(file.path);
+  EXPECT_FLOAT_EQ(g_state.sun.altitude, 43.0f);
+  EXPECT_EQ(g_state.current_file_path, file.path);
+  EXPECT_FALSE(g_state.dirty);
+  EXPECT_TRUE(PeekLoadNotice().empty()) << PeekLoadNotice();
+  ClearLoadNotice();
+}
+
 // (3a) The import reports its own downgrade. Before this was wired, ParseShapeDist counted the
 // gauss→uniform rewrite and the .json branch simply never read the counter, so the user was told
 // nothing at all.
