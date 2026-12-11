@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797012162372,
+  "lastUpdate": 1797012164729,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "6d2a8a79915f62a319ee93debc11f4f69a027dc5",
-          "message": "Merge pull request #663 from LoveDaisy/chore/duration-budget-unblock\n\nRaise ctest phase budgets: macOS 560->660, Ubuntu x86_64 360->420 (transitional)",
-          "timestamp": "2026-11-28T12:43:40+08:00",
-          "tree_id": "0b672b4dc85982dc426c9700348a861ed3cb42c9",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6d2a8a79915f62a319ee93debc11f4f69a027dc5"
-        },
-        "date": 1795842345723,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.7,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.3,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 87.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f6818f15b3c4692f2442f1cc67388528deb0556a",
           "message": "Merge pull request #662 from LoveDaisy/goal/add-pathintrinsic-cached-per-path-intrinsic-obje\n\nAdd PathIntrinsic: cached per-path intrinsic object over verified analytic assets",
           "timestamp": "2026-11-28T13:10:01+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 90.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "30d845f7b614ef3029deb181172c528bf131b3e5",
+          "message": "Merge pull request #781 from LoveDaisy/goal/replace-corridor-overlapmargin-with-chebyshev-in\n\nReplace corridor OverlapMargin with Chebyshev inradius margin",
+          "timestamp": "2026-12-12T01:59:13+08:00",
+          "tree_id": "d05c3245d4199b64c8aea2d9189e4b6ad5ad015d",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/30d845f7b614ef3029deb181172c528bf131b3e5"
+        },
+        "date": 1797012164337,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 96.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.6,
             "unit": "%"
           }
         ]
