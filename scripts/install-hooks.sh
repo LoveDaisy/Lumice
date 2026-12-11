@@ -14,7 +14,7 @@
 # leaves that choice to the user rather than editing config.
 # Installs fixed pre-commit and pre-merge-commit delegators: each invocation
 # runs its checkout's live script (commit guards + policy + format, or merge
-# guard), not the installer's checkout. Missing scripts loudly skip.
+# guard for main and release/*), not the installer's checkout. Missing scripts loudly skip.
 # The existing git-lfs hooks (post-checkout / post-commit / post-merge / pre-push)
 # are left untouched — git-lfs uses neither of these hooks.
 #

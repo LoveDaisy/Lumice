@@ -1,5 +1,5 @@
 #!/bin/sh
-# Refuse local merge commits into main; fast forwards never invoke this hook.
+# Refuse local merge commits into main or release/*; fast forwards skip this hook.
 # install-hooks.sh installs a fixed delegator that runs this checkout's live
 # script. The predicate is shared with pre-commit in worktree-guard.py, since
 # Git leaves a refused merge in progress and a later commit must refuse too.

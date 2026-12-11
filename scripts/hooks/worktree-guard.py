@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-r"""Repository guards: main-worktree edits/commits and local merges into main.
+r"""Repository guards: main-worktree edits/commits and main/release/* local merges.
 
-    python3 scripts/hooks/worktree-guard.py pre-merge-commit    # refuse a local merge into main
+    python3 scripts/hooks/worktree-guard.py pre-merge-commit    # refuse a local merge into main/release/*
 
-Local merges into refs/heads/main bypass the PR + CI delivery gate. The
+Local merges into refs/heads/main or refs/heads/release/* bypass PR + CI delivery. The
 pre-merge-commit entry point checks HEAD via git symbolic-ref, regardless of
 checkout or file set. At that hook MERGE_HEAD does not yet exist; pre-commit
 checks the same branch predicate when MERGE_HEAD exists, blocking a later
@@ -220,11 +220,11 @@ def run_merge_guard(*, completing: bool = False) -> int:
     except GitUnavailable as exc:
         print(f"worktree-guard: cannot run git ({exc}); refusing to guess", file=sys.stderr)
         return 1
-    if branch != "refs/heads/main":
+    if branch is None or not (branch == "refs/heads/main" or branch.startswith("refs/heads/release/")):
         return 0
     print(
-        f"worktree-guard: refusing a local merge into main ({RULE_LOCATION}).\n"
-        "main advances through a pull request merged on GitHub after its CI, not a local merge.\n"
+        f"worktree-guard: refusing a local merge into {branch[len('refs/heads/'):]} ({RULE_LOCATION}).\n"
+        "main and release/* advance through a pull request merged on GitHub after its CI, not a local merge.\n"
         "Use `git merge --abort` to discard an in-progress merge; merge the pull request on\n"
         "GitHub after its CI (for example, `gh pr merge`).\n"
         "This gate has no switch of its own. The only escape is git's explicit `--no-verify`.",

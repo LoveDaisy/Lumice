@@ -44,8 +44,10 @@ This mirrors the CI `policy` + `format-check` jobs locally so failures surface
 before you push. It installs fixed `pre-commit` and `pre-merge-commit` delegators,
 each running the invoking checkout's live script, and leaves git-lfs hooks intact.
 The existing main-worktree commit guard remains in place. Local merge commits
-into exactly `main` are refused in every checkout: merge the pull request on
-GitHub after its CI instead (`gh pr merge`, or the engine's PR + CI delivery).
+into `main` and every `release/*` branch are refused in every checkout: these
+branches advance only through a pull request merged on GitHub after its CI instead
+(`gh pr merge`, or the engine's PR + CI delivery). The predicate checks HEAD's
+symbolic ref: exactly `refs/heads/main` or a `refs/heads/release/` prefix.
 Merge-mode `git pull` is refused too; `pre-commit` blocks completing an in-progress
 merge, including after refusal or `--no-commit`. Use `git merge --abort` to discard
 that state. Fast forwards (`git pull --ff-only`) and merges into other branches

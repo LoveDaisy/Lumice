@@ -332,12 +332,14 @@ fails the check.
      A checkout without the orchestrator reports that checks were skipped and allows the commit.
      Existing symlink/copy installations need a rerun of the new installer to migrate; merging
      alone does not deploy it, and rerunning an old checkout's installer restores the old mechanism.
-     **Local merge commits into `main` are refused in every installed checkout**, including linked
-     worktrees: `main` advances only through a pull request merged on GitHub after its CI (the
-     engine's PR + CI delivery, or `gh pr merge`). The installer also installs a fixed
+     **Local merge commits into `main` or any `release/*` branch are refused in every installed
+     checkout**, including linked worktrees: these branches advance only through a pull request
+     merged on GitHub after its CI (the engine's PR + CI delivery, or `gh pr merge`). `main` is
+     branch-protected and `release/**` is covered by a repository ruleset. The installer also installs a fixed
      `<git-common-dir>/hooks/pre-merge-commit` delegator to the invoking checkout's live
      `scripts/hooks/pre-merge-commit`. The same `worktree-guard.py` reads `git symbolic-ref HEAD`:
-     the destination must be exactly `refs/heads/main`, independent of directory or staged files.
+     the destination is guarded exactly when it equals `refs/heads/main` or begins with
+     `refs/heads/release/`, independent of directory or staged files.
      `pre-merge-commit` refuses `git merge` and merge-mode `git pull`; since refusal leaves the
      merge in progress, `pre-commit` also refuses its completion when Git's `MERGE_HEAD` exists
      (including conflicted or `--no-commit` merges). Discard that state with `git merge --abort`,
