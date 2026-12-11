@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796996760400,
+  "lastUpdate": 1796996762690,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "db80d09847e73993c42c92dd86a70188c8154bf8",
-          "message": "Merge pull request #661 from LoveDaisy/goal/refactor-caustic-continuation-to-o-1-residual-co\n\nrefactor(analytic): switch caustic continuation to O(1) J_reg contract and split modules",
-          "timestamp": "2026-11-28T02:30:54+08:00",
-          "tree_id": "7d2b9b61cdb956630a349cb546570bdbeeea9683",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/db80d09847e73993c42c92dd86a70188c8154bf8"
-        },
-        "date": 1795805364615,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 97,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "6d2a8a79915f62a319ee93debc11f4f69a027dc5",
           "message": "Merge pull request #663 from LoveDaisy/chore/duration-budget-unblock\n\nRaise ctest phase budgets: macOS 560->660, Ubuntu x86_64 360->420 (transitional)",
           "timestamp": "2026-11-28T12:43:40+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4ccd013963a7709892a3c6eef0adf9456447f639",
+          "message": "Merge pull request #780 from LoveDaisy/goal/integrate-random-3d-radial-analysis-in-presenter\n\nIntegrate Random 3D radial analysis in Presenter and GUI",
+          "timestamp": "2026-12-11T21:41:42+08:00",
+          "tree_id": "45983398bf76587ad47053bbc7395dd57e0b4c07",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/4ccd013963a7709892a3c6eef0adf9456447f639"
+        },
+        "date": 1796996762334,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 92.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 90.3,
             "unit": "%"
           }
         ]
