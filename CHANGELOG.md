@@ -62,8 +62,9 @@ change what a reader needs to know about one perceptible behavior?
 
 From [4.7.2] on, a version's entries are grouped under one `###` heading per artifact the
 reader meets the change in — `CLI`, `GUI`, `Rendered output (GUI + CLI)` for engine behavior
-both shells render, `Engine C API`, `liblumice_analytic` — and the change category becomes a
-bold prefix on each entry (`**Added:**`, `**Changed:**`, `**Fixed:**`). The category semantics
+both shells render, `Engine C API`, `liblumice_analytic`, `Release packages` for what a
+download contains — and the change category becomes a bold prefix on each entry
+(`**Added:**`, `**Changed:**`, `**Fixed:**`). The category semantics
 in the next section are unchanged; only the grouping axis moved: the product now spans GUI,
 CLI and library surfaces, and a flat category list made every reader scan past the other
 surfaces' entries. A `### ⚠️ Breaking Changes` subsection, when one is earned, sits alongside
@@ -121,10 +122,18 @@ own** — it has silently missed a merged PR at least once (v4.1.7 omits PR #24)
 against git:
 
 ```bash
-git log <prev_tag>..<tag> --oneline --grep='^Merge pull request #'   # PRs merged via merge commit
-git log <prev_tag>..<tag> --first-parent --no-merges                 # squashed PRs and direct commits
+git log <prev_tag>..<tag> --first-parent --merges --oneline          # PRs merged via merge commit
+git log <prev_tag>..<tag> --first-parent --no-merges --oneline       # squashed PRs and direct commits
 git diff <prev_tag>..<tag> -- src/include/ | grep 'API_VERSION'            # C API moved → Breaking candidates
 ```
+
+The first two commands partition the branch's first-parent commits — one commit per landed
+change — and that partition is the completeness check: `git log <prev_tag>..<tag>
+--first-parent --oneline` is exactly their union, and a commit in neither list is a landed
+change without a row. The first command lists merge commits rather than grepping their
+subjects because a merge commit's title is not a key: PR #772 landed as a merge commit titled
+with the PR's own title, which `^Merge pull request #` does not match. Map such a commit to
+its PR (`gh pr list --state merged --json number,mergeCommit`) before deciding its entry.
 
 The second command is not redundant: dependabot bumps and admin-merged single-commit PRs land
 with no merge commit to grep for, and direct-to-main commits appear in no PR list at all.
