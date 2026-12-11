@@ -267,7 +267,8 @@ TEST(EntryMeasureMargin, RepeatedOppositeNormalsKeepTheCliffInteriorPositive) {
   Corridor corridor(b.table, b.polygons, b.slots.data(), 2);
   constexpr double kIndex550Nm = 1.3110129100622272;
   const double s[] = { -.59789831830754192, .59895387952291201, .53270240394564239 };
-  EXPECT_GT(corridor.Evaluate(s, kIndex550Nm).value, .04);
+  // area_perp_internal is the raw internal area; value is the converted entry measure.
+  EXPECT_GT(corridor.Evaluate(s, kIndex550Nm).area_perp_internal, .04);
   double gradient[3];
   EXPECT_GT(corridor.OverlapMargin(s, kIndex550Nm, gradient), .01);
   for (double g : gradient) {
