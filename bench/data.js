@@ -1,56 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796952892502,
+  "lastUpdate": 1796953989439,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "6f2d696ad1743bef647f6647b1b87f3bdb7e276d",
-          "message": "Merge pull request #658 from LoveDaisy/feat/parry-survey-nonterminal-hang\n\ntest(gui): single-source the survey partial-budget note (Parry survey hang verdict)",
-          "timestamp": "2026-11-26T17:24:07+08:00",
-          "tree_id": "5db2995bb95caa5a58cf49210337423e630afc4d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6f2d696ad1743bef647f6647b1b87f3bdb7e276d"
-        },
-        "date": 1795686113167,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 273754.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 505796.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 411700.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 360337.5,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4800,6 +4752,54 @@ window.BENCHMARK_DATA = {
             "value": 367190.2,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9de5e23ce62068a8bfc52dc2f74be03d1a05603f",
+          "message": "Merge pull request #776 from LoveDaisy/goal/amend-changelog-rules-found-by-the-5-0-1-cut\n\nAmend CHANGELOG rules found by the 5.0.1 cut",
+          "timestamp": "2026-12-11T09:49:19+08:00",
+          "tree_id": "8fa9a82cf6f877ef72c103e7e636a6c053a1eb6b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/9de5e23ce62068a8bfc52dc2f74be03d1a05603f"
+        },
+        "date": 1796953986768,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 352674,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 538095.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 523418.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 329503.7,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
