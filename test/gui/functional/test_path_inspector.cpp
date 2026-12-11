@@ -190,6 +190,7 @@ void DrawInspectorProbe(ImGuiTestContext*) {
                        view.height = static_cast<int>(views::Height(rect));
                        view.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
                        view.lens_fov = 360;
+                       view.visible = LUMICE_VISIBLE_FULL;
                        gui::components::PickRequest pick;
                        pick.position = hover ? *hover : event.position;
                        pick.hovered = hover.has_value();
@@ -999,6 +1000,7 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
         view.height = static_cast<int>(item.RectFull.GetHeight());
         view.lens_type = LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
         view.lens_fov = 360;
+        view.visible = LUMICE_VISIBLE_FULL;
         const float direction[]{ -static_cast<float>(sky[0]), -static_cast<float>(sky[1]),
                                  -static_cast<float>(sky[2]) };
         float x = 0, y = 0;

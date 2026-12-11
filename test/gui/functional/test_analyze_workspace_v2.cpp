@@ -1002,7 +1002,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.Model().Curves().point_query_required);
       IM_CHECK_EQ(runtime.Input().law.latitude.center, 90);
       IM_CHECK_EQ(runtime.Input().law.latitude.spread, 360);
-      IM_CHECK(RenderedText(ctx).find("Select an arc or click a sky point to query a Fiber") != std::string::npos);
+      IM_CHECK(RenderedText(ctx).find("Radial I(delta)") != std::string::npos);
       IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
     };
   }
@@ -1030,7 +1030,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.Model().Curves().point_query_required);
       const auto unqueried = RenderedText(ctx);
       IM_CHECK(CaptureWorkspace(ctx, "inspector_unqueried.png"));
-      IM_CHECK(unqueried.find("Select an arc or click a sky point to query a Fiber") != std::string::npos);
+      IM_CHECK(unqueried.find("Radial I(delta)") != std::string::npos);
       gui::g_state.analysis.inspector_open = false;
       ctx->Yield(2);
       auto pick = [&](double alt, double az) {
