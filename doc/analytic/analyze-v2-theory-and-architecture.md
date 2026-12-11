@@ -492,8 +492,9 @@ architectural limits, not regressions.
    arc. Point-image reclassification and the boundary-grazing filter of §4.3 retain their own
    authority; neither is a junction detector.
 2. **2D non-caustic bright ribbon descriptors.** The fourth visual mechanism of §2.1 currently has
-   foundation (`WeightKinks` closed-form TIR kink circles, `Corridor::OverlapMargin`, boundary
-   walkers) but no end-to-end descriptor: no pullback of `d_k = 0` to `Q²`, no pushforward through
+   foundation (`WeightKinks` closed-form TIR kink circles, `Corridor::OverlapMargin` as the
+   common Chebyshev-inradius geometric-boundary certificate with analytic dual gradient,
+   and boundary walkers) but no end-to-end descriptor: no pullback of `d_k = 0` to `Q²`, no pushforward through
    `F`, no corridor-wall tracing on the sky. A future `kTirEdge2D` segment kind (one-sided
    brightness cliff with resolved high/low-side `T` contrast) and corridor-wall curves would
    complete the class; the analysis and rejected alternatives are in

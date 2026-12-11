@@ -2,7 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -122,6 +125,7 @@ TEST(EntryMeasure, OptionalLineageDistinguishesContactAreaGateAndOptics) {
     EXPECT_TRUE(diagnostic.geometry_evaluated);
     EXPECT_DOUBLE_EQ(diagnostic.area_threshold, corridor.Eps());
     EXPECT_NEAR(diagnostic.raw_area, std::max(0.0, 1 - shift), 1e-15);
+    EXPECT_NEAR(corridor.OverlapMargin(incident, 1.31), .5 * (1 - shift), 1e-15);
     EXPECT_EQ(diagnostic.vertices.size(), diagnostic.edge_sources.size());
     if (shift < 1 && shift > .9) {
       EXPECT_GT(diagnostic.raw_area, 0);
@@ -160,6 +164,251 @@ TEST(EntryMeasure, OptionalLineageDistinguishesContactAreaGateAndOptics) {
     EXPECT_FALSE(diagnostic.geometry_evaluated);
     EXPECT_TRUE(diagnostic.vertices.empty());
     EXPECT_TRUE(diagnostic.edge_sources.empty());
+  }
+}
+
+// A pair of parallel unit squares, displaced in y, with separation one in x.
+// Unlike a prism fixture this gives an exactly representable line-contact anchor.
+Built ParallelSquares(double shift, double scale = 1) {
+  Built b{};
+  b.table.slot_cnt = 2;
+  b.table.present[0] = b.table.present[1] = true;
+  b.table.normal[0][0] = 1;
+  b.table.normal[1][0] = -1;
+  b.slots = { 0, 1 };
+  b.polygons.min_edge_length = scale;
+  const double yz[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+  for (int k = 0; k < 2; ++k) {
+    b.polygons.corner_cnt[k] = 4;
+    for (int j = 0; j < 4; ++j) {
+      b.polygons.corner[k][j][0] = scale * (.5 - k);
+      b.polygons.corner[k][j][1] = scale * (yz[j][0] + k * shift);
+      b.polygons.corner[k][j][2] = scale * yz[j][1];
+    }
+  }
+  return b;
+}
+
+TEST(EntryMeasureMargin, NormalIncidenceInradiusAndExternalGate) {
+  const Built b = Build(Prism(), { 3, 6 });
+  Corridor corridor(b.table, b.polygons, b.slots.data(), 2);
+  const double* normal = b.table.normal[b.slots[0]];
+  const double s[] = { -normal[0], -normal[1], -normal[2] };
+  const auto& p = b.polygons;
+  double width = 0, height = 0;
+  const double* origin = p.corner[b.slots[0]][0];
+  for (int i = 1; i < p.corner_cnt[b.slots[0]]; ++i) {
+    const double* v = p.corner[b.slots[0]][i];
+    width = std::max(width, std::hypot(v[0] - origin[0], v[1] - origin[1]));
+    height = std::max(height, std::fabs(v[2] - origin[2]));
+  }
+  const double expected = .5 * std::min(width, height);
+  EXPECT_NEAR(corridor.OverlapMargin(s, 1.31), expected, 1e-9 * expected);
+  Corridor external(b.table, b.polygons, b.slots.data(), 1);
+  const double oblique[] = { .6 * s[0], .6 * s[1], .8 };
+  double gradient[3];
+  EXPECT_DOUBLE_EQ(external.OverlapMargin(oblique, 1.31, gradient), .6);
+  for (int j = 0; j < 3; ++j) {
+    EXPECT_DOUBLE_EQ(gradient[j], -normal[j]);
+  }
+  const double back[] = { -s[0], -s[1], -s[2] };
+  EXPECT_TRUE(std::isnan(external.OverlapMargin(back, 1.31)));
+}
+
+TEST(EntryMeasureMargin, DenseSphereSignMatchesRawClippingAndOpticalGates) {
+  // 6912 directions/path/aspect, avoiding the poles and exact optical boundaries.
+  // Clipping is a separate algorithm, not the LP's own primal/dual residual.
+  for (double height : { .3, 2.0 }) {
+    auto crystal = Prism();
+    crystal.height = height;
+    for (const std::vector<int>& faces :
+         { std::vector<int>{ 1, 3, 4, 2 }, { 3, 5, 1, 7 }, { 3, 1, 5, 7 }, { 3, 5, 6, 7 } }) {
+      const Built b = Build(crystal, faces);
+      Corridor corridor(b.table, b.polygons, b.slots.data(), static_cast<int>(faces.size()));
+      int admitted = 0, positive = 0, negative = 0;
+      const double tiny_length = 1e-11 * b.polygons.min_edge_length;
+      for (int iz = 0; iz < 72; ++iz) {
+        const double z = -1 + 2 * (iz + .5) / 72;
+        for (int ia = 0; ia < 96; ++ia) {
+          const double angle = 2 * std::acos(-1.0) * (ia + .37) / 96;
+          const double s[] = { std::sqrt(1 - z * z) * std::cos(angle), std::sqrt(1 - z * z) * std::sin(angle), z };
+          CorridorDiagnostics diagnostic;
+          const auto area = corridor.Evaluate(s, 1.31, &diagnostic);
+          const double margin = corridor.OverlapMargin(s, 1.31);
+          const bool optical = area.status != EntryMeasureStatus::kEntryBackface &&
+                               area.status != EntryMeasureStatus::kExitCriticalAngle;
+          EXPECT_EQ(std::isfinite(margin), optical);
+          EXPECT_EQ(std::isnan(margin), !optical);
+          if (!optical) {
+            continue;
+          }
+          ++admitted;
+          if (std::fabs(margin) > tiny_length) {
+            EXPECT_EQ(margin > 0, diagnostic.raw_area > 0)
+                << "path entry " << faces[0] << " z=" << z << " angle=" << angle << " margin=" << margin;
+            positive += margin > 0;
+            negative += margin < 0;
+          }
+        }
+      }
+      EXPECT_GT(admitted, 100);
+      EXPECT_GT(positive, 0);
+      EXPECT_GT(negative, 0);
+    }
+  }
+}
+
+TEST(EntryMeasureMargin, RepeatedOppositeNormalsKeepTheCliffInteriorPositive) {
+  // A captured Column cliff-march pose: free-variable simplex selected an
+  // ill-conditioned basis and reported r=-888 despite a large positive area.
+  auto crystal = Prism();
+  crystal.height = .4461242675781;
+  const Built b = Build(crystal, { 3, 5 });
+  Corridor corridor(b.table, b.polygons, b.slots.data(), 2);
+  constexpr double kIndex550Nm = 1.3110129100622272;
+  const double s[] = { -.59789831830754192, .59895387952291201, .53270240394564239 };
+  // area_perp_internal is the raw internal area; value is the converted entry measure.
+  EXPECT_GT(corridor.Evaluate(s, kIndex550Nm).area_perp_internal, .04);
+  double gradient[3];
+  EXPECT_GT(corridor.OverlapMargin(s, kIndex550Nm, gradient), .01);
+  for (double g : gradient) {
+    EXPECT_TRUE(std::isfinite(g));
+  }
+}
+
+TEST(EntryMeasureMargin, PairwiseInteriorsDoNotCertifyCommonIntersection) {
+  // In the yz plane: y>=0, z>=0, y+z<=-1/2, each bounded well beyond the
+  // pairwise overlaps. Intermediate unfolding reflects x only, preserving yz.
+  FaceNormalTable normals{};
+  FacePolygonTable polygons{};
+  normals.slot_cnt = 3;
+  polygons.min_edge_length = 1;
+  const double vertices[3][4][2] = { { { 0, -2 }, { 2, -2 }, { 2, 2 }, { 0, 2 } },
+                                     { { -2, 0 }, { 2, 0 }, { 2, 2 }, { -2, 2 } },
+                                     { { -2, -2 }, { 1.5, -2 }, { -2, 1.5 }, {} } };
+  for (int k = 0; k < 3; ++k) {
+    normals.present[k] = true;
+    normals.normal[k][0] = 1;
+    polygons.corner_cnt[k] = k == 2 ? 3 : 4;
+    for (int j = 0; j < polygons.corner_cnt[k]; ++j) {
+      polygons.corner[k][j][0] = .5 - .5 * k;
+      polygons.corner[k][j][1] = vertices[k][j][0];
+      polygons.corner[k][j][2] = vertices[k][j][1];
+    }
+  }
+  const int slots[] = { 0, 1, 2 };
+  const double s[] = { -1, 0, 0 };
+  Corridor common(normals, polygons, slots, 3);
+  EXPECT_NEAR(common.OverlapMargin(s, 1.31), -.5 / (2 + std::sqrt(2.0)), 1e-14);
+  EXPECT_EQ(common.Evaluate(s, 1.31).value, 0);
+  for (int a = 0; a < 3; ++a) {
+    for (int b = a + 1; b < 3; ++b) {
+      auto pair_normals = normals;
+      pair_normals.normal[b][0] = -1;
+      const int pair[] = { a, b };
+      Corridor corridor(pair_normals, polygons, pair, 2);
+      EXPECT_GT(corridor.Evaluate(s, 1.31).value, 0);
+    }
+  }
+}
+
+TEST(EntryMeasureMargin, LinearOnsetContactSubgradientAndScaleCovariance) {
+  for (double scale : { 1e-7, 1.0, 1e7 }) {
+    const auto b = ParallelSquares(1, scale);
+    Corridor corridor(b.table, b.polygons, b.slots.data(), 2);
+    const double contact[] = { -1, 0, 0 };
+    double gradient[3];
+    EXPECT_NEAR(corridor.OverlapMargin(contact, 1.31, gradient), 0, 1e-15 * scale);
+    for (double g : gradient) {
+      EXPECT_TRUE(std::isfinite(g));
+    }
+    for (int i = -5; i <= 5; ++i) {
+      const double t = i * 1e-5;
+      const double s[] = { -std::sqrt(1 - t * t), t, 0 };
+      const double margin = corridor.OverlapMargin(s, 1.31);
+      // Linear-fit residual on BOTH sides, with the analytic slope 1/(2n).
+      EXPECT_NEAR(margin / scale, t / (2 * 1.31), 2e-9);
+      CorridorDiagnostics diagnostic;
+      corridor.Evaluate(s, 1.31, &diagnostic);
+      EXPECT_NEAR(diagnostic.raw_area / (scale * scale), std::max(0.0, t / 1.31), 4e-9);
+    }
+  }
+}
+
+void CheckMarginGradient(const Corridor& corridor, const double s[3]) {
+  double gradient[3];
+  const double value = corridor.OverlapMargin(s, 1.31, gradient);
+  EXPECT_TRUE(std::isfinite(value));
+  EXPECT_DOUBLE_EQ(value, corridor.OverlapMargin(s, 1.31));
+  const double step = 2e-7;
+  for (int axis = 0; axis < 3; ++axis) {
+    double plus[3], minus[3], tangent[3];
+    double plus_norm = 0, minus_norm = 0, analytic = 0;
+    for (int j = 0; j < 3; ++j) {
+      tangent[j] = (j == axis ? 1.0 : 0.0) - s[axis] * s[j];
+      plus[j] = s[j] + step * tangent[j];
+      minus[j] = s[j] - step * tangent[j];
+      plus_norm += plus[j] * plus[j];
+      minus_norm += minus[j] * minus[j];
+      analytic += gradient[j] * tangent[j];
+    }
+    for (int j = 0; j < 3; ++j) {
+      plus[j] /= std::sqrt(plus_norm);
+      minus[j] /= std::sqrt(minus_norm);
+    }
+    const double numeric = (corridor.OverlapMargin(plus, 1.31) - corridor.OverlapMargin(minus, 1.31)) / (2 * step);
+    EXPECT_NEAR(analytic, numeric, 1e-6 * std::max(1e-3, std::fabs(numeric)));
+  }
+}
+
+TEST(EntryMeasureMargin, AnalyticGradientAndBasisSwitch) {
+  for (const std::vector<int>& faces : { std::vector<int>{ 1, 3, 4, 2 }, { 3, 5, 1, 7 } }) {
+    const Built b = Build(Prism(), faces);
+    Corridor corridor(b.table, b.polygons, b.slots.data(), static_cast<int>(faces.size()));
+    int checked = 0;
+    // Portable fixed-seed pseudo-random directions; no std distribution adaptor.
+    uint32_t seed = 12345;
+    auto uniform = [&]() {
+      seed = 1664525u * seed + 1013904223u;
+      return (seed + .5) / 4294967296.0;
+    };
+    for (int i = 0; i < 20000 && checked < 30; ++i) {
+      const double z = 2 * uniform() - 1;
+      const double a = 2 * std::acos(-1.0) * uniform();
+      const double s[] = { std::sqrt(1 - z * z) * std::cos(a), std::sqrt(1 - z * z) * std::sin(a), z };
+      if (corridor.OverlapMargin(s, 1.31) > 1e-4) {
+        CheckMarginGradient(corridor, s);
+        ++checked;
+      }
+    }
+    EXPECT_EQ(checked, 30);
+  }
+  const Built b = Build(Prism(), { 1, 2 });
+  Corridor corridor(b.table, b.polygons, b.slots.data(), 2);
+  for (double dz : { .9 - 1e-5, .9, .9 + 1e-5 }) {
+    const double transverse = 1.31 * std::sqrt(1 - dz * dz);
+    const double s[] = { transverse * std::cos(.321), transverse * std::sin(.321),
+                         -std::sqrt(1 - transverse * transverse) };
+    CheckMarginGradient(corridor, s);
+  }
+}
+
+TEST(EntryMeasureMargin, BitDeterministicAndLongPathScratchFallback) {
+  std::vector<int> faces;
+  for (int i = 0; i < 40; ++i) {
+    faces.push_back(i % 2 ? 6 : 3);
+  }
+  const Built b = Build(Prism(), faces);
+  Corridor corridor(b.table, b.polygons, b.slots.data(), static_cast<int>(faces.size()));
+  const double s[] = { -.99, .1, std::sqrt(1 - .99 * .99 - .01) };
+  double gradient[3];
+  const double expected = corridor.OverlapMargin(s, 1.31, gradient);
+  EXPECT_TRUE(std::isfinite(expected));
+  for (int i = 0; i < 64; ++i) {
+    double repeated[3];
+    const double value = corridor.OverlapMargin(s, 1.31, repeated);
+    EXPECT_EQ(std::memcmp(&value, &expected, sizeof(double)), 0);
+    EXPECT_EQ(std::memcmp(gradient, repeated, sizeof(gradient)), 0);
   }
 }
 

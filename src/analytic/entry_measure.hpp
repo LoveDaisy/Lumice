@@ -73,12 +73,22 @@ class Corridor {
   // refractive index.
   EntryMeasure Evaluate(const double s_body[3], double refractive_index, CorridorDiagnostics* diagnostics = nullptr);
 
-  // Read-only signed 2D projected overlap margin across all unfolded corridor polygons, without
-  // mutating Evaluate's scratch buffers: positive when every projected polygon pair overlaps, zero
-  // at touching contact, smoothly negative when any pair is disjoint, and NaN when the entry or
-  // exit optical gate fails. For a one-face external reflection path, returns cos_i (> 0 when the
-  // entry gate passes).
+  // The sole geometric-boundary authority: the signed common Chebyshev inradius of
+  // all unfolded polygons projected along the refracted internal direction. For
+  // unit outward edge half-planes a_i.p <= b_i, r=max_p min_i(b_i-a_i.p): r>0 iff
+  // A_raw>0, r=0 at contact, r<0 for empty intersection. Continuous, piecewise smooth;
+  // NaN exactly on entry/exit optical refusal. Read-only, thread-safe, stack scratch
+  // with heap fallback for long paths. One-face external reflection returns cos_i.
+  // Evaluate remains the area/intersection-polygon authority with its unchanged
+  // LI-parity A_raw>eps gate: in the narrow band 0<A_raw<=eps the geometric margin
+  // is positive but Evaluate is closed (vertex contact: about 1e-3 edge length).
   double OverlapMargin(const double s_body[3], double refractive_index) const;
+
+  // Analytic dr/ds_body from active half-planes and LP dual weights. Independent
+  // of the projection helper-axis switch; at nonunique active sets selects a
+  // deterministic finite subgradient. grad_s is zero on optical refusal, and
+  // -entry_normal for a one-face path. No finite-difference evaluations.
+  double OverlapMargin(const double s_body[3], double refractive_index, double grad_s[3]) const;
 
   double Eps() const { return eps_; }
 

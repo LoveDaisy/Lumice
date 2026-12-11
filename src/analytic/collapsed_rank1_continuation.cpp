@@ -322,6 +322,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
   std::pmr::map<double, FiberValue> cache{ &arena };
   double best = -1;
   double max_corridor_margin = -std::numeric_limits<double>::infinity();
+  const double cutoff_margin = corridor ? 16 * std::sqrt(corridor->Eps()) : 0;
   double chosen = std::clamp(previous, lo, hi);
   Eval1D fallback, best_optical;
   OpticalMarginVerdict optical_envelope;
@@ -380,9 +381,9 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
         if (need_margin) {
           margin_at(v);
         }
-        // A separated projected pair proves the whole intersection empty. Keep
-        // touching/roundoff cases on the clipping authority's existing predicate.
-        if (!need_margin || !(v.eval.corridor_margin < -corridor->Eps())) {
+        // A negative common inradius certifies emptiness. Keep a length-scaled
+        // roundoff band consistent with the fiber's negative-radius cutoff.
+        if (!need_margin || !(v.eval.corridor_margin < -cutoff_margin)) {
           v.area = corridor->Evaluate(body, optical_index).value;
         }
         v.transmission = optical.fresnel_transmission;
@@ -485,8 +486,7 @@ FiberScan ScanFiber(const FiberChart& chart, double t, double previous, Corridor
     return out;
   }
   // Near-tangent subcell lobes and isolated positives need the full interval/integral
-  // authority. Scale the SAT uncertainty band as a length from the area threshold.
-  const double cutoff_margin = 16 * std::sqrt(corridor->Eps());
+  // authority. Scale the inradius uncertainty band as a length from the area threshold.
   if (probe_only && (best > 16 * corridor->Eps() || max_corridor_margin < -cutoff_margin)) {
     out.witness = chart.At(t, best > 0 ? chosen : fallback.param[chart.fiber_axis], nullptr, false);
     out.witness.margin = optical_envelope;

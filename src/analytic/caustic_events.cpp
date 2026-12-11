@@ -39,8 +39,7 @@ void EvaluateCorridorStateAndMargin(Corridor* corridor, const double pose[9], co
   }
   const double m = EvaluateCorridorOverlapMargin(corridor, pose, sun_dir, refractive_index);
   *margin_out = m;
-  *open_out =
-      (std::isfinite(m) && m >= -1e-9) ? EvaluateCorridorOpen(corridor, pose, sun_dir, refractive_index) : false;
+  *open_out = (m > 0) ? EvaluateCorridorOpen(corridor, pose, sun_dir, refractive_index) : false;
 }
 
 bool GoldenSectionProbe(double lo, double hi, bool maximize, int iters, FunctionRef<ProbeStatus(double, double*)> probe,
