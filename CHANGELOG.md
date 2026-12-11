@@ -3304,6 +3304,7 @@ it was thinking of and false of the C struct beside it.
 - Basic ice crystal halo simulation
 - Support for common crystal types (hexagonal prism, plate, column)
 
+[5.0.1]: https://github.com/LoveDaisy/Lumice/compare/v5.0.0...v5.0.1
 [5.0.0]: https://github.com/LoveDaisy/Lumice/compare/v4.7.8...v5.0.0
 [4.7.8]: https://github.com/LoveDaisy/Lumice/compare/v4.7.7...v4.7.8
 [4.7.7]: https://github.com/LoveDaisy/Lumice/compare/v4.7.6...v4.7.7
