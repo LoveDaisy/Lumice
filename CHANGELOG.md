@@ -172,15 +172,18 @@ it was thinking of and false of the C struct beside it.
 
 ### CLI
 
-- **Added: finite-distance lamp halo rendering** (#752, #754, #758). Render halos from a point
-  or finite-radius lamp, with an optional conical beam, bounded crystal medium and extinction,
-  on CPU, Metal or CUDA. In JSON, set `scene.light_source.type` to `"lamp"` and supply
-  `altitude`, `azimuth`, `distance`, `radius`, `range`, `extinction` and `spectrum`; optional
-  `z_min`, `z_max` and `beam` describe the medium and emission cone. All lengths share one unit.
-  This is single scattering only; direction filters and unsupported frozen orientation laws
-  are rejected. Lamp scenes are configured for the CLI: the GUI has no lamp fields and does
-  not import lamp geometry, so a lamp document opened in the GUI renders as a Sun at the
-  lamp's altitude. See the lamp schema and restrictions in
+- **Added: lamp light sources in the engine, usable from the CLI only** (#752, #754, #758).
+  The simulation core now traces light from a point or finite-radius lamp instead of the Sun:
+  single scattering, with an optional conical beam, a bounded crystal medium and extinction.
+  It runs on the CPU route and, when selected with `--backend metal` or `--backend cuda`, on
+  Metal or CUDA. In JSON, set `scene.light_source.type` to `"lamp"` and supply `altitude`,
+  `azimuth`, `distance`, `radius`, `range`, `extinction` and `spectrum`; optional `z_min`,
+  `z_max` and `beam` describe the medium and the emission cone. All lengths share one unit.
+  This is the engine layer of the feature, not the whole of it: it is single scattering only,
+  direction filters and fully frozen orientations are rejected, there is no example
+  configuration or manual chapter yet, and the GUI does not support lamps — it has no lamp
+  fields, and a lamp document opened in the GUI renders as a Sun at the lamp's altitude. See
+  the lamp schema and restrictions in
   [the configuration reference](https://github.com/LoveDaisy/Lumice/blob/v5.0.1/doc/configuration.md#finite-distance-lamp-type-lamp).
 
 ### GUI
