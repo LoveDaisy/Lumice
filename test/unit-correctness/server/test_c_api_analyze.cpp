@@ -1252,4 +1252,345 @@ TEST(AnalyzeCapi, RandomRadialPhysicalCatalogAndNestedLocusOwnership) {
   }
   EXPECT_TRUE(found);
 }
+Result BoundaryTrace(const Path& path, const LUMICE_AnalyzeManifold& m, double altitude = 20,
+                     const LUMICE_AnalyzeBoundaryOptions* options = nullptr,
+                     const LUMICE_AnalyzeControl* control = nullptr) {
+  LUMICE_AnalyzeResult* r = nullptr;
+  const auto sun = Sun(altitude);
+  EXPECT_EQ(LUMICE_AnalyzeTraceCorridorBoundariesControlled(path.get(), sun.data(), &m, options, control, &r),
+            LUMICE_OK);
+  return Result(r);
+}
+LUMICE_AnalyzeManifold BoundaryManifold(int family = 2, double roll = 0) {
+  LUMICE_AnalyzeManifold m{};
+  EXPECT_EQ(LUMICE_AnalyzeManifoldFamily(family, roll, &m), LUMICE_OK);
+  return m;
+}
+
+TEST(AnalyzeCapi, BoundaryColumnSignedJacobianTirPhysicsAndActualRays) {
+  EXPECT_GE(LUMICE_API_VERSION, 502);
+  auto path = MakePath({ 3, 5, 1, 7 });
+  auto trace = BoundaryTrace(path, BoundaryManifold());
+  LUMICE_AnalyzeBoundaryTrace info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(trace.get(), &info), LUMICE_OK);
+  EXPECT_EQ(info.status, LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(info.free_axes[0], 0);
+  EXPECT_EQ(info.free_axes[1], 2);
+  EXPECT_FALSE(info.coverage.globally_complete);
+  EXPECT_GT(info.coverage.unresolved_cells, 0);
+  const LUMICE_AnalyzeAxisLaw law{ { 2, 13, 67 }, { 0, 0, 0 }, { 2, 21, 42 } };
+  LUMICE_AnalyzeDensity* d = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&law, &d), LUMICE_OK);
+  Density density(d);
+  double min_rho = std::numeric_limits<double>::infinity(), max_rho = 0;
+  int wall_nodes = 0, tir_nodes[2]{}, rays = 0, unavailable = 0, regular = 0, negative_j = 0, positive_j = 0;
+  const auto sun = Sun();
+  lumice::analytic::FaceNormalTable normals;
+  lumice::analytic::FacePolygonTable polygons;
+  lumice::analytic::CrystalShape shape;
+  shape.height = 1;
+  std::fill_n(shape.face_distance, 6, 1.0);
+  ASSERT_EQ(lumice::analytic::BuildFaceNormals(shape, &normals, &polygons), lumice::analytic::Status::kOk);
+  const int faces[] = { 3, 5, 1, 7 };
+  int slots[4];
+  ASSERT_EQ(lumice::analytic::ResolveFaceSequence(normals, faces, 4, slots), lumice::analytic::Status::kOk);
+  for (int piece = 0; piece < info.piece_count; ++piece) {
+    [&] {
+      LUMICE_AnalyzeBoundaryArc arc{};
+      ASSERT_EQ(LUMICE_AnalyzeGetBoundaryArc(trace.get(), piece, &arc), LUMICE_OK);
+      EXPECT_EQ(arc.piece_index, piece);
+      ASSERT_GT(arc.node_count, 1);
+      LUMICE_AnalyzeResult* p = nullptr;
+      if (arc.kind == LUMICE_ANALYZE_CORRIDOR_WALL) {
+        wall_nodes += arc.node_count;
+        EXPECT_EQ(arc.step, -1);
+        EXPECT_EQ(arc.face, -1);
+        EXPECT_EQ(
+            LUMICE_AnalyzeTirProfileControlled(path.get(), trace.get(), piece, density.get(), nullptr, nullptr, &p),
+            LUMICE_ERR_INVALID_VALUE);
+        return;
+      }
+      ASSERT_TRUE(arc.step == 1 || arc.step == 2);
+      EXPECT_EQ(arc.face, faces[arc.step]);
+      tir_nodes[arc.step - 1] += arc.node_count;
+      ASSERT_EQ(LUMICE_AnalyzeTirProfileControlled(path.get(), trace.get(), piece, density.get(), nullptr, nullptr, &p),
+                LUMICE_OK);
+      Result profile(p);
+      LUMICE_AnalyzeTirProfile view{};
+      ASSERT_EQ(LUMICE_AnalyzeGetTirProfile(p, &view), LUMICE_OK);
+      ASSERT_EQ(view.node_count, arc.node_count);
+      EXPECT_FALSE(view.stop_requested);
+      EXPECT_EQ(view.arc.branch, arc.branch);
+      EXPECT_EQ(view.arc.piece_index, piece);
+      EXPECT_EQ(view.arc.ends[0], arc.ends[0]);
+      EXPECT_EQ(view.arc.ends[1], arc.ends[1]);
+      for (int i = 0; i < view.node_count; ++i) {
+        const auto& b = view.arc.nodes[i];
+        const auto& g = b.geometry;
+        const auto& n = view.nodes[i];
+        EXPECT_EQ(n.node_index, i);
+        EXPECT_TRUE(n.context_valid);
+        EXPECT_GT(n.rho.value, 0);
+        min_rho = std::min(min_rho, n.rho.value);
+        max_rho = std::max(max_rho, n.rho.value);
+        const double t = g.param[2] + kPi / 6;
+        const double v[] = { std::sin(g.param[0]) * std::sin(t), -std::cos(g.param[0]) * std::sin(t), std::cos(t) };
+        const double dot_in = -v[0] * sun[0] - v[2] * sun[2];
+        const double expected_j = 4 * dot_in * std::sin(t);
+        EXPECT_NEAR(n.sky_jacobian, expected_j, 2e-12);
+        EXPECT_DOUBLE_EQ(b.sky_jacobian, n.sky_jacobian);
+        negative_j += n.sky_jacobian < -.1;
+        positive_j += n.sky_jacobian > .1;
+        if (n.geometry_status == LUMICE_ANALYZE_SHEET_AVAILABLE) {
+          EXPECT_NEAR(n.inverse_abs_jacobian * std::abs(expected_j), 1, 2e-10);
+        } else {
+          EXPECT_TRUE(std::isnan(n.inverse_abs_jacobian));
+        }
+        LUMICE_AnalyzeDensityValue rho{}, log_rho{};
+        EXPECT_EQ(LUMICE_AnalyzeDensityEvaluate(density.get(), g.pose, &rho, &log_rho), LUMICE_OK);
+        EXPECT_DOUBLE_EQ(n.rho.value, rho.value);
+        EXPECT_DOUBLE_EQ(n.log_rho.value, log_rho.value);
+        EXPECT_EQ(n.rho.flags, rho.flags);
+        EXPECT_TRUE(n.optics.valid);
+        EXPECT_EQ(n.optics.interface_count, 4);
+        double product = 1;
+        for (int k = 0; k < n.optics.interface_count; ++k) {
+          EXPECT_TRUE(n.optics.interfaces[k].reached);
+          EXPECT_TRUE(n.optics.interfaces[k].factor_available);
+          product *= n.optics.interfaces[k].factor;
+        }
+        EXPECT_NEAR(n.optics.transmission, product, 2e-15);
+        const auto& critical = n.optics.interfaces[arc.step];
+        EXPECT_NEAR(critical.discriminant, -b.residual, 2e-14);
+        // Fresnel departs from one as sqrt(discriminant), not linearly in the contour residual.
+        EXPECT_LE(std::abs(1 - critical.factor), 30 * std::sqrt(std::abs(b.residual)) + 1e-6);
+        if (b.regular) {
+          EXPECT_LT(b.side_values[0], 0);
+          EXPECT_GT(b.side_values[1], 0);
+          ++regular;
+        }
+        if (i % 31 != 0 && n.optics.area.status == 0) {
+          continue;
+        }
+        LUMICE_AnalyzeExpansion expansion{};
+        EXPECT_EQ(LUMICE_AnalyzeExpandNode(path.get(), &g, &expansion), LUMICE_OK);
+        if (n.optics.area.status != 0) {
+          EXPECT_GT(b.corridor_margin, 0);
+          EXPECT_NE(expansion.ray.status, 0);
+          EXPECT_EQ(expansion.ray.contact_count, 0);
+          EXPECT_EQ(expansion.direction_count, 0);
+          ++unavailable;
+          continue;
+        }
+        EXPECT_EQ(expansion.ray.status, 0);
+        EXPECT_EQ(expansion.ray.contact_count, 4);
+        EXPECT_EQ(expansion.direction_count, 5);
+        EXPECT_EQ(expansion.interface_count, 4);
+        for (int k = 0; k < 4; ++k) {
+          const auto* point = expansion.ray.contacts[k];
+          const auto* normal = normals.normal[slots[k]];
+          const auto* corner = polygons.corner[slots[k]][0];
+          double plane = 0;
+          for (int axis = 0; axis < 3; ++axis) {
+            plane += normal[axis] * (point[axis] - corner[axis]);
+          }
+          EXPECT_NEAR(plane, 0, 2e-10);
+          EXPECT_NEAR(expansion.interface_factors[k], n.optics.interfaces[k].factor, 2e-14);
+          if (k < 3) {
+            double leg[3], cross[3];
+            for (int axis = 0; axis < 3; ++axis) {
+              leg[axis] = expansion.ray.contacts[k + 1][axis] - point[axis];
+            }
+            lumice::analytic::so3::Cross3(leg, expansion.directions[k + 1], cross);
+            EXPECT_LT(lumice::analytic::so3::Norm3(cross), 2e-10);
+            EXPECT_GT(lumice::analytic::so3::Dot3(leg, expansion.directions[k + 1]), 0);
+          }
+        }
+        ++rays;
+      }
+    }();
+  }
+  EXPECT_GT(max_rho, 2 * min_rho);
+  EXPECT_GT(wall_nodes, 50);
+  EXPECT_GT(tir_nodes[0], 50);
+  EXPECT_GT(tir_nodes[1], 50);
+  EXPECT_GT(rays, 10);
+  EXPECT_GT(unavailable, 0);
+  EXPECT_GT(regular, 50);
+  EXPECT_GT(negative_j, 50);
+  EXPECT_GT(positive_j, 50);
+  RecordProperty("wall_nodes", wall_nodes);
+  RecordProperty("face5_nodes", tir_nodes[0]);
+  RecordProperty("face1_nodes", tir_nodes[1]);
+  RecordProperty("actual_rays", rays);
+  RecordProperty("unavailable_rays", unavailable);
+  RecordProperty("unresolved_cells", info.coverage.unresolved_cells);
+}
+
+TEST(AnalyzeCapi, BoundaryContextKindsCancellationAndNestedOwnership) {
+  auto path = MakePath({ 3, 5, 1, 7 });
+  auto m = BoundaryManifold();
+  auto trace = BoundaryTrace(path, m);
+  auto density = MakeDensity();
+  LUMICE_AnalyzeBoundaryTrace info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(trace.get(), &info), LUMICE_OK);
+  int selected = -1;
+  for (int i = 0; i < info.piece_count; ++i) {
+    LUMICE_AnalyzeBoundaryArc arc{};
+    EXPECT_EQ(LUMICE_AnalyzeGetBoundaryArc(trace.get(), i, &arc), LUMICE_OK);
+    if (arc.kind == LUMICE_ANALYZE_INTERNAL_TIR) {
+      selected = i;
+      break;
+    }
+  }
+  ASSERT_GE(selected, 0);
+  LUMICE_AnalyzeResult* r = nullptr;
+  auto different_n = MakePath({ 3, 5, 1, 7 }, 1.32);
+  auto different_shape = MakePath({ 3, 5, 1, 7 }, kN, .3);
+  auto different_word = MakePath({ 3, 1, 5, 7 });
+  for (const auto* wrong : { different_n.get(), different_shape.get(), different_word.get() }) {
+    EXPECT_EQ(LUMICE_AnalyzeTirProfileControlled(wrong, trace.get(), selected, density.get(), nullptr, nullptr, &r),
+              LUMICE_ERR_INVALID_VALUE);
+    EXPECT_EQ(r, nullptr);
+  }
+  LUMICE_AnalyzeControl* control = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeControlCreate(&control), LUMICE_OK);
+  LUMICE_AnalyzeControlCancel(control);
+  auto cancelled = BoundaryTrace(path, m, 20, nullptr, control);
+  LUMICE_AnalyzeBoundaryTrace stopped{};
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryTrace(cancelled.get(), &stopped), LUMICE_OK);
+  EXPECT_EQ(stopped.status, LUMICE_ANALYZE_BOUNDARY_CANCELLED);
+  EXPECT_EQ(stopped.piece_count, 0);
+  EXPECT_EQ(LUMICE_AnalyzeTirProfileControlled(path.get(), trace.get(), selected, density.get(), nullptr, control, &r),
+            LUMICE_OK);
+  Result partial(r);
+  r = nullptr;
+  LUMICE_AnalyzeTirProfile view{};
+  EXPECT_EQ(LUMICE_AnalyzeGetTirProfile(partial.get(), &view), LUMICE_OK);
+  EXPECT_TRUE(view.stop_requested);
+  EXPECT_EQ(view.node_count, 0);
+  EXPECT_GT(view.arc.node_count, 1);
+  LUMICE_AnalyzeControlDestroy(&control);
+  LUMICE_AnalyzeBoundaryOptions options{};
+  EXPECT_EQ(LUMICE_AnalyzeBoundaryDefaults(&options), LUMICE_OK);
+  options.max_evaluations = 7;
+  auto budget = BoundaryTrace(path, m, 20, &options);
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryTrace(budget.get(), &stopped), LUMICE_OK);
+  EXPECT_EQ(stopped.status, LUMICE_ANALYZE_BOUNDARY_BUDGET);
+  EXPECT_EQ(stopped.coverage.evaluations, 7);
+  EXPECT_EQ(stopped.options.max_evaluations, 7);
+  const auto sun = Sun();
+  LUMICE_AnalyzeProfileOptions invalid_options{};
+  EXPECT_EQ(LUMICE_AnalyzeProfileDefaults(&invalid_options), LUMICE_OK);
+  invalid_options.rank_relative_tolerance = 1;
+  EXPECT_EQ(LUMICE_AnalyzeTirProfileControlled(path.get(), trace.get(), selected, density.get(), &invalid_options,
+                                               nullptr, &r),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeTirProfileControlled(path.get(), trace.get(), info.piece_count, density.get(), nullptr,
+                                               nullptr, &r),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeTirProfileControlled(nullptr, trace.get(), selected, density.get(), nullptr, nullptr, &r),
+            LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeTraceCorridorBoundariesControlled(nullptr, sun.data(), &m, nullptr, nullptr, &r),
+            LUMICE_ERR_NULL_ARG);
+  auto* live = trace.get();
+  EXPECT_EQ(LUMICE_AnalyzeTraceCorridorBoundariesControlled(path.get(), sun.data(), &m, nullptr, nullptr, &live),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(live, trace.get());
+  options.grid_n = 2;
+  EXPECT_EQ(LUMICE_AnalyzeTraceCorridorBoundariesControlled(path.get(), sun.data(), &m, &options, nullptr, &r),
+            LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeBoundaryDefaults(nullptr), LUMICE_ERR_NULL_ARG);
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryTrace(nullptr, &stopped), LUMICE_ERR_NULL_ARG);
+  LUMICE_AnalyzeBoundaryArc arc{};
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryArc(trace.get(), -1, &arc), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryArc(trace.get(), info.piece_count, &arc), LUMICE_ERR_INVALID_VALUE);
+  LUMICE_AnalyzeCurve curve{};
+  EXPECT_EQ(LUMICE_AnalyzeGetCurve(trace.get(), 0, &curve), LUMICE_ERR_INVALID_VALUE);
+  LUMICE_AnalyzeTraceInfo legacy{};
+  EXPECT_EQ(LUMICE_AnalyzeGetTraceInfo(trace.get(), &legacy), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(
+      LUMICE_AnalyzeProfile(path.get(), trace.get(), selected, density.get(), &m, sun.data(), nullptr, 0, nullptr, &r),
+      LUMICE_ERR_INVALID_VALUE);
+  const double mirror[] = { 1, 0, 0, 0, -1, 0, 0, 0, 1 };
+  int compatible = -1;
+  EXPECT_EQ(LUMICE_AnalyzeMirrorResult(trace.get(), &m, sun.data(), mirror, &compatible, &r), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(compatible, 0);
+  EXPECT_EQ(r, nullptr);
+  EXPECT_EQ(LUMICE_AnalyzeGetTirProfile(trace.get(), &view), LUMICE_ERR_INVALID_VALUE);
+  EXPECT_EQ(LUMICE_AnalyzeGetBoundaryTrace(partial.get(), &stopped), LUMICE_ERR_INVALID_VALUE);
+  auto equivalent_path = MakePath({ 3, 5, 1, 7 });
+  EXPECT_EQ(LUMICE_AnalyzeTirProfileControlled(equivalent_path.get(), trace.get(), selected, density.get(), nullptr,
+                                               nullptr, &r),
+            LUMICE_OK);
+  Result profile(r);
+  ASSERT_EQ(LUMICE_AnalyzeGetTirProfile(r, &view), LUMICE_OK);
+  ASSERT_GT(view.node_count, 1);
+  const auto* interfaces = view.nodes[0].optics.interfaces;
+  const auto* poses = view.arc.nodes;
+  const double factor = interfaces[0].factor, q = poses[0].q[0];
+  trace.reset();
+  path.reset();
+  equivalent_path.reset();
+  density.reset();
+  EXPECT_DOUBLE_EQ(interfaces[0].factor, factor);
+  EXPECT_DOUBLE_EQ(poses[0].q[0], q);
+  LUMICE_AnalyzeTirProfile again{};
+  EXPECT_EQ(LUMICE_AnalyzeGetTirProfile(profile.get(), &again), LUMICE_OK);
+  EXPECT_EQ(again.arc.nodes, poses);
+  EXPECT_EQ(again.nodes[0].optics.interfaces, interfaces);
+}
+
+TEST(AnalyzeCapi, BoundaryLowitzClippedPiecesAndStationaryProjection) {
+  LUMICE_AnalyzeBoundaryOptions options{};
+  ASSERT_EQ(LUMICE_AnalyzeBoundaryDefaults(&options), LUMICE_OK);
+  options.grid_n = 72;
+  auto path = MakePath({ 3, 5, 1, 7 });
+  auto lowitz = BoundaryTrace(path, BoundaryManifold(4, 17 * kPi / 180), 20, &options);
+  LUMICE_AnalyzeBoundaryTrace info{};
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(lowitz.get(), &info), LUMICE_OK);
+  EXPECT_GT(info.piece_count, 0);
+  EXPECT_EQ(info.free_axes[0], 0);
+  EXPECT_EQ(info.free_axes[1], 1);
+  auto stationary_path = MakePath({ 3, 6 }, kN, .3);
+  auto stationary = BoundaryTrace(stationary_path, BoundaryManifold(), 20, &options);
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(stationary.get(), &info), LUMICE_OK);
+  EXPECT_GT(info.piece_count, 0);
+  int stationary_nodes = 0;
+  for (int i = 0; i < info.piece_count; ++i) {
+    LUMICE_AnalyzeBoundaryArc arc{};
+    EXPECT_EQ(LUMICE_AnalyzeGetBoundaryArc(stationary.get(), i, &arc), LUMICE_OK);
+    for (int j = 0; j < arc.node_count; ++j) {
+      EXPECT_LT(std::abs(arc.nodes[j].sky_jacobian), 1e-12);
+      EXPECT_LT(arc.nodes[j].geometry.sky_speed, 1e-12);
+      ++stationary_nodes;
+    }
+  }
+  EXPECT_GT(stationary_nodes, 20);
+  auto clipped_path = MakePath({ 1, 3, 2 }, kN, 2);
+  auto tilted = BoundaryManifold();
+  tilted.axes[1].value = 50 * kPi / 180;
+  auto clipped = BoundaryTrace(clipped_path, tilted, 70, &options);
+  ASSERT_EQ(LUMICE_AnalyzeGetBoundaryTrace(clipped.get(), &info), LUMICE_OK);
+  int same_branch_pieces = 0, clipped_ends = 0;
+  std::vector<LUMICE_AnalyzeBoundaryArc> arcs;
+  for (int i = 0; i < info.piece_count; ++i) {
+    LUMICE_AnalyzeBoundaryArc arc{};
+    EXPECT_EQ(LUMICE_AnalyzeGetBoundaryArc(clipped.get(), i, &arc), LUMICE_OK);
+    if (arc.kind != LUMICE_ANALYZE_INTERNAL_TIR) {
+      continue;
+    }
+    clipped_ends += arc.ends[0] == LUMICE_ANALYZE_BOUNDARY_CORRIDOR;
+    clipped_ends += arc.ends[1] == LUMICE_ANALYZE_BOUNDARY_CORRIDOR;
+    for (const auto& prior : arcs) {
+      if (prior.branch == arc.branch) {
+        EXPECT_NE(prior.piece_index, arc.piece_index);
+        ++same_branch_pieces;
+      }
+    }
+    arcs.push_back(arc);
+  }
+  EXPECT_GT(clipped_ends, 0);
+  EXPECT_GT(same_branch_pieces, 0);
+}
 }  // namespace

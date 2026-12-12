@@ -200,6 +200,43 @@ GUI 消费与共享游标边界见 [Analyze 交互合同](../gui/analyze-interac
 没有 shim、别名、旧 JSON schema 兼容面或 `raypath` CLI；`lumice_analyze.h` 不是旧请求/结果的替代拼写。
 MC `analyze`、`render`、`benchmark`、过滤、染色与独立 analytic 库导出面保留。
 
+### Q² 走廊壁与 TIR Profile（v5.02）
+
+独立的 typed BoundaryTrace，不扩充旧 CurveKind，也不进入焦散/旧 Profile 分派。
+C 调用顺序：`AnalyzePathCreate` → `AnalyzeManifoldFamily` → `AnalyzeBoundaryDefaults` →
+`AnalyzeTraceCorridorBoundariesControlled` → `AnalyzeGetBoundaryTrace` → `AnalyzeGetBoundaryArc`。
+一次追踪取得当前字面光路的墙及每个内部反射步骤的临界曲线。入口步序为 0；重复面号仍按步骤区分。
+`piece_index` 标识具体裁剪片段；同一原始 `branch` 可有多个片段，不能按 sky/u 去重。
+
+选中 `INTERNAL_TIR` 片段后，以真实密度调用 `AnalyzeTirProfileControlled`，由
+`AnalyzeGetTirProfile` 取得完整片段副本和已完成的节点物理量前缀（原始 `node_index` 不变）。
+不重新追踪、不逆映射，也不接受替换的 sun/manifold；来源上下文已捕获。传入 path 必须在形状、
+字面面序列和 n 上与来源按值一致。等价重建的 path 可用，错配拒绝。NULL options/control 为缺省/不取消。
+ProfileDefaults 的选项控制上下文校验、掠射提示及相对秩判据。
+
+逐节点提供 A、逐界面系数、T、ρ/logρ/flags、有符号 J 和几何可用性。
+`q` 按 `free_axes` 顺序（0 方位角、1 zenith、2 roll），单位 rad；弧长为周期图表内的角坐标弦长累计，
+不是天空弧长。墙残差及走廊 margin 单位为晶体长度，TIR 残差无量纲。
+`positive_q` 指向几何开放侧或全反射侧；`regular` 仅表示两个标量侧探针成功，不表示天空满秩或有可恢复射线。
+`positive_sky` 是未归一化微分像，可斜交/退化，不是天空单位法线或亮侧。光学 discriminant 与边界 TIR 残差符号相反。
+临界步骤理论反射率为 1，实际系数来自原光学链，核验容差应考虑临界处平方根敏感性。
+
+`J=F·(F_q1×F_q2)`，不用曲线速度代替。仅满秩时提供 `1/abs(J)`，奇异/不可用时保留 NaN，不加 ε。
+`ρAT/abs(J)` 采用曲线核原始自由坐标 dq 口径，不转成 Haar 概率；它仅是当前片层贡献，
+不是沿线密度、所有片层之和或 BandSum 归一化光度。零面积、奇异 J、密度 flags 必须分别处理。
+`AnalyzeExpandNode(path, &view.arc.nodes[i].geometry, &expansion)` 返回真实接触点或明确拒答；
+`g>0` 仍可能被面积数值门拒绝，不能偏移姿态伪造代表光线。墙不支持 TIR Profile。
+
+状态、两端原因、有效预算、覆盖计数独立；SAMPLED/空曲线不证明全局找齐，`globally_complete` 始终为 0。
+预算耗尽/取消保留已发布片段。Profile 的 `stop_requested/node_count` 描述已算前缀，
+其 `trace` 字段保留来源证据。Profile 自持完整片段和嵌套界面数组，不依赖输入 trace/path/density 寿命。
+各借用只活到所属结果 Destroy；销毁前结束读取。旧 Curve/Profile/Fiber 等 getter 确定拒绝新结果类型。
+`AnalyzeMirrorResult` 对新类型返回 INVALID_VALUE、compatible=0、空输出；须对每条镜像字面光路重新追踪，不能复用错误面号。
+
+完整 C 消费合同与后续 Inspector 接入顺序见[英文接口文档](c_api.md#q²-corridor-boundaries-and-tir-profiles-v502)。
+新增符号由 `lumice_analyze.h` 进入 engine/test-api 自动导出面；独立 analytic ABI 不变。
+不含 GUI、亮脊、包络、手绘或色散曲线追踪。
+
 ### 留存能力的版本记录
 
 **v4.49** 是纯追加加一处行为恢复。新增 `LUMICE_CouldFilterMatchFace(crystal, face, symmetry)`——考虑 filter 自身 P/B/D 的 `LUMICE_CouldCrystalHaveFace`（没有面积的面仍可经由 filter 对称重新编号到的面匹配）——以及 `LUMICE_ExpandRaypathClass(crystal, faces, n, symmetry, semantics, out, &count)`，按两种含义之一（`LUMICE_SYMMETRY_SEMANTICS_LABEL` / `LUMICE_SYMMETRY_SEMANTICS_PHYSICAL`）给出一条光路在一组对称位下的等价类（至多 `LUMICE_MAX_RAYPATH_CLASS_MEMBERS` 个成员）。行为：**filter** 的 P/B/D 恢复为标号等价，与 v4.46 及以前相同——P、B 不论晶体形状与取向都生效，D 不变。下文 v4.47、v4.48 所述的收窄现在只适用于光路分析列表的分组；`LUMICE_GetCrystalSymmetry` 与 `LUMICE_IsPApplicable` / `LUMICE_IsBApplicable` 含义不变，服务于该分组与 filter 编辑器的提示（见 `raypath-symmetry.zh.md` §1.1）。没有结构体变化。
