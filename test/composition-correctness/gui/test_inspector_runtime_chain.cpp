@@ -12,6 +12,198 @@ namespace vm = lumice::presenter;
 namespace fixture = lumice::test;
 using Kind = gui::InspectorEdit::Kind;
 
+TEST(InspectorRuntimeChain, TirPiecesKeepLiteralNativeProfilesRefusalsAndDisplayOnlyWalls) {
+  auto input = fixture::InspectorPrism();
+  input.faces = { 3, 5, 1, 7 };
+  input.law.roll = { 1, 0, 360 };
+  input.ensemble.roll = { 1, 0, 360 };
+  gui::AnalyzeRuntime runtime;
+  runtime.SetInspectorOpen(false);
+  runtime.Open(input);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+  while (runtime.Model().Curves().curves.empty() && runtime.Busy() && std::chrono::steady_clock::now() < deadline) {
+    runtime.Poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  const auto ordinary = *runtime.Model().Selection().arc;
+  const int ordinary_node = static_cast<int>(runtime.Model().Curves().curves[ordinary.curve].nodes.size()) / 2;
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, ordinary.curve, ordinary_node));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, ordinary.curve);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, ordinary_node);
+  ASSERT_TRUE(runtime.Model().Curves().boundaries_attempted);
+  EXPECT_TRUE(runtime.Model().LayerVisible(vm::CurveLayer::kTir));
+  EXPECT_FALSE(runtime.Display().corridor_walls);
+  int f5 = -1, f1 = -1, wall_count = 0;
+  for (const auto& trace : runtime.Model().Curves().boundaries) {
+    EXPECT_EQ(trace.error, LUMICE_OK);
+    EXPECT_EQ(trace.info.coverage.globally_complete, 0);
+    for (const auto& piece : trace.pieces) {
+      if (piece->arc.kind == LUMICE_ANALYZE_CORRIDOR_WALL) {
+        ++wall_count;
+        EXPECT_EQ(piece->arc.step, -1);
+        EXPECT_EQ(piece->arc.face, -1);
+      }
+    }
+  }
+  for (int i = 0; i < static_cast<int>(runtime.Model().Curves().curves.size()); ++i) {
+    const auto& c = runtime.Model().Curves().curves[i];
+    if (!c.tir) {
+      continue;
+    }
+    EXPECT_EQ(c.source_curve, -1);
+    EXPECT_EQ(c.tir->arc.kind, LUMICE_ANALYZE_INTERNAL_TIR);
+    if (c.tir->arc.face == 5) {
+      f5 = i;
+      EXPECT_EQ(c.tir->arc.step, 1);
+    }
+    if (c.tir->arc.face == 1) {
+      f1 = i;
+      EXPECT_EQ(c.tir->arc.step, 2);
+    }
+  }
+  ASSERT_GT(wall_count, 0);
+  ASSERT_GE(f5, 0);
+  ASSERT_GE(f1, 0);
+  const auto source = runtime.Model().Curves().curves[f5];
+  ASSERT_GT(source.nodes.size(), 2u);
+  const int node = static_cast<int>(source.nodes.size()) / 2;
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, f5, node));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, f5);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, node);
+  const auto& profile = runtime.Snapshot().profiles.at(f5);
+  EXPECT_EQ(profile.nodes.size(), source.nodes.size());
+  EXPECT_EQ(profile.completed_nodes, static_cast<int>(source.nodes.size()));
+  EXPECT_TRUE(vm::InspectorStepFactorsSupported(source, profile));
+  ASSERT_TRUE(runtime.Snapshot().selected.profile);
+  ASSERT_TRUE(runtime.Snapshot().selected.expansion);
+  const auto& native = source.nodes[node];
+  EXPECT_DOUBLE_EQ((*runtime.Model().Selection().sky)[2], native.sky[2]);
+  // Independent C-API read at the retained piece, with the actual captured density.
+  LUMICE_AnalyzePath* raw_path = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzePathCreate(&input.shape, input.faces.data(), 4, input.refractive_index, &raw_path),
+            LUMICE_OK);
+  vm::Path path(raw_path);
+  LUMICE_AnalyzeDensity* raw_density = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeDensityCreate(&input.law, &raw_density), LUMICE_OK);
+  vm::Density density(raw_density);
+  LUMICE_AnalyzeResult* raw = nullptr;
+  ASSERT_EQ(LUMICE_AnalyzeTirProfileControlled(path.get(), source.tir->source.get(), source.tir->arc.piece_index,
+                                               density.get(), nullptr, nullptr, &raw),
+            LUMICE_OK);
+  const auto result = vm::TakeResult(raw);
+  LUMICE_AnalyzeTirProfile direct{};
+  ASSERT_EQ(LUMICE_AnalyzeGetTirProfile(result.get(), &direct), LUMICE_OK);
+  EXPECT_DOUBLE_EQ(profile.nodes[node].profile->main.area, direct.nodes[node].optics.area.value);
+  EXPECT_DOUBLE_EQ(profile.nodes[node].profile->main.transmission, direct.nodes[node].optics.transmission);
+  EXPECT_DOUBLE_EQ(profile.nodes[node].profile->log_rho.value, direct.nodes[node].log_rho.value);
+  EXPECT_DOUBLE_EQ(profile.nodes[node].profile->geometry.inverse_normal_jacobian,
+                   direct.nodes[node].inverse_abs_jacobian);
+  EXPECT_DOUBLE_EQ(vm::InspectorStepFactor(profile, node, 1), direct.nodes[node].optics.interfaces[1].factor);
+  LUMICE_AnalyzeExpansion expansion{};
+  ASSERT_EQ(LUMICE_AnalyzeExpandNode(path.get(), &native, &expansion), LUMICE_OK);
+  EXPECT_EQ(runtime.Snapshot().selected.expansion->ray.status, expansion.ray.status);
+  LUMICE_AnalyzeManifold manifold{};
+  ASSERT_EQ(runtime.Model().Manifold(manifold), LUMICE_OK);
+  vm::QueryTicket cancelled;
+  cancelled.RequestStop();
+  vm::CurveDetails prefix;
+  ASSERT_EQ(vm::QueryCurveDetails(input, runtime.Model().Curves(), f5, manifold, prefix, &cancelled), LUMICE_OK);
+  EXPECT_TRUE(prefix.profile_stopped);
+  EXPECT_EQ(prefix.completed_nodes, 0);
+  EXPECT_EQ(prefix.nodes.size(), source.nodes.size());
+  EXPECT_FALSE(prefix.nodes[0].profile);
+  EXPECT_TRUE(std::isnan(vm::InspectorSample(source, prefix, 0, false).log_values[4]));
+  int refused = -1;
+  for (int i = 0; i < static_cast<int>(source.nodes.size()); ++i) {
+    LUMICE_AnalyzeExpansion ray{};
+    if (LUMICE_AnalyzeExpandNode(path.get(), &source.nodes[i], &ray) == LUMICE_OK && ray.ray.status != 0) {
+      refused = i;
+      break;
+    }
+  }
+  ASSERT_GE(refused, 0);
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, f5, refused));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_TRUE(runtime.Snapshot().selected.profile);
+  ASSERT_TRUE(runtime.Snapshot().selected.expansion);
+  EXPECT_NE(runtime.Snapshot().selected.expansion->ray.status, 0);
+  // Returning to a regular stored node never re-labels the refusal or a previous ray.
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, f5, node));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  auto walls = fixture::InspectorCommand(Kind::kCorridorWalls);
+  walls.enabled = true;
+  const auto revision = runtime.Revision();
+  runtime.Apply(walls);
+  EXPECT_EQ(runtime.Revision(), revision);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, node);
+  auto hide = fixture::InspectorCommand(Kind::kLayer, static_cast<int>(vm::CurveLayer::kTir));
+  runtime.Apply(hide);
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, f5);
+  runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 1));
+  EXPECT_EQ(runtime.Display().pinned_step, 1);
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, f1, 0));
+  EXPECT_EQ(runtime.Display().pinned_step, -1);
+  EXPECT_FALSE(gui::views::CurrentDetails(gui::views::InspectorFrame{
+      runtime.Model(), runtime.Input(), runtime.Snapshot(), runtime.Display(), runtime.Status(), runtime.Busy() }));
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Snapshot().detail_selection->curve, f1);
+  runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, f5, 0));
+  runtime.Cancel();
+  input.shape.height = 0.3;
+  input.ensemble.height.center = 0.3f;
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_EQ(runtime.Input().shape.height, 0.3);
+  EXPECT_FALSE(runtime.Cancelled());
+  ASSERT_FALSE(runtime.Model().Curves().boundaries.empty());
+  EXPECT_NE(runtime.Model().Curves().boundaries[0].pieces[0]->source, source.tir->source);
+  // Lowitz is a different two-free-axis chart, not the Column result relabeled.
+  input.law.latitude = { 1, 0, 360 };
+  input.law.roll = { 0, 0, 0 };
+  input.ensemble.zenith = { 1, 90, 360 };
+  input.ensemble.roll = { 0, 0, 0 };
+  runtime.Open(input);
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  ASSERT_FALSE(runtime.Model().Curves().boundaries.empty());
+  EXPECT_EQ(runtime.Model().Curves().boundaries[0].info.free_axes[0], 0);
+  EXPECT_EQ(runtime.Model().Curves().boundaries[0].info.free_axes[1], 1);
+}
+
+TEST(InspectorRuntimeChain, StoppingBoundaryWorkRetainsItsOwnCoverageWithoutReplacingTheLiveCursor) {
+  auto input = fixture::InspectorPrism();
+  input.faces = { 3, 5, 1, 7 };
+  input.law.roll = { 1, 0, 360 };
+  input.ensemble.roll = { 1, 0, 360 };
+  gui::AnalyzeRuntime runtime;
+  runtime.SetInspectorOpen(false);
+  runtime.Open(input);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+  while (runtime.Model().Curves().curves.empty() && runtime.Busy() && std::chrono::steady_clock::now() < deadline) {
+    runtime.Poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  const auto selected = *runtime.Model().Selection().arc;
+  // Poll has adopted the ordinary trace and started the independent boundary job,
+  // but has not adopted that job. Cancel must retain its cancelled/completed coverage.
+  runtime.Cancel();
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_TRUE(runtime.Cancelled());
+  EXPECT_EQ(runtime.Status().find("Stopped"), 0u);
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, selected.curve);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, selected.node);
+  EXPECT_TRUE(runtime.Model().Curves().boundaries_attempted);
+  ASSERT_FALSE(runtime.Model().Curves().boundaries.empty());
+  const auto& trace = runtime.Model().Curves().boundaries.front();
+  EXPECT_EQ(trace.error, LUMICE_OK);
+  EXPECT_TRUE(trace.info.status == LUMICE_ANALYZE_BOUNDARY_CANCELLED ||
+              trace.info.status == LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(trace.info.coverage.globally_complete, 0);
+}
+
 TEST(InspectorRuntimeChain, RandomRadialCatalogCursorAndFiberReturnKeepLiteralScale) {
   auto input = fixture::InspectorPrism(true);
   gui::AnalyzeRuntime runtime;

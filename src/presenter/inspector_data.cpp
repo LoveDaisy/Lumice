@@ -49,7 +49,14 @@ InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data
     v[4] = curve.collapsed_fiber ? log(section_weight.value_or(p.main.area * p.main.transmission)) :
                                    v[1] + v[2] + (p.geometry.status == 0 ? 0 : v[3]) +
                                        (curve.kind == LUMICE_ANALYZE_FAMILY_1D && std::isnan(v[0]) ? 0 : v[0]);
-    out.divergent[3] = p.geometry.status == 5 && !curve.collapsed_fiber;
+    // Degenerate TIR sheets are unavailable local densities, not a certified pole.
+    if (curve.tir && (p.log_rho.flags || p.rho.flags)) {
+      v[0] = v[4] = nan;
+    }
+    if (curve.tir && p.geometry.status != 1) {
+      v[4] = nan;
+    }
+    out.divergent[3] = p.geometry.status == 5 && !curve.collapsed_fiber && !curve.tir;
     out.divergent[4] = out.divergent[3] && std::isfinite(v[1]) && std::isfinite(v[2]) &&
                        (std::isfinite(v[0]) || (curve.kind == LUMICE_ANALYZE_FAMILY_1D && std::isnan(v[0])));
     if (p.wavelengths.size() >= 2) {
@@ -211,7 +218,7 @@ InspectorPlotLayout MakeInspectorPlotLayout(const Curve& curve, const std::vecto
       break;
     }
   }
-  if (!InspectorPointImage(curve) && curve.layer != CurveLayer::kFiber && !curve.collapsed_fiber) {
+  if (!curve.tir && !InspectorPointImage(curve) && curve.layer != CurveLayer::kFiber && !curve.collapsed_fiber) {
     double azimuth = 0;
     for (int i = 1; i < count; ++i) {
       const auto& a = curve.nodes[i - 1].sky;
@@ -420,6 +427,11 @@ std::vector<int> InspectorCurveOrder(const std::vector<Curve>& curves) {
 }
 
 std::string InspectorCurveLabel(const Curve& curve, int ordinal) {
+  if (curve.tir) {
+    return "TIR Arc / Step " + std::to_string(curve.tir->arc.step + 1) + " F" + std::to_string(curve.tir->arc.face) +
+           " / piece " + std::to_string(curve.tir->arc.piece_index) + " (b" + std::to_string(curve.tir->arc.branch) +
+           ")";
+  }
   if (curve.kind == LUMICE_ANALYZE_SKY_FIBER) {
     const char* prefix = curve.fiber_membership == FiberDomainMembership::kInFamily  ? "Family (Q^2) / " :
                          curve.fiber_membership == FiberDomainMembership::kOffFamily ? "Off-family SO(3) / " :
@@ -618,10 +630,10 @@ LUMICE_ErrorCode Source(const CurveSet& curves, int index, const MemberTrace*& m
   if (!member->source) {
     return LUMICE_ERR_INVALID_VALUE;
   }
-  if (curve.collapsed_fiber) {
+  if (curve.tir || curve.collapsed_fiber) {
     source.nodes = curve.nodes.data();
     source.node_count = static_cast<int>(curve.nodes.size());
-    source.kind = LUMICE_ANALYZE_COLLAPSED_2D;
+    source.kind = curve.kind;
     return LUMICE_OK;
   }
   return LUMICE_AnalyzeGetCurve(member->source.get(), curve.source_curve, &source);
@@ -1289,6 +1301,106 @@ void QuerySphereSpectrum(const InspectorInput& input, SphereData& out, QueryTick
   }
 }
 
+const char* BoundaryStatusName(int status) {
+  switch (status) {
+    case LUMICE_ANALYZE_BOUNDARY_SAMPLED:
+      return "sampled (not complete)";
+    case LUMICE_ANALYZE_BOUNDARY_INVALID:
+      return "inapplicable / invalid";
+    case LUMICE_ANALYZE_BOUNDARY_BUDGET:
+      return "budget exhausted";
+    case LUMICE_ANALYZE_BOUNDARY_CANCELLED:
+      return "cancelled";
+    case LUMICE_ANALYZE_BOUNDARY_DEADLINE:
+      return "deadline";
+    default:
+      return "unresolved";
+  }
+}
+const char* BoundaryEndName(int end) {
+  switch (end) {
+    case LUMICE_ANALYZE_BOUNDARY_CLOSED:
+      return "closed";
+    case LUMICE_ANALYZE_BOUNDARY_DOMAIN:
+      return "domain edge";
+    case LUMICE_ANALYZE_BOUNDARY_OPTICAL:
+      return "optical cutoff";
+    case LUMICE_ANALYZE_BOUNDARY_CORRIDOR:
+      return "corridor cutoff";
+    case LUMICE_ANALYZE_BOUNDARY_UNRESOLVED:
+      return "unresolved";
+    case LUMICE_ANALYZE_BOUNDARY_BUDGET_END:
+      return "budget";
+    case LUMICE_ANALYZE_BOUNDARY_CANCELLED_END:
+      return "cancelled";
+    case LUMICE_ANALYZE_BOUNDARY_DEADLINE_END:
+      return "deadline";
+    default:
+      return "unknown";
+  }
+}
+
+void QueryInspectorBoundaries(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold, CurveSet& curves,
+                              QueryTicket* ticket) {
+  curves.boundaries_attempted = true;
+  if (std::count_if(std::begin(manifold.axes), std::end(manifold.axes),
+                    [](const auto& axis) { return axis.free_axis != 0; }) != 2) {
+    return;
+  }
+  for (int m = 0; m < static_cast<int>(curves.members.size()); ++m) {
+    if (curves.members[m].fiber_info) {
+      continue;
+    }
+    // Forward even a pre-stopped ticket: the controlled API owns cancelled
+    // coverage, rather than treating an unsearched member as an empty sample.
+    BoundaryTrace trace;
+    trace.member_index = m;
+    trace.info.status = LUMICE_ANALYZE_BOUNDARY_INVALID;
+    Path path;
+    trace.error = MakePath(input, curves.members[m].faces, input.refractive_index, path);
+    LUMICE_AnalyzeResult* raw = nullptr;
+    if (trace.error == LUMICE_OK) {
+      trace.error = LUMICE_AnalyzeTraceCorridorBoundariesControlled(path.get(), input.sun.data(), &manifold, nullptr,
+                                                                    ticket ? ticket->Control() : nullptr, &raw);
+    }
+    auto source = TakeResult(raw);
+    if (trace.error == LUMICE_OK) {
+      trace.error = LUMICE_AnalyzeGetBoundaryTrace(source.get(), &trace.info);
+    }
+    for (int p = 0; trace.error == LUMICE_OK && p < trace.info.piece_count; ++p) {
+      auto piece = std::make_shared<BoundaryPiece>();
+      piece->source = source;
+      piece->member_index = m;
+      trace.error = LUMICE_AnalyzeGetBoundaryArc(source.get(), p, &piece->arc);
+      if (trace.error != LUMICE_OK) {
+        break;
+      }
+      piece->nodes = Copy(piece->arc.nodes, piece->arc.node_count);
+      piece->arc.nodes = nullptr;
+      trace.pieces.push_back(piece);
+      if (piece->arc.kind != LUMICE_ANALYZE_INTERNAL_TIR || piece->nodes.empty()) {
+        continue;  // Walls are geometry-only, never a selectable curve or Profile input.
+      }
+      Curve curve;
+      curve.member_index = m;
+      curve.source_curve = -1;
+      curve.kind = -1;  // No legacy PoseCurveKind describes a boundary TIR contour.
+      curve.layer = CurveLayer::kTir;
+      curve.tir = piece;
+      curve.coverage.closed =
+          piece->arc.ends[0] == LUMICE_ANALYZE_BOUNDARY_CLOSED && piece->arc.ends[1] == LUMICE_ANALYZE_BOUNDARY_CLOSED;
+      for (const auto& node : piece->nodes) {
+        curve.nodes.push_back(node.geometry);
+      }
+      LUMICE_AnalyzeSegment segment{};
+      segment.end_idx = static_cast<int>(curve.nodes.size()) - 1;
+      curve.segments.push_back(segment);
+      curves.curves.push_back(std::move(curve));
+    }
+    curves.boundaries.push_back(std::move(trace));
+  }
+}
+
 LUMICE_ErrorCode QueryInspectorDecomposition(const InspectorInput& input, LUMICE_AnalyzeDecomposition& out) {
   Path path;
   const auto error = MakePath(input, input.faces, input.refractive_index, path);
@@ -1334,13 +1446,15 @@ NodeDetails QueryNodeDetails(const InspectorInput& input, const CurveSet& curves
       out.expansion = expansion;  // recovery status remains authoritative, including refusal
     }
   }
-  Blur(context, input, native, source.kind, out);
-  Chromatic(context, input, native, source.kind, manifold, static_cast<int>(member->faces.size()), out);
+  if (!curves.curves[curve].tir) {
+    Blur(context, input, native, source.kind, out);
+    Chromatic(context, input, native, source.kind, manifold, static_cast<int>(member->faces.size()), out);
+  }
   return out;
 }
 
 LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& curves, int index,
-                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out) {
+                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out, QueryTicket* ticket) {
   out = {};  // failed replacements never leave an old curve's successful payload
   const MemberTrace* member = nullptr;
   LUMICE_AnalyzeCurve source{};
@@ -1360,6 +1474,43 @@ LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& 
   Record(out, error, "Path decomposition");
   if (error == LUMICE_OK) {
     out.decomposition = decomposition;
+  }
+  if (curves.curves[index].tir) {
+    const auto& piece = *curves.curves[index].tir;
+    LUMICE_AnalyzeResult* raw = nullptr;
+    error =
+        LUMICE_AnalyzeTirProfileControlled(context.path.get(), piece.source.get(), piece.arc.piece_index,
+                                           context.density.get(), nullptr, ticket ? ticket->Control() : nullptr, &raw);
+    const auto result = TakeResult(raw);
+    LUMICE_AnalyzeTirProfile profile{};
+    if (error == LUMICE_OK) {
+      error = LUMICE_AnalyzeGetTirProfile(result.get(), &profile);
+    }
+    Record(out, error, "Selected TIR piece profile");
+    out.spectral_requested = true;  // Reference-index only; no boundary spectral retracing.
+    out.nodes.resize(source.node_count);
+    out.sheet_geometry.resize(source.node_count, LUMICE_ANALYZE_SHEET_UNAVAILABLE);
+    if (error == LUMICE_OK) {
+      out.completed_nodes = profile.node_count;
+      out.profile_stopped = profile.stop_requested != 0;
+      for (int i = 0; i < profile.node_count; ++i) {
+        const auto& node = profile.nodes[i];
+        if (node.node_index < 0 || node.node_index >= source.node_count) {
+          Record(out, LUMICE_ERR_INVALID_VALUE, "TIR native node index");
+          break;
+        }
+        LUMICE_AnalyzeProfileNode value{};
+        value.context_valid = node.context_valid;
+        value.rho = node.rho;
+        value.log_rho = node.log_rho;
+        value.main = node.optics;
+        value.geometry.status = node.geometry_status == LUMICE_ANALYZE_SHEET_AVAILABLE ? 1 : 3;
+        value.geometry.inverse_normal_jacobian = node.inverse_abs_jacobian;
+        out.nodes[node.node_index].profile = SummarizeProfile(value);
+        out.sheet_geometry[node.node_index] = node.geometry_status;
+      }
+    }
+    return out.error;
   }
   std::vector<ProfileSummary> profiles;
   error = ProfileCurve(curves, index, context.path.get(), context.density.get(), manifold, input.sun.data(),

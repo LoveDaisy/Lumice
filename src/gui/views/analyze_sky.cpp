@@ -33,6 +33,58 @@ struct SkyProjection {
   }
 };
 
+void BoundarySide(const presenter::BoundaryPiece& piece, int node, const SkyProjection& project, comp::PickRequest pick,
+                  comp::CanvasTooltip& hover) {
+  if (node < 0 || node >= static_cast<int>(piece.nodes.size())) {
+    return;
+  }
+  const auto& value = piece.nodes[node];
+  if (!value.regular) {
+    return;  // Both scalar probes must be reliable; this alone does not certify sky rank.
+  }
+  const auto origin = project(value.geometry.sky);
+  auto image = [&](const double* derivative) {
+    const double magnitude = std::hypot(derivative[0], derivative[1], derivative[2]);
+    std::array<double, 3> sky{};
+    if (!std::isfinite(magnitude) || magnitude < 1e-10) {
+      return ImVec2(NAN, NAN);
+    }
+    for (int j = 0; j < 3; ++j) {
+      sky[j] = value.geometry.sky[j] + 0.01 * derivative[j] / magnitude;
+    }
+    const double norm = std::hypot(sky[0], sky[1], sky[2]);
+    for (auto& v : sky) {
+      v /= norm;
+    }
+    return project(sky.data());
+  };
+  const auto positive = image(value.positive_sky), tangent = image(value.sky_tangent);
+  if (!project.Connected(origin, positive) || !project.Connected(origin, tangent)) {
+    return;
+  }
+  const float dx = positive.x - origin.x, dy = positive.y - origin.y;
+  const float tx = tangent.x - origin.x, ty = tangent.y - origin.y;
+  const float length = std::hypot(dx, dy), speed = std::hypot(tx, ty);
+  // Screen-space visibility test only; no inference about a brighter side or physical rank.
+  if (length < UiPx(0.5) || speed < UiPx(0.5) || std::abs(dx * ty - dy * tx) < 0.25f * length * speed) {
+    return;
+  }
+  const ImVec2 tip(origin.x + dx / length * UiPx(15), origin.y + dy / length * UiPx(15));
+  auto* ink = ImGui::GetWindowDrawList();
+  const auto color = piece.arc.kind == LUMICE_ANALYZE_INTERNAL_TIR ? viz::kTirArc : viz::kCorridorWall;
+  ink->AddLine(origin, tip, color, UiPx(1));
+  const ImVec2 back(tip.x - dx / length * UiPx(4), tip.y - dy / length * UiPx(4));
+  ink->AddTriangleFilled(tip, { back.x - dy / length * UiPx(2), back.y + dx / length * UiPx(2) },
+                         { back.x + dy / length * UiPx(2), back.y - dx / length * UiPx(2) }, color);
+  if (pick.hovered) {
+    hover.Consider(pick.position, origin, tip,
+                   piece.arc.kind == LUMICE_ANALYZE_INTERNAL_TIR ?
+                       "Positive dq -> total reflection (differential sky image, not a brighter side)" :
+                       "Positive dq -> geometric opening (differential sky image, not a brighter side)",
+                   1, UiPx(5));
+  }
+}
+
 void BlurEnvelope(const InspectorFrame& frame, int index, const presenter::Curve& curve, const SkyProjection& project) {
   const auto profile = frame.data.profiles.find(index);
   if (!frame.display.blur || profile == frame.data.profiles.end()) {
@@ -275,6 +327,63 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
   }
   std::optional<comp::NodeHit> hit;
   comp::CanvasTooltip hover;
+  comp::CurvePickState candidates;
+  if (show_arc_curves && !frame.model.Curves().boundaries.empty()) {
+    ImVec2 position(rect.min.x + UiPx(8), rect.min.y + UiPx(8));
+    const auto text_color = ImGui::GetColorU32(ImGuiCol_Text);
+    const auto legend = [&](const char* label, ImU32 color, int pattern) {
+      const float y = position.y + ImGui::GetTextLineHeight() / 2;
+      if (pattern == 2) {
+        ink->AddQuad({ position.x + UiPx(8), y - UiPx(3) }, { position.x + UiPx(11), y },
+                     { position.x + UiPx(8), y + UiPx(3) }, { position.x + UiPx(5), y }, color);
+      } else {
+        for (int i = 0; i < 3; ++i) {
+          const float x = position.x + UiPx(i * 6);
+          if (pattern == 1) {
+            ink->AddCircleFilled({ x, y }, UiPx(.8), color);
+          } else {
+            ink->AddLine({ x, y }, { x + UiPx(4), y }, color, UiPx(1.5));
+          }
+        }
+      }
+      ink->AddText({ position.x + UiPx(24), position.y }, text_color, label);
+      position.y += ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+    };
+    if (frame.model.LayerVisible(presenter::CurveLayer::kTir)) {
+      legend("TIR Arcs", viz::kTirArc, 0);
+    }
+    if (frame.display.corridor_walls) {
+      legend("Corridor Walls (geometry)", viz::kCorridorWall, 1);
+    }
+    if (frame.display.tir_markers) {
+      legend("TIR Markers (onsets)", viz::kArc, 2);
+    }
+  }
+  // Walls have no source hits, list entries, step/face labels or independent cursor.
+  if (show_arc_curves && frame.display.corridor_walls) {
+    for (const auto& trace : frame.model.Curves().boundaries) {
+      for (const auto& piece : trace.pieces) {
+        if (piece->arc.kind != LUMICE_ANALYZE_CORRIDOR_WALL) {
+          continue;
+        }
+        BoundarySide(*piece, static_cast<int>(piece->nodes.size()) / 2, project, pick, hover);
+        for (size_t i = 1; i < piece->nodes.size(); ++i) {
+          const auto a = project(piece->nodes[i - 1].geometry.sky), b = project(piece->nodes[i].geometry.sky);
+          if (!project.Connected(a, b)) {
+            continue;
+          }
+          const float length = std::hypot(b.x - a.x, b.y - a.y);
+          for (float s = 0; s < length; s += UiPx(6)) {
+            const float t = s / length;
+            ink->AddCircleFilled({ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t }, UiPx(0.8), viz::kCorridorWall);
+          }
+          if (pick.hovered) {
+            hover.Consider(pick.position, a, b, "Corridor Wall / geometry only; no picking or profile", 0, UiPx(5));
+          }
+        }
+      }
+    }
+  }
   const auto& curves = frame.model.Curves().curves;
   for (int c = 0; c < static_cast<int>(curves.size()); ++c) {
     const auto& curve = curves[c];
@@ -312,7 +421,7 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
       label += (label.empty() ? "" : "-") + std::to_string(face);
     }
     label += " / ";
-    label += presenter::CurveName(curve.kind);
+    label += curve.tir ? presenter::InspectorCurveLabel(curve, 0) : presenter::CurveName(curve.kind);
     // Describe the hovered native locus; other loci/members may contain genuine arcs.
     const bool point_only = frame.model.Curves().dimension == 2 && !curve.segments.empty() &&
                             std::all_of(curve.segments.begin(), curve.segments.end(),
@@ -349,10 +458,15 @@ void DrawAnalyzeSky(const InspectorFrame& frame, const LUMICE_AnnotationView& vi
         }
       }
     }
-    const comp::CurveInkStyle style{ selection && selection->curve == c ? viz::kArcActive : viz::kArc,
-                                     viz::kArcSelected };
+    if (curve.tir && selection && selection->curve == c) {
+      BoundarySide(*curve.tir, selection->node, project, pick, hover);
+    }
+    const comp::CurveInkStyle style{ selection && selection->curve == c ? viz::kArcActive :
+                                     curve.tir                          ? viz::kTirArc :
+                                                                          viz::kArc,
+                                     viz::kArcSelected, curve.tir != nullptr };
     if (auto result = comp::DrawCurveInk(rect, { runs.data(), runs.size() }, { marks.data(), marks.size() }, cursor,
-                                         pick, style, &hover)) {
+                                         pick, style, &hover, &candidates)) {
       hit = result;
     }
   }

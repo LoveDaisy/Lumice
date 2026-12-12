@@ -152,7 +152,7 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
     edits.push_back(ModeEdit(InspectorEdit::Kind::kSphereReset, 0));
   }
   InfoIcon("sphere_legend",
-           "Blue solid: boundary / orange dash: reference TIR / gray: D contours / text ink: u(t).\n"
+           "Blue solid: boundary / orange dash: full optical-domain TIR / gray: D contours / text ink: u(t).\n"
            "RGB: red/blue dashed TIR; circle/square crossing; thick curve = active event.\n"
            "Squares: corners/minima; triangles: extrema/maxima; crosses: saddles.\n"
            "Drag to orbit; wheel to zoom; double-click to reset; click a trajectory node to move the cursor.");

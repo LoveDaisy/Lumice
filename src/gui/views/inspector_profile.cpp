@@ -248,6 +248,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const int index = InspectorProfileCurveIndex(frame.model, frame.display.profile, ActiveMemberFaces(frame));
   const auto& curves = frame.model.Curves().curves;
   const bool fiber = frame.display.profile == InspectorProfile::kFiber;
+  const bool tir = index >= 0 && curves[index].tir;
   const bool collapsed = index >= 0 && curves[index].kind == LUMICE_ANALYZE_COLLAPSED_2D;
   const bool family_fiber = collapsed && curves[index].collapsed_fiber;
   const bool has_arc = std::any_of(curves.begin(), curves.end(), [](const auto& curve) {
@@ -267,7 +268,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
     ImGui::Text("%s @ alt %.1f\xC2\xB0, az %.1f\xC2\xB0%s", title, alt, az,
                 !family_fiber && !frame.data.fiber_sky && frame.busy ? " / querying..." : "");
   } else {
-    ImGui::TextUnformatted(fiber ? "3D Fiber / select a sky point" : "Arc");
+    ImGui::TextUnformatted(fiber ? "3D Fiber / select a sky point" : tir ? "TIR / local sheet" : "Arc");
   }
   InfoIcon("profile_gestures",
            "Click or drag on the plot to scrub the cursor across Sky Map, u-Sphere, and 3D Crystal.\n"
@@ -334,11 +335,20 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
            InspectorEdit::Kind::kCollapsedDensity, edits);
     comp::ItemTooltip("Switch between whole-fiber average and measure-weighted arc density.");
   }
-  const comp::Command overlays[]{ { "tir_markers", "TIR Markers", nullptr, true, nullptr, comp::Command::Role::kToggle,
-                                    frame.display.tir_markers, "Show total internal reflection onset markers." } };
-  if (comp::DrawOverlayMenu("profile_overlays", { overlays, 1 }, "Overlays###profile_overlays")) {
-    auto edit = ModeEdit(InspectorEdit::Kind::kTirMarkers, 0);
-    edit.enabled = !frame.display.tir_markers;
+  const comp::Command overlays[]{
+    { "tir_markers", "TIR Markers", nullptr, true, nullptr, comp::Command::Role::kToggle, frame.display.tir_markers,
+      "Legacy onset markers; independent of critical-angle arcs." },
+    { "tir_arcs", "TIR Arcs", nullptr, true, nullptr, comp::Command::Role::kToggle,
+      frame.model.LayerVisible(presenter::CurveLayer::kTir), "Dashed critical-angle contours on the sky." },
+    { "corridor_walls", "Corridor Walls", nullptr, true, nullptr, comp::Command::Role::kToggle,
+      frame.display.corridor_walls, "Dotted geometry only; no picks, list entries or profiles." }
+  };
+  if (const auto choice = comp::DrawOverlayMenu("profile_overlays", { overlays, 3 }, "Overlays###profile_overlays")) {
+    auto edit = ModeEdit(*choice == 0 ? InspectorEdit::Kind::kTirMarkers :
+                         *choice == 1 ? InspectorEdit::Kind::kLayer :
+                                        InspectorEdit::Kind::kCorridorWalls,
+                         static_cast<int>(presenter::CurveLayer::kTir));
+    edit.enabled = !overlays[*choice].selected;
     edits.push_back(edit);
   }
   comp::ItemTooltip("Choose profile overlays, including TIR onset markers.");
@@ -346,6 +356,7 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   const bool caustic = index >= 0 && curves[index].kind == LUMICE_ANALYZE_CAUSTIC_2D;
   const char* names[]{ "\xCF\x81", collapsed && !family_fiber ? "<A>" : "A",
                        collapsed && !family_fiber ? "T_bar_A" : "T",
+                       tir                                                          ? "1/|J|" :
                        caustic                                                      ? "Fold" :
                        index >= 0 && curves[index].kind == LUMICE_ANALYZE_FAMILY_1D ? "1/sigma1" :
                                                                                       "1/J",
@@ -362,12 +373,16 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                       caustic ? "Fold concentration 1/(sigma1 * sqrt(|beta|))" :
                       index >= 0 && curves[index].kind == LUMICE_ANALYZE_FAMILY_1D ? "Inverse speed 1/sigma1" :
                                                                                      "Inverse normal Jacobian 1/J",
-                      "Total contribution (product of available factors)",
+                      tir ? "One local sheet rho*A*T/|J| under free-coordinate dq; not line density or BandSum" :
+                            "Total contribution (product of available factors)",
                       "Independent right axis: T_B/T_R" };
   std::vector<comp::Command> factors;
   std::vector<ImU32> legend_colors;
   std::vector<int> slots;
   for (int i = 0; i < 6; ++i) {
+    if (tir && i == 5) {
+      continue;  // No new spectral trace or comparison factor is implied for TIR pieces.
+    }
     if ((point_image && i == 3) || (collapsed && ((!family_fiber && i == 0) || i == 3))) {
       continue;
     }
@@ -377,9 +392,10 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
                         i == 5 ? frame.display.rgb_transmission : (frame.display.factors & (1u << i)) != 0, help[i] });
     legend_colors.push_back(colors[i]);
   }
-  auto rect = Canvas(
-      frame.display.rgb_transmission ? "Total + components / log10 | right: T_B/T_R" : "Total + components / log10",
-      ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
+  auto rect = Canvas(tir                            ? "Local sheet rho*A*T/|J| (dq) / log10" :
+                     frame.display.rgb_transmission ? "Total + components / log10 | right: T_B/T_R" :
+                                                      "Total + components / log10",
+                     ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);
   const float legend_width = ImGui::CalcTextSize("off: T_B/T_R").x + 2 * ImGui::GetStyle().FramePadding.x;
   const auto legend_origin = ImVec2(rect.max.x - legend_width, rect.min.y);
   rect.max.x = std::max(rect.min.x + UiPx(32), legend_origin.x - ImGui::GetStyle().ItemSpacing.x);
@@ -423,14 +439,15 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
   }
   const auto& curve = curves[index];
   const auto& data = found->second;
-  const char* coordinate = point_image                                  ? "Pose fiber [rad]" :
+  const char* coordinate = tir                                          ? "Free-angle arclength [rad]" :
+                           point_image                                  ? "Pose fiber [rad]" :
                            family_fiber                                 ? "Fiber angle [rad]" :
                            curve.layer == presenter::CurveLayer::kFiber ? "SO(3) arclength [rad]" :
                                                                           "Euler arclength [rad]";
   std::vector<double> arclengths;
   std::vector<presenter::InspectorPlotSample> samples;
   const int last_wave = static_cast<int>(frame.input.wavelength_indices.size()) - 1;
-  const bool ratio = frame.display.rgb_transmission;
+  const bool ratio = frame.display.rgb_transmission && !tir;
   const int series_count = ratio ? 6 : 5;
   auto enabled = [&](int s) { return s == 5 ? ratio : (frame.display.factors & (1u << s)) != 0; };
   for (int i = 0; i < static_cast<int>(curve.nodes.size()); ++i) {

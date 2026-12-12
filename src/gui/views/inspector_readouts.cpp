@@ -3,6 +3,12 @@
 namespace lumice::gui::views {
 namespace {
 void Coverage(const presenter::Curve& curve, const std::string& label) {
+  if (curve.tir) {
+    const auto& arc = curve.tir->arc;
+    ImGui::TextWrapped("%s: ends %s / %s.", label.c_str(), presenter::BoundaryEndName(arc.ends[0]),
+                       presenter::BoundaryEndName(arc.ends[1]));
+    return;
+  }
   const auto& c = curve.coverage;
   ImGui::TextWrapped("%s: seed grid %d; closed %d; truncated %d; unresolved %d; failed seeds %d.", label.c_str(),
                      c.seed_grid_n, c.closed, c.budget_truncated, c.unresolved_singularities, c.failed_seeds);
@@ -212,6 +218,44 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
     const auto cursor = *frame.model.Selection().arc;
     const auto& node = selected->nodes[cursor.node];
     Readout("native_node", "Native node", std::to_string(cursor.curve) + " / " + std::to_string(cursor.node));
+    if (selected->tir) {
+      const auto& boundary = selected->tir->nodes[cursor.node];
+      ImGui::TextWrapped("%s", presenter::InspectorCurveLabel(*selected, 0).c_str());
+      ImGui::TextWrapped("Local sheet rho*A*T/|J| (dq); not BandSum or line density.");
+      if (comp::DrawDisclosure("tir_sheet_details", "TIR sheet details")) {
+        Readout("tir_q", "Free angles [rad]", Number(boundary.q[0]) + ", " + Number(boundary.q[1]));
+        Readout("tir_residual", "Critical residual", Number(boundary.residual));
+        Readout("tir_margin", "Corridor margin", Number(boundary.corridor_margin));
+        const auto found = frame.data.profiles.find(cursor.curve);
+        if (found != frame.data.profiles.end()) {
+          const auto& profile = found->second;
+          ImGui::TextWrapped("Profile prefix %d / %d%s; source ends %s / %s.", profile.completed_nodes,
+                             static_cast<int>(selected->nodes.size()), profile.profile_stopped ? " (stopped)" : "",
+                             presenter::BoundaryEndName(selected->tir->arc.ends[0]),
+                             presenter::BoundaryEndName(selected->tir->arc.ends[1]));
+          if (cursor.node < static_cast<int>(profile.sheet_geometry.size())) {
+            const int geometry = profile.sheet_geometry[cursor.node];
+            Readout("tir_sheet", "Local sheet geometry",
+                    geometry == LUMICE_ANALYZE_SHEET_AVAILABLE  ? "regular" :
+                    geometry == LUMICE_ANALYZE_SHEET_DEGENERATE ? "rank-degenerate (density unavailable)" :
+                                                                  "unavailable");
+          }
+          if (current && details.profile) {
+            const auto& p = *details.profile;
+            Readout("tir_inverse", "1/|J|",
+                    p.geometry.status == 1 ? Number(p.geometry.inverse_normal_jacobian) : "unavailable");
+            const auto sample = presenter::InspectorSample(*selected, profile, cursor.node, true);
+            const double log_total = sample.log_values[4];
+            Readout("tir_local", "log10 local rho*A*T/|J|",
+                    log_total == -INFINITY ? "0 (log = -inf)" : Number(log_total));
+            Readout("tir_density_flags", "Density flags",
+                    std::to_string(p.rho.flags) + " / " + std::to_string(p.log_rho.flags));
+          }
+        }
+        ImGui::TextWrapped(
+            "Reference n only; no spectral retracing. Positive dq is toward total reflection, not a brighter side.");
+      }
+    }
     Readout("pose", "Euler pose [rad]",
             Number(node.param[0]) + ", " + Number(node.param[1]) + ", " + Number(node.param[2]));
   }
@@ -328,6 +372,23 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
   ImGui::TextWrapped("%s", frame.status.c_str());
   if (!frame.data.note.empty()) {
     ImGui::TextWrapped("%s", frame.data.note.c_str());
+  }
+  ImGui::TextUnformatted("Q^2 mechanism boundaries");
+  if (!curves.boundaries_attempted) {
+    ImGui::TextUnformatted(frame.busy ? "Boundary trace pending" : "Boundary trace unsearched / stopped");
+  } else if (curves.boundaries.empty()) {
+    ImGui::TextUnformatted("Boundary contours require a two-free-axis reference manifold.");
+  }
+  for (const auto& trace : curves.boundaries) {
+    const auto& c = trace.info.coverage;
+    ImGui::TextWrapped(
+        "Member %d: %s; C API error %d; %d pieces; axes %d/%d; grid %d, eval %d, corridor eval %d; "
+        "unresolved %d, degenerate %d, failed projections %d.",
+        trace.member_index, presenter::BoundaryStatusName(trace.info.status), trace.error, trace.info.piece_count,
+        trace.info.free_axes[0], trace.info.free_axes[1], c.grid_n, c.evaluations, c.corridor_evaluations,
+        c.unresolved_cells, c.degenerate_cells, c.failed_projections);
+    ImGui::TextWrapped(
+        "Finite sampled search, not complete; zero pieces means no sampled segments, not absent support.");
   }
   ImGui::TextUnformatted("u-Sphere coverage");
   if (frame.data.sphere) {

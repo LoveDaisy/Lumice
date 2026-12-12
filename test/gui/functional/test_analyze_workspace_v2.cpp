@@ -545,6 +545,205 @@ bool SameRowsAsFrame(std::uint8_t symmetry) {
 
 void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
   {
+    auto* test =
+        IM_REGISTER_TEST(engine, "analyze_workspace_v2", "tir_arcs_and_geometry_walls_share_real_camera_and_cursor");
+    test->GuiFunc = DrawFixture;
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      StartWorkspace(ctx);
+      const WorkspaceCleanup cleanup{ ctx };
+      SeedMappedScene();
+      auto& crystal = gui::g_state.crystals[1];
+      crystal.height = 1;
+      crystal.zenith = { gui::AxisDistType::kGauss, 90, 0.1f };
+      crystal.roll = { gui::AxisDistType::kUniform, 0, 360 };
+      crystal.axis_preset = gui::AxisPreset::kColumn;
+      gui::g_state.sun.altitude = 20;
+      gui::g_state.analysis.list.SetReadSymmetry(0);
+      IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5-1-7", 80, 0, 0, { 3, 5, 1, 7 }) })));
+      g_probe.upload_picture = true;
+      gui::g_state.renderer.lens_type = gui::kLensTypeDualFisheyeEqualArea;
+      ctx->Yield(3);
+      ctx->ItemClick(RowRef("C0:3-5-1-7").c_str());
+      auto& runtime = gui::WorkspaceInspector();
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(runtime.Model().LayerVisible(pres::CurveLayer::kTir));
+      IM_CHECK(!runtime.Display().corridor_walls);
+      ToggleCanvasLayer(ctx, "mc");
+      ToggleCanvasLayer(ctx, "density");
+      ToggleCanvasLayer(ctx, "tir_arcs");
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(CaptureWorkspace(ctx, "tir_column_density_only.png"));
+      ToggleCanvasLayer(ctx, "tir_arcs");
+      IM_CHECK(CaptureWorkspace(ctx, "tir_column_density_and_arcs.png"));
+      ToggleCanvasLayer(ctx, "corridor_walls");
+      IM_CHECK(CaptureWorkspace(ctx, "tir_column_density_arcs_walls.png"));
+      auto sky_position = [&](const double* sky) {
+        const auto canvas = ctx->ItemInfo("//##AnalyzePanorama/mc_picture");
+        const auto& vp = gui::g_panorama_vp;
+        const auto view = gui::PreviewAnnotationView(gui::g_state, vp.vp_w, vp.vp_h);
+        const float direction[]{ -static_cast<float>(sky[0]), -static_cast<float>(sky[1]),
+                                 -static_cast<float>(sky[2]) };
+        float x = 0, y = 0;
+        int valid = 0;
+        LUMICE_ProjectDirection(&view, direction, &x, &y, &valid);
+        return valid ? ImVec2(canvas.RectFull.Min.x + x / vp.dpi_scale_x, canvas.RectFull.Min.y + y / vp.dpi_scale_y) :
+                       ImVec2(-100, -100);
+      };
+      auto pick_face = [&](int face) {
+        const auto curves = runtime.Model().Curves().curves;
+        for (const auto& c : curves) {
+          if (!c.tir || c.tir->arc.face != face) {
+            continue;
+          }
+          for (size_t n = 1; n < c.nodes.size(); n += 3) {
+            const auto p = sky_position(c.nodes[n].sky);
+            const auto canvas = ctx->ItemInfo("//##AnalyzePanorama/mc_picture").RectFull;
+            if (!canvas.Contains(p)) {
+              continue;
+            }
+            ctx->MouseMoveToPos(p);
+            ctx->Yield(2);
+            if (RenderedText(ctx).find("TIR Arc / Step") == std::string::npos) {
+              continue;
+            }
+            ctx->MouseClick(0);
+            if (!WaitFor(ctx, [&] { return !runtime.Busy(); }, 120)) {
+              return false;
+            }
+            const auto selected = runtime.Model().Selection().arc;
+            if (selected && runtime.Model().Curves().curves[selected->curve].tir &&
+                runtime.Model().Curves().curves[selected->curve].tir->arc.face == face) {
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+      IM_CHECK(pick_face(5));
+      const auto saved = *runtime.Model().Selection().arc;
+      ToggleCanvasLayer(ctx, "corridor_walls");
+      IM_CHECK_EQ(runtime.Model().Selection().arc->curve, saved.curve);
+      IM_CHECK_EQ(runtime.Model().Selection().arc->node, saved.node);
+      ToggleCanvasLayer(ctx, "corridor_walls");
+      IM_CHECK(pick_face(1));
+      IM_CHECK_EQ(runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].tir->arc.step, 2);
+      const auto f1_cursor = *runtime.Model().Selection().arc;
+      const auto hidden_position =
+          sky_position(runtime.Model().Curves().curves[f1_cursor.curve].nodes[f1_cursor.node].sky);
+      ToggleCanvasLayer(ctx, "tir_arcs");
+      IM_CHECK(runtime.Model().Selection().arc.has_value());
+      IM_CHECK(!runtime.Model().LayerVisible(pres::CurveLayer::kTir));
+      ctx->MouseMoveToPos(hidden_position);
+      ctx->MouseClick(0);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      const auto hidden_pick = runtime.Model().Selection().arc;
+      IM_CHECK(!hidden_pick || !runtime.Model().Curves().curves[hidden_pick->curve].tir);
+      ToggleCanvasLayer(ctx, "tir_arcs");
+      IM_CHECK(pick_face(1));
+      ctx->SetRef(kList);
+      ctx->ItemClick(kInspect);
+      ctx->Yield(3);
+      ctx->SetRef("//Path Inspector");
+      const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + .3f * plot.GetWidth(), plot.GetCenter().y));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + .6f * plot.GetWidth(), plot.GetCenter().y));
+      ctx->MouseUp(0);
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, runtime.Model().Selection().arc->node);
+      IM_CHECK(RenderedText(ctx).find("Local sheet rho*A*T/|J|") != std::string::npos);
+      IM_CHECK(CaptureWorkspace(ctx, "tir_column_selected_inspector.png"));
+      ctx->ItemClick("**/bottom_view/sphere/###command");
+      ctx->Yield(3);
+      IM_CHECK(CaptureWorkspace(ctx, "tir_column_selected_usphere.png"));
+      gui::g_state.analysis.inspector_open = false;
+      ctx->Yield(3);
+      // A wall-only click uses the same empty-sky route as before; the wall has no hit.
+      auto wall_only = [&] {
+        for (const auto& trace : runtime.Model().Curves().boundaries) {
+          for (const auto& piece : trace.pieces) {
+            if (piece->arc.kind != LUMICE_ANALYZE_CORRIDOR_WALL) {
+              continue;
+            }
+            for (size_t n = 1; n < piece->nodes.size(); n += 7) {
+              const auto p = sky_position(piece->nodes[n].geometry.sky);
+              if (!ctx->ItemInfo("//##AnalyzePanorama/mc_picture").RectFull.Contains(p)) {
+                continue;
+              }
+              ctx->MouseMoveToPos(p);
+              ctx->Yield(2);
+              const auto text = RenderedText(ctx);
+              if (text.find("Corridor Wall / geometry only") == std::string::npos ||
+                  text.find("TIR Arc / Step") != std::string::npos) {
+                continue;
+              }
+              ctx->MouseClick(0);
+              return WaitFor(
+                         ctx, [&] { return !runtime.Busy(); }, 120) &&
+                     runtime.Display().profile == gui::InspectorProfile::kFiber;
+            }
+          }
+        }
+        return false;
+      };
+      IM_CHECK(wall_only());
+      runtime.Apply({ gui::InspectorEdit::Kind::kProfile, 0 });
+      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(runtime.Model().Selection().arc &&
+               runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].tir);
+      const auto old_source = runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].tir->source;
+      auto variant = [&](bool lowitz) {
+        auto& current = gui::g_state.crystals[1];
+        current.height = lowitz ? 1.f : .3f;
+        current.zenith = lowitz ? gui::AxisDist{ gui::AxisDistType::kUniform, 90, 360 } :
+                                  gui::AxisDist{ gui::AxisDistType::kGauss, 90, .1f };
+        current.roll = lowitz ? gui::AxisDist{ gui::AxisDistType::kGauss, 0, .1f } :
+                                gui::AxisDist{ gui::AxisDistType::kUniform, 0, 360 };
+        current.axis_preset = lowitz ? gui::AxisPreset::kLowitz : gui::AxisPreset::kColumn;
+        gui::g_state.sun.altitude = lowitz ? 35 : 20;
+        if (!InstallPayload(ctx, Payload({ Entry("C0:3-5-1-7", 80, 0, 0, { 3, 5, 1, 7 }) }, 0, lowitz ? 15 : 14))) {
+          return false;
+        }
+        ctx->SetRef(kList);
+        ctx->ItemClick(RowRef("C0:3-5-1-7").c_str());
+        if (!WaitFor(ctx, [&] { return !runtime.Busy(); }, 120)) {
+          return false;
+        }
+        if (gui::AnalyzeMainCanvasLayers().show_mc) {
+          ToggleCanvasLayer(ctx, "mc");
+        }
+        if (!gui::AnalyzeMainCanvasLayers().show_path_density) {
+          ToggleCanvasLayer(ctx, "density");
+        }
+        if (!WaitFor(ctx, [&] { return !runtime.Busy(); }, 120)) {
+          return false;
+        }
+        for (const auto& trace : runtime.Model().Curves().boundaries) {
+          ctx->LogInfo("TIR trial %s: status=%d pieces=%d unresolved=%d",
+                       lowitz ? "Lowitz sun35 h1" : "Column sun20 h0.3", trace.info.status, trace.info.piece_count,
+                       trace.info.coverage.unresolved_cells);
+          if (!trace.pieces.empty() && trace.pieces[0]->source == old_source) {
+            return false;
+          }
+        }
+        int face = -1;
+        for (const auto& curve : runtime.Model().Curves().curves) {
+          if (curve.tir) {
+            face = curve.tir->arc.face;
+            break;
+          }
+        }
+        if (face >= 0 && !pick_face(face)) {
+          return false;
+        }
+        return CaptureWorkspace(ctx, lowitz ? "tir_lowitz_sun35.png" : "tir_column_height03.png");
+      };
+      IM_CHECK(variant(false));
+      IM_CHECK(variant(true));
+    };
+  }
+
+  {
     auto* t =
         IM_REGISTER_TEST(engine, "analyze_workspace_v2", "crystal_layers_keep_a_bounded_independent_scroll_region");
     t->TestFunc = [](ImGuiTestContext* ctx) {

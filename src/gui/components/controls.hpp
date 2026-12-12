@@ -282,10 +282,17 @@ struct CanvasTooltip {
 };
 struct CurveInkStyle {
   ImU32 base = 0, selected = 0;  // zero retains the theme ink for existing consumers
+  bool dashed = false;
+};
+// Share across all loci in one canvas: nearest visible stroke wins, then the
+// current piece, then stable submission order. Events keep their tooltip priority.
+struct CurvePickState {
+  std::optional<NodeHit> hit;
+  float distance_squared = -1;
 };
 std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events,
                                     const CurveCursor& cursor, PickRequest pick, CurveInkStyle style = {},
-                                    CanvasTooltip* hover = nullptr);
+                                    CanvasTooltip* hover = nullptr, CurvePickState* candidates = nullptr);
 
 struct CommandLayout {
   bool show_text = true;  // toolbar host supplies its existing strip sizing decision

@@ -150,7 +150,8 @@ inline std::string InspectorStatusText(const InspectorFrame& frame, bool& warnin
   if (frame.model.Selection().arc) {
     if (!CurrentDetails(frame)) {
       notice = "Evaluating selected-node expansion; no previous node's ray is shown.";
-    } else if (frame.data.selected.profile && frame.data.selected.profile->main.area <= 0) {
+    } else if (frame.data.selected.profile && frame.data.selected.profile->main.AreaAvailable() &&
+               frame.data.selected.profile->main.area <= 0) {
       notice = "Closed corridor: orientation only / no ray.";
       warning = true;
     } else if (frame.data.selected.expansion && frame.data.selected.expansion->ray.status != 0) {

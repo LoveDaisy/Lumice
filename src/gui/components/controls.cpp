@@ -666,7 +666,7 @@ void CanvasTooltip::Consider(ImVec2 cursor, ImVec2 a, ImVec2 b, const std::strin
 
 std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<EventMark> events,
                                     const CurveCursor& cursor, PickRequest pick, CurveInkStyle style,
-                                    CanvasTooltip* hover) {
+                                    CanvasTooltip* hover, CurvePickState* candidates) {
   ImDrawList* ink = ImGui::GetWindowDrawList();
   ink->PushClipRect(clip.min, clip.max, true);
   // Include the window/child scissor, not just the host's nominal canvas, in hit geometry.
@@ -674,7 +674,13 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
   const ImU32 base = style.base ? style.base : ImGui::GetColorU32(ImGuiCol_TextDisabled);
   const ImU32 accent = style.selected ? style.selected : ImGui::ColorConvertFloat4ToU32(AccentColor());
   const float radius = UiPx(5.0f);
-  float best = radius * radius;
+  CurvePickState local;
+  if (!candidates) {
+    candidates = &local;
+  }
+  if (candidates->distance_squared < 0) {
+    candidates->distance_squared = radius * radius;
+  }
   std::optional<NodeHit> hit;
   auto hover_at = [&](ImVec2 a, ImVec2 b, const std::string& text, int rank) {
     if (hover && pick.hovered && Contains(clip, pick.position)) {
@@ -689,8 +695,13 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
     const ImVec2 closest = (a.x == b.x && a.y == b.y) ? a : ImLineClosestPoint(a, b, pick.position);
     const float dx = closest.x - pick.position.x, dy = closest.y - pick.position.y;
     const float distance = dx * dx + dy * dy;
-    if (distance <= best) {
-      best = distance;
+    const bool current_piece = cursor.selected && source->curve == cursor.selected->curve;
+    const bool previous_current =
+        candidates->hit && cursor.selected && candidates->hit->curve == cursor.selected->curve;
+    if (distance < candidates->distance_squared ||
+        (distance == candidates->distance_squared && (!candidates->hit || (current_piece && !previous_current)))) {
+      candidates->distance_squared = distance;
+      candidates->hit = source;
       hit = source;
     }
   };
@@ -705,9 +716,21 @@ std::optional<NodeHit> DrawCurveInk(CanvasRect clip, Rows<ScreenRun> runs, Rows<
       } else if (!run.point_image && i > 0) {
         ImVec2 a = run.nodes.data[i - 1].position, b = node.position;
         if (ClipLine(clip, a, b)) {
-          ink->AddLine(a, b, selected ? accent : base, UiPx(selected ? 2.5f : 1.5f));
-          consider(a, b, node.source);
-          hover_at(a, b, run.tooltip, 0);
+          const auto stroke = [&](ImVec2 start, ImVec2 end) {
+            ink->AddLine(start, end, selected ? accent : base, UiPx(selected ? 2.5f : 1.5f));
+            consider(start, end, node.source);
+            hover_at(start, end, run.tooltip, 0);
+          };
+          if (style.dashed) {
+            const float length = std::hypot(b.x - a.x, b.y - a.y);
+            for (float s = 0; s < length; s += UiPx(10)) {
+              const float t0 = s / length, t1 = std::min(s + UiPx(6), length) / length;
+              stroke(ImVec2(a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0),
+                     ImVec2(a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1));
+            }
+          } else {
+            stroke(a, b);
+          }
         }
       }
       if (selected && Finite(node.position)) {
