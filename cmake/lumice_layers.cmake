@@ -125,6 +125,8 @@ set(LUMICE_LAYER_analytic_FILES
   analytic/caustic_events.cpp
   analytic/caustic_internal.hpp
   analytic/collapsed_rank1_continuation.cpp
+  analytic/corridor_boundary.cpp
+  analytic/corridor_boundary.hpp
   analytic/curve_profile.cpp
   analytic/curve_profile.hpp
   analytic/curve_refinement.cpp
