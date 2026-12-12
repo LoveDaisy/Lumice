@@ -1348,9 +1348,11 @@ void QueryInspectorBoundaries(const InspectorInput& input, const LUMICE_AnalyzeM
     return;
   }
   for (int m = 0; m < static_cast<int>(curves.members.size()); ++m) {
-    if (curves.members[m].fiber_info || (ticket && QueryTicket::ShouldStop(ticket))) {
-      break;
+    if (curves.members[m].fiber_info) {
+      continue;
     }
+    // Forward even a pre-stopped ticket: the controlled API owns cancelled
+    // coverage, rather than treating an unsearched member as an empty sample.
     BoundaryTrace trace;
     trace.member_index = m;
     trace.info.status = LUMICE_ANALYZE_BOUNDARY_INVALID;

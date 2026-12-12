@@ -20,7 +20,10 @@ owned by this module.
 - Path replacement is non-blocking: it cancels the ticket and queues the latest
   revision without joining on the GUI thread. The next
   worker starts only after the previous future drains. The owner adopts only a
-  matching revision whose ticket was not stopped. Cancellation is not a retry.
+  matching revision whose ticket was not stopped. Explicit Stop can retain a
+  produced same-epoch boundary result or an unchanged selected TIR piece's Profile
+  prefix; it stays labeled stopped, does not enter the ready cache, and cannot
+  reinstate an older cursor or expansion. Cancellation is not a retry.
 - `Reset` and destruction cancel and join before releasing borrowed inputs and
   stop storage. During an ordinary query the GUI keeps pumping frames.
 - An eight-entry session LRU retains literal input, frozen analysis generation,

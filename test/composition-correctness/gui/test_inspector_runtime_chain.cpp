@@ -172,6 +172,38 @@ TEST(InspectorRuntimeChain, TirPiecesKeepLiteralNativeProfilesRefusalsAndDisplay
   EXPECT_EQ(runtime.Model().Curves().boundaries[0].info.free_axes[1], 1);
 }
 
+TEST(InspectorRuntimeChain, StoppingBoundaryWorkRetainsItsOwnCoverageWithoutReplacingTheLiveCursor) {
+  auto input = fixture::InspectorPrism();
+  input.faces = { 3, 5, 1, 7 };
+  input.law.roll = { 1, 0, 360 };
+  input.ensemble.roll = { 1, 0, 360 };
+  gui::AnalyzeRuntime runtime;
+  runtime.SetInspectorOpen(false);
+  runtime.Open(input);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+  while (runtime.Model().Curves().curves.empty() && runtime.Busy() && std::chrono::steady_clock::now() < deadline) {
+    runtime.Poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(runtime.Model().Selection().arc);
+  const auto selected = *runtime.Model().Selection().arc;
+  // Poll has adopted the ordinary trace and started the independent boundary job,
+  // but has not adopted that job. Cancel must retain its cancelled/completed coverage.
+  runtime.Cancel();
+  ASSERT_TRUE(fixture::DrainInspector(runtime));
+  EXPECT_TRUE(runtime.Cancelled());
+  EXPECT_EQ(runtime.Status().find("Stopped"), 0u);
+  EXPECT_EQ(runtime.Model().Selection().arc->curve, selected.curve);
+  EXPECT_EQ(runtime.Model().Selection().arc->node, selected.node);
+  EXPECT_TRUE(runtime.Model().Curves().boundaries_attempted);
+  ASSERT_FALSE(runtime.Model().Curves().boundaries.empty());
+  const auto& trace = runtime.Model().Curves().boundaries.front();
+  EXPECT_EQ(trace.error, LUMICE_OK);
+  EXPECT_TRUE(trace.info.status == LUMICE_ANALYZE_BOUNDARY_CANCELLED ||
+              trace.info.status == LUMICE_ANALYZE_BOUNDARY_SAMPLED);
+  EXPECT_EQ(trace.info.coverage.globally_complete, 0);
+}
+
 TEST(InspectorRuntimeChain, RandomRadialCatalogCursorAndFiberReturnKeepLiteralScale) {
   auto input = fixture::InspectorPrism(true);
   gui::AnalyzeRuntime runtime;

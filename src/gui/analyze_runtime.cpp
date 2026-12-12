@@ -470,7 +470,16 @@ void AnalyzeRuntime::Poll() {
   const bool current = worker_epoch_ == epoch_ && !presenter::QueryTicket::ShouldStop(ticket_.get());
   try {
     const auto result = worker_.get();
-    if (current && (orthogonal || result->revision == revision_)) {
+    const auto live = model_.Selection().arc;
+    const auto returned = result->model.Selection().arc;
+    // Stop may retain produced data, but replacement may not. Boundary data is
+    // cursor-independent; a TIR prefix additionally needs the unchanged intent.
+    const bool stopped_boundary = cancelled_ && worker_epoch_ == epoch_ && result->work == Work::kBoundaries;
+    const bool stopped_tir = cancelled_ && worker_epoch_ == epoch_ && result->revision + 1 == revision_ &&
+                             (result->work == Work::kSelection || result->work == Work::kDensityProfile) && live &&
+                             returned && live->curve == returned->curve && live->node == returned->node &&
+                             model_.Curves().curves[live->curve].tir;
+    if ((current && (orthogonal || result->revision == revision_)) || stopped_boundary || stopped_tir) {
       if (orthogonal) {
         // The worker's cursor may be obsolete; merge only its independent payload.
         snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
@@ -523,9 +532,13 @@ void AnalyzeRuntime::Poll() {
           snapshot_->raster.requested = BandSumEnabled();
         }
       }
-      status_ = result->error == LUMICE_OK ? "Ready (finite searches; inspect coverage)" :
+      status_ = stopped_boundary || stopped_tir ?
+                    "Stopped. Available boundary / current TIR Profile data retained; retry is explicit." :
+                result->error == LUMICE_OK ? "Ready (finite searches; inspect coverage)" :
                                              "Query failed: C API error " + std::to_string(result->error);
-      SaveCache();
+      if (!cancelled_) {
+        SaveCache();
+      }
     }
   } catch (const std::exception& error) {
     if (current) {
@@ -965,6 +978,15 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     if (!stopped()) {
       next->selected =
           presenter::QueryNodeDetails(input, model.Curves(), selection.curve, selection.node, detail_manifold, summary);
+      next->detail_selection = selection;
+    } else if (model.Curves().curves[selection.curve].tir) {
+      // A stopped current-piece query can still publish its valid completed
+      // prefix, but never a previous node's expansion or contact hit targets.
+      next->selected = {};
+      next->selected.decomposition = next->profiles.at(selection.curve).decomposition;
+      if (summary) {
+        next->selected.profile = *summary;
+      }
       next->detail_selection = selection;
     }
   }
