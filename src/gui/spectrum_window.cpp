@@ -18,8 +18,8 @@ std::vector<WlWeight> UniformProbes() {
 }
 }  // namespace
 
-bool DrawSpectrumEditor(GuiState& state) {
-  auto& probes = state.sun.custom_spectrum;
+bool DrawSpectrumEditor(LightSpectrum& spectrum) {
+  auto& probes = spectrum.custom_spectrum;
   bool changed = false;
   int remove = -1;
   const components::FieldLayout leading{ components::LabelPlacement::kLeading };
@@ -85,7 +85,7 @@ bool DrawSpectrumEditor(GuiState& state) {
     changed = true;
   }
   if (changed) {
-    state.sun.spectrum_index = kCustomSpectrumIndex;
+    spectrum.spectrum_index = kCustomSpectrumIndex;
   }
   ImGui::TextDisabled("%d / %d probes", static_cast<int>(probes.size()), kSpectrumHardMax);
   if (probes.size() > kSpectrumSoftWarnCount) {
@@ -95,10 +95,10 @@ bool DrawSpectrumEditor(GuiState& state) {
 }
 
 void OpenSpectrumWindow(GuiState& state) {
-  if (state.sun.custom_spectrum.empty()) {
-    state.sun.custom_spectrum = UniformProbes();
+  if (ActiveSpectrum(state).custom_spectrum.empty()) {
+    ActiveSpectrum(state).custom_spectrum = UniformProbes();
   }
-  state.sun.spectrum_index = kCustomSpectrumIndex;
+  ActiveSpectrum(state).spectrum_index = kCustomSpectrumIndex;
   state.spectrum_window_open = true;
 }
 void RenderSpectrumWindow(GuiState& state) {

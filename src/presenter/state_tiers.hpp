@@ -90,6 +90,8 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     { "crystals",                   FieldTier::kStructSoft, false },
     { "layers",                     FieldTier::kStructSoft, false },
     { "sun",                        FieldTier::kStructSoft, false },
+    { "lamp",                       FieldTier::kStructSoft, false },
+    { "use_lamp",                   FieldTier::kStructSoft, false },
     { "sim",                        FieldTier::kStructSoft, false },
     // The tier of a RenderConfig SUB-field is not expressible here — this table's grain is the
     // top-level GuiState field, so `renderer` is one row covering the whole struct. Two sub-fields

@@ -196,7 +196,15 @@ The right panel groups every parameter that influences how the simulated rays ar
 
 ### Scene
 
-- **Sun**: `Altitude` (-90° to 90°), apparent `Diameter` (0.1° to 5°), and `Spectrum` (one of `D50` / `D55` / `D65` / `D75` / `A` / `E`).
+- **Light Source — Sun / Lamp**: switch in the existing Scene group. Sun keeps `Altitude` (-90° to 90°), apparent `Diameter` (0° to 5°, 0 = point), and `Spectrum`. Lamp starts at altitude 12°, eye distance 20 m, sphere radius 0.15 m, omnidirectional, with a lower crystal bound of -1.6 m relative to the eye. Each source keeps its own geometry and spectrum when switching; presets and Custom probes are available for either.
+
+  **Try a street-lamp halo:** Open [`examples/street_lamp_halo.json`](../../examples/street_lamp_halo.json), then Run. It contains near-horizontal plates and a short 0.5-million-ray unfiltered preview. You can add a 3–5 raypath filter to isolate refracted light, at the cost of fewer accepted rays. Alternatively choose Lamp in a new scene and edit the crystal as usual. Change altitude or distance, then Run again after a finite run (edits during an active run follow the ordinary live-edit cadence). Save as `.lmc` to retain both source buffers; Open restores them. Export Config JSON writes only the active physical source.
+
+  Lamp's folded **Beam / crystal layer / atmosphere** section offers a conical beam, independent lower/upper crystal heights, observer-centered range (0 = unlimited), and extinction in **/km** (JSON uses /m). All lengths are **meters**; heights are **relative to the observer**, not ground. The default lower bound represents ground for an eye 1.6 m above it, but ground itself does not occlude rays. Radius 0 remains a point lamp; eye distance must be strictly greater than radius. Inverse height bounds are errors, not automatically repaired. Tilt 0 points down and 180 up; local beam azimuth 0 points toward the observer and +90 toward world +y when the lamp is at azimuth 0. Beam clipping does not redistribute a fixed total flux.
+
+  The GUI fixes the lamp at azimuth 0. Importing a nonzero lamp azimuth rotates the camera and crystal world-azimuth centers by its negative, preserving their relative directions and the beam's local azimuth; a full-circle uniform azimuth law is unchanged. Panorama seams can move. Source-relative Look At targets, angular-distance rings and markers follow the **active** source (the existing Sun-named reference labels refer to the lamp while Lamp is active). The 22° ring is a measuring reference, not a promised lamp-halo position.
+
+  **Current simulation limits:** Lamp uses the first scattering layer only and ignores its continuation probability; other layers remain stored and validated. Direction filters are unsupported; importing one refuses the Lamp scene rather than silently deleting the filter. Orientation restrictions remain the engine's: azimuth must be continuous, and near overhead/underfoot zenith and roll must also be continuous. A narrow downward beam can physically remove the plate refraction path: start with Omni if the image is black. An equal-height point lamp has known sampling degeneracy; a dark image there is not proof of physically zero light. Unfiltered direct-through light can dominate or leak into the image; use an explicit raypath filter to isolate the halo. Analyze and the Path Inspector are unavailable for Lamp; switch back to Sun. The numerical editor does not include a 3D manipulation window.
 - **Simulation**: `Infinite rays` checkbox (let the simulator keep accumulating until you stop it), `Rays(M)` count in millions when bounded (0.1 to 100 000 M, i.e. 1e5 to 1e11 rays, on a logarithmic slider so both ends of the range are reachable by hand; the box beside it takes a typed value), and `Max hits` per ray (1 – 20). The Settings modal's `sim.ray_allocation` — default `adaptive`, switchable to `proportional` — deals each crystal's rays by its measured per-ray energy variance instead of its population share (`scene.ray_allocation` in `configuration.md`): the expected image is unchanged, but noise is made more even across crystals, so a faint halo's edge no longer looks rougher than the rest. The same setting governs the raypath analysis window's own runs (`06-raypath-analysis.md`): a rare raypath on a low-proportion crystal gets a far less noisy row. The choice is saved in the `.lmc` and written to an exported config; a document saved before the setting existed opens on `adaptive`.
 
 ### View
@@ -415,6 +423,12 @@ written, a notice names its location.
 
 Lumice uses a binary project file format (`.lmc`) that stores:
 
+The current writer uses **v8**, retaining both Sun and Lamp edit buffers, including inactive
+beam/bound values and custom spectra. It still reads v1–v7 Sun projects. Older applications
+reject v8 at the file-version gate instead of silently opening a Lamp project as Sun.
+The v6 float16 texture representation is unchanged.
+
+
 - **Configuration**: all crystal, scene, render, and filter settings as semantic JSON
 - **Preview texture**: optionally, the most recent render result. From format v5 this is the
   render's **unexposed linear XYZ energy** (the same data the live preview uploads), behind a
@@ -425,7 +439,7 @@ Lumice uses a binary project file format (`.lmc`) that stores:
   global scale** (zlib-deflated), and the live preview's own GPU texture is the same float16 —
   quantized by the same function before upload — so the file still holds exactly the pixels the
   screen was sampling, at half the bytes. v5 files (float32) open unchanged and are written back
-  as v6 on the next save. Files written by v4 and earlier embed an 8-bit PNG instead (exposure
+  as the current format on the next save. Files written by v4 and earlier embed an 8-bit PNG instead (exposure
   baked in) and still open, but keep their baked exposure until the next run.
 
 

@@ -1138,7 +1138,29 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
   } else {
     sun["spectrum"] = "D65";
   }
+  if (!state.sun.custom_spectrum.empty()) {
+    sun["custom_spectrum"] = WlWeightArrayToJson(state.sun.custom_spectrum);
+  }
   root["sun"] = sun;
+  root["use_lamp"] = state.use_lamp;
+  const auto& l = state.lamp;
+  root["lamp"] = { { "altitude", l.altitude },
+                   { "distance", l.distance },
+                   { "radius", l.radius },
+                   { "beam_enabled", l.beam_enabled },
+                   { "beam_half_angle", l.beam_half_angle },
+                   { "beam_tilt", l.beam_tilt },
+                   { "beam_azimuth", l.beam_azimuth },
+                   { "has_z_min", l.has_z_min },
+                   { "z_min", l.z_min },
+                   { "has_z_max", l.has_z_max },
+                   { "z_max", l.z_max },
+                   { "range", l.range },
+                   { "extinction_per_km", l.extinction_per_km },
+                   { "spectrum", l.spectrum_index == kCustomSpectrumIndex ?
+                                     "custom" :
+                                     kSpectrumNames[std::clamp(l.spectrum_index, 0, kSpectrumCount - 1)] },
+                   { "custom_spectrum", WlWeightArrayToJson(l.custom_spectrum) } };
 
   // Sim
   json sim;
@@ -1379,8 +1401,32 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
       state.sun.spectrum_index = state.sun.custom_spectrum.empty() ? 2 : kCustomSpectrumIndex;
     } else {
       state.sun.spectrum_index = SpectrumFromString(spec_str);
-      state.sun.custom_spectrum.clear();
+      state.sun.custom_spectrum =
+          js.contains("custom_spectrum") ? ParseWlWeightArray(js["custom_spectrum"]) : std::vector<WlWeight>{};
     }
+  }
+  state.use_lamp = root.value("use_lamp", false);
+  if (root.contains("lamp")) {
+    const auto& j = root["lamp"];
+    auto& l = state.lamp;
+    const LampConfig d;
+    l.altitude = j.value("altitude", d.altitude);
+    l.distance = j.value("distance", d.distance);
+    l.radius = j.value("radius", d.radius);
+    l.beam_enabled = j.value("beam_enabled", d.beam_enabled);
+    l.beam_half_angle = j.value("beam_half_angle", d.beam_half_angle);
+    l.beam_tilt = j.value("beam_tilt", d.beam_tilt);
+    l.beam_azimuth = j.value("beam_azimuth", d.beam_azimuth);
+    l.has_z_min = j.value("has_z_min", d.has_z_min);
+    l.z_min = j.value("z_min", d.z_min);
+    l.has_z_max = j.value("has_z_max", d.has_z_max);
+    l.z_max = j.value("z_max", d.z_max);
+    l.range = j.value("range", d.range);
+    l.extinction_per_km = j.value("extinction_per_km", d.extinction_per_km);
+    const auto spec = j.value("spectrum", std::string("D65"));
+    l.custom_spectrum =
+        j.contains("custom_spectrum") ? ParseWlWeightArray(j["custom_spectrum"]) : std::vector<WlWeight>{};
+    l.spectrum_index = spec == "custom" && !l.custom_spectrum.empty() ? kCustomSpectrumIndex : SpectrumFromString(spec);
   }
 
   // Sim
@@ -1609,7 +1655,7 @@ static constexpr uint32_t kLmcMagic = 0x00434D4C;  // "LMC\0" as little-endian u
 // still read (float32, then quantized on upload like any live frame, so it shows what a v6 re-save
 // of it shows); the bump is what stops a v=5 binary from inflating half the bytes it expects and
 // reading them as floats.
-static constexpr uint32_t kLmcVersion = 6;
+static constexpr uint32_t kLmcVersion = 8;
 static constexpr uint32_t kLmcHeaderSize = 44;
 static constexpr uint32_t kLmcFlagHasTexture = 0x1;
 // Set iff the texture section holds radiance-only pixels (v >= 4). Read rather than inferred from
@@ -2015,7 +2061,7 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
     return false;
   }
 
-  constexpr uint32_t kMaxReadableLmcVersion = 7;  // v7 differs only in filter row presentation metadata.
+  constexpr uint32_t kMaxReadableLmcVersion = 8;  // v8 adds retained Lamp editing state.
   if (version > kMaxReadableLmcVersion) {
     GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kMaxReadableLmcVersion);
     return false;

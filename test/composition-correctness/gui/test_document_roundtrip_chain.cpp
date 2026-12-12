@@ -26,6 +26,7 @@
 #include "gui/axis_presets.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/gui_state_reconcile.hpp"
 #include "gui/panels.hpp"  // MoveEntryWithinLayer
 #include "gui/preview_renderer.hpp"
 #include "gui/raypath_segments.hpp"
@@ -1729,6 +1730,75 @@ TEST(DocumentRoundtripChain, AnUnknownAxisLabelIsAnnouncedAndDerivedFromTheParam
   EXPECT_NE(notice.find("axis.label"), std::string::npos)
       << "the popup did not carry THIS notice's sentence, so something else raised it: " << notice;
   ClearLoadNotice();
+}
+
+namespace {
+const char* kLampImport = R"({
+  "crystal":[{"id":1,"type":"prism","shape":{"height":0.1},"axis":{
+    "zenith":{"type":"gauss","mean":0,"std":1},
+    "azimuth":{"type":"gauss","mean":57,"std":20},
+    "roll":{"type":"uniform","mean":0,"std":360}}}],
+  "filter":[],
+  "scene":{"light_source":{"type":"lamp","altitude":15,"azimuth":30,"distance":20,
+    "radius":0,"range":120,"z_min":-1.6,"z_max":28.4,"extinction":0.002,
+    "beam":{"half_angle":27,"tilt":75,"azimuth":15},"spectrum":[{"wavelength":555,"weight":1}]},
+    "ray_num":10000,"scattering":[{"prob":0,"entries":[{"crystal":1,"proportion":100}]}]},
+  "render":[{"id":1,"lens":{"type":"linear","fov":90},"view":{"azimuth":50,"elevation":15},
+    "resolution":[512,512]}]})";
+}
+TEST(DocumentRoundtripChain, LampImportRotatesWorldFrameNotLocalBeamAndExportsPhysicalUnits) {
+  GuiState state;
+  ASSERT_TRUE(DeserializeFromJson(kLampImport, state));
+  ASSERT_TRUE(state.use_lamp);
+  EXPECT_FLOAT_EQ(state.lamp.radius, 0);
+  EXPECT_FLOAT_EQ(state.renderer.azimuth, 20);
+  EXPECT_FLOAT_EQ(state.crystals[0].azimuth.mean, 27);
+  EXPECT_FLOAT_EQ(state.lamp.beam_azimuth, 15);
+  EXPECT_FLOAT_EQ(state.lamp.extinction_per_km, 2);
+  EXPECT_EQ(state.lamp.spectrum_index, kCustomSpectrumIndex);
+  std::string exported, warning;
+  ASSERT_TRUE(BuildExportJsonOrWarn(state, &exported, &warning));
+  const auto json = nlohmann::json::parse(exported);
+  const auto& light = json["scene"]["light_source"];
+  EXPECT_EQ(light["type"], "lamp");
+  EXPECT_EQ(light["azimuth"], 0);
+  EXPECT_EQ(light["radius"], 0);
+  EXPECT_EQ(light["distance"], 20);
+  EXPECT_NEAR(light["extinction"].get<float>(), 0.002, 1e-8);
+  EXPECT_EQ(light["beam"]["azimuth"], 15);
+  EXPECT_FALSE(light.contains("diameter"));
+  GuiState again;
+  ASSERT_TRUE(DeserializeFromJson(exported, again));
+  EXPECT_EQ(state.lamp, again.lamp);
+  EXPECT_FLOAT_EQ(again.renderer.azimuth, 20);
+  EXPECT_FLOAT_EQ(again.crystals[0].azimuth.mean, 27);
+  const auto snapshot = GuiState::ConfigSnapshot::From(state);
+  state.sun.altitude = 72;
+  EXPECT_FALSE(ReconcileGuiEffects(state).need_resim);  // No baseline installed yet.
+  state.last_committed_state = snapshot;
+  EXPECT_FALSE(ReconcileGuiEffects(state).need_resim);
+  state.lamp.distance = 21;
+  EXPECT_TRUE(ReconcileGuiEffects(state).need_resim);
+  snapshot.ApplyTo(state);
+  EXPECT_FLOAT_EQ(state.lamp.distance, 20);
+  state.use_lamp = false;
+  EXPECT_TRUE(ReconcileGuiEffects(state).need_resim);
+}
+TEST(DocumentRoundtripChain, LampUnsupportedInputsPreserveTheCurrentScene) {
+  auto input = nlohmann::json::parse(kLampImport);
+  input["filter"] = nlohmann::json::array({ { { "id", 39 }, { "type", "direction" } } });
+  GuiState previous = MinimalDocument();
+  previous.sun.altitude = 67;
+  const auto before = SerializeGuiStateJson(previous);
+  ClearLoadNotice();
+  EXPECT_FALSE(DeserializeFromJson(input.dump(), previous));
+  EXPECT_EQ(SerializeGuiStateJson(previous), before);
+  EXPECT_NE(PeekLoadNotice().find("39"), std::string::npos);
+  ClearLoadNotice();
+  input["filter"] = nlohmann::json::array();
+  input["scene"]["light_source"]["spectrum"] = nlohmann::json::array();
+  EXPECT_FALSE(DeserializeFromJson(input.dump(), previous));
+  EXPECT_EQ(SerializeGuiStateJson(previous), before);
 }
 
 }  // namespace lumice::gui

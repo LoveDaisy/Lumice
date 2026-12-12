@@ -164,7 +164,7 @@ AnnotationViewInput AnnotationViewInputFor(const GuiState& state, const RenderCo
   // The effective clip, not the stored choice — same rule as the preview's ViewProjection
   // (BuildPreviewViewProjFromRenderer), so the anchors never clip under a lens the picture does not.
   in.front = EffectiveFrontForLens(rc.lens_type, rc.front);
-  in.sun_altitude_deg = state.sun.altitude;
+  in.sun_altitude_deg = ActiveLightAltitude(state);
   // Each family's angle list is filled only when that family's line OR label switch is on. The
   // switches gate here rather than only at the drawing site because an unwanted list is not free:
   // every angle in it is a level the shader tests per fragment and a curve the label walk walks.
@@ -811,6 +811,7 @@ void RenderTopBar(float window_width) {
     }
     ImGui::SameLine(0.0f, 0.0f);
     {
+      const components::DisabledControls lamp_unavailable(g_state.use_lamp);
       const components::CurrentSegmentStyle selected_workspace(analyze);
       if (components::DrawAction("Analyze", ImVec2(cell_width, 0)) && !analyze) {
         g_state.workspace.mode = GuiState::WorkspaceMode::kAnalyze;
@@ -819,10 +820,11 @@ void RenderTopBar(float window_width) {
         g_state.armed_mode.Reset();
       }
     }
-    if (components::InspectItem().hovered) {
-      SetWrappedTooltip(analyze ?
-                            "The Analyze workspace is current." :
-                            "Which raypaths make the light in a region of the sky. Switches to the Analyze workspace.");
+    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
+      SetWrappedTooltip(
+          g_state.use_lamp ? "Analyze is unavailable for Lamp scenes. Switch to Sun to use Analyze." :
+          analyze          ? "The Analyze workspace is current." :
+                             "Which raypaths make the light in a region of the sky. Switches to the Analyze workspace.");
     }
   }
 
@@ -2718,7 +2720,7 @@ void ApplyAngularDistPickGesture(GuiState& state, PreviewParams& pp, const ImVec
   std::optional<float> angle;
   if (px.has_value()) {
     angle = AngularDistAtCanvasPixel(family, PreviewAnnotationView(state, vp_w_px, vp_h_px), pp.view_proj,
-                                     state.sun.altitude, px->px, px->py);
+                                     ActiveLightAltitude(state), px->px, px->py);
   }
   if (angle.has_value()) {
     InjectAngularDistPickPreview(family, *angle, pp.overlay);

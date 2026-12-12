@@ -424,7 +424,7 @@ GUI 的网格由 overlay 状态 + FOV 派生，核心文档的逐行角度表在
   `resolution` / `view` / `visible` 四行分叉的共同理由），而 CLI 可以直接指定任意投影。方位角与
   它是同一形状的决定，不是缺口。
 
-  **导入侧的另一半**：`DeserializeFromJson` 读到非零 `scene.light_source.azimuth` 时**告警**
+  **Sun 导入侧的另一半**：`DeserializeFromJson` 读到非零 `scene.light_source.azimuth` 时**告警**
   （`WarnUnsupportedByDesign`），而不是静默把天空转回去。同一个 helper 也守着另外两个同型字段——
   `render[].lens_shift`（即上面那条例外的导入侧）与 `scene.geom_clock`。判据是三条同时成立：
   **GUI 数据结构里没有字段能装它** + **导入路径今天完全静默（连日志都没有）** + **非默认值能改变
@@ -433,6 +433,16 @@ GUI 的网格由 overlay 状态 + FOV 派生，核心文档的逐行角度表在
   第一条，都不在此列。
 
 ### 9.4 改动纪律
+
+Lamp 的数值入口沿用同一个 `SceneDocument` 和 `FieldSchema`。`use_lamp` 选择当前物理源，
+`sun` / `lamp` 分开保存几何和光谱；快照捕获/恢复两份，模拟 diff 只比较活跃源及启用的 beam/高度界。
+编辑非活跃备选值不触发重算。`.lmc` v8 保存两源和未启用选项，旧 Sun 文档缺键仍默认 Sun；
+v8 文件由旧二进制的版本闸拒读，不能静默解释成太阳。JSON 导出只写活跃物理源，米/度；
+消光从 GUI 的 /km 除以 1000 写成 /m。Lamp JSON 导入非零方位时，相机与晶体世界方位中心一同减去
+源方位（全圆均匀律不变），局部 beam 方位保持。主预览、Look At 和参考线读取当前源高度；
+Lamp 下 Render 强制为当前工作区，Analyze 与 Inspector 不可用，切回 Sun 恢复原有能力。
+方向过滤器冲突拒绝导入整个 Lamp 场景，保持当前文档及源文件不变，不用删用户过滤配置来换取可运行。
+
 
 - 动分叉面（增/删/改一个键）时，**先在本节说明理由再改清单**。⛔ 不得因为那道闸红了就把键加进清单绕开。
 - **辅助线相关的键全部已经分叉**：五个线族的角度表与开关（`grid.horizon` / `grid.angular_dist` /

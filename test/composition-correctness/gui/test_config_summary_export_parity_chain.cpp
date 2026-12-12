@@ -851,7 +851,7 @@ void ExpectPageMatchesExport(const GuiState& state, const char* scenario) {
       continue;
     }
     const std::string root = row.key_path.substr(0, row.key_path.find('.'));
-    const std::string leaf = row.key_path.substr(root.size() + 1);
+    const std::string leaf = row.key_path.size() > root.size() ? row.key_path.substr(root.size() + 1) : root;
     const char* declared = LabelFor(row.key_path);
     // An undeclared label is the key's own words ("ray_allocation" -> "Ray allocation"); compared
     // case-insensitively with underscores as spaces so the page's capitalisation is not restated.
@@ -884,7 +884,12 @@ void ExpectPageMatchesExport(const GuiState& state, const char* scenario) {
       }
       continue;
     }
-    const char* title = root == "sun" ? "Sun" : root == "sim" ? "Simulation" : root == "renderer" ? "Render" : "";
+    const char* title = root == "sun"      ? "Sun" :
+                        root == "lamp"     ? "Lamp (meters; observer-relative heights)" :
+                        root == "use_lamp" ? "Use lamp" :
+                        root == "sim"      ? "Simulation" :
+                        root == "renderer" ? "Render" :
+                                             "";
     if (*title == '\0') {
       ADD_FAILURE() << row.key_path << ": a registered leaf under a root this chain has no group title for";
       continue;
