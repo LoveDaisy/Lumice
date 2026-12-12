@@ -88,6 +88,10 @@ multi-scattering layers, and project save/load (`.lmc`). Detailed walkthroughs o
 panel — including all lens projections, crystal preview modes, and editing dialogs —
 live in [`doc/gui/gui-guide.md`](doc/gui/gui-guide.md).
 
+For a finite-distance street lamp, choose **Lamp** under **Light Source**, or Open
+[`examples/street_lamp_halo.json`](examples/street_lamp_halo.json) and Run.
+The [GUI guide](doc/gui/gui-guide.md#scene) explains meters, beam/layer controls and current limits.
+
 ## Documentation
 
 | Document | Audience | What it covers |

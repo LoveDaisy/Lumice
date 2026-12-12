@@ -59,15 +59,23 @@ bool DrawBoundField(const std::string& key, const FieldSchemaEntry& schema, GuiS
       }
       return changed;
     case FieldControl::kSpectrum:
-      if (auto edit = choice(state.sun.spectrum_index, kSpectrumNames, kSpectrumCount)) {
-        state.sun.spectrum_index = *edit;
+      if (auto edit = choice(*schema.int_slot(state), kSpectrumNames, kSpectrumCount)) {
+        *schema.int_slot(state) = *edit;
         changed = true;
       }
       [[fallthrough]];
-    case FieldControl::kCustomSpectrum:
+    case FieldControl::kCustomSpectrum: {
+      const auto constraint = ConstraintFor(key, state);
       components::DrawPopupMenu(
-          id, "Edit spectrum...", [&] { changed = DrawSpectrumEditor(state) || changed; }, true, nullptr, nullptr, 420);
+          id, "Edit spectrum...",
+          [&] {
+            changed = DrawSpectrumEditor(key.rfind("lamp.", 0) == 0 ? static_cast<LightSpectrum&>(state.lamp) :
+                                                                      static_cast<LightSpectrum&>(state.sun)) ||
+                      changed;
+          },
+          constraint.enabled, constraint.disabled_reason, nullptr, 420);
       return changed;
+    }
     case FieldControl::kSunAngles:
     case FieldControl::kViewAngles: {
       const auto family =

@@ -315,7 +315,7 @@ void ExpectLoadFailsAndDocumentUnchanged(const std::filesystem::path& path, cons
 // All three keep the JSON section intact and valid, so the loader gets all the way past
 // DeserializeGuiStateJson before it fails. That is the window this task exists to close.
 
-TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsV6StringsWithoutMetadata) {
+TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMetadata) {
   TempFile legacy{ TempPath("lumice_v7_grouped_rows.lmc") };
   TempFile saved{ TempPath("lumice_v6_flat_rows.lmc") };
   ASSERT_TRUE(WriteValidLmc(legacy.path, false));
@@ -351,7 +351,7 @@ TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsV6StringsWithoutMetadata
   }
   ASSERT_TRUE(SaveLmcFile(saved.path.string(), loaded, preview, false));
   const auto clean = ReadAllBytes(saved.path);
-  EXPECT_EQ(ReadU32Field(clean, kVersionField), 6u);
+  EXPECT_EQ(ReadU32Field(clean, kVersionField), 8u);
   const size_t clean_offset = static_cast<size_t>(ReadU64Field(clean, kJsonOffsetField));
   const size_t clean_length = static_cast<size_t>(ReadU64Field(clean, kJsonSizeField));
   const auto clean_json =
@@ -360,7 +360,7 @@ TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsV6StringsWithoutMetadata
   EXPECT_EQ(clean_json["layers"][0]["entries"][0]["filter"]["summands"], nlohmann::json(expected));
   EXPECT_EQ(clean_json.dump().find("\"group\""), std::string::npos);
   // The read extension is bounded: a future, unknown container still fails atomically.
-  WriteU32Field(bytes, kVersionField, 8);
+  WriteU32Field(bytes, kVersionField, 9);
   ASSERT_TRUE(WriteAllBytes(legacy.path, bytes));
   const std::string before = SerializeGuiStateJson(loaded);
   EXPECT_FALSE(LoadLmcFile(legacy.path.string(), loaded, texture));
@@ -577,7 +577,7 @@ TEST(LmcLoadAtomicityChain, XyzHalfTextureRoundTripsToTheWritersOwnQuantizationW
   // instead of them: the decoder flag and the radiance-only flag are read by different code.
   const std::vector<unsigned char> bytes = ReadAllBytes(f.path);
   ASSERT_GE(bytes.size(), 44u);
-  EXPECT_EQ(ReadU32Field(bytes, kVersionField), 6u);
+  EXPECT_EQ(ReadU32Field(bytes, kVersionField), 8u);
   const uint32_t flags = ReadU32Field(bytes, kFlagsField);
   EXPECT_EQ(flags & 0xBu, 0xBu) << "has_texture | radiance_only | xyz_half, all three";
   EXPECT_EQ(flags & 0x4u, 0u) << "xyz_float and xyz_half select different decoders and are exclusive";

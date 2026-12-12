@@ -10,7 +10,7 @@
 namespace lumice::gui {
 
 #if defined(__APPLE__) && defined(__aarch64__)
-static_assert(sizeof(RenderSessionPresenter::ConfigSnapshot) == 192,
+static_assert(sizeof(RenderSessionPresenter::ConfigSnapshot) == 288,
               "ConfigSnapshot changed; audit symmetric capture and restore");
 #endif
 
@@ -141,7 +141,8 @@ void DiffAgainstCommitBaseline(const SceneDocument& state, const RenderSessionPr
   }
   if (state.crystals != baseline.crystals ||
       CompiledLayers(state.layers, state.filters) != CompiledLayers(baseline.layers, baseline.filters) ||
-      state.sun != baseline.sun || live_sim != baseline.sim || !baseline.renderer_resim.Matches(state.renderer)) {
+      !ActiveLightMatches(state, baseline) || live_sim != baseline.sim ||
+      !baseline.renderer_resim.Matches(state.renderer)) {
     effects.need_resim = true;
   }
   if (!CompiledFiltersEqual(state.filters, baseline.filters) || RaypathColorStructChanged(state, baseline) ||

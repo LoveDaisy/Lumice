@@ -172,7 +172,13 @@ TEST(ConfigSummaryLabels, EveryDeclaredLabelIsReadFromTheRegistryAndNotRestated)
   ASSERT_GE(declared.size(), 15u) << "the registry declares far fewer labels than the Summary prints";
   for (const auto& [key, label] : declared) {
     const std::string read_site = "PanelLabel(\"" + key + "\"";
-    EXPECT_NE(code.find(read_site), std::string::npos) << key << ": no call site reads its label from the registry";
+    // Registered field components read the label inside BindField; the panel's two
+    // small adapters pass only a key, never a second label or domain.
+    const bool bound_adapter = code.find("components::BindField(key, state)") != std::string::npos &&
+                               (code.find("scalar(\"" + key + "\"") != std::string::npos ||
+                                code.find("check(\"" + key + "\"") != std::string::npos);
+    EXPECT_TRUE(code.find(read_site) != std::string::npos || bound_adapter)
+        << key << ": no call site reads its label from the registry";
     EXPECT_FALSE(HasLabelLiteral(code, label)) << key << ": \"" << label << "\" is still a bare literal in a panel";
   }
 }

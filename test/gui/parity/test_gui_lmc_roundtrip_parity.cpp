@@ -479,12 +479,12 @@ void RunScene(ImGuiTestContext* ctx, const Scene& scene) {
   gui::g_state.current_file_path = resaved_path;
   gui::DoSave();
   IM_CHECK(std::filesystem::exists(resaved_path));
-  // Premise: the re-save is a v6 file, i.e. the writer really did re-encode the v5 floats.
+  // Premise: the current writer re-encoded the v5 floats with the float16 texture flag.
   {
     std::ifstream in(resaved_path, std::ios::binary);
     uint32_t hdr[3] = { 0, 0, 0 };
     in.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
-    IM_CHECK_EQ(hdr[1], 6u);
+    IM_CHECK_EQ(hdr[1], 8u);
     IM_CHECK_EQ(hdr[2] & 0xCu, 0x8u);
   }
 

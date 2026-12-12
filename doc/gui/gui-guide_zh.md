@@ -167,7 +167,10 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 
 ### Scene（场景）
 
-- **Sun**：`Altitude`（-90° ~ 90°）、`Diameter`（视角直径，0.1° ~ 5°）、`Spectrum`（标准光源 `D50` / `D55` / `D65` / `D75` / `A` / `E` 之一）。
+- **Light Source — Sun / Lamp**：现有光源区直接切换。Sun 保留 `Altitude`（-90° ~ 90°）、`Diameter`（视角直径 0° ~ 5°，0 为点源）和光谱；Lamp 默认仰角 12°、眼距 20 m、球半径 0.15 m、全向。两种光源各自保留切换前的数值及光谱。
+  - 上手：Open [`examples/street_lamp_halo.json`](../../examples/street_lamp_halo.json) 后 Run；也可在新场景选择 Lamp，再编辑片晶。折叠项提供定向光束、晶层上下界、范围和消光。长度按米、上下界相对眼高，消光界面为 /km、JSON 为 /m；半径 0 仍是点灯，范围 0 为无限。灯的眼距必须大于半径，逆序高度界需要手动纠正。
+  - Save `.lmc`（v8）并重开会保留两种光源及未启用的备选值；旧 Sun 工程仍可读取，旧版程序会拒绝 v8，避免把 Lamp 静默读成 Sun。导出 JSON 只写当前光源的物理值。导入非零灯方位时，相机和晶体世界方位统一减去灯方位，局部光束方位不变。
+  - 目前 Lamp 只用首散射层、忽略续传概率，其他层保留且继续校验；不支持的方向过滤器会导致导入拒绝，不会删除规则。Analyze / Inspector 在 Lamp 下不可用，切回 Sun 恢复。等高点灯有已知采样退化，直通漏光也可能压过晕形；先用全向和示例中的未过滤预览确认有光，需要隔离折射晕时再添加 3–5 过滤（接受光线会更少），黑图不一定意味着物理零光。完整边界、光束方向和坐标说明见[英文版 Scene](gui-guide.md#scene)。独立 3D 操纵窗不属于这一版。
 - **Simulation**：`Infinite rays` 复选框（让模拟器持续累计直到手动停止）、有限模式下的 `Rays(M)`（单位：百万，范围 0.1 – 100 000 M 即 1e5 – 1e11 条光线，滑杆按对数刻度，两端都能用手拖到；旁边的输入框接受直接键入）、以及 `Max hits`（每条光线最多碰撞次数，1 – 20）。Settings 里的 `sim.ray_allocation`——默认 `adaptive`，可切到 `proportional`——按各晶体实测的逐光线能量方差而非人口占比分配光线（对应 `configuration.md` 的 `scene.ray_allocation`）：期望画面不变，噪声在晶体之间更均匀，弱晕的边缘不再比其余部分显得更粗糙。同一个设置也管光路分析窗口自己的运行（`06-raypath-analysis.md`）：落在低占比晶体上的稀有光路会得到噪声小得多的一行。这个选择会保存进 `.lmc`，也会写进导出的 config；这个设置出现之前保存的文档打开后视为 `adaptive`。
 
 ### View（视图）

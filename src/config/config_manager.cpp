@@ -371,17 +371,21 @@ SceneConfig ParseSceneConfig(const nlohmann::json& j_scene, const ConfigManager&
       }
     }
     const auto lamp = MakeDivergentLamp(*scene.light_source_.lamp_);
-    for (const auto& layer : scene.ms_) {
-      for (const auto& setting : layer.setting_) {
+    for (size_t layer_index = 0; layer_index < scene.ms_.size(); ++layer_index) {
+      const auto& layer = scene.ms_[layer_index];
+      for (size_t entry_index = 0; entry_index < layer.setting_.size(); ++entry_index) {
+        const auto& setting = layer.setting_[entry_index];
         const auto& axis = setting.crystal_.axis_;
+        const std::string location =
+            " (Layer " + std::to_string(layer_index + 1) + ", Entry " + std::to_string(entry_index + 1) + ")";
         const char* error = AxisPoseDensityError(axis);
         if (*error != '\0') {
-          throw std::invalid_argument(std::string("lamp orientation: ") + error);
+          throw std::invalid_argument(std::string("lamp orientation: ") + error + location);
         }
         if (divergent::SelectSampler(lamp, DivergentOrientationSupport(axis)) == divergent::Sampler::kUnsupported) {
-          throw std::invalid_argument(
-              "lamp orientation unsupported: azimuth must be continuous; near-overhead lamps require free zenith and "
-              "roll");
+          throw std::invalid_argument(std::string("lamp orientation unsupported: azimuth must be continuous; "
+                                                  "near-overhead lamps require free zenith and roll") +
+                                      location);
         }
       }
     }
