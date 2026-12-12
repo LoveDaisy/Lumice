@@ -133,7 +133,8 @@ ProfileOptics OpticalAt(const PathIntrinsic& path, const double u[3], const Curv
 
 CurveProfileNode PhysicsAt(const PoseCurveNode& node, bool so3_context, const PathIntrinsic& path,
                            const AxisPoseDensity& density, const PoseManifold& manifold, const double sun[3],
-                           const std::vector<const PathIntrinsic*>& wavelengths, const CurveProfileOptions& options) {
+                           const std::vector<const PathIntrinsic*>& wavelengths, const CurveProfileOptions& options,
+                           bool verify_chain_sky = true) {
   CurveProfileNode value;
   std::array<double, 9> pose;
   std::copy_n(node.pose, 9, pose.begin());
@@ -145,7 +146,7 @@ CurveProfileNode PhysicsAt(const PoseCurveNode& node, bool so3_context, const Pa
   }
   double outgoing_body[3];
   value.main = OpticalAt(path, node.u, options, outgoing_body);
-  if (value.main.valid) {
+  if (value.main.valid && verify_chain_sky) {
     double outgoing[3];
     BodyToWorld(node.pose, outgoing_body, outgoing);
     for (int i = 0; i < 3; ++i) {
@@ -416,6 +417,12 @@ TirProfile EvaluateTirProfile(const BoundaryArc& arc, const PathIntrinsic& path,
     throw std::invalid_argument("TIR profile requires an internal TIR piece and valid Q2 context/options");
   }
   TirProfile out;
+  const auto& field = path.field();
+  int axes[3];
+  manifold.FreeAxes(axes);
+  const CausticContinuationParams params;
+  const caustic_detail::Context2D context(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), sun,
+                                          manifold, axes[0], axes[1], params);
   out.nodes.reserve(arc.nodes.size());
   for (const auto& boundary : arc.nodes) {
     if (caustic_detail::CheckStop(stop)) {
@@ -423,7 +430,17 @@ TirProfile EvaluateTirProfile(const BoundaryArc& arc, const PathIntrinsic& path,
       break;
     }
     const auto& node = boundary.geometry;
-    auto value = PhysicsAt(node, false, path, density, manifold, sun, {}, options);
+    // Validate sky with the SAME exact-slab-aware projection that produced the boundary.
+    // Raw exit Snell cancellation loses sqrt(eps) near grazing even with exact pose/u;
+    // it is still the optical-factor authority, but not a competing sky/context authority.
+    auto value = PhysicsAt(node, false, path, density, manifold, sun, {}, options, false);
+    const auto projected = caustic_detail::Evaluate2DJet1(context, boundary.q, false);
+    value.context_valid &= projected.valid;
+    if (projected.valid) {
+      for (int k = 0; k < 3; ++k) {
+        value.context_valid &= std::abs(projected.sky[k] - node.sky[k]) <= options.context_tolerance;
+      }
+    }
     auto& geometry = value.geometry;
     geometry.status = ProfileGeometryStatus::kUnavailable;
     geometry.sigma1 = node.sigma1;
