@@ -73,6 +73,7 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
                       std::array<double, 3>{ orbit.horizontal, orbit.vertical, 0 };
     edits.push_back(edit);
   }
+  const auto contact_hover = comp::CanvasHover();
   const auto* curve = SelectedCurve(frame);
   const auto selection = frame.model.Selection().arc;
   if (RadialMode(frame) ?
@@ -230,6 +231,9 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
       }
       const auto& members = frame.model.Curves().members;
       const auto& faces = RadialMode(frame) ? ActiveMemberFaces(frame) : members[curve->member_index].faces;
+      int hit_step = -1;
+      double hit_distance = UiPx(8);
+      const bool step_interaction = frame.steps && StepFactorsSupported(frame);
       for (int i = 0; i < ray.contact_count; ++i) {
         const auto point = projection.Project(ray.contacts[i]);
         if (!Finite(point)) {
@@ -250,9 +254,40 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
         } else {
           ink->AddCircle(point, UiPx(3), ImGui::GetColorU32(ImGuiCol_Text), 0, UiPx(1));
         }
+        if (step_interaction && Contains(rect, point) && i < static_cast<int>(faces.size())) {
+          if (contact_hover && press.action.empty() && !press.suppressed) {
+            const double distance = std::hypot(point.x - contact_hover->x, point.y - contact_hover->y);
+            // Nearest visible marker wins; exact ties retain the first literal step.
+            if (distance < hit_distance) {
+              hit_distance = distance;
+              hit_step = i;
+            }
+          }
+          const int pinned = frame.display.pinned_step;
+          frame.steps->feedback.push_back([ink, rect, point, i, pinned, faces](int preview) {
+            ink->PushClipRect(rect.min, rect.max, true);
+            if (i == pinned) {
+              ink->AddRect(Plus(point, ImVec2(-UiPx(5), -UiPx(5))), Plus(point, ImVec2(UiPx(5), UiPx(5))),
+                           kComparisonBlue, 0, 0, UiPx(2));
+            }
+            if (i == preview) {
+              ink->AddCircle(point, UiPx(8), kComparisonOrange, 0, UiPx(2));
+              const auto text = "Preview " + StepLabel(faces, i);
+              ink->AddText(Plus(point, ImVec2(UiPx(10), -ImGui::GetTextLineHeight())),
+                           ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+            }
+            ink->PopClipRect();
+          });
+        }
         if (frame.display.crystal_face_labels) {
           label(point, "F" + std::to_string(face));
         }
+      }
+      if (hit_step >= 0) {
+        frame.steps->preview = hit_step;
+        comp::DrawValueTooltip(
+            StepLabel(faces, hit_step) +
+            "\nNearest contact; coincident ties use the earliest step.\nUse the optical table to disambiguate.");
       }
     }
   }

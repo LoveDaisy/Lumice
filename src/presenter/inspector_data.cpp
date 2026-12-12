@@ -64,6 +64,40 @@ InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data
   return out;
 }
 
+bool InspectorStepFactorsSupported(const Curve& curve, const CurveDetails& data) {
+  return InspectorCurveSelectable(curve) && (curve.kind != LUMICE_ANALYZE_COLLAPSED_2D || curve.collapsed_fiber) &&
+         data.error == LUMICE_OK && data.nodes.size() == curve.nodes.size() &&
+         std::any_of(data.nodes.begin(), data.nodes.end(), [](const auto& node) {
+           return node.profile && node.profile->context_valid && !node.profile->main.interfaces.empty();
+         });
+}
+
+double InspectorStepFactor(const CurveDetails& data, int node, int step) {
+  const double missing = std::numeric_limits<double>::quiet_NaN();
+  if (node < 0 || node >= static_cast<int>(data.nodes.size()) || step < 0 || step >= 64) {
+    return missing;
+  }
+  const auto& profile = data.nodes[node].profile;
+  if (!profile || !profile->context_valid || step >= static_cast<int>(profile->main.interfaces.size())) {
+    return missing;
+  }
+  const auto& interface = profile->main.interfaces[step];
+  return interface.reached && interface.factor_available && std::isfinite(interface.factor) && interface.factor >= 0 &&
+                 interface.factor <= 1 ?
+             interface.factor :
+             missing;
+}
+
+double InspectorStepLogValue(const CurveDetails& data, const InspectorPlotLayout::Slot& slot, int step) {
+  const double value = InspectorStepFactor(data, slot.native_index, step);
+  const double log = value > 0 ? std::log10(value) : std::numeric_limits<double>::quiet_NaN();
+  if (slot.other_index < 0) {
+    return log;
+  }
+  const double other = InspectorStepFactor(data, slot.other_index, step);
+  return other > 0 ? log + slot.mix * (std::log10(other) - log) : std::numeric_limits<double>::quiet_NaN();
+}
+
 InspectorLogAxis InspectorLeftAxis(const std::vector<InspectorPlotSample>& samples,
                                    const std::vector<double>& arclengths, unsigned factors, bool full) {
   if (samples.size() != arclengths.size()) {

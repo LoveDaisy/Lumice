@@ -116,6 +116,17 @@ void RowCells::Cell(const char* column, const std::function<void()>& body) {
   FatalAbort("Record cell names an undeclared column");
 }
 
+RecordCellFeedback RowCells::ObserveCell(const char* column, const std::function<void()>& body) {
+  RecordCellFeedback out;
+  Cell(column, [&] {
+    ImGui::BeginGroup();
+    body();
+    ImGui::EndGroup();
+    out = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::IsItemHovered(), true };
+  });
+  return out;
+}
+
 void RowCells::Text(const char* column, const char* text) {
   Cell(column, [&] {
     float alignment = 0;
@@ -930,7 +941,7 @@ bool DrawDisclosure(const char* caption, ImGuiTreeNodeFlags flags) {
   return ImGui::CollapsingHeader(caption, flags);
 }
 
-void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness) {
+void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness, ImDrawList* target) {
   // Clip before tessellation: perspective endpoints near the eye may be arbitrarily
   // far offscreen. Work must scale with the visible canvas, not projected length.
   if (!ClipLine(clip, a, b)) {
@@ -939,7 +950,8 @@ void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, floa
   const float length = std::hypot(b.x - a.x, b.y - a.y);
   for (float distance = 0; distance < length; distance += UiPx(8)) {
     const auto point = [&](float t) { return ImVec2(a.x + (b.x - a.x) * t / length, a.y + (b.y - a.y) * t / length); };
-    ImGui::GetWindowDrawList()->AddLine(point(distance), point(std::min(distance + UiPx(4), length)), color, thickness);
+    (target ? target : ImGui::GetWindowDrawList())
+        ->AddLine(point(distance), point(std::min(distance + UiPx(4), length)), color, thickness);
   }
 }
 

@@ -169,6 +169,10 @@ TEST(InspectorRuntimeChain, CollapsedFiberReclassifiesIndependentSameSkyCacheBef
   ASSERT_TRUE(fixture::DrainInspector(runtime));
   const auto origin = *runtime.Model().Selection().arc;
   ASSERT_EQ(runtime.Model().Curves().curves[origin.curve].kind, LUMICE_ANALYZE_COLLAPSED_2D);
+  runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 0));
+  runtime.Apply(fixture::InspectorCommand(Kind::kPreviewStep, 0));
+  EXPECT_EQ(runtime.Display().pinned_step, -1);
+  EXPECT_EQ(runtime.Display().preview_step, -1);
   const auto sky = runtime.Model().Selection().sky;
   ASSERT_TRUE(sky);
   auto pick = fixture::InspectorCommand(Kind::kSkyPoint);
@@ -215,6 +219,10 @@ TEST(InspectorRuntimeChain, CollapsedFiberReclassifiesIndependentSameSkyCacheBef
       return;
     }
     const auto& profile = runtime.Snapshot().profiles.at(i);
+    EXPECT_EQ(runtime.Display().pinned_step, -1);
+    EXPECT_TRUE(vm::InspectorStepFactorsSupported(curves[i], profile));
+    runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 2));
+    EXPECT_EQ(runtime.Display().pinned_step, 2);
     EXPECT_EQ(profile.error, LUMICE_OK);
     EXPECT_EQ(profile.nodes.size(), curves[i].nodes.size());
     EXPECT_TRUE(std::any_of(profile.nodes.begin(), profile.nodes.end(), [](const auto& node) {
@@ -272,6 +280,9 @@ TEST(InspectorRuntimeChain, CollapsedFiberRetainsFallbackAfterEmptyIndependentSa
   const auto& profile = runtime.Snapshot().profiles.at(selected.curve);
   EXPECT_EQ(profile.error, LUMICE_OK);
   EXPECT_EQ(profile.nodes.size(), curve.nodes.size());
+  EXPECT_TRUE(vm::InspectorStepFactorsSupported(curve, profile));
+  runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 3));
+  EXPECT_EQ(runtime.Display().pinned_step, 3);
   EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, profile, selected.node, false).log_values[3]));
   ASSERT_TRUE(runtime.Snapshot().detail_selection);
   EXPECT_EQ(runtime.Snapshot().detail_selection->curve, selected.curve);
@@ -381,6 +392,18 @@ TEST(InspectorRuntimeChain, NativeCursorProfilesAndDisplayOnlyEditsKeepTheQueryI
   }
 
   const auto revision = runtime.Revision();
+  runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 0));
+  EXPECT_EQ(runtime.Display().pinned_step, 0);
+  runtime.Apply(fixture::InspectorCommand(Kind::kPreviewStep, 1));
+  EXPECT_EQ(runtime.Display().preview_step, 1);
+  runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 1));
+  EXPECT_EQ(runtime.Display().pinned_step, 1);
+  runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 1));
+  EXPECT_EQ(runtime.Display().pinned_step, -1);
+  runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 0));
+  runtime.SetInspectorOpen(false);
+  EXPECT_EQ(runtime.Display().preview_step, -1);
+  EXPECT_EQ(runtime.Display().pinned_step, 0);
   for (auto kind : { Kind::kInfo, Kind::kCrystalFrame, Kind::kRange, Kind::kRgb, Kind::kFactor, Kind::kSphereContours,
                      Kind::kSphereTir, Kind::kSphereTrajectory, Kind::kSphereReset }) {
     runtime.Apply(fixture::InspectorCommand(kind, 1));
@@ -414,6 +437,11 @@ TEST(InspectorRuntimeChain, NativeCursorProfilesAndDisplayOnlyEditsKeepTheQueryI
   runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, first.curve, node));
   EXPECT_EQ(runtime.Revision(), after);          // stationary held scrub is not a new query
   EXPECT_EQ(runtime.Snapshot().sphere, sphere);  // cursor and raster work never re-query the sphere
+  EXPECT_EQ(runtime.Display().pinned_step, 0);
+  EXPECT_EQ(runtime.Display().preview_step, -1);
+  runtime.Open(fixture::InspectorPrism(), 1);
+  EXPECT_EQ(runtime.Display().pinned_step, -1);
+  EXPECT_EQ(runtime.Display().preview_step, -1);
 }
 
 TEST(InspectorRuntimeChain, CancelReplaceAndResetNeverAdoptTheWithdrawnWorker) {

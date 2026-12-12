@@ -173,6 +173,19 @@ inline const presenter::Curve* SelectedCurve(const InspectorFrame& frame) {
              &curves[selection->curve] :
              nullptr;
 }
+inline bool StepFactorsSupported(const InspectorFrame& frame) {
+  if (RadialMode(frame)) {
+    return false;
+  }
+  const auto selection = frame.model.Selection().arc;
+  const auto* curve = SelectedCurve(frame);
+  const auto found = selection ? frame.data.profiles.find(selection->curve) : frame.data.profiles.end();
+  return curve && found != frame.data.profiles.end() && presenter::InspectorStepFactorsSupported(*curve, found->second);
+}
+inline std::string StepLabel(const std::vector<int>& faces, int step) {
+  return "Step " + std::to_string(step + 1) + " / F" +
+         (step >= 0 && step < static_cast<int>(faces.size()) ? std::to_string(faces[step]) : "?");
+}
 inline const presenter::CollapsedSection* CurrentCollapsed(const InspectorFrame& frame) {
   const auto selection = frame.model.Selection().arc;
   const auto origin = frame.data.collapsed_origin;

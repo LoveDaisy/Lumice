@@ -205,6 +205,7 @@ void AnalyzeRuntime::Reset() {
   model_ = {};
   snapshot_ = std::make_shared<InspectorSnapshot>();
   display_.active_event = display_.hovered_event = -1;
+  display_.pinned_step = display_.preview_step = -1;
   arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
   status_ = "No path. Open a literal path to inspect it.";
@@ -237,6 +238,7 @@ void AnalyzeRuntime::Activate() {
   model_.Adopt({});
   snapshot_ = std::make_shared<InspectorSnapshot>();
   display_.active_event = display_.hovered_event = -1;
+  display_.pinned_step = display_.preview_step = -1;
   arc_context_.reset();
   crystal_press = profile_press = sphere_press = {};
   display_.sphere_yaw = display_.sphere_pitch = 0;
@@ -278,6 +280,9 @@ void AnalyzeRuntime::Open(presenter::InspectorInput input, std::uint64_t generat
 }
 void AnalyzeRuntime::SetInspectorOpen(bool open) {
   inspector_open_ = inspector_sky_requested_ = open;
+  if (!open) {
+    display_.preview_step = -1;
+  }
   // Closing defers new sphere/density work unless another visible surface needs it.
   SetBandSumEnabled(band_sum_enabled_);
 }
@@ -955,6 +960,17 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       edit.kind == Kind::kSkyPoint || edit.kind == Kind::kProfile || edit.kind == Kind::kFiber ||
       edit.kind == Kind::kRetry || edit.kind == Kind::kArcNode) {
     display_.active_event = display_.hovered_event = -1;
+    display_.preview_step = -1;
+    const auto selected = model_.Selection().arc;
+    if (edit.kind != Kind::kArcNode || !selected || selected->curve != edit.index) {
+      display_.pinned_step = -1;
+    }
+  }
+  if (edit.kind == Kind::kInfo || edit.kind == Kind::kRadialCursor) {
+    display_.preview_step = -1;
+    if (edit.kind == Kind::kRadialCursor) {
+      display_.pinned_step = -1;
+    }
   }
   const auto activate_member = [&](int member) {
     const auto old_faces = ActiveFaces(input_, model_, *snapshot_);
@@ -1151,6 +1167,21 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
     case Kind::kRange:
       display_.full_range = edit.enabled;
       break;
+    case Kind::kPinStep:
+    case Kind::kPreviewStep: {
+      const auto selection = model_.Selection().arc;
+      const auto found = selection ? snapshot_->profiles.find(selection->curve) : snapshot_->profiles.end();
+      const bool valid =
+          selection && found != snapshot_->profiles.end() && edit.index >= 0 && edit.index < 64 &&
+          presenter::InspectorStepFactorsSupported(model_.Curves().curves[selection->curve], found->second) &&
+          edit.index < static_cast<int>(ActiveFaces(input_, model_, *snapshot_).size());
+      if (edit.kind == Kind::kPinStep) {
+        display_.pinned_step = valid && display_.pinned_step != edit.index ? edit.index : -1;
+      } else {
+        display_.preview_step = valid ? edit.index : -1;
+      }
+      break;
+    }
     case Kind::kActiveEvent:
     case Kind::kHoveredEvent: {
       const auto selection = model_.Selection().arc;

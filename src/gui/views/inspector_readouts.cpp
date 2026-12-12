@@ -17,7 +17,8 @@ void Coverage(const presenter::Curve& curve, const std::string& label) {
                        event.value.detail_index);
   }
 }
-void Optics(const presenter::OpticsSummary& optics, const std::vector<int>& faces, const char* key) {
+void Optics(const presenter::OpticsSummary& optics, const std::vector<int>& faces, const char* key,
+            const InspectorFrame* frame = nullptr, InspectorEdits* edits = nullptr) {
   ImGui::PushID(key);
   ImGui::Text("n = %s", Number(optics.refractive_index).c_str());
   Readout("area", "A_P", optics.AreaAvailable() ? Number(optics.area) : "unavailable");
@@ -27,21 +28,62 @@ void Optics(const presenter::OpticsSummary& optics, const std::vector<int>& face
     for (size_t i = 0; i < optics.interfaces.size(); ++i) {
       const auto& face = optics.interfaces[i];
       const std::string id = std::to_string(i);
-      const char* interaction = i == 0 ? "entry" : i + 1 == faces.size() ? "exit" : "reflection";
-      const std::string label = (i < faces.size() ? std::to_string(faces[i]) : "?") + " / " + interaction;
-      rows.Row(id.c_str(), [&](comp::RowCells& row) {
-        row.Text("face", label.c_str());
-        row.Cell("optics", [&] {
-          if (!face.reached) {
-            ImGui::TextUnformatted("Not reached");
-            return;
+      const char* interaction = faces.size() == 1     ? "external reflection" :
+                                i == 0                ? "entry" :
+                                i + 1 == faces.size() ? "exit" :
+                                                        "reflection";
+      const std::string label = StepLabel(faces, static_cast<int>(i)) + " / " + interaction;
+      const bool interactive = frame && edits && frame->steps && StepFactorsSupported(*frame);
+      const auto cell = [&](const char* column, const std::function<void()>& body, comp::RowCells& row) {
+        const auto feedback = row.ObserveCell(column, body);
+        if (!interactive || !feedback.submitted) {
+          return;
+        }
+        if (feedback.hovered) {
+          frame->steps->preview = static_cast<int>(i);
+        }
+        auto* ink = ImGui::GetWindowDrawList();
+        const comp::CanvasRect box{ feedback.min, feedback.max };
+        const auto clip_min = ink->GetClipRectMin(), clip_max = ink->GetClipRectMax();
+        frame->steps->feedback.push_back([ink, box, clip_min, clip_max, step = static_cast<int>(i)](int preview) {
+          if (step == preview) {
+            ink->PushClipRect(clip_min, clip_max, true);
+            ink->AddRect(box.min, box.max, kComparisonOrange, 0, 0, UiPx(1.5));
+            ink->PopClipRect();
           }
-          ImGui::Text("Incidence %s", Number(face.incidence * 180 / kInspectorPi, " deg").c_str());
-          if (i > 0 && i + 1 < faces.size()) {
-            ImGui::TextWrapped("%s", presenter::TirName(face.tir));
-          }
-          ImGui::Text("Factor %s", face.factor_available ? Number(face.factor).c_str() : "unavailable");
         });
+      };
+      rows.Row(id.c_str(), [&](comp::RowCells& row) {
+        cell(
+            "face",
+            [&] {
+              ImGui::TextWrapped("%s", label.c_str());
+              if (interactive) {
+                const bool pinned = frame->display.pinned_step == static_cast<int>(i);
+                const comp::Command pin{ "pin",   pinned ? "Unpin" : "Pin",
+                                         nullptr, true,
+                                         nullptr, comp::Command::Role::kAction,
+                                         pinned,  "Pin one step; pin another to replace it. Hover to compare." };
+                if (comp::DrawCommands("step", { &pin, 1 })) {
+                  edits->push_back(ModeEdit(InspectorEdit::Kind::kPinStep, static_cast<int>(i)));
+                }
+              }
+            },
+            row);
+        cell(
+            "optics",
+            [&] {
+              if (!face.reached) {
+                ImGui::TextUnformatted("Not reached");
+                return;
+              }
+              ImGui::Text("Incidence %s", Number(face.incidence * 180 / kInspectorPi, " deg").c_str());
+              if (i > 0 && i + 1 < faces.size()) {
+                ImGui::TextWrapped("%s", presenter::TirName(face.tir));
+              }
+              ImGui::Text("Factor %s", face.factor_available ? Number(face.factor).c_str() : "unavailable");
+            },
+            row);
       });
     }
   });
@@ -216,7 +258,7 @@ void DrawInspectorReadouts(const InspectorFrame& frame, InspectorEdits& edits) {
       if (selected && profile.geometry.status == 5 && !selected->collapsed_fiber) {
         Readout("geometry_pole", "Geometry", presenter::InspectorPoleContext(*selected));
       }
-      Optics(profile.main, faces, "main");
+      Optics(profile.main, faces, "main", &frame, &edits);
       if (CurrentCollapsed(frame)) {
         Readout("single_at", "Single crystal AT",
                 profile.main.AreaAvailable() ? Number(profile.main.area * profile.main.transmission) : "unavailable");

@@ -664,6 +664,67 @@ void DrawInspectorProfile(const InspectorFrame& frame, comp::PressCapture& press
       comp::DrawValueTooltip(event_tooltip.empty() ? tooltip + provenance : event_tooltip);
     }
   }
+  if (frame.steps && index == (frame.model.Selection().arc ? frame.model.Selection().arc->curve : -1) &&
+      StepFactorsSupported(frame)) {
+    const int pinned = frame.display.pinned_step;
+    const int cursor_node = frame.model.Selection().arc->node;
+    const auto faces = ActiveMemberFaces(frame);
+    // All panes finish collecting hover before this frame's ink is submitted.
+    // The axis and peak/seam layout deliberately do not depend on the transient step.
+    frame.steps->feedback.push_back([ink, plot, layout, axis, x_min, x_max, pinned, cursor_node, faces,
+                                     &data](int preview) {
+      ink->PushClipRect(plot.min, plot.max, true);
+      const auto pixel = [&](double x, double y) {
+        return ImVec2(plot.min.x + static_cast<float>((x - x_min) / (x_max - x_min) * Width(plot)),
+                      plot.max.y - static_cast<float>(y * Height(plot)));
+      };
+      int label_row = 0;
+      // Dashed preview underneath the narrower pin keeps equal-valued curves distinguishable.
+      for (const bool pin : { false, true }) {
+        const int step = pin ? pinned : preview;
+        if (step < 0 || (!pin && step == pinned)) {
+          continue;
+        }
+        const auto color = pin ? kComparisonBlue : kComparisonOrange;
+        const auto value = [&](size_t i) {
+          return axis.Normalize(presenter::InspectorStepLogValue(data, layout.slots[i], step));
+        };
+        for (size_t i = 0; i < layout.slots.size(); ++i) {
+          const auto& slot = layout.slots[i];
+          const double y = value(i);
+          if (i > 0 && slot.connect) {
+            std::array<double, 2> a{ layout.slots[i - 1].display_x, value(i - 1) }, b{ slot.display_x, y };
+            if (presenter::ClipInspectorSegment(a, b)) {
+              if (pin) {
+                ink->AddLine(pixel(a[0], a[1]), pixel(b[0], b[1]), color, UiPx(2));
+              } else {
+                comp::DrawDashedCanvasLine(plot, pixel(a[0], a[1]), pixel(b[0], b[1]), color, UiPx(4), ink);
+              }
+            }
+          }
+          if (y >= 0 && y <= 1 && (i == 0 || !slot.connect || !std::isfinite(value(i - 1))) &&
+              (i + 1 == layout.slots.size() || !layout.slots[i + 1].connect || !std::isfinite(value(i + 1)))) {
+            ink->AddCircleFilled(pixel(slot.display_x, y), UiPx(pin ? 3 : 4), color);
+          }
+        }
+        const double factor = presenter::InspectorStepFactor(data, cursor_node, step);
+        const std::string label = std::string(pin ? (step == preview ? "Pinned + preview " : "Pinned ") : "Preview ") +
+                                  StepLabel(faces, step) + " = " + Number(factor) + " (reference)";
+        const auto pos = Plus(plot.min, ImVec2(UiPx(4), UiPx(4) + label_row++ * (ImGui::GetTextLineHeight() +
+                                                                                 ImGui::GetStyle().ItemSpacing.y)));
+        const auto size = ImGui::CalcTextSize(label.c_str());
+        ink->AddRectFilled(pos, Plus(pos, ImVec2(size.x + UiPx(18), size.y)), ImGui::GetColorU32(ImGuiCol_FrameBg));
+        if (pin) {
+          ink->AddRect(Plus(pos, ImVec2(UiPx(2), UiPx(3))), Plus(pos, ImVec2(UiPx(10), UiPx(11))), color, 0, 0,
+                       UiPx(2));
+        } else {
+          ink->AddCircle(Plus(pos, ImVec2(UiPx(6), UiPx(7))), UiPx(4), color, 0, UiPx(2));
+        }
+        ink->AddText(Plus(pos, ImVec2(UiPx(16), 0)), ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+      }
+      ink->PopClipRect();
+    });
+  }
   ReserveCanvas(rect);
   ImGui::TextDisabled("%s; %s", coordinate,
                       frame.display.rgb_transmission && family_fiber ?

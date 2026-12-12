@@ -265,6 +265,52 @@ only and are unavailable for incomplete integrals. A replacement Fiber removes
 prior Fiber curves and their retained sources instead
 of accumulating hidden branches indefinitely.
 
+### Per-interface Fresnel comparison
+
+The reference optical table under **Text Information → Selected optical summary**
+labels each row by **Step 1…64 / F… / interaction** in literal path order.
+A one-face path is an external reflection, not an entry/exit pair. Hover either
+cell to preview that step's **single** Fresnel factor over the current native
+profile; **Pin** retains one factor after leaving, **Unpin** clears it, and pinning
+another step replaces it. Pin and preview of the same step draw once. A different
+preview adds only one more curve: the blue solid/square pin and orange dashed/ring
+preview have explicit step/face/value labels, including when both factors equal
+one. Labels stay on the profile when the information sidebar is collapsed.
+The original T, Total, legend toggles, left-axis fitting and comparison-index/right-axis
+semantics are unchanged. Step ink uses the existing log10 axis and exact segment
+clipping; zero has no log stroke (the label/table still says 0), missing or
+unreached factors are unavailable gaps, and no epsilon joins them. A factor outside
+the fitted range is clipped rather than moving the axes on hover.
+
+Hover a visible marker on the **current exact ray** for the reverse interaction:
+its literal step previews in the profile, the corresponding table cells are
+outlined, and the contact receives an orange ring and a step label. The nearest
+marker within eight design pixels wins; exact distance ties use the earliest
+literal step. Filled/front and hollow/rear markers both remain inspectable because
+both are visible ink. Overlapping contacts can always be disambiguated in the
+table, including repeated visits to the same face. Hover does not acquire a press,
+move the shared cursor, run a query, or change camera/energy rendering. Orbit,
+wheel, double-click reset, table scroll and profile scrub keep their existing owners.
+Pending/refused ray recovery has no old contact hit targets.
+
+Support is capability-based: Family and Caustic single-pose Arc profiles, full
+SO(3) Fiber (including in-family Q² and off-family branches), and the sampled
+single-pose Q² fallback with retained interface optics. The aggregate Collapsed
+Arc and Random Radial statistics do **not** receive witness-step curves. Only the
+main reference index is used, independently of red/blue comparison visibility.
+The pin is a context-local T-session preference, preserved across native-node
+scrubs but cleared on path/member/branch/profile/skeleton/query-context replacement;
+it is neither a scene field nor part of query/cache identity. Hover is collected
+fresh per frame and its table/profile/contact feedback is drawn after every pane
+has submitted, so draw order, leaving, collapsing and selection changes cannot
+reuse an earlier preview. Closing clears preview without discarding the pin.
+
+`InspectorStepFactor` and `InspectorStepLogValue` retain literal step/native node
+identity through `InspectorPlotLayout`'s direction and seam projection. The
+frame-local `InspectorStepInteraction` owns only hover feedback, and the runtime's
+pin/preview edits never schedule work. These are the reuse points for later
+step-specific TIR interactions; no TIR Arc or corridor-wall source is integrated here.
+
 Header InfoIcons teach profile scrubbing/legend toggles, the u-Sphere visual
 legend and orbit/zoom/reset/node gestures, and Sky Map orbit/zoom/cursor picks.
 Short action hints cover profile context/range/overlays, view modes, Retry/Stop

@@ -175,10 +175,14 @@ void DrawPathInspector(AnalyzeRuntime& runtime, const InspectorSkyDraw& sky) {
   runtime.SetInspectorOpen(true);
   runtime.Poll();
   InspectorEdits edits;
-  const InspectorFrame frame{ runtime.Model(),   runtime.Input(),  runtime.Snapshot(),
-                              runtime.Display(), runtime.Status(), runtime.Busy() };
+  InspectorStepInteraction steps;
+  const InspectorFrame frame{ runtime.Model(), runtime.Input(), runtime.Snapshot(), runtime.Display(), runtime.Status(),
+                              runtime.Busy(),  &steps };
   Header(frame, edits);
   Layout(frame, runtime, edits, sky);
+  steps.Finish();
+  // Publish only this frame's hover. A selection/layout edit below wins and clears it.
+  runtime.Apply(ModeEdit(InspectorEdit::Kind::kPreviewStep, steps.preview));
   for (const auto& edit : edits) {
     runtime.Apply(edit);
   }
