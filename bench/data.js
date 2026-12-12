@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797081265588,
+  "lastUpdate": 1797081271352,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "f887f0b8e61374964089b72fcd59f1fefebbf864",
-          "message": "Merge pull request #666 from LoveDaisy/goal/add-curveprofile-per-node-physical-profile-with\n\nAdd CurveProfile: per-node physical profile with multi-lambda TIR along PoseCurve",
-          "timestamp": "2026-11-28T16:08:37+08:00",
-          "tree_id": "23bdb5dbe2778cba8771517b6bb25802b5f446ee",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/f887f0b8e61374964089b72fcd59f1fefebbf864"
-        },
-        "date": 1795854308365,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1033122,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1006757.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1031713.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 692730.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "20e10457911e2268e8dd848f21ea0b623505d2af",
           "message": "Merge pull request #667 from LoveDaisy/goal/analyze\n\n按审计清单整体退役旧 analyze 栈测试",
           "timestamp": "2026-11-28T23:51:10+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 891079.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e3565529d924dc7200a152e9dae661843d6a6798",
+          "message": "Merge pull request #785 from LoveDaisy/goal/expose-q2-boundaries-and-tir-profiles-through-an\n\nExpose Q2 boundaries and TIR profiles through Analyze API",
+          "timestamp": "2026-12-12T21:10:59+08:00",
+          "tree_id": "6752481830974ab29844e151ef347437ea5134ec",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e3565529d924dc7200a152e9dae661843d6a6798"
+        },
+        "date": 1797081270838,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 792748.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1001132.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 831642.6,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 584064.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
