@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "analytic/axis_pose_density.hpp"
+#include "analytic/corridor_boundary.hpp"
 #include "analytic/curve_refinement.hpp"
 #include "analytic/discovery.hpp"
 #include "analytic/path_intrinsic.hpp"
@@ -110,6 +111,18 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
                                   const AxisPoseDensity& density, const PoseManifold& manifold, const double sun[3],
                                   const std::vector<const PathIntrinsic*>& wavelengths = {},
                                   const CurveProfileOptions& options = {});
+
+// Distinct from CurveProfile dispatch: a stored internal-TIR piece, no new tracing.
+// Reuses profile optics/density and the boundary's signed two-free-axis Jacobian.
+// geometry.status is Available/Degenerate/Unavailable/InvalidNode; inverse_normal_jacobian
+// is 1/abs(J) only at full rank. Density is the raw dq coefficient, not Haar or arc density.
+struct TirProfile {
+  std::vector<CurveProfileNode> nodes;
+  bool stop_requested = false;
+};
+TirProfile EvaluateTirProfile(const BoundaryArc& arc, const PathIntrinsic& path, const AxisPoseDensity& density,
+                              const PoseManifold& manifold, const double sun[3],
+                              const CurveProfileOptions& options = {}, const DiscoveryStop* stop = nullptr);
 
 // Post-trace sky-fiber display mesh: corrected geodesics, corridor/TIR events and A/T/1J chords.
 // Preserves original poses (including exact seed/seam), coverage and segment kinds; rebuilds all

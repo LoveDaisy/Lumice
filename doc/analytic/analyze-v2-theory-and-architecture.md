@@ -51,6 +51,12 @@ P  ->  (M, n_a, n~_b)  ->  Phi_P : U_P ⊂ S²_u -> S²  --R ∈ Q-->  F_P : Q -
   (see [collapsed fibrations](collapsed-fibration.md)). `BandSum` (`src/analytic/band_sum.hpp`) is
   the Haar-probability estimator on a pixel table (LI Phase I values);
   `PoseCurve`/`CurveProfile` carry the `dq`-referenced structure along one-dimensional loci.
+  Independent `BoundaryTrace` contours (`corridor_boundary.hpp`) retain geometric corridor walls
+  and step-specific internal-TIR onsets in Q²; they are not `PoseCurveKind` additions or caustics.
+  On-demand `EvaluateTirProfile` reuses stored poses, profile optics and the density authority.
+  Its signed two-free-axis J supplies only the current sheet's regular `rho_q*A*T/abs(J)`, not
+  an arc density or a preimage sum. The [C consumer contract](../interfaces/c_api.md#q²-corridor-boundaries-and-tir-profiles-v502)
+  specifies piece identity, independent side/rank/area availability and immutable nested ownership.
 
 ### 1.2 The four kernel objects
 

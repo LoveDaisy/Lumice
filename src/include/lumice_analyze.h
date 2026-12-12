@@ -670,6 +670,109 @@ LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeRandomRadialControlled(
 LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetRandomRadial(const LUMICE_AnalyzeResult* result,
                                                           LUMICE_AnalyzeRandomRadial* out);
 
+// Q^2 geometric contours, NOT caustics or legacy Curve/Profile inputs (v5.02).
+// All queries below are controlled-only; NULL control means no cancellation.
+typedef enum LUMICE_AnalyzeBoundaryKind_ {
+  LUMICE_ANALYZE_CORRIDOR_WALL = 0,
+  LUMICE_ANALYZE_INTERNAL_TIR = 1
+} LUMICE_AnalyzeBoundaryKind;
+typedef enum LUMICE_AnalyzeBoundaryEnd_ {
+  LUMICE_ANALYZE_BOUNDARY_CLOSED = 0,
+  LUMICE_ANALYZE_BOUNDARY_DOMAIN = 1,
+  LUMICE_ANALYZE_BOUNDARY_OPTICAL = 2,
+  LUMICE_ANALYZE_BOUNDARY_CORRIDOR = 3,
+  LUMICE_ANALYZE_BOUNDARY_UNRESOLVED = 4,
+  LUMICE_ANALYZE_BOUNDARY_BUDGET_END = 5,
+  LUMICE_ANALYZE_BOUNDARY_CANCELLED_END = 6,
+  LUMICE_ANALYZE_BOUNDARY_DEADLINE_END = 7
+} LUMICE_AnalyzeBoundaryEnd;
+typedef enum LUMICE_AnalyzeBoundaryStatus_ {
+  LUMICE_ANALYZE_BOUNDARY_SAMPLED = 0,
+  LUMICE_ANALYZE_BOUNDARY_INVALID = 1,
+  LUMICE_ANALYZE_BOUNDARY_BUDGET = 2,
+  LUMICE_ANALYZE_BOUNDARY_CANCELLED = 3,
+  LUMICE_ANALYZE_BOUNDARY_DEADLINE = 4
+} LUMICE_AnalyzeBoundaryStatus;
+typedef struct LUMICE_AnalyzeBoundaryOptions_ {
+  int grid_n, max_evaluations;
+  double max_step, q_tolerance;  // radians
+  int max_refinement;
+} LUMICE_AnalyzeBoundaryOptions;
+typedef struct LUMICE_AnalyzeBoundaryCoverage_ {
+  int grid_n, evaluations, corridor_evaluations;
+  int unresolved_cells, degenerate_cells, failed_projections;
+  int globally_complete;  // always 0: subcell loops/tangencies can escape this sampled search
+} LUMICE_AnalyzeBoundaryCoverage;
+typedef struct LUMICE_AnalyzeBoundaryNode_ {
+  LUMICE_AnalyzeNode geometry;
+  double q[2];                       // free_axes order, radians; geometry.arclength = shortest-chart chord sum (rad)
+  double residual, corridor_margin;  // wall residual/margin: length; TIR residual: dimensionless
+  double positive_q[2];              // unit dq direction toward g>0 (wall) or total reflection (TIR)
+  int regular;                       // ONLY both scalar side probes resolved; does NOT certify sky rank or ray recovery
+  double side_probe_rad, side_values[2];   // negative/positive probe; field TIR sign, opposite optics disc
+  double positive_sky[3], sky_tangent[3];  // unnormalized dF images, not a sky normal or bright side
+  double sky_jacobian;                     // signed F dot (F_q1 x F_q2), not curve speed
+} LUMICE_AnalyzeBoundaryNode;
+typedef struct LUMICE_AnalyzeBoundaryArc_ {
+  int piece_index;               // independent result-local index; clipped pieces can share branch
+  int kind, step, face, branch;  // literal step, entry=0; wall step/face=-1
+  int ends[2];                   // LUMICE_AnalyzeBoundaryEnd
+  const LUMICE_AnalyzeBoundaryNode* nodes;
+  int node_count;
+} LUMICE_AnalyzeBoundaryArc;
+typedef struct LUMICE_AnalyzeBoundaryTrace_ {
+  int status, piece_count;                // SAMPLED with zero pieces is not a completeness certificate
+  int free_axes[2];                       // 0 azimuth, 1 zenith, 2 roll
+  LUMICE_AnalyzeBoundaryOptions options;  // effective sampling/refinement budgets, separate from work counters
+  LUMICE_AnalyzeBoundaryCoverage coverage;
+} LUMICE_AnalyzeBoundaryTrace;
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeBoundaryDefaults(LUMICE_AnalyzeBoundaryOptions* out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTraceCorridorBoundariesControlled(
+    const LUMICE_AnalyzePath* path, const double sun[3], const LUMICE_AnalyzeManifold* manifold,
+    const LUMICE_AnalyzeBoundaryOptions* options, const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryTrace(const LUMICE_AnalyzeResult* result,
+                                                           LUMICE_AnalyzeBoundaryTrace* out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryArc(const LUMICE_AnalyzeResult* result, int piece_index,
+                                                         LUMICE_AnalyzeBoundaryArc* out);
+
+// Selected TIR piece only, evaluated at stored poses (no retracing or inverse map).
+// Source context is retained by value. Supplied path must match shape, literal word AND n;
+// no replacement sun/manifold can be supplied. Wall pieces and other result kinds reject.
+// Legacy MirrorResult explicitly rejects BoundaryTrace/Profile: retrace each literal mirror.
+typedef enum LUMICE_AnalyzeSheetGeometryStatus_ {
+  LUMICE_ANALYZE_SHEET_UNAVAILABLE = 0,
+  LUMICE_ANALYZE_SHEET_AVAILABLE = 1,
+  LUMICE_ANALYZE_SHEET_DEGENERATE = 2
+} LUMICE_AnalyzeSheetGeometryStatus;
+typedef struct LUMICE_AnalyzeTirProfileNode_ {
+  int node_index;  // original piece node index, also on a cancelled prefix
+  int context_valid;
+  LUMICE_AnalyzeDensityValue rho, log_rho;
+  LUMICE_AnalyzeOptics optics;                // A and per-interface factors/T from the existing optical chain
+  int geometry_status;                        // independent of density flags, area status and side regularity
+  double sky_jacobian, inverse_abs_jacobian;  // inverse is NaN unless full rank, no epsilon cap
+} LUMICE_AnalyzeTirProfileNode;
+typedef struct LUMICE_AnalyzeTirProfile_ {
+  LUMICE_AnalyzeBoundaryArc arc;      // owned copy of the ENTIRE selected piece, even after cancellation
+  LUMICE_AnalyzeBoundaryTrace trace;  // source status and coverage, not profile progress
+  const LUMICE_AnalyzeTirProfileNode* nodes;
+  int node_count, stop_requested;  // completed prefix, one-to-one with original nodes
+} LUMICE_AnalyzeTirProfile;
+// Uses ProfileDefaults/options for context validation, grazing note and relative rank test.
+// Each regular sheet contributes rho*A*T/abs(J) under raw free-coordinate dq (NOT Haar,
+// NOT line density, NOT summed BandSum). Zero area, singular J and flagged density are distinct.
+// ExpandNode(path, &profile.arc.nodes[i].geometry, ...) recovers an actual ray or an explicit
+// refusal. g>0 does not imply Evaluate's area gate admits a ray; never offset/fabricate one.
+// Every nested borrow belongs to the profile result, independent of trace/path/density lifetime.
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeTirProfileControlled(const LUMICE_AnalyzePath* path,
+                                                               const LUMICE_AnalyzeResult* boundaries, int piece_index,
+                                                               const LUMICE_AnalyzeDensity* density,
+                                                               const LUMICE_AnalyzeProfileOptions* options,
+                                                               const LUMICE_AnalyzeControl* control,
+                                                               LUMICE_AnalyzeResult** out);
+LUMICE_API LUMICE_ErrorCode LUMICE_AnalyzeGetTirProfile(const LUMICE_AnalyzeResult* result,
+                                                        LUMICE_AnalyzeTirProfile* out);
+
 #ifdef __cplusplus
 }
 #endif

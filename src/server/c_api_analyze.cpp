@@ -219,6 +219,35 @@ struct OpticsSnapshot {
              Wire(x.area),       Data(interfaces), Count(interfaces.size()) };
   }
 };
+LUMICE_AnalyzeBoundaryCoverage Wire(const a::BoundaryCoverage& x) {
+  return { x.grid_n,           x.evaluations,        x.corridor_evaluations, x.unresolved_cells,
+           x.degenerate_cells, x.failed_projections, x.globally_complete };
+}
+struct BoundarySnapshot {
+  std::vector<LUMICE_AnalyzeBoundaryNode> nodes;
+  LUMICE_AnalyzeBoundaryArc view{};
+  BoundarySnapshot(const a::BoundaryArc& arc, int piece_index) {
+    for (const auto& n : arc.nodes) {
+      LUMICE_AnalyzeBoundaryNode v{};
+      v.geometry = Wire(n.geometry);
+      Copy(n.q, v.q);
+      v.residual = n.residual;
+      v.corridor_margin = n.corridor_margin;
+      Copy(n.positive_q, v.positive_q);
+      v.regular = n.regular;
+      v.side_probe_rad = n.side_probe_rad;
+      Copy(n.side_values, v.side_values);
+      Copy(n.positive_sky, v.positive_sky);
+      Copy(n.sky_tangent, v.sky_tangent);
+      v.sky_jacobian = n.sky_jacobian;
+      nodes.push_back(v);
+    }
+    view = { piece_index, static_cast<int>(arc.kind),
+             arc.step,    arc.face,
+             arc.branch,  { static_cast<int>(arc.ends[0]), static_cast<int>(arc.ends[1]) },
+             Data(nodes), Count(nodes.size()) };
+  }
+};
 struct ProfileNodeSnapshot {
   OpticsSnapshot main;
   std::vector<OpticsSnapshot> wavelengths;
@@ -258,8 +287,20 @@ struct LUMICE_AnalyzeResult_ {
     kBandSum,
     kSpectralTir,
     kCollapsedFiber,
-    kRandomRadial
+    kRandomRadial,
+    kBoundaryTrace,
+    kTirProfile
   };
+  a::BoundaryTrace boundary_trace;
+  std::unique_ptr<LUMICE_AnalyzePath> boundary_path;
+  a::PoseManifold boundary_manifold;
+  std::array<double, 3> boundary_sun{};
+  LUMICE_AnalyzeBoundaryTrace boundary_info{};
+  std::vector<BoundarySnapshot> boundary_arcs;
+  a::TirProfile tir_profile;
+  std::vector<OpticsSnapshot> tir_optics;
+  std::vector<LUMICE_AnalyzeTirProfileNode> tir_nodes;
+  int tir_piece_index = -1;
   a::RandomRadialResult radial;
   std::vector<LUMICE_AnalyzeRandomRadialBin> radial_bins;
   std::vector<LUMICE_AnalyzeRandomRadialWavelengthBin> radial_wavelength_bins;
@@ -305,6 +346,34 @@ struct LUMICE_AnalyzeResult_ {
   // Views borrow only owned storage. Lazy collapsed profiles publish once under their mutex;
   // no published snapshot is ever changed or relocated.
   void DoSnapshot() {
+    if (kind == Kind::kBoundaryTrace || kind == Kind::kTirProfile) {
+      for (size_t i = 0; i < boundary_trace.arcs.size(); ++i) {
+        boundary_arcs.emplace_back(boundary_trace.arcs[i], kind == Kind::kTirProfile ? tir_piece_index : Count(i));
+      }
+      if (kind == Kind::kBoundaryTrace) {
+        int axes[3];
+        boundary_manifold.FreeAxes(axes);
+        boundary_info.status = static_cast<int>(boundary_trace.status);
+        boundary_info.piece_count = Count(boundary_arcs.size());
+        boundary_info.free_axes[0] = axes[0];
+        boundary_info.free_axes[1] = axes[1];
+        boundary_info.coverage = Wire(boundary_trace.coverage);
+      } else {
+        for (const auto& node : tir_profile.nodes) {
+          tir_optics.emplace_back(node.main);
+        }
+        for (size_t i = 0; i < tir_profile.nodes.size(); ++i) {
+          const auto& n = tir_profile.nodes[i];
+          const int status =
+              n.geometry.status == a::ProfileGeometryStatus::kAvailable  ? LUMICE_ANALYZE_SHEET_AVAILABLE :
+              n.geometry.status == a::ProfileGeometryStatus::kDegenerate ? LUMICE_ANALYZE_SHEET_DEGENERATE :
+                                                                           LUMICE_ANALYZE_SHEET_UNAVAILABLE;
+          tir_nodes.push_back({ Count(i), n.context_valid, Wire(n.rho), Wire(n.log_rho), tir_optics[i].view, status,
+                                boundary_trace.arcs.front().nodes[i].sky_jacobian,
+                                n.geometry.inverse_normal_jacobian });
+        }
+      }
+    }
     if (kind == Kind::kRandomRadial) {
       for (const auto& b : radial.bins) {
         LUMICE_AnalyzeRandomRadialBin v{ b.delta_lo_rad, b.delta_hi_rad,        b.delta_center_rad,
@@ -1250,6 +1319,121 @@ LUMICE_ErrorCode LUMICE_AnalyzeGetBandMap(const LUMICE_AnalyzeResult* result, LU
     return LUMICE_ERR_INVALID_VALUE;
   }
   *out = result->band_view;
+  return LUMICE_OK;
+}
+
+LUMICE_ErrorCode LUMICE_AnalyzeBoundaryDefaults(LUMICE_AnalyzeBoundaryOptions* out) {
+  if (!out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  const a::BoundaryOptions p;
+  *out = { p.grid_n, p.max_evaluations, p.max_step, p.q_tolerance, p.max_refinement };
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeTraceCorridorBoundariesControlled(const LUMICE_AnalyzePath* path, const double sun[3],
+                                                                 const LUMICE_AnalyzeManifold* manifold,
+                                                                 const LUMICE_AnalyzeBoundaryOptions* options,
+                                                                 const LUMICE_AnalyzeControl* control,
+                                                                 LUMICE_AnalyzeResult** out) {
+  if (!path || !sun || !manifold || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || !a::ValidateUnitVector(sun)) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto m = Manifold(*manifold);
+    if (m.Dimension() != 2) {
+      throw std::invalid_argument("expected Q2 manifold");
+    }
+    a::BoundaryOptions p;
+    if (options) {
+      p = { options->grid_n,      options->max_evaluations, options->max_step,
+            options->q_tolerance, options->max_refinement,  nullptr };
+    }
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    p.stop = control ? &stop : nullptr;
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kBoundaryTrace);
+    r->boundary_trace =
+        a::TraceCorridorBoundaries(path->normals, path->polygons, path->slots.data(), Count(path->slots.size()),
+                                   path->value.field().RefractiveIndex(), sun, m, p);
+    if (r->boundary_trace.status == a::BoundaryStatus::kInvalidInput) {
+      throw std::invalid_argument("boundary options/context");
+    }
+    r->boundary_info.options = { p.grid_n, p.max_evaluations, p.max_step, p.q_tolerance, p.max_refinement };
+    r->boundary_path =
+        std::make_unique<LUMICE_AnalyzePath>(path->shape, path->value.faces(), path->value.field().RefractiveIndex());
+    r->boundary_manifold = m;
+    std::copy_n(sun, 3, r->boundary_sun.begin());
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryTrace(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeBoundaryTrace* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kBoundaryTrace) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->boundary_info;
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetBoundaryArc(const LUMICE_AnalyzeResult* result, int piece_index,
+                                              LUMICE_AnalyzeBoundaryArc* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kBoundaryTrace || piece_index < 0 ||
+      static_cast<size_t>(piece_index) >= result->boundary_arcs.size()) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = result->boundary_arcs[static_cast<size_t>(piece_index)].view;
+  return LUMICE_OK;
+}
+LUMICE_ErrorCode LUMICE_AnalyzeTirProfileControlled(const LUMICE_AnalyzePath* path,
+                                                    const LUMICE_AnalyzeResult* boundaries, int piece_index,
+                                                    const LUMICE_AnalyzeDensity* density,
+                                                    const LUMICE_AnalyzeProfileOptions* options,
+                                                    const LUMICE_AnalyzeControl* control, LUMICE_AnalyzeResult** out) {
+  if (!path || !boundaries || !density || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (*out || boundaries->kind != LUMICE_AnalyzeResult::Kind::kBoundaryTrace || piece_index < 0 ||
+      static_cast<size_t>(piece_index) >= boundaries->boundary_trace.arcs.size() ||
+      !SameShape(*path, *boundaries->boundary_path) ||
+      path->value.field().RefractiveIndex() != boundaries->boundary_path->value.field().RefractiveIndex()) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  return Guard([&] {
+    const auto& arc = boundaries->boundary_trace.arcs[static_cast<size_t>(piece_index)];
+    const a::CurveProfileOptions p =
+        options ? a::CurveProfileOptions{ options->context_tolerance, options->grazing_discriminant,
+                                          options->rank_relative_tolerance } :
+                  a::CurveProfileOptions{};
+    a::DiscoveryStop stop;
+    stop.token = control ? &control->token : nullptr;
+    auto r = std::make_unique<LUMICE_AnalyzeResult>(LUMICE_AnalyzeResult::Kind::kTirProfile);
+    r->tir_profile = a::EvaluateTirProfile(arc, path->value, density->value, boundaries->boundary_manifold,
+                                           boundaries->boundary_sun.data(), p, control ? &stop : nullptr);
+    r->boundary_trace.arcs.push_back(arc);
+    r->boundary_info = boundaries->boundary_info;
+    r->tir_piece_index = piece_index;
+    Publish(std::move(r), out);
+  });
+}
+LUMICE_ErrorCode LUMICE_AnalyzeGetTirProfile(const LUMICE_AnalyzeResult* result, LUMICE_AnalyzeTirProfile* out) {
+  Clear(out);
+  if (!result || !out) {
+    return LUMICE_ERR_NULL_ARG;
+  }
+  if (result->kind != LUMICE_AnalyzeResult::Kind::kTirProfile) {
+    return LUMICE_ERR_INVALID_VALUE;
+  }
+  *out = { result->boundary_arcs.front().view, result->boundary_info, Data(result->tir_nodes),
+           Count(result->tir_nodes.size()), result->tir_profile.stop_requested };
   return LUMICE_OK;
 }
 

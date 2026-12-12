@@ -31,7 +31,7 @@ set(LUMICE_ENGINE_SURFACE_HEADERS
   src/include/lumice_render.h
   src/include/lumice_editor.h
   src/include/lumice_engine.h
-  # Literal objects and the additive interior-critical-terrain query/readers.
+  # Literal objects, critical terrain, Q2 corridor boundaries and selected TIR profiles.
   src/include/lumice_analyze.h
   src/include/lumice_analytic_core.h
 )

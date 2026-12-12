@@ -46,7 +46,7 @@ bool InManifold(const PoseManifold& manifold, const double param[3], double tole
   return true;
 }
 
-bool ValidNode(const PoseCurveNode& node, PoseCurveKind kind, const PoseManifold& manifold, const double sun[3],
+bool ValidNode(const PoseCurveNode& node, bool so3_context, const PoseManifold& manifold, const double sun[3],
                double tolerance) {
   if (!ValidateRotation(node.pose) || !ValidateUnitVector(node.u) || !ValidateUnitVector(node.sky)) {
     return false;
@@ -58,7 +58,7 @@ bool ValidNode(const PoseCurveNode& node, PoseCurveKind kind, const PoseManifold
       return false;
     }
   }
-  if (kind != PoseCurveKind::kSkyFiber) {
+  if (!so3_context) {
     if (!InManifold(manifold, node.param, tolerance)) {
       return false;
     }
@@ -73,15 +73,20 @@ bool ValidNode(const PoseCurveNode& node, PoseCurveKind kind, const PoseManifold
   return true;
 }
 
+enum class ProfileEvaluation { kLegacyCurve, kTirBoundary };
+
 ProfileOptics OpticalAt(const PathIntrinsic& path, const double u[3], const CurveProfileOptions& options,
-                        double* outgoing_body = nullptr) {
+                        double* outgoing_body = nullptr,
+                        ProfileEvaluation evaluation = ProfileEvaluation::kLegacyCurve) {
   ProfileOptics out;
   const auto& field = path.field();
   const int count = field.SlotCount();
   out.refractive_index = field.RefractiveIndex();
-  const FieldSample sample = path.EvaluateU(u);
-  out.valid = sample.v_p;
-  out.transmission = sample.t_p;
+  if (evaluation == ProfileEvaluation::kLegacyCurve) {
+    const FieldSample sample = path.EvaluateU(u);
+    out.valid = sample.v_p;
+    out.transmission = sample.t_p;
+  }
   out.area = path.EvaluateAreaU(u);
   out.interfaces.resize(static_cast<size_t>(count));
   const double incident[3] = { -u[0], -u[1], -u[2] };
@@ -95,6 +100,12 @@ ProfileOptics OpticalAt(const PathIntrinsic& path, const double u[3], const Curv
   ChainInterfaceDiagnostics<double> diag;
   const bool valid = TracePathChain(field.table(), field.slots(), count, out.refractive_index, incident, identity,
                                     outgoing, &detail, nullptr, &diag);
+  if (evaluation == ProfileEvaluation::kTirBoundary) {
+    // One evaluation owns validity, factors AND their product. A second instantiation
+    // (e.g. the field's kEvaluateAll) can round differently near critical sqrt(d).
+    out.valid = valid;
+    out.transmission = valid ? detail.fresnel_transmission : 0.0;
+  }
   if (valid && outgoing_body) {
     std::copy_n(outgoing, 3, outgoing_body);
   }
@@ -129,6 +140,39 @@ ProfileOptics OpticalAt(const PathIntrinsic& path, const double u[3], const Curv
     }
   }
   return out;
+}
+
+CurveProfileNode PhysicsAt(const PoseCurveNode& node, bool so3_context, const PathIntrinsic& path,
+                           const AxisPoseDensity& density, const PoseManifold& manifold, const double sun[3],
+                           const std::vector<const PathIntrinsic*>& wavelengths, const CurveProfileOptions& options,
+                           ProfileEvaluation evaluation = ProfileEvaluation::kLegacyCurve) {
+  CurveProfileNode value;
+  std::array<double, 9> pose;
+  std::copy_n(node.pose, 9, pose.begin());
+  value.rho = density.Evaluate(pose);
+  value.log_rho = density.LogDensity(pose);
+  value.context_valid = ValidNode(node, so3_context, manifold, sun, options.context_tolerance);
+  if (!value.context_valid) {
+    return value;
+  }
+  double outgoing_body[3];
+  value.main = OpticalAt(path, node.u, options, outgoing_body, evaluation);
+  if (value.main.valid && evaluation == ProfileEvaluation::kLegacyCurve) {
+    double outgoing[3];
+    BodyToWorld(node.pose, outgoing_body, outgoing);
+    for (int i = 0; i < 3; ++i) {
+      if (std::abs(node.sky[i] + outgoing[i]) > options.context_tolerance) {
+        value.context_valid = false;
+      }
+    }
+  }
+  for (const auto* wavelength : wavelengths) {
+    value.wavelengths.push_back(OpticalAt(*wavelength, node.u, options));
+  }
+  if (wavelengths.empty() && evaluation == ProfileEvaluation::kLegacyCurve) {
+    value.wavelengths.push_back(value.main);
+  }
+  return value;
 }
 
 // Free-coordinate sky tensor. The same evaluator supplies both the fold coefficient and the
@@ -353,48 +397,75 @@ CurveProfile EvaluateCurveProfile(const PoseCurve& curve, const PathIntrinsic& m
   out.coverage = curve.coverage;
   out.nodes.reserve(curve.nodes.size());
   for (const auto& node : curve.nodes) {
-    CurveProfileNode value;
-    std::array<double, 9> pose;
-    std::copy_n(node.pose, 9, pose.begin());
-    value.rho = density.Evaluate(pose);
-    value.log_rho = density.LogDensity(pose);
-    value.context_valid = ValidNode(node, curve.kind, manifold, sun, options.context_tolerance);
+    auto value = PhysicsAt(node, curve.kind == PoseCurveKind::kSkyFiber, main_path, density, manifold, sun, wavelengths,
+                           options);
     if (value.context_valid) {
-      double outgoing_body[3];
-      value.main = OpticalAt(main_path, node.u, options, outgoing_body);
-      if (value.main.valid) {
-        double outgoing[3];
-        BodyToWorld(node.pose, outgoing_body, outgoing);
-        for (int i = 0; i < 3; ++i) {
-          if (std::abs(node.sky[i] + outgoing[i]) > options.context_tolerance) {
-            value.context_valid = false;
-          }
-        }
-      }
-      for (const auto* path : wavelengths) {
-        value.wavelengths.push_back(OpticalAt(*path, node.u, options));
-      }
-      if (wavelengths.empty()) {
-        value.wavelengths.push_back(value.main);
-      }
-      if (value.context_valid) {
-        const int index = static_cast<int>(&node - curve.nodes.data());
-        const bool point_image =
-            (curve.kind == PoseCurveKind::kCaustic2D || curve.kind == PoseCurveKind::kFamily1D) &&
-            std::any_of(curve.segments.begin(), curve.segments.end(), [&](const CurveSegment& s) {
-              return s.kind == CurveSegmentKind::kPointImage && s.start_idx <= index && index <= s.end_idx;
-            });
-        // A constant-sky pose fiber has no one-dimensional image Jacobian or fold factor.
-        if (point_image) {
-          value.geometry.status = ProfileGeometryStatus::kNotApplicable;
-        } else {
-          value.geometry = GeometryAt(main_path, node, curve.kind, manifold, sun, options);
-        }
+      const int index = static_cast<int>(&node - curve.nodes.data());
+      const bool point_image =
+          (curve.kind == PoseCurveKind::kCaustic2D || curve.kind == PoseCurveKind::kFamily1D) &&
+          std::any_of(curve.segments.begin(), curve.segments.end(), [&](const CurveSegment& s) {
+            return s.kind == CurveSegmentKind::kPointImage && s.start_idx <= index && index <= s.end_idx;
+          });
+      // A constant-sky pose fiber has no one-dimensional image Jacobian or fold factor.
+      if (point_image) {
+        value.geometry.status = ProfileGeometryStatus::kNotApplicable;
       } else {
-        value.geometry.status = ProfileGeometryStatus::kInvalidNode;
+        value.geometry = GeometryAt(main_path, node, curve.kind, manifold, sun, options);
       }
     } else {
       value.geometry.status = ProfileGeometryStatus::kInvalidNode;
+    }
+    out.nodes.push_back(std::move(value));
+  }
+  return out;
+}
+
+TirProfile EvaluateTirProfile(const BoundaryArc& arc, const PathIntrinsic& path, const AxisPoseDensity& density,
+                              const PoseManifold& manifold, const double sun[3], const CurveProfileOptions& options,
+                              const DiscoveryStop* stop) {
+  if (arc.kind != BoundaryKind::kInternalTir || !ValidOptions(options) || !ValidateUnitVector(sun) ||
+      !manifold.IsValid() || manifold.Dimension() != 2) {
+    throw std::invalid_argument("TIR profile requires an internal TIR piece and valid Q2 context/options");
+  }
+  TirProfile out;
+  const auto& field = path.field();
+  int axes[3];
+  manifold.FreeAxes(axes);
+  const CausticContinuationParams params;
+  const caustic_detail::Context2D context(field.table(), field.slots(), field.SlotCount(), field.RefractiveIndex(), sun,
+                                          manifold, axes[0], axes[1], params);
+  out.nodes.reserve(arc.nodes.size());
+  for (const auto& boundary : arc.nodes) {
+    if (caustic_detail::CheckStop(stop)) {
+      out.stop_requested = true;
+      break;
+    }
+    const auto& node = boundary.geometry;
+    // Validate sky with the SAME exact-slab-aware projection that produced the boundary.
+    // Raw exit Snell cancellation loses sqrt(eps) near grazing even with exact pose/u;
+    // it is still the optical-factor authority, but not a competing sky/context authority.
+    auto value = PhysicsAt(node, false, path, density, manifold, sun, {}, options, ProfileEvaluation::kTirBoundary);
+    const auto projected = caustic_detail::Evaluate2DJet1(context, boundary.q, false);
+    value.context_valid &= projected.valid;
+    if (projected.valid) {
+      for (int k = 0; k < 3; ++k) {
+        value.context_valid &= std::abs(projected.sky[k] - node.sky[k]) <= options.context_tolerance;
+      }
+    }
+    auto& geometry = value.geometry;
+    geometry.status = ProfileGeometryStatus::kUnavailable;
+    geometry.sigma1 = node.sigma1;
+    geometry.sigma2 = node.sigma2;
+    if (!value.context_valid) {
+      geometry.status = ProfileGeometryStatus::kInvalidNode;
+    } else if (std::isfinite(boundary.sky_jacobian) && std::isfinite(node.sigma1) && std::isfinite(node.sigma2)) {
+      if (!(node.sigma1 > 0) || node.sigma2 / node.sigma1 <= options.rank_relative_tolerance ||
+          boundary.sky_jacobian == 0) {
+        geometry.status = ProfileGeometryStatus::kDegenerate;
+      } else {
+        geometry.status = ProfileGeometryStatus::kAvailable;
+        geometry.inverse_normal_jacobian = 1 / std::abs(boundary.sky_jacobian);
+      }
     }
     out.nodes.push_back(std::move(value));
   }
@@ -642,7 +713,8 @@ ProfileChromaticPoint RetraceProfileSeed(const PathIntrinsic& path, PoseCurveKin
   const bool valid_index =
       internal_index == -1 || (internal_index >= 1 && internal_index < path.field().SlotCount() - 1);
   if (!ValidChromaticOptions(options) || !ValidateUnitVector(sun) || !CorrectDimension(kind, manifold) ||
-      !ValidNode(seed, kind, manifold, sun, CurveProfileOptions{}.context_tolerance) || !valid_index) {
+      !ValidNode(seed, kind == PoseCurveKind::kSkyFiber, manifold, sun, CurveProfileOptions{}.context_tolerance) ||
+      !valid_index) {
     return out;
   }
   int axes[3];

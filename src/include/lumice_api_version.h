@@ -644,6 +644,9 @@
 // solar setter compatibility retained; version aligned with the 5.x product line.
 // ADDED (v5.01): Haar Random radial profiles, threshold-free feature catalog and
 // controlled query/frozen reader in lumice_analyze.h. Existing layouts/signatures unchanged.
-#define LUMICE_API_VERSION 501
+// ADDED (v5.02): distinct Q2 BoundaryTrace controlled query/defaults/typed readers and
+// selected-piece TIR profiles with owned geometry/optics/density and signed dq Jacobians.
+// All previous enum values, layouts, signatures and dispatch behavior remain unchanged.
+#define LUMICE_API_VERSION 502
 
 #endif  // LUMICE_API_VERSION_H_

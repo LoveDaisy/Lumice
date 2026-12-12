@@ -258,6 +258,90 @@ compatibility surface or `raypath` CLI. `lumice_analyze.h` is not a renamed old 
 protocol. MC `analyze`, `render`, `benchmark`, filtering, coloring and the standalone analytic
 library's export surface remain.
 
+### Q² corridor boundaries and TIR profiles (v5.02)
+
+These are independent typed results, not new caustic kinds. One literal path query returns
+geometric `g=0` corridor walls and the critical curve of **every internal reflection step**,
+clipped to optical validity and (for TIR) `g>0`. Entry is step 0; repeated face labels retain
+separate step identities. `piece_index` identifies a specific connected clipped piece;
+`branch` identifies its raw result-local Q component and may repeat across pieces. Neither
+sky position nor body direction identifies a piece.
+
+C consumer order (the Inspector can use this without a presenter dependency):
+
+1. `AnalyzePathCreate(shape, faces, count, n, &path)` and
+   `AnalyzeManifoldFamily(2, 0, &manifold)` for Column. Create a density from the **actual**
+   axis law, not a substituted uniform law. Handles start NULL.
+2. `AnalyzeBoundaryDefaults(&options)`; optionally change grid/refinement/evaluation budgets.
+   Call `AnalyzeTraceCorridorBoundariesControlled(path, sun, &manifold, &options, control, &trace)`.
+   NULL options/control select defaults/no stop. Exactly two free axes are required.
+3. `AnalyzeGetBoundaryTrace(trace, &info)` then `AnalyzeGetBoundaryArc(trace, piece, &arc)`.
+   Inspect status, effective options, work counters, unresolved cells and both endpoint reasons
+   independently. `SAMPLED` means the finite search finished, **not** global completeness;
+   zero pieces is not a proof of absent curves. Cancelled/budget results retain any published
+   pieces. Invalid inputs/options fail the C call and publish no result.
+4. Only for `arc.kind == LUMICE_ANALYZE_INTERNAL_TIR`, call
+   `AnalyzeTirProfileControlled(path, trace, piece, density, profile_options, control, &profile)`;
+   NULL profile options use `AnalyzeProfileDefaults`. `AnalyzeGetTirProfile` returns the owned
+   full selected arc plus a completed physics prefix (`node_index` matches the original node).
+   `stop_requested` describes profile work, while `trace.status/coverage/options` retain source
+   evidence. This evaluates stored poses without retracing, wavelength following or inverse maps.
+5. If a physical ray is needed, call `AnalyzeExpandNode(path, &view.arc.nodes[i].geometry, &ray)`.
+   Check `ray.ray.status`, `area.status` and contact/direction counts before consuming them.
+   Recoverability is distinct from `corridor_margin>0`: the numerical area gate can reject a
+   geometrically open, tiny-area TIR node. Its profile remains present with explicit refusal;
+   no offset or positive-area representative is fabricated. Walls have no TIR Profile.
+6. Destroy each owning slot with `AnalyzeResultDestroy`, `AnalyzeDensityDestroy` and
+   `AnalyzePathDestroy`. A profile owns its arc, density values and nested interface arrays,
+   independent of source trace/path/density destruction. Trace borrows last until trace Destroy;
+   profile borrows last until profile Destroy. Getters do not mutate either snapshot.
+
+The profile cannot accept a replacement sun/manifold: it uses the trace's captured context.
+The supplied path must match the original shape, literal word **and refractive index** by value;
+an equivalent newly created path is allowed, a mismatched context is rejected. Existing
+Curve/Profile/Fiber/Spectral/Collapsed getters and queries reject these distinct result kinds.
+`AnalyzeMirrorResult` returns `INVALID_VALUE`, `compatible=0`, no result for boundaries/profiles:
+trace each literal mirrored path afresh instead of reusing untransformed steps or face numbers.
+
+Units and independent availability:
+
+- `q` follows `info.free_axes` (0 azimuth, 1 zenith, 2 roll), in radians. Arclength is the sum of
+  shortest periodic-chart angular chords in that order, not sky length or SO(3) geodesic length.
+- Wall residual and corridor margin are crystal lengths; TIR residual and side values are
+  dimensionless. `positive_q` is unit in the raw Euclidean dq metric toward geometric opening
+  (wall) or total reflection (TIR). `regular` certifies only the two recorded scalar-side probes.
+  `positive_sky=dF(positive_q)` and `sky_tangent` are unnormalized differential images, possibly
+  oblique or degenerate: neither is a unit sky normal or a brighter-side claim.
+- `optics.area.value` is projected entry area (length²); interface `factor` and product
+  `transmission` are dimensionless. TIR Profile takes validity, factors and their product from
+  **one** optical-chain evaluation; legacy Curve/Profile field-sample outputs are unchanged.
+  Optics discriminant has the **opposite** sign to boundary TIR residual: negative means total
+  reflection. At the critical step the theoretical factor is one; its evaluated departure scales
+  as the square root of the positive optics residual, so do not demand linear residual-relative
+  accuracy. Expansion and Profile are independent evaluations: alternate instruction/FMA rounding
+  in `d=1-rr²*(1-c²)` can produce sqrt-roundoff factor differences near criticality even for the
+  same pose. Compare them using a propagated cosine/discriminant uncertainty, not the tight
+  same-snapshot product tolerance. With `s=sqrt(max(d,0))`, unpolarized Fresnel is invariant under
+  `s/c -> c/s`; writing `z=min(c,s)/max(c,s)` bounds `|dR/dz|` by `2*(rr+1/rr)` without a spurious
+  singularity at entry grazing. Propagate the discriminant interval through the square root and
+  then that ratio: uncertainty is O(sqrt(eps)) at criticality, O(eps) away from it. The four-face
+  n=1.31 C regression uses a conservative gamma_512 pair-of-chains budget, discriminant uncertainty
+  `4*(1+rr²)*gamma_512`, and a `4*gamma_512` smooth-arithmetic floor; these are test comparison
+  allowances, not physical-value clamps or a universal accuracy bound for arbitrary path lengths.
+- `sky_jacobian = F dot (F_q1 cross F_q2)` is signed, per two free angular coordinates, not arc
+  speed. `geometry_status` separately reports available/full rank, degenerate, or unavailable;
+  `inverse_abs_jacobian` is NaN unless available. No epsilon is added to physical values.
+- `rho/log_rho/flags` are from the existing density authority. The curve contract uses that raw
+  coefficient with **free-coordinate dq**, without silently converting to Haar probability or
+  conditioning on the arc. Where geometry and density are available, `rho*A*T/abs(J)` is the
+  contribution of this local sheet only, not line density, the sum over other preimages, or
+  normalized BandSum photometry. Zero area, singular J, and unavailable/flagged density require
+  separate handling. Along-curve factor changes alone do not establish cross-curve contrast.
+
+The engine and test-api exports are generated from `lumice_analyze.h` via
+`cmake/export_surfaces.cmake`; the standalone `LUMICE_ANALYTIC_*` library ABI is unchanged.
+No GUI drawing, ridge/envelope extraction or chromatic curve tracking is part of this interface.
+
 ### Retained capability version history
 
 **v4.49** is a pure append plus a behavior restoration. Added: `LUMICE_CouldFilterMatchFace(crystal,
