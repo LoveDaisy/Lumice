@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797105572434,
+  "lastUpdate": 1797105575101,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "70dda9574544802c694f797db371a6c915332fce",
-          "message": "Merge pull request #668 from LoveDaisy/goal/analyze-v2-goal-3a-c\n\nAnalyze v2 Goal 3a：四对象新 C 能力面",
-          "timestamp": "2026-11-29T10:41:00+08:00",
-          "tree_id": "209c9c5ddbbea7e7ae1370ae142bbee7e501b2c8",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/70dda9574544802c694f797db371a6c915332fce"
-        },
-        "date": 1795920523237,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 96.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "def32ad4fe97ac4e391acf8b85ccc993bd4f6858",
           "message": "Merge pull request #669 from LoveDaisy/goal/build-test-build-sh-t-test-sh\n\n重构 build/test 脚本边界：build.sh 去 -t，测试权归 test.sh",
           "timestamp": "2026-11-29T13:08:46+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2285b8c4a147e4f9162e85f61c5a60c2527722d7",
+          "message": "Merge pull request #787 from LoveDaisy/goal/enable-street-lamp-simulation-in-lumice-gui\n\nEnable street lamp simulation in the GUI",
+          "timestamp": "2026-12-13T03:55:25+08:00",
+          "tree_id": "2c591e2c29fe43988ee12554cf88d1a47be2bc53",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/2285b8c4a147e4f9162e85f61c5a60c2527722d7"
+        },
+        "date": 1797105574321,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 102,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.4,
             "unit": "%"
           }
         ]
