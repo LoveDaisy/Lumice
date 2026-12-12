@@ -313,10 +313,21 @@ Units and independent availability:
   `positive_sky=dF(positive_q)` and `sky_tangent` are unnormalized differential images, possibly
   oblique or degenerate: neither is a unit sky normal or a brighter-side claim.
 - `optics.area.value` is projected entry area (length²); interface `factor` and product
-  `transmission` are dimensionless, evaluated by the existing optical chain. Optics discriminant
-  has the **opposite** sign to boundary TIR residual: negative means total reflection. At the
-  critical step the theoretical factor is one; its evaluated departure scales as the square
-  root of the positive optics residual, so do not demand linear residual-relative accuracy.
+  `transmission` are dimensionless. TIR Profile takes validity, factors and their product from
+  **one** optical-chain evaluation; legacy Curve/Profile field-sample outputs are unchanged.
+  Optics discriminant has the **opposite** sign to boundary TIR residual: negative means total
+  reflection. At the critical step the theoretical factor is one; its evaluated departure scales
+  as the square root of the positive optics residual, so do not demand linear residual-relative
+  accuracy. Expansion and Profile are independent evaluations: alternate instruction/FMA rounding
+  in `d=1-rr²*(1-c²)` can produce sqrt-roundoff factor differences near criticality even for the
+  same pose. Compare them using a propagated cosine/discriminant uncertainty, not the tight
+  same-snapshot product tolerance. With `s=sqrt(max(d,0))`, unpolarized Fresnel is invariant under
+  `s/c -> c/s`; writing `z=min(c,s)/max(c,s)` bounds `|dR/dz|` by `2*(rr+1/rr)` without a spurious
+  singularity at entry grazing. Propagate the discriminant interval through the square root and
+  then that ratio: uncertainty is O(sqrt(eps)) at criticality, O(eps) away from it. The four-face
+  n=1.31 C regression uses a conservative gamma_512 pair-of-chains budget, discriminant uncertainty
+  `4*(1+rr²)*gamma_512`, and a `4*gamma_512` smooth-arithmetic floor; these are test comparison
+  allowances, not physical-value clamps or a universal accuracy bound for arbitrary path lengths.
 - `sky_jacobian = F dot (F_q1 cross F_q2)` is signed, per two free angular coordinates, not arc
   speed. `geometry_status` separately reports available/full rank, degenerate, or unavailable;
   `inverse_abs_jacobian` is NaN unless available. No epsilon is added to physical values.

@@ -16,6 +16,30 @@
 namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kN = 1.31;
+// Independent evaluations need a conditioning bound, unlike one snapshot's factor product.
+// For this four-interface n=1.31 fixture, entry sqrt(d) >= sqrt(1-1/n^2), and
+// the two internal reflections are norm-preserving. gamma_512 conservatively budgets
+// the two short chains' transforms/dots/refraction/reflections, including alternate FMA.
+// d=1-rr^2*(1-c^2) then has absolute uncertainty <=4*(1+rr^2)*gamma_512.
+// Propagate that interval THROUGH sqrt(max(d,0)): it is O(sqrt(eps)) at criticality,
+// not O(eps). Fresnel R is invariant under t -> 1/t, t=sqrt(d)/c, so use
+// z=min(c,sqrt(d))/max(c,sqrt(d)) to avoid a fake 1/c singularity at entry grazing.
+// |dR/dz| <=2*(rr+1/rr); ratio perturbation <=2*(dc+ds)/lower_max.
+// The 4*gamma_512 smooth-arithmetic floor is >10x the observed 2.298e-14 CI delta.
+// This is a TEST uncertainty bound, never an epsilon added to a physical coefficient.
+double ColumnFactorRoundoff(const LUMICE_AnalyzeInterface& face, double rr) {
+  constexpr double eps = std::numeric_limits<double>::epsilon();
+  constexpr double cosine_error = 512 * eps / (1 - 512 * eps);
+  const double disc_error = 4 * (1 + rr * rr) * cosine_error;
+  const double root = std::sqrt(std::max(0.0, face.discriminant));
+  const double root_error = std::sqrt(std::max(0.0, face.discriminant + disc_error)) -
+                            std::sqrt(std::max(0.0, face.discriminant - disc_error));
+  const double lower_max = std::max(face.incidence, root) - cosine_error - root_error;
+  EXPECT_GT(lower_max, 0);  // c and sqrt(d) cannot both vanish for this fixture's rr != 1.
+  const double ratio_error = 2 * (cosine_error + root_error) / lower_max;
+  return 4 * cosine_error + 2 * (rr + 1 / rr) * ratio_error;
+}
+
 // These are ABI tests, not a second sweep of the numerical solver's corpus. Fixed inputs
 // and closed-form anchors below come from DPField.MinimumDeviationOfTheDirectPathMatchesTheClosedForm,
 // CurveProfile.GoalOneColumnApexCliffAndLowitzBranchAnchors and SkyBlurField's pole identities.
@@ -1359,6 +1383,8 @@ TEST(AnalyzeCapi, BoundaryColumnSignedJacobianTirPhysicsAndActualRays) {
           EXPECT_TRUE(n.optics.interfaces[k].factor_available);
           product *= n.optics.interfaces[k].factor;
         }
+        // Both ordered four-factor products of [0,1] have <=gamma_4 roundoff
+        // (<9e-16 each), so 2e-15 bounds their difference without sqrt(d) disagreement.
         EXPECT_NEAR(n.optics.transmission, product, 2e-15);
         const auto& critical = n.optics.interfaces[arc.step];
         EXPECT_NEAR(critical.discriminant, -b.residual, 2e-14);
@@ -1395,7 +1421,10 @@ TEST(AnalyzeCapi, BoundaryColumnSignedJacobianTirPhysicsAndActualRays) {
             plane += normal[axis] * (point[axis] - corner[axis]);
           }
           EXPECT_NEAR(plane, 0, 2e-10);
-          EXPECT_NEAR(expansion.interface_factors[k], n.optics.interfaces[k].factor, 2e-14);
+          // Expansion is a separate evaluation; use the propagated Fresnel interval,
+          // not the same-snapshot product ruler above (see ColumnFactorRoundoff).
+          EXPECT_NEAR(expansion.interface_factors[k], n.optics.interfaces[k].factor,
+                      ColumnFactorRoundoff(n.optics.interfaces[k], k == 0 ? 1 / kN : kN));
           if (k < 3) {
             double leg[3], cross[3];
             for (int axis = 0; axis < 3; ++axis) {

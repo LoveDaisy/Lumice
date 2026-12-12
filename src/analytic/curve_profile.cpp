@@ -73,15 +73,20 @@ bool ValidNode(const PoseCurveNode& node, bool so3_context, const PoseManifold& 
   return true;
 }
 
+enum class ProfileEvaluation { kLegacyCurve, kTirBoundary };
+
 ProfileOptics OpticalAt(const PathIntrinsic& path, const double u[3], const CurveProfileOptions& options,
-                        double* outgoing_body = nullptr) {
+                        double* outgoing_body = nullptr,
+                        ProfileEvaluation evaluation = ProfileEvaluation::kLegacyCurve) {
   ProfileOptics out;
   const auto& field = path.field();
   const int count = field.SlotCount();
   out.refractive_index = field.RefractiveIndex();
-  const FieldSample sample = path.EvaluateU(u);
-  out.valid = sample.v_p;
-  out.transmission = sample.t_p;
+  if (evaluation == ProfileEvaluation::kLegacyCurve) {
+    const FieldSample sample = path.EvaluateU(u);
+    out.valid = sample.v_p;
+    out.transmission = sample.t_p;
+  }
   out.area = path.EvaluateAreaU(u);
   out.interfaces.resize(static_cast<size_t>(count));
   const double incident[3] = { -u[0], -u[1], -u[2] };
@@ -95,6 +100,12 @@ ProfileOptics OpticalAt(const PathIntrinsic& path, const double u[3], const Curv
   ChainInterfaceDiagnostics<double> diag;
   const bool valid = TracePathChain(field.table(), field.slots(), count, out.refractive_index, incident, identity,
                                     outgoing, &detail, nullptr, &diag);
+  if (evaluation == ProfileEvaluation::kTirBoundary) {
+    // One evaluation owns validity, factors AND their product. A second instantiation
+    // (e.g. the field's kEvaluateAll) can round differently near critical sqrt(d).
+    out.valid = valid;
+    out.transmission = valid ? detail.fresnel_transmission : 0.0;
+  }
   if (valid && outgoing_body) {
     std::copy_n(outgoing, 3, outgoing_body);
   }
@@ -134,7 +145,7 @@ ProfileOptics OpticalAt(const PathIntrinsic& path, const double u[3], const Curv
 CurveProfileNode PhysicsAt(const PoseCurveNode& node, bool so3_context, const PathIntrinsic& path,
                            const AxisPoseDensity& density, const PoseManifold& manifold, const double sun[3],
                            const std::vector<const PathIntrinsic*>& wavelengths, const CurveProfileOptions& options,
-                           bool verify_chain_sky = true) {
+                           ProfileEvaluation evaluation = ProfileEvaluation::kLegacyCurve) {
   CurveProfileNode value;
   std::array<double, 9> pose;
   std::copy_n(node.pose, 9, pose.begin());
@@ -145,8 +156,8 @@ CurveProfileNode PhysicsAt(const PoseCurveNode& node, bool so3_context, const Pa
     return value;
   }
   double outgoing_body[3];
-  value.main = OpticalAt(path, node.u, options, outgoing_body);
-  if (value.main.valid && verify_chain_sky) {
+  value.main = OpticalAt(path, node.u, options, outgoing_body, evaluation);
+  if (value.main.valid && evaluation == ProfileEvaluation::kLegacyCurve) {
     double outgoing[3];
     BodyToWorld(node.pose, outgoing_body, outgoing);
     for (int i = 0; i < 3; ++i) {
@@ -158,7 +169,7 @@ CurveProfileNode PhysicsAt(const PoseCurveNode& node, bool so3_context, const Pa
   for (const auto* wavelength : wavelengths) {
     value.wavelengths.push_back(OpticalAt(*wavelength, node.u, options));
   }
-  if (wavelengths.empty()) {
+  if (wavelengths.empty() && evaluation == ProfileEvaluation::kLegacyCurve) {
     value.wavelengths.push_back(value.main);
   }
   return value;
@@ -433,7 +444,7 @@ TirProfile EvaluateTirProfile(const BoundaryArc& arc, const PathIntrinsic& path,
     // Validate sky with the SAME exact-slab-aware projection that produced the boundary.
     // Raw exit Snell cancellation loses sqrt(eps) near grazing even with exact pose/u;
     // it is still the optical-factor authority, but not a competing sky/context authority.
-    auto value = PhysicsAt(node, false, path, density, manifold, sun, {}, options, false);
+    auto value = PhysicsAt(node, false, path, density, manifold, sun, {}, options, ProfileEvaluation::kTirBoundary);
     const auto projected = caustic_detail::Evaluate2DJet1(context, boundary.q, false);
     value.context_valid &= projected.valid;
     if (projected.valid) {
