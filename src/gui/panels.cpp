@@ -926,35 +926,94 @@ void ReopenEditorOnPickCompletion(GuiState& state, const std::optional<EntryId>&
 // the two segments itself, with Simulation default-collapsed) ==========
 
 void RenderSunControls(GuiState& state) {
-  components::DrawSectionHeading("Sun");
-  {
-    const components::ControlGroup control_group{};
-    // The widget only writes state.sun.altitude; the
-    // resulting dirty is derived by ReconcileGuiEffects in SyncFromPoller (diff on state.sun vs.
-    // last_committed_state.sun). The pre-migration DIRTY_IF wrapper is retired at this call site.
-    // Domain and format read from the field editor registry, not written here. `fmt` is passed
-    // explicitly even though it currently equals SliderWithInput's own default: relying on the
-    // default would leave the display precision as a second statement this call site makes on its
-    // own, which is the thing being removed. The LABEL comes from the same registry (PanelLabel),
-    // for the same reason and with one more reader: the Summary window prints the registry's word,
-    // so a control spelled here by hand could drift from the page a user holds up beside it.
-    const FieldEditorConstraint alt_c = ConstraintFor("sun.altitude", state);
-    SliderWithInput(PanelLabel("sun.altitude").c_str(), &state.sun.altitude, static_cast<float>(alt_c.min_value),
-                    static_cast<float>(alt_c.max_value), alt_c.fmt, alt_c.scale);
+  components::DrawSectionHeading("Light Source");
+  using Role = components::Command::Role;
+  const components::Command sources[]{ { "sun", "Sun", nullptr, true, nullptr, Role::kChoice, !state.use_lamp },
+                                       { "lamp", "Lamp", nullptr, true, nullptr, Role::kChoice, state.use_lamp } };
+  if (auto source = components::DrawCommands("light_source", { sources, 2 })) {
+    state.use_lamp = *source == "lamp";
+    if (state.use_lamp)
+      state.workspace.mode = GuiState::WorkspaceMode::kRender;
   }
-  if (components::InspectItem().hovered) {
-    SetWrappedTooltip("Sun elevation angle above the horizon");
+  if (state.use_lamp) {
+    const auto scalar = [&](const char* key) {
+      const auto* schema = FindFieldSchema(key);
+      if (auto edit = components::DrawScalar(key, components::BindField(key, state), *schema->float_slot(state),
+                                             { components::LabelPlacement::kLeading })) {
+        *schema->float_slot(state) = *edit;
+      }
+    };
+    const auto check = [&](const char* key) {
+      const auto* schema = FindFieldSchema(key);
+      if (auto edit = components::DrawBoolField(key, components::BindField(key, state), *schema->bool_slot(state))) {
+        *schema->bool_slot(state) = *edit;
+      }
+    };
+    scalar("lamp.altitude");
+    scalar("lamp.distance");
+    scalar("lamp.radius");
+    if (state.lamp.distance <= state.lamp.radius) {
+      ImGui::TextWrapped(
+          "Eye distance must be greater than the lamp radius. Values kept; Run will reject this geometry.");
+    }
+    if (components::DrawDisclosure("lamp_medium", "Beam / crystal layer / atmosphere")) {
+      check("lamp.beam_enabled");
+      if (state.lamp.beam_enabled) {
+        scalar("lamp.beam_half_angle");
+        scalar("lamp.beam_tilt");
+        scalar("lamp.beam_azimuth");
+        ImGui::TextWrapped("Tilt: 0 down, 180 up. Local azimuth: 0 toward observer, +90 toward +y.");
+      } else {
+        ImGui::TextDisabled("Omnidirectional");
+      }
+      check("lamp.has_z_min");
+      if (state.lamp.has_z_min)
+        scalar("lamp.z_min");
+      check("lamp.has_z_max");
+      if (state.lamp.has_z_max)
+        scalar("lamp.z_max");
+      scalar("lamp.range");
+      scalar("lamp.extinction_per_km");
+      ImGui::TextWrapped(
+          "Heights are relative to the eye (m), not ground. Ground does not block light. Range 0 is unlimited.");
+      if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max) {
+        ImGui::TextWrapped("Lower height exceeds upper height. Values kept; correct the bounds before Run.");
+      }
+    }
+    ImGui::TextWrapped(
+        "Lamp uses only the first scattering layer; continuation probability is ignored. Other layers are kept and "
+        "validated. Analyze is unavailable.");
+  } else {
+    {
+      const components::ControlGroup control_group{};
+      // The widget only writes state.sun.altitude; the
+      // resulting dirty is derived by ReconcileGuiEffects in SyncFromPoller (diff on state.sun vs.
+      // last_committed_state.sun). The pre-migration DIRTY_IF wrapper is retired at this call site.
+      // Domain and format read from the field editor registry, not written here. `fmt` is passed
+      // explicitly even though it currently equals SliderWithInput's own default: relying on the
+      // default would leave the display precision as a second statement this call site makes on its
+      // own, which is the thing being removed. The LABEL comes from the same registry (PanelLabel),
+      // for the same reason and with one more reader: the Summary window prints the registry's word,
+      // so a control spelled here by hand could drift from the page a user holds up beside it.
+      const FieldEditorConstraint alt_c = ConstraintFor("sun.altitude", state);
+      SliderWithInput(PanelLabel("sun.altitude").c_str(), &state.sun.altitude, static_cast<float>(alt_c.min_value),
+                      static_cast<float>(alt_c.max_value), alt_c.fmt, alt_c.scale);
+    }
+    if (components::InspectItem().hovered) {
+      SetWrappedTooltip("Sun elevation angle above the horizon");
+    }
+    {
+      const components::ControlGroup control_group{};
+      // AC2 migration path: same rationale as sun.altitude above.
+      const FieldEditorConstraint dia_c = ConstraintFor("sun.diameter", state);
+      SliderWithInput(PanelLabel("sun.diameter").c_str(), &state.sun.diameter, static_cast<float>(dia_c.min_value),
+                      static_cast<float>(dia_c.max_value), dia_c.fmt, dia_c.scale);
+    }
+    if (components::InspectItem().hovered) {
+      SetWrappedTooltip("Angular diameter of the sun disk. 0 = point source.");
+    }
   }
-  {
-    const components::ControlGroup control_group{};
-    // AC2 migration path: same rationale as sun.altitude above.
-    const FieldEditorConstraint dia_c = ConstraintFor("sun.diameter", state);
-    SliderWithInput(PanelLabel("sun.diameter").c_str(), &state.sun.diameter, static_cast<float>(dia_c.min_value),
-                    static_cast<float>(dia_c.max_value), dia_c.fmt, dia_c.scale);
-  }
-  if (components::InspectItem().hovered) {
-    SetWrappedTooltip("Angular diameter of the sun disk. 0 = point source.");
-  }
+  auto& spectrum = ActiveSpectrum(state);
   {
     const components::ControlWidth control_width{ -(UiPx(kLabelColWidth) + LabelColumnGapX()) };
     // Combo carries kSpectrumCount presets + "Custom..." tail (item count = kSpectrumComboItemCount).
@@ -967,13 +1026,13 @@ void RenderSunControls(GuiState& state) {
       return items;
     }();
     // Custom opens an immediate editor and selects its retained probes.
-    int combo_sel = state.sun.spectrum_index;
-    if (components::DrawNamedChoice(PanelLabel("sun.spectrum").c_str(), &combo_sel, kSpectrumComboItems,
-                                    kSpectrumComboItemCount)) {
+    int combo_sel = spectrum.spectrum_index;
+    if (components::DrawNamedChoice((state.use_lamp ? PanelLabel("lamp.spectrum") : PanelLabel("sun.spectrum")).c_str(),
+                                    &combo_sel, kSpectrumComboItems, kSpectrumComboItemCount)) {
       if (combo_sel == kCustomSpectrumIndex) {
         OpenSpectrumWindow(state);  // Select custom and open its immediate editor.
       } else {
-        state.sun.spectrum_index = combo_sel;
+        spectrum.spectrum_index = combo_sel;
         // Keep custom_spectrum intact — it is only read when spectrum_index==kCustomSpectrumIndex, so
         // switching to a preset and back restores the user's edits instead of silently discarding them.
       }
@@ -984,7 +1043,7 @@ void RenderSunControls(GuiState& state) {
           "\"Custom...\" opens an editor for a discrete wavelength/weight list.");
     }
   }
-  if (state.sun.spectrum_index == kCustomSpectrumIndex) {
+  if (spectrum.spectrum_index == kCustomSpectrumIndex) {
     if (components::DrawInlineAction("Edit spectrum...##spectrum_edit")) {
       OpenSpectrumWindow(state);  // re-open editor for the existing custom spectrum
     }

@@ -183,6 +183,7 @@ struct SettingsGroupTitle {
 };
 constexpr SettingsGroupTitle kSettingsGroupTitles[] = {
   { "sun", "Sun" },
+  { "lamp", "Lamp (meters; observer-relative heights)" },
   { "sim", "Simulation" },
   { "renderer", "Render" },
 };

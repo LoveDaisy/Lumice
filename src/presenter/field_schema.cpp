@@ -116,8 +116,9 @@ FieldSchemaEntry AspectPresetField() {
 FieldSchemaEntry CustomSpectrumField() {
   return Special(FieldControl::kCustomSpectrum, FieldEditorKind::kListEditor);
 }
-FieldSchemaEntry SpectrumField() {
-  auto e = ComboField([](SceneDocument& s) { return &s.sun.spectrum_index; }, kSpectrumNames, kSpectrumCount);
+FieldSchemaEntry SpectrumField(bool lamp = false) {
+  auto e = ComboField([=](SceneDocument& s) { return lamp ? &s.lamp.spectrum_index : &s.sun.spectrum_index; },
+                      kSpectrumNames, kSpectrumCount);
   e.control = FieldControl::kSpectrum;
   return e;
 }
@@ -308,6 +309,32 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
     // editor, no side door), so the generated row is not left read-only beside an editable
     // sibling.
     map.emplace("sun.custom_spectrum", CustomSpectrumField());
+    map.emplace("use_lamp", BoolField([](SceneDocument& s) { return &s.use_lamp; }));
+    const auto lamp_float = [&](const char* key, const char* label, float LampConfig::*member, float low, float high,
+                                const char* fmt) {
+      map.emplace(std::string("lamp.") + key,
+                  Labelled(FloatField([=](SceneDocument& s) { return &(s.lamp.*member); }, FixedDomain(low, high), fmt),
+                           label));
+    };
+    const auto lamp_bool = [&](const char* key, const char* label, bool LampConfig::*member) {
+      map.emplace(std::string("lamp.") + key,
+                  Labelled(BoolField([=](SceneDocument& s) { return &(s.lamp.*member); }), label));
+    };
+    lamp_float("altitude", "Altitude (deg)", &LampConfig::altitude, -90, 90, "%.2f");
+    lamp_float("distance", "Eye distance (m)", &LampConfig::distance, 0.001f, 10000, "%.3f");
+    lamp_float("radius", "Radius (m)", &LampConfig::radius, 0, 100, "%.3f");
+    lamp_bool("beam_enabled", "Directional beam", &LampConfig::beam_enabled);
+    lamp_float("beam_half_angle", "Half angle (deg)", &LampConfig::beam_half_angle, 0.01f, 179.99f, "%.2f");
+    lamp_float("beam_tilt", "Tilt (deg)", &LampConfig::beam_tilt, 0, 180, "%.2f");
+    lamp_float("beam_azimuth", "Local azimuth (deg)", &LampConfig::beam_azimuth, -180, 180, "%.2f");
+    lamp_bool("has_z_min", "Lower bound", &LampConfig::has_z_min);
+    lamp_float("z_min", "Lower height (m)", &LampConfig::z_min, -10000, 10000, "%.3f");
+    lamp_bool("has_z_max", "Upper bound", &LampConfig::has_z_max);
+    lamp_float("z_max", "Upper height (m)", &LampConfig::z_max, -10000, 10000, "%.3f");
+    lamp_float("range", "Range (m; 0=unlimited)", &LampConfig::range, 0, 100000, "%.3f");
+    lamp_float("extinction_per_km", "Extinction (/km)", &LampConfig::extinction_per_km, 0, 1000, "%.3f");
+    map.emplace("lamp.spectrum", Labelled(SpectrumField(true), "Spectrum"));
+    map.emplace("lamp.custom_spectrum", CustomSpectrumField());
 
     // ---- sim ----
     // Domain, format and scale come from presenter/ray_num_domain.hpp, which the analysis panel's own
@@ -551,6 +578,27 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
     map.emplace("right_panel_collapsed", BoolField([](SceneDocument& s) { return &s.right_panel_collapsed; }));
     map.emplace("modal_layout_vertical", BoolField([](SceneDocument& s) { return &s.modal_layout_compact; }));
 
+    for (auto& item : map) {
+      const auto key = item.first;
+      auto& field = item.second;
+      if (key.rfind("lamp.", 0) != 0 && key.rfind("sun.", 0) != 0)
+        continue;
+      const auto constraint = field.Constraint;
+      field.Constraint = [=](const SceneDocument& s, bool bg) {
+        auto c = constraint(s, bg);
+        if ((key.rfind("lamp.", 0) == 0) != s.use_lamp) {
+          c.enabled = false;
+          c.disabled_reason = "Stored for the other light source. Switch Sun / Lamp to edit it; all values are kept.";
+          return c;
+        }
+        if ((key.rfind("lamp.beam_", 0) == 0 && key != "lamp.beam_enabled" && !s.lamp.beam_enabled) ||
+            (key == "lamp.z_min" && !s.lamp.has_z_min) || (key == "lamp.z_max" && !s.lamp.has_z_max)) {
+          c.enabled = false;
+          c.disabled_reason = "Enable this beam or height bound to edit it. The stored value is kept.";
+        }
+        return c;
+      };
+    }
     return map;
   }();
   return kRegistry;

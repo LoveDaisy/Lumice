@@ -12,6 +12,7 @@
 // with no scrolling) and that a live change of the document — the tone switch — moves the rows
 // in place.
 
+#include <cmath>
 #include <string>
 
 #include "IconsFontAwesome6.h"
@@ -200,7 +201,9 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
       ctx->WindowMove(kWindowRef, ImVec2(20.0f, 20.0f));
       ctx->Yield(2);
       IM_CHECK_EQ(SummaryWindow(ctx)->Size.y, fitted_default);
-      const float dragged = fitted_default + 60.0f;
+      const float drag_step = std::floor((900.0f - fitted_default) / 3.0f);
+      IM_CHECK_GT(drag_step, 1.0f);
+      const float dragged = fitted_default + drag_step;
       IM_CHECK_LE(dragged, 900.0f);
       ctx->WindowResize(kWindowRef, ImVec2(1200.0f, dragged));
       ctx->Yield(2);
@@ -213,10 +216,10 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(SummaryWindow(ctx)->Size.y, dragged);
 
       // The width is pinned whatever the user tries; the height they asked for still lands.
-      ctx->WindowResize(kWindowRef, ImVec2(1300.0f, dragged + 40.0f));
+      ctx->WindowResize(kWindowRef, ImVec2(1300.0f, dragged + drag_step));
       ctx->Yield(2);
       IM_CHECK_EQ(SummaryWindow(ctx)->Size.x, 1200.0f);
-      IM_CHECK_EQ(SummaryWindow(ctx)->Size.y, dragged + 40.0f);
+      IM_CHECK_EQ(SummaryWindow(ctx)->Size.y, dragged + drag_step);
 
       // Closed and reopened the way the user does it: the height is theirs, not the content's.
       ctx->ItemClick(kButtonRef);
@@ -225,7 +228,7 @@ void RegisterConfigSummaryWindowTests(ImGuiTestEngine* engine) {
       ctx->ItemClick(kButtonRef);
       ctx->Yield(4);
       IM_CHECK(SummaryWindow(ctx) != nullptr);
-      IM_CHECK_EQ(SummaryWindow(ctx)->Size.y, dragged + 40.0f);
+      IM_CHECK_EQ(SummaryWindow(ctx)->Size.y, dragged + drag_step);
 
       // The next case's entry: the reset hands the height back to the content, and the default
       // document fits at exactly the height it fitted at before anything was dragged.

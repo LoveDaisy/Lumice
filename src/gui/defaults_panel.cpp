@@ -258,10 +258,12 @@ void SettingsTable(GuiState& state) {
           if (const auto* editor = FindFieldEditor(diff.key_path)) {
             if (editor->Render(state, "value")) {
               model.SetChecked(diff.key_path, true);
-              if ((diff.key_path == "sun.spectrum" || diff.key_path == "sun.custom_spectrum") &&
-                  state.sun.spectrum_index == kCustomSpectrumIndex) {
-                model.SetChecked("sun.spectrum", true);
-                model.SetChecked("sun.custom_spectrum", true);
+              if ((diff.key_path == "sun.spectrum" || diff.key_path == "sun.custom_spectrum" ||
+                   diff.key_path == "lamp.spectrum" || diff.key_path == "lamp.custom_spectrum") &&
+                  ActiveSpectrum(state).spectrum_index == kCustomSpectrumIndex) {
+                const std::string prefix = state.use_lamp ? "lamp." : "sun.";
+                model.SetChecked(prefix + "spectrum", true);
+                model.SetChecked(prefix + "custom_spectrum", true);
               }
               refresh = true;
             }

@@ -151,6 +151,35 @@ TEST_P(HistoricalProject, ReadsHistoricalPayloadAndTextureThenResaves) {
 }
 INSTANTIATE_TEST_SUITE_P(VersionsOneThroughSeven, HistoricalProject, testing::Range(1, 8));
 
+TEST(ProjectCodec, LampV8RetainsBothSourceBuffersAndInactiveBeamAndBounds) {
+  CodecFile file;
+  SceneDocument state;
+  state.use_lamp = true;
+  state.sun.altitude = 41;
+  state.sun.custom_spectrum = { { 589, 2 } };  // Retained even under a preset.
+  state.lamp.radius = 0;
+  state.lamp.beam_azimuth = 73;  // Retained even under Omni.
+  state.lamp.has_z_max = false;
+  state.lamp.z_max = 87;
+  state.lamp.spectrum_index = kCustomSpectrumIndex;
+  state.lamp.custom_spectrum = { { 555, 1 } };
+  ASSERT_TRUE(SaveLmcFile(file.path, state, {}));
+  std::ifstream in(file.path, std::ios::binary);
+  uint32_t header[2]{};
+  in.read(reinterpret_cast<char*>(header), sizeof(header));
+  EXPECT_EQ(header[1], 8u);  // Older readers reject, rather than silently becoming Sun.
+  SceneDocument after;
+  LmcTexture texture;
+  ASSERT_TRUE(LoadLmcFile(file.path, after, texture));
+  EXPECT_TRUE(after.use_lamp);
+  EXPECT_EQ(after.sun.custom_spectrum, state.sun.custom_spectrum);
+  EXPECT_FLOAT_EQ(after.sun.altitude, 41);
+  EXPECT_FLOAT_EQ(after.lamp.radius, 0);
+  EXPECT_FLOAT_EQ(after.lamp.beam_azimuth, 73);
+  EXPECT_FLOAT_EQ(after.lamp.z_max, 87);
+  EXPECT_EQ(after.lamp.custom_spectrum, state.lamp.custom_spectrum);
+}
+
 TEST(ProjectCodec, OmitsDraftRowsWithoutChangingLiveDocument) {
   SceneDocument document;
   document.crystals.emplace_back();
@@ -183,7 +212,7 @@ TEST(ProjectCodec, CorruptionLeavesPreviousDocumentUntouched) {
   bad[0] = 0;
   expect_refused(bad);
   bad = good;
-  bad[4] = 8;
+  bad[4] = 9;
   expect_refused(bad);
   bad = good;
   bad[4] = 0;

@@ -1359,6 +1359,11 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
   }
 
   auto rebuild_start = std::chrono::steady_clock::now();
+  // Annotation references follow the active source, not the inactive solar arm.
+  // This is display geometry only; Lamp MC sampling continues to use LampParam.
+  const auto& light = config_manager_.scene_.light_source_;
+  const SunParam reference_light =
+      light.lamp_ ? SunParam{ light.lamp_->altitude_, light.lamp_->azimuth_, 0 } : light.param_;
   {
     std::lock_guard<TicketMutex> lock(consumer_mutex_);
     if (can_reuse) {
@@ -1366,7 +1371,7 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
       auto it = config_manager_.renderers_.begin();
       for (auto& c : consumers_) {
         if (auto* rc = dynamic_cast<RenderConsumer*>(c.get())) {
-          rc->ResetWith(it->second, config_manager_.scene_.light_source_.param_);
+          rc->ResetWith(it->second, reference_light);
           ++it;
         } else {
           c->Reset();  // StatsConsumer / AnchorConsumer
@@ -1387,8 +1392,7 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
         // Y-lane per class (empty table → no lanes, pre-336 behavior). The sun comes from the
         // scene, not the renderer: it is what the angular-distance annotations are measured from.
         consumers_.emplace_back(std::make_shared<RenderConsumer>(r, render_thread_budget_, active_class_table_,
-                                                                 config_manager_.scene_.light_source_.param_,
-                                                                 renderer_index));
+                                                                 reference_light, renderer_index));
         ++renderer_index;
       }
       consumers_.emplace_back(std::make_shared<StatsConsumer>());

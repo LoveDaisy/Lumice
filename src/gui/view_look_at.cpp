@@ -170,7 +170,7 @@ bool ApplyLookAtTarget(GuiState& state, LookAtId target) {
 
   float az = 0.0f;
   float el = 0.0f;
-  if (!ResolveLookAtPose(target, state.sun.altitude, el_c, az_c, &az, &el)) {
+  if (!ResolveLookAtPose(target, ActiveLightAltitude(state), el_c, az_c, &az, &el)) {
     return false;
   }
   state.renderer.azimuth = az;

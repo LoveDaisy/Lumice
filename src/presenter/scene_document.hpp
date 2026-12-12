@@ -449,20 +449,58 @@ struct WlWeight {
   friend bool operator!=(const WlWeight& a, const WlWeight& b) { return !(a == b); }
 };
 
-struct SunConfig {
-  float altitude = 20.0f;
-  float diameter = 0.5f;
+inline constexpr int kCustomSpectrumIndex = 6;
+struct LightSpectrum {
   // Invariant: spectrum_index in [0, kSpectrumCount) selects a preset (custom_spectrum ignored);
   //            spectrum_index == kCustomSpectrumIndex means "use custom_spectrum" (custom_spectrum
   //            must be non-empty). Enforced at every write site (edit modal OK, file_io load).
   int spectrum_index = 2;  // Index into kSpectrumNames: 0=D50,1=D55,2=D65,3=D75,4=A,5=E, 6=Custom...
   std::vector<WlWeight> custom_spectrum;
 
+  friend bool operator==(const LightSpectrum& a, const LightSpectrum& b) {
+    return a.spectrum_index == b.spectrum_index &&
+           (a.spectrum_index != kCustomSpectrumIndex || a.custom_spectrum == b.custom_spectrum);
+  }
+};
+
+struct SunConfig : LightSpectrum {
+  float altitude = 20.0f;
+  float diameter = 0.5f;
+  SunConfig() = default;
+  SunConfig(float alt, float dia, int spectrum) : altitude(alt), diameter(dia) { spectrum_index = spectrum; }
   friend bool operator==(const SunConfig& a, const SunConfig& b) {
-    return a.altitude == b.altitude && a.diameter == b.diameter && a.spectrum_index == b.spectrum_index &&
-           a.custom_spectrum == b.custom_spectrum;
+    return a.altitude == b.altitude && a.diameter == b.diameter &&
+           static_cast<const LightSpectrum&>(a) == static_cast<const LightSpectrum&>(b);
   }
   friend bool operator!=(const SunConfig& a, const SunConfig& b) { return !(a == b); }
+};
+
+// Numeric Lamp editor: lengths in meters, heights relative to the observer.
+struct LampConfig : LightSpectrum {
+  float altitude = 12.0f;
+  float distance = 20.0f;
+  float radius = 0.15f;
+  bool beam_enabled = false;
+  float beam_half_angle = 90.0f;
+  float beam_tilt = 0.0f;
+  float beam_azimuth = 0.0f;
+  bool has_z_min = true;
+  float z_min = -1.6f;
+  bool has_z_max = false;
+  float z_max = 28.4f;
+  float range = 0.0f;
+  float extinction_per_km = 0.0f;
+
+  friend bool operator==(const LampConfig& a, const LampConfig& b) {
+    return a.altitude == b.altitude && a.distance == b.distance && a.radius == b.radius &&
+           a.beam_enabled == b.beam_enabled &&
+           (!a.beam_enabled || (a.beam_half_angle == b.beam_half_angle && a.beam_tilt == b.beam_tilt &&
+                                a.beam_azimuth == b.beam_azimuth)) &&
+           a.has_z_min == b.has_z_min && (!a.has_z_min || a.z_min == b.z_min) && a.has_z_max == b.has_z_max &&
+           (!a.has_z_max || a.z_max == b.z_max) && a.range == b.range && a.extinction_per_km == b.extinction_per_km &&
+           static_cast<const LightSpectrum&>(a) == static_cast<const LightSpectrum&>(b);
+  }
+  friend bool operator!=(const LampConfig& a, const LampConfig& b) { return !(a == b); }
 };
 
 struct SimConfig {
@@ -561,8 +599,8 @@ constexpr float kDualFisheyeOverlap = 0.0872f;
 // NOT part of kSpectrumNames because it is not a downstream illuminant enum — it flips SunConfig
 // into the custom_spectrum path.
 inline const char* const kSpectrumNames[] = { "D50", "D55", "D65", "D75", "A", "E" };
-constexpr int kSpectrumCount = 6;           // number of preset illuminants (NOT the combo item count)
-constexpr int kCustomSpectrumIndex = 6;     // sentinel; == kSpectrumCount by design
+constexpr int kSpectrumCount = 6;  // number of preset illuminants (NOT the combo item count)
+static_assert(kCustomSpectrumIndex == kSpectrumCount, "custom spectrum follows all presets");
 constexpr int kSpectrumComboItemCount = 7;  // presets + "Custom..." tail
 // Hard cap for GUI-side custom spectrum length. Mirrors LUMICE_MAX_CONFIG_SPECTRUM_ENTRIES / core
 // wl_pool.hpp::kWlPoolSizeMax. Above kSpectrumSoftWarnCount the modal shows a "noisier per-wl
@@ -1239,6 +1277,8 @@ inline float ClampBackgroundScale(float v) {
 struct SceneDocument {
   // Scene
   SunConfig sun;
+  LampConfig lamp;
+  bool use_lamp = false;
   SimConfig sim;
 
   // Renderer (copy model: GuiState owns a single renderer directly).
@@ -1395,6 +1435,21 @@ struct SceneDocument {
   EntryCard* Find(EntryId id);
   const EntryCard* Find(EntryId id) const;
 };
+
+inline LightSpectrum& ActiveSpectrum(SceneDocument& state) {
+  return state.use_lamp ? static_cast<LightSpectrum&>(state.lamp) : static_cast<LightSpectrum&>(state.sun);
+}
+inline const LightSpectrum& ActiveSpectrum(const SceneDocument& state) {
+  return ActiveSpectrum(const_cast<SceneDocument&>(state));
+}
+inline float ActiveLightAltitude(const SceneDocument& state) {
+  return state.use_lamp ? state.lamp.altitude : state.sun.altitude;
+}
+template <typename Snapshot>
+inline bool ActiveLightMatches(const SceneDocument& state, const Snapshot& baseline) {
+  return state.use_lamp == baseline.use_lamp &&
+         (state.use_lamp ? state.lamp == baseline.lamp : state.sun == baseline.sun);
+}
 
 struct EntryEditorSession {
   std::optional<EntryId> active_entry;

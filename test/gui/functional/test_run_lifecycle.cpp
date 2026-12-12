@@ -8,6 +8,7 @@
 #include <string>
 
 #include "IconsFontAwesome6.h"
+#include "gui/file_io.hpp"
 #include "gui/gui_constants.hpp"  // kIdleHeartbeatIntervalMs — the completed run's slow poll interval
 #include "gui/gui_logger.hpp"
 #include "gui/log_sink.hpp"
@@ -152,6 +153,79 @@ bool ReachedDoneAndLatched(ImGuiTestContext* ctx) {
 }  // namespace
 
 void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "run_lifecycle", "lamp_switch_edit_preview_save_reopen_and_sun");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ScopedRunScene scene;
+      IM_CHECK(scene.ok());
+      SeedFiniteRun(0.125f);
+      const auto cid = gui::g_state.layers[0].entries[0].crystal_id;
+      auto& crystal = gui::g_state.crystals[cid];
+      crystal.height.center = 0.1f;
+      crystal.axis_preset = gui::AxisPreset::kPlate;
+      crystal.zenith = { gui::AxisDistType::kGauss, 0, 1 };
+      crystal.azimuth = { gui::AxisDistType::kUniform, 0, 360 };
+      crystal.roll = { gui::AxisDistType::kUniform, 0, 360 };
+      const float sun_altitude = gui::g_state.sun.altitude;
+      ctx->Yield(2);
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.use_lamp);
+      IM_CHECK_EQ(gui::g_state.lamp.radius, 0.15f);
+      IM_CHECK(!gui::DoAnalyze());
+      const auto archive = [&](const char* filename) {
+        g_fullframe_capture.Reset();
+        g_fullframe_capture.requested.store(true);
+        if (!DriveUntil(ctx, [] { return g_fullframe_capture.done.load(); }, 5))
+          return false;
+        const auto rgb = lumice::test::StripAlpha(g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
+                                                  g_fullframe_capture.height);
+        return lumice::test::SavePng(GuiTestTempPath(filename).string().c_str(), rgb.data(), g_fullframe_capture.width,
+                                     g_fullframe_capture.height, 3);
+      };
+      ctx->ItemClick(kRunBtn);
+      IM_CHECK(ReachedDoneAndLatched(ctx));
+      IM_CHECK(gui::g_state.last_committed_state.has_value());
+      IM_CHECK(gui::g_state.last_committed_state->use_lamp);
+      IM_CHECK_GT(gui::g_state.snapshot_intensity, 0.0f);
+      IM_CHECK(gui::g_preview.HasTexture());
+      IM_CHECK(archive("lamp_initial.png"));
+      const auto first_epoch = gui::g_state.committed_epoch;
+      ctx->ItemInputValue("**/lamp.altitude/###scalar_input", 25.0f);
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.lamp.altitude, 25.0f);
+      IM_CHECK(gui::g_state.dirty);
+      ctx->ItemClick(kRunBtn);
+      // The default harness omits the app loop's dirty acknowledgement. Judge engine
+      // completion, not the unsaved/modified badge, after an edit.
+      IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.run_intent == RunIntent::kRunCompleted; }, 20));
+      IM_CHECK_GT(gui::g_state.committed_epoch, first_epoch);
+      IM_CHECK_EQ(gui::g_state.last_committed_state->lamp.altitude, 25.0f);
+      IM_CHECK_GT(gui::g_state.snapshot_intensity, 0.0f);
+      IM_CHECK(archive("lamp_edited.png"));
+      const auto path = GuiTestTempPath("lamp_roundtrip.lmc");
+      IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false));
+      gui::DoOpen(path);
+      ctx->Yield(3);
+      IM_CHECK(gui::g_state.use_lamp);
+      IM_CHECK_EQ(gui::g_state.lamp.altitude, 25.0f);
+      IM_CHECK_EQ(gui::g_state.lamp.radius, 0.15f);
+      ctx->ItemClick("**/light_source/sun/###command");
+      ctx->Yield(2);
+      IM_CHECK(!gui::g_state.use_lamp);
+      IM_CHECK_EQ(gui::g_state.sun.altitude, sun_altitude);
+      ctx->ItemClick(kRunBtn);
+      IM_CHECK(DriveUntil(ctx, [] { return gui::g_state.run_intent == RunIntent::kRunCompleted; }, 20));
+      IM_CHECK_GT(gui::g_state.snapshot_intensity, 0.0f);
+      IM_CHECK(archive("lamp_back_to_sun.png"));
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.lamp.altitude, 25.0f);
+      ctx->LogInfo(
+          "Lamp positive-radius plate: engine commit, nonempty preview, numeric edit 12->25, LMC reopen, Sun render, "
+          "retained Lamp all verified.");
+    };
+  }
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "run_lifecycle", "pressing_run_starts_a_run_and_the_slot_becomes_stop");
     t->TestFunc = [](ImGuiTestContext* ctx) {
