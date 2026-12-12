@@ -90,6 +90,8 @@ struct RenderSessionPresenter {
     StableIdPool<FilterId, FilterConfig> filters;
     std::vector<Layer> layers;
     SunConfig sun;
+    LampConfig lamp;
+    bool use_lamp = false;
     SimConfig sim;
     RenderConfigResimFields renderer_resim;
     float renderer_background[3];
@@ -103,6 +105,8 @@ struct RenderSessionPresenter {
       s.filters = state.filters;
       s.layers = state.layers;
       s.sun = state.sun;
+      s.lamp = state.lamp;
+      s.use_lamp = state.use_lamp;
       s.sim = state.sim;
       s.renderer_resim = RenderConfigResimFields::From(state.renderer);
       std::copy(std::begin(state.renderer.background), std::end(state.renderer.background), s.renderer_background);
@@ -115,6 +119,8 @@ struct RenderSessionPresenter {
       state.filters = filters;
       state.layers = layers;
       state.sun = sun;
+      state.lamp = lamp;
+      state.use_lamp = use_lamp;
       state.sim = sim;
       renderer_resim.ApplyTo(state.renderer);
       std::copy(std::begin(renderer_background), std::end(renderer_background), state.renderer.background);

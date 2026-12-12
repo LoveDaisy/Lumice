@@ -101,6 +101,14 @@ const Row kStructuralRows[] = {
   { "crystals", "crystals", [](GuiState& s) { s.crystals.emplace_back(); }, true, false, false },
   { "layers", "layers", [](GuiState& s) { s.layers.emplace_back(); }, true, false, false },
   { "sun", "sun", [](GuiState& s) { s.sun.altitude += 1.0f; }, true, false, false },
+  { "source switch", "use_lamp", [](GuiState& s) { s.use_lamp = true; }, true, false, false },
+  { "active lamp", "lamp",
+    [](GuiState& s) {
+      s.use_lamp = true;
+      s.last_committed_state = GuiState::ConfigSnapshot::From(s);
+      s.lamp.distance += 1.0f;
+    },
+    true, false, false },
   { "sim", "sim", [](GuiState& s) { s.sim.ray_num_millions += 1.0f; }, true, false, false },
   // The one RenderConfig field that IS structural: it changes the grid the simulation renders
   // into. Stated here so the view exclusions below cannot be over-broadened to swallow the
@@ -133,6 +141,7 @@ const Row kDisplayRows[] = {
 // Exposure is here for the same reason and is worth stating separately: it is the field a user is
 // most likely to be dragging when a long run is nearly finished.
 const Row kInertRows[] = {
+  { "inactive lamp", "lamp", [](GuiState& s) { s.lamp.distance += 1.0f; }, false, false, false },
   { "renderer.lens_type", "renderer", [](GuiState& s) { s.renderer.lens_type = 1; }, false, false, false },
   { "renderer.fov", "renderer", [](GuiState& s) { s.renderer.fov = 45.0f; }, false, false, false },
   { "renderer.elevation", "renderer", [](GuiState& s) { s.renderer.elevation = 15.0f; }, false, false, false },
@@ -193,6 +202,22 @@ void CheckRows(const Row* rows, size_t count) {
 }
 
 }  // namespace
+
+TEST(GuiStateReconcile, LampDiffConsumesOnlyEnabledGeometryAndActiveSpectrum) {
+  GuiState state;
+  state.use_lamp = true;
+  state.last_committed_state = GuiState::ConfigSnapshot::From(state);
+  state.sun.altitude = 61;
+  state.lamp.beam_azimuth = 42;
+  state.lamp.z_max = 99;
+  state.lamp.custom_spectrum = { { 589, 1 } };
+  EXPECT_FALSE(ReconcileGuiEffects(state).need_resim);
+  state.lamp.distance += 1;
+  EXPECT_TRUE(ReconcileGuiEffects(state).need_resim);
+  state.last_committed_state->ApplyTo(state);
+  state.lamp.beam_enabled = true;
+  EXPECT_TRUE(ReconcileGuiEffects(state).need_resim);
+}
 
 TEST(GuiStateReconcile, StructuralChangesReRunTheSimulation) {
   CheckRows(kStructuralRows, std::size(kStructuralRows));

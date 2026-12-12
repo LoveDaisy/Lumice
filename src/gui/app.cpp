@@ -46,6 +46,8 @@
 namespace lumice::gui {
 
 void RenderAppFrame(GLFWwindow* window, float window_width, float window_height, bool submit_log_panel) {
+  if (g_state.use_lamp)
+    g_state.workspace.mode = GuiState::WorkspaceMode::kRender;
   const auto escape = components::ReadFrameEscape();
   components::SetFrameEscapeLayer(
       RouteEscape(escape.pressed, escape.text_claim, escape.modal_claim, g_state.armed_mode));
@@ -56,7 +58,8 @@ void RenderAppFrame(GLFWwindow* window, float window_width, float window_height,
   }
   RenderColorWindow(g_state, g_server);
   RenderConfigSummaryWindow(g_state);
-  RenderAnalyzeInspectorWindow(g_state);
+  if (!g_state.use_lamp)
+    RenderAnalyzeInspectorWindow(g_state);
   RenderStatusBar(window_width, window_height);
   RenderEditModals(g_state, window);
   RenderSpectrumWindow(g_state);
@@ -2117,7 +2120,7 @@ std::string TextureLoadNotice(const LmcTexture& texture) {
 // Only the workspace mode crosses document boundaries. Everything else in the incoming
 // state belongs to the new document or follows ResetFrontendState's per-reason cleanup.
 static void ReplaceDocumentState(GuiState state) {
-  state.workspace.mode = g_state.workspace.mode;
+  state.workspace.mode = state.use_lamp ? GuiState::WorkspaceMode::kRender : g_state.workspace.mode;
   g_state = std::move(state);
 }
 
@@ -2542,6 +2545,12 @@ ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated) {
     // and the previous configuration was kept, so the user knows why nothing changed.
     warning_msg = "This raypath color configuration exceeds its limits (" + log_locator +
                   ").\nThe previous configuration was kept. Simplify the color configuration and try again.";
+  } else if (state.use_lamp && overflow.layer_index < 0) {
+    warning_msg =
+        "Lamp geometry or spectrum is invalid. Require eye distance > radius >= 0, ordered height bounds, "
+        "a beam half angle strictly between 0 and 180 degrees, and a nonempty spectrum. "
+        "Your values and previous result are kept; see Log for details.";
+    log_locator = "active Lamp";
   } else {
     // Locator ("filter \"NAME\", Layer L / Entry E", or "Layer L / Entry E" when unnamed)
     // identifying which filter reference tripped the ABI bounds, captured inside
@@ -2768,6 +2777,14 @@ bool DoRun(bool user_initiated) {
                  std::chrono::duration<double, std::milli>(run_end - run_start).count());
   } else {
     GUI_LOG_WARNING("[GUI] CommitConfig FAILED with error code {}", static_cast<int>(err));
+    if (g_state.use_lamp) {
+      if (user_initiated)
+        ClearGuiWarning();
+      SetGuiWarning(
+          "Lamp scene rejected by the engine. Values and other layers are kept. Check the Log for the "
+          "conflicting filter or crystal orientation. Lamp requires continuous azimuth; near overhead/underfoot, "
+          "zenith and roll must also be continuous. Direction filters are unsupported.");
+    }
   }
   // Both err==LUMICE_OK and err!=LUMICE_OK paths issued LUMICE_CommitScene;
   // "committed" here means "gate did not defer this attempt", not "commit succeeded".
@@ -2819,6 +2836,10 @@ void DoStop() {
 }
 
 bool DoAnalyze() {
+  if (g_state.use_lamp) {
+    g_state.analysis.message = "Analyze is unavailable for Lamp scenes. Switch to Sun to use Analyze.";
+    return false;
+  }
   const auto& parameters = g_state.analysis.list.Parameters();
   const auto blocker =
       WhyCannotRunAnalyze(g_server != nullptr, g_state.sim_state, g_state.analysis_run_in_progress,

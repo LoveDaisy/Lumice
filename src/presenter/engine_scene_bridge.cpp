@@ -1343,44 +1343,46 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
     }
   }
 
-  // Scene: light source. The azimuth handed to core is the literal 0 below, on both arms, always.
-  //
-  // Read that as a property of the GUI's world rather than as a control nobody has added yet: the
-  // sun sits due north here and the camera turns instead, which is the same picture with one fewer
-  // degree of freedom for the user to hold. The CLI keeps the freedom because a config written by
-  // hand has no camera to turn — it is the same reasoning that lets the GUI ask core for one fixed
-  // dual-equal-area projection and re-project it in the front end, while the CLI can name any
-  // projection it likes. The two are not expected to match field for field.
-  //
-  // So this line is not waiting on a control. If a document states a non-zero azimuth,
-  // DeserializeFromJson says so out loud (WarnUnsupportedByDesign) rather than turning the sky
-  // silently, and that notice — not a future widget — is the whole of the answer.
-  // doc/gui/gui-state-governance.md 9.3 carries the same statement where a reader looking for the
-  // design decision rather than for this call would find it.
-  const char* spectrum_name = "D65";
-  const bool use_custom_spectrum =
-      state.sun.spectrum_index == kCustomSpectrumIndex && !state.sun.custom_spectrum.empty();
-  if (!use_custom_spectrum && state.sun.spectrum_index >= 0 && state.sun.spectrum_index < kSpectrumCount) {
-    spectrum_name = kSpectrumNames[state.sun.spectrum_index];
+  // The GUI fixes the active source at azimuth zero. Lamp import rotates world-frame
+  // camera/crystal bearings into this frame, leaving beam-local azimuth untouched.
+  LUMICE_LightGeometry geometry{};
+  if (state.use_lamp) {
+    geometry.type = LUMICE_LIGHT_LAMP;
+    const auto& l = state.lamp;
+    geometry.u.lamp = { l.altitude,
+                        0,
+                        l.distance,
+                        l.radius,
+                        { l.beam_enabled, l.beam_half_angle, l.beam_tilt, l.beam_azimuth },
+                        { l.range, l.has_z_min, l.z_min, l.has_z_max, l.z_max, l.extinction_per_km / 1000.0f } };
+  } else {
+    geometry.type = LUMICE_LIGHT_SUN;
+    geometry.u.sun = { state.sun.altitude, 0, state.sun.diameter };
   }
-  if (LUMICE_SceneSetLightSource(scene.get(), state.sun.altitude, 0.0f, state.sun.diameter, spectrum_name) !=
-      LUMICE_OK) {
-    GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetLightSource failed");
+  const auto& spectrum = ActiveSpectrum(state);
+  const char* spectrum_name = "D65";
+  const bool use_custom_spectrum = spectrum.spectrum_index == kCustomSpectrumIndex && !spectrum.custom_spectrum.empty();
+  if (!use_custom_spectrum && spectrum.spectrum_index >= 0 && spectrum.spectrum_index < kSpectrumCount) {
+    spectrum_name = kSpectrumNames[spectrum.spectrum_index];
+  }
+  if (LUMICE_SceneSetLightGeometry(scene.get(), &geometry) != LUMICE_OK ||
+      LUMICE_SceneSetSpectrumPreset(scene.get(), spectrum_name) != LUMICE_OK) {
+    GUI_LOG_WARNING("[FileIO] BuildScene: invalid active light geometry or spectrum");
     return nullptr;
   }
   if (use_custom_spectrum) {
     // Discrete custom spectrum overrides the string, matching the core config's own rule.
     // SetCustomSpectrum is only called in this branch: calling it with
     // count == 0 would CLEAR the spectrum back to "D65" and clobber the preset name above.
-    int n = std::min(static_cast<int>(state.sun.custom_spectrum.size()), kSpectrumHardMax);
-    if (static_cast<int>(state.sun.custom_spectrum.size()) > kSpectrumHardMax) {
-      GUI_LOG_WARNING("[FileIO] custom spectrum truncated from {} to {} entries", state.sun.custom_spectrum.size(),
+    int n = std::min(static_cast<int>(spectrum.custom_spectrum.size()), kSpectrumHardMax);
+    if (static_cast<int>(spectrum.custom_spectrum.size()) > kSpectrumHardMax) {
+      GUI_LOG_WARNING("[FileIO] custom spectrum truncated from {} to {} entries", spectrum.custom_spectrum.size(),
                       kSpectrumHardMax);
     }
     std::vector<LUMICE_SpectrumEntry> entries(static_cast<size_t>(n));
     for (int i = 0; i < n; i++) {
-      entries[i].wavelength = state.sun.custom_spectrum[i].wavelength;
-      entries[i].weight = state.sun.custom_spectrum[i].weight;
+      entries[i].wavelength = spectrum.custom_spectrum[i].wavelength;
+      entries[i].weight = spectrum.custom_spectrum[i].weight;
     }
     if (LUMICE_SceneSetCustomSpectrum(scene.get(), entries.data(), n) != LUMICE_OK) {
       GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneSetCustomSpectrum failed");

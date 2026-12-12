@@ -203,6 +203,8 @@ struct GuiState : SceneDocument, EntryEditorSession, RenderSessionPresenter {
     std::vector<Layer> layers;
     StableIdPool<FilterId, FilterConfig> filters;
     SunConfig sun;
+    LampConfig lamp;
+    bool use_lamp = false;
     SimConfig sim;
     RenderConfigResimFields renderer_resim;
 
@@ -265,6 +267,8 @@ inline GuiState::AnalysisSceneIdentity GuiState::AnalysisSceneIdentity::From(con
   id.layers = state.layers;
   id.filters = state.filters;
   id.sun = state.sun;
+  id.lamp = state.lamp;
+  id.use_lamp = state.use_lamp;
   id.sim = state.sim;
   id.renderer_resim = RenderConfigResimFields::From(state.renderer);
   return id;
@@ -272,7 +276,7 @@ inline GuiState::AnalysisSceneIdentity GuiState::AnalysisSceneIdentity::From(con
 
 inline bool GuiState::AnalysisSceneIdentity::Matches(const GuiState& state) const {
   return crystals == state.crystals && CompiledLayers(layers, filters) == CompiledLayers(state.layers, state.filters) &&
-         CompiledFiltersEqual(filters, state.filters) && sun == state.sun && sim == state.sim &&
+         CompiledFiltersEqual(filters, state.filters) && ActiveLightMatches(state, *this) && sim == state.sim &&
          renderer_resim.Matches(state.renderer);
 }
 

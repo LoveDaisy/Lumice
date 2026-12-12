@@ -18,6 +18,7 @@
 #include "presenter/client_logger.hpp"
 #include "presenter/document_json.hpp"
 #include "presenter/document_semantics.hpp"
+#include "presenter/engine_scene_bridge.hpp"
 #include "presenter/project_codec.hpp"
 #include "util/lens_focal.hpp"
 #include "util/lens_fov_default.hpp"
@@ -302,6 +303,21 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
   }
 
   SceneDocument state;
+  const bool is_lamp = root.contains("scene") && root["scene"].contains("light_source") &&
+                       root["scene"]["light_source"].value("type", std::string{}) == "lamp";
+  if (is_lamp && root.contains("filter")) {
+    for (const auto& filter : root["filter"]) {
+      const auto type = filter.value("type", std::string{});
+      if (type != "none" && !type.empty() && type != "raypath" && type != "entry_exit" && type != "complex") {
+        const std::string message =
+            "Lamp import refused: " + type + " filter id=" + filter.value("id", json(0)).dump() +
+            " is unsupported in this Lamp editor. Your current scene and source file are unchanged.";
+        AppendDocumentLoadNotice(message);
+        GUI_LOG_WARNING("[FileIO] {}", message);
+        return false;
+      }
+    }
+  }
 
   // Parse crystals and filters into temporary ID-indexed maps for scatter entry lookup
   std::map<int, CrystalConfig> crystal_map;
@@ -415,19 +431,50 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
     }
   }
 
+  if (is_lamp && filter_map.size() != raw_filter_json.size()) {
+    AppendDocumentLoadNotice(
+        "Lamp import refused: a filter cannot be represented without deleting its rule. Current scene unchanged.");
+    return false;
+  }
   // Scene
   if (root.contains("scene")) {
     auto& js = root["scene"];
 
     if (js.contains("light_source")) {
       auto& jl = js["light_source"];
-      state.sun.altitude = jl.value("altitude", SunConfig{}.altitude);
-      state.sun.diameter = jl.value("diameter", SunConfig{}.diameter);
+      state.use_lamp = is_lamp;
+      if (is_lamp) {
+        if (jl.contains("diameter") || jl.contains("points")) {
+          throw std::invalid_argument("Lamp has no diameter or solver points field");
+        }
+        auto& l = state.lamp;
+        l.altitude = jl.at("altitude").get<float>();
+        l.distance = jl.at("distance").get<float>();
+        l.radius = jl.at("radius").get<float>();
+        l.range = jl.at("range").get<float>();
+        l.extinction_per_km = jl.at("extinction").get<float>() * 1000.0f;
+        l.has_z_min = jl.contains("z_min");
+        l.has_z_max = jl.contains("z_max");
+        if (l.has_z_min)
+          l.z_min = jl.at("z_min").get<float>();
+        if (l.has_z_max)
+          l.z_max = jl.at("z_max").get<float>();
+        l.beam_enabled = jl.contains("beam");
+        if (l.beam_enabled) {
+          const auto& b = jl.at("beam");
+          l.beam_half_angle = b.at("half_angle").get<float>();
+          l.beam_tilt = b.at("tilt").get<float>();
+          l.beam_azimuth = b.at("azimuth").get<float>();
+        }
+      } else {
+        state.sun.altitude = jl.value("altitude", SunConfig{}.altitude);
+        state.sun.diameter = jl.value("diameter", SunConfig{}.diameter);
+      }
       // Exact comparison, no epsilon: an absent key and a written `0` both parse to exactly 0.0f,
       // and any other literal the user typed is a value they meant. There is no rounding here to
       // absorb — the number is not computed, it is read.
       const float sun_azimuth = jl.value("azimuth", 0.0f);
-      if (sun_azimuth != 0.0f) {
+      if (sun_azimuth != 0.0f && !is_lamp) {
         // The document's own literal rather than a re-rendered float: std::to_string would print a
         // written `30` back as "30.000000", which reads as a precision the file never claimed.
         WarnUnsupportedByDesign("scene.light_source.azimuth", jl["azimuth"].dump() + " degrees",
@@ -437,15 +484,30 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
       if (jl.contains("spectrum")) {
         const auto& sp = jl["spectrum"];
         if (sp.is_string()) {
-          state.sun.spectrum_index = SpectrumFromString(sp.get<std::string>());
-          state.sun.custom_spectrum.clear();
+          if (is_lamp) {
+            ScenePtr check(LUMICE_SceneCreate());
+            if (LUMICE_SceneSetSpectrumPreset(check.get(), sp.get<std::string>().c_str()) != LUMICE_OK) {
+              throw std::invalid_argument("Lamp spectrum preset is unknown");
+            }
+          }
+          ActiveSpectrum(state).spectrum_index = SpectrumFromString(sp.get<std::string>());
+          ActiveSpectrum(state).custom_spectrum.clear();
         } else if (sp.is_array()) {
           // Prior bug: silently dropped discrete arrays (no fallback log). Now imported into
-          // state.sun.custom_spectrum with the sentinel index.
-          state.sun.custom_spectrum = ParseWlWeightArray(sp);
-          state.sun.spectrum_index = state.sun.custom_spectrum.empty() ? 2 /* D65 */ : kCustomSpectrumIndex;
+          // ActiveSpectrum(state).custom_spectrum with the sentinel index.
+          ActiveSpectrum(state).custom_spectrum = ParseWlWeightArray(sp);
+          if (is_lamp && (sp.empty() || sp.size() != ActiveSpectrum(state).custom_spectrum.size() ||
+                          sp.size() > kSpectrumHardMax)) {
+            throw std::invalid_argument("Lamp spectrum must be a nonempty, representable wavelength/weight list");
+          }
+          ActiveSpectrum(state).spectrum_index =
+              ActiveSpectrum(state).custom_spectrum.empty() ? 2 /* D65 */ : kCustomSpectrumIndex;
+        } else if (is_lamp) {
+          throw std::invalid_argument("Lamp spectrum must be a preset or wavelength/weight list");
         }
       } else {
+        if (is_lamp)
+          throw std::invalid_argument("Lamp source requires a spectrum");
         // `spectrum` discriminates how the rest of this reads (a string names a built-in, an array
         // is a discrete custom one), and no spectrum is the neutral one — D65 is a specific choice.
         // light_source is a singleton, so there is no unit to drop and nothing downstream to fall
@@ -686,6 +748,11 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
                     ref.match_all = false;
                     ref.predicate_text = FormatEntryExitFactorText(p);
                   } else {
+                    if (is_lamp) {
+                      AppendDocumentLoadNotice("Lamp import refused: color class " + std::to_string(ci) +
+                                               " has unsupported predicate " + type_str + ". Current scene unchanged.");
+                      return false;
+                    }
                     // Unsupported types (crystal / direction / complex / none) are outside
                     // the GUI editor's expressible set (plan §2 Out of scope); skip loudly
                     // rather than degrade to match-all (which would silently WIDEN the class
@@ -942,6 +1009,28 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
     GUI_LOG_WARNING("[GUI] DeserializeFromJson: no render entries; using default renderer");
   }
 
+  if (is_lamp) {
+    const float azimuth = root["scene"]["light_source"].at("azimuth").get<float>();
+    if (!std::isfinite(azimuth))
+      return false;
+    const auto rotate = [=](float angle) { return std::remainder(angle - azimuth, 360.0f); };
+    state.renderer.azimuth = rotate(state.renderer.azimuth);
+    for (auto& crystal : state.crystals) {
+      if (!(crystal.azimuth.type == AxisDistType::kUniform && crystal.azimuth.std >= 360.0f)) {
+        crystal.azimuth.mean = rotate(crystal.azimuth.mean);
+      }
+    }
+    if (!BuildScene(state, SceneIntent::kSimCommit)) {
+      AppendDocumentLoadNotice(
+          "Lamp import refused: invalid geometry, spectrum or unsupported configuration. Current scene unchanged.");
+      return false;
+    }
+    if (azimuth != 0) {
+      AppendDocumentLoadNotice(
+          "Lamp azimuth normalized to 0: camera and crystal world azimuths rotated together; beam-local azimuth "
+          "unchanged.");
+    }
+  }
   state.EnsureEntityIds();
   out_state = std::move(state);
   return true;
