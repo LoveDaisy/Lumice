@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797068471609,
+  "lastUpdate": 1797068474099,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "45ae9033274b82965bdb6ce727f413a1ee80ac2d",
-          "message": "Merge pull request #664 from LoveDaisy/goal/add-axisposedensity-exact-pose-density-for-all-a\n\nAdd AxisPoseDensity: exact pose density for all AxisDistribution types",
-          "timestamp": "2026-11-28T13:44:48+08:00",
-          "tree_id": "87de178a912fdc0dea12eaf3ddc139b17c8b8606",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/45ae9033274b82965bdb6ce727f413a1ee80ac2d"
-        },
-        "date": 1795845385918,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 104.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "7522f1f29792ff614c719977648b7540d06fe56d",
           "message": "Merge pull request #665 from LoveDaisy/goal/add-skyblurfield-pose-covariance-pushforward-bri\n\nAdd SkyBlurField: pose-covariance pushforward bridging distribution and skeleton",
           "timestamp": "2026-11-28T14:59:02+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 91.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b2511578da4d9b390971c79532afd09a801995fa",
+          "message": "Merge pull request #783 from LoveDaisy/goal/trace-q2-corridor-walls-and-internal-tir-arcs\n\nTrace Q2 corridor walls and internal TIR arcs",
+          "timestamp": "2026-12-12T17:38:06+08:00",
+          "tree_id": "0111f54541920372476a227416ae30f37bf60b28",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b2511578da4d9b390971c79532afd09a801995fa"
+        },
+        "date": 1797068473390,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 120.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.6,
             "unit": "%"
           }
         ]
