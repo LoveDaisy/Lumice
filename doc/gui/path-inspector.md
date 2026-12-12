@@ -33,8 +33,9 @@ owned by this module.
   pending work cannot relabel the previous node's successful answer.
 - Curve-profile, covariance and chromatic calls are finite API operations without
   cancellation parameters. Their worker may finish its current call before it
-  observes stop; the revision fence still forbids adoption. Trace, BandSum and
-  Fiber use the controlled API. Terrain and the sphere's critical search use their
+  observes stop; the revision fence still forbids adoption. Q² boundary tracing
+  and selected TIR-piece profiles are controlled calls sharing the worker ticket.
+  Trace, BandSum and Fiber use the controlled API. Terrain and the sphere's critical search use their
   callback-shaped stop; sphere sampling polls between rows/levels. Boundary/Kinks
   are finite calls without cancellation parameters. Independent sphere adoption is
   epoch-fenced and merges only its payload, never an older cursor.
@@ -308,8 +309,55 @@ reuse an earlier preview. Closing clears preview without discarding the pin.
 `InspectorStepFactor` and `InspectorStepLogValue` retain literal step/native node
 identity through `InspectorPlotLayout`'s direction and seam projection. The
 frame-local `InspectorStepInteraction` owns only hover feedback, and the runtime's
-pin/preview edits never schedule work. These are the reuse points for later
-step-specific TIR interactions; no TIR Arc or corridor-wall source is integrated here.
+pin/preview edits never schedule work. Selected TIR-piece profiles use these same
+reference-step interactions, retaining repeated-face step identity.
+
+### Q² TIR Arcs and Corridor Walls
+
+For two-free-axis reference manifolds (including Column and Lowitz), the worker
+runs `AnalyzeTraceCorridorBoundariesControlled` independently for each literal
+sky-distinct member. The boundary job follows ordinary tracing and publishes only
+its appended geometry; arrival never adopts the worker's old cursor. Normal arcs
+remain usable if the boundary search fails. Sources and copied native nodes stay
+in the session LRU, and path/skeleton epochs reject superseded completions.
+
+**TIR Arcs** defaults on. Dashed cyan ink identifies internal critical-angle
+contours separately from the old **TIR Markers** onset glyphs. The native Arc
+selector identifies **Step (one-based), face, branch and clipped piece**; neither
+coincident sky projections nor matching branch/face numbers merge pieces.
+**Corridor Walls** defaults off and draws dotted neutral geometry only: no hit,
+Arc entry, profile, step/face label or independent cursor. It never blocks an arc
+pick, and a wall-only click follows the original empty-sky Fiber route. Both sky
+layers obey **Arc Curves**. Hiding ink removes its pick targets, not its cursor.
+Nearest visible stroke wins; exact ties prefer the current piece, then stable
+source order. Projection seams split both ink and hit targets.
+
+Selecting a TIR piece requests `AnalyzeTirProfileControlled` on that exact
+`piece_index`, on the worker. Its main reference index, actual captured density,
+A, T, rho, **1/|J|**, and local **rho*A*T/|J|** use the raw free-coordinate **dq**
+measure. This is **one local sheet**, not density along the line, the sum over
+all preimages, or normalized BandSum. Native free-angle cumulative arclength
+(rad) and node indices drive the existing Profile, sky, u-Sphere trajectory,
+crystal, optical table and per-step pin/preview. The full optical-domain TIR
+curves on the globe remain distinct from this selected pose-family trajectory.
+No comparison-index retracing or new blur/corrector is implied for a TIR piece.
+
+Diagnostics retains source trace status, effective grid and evaluation counters,
+unresolved/degenerate cells, failed projections and both piece-end reasons,
+separately from the Profile's completed prefix and stop flag. A sampled search,
+even one with no segments, is not a completeness proof. Zero, flagged density,
+unavailable factors and rank-degenerate local sheets remain distinct; rank
+degeneracy does not fabricate a divergent local density. Log ink never adds an
+epsilon to physical zero. If `ExpandNode` refuses, the valid native pose and
+Profile remain, while no older ray or contact hit target is displayed. Ordinary
+Arc/Fiber return semantics, event priorities, ROI, camera and Random radial
+behavior are unchanged.
+
+Sparse arrows show the differential image of positive dq only when both scalar
+side probes are reliable and its screen projection is distinguishable from the
+tangent. They indicate total-reflection/geometric-opening direction, not a sky
+normal and never a brighter side. Sky projection crossings alone do not create
+same-pose cutoff events; end reasons come only from the source trace.
 
 Header InfoIcons teach profile scrubbing/legend toggles, the u-Sphere visual
 legend and orbit/zoom/reset/node gestures, and Sky Map orbit/zoom/cursor picks.

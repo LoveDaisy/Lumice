@@ -1027,6 +1027,91 @@ bool StepProfileInk(ImGuiTestContext* ctx, int step, ImU32 color) {
 
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
   {
+    auto* tir = IM_REGISTER_TEST(engine, "path_inspector", "tir_piece_step_pin_contact_and_native_scrub");
+    tir->GuiFunc = DrawInspectorProbe;
+    tir->TestFunc = [](ImGuiTestContext* ctx) {
+      StartInspector(ctx);
+      struct Cleanup {
+        ~Cleanup() { g_inspector = {}; }
+      } cleanup;
+      g_inspector.deterministic_waits = true;
+      auto input = fixture::InspectorPrism();
+      input.faces = { 3, 5, 1, 7 };
+      input.law.roll = { 1, 0, 360 };
+      input.ensemble.roll = { 1, 0, 360 };
+      auto& runtime = *g_inspector.runtime;
+      runtime.Open(input);
+      IM_CHECK(WaitInspector(ctx));
+      int piece = -1;
+      for (int i = 0; i < static_cast<int>(runtime.Model().Curves().curves.size()); ++i) {
+        const auto& c = runtime.Model().Curves().curves[i];
+        if (c.tir && c.tir->arc.face == 5) {
+          piece = i;
+          break;
+        }
+      }
+      IM_CHECK(piece >= 0);
+      // The native branch selector, not an alternate TIR-only inspector.
+      const auto profile_item = ctx->ItemInfo("**/profile_scrub");
+      const auto selector = ImHashStr("###selector", 0, ImHashStr("profile_branch", 0, profile_item.Window->ID));
+      ctx->ItemClick(selector);
+      ctx->Yield(2);
+      const auto* popup = ImGui::FindWindowByName("##Combo_00");
+      IM_CHECK(popup && popup->Active);
+      const auto choice = ImHashStr("###choice", 0, ImHashStr(std::to_string(piece).c_str(), 0, popup->IDStack.back()));
+      ctx->ItemClick(choice);
+      ctx->SetRef("Inspector test");
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK_EQ(runtime.Model().Selection().arc->curve, piece);
+      IM_CHECK(views::StepFactorsSupported(views::InspectorFrame{ runtime.Model(), runtime.Input(), runtime.Snapshot(),
+                                                                  runtime.Display(), runtime.Status() }));
+      const auto& curve = runtime.Model().Curves().curves[piece];
+      // Some exact critical poses refuse ray recovery. Find an actual returned ray,
+      // without perturbing a pose or borrowing a neighboring ray for the cursor.
+      int recovered = -1;
+      for (int n = 0; n < static_cast<int>(curve.nodes.size()); ++n) {
+        runtime.Apply(fixture::InspectorCommand(Kind::kArcNode, piece, n));
+        if (!WaitInspector(ctx)) {
+          break;
+        }
+        if (runtime.Snapshot().selected.expansion && runtime.Snapshot().selected.expansion->ray.status == 0) {
+          recovered = n;
+          break;
+        }
+      }
+      IM_CHECK(recovered >= 0);
+      const char* f5 = "**/main/interface_optics/1/face/step/pin/###command";
+      const char* f1 = "**/main/interface_optics/2/face/step/pin/###command";
+      ctx->ItemClick(f5);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().pinned_step, 1);
+      ctx->MouseMove(f1);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().preview_step, 2);
+      IM_CHECK(StepProfileInk(ctx, 1, views::kComparisonBlue));
+      IM_CHECK(StepProfileInk(ctx, 2, views::kComparisonOrange));
+      IM_CHECK(CaptureInspector(ctx, "tir_f5_pin_f1_preview.png"));
+      const auto contact = CrystalContactPosition(ctx, 2);
+      ctx->MouseMoveToPos(contact);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().preview_step, 2);
+      IM_CHECK(CaptureInspector(ctx, "tir_contact_hover.png"));
+      const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+      const auto before = runtime.Model().Selection().arc->node;
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + 0.25f * plot.GetWidth(), plot.GetCenter().y));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + 0.65f * plot.GetWidth(), plot.GetCenter().y));
+      ctx->MouseUp(0);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK(runtime.Model().Selection().arc->node != before);
+      IM_CHECK_EQ(runtime.Display().pinned_step, 1);
+      g_inspector.size = ImVec2(920, 700);
+      InspectorFrame(ctx);
+      IM_CHECK(CaptureInspector(ctx, "tir_narrow_profile.png"));
+    };
+  }
+
+  {
     auto* steps = IM_REGISTER_TEST(engine, "path_inspector", "step_factors_bidirectional_hover_pin_and_scrub");
     steps->GuiFunc = DrawInspectorProbe;
     steps->TestFunc = [](ImGuiTestContext* ctx) {
@@ -1301,7 +1386,11 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
       runtime.Open(input);
       IM_CHECK(WaitInspector(ctx));
       const auto& curves = runtime.Model().Curves().curves;
-      const auto order = lumice::presenter::InspectorCurveOrder(curves);
+      auto order = lumice::presenter::InspectorCurveOrder(curves);
+      // The original three ordinary loci keep their order; Q^2 TIR pieces are
+      // additional independently identified choices, not replacement caustics.
+      order.erase(std::remove_if(order.begin(), order.end(), [&](int i) { return curves[i].tir != nullptr; }),
+                  order.end());
       IM_CHECK(order.size() == 3);
       IM_CHECK(runtime.Model().Selection().arc->curve == order.front());
       IM_CHECK(InspectorText(ctx).find("Caustic arc #1") != std::string::npos);

@@ -9,6 +9,9 @@ namespace lumice::gui::viz {
 inline constexpr ImU32 kArc = IM_COL32(243, 246, 247, 255);
 inline constexpr ImU32 kArcActive = IM_COL32(231, 197, 106, 255);
 inline constexpr ImU32 kArcSelected = IM_COL32(255, 242, 206, 255);
+// Mechanism contours: TIR is dashed cyan, geometry-only walls dotted gray.
+inline constexpr ImU32 kTirArc = IM_COL32(38, 151, 186, 255);
+inline constexpr ImU32 kCorridorWall = IM_COL32(167, 174, 184, 190);
 
 // Recessive uncertainty envelope, distinct from the warm path-density raster.
 inline constexpr ImU32 kBlurFill = IM_COL32(105, 163, 166, 38);

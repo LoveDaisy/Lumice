@@ -35,7 +35,9 @@ struct Probe {
   int presses = 0, cancellations = 0, releases = 0;
   ImVec2 origin{}, hit_position{};
   std::optional<comp::NodeHit> hit;
-  bool pick = false;
+  bool pick = false, overlap = false;
+  float overlap_offset = 3;
+  int preferred_curve = -1;
   int dash_vertices = 0, clipped_dash_vertices = 0;
   int visits = 0;
   bool number_heading_visible = false;
@@ -190,6 +192,21 @@ void DrawProbe(ImGuiTestContext*) {
     comp::DrawDashedCanvasLine(rect, At(-1e6f, -10), At(1e6f, -10), IM_COL32_WHITE, gui::UiPx(1));
     comp::DrawDashedCanvasLine(rect, At(10, 10), At(10, 10), IM_COL32_WHITE, gui::UiPx(1));
     g.clipped_dash_vertices = ink->VtxBuffer.Size - before - g.dash_vertices;
+    if (g.overlap) {
+      comp::CurvePickState candidates;
+      comp::CurveCursor cursor;
+      if (g.preferred_curve >= 0) {
+        cursor.selected = comp::NodeHit{ static_cast<uint64_t>(g.preferred_curve), 0 };
+      }
+      for (int c = 0; c < 2; ++c) {
+        const float y = 100 + c * g.overlap_offset;
+        const comp::ScreenNode native[]{ { At(20, y), comp::NodeHit{ static_cast<uint64_t>(c), 0 } },
+                                         { At(200, y), comp::NodeHit{ static_cast<uint64_t>(c), 1 } } };
+        const comp::ScreenRun run{ { native, 2 } };
+        comp::DrawCurveInk(rect, { &run, 1 }, {}, cursor, { g.pick, g.hit_position }, {}, nullptr, &candidates);
+      }
+      g.hit = candidates.hit;
+    }
     ImGui::Dummy(ImVec2(gui::UiPx(400), gui::UiPx(200)));
   }
   ImGui::End();
@@ -1140,6 +1157,16 @@ void RegisterComponentTests(ImGuiTestEngine* engine) {
       g.hit_position = At(-10, 50);  // clipped part of a real segment is not a hit target
       ctx->Yield(2);
       IM_CHECK(!g.hit);
+      g.overlap = true;
+      g.hit_position = At(100, 100);
+      ctx->Yield(2);
+      IM_CHECK(g.hit && g.hit->curve == 0);  // Later but farther strokes cannot steal the pick.
+      g.overlap_offset = 0;
+      ctx->Yield(2);
+      IM_CHECK(g.hit && g.hit->curve == 0);  // Stable order on an exact distance tie.
+      g.preferred_curve = 1;
+      ctx->Yield(2);
+      IM_CHECK(g.hit && g.hit->curve == 1);  // Current piece wins ties, not every later piece.
     };
   }
 }

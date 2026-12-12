@@ -24,7 +24,11 @@ selected sky region?
   shared cursor. The axis law automatically recommends the reference skeleton;
   there is no manual skeleton override in either GUI host. TIR Markers defaults
   off and controls TIR onset scatter independently of the T_B/T_R curve. It is
-  available in Layers and in the Inspector profile's Overlays menu.
+  available in Layers and in the Inspector profile's Overlays menu. **TIR Arcs**
+  defaults on and shows step-specific critical-angle contours on applicable Q²
+  manifolds. **Corridor Walls** defaults off: dotted geometry only, no hit targets,
+  list entries or profiles. Both obey Arc Curves; neither is TIR Markers. Wall
+  toggles preserve selection, and wall-only clicks follow the empty-sky Fiber rule.
   Point selection and cone-radius visualization refer to sky directions, not
   window pixels. Camera/layout changes do not silently redefine the ROI.
 - Three columns retain Render's spatial roles: scene crystals, Sun and View/Display
@@ -112,9 +116,16 @@ owns detailed runtime, measure and display-lifetime rules.
   sky camera. Arcs render while its on-demand BandSum density is pending, with
   density-computation status in the bottom bar. u-Sphere remains one click away.
   Crystal & Ray Trace, Physical Profile and Structured Readouts share the same cursor.
-- Four native curve layers are Family / Caustic / Collapsed / Fiber. Hiding a
-  layer removes its ink and hit targets, not the shared cursor. These layers are
-  not a compatibility mapping of the former overlay groups.
+- Family / Caustic / Collapsed / Fiber retain their native curve semantics. The
+  additional TIR layer retains its distinct BoundaryTrace/piece provenance, not
+  a fabricated legacy Curve source. Hiding a layer removes its ink and hit targets,
+  not the shared cursor. These are not mappings of the former overlay groups.
+- A selected TIR piece uses its stored native poses and free-angle arclength.
+  Profile factors describe one local sheet under dq, not an along-line density,
+  all preimages, or BandSum. The literal step/table, pin/preview, u-Sphere trajectory
+  and crystal use that same native node. Exact ray refusal clears ray/contact ink
+  without discarding valid pose/Profile data. Coverage, piece ends and completed
+  Profile prefix remain separate; sampled zero segments never proves absence.
 - The reference display manifold follows the axis-law recommendation, never a GUI
   override; this does not replace actual axis density or literal-path identity.
 - The unified layout has draggable pane dividers and a right information sidebar.

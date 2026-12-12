@@ -19,7 +19,7 @@ enum class InspectorProfile { kArc, kFiber };
 struct InspectorDisplay {
   bool info = true, full_range = false, rgb_transmission = false;
   bool collapsed_density = false, sky_map = true;
-  bool tir_markers = false, optical_bounds = false;
+  bool tir_markers = false, optical_bounds = false, corridor_walls = false;
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
   int pinned_step = -1, preview_step = -1;    // Literal interface indices; not cached with query results.
   unsigned factors = 31;
@@ -95,6 +95,7 @@ struct InspectorEdit {
     kRange,
     kRgb,
     kTirMarkers,
+    kCorridorWalls,
     kActiveEvent,
     kHoveredEvent,
     kPinStep,
@@ -150,7 +151,17 @@ class AnalyzeRuntime {
   components::PressCapture crystal_press, profile_press, sphere_press;
 
  private:
-  enum class Work { kTrace, kSelection, kFiber, kDensityProfile, kTerrain, kBandSum, kSphere, kRandomRadial };
+  enum class Work {
+    kTrace,
+    kBoundaries,
+    kSelection,
+    kFiber,
+    kDensityProfile,
+    kTerrain,
+    kBandSum,
+    kSphere,
+    kRandomRadial
+  };
   struct Completion;
   struct CacheEntry {
     presenter::InspectorInput input;

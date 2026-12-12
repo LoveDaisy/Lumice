@@ -49,6 +49,12 @@ struct InspectorInput {
   // red/blue pair for the local chromatic corrector. Empty means main optics only.
   std::vector<double> wavelength_indices;
 };
+// Worker-only Q^2 trace. Retrace each literal member; no mirror-result shortcut.
+void QueryInspectorBoundaries(const InspectorInput& input, const LUMICE_AnalyzeManifold& manifold, CurveSet& curves,
+                              QueryTicket* ticket = nullptr);
+const char* BoundaryStatusName(int status);
+const char* BoundaryEndName(int end);
+
 struct ChromaticData {
   int internal_index = -1;  // -1 position; >=1 internal TIR onset, never merged
   LUMICE_ErrorCode error = LUMICE_OK;
@@ -78,6 +84,9 @@ struct CurveDetails {
   std::vector<LUMICE_AnalyzeSpectralTirEvent> spectral_events;  // Member/branch owned by this profile's curve key.
   LUMICE_ErrorCode spectral_error = LUMICE_OK;
   bool spectral_stopped = false;
+  int completed_nodes = 0;
+  bool profile_stopped = false;     // independent of the source boundary trace coverage
+  std::vector<int> sheet_geometry;  // TIR: unavailable / regular / rank-degenerate
 };
 
 LUMICE_ErrorCode QueryCollapsedLineDensity(const InspectorInput& input, const CurveSet& curves, int curve,
@@ -250,7 +259,8 @@ NodeDetails QueryNodeDetails(const InspectorInput& input, const CurveSet& curves
 // One path/density/wavelength set and one exact ProfileCurve call per curve.
 // Expansion and chromatic correctors are selected-node only.
 LUMICE_ErrorCode QueryCurveDetails(const InspectorInput& input, const CurveSet& curves, int index,
-                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out);
+                                   const LUMICE_AnalyzeManifold& manifold, CurveDetails& out,
+                                   QueryTicket* ticket = nullptr);
 
 }  // namespace presenter
 }  // namespace lumice

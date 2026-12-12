@@ -24,7 +24,21 @@ struct SkeletonChoice {
 SkeletonChoice RecommendSkeleton(const LUMICE_AnalyzeAxisLaw& law);
 const char* SkeletonName(Skeleton family);
 
-enum class CurveLayer { kFamily, kCaustic, kCollapsed, kFiber, kCount };
+enum class CurveLayer { kFamily, kCaustic, kCollapsed, kFiber, kTir, kCount };
+// Boundary contours are not legacy Curve/Profile inputs. Keep the actual result,
+// literal member and clipped piece identity independently of branch/face/sky.
+struct BoundaryPiece {
+  std::shared_ptr<LUMICE_AnalyzeResult> source;
+  int member_index = 0;
+  LUMICE_AnalyzeBoundaryArc arc{};  // nodes cleared; owned below
+  std::vector<LUMICE_AnalyzeBoundaryNode> nodes;
+};
+struct BoundaryTrace {
+  int member_index = 0;
+  LUMICE_ErrorCode error = LUMICE_OK;
+  LUMICE_AnalyzeBoundaryTrace info{};
+  std::vector<std::shared_ptr<const BoundaryPiece>> pieces;
+};
 const char* EventName(int kind);
 const char* CurveName(int kind);
 const char* TirName(int status);
@@ -44,7 +58,8 @@ struct Curve {
   std::vector<CurveEvent> events;
   LUMICE_AnalyzeCoverage coverage{};
   std::optional<LUMICE_AnalyzeFiberBranch> fiber_branch;
-  bool collapsed_fiber = false;  // Owned Q^2 samples, not an SO(3) discovery branch.
+  std::shared_ptr<const BoundaryPiece> tir;  // non-null only for a native TIR piece
+  bool collapsed_fiber = false;              // Owned Q^2 samples, not an SO(3) discovery branch.
   FiberDomainMembership fiber_membership = FiberDomainMembership::kUnknown;
 };
 // Pose-space membership only; Euler coordinates stored on a curve are not authoritative.
@@ -99,6 +114,8 @@ struct CurveSet {
   // retains its own literal C trace source; multiplicity counts equal-power members.
   std::vector<MemberTrace> members;
   std::vector<Curve> curves;
+  std::vector<BoundaryTrace> boundaries;  // walls never enter selectable curves
+  bool boundaries_attempted = false;
   int dimension = 0;
   bool point_query_required = false;
   bool stop_requested = false;  // unprocessed class members remain unsearched, not empty proofs
@@ -301,7 +318,7 @@ class AnalyzeViewModel {
   std::optional<SkeletonChoice> override_;
   CurveSet curves_;
   Cursor cursor_;
-  std::array<bool, static_cast<int>(CurveLayer::kCount)> visible_{ { true, true, true, true } };
+  std::array<bool, static_cast<int>(CurveLayer::kCount)> visible_{ { true, true, true, true, true } };
 };
 
 }  // namespace presenter

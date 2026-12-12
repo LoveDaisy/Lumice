@@ -213,7 +213,7 @@ void AnalyzeRuntime::Reset() {
 void AnalyzeRuntime::SaveCache() {
   if (!ready_ || pending_ ||
       (worker_.valid() && worker_epoch_ == epoch_ && active_work_ != Work::kBandSum && active_work_ != Work::kTerrain &&
-       active_work_ != Work::kSphere)) {
+       active_work_ != Work::kSphere && active_work_ != Work::kBoundaries)) {
     return;
   }
   const auto skeleton = model_.EffectiveSkeleton();
@@ -288,8 +288,8 @@ void AnalyzeRuntime::SetInspectorOpen(bool open) {
 }
 bool AnalyzeRuntime::MainViewBusy() const {
   const auto relevant = [](Work work) {
-    return work == Work::kTrace || work == Work::kSelection || work == Work::kFiber || work == Work::kBandSum ||
-           work == Work::kRandomRadial;
+    return work == Work::kTrace || work == Work::kBoundaries || work == Work::kSelection || work == Work::kFiber ||
+           work == Work::kBandSum || work == Work::kRandomRadial;
   };
   return !cancelled_ &&
          ((pending_ && relevant(*pending_)) || (worker_.valid() && worker_epoch_ == epoch_ && relevant(active_work_)));
@@ -380,7 +380,7 @@ void AnalyzeRuntime::Request(Work work) {
   }
   // Cursor work coalesces behind orthogonal work, never cancelling/starving BandSum.
   if (ticket_ && (work == Work::kTrace || (active_work_ != Work::kBandSum && active_work_ != Work::kTerrain &&
-                                           active_work_ != Work::kSphere))) {
+                                           active_work_ != Work::kSphere && active_work_ != Work::kBoundaries))) {
     ticket_->RequestStop();
   }
   ++revision_;
@@ -419,6 +419,9 @@ void AnalyzeRuntime::Start() {
   if (pending_ == Work::kTrace) {
     work = Work::kTrace;
     pending_.reset();
+  } else if (ready_ && !model_.Curves().boundaries_attempted) {
+    // Before Fiber sources can be appended: ordinary curve indices never move.
+    work = Work::kBoundaries;
   } else if (ready_ && model_.EffectiveSkeleton().family == presenter::Skeleton::kRandom &&
              (!snapshot_->radial || (!snapshot_->radial_initialized && display_.profile != InspectorProfile::kFiber))) {
     work = Work::kRandomRadial;
@@ -462,8 +465,8 @@ void AnalyzeRuntime::Poll() {
   if (!worker_.valid() || worker_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
     return;
   }
-  const bool orthogonal =
-      active_work_ == Work::kBandSum || active_work_ == Work::kTerrain || active_work_ == Work::kSphere;
+  const bool orthogonal = active_work_ == Work::kBandSum || active_work_ == Work::kTerrain ||
+                          active_work_ == Work::kSphere || active_work_ == Work::kBoundaries;
   const bool current = worker_epoch_ == epoch_ && !presenter::QueryTicket::ShouldStop(ticket_.get());
   try {
     const auto result = worker_.get();
@@ -471,7 +474,19 @@ void AnalyzeRuntime::Poll() {
       if (orthogonal) {
         // The worker's cursor may be obsolete; merge only its independent payload.
         snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
-        if (result->work == Work::kBandSum) {
+        if (result->work == Work::kBoundaries) {
+          const auto cursor = model_.Selection();
+          auto curves = model_.Curves();
+          curves.boundaries = std::move(result->model.Curves().boundaries);
+          curves.boundaries_attempted = true;
+          for (const auto& curve : result->model.Curves().curves) {
+            if (curve.tir) {
+              curves.curves.push_back(curve);
+            }
+          }
+          model_.Adopt(std::move(curves));
+          RestoreSelection(model_, cursor);  // Boundary arrival never chooses a piece for the user.
+        } else if (result->work == Work::kBandSum) {
           snapshot_->raster = std::move(result->snapshot->raster);
           band_complete_ = true;
         } else if (result->work == Work::kSphere) {
@@ -514,8 +529,14 @@ void AnalyzeRuntime::Poll() {
     }
   } catch (const std::exception& error) {
     if (current) {
+      const auto result_cursor = model_.Selection();
       status_ = std::string("Query failed: ") + error.what();
-      if (active_work_ == Work::kBandSum) {
+      if (active_work_ == Work::kBoundaries) {
+        auto curves = model_.Curves();
+        curves.boundaries_attempted = true;
+        model_.Adopt(std::move(curves));
+        RestoreSelection(model_, result_cursor);
+      } else if (active_work_ == Work::kBandSum) {
         snapshot_ = std::make_shared<InspectorSnapshot>(*snapshot_);
         snapshot_->raster.error = LUMICE_ERR_UNKNOWN;
         band_complete_ = true;
@@ -569,6 +590,9 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
                                               input.refractive_index, input.sun.data(), manifold, curves,
                                               &family_options, &caustic_options, ticket->Control());
     if (out.error == LUMICE_OK) {
+      if (standalone_after_trace) {
+        presenter::QueryInspectorBoundaries(input, manifold, curves, ticket.get());
+      }
       model.Adopt(std::move(curves));
       for (const int i : presenter::InspectorCurveOrder(model.Curves().curves)) {
         if (presenter::InspectorCurveSelectable(model.Curves().curves[i])) {
@@ -586,6 +610,14 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
     }
     const auto mesh_shape = MeshShape(input.shape);
     LUMICE_GetCrystalMesh(&mesh_shape, 0, &next->mesh);
+  }
+  if (work == Work::kBoundaries) {
+    auto curves = model.Curves();
+    presenter::QueryInspectorBoundaries(input, manifold, curves, ticket.get());
+    model.Adopt(std::move(curves));
+    out.model = std::move(model);
+    out.snapshot = std::move(next);
+    return out;
   }
   if (work == Work::kBandSum && !stopped()) {
     next->raster.requested = true;
@@ -853,7 +885,7 @@ AnalyzeRuntime::Completion AnalyzeRuntime::Compute(presenter::InspectorInput inp
   const auto load_profile = [&](int index, bool spectrum = true) {
     if (!next->profiles.count(index)) {
       presenter::CurveDetails details;
-      presenter::QueryCurveDetails(input, model.Curves(), index, curve_manifold(index), details);
+      presenter::QueryCurveDetails(input, model.Curves(), index, curve_manifold(index), details, ticket.get());
       next->profiles.emplace(index, std::move(details));
     }
     auto& details = next->profiles.at(index);
@@ -1191,6 +1223,9 @@ void AnalyzeRuntime::Apply(const InspectorEdit& edit) {
       (edit.kind == Kind::kActiveEvent ? display_.active_event : display_.hovered_event) = valid ? edit.index : -1;
       break;
     }
+    case Kind::kCorridorWalls:
+      display_.corridor_walls = edit.enabled;
+      break;
     case Kind::kTirMarkers:
       display_.tir_markers = edit.enabled;
       if (!edit.enabled) {

@@ -14,6 +14,50 @@ namespace {
 namespace vm = lumice::presenter;
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kN = 1.31;
+TEST(InspectorPlot, TirLocalSheetDistinguishesZeroFlaggedDensityAndRankDegeneracy) {
+  vm::Curve curve;
+  curve.kind = -1;
+  curve.layer = vm::CurveLayer::kTir;
+  curve.tir = std::make_shared<vm::BoundaryPiece>();
+  curve.nodes.resize(3);
+  curve.segments = { { 0, 2, 0 } };
+  for (int i = 0; i < 3; ++i) {
+    curve.nodes[i].arclength = i * .2;
+    curve.nodes[i].sky[0] = std::cos(.1 * i);
+    curve.nodes[i].sky[1] = -std::sin(.1 * i);
+  }
+  vm::CurveDetails data;
+  data.nodes.resize(3);
+  auto& p = data.nodes[0].profile.emplace();
+  p.context_valid = p.main.valid = true;
+  p.main.area_status = 0;
+  p.main.area = 2;
+  p.main.transmission = .5;
+  p.rho.value = 3;
+  p.log_rho.value = std::log(3.0);
+  p.geometry.status = 1;
+  p.geometry.inverse_normal_jacobian = 4;
+  auto sample = vm::InspectorSample(curve, data, 0, false);
+  EXPECT_NEAR(sample.log_values[4], std::log10(12.0), 1e-14);
+  p.main.area = 0;
+  EXPECT_EQ(vm::InspectorSample(curve, data, 0, false).log_values[4], -INFINITY);
+  p.geometry.status = 3;
+  sample = vm::InspectorSample(curve, data, 0, false);
+  EXPECT_TRUE(std::isnan(sample.log_values[3]));
+  EXPECT_TRUE(std::isnan(sample.log_values[4]));
+  EXPECT_FALSE(sample.divergent[3]);
+  p.geometry.status = 1;
+  p.main.area = 2;
+  p.rho.flags = 1;
+  sample = vm::InspectorSample(curve, data, 0, false);
+  EXPECT_TRUE(std::isnan(sample.log_values[0]));
+  EXPECT_TRUE(std::isnan(sample.log_values[4]));
+  EXPECT_TRUE(std::isnan(vm::InspectorSample(curve, data, 2, false).log_values[4]));
+  const auto layout = vm::MakeInspectorPlotLayout(curve, { sample, sample, sample });
+  EXPECT_FALSE(layout.reversed);  // Native Q-coordinate direction, not increasing sky azimuth.
+  EXPECT_EQ(layout.NativeIndex(.2), 1);
+}
+
 TEST(InspectorPlot, LiteralStepFactorsRetainNativeOrderZerosAndMissingAcrossSixtyFourInterfaces) {
   vm::Curve curve;
   curve.kind = LUMICE_ANALYZE_FAMILY_1D;
