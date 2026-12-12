@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797076299389,
+  "lastUpdate": 1797076305408,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "7522f1f29792ff614c719977648b7540d06fe56d",
-          "message": "Merge pull request #665 from LoveDaisy/goal/add-skyblurfield-pose-covariance-pushforward-bri\n\nAdd SkyBlurField: pose-covariance pushforward bridging distribution and skeleton",
-          "timestamp": "2026-11-28T14:59:02+08:00",
-          "tree_id": "e0da2beaa3fd78cd6344e699f682e3c8f854163f",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/7522f1f29792ff614c719977648b7540d06fe56d"
-        },
-        "date": 1795850389690,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 867759.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1013220.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1035247.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 582759.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f887f0b8e61374964089b72fcd59f1fefebbf864",
           "message": "Merge pull request #666 from LoveDaisy/goal/add-curveprofile-per-node-physical-profile-with\n\nAdd CurveProfile: per-node physical profile with multi-lambda TIR along PoseCurve",
           "timestamp": "2026-11-28T16:08:37+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 579334.8,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8d7dc19f10953161fa46d1687cfbff623386e53b",
+          "message": "Merge pull request #784 from LoveDaisy/goal/preview-and-pin-per-interface-fresnel-curves-in\n\nPreview and pin per-interface Fresnel factors in Inspector",
+          "timestamp": "2026-12-12T19:49:09+08:00",
+          "tree_id": "d07cfd1ba19137fa484b14bcb58cc45f90d8c686",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8d7dc19f10953161fa46d1687cfbff623386e53b"
+        },
+        "date": 1797076304883,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1126117.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1077084.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 722627.8,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 891079.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
