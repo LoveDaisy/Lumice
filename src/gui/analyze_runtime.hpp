@@ -21,6 +21,7 @@ struct InspectorDisplay {
   bool collapsed_density = false, sky_map = true;
   bool tir_markers = false, optical_bounds = false;
   int active_event = -1, hovered_event = -1;  // Transient indices in the selected curve's spectral snapshot.
+  int pinned_step = -1, preview_step = -1;    // Literal interface indices; not cached with query results.
   unsigned factors = 31;
   int crystal_frame = 0;                            // 0: world, 1: crystal body
   std::array<double, 3> splits{ 0.77, 0.32, 0.5 };  // workspace width, curve height, bottom-left width
@@ -96,6 +97,8 @@ struct InspectorEdit {
     kTirMarkers,
     kActiveEvent,
     kHoveredEvent,
+    kPinStep,
+    kPreviewStep,
     kOrbit,
     kZoom,
     kResetCamera,

@@ -38,12 +38,18 @@ struct TableLayout {
   float scroll_height = 0;  // design units; zero fits content
 };
 
+// Submitted cell content bounds and passive hover; never captures a press or scroll.
+struct RecordCellFeedback {
+  ImVec2 min{}, max{};
+  bool hovered = false, submitted = false;
+};
 class RowCells {
  public:
   // Exactly one traversal, supplied by the host. Cell submission honors the table's column mask.
   // One-shot host request; reveal the completed row in this table, not a scrolling ancestor.
   void Row(const char* key, const std::function<void(RowCells&)>& body, bool scroll_into_view = false);
   void Cell(const char* column, const std::function<void()>& body);
+  RecordCellFeedback ObserveCell(const char* column, const std::function<void()>& body);
   void Text(const char* column, const char* text);
   bool Select(const char* column, const char* caption, bool selected, bool* activated = nullptr,
               const char* tooltip = nullptr);
@@ -337,7 +343,8 @@ std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Comman
                                 bool enabled = true, const char* disabled_reason = nullptr);
 bool DrawDisclosure(const char* id, const char* caption);
 bool DrawDisclosure(const char* caption, ImGuiTreeNodeFlags flags = 0);
-void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness);
+void DrawDashedCanvasLine(CanvasRect clip, ImVec2 a, ImVec2 b, ImU32 color, float thickness,
+                          ImDrawList* target = nullptr);
 std::optional<ImVec2> CanvasHover();  // immediately after RouteCanvasInput; respects the submitted item clip
 std::optional<int> DrawCurveLegend(const char* id, Rows<Command> factors, Rows<ImU32> colors, bool vertical = false);
 float PopupMenuButtonWidth(const char* caption);  // already-scaled trigger width, including caret

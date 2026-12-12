@@ -8,6 +8,16 @@
 
 namespace lumice::gui::views {
 using InspectorEdits = std::vector<InspectorEdit>;
+// One draw's hover and deferred ink. Resolved after all panes, never retained across frames.
+struct InspectorStepInteraction {
+  int preview = -1;
+  std::vector<std::function<void(int)>> feedback;
+  void Finish() const {
+    for (const auto& draw : feedback) {
+      draw(preview);
+    }
+  }
+};
 struct InspectorFrame {
   const presenter::AnalyzeViewModel& model;
   const presenter::InspectorInput& input;
@@ -15,6 +25,7 @@ struct InspectorFrame {
   const InspectorDisplay& display;
   const std::string& status;
   bool busy = false;
+  InspectorStepInteraction* steps = nullptr;
 };
 
 // The workspace supplies the live shared camera/texture and owns camera edits.

@@ -14,6 +14,90 @@ namespace {
 namespace vm = lumice::presenter;
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kN = 1.31;
+TEST(InspectorPlot, LiteralStepFactorsRetainNativeOrderZerosAndMissingAcrossSixtyFourInterfaces) {
+  vm::Curve curve;
+  curve.kind = LUMICE_ANALYZE_FAMILY_1D;
+  curve.nodes.resize(5);
+  curve.segments = { { 0, 4, 0 } };
+  vm::CurveDetails data;
+  data.nodes.resize(5);
+  std::vector<vm::InspectorPlotSample> samples(5, { { 0, 0, 0, 0, 0 }, 0, 0, 0 });
+  samples[1].log_values[4] = 2;
+  for (int node = 0; node < 5; ++node) {
+    curve.nodes[node].arclength = node * 0.25;
+    curve.nodes[node].sky[0] = std::cos(node * 0.1);
+    curve.nodes[node].sky[1] = -std::sin(node * 0.1);
+    auto& p = data.nodes[node].profile.emplace();
+    p.context_valid = p.main.valid = true;
+    p.main.interfaces.resize(64);
+    // All interfaces may refer to the same face. Only the literal step is identity.
+    for (int step = 0; step < 64; ++step) {
+      auto& interface = p.main.interfaces[step];
+      interface.reached = interface.factor_available = 1;
+      interface.factor = (node * 64 + step + 1) / 400.0;
+    }
+  }
+  ASSERT_TRUE(vm::InspectorStepFactorsSupported(curve, data));
+  auto layout = vm::MakeInspectorPlotLayout(curve, samples);
+  ASSERT_TRUE(layout.reversed);
+  for (const auto& slot : layout.slots) {
+    for (int step : { 0, 1, 62, 63 }) {
+      EXPECT_DOUBLE_EQ(vm::InspectorStepFactor(data, slot.native_index, step),
+                       (slot.native_index * 64 + step + 1) / 400.0);
+      EXPECT_NEAR(vm::InspectorStepLogValue(data, slot, step), std::log10((slot.native_index * 64 + step + 1) / 400.0),
+                  1e-14);
+    }
+  }
+  curve.coverage.closed = 1;
+  curve.nodes[3].arclength = 0.8;  // Display seam falls inside a native segment.
+  layout = vm::MakeInspectorPlotLayout(curve, samples);
+  ASSERT_GE(layout.slots.front().other_index, 0);
+  const auto seam = layout.slots.front();
+  const double a = vm::InspectorStepFactor(data, seam.native_index, 63);
+  const double b = vm::InspectorStepFactor(data, seam.other_index, 63);
+  EXPECT_NEAR(vm::InspectorStepLogValue(data, seam, 63), std::log10(a) + seam.mix * (std::log10(b) - std::log10(a)),
+              1e-14);
+  auto& interface = data.nodes[seam.other_index].profile->main.interfaces[63];
+  interface.factor = 0;
+  EXPECT_DOUBLE_EQ(vm::InspectorStepFactor(data, seam.other_index, 63), 0);
+  EXPECT_TRUE(std::isnan(vm::InspectorStepLogValue(data, seam, 63)));
+  for (int mode = 0; mode < 5; ++mode) {
+    interface.factor = mode == 0 ? -0.1 : mode == 1 ? 1.1 : mode == 2 ? INFINITY : 0.5;
+    interface.reached = mode != 3;
+    interface.factor_available = mode != 4;
+    EXPECT_TRUE(std::isnan(vm::InspectorStepFactor(data, seam.other_index, 63)));
+    EXPECT_TRUE(std::isnan(vm::InspectorStepLogValue(data, seam, 63)));
+  }
+  EXPECT_TRUE(std::isnan(vm::InspectorStepFactor(data, 0, 64)));
+  EXPECT_TRUE(std::isnan(vm::InspectorStepFactor(data, -1, 0)));
+  auto& reference = data.nodes[0].profile->main;
+  reference.interfaces[0].factor = reference.interfaces[1].factor = 1;
+  auto& comparison = data.nodes[0].profile->wavelengths.emplace_back(reference);
+  comparison.interfaces[0].factor = 0.001;
+  EXPECT_DOUBLE_EQ(vm::InspectorStepFactor(data, 0, 0), 1);
+  EXPECT_DOUBLE_EQ(vm::InspectorStepFactor(data, 0, 1), 1);
+  EXPECT_DOUBLE_EQ(vm::InspectorStepLogValue(data, { 0, 0 }, 0), 0);
+  EXPECT_DOUBLE_EQ(vm::InspectorStepLogValue(data, { 0, 0 }, 1), 0);
+  for (const int kind : { LUMICE_ANALYZE_FAMILY_1D, LUMICE_ANALYZE_CAUSTIC_2D, LUMICE_ANALYZE_SKY_FIBER }) {
+    curve.kind = kind;
+    EXPECT_TRUE(vm::InspectorStepFactorsSupported(curve, data));
+  }
+  curve.kind = LUMICE_ANALYZE_COLLAPSED_2D;
+  EXPECT_FALSE(vm::InspectorStepFactorsSupported(curve, data));
+  curve.collapsed_fiber = true;
+  EXPECT_TRUE(vm::InspectorStepFactorsSupported(curve, data));
+  data.nodes[0].profile->context_valid = false;
+  EXPECT_TRUE(std::isnan(vm::InspectorStepFactor(data, 0, 0)));
+  data.error = LUMICE_ERR_INVALID_VALUE;
+  EXPECT_FALSE(vm::InspectorStepFactorsSupported(curve, data));
+  data.error = LUMICE_OK;
+  for (auto& node : data.nodes) {
+    node.profile.reset();
+  }
+  EXPECT_FALSE(vm::InspectorStepFactorsSupported(curve, data));
+  EXPECT_TRUE(std::isnan(vm::InspectorStepFactor(data, 0, 0)));
+}
+
 TEST(InspectorPlot, BoundedDecadesIgnoreTailsAndClipParametrically) {
   vm::InspectorPlotSample sample{ { -200, -1, -2, -3, -206 }, 0.8, 0.84, std::log10(1.05) };
   const auto fit = vm::InspectorLeftAxis({ sample, sample }, { 0, 1 }, 31, false);

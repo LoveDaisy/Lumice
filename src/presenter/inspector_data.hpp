@@ -110,6 +110,12 @@ InspectorPlotLayout MakeInspectorPlotLayout(const Curve& curve, const std::vecto
                                             int fallback = 0);
 InspectorPlotSample InspectorSample(const Curve& curve, const CurveDetails& data, int node, bool weighted,
                                     std::optional<double> section_weight = std::nullopt);
+// Single-pose capability, including the sampled Q^2 fallback but not its aggregate Arc.
+bool InspectorStepFactorsSupported(const Curve& curve, const CurveDetails& data);
+// Literal interface index, never a face-id lookup. NaN means missing; physical zero is 0.
+double InspectorStepFactor(const CurveDetails& data, int node, int step);
+// Apply the same native/seam projection as all other factors. Zero breaks log ink.
+double InspectorStepLogValue(const CurveDetails& data, const InspectorPlotLayout::Slot& slot, int step);
 struct InspectorLogAxis {
   double lower, upper;
   double Normalize(double log_value) const { return (log_value - lower) / (upper - lower); }

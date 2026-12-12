@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <memory>
 
+#include "gui/crystal_renderer.hpp"
 #include "gui/semantic_colors.hpp"
 #include "gui/views/inspector_drawing.hpp"
 #include "gui/viz_palette.hpp"
@@ -949,7 +950,180 @@ void CollapsedInspectorScene(ImGuiTestContext* ctx, InspectorSections& sections,
 }
 }  // namespace
 
+// Project the actual expanded body contact through the public camera math, independently
+// of the view's hover candidates. The test then drives a real canvas mouse event.
+ImVec2 CrystalContactPosition(ImGuiTestContext* ctx, int step) {
+  const auto canvas = ctx->ItemInfo("**/crystal_orbit").RectFull;
+  const auto& runtime = *g_inspector.runtime;
+  const auto& data = runtime.Snapshot();
+  const auto selected = *runtime.Model().Selection().arc;
+  const auto& node = runtime.Model().Curves().curves[selected.curve].nodes[selected.node];
+  double radius = 0;
+  for (int i = 0; i < data.mesh.vertex_count; ++i) {
+    const auto* v = data.mesh.vertices + 3 * i;
+    radius = std::max<double>(radius, std::hypot(v[0], std::hypot(v[1], v[2])));
+  }
+  float model[16]{};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      model[4 * j + i] = (runtime.Display().crystal_frame == 0 ? node.pose[3 * i + j] : (i == j ? 1.0 : 0.0)) / radius;
+    }
+  }
+  model[15] = 1;
+  const double yaw = runtime.Display().camera_yaw, pitch = runtime.Display().camera_pitch;
+  const float c = std::cos(yaw), s = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+  const float view[16]{ c, -sp * s, cp * s, 0, s, sp * c, -cp * c, 0, 0, cp, sp, 0, 0, 0, 0, 1 };
+  float mvp[16];
+  gui::CrystalRenderer::ComputeMvp(model, runtime.Display().camera_zoom, static_cast<int>(canvas.GetWidth()),
+                                   static_cast<int>(canvas.GetHeight()), mvp, view);
+  const auto* p = data.selected.expansion->ray.contacts[step];
+  double clip[4]{};
+  for (int row = 0; row < 4; ++row) {
+    clip[row] = mvp[12 + row];
+    for (int col = 0; col < 3; ++col) {
+      clip[row] += mvp[col * 4 + row] * p[col];
+    }
+  }
+  return ImVec2(canvas.Min.x + (1 + clip[0] / clip[3]) * canvas.GetWidth() / 2,
+                canvas.Min.y + (1 - clip[1] / clip[3]) * canvas.GetHeight() / 2);
+}
+
+bool StepProfileInk(ImGuiTestContext* ctx, int step, ImU32 color) {
+  const auto plot = ctx->ItemInfo("**/profile_scrub");
+  const auto& runtime = *g_inspector.runtime;
+  const auto selection = *runtime.Model().Selection().arc;
+  const auto& curve = runtime.Model().Curves().curves[selection.curve];
+  const auto& data = runtime.Snapshot().profiles.at(selection.curve);
+  std::vector<lumice::presenter::InspectorPlotSample> samples;
+  std::vector<double> lengths;
+  for (int i = 0; i < static_cast<int>(curve.nodes.size()); ++i) {
+    samples.push_back(lumice::presenter::InspectorSample(curve, data, i, false));
+    lengths.push_back(curve.nodes[i].arclength);
+  }
+  const auto layout = lumice::presenter::MakeInspectorPlotLayout(curve, samples);
+  const auto axis = lumice::presenter::InspectorLeftAxis(samples, lengths, runtime.Display().factors, false);
+  for (int i = 0; i < static_cast<int>(data.nodes.size()); ++i) {
+    if (!data.nodes[i].profile || step >= static_cast<int>(data.nodes[i].profile->main.interfaces.size())) {
+      continue;
+    }
+    const auto& factor = data.nodes[i].profile->main.interfaces[step];
+    const double x =
+        plot.RectFull.Min.x + layout.DisplayX(curve.nodes[i].arclength) / layout.length * plot.RectFull.GetWidth();
+    const double y = plot.RectFull.Max.y - axis.Normalize(std::log10(factor.factor)) * plot.RectFull.GetHeight();
+    if (!factor.reached || !factor.factor_available || factor.factor <= 0 || x < plot.RectFull.Min.x + 40 ||
+        x > plot.RectFull.Max.x - 40 || (y < plot.RectFull.Min.y + 45 && x < plot.RectFull.Min.x + 430) ||
+        y > plot.RectFull.Max.y - 2) {
+      continue;
+    }
+    for (const auto& vertex : plot.Window->DrawList->VtxBuffer) {
+      if (vertex.col == color && std::abs(vertex.pos.x - x) < gui::UiPx(3) &&
+          std::abs(vertex.pos.y - y) < gui::UiPx(3)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void RegisterInspectorTests(ImGuiTestEngine* engine) {
+  {
+    auto* steps = IM_REGISTER_TEST(engine, "path_inspector", "step_factors_bidirectional_hover_pin_and_scrub");
+    steps->GuiFunc = DrawInspectorProbe;
+    steps->TestFunc = [](ImGuiTestContext* ctx) {
+      StartInspector(ctx);
+      g_inspector.deterministic_waits = true;
+      IM_CHECK(WaitInspector(ctx));
+      auto& runtime = *g_inspector.runtime;
+      IM_CHECK(runtime.Model().Selection().arc.has_value());
+      IM_CHECK(runtime.Snapshot().selected.expansion.has_value());
+      IM_CHECK(runtime.Snapshot().selected.expansion->ray.contact_count >= 2);
+      IM_CHECK_EQ(runtime.Display().pinned_step, -1);
+      IM_CHECK_EQ(runtime.Display().preview_step, -1);
+      // Remove the two existing same-hue factors so ink checks cannot pass on their strokes.
+      ctx->ItemClick("**/factors/rho/rho/###command");
+      ctx->ItemClick("**/factors/area/area/###command");
+      const auto selection = *runtime.Model().Selection().arc;
+      const auto revision = runtime.Revision();
+      const auto camera = runtime.Display().camera_yaw;
+      const auto transmission = runtime.Snapshot().selected.profile->main.transmission;
+      const auto stroke = RayStrokeWidth(ctx, gui::viz::kCrystalInternal);
+      const char* first = "**/main/interface_optics/0/face/step/pin/###command";
+      const char* second = "**/main/interface_optics/1/face/step/pin/###command";
+      ctx->MouseMove(first);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().preview_step, 0);
+      IM_CHECK_EQ(runtime.Display().pinned_step, -1);
+      ctx->ItemClick(first);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().pinned_step, 0);
+      IM_CHECK(StepProfileInk(ctx, 0, views::kComparisonBlue));
+      IM_CHECK_EQ(ProfileInk(ctx, views::kComparisonOrange), 0);  // Pin + same-step preview is one curve.
+      ctx->MouseMove(second);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().preview_step, 1);
+      IM_CHECK_EQ(runtime.Display().pinned_step, 0);
+      IM_CHECK(StepProfileInk(ctx, 1, views::kComparisonOrange));
+      IM_CHECK(CaptureInspector(ctx, "inspector_steps_table_compare.png"));
+      IM_CHECK_EQ(runtime.Revision(), revision);
+      IM_CHECK_EQ(runtime.Model().Selection().arc->node, selection.node);
+      IM_CHECK_EQ(runtime.Display().camera_yaw, camera);
+      IM_CHECK_EQ(runtime.Snapshot().selected.profile->main.transmission, transmission);
+      IM_CHECK(std::abs(RayStrokeWidth(ctx, gui::viz::kCrystalInternal) - stroke) < 0.01);
+      const auto contact = CrystalContactPosition(ctx, 1);
+      ctx->MouseMoveToPos(contact);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().preview_step, 1);
+      const auto table = ctx->ItemInfo(second);
+      bool highlighted = false;
+      for (const auto& v : table.Window->DrawList->VtxBuffer) {
+        highlighted |= v.col == views::kComparisonOrange && std::abs(v.pos.y - table.RectFull.Min.y) < gui::UiPx(35);
+      }
+      IM_CHECK(highlighted);
+      IM_CHECK(CaptureInspector(ctx, "inspector_steps_contact_compare.png"));
+      ctx->ItemClick(second);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().pinned_step, 1);
+      ctx->ItemClick(second);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().pinned_step, -1);
+      ctx->ItemClick(first);
+      InspectorFrame(ctx);
+      const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + 0.65f * plot.GetWidth(), plot.GetCenter().y));
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(ImVec2(plot.Min.x + 0.7f * plot.GetWidth(), plot.GetCenter().y));
+      ctx->MouseUp(0);
+      IM_CHECK(WaitInspector(ctx));
+      IM_CHECK_EQ(runtime.Display().pinned_step, 0);
+      IM_CHECK_EQ(runtime.Display().preview_step, -1);
+      IM_CHECK(runtime.Model().Selection().arc->node != selection.node);
+      IM_CHECK(CaptureInspector(ctx, "inspector_steps_scrub.png"));
+      g_inspector.size = ImVec2(920, 700);
+      InspectorFrame(ctx);
+      ctx->MouseMove(first);
+      InspectorFrame(ctx);
+      IM_CHECK_EQ(runtime.Display().pinned_step, 0);
+      IM_CHECK_EQ(runtime.Display().preview_step, 0);
+      IM_CHECK(CaptureInspector(ctx, "inspector_steps_narrow.png"));
+      g_inspector.size = ImVec2(1520, 840);
+      InspectorFrame(ctx);
+      ctx->ItemClick("**/info/toggle/###command");
+      InspectorFrame(ctx);
+      IM_CHECK(!runtime.Display().info);
+      IM_CHECK_EQ(runtime.Display().pinned_step, 0);
+      IM_CHECK_EQ(runtime.Display().preview_step, -1);
+      IM_CHECK(CaptureInspector(ctx, "inspector_steps_sidebar_collapsed.png"));
+      runtime.Apply(fixture::InspectorCommand(Kind::kProfile, 1));
+      IM_CHECK_EQ(runtime.Display().pinned_step, -1);
+      IM_CHECK(WaitInspector(ctx));
+      runtime.Apply(fixture::InspectorCommand(Kind::kPinStep, 0));
+      IM_CHECK_EQ(runtime.Display().pinned_step, 0);
+      runtime.Open(fixture::InspectorPrism());
+      IM_CHECK_EQ(runtime.Display().pinned_step, -1);
+      IM_CHECK(WaitInspector(ctx));
+      g_inspector.runtime.reset();
+    };
+  }
   {
     auto* radial = IM_REGISTER_TEST(engine, "path_inspector", "random_radial_scrub_spectrum_features_and_warning");
     radial->GuiFunc = DrawInspectorProbe;
