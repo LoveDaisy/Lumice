@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797081271352,
+  "lastUpdate": 1797081273697,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "f887f0b8e61374964089b72fcd59f1fefebbf864",
-          "message": "Merge pull request #666 from LoveDaisy/goal/add-curveprofile-per-node-physical-profile-with\n\nAdd CurveProfile: per-node physical profile with multi-lambda TIR along PoseCurve",
-          "timestamp": "2026-11-28T16:08:37+08:00",
-          "tree_id": "23bdb5dbe2778cba8771517b6bb25802b5f446ee",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/f887f0b8e61374964089b72fcd59f1fefebbf864"
-        },
-        "date": 1795854309982,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 103.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "20e10457911e2268e8dd848f21ea0b623505d2af",
           "message": "Merge pull request #667 from LoveDaisy/goal/analyze\n\n按审计清单整体退役旧 analyze 栈测试",
           "timestamp": "2026-11-28T23:51:10+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e3565529d924dc7200a152e9dae661843d6a6798",
+          "message": "Merge pull request #785 from LoveDaisy/goal/expose-q2-boundaries-and-tir-profiles-through-an\n\nExpose Q2 boundaries and TIR profiles through Analyze API",
+          "timestamp": "2026-12-12T21:10:59+08:00",
+          "tree_id": "6752481830974ab29844e151ef347437ea5134ec",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e3565529d924dc7200a152e9dae661843d6a6798"
+        },
+        "date": 1797081273083,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 101.4,
             "unit": "%"
           }
         ]
