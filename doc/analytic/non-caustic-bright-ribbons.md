@@ -17,14 +17,17 @@ image, without a one-dimensional fold caustic. Internal total-internal-reflectio
 (TIR) weight-kink curves and finite-crystal corridor walls can bound a bright
 region; small but nonzero `|J|` near point-image singularities can amplify it.
 The ribbon has nonzero transverse width: its edge or centerline is a descriptor
-of a two-dimensional measure, not proof of a one-dimensional image.
+of a two-dimensional measure, not proof of a one-dimensional image. A TIR curve
+marks a critical-angle transition, not necessarily an edge or peak of that measure.
 
 On a regular patch, with pose density `rho` relative to `dq`, projected entry
 area `A`, and literal-chain Fresnel product `T`, the sky density is
 `sum_{q in F⁻¹(x)} rho(q) A(q) T(q) / |J(q)|`. Here
 `J = F · (F_q1 × F_q2)` uses angular coordinates in radians. Changing coordinates
-also changes the density coefficient. This formula is not a finite value at
-`J = 0`, nor a license to turn point-image singularities into arcs.
+also changes the density coefficient. At a regular preimage, `rho A T / |J|`
+is only the current local sheet's contribution per steradian; total density
+requires the preimage sum. This formula is not a finite value at `J = 0`, nor a
+license to turn point-image singularities into arcs.
 
 ## Column, sun altitude 20°, path 3-5-1-7
 
@@ -90,6 +93,12 @@ weighting and density resolution affect the visible ribbon.
 
 ## Candidate descriptors: existing foundation and gaps
 
+The A/B/C distinction below separates physical mechanism references from visual
+shape descriptors. Product selection follows the
+[physical-insight principle](analyze-v2-theory-and-architecture.md#14-feature-selection-physical-insight).
+A and B are the planned mechanism-reference direction; C records retained numerical
+research, not a current product deliverable.
+
 ### A. Pushed-forward internal TIR edges
 
 For internal step `k`, let `d_k` be its TIR discriminant and `C_k = {d_k = 0}`.
@@ -107,10 +116,14 @@ the branches coalesce at the range endpoints, and unattainable values give none.
 This inverse is a geometric foundation, not an existing end-to-end TIR-edge API.
 
 Missing are pullback to `Q²`, pushforward through `F`, and corridor clipping by
-`A > 0`; a general manifold can instead continue `d_k(q) = 0` directly.
-A proposed `kTirEdge2D` kind (not a current enum member) would represent a
-one-sided brightness cliff, with resolved high/low-side `T` contrast and local
-`1/|J|` readouts, without claiming unequal limiting `T` values at the kink.
+`A > 0`; a general manifold can instead continue `d_k(q) = 0` directly. The
+planned reference is an internal-TIR arc distinguished by reflection step, with
+physical factors inspected along the locus at its known poses. Fresnel reflectance
+at that step reaches one continuously; neither an unequal limiting `T` across
+the curve nor a brightness peak follows. The locus and its along-curve factors
+alone establish neither a transverse cause of the ribbon nor total sky brightness.
+Fixed-offset high/low-side brightness comparisons are not a prerequisite. No
+particular curve kind or API is prescribed here.
 
 ### B. Finite-crystal corridor boundaries
 
@@ -135,6 +148,10 @@ finite-corridor walls. No current solver traces complete `OverlapMargin = 0`
 loops on the `u`-sphere or `Q²` and pushes them to the sky. Such a solver must
 handle vertex-edge corners and validate its relation to the actual target
 `∂{A > 0}`, rather than equating every `A = 0` pose with a support boundary.
+The planned `Q²` corridor walls describe geometric opening/closing. Their sky
+images need not be the outer envelope: another sheet of the same literal path
+can cover the image of a wall. Strict outer-envelope classification is not a
+prerequisite for this mechanism reference.
 
 ### C. Sky-radiance ridges
 
@@ -152,15 +169,17 @@ map uses a finite-width pose distribution, not the exact Column torus above.
 A ridge centerline depends on weighting and smoothing scale; it is not an
 optical singular locus.
 
-Still missing are global ridge seeding, deduplication, branch merging and
-thin-ridge versus broad-patch discrimination; the field correctors intentionally
-do not provide global feature discovery. Linking ridge points to 3D Crystal and
-u-Sphere also needs restricted-manifold inversion `F⁻¹(x) ∩ Q²`: discrete poses
-on regular rank-two patches, often one or two admitted poses, not a continuous
-fiber. The existing `IceDiscovery` in `src/analytic/discovery.hpp` searches full
-`SO(3)`, not this restricted inverse; collapsed-fiber evaluation solves a different,
-rank-one problem. Finally, field discovery is currently wired
-through `src/analytic/diagnostic_capi.cpp`, not exposed as a ridge product through
+These local numerics do not provide global ridge seeding, deduplication, branch
+merging or thin-ridge versus broad-patch discrimination. Visual ridge, width and
+branch extraction are outside current product scope. Were ridge points to be
+linked back to 3D Crystal and u-Sphere, they would need restricted-manifold
+inversion `F⁻¹(x) ∩ Q²`: discrete poses on regular rank-two patches, often one or
+two admitted poses, not a continuous fiber. The existing `IceDiscovery` in
+`src/analytic/discovery.hpp` searches full `SO(3)`, not this restricted inverse;
+collapsed-fiber evaluation solves a different, rank-one problem. This inverse
+is not a prerequisite for the A/B mechanism references, whose traced poses are
+already known. Field discovery is currently wired through
+`src/analytic/diagnostic_capi.cpp`, not exposed as a ridge product through
 `src/include/lumice_analyze.h`, `src/presenter/`, or the GUI.
 
 ## Current product posture
@@ -168,10 +187,14 @@ through `src/analytic/diagnostic_capi.cpp`, not exposed as a ridge product throu
 Analyze v2 treats these paths as two-dimensional images: point-image markers,
 BandSum density, and direct sky-point Fiber inspection, not an invented
 one-dimensional caustic. That Fiber inspection uses the existing full-`SO(3)`
-query; it does not supply the missing restricted-`Q²` inverse. Implementing a
-fourth descriptor class, beginning with TIR edges or global ridge discovery,
-is deferred to a dedicated initiative. No new curve kind or API is introduced
-by this reference.
+query; it does not supply the missing restricted-`Q²` inverse. The planned
+direction is corridor walls and step-specific internal-TIR arcs, with physical
+factors inspected along the TIR locus and MC / BandSum density as the combined
+result reference. These are mechanism references, not a new one-dimensional
+image class or a claim to extract the visible ridge. End-to-end product
+integration remains planned; the existing primitives above are foundations,
+not a delivered fourth descriptor. No new curve kind or API is introduced by
+this reference.
 
 Related: the Analyze v2 object chain, image-dimension taxonomy, and numerical contracts around
 this document are consolidated in

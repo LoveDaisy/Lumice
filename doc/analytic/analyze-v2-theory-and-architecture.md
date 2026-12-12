@@ -88,6 +88,22 @@ No kernel or C-ABI code routes conclusions to card text; the retired v1 diagnost
 A GUI change never touches the kernel, and a kernel change never silently moves a displayed
 sentence.
 
+### 1.4 Feature selection: physical insight
+
+**What physical fact would this feature help someone understand that is hard to infer from the
+simulated image alone?** Ask this before adding a mathematical object to Analyze, including in
+future feature planning. MC and BandSum show how contributions combine on the sky. Analytic
+structures complement that result: they help someone investigate which poses are allowed, where
+an internal reflection reaches its critical angle, and how aperture, transmission and geometric
+concentration affect brightness. A feature that restates a visible pattern needs a further reason
+to earn a place, such as enabling a measurement the image alone cannot supply.
+
+For example, a bright ribbon alone does not identify which internal reflection reaches TIR. A
+step-specific critical-angle curve supplies that mechanism reference; inspecting physical factors
+along it can help explain the ribbon without assuming that the curve is its brightness peak.
+This is a question about explanatory value, not a scoring or approval procedure, nor a preference
+against sampling: a numerically computed implicit curve can still explain a physical mechanism.
+
 ## 2. Taxonomy by sky-image dimension
 
 Analyze v2 classifies every structure by the dimension of its sky image, not by its pose dimension.
@@ -491,14 +507,21 @@ architectural limits, not regressions.
    remains separate from pairing, so a nearby stationary seed cannot be swallowed by a moving
    arc. Point-image reclassification and the boundary-grazing filter of §4.3 retain their own
    authority; neither is a junction detector.
-2. **2D non-caustic bright ribbon descriptors.** The fourth visual mechanism of §2.1 currently has
-   foundation (`WeightKinks` closed-form TIR kink circles, `Corridor::OverlapMargin` as the
-   common Chebyshev-inradius geometric-boundary certificate with analytic dual gradient,
-   and boundary walkers) but no end-to-end descriptor: no pullback of `d_k = 0` to `Q²`, no pushforward through
-   `F`, no corridor-wall tracing on the sky. A future `kTirEdge2D` segment kind (one-sided
-   brightness cliff with resolved high/low-side `T` contrast) and corridor-wall curves would
-   complete the class; the analysis and rejected alternatives are in
-   [non-caustic bright ribbons](non-caustic-bright-ribbons.md).
+2. **Q² corridor walls and step-specific internal-TIR arcs (planned).** Following the
+   [physical-insight principle](#14-feature-selection-physical-insight), the near-term direction is
+   mechanism references: geometric corridor opening/closing on `Q²`, internal critical-angle
+   curves distinguished by reflection step, and inspection of physical factors along the TIR
+   curves. Existing foundations include `WeightKinks`' closed-form TIR kink circles,
+   `Corridor::OverlapMargin`'s common Chebyshev inradius and analytic dual gradient, and optical
+   boundary walkers; these do not yet supply end-to-end `Q²` tracing and product integration.
+   A corridor wall's sky image need not be the outer envelope: another sheet of the same literal
+   path may cover it. TIR reflectance reaches one continuously; its curve alone proves neither a
+   brightness peak nor transverse causation or total sky brightness. At regular points,
+   `rho_q·A·T/|J|` is only the current local sheet's contribution per steradian (§2.1).
+   Fixed-offset high/low-side brightness comparisons, restricted inverse mapping, and strict
+   outer-envelope classification are not prerequisites. Visual ridge, width and branch extraction
+   are outside current product scope; the derivation, numerical foundations and limitations are
+   retained in [non-caustic bright ribbons](non-caustic-bright-ribbons.md).
 3. **TIR-based blue-band screening in the MC discovery list.** The discovery list presents
    candidate words with their MC-measured weight; a word's blue-band promise (per-wavelength TIR
    onset structure, §4.4) is computed only after a full trace. Screening candidates by cheap
