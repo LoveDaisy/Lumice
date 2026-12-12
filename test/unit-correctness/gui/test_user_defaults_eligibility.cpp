@@ -95,7 +95,9 @@ namespace {
 // 100 with retained preview-frame ownership and the epoch-keyed auto-commit gate moved into
 // the render session. Both are derived runtime values, never personal defaults.
 // The single armed_mode session slot replaces both link and angular picker storage.
-constexpr std::size_t kExpectedGovernedFieldCount = 99;
+// 101 with lamp / use_lamp: retained source settings and the active-source selector are
+// structural-soft document fields, eligible for personal defaults just like sun.
+constexpr std::size_t kExpectedGovernedFieldCount = 101;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;
@@ -161,6 +163,8 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
   constexpr Expectation kExpectations[] = {
     // namespace 1 — singleton document config (kStructSoft, not a collection).
     { "sun", DefaultEligibility::kEligible, IneligibleReason::kNone },
+    { "lamp", DefaultEligibility::kEligible, IneligibleReason::kNone },
+    { "use_lamp", DefaultEligibility::kEligible, IneligibleReason::kNone },
     { "sim", DefaultEligibility::kEligible, IneligibleReason::kNone },
     { "renderer", DefaultEligibility::kEligible, IneligibleReason::kNone },
     // namespace 1 — kView fields that ARE serialized (default lens / overlays / background).
