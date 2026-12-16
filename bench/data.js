@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797403764353,
+  "lastUpdate": 1797403768316,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5e83f5818db40c60a6b4320b9317ea3a6c418c0e",
-          "message": "Merge pull request #670 from LoveDaisy/goal/analyze-v2-goal-3b-1-imgui-viewmodel\n\nfeat(analyze): framework-free presenter core (Goal 3b-1)",
-          "timestamp": "2026-11-29T13:50:37+08:00",
-          "tree_id": "fc0eefbae5cbad0784ab6a1ded4cc855ce0d0097",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5e83f5818db40c60a6b4320b9317ea3a6c418c0e"
-        },
-        "date": 1795931868892,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1058112.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1010878.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 839859.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 697403.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f21dee986b67c1e62b74f93eeaacdadbd4be600b",
           "message": "Merge pull request #671 from LoveDaisy/goal/make-retained-frame-preview-texture-test-determi-608e020e\n\nMake retained-frame preview texture test deterministic",
           "timestamp": "2026-11-29T15:24:42+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 700476.7,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4862cf7c7baf78d7796c6a0874d86d8cf318ab1e",
+          "message": "Merge pull request #792 from LoveDaisy/goal/support-ground-coordinates-for-street-lamps\n\nSupport ground coordinates for street lamps",
+          "timestamp": "2026-12-16T14:45:59+08:00",
+          "tree_id": "6427fc080298b9a8ee4229531192c99b06628849",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/4862cf7c7baf78d7796c6a0874d86d8cf318ab1e"
+        },
+        "date": 1797403768030,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 890643.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1000188,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1016801.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 627040.4,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
