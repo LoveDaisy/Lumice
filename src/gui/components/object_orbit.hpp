@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gui/components/controls.hpp"
+#include "util/object_orbit.hpp"
 
 namespace lumice::gui::components {
 
@@ -10,7 +11,7 @@ struct ObjectOrbitView {
   static constexpr double kDefaultYaw = 0.45;
   static constexpr double kDefaultPitch = -0.35;
   static constexpr double kDefaultZoom = 1;
-  static constexpr double kPitchLimit = 1.5;  // stay clear of both poles
+  static constexpr double kPitchLimit = object_orbit::kPitchLimit;  // stay clear of both poles
   double yaw = kDefaultYaw, pitch = kDefaultPitch, zoom = kDefaultZoom;
 };
 struct ObjectOrbitEdit {

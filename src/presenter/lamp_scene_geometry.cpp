@@ -113,6 +113,9 @@ double DisplayExtent(const Scene& s) {
   }
   return extent;
 }
+double BeamDisplayLength(const Scene& s) {
+  return DisplayExtent(s) * 0.65;
+}
 Geometry BuildGeometry(const Scene& s) {
   Geometry g;
   if (!Valid(s)) {
@@ -151,7 +154,7 @@ Geometry BuildGeometry(const Scene& s) {
   if (s.beam_enabled) {
     const Vec3 axis = BeamDirection(s);
     const Vec3 u = Unit(Cross(std::abs(axis.z) < 0.75 ? z : x, axis)), v = Cross(axis, u);
-    const double length = e * 0.65, a = s.half_angle * kDeg;
+    const double length = BeamDisplayLength(s), a = s.half_angle * kDeg;
     Ring(g, Object::kBeamWidth, Lamp(s) + axis * (length * std::cos(a)), u, v, length * std::sin(a), 0);
     const auto rim = g.strokes.back().points;
     g.strokes.pop_back();

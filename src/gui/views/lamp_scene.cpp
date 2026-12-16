@@ -6,6 +6,8 @@
 
 #include "gui/analyze_region_wheel.hpp"
 #include "gui/components/form_layout.hpp"
+#include "gui/components/frame_compass.hpp"
+#include "gui/components/object_orbit.hpp"
 #include "gui/field_editor_registry.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/theme.hpp"
@@ -42,10 +44,61 @@ const char* Name(ls::Object object) {
       return "Scene camera";
   }
 }
+std::string Readout(const LampConfig& lamp, ls::Object object) {
+  const auto g = ReadLampGroundCoordinates(lamp);
+  const auto value = [](double v, const char* unit) { return FormatCompactNumber(v) + unit; };
+  switch (object) {
+    case ls::Object::kLamp:
+      return "X " + value(g.distance, " m") + " / H " + value(g.height, " m");
+    case ls::Object::kLampX:
+      return value(g.distance, " m");
+    case ls::Object::kLampHeight:
+      return value(g.height, " m");
+    case ls::Object::kEye:
+      return value(g.eye_height, " m above ground");
+    case ls::Object::kLayerLower:
+      return value(g.lower_height, " m above ground");
+    case ls::Object::kLayerUpper:
+      return value(g.upper_height, " m above ground");
+    case ls::Object::kRange:
+      return lamp.range == 0 ? "Unlimited" : value(lamp.range, " m from eye");
+    case ls::Object::kBeamAxis:
+      return "Tilt " + value(lamp.beam_tilt, " deg") + " / Azimuth " + value(lamp.beam_azimuth, " deg");
+    case ls::Object::kBeamWidth:
+      return value(lamp.beam_half_angle, " deg");
+    default:
+      return {};
+  }
+}
+std::string HandleHelp(ls::Object object) {
+  const char* key = object == ls::Object::kLampX      ? "lamp.ground_distance" :
+                    object == ls::Object::kLampHeight ? "lamp.height" :
+                    object == ls::Object::kEye        ? "lamp.eye_height" :
+                    object == ls::Object::kLayerLower ? "lamp.z_min" :
+                    object == ls::Object::kLayerUpper ? "lamp.z_max" :
+                    object == ls::Object::kRange      ? "lamp.range" :
+                    object == ls::Object::kBeamAxis   ? "lamp.beam_tilt" :
+                    object == ls::Object::kBeamWidth  ? "lamp.beam_half_angle" :
+                                                        nullptr;
+  std::string help = object == ls::Object::kLamp ?
+                         "Drag to move the lamp along observable axes. Shift-drag locks the dominant available axis. " :
+                         "Drag this named handle to edit only its value. ";
+  if (key) {
+    const auto* field = FindFieldSchema(key);
+    if (field && field->help)
+      help += field->help;
+  }
+  help +=
+      " Separate dots and their leader lines distinguish overlapping objects; grab the named dot. Esc restores the "
+      "press values.";
+  if (session.camera.view == ls::View::kTop)
+    help += " Top hides height handles; beam-axis drags preserve tilt and change only azimuth.";
+  return help;
+}
 ImU32 Color(ls::Object object, float alpha = 1) {
   const ImVec4 color =
-      object == ls::Object::kLamp || object == ls::Object::kLampX || object == ls::Object::kLampHeight ||
-              object == ls::Object::kBeamAxis || object == ls::Object::kBeamWidth ?
+      object == ls::Object::kLamp || object == ls::Object::kLampRadius || object == ls::Object::kLampX ||
+              object == ls::Object::kLampHeight || object == ls::Object::kBeamAxis || object == ls::Object::kBeamWidth ?
           ImVec4(0.95f, 0.77f, 0.39f, alpha) :
       object == ls::Object::kLayerLower || object == ls::Object::kLayerUpper ? ImVec4(0.49f, 0.70f, 0.88f, alpha) :
                                                                                ImVec4(0.70f, 0.76f, 0.79f, alpha);
@@ -64,7 +117,8 @@ ImVec2 Screen(ls::Vec3 p) {
 bool Highlight(ls::Object object) {
   const auto matches = [&](ls::Object hit) {
     return hit == object ||
-           (object == ls::Object::kLamp && (hit == ls::Object::kLampX || hit == ls::Object::kLampHeight));
+           (object == ls::Object::kLamp &&
+            (hit == ls::Object::kLampX || hit == ls::Object::kLampHeight || hit == ls::Object::kLampRadius));
   };
   return matches(session.hover) || matches(session.target) || matches(session.field_hover);
 }
@@ -106,7 +160,7 @@ void Parameters(GuiState& state) {
     const auto* field = FindFieldSchema(key);
     if (auto edit = comp::DrawScalar(key, comp::BindField(key, state), field->ReadFloat(state)))
       field->EditFloat(state, *edit);
-    if (comp::CanvasHover())
+    if (comp::CanvasHover() && !session.drag.Active())
       session.field_hover = object;
     if (object != ls::Object::kNone && Highlight(object)) {
       const auto end = ImGui::GetCursorScreenPos();
@@ -134,7 +188,7 @@ void Parameters(GuiState& state) {
                        FormatCompactNumber(g.height).c_str());
   }
   scalar("lamp.eye_height", ls::Object::kEye);
-  scalar("lamp.radius", ls::Object::kLamp);
+  scalar("lamp.radius", ls::Object::kLampRadius);
   const double diameter = state.lamp.distance > state.lamp.radius ?
                               2 * std::asin(state.lamp.radius / state.lamp.distance) * 180 / 3.14159265358979323846 :
                               0;
@@ -186,12 +240,13 @@ void Parameters(GuiState& state) {
   if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max)
     ImGui::TextWrapped("Invalid layer order: lower height exceeds upper height. Values kept; correct before Run.");
 }
+std::vector<ls::Handle> SceneHandles(const ls::Scene& scene, bool following) {
+  return ls::Handles(scene, session.camera, Viewport(), UiPx(1), following ? ls::Object::kBeamAxis : ls::Object::kNone);
+}
 void CanvasInput(GuiState& state, const ls::Scene& scene) {
   ls::Object pressed = ls::Object::kNone;
-  const auto pick = [&](ImVec2 p) {
-    return ls::Pick(scene, session.camera, Viewport(), Local(p), UiPx(9),
-                    state.lamp.aim_at_observer ? ls::Object::kBeamAxis : ls::Object::kNone);
-  };
+  const auto handles = SceneHandles(scene, state.lamp.aim_at_observer);
+  const auto pick = [&](ImVec2 p) { return ls::Pick(handles, Local(p), UiPx(9)); };
   const auto hit = [&](ImVec2 p) {
     pressed = pick(p);
     return pressed != ls::Object::kNone;
@@ -211,7 +266,7 @@ void CanvasInput(GuiState& state, const ls::Scene& scene) {
   const auto event = comp::RouteCanvasInput(
       "lamp_canvas", rect, { { routes, 7 }, LampSceneWheelOwnerId(), "zoom", true, false, "fit", true }, session.press);
   const auto hover = comp::CanvasHover();
-  session.hover = hover ? pick(*hover) : ls::Object::kNone;
+  session.hover = hover && !session.drag.Active() ? pick(*hover) : ls::Object::kNone;
   if (event.phase == comp::CanvasPhase::kPress) {
     if (event.action == "drag" || event.action == "locked_drag") {
       if (session.drag.Begin(
@@ -226,11 +281,14 @@ void CanvasInput(GuiState& state, const ls::Scene& scene) {
       session.press.suppressed = true;
     }
   } else if (event.phase == comp::CanvasPhase::kHeld) {
-    if (session.drag.Active())
-      Apply(state, session.drag.Move(Local(event.position)));
-    else if (event.action == "orbit" || event.action == "orbit_middle")
-      ls::Orbit(session.camera, { event.delta.x / UiPx(3), event.delta.y / UiPx(3) });
-    else
+    if (session.drag.Active()) {
+      const auto edit = session.drag.Move(Local(event.position));
+      Apply(state, edit);
+      session.target = edit.object;
+    } else if (event.action == "orbit" || event.action == "orbit_middle") {
+      const auto delta = object_orbit::PixelDrag(event.delta.x, event.delta.y, UiPx(1));
+      ls::Orbit(session.camera, { delta.yaw, delta.pitch });
+    } else
       ls::Pan(session.camera, Viewport(), { event.delta.x, event.delta.y });
   } else if (event.phase == comp::CanvasPhase::kRelease) {
     if (session.drag.Active())
@@ -278,37 +336,30 @@ void Paint(const ls::Scene& scene, bool following) {
         ink->AddTriangleFilled(Screen(ls::Lamp(scene)), a, b, Color(ls::Object::kBeamWidth, 0.025f));
     }
   }
-  auto handles = ls::Handles(scene, session.camera, Viewport());
-  if (session.camera.view == ls::View::kTop)
-    handles.push_back({ ls::Object::kEye, ls::Eye(scene), "m" });
+  const auto handles = SceneHandles(scene, following);
+  const auto screen_handle = [&](ls::Vec2 p) {
+    return ImVec2(rect.min.x + static_cast<float>(p.x), rect.min.y + static_cast<float>(p.y));
+  };
   for (const auto& h : handles) {
-    if (h.object == ls::Object::kBeamAxis && following)
-      continue;
-    if (h.object == ls::Object::kLampX || h.object == ls::Object::kLampHeight) {
-      if (!Highlight(ls::Object::kLamp) && !Highlight(h.object))
-        continue;
-      line(ls::Lamp(scene), h.position, Color(h.object, 0.85f), 1.5f);
-    }
-    const auto p = Screen(h.position);
+    const auto p = screen_handle(h.screen), anchor = screen_handle(h.anchor);
     const bool lit = Highlight(h.object);
-    const float radius = h.object == ls::Object::kLamp ?
-                             std::max(UiPx(5), static_cast<float>(scene.lamp_radius * Viewport().height /
-                                                                  session.camera.vertical_span)) :
-                             UiPx(lit ? 5 : 3.5f);
+    if (h.shaft || std::hypot(p.x - anchor.x, p.y - anchor.y) > 1)
+      ink->AddLine(anchor, p, Color(h.object, lit ? 1 : 0.6f), UiPx(lit ? 2 : 1));
+    const float radius = static_cast<float>(h.radius);
     ink->AddCircleFilled(p, radius, Color(h.object, lit ? 1 : 0.8f));
     if (lit)
       ink->AddCircle(p, radius + UiPx(4), Color(h.object, 0.7f), 0, UiPx(1.5f));
-    if (h.object == ls::Object::kEye) {
-      // Schematic shoulders/body; the marked eye is exactly at the physical eye height.
-      ink->AddCircle({ p.x, p.y + UiPx(2) }, UiPx(6), Color(h.object));
-      ink->AddLine({ p.x, p.y + UiPx(8) }, { p.x, p.y + UiPx(25) }, Color(h.object), UiPx(1.5f));
-      ink->AddLine({ p.x - UiPx(8), p.y + UiPx(13) }, { p.x + UiPx(8), p.y + UiPx(13) }, Color(h.object), UiPx(1.5f));
-    }
   }
+  // The observer's schematic body always stays at the physical eye, including Top
+  // where no height edit is observable and therefore no eye handle is admitted.
+  const auto eye = Screen(ls::Eye(scene));
+  ink->AddCircle({ eye.x, eye.y + UiPx(2) }, UiPx(6), Color(ls::Object::kEye));
+  ink->AddLine({ eye.x, eye.y + UiPx(8) }, { eye.x, eye.y + UiPx(25) }, Color(ls::Object::kEye), UiPx(1.5f));
+  ink->AddLine({ eye.x - UiPx(8), eye.y + UiPx(13) }, { eye.x + UiPx(8), eye.y + UiPx(13) }, Color(ls::Object::kEye),
+               UiPx(1.5f));
   // Labels are passive layout, never pick targets. Keep crowded scenes legible without moving geometry.
   std::vector<comp::CanvasRect> labels;
-  const auto label = [&](ls::Vec3 world, const char* text, ls::Object object) {
-    const auto point = Screen(world);
+  const auto label = [&](ImVec2 point, const char* text, ls::Object object) {
     const auto size = ImGui::CalcTextSize(text);
     for (int row = 0; row < 4; ++row) {
       const ImVec2 p{ point.x + UiPx(9), point.y - UiPx(18) - row * (size.y + UiPx(3)) };
@@ -324,22 +375,18 @@ void Paint(const ls::Scene& scene, bool following) {
       break;
     }
   };
-  for (const auto& anchor : geometry.anchors) {
-    if (following && anchor.object == ls::Object::kBeamAxis)
-      continue;
-    label(anchor.position, anchor.label, anchor.object);
+  for (const auto& h : handles) {
+    const char* name = h.object == ls::Object::kLampX      ? "X" :
+                       h.object == ls::Object::kLampHeight ? "H" :
+                                                             Name(h.object);
+    label(screen_handle(h.screen), name, h.object);
   }
-  label({ 0, 0, 0 }, "Ground  z = 0", ls::Object::kGround);
+  label(Screen({ 0, 0, 0 }), "Ground  z = 0", ls::Object::kGround);
   const auto frame = ls::CameraFrame(session.camera);
-  const ImVec2 compass{ rect.min.x + UiPx(36), rect.min.y + UiPx(40) };
-  const ls::Vec3 axes[]{ { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
-  const char* names[]{ "x", "y", "z" };
-  for (int i = 0; i < 3; ++i) {
-    const ImVec2 tip{ compass.x + static_cast<float>(ls::Dot(axes[i], frame.right)) * UiPx(22),
-                      compass.y - static_cast<float>(ls::Dot(axes[i], frame.up)) * UiPx(22) };
-    ink->AddLine(compass, tip, Color(ls::Object::kGround, 0.6f));
-    ink->AddText(tip, Color(ls::Object::kGround, 0.7f), names[i]);
-  }
+  const auto view = object_orbit::ViewMatrix({ { frame.right.x, frame.right.y, frame.right.z },
+                                               { frame.up.x, frame.up.y, frame.up.z },
+                                               { -frame.forward.x, -frame.forward.y, -frame.forward.z } });
+  comp::DrawFrameCompass(rect, view.data(), true);
   ink->AddText({ rect.min.x + UiPx(12), rect.max.y - UiPx(24) }, Color(ls::Object::kGround, 0.6f),
                "Meters / orthographic / schematic handles");
   ink->PopClipRect();
@@ -432,6 +479,7 @@ void RenderLampScene(GuiState& state) {
             "Drag blank / middle drag: orbit. Right drag / Shift-middle / Shift-drag blank: pan. Wheel: zoom at "
             "cursor. "
             "Double-click blank: reset. F over canvas: fit. Esc: cancel current drag, not close. "
+            "Separate named dots and leader lines distinguish overlapping objects; grab the dot. "
             "Top hides height handles; singular views edit only observable coordinates. Close keeps edits and camera.");
         const auto available = ImGui::GetContentRegionAvail();
         const float gap = ImGui::GetStyle().ItemSpacing.x;
@@ -455,10 +503,13 @@ void RenderLampScene(GuiState& state) {
         Paint(LampSceneSnapshot(state.lamp), state.lamp.aim_at_observer);
         const auto target = session.target != ls::Object::kNone ? session.target : session.hover;
         if (target != ls::Object::kNone) {
-          const auto g = ReadLampGroundCoordinates(state.lamp);
-          ImGui::Text("%s / X %s m / H %s m / E %s m / Esc: cancel", Name(target),
-                      FormatCompactNumber(g.distance).c_str(), FormatCompactNumber(g.height).c_str(),
-                      FormatCompactNumber(g.eye_height).c_str());
+          const auto readout = Readout(state.lamp, target);
+          ImGui::Text("%s / %s%s", Name(target), readout.c_str(),
+                      session.drag.Active() ? " / Esc: cancel" : " / Drag to edit");
+          if (session.press.action.empty() && session.hover != ls::Object::kNone) {
+            const auto help = HandleHelp(session.hover);
+            SetWrappedTooltip("%s / %s\n%s", Name(session.hover), readout.c_str(), help.c_str());
+          }
         } else
           ImGui::TextUnformatted("Drag objects to edit / blank to orbit / right-drag to pan / wheel to zoom");
       });
