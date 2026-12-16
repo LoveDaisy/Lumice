@@ -164,6 +164,9 @@ std::vector<Handle> Handles(const Scene& s, const Camera& c, Viewport v, double 
     h.screen = h.anchor = Project(c, v, h.position);
     h.radius = h.object == Object::kLamp ? std::max(5 * ui_scale, s.lamp_radius * PixelsPerMeter(c, v, Lamp(s))) :
                                            5 * ui_scale;
+    // The admitted center is inside the canvas. A disk larger than its diagonal
+    // covers exactly the same visible pixels, without overflowing GUI float vertices.
+    h.radius = std::min(h.radius, std::hypot(v.width, v.height));
     h.shaft = h.object == Object::kLampX || h.object == Object::kLampHeight;
     if (h.shaft) {
       h.anchor = lamp;

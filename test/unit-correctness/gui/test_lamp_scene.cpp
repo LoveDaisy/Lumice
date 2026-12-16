@@ -185,6 +185,21 @@ TEST(LampScene, PerspectiveClipsBeforeDivisionAndRejectsBehindCameraPickTargets)
   Drag drag;
   EXPECT_FALSE(drag.Begin(s, c, kViewport, Object::kLamp, { 400, 300 }));
 }
+TEST(LampScene, CloseCameraLargeLampKeepsVisibleDiskAndGuiVerticesFinite) {
+  Scene s;
+  s.lamp_x = 1e38;
+  s.lamp_radius = 1e37;
+  Camera c;
+  c.target = Lamp(s);
+  c.vertical_span = 1e-6;
+  const auto handles = Handles(s, c, kViewport);
+  const auto lamp =
+      std::find_if(handles.begin(), handles.end(), [](const auto& h) { return h.object == Object::kLamp; });
+  ASSERT_NE(lamp, handles.end());
+  EXPECT_TRUE(std::isfinite(static_cast<float>(lamp->radius)));
+  EXPECT_DOUBLE_EQ(lamp->radius, 1000);  // canvas diagonal; already covers every visible pixel
+  EXPECT_EQ(Pick(handles, { 0, 0 }), Object::kLamp);
+}
 TEST(LampScene, PerspectiveFitSwitchAndCursorZoomCoverMetreScalesAndCompactAspect) {
   for (double scale : { 1e-3, 1.0, 1e7 }) {
     Scene s;
