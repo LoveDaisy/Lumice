@@ -110,9 +110,11 @@ ls::Viewport Viewport() {
 ls::Vec2 Local(ImVec2 p) {
   return { p.x - session.canvas.min.x, p.y - session.canvas.min.y };
 }
+ImVec2 CanvasPoint(ls::Vec2 p) {
+  return { session.canvas.min.x + static_cast<float>(p.x), session.canvas.min.y + static_cast<float>(p.y) };
+}
 ImVec2 Screen(ls::Vec3 p) {
-  const auto q = ls::Project(session.camera, Viewport(), p);
-  return { session.canvas.min.x + static_cast<float>(q.x), session.canvas.min.y + static_cast<float>(q.y) };
+  return CanvasPoint(ls::Project(session.camera, Viewport(), p));
 }
 bool Highlight(ls::Object object) {
   const auto matches = [&](ls::Object hit) {
@@ -276,7 +278,7 @@ void CanvasInput(GuiState& state, const ls::Scene& scene) {
         session.target = pressed;
       }
     } else if (event.action == "orbit" && event.double_click) {
-      ls::Reset(session.camera, Viewport(), ls::BuildGeometry(scene));
+      ls::Reset(session.camera, Viewport(), ls::BuildGeometry(scene), UiPx(40));
       session.press.action.clear();
       session.press.suppressed = true;
     }
@@ -300,7 +302,7 @@ void CanvasInput(GuiState& state, const ls::Scene& scene) {
   } else if (event.phase == comp::CanvasPhase::kWheel) {
     ls::Zoom(session.camera, Viewport(), Local(event.position), std::pow(1.2, event.wheel));
   } else if (event.phase == comp::CanvasPhase::kShortcut) {
-    ls::Fit(session.camera, Viewport(), ls::BuildGeometry(scene));
+    ls::Fit(session.camera, Viewport(), ls::BuildGeometry(scene), UiPx(40));
   }
 }
 void Paint(const ls::Scene& scene, bool following) {
@@ -310,7 +312,9 @@ void Paint(const ls::Scene& scene, bool following) {
   ink->AddRectFilled(rect.min, rect.max, ImGui::GetColorU32(ImGuiCol_FrameBg, 0.4f), UiPx(3));
   ink->PushClipRect(rect.min, rect.max, true);
   const auto line = [&](ls::Vec3 a, ls::Vec3 b, ImU32 color, float width = 1) {
-    ink->AddLine(Screen(a), Screen(b), color, UiPx(width));
+    ls::Vec2 screen_a, screen_b;
+    if (ls::ProjectSegment(session.camera, Viewport(), a, b, screen_a, screen_b))
+      ink->AddLine(CanvasPoint(screen_a), CanvasPoint(screen_b), color, UiPx(width));
   };
   if (session.grid && geometry.valid) {
     const double extent = geometry.display_extent;
@@ -327,36 +331,87 @@ void Paint(const ls::Scene& scene, bool following) {
     const float alpha = stroke.object == ls::Object::kGround ? 0.25f : beam ? 0.5f : 0.6f;
     const auto color = Color(stroke.object, Highlight(stroke.object) ? 1 : alpha);
     for (size_t i = 1; i < stroke.points.size(); ++i) {
-      const auto a = Screen(stroke.points[i - 1]), b = Screen(stroke.points[i]);
-      if (!stroke.inside_layer || !stroke.inside_range)
-        comp::DrawDashedCanvasLine(rect, a, b, Color(stroke.object, 0.22f), UiPx(1), ink);
-      else
-        ink->AddLine(a, b, color, UiPx(Highlight(stroke.object) ? 2 : 1));
-      if (stroke.object == ls::Object::kBeamWidth && stroke.part == 0)
-        ink->AddTriangleFilled(Screen(ls::Lamp(scene)), a, b, Color(ls::Object::kBeamWidth, 0.025f));
+      ls::Vec2 screen_a, screen_b;
+      if (ls::ProjectSegment(session.camera, Viewport(), stroke.points[i - 1], stroke.points[i], screen_a, screen_b)) {
+        const auto a = CanvasPoint(screen_a), b = CanvasPoint(screen_b);
+        if (!stroke.inside_layer || !stroke.inside_range)
+          comp::DrawDashedCanvasLine(rect, a, b, Color(stroke.object, 0.22f), UiPx(1), ink);
+        else
+          ink->AddLine(a, b, color, UiPx(Highlight(stroke.object) ? 2 : 1));
+      }
+      if (stroke.object == ls::Object::kBeamWidth && stroke.part == 0) {
+        const auto polygon =
+            ls::ProjectPolygon(session.camera, Viewport(), { ls::Lamp(scene), stroke.points[i - 1], stroke.points[i] });
+        std::vector<ImVec2> points;
+        for (auto point : polygon)
+          points.push_back(CanvasPoint(point));
+        if (points.size() >= 3)
+          ink->AddConvexPolyFilled(points.data(), static_cast<int>(points.size()),
+                                   Color(ls::Object::kBeamWidth, 0.025f));
+      }
     }
   }
   const auto handles = SceneHandles(scene, following);
   const auto screen_handle = [&](ls::Vec2 p) {
     return ImVec2(rect.min.x + static_cast<float>(p.x), rect.min.y + static_cast<float>(p.y));
   };
+  // The presenter supplies a subpixel-flat boundary for extreme disks. Clip in
+  // double before any float conversion; ink and picking consume that same boundary.
+  const auto disk = [&](const ls::Handle& h, double outset, ImU32 color, bool filled, float thickness = 1) {
+    const auto viewport = Viewport();
+    if (!h.disk_clip) {
+      const auto center = screen_handle(h.screen);
+      const auto radius = static_cast<float>(h.radius + outset);
+      if (filled)
+        ink->AddCircleFilled(center, radius, color);
+      else
+        ink->AddCircle(center, radius, color, 0, thickness);
+      return;
+    }
+    const auto side = [&](ls::Vec2 p) { return h.disk_clip->Side(p) + outset; };
+    std::vector<ls::Vec2> polygon{
+      { 0, 0 }, { viewport.width, 0 }, { viewport.width, viewport.height }, { 0, viewport.height }
+    };
+    std::vector<ImVec2> clipped, crossings;
+    auto a = polygon.back();
+    double da = side(a);
+    for (auto b : polygon) {
+      const double db = side(b);
+      if ((da < 0) != (db < 0)) {
+        const double t = da / (da - db);
+        const auto p = screen_handle({ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t });
+        clipped.push_back(p);
+        crossings.push_back(p);
+      }
+      if (db >= 0)
+        clipped.push_back(screen_handle(b));
+      a = b;
+      da = db;
+    }
+    if (filled && clipped.size() >= 3)
+      ink->AddConvexPolyFilled(clipped.data(), static_cast<int>(clipped.size()), color);
+    else if (!filled && crossings.size() == 2)
+      ink->AddLine(crossings[0], crossings[1], color, thickness);
+  };
   for (const auto& h : handles) {
-    const auto p = screen_handle(h.screen), anchor = screen_handle(h.anchor);
     const bool lit = Highlight(h.object);
-    if (h.shaft || std::hypot(p.x - anchor.x, p.y - anchor.y) > 1)
-      ink->AddLine(anchor, p, Color(h.object, lit ? 1 : 0.6f), UiPx(lit ? 2 : 1));
-    const float radius = static_cast<float>(h.radius);
-    ink->AddCircleFilled(p, radius, Color(h.object, lit ? 1 : 0.8f));
+    // Disks have no leader; defer their potentially enormous center conversion.
+    if (h.shaft || std::hypot(h.screen.x - h.anchor.x, h.screen.y - h.anchor.y) > 1)
+      ink->AddLine(screen_handle(h.anchor), screen_handle(h.screen), Color(h.object, lit ? 1 : 0.6f),
+                   UiPx(lit ? 2 : 1));
+    disk(h, 0, Color(h.object, lit ? 1 : 0.8f), true);
     if (lit)
-      ink->AddCircle(p, radius + UiPx(4), Color(h.object, 0.7f), 0, UiPx(1.5f));
+      disk(h, UiPx(4), Color(h.object, 0.7f), false, UiPx(1.5f));
   }
   // The observer's schematic body always stays at the physical eye, including Top
   // where no height edit is observable and therefore no eye handle is admitted.
-  const auto eye = Screen(ls::Eye(scene));
-  ink->AddCircle({ eye.x, eye.y + UiPx(2) }, UiPx(6), Color(ls::Object::kEye));
-  ink->AddLine({ eye.x, eye.y + UiPx(8) }, { eye.x, eye.y + UiPx(25) }, Color(ls::Object::kEye), UiPx(1.5f));
-  ink->AddLine({ eye.x - UiPx(8), eye.y + UiPx(13) }, { eye.x + UiPx(8), eye.y + UiPx(13) }, Color(ls::Object::kEye),
-               UiPx(1.5f));
+  if (ls::Visible(session.camera, Viewport(), ls::Eye(scene))) {
+    const auto eye = Screen(ls::Eye(scene));
+    ink->AddCircle({ eye.x, eye.y + UiPx(2) }, UiPx(6), Color(ls::Object::kEye));
+    ink->AddLine({ eye.x, eye.y + UiPx(8) }, { eye.x, eye.y + UiPx(25) }, Color(ls::Object::kEye), UiPx(1.5f));
+    ink->AddLine({ eye.x - UiPx(8), eye.y + UiPx(13) }, { eye.x + UiPx(8), eye.y + UiPx(13) }, Color(ls::Object::kEye),
+                 UiPx(1.5f));
+  }
   // Labels are passive layout, never pick targets. Keep crowded scenes legible without moving geometry.
   std::vector<comp::CanvasRect> labels;
   const auto label = [&](ImVec2 point, const char* text, ls::Object object) {
@@ -376,19 +431,47 @@ void Paint(const ls::Scene& scene, bool following) {
     }
   };
   for (const auto& h : handles) {
+    if (h.screen.x < 0 || h.screen.x > Viewport().width || h.screen.y < 0 || h.screen.y > Viewport().height)
+      continue;
     const char* name = h.object == ls::Object::kLampX      ? "X" :
                        h.object == ls::Object::kLampHeight ? "H" :
                                                              Name(h.object);
     label(screen_handle(h.screen), name, h.object);
   }
-  label(Screen({ 0, 0, 0 }), "Ground  z = 0", ls::Object::kGround);
+  // Passive dimensions use the same world projection. Offset only the dimension
+  // ink in screen space; values remain the unrounded physical scene quantities.
+  if (session.camera.view == ls::View::kSide) {
+    const auto dimension = [&](ls::Vec3 a, ls::Vec3 b, ImVec2 offset, const std::string& text, ls::Object object) {
+      if (!ls::Visible(session.camera, Viewport(), a) || !ls::Visible(session.camera, Viewport(), b))
+        return;
+      const auto pa = Screen(a), pb = Screen(b);
+      const ImVec2 da{ pa.x + offset.x, pa.y + offset.y }, db{ pb.x + offset.x, pb.y + offset.y };
+      const auto color = Color(object, 0.5f);
+      ink->AddLine(pa, da, color, UiPx(1));
+      ink->AddLine(pb, db, color, UiPx(1));
+      ink->AddLine(da, db, color, UiPx(1));
+      const ImVec2 tick = std::abs(offset.y) > 0 ? ImVec2{ 0, UiPx(3) } : ImVec2{ UiPx(3), 0 };
+      for (auto point : { da, db })
+        ink->AddLine({ point.x - tick.x, point.y - tick.y }, { point.x + tick.x, point.y + tick.y }, color);
+      label({ (da.x + db.x) * 0.5f, (da.y + db.y) * 0.5f }, text.c_str(), object);
+    };
+    dimension({ 0, 0, 0 }, { scene.lamp_x, 0, 0 }, { 0, UiPx(44) }, "Dist. " + FormatCompactNumber(scene.lamp_x) + " m",
+              ls::Object::kLampX);
+    dimension({ scene.lamp_x, 0, 0 }, ls::Lamp(scene), { UiPx(44), 0 },
+              "Height " + FormatCompactNumber(scene.lamp_height) + " m", ls::Object::kLampHeight);
+    dimension({ 0, 0, 0 }, ls::Eye(scene), { -UiPx(44), 0 }, "Eye " + FormatCompactNumber(scene.eye_height) + " m",
+              ls::Object::kEye);
+  }
+  if (ls::Visible(session.camera, Viewport(), { 0, 0, 0 }))
+    label(Screen({ 0, 0, 0 }), "Ground  z = 0", ls::Object::kGround);
   const auto frame = ls::CameraFrame(session.camera);
   const auto view = object_orbit::ViewMatrix({ { frame.right.x, frame.right.y, frame.right.z },
                                                { frame.up.x, frame.up.y, frame.up.z },
                                                { -frame.forward.x, -frame.forward.y, -frame.forward.z } });
   comp::DrawFrameCompass(rect, view.data(), true);
   ink->AddText({ rect.min.x + UiPx(12), rect.max.y - UiPx(24) }, Color(ls::Object::kGround, 0.6f),
-               "Meters / orthographic / schematic handles");
+               session.camera.view == ls::View::kOblique ? "Meters / perspective 30 deg / schematic handles" :
+                                                           "Meters / orthographic / equal scale");
   ink->PopClipRect();
 }
 }  // namespace
@@ -450,17 +533,18 @@ void RenderLampScene(GuiState& state) {
       comp::DrawFloatingWindow("lamp_scene", "Lamp Scene (3D)", &session.open, spec, session.window, [&] {
         using Role = comp::Command::Role;
         const auto view = session.camera.view;
-        const comp::Command commands[]{ { "3d", "3D", nullptr, true, nullptr, Role::kChoice, view == ls::View::kOblique,
-                                          "Show the orbitable schematic 3D view; keep physical values unchanged." },
-                                        { "side", "Side", nullptr, true, nullptr, Role::kChoice,
-                                          view == ls::View::kSide,
-                                          "Show an orthographic side view for ground distance and height edits." },
-                                        { "top", "Top", nullptr, true, nullptr, Role::kChoice, view == ls::View::kTop,
-                                          "Show an orthographic top view; height-only handles are hidden." },
-                                        { "fit", "Fit", nullptr, true, nullptr, Role::kAction, false,
-                                          "Fit the schematic scene in the canvas without changing physical values." },
-                                        { "grid", "Grid", nullptr, true, nullptr, Role::kToggle, session.grid,
-                                          "Show or hide the ground reference grid; it does not block light." } };
+        const comp::Command commands[]{
+          { "3d", "3D", nullptr, true, nullptr, Role::kChoice, view == ls::View::kOblique,
+            "Show the orbitable 30-degree perspective view; keep physical values unchanged." },
+          { "side", "Side", nullptr, true, nullptr, Role::kChoice, view == ls::View::kSide,
+            "Show an orthographic side view for ground distance and height edits." },
+          { "top", "Top", nullptr, true, nullptr, Role::kChoice, view == ls::View::kTop,
+            "Show an orthographic top view; height-only handles are hidden." },
+          { "fit", "Fit", nullptr, true, nullptr, Role::kAction, false,
+            "Fit the schematic scene in the canvas without changing physical values." },
+          { "grid", "Grid", nullptr, true, nullptr, Role::kToggle, session.grid,
+            "Show or hide the ground reference grid; it does not block light." }
+        };
         if (auto command = comp::DrawCommands("scene_view", { commands, 5 })) {
           if (session.original)
             Cancel(state);
@@ -475,6 +559,8 @@ void RenderLampScene(GuiState& state) {
         }
         InfoIcon(
             "lamp_scene_gestures",
+            "3D uses 30-degree perspective; Side and Top keep equal-scale orthographic measurements. "
+            "Orbiting Side/Top enters perspective 3D. "
             "Drag lamp: position; Shift-drag lamp: lock dominant axis; drag a handle: its named value. "
             "Drag blank / middle drag: orbit. Right drag / Shift-middle / Shift-drag blank: pan. Wheel: zoom at "
             "cursor. "
@@ -490,7 +576,7 @@ void RenderLampScene(GuiState& state) {
         session.canvas = { start, { start.x + canvas_width, start.y + height } };
         const auto scene = LampSceneSnapshot(state.lamp);
         if (!session.fitted) {
-          ls::Fit(session.camera, Viewport(), ls::BuildGeometry(scene));
+          ls::Fit(session.camera, Viewport(), ls::BuildGeometry(scene), UiPx(40));
           session.fitted = true;
         }
         CanvasInput(state, scene);

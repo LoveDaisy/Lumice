@@ -116,6 +116,10 @@ double DisplayExtent(const Scene& s) {
 double BeamDisplayLength(const Scene& s) {
   return DisplayExtent(s) * 0.65;
 }
+Vec3 LayerAnchor(const Scene& s, bool upper) {
+  const double horizontal_extent = std::max({ 1.0, s.lamp_x + s.lamp_radius, s.range });
+  return { 0, horizontal_extent * (upper ? -0.5 : 0.5), (upper ? s.layer_upper : s.layer_lower).value_or(0) };
+}
 Geometry BuildGeometry(const Scene& s) {
   Geometry g;
   if (!Valid(s)) {
@@ -146,10 +150,10 @@ Geometry BuildGeometry(const Scene& s) {
     g.anchors.push_back({ Object::kRange, Eye(s) + x * s.range, "Range", "m" });
   }
   if (s.layer_lower) {
-    g.anchors.push_back({ Object::kLayerLower, { 0, e * 0.5, *s.layer_lower }, "Lower layer", "m" });
+    g.anchors.push_back({ Object::kLayerLower, LayerAnchor(s, false), "Lower layer", "m" });
   }
   if (s.layer_upper) {
-    g.anchors.push_back({ Object::kLayerUpper, { 0, -e * 0.5, *s.layer_upper }, "Upper layer", "m" });
+    g.anchors.push_back({ Object::kLayerUpper, LayerAnchor(s, true), "Upper layer", "m" });
   }
   if (s.beam_enabled) {
     const Vec3 axis = BeamDirection(s);

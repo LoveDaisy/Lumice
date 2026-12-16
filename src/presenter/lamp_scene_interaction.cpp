@@ -8,9 +8,10 @@ namespace {
 constexpr double kDeg = 3.14159265358979323846 / 180;
 // Dimensionless conditioning floor: do not amplify screen motion by >20x.
 constexpr double kObservable = 0.05;
-Vec2 ScreenVector(const Camera& c, Vec3 v) {
-  const auto f = CameraFrame(c);
-  return { Dot(v, f.right), -Dot(v, f.up) };
+Vec2 ScreenVector(const Camera& c, Viewport v, Vec3 point, Vec3 tangent) {
+  const auto gradient = ProjectTangent(c, v, point, tangent);
+  const double scale = PixelsPerMeter(c, v, point);
+  return scale > 0 ? Vec2{ gradient.x / scale, gradient.y / scale } : Vec2{};
 }
 double Dot2(Vec2 a, Vec2 b) {
   return a.x * b.x + a.y * b.y;
@@ -21,8 +22,8 @@ Vec2 Sub(Vec2 a, Vec2 b) {
 struct Components {
   bool x, z;
 };
-Components Observable(const Camera& c) {
-  const auto x = ScreenVector(c, { 1, 0, 0 }), z = ScreenVector(c, { 0, 0, 1 });
+Components Observable(const Camera& c, Viewport v, Vec3 point) {
+  const auto x = ScreenVector(c, v, point, { 1, 0, 0 }), z = ScreenVector(c, v, point, { 0, 0, 1 });
   const double xx = Dot2(x, x), zz = Dot2(z, z), det = x.x * z.y - x.y * z.x;
   if (xx > kObservable * kObservable && zz > kObservable * kObservable &&
       std::abs(det) > kObservable * std::sqrt(xx * zz)) {
@@ -30,13 +31,29 @@ Components Observable(const Camera& c) {
   }
   return { xx >= zz && xx > kObservable * kObservable, zz > xx && zz > kObservable * kObservable };
 }
-Vec2 Solve(const Camera& c, Vec2 delta, bool x_enabled, bool z_enabled) {
-  const auto x = ScreenVector(c, { 1, 0, 0 }), z = ScreenVector(c, { 0, 0, 1 });
+Vec2 Solve(const Camera& c, Viewport v, Vec3 anchor, Vec2 pixels, bool x_enabled, bool z_enabled) {
+  const auto start = Project(c, v, anchor);
   if (x_enabled && z_enabled) {
-    const double det = x.x * z.y - x.y * z.x;
-    return { (delta.x * z.y - delta.y * z.x) / det, (x.x * delta.y - x.y * delta.x) / det };
+    const auto point = OnPlane(c, v, { start.x + pixels.x, start.y + pixels.y }, anchor, { 0, 1, 0 });
+    return point ? Vec2{ point->x - anchor.x, point->z - anchor.z } : Vec2{};
   }
-  return { x_enabled ? Dot2(delta, x) / Dot2(x, x) : 0, z_enabled ? Dot2(delta, z) / Dot2(z, z) : 0 };
+  const Vec3 axis = x_enabled ? Vec3{ 1, 0, 0 } : Vec3{ 0, 0, 1 };
+  const auto gradient = ProjectTangent(c, v, anchor, axis);
+  const double norm = Dot2(gradient, gradient);
+  if ((!x_enabled && !z_enabled) || norm == 0)
+    return {};
+  // A projected 3D line is straight but its parameter is rational, not linear.
+  // Orthogonally project pointer motion onto that line before inverting its depth.
+  const double linear = Dot2(pixels, gradient) / norm;
+  const double denominator =
+      c.view == View::kOblique ? 1 - linear * Dot(axis, CameraFrame(c).forward) / Depth(c, anchor) : 1;
+  if (denominator < kObservable)
+    return {};
+  const double amount = linear / denominator;
+  const Vec3 point = anchor + axis * amount;
+  if (PixelsPerMeter(c, v, point) == 0 || Depth(c, point) > CameraDistance(c) * 1e4)
+    return {};
+  return x_enabled ? Vec2{ amount, 0 } : Vec2{ 0, amount };
 }
 Vec3 WidthTransverse(const Scene& s, const Camera& c) {
   const Vec3 d = BeamDirection(s);
@@ -102,23 +119,24 @@ std::vector<Handle> Handles(const Scene& s, const Camera& c, Viewport v, double 
   if (!Valid(s) || !Valid(c, v) || !std::isfinite(ui_scale) || ui_scale <= 0) {
     return {};
   }
-  const auto available = Observable(c);
-  const double offset = c.vertical_span * 28 * ui_scale / v.height;
+  const auto available = Observable(c, v, Lamp(s));
   std::vector<Handle> out{ { Object::kLamp, Lamp(s), "m" } };
   if (available.x) {
-    out.push_back({ Object::kLampX, Lamp(s) + Vec3{ offset, 0, 0 }, "m" });
+    out.push_back({ Object::kLampX, Lamp(s), "m" });
   }
   if (available.z) {
-    out.push_back({ Object::kLampHeight, Lamp(s) + Vec3{ 0, 0, offset }, "m" });
-    out.push_back({ Object::kEye, Eye(s), "m" });
-    if (s.layer_lower) {
-      out.push_back({ Object::kLayerLower, { 0, DisplayExtent(s) * 0.5, *s.layer_lower }, "m" });
-    }
-    if (s.layer_upper) {
-      out.push_back({ Object::kLayerUpper, { 0, -DisplayExtent(s) * 0.5, *s.layer_upper }, "m" });
-    }
+    out.push_back({ Object::kLampHeight, Lamp(s), "m" });
   }
-  if (s.range > 0 && available.x) {
+  if (Observable(c, v, Eye(s)).z) {
+    out.push_back({ Object::kEye, Eye(s), "m" });
+  }
+  if (s.layer_lower && Observable(c, v, LayerAnchor(s, false)).z) {
+    out.push_back({ Object::kLayerLower, LayerAnchor(s, false), "m" });
+  }
+  if (s.layer_upper && Observable(c, v, LayerAnchor(s, true)).z) {
+    out.push_back({ Object::kLayerUpper, LayerAnchor(s, true), "m" });
+  }
+  if (s.range > 0 && Observable(c, v, Eye(s) + Vec3{ s.range, 0, 0 }).x) {
     out.push_back({ Object::kRange, Eye(s) + Vec3{ s.range, 0, 0 }, "m" });
   }
   if (s.beam_enabled) {
@@ -127,21 +145,46 @@ std::vector<Handle> Handles(const Scene& s, const Camera& c, Viewport v, double 
     }
     const Vec3 tangent =
         BeamDirection(s) * (-std::sin(s.half_angle * kDeg)) + WidthTransverse(s, c) * std::cos(s.half_angle * kDeg);
-    if (Dot2(ScreenVector(c, tangent), ScreenVector(c, tangent)) > kObservable * kObservable) {
+    const auto gradient = ScreenVector(c, v, WidthPoint(s, c, s.half_angle), tangent);
+    if (Dot2(gradient, gradient) > kObservable * kObservable) {
       out.push_back({ Object::kBeamWidth, WidthPoint(s, c, s.half_angle), "deg" });
     }
   }
-  out.erase(std::remove_if(out.begin(), out.end(), [&](const Handle& h) { return h.object == excluded; }), out.end());
+  const double lamp_radius = std::max(5 * ui_scale, s.lamp_radius * PixelsPerMeter(c, v, Lamp(s)));
+  out.erase(std::remove_if(out.begin(), out.end(),
+                           [&](const Handle& h) {
+                             // Axis dots are schematic screen affordances attached to the physical
+                             // lamp; never let an off-camera lamp leave a detached pick target.
+                             const bool shaft = h.object == Object::kLampX || h.object == Object::kLampHeight;
+                             return h.object == excluded || !Visible(c, v, shaft ? Lamp(s) : h.position,
+                                                                     h.object == Object::kLamp ? lamp_radius : 0);
+                           }),
+            out.end());
   const auto lamp = Project(c, v, Lamp(s));
   for (size_t i = 0; i < out.size(); ++i) {
     auto& h = out[i];
     h.screen = h.anchor = Project(c, v, h.position);
-    h.radius =
-        h.object == Object::kLamp ? std::max(5 * ui_scale, s.lamp_radius * v.height / c.vertical_span) : 5 * ui_scale;
+    h.radius = h.object == Object::kLamp ? lamp_radius : 5 * ui_scale;
+    // The center may be outside. By the triangle inequality this bound exceeds
+    // every center-to-canvas distance, retaining full coverage without huge radii.
+    const double center_distance = std::hypot(h.screen.x - v.width * 0.5, h.screen.y - v.height * 0.5);
+    const double covering_radius = center_distance + std::hypot(v.width, v.height);
+    // Do not round the safety margin away when the center is astronomically far.
+    if (covering_radius > center_distance)
+      h.radius = std::min(h.radius, covering_radius);
+    // Beyond this radius the visible arc departs from its tangent by <0.25px.
+    // Keep the bounded boundary shared by ink and picking, avoiding float overflow
+    // and subtraction of a pointer-sized offset from an astronomical radius.
+    const double diagonal = std::hypot(v.width, v.height);
+    if (h.radius > std::max(diagonal, diagonal * diagonal) && center_distance > 0)
+      h.disk_clip =
+          DiskClip{ { v.width * 0.5, v.height * 0.5 },
+                    { (h.screen.x - v.width * 0.5) / center_distance, (h.screen.y - v.height * 0.5) / center_distance },
+                    h.radius - center_distance };
     h.shaft = h.object == Object::kLampX || h.object == Object::kLampHeight;
     if (h.shaft) {
       h.anchor = lamp;
-      const auto delta = Sub(h.screen, lamp);
+      const auto delta = ProjectTangent(c, v, Lamp(s), h.object == Object::kLampX ? Vec3{ 1, 0, 0 } : Vec3{ 0, 0, 1 });
       const double length = std::hypot(delta.x, delta.y);
       if (length > 0) {
         h.screen = { lamp.x + delta.x * 28 * ui_scale / length, lamp.y + delta.y * 28 * ui_scale / length };
@@ -169,7 +212,8 @@ Object Pick(const std::vector<Handle>& handles, Vec2 pointer, double tolerance) 
   for (const auto& h : handles) {
     const auto delta = Sub(h.screen, pointer);
     const double d = std::hypot(delta.x, delta.y);
-    if (d <= std::max(tolerance, h.radius) && (best == Object::kNone || d < distance)) {
+    const bool inside = h.disk_clip ? h.disk_clip->Side(pointer) >= 0 : d <= std::max(tolerance, h.radius);
+    if (inside && (best == Object::kNone || d < distance)) {
       distance = d;
       best = h.object;
     }
@@ -210,7 +254,10 @@ bool Drag::Begin(const Scene& s, const Camera& c, Viewport v, Object id, Vec2 p,
   object_ = id;
   start_ = p;
   constraint_ = constraint;
-  const auto available = Observable(c);
+  anchor_ = std::find_if(handles.begin(), handles.end(), [&](const Handle& h) { return h.object == id; })->position;
+  if (id == Object::kLampX || id == Object::kLampHeight)
+    anchor_ = Lamp(s);
+  const auto available = Observable(c, v, anchor_);
   x_enabled_ = available.x;
   z_enabled_ = available.z;
   dominant_ = Object::kNone;
@@ -228,8 +275,6 @@ Edit Drag::Move(Vec2 p) {
   if (pixels.x == 0 && pixels.y == 0) {
     return e;
   }
-  const Vec2 delta{ pixels.x * camera_.vertical_span / viewport_.height,
-                    pixels.y * camera_.vertical_span / viewport_.height };
   bool x = x_enabled_, z = z_enabled_;
   if (object_ == Object::kLampX || object_ == Object::kRange) {
     z = false;
@@ -238,7 +283,7 @@ Edit Drag::Move(Vec2 p) {
       object_ == Object::kLayerUpper) {
     x = false;
   }
-  Vec2 motion = Solve(camera_, delta, x, z);
+  Vec2 motion = Solve(camera_, viewport_, anchor_, pixels, x, z);
   if (object_ == Object::kLamp && constraint_ == DragConstraint::kDominant) {
     if (dominant_ == Object::kNone && std::hypot(pixels.x, pixels.y) < 4) {
       return e;
@@ -247,11 +292,7 @@ Edit Drag::Move(Vec2 p) {
       dominant_ = std::abs(motion.x) >= std::abs(motion.y) ? Object::kLampX : Object::kLampHeight;
     }
     e.object = dominant_;
-    if (dominant_ == Object::kLampX) {
-      motion.y = 0;
-    } else {
-      motion.x = 0;
-    }
+    motion = Solve(camera_, viewport_, anchor_, pixels, dominant_ == Object::kLampX, dominant_ == Object::kLampHeight);
   }
   if (e.lamp_x) {
     e.lamp_x = std::max(0.0, scene_.lamp_x + motion.x);
@@ -275,7 +316,11 @@ Edit Drag::Move(Vec2 p) {
     const auto f = CameraFrame(camera_);
     const double length = BeamDisplayLength(scene_);
     const Vec3 d = BeamDirection(scene_);
-    Vec3 direction = d + (f.right * delta.x - f.up * delta.y) * (1 / length);
+    const auto screen = Project(camera_, viewport_, anchor_);
+    const auto point = OnPlane(camera_, viewport_, { screen.x + pixels.x, screen.y + pixels.y }, anchor_, f.forward);
+    if (!point)
+      return e;
+    Vec3 direction = d + (*point - anchor_) * (1 / length);
     if (camera_.view == View::kTop) {
       const double n = std::hypot(direction.x, direction.y), old = std::hypot(d.x, d.y);
       if (n < kObservable) {
@@ -300,18 +345,24 @@ Edit Drag::Move(Vec2 p) {
       const Vec2 position = Project(camera_, viewport_, WidthPoint(scene_, camera_, angle));
       const Vec3 tangent =
           (d * (-std::sin(angle * kDeg)) + u * std::cos(angle * kDeg)) * (BeamDisplayLength(scene_) * kDeg);
-      auto gradient = ScreenVector(camera_, tangent);
-      gradient.x *= viewport_.height / camera_.vertical_span;
-      gradient.y *= viewport_.height / camera_.vertical_span;
+      const auto point = WidthPoint(scene_, camera_, angle);
+      if (PixelsPerMeter(camera_, viewport_, point) == 0 || Depth(camera_, point) > CameraDistance(camera_) * 1e4)
+        break;
+      const auto gradient = ProjectTangent(camera_, viewport_, point, tangent);
       const double norm = Dot2(gradient, gradient);
-      const double angular_scale = BeamDisplayLength(scene_) * kDeg * viewport_.height / camera_.vertical_span;
+      const double angular_scale = BeamDisplayLength(scene_) * kDeg * PixelsPerMeter(camera_, viewport_, point);
       if (norm < angular_scale * angular_scale * kObservable * kObservable) {
         break;
       }
       const double step = std::clamp(Dot2(Sub(desired, position), gradient) / norm, -15.0, 15.0);
       // Stay in the float-backed physical open interval, without a UI angle floor.
-      angle = std::clamp(angle + step, static_cast<double>(std::nextafter(0.0f, 180.0f)),
-                         static_cast<double>(std::nextafter(180.0f, 0.0f)));
+      const double next = std::clamp(angle + step, static_cast<double>(std::nextafter(0.0f, 180.0f)),
+                                     static_cast<double>(std::nextafter(180.0f, 0.0f)));
+      const auto next_point = WidthPoint(scene_, camera_, next);
+      const double depth = Depth(camera_, next_point), distance = CameraDistance(camera_);
+      if (depth < distance * 1e-4 || depth > distance * 1e4)
+        break;
+      angle = next;
       if (std::abs(step) < 1e-9) {
         break;
       }

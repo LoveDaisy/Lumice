@@ -4,6 +4,11 @@
 #include "presenter/lamp_scene_camera.hpp"
 
 namespace lumice::lamp_scene {
+struct DiskClip {
+  Vec2 origin, normal;
+  double offset;
+  double Side(Vec2 p) const { return normal.x * (p.x - origin.x) + normal.y * (p.y - origin.y) + offset; }
+};
 struct Handle {
   Object object;
   Vec3 position;
@@ -12,6 +17,8 @@ struct Handle {
   Vec2 anchor;        // physical projection; a displaced affordance has a visible leader
   double radius = 0;  // admitted disk radius in pixels, shared by hit and ink
   bool shaft = false;
+  // Subpixel-flat extreme disk boundary, shared by bounded ink and picking.
+  std::optional<DiskClip> disk_clip;
 };
 std::vector<Handle> Handles(const Scene& scene, const Camera& camera, Viewport viewport, double ui_scale = 1,
                             Object excluded = Object::kNone);
@@ -35,7 +42,7 @@ enum class DragConstraint { kFree, kDominant };
 // Lamp motion solves the y=0 half-plane, X>=0. Near edge-on views keep only
 // the best-observed axis; Top never returns height edits. Dominant locking has
 // a four-pixel dead zone and latches once for the whole gesture. Beam direction
-// uses a normalized frozen-depth trackball; Top preserves tilt and solves azimuth
+// uses a normalized captured-depth ray-plane trackball; Top preserves tilt and solves azimuth
 // only. Beam width follows its projected circular arc, not a pixel/degree ratio.
 class Drag {
  public:
@@ -52,6 +59,7 @@ class Drag {
   Viewport viewport_;
   Object object_ = Object::kNone;
   Vec2 start_;
+  Vec3 anchor_;
   bool active_ = false;
   bool x_enabled_ = false, z_enabled_ = false;
   DragConstraint constraint_ = DragConstraint::kFree;

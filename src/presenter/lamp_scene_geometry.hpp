@@ -93,6 +93,8 @@ Geometry BuildGeometry(const Scene& scene);
 // Shared display length used by geometry and manipulator endpoints.
 double DisplayExtent(const Scene& scene);
 double BeamDisplayLength(const Scene& scene);
+// Horizontal anchors must not move when the corresponding height is edited.
+Vec3 LayerAnchor(const Scene& scene, bool upper);
 
 }  // namespace lumice::lamp_scene
 #endif
