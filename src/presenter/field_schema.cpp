@@ -315,11 +315,12 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
     map.emplace("use_lamp", BoolField([](SceneDocument& s) { return &s.use_lamp; }));
     const auto lamp_float = [&](const char* key, const char* label, float LampConfig::*member, float low, float high) {
       auto entry = Labelled(
-          FloatField([=](SceneDocument& s) { return &(s.lamp.*member); }, FixedDomain(low, high), "%.7g"), label);
+          FloatField([=](SceneDocument& s) { return &(s.lamp.*member); }, FixedDomain(low, high), "%.9g"), label);
       const auto base = entry.Constraint;
       entry.Constraint = [=](const SceneDocument& s, bool bg) {
         auto c = base(s, bg);
         c.input_only = true;
+        c.compact_exact = true;
         return c;
       };
       map.emplace(std::string("lamp.") + key, std::move(entry));
@@ -372,37 +373,86 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
                [](const LampConfig& l) { return ReadLampGroundCoordinates(l).lower_height; });
     coordinate("z_max", "Upper height above ground (m)", LampCoordinate::kUpperHeight,
                [](const LampConfig& l) { return ReadLampGroundCoordinates(l).upper_height; });
-    const auto slider = [&](const char* key, float low, float high) {
+    const auto slider = [&](const char* key, float low, float high, const char* short_label,
+                            SliderScale scale = SliderScale::kLinear) {
       auto& entry = map.at(std::string("lamp.") + key);
+      entry.panel_label = short_label;
       const auto base = entry.Constraint;
       entry.Constraint = [=](const SceneDocument& s, bool bg) {
         auto c = base(s, bg);
+        c.scale = scale;
         c.input_only = false;
         c.slider_domain = std::make_pair(low, high);
         return c;
       };
     };
-    slider("ground_distance", 0, 100);
-    slider("height", -10, 30);
-    slider("distance", 0, 100);
-    slider("altitude", -90, 90);
-    slider("radius", 0, 1);
-    slider("eye_height", 0, 3);
-    slider("beam_half_angle", 1, 179);
-    slider("beam_tilt", 0, 180);
-    slider("beam_azimuth", -180, 180);
-    slider("z_min", -10, 50);
-    slider("z_max", -10, 50);
-    slider("range", 0, 200);
-    slider("extinction_per_km", 0, 10);
+    slider("ground_distance", 0, 100, "Dist. (m)");
+    slider("height", -10, 30, "Height (m)");
+    slider("distance", 0, 100, "Eye d. (m)");
+    slider("altitude", -90, 90, "Alt. (deg)");
+    slider("radius", 0, 1, "Radius (m)", SliderScale::kSqrt);
+    slider("eye_height", 0, 3, "Eye h. (m)");
+    slider("beam_half_angle", 1, 179, "Half (deg)");
+    slider("beam_tilt", 0, 180, "Tilt (deg)");
+    slider("beam_azimuth", -180, 180, "Az. (deg)");
+    slider("z_min", -10, 50, "Lower (m)");
+    slider("z_max", -10, 50, "Upper (m)");
+    slider("range", 0, 200, "Range (m)");
+    slider("extinction_per_km", 0, 10, "Ext. (/km)");
     lamp_bool("aim_at_observer", "Aim at observer", &LampConfig::aim_at_observer);
     map.at("lamp.aim_at_observer").edit_bool = [](SceneDocument& s, bool value) {
-      if (s.lamp.aim_at_observer == value)
+      if (!s.use_lamp || !s.lamp.beam_enabled || s.lamp.aim_at_observer == value)
         return false;
       s.lamp.aim_at_observer = value;
-      UpdateLampAim(s.lamp);
+      if (value)
+        UpdateLampAim(s.lamp);
+      else {
+        s.lamp.beam_tilt = 0;
+        s.lamp.beam_azimuth = 0;
+      }
       return true;
     };
+    const auto help = [&](const char* key, const char* text) { map.at(std::string("lamp.") + key).help = text; };
+    help("ground_distance",
+         "Ground distance (m). Move the lamp horizontally; keep lamp height fixed. Drag the track or type an exact "
+         "value beyond it.");
+    help("height",
+         "Lamp height above ground (m). Move the lamp vertically; keep ground distance fixed. Type an exact value, "
+         "including negative heights.");
+    help("distance",
+         "Eye distance (m). Change slant distance; keep altitude fixed. Exact input accepts values beyond the track.");
+    help("altitude",
+         "Altitude (deg). Change elevation above the eye's horizon; keep eye distance fixed. Exact input includes -90 "
+         "and +90.");
+    help("radius",
+         "Lamp radius (m). 0 is a point source. Drag for fine control near zero or type an exact value; eye distance "
+         "must exceed radius.");
+    help("eye_height",
+         "Eye height above ground (m). Move the eye; keep the world lamp and all layer heights fixed, including "
+         "disabled bounds.");
+    help("beam_enabled",
+         "Toggle directional beam / Omni. Keep stored angles, half angle and follow choice; enabling restores them.");
+    help("aim_at_observer",
+         "Track lamp/eye movement. Turning follow off resets tilt and local azimuth to 0 (vertical down); half angle "
+         "and position stay fixed.");
+    help("beam_half_angle",
+         "Beam half angle (deg). Change cone width without changing its axis; exact input accepts any angle strictly "
+         "between 0 and 180.");
+    help("beam_tilt", "Beam tilt (deg). 0 points vertically down, 180 up. Turn off follow to set a fixed axis.");
+    help("beam_azimuth",
+         "Local beam azimuth (deg). 0 points toward the observer, +90 toward +y. Turn off follow to edit; exact input "
+         "keeps full turns.");
+    help("has_z_min", "Enable the lower crystal height bound; turning it off keeps its stored height.");
+    help("has_z_max", "Enable the upper crystal height bound; turning it off keeps its stored height.");
+    help("z_min",
+         "Lower crystal height above ground (m). Set the bottom of the layer; keep the upper bound unchanged.");
+    help("z_max", "Upper crystal height above ground (m). Set the top of the layer; keep the lower bound unchanged.");
+    help("range",
+         "Range (m). Limit crystal-to-eye distance (eye-centered radius b), not lamp-to-crystal distance a. 0 is "
+         "unlimited; heights constrain the layer separately.");
+    help("extinction_per_km",
+         "Extinction (/km). Attenuate the total lamp-crystal-eye path a+b, not just eye distance b. 0 means no "
+         "attenuation; Range is a separate cutoff.");
     map.emplace("lamp.spectrum", Labelled(SpectrumField(true), "Spectrum"));
     map.emplace("lamp.custom_spectrum", CustomSpectrumField());
 
@@ -665,11 +715,17 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
           c.enabled = false;
           c.disabled_reason = "Aim at observer owns the direction. Turn it off to edit fixed angles.";
         }
-        if ((key.rfind("lamp.beam_", 0) == 0 && key != "lamp.beam_enabled" && !s.lamp.beam_enabled) ||
+        if ((((key.rfind("lamp.beam_", 0) == 0 && key != "lamp.beam_enabled") || key == "lamp.aim_at_observer") &&
+             !s.lamp.beam_enabled) ||
             (key == "lamp.z_min" && !s.lamp.has_z_min) || (key == "lamp.z_max" && !s.lamp.has_z_max)) {
           c.enabled = false;
           c.disabled_reason = "Enable this beam or height bound to edit it. The stored value is kept.";
         }
+        if ((key == "lamp.radius" || key == "lamp.distance") && s.lamp.distance <= s.lamp.radius)
+          c.inactive_note = "Invalid geometry: eye distance must exceed lamp radius. Values kept; correct before Run.";
+        if ((key == "lamp.z_min" || key == "lamp.z_max") && s.lamp.has_z_min && s.lamp.has_z_max &&
+            s.lamp.z_min > s.lamp.z_max)
+          c.inactive_note = "Invalid layer order: lower height exceeds upper height. Values kept; correct before Run.";
         return c;
       };
     }
@@ -679,6 +735,38 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
 }
 
 }  // namespace
+
+const std::array<LampBeamPreset, 4>& LampBeamPresets() {
+  static const std::array<LampBeamPreset, 4> presets{
+    { { "down", "Down 90", true, "Enable a downward cone: tilt 0, local azimuth 0, half angle 90 deg." },
+      { "street", "Street 70", true, "Enable a downward street beam: tilt 0, local azimuth 0, half angle 70 deg." },
+      { "up", "Up 90", true, "Enable an upward cone: tilt 180, local azimuth 0, half angle 90 deg." },
+      { "spot", "Spot 20", false,
+        "Enable the beam and set half angle to 20 deg; keep its direction and follow choice." } }
+  };
+  return presets;
+}
+bool CanApplyLampBeamPreset(const SceneDocument& scene, const LampBeamPreset& preset) {
+  return scene.use_lamp && (!preset.sets_direction || !scene.lamp.aim_at_observer);
+}
+bool ApplyLampBeamPreset(SceneDocument& scene, const std::string& key) {
+  for (const auto& preset : LampBeamPresets()) {
+    if (key != preset.key || !CanApplyLampBeamPreset(scene, preset))
+      continue;
+    auto next = scene.lamp;
+    next.beam_enabled = true;
+    next.beam_half_angle = key == "spot" ? 20 : key == "street" ? 70 : 90;
+    if (preset.sets_direction) {
+      next.beam_tilt = key == "up" ? 180 : 0;
+      next.beam_azimuth = 0;
+    }
+    if (next == scene.lamp)
+      return false;
+    scene.lamp = std::move(next);
+    return true;
+  }
+  return false;
+}
 
 const FieldSchemaEntry* FindFieldSchema(const std::string& key_path) {
   const auto& registry = Registry();

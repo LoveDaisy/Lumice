@@ -16,9 +16,11 @@
 #include "gui/gui_logger.hpp"
 #include "gui/log_sink.hpp"
 #include "gui/server_poller.hpp"
+#include "gui/theme.hpp"
 #include "gui/user_defaults.hpp"
 #include "gui/views/lamp_scene.hpp"
 #include "imgui_internal.h"
+#include "support/gui/drawn_text.hpp"
 #include "support/gui_readiness.hpp"
 #include "support/user_defaults_test_env.hpp"
 #include "test_gui_shared.hpp"
@@ -157,9 +159,181 @@ bool ReachedDoneAndLatched(ImGuiTestContext* ctx) {
       20);
 }
 
+bool CaptureLampFrame(ImGuiTestContext* ctx, const char* filename, bool keep_hover = false) {
+  if (!keep_hover)
+    ctx->MouseMoveToPos({ -100, -100 });
+  ctx->Yield(2);
+  g_fullframe_capture.Reset();
+  g_fullframe_capture.requested.store(true);
+  if (!DriveUntil(ctx, [] { return g_fullframe_capture.done.load(); }, 5))
+    return false;
+  const auto rgb = lumice::test::StripAlpha(g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
+                                            g_fullframe_capture.height);
+  return lumice::test::SavePng(GuiTestTempPath(filename).string().c_str(), rgb.data(), g_fullframe_capture.width,
+                               g_fullframe_capture.height, 3);
+}
+
 }  // namespace
 
 void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "registered_forms_precision_layout_and_hover");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      const auto dir = lumice::test_user_defaults::FreshOverlayDir("lamp_controls_d1");
+      lumice::test_user_defaults::ScopedUserConfigSource source(gui::UserConfigSource::kExplicitDir, dir);
+      ResetTestState();
+      struct RestoreScale {
+        ~RestoreScale() { gui::SetUiScaleMultiplierImmediate(1); }
+      } restore;
+      ctx->Yield(2);
+      IM_CHECK(CaptureLampFrame(ctx, "d1_sun.png"));
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->Yield(2);
+      const auto main = ctx->ItemInfo("**/lamp.radius/###scalar_input").Window;
+      IM_CHECK(main);
+      const auto field_id = [](ImGuiWindow* host, const char* key, const char* leaf) {
+        return ImHashStr(leaf, 0, ImHashStr(key, 0, host->ID));
+      };
+      const auto row_fits = [&](ImGuiWindow* host, const char* key) {
+        const auto slider = ctx->ItemInfo(field_id(host, key, "###scalar_slider")).RectFull;
+        const auto input = ctx->ItemInfo(field_id(host, key, "###scalar_input")).RectFull;
+        const auto label = ctx->ItemInfo(field_id(host, key, "###scalar_label")).RectFull;
+        return std::abs(slider.Min.y - input.Min.y) <= 1 && std::abs(slider.Min.y - label.Min.y) <= 1 &&
+               slider.Max.x < input.Min.x && input.Max.x < label.Min.x && host->InnerClipRect.Contains(label);
+      };
+      const auto hover = [&](ImGuiID id, const char* expected, const char* capture) {
+        ctx->MouseMove(id, ImGuiTestOpFlags_NoCheckHoveredId);
+        ctx->Yield(3);
+        int count = 0;
+        bool found = false;
+        for (const auto* window : ImGui::GetCurrentContext()->Windows) {
+          if (!window->Active || window->Hidden || !(window->Flags & ImGuiWindowFlags_Tooltip))
+            continue;
+          ++count;
+          found |= lumice::test::DrawnAscii(*window->DrawList, window->InnerRect).find(expected) != std::string::npos;
+          if (window->Size.x > gui::UiPx(400) + 2 * window->WindowPadding.x + 1)
+            return false;
+        }
+        return count == 1 && found && (!capture || CaptureLampFrame(ctx, capture, true));
+      };
+      IM_CHECK(row_fits(main, "lamp.ground_distance"));
+      IM_CHECK(row_fits(main, "lamp.height"));
+      IM_CHECK(row_fits(main, "lamp.radius"));
+      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_label"), "0isapointsource", "d1_main_radius_hover.png"));
+      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_slider"), "exactvalue", nullptr));
+      IM_CHECK(hover(field_id(main, "lamp.radius", "###scalar_input"), "eye", nullptr));
+      const auto radius = field_id(main, "lamp.radius", "###scalar_input");
+      ctx->ItemInputValue(radius, "0.001234567");
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.lamp.radius, 0.001234567f);
+      IM_CHECK(lumice::test::DrawnAscii(*main->DrawList, ctx->ItemInfo(radius).RectFull).find("0.00123") !=
+               std::string::npos);
+      ctx->ItemClick(radius);
+      ctx->KeyPress(ImGuiKey_Escape);
+      IM_CHECK_EQ(gui::g_state.lamp.radius, 0.001234567f);
+      auto slider = ctx->ItemInfo(field_id(main, "lamp.radius", "###scalar_slider")).RectFull;
+      ctx->MouseMoveToPos(slider.GetCenter());
+      ctx->MouseDown(ImGuiMouseButton_Left);
+      ctx->MouseUp(ImGuiMouseButton_Left);
+      IM_CHECK(std::abs(gui::g_state.lamp.radius - 0.25f) < 0.02f);
+      ctx->ItemInputValue(radius, 0.001f);
+      IM_CHECK(CaptureLampFrame(ctx, "d1_lamp_main.png"));
+      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kEye);
+      ctx->Yield(2);
+      IM_CHECK(row_fits(main, "lamp.distance"));
+      IM_CHECK(row_fits(main, "lamp.altitude"));
+      IM_CHECK(hover(field_id(main, "lamp.distance", "###scalar_label"), "keepaltitudefixed", "d1_main_eye_hover.png"));
+      ctx->ItemInputValue(field_id(main, "lamp.distance", "###scalar_input"), 2000.0f);
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.lamp.distance, 2000);
+      const auto before = gui::SerializeGuiStateJson(gui::g_state);
+      const auto epoch = gui::g_state.committed_epoch;
+      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
+      ctx->Yield(2);
+      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kEye);
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), before);
+      IM_CHECK_EQ(gui::g_state.committed_epoch, epoch);
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->Yield(3);
+      const auto form = ctx->ItemInfo("**/lamp.eye_height/###scalar_input").Window;
+      IM_CHECK(form);
+      IM_CHECK(row_fits(form, "lamp.radius"));
+      const auto sub_radius = field_id(form, "lamp.radius", "###scalar_input");
+      ctx->ItemInputValue(sub_radius, "0.001234567");
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.lamp.radius, 0.001234567f);
+      slider = ctx->ItemInfo(field_id(form, "lamp.radius", "###scalar_slider")).RectFull;
+      ctx->MouseMoveToPos(slider.GetCenter());
+      ctx->MouseDown(ImGuiMouseButton_Left);
+      ctx->MouseUp(ImGuiMouseButton_Left);
+      IM_CHECK(std::abs(gui::g_state.lamp.radius - 0.25f) < 0.02f);
+      ctx->ItemInputValue(sub_radius, "0.001");
+      IM_CHECK(hover(field_id(form, "lamp.radius", "###scalar_label"), "0isapointsource", "d1_scene_radius_hover.png"));
+      IM_CHECK(
+          hover(field_id(form, "lamp.aim_at_observer", "###boolean"), "Enablethisbeam", "d1_omni_disabled_hover.png"));
+      ctx->MouseMove(field_id(form, "lamp.aim_at_observer", "###boolean"), ImGuiTestOpFlags_NoCheckHoveredId);
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      IM_CHECK(!gui::g_state.lamp.aim_at_observer);
+      const auto presets_fit = [&] {
+        const auto a = ctx->ItemInfo("**/beam_presets/down/###command").RectFull;
+        const auto b = ctx->ItemInfo("**/beam_presets/spot/###command").RectFull;
+        return std::abs(a.Min.y - b.Min.y) <= 1 && std::abs(a.GetWidth() - b.GetWidth()) <= 1 &&
+               form->InnerClipRect.Contains(a) && form->InnerClipRect.Contains(b);
+      };
+      IM_CHECK(presets_fit());
+      IM_CHECK(CaptureLampFrame(ctx, "d1_scene_normal.png"));
+      IM_CHECK(hover(ctx->ItemInfo("**/beam_presets/spot/###command").ID, "keepitsdirection", "d1_preset_hover.png"));
+      IM_CHECK(
+          hover(ctx->ItemInfo("**/scene_view/fit/###command").ID, "withoutchangingphysicalvalues", "d1_fit_hover.png"));
+      ctx->ItemClick("**/beam_presets/spot/###command");
+      ctx->ItemClick("**/lamp.aim_at_observer/###boolean");
+      gui::SetLampSceneCoordinates(gui::LampCoordinateMode::kEye);
+      ctx->Yield(2);
+      IM_CHECK(row_fits(form, "lamp.distance"));
+      IM_CHECK(row_fits(form, "lamp.altitude"));
+      ctx->ItemInputValue(field_id(form, "lamp.altitude", "###scalar_input"), 30.0f);
+      IM_CHECK_EQ(gui::g_state.lamp.beam_tilt, 60);
+      ctx->ItemClick("**/lamp.beam_enabled/###boolean");
+      IM_CHECK(gui::g_state.lamp.aim_at_observer);
+      ctx->ItemClick("**/lamp.beam_enabled/###boolean");
+      ctx->ItemClick("**/lamp.aim_at_observer/###boolean");
+      IM_CHECK_EQ(gui::g_state.lamp.beam_tilt, 0);
+      IM_CHECK_EQ(gui::g_state.lamp.beam_azimuth, 0);
+      IM_CHECK_EQ(gui::g_state.lamp.beam_half_angle, 20);
+      ctx->ScrollToBottom(form->ID);
+      ctx->Yield(2);
+      IM_CHECK(hover(field_id(form, "lamp.range", "###scalar_input"), "eye-centeredradiusb", "d1_range_hover.png"));
+      IM_CHECK(hover(field_id(form, "lamp.extinction_per_km", "###scalar_label"), "totallamp-crystal-eyepath",
+                     "d1_extinction_hover.png"));
+      ctx->ScrollToTop(form->ID);
+      ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 720, 540 });
+      ctx->Yield(3);
+      ctx->ScrollToItemY("**/beam_presets/spot/###command");
+      ctx->Yield(2);
+      IM_CHECK(presets_fit());
+      IM_CHECK(CaptureLampFrame(ctx, "d1_scene_minimum.png"));
+      gui::SetUiScaleMultiplierImmediate(1.5f);
+      ctx->Yield(5);
+      // Scale changes restore the shell's default size; keep this single-viewport probe at the scaled minimum.
+      ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { gui::UiPx(720), gui::UiPx(540) });
+      ctx->Yield(3);
+      ctx->ScrollToItemY("**/beam_presets/spot/###command");
+      ctx->Yield(2);
+      IM_CHECK(presets_fit());
+      IM_CHECK(CaptureLampFrame(ctx, "d1_scene_scaled.png"));
+      IM_CHECK(row_fits(main, "lamp.distance"));
+      IM_CHECK(row_fits(main, "lamp.radius"));
+      ctx->ScrollToTop(form->ID);
+      ctx->Yield(2);
+      IM_CHECK(row_fits(form, "lamp.radius"));
+      ctx->ItemInputValue(sub_radius, "0.001234567");
+      IM_CHECK_EQ(gui::g_state.lamp.radius, 0.001234567f);
+      IM_CHECK(CaptureLampFrame(ctx, "d1_precision_scaled.png"));
+    };
+  }
   {
     auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "spatial_handles_cancel_views_and_document_lifetime");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -170,18 +344,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       gui::EditLampCoordinate(gui::g_state.lamp, gui::LampCoordinate::kHeight, 6);
       gui::EditLampCoordinate(gui::g_state.lamp, gui::LampCoordinate::kGroundDistance, 20);
       gui::g_state.lamp.has_z_max = true;
-      const auto archive = [&](const char* filename) {
-        ctx->MouseMoveToPos({ -100, -100 });
-        ctx->Yield(2);
-        g_fullframe_capture.Reset();
-        g_fullframe_capture.requested.store(true);
-        if (!DriveUntil(ctx, [] { return g_fullframe_capture.done.load(); }, 5))
-          return false;
-        const auto rgb = lumice::test::StripAlpha(g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
-                                                  g_fullframe_capture.height);
-        return lumice::test::SavePng(GuiTestTempPath(filename).string().c_str(), rgb.data(), g_fullframe_capture.width,
-                                     g_fullframe_capture.height, 3);
-      };
+      const auto archive = [&](const char* filename) { return CaptureLampFrame(ctx, filename); };
       ctx->Yield(2);
       ctx->ItemClick("**/Lamp Scene (3D)...");
       ctx->Yield(3);
@@ -280,6 +443,11 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.lamp.altitude, 30.0f);
       ctx->ItemClick("**/lamp.aim_at_observer/###boolean");
+      IM_CHECK_EQ(gui::g_state.lamp.beam_tilt, 0);
+      IM_CHECK_EQ(gui::g_state.lamp.beam_azimuth, 0);
+      IM_CHECK_EQ(gui::g_state.lamp.beam_half_angle, 20);
+      // Keep this spatial-handle scenario away from the coincident downward-axis handles.
+      ctx->ItemInputValue("**/lamp.beam_tilt/###scalar_input", 60.0f);
       ctx->ItemClick("**/scene_view/side/###command");
       ctx->ItemClick("**/scene_view/fit/###command");
       ctx->Yield(2);

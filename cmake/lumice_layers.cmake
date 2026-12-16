@@ -28,6 +28,7 @@ set(LUMICE_LAYER_ORDER
 set(LUMICE_LAYER_foundation_FILES
   util/slider_scale.hpp
   util/slider_mapping.hpp
+  util/compact_number.hpp
   util/slider_format_rules.hpp
   core/axis_pose_density.cpp
   core/axis_pose_density.hpp

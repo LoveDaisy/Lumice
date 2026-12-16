@@ -930,7 +930,8 @@ void RenderSunControls(GuiState& state) {
   components::DrawSectionHeading("Light Source");
   using Role = components::Command::Role;
   const components::Command sources[]{ { "sun", "Sun", nullptr, true, nullptr, Role::kChoice, !state.use_lamp },
-                                       { "lamp", "Lamp", nullptr, true, nullptr, Role::kChoice, state.use_lamp } };
+                                       { "lamp", "Lamp", nullptr, true, nullptr, Role::kChoice, state.use_lamp,
+                                         "Switch to the retained Lamp scene; Sun geometry and spectrum are kept." } };
   if (auto source = components::DrawCommands("light_source", { sources, 2 })) {
     state.use_lamp = *source == "lamp";
     if (state.use_lamp)
@@ -939,8 +940,7 @@ void RenderSunControls(GuiState& state) {
   if (state.use_lamp) {
     const auto scalar = [&](const char* key) {
       const auto* schema = FindFieldSchema(key);
-      if (auto edit = components::DrawScalar(key, components::BindField(key, state), schema->ReadFloat(state),
-                                             { components::LabelPlacement::kAbove })) {
+      if (auto edit = components::DrawScalar(key, components::BindField(key, state), schema->ReadFloat(state))) {
         schema->EditFloat(state, *edit);
       }
     };
@@ -958,10 +958,9 @@ void RenderSunControls(GuiState& state) {
     }
     if (components::DrawAction("Lamp Scene (3D)..."))
       views::OpenLampScene();
+    components::ItemTooltip("Open or focus Lamp Scene to edit lamp, observer, beam and atmosphere together.");
+    InfoIcon("lamp_coordinates", "%s", kLampCoordinatesHelp);
     ImGui::TextWrapped("%s", views::LampSceneSummary(state.lamp).c_str());
-    if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max) {
-      ImGui::TextWrapped("Lower height exceeds upper height. Values kept; correct the bounds before Run.");
-    }
     ImGui::TextWrapped(
         "Lamp uses only the first scattering layer; continuation probability is ignored. Other layers are kept and "
         "validated. Analyze is unavailable.");

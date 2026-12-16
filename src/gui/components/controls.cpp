@@ -277,13 +277,18 @@ FieldBinding BindField(const char* key, const GuiState& input) {
   const auto c = ConstraintFor(key, input);
   FieldBinding binding;
   binding.key_ = key;
-  binding.label_ = LabelFor(key) ? LabelFor(key) : key;
+  const auto* schema = FindFieldSchema(key);
+  binding.label_ = schema->panel_label ? schema->panel_label : (LabelFor(key) ? LabelFor(key) : key);
   binding.kind_ = static_cast<int>(entry->kind);
   binding.enabled_ = c.enabled;
   binding.input_only_ = c.input_only;
+  binding.compact_exact_ = c.compact_exact;
   binding.slider_domain_ = c.slider_domain;
   binding.reason_ = c.disabled_reason;
-  binding.note_ = c.inactive_note;
+  binding.note_ = c.inactive_note     ? c.inactive_note :
+                  schema->help        ? schema->help :
+                  schema->panel_label ? schema->label :
+                                        nullptr;
   binding.min_ = static_cast<float>(c.min_value);
   binding.max_ = static_cast<float>(c.max_value);
   binding.format_ = c.fmt;
@@ -347,7 +352,7 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
     edited = edited && std::isfinite(shown) && shown >= spec.min && shown <= spec.max;
   } else {
     edited = SliderWithInput(label.c_str(), &shown, spec.min, spec.max, spec.format, spec.scale, spec.layout.label,
-                             nullptr, nullptr, 0, spec.focus_input_now, spec.slider_domain);
+                             nullptr, nullptr, 0, spec.focus_input_now, spec.slider_domain, spec.compact_exact);
   }
   storage->SetBool(seen_id, true);
   storage->SetFloat(value_id, edited ? shown : value);
@@ -395,6 +400,7 @@ std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float
     field.enabled_,       field.reason_, field.note_, layout,        field.input_only_
   };
   spec.slider_domain = field.slider_domain_;
+  spec.compact_exact = field.compact_exact_;
   return DrawDomainScalar(id, spec, value);
 }
 
@@ -852,6 +858,16 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
   // Keep every wrapped row anchored at the group's actual placement, not the window's left edge.
   ImGui::BeginGroup();
   std::optional<std::string> edit;
+  float equal_width = layout.slot_width;
+  if (layout.equal_width) {
+    for (const auto& command : commands) {
+      const char* caption = !layout.show_text && command.icon ? command.icon : command.caption;
+      equal_width = std::max(equal_width, ToolbarGroupButtonWidth({ caption }));
+    }
+  }
+  const float wrap_width = layout.wrap_width > 0 ? UiPx(layout.wrap_width) :
+                           layout.equal_width    ? ImGui::GetContentRegionAvail().x :
+                                                   0;
   float row_width = 0;
   int column = 0;
   for (size_t i = 0; i < commands.size; ++i) {
@@ -859,11 +875,11 @@ std::optional<std::string> DrawCommands(const char* id, Rows<Command> commands, 
     const auto tone = command.tone.value_or(layout.tone);
     const std::string caption = !layout.show_text && command.icon ? command.icon : command.caption;
     const float width = command.slot_width > 0 ? command.slot_width :
-                        layout.slot_width > 0  ? layout.slot_width :
+                        equal_width > 0        ? equal_width :
                                                  ToolbarGroupButtonWidth({ caption.c_str() });
     const float gap = command.role == Command::Role::kChoice ? 0 : ImGui::GetStyle().ItemSpacing.x;
     const bool wrap = column && ((layout.columns > 0 && column >= layout.columns) ||
-                                 (layout.wrap_width > 0 && row_width + gap + width > UiPx(layout.wrap_width)));
+                                 (wrap_width > 0 && row_width + gap + width > wrap_width));
     if (wrap) {
       column = 0;
       row_width = 0;

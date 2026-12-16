@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <functional>
 #include <optional>
 #include <string>
@@ -57,6 +58,7 @@ struct FieldEditorConstraint {
   bool input_only = false;
   // Useful drag interval, independent of the physical/exact-input domain.
   std::optional<std::pair<float, float>> slider_domain{};
+  bool compact_exact = false;  // compact resting readout, round-trip-safe active input
 };
 
 enum class FieldControl {
@@ -87,6 +89,8 @@ struct FieldSchemaEntry {
   std::function<float(const SceneDocument&)> read_float;
   std::function<bool(SceneDocument&, float)> edit_float;
   std::function<bool(SceneDocument&, bool)> edit_bool;
+  const char* panel_label = nullptr;  // full label remains authoritative for Settings/Summary
+  const char* help = nullptr;
   bool EditBool(SceneDocument& s, bool value) const {
     if (edit_bool)
       return edit_bool(s, value);
@@ -109,6 +113,20 @@ struct FieldSchemaEntry {
     return true;
   }
 };
+inline constexpr char kLampCoordinatesHelp[] =
+    "All lengths are meters; heights are above ground. Ground coordinates fix height when editing distance, and "
+    "distance when editing height. Eye coordinates fix altitude or slant distance. Eye-height edits keep the world "
+    "lamp and retained layer bounds fixed. Radius 0 is a point source. Tracks cover common values; exact input "
+    "keeps the full physical domain, including small nonzero values.";
+struct LampBeamPreset {
+  const char* key;
+  const char* caption;
+  bool sets_direction;
+  const char* help;
+};
+const std::array<LampBeamPreset, 4>& LampBeamPresets();
+bool CanApplyLampBeamPreset(const SceneDocument& scene, const LampBeamPreset& preset);
+bool ApplyLampBeamPreset(SceneDocument& scene, const std::string& key);
 const FieldSchemaEntry* FindFieldSchema(const std::string& key);
 FieldEditorConstraint SchemaConstraintFor(const std::string& key, const SceneDocument& state,
                                           bool background_loaded = false);

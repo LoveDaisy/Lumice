@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "gui/theme.hpp"
+#include "gui/tooltip.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -137,6 +138,10 @@ inline ImVec4 ControlColor(ImGuiCol color) {
 }
 inline void DrawSectionHeading(const char* text) {
   ImGui::SeparatorText(text);
+}
+inline void DrawSectionHeading(const char* text, const char* help_id, const char* help) {
+  ImGui::SeparatorTextEx(0, text, nullptr, InfoIconAdvance());
+  InfoIcon(help_id, "%s", help);
 }
 template <typename... Args>
 void DrawStatusText(ImVec4 color, const char* format, Args... args) {

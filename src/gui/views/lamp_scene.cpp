@@ -11,6 +11,7 @@
 #include "gui/theme.hpp"
 #include "gui/tooltip.hpp"
 #include "gui/user_defaults.hpp"
+#include "util/compact_number.hpp"
 
 namespace lumice::gui::views {
 namespace ls = lamp_scene;
@@ -103,8 +104,7 @@ void Parameters(GuiState& state) {
     const auto start = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
     const auto* field = FindFieldSchema(key);
-    if (auto edit = comp::DrawScalar(key, comp::BindField(key, state), field->ReadFloat(state),
-                                     { comp::LabelPlacement::kAbove }))
+    if (auto edit = comp::DrawScalar(key, comp::BindField(key, state), field->ReadFloat(state)))
       field->EditFloat(state, *edit);
     if (comp::CanvasHover())
       session.field_hover = object;
@@ -116,21 +116,22 @@ void Parameters(GuiState& state) {
   };
   const auto check = [&](const char* key) {
     const auto* field = FindFieldSchema(key);
-    if (auto edit = comp::DrawBoolField(key, comp::BindField(key, state), *field->bool_slot(state),
-                                        { comp::LabelPlacement::kLeading })) {
+    if (auto edit = comp::DrawBoolField(key, comp::BindField(key, state), *field->bool_slot(state))) {
       field->EditBool(state, *edit);
     }
   };
-  comp::DrawSectionHeading("Lamp & observer");
+  comp::DrawSectionHeading("Lamp & observer", "lamp_coordinates", kLampCoordinatesHelp);
   if (LampSceneCoordinates() == LampCoordinateMode::kGround) {
     scalar("lamp.ground_distance", ls::Object::kLampX);
     scalar("lamp.height", ls::Object::kLampHeight);
-    ImGui::TextDisabled("Eye distance %.7g m / altitude %.7g deg", state.lamp.distance, state.lamp.altitude);
+    ImGui::TextWrapped("Eye distance %s m / altitude %s deg", FormatCompactNumber(state.lamp.distance).c_str(),
+                       FormatCompactNumber(state.lamp.altitude).c_str());
   } else {
     scalar("lamp.distance", ls::Object::kLamp);
     scalar("lamp.altitude", ls::Object::kLamp);
     const auto g = ReadLampGroundCoordinates(state.lamp);
-    ImGui::TextDisabled("Ground distance %.7g m / height %.7g m", g.distance, g.height);
+    ImGui::TextWrapped("Ground distance %s m / height %s m", FormatCompactNumber(g.distance).c_str(),
+                       FormatCompactNumber(g.height).c_str());
   }
   scalar("lamp.eye_height", ls::Object::kEye);
   scalar("lamp.radius", ls::Object::kLamp);
@@ -138,50 +139,52 @@ void Parameters(GuiState& state) {
                               2 * std::asin(state.lamp.radius / state.lamp.distance) * 180 / 3.14159265358979323846 :
                               0;
   if (state.lamp.distance > state.lamp.radius)
-    ImGui::TextDisabled("Apparent diameter %.5g deg", diameter);
+    ImGui::TextWrapped("Apparent diameter %s deg", FormatCompactNumber(diameter).c_str());
   else
     ImGui::TextWrapped("Invalid: eye distance must exceed radius. Values kept; Run will reject this scene.");
-  comp::DrawSectionHeading("Light beam");
+  comp::DrawSectionHeading(
+      "Light beam", "lamp_beam",
+      "Tilt: 0 down, 180 up. Local azimuth: 0 toward observer, +90 toward +y. "
+      "Aim at observer updates effective angles as lamp/eye move. Explicitly cancelling follow replaces "
+      "the direction with vertical down, not the last fixed axis. Width and position are kept. Omni, source "
+      "switching and loading do not cancel the stored follow choice. JSON exports effective fixed angles.");
   check("lamp.beam_enabled");
-  if (!state.lamp.beam_enabled)
-    ImGui::TextDisabled("Omnidirectional");
   check("lamp.aim_at_observer");
   scalar("lamp.beam_half_angle", ls::Object::kBeamWidth);
   scalar("lamp.beam_tilt", ls::Object::kBeamAxis);
   scalar("lamp.beam_azimuth", ls::Object::kBeamAxis);
-  const bool direction = !state.lamp.aim_at_observer;
-  const comp::Command presets[]{
-    { "down", "Down 90", nullptr, direction, "Turn off Aim at observer to set a fixed direction." },
-    { "street", "Street 70", nullptr, direction, "Turn off Aim at observer to set a fixed direction." },
-    { "up", "Up 90", nullptr, direction, "Turn off Aim at observer to set a fixed direction." },
-    { "spot", "Spot 20" }
-  };
-  comp::CommandLayout layout;
-  layout.columns = 2;
-  if (auto preset = comp::DrawCommands("beam_presets", { presets, 4 }, layout)) {
-    state.lamp.beam_enabled = true;
-    if (*preset == "spot")
-      state.lamp.beam_half_angle = 20;
-    else {
-      state.lamp.beam_half_angle = *preset == "street" ? 70 : 90;
-      state.lamp.beam_tilt = *preset == "up" ? 180 : 0;
-      state.lamp.beam_azimuth = 0;
-    }
+  std::array<comp::Command, 4> presets;
+  const auto& definitions = LampBeamPresets();
+  for (size_t i = 0; i < definitions.size(); ++i) {
+    const auto& preset = definitions[i];
+    presets[i] = { preset.key,
+                   preset.caption,
+                   nullptr,
+                   CanApplyLampBeamPreset(state, preset),
+                   "Turn off Aim at observer to set a fixed direction.",
+                   comp::Command::Role::kAction,
+                   false,
+                   preset.help };
   }
-  comp::DrawSectionHeading("Crystal layer & atmosphere");
+  comp::CommandLayout layout;
+  layout.equal_width = true;
+  if (auto preset = comp::DrawCommands("beam_presets", { presets.data(), presets.size() }, layout))
+    ApplyLampBeamPreset(state, *preset);
+  comp::DrawSectionHeading(
+      "Crystal layer & atmosphere", "lamp_medium",
+      "The layer bounds restrict crystal height above ground. Range restricts only "
+      "crystal-to-eye distance b (0 unlimited). Extinction kappa is per kilometer; weight is "
+      "exp(-kappa*(a+b)/1000), with lamp-to-crystal a and crystal-to-eye b in meters (0 no attenuation). "
+      "Ground, pole, shade and display clipping never block light. Lamp uses the first scattering layer "
+      "only and cannot use Analyze.");
   check("lamp.has_z_min");
   scalar("lamp.z_min", ls::Object::kLayerLower);
   check("lamp.has_z_max");
   scalar("lamp.z_max", ls::Object::kLayerUpper);
   scalar("lamp.range", ls::Object::kRange);
   scalar("lamp.extinction_per_km", ls::Object::kNone);
-  ImGui::TextWrapped("%s", LampSceneSummary(state.lamp).c_str());
-  InfoIconLine(
-      "lamp_scene_physics",
-      "All lengths are meters; heights are above ground. Tilt: 0 down, 180 up. Local azimuth: 0 toward observer, "
-      "+90 toward +y. Range 0 is unlimited. Radius 0 is a point source. Slider tracks cover common values; "
-      "exact inputs accept the full physical domain. Ground, pole, shade and display clipping never block light. "
-      "Lamp uses the first scattering layer only and cannot use Analyze.");
+  if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max)
+    ImGui::TextWrapped("Invalid layer order: lower height exceeds upper height. Values kept; correct before Run.");
 }
 void CanvasInput(GuiState& state, const ls::Scene& scene) {
   ls::Object pressed = ls::Object::kNone;
@@ -368,15 +371,18 @@ ls::Scene LampSceneSnapshot(const LampConfig& l) {
 }
 std::string LampSceneSummary(const LampConfig& l) {
   const auto g = ReadLampGroundCoordinates(l);
-  char text[256], lower[32], upper[32], range[40], beam[40];
-  std::snprintf(lower, sizeof(lower), "%.5g m", g.lower_height);
-  std::snprintf(upper, sizeof(upper), "%.5g m", g.upper_height);
-  std::snprintf(range, sizeof(range), "%.5g m", l.range);
-  std::snprintf(beam, sizeof(beam), "Cone %.4g deg%s", l.beam_half_angle, l.aim_at_observer ? " / follow eye" : "");
-  std::snprintf(text, sizeof(text), "%s\nLayer %s to %s above ground / range %s%s",
-                l.beam_enabled ? beam : "Omnidirectional", l.has_z_min ? lower : "unbounded below",
-                l.has_z_max ? upper : "unbounded above", l.range == 0 ? "Unlimited" : range,
-                l.has_z_min && l.has_z_max && l.z_min > l.z_max ? " / Invalid layer order" : "");
+  char text[512];
+  const auto lower = l.has_z_min ? FormatCompactNumber(g.lower_height) + " m" : "unbounded below";
+  const auto upper = l.has_z_max ? FormatCompactNumber(g.upper_height) + " m" : "unbounded above";
+  const auto range = l.range == 0 ? "Unlimited" : FormatCompactNumber(l.range) + " m";
+  const auto beam = l.beam_enabled ? "Cone " + FormatCompactNumber(l.beam_half_angle) + " deg" +
+                                         (l.aim_at_observer ? " / follow eye" : "") :
+                                     "Omnidirectional";
+  std::snprintf(text, sizeof(text), "%s\nLayer (ground): %s to %s / range %s%s", beam.c_str(), lower.c_str(),
+                upper.c_str(), range.c_str(),
+                l.has_z_min && l.has_z_max && l.z_min > l.z_max ?
+                    " / Invalid layer order: lower exceeds upper; correct before Run" :
+                    "");
   return text;
 }
 void RenderLampScene(GuiState& state) {
@@ -397,13 +403,17 @@ void RenderLampScene(GuiState& state) {
       comp::DrawFloatingWindow("lamp_scene", "Lamp Scene (3D)", &session.open, spec, session.window, [&] {
         using Role = comp::Command::Role;
         const auto view = session.camera.view;
-        const comp::Command commands[]{
-          { "3d", "3D", nullptr, true, nullptr, Role::kChoice, view == ls::View::kOblique },
-          { "side", "Side", nullptr, true, nullptr, Role::kChoice, view == ls::View::kSide },
-          { "top", "Top", nullptr, true, nullptr, Role::kChoice, view == ls::View::kTop },
-          { "fit", "Fit" },
-          { "grid", "Grid", nullptr, true, nullptr, Role::kToggle, session.grid }
-        };
+        const comp::Command commands[]{ { "3d", "3D", nullptr, true, nullptr, Role::kChoice, view == ls::View::kOblique,
+                                          "Show the orbitable schematic 3D view; keep physical values unchanged." },
+                                        { "side", "Side", nullptr, true, nullptr, Role::kChoice,
+                                          view == ls::View::kSide,
+                                          "Show an orthographic side view for ground distance and height edits." },
+                                        { "top", "Top", nullptr, true, nullptr, Role::kChoice, view == ls::View::kTop,
+                                          "Show an orthographic top view; height-only handles are hidden." },
+                                        { "fit", "Fit", nullptr, true, nullptr, Role::kAction, false,
+                                          "Fit the schematic scene in the canvas without changing physical values." },
+                                        { "grid", "Grid", nullptr, true, nullptr, Role::kToggle, session.grid,
+                                          "Show or hide the ground reference grid; it does not block light." } };
         if (auto command = comp::DrawCommands("scene_view", { commands, 5 })) {
           if (session.original)
             Cancel(state);
@@ -446,8 +456,9 @@ void RenderLampScene(GuiState& state) {
         const auto target = session.target != ls::Object::kNone ? session.target : session.hover;
         if (target != ls::Object::kNone) {
           const auto g = ReadLampGroundCoordinates(state.lamp);
-          ImGui::Text("%s / X %.4g m / H %.4g m / E %.4g m / Esc: cancel", Name(target), g.distance, g.height,
-                      g.eye_height);
+          ImGui::Text("%s / X %s m / H %s m / E %s m / Esc: cancel", Name(target),
+                      FormatCompactNumber(g.distance).c_str(), FormatCompactNumber(g.height).c_str(),
+                      FormatCompactNumber(g.eye_height).c_str());
         } else
           ImGui::TextUnformatted("Drag objects to edit / blank to orbit / right-drag to pan / wheel to zoom");
       });
