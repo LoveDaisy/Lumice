@@ -311,7 +311,9 @@ target_compile_definitions(unit_correctness_test PRIVATE
 # The standalone presenter has no dependency on the GUI target; build it in this
 # native unit target on every platform, including BUILD_GUI=OFF configurations.
 # The live GUI will register the same source when its thin rendering layer adopts it.
+target_link_libraries(unit_correctness_test PRIVATE lumice_lamp_scene)
 target_sources(unit_correctness_test PRIVATE
+  "${PROJ_TEST_DIR}/unit-correctness/gui/test_lamp_scene.cpp"
   "${PROJ_SRC_DIR}/presenter/analyze_viewmodel.cpp"
   "${PROJ_SRC_DIR}/presenter/analyze_session.cpp"
   "${PROJ_SRC_DIR}/presenter/analysis_list.cpp"
