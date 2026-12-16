@@ -1,56 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797403770441,
+  "lastUpdate": 1797413506354,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "f21dee986b67c1e62b74f93eeaacdadbd4be600b",
-          "message": "Merge pull request #671 from LoveDaisy/goal/make-retained-frame-preview-texture-test-determi-608e020e\n\nMake retained-frame preview texture test deterministic",
-          "timestamp": "2026-11-29T15:24:42+08:00",
-          "tree_id": "3126652cfccde5ca492014fb7159f170e22108e3",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/f21dee986b67c1e62b74f93eeaacdadbd4be600b"
-        },
-        "date": 1795937753404,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 275724.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 504730,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 367112,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 312207.3,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4800,6 +4752,54 @@ window.BENCHMARK_DATA = {
             "value": 342744.7,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8a1fffc67bf970b8b63206da6c0abcab78fbb2fd",
+          "message": "Merge pull request #794 from LoveDaisy/goal/integrate-the-interactive-lamp-scene-editor\n\nIntegrate the interactive Lamp Scene editor",
+          "timestamp": "2026-12-16T17:27:53+08:00",
+          "tree_id": "4b384f0911a806bee1e3aa4e51e0efd8b824c39e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8a1fffc67bf970b8b63206da6c0abcab78fbb2fd"
+        },
+        "date": 1797413504358,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 365019.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 537382.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 521100.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 458451.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
           }
         ]
       }
