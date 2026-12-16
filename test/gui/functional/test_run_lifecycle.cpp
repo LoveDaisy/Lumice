@@ -335,6 +335,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
                     anchor + ls::Vec3{ actual - (id == ls::Object::kRange ? scene.range : scene.lamp_x), 0, 0 } :
                     ls::Vec3{ anchor.x, anchor.y, actual };
             const auto q = pinhole(point);
+            if (id == ls::Object::kLayerLower || id == ls::Object::kLayerUpper) {
+              const auto current =
+                  ls::Handles(gui::views::LampSceneSnapshot(gui::g_state.lamp), tool.camera, viewport());
+              const auto h =
+                  std::find_if(current.begin(), current.end(), [&](const auto& item) { return item.object == id; });
+              if (h == current.end() || std::hypot(h->anchor.x - q.x, h->anchor.y - q.y) > 0.002)
+                return false;
+            }
             double dx = pixels.x, dy = pixels.y;
             if (id != ls::Object::kLamp) {
               const double gx = b.x - a.x, gy = b.y - a.y;

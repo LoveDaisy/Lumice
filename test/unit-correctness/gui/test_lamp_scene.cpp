@@ -137,6 +137,25 @@ TEST(LampScene, PerspectiveEyeLayerAndRangeDragsUseDifferentAnchorDepths) {
       EXPECT_NEAR(*e.range, s.range + 3, 1e-10);
   }
 }
+TEST(LampScene, LayerHandleFollowsItsHeightConstraintWhenItDefinesTheExtent) {
+  Scene s;
+  Camera c;
+  c.vertical_span = 90;
+  const auto original = LayerAnchor(s, true);
+  EXPECT_DOUBLE_EQ(original.y, -(20.15 / 2));
+  s.layer_upper = 36;
+  const auto moved = LayerAnchor(s, true);
+  EXPECT_DOUBLE_EQ(moved.x, original.x);
+  EXPECT_DOUBLE_EQ(moved.y, original.y);
+  EXPECT_DOUBLE_EQ(moved.z, 36);
+  const auto handles = Handles(s, c, kViewport);
+  const auto h =
+      std::find_if(handles.begin(), handles.end(), [](const auto& item) { return item.object == Object::kLayerUpper; });
+  ASSERT_NE(h, handles.end());
+  const auto expected = Pinhole(c, kViewport, { original.x, original.y, 36 });
+  EXPECT_NEAR(h->anchor.x, expected.x, 1e-10);
+  EXPECT_NEAR(h->anchor.y, expected.y, 1e-10);
+}
 TEST(LampScene, PerspectiveClipsBeforeDivisionAndRejectsBehindCameraPickTargets) {
   Camera c;
   c.target = {};

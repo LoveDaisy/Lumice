@@ -130,11 +130,11 @@ std::vector<Handle> Handles(const Scene& s, const Camera& c, Viewport v, double 
   if (Observable(c, v, Eye(s)).z) {
     out.push_back({ Object::kEye, Eye(s), "m" });
   }
-  if (s.layer_lower && Observable(c, v, { 0, DisplayExtent(s) * 0.5, *s.layer_lower }).z) {
-    out.push_back({ Object::kLayerLower, { 0, DisplayExtent(s) * 0.5, *s.layer_lower }, "m" });
+  if (s.layer_lower && Observable(c, v, LayerAnchor(s, false)).z) {
+    out.push_back({ Object::kLayerLower, LayerAnchor(s, false), "m" });
   }
-  if (s.layer_upper && Observable(c, v, { 0, -DisplayExtent(s) * 0.5, *s.layer_upper }).z) {
-    out.push_back({ Object::kLayerUpper, { 0, -DisplayExtent(s) * 0.5, *s.layer_upper }, "m" });
+  if (s.layer_upper && Observable(c, v, LayerAnchor(s, true)).z) {
+    out.push_back({ Object::kLayerUpper, LayerAnchor(s, true), "m" });
   }
   if (s.range > 0 && Observable(c, v, Eye(s) + Vec3{ s.range, 0, 0 }).x) {
     out.push_back({ Object::kRange, Eye(s) + Vec3{ s.range, 0, 0 }, "m" });
