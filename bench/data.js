@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797399930627,
+  "lastUpdate": 1797399932805,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "def32ad4fe97ac4e391acf8b85ccc993bd4f6858",
-          "message": "Merge pull request #669 from LoveDaisy/goal/build-test-build-sh-t-test-sh\n\n重构 build/test 脚本边界：build.sh 去 -t，测试权归 test.sh",
-          "timestamp": "2026-11-29T13:08:46+08:00",
-          "tree_id": "06650fc4f0f14b809043e9e94b9076816887402a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/def32ad4fe97ac4e391acf8b85ccc993bd4f6858"
-        },
-        "date": 1795929371050,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 98,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5e83f5818db40c60a6b4320b9317ea3a6c418c0e",
           "message": "Merge pull request #670 from LoveDaisy/goal/analyze-v2-goal-3b-1-imgui-viewmodel\n\nfeat(analyze): framework-free presenter core (Goal 3b-1)",
           "timestamp": "2026-11-29T13:50:37+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a4c8e6d96d161ad85f85992afdbb367e0157735a",
+          "message": "Merge pull request #793 from LoveDaisy/goal/implement-framework-independent-lamp-scene-manip\n\nImplement framework independent lamp scene manipulation",
+          "timestamp": "2026-12-16T13:42:45+08:00",
+          "tree_id": "9f8dc7abdb944499eb0d06c21e7b8a07ba1f89ea",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a4c8e6d96d161ad85f85992afdbb367e0157735a"
+        },
+        "date": 1797399932265,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 95.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.3,
             "unit": "%"
           }
         ]
