@@ -58,6 +58,10 @@ Edit Entry 使用浮窗/Flex 外壳、右上角布局切换和共享 Choice tabs
 
 **2.16 共享测试夹具。** Header-only 的 `test/support/gui/scene_builder.hpp` 在本地构建 `GuiState` 值，不依赖 ImGui 或分配 engine。`presenter_harness.hpp` 提供 `FakeEngineSession` 和 `DriveMilliseconds`：按整数毫秒交付显式 observation，不过滤过期 epoch、不 sleep、不复制产品生命周期策略；测试泵真实 presenter/reconciler。两者可由 headless `gui_unit_test` 与 `gui_test` 共用。`gui_test_harness.hpp` 提供唯一目录 RAII `TempDir`、隔离 `ScopedFrameContext` 与配对 `ScopedTestModal`；隔离 context 不可在 live GuiFunc 内创建。轻量组件契约位于 `test/gui/functional/test_components.cpp`，本组件集测试不创建 `LUMICE_Server`。
 
+**三维交互复用。** `util/object_orbit.hpp` 是无框架的唯一权威：180 设计像素/弧度、水平减 yaw／竖直加 pitch、±1.5 弧度限幅，以及 right/up/front 基。`components/object_orbit` 把一次获准的画布事件转为编辑，保留 Inspector 的缩放/复位策略。Crystal 用默认基，u-Sphere 传入原有的光路相对参考轴；Lamp 只转换角度单位和 90° 方位零点，保留平移、拾取、光标锚定的 span 缩放与视图复位。Side 从默认基起转；Top 使用正交顶部参考基，避免极点跳变和水平死轴，投影仍为正交。不得二次采样鼠标。三处罗盘都用 `components/frame_compass.hpp::DrawFrameCompass`，保留右下、深度排序、主题 RGB 和 World X/Y/Z／Crystal x/y/c 标签。Entry Edit 的自由四元数轨迹球及表达姿态的轴图元不是同一语义，继续保留。
+
+Lamp 的无框架 `Handles` 给出最终屏幕点柄、真实锚点、半径及轴柄连线身份，绘制和 `Pick` 共用。单轴柄从灯心到端点连续可见、可命中；重叠只避让屏幕点柄并画引线，不挪世界值，点优先于连线。跟随模式在布局/拾取之前去掉光轴柄；捕获后锁对象身份，不因移动再次择近。`BeamDisplayLength` 统一光锥和手柄长度，较长的受裁剪光轴仅为物理示意。字段与手柄复用注册帮助，拖动中的目标量放固定底栏；半径字段独立于位置轴身份，不因拖位置而误高亮。
+
 ## 3. 裸调用 checker 规范
 
 **3.1 输入与收编单位。** `--staged` 比较 HEAD 与 index，用 index 中的目标版本；`--range A..B` 读取提交 B，CI 将 merge base 作为 A。按 `scripts/check_new_refs.py` 的思路取零上下文 diff 的目标侧新增行，开 `-M`，不开副本检测。沿用 `scripts/check_new_gui_tests.py` 读取完整上下文的做法。文件域为 `src/gui/**/*.{h,hpp,inl,c,cc,cpp,m,mm}`，含目录根下文件。跳过删除。同域重命名只查改过的行；复制与新建查整个目标。策略域发生变化时，即使只改注册表，也按新规则查整个目标。同域重命名的存量路径可随同一 diff 转移登记。读不到 blob、范围无效或已匹配的调用括号未闭合，均报 checker 错误。

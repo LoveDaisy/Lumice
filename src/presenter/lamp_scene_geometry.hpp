@@ -60,7 +60,8 @@ enum class Object {
   kBeamWidth,
   kLayerLower,
   kLayerUpper,
-  kRange
+  kRange,
+  kLampRadius  // field-only identity; the sphere is not a radius drag handle
 };
 struct Stroke {
   Object object = Object::kNone;
@@ -91,6 +92,7 @@ struct Geometry {
 Geometry BuildGeometry(const Scene& scene);
 // Shared display length used by geometry and manipulator endpoints.
 double DisplayExtent(const Scene& scene);
+double BeamDisplayLength(const Scene& scene);
 
 }  // namespace lumice::lamp_scene
 #endif

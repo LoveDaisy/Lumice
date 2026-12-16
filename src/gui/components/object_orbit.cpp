@@ -28,9 +28,9 @@ ObjectOrbitView ApplyObjectOrbit(ObjectOrbitView view, const ObjectOrbitEdit& ed
   switch (edit.kind) {
     case ObjectOrbitEdit::Kind::kDrag:
       if (std::isfinite(edit.horizontal) && std::isfinite(edit.vertical)) {
-        view.yaw -= edit.horizontal;
-        view.pitch =
-            std::clamp(view.pitch + edit.vertical, -ObjectOrbitView::kPitchLimit, ObjectOrbitView::kPitchLimit);
+        const auto angles = object_orbit::Drag({ view.yaw, view.pitch }, edit.horizontal, edit.vertical);
+        view.yaw = angles.yaw;
+        view.pitch = angles.pitch;
       }
       break;
     case ObjectOrbitEdit::Kind::kZoom:
@@ -62,7 +62,8 @@ ObjectOrbitEdit RouteObjectOrbitInput(const char* id, CanvasRect rect, PressCapt
     return { ObjectOrbitEdit::Kind::kReset };
   }
   if (event.phase == CanvasPhase::kHeld) {
-    return { ObjectOrbitEdit::Kind::kDrag, event.delta.x / UiPx(180), event.delta.y / UiPx(180) };
+    const auto delta = object_orbit::PixelDrag(event.delta.x, event.delta.y, UiPx(1));
+    return { ObjectOrbitEdit::Kind::kDrag, delta.yaw, delta.pitch };
   }
   if (event.phase == CanvasPhase::kWheel) {
     return { ObjectOrbitEdit::Kind::kZoom, 0, 0, std::pow(1.2, -event.wheel) };

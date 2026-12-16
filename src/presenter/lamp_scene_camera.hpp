@@ -14,7 +14,9 @@ struct Viewport {
 struct Camera {
   View view = View::kOblique;
   Vec3 target{ 10, 0, 5 };
-  double yaw = -60, elevation = 25;
+  double yaw = -60, elevation = 25;  // degrees in the active orbit reference
+  // Top starts a pole-centered orbit chart, avoiding a dead yaw axis or a view jump.
+  bool top_orbit = false;
   double vertical_span = 50;
 };
 struct Frame {
@@ -26,7 +28,7 @@ Vec2 Project(const Camera& camera, Viewport viewport, Vec3 world);
 // A point on the screen ray at camera-target depth (not an arbitrary scene hit).
 Vec3 Unproject(const Camera& camera, Viewport viewport, Vec2 screen);
 void SetView(Camera& camera, View view);
-void Orbit(Camera& camera, Vec2 delta_degrees);
+void Orbit(Camera& camera, Vec2 delta_radians);
 void Pan(Camera& camera, Viewport viewport, Vec2 delta_pixels);
 void Zoom(Camera& camera, Viewport viewport, Vec2 cursor, double factor);
 void Fit(Camera& camera, Viewport viewport, const Geometry& geometry);

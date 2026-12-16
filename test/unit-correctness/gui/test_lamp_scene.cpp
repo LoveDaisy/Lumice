@@ -18,7 +18,7 @@ Camera Side() {
 Vec2 Position(const Scene& s, const Camera& c, Object id) {
   for (const auto& h : Handles(s, c, kViewport)) {
     if (h.object == id) {
-      return Project(c, kViewport, h.position);
+      return h.screen;
     }
   }
   ADD_FAILURE() << "Missing handle " << static_cast<int>(id);
@@ -32,6 +32,53 @@ void ExpectVector(Vec3 actual, Vec3 expected) {
   EXPECT_NEAR(actual.x, expected.x, 1e-10);
   EXPECT_NEAR(actual.y, expected.y, 1e-10);
   EXPECT_NEAR(actual.z, expected.z, 1e-10);
+}
+TEST(LampScene, VisibleShaftsAndCoincidentEyeLayerDotsHaveDistinctHits) {
+  Scene s;
+  s.layer_lower = s.layer_upper = s.eye_height;
+  const auto c = Side();
+  for (double scale : { 1.0, 1.5 }) {
+    const auto handles = Handles(s, c, kViewport, scale);
+    const auto lamp = Project(c, kViewport, Lamp(s));
+    // Independent Side ruler: the two single-axis endpoints are 28 design pixels
+    // right/up. Every point between the center and the endpoint remains actionable.
+    for (int pixel = 0; pixel <= 28; ++pixel) {
+      EXPECT_NE(Pick(handles, { lamp.x + pixel * scale, lamp.y }, 9 * scale), Object::kNone);
+      EXPECT_NE(Pick(handles, { lamp.x, lamp.y - pixel * scale }, 9 * scale), Object::kNone);
+    }
+    for (const auto& h : handles) {
+      EXPECT_EQ(Pick(handles, h.screen, 9 * scale), h.object);
+      if (h.object != Object::kEye && h.object != Object::kLayerLower && h.object != Object::kLayerUpper)
+        continue;
+      Drag drag;
+      EXPECT_TRUE(drag.Begin(s, c, kViewport, h.object, h.screen));
+      const auto e = drag.End({ h.screen.x, h.screen.y - 10 });
+      EXPECT_EQ(e.eye_height.has_value(), h.object == Object::kEye);
+      EXPECT_EQ(e.layer_lower.has_value(), h.object == Object::kLayerLower);
+      EXPECT_EQ(e.layer_upper.has_value(), h.object == Object::kLayerUpper);
+      EXPECT_FALSE(e.lamp_height);
+    }
+  }
+}
+TEST(LampScene, OrbitNearPointFollowsPointerFromObliqueSideAndTop) {
+  for (auto mode : { View::kOblique, View::kSide, View::kTop }) {
+    Camera start;
+    start.view = mode;
+    // Physical near point, independent of the post-gesture yaw/pitch conversion.
+    const auto f = CameraFrame(start);
+    const auto point = start.target - f.forward * 10;
+    const auto before = Project(start, kViewport, point);
+    auto horizontal = start, vertical = start;
+    Orbit(horizontal, { 1.0 / 6, 0 });
+    Orbit(vertical, { 0, 1.0 / 6 });
+    EXPECT_GT(Project(horizontal, kViewport, point).x, before.x);
+    EXPECT_GT(Project(vertical, kViewport, point).y, before.y);
+    if (mode != View::kOblique)
+      EXPECT_NEAR(Project(horizontal, kViewport, point).y, before.y, 1e-10);
+    EXPECT_NEAR(Project(vertical, kViewport, point).x, before.x, 1e-10);
+    EXPECT_NEAR(Length(CameraFrame(horizontal).right), 1, 1e-12);
+    EXPECT_NEAR(Dot(CameraFrame(horizontal).right, CameraFrame(horizontal).up), 0, 1e-12);
+  }
 }
 TEST(LampScene, SideProjectionAndOffsetGrabHaveAnalyticCoordinates) {
   Scene s;

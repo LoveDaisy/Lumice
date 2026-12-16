@@ -83,6 +83,7 @@ set(LUMICE_LAYER_foundation_FILES
   util/annotation_line_width.hpp
   util/benchmark_rate.hpp
   util/bit_utils.hpp
+  util/object_orbit.hpp
   util/callback_sink.hpp
   util/channel_math.hpp
   util/color_data.hpp

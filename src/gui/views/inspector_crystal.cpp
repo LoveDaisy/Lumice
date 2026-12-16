@@ -110,30 +110,14 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     }
   }
   rotation[15] = 1;
-  const double yaw = frame.display.camera_yaw, pitch = frame.display.camera_pitch;
-  const double c = std::cos(yaw), s = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
-  const float view[]{ static_cast<float>(c),
-                      static_cast<float>(-sp * s),
-                      static_cast<float>(cp * s),
-                      0,
-                      static_cast<float>(s),
-                      static_cast<float>(sp * c),
-                      static_cast<float>(-cp * c),
-                      0,
-                      0,
-                      static_cast<float>(cp),
-                      static_cast<float>(sp),
-                      0,
-                      0,
-                      0,
-                      0,
-                      1 };
+  const auto view =
+      object_orbit::ViewMatrix(object_orbit::ViewBasis(frame.display.camera_yaw, frame.display.camera_pitch));
   Projection3D projection;
   projection.rect = rect;
   // Adopt the existing camera/frustum authority, not its former host's interactions.
   CrystalRenderer::ComputeMvp(rotation, static_cast<float>(frame.display.camera_zoom),
                               std::max(1, static_cast<int>(Width(rect))), std::max(1, static_cast<int>(Height(rect))),
-                              projection.mvp, view);
+                              projection.mvp, view.data());
   auto* ink = ImGui::GetWindowDrawList();
   ink->PushClipRect(rect.min, rect.max, true);
   std::vector<comp::CanvasRect> labels;
@@ -168,7 +152,7 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
     }
   };
   float model_view[16];
-  CrystalRenderer::ComputeModelView(rotation, static_cast<float>(frame.display.camera_zoom), view, model_view);
+  CrystalRenderer::ComputeModelView(rotation, static_cast<float>(frame.display.camera_zoom), view.data(), model_view);
   for (int i = 0; i < mesh.edge_count; ++i) {
     double a[3], b[3];
     const int v0 = mesh.edges[i * 2], v1 = mesh.edges[i * 2 + 1];
@@ -291,7 +275,7 @@ void DrawInspectorCrystal(const InspectorFrame& frame, comp::PressCapture& press
       }
     }
   }
-  DrawFrameCompass(rect, view, world_frame);
+  comp::DrawFrameCompass(rect, view.data(), world_frame);
   ink->PopClipRect();
   ReserveCanvas(rect);
 }

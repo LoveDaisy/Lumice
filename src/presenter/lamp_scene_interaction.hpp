@@ -8,8 +8,14 @@ struct Handle {
   Object object;
   Vec3 position;
   const char* unit;
+  Vec2 screen;        // final canvas-local affordance, including overlap separation
+  Vec2 anchor;        // physical projection; a displaced affordance has a visible leader
+  double radius = 0;  // admitted disk radius in pixels, shared by hit and ink
+  bool shaft = false;
 };
-std::vector<Handle> Handles(const Scene& scene, const Camera& camera, Viewport viewport);
+std::vector<Handle> Handles(const Scene& scene, const Camera& camera, Viewport viewport, double ui_scale = 1,
+                            Object excluded = Object::kNone);
+Object Pick(const std::vector<Handle>& handles, Vec2 pointer, double tolerance_pixels = 9);
 Object Pick(const Scene& scene, const Camera& camera, Viewport viewport, Vec2 pointer, double tolerance_pixels = 9,
             Object excluded = Object::kNone);
 

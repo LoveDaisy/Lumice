@@ -34,13 +34,10 @@ struct Globe {
     helper[std::min_element(n.begin(), n.end(), [](double a, double b) { return std::abs(a) < std::abs(b); }) -
            n.begin()] = 1;
     const Vec x = Unit(Cross(helper, n)), z = Cross(n, x);
-    const double c = std::cos(display.sphere_yaw), s = std::sin(display.sphere_yaw);
-    const double cp = std::cos(display.sphere_pitch), sp = std::sin(display.sphere_pitch);
-    for (int i = 0; i < 3; ++i) {
-      right[i] = c * x[i] - s * n[i];
-      up[i] = -sp * s * x[i] - sp * c * n[i] + cp * z[i];
-      front[i] = cp * s * x[i] + cp * c * n[i] + sp * z[i];
-    }
+    const auto basis = object_orbit::ViewBasis(display.sphere_yaw, display.sphere_pitch, x, { -n[0], -n[1], -n[2] }, z);
+    right = basis.right;
+    up = basis.up;
+    front = basis.front;
     center = Plus(rect.min, ImVec2(Width(rect) / 2, Height(rect) / 2));
     radius = std::max(1.0f, std::min(Width(rect), Height(rect)) * 0.40f) / display.sphere_zoom;
   }
@@ -381,13 +378,8 @@ void DrawInspectorSphere(const InspectorFrame& frame, comp::PressCapture& press,
       edits.push_back(edit);
     }
   }
-  float view[16]{};
-  for (int axis = 0; axis < 3; ++axis) {
-    view[axis * 4] = static_cast<float>(globe.right[axis]);
-    view[axis * 4 + 1] = static_cast<float>(globe.up[axis]);
-    view[axis * 4 + 2] = static_cast<float>(globe.front[axis]);
-  }
-  DrawFrameCompass(rect, view, false);
+  const auto view = object_orbit::ViewMatrix({ globe.right, globe.up, globe.front });
+  comp::DrawFrameCompass(rect, view.data(), false);
   if (data.boundary_status != 0) {
     CanvasText(rect, "Boundary refused: " + data.boundary_message);
   }
