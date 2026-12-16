@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797440875907,
+  "lastUpdate": 1797440879017,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e94f682836edda782e084c8fb392a98336eeedea",
-          "message": "Merge pull request #673 from LoveDaisy/goal/correctness-pool-determinization-semantic-audit\n\nCorrectness-pool determinization: semantic audit then per-class fix",
-          "timestamp": "2026-11-30T05:04:08+08:00",
-          "tree_id": "919246ba6d2ccbbda83b3ccfc09225d55a56b2fe",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e94f682836edda782e084c8fb392a98336eeedea"
-        },
-        "date": 1795987170200,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 97.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "3045e0903c9e417b0783698ebbee4cb8905e5bf5",
           "message": "Merge pull request #674 from LoveDaisy/goal/gui-spec\n\ndocs(gui): shared GUI controls design and bare-ImGui adoption spec",
           "timestamp": "2026-11-30T15:01:34+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "20dcbdef12b7ca3b3867af6d686cc3dc6afb7e4b",
+          "message": "Merge pull request #796 from LoveDaisy/goal/unify-lamp-orbit-and-compass-with-inspector\n\nUnify Lamp orbit and compass with Inspector",
+          "timestamp": "2026-12-17T01:04:20+08:00",
+          "tree_id": "e095261ff07250accb657596be2986a8c3d784ce",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/20dcbdef12b7ca3b3867af6d686cc3dc6afb7e4b"
+        },
+        "date": 1797440878380,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 82.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.7,
             "unit": "%"
           }
         ]
