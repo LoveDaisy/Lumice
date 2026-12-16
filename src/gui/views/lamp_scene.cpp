@@ -355,15 +355,53 @@ void Paint(const ls::Scene& scene, bool following) {
   const auto screen_handle = [&](ls::Vec2 p) {
     return ImVec2(rect.min.x + static_cast<float>(p.x), rect.min.y + static_cast<float>(p.y));
   };
+  // The presenter supplies a subpixel-flat boundary for extreme disks. Clip in
+  // double before any float conversion; ink and picking consume that same boundary.
+  const auto disk = [&](const ls::Handle& h, double outset, ImU32 color, bool filled, float thickness = 1) {
+    const auto viewport = Viewport();
+    if (!h.disk_clip) {
+      const auto center = screen_handle(h.screen);
+      const auto radius = static_cast<float>(h.radius + outset);
+      if (filled)
+        ink->AddCircleFilled(center, radius, color);
+      else
+        ink->AddCircle(center, radius, color, 0, thickness);
+      return;
+    }
+    const auto side = [&](ls::Vec2 p) { return h.disk_clip->Side(p) + outset; };
+    std::vector<ls::Vec2> polygon{
+      { 0, 0 }, { viewport.width, 0 }, { viewport.width, viewport.height }, { 0, viewport.height }
+    };
+    std::vector<ImVec2> clipped, crossings;
+    auto a = polygon.back();
+    double da = side(a);
+    for (auto b : polygon) {
+      const double db = side(b);
+      if ((da < 0) != (db < 0)) {
+        const double t = da / (da - db);
+        const auto p = screen_handle({ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t });
+        clipped.push_back(p);
+        crossings.push_back(p);
+      }
+      if (db >= 0)
+        clipped.push_back(screen_handle(b));
+      a = b;
+      da = db;
+    }
+    if (filled && clipped.size() >= 3)
+      ink->AddConvexPolyFilled(clipped.data(), static_cast<int>(clipped.size()), color);
+    else if (!filled && crossings.size() == 2)
+      ink->AddLine(crossings[0], crossings[1], color, thickness);
+  };
   for (const auto& h : handles) {
-    const auto p = screen_handle(h.screen), anchor = screen_handle(h.anchor);
     const bool lit = Highlight(h.object);
-    if (h.shaft || std::hypot(p.x - anchor.x, p.y - anchor.y) > 1)
-      ink->AddLine(anchor, p, Color(h.object, lit ? 1 : 0.6f), UiPx(lit ? 2 : 1));
-    const float radius = static_cast<float>(h.radius);
-    ink->AddCircleFilled(p, radius, Color(h.object, lit ? 1 : 0.8f));
+    // Disks have no leader; defer their potentially enormous center conversion.
+    if (h.shaft || std::hypot(h.screen.x - h.anchor.x, h.screen.y - h.anchor.y) > 1)
+      ink->AddLine(screen_handle(h.anchor), screen_handle(h.screen), Color(h.object, lit ? 1 : 0.6f),
+                   UiPx(lit ? 2 : 1));
+    disk(h, 0, Color(h.object, lit ? 1 : 0.8f), true);
     if (lit)
-      ink->AddCircle(p, radius + UiPx(4), Color(h.object, 0.7f), 0, UiPx(1.5f));
+      disk(h, UiPx(4), Color(h.object, 0.7f), false, UiPx(1.5f));
   }
   // The observer's schematic body always stays at the physical eye, including Top
   // where no height edit is observable and therefore no eye handle is admitted.
@@ -393,6 +431,8 @@ void Paint(const ls::Scene& scene, bool following) {
     }
   };
   for (const auto& h : handles) {
+    if (h.screen.x < 0 || h.screen.x > Viewport().width || h.screen.y < 0 || h.screen.y > Viewport().height)
+      continue;
     const char* name = h.object == ls::Object::kLampX      ? "X" :
                        h.object == ls::Object::kLampHeight ? "H" :
                                                              Name(h.object);

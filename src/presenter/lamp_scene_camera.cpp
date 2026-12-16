@@ -50,11 +50,17 @@ double CameraDistance(const Camera& c) {
 double Depth(const Camera& c, Vec3 p) {
   return CameraDistance(c) + Dot(p - c.target, CameraFrame(c).forward);
 }
-bool Visible(const Camera& c, Viewport v, Vec3 p) {
-  if (!Valid(c, v) || !Finite(p))
+bool Visible(const Camera& c, Viewport v, Vec3 p, double screen_radius) {
+  if (!Valid(c, v) || !Finite(p) || !std::isfinite(screen_radius) || screen_radius < 0)
     return false;
   const auto distances = ClipDistances(c, v, p);
-  return std::all_of(distances.begin(), distances.end(), [](double d) { return std::isfinite(d) && d >= 0; });
+  if (!std::all_of(distances.begin(), distances.end(), [](double d) { return std::isfinite(d); }) || distances[0] < 0 ||
+      distances[1] < 0)
+    return false;
+  if (screen_radius == 0)
+    return std::all_of(distances.begin() + 2, distances.end(), [](double d) { return d >= 0; });
+  const auto q = Project(c, v, p);
+  return std::hypot(q.x - std::clamp(q.x, 0.0, v.width), q.y - std::clamp(q.y, 0.0, v.height)) <= screen_radius;
 }
 double PixelsPerMeter(const Camera& c, Viewport v, Vec3 p) {
   if (!Valid(c, v))

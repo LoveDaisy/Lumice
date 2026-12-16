@@ -4,6 +4,11 @@
 #include "presenter/lamp_scene_camera.hpp"
 
 namespace lumice::lamp_scene {
+struct DiskClip {
+  Vec2 origin, normal;
+  double offset;
+  double Side(Vec2 p) const { return normal.x * (p.x - origin.x) + normal.y * (p.y - origin.y) + offset; }
+};
 struct Handle {
   Object object;
   Vec3 position;
@@ -12,6 +17,8 @@ struct Handle {
   Vec2 anchor;        // physical projection; a displaced affordance has a visible leader
   double radius = 0;  // admitted disk radius in pixels, shared by hit and ink
   bool shaft = false;
+  // Subpixel-flat extreme disk boundary, shared by bounded ink and picking.
+  std::optional<DiskClip> disk_clip;
 };
 std::vector<Handle> Handles(const Scene& scene, const Camera& camera, Viewport viewport, double ui_scale = 1,
                             Object excluded = Object::kNone);

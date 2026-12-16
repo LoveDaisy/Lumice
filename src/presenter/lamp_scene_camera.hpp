@@ -27,7 +27,9 @@ Frame CameraFrame(const Camera& camera);
 bool Valid(const Camera& camera, Viewport viewport);
 double CameraDistance(const Camera& camera);
 double Depth(const Camera& camera, Vec3 world);
-bool Visible(const Camera& camera, Viewport viewport, Vec3 world);
+// A screen disk may overlap the canvas even when its center is outside. Depth
+// clipping still applies to the center; radius zero retains point admission.
+bool Visible(const Camera& camera, Viewport viewport, Vec3 world, double screen_radius = 0);
 // Finite projection; callers admit points through Visible, strokes through clipping.
 Vec2 Project(const Camera& camera, Viewport viewport, Vec3 world);
 Vec2 ProjectTangent(const Camera& camera, Viewport viewport, Vec3 world, Vec3 tangent);

@@ -185,6 +185,81 @@ TEST(LampScene, PerspectiveClipsBeforeDivisionAndRejectsBehindCameraPickTargets)
   Drag drag;
   EXPECT_FALSE(drag.Begin(s, c, kViewport, Object::kLamp, { 400, 300 }));
 }
+TEST(LampScene, OffCanvasLampDisksRemainVisibleAndPickableUntilTheirAreaLeaves) {
+  Scene s;
+  s.lamp_radius = 3;
+  Camera c;
+  c.yaw = -90;
+  c.elevation = 0;
+  c.vertical_span = 60;
+  c.target = { 60.1, 0, 6 };
+  const auto projected = Pinhole(c, kViewport, Lamp(s));
+  EXPECT_NEAR(projected.x, -1, 1e-10);
+  EXPECT_NEAR(projected.y, 300, 1e-10);
+  EXPECT_FALSE(Visible(c, kViewport, Lamp(s)));
+  EXPECT_TRUE(Has(s, c, Object::kLamp));
+  EXPECT_FALSE(Has(s, c, Object::kLampX));
+  EXPECT_EQ(Pick(s, c, kViewport, { 5, 300 }), Object::kLamp);
+  Drag drag;
+  ASSERT_TRUE(drag.Begin(s, c, kViewport, Object::kLamp, { 5, 300 }));
+  EXPECT_NEAR(*drag.End({ 15, 300 }).lamp_x, 21, 1e-10);
+  for (auto mode : { View::kOblique, View::kSide, View::kTop }) {
+    c.view = mode;
+    // The same disk overlaps each edge and a corner, but not a disjoint corner.
+    for (Vec2 center : { Vec2{ -1, 300 }, { 801, 300 }, { 400, -1 }, { 400, 601 }, { -20, -20 }, { -25, -25 } }) {
+      c.target = { s.lamp_x + (400 - center.x) / 10, mode == View::kTop ? (center.y - 300) / 10 : 0,
+                   mode == View::kTop ? s.lamp_height : s.lamp_height + (center.y - 300) / 10 };
+      const Vec2 nearest{ std::clamp(center.x, 0.0, 800.0), std::clamp(center.y, 0.0, 600.0) };
+      const bool intersects = std::hypot(center.x - nearest.x, center.y - nearest.y) <= 30;
+      EXPECT_EQ(Has(s, c, Object::kLamp), intersects);
+      EXPECT_EQ(Pick(s, c, kViewport, nearest, 0), intersects ? Object::kLamp : Object::kNone);
+    }
+  }
+  c.view = View::kOblique;
+  const double distance = 30 / std::tan(std::acos(-1.0) / 12);
+  for (double depth_ratio : { -1.0, 0.00005, 10001.0 }) {
+    c.target = Lamp(s) + Vec3{ 0, distance * (1 - depth_ratio), 0 };
+    EXPECT_FALSE(Has(s, c, Object::kLamp));
+    EXPECT_EQ(Pick(s, c, kViewport, { 400, 300 }), Object::kNone);
+  }
+}
+TEST(LampScene, OffCanvasLargeDiskCapPreservesCoverageBeyondTheCanvasDiagonal) {
+  Scene s;
+  s.lamp_x = 300;
+  s.lamp_radius = 150;
+  Camera c;
+  c.yaw = -90;
+  c.elevation = 0;
+  c.vertical_span = 60;
+  c.target = { 460, 0, 6 };  // center (-1200,300), radius 1500px: right edge at x=300
+  const auto handles = Handles(s, c, kViewport);
+  const auto lamp =
+      std::find_if(handles.begin(), handles.end(), [](const auto& h) { return h.object == Object::kLamp; });
+  ASSERT_NE(lamp, handles.end());
+  EXPECT_NEAR(lamp->screen.x, -1200, 1e-10);
+  EXPECT_NEAR(lamp->radius, 1500, 1e-10);
+  EXPECT_EQ(Pick(handles, { 250, 300 }, 0), Object::kLamp);
+  EXPECT_EQ(Pick(handles, { 350, 300 }, 0), Object::kNone);
+  s.lamp_radius = 290;
+  const auto covering = Handles(s, c, kViewport);
+  ASSERT_FALSE(covering.empty());
+  EXPECT_NEAR(covering.front().radius, 2600, 1e-10);
+  for (Vec2 corner : { Vec2{ 0, 0 }, { 800, 0 }, { 800, 600 }, { 0, 600 } })
+    EXPECT_EQ(Pick(covering, corner, 0), Object::kLamp);
+
+  // Power-of-two inputs retain the physical boundary at the target-depth center
+  // even when an absolute projected center cannot retain pointer-sized offsets.
+  s.lamp_x = std::ldexp(1.0, 100);
+  s.lamp_radius = std::ldexp(1.0, 96);
+  c.view = View::kSide;
+  c.vertical_span = kViewport.height / std::ldexp(1.0, 100);
+  c.target = Lamp(s) + Vec3{ s.lamp_radius, 0, 0 };
+  const auto extreme = Handles(s, c, kViewport);
+  ASSERT_FALSE(extreme.empty());
+  ASSERT_TRUE(extreme.front().disk_clip);
+  EXPECT_EQ(Pick(extreme, { 200, 300 }, 0), Object::kLamp);
+  EXPECT_EQ(Pick(extreme, { 600, 300 }, 0), Object::kNone);
+}
 TEST(LampScene, CloseCameraLargeLampKeepsVisibleDiskAndGuiVerticesFinite) {
   Scene s;
   s.lamp_x = 1e38;

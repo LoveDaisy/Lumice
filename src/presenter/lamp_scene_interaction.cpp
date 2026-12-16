@@ -150,23 +150,37 @@ std::vector<Handle> Handles(const Scene& s, const Camera& c, Viewport v, double 
       out.push_back({ Object::kBeamWidth, WidthPoint(s, c, s.half_angle), "deg" });
     }
   }
+  const double lamp_radius = std::max(5 * ui_scale, s.lamp_radius * PixelsPerMeter(c, v, Lamp(s)));
   out.erase(std::remove_if(out.begin(), out.end(),
                            [&](const Handle& h) {
                              // Axis dots are schematic screen affordances attached to the physical
                              // lamp; never let an off-camera lamp leave a detached pick target.
                              const bool shaft = h.object == Object::kLampX || h.object == Object::kLampHeight;
-                             return h.object == excluded || !Visible(c, v, shaft ? Lamp(s) : h.position);
+                             return h.object == excluded || !Visible(c, v, shaft ? Lamp(s) : h.position,
+                                                                     h.object == Object::kLamp ? lamp_radius : 0);
                            }),
             out.end());
   const auto lamp = Project(c, v, Lamp(s));
   for (size_t i = 0; i < out.size(); ++i) {
     auto& h = out[i];
     h.screen = h.anchor = Project(c, v, h.position);
-    h.radius = h.object == Object::kLamp ? std::max(5 * ui_scale, s.lamp_radius * PixelsPerMeter(c, v, Lamp(s))) :
-                                           5 * ui_scale;
-    // The admitted center is inside the canvas. A disk larger than its diagonal
-    // covers exactly the same visible pixels, without overflowing GUI float vertices.
-    h.radius = std::min(h.radius, std::hypot(v.width, v.height));
+    h.radius = h.object == Object::kLamp ? lamp_radius : 5 * ui_scale;
+    // The center may be outside. By the triangle inequality this bound exceeds
+    // every center-to-canvas distance, retaining full coverage without huge radii.
+    const double center_distance = std::hypot(h.screen.x - v.width * 0.5, h.screen.y - v.height * 0.5);
+    const double covering_radius = center_distance + std::hypot(v.width, v.height);
+    // Do not round the safety margin away when the center is astronomically far.
+    if (covering_radius > center_distance)
+      h.radius = std::min(h.radius, covering_radius);
+    // Beyond this radius the visible arc departs from its tangent by <0.25px.
+    // Keep the bounded boundary shared by ink and picking, avoiding float overflow
+    // and subtraction of a pointer-sized offset from an astronomical radius.
+    const double diagonal = std::hypot(v.width, v.height);
+    if (h.radius > std::max(diagonal, diagonal * diagonal) && center_distance > 0)
+      h.disk_clip =
+          DiskClip{ { v.width * 0.5, v.height * 0.5 },
+                    { (h.screen.x - v.width * 0.5) / center_distance, (h.screen.y - v.height * 0.5) / center_distance },
+                    h.radius - center_distance };
     h.shaft = h.object == Object::kLampX || h.object == Object::kLampHeight;
     if (h.shaft) {
       h.anchor = lamp;
@@ -198,7 +212,8 @@ Object Pick(const std::vector<Handle>& handles, Vec2 pointer, double tolerance) 
   for (const auto& h : handles) {
     const auto delta = Sub(h.screen, pointer);
     const double d = std::hypot(delta.x, delta.y);
-    if (d <= std::max(tolerance, h.radius) && (best == Object::kNone || d < distance)) {
+    const bool inside = h.disk_clip ? h.disk_clip->Side(pointer) >= 0 : d <= std::max(tolerance, h.radius);
+    if (inside && (best == Object::kNone || d < distance)) {
       distance = d;
       best = h.object;
     }

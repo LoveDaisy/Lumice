@@ -395,6 +395,78 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
                       [](const auto& vertex) { return std::isfinite(vertex.pos.x) && std::isfinite(vertex.pos.y); }));
       IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical);
       IM_CHECK(CaptureLampFrame(ctx, "d3_camera_plane.png"));
+
+      const auto saved_lamp = gui::g_state.lamp;
+      gui::g_state.lamp.radius = 3;
+      gui::g_state.lamp.beam_enabled = false;
+      tool.grid = false;
+      tool.camera = ls::Camera{};
+      tool.camera.yaw = -90;
+      tool.camera.elevation = 0;
+      tool.camera.vertical_span = viewport().height / 10;
+      const auto edge_lamp = gui::g_state.lamp;
+      const auto edge_scene = gui::views::LampSceneSnapshot(edge_lamp);
+      tool.camera.target = ls::Lamp(edge_scene) + ls::Vec3{ (viewport().width / 2 + 1) / 10, 0, 0 };
+      ctx->Yield(2);
+      IM_CHECK(CaptureLampFrame(ctx, "d3_partial_lamp.png"));
+      const auto yellow_at = [&](ls::Vec2 local) {
+        const auto p = screen(local), origin = ImGui::GetMainViewport()->Pos;
+        const auto scale = ImGui::GetIO().DisplayFramebufferScale;
+        const int x = static_cast<int>((p.x - origin.x) * scale.x);
+        const int y = static_cast<int>((p.y - origin.y) * scale.y);
+        if (x < 0 || y < 0 || x >= g_fullframe_capture.width || y >= g_fullframe_capture.height)
+          return false;
+        const auto offset = (static_cast<size_t>(y) * g_fullframe_capture.width + x) * 4;
+        const auto* pixel = g_fullframe_capture.pixels.data() + offset;
+        // Opaque-interior lamp ink is yellow; background and neutral strokes are not.
+        return pixel[0] > pixel[2] + 50 && pixel[1] > pixel[2] + 30;
+      };
+      const ls::Vec2 edge_pick{ 5, viewport().height / 2 };
+      IM_CHECK(yellow_at(edge_pick));
+      IM_CHECK(!yellow_at({ 40, edge_pick.y }));
+      ctx->MouseMoveToPos(screen(edge_pick));
+      ctx->Yield(2);
+      IM_CHECK(tool.hover == ls::Object::kLamp);
+      ctx->MouseDown(ImGuiMouseButton_Left);
+      ctx->Yield(2);
+      IM_CHECK(tool.target == ls::Object::kLamp);
+      ctx->MouseMoveToPos(screen({ edge_pick.x + 10, edge_pick.y }));
+      ctx->Yield(2);
+      IM_CHECK(std::abs(gui::ReadLampGroundCoordinates(gui::g_state.lamp).distance - edge_scene.lamp_x - 1) < 1e-4);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->MouseUp(ImGuiMouseButton_Left);
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.lamp == edge_lamp);
+      IM_CHECK(gui::EditLampCoordinate(gui::g_state.lamp, gui::LampCoordinate::kGroundDistance, 300));
+      gui::g_state.lamp.radius = 150;
+      const auto large_scene = gui::views::LampSceneSnapshot(gui::g_state.lamp);
+      tool.camera.target = ls::Lamp(large_scene) + ls::Vec3{ (viewport().width / 2 + 1200) / 10, 0, 0 };
+      ctx->Yield(2);
+      IM_CHECK(CaptureLampFrame(ctx, "d3_partial_large_lamp.png"));
+      IM_CHECK(yellow_at({ 250, edge_pick.y }));
+      IM_CHECK(!yellow_at({ 350, edge_pick.y }));
+      IM_CHECK(ls::Pick(large_scene, tool.camera, viewport(), { 250, edge_pick.y }, 0) == ls::Object::kLamp);
+
+      // A radius and center beyond float range must be clipped before GUI conversion.
+      gui::g_state.lamp.distance = std::ldexp(1.0f, 100);
+      gui::g_state.lamp.altitude = 0;
+      gui::g_state.lamp.radius = std::ldexp(1.0f, 96);
+      tool.camera.view = ls::View::kSide;
+      tool.camera.vertical_span = viewport().height / std::ldexp(1.0, 100);
+      const auto enormous = gui::views::LampSceneSnapshot(gui::g_state.lamp);
+      tool.camera.target = ls::Lamp(enormous) + ls::Vec3{ enormous.lamp_radius, 0, 0 };
+      ctx->Yield(2);
+      IM_CHECK(CaptureLampFrame(ctx, "d3_partial_extreme_lamp.png"));
+      IM_CHECK(yellow_at({ viewport().width * 0.25, edge_pick.y }));
+      IM_CHECK(!yellow_at({ viewport().width * 0.75, edge_pick.y }));
+      const auto extreme_handles = ls::Handles(enormous, tool.camera, viewport());
+      IM_CHECK(ls::Pick(extreme_handles, { viewport().width * 0.25, edge_pick.y }, 0) == ls::Object::kLamp);
+      IM_CHECK(ls::Pick(extreme_handles, { viewport().width * 0.75, edge_pick.y }, 0) == ls::Object::kNone);
+      IM_CHECK(
+          std::all_of(window->DrawList->VtxBuffer.begin(), window->DrawList->VtxBuffer.end(),
+                      [](const auto& vertex) { return std::isfinite(vertex.pos.x) && std::isfinite(vertex.pos.y); }));
+      gui::g_state.lamp = saved_lamp;
+      IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical);
     };
   }
   {
