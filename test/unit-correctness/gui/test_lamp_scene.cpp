@@ -33,6 +33,189 @@ void ExpectVector(Vec3 actual, Vec3 expected) {
   EXPECT_NEAR(actual.y, expected.y, 1e-10);
   EXPECT_NEAR(actual.z, expected.z, 1e-10);
 }
+// Independent pinhole ruler: world z up, yaw/elevation in degrees. Deliberately
+// does not call CameraFrame, projection helpers or shared FOV constants.
+Vec2 Pinhole(const Camera& c, Viewport v, Vec3 p) {
+  const double rad = std::acos(-1.0) / 180, yaw = c.yaw * rad, elevation = c.elevation * rad;
+  const double dx = p.x - c.target.x, dy = p.y - c.target.y, dz = p.z - c.target.z;
+  const double x = -std::sin(yaw) * dx + std::cos(yaw) * dy;
+  const double y = -std::sin(elevation) * (std::cos(yaw) * dx + std::sin(yaw) * dy) + std::cos(elevation) * dz;
+  const double depth = c.vertical_span / (2 * std::tan(15 * rad)) -
+                       std::cos(elevation) * (std::cos(yaw) * dx + std::sin(yaw) * dy) - std::sin(elevation) * dz;
+  const double scale = v.height / (2 * std::tan(15 * rad) * depth);
+  return { v.width / 2 + x * scale, v.height / 2 - y * scale };
+}
+TEST(LampScene, PerspectiveDepthRatioAndOrthographicEqualScaleHaveIndependentRulers) {
+  Camera c;
+  c.target = {};
+  c.yaw = -90;
+  c.elevation = 0;
+  c.vertical_span = 60;
+  const double distance = 30 / std::tan(std::acos(-1.0) / 12);
+  for (double depth : { -10.0, 0.0, 10.0 }) {
+    const auto a = Project(c, kViewport, { 0, depth, 0 }), b = Project(c, kViewport, { 1, depth, 1 });
+    EXPECT_NEAR(b.x - a.x, 10 * distance / (distance + depth), 1e-10);
+    EXPECT_NEAR(a.y - b.y, b.x - a.x, 1e-10);
+  }
+  for (auto mode : { View::kSide, View::kTop }) {
+    SetView(c, mode);
+    for (double depth : { -100.0, 0.0, 100.0 }) {
+      const auto a = Project(c, kViewport, { 0, depth, depth });
+      const auto b = Project(c, kViewport, { 1, depth + 1, depth + 1 });
+      EXPECT_NEAR(b.x - a.x, 10, 1e-10);
+      EXPECT_NEAR(a.y - b.y, 10, 1e-10);
+    }
+  }
+}
+TEST(LampScene, PerspectiveOffsetAndAxisDragsInvertAtTheCapturedPhysicalDepth) {
+  for (double span : { 60.0, 600000.0 }) {
+    Scene s;
+    const double scale = span / 60;
+    s.lamp_x = 20 * scale;
+    s.lamp_height = 6 * scale;
+    Camera c;
+    c.vertical_span = span;
+    for (auto id : { Object::kLamp, Object::kLampX, Object::kLampHeight }) {
+      const auto anchor = Pinhole(c, kViewport, Lamp(s));
+      const Vec3 desired{ (id == Object::kLampHeight ? 20.0 : 14.0) * scale, 0,
+                          (id == Object::kLampX ? 6.0 : 11.0) * scale };
+      const auto q = Pinhole(c, kViewport, desired);
+      // Press at a displaced affordance plus an off-center 4/-3 px grab.
+      const auto dot = Position(s, c, id);
+      const Vec2 start{ dot.x + 4, dot.y - 3 };
+      Drag drag;
+      if (!drag.Begin(s, c, kViewport, id, start)) {
+        ADD_FAILURE() << "Missing perspective drag " << static_cast<int>(id);
+        continue;
+      }
+      const auto e = drag.Move({ start.x + q.x - anchor.x, start.y + q.y - anchor.y });
+      EXPECT_EQ(e.lamp_x.has_value(), id != Object::kLampHeight);
+      EXPECT_EQ(e.lamp_height.has_value(), id != Object::kLampX);
+      if (e.lamp_x)
+        EXPECT_NEAR(*e.lamp_x, desired.x, scale * 1e-9);
+      if (e.lamp_height)
+        EXPECT_NEAR(*e.lamp_height, desired.z, scale * 1e-9);
+      const auto restore = drag.Cancel();
+      if (restore.lamp_x)
+        EXPECT_DOUBLE_EQ(*restore.lamp_x, s.lamp_x);
+      if (restore.lamp_height)
+        EXPECT_DOUBLE_EQ(*restore.lamp_height, s.lamp_height);
+    }
+  }
+}
+TEST(LampScene, PerspectiveEyeLayerAndRangeDragsUseDifferentAnchorDepths) {
+  Scene s;
+  s.range = 12;
+  Camera c;
+  c.vertical_span = 90;
+  for (auto id : { Object::kEye, Object::kLayerLower, Object::kLayerUpper, Object::kRange }) {
+    const auto handles = Handles(s, c, kViewport);
+    const auto found = std::find_if(handles.begin(), handles.end(), [&](const Handle& h) { return h.object == id; });
+    if (found == handles.end()) {
+      ADD_FAILURE() << "Missing depth handle " << static_cast<int>(id);
+      continue;
+    }
+    const auto a = Pinhole(c, kViewport, found->position);
+    const auto b = Pinhole(c, kViewport, found->position + (id == Object::kRange ? Vec3{ 3, 0, 0 } : Vec3{ 0, 0, 3 }));
+    Drag drag;
+    if (!drag.Begin(s, c, kViewport, id, { found->screen.x + 3, found->screen.y - 2 })) {
+      ADD_FAILURE() << "Missing depth drag " << static_cast<int>(id);
+      continue;
+    }
+    const auto e = drag.End({ found->screen.x + 3 + b.x - a.x, found->screen.y - 2 + b.y - a.y });
+    EXPECT_EQ(e.eye_height.has_value(), id == Object::kEye);
+    EXPECT_EQ(e.layer_lower.has_value(), id == Object::kLayerLower);
+    EXPECT_EQ(e.layer_upper.has_value(), id == Object::kLayerUpper);
+    EXPECT_EQ(e.range.has_value(), id == Object::kRange);
+    if (e.eye_height)
+      EXPECT_NEAR(*e.eye_height, s.eye_height + 3, 1e-10);
+    if (e.layer_lower)
+      EXPECT_NEAR(*e.layer_lower, *s.layer_lower + 3, 1e-10);
+    if (e.layer_upper)
+      EXPECT_NEAR(*e.layer_upper, *s.layer_upper + 3, 1e-10);
+    if (e.range)
+      EXPECT_NEAR(*e.range, s.range + 3, 1e-10);
+  }
+}
+TEST(LampScene, PerspectiveClipsBeforeDivisionAndRejectsBehindCameraPickTargets) {
+  Camera c;
+  c.target = {};
+  c.yaw = -90;
+  c.elevation = 0;
+  const double distance = 25 / std::tan(std::acos(-1.0) / 12);
+  Vec2 a, b;
+  EXPECT_FALSE(Visible(c, kViewport, { 0, -distance, 0 }));
+  EXPECT_FALSE(Visible(c, kViewport, { 0, -distance * 2, 0 }));
+  EXPECT_FALSE(ProjectSegment(c, kViewport, { 0, -distance * 2, 0 }, { 1, -distance * 3, 0 }, a, b));
+  ASSERT_TRUE(ProjectSegment(c, kViewport, { 0, -distance * 2, 0 }, { 0, 0, 0 }, a, b));
+  EXPECT_NEAR(a.x, 400, 1e-7);
+  EXPECT_NEAR(b.y, 300, 1e-7);
+  const auto polygon = ProjectPolygon(c, kViewport, { { 0, -distance * 2, 1 }, { -1, 0, 0 }, { 1, 0, 0 } });
+  EXPECT_GE(polygon.size(), 3u);
+  for (auto p : polygon) {
+    EXPECT_TRUE(std::isfinite(p.x + p.y));
+    EXPECT_GE(p.x, -1e-6);
+    EXPECT_LE(p.x, 800 + 1e-6);
+    EXPECT_GE(p.y, -1e-6);
+    EXPECT_LE(p.y, 600 + 1e-6);
+  }
+  Scene s;
+  c.target.y = distance * 2;
+  EXPECT_TRUE(Handles(s, c, kViewport).empty());
+  EXPECT_EQ(Pick(s, c, kViewport, { 400, 300 }), Object::kNone);
+  Drag drag;
+  EXPECT_FALSE(drag.Begin(s, c, kViewport, Object::kLamp, { 400, 300 }));
+}
+TEST(LampScene, PerspectiveFitSwitchAndCursorZoomCoverMetreScalesAndCompactAspect) {
+  for (double scale : { 1e-3, 1.0, 1e7 }) {
+    Scene s;
+    s.lamp_x *= scale;
+    s.lamp_height *= scale;
+    s.lamp_radius = 0;
+    s.range = 0;
+    s.layer_lower.reset();
+    s.layer_upper.reset();
+    const auto geometry = BuildGeometry(s);
+    for (auto mode : { View::kOblique, View::kSide, View::kTop }) {
+      Camera c;
+      SetView(c, mode);
+      const Viewport viewport{ 300, 540 };
+      Fit(c, viewport, geometry);
+      for (const auto& stroke : geometry.strokes)
+        for (auto p : stroke.points) {
+          EXPECT_TRUE(Visible(c, viewport, p));
+          const auto q = mode == View::kOblique ? Pinhole(c, viewport, p) : Project(c, viewport, p);
+          EXPECT_GE(q.x, 0);
+          EXPECT_LE(q.x, viewport.width);
+          EXPECT_GE(q.y, 0);
+          EXPECT_LE(q.y, viewport.height);
+        }
+      const Vec2 cursor{ 57, 311 };
+      const auto anchor = Unproject(c, viewport, cursor);
+      const auto ray = ScreenRay(c, viewport, cursor);
+      const auto foreground = ray.origin + (anchor - ray.origin) * 0.7;
+      const auto background = ray.origin + (anchor - ray.origin) * 1.3;
+      Zoom(c, viewport, cursor, 1.8);
+      if (mode == View::kOblique) {
+        for (auto point : { foreground, background }) {
+          const auto q = Pinhole(c, viewport, point);
+          EXPECT_NEAR(q.x, cursor.x, 1e-6);
+          EXPECT_NEAR(q.y, cursor.y, 1e-6);
+        }
+      }
+      const auto projected = mode == View::kOblique ? Pinhole(c, viewport, anchor) : Project(c, viewport, anchor);
+      EXPECT_NEAR(projected.x, cursor.x, 1e-6);
+      EXPECT_NEAR(projected.y, cursor.y, 1e-6);
+      const auto target = c.target;
+      const double span = c.vertical_span;
+      SetView(c, View::kSide);
+      SetView(c, View::kTop);
+      SetView(c, View::kOblique);
+      ExpectVector(c.target, target);
+      EXPECT_DOUBLE_EQ(c.vertical_span, span);
+    }
+  }
+}
 TEST(LampScene, VisibleShaftsAndCoincidentEyeLayerDotsHaveDistinctHits) {
   Scene s;
   s.layer_lower = s.layer_upper = s.eye_height;
@@ -174,7 +357,8 @@ TEST(LampScene, TopAndNearDegenerateViewsDoNotInventHeight) {
   ASSERT_TRUE(drag.Begin(s, c, kViewport, Object::kLamp, p));
   const auto z = drag.End({ p.x + 100, p.y - 10 });
   EXPECT_FALSE(z.lamp_x);
-  EXPECT_DOUBLE_EQ(*z.lamp_height, 7);
+  const double distance = 30 / std::tan(std::acos(-1.0) / 12);
+  EXPECT_NEAR(*z.lamp_height, 7 - 10 / distance, 1e-10);
 }
 TEST(LampScene, EyeLayersAndRangeUseMetresAndReturnOnlyTheirSemanticField) {
   Scene s;
@@ -399,9 +583,10 @@ TEST(LampScene, UnlimitedFitAndCameraOperationsNeverProducePhysicalEdits) {
   const auto anchor = Unproject(c, kViewport, cursor);
   Zoom(c, kViewport, cursor, 2);
   ExpectVector(Unproject(c, kViewport, cursor), anchor);
-  const auto before = Project(c, kViewport, Lamp(s));
+  // Pan is an exact translation at target depth, not at every perspective depth.
+  const auto before = Project(c, kViewport, anchor);
   Pan(c, kViewport, { 20, -30 });
-  const auto after = Project(c, kViewport, Lamp(s));
+  const auto after = Project(c, kViewport, anchor);
   EXPECT_NEAR(after.x - before.x, 20, 1e-10);
   EXPECT_NEAR(after.y - before.y, -30, 1e-10);
   SetView(c, View::kTop);

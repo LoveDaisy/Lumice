@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "presenter/preview_style.hpp"
+#include "util/perspective.hpp"
 
 namespace lumice::gui {
 
@@ -25,7 +26,7 @@ class CrystalRenderer {
   // Shared camera constants: ComputeMvp and Render must agree on FOV / near-
   // far distances so the face-number overlay aligns pixel-for-pixel with the
   // GL-rendered crystal.
-  static constexpr float kFovDeg = 30.0f;
+  static constexpr float kFovDeg = static_cast<float>(perspective::kFovDeg);
   static constexpr float kDeg2Rad = 3.14159265358979323846f / 180.0f;
 
   // Camera-to-origin distance used by both the MVP and the eye-space edge

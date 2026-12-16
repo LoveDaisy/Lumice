@@ -35,7 +35,7 @@ enum class DragConstraint { kFree, kDominant };
 // Lamp motion solves the y=0 half-plane, X>=0. Near edge-on views keep only
 // the best-observed axis; Top never returns height edits. Dominant locking has
 // a four-pixel dead zone and latches once for the whole gesture. Beam direction
-// uses a normalized frozen-depth trackball; Top preserves tilt and solves azimuth
+// uses a normalized captured-depth ray-plane trackball; Top preserves tilt and solves azimuth
 // only. Beam width follows its projected circular arc, not a pixel/degree ratio.
 class Drag {
  public:
@@ -52,6 +52,7 @@ class Drag {
   Viewport viewport_;
   Object object_ = Object::kNone;
   Vec2 start_;
+  Vec3 anchor_;
   bool active_ = false;
   bool x_enabled_ = false, z_enabled_ = false;
   DragConstraint constraint_ = DragConstraint::kFree;

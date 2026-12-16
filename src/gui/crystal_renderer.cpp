@@ -351,8 +351,7 @@ void CrystalRenderer::ComputeEyeRotation(const float model_rotation[16], float o
 }
 
 float CrystalRenderer::ComputeDist(float zoom) {
-  float half_tan = std::tan(kFovDeg * kDeg2Rad * 0.5f);
-  return zoom / half_tan;
+  return perspective::Distance(zoom);
 }
 
 float CrystalRenderer::ComputeNearPlane(float zoom) {
@@ -400,20 +399,11 @@ void CrystalRenderer::ComputeMvp(const float model_rotation[16], float zoom, int
                                  const float* view_rotation) {
   // Build perspective projection
   float aspect = static_cast<float>(width) / static_cast<float>(height);
-  float fov_rad = kFovDeg * kDeg2Rad;
-  float half_tan = std::tan(fov_rad * 0.5f);
   float dist = ComputeDist(zoom);
   float near_plane = ComputeNearPlane(zoom);
   float far_plane = dist + 10.0f;
-  float f = 1.0f / half_tan;
-
-  // Perspective matrix (column-major)
-  float proj[16] = {};
-  proj[0] = f / aspect;
-  proj[5] = f;
-  proj[10] = -(far_plane + near_plane) / (far_plane - near_plane);
-  proj[11] = -1.0f;
-  proj[14] = -2.0f * far_plane * near_plane / (far_plane - near_plane);
+  float proj[16];
+  perspective::Matrix(aspect, near_plane, far_plane, proj);
 
   // View = T(0, 0, -dist) · V_rot · model_rotation. V_rot is the fixed camera
   // pitch (Rx(+kCameraTiltDeg)); the additional -90° world→OpenGL eye-space

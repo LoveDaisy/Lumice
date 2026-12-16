@@ -178,6 +178,218 @@ bool CaptureLampFrame(ImGuiTestContext* ctx, const char* filename, bool keep_hov
 
 void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
   {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "perspective_depth_drag_zoom_and_projection_help");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      namespace ls = lumice::lamp_scene;
+      const auto dir = lumice::test_user_defaults::FreshOverlayDir("lamp_perspective");
+      lumice::test_user_defaults::ScopedUserConfigSource source(gui::UserConfigSource::kExplicitDir, dir);
+      ResetTestState();
+      gui::g_state.use_lamp = true;
+      gui::g_state.lamp.beam_enabled = true;
+      gui::g_state.lamp.beam_tilt = 0;
+      gui::g_state.lamp.beam_half_angle = 20;
+      gui::g_state.lamp.range = 25;
+      gui::g_state.lamp.has_z_max = true;
+      gui::g_state.lamp.z_max = 30;
+      ctx->Yield(2);
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->Yield(3);
+      auto& tool = gui::views::LampSceneSession();
+      const auto viewport = [&] {
+        return ls::Viewport{ tool.canvas.max.x - tool.canvas.min.x, tool.canvas.max.y - tool.canvas.min.y };
+      };
+      const auto screen = [&](ls::Vec2 p) {
+        return ImVec2{ tool.canvas.min.x + static_cast<float>(p.x), tool.canvas.min.y + static_cast<float>(p.y) };
+      };
+      // Independent world-to-pinhole ruler, not production projection/basis.
+      const auto pinhole = [&](ls::Vec3 p) {
+        const auto& c = tool.camera;
+        const double rad = std::acos(-1.0) / 180, yaw = c.yaw * rad, elevation = c.elevation * rad;
+        const double dx = p.x - c.target.x, dy = p.y - c.target.y, dz = p.z - c.target.z;
+        const double x = -std::sin(yaw) * dx + std::cos(yaw) * dy;
+        const double y = -std::sin(elevation) * (std::cos(yaw) * dx + std::sin(yaw) * dy) + std::cos(elevation) * dz;
+        const double depth = c.vertical_span / (2 * std::tan(15 * rad)) -
+                             std::cos(elevation) * (std::cos(yaw) * dx + std::sin(yaw) * dy) - std::sin(elevation) * dz;
+        const double scale = viewport().height / (2 * std::tan(15 * rad) * depth);
+        return ls::Vec2{ viewport().width / 2 + x * scale, viewport().height / 2 - y * scale };
+      };
+      const auto physical = gui::SerializeGuiStateJson(gui::g_state);
+      const auto modes = [&] {
+        for (const auto* key : { "3d", "side", "top", "3d" }) {
+          const std::string path = std::string("**/scene_view/") + key + "/###command";
+          ctx->ItemClick(path.c_str());
+          ctx->MouseMoveToPos({ -100, -100 });
+          ctx->Yield(2);
+          for (const auto* window : ImGui::GetCurrentContext()->Windows)
+            if (window->Active && !window->Hidden && (window->Flags & ImGuiWindowFlags_Tooltip))
+              return false;
+          ctx->MouseMove(path.c_str());
+          ctx->Yield(3);
+          int tips = 0;
+          const bool perspective = std::string(key) == "3d";
+          for (const auto* window : ImGui::GetCurrentContext()->Windows) {
+            if (!window->Active || window->Hidden || !(window->Flags & ImGuiWindowFlags_Tooltip))
+              continue;
+            ++tips;
+            const auto text = lumice::test::DrawnAscii(*window->DrawList, window->InnerRect);
+            if (text.find(perspective ? "30-degreeperspective" : "orthographic") == std::string::npos)
+              return false;
+          }
+          const auto name = std::string("d3_") + key + "_hover.png";
+          if (tips != 1 || !CaptureLampFrame(ctx, name.c_str(), true) ||
+              gui::SerializeGuiStateJson(gui::g_state) != physical)
+            return false;
+          const auto idle = std::string("d3_") + key + "_scene.png";
+          if (!CaptureLampFrame(ctx, idle.c_str()))
+            return false;
+        }
+        return true;
+      };
+      IM_CHECK(modes());
+      const auto drag_matrix = [&] {
+        for (auto id : { ls::Object::kLamp, ls::Object::kLampX, ls::Object::kLampHeight, ls::Object::kEye,
+                         ls::Object::kLayerLower, ls::Object::kLayerUpper, ls::Object::kRange, ls::Object::kBeamAxis,
+                         ls::Object::kBeamWidth }) {
+          const auto saved = gui::g_state.lamp;
+          const auto scene = gui::views::LampSceneSnapshot(saved);
+          const auto handles = ls::Handles(scene, tool.camera, viewport());
+          const auto found =
+              std::find_if(handles.begin(), handles.end(), [&](const auto& h) { return h.object == id; });
+          if (found == handles.end()) {
+            ctx->LogInfo("Missing perspective handle %d", static_cast<int>(id));
+            return false;
+          }
+          ls::Vec3 anchor =
+              id == ls::Object::kLampX || id == ls::Object::kLampHeight ? ls::Lamp(scene) : found->position;
+          const double rad = std::acos(-1.0) / 180, yaw = tool.camera.yaw * rad;
+          const ls::Vec3 right{ -std::sin(yaw), std::cos(yaw), 0 };
+          ls::Vec3 desired = anchor + (id == ls::Object::kLampX || id == ls::Object::kRange ? ls::Vec3{ 1.5, 0, 0 } :
+                                       id == ls::Object::kLamp                              ? ls::Vec3{ 1.5, 0, 0.8 } :
+                                                                                              ls::Vec3{ 0, 0, 0.8 });
+          if (id == ls::Object::kBeamAxis)
+            desired = anchor + right * (ls::BeamDisplayLength(scene) * 0.1);
+          if (id == ls::Object::kBeamWidth) {
+            const ls::Vec3 transverse{ -std::cos(yaw), -std::sin(yaw), 0 };
+            desired = ls::Lamp(scene) + (transverse * std::sin(25 * rad) + ls::Vec3{ 0, 0, -std::cos(25 * rad) }) *
+                                            ls::BeamDisplayLength(scene);
+          }
+          const auto a = pinhole(anchor), b = pinhole(desired);
+          const ls::Vec2 grab{ found->screen.x + 2, found->screen.y - 1 };
+          ctx->MouseMoveToPos(screen(grab));
+          ctx->Yield(2);
+          if (tool.hover != id)
+            return false;
+          ctx->MouseDown(ImGuiMouseButton_Left);
+          ctx->Yield(2);
+          if (tool.target != id || !(gui::g_state.lamp == saved))
+            return false;
+          const auto press = ImGui::GetIO().MousePos;
+          ctx->MouseMoveToPos(screen({ grab.x + b.x - a.x, grab.y + b.y - a.y }));
+          ctx->Yield(2);
+          const auto pointer = ImGui::GetIO().MousePos;
+          const ls::Vec2 pixels{ pointer.x - press.x, pointer.y - press.y };
+          const auto g = gui::ReadLampGroundCoordinates(gui::g_state.lamp);
+          const double actual = id == ls::Object::kLamp || id == ls::Object::kLampX ? g.distance :
+                                id == ls::Object::kLampHeight                       ? g.height :
+                                id == ls::Object::kEye                              ? g.eye_height :
+                                id == ls::Object::kLayerLower                       ? g.lower_height :
+                                id == ls::Object::kLayerUpper                       ? g.upper_height :
+                                id == ls::Object::kRange                            ? gui::g_state.lamp.range :
+                                id == ls::Object::kBeamWidth ? gui::g_state.lamp.beam_half_angle :
+                                                               gui::g_state.lamp.beam_tilt;
+          const double expected = id == ls::Object::kLamp || id == ls::Object::kLampX || id == ls::Object::kRange ?
+                                      anchor.x + 1.5 :
+                                  id == ls::Object::kBeamWidth ? 25 :
+                                  id == ls::Object::kBeamAxis  ? std::atan(0.1) / rad :
+                                                                 anchor.z + 0.8;
+          ctx->LogInfo("perspective screen drag object=%d actual=%g requested_before_pixel_rounding=%g",
+                       static_cast<int>(id), actual, expected);
+          // ImGui truncates real pointer coordinates to pixels. Judge against the
+          // captured event, not the fractional position requested by the test.
+          if (id == ls::Object::kBeamAxis) {
+            const double elevation = tool.camera.elevation * rad;
+            const ls::Vec3 up{ -std::sin(elevation) * std::cos(yaw), -std::sin(elevation) * std::sin(yaw),
+                               std::cos(elevation) };
+            const double pixel_scale = pinhole(anchor + right).x - a.x;
+            const auto direction = ls::Vec3{ 0, 0, -1 } + (right * pixels.x - up * pixels.y) *
+                                                              (1 / (pixel_scale * ls::BeamDisplayLength(scene)));
+            const double tilt = std::atan2(std::hypot(direction.x, direction.y), -direction.z) / rad;
+            if (std::abs(actual - tilt) > 1e-4)
+              return false;
+          } else if (id == ls::Object::kBeamWidth) {
+            const auto edge = [&](double angle) {
+              return pinhole(ls::Lamp(scene) + (ls::Vec3{ -std::cos(yaw), -std::sin(yaw), 0 } * std::sin(angle * rad) +
+                                                ls::Vec3{ 0, 0, -std::cos(angle * rad) }) *
+                                                   ls::BeamDisplayLength(scene));
+            };
+            const auto q = edge(actual), next = edge(actual + 0.001);
+            const double gx = next.x - q.x, gy = next.y - q.y;
+            const double residual = ((a.x + pixels.x - q.x) * gx + (a.y + pixels.y - q.y) * gy) / std::hypot(gx, gy);
+            if (std::abs(residual) > 0.002 || actual < 20 || actual > 30)
+              return false;
+          } else {
+            const auto point =
+                id == ls::Object::kLamp ?
+                    ls::Vec3{ g.distance, 0, g.height } :
+                id == ls::Object::kLampX || id == ls::Object::kRange ?
+                    anchor + ls::Vec3{ actual - (id == ls::Object::kRange ? scene.range : scene.lamp_x), 0, 0 } :
+                    ls::Vec3{ anchor.x, anchor.y, actual };
+            const auto q = pinhole(point);
+            double dx = pixels.x, dy = pixels.y;
+            if (id != ls::Object::kLamp) {
+              const double gx = b.x - a.x, gy = b.y - a.y;
+              const double t = (dx * gx + dy * gy) / (gx * gx + gy * gy);
+              dx = gx * t;
+              dy = gy * t;
+            }
+            if (std::hypot(q.x - a.x - dx, q.y - a.y - dy) > 0.002)
+              return false;
+          }
+          const auto capture = "d3_drag_" + std::to_string(static_cast<int>(id)) + ".png";
+          if (!CaptureLampFrame(ctx, capture.c_str(), true))
+            return false;
+          ctx->KeyPress(ImGuiKey_Escape);
+          ctx->MouseUp(ImGuiMouseButton_Left);
+          ctx->Yield(2);
+          if (!(gui::g_state.lamp == saved))
+            return false;
+        }
+        return true;
+      };
+      IM_CHECK(drag_matrix());
+      const ls::Vec2 cursor{ viewport().width * 0.32, viewport().height * 0.45 };
+      ctx->MouseMoveToPos(screen(cursor));
+      const auto pointer = ImGui::GetIO().MousePos;
+      const ls::Vec2 actual_cursor{ pointer.x - tool.canvas.min.x, pointer.y - tool.canvas.min.y };
+      const auto anchor = ls::Unproject(tool.camera, viewport(), actual_cursor);
+      ctx->MouseWheelY(2);
+      ctx->Yield(3);
+      const auto zoomed = pinhole(anchor);
+      IM_CHECK(std::abs(zoomed.x - actual_cursor.x) < 0.02 && std::abs(zoomed.y - actual_cursor.y) < 0.02);
+      IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical);
+      IM_CHECK(CaptureLampFrame(ctx, "d3_zoom.png"));
+      ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 720, 440 });
+      ctx->Yield(3);
+      ctx->ItemClick("**/scene_view/fit/###command");
+      ctx->Yield(2);
+      IM_CHECK(CaptureLampFrame(ctx, "d3_compact.png"));
+      tool.camera.vertical_span = 5;
+      const auto scene = gui::views::LampSceneSnapshot(gui::g_state.lamp);
+      tool.camera.target =
+          ls::Lamp(scene) + ls::CameraFrame(tool.camera).forward * (ls::CameraDistance(tool.camera) * 1.2);
+      ctx->Yield(3);
+      const auto handles = ls::Handles(scene, tool.camera, viewport());
+      IM_CHECK(
+          std::none_of(handles.begin(), handles.end(), [](const auto& h) { return h.object == ls::Object::kLamp; }));
+      const auto* window = ImGui::FindWindowByName("Lamp Scene (3D)###lamp_scene");
+      IM_CHECK(
+          std::all_of(window->DrawList->VtxBuffer.begin(), window->DrawList->VtxBuffer.end(),
+                      [](const auto& vertex) { return std::isfinite(vertex.pos.x) && std::isfinite(vertex.pos.y); }));
+      IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical);
+      IM_CHECK(CaptureLampFrame(ctx, "d3_camera_plane.png"));
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "orbit_near_surface_and_visible_handle_identity");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       namespace ls = lumice::lamp_scene;
@@ -239,8 +451,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
                 const auto after = project(point);
                 const double movement = horizontal ? after.x - before.x : after.y - before.y;
                 // 10m near-point, 600px/50m, 30 physical pixels at each scale.
-                const double expected = viewport().height / 50 * 10 * std::sin(30.0 / (180 * scale)) *
-                                        (horizontal && view == ls::View::kOblique ? std::cos(25 * deg) : 1);
+                const double angle = 30.0 / (180 * scale), distance = 25 / std::tan(15 * deg);
+                const double alignment = horizontal && view == ls::View::kOblique ?
+                                             std::cos(25 * deg) * std::cos(25 * deg) * std::cos(angle) +
+                                                 std::sin(25 * deg) * std::sin(25 * deg) :
+                                             std::cos(angle);
+                const double expected = viewport().height / 50 * 10 * std::sin(angle) *
+                                        (horizontal && view == ls::View::kOblique ? std::cos(25 * deg) : 1) * distance /
+                                        (distance - 10 * alignment);
                 ctx->LogInfo("30px scale=%g view=%d button=%d axis=%s: dx=%g dy=%g expected=%g", scale,
                              static_cast<int>(view), button, horizontal ? "right" : "down", after.x - before.x,
                              after.y - before.y, expected);

@@ -106,6 +106,7 @@ set(LUMICE_LAYER_foundation_FILES
   util/lens_fov_default.hpp
   util/logger.hpp
   util/path_utils.hpp
+  util/perspective.hpp
   util/queue.hpp
   util/sky_direction.hpp
   util/spdlog_levels.hpp
