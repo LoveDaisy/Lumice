@@ -1359,6 +1359,13 @@ endif()
 
 
 # ==================================================================================================
+# Framework-independent Lamp Scene capability, also usable with BUILD_GUI=OFF.
+add_library(lumice_lamp_scene STATIC
+  src/presenter/lamp_scene_geometry.cpp
+  src/presenter/lamp_scene_camera.cpp
+  src/presenter/lamp_scene_interaction.cpp)
+target_include_directories(lumice_lamp_scene PUBLIC "${PROJ_SRC_DIR}")
+
 # Add subdirectory
 add_subdirectory(src)
 
