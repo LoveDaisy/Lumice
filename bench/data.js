@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797434544251,
+  "lastUpdate": 1797434546639,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d2375a3b3d8602ef36671b2f896f9d7b22aa0be9",
-          "message": "Merge pull request #672 from LoveDaisy/goal/load-aware-quick-gate-with-mechanical-inconclusi\n\nLoad-aware quick gate with mechanical inconclusive rule",
-          "timestamp": "2026-11-29T22:52:41+08:00",
-          "tree_id": "58d38b2561d2f642ce34022165be61545e6e78f7",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d2375a3b3d8602ef36671b2f896f9d7b22aa0be9"
-        },
-        "date": 1795964377334,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 85.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "e94f682836edda782e084c8fb392a98336eeedea",
           "message": "Merge pull request #673 from LoveDaisy/goal/correctness-pool-determinization-semantic-audit\n\nCorrectness-pool determinization: semantic audit then per-class fix",
           "timestamp": "2026-11-30T05:04:08+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bea8c88927a869fa9a6e0b1248f2d0a3da581fd7",
+          "message": "Merge pull request #795 from LoveDaisy/goal/align-lamp-controls-and-beam-editing-with-render\n\nAlign Lamp controls and beam editing with Render",
+          "timestamp": "2026-12-16T23:19:03+08:00",
+          "tree_id": "a100c53ba0d0084b88445aac8627eb3095709bd7",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/bea8c88927a869fa9a6e0b1248f2d0a3da581fd7"
+        },
+        "date": 1797434546229,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 99.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.5,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.3,
             "unit": "%"
           }
         ]
