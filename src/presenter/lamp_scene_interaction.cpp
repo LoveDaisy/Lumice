@@ -261,7 +261,9 @@ Edit Drag::Move(Vec2 p) {
         break;
       }
       const double step = std::clamp(Dot2(Sub(desired, position), gradient) / norm, -15.0, 15.0);
-      angle = std::clamp(angle + step, 0.001, 179.999);
+      // Stay in the float-backed physical open interval, without a UI angle floor.
+      angle = std::clamp(angle + step, static_cast<double>(std::nextafter(0.0f, 180.0f)),
+                         static_cast<double>(std::nextafter(180.0f, 0.0f)));
       if (std::abs(step) < 1e-9) {
         break;
       }

@@ -221,11 +221,29 @@ TEST(LampScene, BeamWidthPickSolveAndCancelAreAngularNotLinear) {
   EXPECT_NEAR(*drag.Move({ q.x + 4, q.y + 3 }).half_angle, 60, 1e-8);
   EXPECT_DOUBLE_EQ(*drag.Cancel().half_angle, 20);
 }
+TEST(LampScene, BeamWidthPreservesLegalAnglesBeyondMillidegreeDisplayResolution) {
+  auto solve = [](double initial, double requested) {
+    Scene s;
+    s.beam_enabled = true;
+    s.half_angle = initial;
+    Camera c = Side();
+    const auto p = Position(s, c, Object::kBeamWidth);
+    const double a = requested * std::acos(-1.0) / 180;
+    const auto q = Project(c, kViewport, Lamp(s) + Vec3{ std::sin(a), 0, -std::cos(a) } * (DisplayExtent(s) * 0.65));
+    Drag drag;
+    ASSERT_TRUE(drag.Begin(s, c, kViewport, Object::kBeamWidth, p));
+    const auto e = drag.End(q);
+    ASSERT_TRUE(e.half_angle);
+    EXPECT_NEAR(*e.half_angle, requested, 1e-8);
+  };
+  solve(20, 0.0002);
+  solve(160, 179.9998);
+}
 TEST(LampScene, CenterAxisClipsAtAnalyticSlabAndSphereCrossings) {
   Scene s;
   s.lamp_x = 0;
   s.lamp_height = 10;
-  s.eye_height = 0;
+  s.eye_height = 1;
   s.beam_enabled = true;
   s.layer_lower = 2;
   s.layer_upper = 8;
@@ -240,13 +258,13 @@ TEST(LampScene, CenterAxisClipsAtAnalyticSlabAndSphereCrossings) {
   ASSERT_EQ(axis.size(), 5u);
   EXPECT_DOUBLE_EQ(axis[0].points.back().z, 8);
   EXPECT_FALSE(axis[0].inside_layer);
-  EXPECT_DOUBLE_EQ(axis[1].points.back().z, 5);
+  EXPECT_DOUBLE_EQ(axis[1].points.back().z, 6);
   EXPECT_TRUE(axis[1].inside_layer);
   EXPECT_FALSE(axis[1].inside_range);
   EXPECT_DOUBLE_EQ(axis[2].points.back().z, 2);
   EXPECT_TRUE(axis[2].inside_layer);
   EXPECT_TRUE(axis[2].inside_range);
-  EXPECT_DOUBLE_EQ(axis[3].points.back().z, -5);
+  EXPECT_DOUBLE_EQ(axis[3].points.back().z, -4);
   EXPECT_FALSE(axis[3].inside_layer);
   EXPECT_TRUE(axis[3].inside_range);
   EXPECT_FALSE(axis[4].inside_range);
