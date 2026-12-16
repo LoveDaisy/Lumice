@@ -1149,6 +1149,7 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
                    { "distance", l.distance },
                    { "radius", l.radius },
                    { "beam_enabled", l.beam_enabled },
+                   { "aim_at_observer", l.aim_at_observer },
                    { "beam_half_angle", l.beam_half_angle },
                    { "beam_tilt", l.beam_tilt },
                    { "beam_azimuth", l.beam_azimuth },
@@ -1423,6 +1424,8 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
     l.beam_half_angle = j.value("beam_half_angle", d.beam_half_angle);
     l.beam_tilt = j.value("beam_tilt", d.beam_tilt);
     l.beam_azimuth = j.value("beam_azimuth", d.beam_azimuth);
+    l.aim_at_observer = j.value("aim_at_observer", false);
+    UpdateLampAim(l);
     l.has_z_min = j.value("has_z_min", d.has_z_min);
     l.z_min = j.value("z_min", d.z_min);
     l.has_z_max = j.value("has_z_max", d.has_z_max);

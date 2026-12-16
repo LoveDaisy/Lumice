@@ -111,8 +111,7 @@ bool DrawBoundField(const std::string& key, const FieldSchemaEntry& schema, GuiS
       bool* slot = schema.bool_slot(state);
       const bool value = schema.effective_bool ? schema.effective_bool(state, *slot) : *slot;
       if (auto edit = components::DrawBoolField(id, binding(), value, layout)) {
-        *slot = *edit;
-        changed = true;
+        changed = schema.EditBool(state, *edit);
       }
       break;
     }

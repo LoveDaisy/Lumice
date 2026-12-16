@@ -35,6 +35,7 @@
 #include "gui/theme.hpp"
 #include "gui/tooltip.hpp"
 #include "gui/user_defaults.hpp"  // DescribeAxisPresetDomain — the badge tooltip's second line
+#include "gui/views/lamp_scene.hpp"
 #include "imgui.h"
 #include "presenter/config_summary_presenter.hpp"
 #include "presenter/entry_editor_presenter.hpp"
@@ -939,14 +940,8 @@ void RenderSunControls(GuiState& state) {
     const auto scalar = [&](const char* key) {
       const auto* schema = FindFieldSchema(key);
       if (auto edit = components::DrawScalar(key, components::BindField(key, state), schema->ReadFloat(state),
-                                             { components::LabelPlacement::kLeading })) {
+                                             { components::LabelPlacement::kAbove })) {
         schema->EditFloat(state, *edit);
-      }
-    };
-    const auto check = [&](const char* key) {
-      const auto* schema = FindFieldSchema(key);
-      if (auto edit = components::DrawBoolField(key, components::BindField(key, state), *schema->bool_slot(state))) {
-        *schema->bool_slot(state) = *edit;
       }
     };
     if (LampMainCoordinates() == LampCoordinateMode::kGround) {
@@ -961,29 +956,9 @@ void RenderSunControls(GuiState& state) {
       ImGui::TextWrapped(
           "Eye distance must be greater than the lamp radius. Values kept; Run will reject this geometry.");
     }
-    if (components::DrawDisclosure("lamp_medium", "Beam / crystal layer / atmosphere")) {
-      scalar("lamp.eye_height");
-      check("lamp.beam_enabled");
-      if (state.lamp.beam_enabled) {
-        scalar("lamp.beam_half_angle");
-        scalar("lamp.beam_tilt");
-        scalar("lamp.beam_azimuth");
-        ImGui::TextWrapped("Tilt: 0 down, 180 up. Local azimuth: 0 toward observer, +90 toward +y.");
-      } else {
-        ImGui::TextDisabled("Omnidirectional");
-      }
-      check("lamp.has_z_min");
-      if (state.lamp.has_z_min)
-        scalar("lamp.z_min");
-      check("lamp.has_z_max");
-      if (state.lamp.has_z_max)
-        scalar("lamp.z_max");
-      scalar("lamp.range");
-      scalar("lamp.extinction_per_km");
-      ImGui::TextWrapped(
-          "Heights are above ground (m). Moving the eye keeps the lamp and layer fixed. Ground does not block light. "
-          "Range 0 is unlimited.");
-    }
+    if (components::DrawAction("Lamp Scene (3D)..."))
+      views::OpenLampScene();
+    ImGui::TextWrapped("%s", views::LampSceneSummary(state.lamp).c_str());
     if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max) {
       ImGui::TextWrapped("Lower height exceeds upper height. Values kept; correct the bounds before Run.");
     }

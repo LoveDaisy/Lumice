@@ -38,6 +38,7 @@
 #include "gui/sim_state_rules.hpp"
 #include "gui/theme.hpp"
 #include "gui/user_defaults.hpp"
+#include "gui/views/lamp_scene.hpp"
 #include "gui/window_sizing.hpp"
 #include "util/color_space.hpp"
 #include "util/path_utils.hpp"
@@ -62,6 +63,7 @@ void RenderAppFrame(GLFWwindow* window, float window_width, float window_height,
     RenderAnalyzeInspectorWindow(g_state);
   RenderStatusBar(window_width, window_height);
   RenderEditModals(g_state, window);
+  views::RenderLampScene(g_state);
   RenderSpectrumWindow(g_state);
   RenderUnsavedPopup(window);
   RenderSaveModifiedPopup(window);
@@ -1796,6 +1798,7 @@ void LoadBackgroundWithDegrade(GuiState& state) {
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
   ResetRenderDialogs();
   ResetColorWindowView();
+  views::ResetLampScene();
   // reason/payload consistency: baked payload is present iff and only if kOpenBaked.
   // A caller mismatch is a programming error — assert here so it fails fast in debug builds
   // instead of silently doing the wrong thing (UB deref if kOpenBaked && baked==nullptr, or

@@ -10,7 +10,8 @@ struct Handle {
   const char* unit;
 };
 std::vector<Handle> Handles(const Scene& scene, const Camera& camera, Viewport viewport);
-Object Pick(const Scene& scene, const Camera& camera, Viewport viewport, Vec2 pointer, double tolerance_pixels = 9);
+Object Pick(const Scene& scene, const Camera& camera, Viewport viewport, Vec2 pointer, double tolerance_pixels = 9,
+            Object excluded = Object::kNone);
 
 // Absolute semantic values, not pixel deltas. Only present fields may be applied.
 // Eye edits intentionally do not move the lamp or retained layer boundaries.

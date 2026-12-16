@@ -124,6 +124,7 @@ struct ScalarSpec {
   bool input_only = false;
   bool focus_input_now = false;
   float input_width = 0;  // design units; input-only rows default to the available width
+  std::optional<std::pair<float, float>> slider_domain{};
 };
 struct Choice {
   int value;
@@ -158,6 +159,7 @@ class FieldBinding {
   int kind_ = 0;
   bool enabled_ = false;
   bool input_only_ = false;
+  std::optional<std::pair<float, float>> slider_domain_{};
 };
 FieldBinding BindField(const char* key, const GuiState& input);
 std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value, FieldLayout layout = {});
@@ -215,13 +217,17 @@ struct InputRoute {
   bool eligible = true;
   RouteKind kind = RouteKind::kOther;
   const FieldBinding* field = nullptr;
+  // Semantic hit test, evaluated only for an otherwise admitted press.
+  std::function<bool(ImVec2)> press_hit{};
 };
 struct InputRoutes {
   Rows<InputRoute> ordered;
   ImGuiID wheel_owner = 0;  // existing Analyze* / MainPicture / RenderPicture owner
   const char* wheel_action = nullptr;
   bool host_available = true;
-  bool cancel = false;  // document/lifetime cancellation, supplied even on the boundary frame
+  bool cancel = false;               // document/lifetime cancellation, supplied even on the boundary frame
+  const char* fit_action = nullptr;  // F while this canvas owns hover, never an active text edit
+  bool cancel_on_focus_loss = false;
 };
 struct PressCapture {
   std::string action;  // host-owned T-session latch, never a borrowed route/callback
@@ -231,13 +237,14 @@ struct PressCapture {
   bool moved = false;
   bool suppressed = false;
 };
-enum class CanvasPhase { kNone, kPress, kHeld, kRelease, kCancel, kWheel };
+enum class CanvasPhase { kNone, kPress, kHeld, kRelease, kCancel, kWheel, kShortcut };
 struct CanvasEvent {
   CanvasPhase phase = CanvasPhase::kNone;
   std::string action;
   ImVec2 position{}, delta{};
   float wheel = 0;
   bool stationary_release = false;
+  bool double_click = false;
 };
 void DrawCopyableTextTarget(const char* id, CanvasRect rect, const std::string& text);
 CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes& routes, PressCapture& capture);

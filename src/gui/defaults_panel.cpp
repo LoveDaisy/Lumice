@@ -96,6 +96,11 @@ void AppPreferences(const GuiState& state) {
                          kLampCoordinateModeNames, 2)) {
     WriteLampMainCoordinatesToDoc(doc, static_cast<LampCoordinateMode>(*edit));
   }
+  ImGui::TextUnformatted("Lamp Scene coordinates");
+  if (auto edit = Select("defaults_app_lamp_scene_coordinates", static_cast<int>(ReadLampSceneCoordinatesFromDoc(doc)),
+                         kLampCoordinateModeNames, 2)) {
+    WriteLampSceneCoordinatesToDoc(doc, static_cast<LampCoordinateMode>(*edit));
+  }
   ImGui::TextUnformatted("Entry Edit startup style");
   const auto stored_style = ReadEntryEditPreviewStyleFromDoc(doc);
   const int style = stored_style.value_or(static_cast<int>(CrystalStyle::kHiddenLine));
@@ -253,7 +258,11 @@ void SettingsTable(GuiState& state) {
     for (const auto& diff : model.Rows()) {
       if (search[0] && diff.key_path.find(search) == std::string::npos)
         continue;
-      if (filter == 1 && diff.current_value == diff.factory_value)
+      const auto* schema = FindFieldSchema(diff.key_path);
+      const auto shown = schema && schema->read_float ? nlohmann::json(schema->ReadFloat(state)) : diff.current_value;
+      const auto factory =
+          schema && schema->read_float ? nlohmann::json(schema->ReadFloat(SceneDocument{})) : diff.factory_value;
+      if (filter == 1 && shown == factory)
         continue;
       if (filter == 2 && !model.MembershipEdited(diff.key_path))
         continue;
@@ -275,11 +284,7 @@ void SettingsTable(GuiState& state) {
           } else
             ImGui::TextDisabled("%s", FormatDiffValue(diff.current_value).c_str());
         });
-        const bool ground_bound = diff.key_path == "lamp.z_min" || diff.key_path == "lamp.z_max";
-        const nlohmann::json origin = ground_bound ?
-                                          nlohmann::json(FindFieldSchema(diff.key_path)->ReadFloat(SceneDocument{})) :
-                                          diff.factory_value;
-        row.Text("origin", FormatDiffValue(origin).c_str());
+        row.Text("origin", FormatDiffValue(factory).c_str());
         row.Text("source", diff.has_saved_override ? "Mine" : "Factory");
         row.Cell("note", [&] {
           if (model.ValueEdited(diff))
@@ -289,12 +294,11 @@ void SettingsTable(GuiState& state) {
             components::ItemTooltip(warning.c_str());
           }
           const auto* field = FindFieldEditor(diff.key_path);
-          if (!field || !diff.current_value.is_number())
+          if (!field || !shown.is_number())
             return;
           const auto domain = field->Constraint(state);
           if (domain.enabled && domain.has_numeric_domain &&
-              (diff.current_value.get<double>() < domain.min_value ||
-               diff.current_value.get<double>() > domain.max_value)) {
+              (shown.get<double>() < domain.min_value || shown.get<double>() > domain.max_value)) {
             ImGui::TextUnformatted("!");
             components::ItemTooltip(
                 "Loaded value is outside this field's domain. Edit it to restore the allowed range.");
@@ -392,6 +396,7 @@ void RenderDefaultsPanel(GuiState& state) {
 }
 void ResetDefaultsPanelTestState() {
   SetLampMainCoordinates(LampCoordinateMode::kGround);
+  SetLampSceneCoordinates(LampCoordinateMode::kGround);
   components::ResetWindowLayout(kDefaultsPanelTitle, { kDefaultsPanelWidth, kDefaultsPanelDefaultHeight });
   dialogs.Clear();
   model = {};

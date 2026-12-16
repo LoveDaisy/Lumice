@@ -281,6 +281,7 @@ FieldBinding BindField(const char* key, const GuiState& input) {
   binding.kind_ = static_cast<int>(entry->kind);
   binding.enabled_ = c.enabled;
   binding.input_only_ = c.input_only;
+  binding.slider_domain_ = c.slider_domain;
   binding.reason_ = c.disabled_reason;
   binding.note_ = c.inactive_note;
   binding.min_ = static_cast<float>(c.min_value);
@@ -346,7 +347,7 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
     edited = edited && std::isfinite(shown) && shown >= spec.min && shown <= spec.max;
   } else {
     edited = SliderWithInput(label.c_str(), &shown, spec.min, spec.max, spec.format, spec.scale, spec.layout.label,
-                             nullptr, nullptr, 0, spec.focus_input_now);
+                             nullptr, nullptr, 0, spec.focus_input_now, spec.slider_domain);
   }
   storage->SetBool(seen_id, true);
   storage->SetFloat(value_id, edited ? shown : value);
@@ -389,11 +390,12 @@ std::optional<int> DrawDomainInt(const char* id, const char* label, int value, i
 
 std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value, FieldLayout layout) {
   CheckFieldKind(field, static_cast<int>(FieldEditorKind::kFloatSlider));
-  return DrawDomainScalar(
-      id,
-      { field.label_.c_str(), field.min_, field.max_, field.format_, static_cast<SliderScale>(field.scale_),
-        field.enabled_, field.reason_, field.note_, layout, field.input_only_ },
-      value);
+  ScalarSpec spec{
+    field.label_.c_str(), field.min_,    field.max_,  field.format_, static_cast<SliderScale>(field.scale_),
+    field.enabled_,       field.reason_, field.note_, layout,        field.input_only_
+  };
+  spec.slider_domain = field.slider_domain_;
+  return DrawDomainScalar(id, spec, value);
 }
 
 std::optional<int> DrawIntField(const char* id, const FieldBinding& field, int value, FieldLayout layout) {
@@ -591,7 +593,9 @@ CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes&
     clicked[b] = ImGui::IsMouseClicked(b);
     any_down |= down[b];
   }
-  const bool cancel = routes.cancel || !routes.host_available || ImGui::IsKeyPressed(ImGuiKey_Escape);
+  const bool cancel = routes.cancel || !routes.host_available || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+                      (routes.cancel_on_focus_loss && !capture.action.empty() &&
+                       !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows));
   const bool wheel_standing = AnalyzeRegionWheelStanding();
   if (routes.wheel_owner) {
     AnalyzeRegionWheelClaim(hovered && routes.host_available && !cancel, routes.wheel_owner);
@@ -638,11 +642,16 @@ CanvasEvent RouteCanvasInput(const char* id, CanvasRect rect, const InputRoutes&
   if (hovered && !cancel) {
     for (const InputRoute& route : routes.ordered) {
       if (route.button >= 0 && route.button < ImGuiMouseButton_COUNT && clicked[route.button] &&
-          (io.KeyMods & route.modifiers) == route.modifiers && Contains(route.hit, position) && Admitted(route)) {
+          (io.KeyMods & route.modifiers) == route.modifiers && Contains(route.hit, position) && Admitted(route) &&
+          (!route.press_hit || route.press_hit(position))) {
         capture = { route.key, canvas, route.button, position, position, false, false };
-        return event(CanvasPhase::kPress, capture.action);
+        auto pressed = event(CanvasPhase::kPress, capture.action);
+        pressed.double_click = ImGui::IsMouseDoubleClicked(route.button);
+        return pressed;
       }
     }
+    if (routes.fit_action && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F))
+      return event(CanvasPhase::kShortcut, routes.fit_action);
     if (routes.wheel_owner && routes.wheel_action && wheel_standing && io.MouseWheel != 0) {
       auto wheel = event(CanvasPhase::kWheel, routes.wheel_action);
       wheel.wheel = io.MouseWheel;

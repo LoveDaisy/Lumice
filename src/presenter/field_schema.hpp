@@ -1,6 +1,8 @@
 #pragma once
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "presenter/scene_document.hpp"
@@ -53,6 +55,8 @@ struct FieldEditorConstraint {
   // stored-choice leg of the retained set only, not a general "inert but editable" promise.
   const char* inactive_note = nullptr;
   bool input_only = false;
+  // Useful drag interval, independent of the physical/exact-input domain.
+  std::optional<std::pair<float, float>> slider_domain{};
 };
 
 enum class FieldControl {
@@ -82,6 +86,16 @@ struct FieldSchemaEntry {
   FieldControl control = FieldControl::kPrimitive;
   std::function<float(const SceneDocument&)> read_float;
   std::function<bool(SceneDocument&, float)> edit_float;
+  std::function<bool(SceneDocument&, bool)> edit_bool;
+  bool EditBool(SceneDocument& s, bool value) const {
+    if (edit_bool)
+      return edit_bool(s, value);
+    auto* slot = bool_slot(s);
+    if (*slot == value)
+      return false;
+    *slot = value;
+    return true;
+  }
   float ReadFloat(const SceneDocument& s) const {
     return read_float ? read_float(s) : *float_slot(const_cast<SceneDocument&>(s));
   }

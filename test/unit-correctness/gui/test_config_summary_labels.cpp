@@ -21,6 +21,7 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -166,7 +167,10 @@ TEST(ConfigSummaryLabels, EveryDeclaredLabelIsReadFromTheRegistryAndNotRestated)
   const std::string app_panels = StripComments(ReadFile(LUMICE_GUI_APP_PANELS_CPP_PATH));
   ASSERT_FALSE(panels.empty());
   ASSERT_FALSE(app_panels.empty());
-  const std::string code = panels + "\n" + app_panels;
+  const auto tool_path = std::filesystem::path(LUMICE_GUI_PANELS_CPP_PATH).parent_path() / "views/lamp_scene.cpp";
+  const std::string lamp_scene = StripComments(ReadFile(tool_path.string().c_str()));
+  ASSERT_FALSE(lamp_scene.empty());
+  const std::string code = panels + "\n" + app_panels + "\n" + lamp_scene;
 
   const auto declared = DeclaredLabels();
   ASSERT_GE(declared.size(), 15u) << "the registry declares far fewer labels than the Summary prints";

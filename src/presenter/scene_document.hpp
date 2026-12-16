@@ -482,6 +482,7 @@ struct LampConfig : LightSpectrum {
   float distance = 20.0f;
   float radius = 0.15f;
   bool beam_enabled = false;
+  bool aim_at_observer = false;  // Project intent; JSON exports the effective angles only.
   float beam_half_angle = 90.0f;
   float beam_tilt = 0.0f;
   float beam_azimuth = 0.0f;
@@ -510,6 +511,7 @@ struct LampGroundCoordinates {
 };
 enum class LampCoordinate { kGroundDistance, kHeight, kEyeHeight, kAltitude, kEyeDistance, kLowerHeight, kUpperHeight };
 LampGroundCoordinates ReadLampGroundCoordinates(const LampConfig& lamp);
+void UpdateLampAim(LampConfig& lamp);
 // Atomic finite edits; invalid/no-op input returns false. Eye moves preserve world lamp/layer positions,
 // including disabled bounds. Altitude/distance edits keep the other authoritative coordinate fixed.
 bool EditLampCoordinate(LampConfig& lamp, LampCoordinate coordinate, double value);

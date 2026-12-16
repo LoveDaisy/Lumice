@@ -1028,6 +1028,34 @@ void LoadLampMainCoordinatesAtStartup(std::optional<std::filesystem::path> overr
   SetLampMainCoordinates(ReadLampMainCoordinatesFromDoc(dir ? ReadOverlayJsonIfPresent(*dir) : nlohmann::json{}));
 }
 
+LampCoordinateMode ReadLampSceneCoordinatesFromDoc(const nlohmann::json& doc) {
+  if (doc.is_object()) {
+    const auto app = doc.find("app");
+    if (app != doc.end() && app->is_object()) {
+      const auto value = app->find("lamp_scene_coordinates");
+      if (value != app->end() && *value == "eye")
+        return LampCoordinateMode::kEye;
+    }
+  }
+  return LampCoordinateMode::kGround;
+}
+void WriteLampSceneCoordinatesToDoc(nlohmann::json& doc, LampCoordinateMode mode) {
+  AppObjectForWrite(doc)["lamp_scene_coordinates"] = mode == LampCoordinateMode::kEye ? "eye" : "ground";
+}
+namespace {
+LampCoordinateMode lamp_scene_coordinates = LampCoordinateMode::kGround;
+}
+LampCoordinateMode LampSceneCoordinates() {
+  return lamp_scene_coordinates;
+}
+void SetLampSceneCoordinates(LampCoordinateMode mode) {
+  lamp_scene_coordinates = mode;
+}
+void LoadLampSceneCoordinatesAtStartup(std::optional<std::filesystem::path> override_dir) {
+  const auto dir = override_dir ? override_dir : GetActiveUserConfigDir();
+  SetLampSceneCoordinates(ReadLampSceneCoordinatesFromDoc(dir ? ReadOverlayJsonIfPresent(*dir) : nlohmann::json{}));
+}
+
 std::optional<int> ReadEntryEditPreviewStyleFromDoc(const nlohmann::json& doc) {
   if (!doc.is_object()) {
     return std::nullopt;
@@ -1719,6 +1747,7 @@ bool DefaultsPresenter::Commit(const SceneDocument& current) {
     AdoptAxisPresetFacesInMemory(entry.id, ReadAxisPresetOverridesFromDoc(next, entry.id));
   AdoptWedgePresetOverridesInMemory(ReadWedgePresetsFromDoc(next));
   SetLampMainCoordinates(ReadLampMainCoordinatesFromDoc(next));
+  SetLampSceneCoordinates(ReadLampSceneCoordinatesFromDoc(next));
   working_ = next;
   snapshot_ = std::move(next);
   Anchor(current);

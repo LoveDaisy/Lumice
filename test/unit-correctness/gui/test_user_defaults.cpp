@@ -445,6 +445,37 @@ TEST_F(UserDefaults, LampCoordinatePreferencePublishesOnSaveAndRestartsWithoutDo
   }
 }
 
+TEST_F(UserDefaults, LampWindowPreferencesRemainIndependentAcrossSaveAndStartupLoad) {
+  const auto dir = FreshOverlayDir("lamp_window_coordinates");
+  ScopedUserConfigSource source(gui::UserConfigSource::kExplicitDir, dir);
+  struct Restore {
+    ~Restore() {
+      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
+      gui::SetLampSceneCoordinates(gui::LampCoordinateMode::kGround);
+    }
+  } restore;
+  gui::GuiState scene;
+  const auto before = gui::SerializeGuiStateJson(scene);
+  for (auto main_mode : { gui::LampCoordinateMode::kGround, gui::LampCoordinateMode::kEye }) {
+    for (auto tool_mode : { gui::LampCoordinateMode::kGround, gui::LampCoordinateMode::kEye }) {
+      gui::DefaultsPresenter settings;
+      settings.Open(scene, gui::ReadActiveOverlayDoc());
+      gui::WriteLampMainCoordinatesToDoc(settings.Working(), main_mode);
+      gui::WriteLampSceneCoordinatesToDoc(settings.Working(), tool_mode);
+      EXPECT_TRUE(settings.Commit(scene));
+      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
+      gui::SetLampSceneCoordinates(gui::LampCoordinateMode::kGround);
+      gui::LoadLampMainCoordinatesAtStartup(dir);
+      gui::LoadLampSceneCoordinatesAtStartup(dir);
+      EXPECT_EQ(gui::LampMainCoordinates(), main_mode);
+      EXPECT_EQ(gui::LampSceneCoordinates(), tool_mode);
+    }
+  }
+  EXPECT_EQ(gui::SerializeGuiStateJson(scene), before);
+  EXPECT_EQ(gui::ReadLampSceneCoordinatesFromDoc(json{ { "app", { { "lamp_scene_coordinates", 17 } } } }),
+            gui::LampCoordinateMode::kGround);
+}
+
 TEST_F(UserDefaults, EntryEditPreviewStyleHasADiscreteAppOnlyDomain) {
   json doc = { { "bg_alpha", 0.7 }, { "app", { { "worker_count", 6 } } } };
   const json siblings = doc;

@@ -46,6 +46,8 @@ inline std::filesystem::path FreshOverlayDir(const char* tag) {
 // Reset every consumable channel so a case starts from a known state regardless of what ran
 // before it in this single-process test binary.
 inline void ResetUserDefaultsChannels() {
+  gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
+  gui::SetLampSceneCoordinates(gui::LampCoordinateMode::kGround);
   gui::ResetUserAxisPresetOverrides();
   // The second namespace-2 member's cache. It belongs HERE rather than in each case that seeds one,
   // for the reason this header states at the top: the leak it prevents lands on the NEXT case, so
