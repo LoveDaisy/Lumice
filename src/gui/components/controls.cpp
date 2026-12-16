@@ -280,6 +280,7 @@ FieldBinding BindField(const char* key, const GuiState& input) {
   binding.label_ = LabelFor(key) ? LabelFor(key) : key;
   binding.kind_ = static_cast<int>(entry->kind);
   binding.enabled_ = c.enabled;
+  binding.input_only_ = c.input_only;
   binding.reason_ = c.disabled_reason;
   binding.note_ = c.inactive_note;
   binding.min_ = static_cast<float>(c.min_value);
@@ -342,7 +343,7 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
       ImGui::SameLine();
       ImGui::TextUnformatted(spec.label);
     }
-    shown = std::clamp(shown, spec.min, spec.max);
+    edited = edited && std::isfinite(shown) && shown >= spec.min && shown <= spec.max;
   } else {
     edited = SliderWithInput(label.c_str(), &shown, spec.min, spec.max, spec.format, spec.scale, spec.layout.label,
                              nullptr, nullptr, 0, spec.focus_input_now);
@@ -391,7 +392,7 @@ std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float
   return DrawDomainScalar(
       id,
       { field.label_.c_str(), field.min_, field.max_, field.format_, static_cast<SliderScale>(field.scale_),
-        field.enabled_, field.reason_, field.note_, layout },
+        field.enabled_, field.reason_, field.note_, layout, field.input_only_ },
       value);
 }
 

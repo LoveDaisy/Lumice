@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 
 #include "presenter/config_summary_presenter.hpp"
 #include "presenter/field_schema.hpp"
@@ -28,7 +29,7 @@ TEST(FieldSchema, RegisteredLeavesHaveTypedSlotsAndFiniteDomains) {
       continue;
     switch (field->kind) {
       case FieldEditorKind::kFloatSlider:
-        EXPECT_TRUE(field->float_slot);
+        EXPECT_TRUE(field->float_slot || (field->read_float && field->edit_float));
         break;
       case FieldEditorKind::kIntSlider:
         EXPECT_TRUE(field->int_slot);
@@ -74,6 +75,73 @@ TEST(FieldSchema, DynamicGatesDistinguishDisabledAndInactive) {
   EXPECT_TRUE(constraint.enabled);
   EXPECT_NE(constraint.inactive_note, nullptr);
   EXPECT_NE(SchemaConstraintFor("bg_alpha", scene, true).disabled_reason, nullptr);
+}
+TEST(FieldSchema, LampGroundEditsKeepTheIndependentWorldCoordinateAndRetainedBounds) {
+  SceneDocument scene;
+  scene.use_lamp = true;
+  const auto edit = [&](const char* key, float value) { return FindFieldSchema(key)->EditFloat(scene, value); };
+  ASSERT_TRUE(edit("lamp.height", 6));
+  ASSERT_TRUE(edit("lamp.ground_distance", 20));
+  EXPECT_NEAR(scene.lamp.distance, 20.4782811779, 2e-6);
+  EXPECT_NEAR(scene.lamp.altitude, 12.4074185274, 2e-6);
+  EXPECT_FLOAT_EQ(scene.lamp.eye_height, 1.6f);
+  ASSERT_TRUE(edit("lamp.ground_distance", 10));
+  EXPECT_NEAR(ReadLampGroundCoordinates(scene.lamp).height, 6, 2e-6);
+  EXPECT_NEAR(scene.lamp.distance, 10.925200226998, 2e-6);
+  EXPECT_NEAR(scene.lamp.altitude, 23.7494944929, 3e-6);
+  ASSERT_TRUE(edit("lamp.eye_height", 2));
+  const auto ground = ReadLampGroundCoordinates(scene.lamp);
+  EXPECT_NEAR(ground.distance, 10, 2e-6);
+  EXPECT_NEAR(ground.height, 6, 2e-6);
+  EXPECT_NEAR(ground.lower_height, 0, 1e-6);
+  EXPECT_NEAR(ground.upper_height, 30, 2e-6);  // Disabled upper bound also stays in the world.
+  EXPECT_FALSE(scene.lamp.has_z_max);
+  EXPECT_FLOAT_EQ(scene.lamp.z_min, -2);
+  EXPECT_FLOAT_EQ(scene.lamp.z_max, 28);
+  const float distance = scene.lamp.distance;
+  ASSERT_TRUE(edit("lamp.altitude", -90));
+  EXPECT_FLOAT_EQ(scene.lamp.distance, distance);
+  EXPECT_EQ(ReadLampGroundCoordinates(scene.lamp).distance, 0);
+  ASSERT_TRUE(edit("lamp.distance", 50));
+  EXPECT_FLOAT_EQ(scene.lamp.altitude, -90);
+  EXPECT_NEAR(ReadLampGroundCoordinates(scene.lamp).height, -48, 1e-6);
+  ASSERT_TRUE(edit("lamp.height", -6));
+  EXPECT_NEAR(ReadLampGroundCoordinates(scene.lamp).height, -6, 1e-6);
+  EXPECT_EQ(ReadLampGroundCoordinates(scene.lamp).distance, 0);
+}
+TEST(FieldSchema, LampPolesPointSourceInvalidAndReadOnlyRoundTrips) {
+  SceneDocument scene;
+  scene.use_lamp = true;
+  scene.lamp.radius = 0;
+  for (float altitude : { -90.0f, 0.0f, 90.0f }) {
+    scene.lamp.altitude = altitude;
+    const auto before = scene.lamp;
+    for (int i = 0; i < 100; ++i) {
+      for (const char* key : { "lamp.height", "lamp.ground_distance", "lamp.eye_height", "lamp.z_min", "lamp.z_max",
+                               "lamp.altitude", "lamp.distance" }) {
+        const auto* field = FindFieldSchema(key);
+        EXPECT_FALSE(field->EditFloat(scene, field->ReadFloat(scene)));
+        EXPECT_TRUE(SchemaConstraintFor(key, scene).input_only);
+      }
+    }
+    EXPECT_EQ(scene.lamp, before);
+    EXPECT_FLOAT_EQ(scene.lamp.z_max, before.z_max);
+  }
+  const auto before = scene.lamp;
+  for (double invalid : { std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN(),
+                          std::numeric_limits<double>::max() }) {
+    EXPECT_FALSE(EditLampCoordinate(scene.lamp, LampCoordinate::kHeight, invalid));
+    EXPECT_FALSE(EditLampCoordinate(scene.lamp, LampCoordinate::kEyeHeight, invalid));
+  }
+  EXPECT_FALSE(EditLampCoordinate(scene.lamp, LampCoordinate::kGroundDistance, -1));
+  EXPECT_FALSE(EditLampCoordinate(scene.lamp, LampCoordinate::kAltitude, 91));
+  EXPECT_FALSE(EditLampCoordinate(scene.lamp, LampCoordinate::kEyeDistance, -1));
+  EXPECT_EQ(scene.lamp, before);
+  EXPECT_FALSE(EditLampCoordinate(scene.lamp, LampCoordinate::kGroundDistance, 0));
+  EXPECT_EQ(ReadLampGroundCoordinates(scene.lamp).distance, 0);
+  EXPECT_TRUE(EditLampCoordinate(scene.lamp, LampCoordinate::kHeight, scene.lamp.eye_height));
+  EXPECT_FLOAT_EQ(scene.lamp.distance, 0);  // Conflict is retained and warned, never repaired.
+  EXPECT_FLOAT_EQ(scene.lamp.radius, 0);
 }
 TEST(ConfigSummaryPresenter, EmptyDocumentSettingsAndClipboardAreLive) {
   SceneDocument scene;

@@ -4,16 +4,21 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <string>
 
 #include "IconsFontAwesome6.h"
+#include "gui/defaults_panel.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gui_constants.hpp"  // kIdleHeartbeatIntervalMs — the completed run's slow poll interval
 #include "gui/gui_logger.hpp"
 #include "gui/log_sink.hpp"
 #include "gui/server_poller.hpp"
+#include "gui/user_defaults.hpp"
+#include "imgui_internal.h"
 #include "support/gui_readiness.hpp"
+#include "support/user_defaults_test_env.hpp"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -156,6 +161,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
   {
     auto* t = IM_REGISTER_TEST(engine, "run_lifecycle", "lamp_switch_edit_preview_save_reopen_and_sun");
     t->TestFunc = [](ImGuiTestContext* ctx) {
+      const auto dir = lumice::test_user_defaults::FreshOverlayDir("lamp_ground_gui");
+      lumice::test_user_defaults::ScopedUserConfigSource source(gui::UserConfigSource::kExplicitDir, dir);
       ScopedRunScene scene;
       IM_CHECK(scene.ok());
       SeedFiniteRun(0.125f);
@@ -173,6 +180,21 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_state.use_lamp);
       IM_CHECK_EQ(gui::g_state.lamp.radius, 0.15f);
       IM_CHECK(!gui::DoAnalyze());
+      ctx->ItemInputValue("**/lamp.ground_distance/###scalar_input", 20.0f);
+      ctx->ItemInputValue("**/lamp.height/###scalar_input", 6.0f);
+      ctx->Yield(2);
+      IM_CHECK(std::abs(gui::g_state.lamp.distance - 20.478281f) < 3e-6f);
+      IM_CHECK(std::abs(gui::g_state.lamp.altitude - 12.407419f) < 3e-6f);
+      ctx->ItemClick("**/###lamp_medium");
+      ctx->ItemInputValue("**/lamp.eye_height/###scalar_input", 2.0f);
+      ctx->Yield(2);
+      const auto moved_eye = gui::ReadLampGroundCoordinates(gui::g_state.lamp);
+      IM_CHECK(std::abs(moved_eye.distance - 20) < 3e-6);
+      IM_CHECK(std::abs(moved_eye.height - 6) < 3e-6);
+      IM_CHECK(std::abs(moved_eye.lower_height) < 1e-6);
+      IM_CHECK(std::abs(moved_eye.upper_height - 30) < 3e-6);
+      ctx->ItemInputValue("**/lamp.eye_height/###scalar_input", 1.6f);
+      ctx->ItemClick("**/###lamp_medium");
       const auto archive = [&](const char* filename) {
         g_fullframe_capture.Reset();
         g_fullframe_capture.requested.store(true);
@@ -191,6 +213,23 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_preview.HasTexture());
       IM_CHECK(archive("lamp_initial.png"));
       const auto first_epoch = gui::g_state.committed_epoch;
+      const auto physical_before = gui::SerializeGuiStateJson(gui::g_state);
+      const bool dirty_before = gui::g_state.dirty;
+      gui::OpenDefaultsPanel(gui::g_state, gui::DefaultsPanelSection::kSettings);
+      ctx->Yield(4);
+      const auto settings_host = ctx->ItemInfo("**/defaults_app_use_gpu/###command").Window;
+      ctx->ItemClick(ImHashStr("###selector", 0, ImHashStr("defaults_app_lamp_coordinates", 0, settings_host->ID)));
+      ctx->ItemClick("**/Eye distance & altitude/###choice");
+      ctx->ItemClick("**/defaults_save/###command");
+      ctx->Yield(3);
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kEye);
+      IM_CHECK(archive("lamp_coordinate_settings.png"));
+      ctx->ItemClick("**/defaults_close/###command");
+      ctx->Yield(3);
+      IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical_before);
+      IM_CHECK_EQ(gui::g_state.committed_epoch, first_epoch);
+      IM_CHECK_EQ(gui::g_state.dirty, dirty_before);
+      IM_CHECK(archive("lamp_eye_coordinates.png"));
       ctx->ItemInputValue("**/lamp.altitude/###scalar_input", 25.0f);
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.lamp.altitude, 25.0f);
@@ -221,9 +260,23 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/light_source/lamp/###command");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.lamp.altitude, 25.0f);
+      ctx->ItemInputValue("**/lamp.radius/###scalar_input", 0.0f);
+      ctx->ItemInputValue("**/lamp.distance/###scalar_input", 0.0f);
+      // An invalid retained layer must be explained even while its editor is folded.
+      gui::g_state.lamp.has_z_max = true;
+      gui::g_state.lamp.z_min = 1;
+      gui::g_state.lamp.z_max = 0;
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.lamp.radius, 0.0f);
+      IM_CHECK_EQ(gui::g_state.lamp.distance, 0.0f);
+      const auto rejected_epoch = gui::g_state.committed_epoch;
+      gui::DoRun(true);  // Its bool reports throttling, not commit success.
+      IM_CHECK_EQ(gui::g_state.committed_epoch, rejected_epoch);
+      IM_CHECK(gui::PeekGuiWarning().find("Lamp geometry or spectrum is invalid") != std::string::npos);
+      IM_CHECK(archive("lamp_conflicts_folded.png"));
       ctx->LogInfo(
-          "Lamp positive-radius plate: engine commit, nonempty preview, numeric edit 12->25, LMC reopen, Sun render, "
-          "retained Lamp all verified.");
+          "Lamp positive-radius plate: ground edits X20/H6, saved eye-coordinate preference without scene effects, "
+          "altitude edit to25, nonempty engine previews, LMC reopen and Sun render verified.");
     };
   }
   {

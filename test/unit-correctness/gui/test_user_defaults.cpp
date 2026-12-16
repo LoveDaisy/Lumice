@@ -34,6 +34,7 @@
 #include "gui/app.hpp"
 #include "gui/axis_presets.hpp"
 #include "gui/file_io.hpp"
+#include "gui/gui_state_reconcile.hpp"
 #include "gui/gui_state_tiers.hpp"
 #include "gui/user_defaults.hpp"
 #include "support/user_defaults_test_env.hpp"
@@ -407,6 +408,43 @@ TEST_F(UserDefaults, ac3_ineligible_keys_cannot_be_smuggled_in) {
 // is a DIFFERENT place in the file from the top-level key of the same name. The pair of assertions
 // about those two locations is the point of the case: an implementation that wrote the top-level
 // key would pass a naive round-trip through its own reader and fail here.
+TEST_F(UserDefaults, LampCoordinatePreferencePublishesOnSaveAndRestartsWithoutDocumentEffects) {
+  const auto dir = FreshOverlayDir("lamp_coordinates");
+  ScopedUserConfigSource source(gui::UserConfigSource::kExplicitDir, dir);
+  struct Restore {
+    gui::LampCoordinateMode previous = gui::LampMainCoordinates();
+    ~Restore() { gui::SetLampMainCoordinates(previous); }
+  } restore;
+  gui::LoadLampMainCoordinatesAtStartup(dir);
+  EXPECT_EQ(gui::LampMainCoordinates(), gui::LampCoordinateMode::kGround);
+  gui::GuiState scene = gui::MakeNewDocumentState(dir);
+  scene.use_lamp = true;
+  scene.last_committed_state = gui::GuiState::ConfigSnapshot::From(scene);
+  const auto before = gui::SerializeGuiStateJson(scene);
+  gui::DefaultsPresenter settings;
+  settings.Open(scene, gui::ReadActiveOverlayDoc());
+  gui::WriteLampMainCoordinatesToDoc(settings.Working(), gui::LampCoordinateMode::kEye);
+  EXPECT_EQ(gui::LampMainCoordinates(), gui::LampCoordinateMode::kGround);
+  settings.Open(scene, gui::ReadActiveOverlayDoc());  // Cancel/discard the unsaved draft.
+  EXPECT_EQ(gui::ReadLampMainCoordinatesFromDoc(settings.Working()), gui::LampCoordinateMode::kGround);
+  gui::WriteLampMainCoordinatesToDoc(settings.Working(), gui::LampCoordinateMode::kEye);
+  ASSERT_TRUE(settings.Commit(scene));
+  EXPECT_EQ(gui::LampMainCoordinates(), gui::LampCoordinateMode::kEye);
+  EXPECT_EQ(ReadOverlayDoc(dir)["app"]["lamp_main_coordinates"], "eye");
+  gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
+  gui::LoadLampMainCoordinatesAtStartup(dir);
+  EXPECT_EQ(gui::LampMainCoordinates(), gui::LampCoordinateMode::kEye);
+  EXPECT_EQ(gui::SerializeGuiStateJson(scene), before);
+  EXPECT_FALSE(scene.dirty);
+  EXPECT_FALSE(gui::ReconcileGuiEffects(scene).need_resim);
+  for (const auto& bad : std::vector<json>{ nullptr, true, 0, 1.5, "invalid", json::array() }) {
+    EXPECT_EQ(gui::ReadLampMainCoordinatesFromDoc(bad), gui::LampCoordinateMode::kGround);
+    WriteRawOverlay(dir, json{ { "app", { { "lamp_main_coordinates", bad } } } }.dump());
+    gui::LoadLampMainCoordinatesAtStartup(dir);
+    EXPECT_EQ(gui::LampMainCoordinates(), gui::LampCoordinateMode::kGround);
+  }
+}
+
 TEST_F(UserDefaults, EntryEditPreviewStyleHasADiscreteAppOnlyDomain) {
   json doc = { { "bg_alpha", 0.7 }, { "app", { { "worker_count", 6 } } } };
   const json siblings = doc;

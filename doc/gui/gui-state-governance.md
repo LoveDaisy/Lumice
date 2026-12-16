@@ -222,6 +222,14 @@ GUI 旧头只转发。字段约束/标签在 `presenter/field_schema`，默认�
 | ③ app 偏好 | `use_gpu_backend` / `worker_count`（服务器构造属性）、`entry_edit_preview_style`（纯客户端启动输入）；另有不在 GuiState 的 `ui_scale_multiplier` 与 `edit_entry_staged_mode`（Edit Entry 模式偏好，2026-11-24 起标弃用，计划 5.0.0 移除） | 均存于覆盖文件独立的 `app` 根键，不进文档；三个 GuiState 字段各由 tier 行的 `app_preference_eligible` 登记资格，经具名读写函数加载；两个无 GuiState 字段的成员持有进程内 holder，文档替换路径在结构上够不到它们。日志和面板折叠等其他未序列化 view 字段仍不解禁。后端/worker 在新建文档时生效，UI scale 即时应用，预览样式只在进程启动时播种一次，编辑模式偏好**成功 Save 后发布、下一次新开 Edit Entry 时采纳**（已打开的会话不转换，见 §11.4）；共同点是用户的应用偏好而不是晕的场景数据，不要求共同的应用时机。 |
 | ④ 集合区 | `FieldTier::kStructHard` 的成员，以及 `kStructSoft` 里被 `kCollectionFields`（`user_defaults.hpp:64`）标记的容器：晶体 / layer / filter / 染色规则 | 排除。这些容器在序列化后的 key path 里携带文档局部下标（如某个数组的第几项），脱离具体文档后这个下标没有意义 |
 
+### Lamp 坐标读写边界
+
+`LampConfig::altitude/distance` 仍是唯一权威灯位，`eye_height` 是随 `.lmc` 保存的工程地面参考（默认 1.6 m，旧文件缺失补默认，不搬动物理场景）。`ReadLampGroundCoordinates` 从它们派生 X、H、E 及离地层界；`EditLampCoordinate` 原子接收单量编辑，按 hypot/atan2 写回。水平距与灯高各固定另一量；眼高编辑保持世界灯位及全部保留层界（含停用边界）；仰角与斜距编辑各固定另一量。极点的 X 精确为 0，眼位重合时保留原方向并由既有几何验证拒绝运行，不修正输入。
+
+主面板、Settings 字段编辑器及 Summary 共用 `field_schema` 的 `ReadFloat/EditFloat`，派生坐标没有可写槽；读回、舍入及坐标偏好切换均不提交。物理模拟与 JSON 仍只消费相对眼高的旧字段，JSON 不携带地面参考。后续 Lamp Scene 应消费世界快照并返回具名、带单位的单量意图，调用此接口，不能回写屏幕格式化数值或自行平移晶层。
+
+`app.lamp_main_coordinates`（`ground` / `eye`，缺失或非法回 `ground`）只保存在应用覆盖文件。`DefaultsPresenter::Commit` 写盘成功才发布到进程 holder；主程序启动加载，New/Open/Revert 在结构上够不到它。它不进 `SceneDocument`、物理导出、采样身份或 Revert 基线。第二个独立偏好及 3D 开窗按钮留给 Lamp Scene 接入，不提前增加无消费者状态。
+
 ### 8.2 资格判定：从档位表派生，不手写第二份清单
 
 `ResolveDefaultEligibility()`（`user_defaults.hpp:105`）以字段名为输入，在 `kDerivedFieldsExcludeList`（`gui_state_tiers.hpp:128`）与 `kFieldTierTable`（`gui_state_tiers.hpp:48`）这一"治理并集"里查找，返回 `kEligible` / `kIneligible`（附一个具体原因）/ `kUnregistered`（后者只应在字段名打错或漏注册时出现，从不是合法结果）。判定完全由已有的、被 `scripts/check_policies.py` 强制"每个 `GuiState` 顶层字段恰好登记一处"的档位表推导，本层没有再引入任何手写字段名列表——新增一个 `GuiState` 字段时，它的默认值资格随档位表的登记自动确定，不需要在这里同步第二处。

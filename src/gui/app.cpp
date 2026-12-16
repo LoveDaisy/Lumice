@@ -2568,8 +2568,7 @@ ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated) {
   // triggers the overflow) counts as a fresh event and re-logs. A separate static holding the
   // last logged message would be a second dedup key that could disagree with the modal's.
   if (PeekGuiWarning() != warning_msg) {
-    GUI_LOG_WARNING("[GUI] BuildCommitSceneOrWarn: {} exceeds ABI limits ({}); keeping the previous configuration.",
-                    color_overflow.class_index >= 0 ? "raypath color configuration" : "filter", log_locator);
+    GUI_LOG_WARNING("[GUI] BuildCommitSceneOrWarn: {}", warning_msg);
   }
   // A user-clicked Run (or Analyze) always opens the warning modal, even when the previous
   // OK dismissed it and the overflow condition is unchanged. SetGuiWarning's identity-dedup

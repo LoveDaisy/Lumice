@@ -1,10 +1,96 @@
 #include "presenter/scene_document.hpp"
 
+#include <cmath>
+#include <limits>
 #include <set>
 
 #include "presenter/filter_text.hpp"
 
 namespace lumice::gui {
+
+namespace {
+constexpr double kLampDegrees = 180.0 / 3.14159265358979323846;
+}
+LampGroundCoordinates ReadLampGroundCoordinates(const LampConfig& lamp) {
+  const double angle = lamp.altitude / kLampDegrees;
+  return { std::abs(lamp.altitude) == 90 ? 0 : lamp.distance * std::cos(angle),
+           lamp.eye_height + lamp.distance * std::sin(angle), lamp.eye_height, double(lamp.eye_height) + lamp.z_min,
+           double(lamp.eye_height) + lamp.z_max };
+}
+bool EditLampCoordinate(LampConfig& lamp, LampCoordinate coordinate, double value) {
+  const auto representable = [](double v) {
+    return std::isfinite(v) && std::abs(v) <= std::numeric_limits<float>::max();
+  };
+  if (!representable(value))
+    return false;
+  auto ground = ReadLampGroundCoordinates(lamp);
+  LampConfig next = lamp;
+  bool position = false;
+  switch (coordinate) {
+    case LampCoordinate::kGroundDistance:
+      if (value < 0 || value == ground.distance)
+        return false;
+      ground.distance = value;
+      position = true;
+      break;
+    case LampCoordinate::kHeight:
+      if (value == ground.height)
+        return false;
+      ground.height = value;
+      position = true;
+      break;
+    case LampCoordinate::kEyeHeight:
+      next.eye_height = static_cast<float>(value);
+      if (next.eye_height == lamp.eye_height)
+        return false;
+      if (!representable(ground.lower_height - next.eye_height) ||
+          !representable(ground.upper_height - next.eye_height))
+        return false;
+      // Translate retained disabled bounds too, so enabling one never moves the layer.
+      next.z_min = ground.lower_height - next.eye_height;
+      next.z_max = ground.upper_height - next.eye_height;
+      position = true;
+      break;
+    case LampCoordinate::kAltitude:
+      if (value < -90 || value > 90 || value == lamp.altitude)
+        return false;
+      next.altitude = value;
+      break;
+    case LampCoordinate::kEyeDistance:
+      if (value < 0 || value == lamp.distance)
+        return false;
+      next.distance = value;
+      break;
+    case LampCoordinate::kLowerHeight:
+      if (!representable(value - lamp.eye_height))
+        return false;
+      next.z_min = value - lamp.eye_height;
+      break;
+    case LampCoordinate::kUpperHeight:
+      if (!representable(value - lamp.eye_height))
+        return false;
+      next.z_max = value - lamp.eye_height;
+      break;
+  }
+  if (position) {
+    const double vertical = ground.height - next.eye_height;
+    const double distance = std::hypot(ground.distance, vertical);
+    if (distance > std::numeric_limits<float>::max())
+      return false;
+    next.distance = distance;
+    // At the eye the direction is undefined; retain the last explicit altitude.
+    if (distance != 0)
+      next.altitude = std::atan2(vertical, ground.distance) * kLampDegrees;
+  }
+  if (!std::isfinite(next.eye_height) || !std::isfinite(next.distance) || !std::isfinite(next.altitude) ||
+      !std::isfinite(next.z_min) || !std::isfinite(next.z_max))
+    return false;
+  if (next.eye_height == lamp.eye_height && next.distance == lamp.distance && next.altitude == lamp.altitude &&
+      next.z_min == lamp.z_min && next.z_max == lamp.z_max)
+    return false;
+  lamp = std::move(next);
+  return true;
+}
 
 void SceneDocument::EnsureEntityIds() {
   for (const auto& layer : layers) {

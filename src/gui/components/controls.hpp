@@ -157,6 +157,7 @@ class FieldBinding {
   int scale_ = 0;
   int kind_ = 0;
   bool enabled_ = false;
+  bool input_only_ = false;
 };
 FieldBinding BindField(const char* key, const GuiState& input);
 std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float value, FieldLayout layout = {});

@@ -1,6 +1,9 @@
 #include "presenter/field_schema.hpp"
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <limits>
 #include <unordered_map>
 
 #include "include/lumice_render.h"
@@ -310,29 +313,65 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
     // sibling.
     map.emplace("sun.custom_spectrum", CustomSpectrumField());
     map.emplace("use_lamp", BoolField([](SceneDocument& s) { return &s.use_lamp; }));
-    const auto lamp_float = [&](const char* key, const char* label, float LampConfig::*member, float low, float high,
-                                const char* fmt) {
-      map.emplace(std::string("lamp.") + key,
-                  Labelled(FloatField([=](SceneDocument& s) { return &(s.lamp.*member); }, FixedDomain(low, high), fmt),
-                           label));
+    const auto lamp_float = [&](const char* key, const char* label, float LampConfig::*member, float low, float high) {
+      auto entry = Labelled(
+          FloatField([=](SceneDocument& s) { return &(s.lamp.*member); }, FixedDomain(low, high), "%.7g"), label);
+      const auto base = entry.Constraint;
+      entry.Constraint = [=](const SceneDocument& s, bool bg) {
+        auto c = base(s, bg);
+        c.input_only = true;
+        return c;
+      };
+      map.emplace(std::string("lamp.") + key, std::move(entry));
     };
     const auto lamp_bool = [&](const char* key, const char* label, bool LampConfig::*member) {
       map.emplace(std::string("lamp.") + key,
                   Labelled(BoolField([=](SceneDocument& s) { return &(s.lamp.*member); }), label));
     };
-    lamp_float("altitude", "Altitude (deg)", &LampConfig::altitude, -90, 90, "%.2f");
-    lamp_float("distance", "Eye distance (m)", &LampConfig::distance, 0.001f, 10000, "%.3f");
-    lamp_float("radius", "Radius (m)", &LampConfig::radius, 0, 100, "%.3f");
+    lamp_float("altitude", "Altitude (deg)", &LampConfig::altitude, -90, 90);
+    lamp_float("distance", "Eye distance (m)", &LampConfig::distance, 0, FLT_MAX);
+    lamp_float("radius", "Radius (m)", &LampConfig::radius, 0, FLT_MAX);
     lamp_bool("beam_enabled", "Directional beam", &LampConfig::beam_enabled);
-    lamp_float("beam_half_angle", "Half angle (deg)", &LampConfig::beam_half_angle, 0.01f, 179.99f, "%.2f");
-    lamp_float("beam_tilt", "Tilt (deg)", &LampConfig::beam_tilt, 0, 180, "%.2f");
-    lamp_float("beam_azimuth", "Local azimuth (deg)", &LampConfig::beam_azimuth, -180, 180, "%.2f");
+    lamp_float("beam_half_angle", "Half angle (deg)", &LampConfig::beam_half_angle,
+               std::numeric_limits<float>::denorm_min(), std::nextafter(180.0f, 0.0f));
+    lamp_float("beam_tilt", "Tilt (deg)", &LampConfig::beam_tilt, 0, 180);
+    lamp_float("beam_azimuth", "Local azimuth (deg)", &LampConfig::beam_azimuth, -FLT_MAX, FLT_MAX);
     lamp_bool("has_z_min", "Lower bound", &LampConfig::has_z_min);
-    lamp_float("z_min", "Lower height (m)", &LampConfig::z_min, -10000, 10000, "%.3f");
+    lamp_float("z_min", "Lower height above ground (m)", &LampConfig::z_min, -FLT_MAX, FLT_MAX);
     lamp_bool("has_z_max", "Upper bound", &LampConfig::has_z_max);
-    lamp_float("z_max", "Upper height (m)", &LampConfig::z_max, -10000, 10000, "%.3f");
-    lamp_float("range", "Range (m; 0=unlimited)", &LampConfig::range, 0, 100000, "%.3f");
-    lamp_float("extinction_per_km", "Extinction (/km)", &LampConfig::extinction_per_km, 0, 1000, "%.3f");
+    lamp_float("z_max", "Upper height above ground (m)", &LampConfig::z_max, -FLT_MAX, FLT_MAX);
+    lamp_float("range", "Range (m; 0=unlimited)", &LampConfig::range, 0, FLT_MAX);
+    lamp_float("extinction_per_km", "Extinction (/km)", &LampConfig::extinction_per_km, 0, FLT_MAX);
+    lamp_float("eye_height", "Eye height (m)", &LampConfig::eye_height, -FLT_MAX, FLT_MAX);
+    const auto coordinate = [&](const char* key, const char* label, LampCoordinate axis,
+                                std::function<double(const LampConfig&)> read, float low = -FLT_MAX) {
+      const std::string path = std::string("lamp.") + key;
+      if (map.find(path) == map.end())
+        lamp_float(key, label, &LampConfig::distance, low, FLT_MAX);
+      auto& entry = map.at(path);
+      // Derived coordinates have no writable slot. All hosts submit an intent to the document owner.
+      entry.float_slot = nullptr;
+      entry.read_float = [=](const SceneDocument& s) { return static_cast<float>(read(s.lamp)); };
+      entry.edit_float = [=](SceneDocument& s, float v) {
+        if (v == static_cast<float>(read(s.lamp)))
+          return false;
+        return EditLampCoordinate(s.lamp, axis, v);
+      };
+    };
+    coordinate(
+        "ground_distance", "Ground distance (m)", LampCoordinate::kGroundDistance,
+        [](const LampConfig& l) { return ReadLampGroundCoordinates(l).distance; }, 0);
+    coordinate("height", "Lamp height (m)", LampCoordinate::kHeight,
+               [](const LampConfig& l) { return ReadLampGroundCoordinates(l).height; });
+    coordinate("eye_height", "Eye height (m)", LampCoordinate::kEyeHeight,
+               [](const LampConfig& l) { return l.eye_height; });
+    coordinate("altitude", "Altitude (deg)", LampCoordinate::kAltitude, [](const LampConfig& l) { return l.altitude; });
+    coordinate("distance", "Eye distance (m)", LampCoordinate::kEyeDistance,
+               [](const LampConfig& l) { return l.distance; });
+    coordinate("z_min", "Lower height above ground (m)", LampCoordinate::kLowerHeight,
+               [](const LampConfig& l) { return ReadLampGroundCoordinates(l).lower_height; });
+    coordinate("z_max", "Upper height above ground (m)", LampCoordinate::kUpperHeight,
+               [](const LampConfig& l) { return ReadLampGroundCoordinates(l).upper_height; });
     map.emplace("lamp.spectrum", Labelled(SpectrumField(true), "Spectrum"));
     map.emplace("lamp.custom_spectrum", CustomSpectrumField());
 

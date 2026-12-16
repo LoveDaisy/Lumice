@@ -938,9 +938,9 @@ void RenderSunControls(GuiState& state) {
   if (state.use_lamp) {
     const auto scalar = [&](const char* key) {
       const auto* schema = FindFieldSchema(key);
-      if (auto edit = components::DrawScalar(key, components::BindField(key, state), *schema->float_slot(state),
+      if (auto edit = components::DrawScalar(key, components::BindField(key, state), schema->ReadFloat(state),
                                              { components::LabelPlacement::kLeading })) {
-        *schema->float_slot(state) = *edit;
+        schema->EditFloat(state, *edit);
       }
     };
     const auto check = [&](const char* key) {
@@ -949,14 +949,20 @@ void RenderSunControls(GuiState& state) {
         *schema->bool_slot(state) = *edit;
       }
     };
-    scalar("lamp.altitude");
-    scalar("lamp.distance");
+    if (LampMainCoordinates() == LampCoordinateMode::kGround) {
+      scalar("lamp.ground_distance");
+      scalar("lamp.height");
+    } else {
+      scalar("lamp.distance");
+      scalar("lamp.altitude");
+    }
     scalar("lamp.radius");
     if (state.lamp.distance <= state.lamp.radius) {
       ImGui::TextWrapped(
           "Eye distance must be greater than the lamp radius. Values kept; Run will reject this geometry.");
     }
     if (components::DrawDisclosure("lamp_medium", "Beam / crystal layer / atmosphere")) {
+      scalar("lamp.eye_height");
       check("lamp.beam_enabled");
       if (state.lamp.beam_enabled) {
         scalar("lamp.beam_half_angle");
@@ -975,10 +981,11 @@ void RenderSunControls(GuiState& state) {
       scalar("lamp.range");
       scalar("lamp.extinction_per_km");
       ImGui::TextWrapped(
-          "Heights are relative to the eye (m), not ground. Ground does not block light. Range 0 is unlimited.");
-      if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max) {
-        ImGui::TextWrapped("Lower height exceeds upper height. Values kept; correct the bounds before Run.");
-      }
+          "Heights are above ground (m). Moving the eye keeps the lamp and layer fixed. Ground does not block light. "
+          "Range 0 is unlimited.");
+    }
+    if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max) {
+      ImGui::TextWrapped("Lower height exceeds upper height. Values kept; correct the bounds before Run.");
     }
     ImGui::TextWrapped(
         "Lamp uses only the first scattering layer; continuation probability is ignored. Other layers are kept and "
