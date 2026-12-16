@@ -13,6 +13,7 @@
 #include "gui/slider_mapping.hpp"
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
+#include "util/compact_number.hpp"
 
 namespace lumice::gui::components {
 
@@ -137,7 +138,7 @@ static float PrepareSliderLayout(const char* label, char* display_label_out, siz
   // jump: the label's x is (right edge - kLabelColWidth) whatever value the pair takes -- the term
   // cancels -- but the CONTROL's right edge is this value, so a mismatched pair moves the controls
   // out of their column while leaving the labels looking correct.
-  const float reserved = label_placement == LabelPlacement::kNone || label_placement == LabelPlacement::kAbove ?
+  const float reserved = label_placement == LabelPlacement::kNone ?
                              (UiPx(kInputWidth) + spacing) :
                              (UiPx(kInputWidth) + UiPx(kLabelColWidth) + spacing + label_gap);
   // The stacked flag: the line cannot hold slider + input (+ label) with a usable track — the
@@ -245,7 +246,7 @@ static void FinishSliderLayout(const char* display_label, const char* label_id) 
 
 bool SliderWithInput(const char* label, float* value, float min_val, float max_val, const char* fmt, SliderScale scale,
                      LabelPlacement label_placement, bool* committed, bool* active, float avail_override,
-                     bool focus_input_now, std::optional<std::pair<float, float>> slider_domain) {
+                     bool focus_input_now, std::optional<std::pair<float, float>> slider_domain, bool compact_exact) {
   char display_buf[64];
   char slider_id[64];
   char input_id[64];
@@ -256,10 +257,24 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
                           sizeof(input_id), label_id, sizeof(label_id), label_placement, avail_override, &stacked);
 
   const float old_value = *value;
+  const auto draw_input = [&] {
+    // Hover/focus use the exact format BEFORE InputFloat captures its activation text.
+    // Resting precision must never become the starting value of a subsequent edit.
+    auto& g = *ImGui::GetCurrentContext();
+    const ImGuiID id = ImGui::GetID(input_id);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool exact =
+        g.ActiveId == id || g.NavId == id || g.NavActivateId == id || focus_input_now ||
+        ImGui::IsMouseHoveringRect(p, ImVec2(p.x + ImGui::CalcItemWidth(), p.y + ImGui::GetFrameHeight()));
+    const char* input_format = compact_exact ? (exact ? "%.9g" : CompactNumberFormat(*value)) : fmt;
+    float input_value = *value == 0 ? 0.0f : *value;
+    if (ImGui::InputFloat(input_id, &input_value, 0, 0, input_format))
+      *value = input_value;
+  };
   const auto draw_slider = [&] {
     const auto bounds = slider_domain.value_or(std::make_pair(min_val, max_val));
     float track_value = std::clamp(*value, bounds.first, bounds.second);
-    if (RenderNonlinearSlider(slider_id, &track_value, bounds.first, bounds.second, fmt, scale))
+    if (RenderNonlinearSlider(slider_id, &track_value, bounds.first, bounds.second, compact_exact ? "" : fmt, scale))
       *value = track_value;
   };
 
@@ -286,7 +301,7 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
     if (focus_input_now) {
       ImGui::SetKeyboardFocusHere(0);
     }
-    ImGui::InputFloat(input_id, value, 0, 0, fmt);
+    draw_input();
     const bool input_committed = ImGui::IsItemDeactivatedAfterEdit();
     const bool input_active = ImGui::IsItemActive();
     ImGui::PopItemWidth();
@@ -301,8 +316,6 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
     return *value != old_value;
   }
 
-  if (label_placement == LabelPlacement::kAbove)
-    TextWithLabelProbe(display_buf, label_id);
   if (label_placement == LabelPlacement::kLeading) {
     BeginLeadingLabelLayout(display_buf, label_id);
   }
@@ -317,7 +330,7 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
   if (focus_input_now) {
     ImGui::SetKeyboardFocusHere(0);  // 0 = the very next item, which is this box; never a count
   }
-  ImGui::InputFloat(input_id, value, 0, 0, fmt);
+  draw_input();
   const bool input_committed = ImGui::IsItemDeactivatedAfterEdit();
   const bool input_active = ImGui::IsItemActive();
   ImGui::PopItemWidth();
@@ -415,8 +428,6 @@ bool SliderIntWithInput(const char* label, int* value, int min_val, int max_val,
     return *value != old_value;
   }
 
-  if (label_placement == LabelPlacement::kAbove)
-    TextWithLabelProbe(display_buf, label_id);
   if (label_placement == LabelPlacement::kLeading) {
     BeginLeadingLabelLayout(display_buf, label_id);
   }

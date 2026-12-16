@@ -5,6 +5,7 @@
 
 #include "presenter/config_summary_presenter.hpp"
 #include "presenter/field_schema.hpp"
+#include "util/compact_number.hpp"
 
 namespace lumice::gui {
 TEST(FieldSchema, RegisteredLeavesHaveTypedSlotsAndFiniteDomains) {
@@ -156,13 +157,68 @@ TEST(FieldSchema, LampFollowOwnsDirectionAndTracksCanonicalCoordinateEdits) {
   EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 60);
   EXPECT_TRUE(FindFieldSchema("lamp.aim_at_observer")->EditBool(scene, false));
   EXPECT_TRUE(FindFieldSchema("lamp.altitude")->EditFloat(scene, 40));
-  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 60);
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 0);
+  EXPECT_FLOAT_EQ(scene.lamp.beam_azimuth, 0);
   const auto c = SchemaConstraintFor("lamp.distance", scene);
   ASSERT_TRUE(c.slider_domain);
   EXPECT_EQ(c.slider_domain->second, 100);
   EXPECT_GT(c.max_value, 1e30);
   EXPECT_TRUE(FindFieldSchema("lamp.distance")->EditFloat(scene, 2000));
   EXPECT_FLOAT_EQ(scene.lamp.distance, 2000);
+}
+TEST(FieldSchema, LampOmniRejectsFollowEditsAndPresetsRespectDirectionOwnership) {
+  SceneDocument scene;
+  scene.use_lamp = true;
+  const auto* aim = FindFieldSchema("lamp.aim_at_observer");
+  EXPECT_FALSE(SchemaConstraintFor("lamp.aim_at_observer", scene).enabled);
+  EXPECT_FALSE(aim->EditBool(scene, true));
+  scene.lamp.beam_enabled = true;
+  scene.lamp.beam_half_angle = 37.12345f;
+  EXPECT_TRUE(aim->EditBool(scene, true));
+  EXPECT_TRUE(FindFieldSchema("lamp.height")->EditFloat(scene, 6));
+  const auto following = scene.lamp;
+  scene.lamp.beam_enabled = false;
+  EXPECT_FALSE(aim->EditBool(scene, false));
+  EXPECT_TRUE(scene.lamp.aim_at_observer);
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, following.beam_tilt);
+  EXPECT_FALSE(ApplyLampBeamPreset(scene, "down"));
+  EXPECT_TRUE(ApplyLampBeamPreset(scene, "spot"));
+  EXPECT_TRUE(scene.lamp.beam_enabled);
+  EXPECT_TRUE(scene.lamp.aim_at_observer);
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, following.beam_tilt);
+  scene.use_lamp = false;
+  EXPECT_FALSE(aim->EditBool(scene, false));
+  EXPECT_FALSE(ApplyLampBeamPreset(scene, "spot"));
+  scene.use_lamp = true;
+  const auto position = ReadLampGroundCoordinates(scene.lamp);
+  EXPECT_TRUE(aim->EditBool(scene, false));
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 0);
+  EXPECT_FLOAT_EQ(scene.lamp.beam_azimuth, 0);
+  EXPECT_FLOAT_EQ(scene.lamp.beam_half_angle, 20);
+  EXPECT_EQ(ReadLampGroundCoordinates(scene.lamp).distance, position.distance);
+  EXPECT_FALSE(aim->EditBool(scene, false));
+  EXPECT_TRUE(ApplyLampBeamPreset(scene, "up"));
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 180);
+  EXPECT_TRUE(ApplyLampBeamPreset(scene, "street"));
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 0);
+  EXPECT_FLOAT_EQ(scene.lamp.beam_half_angle, 70);
+}
+TEST(FieldSchema, LampCompactPresentationDoesNotReplaceIdentityOrPhysicalDomain) {
+  SceneDocument scene;
+  scene.use_lamp = true;
+  EXPECT_STREQ(LabelFor("lamp.ground_distance"), "Ground distance (m)");
+  EXPECT_STREQ(LabelFor("lamp.distance"), "Eye distance (m)");
+  EXPECT_STRNE(FindFieldSchema("lamp.ground_distance")->panel_label, FindFieldSchema("lamp.distance")->panel_label);
+  const auto radius = SchemaConstraintFor("lamp.radius", scene);
+  EXPECT_EQ(radius.scale, SliderScale::kSqrt);
+  EXPECT_TRUE(radius.compact_exact);
+  EXPECT_FLOAT_EQ(radius.slider_domain->second, 1);
+  EXPECT_GT(radius.max_value, 2000);
+  EXPECT_EQ(FormatCompactNumber(12.3456), "12.35");
+  EXPECT_EQ(FormatCompactNumber(-0.0), "0.00");
+  EXPECT_EQ(FormatCompactNumber(0.001), "0.001");
+  EXPECT_EQ(FormatCompactNumber(-0.00001), "-1e-05");
+  EXPECT_EQ(FormatCompactNumber(2000), "2000.00");
 }
 TEST(ConfigSummaryPresenter, EmptyDocumentSettingsAndClipboardAreLive) {
   SceneDocument scene;

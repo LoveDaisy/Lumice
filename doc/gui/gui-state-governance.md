@@ -230,7 +230,7 @@ GUI 旧头只转发。字段约束/标签在 `presenter/field_schema`，默认�
 
 `app.lamp_main_coordinates`（`ground` / `eye`，缺失或非法回 `ground`）只保存在应用覆盖文件。`DefaultsPresenter::Commit` 写盘成功才发布到进程 holder；主程序启动加载，New/Open/Revert 在结构上够不到它。它不进 `SceneDocument`、物理导出、采样身份或 Revert 基线。`app.lamp_scene_coordinates` 采用相同 Save/启动发布规则，独立驱动 Lamp Scene；两者都默认 ground，互不覆盖。
 
-Lamp Scene 的 camera/grid/window/capture 是视图宿主的 T-session，不进文档或快照；关闭保留视角和已提交修改，切 Sun 收起。`ResetLampScene` 在 `ResetFrontendState` 的所有 reason（含 Revert）丢弃 press rollback，不将旧文档写进新文档。唯一跨帧模型副本 `original` 是正在进行的按压事务的撤销值：按下捕获、Esc/宿主消失恢复、松开释放、文档重置直接丢弃；它不是逐帧回写的镜像。`aim_at_observer` 是项目意图，由 `UpdateLampAim` 与 `EditLampCoordinate` 更新有效方向；关闭跟随保留当下方向。物理 JSON 不写跟随意图。
+Lamp Scene 的 camera/grid/window/capture 是视图宿主的 T-session，不进文档或快照；关闭保留视角和已提交修改，切 Sun 收起。`ResetLampScene` 在 `ResetFrontendState` 的所有 reason（含 Revert）丢弃 press rollback，不将旧文档写进新文档。唯一跨帧模型副本 `original` 是正在进行的按压事务的撤销值：按下捕获、Esc/宿主消失恢复、松开释放、文档重置直接丢弃；它不是逐帧回写的镜像。`aim_at_observer` 是项目意图，由 `UpdateLampAim` 与 `EditLampCoordinate` 更新有效方向；仅由 FieldSchema 的显式跟随取消编辑将 tilt/局部方位归零（竖直向下），半角和灯位不变；Omni 禁用跟随编辑并保留选择，加载、切光源和关窗不触发此编辑。预设由 `LampBeamPresets` / `ApplyLampBeamPreset` 统一裁定资格与原子修改，不在视图直接写多个字段。物理 JSON 不写跟随意图。
 
 ### 8.2 资格判定：从档位表派生，不手写第二份清单
 

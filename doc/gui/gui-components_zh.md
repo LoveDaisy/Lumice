@@ -44,7 +44,7 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 
 `DrawDomainScalar` 另支持窄 Spread 格子的纯输入形态与显式键盘焦点请求，不另造数值控件。外部文档值变化时才重载活跃数值编辑事务。`DrawValidatedText` 尊重已排队的保留光标重载（Filter Enter 交接拥有该策略），不会用 select-all 覆盖它。
 
-**2.13 命令换行。** `CommandLayout::columns` 每 N 项起新行，`wrap_width` 在下一项超过设计宽度前起新行；零关闭该限制，两者合用时先到者生效。稳定 ID、已选单选项无操作及原来的 command 样式保持。换行锚定命令组实际放置的 x（包括偏移的卡片动作栏），不退回所在窗口左边界。已有 toolbar 的 `slot_width` 仍为已缩放窗口坐标。
+**2.13 命令换行。** `CommandLayout::columns` 每 N 项起新行，`wrap_width` 在下一项超过设计宽度前起新行；零关闭该限制，两者合用时先到者生效。稳定 ID、已选单选项无操作及原来的 command 样式保持。换行锚定命令组实际放置的 x（包括偏移的卡片动作栏），不退回所在窗口左边界。已有 toolbar 的 `slot_width` 仍为已缩放窗口坐标。`equal_width` 按活字体最长标题给全部槽等宽，只在实际内容宽度不够时换行；Lamp 光束预设复用此入口。
 
 **2.14 浮窗与决策宿主。** `components/window_shell` 的 `DrawFloatingWindow` 统一稳定 ID 与可变标题、Begin/End 配对、`PrepareFloatingWindow`、NoDocking 和缩放后的默认/最小尺寸。宿主显式持有 `FloatingWindowState`，其中含 scale 跟踪、原有 `HeightFollowsContentState` 和 `FlexPaneState`，不引入松散文件静态量。可选内容跟高在手动改高度后停止，scale 变化重置测量。`DrawFlexPane` 为唯一可滚动主体，接受首选/最小设计高度与底栏预留；实测固定 chrome 参与下一帧窗口下限。布局或文档生命周期变化时宿主重置这些视图态。
 
@@ -123,3 +123,5 @@ Edit Entry 使用浮窗/Flex 外壳、右上角布局切换和共享 Choice tabs
 AnalysisList 身份、结果寿命、分组与搜索导航归 presenter/宿主；§§2.7–2.8 只绘搜索框并揭示指定记录。CSV 与 Exclude 是宿主语义命令，不是表格单元格的文件操作或组件自持的场景修改。异步查询采纳、取消与停止握手归 runtime。不可用、partial、拒答与截断答案保持原因可见，不能编造成功空图。
 
 Path Inspector 的 Sky Map、u-Sphere 槽位、Crystal3D、Physical Profile、Controls/Readouts 共用一个绑定结果的 arc/sky 游标。Wide/Compact 不产生第二游标、查询或图层存储。四个原生曲线层不是旧 overlay 组的兼容映射。新路径只消费 presenter 与 v2 能力面（I1）；旧诊断卡片、载荷/refiner 约定与两个独立检视窗不构成保留义务。组件边界不裁定物理解释或预期外观。
+
+**Lamp 表单适配。** 主窗和子窗沿用 Render 的后置短标签同排行及前置复选框；删除无消费者的 above-label 档，真正窄宽仍按组件已有测量回退。注册表的 `panel_label` 不改变 key 或 Settings/Summary 的完整 `label`；`help` 给整行提供同源操作提示，禁用原因优先。`DrawSectionHeading(text, help_id, help)` 为主题 InfoIcon 在分隔线中留位，主窗入口与子窗共用坐标概念文案。`compact_exact` 选择两位常用读数、极小非零的有效位及输入激活前的 `%.9g` 精度；不舍入模型或滑杆结果，非 Lamp 消费者格式不变。`slider_domain` 只约束轨道，旁边输入保持物理域；半径用既有平方根映射。光束预设及取消跟随的原子语义归 presenter，不在视图写多字段。

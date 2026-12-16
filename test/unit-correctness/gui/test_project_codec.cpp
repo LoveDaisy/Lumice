@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
+#include "presenter/field_schema.hpp"
 #include "presenter/project_codec.hpp"
 
 extern "C" unsigned char* stbi_zlib_compress(unsigned char*, int, int*, int);
@@ -190,18 +191,32 @@ TEST(ProjectCodec, LampFollowIntentPersistsAndLegacyJsonKeepsFixedAngles) {
   state.use_lamp = true;
   state.lamp.aim_at_observer = true;
   state.lamp.altitude = 30;
+  state.lamp.distance = 2000;
+  state.lamp.radius = 0.001234567f;
   UpdateLampAim(state.lamp);
   ASSERT_TRUE(SaveLmcFile(file.path, state, {}));
   SceneDocument after;
   LmcTexture texture;
   ASSERT_TRUE(LoadLmcFile(file.path, after, texture));
   EXPECT_TRUE(after.lamp.aim_at_observer);
+  EXPECT_FLOAT_EQ(after.lamp.distance, 2000);
+  EXPECT_FLOAT_EQ(after.lamp.radius, 0.001234567f);
   EXPECT_FLOAT_EQ(after.lamp.beam_tilt, 60);
   auto old = nlohmann::json::parse(SerializeGuiStateJson(after));
   old["lamp"].erase("aim_at_observer");
   ASSERT_TRUE(DeserializeGuiStateJson(old.dump(), after));
   EXPECT_FALSE(after.lamp.aim_at_observer);
   EXPECT_FLOAT_EQ(after.lamp.beam_tilt, 60);
+  after.lamp.beam_enabled = true;
+  after.lamp.aim_at_observer = true;
+  after.lamp.beam_half_angle = 0.001234567f;
+  ASSERT_TRUE(FindFieldSchema("lamp.aim_at_observer")->EditBool(after, false));
+  ASSERT_TRUE(SaveLmcFile(file.path, after, {}));
+  ASSERT_TRUE(LoadLmcFile(file.path, state, texture));
+  EXPECT_FALSE(state.lamp.aim_at_observer);
+  EXPECT_FLOAT_EQ(state.lamp.beam_tilt, 0);
+  EXPECT_FLOAT_EQ(state.lamp.beam_azimuth, 0);
+  EXPECT_FLOAT_EQ(state.lamp.beam_half_angle, 0.001234567f);
 }
 
 TEST(ProjectCodec, LegacyLampGroundReferenceDefaultsWithoutMovingPhysicalGeometry) {

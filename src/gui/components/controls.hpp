@@ -125,6 +125,7 @@ struct ScalarSpec {
   bool focus_input_now = false;
   float input_width = 0;  // design units; input-only rows default to the available width
   std::optional<std::pair<float, float>> slider_domain{};
+  bool compact_exact = false;
 };
 struct Choice {
   int value;
@@ -159,6 +160,7 @@ class FieldBinding {
   int kind_ = 0;
   bool enabled_ = false;
   bool input_only_ = false;
+  bool compact_exact_ = false;
   std::optional<std::pair<float, float>> slider_domain_{};
 };
 FieldBinding BindField(const char* key, const GuiState& input);
@@ -306,8 +308,9 @@ struct CommandLayout {
   bool show_text = true;  // toolbar host supplies its existing strip sizing decision
   float slot_width = 0;   // already scaled; zero sizes to contents
   enum class Tone { kDefault, kRun, kStop } tone = Tone::kDefault;
-  int columns = 0;       // zero = no fixed column count
-  float wrap_width = 0;  // design units; zero = no width wrapping
+  int columns = 0;           // zero = no fixed column count
+  float wrap_width = 0;      // design units; zero = no width wrapping
+  bool equal_width = false;  // measured captions; wrap only when the live content width requires it
 };
 struct Command {
   const char* key;
