@@ -372,6 +372,37 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
                [](const LampConfig& l) { return ReadLampGroundCoordinates(l).lower_height; });
     coordinate("z_max", "Upper height above ground (m)", LampCoordinate::kUpperHeight,
                [](const LampConfig& l) { return ReadLampGroundCoordinates(l).upper_height; });
+    const auto slider = [&](const char* key, float low, float high) {
+      auto& entry = map.at(std::string("lamp.") + key);
+      const auto base = entry.Constraint;
+      entry.Constraint = [=](const SceneDocument& s, bool bg) {
+        auto c = base(s, bg);
+        c.input_only = false;
+        c.slider_domain = std::make_pair(low, high);
+        return c;
+      };
+    };
+    slider("ground_distance", 0, 100);
+    slider("height", -10, 30);
+    slider("distance", 0, 100);
+    slider("altitude", -90, 90);
+    slider("radius", 0, 1);
+    slider("eye_height", 0, 3);
+    slider("beam_half_angle", 1, 179);
+    slider("beam_tilt", 0, 180);
+    slider("beam_azimuth", -180, 180);
+    slider("z_min", -10, 50);
+    slider("z_max", -10, 50);
+    slider("range", 0, 200);
+    slider("extinction_per_km", 0, 10);
+    lamp_bool("aim_at_observer", "Aim at observer", &LampConfig::aim_at_observer);
+    map.at("lamp.aim_at_observer").edit_bool = [](SceneDocument& s, bool value) {
+      if (s.lamp.aim_at_observer == value)
+        return false;
+      s.lamp.aim_at_observer = value;
+      UpdateLampAim(s.lamp);
+      return true;
+    };
     map.emplace("lamp.spectrum", Labelled(SpectrumField(true), "Spectrum"));
     map.emplace("lamp.custom_spectrum", CustomSpectrumField());
 
@@ -629,6 +660,10 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
           c.enabled = false;
           c.disabled_reason = "Stored for the other light source. Switch Sun / Lamp to edit it; all values are kept.";
           return c;
+        }
+        if (s.lamp.aim_at_observer && (key == "lamp.beam_tilt" || key == "lamp.beam_azimuth")) {
+          c.enabled = false;
+          c.disabled_reason = "Aim at observer owns the direction. Turn it off to edit fixed angles.";
         }
         if ((key.rfind("lamp.beam_", 0) == 0 && key != "lamp.beam_enabled" && !s.lamp.beam_enabled) ||
             (key == "lamp.z_min" && !s.lamp.has_z_min) || (key == "lamp.z_max" && !s.lamp.has_z_max)) {

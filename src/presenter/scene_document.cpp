@@ -17,6 +17,12 @@ LampGroundCoordinates ReadLampGroundCoordinates(const LampConfig& lamp) {
            lamp.eye_height + lamp.distance * std::sin(angle), lamp.eye_height, double(lamp.eye_height) + lamp.z_min,
            double(lamp.eye_height) + lamp.z_max };
 }
+void UpdateLampAim(LampConfig& lamp) {
+  if (lamp.aim_at_observer) {
+    lamp.beam_tilt = 90.0f - lamp.altitude;
+    lamp.beam_azimuth = 0;
+  }
+}
 bool EditLampCoordinate(LampConfig& lamp, LampCoordinate coordinate, double value) {
   const auto representable = [](double v) {
     return std::isfinite(v) && std::abs(v) <= std::numeric_limits<float>::max();
@@ -88,6 +94,7 @@ bool EditLampCoordinate(LampConfig& lamp, LampCoordinate coordinate, double valu
   if (next.eye_height == lamp.eye_height && next.distance == lamp.distance && next.altitude == lamp.altitude &&
       next.z_min == lamp.z_min && next.z_max == lamp.z_max)
     return false;
+  UpdateLampAim(next);
   lamp = std::move(next);
   return true;
 }

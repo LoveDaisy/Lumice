@@ -121,6 +121,8 @@ bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpe
   }
   state.flex.maximum_height = max_h;
   state.flex.fill_available = !spec.height_follows_content || !state.height.follows_content;
+  if (spec.focus)
+    ImGui::SetNextWindowFocus();
   const bool visible = ImGui::Begin(name.c_str(), open, spec.flags | ImGuiWindowFlags_NoDocking);
   if (visible) {
     state.flex.pane_height = 0;

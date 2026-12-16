@@ -184,6 +184,26 @@ TEST(ProjectCodec, LampV8RetainsBothSourceBuffersAndInactiveBeamAndBounds) {
   EXPECT_EQ(after.lamp.custom_spectrum, state.lamp.custom_spectrum);
 }
 
+TEST(ProjectCodec, LampFollowIntentPersistsAndLegacyJsonKeepsFixedAngles) {
+  CodecFile file;
+  SceneDocument state;
+  state.use_lamp = true;
+  state.lamp.aim_at_observer = true;
+  state.lamp.altitude = 30;
+  UpdateLampAim(state.lamp);
+  ASSERT_TRUE(SaveLmcFile(file.path, state, {}));
+  SceneDocument after;
+  LmcTexture texture;
+  ASSERT_TRUE(LoadLmcFile(file.path, after, texture));
+  EXPECT_TRUE(after.lamp.aim_at_observer);
+  EXPECT_FLOAT_EQ(after.lamp.beam_tilt, 60);
+  auto old = nlohmann::json::parse(SerializeGuiStateJson(after));
+  old["lamp"].erase("aim_at_observer");
+  ASSERT_TRUE(DeserializeGuiStateJson(old.dump(), after));
+  EXPECT_FALSE(after.lamp.aim_at_observer);
+  EXPECT_FLOAT_EQ(after.lamp.beam_tilt, 60);
+}
+
 TEST(ProjectCodec, LegacyLampGroundReferenceDefaultsWithoutMovingPhysicalGeometry) {
   CodecFile file;
   Write(file, Container(8, 0, R"({"use_lamp":true,"lamp":{"altitude":-90,"distance":12,"radius":0,

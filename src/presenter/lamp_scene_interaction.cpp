@@ -133,13 +133,15 @@ std::vector<Handle> Handles(const Scene& s, const Camera& c, Viewport v) {
   }
   return out;
 }
-Object Pick(const Scene& s, const Camera& c, Viewport v, Vec2 pointer, double tolerance) {
+Object Pick(const Scene& s, const Camera& c, Viewport v, Vec2 pointer, double tolerance, Object excluded) {
   if (!std::isfinite(pointer.x) || !std::isfinite(pointer.y) || !std::isfinite(tolerance) || tolerance < 0) {
     return Object::kNone;
   }
   Object best = Object::kNone;
   double distance = tolerance;
   for (const auto& h : Handles(s, c, v)) {
+    if (h.object == excluded)
+      continue;
     const auto delta = Sub(Project(c, v, h.position), pointer);
     const double d = std::hypot(delta.x, delta.y);
     const double radius =

@@ -137,7 +137,7 @@ static float PrepareSliderLayout(const char* label, char* display_label_out, siz
   // jump: the label's x is (right edge - kLabelColWidth) whatever value the pair takes -- the term
   // cancels -- but the CONTROL's right edge is this value, so a mismatched pair moves the controls
   // out of their column while leaving the labels looking correct.
-  const float reserved = label_placement == LabelPlacement::kNone ?
+  const float reserved = label_placement == LabelPlacement::kNone || label_placement == LabelPlacement::kAbove ?
                              (UiPx(kInputWidth) + spacing) :
                              (UiPx(kInputWidth) + UiPx(kLabelColWidth) + spacing + label_gap);
   // The stacked flag: the line cannot hold slider + input (+ label) with a usable track — the
@@ -245,7 +245,7 @@ static void FinishSliderLayout(const char* display_label, const char* label_id) 
 
 bool SliderWithInput(const char* label, float* value, float min_val, float max_val, const char* fmt, SliderScale scale,
                      LabelPlacement label_placement, bool* committed, bool* active, float avail_override,
-                     bool focus_input_now) {
+                     bool focus_input_now, std::optional<std::pair<float, float>> slider_domain) {
   char display_buf[64];
   char slider_id[64];
   char input_id[64];
@@ -256,6 +256,12 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
                           sizeof(input_id), label_id, sizeof(label_id), label_placement, avail_override, &stacked);
 
   const float old_value = *value;
+  const auto draw_slider = [&] {
+    const auto bounds = slider_domain.value_or(std::make_pair(min_val, max_val));
+    float track_value = std::clamp(*value, bounds.first, bounds.second);
+    if (RenderNonlinearSlider(slider_id, &track_value, bounds.first, bounds.second, fmt, scale))
+      *value = track_value;
+  };
 
   if (stacked) {
     // The line cannot hold slider + input + label with a usable track: the label owns the line
@@ -271,7 +277,7 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
       ImGui::PopTextWrapPos();
     }
     ImGui::PushItemWidth(budget);
-    RenderNonlinearSlider(slider_id, value, min_val, max_val, fmt, scale);
+    draw_slider();
     const bool slider_committed = ImGui::IsItemDeactivatedAfterEdit();
     const bool slider_active = ImGui::IsItemActive();
     ImGui::PopItemWidth();
@@ -295,11 +301,13 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
     return *value != old_value;
   }
 
+  if (label_placement == LabelPlacement::kAbove)
+    TextWithLabelProbe(display_buf, label_id);
   if (label_placement == LabelPlacement::kLeading) {
     BeginLeadingLabelLayout(display_buf, label_id);
   }
   ImGui::PushItemWidth(slider_w);
-  RenderNonlinearSlider(slider_id, value, min_val, max_val, fmt, scale);
+  draw_slider();
   const bool slider_committed = ImGui::IsItemDeactivatedAfterEdit();
   const bool slider_active = ImGui::IsItemActive();
   ImGui::PopItemWidth();
@@ -407,6 +415,8 @@ bool SliderIntWithInput(const char* label, int* value, int min_val, int max_val,
     return *value != old_value;
   }
 
+  if (label_placement == LabelPlacement::kAbove)
+    TextWithLabelProbe(display_buf, label_id);
   if (label_placement == LabelPlacement::kLeading) {
     BeginLeadingLabelLayout(display_buf, label_id);
   }

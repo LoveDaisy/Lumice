@@ -31,6 +31,7 @@ struct WindowSpec {
   bool fixed_width = false;
   ImGuiWindowFlags flags = 0;
   float max_height = 0;  // optional host work-area bound in design units; zero uses the main viewport
+  bool focus = false;    // one-shot host open-or-focus request
 };
 bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpec spec, FloatingWindowState& state,
                         const std::function<void()>& body);

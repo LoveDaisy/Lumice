@@ -61,6 +61,7 @@ add_custom_command(
 add_library(lumice_gui_obj OBJECT
     ${PROJ_SRC_DIR}/gui/app.cpp
     ${PROJ_SRC_DIR}/gui/analyze_runtime.cpp
+    ${PROJ_SRC_DIR}/gui/views/lamp_scene.cpp
     ${PROJ_SRC_DIR}/gui/views/path_inspector.cpp
     ${PROJ_SRC_DIR}/gui/views/analyze_sky.cpp
     ${PROJ_SRC_DIR}/gui/views/inspector_sphere.cpp
@@ -165,7 +166,8 @@ endif()
 # declare them here now that the dependency on `lumice` is gone.
 target_link_libraries(lumice_gui_obj PUBLIC
     nlohmann_json::nlohmann_json
-    spdlog::spdlog_header_only)
+    spdlog::spdlog_header_only
+    lumice_lamp_scene)
 
 # GLFW_INCLUDE_NONE: prevent GLFW from including GL headers — gl_common.h provides them
 # per platform (macOS: gl3.h, Linux: GL/gl.h+glext.h, Windows: glad/gl.h)

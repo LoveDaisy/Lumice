@@ -725,6 +725,11 @@ void WriteLampMainCoordinatesToDoc(nlohmann::json& doc, LampCoordinateMode mode)
 LampCoordinateMode LampMainCoordinates();
 void SetLampMainCoordinates(LampCoordinateMode mode);
 void LoadLampMainCoordinatesAtStartup(std::optional<std::filesystem::path> override_dir = std::nullopt);
+LampCoordinateMode ReadLampSceneCoordinatesFromDoc(const nlohmann::json& doc);
+void WriteLampSceneCoordinatesToDoc(nlohmann::json& doc, LampCoordinateMode mode);
+LampCoordinateMode LampSceneCoordinates();
+void SetLampSceneCoordinates(LampCoordinateMode mode);
+void LoadLampSceneCoordinatesAtStartup(std::optional<std::filesystem::path> override_dir = std::nullopt);
 
 // Discrete CrystalStyle index, validated before narrowing. Explicit Hidden Line is a stored
 // preference; erasing it restores the factory default on the next application startup.

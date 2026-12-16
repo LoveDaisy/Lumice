@@ -50,6 +50,10 @@ inline ImGuiID RenderPictureWheelOwnerId() {
   return ImHashStr("render-picture-wheel");
 }
 
+inline ImGuiID LampSceneWheelOwnerId() {
+  return ImHashStr("lamp-scene-wheel");
+}
+
 // True when a manual picture/analysis region claim was standing at frame start.
 inline bool AnalyzeRegionWheelStanding() {
   static int latch_frame = -1;
@@ -61,7 +65,7 @@ inline bool AnalyzeRegionWheelStanding() {
     latch_frame = frame;
     latch_standing = data.OwnerCurr == AnalyzeMapWheelOwnerId() || data.OwnerCurr == AnalyzeRay3DWheelOwnerId() ||
                      data.OwnerCurr == AnalyzeSphereWheelOwnerId() || data.OwnerCurr == MainPictureWheelOwnerId() ||
-                     data.OwnerCurr == RenderPictureWheelOwnerId();
+                     data.OwnerCurr == RenderPictureWheelOwnerId() || data.OwnerCurr == LampSceneWheelOwnerId();
   }
   return latch_standing;
 }

@@ -121,7 +121,8 @@ TEST(FieldSchema, LampPolesPointSourceInvalidAndReadOnlyRoundTrips) {
                                "lamp.altitude", "lamp.distance" }) {
         const auto* field = FindFieldSchema(key);
         EXPECT_FALSE(field->EditFloat(scene, field->ReadFloat(scene)));
-        EXPECT_TRUE(SchemaConstraintFor(key, scene).input_only);
+        EXPECT_FALSE(SchemaConstraintFor(key, scene).input_only);
+        EXPECT_TRUE(SchemaConstraintFor(key, scene).slider_domain.has_value());
       }
     }
     EXPECT_EQ(scene.lamp, before);
@@ -142,6 +143,26 @@ TEST(FieldSchema, LampPolesPointSourceInvalidAndReadOnlyRoundTrips) {
   EXPECT_TRUE(EditLampCoordinate(scene.lamp, LampCoordinate::kHeight, scene.lamp.eye_height));
   EXPECT_FLOAT_EQ(scene.lamp.distance, 0);  // Conflict is retained and warned, never repaired.
   EXPECT_FLOAT_EQ(scene.lamp.radius, 0);
+}
+TEST(FieldSchema, LampFollowOwnsDirectionAndTracksCanonicalCoordinateEdits) {
+  SceneDocument scene;
+  scene.use_lamp = true;
+  scene.lamp.beam_enabled = true;
+  EXPECT_TRUE(FindFieldSchema("lamp.aim_at_observer")->EditBool(scene, true));
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 78);
+  EXPECT_FLOAT_EQ(scene.lamp.beam_azimuth, 0);
+  EXPECT_FALSE(SchemaConstraintFor("lamp.beam_tilt", scene).enabled);
+  EXPECT_TRUE(FindFieldSchema("lamp.altitude")->EditFloat(scene, 30));
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 60);
+  EXPECT_TRUE(FindFieldSchema("lamp.aim_at_observer")->EditBool(scene, false));
+  EXPECT_TRUE(FindFieldSchema("lamp.altitude")->EditFloat(scene, 40));
+  EXPECT_FLOAT_EQ(scene.lamp.beam_tilt, 60);
+  const auto c = SchemaConstraintFor("lamp.distance", scene);
+  ASSERT_TRUE(c.slider_domain);
+  EXPECT_EQ(c.slider_domain->second, 100);
+  EXPECT_GT(c.max_value, 1e30);
+  EXPECT_TRUE(FindFieldSchema("lamp.distance")->EditFloat(scene, 2000));
+  EXPECT_FLOAT_EQ(scene.lamp.distance, 2000);
 }
 TEST(ConfigSummaryPresenter, EmptyDocumentSettingsAndClipboardAreLive) {
   SceneDocument scene;

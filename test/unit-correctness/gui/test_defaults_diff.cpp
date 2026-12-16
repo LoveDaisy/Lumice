@@ -700,6 +700,7 @@ TEST_F(DefaultsDiff, registry_covers_every_row) {
     { "lamp.distance", true, Kind::kFloatSlider },
     { "lamp.radius", true, Kind::kFloatSlider },
     { "lamp.beam_enabled", true, Kind::kCheckbox },
+    { "lamp.aim_at_observer", true, Kind::kCheckbox },
     { "lamp.beam_half_angle", true, Kind::kFloatSlider },
     { "lamp.beam_tilt", true, Kind::kFloatSlider },
     { "lamp.beam_azimuth", true, Kind::kFloatSlider },
