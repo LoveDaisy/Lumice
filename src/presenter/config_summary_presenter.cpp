@@ -183,7 +183,7 @@ struct SettingsGroupTitle {
 };
 constexpr SettingsGroupTitle kSettingsGroupTitles[] = {
   { "sun", "Sun" },
-  { "lamp", "Lamp (meters; observer-relative heights)" },
+  { "lamp", "Lamp (meters; heights above ground)" },
   { "sim", "Simulation" },
   { "renderer", "Render" },
 };
@@ -469,7 +469,8 @@ ConfigSummary BuildConfigSummary(const SceneDocument& state) {
     const std::string leaf = row.key_path.size() > root.size() ? row.key_path.substr(root.size() + 1) : root;
     const FieldSchemaEntry* editor = FindFieldSchema(row.key_path);
     const char* declared_label = LabelFor(row.key_path);
-    ConfigSummaryField field{ declared_label != nullptr ? declared_label : Humanize(leaf), FormatDiffValue(row.value) };
+    const json shown = editor && editor->read_float ? json(editor->ReadFloat(state)) : row.value;
+    ConfigSummaryField field{ declared_label != nullptr ? declared_label : Humanize(leaf), FormatDiffValue(shown) };
 
     const bool popup_only_leaf = editor != nullptr && !editor->has_main_panel_surface;
     if (popup_only_leaf || !RootKeyHasMainPanelSurface(root)) {

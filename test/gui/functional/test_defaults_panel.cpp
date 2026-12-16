@@ -61,8 +61,13 @@ void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
       panel.Open();
       IM_CHECK(ImGui::GetTopMostPopupModal() != nullptr);
       panel.Click("defaults_app_use_gpu");
+      const auto host = ctx->ItemInfo("**/defaults_app_use_gpu/###command").Window;
+      ctx->ItemClick(ImHashStr("###selector", 0, ImHashStr("defaults_app_lamp_coordinates", 0, host->ID)));
+      ctx->ItemClick("**/Eye distance & altitude/###choice");
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
       IM_CHECK(!gui::ReadUseGpuBackendFromDoc(gui::ReadActiveOverlayDoc()).has_value());
       panel.Click("defaults_close");
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
       IM_CHECK(!gui::g_state.defaults_panel_open);
       IM_CHECK(!gui::ReadUseGpuBackendFromDoc(gui::ReadActiveOverlayDoc()).has_value());
     };

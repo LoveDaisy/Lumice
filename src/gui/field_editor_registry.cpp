@@ -97,9 +97,8 @@ bool DrawBoundField(const std::string& key, const FieldSchemaEntry& schema, GuiS
   }
   switch (schema.kind) {
     case FieldEditorKind::kFloatSlider:
-      if (auto edit = components::DrawScalar(id, binding(), *schema.float_slot(state), layout)) {
-        *schema.float_slot(state) = *edit;
-        changed = true;
+      if (auto edit = components::DrawScalar(id, binding(), schema.ReadFloat(state), layout)) {
+        changed = schema.EditFloat(state, *edit);
       }
       break;
     case FieldEditorKind::kIntSlider:

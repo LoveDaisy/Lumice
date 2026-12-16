@@ -171,6 +171,7 @@ int main(int argc, char** argv) {
   // authoritative glfwGetWindowContentScale read once the window exists. Both go through the one
   // PlanWindowSizeForScale rule the runtime rebuild uses, so creation and rescale cannot disagree.
   gui::g_ui_scale_multiplier = gui::LoadUiScaleMultiplierAtStartup();
+  gui::LoadLampMainCoordinatesAtStartup();
   int init_w = gui::kInitWindowWidth;
   int init_h = gui::kInitWindowHeight;
   {

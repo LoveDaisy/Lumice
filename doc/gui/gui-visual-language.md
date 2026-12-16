@@ -328,7 +328,7 @@ Settings 每次打开都重置到默认尺寸（`ImGuiCond_Appearing`），Summa
 | Edit Entry | `edit_modals.cpp` | 半可变（宽固定、高可拉） | Compact / Expanded 两档，宽按各自形态钉死（min == max）；高度与 Summary 共用 `secondary_window_sizing.hpp` 的「跟随内容直到用户拖动」状态机。与 Settings/Summary 不同的一点：窗口里**有一个可伸缩 pane**（Compact 的 tab 区、Expanded 的两列）吸收高度差，其余部分（预览、共享行、底栏）不变 ⇒ 任意高度下操作行都在窗口内、窗口自身不滚；工作区矮于内容时（如 1366×768）pane 自动让出溢出量，不拖也不滚。高度上限取窗口**所在显示器**的工作区（不用只认主 viewport 的 `ClampedSecondaryWindowMaxHeight`）；UI scale 变化那一帧回到跟随内容 |
 | 5 个确认对话框 | `app_panels.cpp` | 自动贴合 | shared modal shell |
 | Custom Spectrum | `spectrum_window.cpp` | 自由 | 非模态即时工具窗，leading 标签；默认 460×560，最小 380×260，Esc 不关闭 |
-| Settings | `defaults_panel.cpp` | 半可变 | 宽钉 760；默认 760×680，最小高度 464，新增 app 偏好行自带 24px 高度预算（staged 模式行占两行：勾选行 + 常显弃用说明）；参考图按现有规程同步 |
+| Settings | `defaults_panel.cpp` | 半可变 | 宽钉 760；默认 760×724，最小高度 508，Lamp 坐标偏好的标题与选择行新增 44px 预算；其他新增 app 偏好行自带 24px 高度预算（staged 模式行占两行：勾选行 + 常显弃用说明）；参考图按现有规程同步 |
 | Summary | `config_summary_window.cpp` | 半可变 | 宽钉 1200；出现时贴合内容、上限 min(900, 工作区)，之后高可拉到工作区 |
 | Colors | `color_window.cpp` | 自由 | `ImGuiCond_FirstUseEver` 给默认尺寸，之后 ImGui 自己记 |
 | Path Inspector | `analyze_workspace.cpp` / `views/path_inspector.cpp` | 自由 | 显式 Inspect Path 入口；内部 Wide/Compact 共享游标与结果，内容稳定性见 [Inspector 模块](path-inspector.md) 与 [v2 交互合同](analyze-interaction-contract.md) |

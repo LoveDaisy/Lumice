@@ -475,8 +475,9 @@ struct SunConfig : LightSpectrum {
   friend bool operator!=(const SunConfig& a, const SunConfig& b) { return !(a == b); }
 };
 
-// Numeric Lamp editor: lengths in meters, heights relative to the observer.
+// Physical heights stay eye-relative; eye_height is project-only ground reference (meters).
 struct LampConfig : LightSpectrum {
+  float eye_height = 1.6f;
   float altitude = 12.0f;
   float distance = 20.0f;
   float radius = 0.15f;
@@ -492,8 +493,8 @@ struct LampConfig : LightSpectrum {
   float extinction_per_km = 0.0f;
 
   friend bool operator==(const LampConfig& a, const LampConfig& b) {
-    return a.altitude == b.altitude && a.distance == b.distance && a.radius == b.radius &&
-           a.beam_enabled == b.beam_enabled &&
+    return a.eye_height == b.eye_height && a.altitude == b.altitude && a.distance == b.distance &&
+           a.radius == b.radius && a.beam_enabled == b.beam_enabled &&
            (!a.beam_enabled || (a.beam_half_angle == b.beam_half_angle && a.beam_tilt == b.beam_tilt &&
                                 a.beam_azimuth == b.beam_azimuth)) &&
            a.has_z_min == b.has_z_min && (!a.has_z_min || a.z_min == b.z_min) && a.has_z_max == b.has_z_max &&
@@ -502,6 +503,16 @@ struct LampConfig : LightSpectrum {
   }
   friend bool operator!=(const LampConfig& a, const LampConfig& b) { return !(a == b); }
 };
+
+// Ground view is derived, never a second lamp position. Poles have exactly X=0.
+struct LampGroundCoordinates {
+  double distance, height, eye_height, lower_height, upper_height;
+};
+enum class LampCoordinate { kGroundDistance, kHeight, kEyeHeight, kAltitude, kEyeDistance, kLowerHeight, kUpperHeight };
+LampGroundCoordinates ReadLampGroundCoordinates(const LampConfig& lamp);
+// Atomic finite edits; invalid/no-op input returns false. Eye moves preserve world lamp/layer positions,
+// including disabled bounds. Altitude/distance edits keep the other authoritative coordinate fixed.
+bool EditLampCoordinate(LampConfig& lamp, LampCoordinate coordinate, double value);
 
 struct SimConfig {
   float ray_num_millions = 5.0f;

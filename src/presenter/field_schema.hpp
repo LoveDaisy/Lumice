@@ -52,6 +52,7 @@ struct FieldEditorConstraint {
   // eight restored groups, see rule 1 — are back on the disabled side, so this note is the
   // stored-choice leg of the retained set only, not a general "inert but editable" promise.
   const char* inactive_note = nullptr;
+  bool input_only = false;
 };
 
 enum class FieldControl {
@@ -79,6 +80,20 @@ struct FieldSchemaEntry {
   int choice_count = 0;
   bool unlock_look_at = false;
   FieldControl control = FieldControl::kPrimitive;
+  std::function<float(const SceneDocument&)> read_float;
+  std::function<bool(SceneDocument&, float)> edit_float;
+  float ReadFloat(const SceneDocument& s) const {
+    return read_float ? read_float(s) : *float_slot(const_cast<SceneDocument&>(s));
+  }
+  bool EditFloat(SceneDocument& s, float value) const {
+    if (edit_float)
+      return edit_float(s, value);
+    auto* slot = float_slot(s);
+    if (*slot == value)
+      return false;
+    *slot = value;
+    return true;
+  }
 };
 const FieldSchemaEntry* FindFieldSchema(const std::string& key);
 FieldEditorConstraint SchemaConstraintFor(const std::string& key, const SceneDocument& state,

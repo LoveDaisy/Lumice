@@ -1144,7 +1144,8 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
   root["sun"] = sun;
   root["use_lamp"] = state.use_lamp;
   const auto& l = state.lamp;
-  root["lamp"] = { { "altitude", l.altitude },
+  root["lamp"] = { { "eye_height", l.eye_height },
+                   { "altitude", l.altitude },
                    { "distance", l.distance },
                    { "radius", l.radius },
                    { "beam_enabled", l.beam_enabled },
@@ -1410,6 +1411,11 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
     const auto& j = root["lamp"];
     auto& l = state.lamp;
     const LampConfig d;
+    const auto eye = j.find("eye_height");
+    l.eye_height = eye != j.end() && eye->is_number() && std::isfinite(eye->get<double>()) &&
+                           std::abs(eye->get<double>()) <= std::numeric_limits<float>::max() ?
+                       eye->get<float>() :
+                       d.eye_height;
     l.altitude = j.value("altitude", d.altitude);
     l.distance = j.value("distance", d.distance);
     l.radius = j.value("radius", d.radius);

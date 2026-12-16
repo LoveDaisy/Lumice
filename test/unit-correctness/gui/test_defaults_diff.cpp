@@ -695,6 +695,7 @@ TEST_F(DefaultsDiff, registry_covers_every_row) {
     { "sun.diameter", true, Kind::kFloatSlider },
     { "sun.spectrum", true, Kind::kCombo },
     { "use_lamp", true, Kind::kCheckbox },
+    { "lamp.eye_height", true, Kind::kFloatSlider },
     { "lamp.altitude", true, Kind::kFloatSlider },
     { "lamp.distance", true, Kind::kFloatSlider },
     { "lamp.radius", true, Kind::kFloatSlider },
@@ -842,10 +843,14 @@ TEST_F(DefaultsDiff, registry_covers_every_row) {
     }
   }
 
-  // Nothing is registered that the document does not produce: an entry for a key that no longer
-  // exists is dead weight the panel can never reach, and it would silently survive the loop
-  // above.
+  // Derived Lamp coordinates are main-panel surfaces, not stored replicas of the position.
+  // Everything else must be a serialized document leaf (or the optional custom Sun spectrum).
   for (const auto& key : gui::RegisteredFieldEditorKeyPaths()) {
+    if (key == "lamp.ground_distance" || key == "lamp.height") {
+      EXPECT_EQ(row_keys.count(key), 0u);
+      EXPECT_TRUE(gui::FindFieldEditor(key)->has_main_panel_surface);
+      continue;
+    }
     // The one OPTIONAL row: sun.custom_spectrum is emitted only while a custom spectrum is in
     // use, so a factory document has no row for it. Its registration is real (the defaults panel
     // shows the editor the moment the key exists) — exempted here, not absent from the registry.

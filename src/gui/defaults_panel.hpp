@@ -41,8 +41,9 @@ inline constexpr const char* kDefaultsPanelTitle = "Settings###Defaults/1";
 
 // Fixed width, user-resizable height with both section floors and the pinned action row.
 inline constexpr float kDefaultsPanelWidth = 760.0f;
-inline constexpr float kDefaultsPanelDefaultHeight = 680.0f;
-inline constexpr float kDefaultsPanelMinHeight = 464.0f;
+// The coordinate preference adds a heading + selector (44 design units).
+inline constexpr float kDefaultsPanelDefaultHeight = 724.0f;
+inline constexpr float kDefaultsPanelMinHeight = 508.0f;
 
 // Open the panel and rebuild its row set from the CURRENT state. Also recomputes the checkbox set
 // from scratch and clears the search/filter controls: every opening starts from "here is what your

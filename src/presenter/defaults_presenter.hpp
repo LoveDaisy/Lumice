@@ -717,6 +717,15 @@ std::optional<int> ReadWorkerCountFromDoc(const nlohmann::json& doc);
 void WriteWorkerCountToDoc(nlohmann::json& doc, int value);
 void EraseWorkerCountFromDoc(nlohmann::json& doc);
 
+// Application-only display choice. Not document state: New/Open/Revert cannot reach its holder.
+enum class LampCoordinateMode { kGround, kEye };
+inline constexpr const char* kLampCoordinateModeNames[]{ "Ground distance & height", "Eye distance & altitude" };
+LampCoordinateMode ReadLampMainCoordinatesFromDoc(const nlohmann::json& doc);
+void WriteLampMainCoordinatesToDoc(nlohmann::json& doc, LampCoordinateMode mode);
+LampCoordinateMode LampMainCoordinates();
+void SetLampMainCoordinates(LampCoordinateMode mode);
+void LoadLampMainCoordinatesAtStartup(std::optional<std::filesystem::path> override_dir = std::nullopt);
+
 // Discrete CrystalStyle index, validated before narrowing. Explicit Hidden Line is a stored
 // preference; erasing it restores the factory default on the next application startup.
 std::optional<int> ReadEntryEditPreviewStyleFromDoc(const nlohmann::json& doc);

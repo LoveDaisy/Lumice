@@ -114,6 +114,8 @@ TEST_P(HistoricalProject, ReadsHistoricalPayloadAndTextureThenResaves) {
   SceneDocument document;
   LmcTexture texture;
   ASSERT_TRUE(LoadLmcFile(old_file.path, document, texture));
+  EXPECT_FALSE(document.use_lamp);
+  EXPECT_FLOAT_EQ(document.lamp.eye_height, 1.6f);
   ASSERT_EQ(document.layers.size(), 1u);
   EXPECT_FLOAT_EQ(document.crystals[document.layers[0].entries[0].crystal_id].height.center, 2);
   EXPECT_EQ(document.filters.size(), 1u);
@@ -157,6 +159,7 @@ TEST(ProjectCodec, LampV8RetainsBothSourceBuffersAndInactiveBeamAndBounds) {
   state.use_lamp = true;
   state.sun.altitude = 41;
   state.sun.custom_spectrum = { { 589, 2 } };  // Retained even under a preset.
+  state.lamp.eye_height = 2.3f;
   state.lamp.radius = 0;
   state.lamp.beam_azimuth = 73;  // Retained even under Omni.
   state.lamp.has_z_max = false;
@@ -174,10 +177,32 @@ TEST(ProjectCodec, LampV8RetainsBothSourceBuffersAndInactiveBeamAndBounds) {
   EXPECT_TRUE(after.use_lamp);
   EXPECT_EQ(after.sun.custom_spectrum, state.sun.custom_spectrum);
   EXPECT_FLOAT_EQ(after.sun.altitude, 41);
+  EXPECT_FLOAT_EQ(after.lamp.eye_height, 2.3f);
   EXPECT_FLOAT_EQ(after.lamp.radius, 0);
   EXPECT_FLOAT_EQ(after.lamp.beam_azimuth, 73);
   EXPECT_FLOAT_EQ(after.lamp.z_max, 87);
   EXPECT_EQ(after.lamp.custom_spectrum, state.lamp.custom_spectrum);
+}
+
+TEST(ProjectCodec, LegacyLampGroundReferenceDefaultsWithoutMovingPhysicalGeometry) {
+  CodecFile file;
+  Write(file, Container(8, 0, R"({"use_lamp":true,"lamp":{"altitude":-90,"distance":12,"radius":0,
+    "z_min":-1.6,"z_max":28.4}})",
+                        {}));
+  SceneDocument scene;
+  LmcTexture texture;
+  ASSERT_TRUE(LoadLmcFile(file.path, scene, texture));
+  EXPECT_FLOAT_EQ(scene.lamp.eye_height, 1.6f);
+  EXPECT_FLOAT_EQ(scene.lamp.altitude, -90);
+  EXPECT_FLOAT_EQ(scene.lamp.distance, 12);
+  EXPECT_NEAR(ReadLampGroundCoordinates(scene.lamp).height, -10.4, 1e-6);
+  auto json = Json::parse(SerializeGuiStateJson(scene));
+  for (const auto& invalid : std::vector<Json>{ nullptr, true, "bad", 1e100 }) {
+    json["lamp"]["eye_height"] = invalid;
+    EXPECT_TRUE(DeserializeGuiStateJson(json.dump(), scene));
+    EXPECT_FLOAT_EQ(scene.lamp.eye_height, 1.6f);
+    EXPECT_FLOAT_EQ(scene.lamp.z_min, -1.6f);
+  }
 }
 
 TEST(ProjectCodec, OmitsDraftRowsWithoutChangingLiveDocument) {

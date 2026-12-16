@@ -1750,6 +1750,9 @@ TEST(DocumentRoundtripChain, LampImportRotatesWorldFrameNotLocalBeamAndExportsPh
   GuiState state;
   ASSERT_TRUE(DeserializeFromJson(kLampImport, state));
   ASSERT_TRUE(state.use_lamp);
+  EXPECT_FLOAT_EQ(state.lamp.eye_height, 1.6f);
+  EXPECT_NEAR(ReadLampGroundCoordinates(state.lamp).lower_height, 0, 1e-6);
+  EXPECT_NEAR(ReadLampGroundCoordinates(state.lamp).upper_height, 30, 2e-6);
   EXPECT_FLOAT_EQ(state.lamp.radius, 0);
   EXPECT_FLOAT_EQ(state.renderer.azimuth, 20);
   EXPECT_FLOAT_EQ(state.crystals[0].azimuth.mean, 27);
@@ -1764,6 +1767,9 @@ TEST(DocumentRoundtripChain, LampImportRotatesWorldFrameNotLocalBeamAndExportsPh
   EXPECT_EQ(light["azimuth"], 0);
   EXPECT_EQ(light["radius"], 0);
   EXPECT_EQ(light["distance"], 20);
+  EXPECT_FALSE(light.contains("eye_height"));
+  EXPECT_NEAR(light["z_min"].get<float>(), -1.6f, 1e-6);
+  EXPECT_NEAR(light["z_max"].get<float>(), 28.4f, 1e-6);
   EXPECT_NEAR(light["extinction"].get<float>(), 0.002, 1e-8);
   EXPECT_EQ(light["beam"]["azimuth"], 15);
   EXPECT_FALSE(light.contains("diameter"));
@@ -1781,6 +1787,20 @@ TEST(DocumentRoundtripChain, LampImportRotatesWorldFrameNotLocalBeamAndExportsPh
   EXPECT_TRUE(ReconcileGuiEffects(state).need_resim);
   snapshot.ApplyTo(state);
   EXPECT_FLOAT_EQ(state.lamp.distance, 20);
+  const auto world = ReadLampGroundCoordinates(state.lamp);
+  ASSERT_TRUE(EditLampCoordinate(state.lamp, LampCoordinate::kEyeHeight, 2));
+  EXPECT_TRUE(ReconcileGuiEffects(state).need_resim);
+  EXPECT_NEAR(ReadLampGroundCoordinates(state.lamp).height, world.height, 2e-6);
+  ASSERT_TRUE(BuildExportJsonOrWarn(state, &exported, &warning));
+  const auto moved = nlohmann::json::parse(exported)["scene"]["light_source"];
+  EXPECT_NEAR(moved["z_min"].get<float>(), -2, 1e-6);
+  EXPECT_NEAR(moved["z_max"].get<float>(), 28, 1e-6);
+  GuiState project;
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(state), project));
+  EXPECT_FLOAT_EQ(project.lamp.eye_height, 2);
+  EXPECT_EQ(project.lamp, state.lamp);
+  snapshot.ApplyTo(state);
+  EXPECT_FLOAT_EQ(state.lamp.eye_height, 1.6f);
   state.use_lamp = false;
   EXPECT_TRUE(ReconcileGuiEffects(state).need_resim);
 }
