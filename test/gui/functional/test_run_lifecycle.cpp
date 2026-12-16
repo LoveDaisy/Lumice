@@ -269,7 +269,10 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.lamp.radius, 0.0f);
       IM_CHECK_EQ(gui::g_state.lamp.distance, 0.0f);
-      IM_CHECK(!gui::DoRun(true));
+      const auto rejected_epoch = gui::g_state.committed_epoch;
+      gui::DoRun(true);  // Its bool reports throttling, not commit success.
+      IM_CHECK_EQ(gui::g_state.committed_epoch, rejected_epoch);
+      IM_CHECK(gui::PeekGuiWarning().find("Lamp geometry or spectrum is invalid") != std::string::npos);
       IM_CHECK(archive("lamp_conflicts_folded.png"));
       ctx->LogInfo(
           "Lamp positive-radius plate: ground edits X20/H6, saved eye-coordinate preference without scene effects, "
