@@ -83,7 +83,7 @@ void DrawNativeProbe(ImGuiTestContext*) {
 }
 struct RealToolProbe {
   ImVec2 imgui_pos{}, native_pos{}, second_display{};
-  bool has_second_display = false, owned = false;
+  bool has_second_display = false, owned = false, hit_edit = false;
   int remaining_owner_mask = 0;
 };
 RealToolProbe real;
@@ -92,6 +92,10 @@ void ObserveRealTools(ImGuiTestContext*) {
   auto* edit = ImGui::FindWindowByName("Edit Entry");
   auto* native = Native("Edit Entry");
   real.owned = native && native.parentWindow == ImGui::GetMainViewport()->PlatformHandleRaw;
+  // On separate Spaces, a cross-screen child can report visible and correct bounds while
+  // WindowServer neither composites it nor routes input to it. Query the actual desktop hit.
+  real.hit_edit = native && [NSWindow windowNumberAtPoint:NSMakePoint(NSMidX(native.frame), NSMidY(native.frame))
+                              belowWindowWithWindowNumber:0] == native.windowNumber;
   auto* colors = Native(ICON_FA_PALETTE " Colors");
   auto* summary = Native("Summary###ConfigSummary");
   auto* spectrum = Native("Custom Spectrum###Spectrum");
@@ -186,6 +190,7 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(real.native_pos.y, real.imgui_pos.y);
       IM_CHECK_EQ(real.native_pos.x, real.second_display.x);
       IM_CHECK_EQ(real.native_pos.y, real.second_display.y);
+      IM_CHECK(real.hit_edit);
       // The test engine teleports a title bar outside its MAIN-monitor mouse domain before
       // dragging. Finish that return with a second gesture, then assert the actual destination.
       ctx->WindowMove("Edit Entry", home);
