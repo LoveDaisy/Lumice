@@ -246,7 +246,8 @@ static void FinishSliderLayout(const char* display_label, const char* label_id) 
 
 bool SliderWithInput(const char* label, float* value, float min_val, float max_val, const char* fmt, SliderScale scale,
                      LabelPlacement label_placement, bool* committed, bool* active, float avail_override,
-                     bool focus_input_now, std::optional<std::pair<float, float>> slider_domain, bool compact_exact) {
+                     bool focus_input_now, std::optional<std::pair<float, float>> slider_domain, bool compact_exact,
+                     const char* compact_format) {
   char display_buf[64];
   char slider_id[64];
   char input_id[64];
@@ -264,9 +265,10 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
     const ImGuiID id = ImGui::GetID(input_id);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool exact =
-        g.ActiveId == id || g.NavId == id || g.NavActivateId == id || focus_input_now ||
+        g.ActiveId == id || g.NavActivateId == id || focus_input_now ||
         ImGui::IsMouseHoveringRect(p, ImVec2(p.x + ImGui::CalcItemWidth(), p.y + ImGui::GetFrameHeight()));
-    const char* input_format = compact_exact ? (exact ? "%.9g" : CompactNumberFormat(*value)) : fmt;
+    const char* resting_format = compact_format ? compact_format : CompactNumberFormat(*value);
+    const char* input_format = compact_exact ? (exact ? "%.9g" : resting_format) : fmt;
     float input_value = *value == 0 ? 0.0f : *value;
     if (ImGui::InputFloat(input_id, &input_value, 0, 0, input_format))
       *value = input_value;

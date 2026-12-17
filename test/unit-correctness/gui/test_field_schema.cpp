@@ -212,6 +212,8 @@ TEST(FieldSchema, LampCompactPresentationDoesNotReplaceIdentityOrPhysicalDomain)
   const auto radius = SchemaConstraintFor("lamp.radius", scene);
   EXPECT_EQ(radius.scale, SliderScale::kSqrt);
   EXPECT_TRUE(radius.compact_exact);
+  EXPECT_STREQ(radius.compact_format, "%.3g");
+  EXPECT_EQ(SchemaConstraintFor("lamp.distance", scene).compact_format, nullptr);
   EXPECT_FLOAT_EQ(radius.slider_domain->second, 1);
   EXPECT_GT(radius.max_value, 2000);
   EXPECT_EQ(FormatCompactNumber(12.3456), "12.35");

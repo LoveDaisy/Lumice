@@ -361,6 +361,16 @@ TEST_F(UserDefaults, ac3_sparse_overlay_round_trip) {
   EXPECT_EQ(untouched.bg_alpha, seeded.bg_alpha);
   EXPECT_EQ(untouched.crystals.size(), seeded.crystals.size());
   EXPECT_EQ(untouched.layers.size(), seeded.layers.size());
+  EXPECT_FLOAT_EQ(untouched.lamp.extinction_per_km, 1);
+  EXPECT_FLOAT_EQ(factory.lamp.extinction_per_km, 1);
+  // A sparse unrelated overlay uses the new seed; existing explicit overrides still win.
+  EXPECT_FLOAT_EQ(state.lamp.extinction_per_km, 1);
+  for (float extinction : { 0.0f, 0.25f, 7.0f }) {
+    json overlay;
+    overlay["lamp"]["extinction_per_km"] = extinction;
+    EXPECT_TRUE(gui::WriteUserDefaultsFile(dir, overlay));
+    EXPECT_FLOAT_EQ(gui::MakeNewDocumentState(dir).lamp.extinction_per_km, extinction);
+  }
   EXPECT_EQ(gui::TakeUserDefaultsDowngradeCount(), 0);
 }
 

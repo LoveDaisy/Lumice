@@ -303,6 +303,8 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
   }
 
   SceneDocument state;
+  // Physical JSON retains its no-attenuation default, independently of GUI new-scene seeds.
+  state.lamp.extinction_per_km = 0;
   const bool is_lamp = root.contains("scene") && root["scene"].contains("light_source") &&
                        root["scene"]["light_source"].value("type", std::string{}) == "lamp";
   if (is_lamp && root.contains("filter")) {
@@ -452,7 +454,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
         l.distance = jl.at("distance").get<float>();
         l.radius = jl.at("radius").get<float>();
         l.range = jl.at("range").get<float>();
-        l.extinction_per_km = jl.at("extinction").get<float>() * 1000.0f;
+        l.extinction_per_km = jl.value("extinction", 0.0f) * 1000.0f;
         l.has_z_min = jl.contains("z_min");
         l.has_z_max = jl.contains("z_max");
         if (l.has_z_min)

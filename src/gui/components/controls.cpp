@@ -283,6 +283,7 @@ FieldBinding BindField(const char* key, const GuiState& input) {
   binding.enabled_ = c.enabled;
   binding.input_only_ = c.input_only;
   binding.compact_exact_ = c.compact_exact;
+  binding.compact_format_ = c.compact_format;
   binding.slider_domain_ = c.slider_domain;
   binding.reason_ = c.disabled_reason;
   binding.note_ = c.inactive_note     ? c.inactive_note :
@@ -351,8 +352,9 @@ std::optional<float> DrawDomainScalar(const char* id, ScalarSpec spec, float val
     }
     edited = edited && std::isfinite(shown) && shown >= spec.min && shown <= spec.max;
   } else {
-    edited = SliderWithInput(label.c_str(), &shown, spec.min, spec.max, spec.format, spec.scale, spec.layout.label,
-                             nullptr, nullptr, 0, spec.focus_input_now, spec.slider_domain, spec.compact_exact);
+    edited =
+        SliderWithInput(label.c_str(), &shown, spec.min, spec.max, spec.format, spec.scale, spec.layout.label, nullptr,
+                        nullptr, 0, spec.focus_input_now, spec.slider_domain, spec.compact_exact, spec.compact_format);
   }
   storage->SetBool(seen_id, true);
   storage->SetFloat(value_id, edited ? shown : value);
@@ -401,6 +403,7 @@ std::optional<float> DrawScalar(const char* id, const FieldBinding& field, float
   };
   spec.slider_domain = field.slider_domain_;
   spec.compact_exact = field.compact_exact_;
+  spec.compact_format = field.compact_format_;
   return DrawDomainScalar(id, spec, value);
 }
 

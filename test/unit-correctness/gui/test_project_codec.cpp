@@ -117,6 +117,7 @@ TEST_P(HistoricalProject, ReadsHistoricalPayloadAndTextureThenResaves) {
   ASSERT_TRUE(LoadLmcFile(old_file.path, document, texture));
   EXPECT_FALSE(document.use_lamp);
   EXPECT_FLOAT_EQ(document.lamp.eye_height, 1.6f);
+  EXPECT_FLOAT_EQ(document.lamp.extinction_per_km, 0);
   ASSERT_EQ(document.layers.size(), 1u);
   EXPECT_FLOAT_EQ(document.crystals[document.layers[0].entries[0].crystal_id].height.center, 2);
   EXPECT_EQ(document.filters.size(), 1u);
@@ -153,6 +154,21 @@ TEST_P(HistoricalProject, ReadsHistoricalPayloadAndTextureThenResaves) {
     EXPECT_EQ(loaded.xyz_half, texture.xyz_half);
 }
 INSTANTIATE_TEST_SUITE_P(VersionsOneThroughSeven, HistoricalProject, testing::Range(1, 8));
+
+TEST(ProjectCodec, MissingLampExtinctionRetainsHistoricalZeroIndependentlyOfNewSceneSeed) {
+  SceneDocument fresh, loaded;
+  EXPECT_FLOAT_EQ(fresh.lamp.extinction_per_km, 1);
+  auto json = nlohmann::json::parse(SerializeGuiStateJson(fresh));
+  json["lamp"].erase("extinction_per_km");
+  ASSERT_TRUE(DeserializeGuiStateJson(json.dump(), loaded));
+  EXPECT_FLOAT_EQ(loaded.lamp.extinction_per_km, 0);
+  json["lamp"]["extinction_per_km"] = 0;
+  ASSERT_TRUE(DeserializeGuiStateJson(json.dump(), loaded));
+  EXPECT_FLOAT_EQ(loaded.lamp.extinction_per_km, 0);
+  json.erase("lamp");
+  ASSERT_TRUE(DeserializeGuiStateJson(json.dump(), loaded));
+  EXPECT_FLOAT_EQ(loaded.lamp.extinction_per_km, 0);
+}
 
 TEST(ProjectCodec, LampV8RetainsBothSourceBuffersAndInactiveBeamAndBounds) {
   CodecFile file;

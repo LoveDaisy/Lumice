@@ -110,7 +110,8 @@ bool SliderWithInput(const char* label, float* value, float min_val, float max_v
                      SliderScale scale = SliderScale::kLinear,
                      LabelPlacement label_placement = LabelPlacement::kTrailing, bool* committed = nullptr,
                      bool* active = nullptr, float avail_override = 0.0f, bool focus_input_now = false,
-                     std::optional<std::pair<float, float>> slider_domain = {}, bool compact_exact = false);
+                     std::optional<std::pair<float, float>> slider_domain = {}, bool compact_exact = false,
+                     const char* compact_format = nullptr);
 
 // SliderInt + InputInt + label text — SliderWithInput's integer sibling, same layout and the same
 // `label_placement` modes and the same optional `committed` / `active` out-params.

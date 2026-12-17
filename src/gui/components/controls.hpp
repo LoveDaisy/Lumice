@@ -126,6 +126,7 @@ struct ScalarSpec {
   float input_width = 0;  // design units; input-only rows default to the available width
   std::optional<std::pair<float, float>> slider_domain{};
   bool compact_exact = false;
+  const char* compact_format = nullptr;
 };
 struct Choice {
   int value;
@@ -161,6 +162,7 @@ class FieldBinding {
   bool enabled_ = false;
   bool input_only_ = false;
   bool compact_exact_ = false;
+  const char* compact_format_ = nullptr;
   std::optional<std::pair<float, float>> slider_domain_{};
 };
 FieldBinding BindField(const char* key, const GuiState& input);

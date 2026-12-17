@@ -953,6 +953,7 @@ void RenderSunControls(GuiState& state) {
     }
     scalar("lamp.radius");
     if (state.lamp.distance <= state.lamp.radius) {
+      const components::ControlColors warning{ ImGuiCol_Text, WarningTextColor() };
       ImGui::TextWrapped(
           "Eye distance must be greater than the lamp radius. Values kept; Run will reject this geometry.");
     }
@@ -960,10 +961,14 @@ void RenderSunControls(GuiState& state) {
       views::OpenLampScene();
     components::ItemTooltip("Open or focus Lamp Scene to edit lamp, observer, beam and atmosphere together.");
     InfoIcon("lamp_coordinates", "%s", kLampCoordinatesHelp);
-    ImGui::TextWrapped("%s", views::LampSceneSummary(state.lamp).c_str());
-    ImGui::TextWrapped(
-        "Lamp uses only the first scattering layer; continuation probability is ignored. Other layers are kept and "
-        "validated. Analyze is unavailable.");
+    {
+      const components::ControlColors secondary{ ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled) };
+      ImGui::TextWrapped("%s", views::LampSceneSummary(state.lamp).c_str());
+    }
+    if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max) {
+      const components::ControlColors warning{ ImGuiCol_Text, WarningTextColor() };
+      ImGui::TextWrapped("Invalid layer order: lower exceeds upper; correct before Run.");
+    }
   } else {
     {
       const components::ControlGroup control_group{};

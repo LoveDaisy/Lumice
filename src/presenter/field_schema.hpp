@@ -58,7 +58,8 @@ struct FieldEditorConstraint {
   bool input_only = false;
   // Useful drag interval, independent of the physical/exact-input domain.
   std::optional<std::pair<float, float>> slider_domain{};
-  bool compact_exact = false;  // compact resting readout, round-trip-safe active input
+  bool compact_exact = false;            // compact resting readout, round-trip-safe active input
+  const char* compact_format = nullptr;  // optional field-specific resting/dragging format
 };
 
 enum class FieldControl {

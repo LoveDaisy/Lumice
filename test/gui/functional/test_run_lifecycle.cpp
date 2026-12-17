@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 
@@ -177,6 +179,198 @@ bool CaptureLampFrame(ImGuiTestContext* ctx, const char* filename, bool keep_hov
 }  // namespace
 
 void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
+  {
+    auto* t =
+        IM_REGISTER_TEST(engine, "lamp_scene", "observer_feet_use_world_ground_and_simplify_with_projected_height");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      namespace ls = lumice::lamp_scene;
+      ResetTestState();
+      gui::g_state.use_lamp = true;
+      // Coincident layer/eye handles must not move the physical observer illustration.
+      gui::g_state.lamp.has_z_min = true;
+      gui::g_state.lamp.z_min = 0;
+      ctx->Yield(2);
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->MouseMoveToPos({ -100, -100 });
+      ctx->Yield(3);
+      auto& tool = gui::views::LampSceneSession();
+      auto* window = ImGui::FindWindowByName("Lamp Scene (3D)###lamp_scene");
+      IM_CHECK(window);
+      const auto before = gui::SerializeGuiStateJson(gui::g_state);
+      const auto observe = [&](ls::View view, double yaw, double elevation, double span, const char* name, int detail) {
+        tool.camera.view = view;
+        tool.camera.top_orbit = false;
+        tool.camera.yaw = yaw;
+        tool.camera.elevation = elevation;
+        tool.camera.target = { 0, 0, 0.8 };
+        tool.camera.vertical_span = span;
+        tool.fitted = true;
+        ctx->Yield(2);
+        const auto canvas = tool.canvas;
+        // Independent analytic pinhole/orthographic ruler, not Project or CameraFrame.
+        const auto project = [&](double z) {
+          const double width = canvas.max.x - canvas.min.x, height = canvas.max.y - canvas.min.y;
+          const double angle = elevation * std::acos(-1.0) / 180;
+          double y = z - 0.8;
+          double scale = height / span;
+          if (view == ls::View::kOblique) {
+            const double distance = span / (2 * std::tan(std::acos(-1.0) / 12));
+            scale *= distance / (distance - std::sin(angle) * y);
+            y *= std::cos(angle);
+          } else if (view == ls::View::kTop)
+            y = 0;
+          return ImVec2{ canvas.min.x + static_cast<float>(width / 2),
+                         canvas.min.y + static_cast<float>(height / 2 - y * scale) };
+        };
+        const auto foot = project(0), eye = project(gui::g_state.lamp.eye_height);
+        const auto color = ImGui::GetColorU32(ImVec4(0.70f, 0.76f, 0.79f, 1));
+        const auto& draw = *window->DrawList;
+        const auto covers = [&](ImVec2 p) {
+          const auto cross = [](ImVec2 a, ImVec2 b, ImVec2 q) {
+            return (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+          };
+          for (int i = 0; i + 2 < draw.IdxBuffer.Size; i += 3) {
+            const auto& a = draw.VtxBuffer[draw.IdxBuffer[i]];
+            const auto& b = draw.VtxBuffer[draw.IdxBuffer[i + 1]];
+            const auto& c = draw.VtxBuffer[draw.IdxBuffer[i + 2]];
+            if (a.col != color || b.col != color || c.col != color || std::abs(cross(a.pos, b.pos, c.pos)) < 0.01f)
+              continue;
+            const auto x = cross(a.pos, b.pos, p), y = cross(b.pos, c.pos, p), z = cross(c.pos, a.pos, p);
+            if ((x >= 0 && y >= 0 && z >= 0) || (x <= 0 && y <= 0 && z <= 0))
+              return true;
+          }
+          return false;
+        };
+        // AddLine snaps its center by half a pixel before rasterizing; the ground ruler stays world-derived.
+        const ImVec2 foot_ink{ foot.x + 0.5f, foot.y + 0.5f };
+        if (!covers(eye) || (detail > 0 && !covers(foot_ink))) {
+          CaptureLampFrame(ctx, name);
+          ctx->LogError("Observer %s: eye (%g,%g) ink=%d; ground (%g,%g) ink=%d", name, eye.x, eye.y, covers(eye),
+                        foot.x, foot.y, covers(foot));
+          return false;
+        }
+        int vertices = 0;
+        for (const auto& vertex : draw.VtxBuffer) {
+          if (vertex.col != color || !ImRect(canvas.min, canvas.max).Contains(vertex.pos))
+            continue;
+          ++vertices;
+          if (detail == 0 && std::hypot(vertex.pos.x - eye.x, vertex.pos.y - eye.y) > gui::UiPx(3))
+            return false;
+          if (detail == 1 && std::abs(vertex.pos.x - eye.x) > gui::UiPx(3))
+            return false;
+        }
+        return vertices > 0 && CaptureLampFrame(ctx, name) && gui::SerializeGuiStateJson(gui::g_state) == before;
+      };
+      IM_CHECK(observe(ls::View::kOblique, -60, 25, 12, "e1_observer_3d_low.png", 2));
+      IM_CHECK(observe(ls::View::kOblique, 45, 65, 12, "e1_observer_3d_high.png", 2));
+      IM_CHECK(observe(ls::View::kSide, 0, 0, 12, "e1_observer_side.png", 2));
+      IM_CHECK(observe(ls::View::kSide, 0, 0, 100, "e1_observer_line.png", 1));
+      IM_CHECK(observe(ls::View::kSide, 0, 0, 1000, "e1_observer_eye_only.png", 0));
+      IM_CHECK(observe(ls::View::kTop, 0, 0, 12, "e1_observer_top.png", 0));
+    };
+  }
+  {
+    auto* t =
+        IM_REGISTER_TEST(engine, "lamp_scene", "radius_readouts_are_three_significant_digits_without_model_rounding");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      const auto dir = lumice::test_user_defaults::FreshOverlayDir("lamp_e1_readouts");
+      lumice::test_user_defaults::ScopedUserConfigSource source(gui::UserConfigSource::kExplicitDir, dir);
+      ResetTestState();
+      ctx->Yield(2);
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->Yield(2);
+      IM_CHECK_EQ(gui::g_state.lamp.extinction_per_km, 1);
+      const auto* main = ctx->ItemInfo("**/lamp.radius/###scalar_input").Window;
+      IM_CHECK(main);
+      IM_CHECK(CaptureLampFrame(ctx, "e1_main_normal.png"));
+      const auto exercise = [&](const ImGuiWindow* host, const char* name) {
+        const auto id = ImHashStr("lamp.radius", 0, host->ID);
+        const auto input = ImHashStr("###scalar_input", 0, id);
+        const auto slider = ImHashStr("###scalar_slider", 0, id);
+        for (const char* text : { "0", "0.00123", "0.0123", "0.0567", "0.15", "0.153" }) {
+          ctx->ItemInputValue(input, text);
+          ctx->KeyPress(ImGuiKey_Escape);
+          ctx->MouseMoveToPos({ -100, -100 });
+          ctx->Yield(2);
+          const float original = std::strtof(text, nullptr);
+          const auto shown = lumice::test::DrawnAscii(*host->DrawList, ctx->ItemInfo(input).RectFull);
+          if (gui::g_state.lamp.radius != original || shown != text) {
+            ctx->LogError("%s radius %s rendered '%s'", name, text, shown.c_str());
+            return false;
+          }
+          const std::string capture = std::string("e1_") + name + "_radius_" + text + ".png";
+          if (!CaptureLampFrame(ctx, capture.c_str()))
+            return false;
+          ctx->MouseMove(input);
+          ctx->Yield(2);
+          char exact[32];
+          std::snprintf(exact, sizeof(exact), "%.9g", original);
+          if (gui::g_state.lamp.radius != original)
+            return false;
+          ctx->ItemClick(input);
+          ctx->Yield(2);
+          const auto* editing = ImGui::GetInputTextState(input);
+          if (!editing || std::string(editing->TextA.Data) != exact || gui::g_state.lamp.radius != original) {
+            ctx->LogError("%s radius %s exact activation text '%s' expected '%s'", name, text,
+                          editing ? editing->TextA.Data : "<inactive>", exact);
+            return false;
+          }
+          ctx->KeyPress(ImGuiKey_Escape);
+          // An actual held track drag must update the paired readout without rounding storage.
+          const auto track = ctx->ItemInfo(slider).RectFull;
+          ctx->MouseMoveToPos(track.GetCenter());
+          ctx->MouseDown(ImGuiMouseButton_Left);
+          ctx->MouseMoveToPos({ track.GetCenter().x + 3, track.GetCenter().y });
+          ctx->Yield(2);
+          char dragging[32];
+          std::snprintf(dragging, sizeof(dragging), "%.3g", gui::g_state.lamp.radius);
+          const auto dragged = lumice::test::DrawnAscii(*host->DrawList, ctx->ItemInfo(input).RectFull);
+          ctx->MouseUp(ImGuiMouseButton_Left);
+          if (dragged != dragging)
+            return false;
+          ctx->ItemInputValue(input, text);
+          ctx->KeyPress(ImGuiKey_Escape);
+          const auto path = GuiTestTempPath("e1_radius.lmc");
+          if (!gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false))
+            return false;
+          gui::GuiState loaded;
+          gui::LmcTexture texture;
+          if (!gui::LoadLmcFile(path, loaded, texture) || loaded.lamp.radius != original)
+            return false;
+        }
+        ctx->ItemInputValue(input, "2.1234567");
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->MouseMoveToPos({ -100, -100 });
+        ctx->Yield(2);
+        if (gui::g_state.lamp.radius != 2.1234567f ||
+            lumice::test::DrawnAscii(*host->DrawList, ctx->ItemInfo(input).RectFull) != "2.12")
+          return false;
+        const auto path = GuiTestTempPath("e1_radius_exact.lmc");
+        gui::GuiState reopened;
+        gui::LmcTexture texture;
+        if (!gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false) || !gui::LoadLmcFile(path, reopened, texture))
+          return false;
+        return reopened.lamp.radius == 2.1234567f;
+      };
+      IM_CHECK(exercise(main, "main"));
+      gui::g_state.lamp.has_z_max = true;
+      gui::g_state.lamp.z_min = 5;
+      gui::g_state.lamp.z_max = 2;
+      ctx->Yield(2);
+      IM_CHECK(CaptureLampFrame(ctx, "e1_main_error.png"));
+      ctx->ItemClick("**/Lamp Scene (3D)...");
+      ctx->Yield(3);
+      const auto* form = ctx->ItemInfo("**/lamp.eye_height/###scalar_input").Window;
+      IM_CHECK(form);
+      IM_CHECK(exercise(form, "scene"));
+      ctx->ScrollToBottom(form->ID);
+      IM_CHECK(CaptureLampFrame(ctx, "e1_scene_error.png"));
+      gui::g_state.lamp.z_min = -1.6f;
+      gui::g_state.lamp.z_max = 28.4f;
+      ctx->ScrollToTop(form->ID);
+      IM_CHECK(CaptureLampFrame(ctx, "e1_scene_normal.png"));
+    };
+  }
   {
     auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "perspective_depth_drag_zoom_and_projection_help");
     t->TestFunc = [](ImGuiTestContext* ctx) {
