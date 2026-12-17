@@ -1835,6 +1835,74 @@ TEST(DocumentRoundtripChain, LampExtinctionNewSeedAndPhysicalImportDefaultsHaveS
   }
 }
 
+TEST(DocumentRoundtripChain, LampDormantLayerSurvivesImportProjectAndPhysicalJsonWithoutTruncation) {
+  auto input = nlohmann::json::parse(kLampImport);
+  input["scene"]["light_source"]["azimuth"] = 0;
+  auto second = input["crystal"][0];
+  second["id"] = 2;
+  second["axis"]["azimuth"] = { { "type", "uniform" }, { "mean", 0 }, { "std", 0 } };
+  input["crystal"].push_back(second);
+  input["filter"] = { { { "id", 3 }, { "type", "raypath" }, { "raypath", { 3, 5 } } } };
+  input["scene"]["scattering"][0]["entries"][0]["filter"] = 3;
+  input["scene"]["scattering"][0]["prob"] = .5;
+  input["scene"]["scattering"].push_back(
+      { { "prob", .25 },
+        { "entries", { { { "crystal", 1 }, { "proportion", 23 } }, { { "crystal", 2 }, { "proportion", 77 } } } } });
+  input["scene"]["scattering"][1]["entries"][0]["filter"] = 3;
+  GuiState imported;
+  ASSERT_TRUE(DeserializeFromJson(input.dump(), imported));
+  const RoundtripTempFile file{ std::filesystem::temp_directory_path() / "lumice_lamp_dormant_roundtrip.lmc" };
+  ASSERT_TRUE(SaveLmcFile(file.path, imported, g_preview, false));
+  GuiState project;
+  LmcTexture texture;
+  ASSERT_TRUE(LoadLmcFile(file.path, project, texture));
+  ASSERT_EQ(project.layers.size(), 2u);
+  EXPECT_EQ(project.layers, imported.layers);
+  EXPECT_EQ(project.crystals, imported.crystals);
+  EXPECT_EQ(project.layers[0].entries[0].crystal_id, project.layers[1].entries[0].crystal_id);
+  EXPECT_EQ(project.layers[0].entries[0].filter_id, project.layers[1].entries[0].filter_id);
+  auto linked = nlohmann::json::parse(SerializeGuiStateJson(project));
+  linked["layers"][1]["entries"][0]["crystal"]["shape"]["height"] = 9;
+  GuiState unchanged = project;
+  EXPECT_FALSE(DeserializeGuiStateJson(linked.dump(), unchanged));
+  EXPECT_EQ(SerializeGuiStateJson(unchanged), SerializeGuiStateJson(project));
+  auto legacy = nlohmann::json::parse(SerializeGuiStateJson(project));
+  for (auto& layer : legacy["layers"]) {
+    for (auto& entry : layer["entries"]) {
+      entry.erase("crystal_link");
+      entry.erase("filter_link");
+    }
+  }
+  GuiState independent;
+  ASSERT_TRUE(DeserializeGuiStateJson(legacy.dump(), independent));
+  EXPECT_NE(independent.layers[0].entries[0].crystal_id, independent.layers[1].entries[0].crystal_id);
+  const auto dormant_id = project.layers[1].entries[1].crystal_id;
+  EXPECT_FLOAT_EQ(project.crystals[dormant_id].azimuth.std, 0);
+  const auto roundtrip = [&](bool lamp) {
+    project.use_lamp = lamp;
+    const auto committed = lumice::test::CommitSceneJson(project);
+    ASSERT_FALSE(committed.is_null());
+    EXPECT_EQ(committed["scene"]["scattering"].size(), 2u);
+    EXPECT_EQ(committed["scene"]["scattering"][0]["prob"], .5);
+    EXPECT_EQ(committed["scene"]["scattering"][1]["prob"], .25);
+    std::string exported, warning;
+    ASSERT_TRUE(BuildExportJsonOrWarn(project, &exported, &warning)) << warning;
+    GuiState again;
+    ASSERT_TRUE(DeserializeFromJson(exported, again));
+    ASSERT_EQ(again.layers.size(), 2u);
+    EXPECT_EQ(again.layers[0].entries[0].crystal_id, again.layers[1].entries[0].crystal_id);
+    EXPECT_FLOAT_EQ(again.crystals[again.layers[1].entries[1].crystal_id].azimuth.std, 0);
+  };
+  roundtrip(true);
+  roundtrip(false);
+  roundtrip(true);
+  auto broken = input;
+  broken["scene"]["scattering"][1]["entries"][0]["crystal"] = 999;
+  const auto before = SerializeGuiStateJson(project);
+  EXPECT_FALSE(DeserializeFromJson(broken.dump(), project));
+  EXPECT_EQ(SerializeGuiStateJson(project), before);
+}
+
 TEST(DocumentRoundtripChain, LampUnsupportedInputsPreserveTheCurrentScene) {
   auto input = nlohmann::json::parse(kLampImport);
   input["filter"] = nlohmann::json::array({ { { "id", 39 }, { "type", "direction" } } });

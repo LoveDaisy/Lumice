@@ -51,6 +51,8 @@ struct SceneConfig {
   RayAllocationMode ray_allocation_ = RayAllocationMode::kProportional;
   LightSourceConfig light_source_;
   std::vector<MsInfo> ms_;  // (prob, [scattering_info, ...])
+
+  size_t ActiveLayerCount() const { return ActiveScatteringLayerCount(light_source_.lamp_.has_value(), ms_.size()); }
 };
 
 using SceneConfigPtrU = std::unique_ptr<SceneConfig>;

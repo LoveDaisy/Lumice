@@ -52,6 +52,7 @@
 // imgui_internal.h for SeparatorEx(ImGuiSeparatorFlags_Vertical) only — the one themed vertical
 // rule ImGui has; the public Separator() is horizontal-only. Same precedent as theme.cpp.
 #include "imgui_internal.h"
+#include "presenter/entry_editor_presenter.hpp"
 #include "util/color_space.hpp"
 #include "util/path_utils.hpp"  // PathToU8 — the pending export path is shown in the overwrite prompt
 
@@ -981,8 +982,14 @@ void RenderLeftPanel(float window_height) {
 
   // ---- Bottom toolbar: add layer only (per-layer delete lives on the header row) ----
   ImGui::Spacing();
-  if (components::DrawInlineAction("+ Layer")) {
-    AddScatteringLayer(g_state);
+  {
+    const components::DisabledControls unavailable(!ScatteringSequenceEditable(g_state));
+    if (components::DrawInlineAction("+ Layer")) {
+      AddScatteringLayer(g_state);
+    }
+  }
+  if (!ScatteringSequenceEditable(g_state)) {
+    components::ItemTooltip(kLampScatteringHelp);
   }
 
   // Process edit request: open modal if an edit button or card area was clicked

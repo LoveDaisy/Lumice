@@ -79,6 +79,14 @@ compile-cache entry of every TU in the includer's closure, so keeping the define
 `lumice_base.h`'s wide closure makes a bump recompile only the files that textually use the
 macro. Include `lumice_api_version.h` directly wherever you reference `LUMICE_API_VERSION`.
 
+### Scattering participation
+
+`lumice_scene.h` provides the pure capability query
+`LUMICE_GetActiveScatteringLayerCount(type, configured_count)`: Sun returns the full count;
+Lamp returns at most one; an unknown type returns zero. It does not edit or validate a scene.
+The solver, Lamp compatibility validation and GUI edit admission consume the same engine rule.
+This additive symbol changes no existing ABI layout.
+
 ### Operator-equivalent literal paths (v4.78)
 
 Pure additive editor queries in `lumice_editor.h`; no server, handles, existing

@@ -1803,7 +1803,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
 
   const bool divergent_mode = config.light_source_.lamp_.has_value();
   bool first_ms = true;
-  for (size_t mi = 0; mi < config.ms_.size() && !stop_; mi++) {
+  for (size_t mi = 0; mi < config.ActiveLayerCount() && !stop_; mi++) {
     const auto& m = config.ms_[mi];
     const MsInfo single_scattering{};  // prob=0: every accepted exit is observed, not continued.
     const auto& collect_ms = divergent_mode ? single_scattering : m;
@@ -2307,7 +2307,7 @@ void Simulator::SimulateOneWavelengthWithBackend(TraceBackend& backend, const Sc
   // max_hits*2+4 estimate). Single-MS sessions still drain exactly once.
   std::vector<ExitRayRecord> exit_records;
   bool aborted = false;
-  for (size_t mi = 0; mi < scene.ms_.size(); mi++) {
+  for (size_t mi = 0; mi < scene.ActiveLayerCount(); mi++) {
     if (stop_) {
       aborted = true;
       break;
@@ -2325,7 +2325,7 @@ void Simulator::SimulateOneWavelengthWithBackend(TraceBackend& backend, const Sc
       }
     }
 
-    bool last_layer = scene.light_source_.lamp_ || (mi + 1 == scene.ms_.size());
+    bool last_layer = mi + 1 == scene.ActiveLayerCount();
     if (last_layer) {
       // No Recombine on the final layer — handle goes out of scope.
       break;

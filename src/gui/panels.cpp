@@ -552,6 +552,7 @@ void DrawCrystalCardThumbnail(const GuiState& state, const components::Card& car
   }
 }
 void RenderEntryCards(GuiState& state, int layer_idx) {
+  const bool editable = ScatteringLayerEditable(state, layer_idx);
   auto presenter = EntryEditorPresenter(state, state);
   const auto layer_id = state.layers[layer_idx].id;
   std::vector<CrystalCard> models;
@@ -566,10 +567,18 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
           components::Command{ "delete", "Delete", ICON_FA_XMARK, state.layers[layer_idx].entries.size() > 1,
                                "A layer must keep at least one crystal." } });
     actions.back()[3].tone = components::CommandLayout::Tone::kStop;
+    if (!editable) {
+      for (auto& action : actions.back()) {
+        action.available = false;
+        action.reason = kLampScatteringHelp;
+      }
+    }
   }
   std::vector<components::Card> cards;
   for (size_t i = 0; i < models.size(); ++i) {
     cards.push_back(models[i].Record({ actions[i].data(), actions[i].size() }));
+    cards.back().selectable = editable;
+    cards.back().enabled = editable && cards.back().enabled;
     actions[i][1].notice =
         models[i].link_group ? models[i].link_tooltip.c_str() : "Link to another entry's crystal and filter.";
   }
@@ -579,14 +588,15 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   if (state.LinkSource()) {
     for (auto& card : cards) {
       const auto position = state.Locate(EntryId{ card.id });
-      card.selectable =
-          PickLinkRowStateFor(state, position.layer_idx, position.entry_idx) == PickLinkRowState::kValidTarget;
+      card.selectable = editable && PickLinkRowStateFor(state, position.layer_idx, position.entry_idx) ==
+                                        PickLinkRowState::kValidTarget;
     }
   }
   spec.height = 108;
   spec.thumbnail_width = 96;
   spec.vertical_actions = true;
   spec.child_cards = true;
+  spec.disabled_reason = editable ? nullptr : kLampScatteringHelp;
   ConfigureCrystalCardRelations(state, spec);
   spec.creation_sequence = state.created_entry_seq;
   spec.created_id =
@@ -631,9 +641,13 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   spec.footer_height = ImGui::GetFrameHeight() / CurrentUiScale();
   spec.footer = [&](const components::Card& card) {
     auto* entry = state.Find(EntryId{ card.id });
-    components::ScalarSpec weight{
-      "Weight", 0, 100, "%.1f", SliderScale::kLinear, entry->enabled, kWeightInertTooltip
-    };
+    components::ScalarSpec weight{ "Weight",
+                                   0,
+                                   100,
+                                   "%.1f",
+                                   SliderScale::kLinear,
+                                   editable && entry->enabled,
+                                   editable ? kWeightInertTooltip : kLampScatteringHelp };
     weight.layout.label = LabelPlacement::kLeading;
     if (auto value = components::DrawDomainScalar("weight", weight, entry->proportion)) {
       presenter.SetProportion(entry->id, *value);
@@ -692,14 +706,23 @@ void RenderLayer(GuiState& state, int layer_idx) {
   char header_label[32];
   snprintf(header_label, sizeof(header_label), "Layer %d", layer_idx + 1);
 
-  bool header_open =
-      components::DrawDisclosure(header_label, ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowItemOverlap);
+  const bool editable = ScatteringLayerEditable(state, layer_idx);
+  bool header_open = false;
+  {
+    const components::ControlColors inactive_color(
+        { { ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled) } }, !editable);
+    header_open =
+        components::DrawDisclosure(header_label, ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowItemOverlap);
+  }
+  if (!editable) {
+    components::ItemTooltip(kLampScatteringHelp);
+  }
 
   // Right-aligned delete button on the header row. Only enabled when more than
   // one layer exists (the scattering model requires at least one layer).
   char layer_del_id[32];
   snprintf(layer_del_id, sizeof(layer_del_id), ICON_FA_XMARK "##layer_%d", layer_idx);
-  bool can_delete_layer = state.layers.size() > 1;
+  bool can_delete_layer = ScatteringSequenceEditable(state) && state.layers.size() > 1;
   float layer_del_w = ImGui::CalcTextSize(ICON_FA_XMARK).x + ImGui::GetStyle().FramePadding.x * 2.0f;
   ImGui::SameLine(components::ReadLayout().content_max.x - layer_del_w);
   bool layer_delete_clicked = false;
@@ -712,6 +735,9 @@ void RenderLayer(GuiState& state, int layer_idx) {
     if (can_delete_layer) {
       PopDestructiveStyle();
     }
+  }
+  if (!ScatteringSequenceEditable(state)) {
+    components::ItemTooltip(kLampScatteringHelp);
   }
   if (layer_delete_clicked && can_delete_layer) {
     g_card_views.erase(layer.id.value);
@@ -737,15 +763,21 @@ void RenderLayer(GuiState& state, int layer_idx) {
     snprintf(prob_id, sizeof(prob_id), "Prob.##layer_%d", layer_idx);
     bool is_last_layer = layer_idx == static_cast<int>(state.layers.size()) - 1;
     bool prob_is_zero = IsProbZero(layer.probability);
-    bool disable_slider = is_last_layer && prob_is_zero;
+    const bool continuation_available = ScatteringSequenceEditable(state);
+    bool disable_slider = !continuation_available || (is_last_layer && prob_is_zero);
     {
       const components::DisabledControls disabled{ disable_slider };
 
       const components::ControlGroup control_group{};
-      SliderWithInput(prob_id, &layer.probability, 0.0f, 1.0f, "%.2f");
+      float probability = layer.probability;
+      if (SliderWithInput(prob_id, &probability, 0.0f, 1.0f, "%.2f") && !disable_slider && editable) {
+        layer.probability = probability;
+      }
     }
     const char* prob_tip = nullptr;
-    if (disable_slider) {
+    if (!continuation_available) {
+      prob_tip = kLampScatteringHelp;
+    } else if (disable_slider) {
       prob_tip = "Last layer: all filter-pass rays are effective output; prob does not apply.";
     } else if (is_last_layer && !prob_is_zero) {
       prob_tip =
@@ -758,7 +790,8 @@ void RenderLayer(GuiState& state, int layer_idx) {
     if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
       SetWrappedTooltip("%s", prob_tip);
     }
-    bool show_warning_icon = (is_last_layer && !prob_is_zero) || (!is_last_layer && prob_is_zero);
+    bool show_warning_icon =
+        continuation_available && ((is_last_layer && !prob_is_zero) || (!is_last_layer && prob_is_zero));
     if (show_warning_icon) {
       ImGui::SameLine();
       components::DrawStatusText(WarningTextColor(), ICON_FA_CIRCLE_EXCLAMATION);
@@ -775,7 +808,7 @@ void RenderLayer(GuiState& state, int layer_idx) {
     // one at a time, and the engine already handles it (PartitionCrystalRayNum returns an
     // all-zero allocation for a zero total; see its AllZeroProportions unit test), so there is
     // nothing to guard against, only something to point out.
-    if (LayerProducesNoRays(layer)) {
+    if (editable && LayerProducesNoRays(layer)) {
       // Its own line rather than SameLine on the prob row: that row may already be showing a
       // CIRCLE_EXCLAMATION for the prob footguns, and two identical glyphs side by side saying
       // different things is worse than no icon at all.
@@ -792,9 +825,15 @@ void RenderLayer(GuiState& state, int layer_idx) {
     ImGui::Spacing();
     char add_id[32];
     snprintf(add_id, sizeof(add_id), "+ Crystal##layer_%d", layer_idx);
-    if (components::DrawInlineAction(add_id)) {
-      EntryEditorPresenter(state, state).AddEntry(layer.id);
-      g_thumbnail_cache.OnLayerStructureChanged();
+    {
+      const components::DisabledControls unavailable(!editable);
+      if (components::DrawInlineAction(add_id)) {
+        EntryEditorPresenter(state, state).AddEntry(layer.id);
+        g_thumbnail_cache.OnLayerStructureChanged();
+      }
+    }
+    if (!editable) {
+      components::ItemTooltip(kLampScatteringHelp);
     }
   }
 
@@ -813,6 +852,9 @@ void RenderScatteringSection(GuiState& state) {
 }
 
 void AddScatteringLayer(GuiState& state) {
+  if (!ScatteringSequenceEditable(state)) {
+    return;
+  }
   // Bind the new layer's seed entry to a fresh pool slot — see the "+ Crystal"
   // handler for the same rationale (avoid implicit link to slot 0).
   Layer new_layer;
@@ -856,6 +898,10 @@ void RequestEntryCardEdit(int layer_idx, int entry_idx) {
 }
 
 PickLinkRowState PickLinkRowStateFor(const GuiState& state, int layer_idx, int entry_idx) {
+  if (!ScatteringLayerEditable(state, layer_idx) ||
+      (state.LinkSource() && !ScatteringLayerEditable(state, state.Locate(*state.LinkSource()).layer_idx))) {
+    return PickLinkRowState::kDisabledSelfOrShared;
+  }
   if (!state.LinkSource().has_value()) {
     // No pick armed: every row is a plain editor-opening target; the state's only consumer
     // checks it under an armed pick, and kValidTarget is the answer that keeps that call site

@@ -75,6 +75,12 @@ static_assert(LUMICE_API_VERSION >= 439, "Lumice header too old for this integra
 `lumice_base.h` 的宽闭包之外，bump 就只需重编文本上使用该宏的文件。凡引用 `LUMICE_API_VERSION`
 处请直接包含 `lumice_api_version.h`。
 
+### 散射参与范围
+
+`lumice_scene.h` 的纯能力查询 `LUMICE_GetActiveScatteringLayerCount(type, configured_count)`：
+Sun 返回全部配置层数，Lamp 至多返回一层，未知光源类型返回零。查询不修改或校验场景。
+求解器、Lamp 兼容性校验和 GUI 编辑准入共用同一引擎规则；此追加符号不改变既有 ABI 布局。
+
 ### 算子等价字面光路（v4.78）
 
 `lumice_editor.h` 的纯追加查询，不创建服务器或句柄，不改既有符号和结构体布局。

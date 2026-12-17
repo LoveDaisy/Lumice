@@ -44,6 +44,7 @@ struct CardListSpec {
   CardRelations* relations = nullptr;
   int selected_link_group = 0;
   bool editing = false;
+  const char* disabled_reason = nullptr;  // help for a nonselectable card, outside its dimmed ink scope
 };
 struct CardListState {
   uint64_t last_creation_sequence = 0;

@@ -301,8 +301,8 @@ std::vector<WedgePreset> GetWedgePresets() {
 
 
 void OpenEditModal(const EditRequest& req, GuiState& state) {
-  if (req.target == EditTarget::kNone || req.layer_idx < 0 || req.layer_idx >= static_cast<int>(state.layers.size()) ||
-      req.entry_idx < 0 || req.entry_idx >= static_cast<int>(state.layers[req.layer_idx].entries.size())) {
+  if (req.target == EditTarget::kNone || !ScatteringLayerEditable(state, req.layer_idx) || req.entry_idx < 0 ||
+      req.entry_idx >= static_cast<int>(state.layers[req.layer_idx].entries.size())) {
     return;
   }
   state.EnsureEntityIds();
@@ -1314,6 +1314,9 @@ void NotifyLayerDeleted(GuiState& state, int deleted_layer_idx) {
 }
 
 void StartLinkPickMode(GuiState& state, int layer_idx, int entry_idx) {
+  if (!ScatteringLayerEditable(state, layer_idx)) {
+    return;
+  }
   if (g_edit.open) {
     (void)state;
     g_edit.open = false;
@@ -1401,12 +1404,16 @@ void RenderSection(const char* title, int index, const std::function<void()>& bo
 }
 }  // namespace
 void RenderEditModals(GuiState& state, GLFWwindow* window) {
+  if (const auto source = state.LinkSource();
+      source && !ScatteringLayerEditable(state, state.Locate(*source).layer_idx)) {
+    state.armed_mode.Disarm();
+  }
   if (!g_edit.open) {
     ClearSummandKeyboardSession();
     return;
   }
   const auto position = state.active_entry ? state.Locate(*state.active_entry) : SceneDocument::Position{};
-  if (position.layer_idx < 0 || g_edit.document != &state) {
+  if (!ScatteringLayerEditable(state, position.layer_idx) || g_edit.document != &state) {
     CloseEditModalOnDocumentReset();
     return;
   }

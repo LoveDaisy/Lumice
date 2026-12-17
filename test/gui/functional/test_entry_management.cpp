@@ -1,6 +1,7 @@
 // Real card wiring and gestures; identity and business permutations live in headless tests.
 #include <string>
 
+#include "IconsFontAwesome6.h"
 #include "gui/crystal_card.hpp"
 #include "gui/edit_modals.hpp"
 #include "gui/group_swatch.hpp"
@@ -8,6 +9,7 @@
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
 #include "presenter/entry_editor_presenter.hpp"
+#include "support/gui/drawn_text.hpp"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -61,6 +63,141 @@ ImGuiID WeightId(int index) {
 }  // namespace
 
 void RegisterEntryManagementTests(ImGuiTestEngine* engine) {
+  {
+    auto* t =
+        IM_REGISTER_TEST(engine, "entry_management", "lamp_scattering_admission_preserves_layers_and_shared_entries");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      Prepare(ctx, 2);
+      const ScopedPopups guard(ctx);
+      auto& state = gui::g_state;
+      gui::AddScatteringLayer(state);
+      auto presenter = gui::EntryEditorPresenter(state, state);
+      presenter.AddEntry(state.layers[1].id);
+      state.layers[0].probability = .5f;
+      state.layers[1].probability = .25f;
+      const auto first = state.layers[0].entries[0].id;
+      const auto shared = state.layers[1].entries[0].id;
+      const auto dormant = state.layers[1].entries[1].id;
+      IM_CHECK(presenter.LinkEntry(shared, first));
+      const auto archive = [&](const char* filename) {
+        g_fullframe_capture.Reset();
+        g_fullframe_capture.requested.store(true);
+        for (int frame = 0; frame < 10 && !g_fullframe_capture.done.load(); ++frame) {
+          ctx->Yield();
+        }
+        if (!g_fullframe_capture.done.load()) {
+          return false;
+        }
+        const auto rgb = lumice::test::StripAlpha(g_fullframe_capture.pixels.data(), g_fullframe_capture.width,
+                                                  g_fullframe_capture.height);
+        return lumice::test::SavePng(GuiTestTempPath(filename).string().c_str(), rgb.data(), g_fullframe_capture.width,
+                                     g_fullframe_capture.height, 3);
+      };
+      ctx->Yield(5);
+      ctx->MouseMoveToPos({ 900, 700 });
+      IM_CHECK(archive("scattering_sun_before.png"));
+      gui::OpenEditModal({ gui::EditTarget::kAxis, 1, 1 }, state);
+      ctx->Yield(3);
+      IM_CHECK(gui::IsEditModalOpen());
+      ctx->ItemClick("**/light_source/lamp/###command");
+      ctx->Yield(3);
+      IM_CHECK(!gui::IsEditModalOpen());
+      const auto frozen = gui::SerializeGuiStateJson(state);
+      const auto blocked_click = [&](ImGuiID id) {
+        const auto item = ctx->ItemInfo(id);
+        if (!(item.ItemFlags & ImGuiItemFlags_Disabled)) {
+          return false;
+        }
+        ctx->MouseMoveToPos(item.RectFull.GetCenter());
+        ctx->MouseClick(0);
+        ctx->Yield(2);
+        return gui::SerializeGuiStateJson(state) == frozen;
+      };
+      IM_CHECK(blocked_click(ctx->ItemInfo("**/+ Layer").ID));
+      IM_CHECK(blocked_click(ctx->ItemInfo("**/" ICON_FA_XMARK "##layer_0").ID));
+      IM_CHECK(blocked_click(ctx->ItemInfo("**/" ICON_FA_XMARK "##layer_1").ID));
+      IM_CHECK(blocked_click(ctx->ItemInfo("**/+ Crystal##layer_1").ID));
+      const auto drag_probability = [&](int layer) {
+        const std::string probability = "**/##Prob.##layer_" + std::to_string(layer) + "_slider";
+        const auto info = ctx->ItemInfo(probability.c_str());
+        if (!(info.ItemFlags & ImGuiItemFlags_Disabled)) {
+          return false;
+        }
+        ctx->MouseMoveToPos(info.RectFull.GetCenter());
+        ctx->MouseDown(0);
+        ctx->MouseMoveToPos({ info.RectFull.Min.x, info.RectFull.GetCenter().y });
+        ctx->MouseUp(0);
+        ctx->Yield(2);
+        return gui::SerializeGuiStateJson(state) == frozen;
+      };
+      IM_CHECK(drag_probability(0));
+      IM_CHECK(drag_probability(1));
+      IM_CHECK(blocked_click(CardActionId(2, "toggle")));
+      IM_CHECK(blocked_click(CardActionId(2, "link")));
+      IM_CHECK(blocked_click(CardActionId(2, "duplicate")));
+      IM_CHECK(blocked_click(CardActionId(2, "delete")));
+      IM_CHECK(blocked_click(WeightId(2)));
+      const auto from = CardBlankSpot(2);
+      ctx->MouseMoveToPos(from);
+      ctx->MouseClick(0);
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos(CardBlankSpot(3));
+      ctx->MouseUp(0);
+      ctx->Yield(3);
+      IM_CHECK(!gui::IsEditModalOpen());
+      IM_CHECK_EQ(gui::SerializeGuiStateJson(state), frozen);
+      gui::StartLinkPickMode(state, 0, 0);
+      ctx->MouseMoveToPos(CardBlankSpot(3));
+      ctx->MouseClick(0);
+      ctx->Yield(2);
+      IM_CHECK_EQ(state.Find(first)->crystal_id, state.Find(shared)->crystal_id);
+      IM_CHECK_NE(state.Find(first)->crystal_id, state.Find(dormant)->crystal_id);
+      ctx->MouseMoveToPos(ctx->ItemInfo("**/+ Layer").RectFull.GetCenter());
+      ctx->Yield(50);
+      const auto readable_help = [] {
+        for (const auto* window : ImGui::GetCurrentContext()->Windows) {
+          if (window->Active && !window->Hidden && (window->Flags & ImGuiWindowFlags_Tooltip) &&
+              lumice::test::DrawnAscii(*window->DrawList, window->Rect()).find("SwitchbacktoSuntoeditthem.") !=
+                  std::string::npos) {
+            const auto normal = ImGui::GetColorU32(ImGuiCol_Text);
+            const auto white = ImGui::GetFontTexUvWhitePixel();
+            return std::any_of(window->DrawList->VtxBuffer.begin(), window->DrawList->VtxBuffer.end(),
+                               [&](const auto& vertex) {
+                                 return vertex.col == normal && (vertex.uv.x != white.x || vertex.uv.y != white.y);
+                               });
+          }
+        }
+        return false;
+      };
+      IM_CHECK(readable_help());
+      IM_CHECK(archive("scattering_lamp_disabled_hover.png"));
+      ctx->MouseMoveToPos(ctx->ItemInfo("**/Layer 2").RectFull.GetCenter());
+      ctx->Yield(50);
+      IM_CHECK(readable_help());
+      IM_CHECK(archive("scattering_lamp_layer_title_hover.png"));
+      IM_CHECK(gui::SaveLmcFile(GuiTestTempPath("scattering_lamp_multilayer.lmc"), state, gui::g_preview, false));
+      ctx->MouseMoveToPos(CardBlankSpot(0));
+      ctx->MouseClick(0);
+      ctx->Yield(3);
+      IM_CHECK(gui::IsEditModalOpen());
+      ctx->ItemInputValue("**/##crystal_name", "Lamp shared crystal");
+      ctx->Yield(2);
+      IM_CHECK_EQ(state.crystals[state.Find(shared)->crystal_id].name, "Lamp shared crystal");
+      gui::CloseEditModalOnDocumentReset();
+      gui::StartLinkPickMode(state, 0, 0);
+      ctx->ItemClick("**/light_source/sun/###command");
+      ctx->Yield(3);
+      IM_CHECK(!state.use_lamp);
+      IM_CHECK_EQ(state.layers.size(), 2u);
+      IM_CHECK_EQ(state.layers[0].probability, .5f);
+      IM_CHECK_EQ(state.layers[1].probability, .25f);
+      IM_CHECK(!(ctx->ItemInfo(CardActionId(2, "duplicate")).ItemFlags & ImGuiItemFlags_Disabled));
+      ctx->ItemClick(CardActionId(3, "duplicate"));
+      ctx->Yield(3);
+      IM_CHECK_EQ(state.layers[1].entries.size(), 3u);
+      IM_CHECK(archive("scattering_sun_restored.png"));
+    };
+  }
   {
     auto* t =
         IM_REGISTER_TEST(engine, "entry_management", "escape_consumes_text_then_modal_then_pick_without_closing_tools");

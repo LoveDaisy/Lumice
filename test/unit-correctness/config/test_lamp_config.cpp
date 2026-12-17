@@ -76,6 +76,62 @@ TEST(LampConfig, RejectsDirectionFiltersButSolarPathStillAcceptsThem) {
   EXPECT_NO_THROW(root.get<lumice::ConfigManager>());
 }
 
+TEST(LampConfig, InactiveLayersKeepAuthoredDataButDoNotRequireLampOrientationSupport) {
+  auto root = SceneJson(LampJson());
+  auto second = root["crystal"][0];
+  second["id"] = 2;
+  second["axis"]["azimuth"] = { { "type", "uniform" }, { "mean", 0 }, { "std", 0 } };
+  root["crystal"].push_back(second);
+  root["scene"]["scattering"][0]["prob"] = 0.5;
+  root["scene"]["scattering"].push_back(
+      { { "prob", 0.25 }, { "entries", { { { "crystal", 2 }, { "proportion", 100 } } } } });
+  auto config = root.get<lumice::ConfigManager>();
+  EXPECT_EQ(config.scene_.ActiveLayerCount(), 1u);
+  ASSERT_EQ(config.scene_.ms_.size(), 2u);
+  EXPECT_FLOAT_EQ(config.scene_.ms_[0].prob_, 0.5f);
+  EXPECT_FLOAT_EQ(config.scene_.ms_[1].prob_, 0.25f);
+  EXPECT_EQ(Json(config)["scene"]["scattering"].size(), 2u);
+  root["scene"]["scattering"][0]["entries"][0]["crystal"] = 2;
+  try {
+    (void)root.get<lumice::ConfigManager>();
+    FAIL() << "Participating layer must still reject unsupported azimuth";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_NE(std::string(error.what()).find("Layer 1, Entry 1"), std::string::npos);
+  }
+  root["scene"]["light_source"] = { { "type", "sun" }, { "altitude", 12 }, { "spectrum", "D65" } };
+  EXPECT_EQ(root.get<lumice::ConfigManager>().scene_.ActiveLayerCount(), 2u);
+  root["scene"]["light_source"] = LampJson();
+  root["scene"]["scattering"][0]["entries"][0]["crystal"] = 1;
+  auto broken = root;
+  broken["scene"]["scattering"][1]["entries"][0]["crystal"] = 999;
+  EXPECT_ANY_THROW(broken.get<lumice::ConfigManager>());
+  broken = root;
+  broken["scene"]["scattering"][1].erase("prob");
+  EXPECT_ANY_THROW(broken.get<lumice::ConfigManager>());
+}
+
+TEST(LampConfig, DirectionCompatibilityFollowsActiveBindingsIncludingComplexTerms) {
+  auto root = SceneJson(LampJson());
+  root["filter"] = Json::parse(R"([{"id":2,"type":"direction","az":0,"el":20,"radii":5},
+      {"id":3,"type":"complex","composition":[[2]]}])");
+  root["scene"]["scattering"].push_back(root["scene"]["scattering"][0]);
+  for (int filter : { 2, 3 }) {
+    root["scene"]["scattering"][1]["entries"][0]["filter"] = filter;
+    EXPECT_NO_THROW(root.get<lumice::ConfigManager>());
+    root["scene"]["scattering"][0]["entries"][0]["filter"] = filter;
+    EXPECT_THROW(root.get<lumice::ConfigManager>(), std::invalid_argument);
+    root["scene"]["scattering"][0]["entries"][0].erase("filter");
+  }
+  root["scene"]["scattering"][1]["entries"][0]["filter"] = 999;
+  EXPECT_ANY_THROW(root.get<lumice::ConfigManager>());
+  root["scene"]["scattering"][1]["entries"][0].erase("filter");
+  root["raypath_color"] = Json::parse(R"([{"color":[1,0,0],"match":[
+      {"layer":1,"crystal":1,"type":"direction","az":0,"el":20,"radii":5}]}])");
+  EXPECT_NO_THROW(root.get<lumice::ConfigManager>());
+  root["raypath_color"][0]["match"][0]["layer"] = 0;
+  EXPECT_THROW(root.get<lumice::ConfigManager>(), std::invalid_argument);
+}
+
 TEST(LampConfig, SharedSamplerPolicyRejectsAtomsAndSingularOverheadButAcceptsNarrowAndSmoothAzimuth) {
   auto root = SceneJson(LampJson());
   auto& axis = root["crystal"][0]["axis"];

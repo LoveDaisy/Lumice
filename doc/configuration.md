@@ -632,8 +632,16 @@ Angles are degrees. `spectrum` uses the same presets/custom arrays as Sun. A lam
 has no `diameter` or solver `points` field; these keys are rejected.
 
 Only single scattering is supported: layer 0 is traced with all accepted exits emitted,
-irrespective of its continuation `prob`; later layers are not traced. Lamp scenes reject
-`direction` filters (including colour predicates) before tracing. Orientation azimuth
+irrespective of its continuation `prob`; later layers are not traced. All layers, probabilities,
+crystal/filter definitions and references remain in the same data model, project and exported JSON.
+Structural validation still covers the whole document. Lamp-specific orientation and `direction`
+filter compatibility is checked only on the active first layer (including complex-filter terms);
+colour `direction` predicates follow the same active-layer restriction. A later layer's uniform azimuth width 0 therefore
+does not block Lamp, but that same entry in the first layer is rejected with its layer/entry location.
+The GUI keeps later layers visible but read-only and disables adding/deleting layers and all `Prob.`
+controls; switching back to Sun restores editing without rewriting values or disconnecting shared
+crystals. GUI import still refuses filters its editor cannot represent rather than discarding them.
+Orientation azimuth in a participating layer
 must be continuous; fully frozen orientations are rejected. Within 0.1 degree of an
 overhead/underfoot lamp, zenith and roll must also be continuous. Wide/random laws and
 overhead lamps use toroid sampling; narrow/frozen zenith or roll use pose closure,

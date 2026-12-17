@@ -226,6 +226,9 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     }
     const bool hovered =
         ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseHoveringRect(start, end);
+    if (hovered && !card.selectable && spec.disabled_reason) {
+      SetWrappedTooltip("%s", spec.disabled_reason);
+    }
     if (hovered && spec.relations) {
       spec.relations->next_hovered = card.id;
       spec.relations->next_group = card.link_group;

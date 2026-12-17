@@ -286,6 +286,11 @@ typedef struct LUMICE_ScatterLayer_ {
 
 typedef enum LUMICE_LightSourceType_ { LUMICE_LIGHT_SUN = 0, LUMICE_LIGHT_LAMP = 1 } LUMICE_LightSourceType;
 
+// Number of leading scattering layers the current solver uses, without changing stored layers.
+// Sun uses all configured layers; Lamp currently uses only the first and ignores continuation prob.
+// An unknown light type returns 0. This pure capability query needs no scene or server.
+LUMICE_API size_t LUMICE_GetActiveScatteringLayerCount(LUMICE_LightSourceType type, size_t configured_count);
+
 typedef struct LUMICE_SunGeometry_ {
   float altitude;  // Degrees
   float azimuth;

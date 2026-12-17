@@ -52,6 +52,13 @@ std::string ReplaceEquivalentPath(const std::string& text, const EquivalentRow& 
 
 namespace lumice::gui {
 
+// Editing follows solver participation without changing the document's shared pools.
+bool ScatteringLayerEditable(const SceneDocument& document, int layer_index);
+bool ScatteringSequenceEditable(const SceneDocument& document);
+inline constexpr const char* kLampScatteringHelp =
+    "Lamp currently uses only the first scattering layer and ignores continuation probability. "
+    "Layers, links and probabilities are preserved. Switch back to Sun to edit them.";
+
 // All entry mutations act on identity. Positions are resolved only at the operation boundary.
 class DocumentOps {
  public:

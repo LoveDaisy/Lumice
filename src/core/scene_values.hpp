@@ -1,6 +1,7 @@
 #ifndef LUMICE_CORE_SCENE_VALUES_HPP_
 #define LUMICE_CORE_SCENE_VALUES_HPP_
 
+#include <cstddef>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -46,6 +47,11 @@ struct LampParam {
   float extinction_{};            // Inverse length
   std::optional<LampBeam> beam_;  // Absent = omnidirectional
 };
+
+// Solver participation is independent of the stored document's layer topology.
+inline size_t ActiveScatteringLayerCount(bool finite_distance, size_t configured_count) {
+  return finite_distance && configured_count > 0 ? 1 : configured_count;
+}
 
 struct LightSourceConfig {
   SunParam param_;  // Solar geometry; retained for existing solar consumers.

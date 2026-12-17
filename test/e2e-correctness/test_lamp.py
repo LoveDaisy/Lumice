@@ -1,5 +1,6 @@
 """Lamp product-boundary smoke; numerical backend equivalence lives in parity."""
 
+import copy
 import json
 import platform
 
@@ -23,6 +24,37 @@ def test_lamp_cli_writes_a_nonempty_image(tmp_path):
     assert image.max() > 0
 
 
+def test_lamp_inactive_layer_and_probability_do_not_change_first_layer_output(tmp_path):
+    doc = lamp_scene(ray_num=512)
+    baseline = None
+    for probability in (0, 0.5, 1):
+        case = copy.deepcopy(doc)
+        case["scene"]["scattering"][0]["prob"] = probability
+        second = copy.deepcopy(case["crystal"][0])
+        second["id"] = 2
+        second["axis"]["azimuth"] = {"type": "uniform", "mean": 0, "std": 0}
+        case["crystal"].append(second)
+        case["scene"]["scattering"].append(
+            {"prob": 0, "entries": [{"crystal": 2, "proportion": 100}]})
+        config = tmp_path / "lamp.json"
+        config.write_text(json.dumps(case))
+        result = run_lumice(["-f", str(config), "-o", str(tmp_path),
+                             "--backend", "cpu", "--seed", "123"])
+        assert result.returncode == 0, result.stdout + result.stderr
+        images = list(tmp_path.glob("img_*.jpg"))
+        assert len(images) == 1
+        image = images[0].read_bytes()
+        images[0].unlink()  # The next comparison must use the next run, never a stale image.
+        if baseline is None:
+            baseline = image
+        assert image == baseline
+    case["scene"]["scattering"][0]["entries"][0]["crystal"] = 2
+    config.write_text(json.dumps(case))
+    result = run_lumice(["-f", str(config), "-o", str(tmp_path), "--backend", "cpu"])
+    assert result.returncode != 0
+    assert "Layer 1, Entry 1" in result.stdout + result.stderr
+
+
 @pytest.mark.slow
 def test_lamp_capi_analysis_keeps_chain_capture_with_gpu_preference(tmp_path):
     # MC discovery is a CPU session by contract, irrespective of render preference.
@@ -32,7 +64,16 @@ def test_lamp_capi_analysis_keeps_chain_capture_with_gpu_preference(tmp_path):
     config = tmp_path / "lamp.json"
     doc = lamp_scene(ray_num=4096)
     doc["scene"]["scattering"][0]["prob"] = 1.0
-    doc["scene"]["scattering"].append(doc["scene"]["scattering"][0].copy())
+    doc["scene"]["scattering"].append(copy.deepcopy(doc["scene"]["scattering"][0]))
+    second = copy.deepcopy(doc["crystal"][0])
+    second["id"] = 2
+    second["axis"]["azimuth"] = {"type": "uniform", "mean": 0, "std": 0}
+    doc["crystal"].append(second)
+    doc["scene"]["scattering"][1]["entries"][0]["crystal"] = 2
+    doc["filter"] = [{"id": 13, "type": "direction", "az": 0, "el": 20, "radii": 5}]
+    doc["scene"]["scattering"][1]["entries"][0]["filter"] = 13
+    doc["raypath_color"] = [{"color": [1, 0, 0], "match": [
+        {"layer": 1, "crystal": 2, "type": "direction", "az": 0, "el": 20, "radii": 5}]}]
     config.write_text(json.dumps(doc))
     request = cr.LUMICE_RaypathAnalysisRequest()
     request.roi_mode = cr.LUMICE_RAYPATH_ROI_FULL_SKY

@@ -363,21 +363,32 @@ SceneConfig ParseSceneConfig(const nlohmann::json& j_scene, const ConfigManager&
   }
 
   if (scene.light_source_.lamp_) {
-    // Reject at the scene boundary, before any trace/filter backend is constructed.
-    for (const auto& [id, filter] : m.filters_) {
-      if (const auto* simple = std::get_if<SimpleFilterParam>(&filter.param_);
-          simple && std::holds_alternative<DirectionFilterParam>(*simple)) {
-        throw std::invalid_argument("lamp scenes do not support direction filters (filter " + std::to_string(id) + ")");
-      }
-    }
+    // All layers have already been parsed and their references resolved. Solver-specific
+    // compatibility applies only to participating layers; dormant definitions remain authored data.
     const auto lamp = MakeDivergentLamp(*scene.light_source_.lamp_);
-    for (size_t layer_index = 0; layer_index < scene.ms_.size(); ++layer_index) {
+    for (size_t layer_index = 0; layer_index < scene.ActiveLayerCount(); ++layer_index) {
       const auto& layer = scene.ms_[layer_index];
       for (size_t entry_index = 0; entry_index < layer.setting_.size(); ++entry_index) {
         const auto& setting = layer.setting_[entry_index];
         const auto& axis = setting.crystal_.axis_;
         const std::string location =
             " (Layer " + std::to_string(layer_index + 1) + ", Entry " + std::to_string(entry_index + 1) + ")";
+        const auto has_direction = [](const SimpleFilterParam& param) {
+          return std::holds_alternative<DirectionFilterParam>(param);
+        };
+        bool direction = false;
+        if (const auto* simple = std::get_if<SimpleFilterParam>(&setting.filter_.param_)) {
+          direction = has_direction(*simple);
+        } else {
+          for (const auto& clause : std::get<ComplexFilterParam>(setting.filter_.param_).filters_) {
+            for (const auto& term : clause) {
+              direction |= has_direction(term.second);
+            }
+          }
+        }
+        if (direction) {
+          throw std::invalid_argument("lamp scenes do not support direction filters" + location);
+        }
         const char* error = AxisPoseDensityError(axis);
         if (*error != '\0') {
           throw std::invalid_argument(std::string("lamp orientation: ") + error + location);
@@ -457,8 +468,10 @@ void from_json(const nlohmann::json& j, ConfigManager& m) {
   if (m.scene_.light_source_.lamp_) {
     for (const auto& cls : m.raypath_color_.classes_) {
       for (const auto& match : cls.match_) {
-        if (std::holds_alternative<DirectionFilterParam>(match.predicate_)) {
-          throw std::invalid_argument("lamp scenes do not support direction predicates in raypath_color");
+        if (match.layer_ < m.scene_.ActiveLayerCount() &&
+            std::holds_alternative<DirectionFilterParam>(match.predicate_)) {
+          throw std::invalid_argument("lamp scenes do not support direction predicates in raypath_color (Layer " +
+                                      std::to_string(match.layer_ + 1) + ")");
         }
       }
     }
