@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 501        // ABI version, encoded major*100 + minor (v5.01)
+#define LUMICE_API_VERSION 503        // ABI version, encoded major*100 + minor (v5.03)
+// v5.03 adds GetActiveScatteringLayerCount; existing symbols and layouts are unchanged.
 // v5.01 adds Random radial profiles and raw feature catalogs; existing layouts unchanged.
 // v4.78 adds operator-equivalent literal path expansion/grouping; no layout changes.
 // v4.77 appends optional density_law to Analyze Family/Caustic/Fiber options (breaking; recompile).

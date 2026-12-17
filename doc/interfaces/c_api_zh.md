@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 501        // ABI 版本，编码为 major*100 + minor（v5.01）
+#define LUMICE_API_VERSION 503        // ABI 版本，编码为 major*100 + minor（v5.03）
+// v5.03 追加 GetActiveScatteringLayerCount；既有符号及结构体布局不变。
 // v5.01 追加 Random 径向剖面与原始特征目录；现有结构体布局不变。
 // v4.78 追加算子等价字面光路展开与分组；没有结构体布局变化。
 // v4.77 为 Analyze Family/Caustic/Fiber options 追加可选 density_law（布局破坏性变更，须重新编译）。
