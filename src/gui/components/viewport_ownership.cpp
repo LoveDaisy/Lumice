@@ -92,10 +92,13 @@ void UpdateOwner(ImGuiViewport* viewport) {
 void DestroyOwnedWindow(ImGuiViewport* viewport) {
   RestoreFocusCallback(viewport);
   if (viewport != ImGui::GetMainViewport()) {
-    // ImGui may destroy an owner before its popup. Detach the surviving native child first;
-    // the next update resolves its current parent without retaining an OS handle in app state.
+    // ImGui may destroy an owner before its popup. Use the last NATIVE binding, since this
+    // frame's ParentViewportId may already name another host that has not been bound yet.
+    // Detach/reparent surviving children before releasing the old native handle.
     for (auto* child : ImGui::GetPlatformIO().Viewports) {
-      if (child != viewport && child->ParentViewportId == viewport->ID && child->PlatformHandle) {
+      const auto bound = g_owners.find(child->ID);
+      if (child != viewport && child->PlatformHandle && bound != g_owners.end() &&
+          bound->second == viewport->PlatformHandle) {
         BindOwner(child, ImGui::GetMainViewport());
       }
     }

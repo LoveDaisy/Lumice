@@ -142,6 +142,10 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
     ctx->SetRef(ImGui::GetCurrentContext()->OpenPopupStack.back().Window);
     ctx->ItemClick("Choose");
     IM_CHECK_EQ(probe.selected, 1);
+    ctx->SetRef("Native tool A");
+    ctx->ItemClick("Menu");
+    ctx->Yield(5);
+    IM_CHECK(probe.popup_owner);
     probe.open = false;
     ctx->Yield(5);
     probe.open = true;
