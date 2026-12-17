@@ -452,6 +452,9 @@ InputText 缓冲之外的第四个：Size）。
 macOS 用 normal-level child windows；Windows 用 top-level owner（不是 `WS_CHILD` / `WS_EX_TOPMOST`）；
 X11 用 `WM_TRANSIENT_FOR`，最终堆叠由窗口管理器解释。不通过轮询强夺焦点，不把整个
 应用提升为全局置顶。当前 GLFW/ImGui 多视口依赖桌面窗口定位；Wayland 不是已验证路线。
+macOS 的 GLFW 3.4 文本输入视图可能被系统保留至窗口销毁后；构建本地的 Cocoa TU 补丁让
+`firstRectForCharacterRange` 从仍存活的接收视图读取 frame，不再解引用已释放的 GLFW window。
+补丁不改机器共享依赖缓存，并以源码哈希闸要求依赖升级时重新核验。
 
 **简短试用**：打开 Edit Entry 与 Lamp Scene，分别拖到部分跨出主窗的位置；点主窗操作，
 确认两窗仍可见；交替激活两工具检查重叠区。打开边缘 Combo、楔角预设和 Sync Group 并实际
