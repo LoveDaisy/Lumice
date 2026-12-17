@@ -491,7 +491,7 @@ struct LampConfig : LightSpectrum {
   bool has_z_max = false;
   float z_max = 28.4f;
   float range = 0.0f;
-  float extinction_per_km = 0.0f;
+  float extinction_per_km = 1.0f;  // Fresh GUI documents; decoders retain their wire defaults.
 
   friend bool operator==(const LampConfig& a, const LampConfig& b) {
     return a.eye_height == b.eye_height && a.altitude == b.altitude && a.distance == b.distance &&

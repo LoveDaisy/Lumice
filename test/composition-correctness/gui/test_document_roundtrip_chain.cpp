@@ -1804,6 +1804,37 @@ TEST(DocumentRoundtripChain, LampImportRotatesWorldFrameNotLocalBeamAndExportsPh
   state.use_lamp = false;
   EXPECT_TRUE(ReconcileGuiEffects(state).need_resim);
 }
+TEST(DocumentRoundtripChain, LampExtinctionNewSeedAndPhysicalImportDefaultsHaveSeparateUnits) {
+  GuiState fresh = MinimalDocument();
+  fresh.use_lamp = true;
+  EXPECT_FLOAT_EQ(fresh.lamp.extinction_per_km, 1);
+  std::string exported, warning;
+  ASSERT_TRUE(BuildExportJsonOrWarn(fresh, &exported, &warning));
+  EXPECT_NEAR(nlohmann::json::parse(exported)["scene"]["light_source"]["extinction"].get<float>(), 0.001f, 1e-9f);
+  GuiState again;
+  ASSERT_TRUE(DeserializeFromJson(exported, again));
+  EXPECT_FLOAT_EQ(again.lamp.extinction_per_km, 1);
+  for (const auto& extinction : { nlohmann::json(), nlohmann::json(0), nlohmann::json(0.002) }) {
+    auto input = nlohmann::json::parse(kLampImport);
+    if (extinction.is_null())
+      input["scene"]["light_source"].erase("extinction");
+    else
+      input["scene"]["light_source"]["extinction"] = extinction;
+    if (!DeserializeFromJson(input.dump(), again)) {
+      ADD_FAILURE() << "physical extinction input " << extinction;
+      return;
+    }
+    const float expected = extinction.is_null() ? 0 : extinction.get<float>() * 1000;
+    EXPECT_FLOAT_EQ(again.lamp.extinction_per_km, expected);
+    if (!BuildExportJsonOrWarn(again, &exported, &warning)) {
+      ADD_FAILURE() << warning;
+      return;
+    }
+    EXPECT_NEAR(nlohmann::json::parse(exported)["scene"]["light_source"]["extinction"].get<float>(), expected / 1000,
+                1e-9f);
+  }
+}
+
 TEST(DocumentRoundtripChain, LampUnsupportedInputsPreserveTheCurrentScene) {
   auto input = nlohmann::json::parse(kLampImport);
   input["filter"] = nlohmann::json::array({ { { "id", 39 }, { "type", "direction" } } });

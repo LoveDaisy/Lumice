@@ -321,6 +321,12 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
         auto c = base(s, bg);
         c.input_only = true;
         c.compact_exact = true;
+        if (std::string(key) == "radius") {
+          constexpr const char* kRadiusFormat = "%.3g";
+          static_assert(slider_format::FormatIsFineEnough(kRadiusFormat, SliderScale::kSqrt, 0, 1),
+                        "Lamp radius readout must resolve its square-root track");
+          c.compact_format = kRadiusFormat;
+        }
         return c;
       };
       map.emplace(std::string("lamp.") + key, std::move(entry));

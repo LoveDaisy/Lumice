@@ -1276,6 +1276,8 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
   }
 
   SceneDocument state;
+  // Absent project fields retain the historical wire default, not the new-scene seed.
+  state.lamp.extinction_per_km = 0;
   ResetRaypathCommaMigrationCount();
 
   // Layers — on-disk format is v2 inline (each entry embeds its crystal/filter
@@ -1431,7 +1433,7 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
     l.has_z_max = j.value("has_z_max", d.has_z_max);
     l.z_max = j.value("z_max", d.z_max);
     l.range = j.value("range", d.range);
-    l.extinction_per_km = j.value("extinction_per_km", d.extinction_per_km);
+    l.extinction_per_km = j.value("extinction_per_km", 0.0f);
     const auto spec = j.value("spectrum", std::string("D65"));
     l.custom_spectrum =
         j.contains("custom_spectrum") ? ParseWlWeightArray(j["custom_spectrum"]) : std::vector<WlWeight>{};

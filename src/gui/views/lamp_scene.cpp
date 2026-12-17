@@ -10,6 +10,7 @@
 #include "gui/components/object_orbit.hpp"
 #include "gui/field_editor_registry.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/semantic_colors.hpp"
 #include "gui/theme.hpp"
 #include "gui/tooltip.hpp"
 #include "gui/user_defaults.hpp"
@@ -180,12 +181,14 @@ void Parameters(GuiState& state) {
   if (LampSceneCoordinates() == LampCoordinateMode::kGround) {
     scalar("lamp.ground_distance", ls::Object::kLampX);
     scalar("lamp.height", ls::Object::kLampHeight);
+    const comp::ControlColors secondary{ ImGuiCol_Text, comp::ControlColor(ImGuiCol_TextDisabled) };
     ImGui::TextWrapped("Eye distance %s m / altitude %s deg", FormatCompactNumber(state.lamp.distance).c_str(),
                        FormatCompactNumber(state.lamp.altitude).c_str());
   } else {
     scalar("lamp.distance", ls::Object::kLamp);
     scalar("lamp.altitude", ls::Object::kLamp);
     const auto g = ReadLampGroundCoordinates(state.lamp);
+    const comp::ControlColors secondary{ ImGuiCol_Text, comp::ControlColor(ImGuiCol_TextDisabled) };
     ImGui::TextWrapped("Ground distance %s m / height %s m", FormatCompactNumber(g.distance).c_str(),
                        FormatCompactNumber(g.height).c_str());
   }
@@ -194,10 +197,13 @@ void Parameters(GuiState& state) {
   const double diameter = state.lamp.distance > state.lamp.radius ?
                               2 * std::asin(state.lamp.radius / state.lamp.distance) * 180 / 3.14159265358979323846 :
                               0;
-  if (state.lamp.distance > state.lamp.radius)
+  if (state.lamp.distance > state.lamp.radius) {
+    const comp::ControlColors secondary{ ImGuiCol_Text, comp::ControlColor(ImGuiCol_TextDisabled) };
     ImGui::TextWrapped("Apparent diameter %s deg", FormatCompactNumber(diameter).c_str());
-  else
+  } else {
+    const comp::ControlColors warning{ ImGuiCol_Text, WarningTextColor() };
     ImGui::TextWrapped("Invalid: eye distance must exceed radius. Values kept; Run will reject this scene.");
+  }
   comp::DrawSectionHeading(
       "Light beam", "lamp_beam",
       "Tilt: 0 down, 180 up. Local azimuth: 0 toward observer, +90 toward +y. "
@@ -239,8 +245,10 @@ void Parameters(GuiState& state) {
   scalar("lamp.z_max", ls::Object::kLayerUpper);
   scalar("lamp.range", ls::Object::kRange);
   scalar("lamp.extinction_per_km", ls::Object::kNone);
-  if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max)
+  if (state.lamp.has_z_min && state.lamp.has_z_max && state.lamp.z_min > state.lamp.z_max) {
+    const comp::ControlColors warning{ ImGuiCol_Text, WarningTextColor() };
     ImGui::TextWrapped("Invalid layer order: lower height exceeds upper height. Values kept; correct before Run.");
+  }
 }
 std::vector<ls::Handle> SceneHandles(const ls::Scene& scene, bool following) {
   return ls::Handles(scene, session.camera, Viewport(), UiPx(1), following ? ls::Object::kBeamAxis : ls::Object::kNone);
@@ -403,15 +411,42 @@ void Paint(const ls::Scene& scene, bool following) {
     if (lit)
       disk(h, UiPx(4), Color(h.object, 0.7f), false, UiPx(1.5f));
   }
-  // The observer's schematic body always stays at the physical eye, including Top
-  // where no height edit is observable and therefore no eye handle is admitted.
-  if (ls::Visible(session.camera, Viewport(), ls::Eye(scene))) {
-    const auto eye = Screen(ls::Eye(scene));
-    ink->AddCircle({ eye.x, eye.y + UiPx(2) }, UiPx(6), Color(ls::Object::kEye));
-    ink->AddLine({ eye.x, eye.y + UiPx(8) }, { eye.x, eye.y + UiPx(25) }, Color(ls::Object::kEye), UiPx(1.5f));
-    ink->AddLine({ eye.x - UiPx(8), eye.y + UiPx(13) }, { eye.x + UiPx(8), eye.y + UiPx(13) }, Color(ls::Object::kEye),
-                 UiPx(1.5f));
+  // Physical illustration, independent of the eye handle's overlap-avoidance offset.
+  // Detail thresholds are screen legibility limits, not metre-valued geometry predicates.
+  const auto eye_world = ls::Eye(scene);
+  const ls::Vec3 ground{};
+  ls::Vec2 eye_screen, foot_screen;
+  if (session.camera.view != ls::View::kTop &&
+      ls::ProjectSegment(session.camera, Viewport(), eye_world, ground, eye_screen, foot_screen)) {
+    const double height = std::hypot(eye_screen.x - foot_screen.x, eye_screen.y - foot_screen.y);
+    if (height >= UiPx(6)) {
+      if (height < UiPx(32) || !ls::Visible(session.camera, Viewport(), eye_world) ||
+          !ls::Visible(session.camera, Viewport(), ground)) {
+        line(eye_world, ground, Color(ls::Object::kEye), 1.5f);
+      } else {
+        // Limb joints are world points: feet stay on z=0 under perspective and orbit.
+        const auto right = ls::CameraFrame(session.camera).right;
+        const double horizontal = std::hypot(right.x, right.y);
+        const double half_width = std::abs(scene.eye_height) * 0.14;
+        const ls::Vec3 lateral =
+            horizontal > 1e-6 ? ls::Vec3{ right.x / horizontal * half_width, right.y / horizontal * half_width, 0 } :
+                                ls::Vec3{ half_width, 0, 0 };
+        const float head_radius = static_cast<float>(std::min<double>(UiPx(5), height * 0.1));
+        const auto eye = CanvasPoint(eye_screen);
+        // Trim the projected spine at the capped head, rather than leaving a zoom-dependent neck gap.
+        const ImVec2 neck{ eye.x + static_cast<float>((foot_screen.x - eye_screen.x) * head_radius / height),
+                           eye.y + static_cast<float>((foot_screen.y - eye_screen.y) * head_radius / height) };
+        ink->AddLine(neck, Screen(eye_world * 0.4), Color(ls::Object::kEye), UiPx(1.5f));
+        line(eye_world * 0.65 - lateral, eye_world * 0.65 + lateral, Color(ls::Object::kEye), 1.5f);
+        line(eye_world * 0.4, ground - lateral, Color(ls::Object::kEye), 1.5f);
+        line(eye_world * 0.4, ground + lateral, Color(ls::Object::kEye), 1.5f);
+        line(ground - lateral, ground + lateral, Color(ls::Object::kEye), 1.5f);
+        ink->AddCircle(eye, head_radius, Color(ls::Object::kEye), 0, UiPx(1.5f));
+      }
+    }
   }
+  if (ls::Visible(session.camera, Viewport(), eye_world))
+    ink->AddCircleFilled(Screen(eye_world), UiPx(2), Color(ls::Object::kEye));
   // Labels are passive layout, never pick targets. Keep crowded scenes legible without moving geometry.
   std::vector<comp::CanvasRect> labels;
   const auto label = [&](ImVec2 point, const char* text, ls::Object object) {
@@ -508,11 +543,8 @@ std::string LampSceneSummary(const LampConfig& l) {
   const auto beam = l.beam_enabled ? "Cone " + FormatCompactNumber(l.beam_half_angle) + " deg" +
                                          (l.aim_at_observer ? " / follow eye" : "") :
                                      "Omnidirectional";
-  std::snprintf(text, sizeof(text), "%s\nLayer (ground): %s to %s / range %s%s", beam.c_str(), lower.c_str(),
-                upper.c_str(), range.c_str(),
-                l.has_z_min && l.has_z_max && l.z_min > l.z_max ?
-                    " / Invalid layer order: lower exceeds upper; correct before Run" :
-                    "");
+  std::snprintf(text, sizeof(text), "%s\nLayer (ground): %s to %s / range %s", beam.c_str(), lower.c_str(),
+                upper.c_str(), range.c_str());
   return text;
 }
 void RenderLampScene(GuiState& state) {
@@ -596,8 +628,10 @@ void RenderLampScene(GuiState& state) {
             const auto help = HandleHelp(session.hover);
             SetWrappedTooltip("%s / %s\n%s", Name(session.hover), readout.c_str(), help.c_str());
           }
-        } else
+        } else {
+          const comp::ControlColors secondary{ ImGuiCol_Text, comp::ControlColor(ImGuiCol_TextDisabled) };
           ImGui::TextUnformatted("Drag objects to edit / blank to orbit / right-drag to pan / wheel to zoom");
+        }
       });
   if ((!visible || !session.open) && session.original)
     Cancel(state);
