@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797510670135,
+  "lastUpdate": 1797510674387,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "4d7da5945d11869c3fbcb46e290a226924d54d69",
-          "message": "Merge pull request #682 from LoveDaisy/goal/analyze-v2-3c-3-path-inspector-analyzeruntime-wi\n\nAnalyze v2 3c-3:Path Inspector 纯增量(AnalyzeRuntime + 首波四无状态视图 + Wide/Compact 双布局)",
-          "timestamp": "2026-12-02T07:08:37+08:00",
-          "tree_id": "9c178b7688cb4ecc50630c1bffecae0ee7fc1986",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/4d7da5945d11869c3fbcb46e290a226924d54d69"
-        },
-        "date": 1796167124929,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 842672.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1011909.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1038902.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 586339.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "c1453022b574e8089c05a0be9ebcb799e91d5c47",
           "message": "Merge pull request #683 from LoveDaisy/goal/quick\n\nquick 闸零等窗:正确性层移除负载窗口机制",
           "timestamp": "2026-12-02T08:18:22+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 582617.2,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e70c2ccb55434dc9c48a2465fa1441d3b8cfdf85",
+          "message": "Merge pull request #805 from LoveDaisy/goal/align-lamp-scattering-controls-and-active-layer\n\nAlign Lamp scattering controls and active layer validation",
+          "timestamp": "2026-12-17T20:28:23+08:00",
+          "tree_id": "be13310e9e4a19d7224a830ff0698002a29d28c5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e70c2ccb55434dc9c48a2465fa1441d3b8cfdf85"
+        },
+        "date": 1797510674068,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 919999.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1002529.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 713365.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 680519.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
         ]
       }
