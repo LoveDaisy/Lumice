@@ -897,6 +897,10 @@ int main(int argc, char** argv) {
   // production-faithful 60fps frame-budget semantics at full wall-clock speed.
   if (g_enable_fixed_dt) {
     test_io.ConfigFixedDeltaTime = 1.0f / 60.0f;
+    // Slow-test/load observation and deadlock protection have different jobs.
+    // Match the duration registry's hard hang ceiling, not the engine's 60s default.
+    test_io.ConfigWatchdogWarning = 30.0f;
+    test_io.ConfigWatchdogKillTest = 180.0f;
   }
   // JUnit XML export (opt-in via --export-junit). ImGuiTestEngine_Export() runs
   // automatically at batch end / engine stop, so setting these fields suffices.
@@ -980,8 +984,8 @@ int main(int argc, char** argv) {
   // the engine's watchdog for every test — that flag's only semantic footprint in the engine
   // is the watchdog bypass (imgui_te_engine.cpp UpdateWatchdog early return) — which leaves the
   // threshold fields as a real-clock channel between the guards and the harness watchdog, with
-  // the engine's 30/60 defaults as the baseline. Non-fixed-dt runs keep the engine's native
-  // watchdog (its time base is already real) and queue without the flag.
+  // the harness's 30s warning / 180s hang-backstop defaults as the baseline. Non-fixed-dt runs
+  // keep the engine's native watchdog (its time base is already real) and queue without the flag.
   const ImGuiTestRunFlags queue_run_flags =
       g_enable_fixed_dt ? ImGuiTestRunFlags_RunFromGui : static_cast<ImGuiTestRunFlags>(0);
   bool selection_error = false;

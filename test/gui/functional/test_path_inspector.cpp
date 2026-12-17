@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <thread>
 
 #include "gui/crystal_renderer.hpp"
 #include "gui/semantic_colors.hpp"
@@ -228,9 +230,15 @@ void InspectorInputSettled(ImGuiTestContext* ctx) {
 template <typename Ready>
 bool InspectorUntil(ImGuiTestContext* ctx, const char* condition, Ready ready) {
   // The whole-case watchdog owns the budget; this is only a per-condition hang safety net.
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  const auto start = std::chrono::steady_clock::now();
+  const auto timeout = std::chrono::duration<double>(std::max(180.0f, ctx->EngineIO->ConfigWatchdogKillTest));
   ctx->LogInfo("Inspector wait: %s", condition);
-  while (!ready() && !ctx->IsError() && std::chrono::steady_clock::now() < deadline) {
+  while (!ctx->IsError() && !ready() && std::chrono::steady_clock::now() - start < timeout) {
+    if (g_inspector.waiting_for_worker) {
+      // Fixed-dt frame pumping is unthrottled; only async completion waits need
+      // real pacing. Input, text and framebuffer waits retain their frame clock.
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
     InspectorFrame(ctx);
   }
   return !ctx->IsError() && ready();
@@ -251,25 +259,18 @@ struct InspectorSections {
   ~InspectorSections() { Next("finished"); }
 };
 bool WaitInspector(ImGuiTestContext* ctx) {
-  if (g_inspector.deterministic_waits) {
-    bool ready = false;
-    {
-      struct WorkerWait {
-        WorkerWait() { g_inspector.waiting_for_worker = true; }
-        ~WorkerWait() { g_inspector.waiting_for_worker = false; }
-      } wait;
-      ready = InspectorUntil(ctx, "worker completion", [] { return !g_inspector.runtime->Busy(); });
-    }
-    if (ready) {
-      InspectorFrame(ctx);  // Publish the completed snapshot before inspecting its ink.
-    }
-    return ready;
+  bool ready = false;
+  {
+    struct WorkerWait {
+      WorkerWait() { g_inspector.waiting_for_worker = true; }
+      ~WorkerWait() { g_inspector.waiting_for_worker = false; }
+    } wait;
+    ready = InspectorUntil(ctx, "worker completion", [] { return !g_inspector.runtime->Busy(); });
   }
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-  while (g_inspector.runtime->Busy() && std::chrono::steady_clock::now() < deadline) {
-    ctx->Yield();
+  if (ready) {
+    InspectorFrame(ctx);  // Publish the completed snapshot before inspecting its ink.
   }
-  return !g_inspector.runtime->Busy();
+  return ready;
 }
 bool CaptureInspector(ImGuiTestContext* ctx, const char* name) {
   g_fullframe_capture.Reset();
@@ -2425,9 +2426,10 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     // User reproduction: Sun 20 degrees, Column, literal 1-3-2-5-1.
     ResetTestState();
     g_inspector = {};
+    g_inspector.deterministic_waits = true;
     g_inspector.runtime = std::make_unique<gui::AnalyzeRuntime>();
     struct Cleanup {
-      ~Cleanup() { g_inspector.runtime.reset(); }
+      ~Cleanup() { g_inspector = {}; }
     } cleanup;
     auto& runtime = *g_inspector.runtime;
     auto framing_input = fixture::InspectorPrism(true);
@@ -2494,7 +2496,22 @@ void RegisterInspectorTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::equal(q2_node.u, q2_node.u + 3, refreshed_node.u));
     IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, refreshed.node);
     IM_CHECK(runtime.Snapshot().selected.expansion && runtime.Snapshot().selected.expansion->ray.status == 0);
-
+  };
+  auto* q2_branches = IM_REGISTER_TEST(engine, "path_inspector", "q2_collapsed_column_tilted_so3_branch_selector");
+  q2_branches->GuiFunc = DrawInspectorProbe;
+  q2_branches->TestFunc = [](ImGuiTestContext* ctx) {
+    ResetTestState();
+    g_inspector = {};
+    g_inspector.deterministic_waits = true;
+    g_inspector.runtime = std::make_unique<gui::AnalyzeRuntime>();
+    struct Cleanup {
+      ~Cleanup() { g_inspector = {}; }
+    } cleanup;
+    auto& runtime = *g_inspector.runtime;
+    ctx->Yield(2);
+    ctx->SetRef("Inspector test");
+    // Match the spectral display carried into this scene by the cursor-refresh case.
+    runtime.Apply({ Kind::kRgb, 0, 0, true });
     // A collapsed Column path can also reach this sky through tilted SO(3) branches.
     auto multi = fixture::InspectorPrism(true);
     multi.faces = { 3, 5, 7, 4 };
