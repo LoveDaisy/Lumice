@@ -10,9 +10,8 @@ namespace lumice::gui {
 void InstallViewportOwnership();
 void RestoreViewportOwnership();
 
-// Platform seam. A null owner detaches a viewport before its GLFW window is destroyed.
-void InstallNativeViewportOwnership();
-void RestoreNativeViewportOwnership();
+// Platform seam. Ordering never activates a window. A null owner detaches before destruction.
+void OrderNativeViewportAboveSiblings(ImGuiViewport* viewport);
 void SetNativeViewportOwner(ImGuiViewport* viewport, ImGuiViewport* owner);
 
 }  // namespace lumice::gui

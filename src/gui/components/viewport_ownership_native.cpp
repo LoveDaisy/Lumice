@@ -11,8 +11,18 @@
 
 namespace lumice::gui {
 
-void InstallNativeViewportOwnership() {}
-void RestoreNativeViewportOwnership() {}
+void OrderNativeViewportAboveSiblings(ImGuiViewport* viewport) {
+#ifdef _WIN32
+  const auto window = static_cast<HWND>(viewport->PlatformHandleRaw);
+  if (window) {
+    SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
+#else
+  if (viewport->PlatformHandle && glfwGetPlatform() == GLFW_PLATFORM_X11) {
+    XRaiseWindow(glfwGetX11Display(), glfwGetX11Window(static_cast<GLFWwindow*>(viewport->PlatformHandle)));
+  }
+#endif
+}
 
 void SetNativeViewportOwner(ImGuiViewport* viewport, ImGuiViewport* owner) {
   if (!viewport->PlatformHandle) {

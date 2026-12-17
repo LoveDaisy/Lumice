@@ -775,6 +775,12 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  if (native_viewports) {
+    // Make the native monitor round trip independent of the last desktop cursor position.
+    int x = 0, y = 0, width = 0, height = 0;
+    glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &width, &height);
+    glfwSetWindowPos(window, x + 64, y + 48);
+  }
   glfwSetWindowSizeCallback(window, gui::WindowSizeCallback);
   glfwMakeContextCurrent(window);
   glfwSwapInterval(g_enable_vsync ? 1 : 0);

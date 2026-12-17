@@ -446,9 +446,10 @@ InputText 缓冲之外的第四个：Size）。
 多屏可自由拖出；关闭重开保留既有会话几何规则。Escape 不关闭非模态工具；菜单和真模态
 继续各自拥有取消路径，不向底层泄漏同一按键或鼠标点击。
 
-原生桥接在 GLFW 创建之后、首次显示之前落实 `ParentViewportId`，销毁时先解除旧关系，
-不保存已销毁窗口句柄。macOS 用 normal-level child windows，并在工具真正成为 key window
-时调整 sibling 次序；Windows 用 top-level owner（不是 `WS_CHILD` / `WS_EX_TOPMOST`）；
+原生桥接在 GLFW 创建之后、首次显示之前落实 `ParentViewportId`，销毁时先解除旧关系并
+恢复 GLFW focus 回调，不保存已销毁窗口句柄。共用 focus 回调只在真实激活事件调整 sibling
+次序；有真模态时保持其高于无关工具，并保留模态自身的 popup 子链，不激活或聚焦窗口。
+macOS 用 normal-level child windows；Windows 用 top-level owner（不是 `WS_CHILD` / `WS_EX_TOPMOST`）；
 X11 用 `WM_TRANSIENT_FOR`，最终堆叠由窗口管理器解释。不通过轮询强夺焦点，不把整个
 应用提升为全局置顶。当前 GLFW/ImGui 多视口依赖桌面窗口定位；Wayland 不是已验证路线。
 

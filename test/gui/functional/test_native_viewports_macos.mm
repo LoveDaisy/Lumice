@@ -212,6 +212,9 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
     gui::g_state.color_window_open = true;
     gui::g_state.config_summary_window_open = true;
     gui::g_state.spectrum_window_open = true;
+    // This checks the Inspector's native shell, not a query. A retained selection keeps the
+    // product's no-selection retirement guard from immediately closing that empty shell.
+    gui::g_state.analysis.list.Select("native shell ownership probe");
     gui::g_state.analysis.inspector_open = true;
     ctx->Yield(8);
     IM_CHECK_EQ(real.remaining_owner_mask, 15);
