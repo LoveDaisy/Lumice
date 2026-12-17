@@ -328,6 +328,10 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
     if (!structural["scene"].contains("max_hits")) {
       structural["scene"]["max_hits"] = SimConfig{}.max_hits;
     }
+    // Match the GUI's physical-import default without replacing authored values.
+    if (!structural["scene"]["light_source"].contains("extinction")) {
+      structural["scene"]["light_source"]["extinction"] = state.lamp.extinction_per_km / 1000.0f;
+    }
     LUMICE_Scene* parsed = nullptr;
     const auto error = LUMICE_SceneFromJson(structural.dump().c_str(), &parsed);
     const ScenePtr checked(parsed);
