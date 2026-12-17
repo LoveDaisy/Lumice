@@ -125,14 +125,6 @@ bool SliderIntWithInput(const char* label, int* value, int min_val, int max_val,
                         LabelPlacement label_placement = LabelPlacement::kTrailing, bool* committed = nullptr,
                         bool* active = nullptr);
 
-// ---- Shared ImGui combo-popup fix (panels.cpp and edit_modals.cpp both call this) ----
-
-// Mark the next combo's popup viewport as TopMost so it shares NSWindow level with a detached
-// OS-viewport modal (see panels.cpp for the full mechanism writeup). Single definition — both
-// modal-internal combos (edit_modals.cpp) and panel-internal combos (RenderShapeDistTypeCombo
-// below) call this same function rather than each inlining their own copy.
-void SetNextComboPopupTopMost();
-
 // The three Miller-index boxes plus their live feedback line, with no confirm button of its own.
 //
 // Split out of the dropdown's custom-input row so the Settings panel's "add a preset" row is the

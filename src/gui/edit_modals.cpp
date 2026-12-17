@@ -229,7 +229,6 @@ bool SliderWithPresetEdit(const char* label, float* value, float min_val, float 
     if (components::DrawInlineAction((std::string("Presets##") + label).c_str())) {
       components::RequestMenu(popup_id.c_str());
     }
-    SetNextComboPopupTopMost();
     if (const components::MenuPopup popup(popup_id.c_str()); popup) {
       for (int i = 0; i < preset_count; ++i) {
         if (components::DrawChoiceItem(presets[i].label, std::abs(*value - presets[i].value) < 0.05f)) {
@@ -447,11 +446,8 @@ static void RenderCrystalPreviewPane(GuiState& /*state*/, float preview_px) {
   }
 
   // Style combo + Reset View (single row — Combo / SameLine / SmallButton).
-  // SetNextComboPopupTopMost: see RenderAxisModal for rationale (combo popups
-  // need same NSWindow level as the detached modal viewport).
   {
     const components::ControlWidth control_width{ UiPx(120.0f) };
-    SetNextComboPopupTopMost();
     components::DrawNamedChoice("##ModalCrystalStyle", &g_crystal_style, kCrystalStyleNames, kCrystalStyleCount);
   }
   ImGui::SameLine();
@@ -1435,7 +1431,6 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
         std::max(static_cast<float>(kMinWindowHeight), static_cast<float>(monitor.h - kWindowDecorationMargin)) /
         CurrentUiScale();
   }
-  components::SetFloatingToolTopMost();
   components::DrawFloatingWindow("Edit Entry", "Edit Entry", &g_edit.open, spec, g_edit.window, [&] {
     auto presenter = Editor();
     const auto entry_id = *state.active_entry;

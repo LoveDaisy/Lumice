@@ -124,10 +124,11 @@
 //   4. Code-review must reject any new Begin not registered here, or any
 //      main.cpp Render* call order that contradicts this model.
 //
-// SCOPE of this convention:
-// File-level soft constraint. No global automation gate; enforcement relies on
-// code-review human inspection. (Whether to promote to CLAUDE.md or a
-// clang-tidy check is left to task-closeout decision.)
+// This describes ImGui draw order INSIDE a viewport. Native tool/modal viewports use
+// viewport_ownership and the shell's SetNextOwnedToolViewport: app-local ownership above main,
+// activation ordering among siblings, and natural popup ancestry. No global TopMost levels.
+// The current window inventory and native lifecycle contract are in
+// doc/gui/gui-visual-language.md §9.8 and doc/gui/gui-components.md §2.14.
 // =============================================================================
 
 namespace lumice::gui {

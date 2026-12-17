@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "gui/app.hpp"
+#include "gui/components/viewport_ownership.hpp"
 #include "gui/export_fbo_renderer.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gl_common.h"
@@ -266,6 +267,7 @@ int main(int argc, char** argv) {
                                    gui::ApplyUiScaleInputs(io, g_monitor_scale_x, g_monitor_scale_y).layout_scale);
 
   ImGui_ImplGlfw_InitForOpenGL(window, true);
+  gui::InstallViewportOwnership();
   ImGui_ImplOpenGL3_Init("#version 330");
 
   // Personal defaults apply to a NEW document only (invariant I1) — startup shows one.
@@ -537,6 +539,7 @@ int main(int argc, char** argv) {
   LUMICE_DestroyServer(gui::g_server);
   gui::g_server = nullptr;
 
+  gui::RestoreViewportOwnership();
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplGlfw_Shutdown();
   ImGui::DestroyContext();

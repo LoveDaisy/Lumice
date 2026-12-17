@@ -464,7 +464,6 @@ std::optional<int> DrawChoiceField(const char* id, const FieldBinding& field, in
     }
   }
   std::optional<int> edit;
-  SetNextComboPopupTopMost();
   if (ImGui::BeginCombo(ControlLabel(field.label_, "choice", layout).c_str(), preview)) {
     for (const auto& choice : choices) {
       ImGui::PushID(choice.value);
@@ -843,14 +842,12 @@ bool DrawRadioChoice(const char* caption, bool selected) {
 }
 
 bool DrawNamedChoice(const char* caption, int* value, const char* const* names, int count) {
-  SetNextComboPopupTopMost();
   const bool changed = ImGui::Combo(caption, value, names, count);
   RememberPopupEscapeOwner();
   return changed;
 }
 
 bool DrawNamedChoice(const char* caption, int* value, const char* names) {
-  SetNextComboPopupTopMost();
   const bool changed = ImGui::Combo(caption, value, names);
   RememberPopupEscapeOwner();
   return changed;
@@ -958,7 +955,6 @@ std::optional<int> DrawSelector(const char* id, const char* preview, Rows<Comman
   std::optional<int> edit;
   ImGui::PushID(id);
   ImGui::SetNextItemWidth(width);
-  SetNextComboPopupTopMost();
   ImGui::BeginDisabled(!enabled);
   const bool opened = ImGui::BeginCombo("###selector", preview);
   ImGui::EndDisabled();

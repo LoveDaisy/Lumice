@@ -461,58 +461,6 @@ bool SliderIntWithInput(const char* label, int* value, int min_val, int max_val,
   return *value != old_value;
 }
 
-// ---- Shared combo-popup fix (see scalar_controls.hpp) ----
-//
-// Mark the next popup's viewport as TopMost so it shares NSWindow level with the
-// modal when the modal is detached into its own OS viewport. Without this,
-// popups default to normal level (0) while the detached modal sits at
-// NSFloatingWindowLevel (3, set via the modal's own SetNextWindowClass /
-// ImGuiViewportFlags_TopMost in RenderEditModals), causing the popup to render
-// behind the modal — invisible and click-throughable. Must be called before
-// every modal-internal `BeginCombo` / `Combo` / `RenderAxisDist` call site, and
-// before every modal-internal `BeginPopup` whose window can outgrow its host
-// (currently the wedge preset dropdown in SliderWithPresetEdit, edit_modals.cpp,
-// and the sync-group picker in RenderSyncCell, panels.cpp below) — Begin
-// late-creates such a popup's own OS viewport without
-// TopMost (imgui.cpp:7794-7806 of v1.91.8-docking), the same level inversion.
-//
-// MAINTAINER: any new Combo / BeginCombo inside modal rendering functions
-// (RenderCrystalPreviewPane / RenderCrystalModal / RenderAxisModal /
-// RenderFilterModal, all in edit_modals.cpp) MUST be preceded by a call to
-// this helper. Forgetting the call has no compile-time error and silently
-// regresses to the original bug — only visible in detached-modal state which
-// CI cannot reproduce (hidden GLFW window pins GetMainViewport()->Pos to (0,0)).
-//
-// Mechanism: BeginCombo internally backs up and restores g.NextWindowData (see
-// imgui_widgets.cpp:1837/1906), so the flags set here propagate through to the
-// combo popup's `Begin` call inside `BeginComboPopup`. Validated against
-// macOS GLFW backend (CGWindowListCopyWindowInfo reports popup layer=3 after
-// applying this; without it layer=0). See ocornut/imgui#6216.
-//
-// For a direct `BeginPopup` call site the propagation is simpler: Begin itself
-// consumes g.NextWindowData, and the WindowClass override is applied when the
-// split-off viewport's flags are recomputed in WindowSyncOwnedViewport
-// (imgui.cpp:16352-16353). Queue the class after OpenPopup and immediately
-// before BeginPopup — both of BeginPopup's early-out paths clear NextWindowData
-// (imgui.cpp:12362 and BeginPopupEx's IsPopupOpen early-out), so the queued
-// class is consumed or dropped within the pair and never leaks to another
-// window. Pinned by the edit_modal wedge_preset_popup_* and
-// sync_group_popup_topmost_arm gui_test cases.
-//
-// UPGRADE NOTE: re-verify the NextWindowData backup/restore path in
-// imgui_widgets.cpp::BeginCombo when upgrading ImGui past v1.91.8-docking.
-// `ImGuiWindowClass.ViewportFlagsOverrideSet` is alpha API (per ocornut in
-// #7105) and the backup/restore pair (lines 1837/1906 above) may shift across
-// versions; if combo popups regress to layer=0 after an upgrade, audit those
-// two sites first. For the BeginPopup leg, re-verify imgui.cpp:7794-7806 and
-// WindowSyncOwnedViewport instead.
-void SetNextComboPopupTopMost() {
-  ImGuiWindowClass wc;
-  wc.ViewportFlagsOverrideSet = ImGuiViewportFlags_TopMost;
-  ImGui::SetNextWindowClass(&wc);
-}
-
-
 CustomWedgeInputFeedback RenderMillerIndexInputRow(const char* storage_prefix, int* out_h, int* out_k, int* out_l) {
   constexpr float kIndexInputWidth = 46.0f;
   constexpr float kMessageWrapWidth = 260.0f;

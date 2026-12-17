@@ -29,6 +29,7 @@
 #include "gui/analyze_workspace.hpp"
 #include "gui/app.hpp"
 #include "gui/color_window.hpp"
+#include "gui/components/viewport_ownership.hpp"
 #include "gui/config_summary_test_hooks.hpp"
 #include "gui/config_summary_window.hpp"
 #include "gui/defaults_panel.hpp"
@@ -61,6 +62,10 @@
 #include "support/gui_server_lifetime.hpp"
 #include "support/scoped_result_frame.hpp"
 #include "test_gui_shared.hpp"
+
+#ifdef __APPLE__
+void RegisterNativeViewportTests(ImGuiTestEngine* engine);
+#endif
 
 // ========== Global variable definitions ==========
 
@@ -614,6 +619,7 @@ int main(int argc, char** argv) {
   // applied, so the same test can be captured twice and the two PNGs diffed. Off by default:
   // every committed reference image is shot under the production palette.
   bool use_contrast_palette = false;
+  bool native_viewports = false;
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) {
       test_filter = argv[++i];
@@ -621,6 +627,9 @@ int main(int argc, char** argv) {
       list_tests_path = argv[++i];
     } else if (strcmp(argv[i], "--run-tests") == 0 && i + 1 < argc) {
       run_tests_path = argv[++i];
+    } else if (strcmp(argv[i], "--native-viewports") == 0) {
+      native_viewports = true;
+      g_enable_visible = true;
     } else if (strcmp(argv[i], "--visible") == 0) {
       g_enable_visible = true;
     } else if (strcmp(argv[i], "--vsync") == 0) {
@@ -680,6 +689,17 @@ int main(int argc, char** argv) {
       core_log_level = lvl;
       gui_log_level = lvl;
     }
+  }
+  if (native_viewports) {
+#ifndef __APPLE__
+    fprintf(stderr, "--native-viewports currently requires macOS native window assertions\n");
+    return 1;
+#else
+    if (!test_filter || strcmp(test_filter, "native_viewports") != 0 || run_tests_path) {
+      fprintf(stderr, "--native-viewports requires --filter native_viewports (isolated visible test pool)\n");
+      return 1;
+    }
+#endif
   }
   g_core_log_level = core_log_level;
   g_gui_log_level = gui_log_level;
@@ -783,6 +803,10 @@ int main(int argc, char** argv) {
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  // Native tests opt in before backend initialization, never flip viewports on a hidden host.
+  if (native_viewports) {
+    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+  }
   io.IniFilename = nullptr;
 
   // Pinned at 1.0 / 1.0, never read from the display: every reference image is a capture at the
@@ -794,6 +818,7 @@ int main(int argc, char** argv) {
   }
 
   ImGui_ImplGlfw_InitForOpenGL(window, true);
+  gui::InstallViewportOwnership();
   ImGui_ImplOpenGL3_Init("#version 330");
   // Clipboard stand-in, installed AFTER the GLFW backend has set its own so this one wins. The
   // hooks live on ImGuiPlatformIO since ImGui 1.91.1 — the legacy io.SetClipboardTextFn pair is
@@ -878,6 +903,11 @@ int main(int argc, char** argv) {
   ImGuiTestEngine_InstallDefaultCrashHandler();
 
   // Register and queue all tests
+#ifdef __APPLE__
+  if (native_viewports) {
+    RegisterNativeViewportTests(engine);
+  }
+#endif
   RegisterComponentTests(engine);
   RegisterInspectorTests(engine);
   RegisterExportPreviewTests(engine);
@@ -1258,6 +1288,12 @@ int main(int argc, char** argv) {
 
     if (g_frame_observer.before_swap)
       g_frame_observer.before_swap();
+    if (native_viewports) {
+      GLFWwindow* backup = glfwGetCurrentContext();
+      ImGui::UpdatePlatformWindows();
+      ImGui::RenderPlatformWindowsDefault();
+      glfwMakeContextCurrent(backup);
+    }
     glfwSwapBuffers(window);
     if (g_frame_observer.after_swap)
       g_frame_observer.after_swap();
@@ -1314,6 +1350,7 @@ int main(int argc, char** argv) {
   gui::g_preview.Destroy();
   gui::DestroyPreviewFrameFbo();
 
+  gui::RestoreViewportOwnership();
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplGlfw_Shutdown();
   ImGuiTestEngine_DestroyContext(engine);

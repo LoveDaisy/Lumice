@@ -184,6 +184,19 @@ if(NOT MSVC)
   target_compile_options(lumice_gui_obj PRIVATE -Wall -Wextra)
 endif()
 
+# Native owner relationships also belong to visible multi-viewport test instances.
+target_sources(lumice_gui_obj PRIVATE ${PROJ_SRC_DIR}/gui/components/viewport_ownership.cpp)
+if(APPLE)
+  target_sources(lumice_gui_obj PRIVATE ${PROJ_SRC_DIR}/gui/components/viewport_ownership_macos.mm)
+  target_link_libraries(lumice_gui_obj PUBLIC "-framework Cocoa")
+else()
+  target_sources(lumice_gui_obj PRIVATE ${PROJ_SRC_DIR}/gui/components/viewport_ownership_native.cpp)
+  if(UNIX)
+    find_package(X11 REQUIRED)
+    target_link_libraries(lumice_gui_obj PUBLIC X11::X11)
+  endif()
+endif()
+
 # Main executable (links stubs for test engine hooks — no-ops in production)
 add_executable(LumiceGUI
     ${PROJ_SRC_DIR}/gui/main.cpp

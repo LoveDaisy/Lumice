@@ -96,6 +96,14 @@ testing-architecture.md §4.12.
   (mechanism and measured cost of changing that: testing-architecture.md §7.5).
 - Windows physical-desktop validation uses `scripts/win_remote_test.sh` with
   `scripts/win_test_watcher.ps1` (doc/testing/windows-remote-testing.md).
+- Native viewport regression is an **opt-in macOS desktop pool**:
+  `gui_test --native-viewports --filter native_viewports --fixed-dt`. It creates a visible
+  host with viewports enabled **before** backend initialization, uses the product ownership bridge,
+  and checks real AppKit relationships, sibling order, popup selection, tool recreation and
+  physical-monitor round trips when a second display is present. It is not registered in the
+  ordinary hidden pool, does not run in CI, and does not replace independent cross-application
+  occlusion evidence. The option requires this exact isolated filter; never flip viewports at runtime
+  inside a hidden test.
 - GUI screenshot references live under `test/gui/references/`.
 
 ## Test-duration registry (runtime gate)

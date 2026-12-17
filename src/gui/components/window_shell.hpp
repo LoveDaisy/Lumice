@@ -33,6 +33,10 @@ struct WindowSpec {
   float max_height = 0;  // optional host work-area bound in design units; zero uses the main viewport
   bool focus = false;    // one-shot host open-or-focus request
 };
+// Tools and true modals keep a native viewport even inside the main window. Otherwise a merged
+// tool could never rise above a detached sibling owned by the main native window.
+void SetNextOwnedToolViewport();
+
 bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpec spec, FloatingWindowState& state,
                         const std::function<void()>& body);
 // One flexible scrolling pane per shell. Reserves a host-specified footer on the first frame;
@@ -44,7 +48,7 @@ void DrawFlexPane(const char* id, FlexPaneState& state, float preferred_height, 
 void ResetWindowLayout(const char* name, ImVec2 default_size);
 
 // Balanced transient menus. Unlike confirmation dialogs these are ordinary popup navigation;
-// the component owns pairing and the detached-window TopMost rule.
+// the component owns pairing; native viewport ownership carries detached-window ordering.
 class MenuPopup {
  public:
   explicit MenuPopup(const char* id);
@@ -70,7 +74,6 @@ class ChoicePopup {
 void RequestMenu(const char* id);
 void DismissMenu();
 void BoundNextMenu(ImVec2 min_size, ImVec2 max_size);
-void SetFloatingToolTopMost();
 
 // Called exactly once at the app frame entry, before any view submits input or dialogs.
 struct EscapeInput {
