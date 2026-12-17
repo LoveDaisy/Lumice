@@ -10,6 +10,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "IconsFontAwesome6.h"
@@ -102,12 +103,24 @@ void DrawFixture(ImGuiTestContext*) {
   }
 }
 
-bool WaitFor(ImGuiTestContext* ctx, const std::function<bool()>& ready, int seconds = 20) {
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-  while (!ready() && std::chrono::steady_clock::now() < deadline) {
+bool WaitFor(ImGuiTestContext* ctx, const std::function<bool()>& ready, float seconds = 180,
+             bool worker_completion = false) {
+  const auto start = std::chrono::steady_clock::now();
+  while (!ctx->IsError() && !ready() &&
+         std::chrono::steady_clock::now() - start < std::chrono::duration<double>(seconds)) {
+    if (worker_completion) {
+      // Fixed-dt yields do not sleep. Give the async worker CPU time without skipping
+      // the real workspace's Poll(), drawing, or frame-observer fixture hooks.
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
     ctx->Yield();
   }
-  return ready();
+  return !ctx->IsError() && ready();
+}
+
+bool WaitForWorker(ImGuiTestContext* ctx, const std::function<bool()>& ready) {
+  // This per-condition safety net must not preempt the whole-case hang backstop.
+  return WaitFor(ctx, ready, std::max(180.0f, ctx->EngineIO->ConfigWatchdogKillTest), true);
 }
 
 void StartWorkspace(ImGuiTestContext* ctx) {
@@ -565,13 +578,13 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->ItemClick(RowRef("C0:3-5-1-7").c_str());
       auto& runtime = gui::WorkspaceInspector();
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().LayerVisible(pres::CurveLayer::kTir));
       IM_CHECK(!runtime.Display().corridor_walls);
       ToggleCanvasLayer(ctx, "mc");
       ToggleCanvasLayer(ctx, "density");
       ToggleCanvasLayer(ctx, "tir_arcs");
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(CaptureWorkspace(ctx, "tir_column_density_only.png"));
       ToggleCanvasLayer(ctx, "tir_arcs");
       IM_CHECK(CaptureWorkspace(ctx, "tir_column_density_and_arcs.png"));
@@ -607,7 +620,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
               continue;
             }
             ctx->MouseClick(0);
-            if (!WaitFor(ctx, [&] { return !runtime.Busy(); }, 120)) {
+            if (!WaitForWorker(ctx, [&] { return !runtime.Busy(); })) {
               return false;
             }
             const auto selected = runtime.Model().Selection().arc;
@@ -635,7 +648,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!runtime.Model().LayerVisible(pres::CurveLayer::kTir));
       ctx->MouseMoveToPos(hidden_position);
       ctx->MouseClick(0);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       const auto hidden_pick = runtime.Model().Selection().arc;
       IM_CHECK(!hidden_pick || !runtime.Model().Curves().curves[hidden_pick->curve].tir);
       ToggleCanvasLayer(ctx, "tir_arcs");
@@ -649,7 +662,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->MouseDown(0);
       ctx->MouseMoveToPos(ImVec2(plot.Min.x + .6f * plot.GetWidth(), plot.GetCenter().y));
       ctx->MouseUp(0);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK_EQ(runtime.Snapshot().detail_selection->node, runtime.Model().Selection().arc->node);
       IM_CHECK(RenderedText(ctx).find("Local sheet rho*A*T/|J|") != std::string::npos);
       IM_CHECK(CaptureWorkspace(ctx, "tir_column_selected_inspector.png"));
@@ -678,8 +691,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
                 continue;
               }
               ctx->MouseClick(0);
-              return WaitFor(
-                         ctx, [&] { return !runtime.Busy(); }, 120) &&
+              return WaitForWorker(ctx, [&] { return !runtime.Busy(); }) &&
                      runtime.Display().profile == gui::InspectorProfile::kFiber;
             }
           }
@@ -688,7 +700,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       };
       IM_CHECK(wall_only());
       runtime.Apply({ gui::InspectorEdit::Kind::kProfile, 0 });
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Selection().arc &&
                runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].tir);
       const auto old_source = runtime.Model().Curves().curves[runtime.Model().Selection().arc->curve].tir->source;
@@ -706,7 +718,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         }
         ctx->SetRef(kList);
         ctx->ItemClick(RowRef("C0:3-5-1-7").c_str());
-        if (!WaitFor(ctx, [&] { return !runtime.Busy(); }, 120)) {
+        if (!WaitForWorker(ctx, [&] { return !runtime.Busy(); })) {
           return false;
         }
         if (gui::AnalyzeMainCanvasLayers().show_mc) {
@@ -715,7 +727,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         if (!gui::AnalyzeMainCanvasLayers().show_path_density) {
           ToggleCanvasLayer(ctx, "density");
         }
-        if (!WaitFor(ctx, [&] { return !runtime.Busy(); }, 120)) {
+        if (!WaitForWorker(ctx, [&] { return !runtime.Busy(); })) {
           return false;
         }
         for (const auto& trace : runtime.Model().Curves().boundaries) {
@@ -861,7 +873,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       auto& runtime = gui::WorkspaceInspector();
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(!runtime.Snapshot().sphere);
       const auto clear_id = ctx->ItemInfo(kClear).ID;
       IM_CHECK(std::string(ctx->ItemInfo(kClear).DebugLabel).find("Clear###command") != std::string::npos);
@@ -900,7 +912,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_state.analysis.list.Selection() == selection);
       IM_CHECK(gui::AnalysisPathPreviewActive());
       IM_CHECK(!gui::g_state.analysis.inspector_open);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->MouseMoveToPos(ImVec2(-100, -100));
       ctx->Yield(2);
       IM_CHECK_EQ(ctx->ItemInfo(kClear).ID, clear_id);
@@ -914,7 +926,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!runtime.Snapshot().sphere);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       ctx->ItemClick(kInspect);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Snapshot().sphere);
       ctx->SetRef(kList);
       ctx->ItemClick("analysis_actions/clear/###command");
@@ -940,7 +952,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->ItemClick(RowRef("C0:3-5-1-7").c_str());
       auto& runtime = gui::WorkspaceInspector();
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK_EQ(runtime.Model().Curves().dimension, 2);
       IM_CHECK(!runtime.Model().Curves().curves.empty());
       ToggleCanvasLayer(ctx, "dispersion");
@@ -994,16 +1006,16 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->ItemClick(RowRef("C0:3-1-6").c_str());
       auto& runtime = gui::WorkspaceInspector();
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(!runtime.Display().rgb_transmission && !runtime.Display().tir_markers);
       ToggleCanvasLayer(ctx, "tir_markers");
       IM_CHECK(runtime.Display().tir_markers && !runtime.Display().rgb_transmission);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->ItemClick(kInspect);
       ctx->Yield(3);
       ctx->SetRef("//Path Inspector");
       ctx->ItemClick("**/factors/rgb_tp/rgb_tp/###command");
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->Yield(2);
       IM_CHECK(runtime.Display().rgb_transmission);
       IM_CHECK(runtime.Model().Selection().arc);
@@ -1041,7 +1053,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Display().hovered_event, 0);
       IM_CHECK(runtime.Display().active_event < 0);
       ctx->MouseClick(0);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->MouseMoveToPos(ImVec2(-100, -100));
       ctx->Yield(3);
       IM_CHECK_EQ(runtime.Display().active_event, 0);
@@ -1080,7 +1092,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->SetRef("//Path Inspector");
       ctx->ItemClick("**/profile_context/fiber/###command");
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->Yield(2);
       IM_CHECK(runtime.Snapshot().collapsed && runtime.Snapshot().collapsed->wavelength_integrals.size() == 2);
       const int fiber = runtime.Model().Selection().arc->curve;
@@ -1089,7 +1101,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(RenderedText(ctx).find("1/J") != std::string::npos);
       IM_CHECK(CaptureWorkspace(ctx, "spectral_unified_fiber.png"));
       ctx->ItemClick("**/profile_context/arc/###command");
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK_EQ(runtime.Display().active_event, -1);
       ToggleCanvasLayer(ctx, "tir_markers");
       IM_CHECK(!runtime.Display().tir_markers && runtime.Display().rgb_transmission);
@@ -1115,7 +1127,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef("C0:3-1-6").c_str());
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Curves().members.size() > 1);
       runtime.Apply({ gui::InspectorEdit::Kind::kActiveEvent, 0 });
       IM_CHECK_EQ(runtime.Display().active_event, 0);
@@ -1132,7 +1144,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Snapshot().active_member, 1);
       IM_CHECK_EQ(runtime.Display().active_event, -1);
       IM_CHECK_EQ(runtime.Display().hovered_event, -1);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
     };
   }
   {
@@ -1156,12 +1168,12 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Selection().arc);
       const auto arc = *runtime.Model().Selection().arc;
       runtime.Apply({ gui::InspectorEdit::Kind::kArcNode, arc.curve,
                       static_cast<int>(runtime.Model().Curves().curves[arc.curve].nodes.size() / 2) });
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       const auto& shifts = runtime.Snapshot().selected.chromatic;
       const auto position =
           std::find_if(shifts.begin(), shifts.end(), [](const auto& s) { return s.internal_index < 0; });
@@ -1193,7 +1205,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 80) })));
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       auto& runtime = gui::WorkspaceInspector();
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->ItemClick(kInspect);
       ctx->Yield(2);
       IM_CHECK(gui::g_state.analysis.inspector_open && ActiveWindow("Path Inspector"));
@@ -1202,7 +1214,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(runtime.Input().law.latitude.center, 90);
       IM_CHECK_EQ(runtime.Input().law.latitude.spread, 360);
       IM_CHECK(RenderedText(ctx).find("Radial I(delta)") != std::string::npos);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
     };
   }
   {
@@ -1223,7 +1235,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       auto& runtime = gui::WorkspaceInspector();
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->ItemClick(kInspect);
       ctx->Yield(2);
       IM_CHECK(runtime.Model().Curves().point_query_required);
@@ -1257,7 +1269,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         return runtime.Revision() > before_pick;
       };
       IM_CHECK(pick(46.8, -13.6));
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       const auto picked = runtime.Model().Selection().sky;
       ctx->LogInfo("Random point result: %s sky=(%g,%g,%g) sun=(%g,%g,%g), members=%d curves=%d",
                    runtime.Status().c_str(), picked ? (*picked)[0] : 0, picked ? (*picked)[1] : 0,
@@ -1278,7 +1290,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto revision = runtime.Revision();
       IM_CHECK(pick(48, -16));
       IM_CHECK(runtime.Revision() > revision);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Snapshot().fiber_sky != first_sky);
       IM_CHECK(runtime.Model().Selection().arc.has_value());
       IM_CHECK(gui::g_state.analysis.list.Parameters().region == scope.region);
@@ -1286,7 +1298,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.analysis.list.Parameters().display_radius_deg, scope.display_radius_deg);
       IM_CHECK(gui::g_state.analysis.list.Payload() == payload);
       IM_CHECK(pick(0, 90));
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Snapshot().fiber_sky.has_value());
       IM_CHECK(runtime.Snapshot().point.traces.curves.empty());
       IM_CHECK(!runtime.Model().Selection().arc);
@@ -1315,7 +1327,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
       auto& runtime = gui::WorkspaceInspector();
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       bool pending_density_with_arcs = false;
       g_frame_observer.before_swap = [&] {
         auto* inspector = ActiveWindow("Path Inspector");
@@ -1334,7 +1346,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
         pending_density_with_arcs |= footer.find("BandSum") != std::string::npos && arc_ink;
       };
       ctx->ItemClick(kInspect);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       g_frame_observer = {};
       IM_CHECK(pending_density_with_arcs);
       ctx->Yield(2);
@@ -1351,7 +1363,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!runtime.Display().sky_map && ctx->ItemExists("**/sphere_orbit"));
       IM_CHECK(CaptureWorkspace(ctx, "inspector_status_sphere.png"));
       ctx->ItemClick("**/bottom_view/sky/###command");
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->Yield(2);
       IM_CHECK(runtime.Display().sky_map && runtime.Snapshot().raster.map.View());
       IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
@@ -1462,7 +1474,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(RenderedText(ctx).find("3-5 /") != std::string::npos);
       const auto revision = runtime.Revision();
       ctx->MouseClick(0);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Revision() > revision && runtime.Display().profile == gui::InspectorProfile::kArc);
       const auto before = *runtime.Model().Selection().sky;
       const auto plot = ctx->ItemInfo("**/profile_scrub").RectFull;
@@ -1480,7 +1492,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
                                return v.col == gui::viz::kArcSelected &&
                                       std::hypot(v.pos.x - marker.x, v.pos.y - marker.y) < gui::UiPx(12);
                              }) > 8);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(CaptureWorkspace(ctx, "inspector_status_sky.png"));
       const ImVec2 empty(std::floor(canvas.RectFull.Min.x + canvas.RectFull.GetWidth() * .25f),
                          std::floor(canvas.RectFull.Min.y + canvas.RectFull.GetHeight() * .6f));
@@ -1496,7 +1508,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
       const auto sky = runtime.Model().Selection().sky;
       IM_CHECK(sky && (*sky)[0] * direction[0] + (*sky)[1] * direction[1] + (*sky)[2] * direction[2] < -.9999);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }, 120));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       ctx->ItemClick("**/bottom_view/sphere/###command");
       ctx->Yield(2);
       IM_CHECK(!runtime.Display().sky_map && ctx->ItemExists("**/sphere_orbit"));
@@ -1539,7 +1551,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!runtime.Model().Selection().sky);
       ctx->SetRef(kList);
       ctx->ItemClick(RowRef("C0:3-5").c_str());
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(gui::AnalysisPathPreviewActive());
       IM_CHECK(!runtime.Snapshot().raster.requested);
       ctx->ItemClick(kLayers);
@@ -1562,7 +1574,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef("//##AnalyzePanorama");
       const auto trace_source = runtime.Model().Curves().members.front().source;
       ToggleCanvasLayer(ctx, "density");
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Snapshot().raster.requested);
       ctx->LogInfo("BandSum status: %s", runtime.BandSumStatus().c_str());
       IM_CHECK_EQ(runtime.Snapshot().raster.error, LUMICE_OK);
@@ -1627,7 +1639,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       const auto before_pick = runtime.Revision();
       ctx->MouseMoveToPos(*arc);
       ctx->MouseClick(0);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Selection().arc);
       IM_CHECK(runtime.Revision() > before_pick);
       IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kArc);
@@ -1731,7 +1743,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(runtime.Model().Selection().sky);
       IM_CHECK(runtime.Display().profile == gui::InspectorProfile::kFiber);
-      IM_CHECK(WaitFor(ctx, [&] { return !runtime.Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [&] { return !runtime.Busy(); }));
       IM_CHECK(runtime.Model().Selection().sky);
       if (const auto cursor = runtime.Model().Selection().arc) {
         IM_CHECK(runtime.Model().Curves().curves[cursor->curve].layer == pres::CurveLayer::kFiber);
@@ -2207,7 +2219,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->SetRef(kList);
       IM_CHECK(gui::AnalyzeMainCanvasLayers().show_mc);
       IM_CHECK(gui::AnalyzeMainCanvasLayers().show_path_density);
-      IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
       const auto selected_revision = gui::WorkspaceInspector().Revision();
       state.crystals[1].height = 2.25f;
       state.crystals[1].zenith.mean = 90;
@@ -2216,7 +2228,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK(gui::AnalyzeMainCanvasLayers().show_mc);
       IM_CHECK(!gui::AnalyzeMainCanvasLayers().show_path_density);
-      IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
       const auto invalidated_revision = gui::WorkspaceInspector().Revision();
       IM_CHECK(invalidated_revision > selected_revision);
       IM_CHECK(PictureToolbarFits(ctx, false));
@@ -2353,7 +2365,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       SeedMappedScene();
       IM_CHECK(InstallPayload(ctx, Payload({ Entry("C0:3-5", 100) })));
       ctx->ItemClick(RowRef("C0:3-5").c_str());
-      IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
       const auto path_revision = gui::WorkspaceInspector().Revision();
       gui::g_state.renderer.lens_type = gui::kLensTypeFisheyeEqualArea;
       gui::g_state.renderer.fov = 120;
@@ -2720,7 +2732,7 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->MouseMoveToPos(ImVec2(-100, -100));
       IM_CHECK(!gui::AnalysisPathPreviewActive());
       IM_CHECK(PictureToolbarFits(ctx, false));
-      IM_CHECK(WaitFor(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
+      IM_CHECK(WaitForWorker(ctx, [] { return !gui::WorkspaceInspector().Busy(); }));
       const auto cancelled = gui::WorkspaceInspector().Revision();
       gui::g_state.sim.infinite = false;
       gui::g_state.sim.ray_num_millions = 0.125f;

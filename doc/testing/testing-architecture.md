@@ -1708,6 +1708,19 @@ remove tests or alter CI. `full` retains build/install, CTest, fast E2E and both
 GUI pools; `pr` and diff-derived `inner` also keep their existing semantics.
 Load never skips a layer, reduces a pool, relaxes a threshold or changes a verdict.
 
+**Fixed-dt warning versus hang backstop.** The UI frame clock stays at `1/60` per frame;
+watchdog thresholds use real elapsed time. The fixed-dt default `ConfigWatchdogWarning = 30s`
+is an observational slow-test/load warning, not a correctness failure. The separate default
+`ConfigWatchdogKillTest = 180s` is a deadlock/hang safety net, aligned with the duration
+registry's absolute hard ceiling, rather than Dear ImGui's 60s library default. A single
+ceiling must not double as a tight regression alarm (§1.8.1). Async worker-completion waits
+sleep briefly in real time between frame pumps, stop on test error, and use per-condition
+safety nets no shorter than the whole-case hang backstop; interactive frame yields still
+advance the unchanged UI clock. Explicit `export_parity` / `lens_proj` 240s / 270s guards
+remain unchanged. Performance/latency regression belongs to `perf_test`, `bench_throughput.py`,
+scheduled reference-machine checks, and `duration_registry.json`, not a tighter correctness
+hang ceiling or a quiet-machine admission window.
+
 **Closing and delivery order.** Closing evidence is **PR CI green AND local whole GUI
 correctness green**, both for the frozen revision. After frozen local verification,
 push and complete one PR CI run **before handing off to review**. Intermediate branch

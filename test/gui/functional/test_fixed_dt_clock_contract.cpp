@@ -8,13 +8,14 @@
 // red; the harness re-cast landed in 8b7437a0d). The harness bypasses the engine-side protection
 // in this mode (queueing with
 // ImGuiTestRunFlags_RunFromGui) and re-casts it on the wall clock (FixedDtWatchdog in
-// test_gui_main.cpp); every leg of that contract has a case here. All legs are registered only
+// test_gui_main.cpp), with a 30s observational warning and a separate 180s hang backstop;
+// every leg of that contract has a case here. All legs are registered only
 // under --fixed-dt — the contract they pin does not exist in other modes — and all of them drive
 // the harness through ctx->Yield() on the real engine, so no helper is tested unwired.
 //
 // Green legs (ride the correctness pool):
-//   1. fixed_dt_ui_clock_survives_past_the_simulated_watchdog_window — a test crossing the old
-//      kill window in simulated time (3700 frames = 61.7 sim-s > the 60 sim-s default) completes,
+//   1. fixed_dt_ui_clock_survives_past_the_simulated_watchdog_window — a test crossing the
+//      180s kill window in simulated time (10900 frames = 181.7 sim-s) completes,
 //      while the UI frame clock it depends on is unchanged (dt == 1/60, ImGui time advances
 //      exactly frames/60). Under the pre-fix watchdog this shape is a deterministic red.
 //   2. fixed_dt_real_clock_warning_does_not_fail_a_test — with the real-clock warning threshold
@@ -85,14 +86,16 @@ bool FilterEqualsProbeName(const char* filter, const char* probe_name) {
   return lower(filter) == lower(probe_name);
 }
 
-// ---- Leg 1: simulated time past the old kill window, UI frame clock unchanged ----
+// ---- Leg 1: simulated time past the kill window, UI frame clock unchanged ----
 
 void UiClockSurvivesPastSimulatedWatchdogWindow(ImGuiTestContext* ctx) {
+  IM_CHECK_EQ(ctx->EngineIO->ConfigWatchdogWarning, 30.0f);
+  IM_CHECK_EQ(ctx->EngineIO->ConfigWatchdogKillTest, 180.0f);
   const double sim_time_before = ImGui::GetTime();
   const auto real_before = std::chrono::steady_clock::now();
-  // 61.7 simulated seconds — past the engine's 60 sim-s default kill-test window that
-  // deterministically killed verdict_anchor before the harness clock fix.
-  constexpr int kFramesPastDefaultKill = 3700;
+  // Cross even the current hang backstop in simulated time, so accidentally restoring
+  // the engine's simulated-clock watchdog still fails rather than merely warning.
+  constexpr int kFramesPastDefaultKill = 10900;
   ctx->Yield(kFramesPastDefaultKill);
   // Still alive: a watchdog kill would have marked Error through the engine's own check path
   // (and, per engine parity, this TestFunc keeps running — so the status read is what makes a
@@ -145,7 +148,7 @@ void WholeTestBudgetResetsForTheNextTest(ImGuiTestContext* ctx) {
   // this test's own start, a healthy per-test reset puts the elapsed back to zero and the
   // warning fires ~0.1s in (logged into this test's own log, engine-parity channel); a leaked
   // budget inherits ~3s of elapsed, the 0.1s crossing was missed, the warning never appears and
-  // the presence check below reds. The loop stays well under the untouched 60s kill window.
+  // the presence check below reds. The loop stays well under the normal 180s hang backstop.
   ScopedWatchdogThreshold guard(ctx->EngineIO, /*warn_s=*/0.1f, /*kill_s=*/FLT_MAX);
   const auto real_before = std::chrono::steady_clock::now();
   while (RealSecondsSince(real_before) < 0.5) {
