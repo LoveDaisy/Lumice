@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797503692936,
+  "lastUpdate": 1797503699676,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "7f5aaff5408ebd5454815117dba80082a963f391",
-          "message": "Merge pull request #681 from LoveDaisy/goal/analyze-v2-3c-2-gui-imgui-analyze\n\nfeat(gui): add shared interaction components and bare-ImGui gate",
-          "timestamp": "2026-12-02T03:08:23+08:00",
-          "tree_id": "016a0e08731dac3739fe9e968059e4518f6caf87",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/7f5aaff5408ebd5454815117dba80082a963f391"
-        },
-        "date": 1796152708407,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 914801.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1014122.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1040545.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 578648.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4d7da5945d11869c3fbcb46e290a226924d54d69",
           "message": "Merge pull request #682 from LoveDaisy/goal/analyze-v2-3c-3-path-inspector-analyzeruntime-wi\n\nAnalyze v2 3c-3:Path Inspector 纯增量(AnalyzeRuntime + 首波四无状态视图 + Wide/Compact 双布局)",
           "timestamp": "2026-12-02T07:08:37+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 702623.7,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f5a726d2ad9f9f120291be67302fb19139b14f0b",
+          "message": "Merge pull request #804 from LoveDaisy/goal/eliminate-gui-test-wait-spin-and-decouple-watchd\n\nEliminate GUI test wait spin and decouple watchdog kill",
+          "timestamp": "2026-12-17T18:31:37+08:00",
+          "tree_id": "5f65555f151b48c4f96983bc7b373d80b2517930",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/f5a726d2ad9f9f120291be67302fb19139b14f0b"
+        },
+        "date": 1797503699004,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 975644.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1002806.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 645846,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 582617.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
