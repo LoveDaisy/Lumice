@@ -47,6 +47,47 @@ TEST(StableIdPool, ErasurePreservesKeysOrderAndNeverReusesIdentity) {
   EXPECT_EQ(pool[c], "c");
 }
 
+TEST(EntryEditorPresenter, LampRejectsDormantMutationsAndKeepsSharedCrystalSemantics) {
+  auto s = ThreeEntries();
+  s.layers.push_back(s.layers[0]);
+  s.EnsureEntityIds();
+  auto presenter = test::EntryPresenter(s);
+  const auto first = s.layers[0].entries[0].id;
+  const auto dormant = s.layers[1].entries[0].id;
+  ASSERT_TRUE(presenter.Select(dormant));
+  s.use_lamp = true;
+  const auto before = SerializeGuiStateJson(s);
+  EXPECT_FALSE(ScatteringSequenceEditable(s));
+  EXPECT_TRUE(ScatteringLayerEditable(s, 0));
+  EXPECT_FALSE(ScatteringLayerEditable(s, 1));
+  EXPECT_FALSE(presenter.Select(dormant));
+  EXPECT_EQ(presenter.AddEntry(s.layers[1].id), EntryId{});
+  EXPECT_FALSE(presenter.DeleteEntry(dormant));
+  EXPECT_FALSE(presenter.DuplicateEntry(dormant));
+  EXPECT_FALSE(presenter.ReorderEntry(dormant, 2));
+  EXPECT_FALSE(presenter.LinkEntry(dormant, first));
+  EXPECT_FALSE(presenter.LinkEntry(first, s.layers[1].entries[1].id));
+  EXPECT_FALSE(presenter.UnlinkEntry(dormant));
+  EXPECT_FALSE(presenter.SetEnabled(dormant, false));
+  EXPECT_FALSE(presenter.SetProportion(dormant, 37));
+  EXPECT_FALSE(presenter.SetAxis(1, { AxisDistType::kUniform, 90, 360 }));
+  EXPECT_FALSE(presenter.SetShapeScalar(LUMICE_SHAPE_SCALAR_HEIGHT, { ShapeDistType::kNoRandom, 5, 0 }));
+  presenter.ResetShape();
+  presenter.ResetAxis({ AxisDist{}, AxisDist{}, AxisDist{} });
+  presenter.SetFilter(FilterConfig{});
+  presenter.RemoveFilter();
+  EXPECT_EQ(SerializeGuiStateJson(s), before);
+  ASSERT_TRUE(presenter.Select(first));
+  EXPECT_TRUE(presenter.SetShapeScalar(LUMICE_SHAPE_SCALAR_HEIGHT, { ShapeDistType::kNoRandom, 5, 0 }));
+  EXPECT_FLOAT_EQ(s.crystals[s.Find(dormant)->crystal_id].height.center, 5);
+  s.use_lamp = false;
+  EXPECT_TRUE(ScatteringSequenceEditable(s));
+  EXPECT_TRUE(presenter.Select(dormant));
+  EXPECT_TRUE(presenter.SetProportion(dormant, 37));
+  EXPECT_TRUE(presenter.UnlinkEntry(dormant));
+  EXPECT_NE(s.Find(first)->crystal_id, s.Find(dormant)->crystal_id);
+}
+
 TEST(EntryEditorPresenter, AddsIndependentEntryAndPublishesSelectionAndCreation) {
   auto s = InitDefaultState();
   auto presenter = test::EntryPresenter(s);

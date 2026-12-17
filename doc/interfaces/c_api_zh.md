@@ -45,7 +45,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 501        // ABI 版本，编码为 major*100 + minor（v5.01）
+#define LUMICE_API_VERSION 503        // ABI 版本，编码为 major*100 + minor（v5.03）
+// v5.03 追加 GetActiveScatteringLayerCount；既有符号及结构体布局不变。
 // v5.01 追加 Random 径向剖面与原始特征目录；现有结构体布局不变。
 // v4.78 追加算子等价字面光路展开与分组；没有结构体布局变化。
 // v4.77 为 Analyze Family/Caustic/Fiber options 追加可选 density_law（布局破坏性变更，须重新编译）。
@@ -74,6 +75,12 @@ static_assert(LUMICE_API_VERSION >= 439, "Lumice header too old for this integra
 `lumice_api_version.h`：宏**值**变化会使其包含闭包内全部 TU 的编译缓存条目失效，把 define 挡在
 `lumice_base.h` 的宽闭包之外，bump 就只需重编文本上使用该宏的文件。凡引用 `LUMICE_API_VERSION`
 处请直接包含 `lumice_api_version.h`。
+
+### 散射参与范围
+
+`lumice_scene.h` 的纯能力查询 `LUMICE_GetActiveScatteringLayerCount(type, configured_count)`：
+Sun 返回全部配置层数，Lamp 至多返回一层，未知光源类型返回零。查询不修改或校验场景。
+求解器、Lamp 兼容性校验和 GUI 编辑准入共用同一引擎规则；此追加符号不改变既有 ABI 布局。
 
 ### 算子等价字面光路（v4.78）
 

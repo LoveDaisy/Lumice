@@ -16,12 +16,20 @@
 #include <utility>
 
 #include "config/raypath_color_config.hpp"  // ns::kDefaultCompositeMode (single-source default)
+#include "core/scene_values.hpp"
 #include "include/lumice_scene.h"
 #include "server/c_api_scene_internal.hpp"
 #include "util/logger.hpp"
 #include "util/path_utils.hpp"
 
 namespace ns = lumice;
+
+size_t LUMICE_GetActiveScatteringLayerCount(LUMICE_LightSourceType type, size_t configured_count) {
+  if (type != LUMICE_LIGHT_SUN && type != LUMICE_LIGHT_LAMP) {
+    return 0;
+  }
+  return ns::ActiveScatteringLayerCount(type == LUMICE_LIGHT_LAMP, configured_count);
+}
 
 
 // =============== Scene (opaque handle) ===============

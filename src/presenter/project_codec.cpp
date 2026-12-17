@@ -1101,13 +1101,12 @@ int RaypathCommaMigrationCount() {
 std::string SerializeGuiStateJson(const SceneDocument& state) {
   json root;
 
-  // Layers — on-disk format remains v2 inline: each entry embeds its crystal
-  // and (optionally) filter JSON. The runtime ID-pool is decompressed back to
-  // inline at save time, so .lmc files saved before and after this migration
-  // are byte-equivalent.
+  // Inline values remain readable by older projects. Optional link keys preserve pool identity;
+  // without them old inline entries remain independent even when their values happen to match.
   root["layers"] = json::array();
   int ser_crystal_id = 1;
   int ser_filter_id = 1;
+  std::map<int, int> crystal_links, filter_links;
   for (auto& layer : state.layers) {
     json jl;
     jl["prob"] = layer.probability;
@@ -1115,10 +1114,13 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
     for (auto& entry : layer.entries) {
       json je;
       je["crystal"] = SerializeCrystal(state.crystals[entry.crystal_id], ser_crystal_id++);
+      je["crystal_link"] =
+          crystal_links.emplace(entry.crystal_id, static_cast<int>(crystal_links.size())).first->second;
       je["proportion"] = entry.proportion;
       je["enabled"] = entry.enabled;
       if (entry.filter_id.has_value() && !CompiledFilter(state.filters[*entry.filter_id]).param.empty()) {
         je["filter"] = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id++);
+        je["filter_link"] = filter_links.emplace(*entry.filter_id, static_cast<int>(filter_links.size())).first->second;
       }
       jl["entries"].push_back(je);
     }
@@ -1280,11 +1282,10 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
   state.lamp.extinction_per_km = 0;
   ResetRaypathCommaMigrationCount();
 
-  // Layers — on-disk format is v2 inline (each entry embeds its crystal/filter
-  // JSON). Load path: append each inline crystal/filter into the runtime
-  // ID-pool and record entry.crystal_id / entry.filter_id. Append-only, no
-  // dedup (simpler — pool sparsity is acceptable in a single session).
+  // Link keys describe identity, not value equality. Legacy inline files without them retain
+  // independent entries. Conflicting definitions of one link are rejected, never first-wins.
   if (root.contains("layers") && root["layers"].is_array()) {
+    std::map<int, int> crystal_links, filter_links;
     for (auto& jl : root["layers"]) {
       Layer layer;
       layer.probability = jl.value("prob", Layer{}.probability);
@@ -1301,7 +1302,24 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
             inline_crystal = ParseCrystal(je["crystal"], "layer " + std::to_string(state.layers.size()) + " entry " +
                                                              std::to_string(layer.entries.size()) + "'s crystal");
           }
-          if (inline_crystal) {
+          if (je.contains("crystal_link")) {
+            if (!je["crystal_link"].is_number_integer()) {
+              return false;
+            }
+            const int link = je.at("crystal_link").get<int>();
+            if (link < 0 || !inline_crystal) {
+              return false;
+            }
+            const auto [it, inserted] = crystal_links.emplace(link, entry.crystal_id);
+            if (!inserted) {
+              if (state.crystals[it->second] != *inline_crystal) {
+                return false;
+              }
+              entry.crystal_id = it->second;
+            } else {
+              state.crystals.push_back(*std::move(inline_crystal));
+            }
+          } else if (inline_crystal) {
             state.crystals.push_back(*std::move(inline_crystal));
           } else {
             state.crystals.emplace_back();
@@ -1316,8 +1334,30 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
             // file carried no "filter" key at all, which is what the document actually says.
             if (std::optional<FilterConfig> fc = ParseFilterFromGuiJson(je["filter"])) {
               entry.filter_id = state.filters.NextKey();
-              state.filters.push_back(*std::move(fc));
+              if (je.contains("filter_link")) {
+                if (!je["filter_link"].is_number_integer()) {
+                  return false;
+                }
+                const int link = je.at("filter_link").get<int>();
+                if (link < 0) {
+                  return false;
+                }
+                const auto [it, inserted] = filter_links.emplace(link, *entry.filter_id);
+                if (!inserted) {
+                  if (!(state.filters[it->second] == *fc)) {
+                    return false;
+                  }
+                  entry.filter_id = it->second;
+                } else {
+                  state.filters.push_back(*std::move(fc));
+                }
+              } else {
+                state.filters.push_back(*std::move(fc));
+              }
             }
+          }
+          if (je.contains("filter_link") && !entry.filter_id) {
+            return false;
           }
           layer.entries.push_back(entry);
         }

@@ -321,6 +321,26 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
     }
   }
 
+  if (is_lamp) {
+    // Validate the complete authored structure before editor fallbacks can replace a dangling
+    // reference. Scene decoding does not apply the solver's orientation compatibility checks.
+    auto structural = root;
+    if (!structural["scene"].contains("max_hits")) {
+      structural["scene"]["max_hits"] = SimConfig{}.max_hits;
+    }
+    // Match the GUI's physical-import default without replacing authored values.
+    if (!structural["scene"]["light_source"].contains("extinction")) {
+      structural["scene"]["light_source"]["extinction"] = state.lamp.extinction_per_km / 1000.0f;
+    }
+    LUMICE_Scene* parsed = nullptr;
+    const auto error = LUMICE_SceneFromJson(structural.dump().c_str(), &parsed);
+    const ScenePtr checked(parsed);
+    if (error != LUMICE_OK) {
+      AppendDocumentLoadNotice("Lamp import refused: invalid scene structure or references. Current scene unchanged.");
+      return false;
+    }
+  }
+
   // Parse crystals and filters into temporary ID-indexed maps for scatter entry lookup
   std::map<int, CrystalConfig> crystal_map;
   if (root.contains("crystal") && root["crystal"].is_array()) {

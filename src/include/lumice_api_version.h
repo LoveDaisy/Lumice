@@ -14,7 +14,7 @@
 // newer/older than the .so it loads had NO compile-time guard — a layout mismatch was silent UB.
 // Callers can now pin the ABI they were built against, e.g.:
 //   static_assert(LUMICE_API_VERSION >= 412, "Lumice header too old for this integration");
-// Bump on every BREAKING change to the public symbol set / struct layout.
+// Bump when the public symbol set grows or shrinks and on every BREAKING struct-layout change.
 //
 // BREAKING (v4.12): the wide `LUMICE_Config` value struct and everything that only existed to
 // feed it are REMOVED. Gone: LUMICE_Config; the three commit entry points
@@ -647,6 +647,8 @@
 // ADDED (v5.02): distinct Q2 BoundaryTrace controlled query/defaults/typed readers and
 // selected-piece TIR profiles with owned geometry/optics/density and signed dq Jacobians.
 // All previous enum values, layouts, signatures and dispatch behavior remain unchanged.
-#define LUMICE_API_VERSION 502
+// ADDED (v5.03): LUMICE_GetActiveScatteringLayerCount in lumice_scene.h exposes the solver's
+// leading active-layer count without changing stored topology. Existing symbols and layouts unchanged.
+#define LUMICE_API_VERSION 503
 
 #endif  // LUMICE_API_VERSION_H_

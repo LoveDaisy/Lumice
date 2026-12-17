@@ -46,7 +46,8 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 501        // ABI version, encoded major*100 + minor (v5.01)
+#define LUMICE_API_VERSION 503        // ABI version, encoded major*100 + minor (v5.03)
+// v5.03 adds GetActiveScatteringLayerCount; existing symbols and layouts are unchanged.
 // v5.01 adds Random radial profiles and raw feature catalogs; existing layouts unchanged.
 // v4.78 adds operator-equivalent literal path expansion/grouping; no layout changes.
 // v4.77 appends optional density_law to Analyze Family/Caustic/Fiber options (breaking; recompile).
@@ -78,6 +79,14 @@ It is bumped when the public symbol set grows or shrinks and on every BREAKING s
 compile-cache entry of every TU in the includer's closure, so keeping the define out of
 `lumice_base.h`'s wide closure makes a bump recompile only the files that textually use the
 macro. Include `lumice_api_version.h` directly wherever you reference `LUMICE_API_VERSION`.
+
+### Scattering participation
+
+`lumice_scene.h` provides the pure capability query
+`LUMICE_GetActiveScatteringLayerCount(type, configured_count)`: Sun returns the full count;
+Lamp returns at most one; an unknown type returns zero. It does not edit or validate a scene.
+The solver, Lamp compatibility validation and GUI edit admission consume the same engine rule.
+This additive symbol changes no existing ABI layout.
 
 ### Operator-equivalent literal paths (v4.78)
 

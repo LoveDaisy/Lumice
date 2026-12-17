@@ -9,9 +9,19 @@
 
 namespace lumice::gui {
 
+bool ScatteringLayerEditable(const SceneDocument& document, int layer_index) {
+  const auto count = LUMICE_GetActiveScatteringLayerCount(document.use_lamp ? LUMICE_LIGHT_LAMP : LUMICE_LIGHT_SUN,
+                                                          document.layers.size());
+  return layer_index >= 0 && static_cast<size_t>(layer_index) < count;
+}
+bool ScatteringSequenceEditable(const SceneDocument& document) {
+  return LUMICE_GetActiveScatteringLayerCount(document.use_lamp ? LUMICE_LIGHT_LAMP : LUMICE_LIGHT_SUN, 2) == 2;
+}
+
 EntryId DocumentOps::AddEntry(LayerId layer_id, CrystalConfig crystal) {
   for (auto& layer : document_.layers) {
-    if (layer.id == layer_id) {
+    if (layer.id == layer_id &&
+        ScatteringLayerEditable(document_, static_cast<int>(&layer - document_.layers.data()))) {
       EntryCard entry;
       entry.id = document_.NewEntryId();
       entry.crystal_id = static_cast<int>(document_.crystals.Insert(std::move(crystal)).value);
@@ -24,7 +34,7 @@ EntryId DocumentOps::AddEntry(LayerId layer_id, CrystalConfig crystal) {
 
 bool DocumentOps::DeleteEntry(EntryId id) {
   const auto p = document_.Locate(id);
-  if (p.layer_idx < 0) {
+  if (!ScatteringLayerEditable(document_, p.layer_idx)) {
     return false;
   }
   auto& entries = document_.layers[p.layer_idx].entries;
@@ -37,7 +47,7 @@ bool DocumentOps::DeleteEntry(EntryId id) {
 
 bool DocumentOps::ReorderEntry(EntryId id, int destination) {
   const auto p = document_.Locate(id);
-  if (p.layer_idx < 0) {
+  if (!ScatteringLayerEditable(document_, p.layer_idx)) {
     return false;
   }
   auto& entries = document_.layers[p.layer_idx].entries;
@@ -54,7 +64,7 @@ bool DocumentOps::ReorderEntry(EntryId id, int destination) {
 
 std::optional<EntryId> DocumentOps::CloneEntry(EntryId source) {
   const auto p = document_.Locate(source);
-  if (p.layer_idx < 0) {
+  if (!ScatteringLayerEditable(document_, p.layer_idx)) {
     return std::nullopt;
   }
   EntryCard copy = *document_.Find(source);
@@ -86,6 +96,10 @@ int DocumentOps::SharingCount(EntryId id) const {
 }
 
 bool DocumentOps::LinkEntry(EntryId target, EntryId source) {
+  if (!ScatteringLayerEditable(document_, document_.Locate(target).layer_idx) ||
+      !ScatteringLayerEditable(document_, document_.Locate(source).layer_idx)) {
+    return false;
+  }
   auto* dst = document_.Find(target);
   const auto* src = document_.Find(source);
   if (!dst || !src || (dst->crystal_id == src->crystal_id && dst->filter_id == src->filter_id)) {
@@ -97,7 +111,7 @@ bool DocumentOps::LinkEntry(EntryId target, EntryId source) {
 }
 
 bool DocumentOps::UnlinkEntry(EntryId id) {
-  if (SharingCount(id) < 2) {
+  if (!ScatteringLayerEditable(document_, document_.Locate(id).layer_idx) || SharingCount(id) < 2) {
     return false;
   }
   auto& entry = *document_.Find(id);
@@ -112,7 +126,7 @@ bool DocumentOps::UnlinkEntry(EntryId id) {
 }
 
 bool EntryEditorPresenter::Select(EntryId id) {
-  if (!document_.Find(id)) {
+  if (!ScatteringLayerEditable(document_, document_.Locate(id).layer_idx)) {
     return false;
   }
   session_.active_entry = id;
@@ -162,7 +176,10 @@ const EntryCard* EntryEditorPresenter::ActiveEntry() const {
 
 
 EntryCard* EntryEditorPresenter::ActiveEntry() {
-  return session_.active_entry ? document_.Find(*session_.active_entry) : nullptr;
+  return session_.active_entry &&
+                 ScatteringLayerEditable(document_, document_.Locate(*session_.active_entry).layer_idx) ?
+             document_.Find(*session_.active_entry) :
+             nullptr;
 }
 CrystalConfig* EntryEditorPresenter::ActiveCrystal() {
   const auto* entry = ActiveEntry();
@@ -210,6 +227,9 @@ void EntryEditorPresenter::RemoveFilter() {
   }
 }
 bool EntryEditorPresenter::SetEnabled(EntryId id, bool enabled) {
+  if (!ScatteringLayerEditable(document_, document_.Locate(id).layer_idx)) {
+    return false;
+  }
   auto* entry = document_.Find(id);
   if (!entry || entry->enabled == enabled) {
     return false;
@@ -218,6 +238,9 @@ bool EntryEditorPresenter::SetEnabled(EntryId id, bool enabled) {
   return true;
 }
 bool EntryEditorPresenter::SetProportion(EntryId id, float proportion) {
+  if (!ScatteringLayerEditable(document_, document_.Locate(id).layer_idx)) {
+    return false;
+  }
   auto* entry = document_.Find(id);
   if (!entry || !std::isfinite(proportion)) {
     return false;
