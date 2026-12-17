@@ -121,6 +121,7 @@ add_dependencies(gui_test Lumice)
 
 # macOS frameworks required by GLFW
 if(APPLE)
+  target_sources(gui_test PRIVATE functional/test_native_viewports_macos.mm)
   target_link_libraries(gui_test PRIVATE
       "-framework Cocoa"
       "-framework IOKit"

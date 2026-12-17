@@ -56,7 +56,6 @@ void RememberPopupEscapeOwner() {
 }
 
 MenuPopup::MenuPopup(const char* id) {
-  SetNextComboPopupTopMost();
   open_ = ImGui::BeginPopup(id);
   RememberPopupEscapeOwner();
 }
@@ -66,7 +65,6 @@ MenuPopup::~MenuPopup() {
   }
 }
 ChoicePopup::ChoicePopup(const char* label, const char* preview, ImGuiComboFlags flags) {
-  SetNextComboPopupTopMost();
   open_ = ImGui::BeginCombo(label, preview, flags);
   RememberPopupEscapeOwner();
 }
@@ -84,8 +82,12 @@ void DismissMenu() {
 void BoundNextMenu(ImVec2 min_size, ImVec2 max_size) {
   ImGui::SetNextWindowSizeConstraints(min_size, max_size);
 }
-void SetFloatingToolTopMost() {
-  SetNextComboPopupTopMost();
+
+void SetNextOwnedToolViewport() {
+  ImGuiWindowClass window_class;
+  window_class.ParentViewportId = ImGui::GetMainViewport()->ID;
+  window_class.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+  ImGui::SetNextWindowClass(&window_class);
 }
 
 bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpec spec, FloatingWindowState& state,
@@ -123,6 +125,7 @@ bool DrawFloatingWindow(const char* id, const char* title, bool* open, WindowSpe
   state.flex.fill_available = !spec.height_follows_content || !state.height.follows_content;
   if (spec.focus)
     ImGui::SetNextWindowFocus();
+  SetNextOwnedToolViewport();
   const bool visible = ImGui::Begin(name.c_str(), open, spec.flags | ImGuiWindowFlags_NoDocking);
   if (visible) {
     state.flex.pane_height = 0;
@@ -212,6 +215,7 @@ std::optional<ModalResult> DrawModalDialog(
   }
   bool open = true;
   std::optional<ModalOutcome> outcome;
+  SetNextOwnedToolViewport();
   if (ImGui::BeginPopupModal(name.c_str(), &open, flags)) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + UiPx(400));
     ImGui::TextUnformatted(dialog.message.c_str());

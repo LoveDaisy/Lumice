@@ -13,6 +13,7 @@
 #include "gui/app.hpp"
 #include "gui/components/controls.hpp"
 #include "gui/components/picture_input.hpp"
+#include "gui/components/window_shell.hpp"
 #include "gui/components/workspace_shell.hpp"
 #include "gui/crystal_card.hpp"
 #include "gui/export_fbo_renderer.hpp"
@@ -1082,6 +1083,7 @@ void RenderAnalyzeInspectorWindow(GuiState& state) {
     components::FocusPathInspector();
     g_inspector_focus = false;
   }
+  components::SetNextOwnedToolViewport();
   if (ImGui::Begin("Path Inspector", &state.analysis.inspector_open, ImGuiWindowFlags_NoCollapse)) {
     views::DrawPathInspector(g_inspector, DrawInspectorSky);
   }

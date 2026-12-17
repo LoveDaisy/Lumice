@@ -424,3 +424,43 @@ InputText 缓冲之外的第四个：Size）。
   （用户拖的是份额），像素是派生。
 - **间距/节奏类 → 连续插值**（范例：顶栏组间距 `toolbar_layout.hpp:38-68`）。被消费量是连续装饰量
   （间距、留白），在锚宽区间内随窗宽单调连续变化，无档位。
+
+### 9.8 窗口层级与应用激活
+
+工具窗属于 Lumice，不属于整个桌面的永久置顶层。Lumice 前台时，工具窗在主窗上方，
+同级工具按激活次序前置；切到其他应用时整组退后，切回恢复。主窗内的固定面板继续用
+`NoBringToFrontOnFocus` 保持背景绘制次序；Log 仍是固定在主视口内的可关闭面板，
+不因此变成独立工具窗。
+
+| 入口 / 种类 | 共用路径与边界 |
+|---|---|
+| 晶体卡 / 轴 / Filter → Edit Entry | 非模态 `DrawFloatingWindow`；切换当前条目不创建新的工具层 |
+| Lamp 控件 → Lamp Scene | 非模态 `DrawFloatingWindow`；重复入口打开或聚焦同一实例 |
+| Colors、Summary、Custom Spectrum | 非模态 `DrawFloatingWindow`；关闭只收起工具，不撤销文档编辑 |
+| Inspect Path → Path Inspector | 专用绘制入口；显式调用与共享 shell 相同的 `SetNextOwnedToolViewport` |
+| Settings、未保存 / 覆盖 / 删除等确认 | 真模态 `DrawModalDialog`；保留 ImGui 阻塞与取消语义，不能降为普通工具 |
+| Combo、楔角预设、Sync Group、右键 / 下拉菜单、Tooltip | 临时 popup；由 ImGui 的视口父链归属于实际宿主，不逐控件加 TopMost |
+
+工具和真模态始终保留自己的 native viewport，包括完全拖回主窗矩形之后。若将其中一个
+合回主视口，它将无法前置到另一个仍由主窗拥有的独立工具之上。单屏可关闭工具查看全图，
+多屏可自由拖出；关闭重开保留既有会话几何规则。Escape 不关闭非模态工具；菜单和真模态
+继续各自拥有取消路径，不向底层泄漏同一按键或鼠标点击。
+
+原生桥接在 GLFW 创建之后、首次显示之前落实 `ParentViewportId`，销毁时先解除旧关系并
+恢复 GLFW focus 回调，不保存已销毁窗口句柄。共用 focus 回调只在真实激活事件调整 sibling
+次序；有真模态时保持其高于无关工具，并保留模态自身的 popup 子链，不激活或聚焦窗口。
+macOS 用 normal-level child windows；Windows 用 top-level owner（不是 `WS_CHILD` / `WS_EX_TOPMOST`）；
+X11 用 `WM_TRANSIENT_FOR`，最终堆叠由窗口管理器解释。不通过轮询强夺焦点，不把整个
+应用提升为全局置顶。当前 GLFW/ImGui 多视口依赖桌面窗口定位；Wayland 不是已验证路线。
+macOS 的 GLFW 3.4 文本输入视图可能被系统保留至窗口销毁后；构建本地的 Cocoa TU 补丁让
+`firstRectForCharacterRange` 从仍存活的接收视图读取 frame，不再解引用已释放的 GLFW window。
+补丁不改机器共享依赖缓存，并以源码哈希闸要求依赖升级时重新核验。
+
+**简短试用**：打开 Edit Entry 与 Lamp Scene，分别拖到部分跨出主窗的位置；点主窗操作，
+确认两窗仍可见；交替激活两工具检查重叠区。打开边缘 Combo、楔角预设和 Sync Group 并实际
+选择，确认菜单可见、值更新、底层不误触；试 Settings 阻塞与 Escape。切换到一个干净的
+独立应用窗口并覆盖重叠区，确认工具不压住它，切回恢复。最后关闭重开、拖回主窗矩形，
+有第二显示器时拖到另一屏再返回。记录实际硬件、可见遮挡、输入结果及未测平台；不能将
+隐藏 `gui_test` 或 TopMost 标志当作跨应用证据。macOS 可额外运行
+`gui_test --native-viewports --filter native_viewports --fixed-dt` 的隔离可见原生回归；
+它检查真实 AppKit ownership / sibling / popup 生命周期，但不替代跨应用试用。

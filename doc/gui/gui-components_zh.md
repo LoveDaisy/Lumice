@@ -46,7 +46,9 @@ Render 与 Analyze 继续共用 ImGui。11 月 25 日的反馈揭示了两个根
 
 **2.13 命令换行。** `CommandLayout::columns` 每 N 项起新行，`wrap_width` 在下一项超过设计宽度前起新行；零关闭该限制，两者合用时先到者生效。稳定 ID、已选单选项无操作及原来的 command 样式保持。换行锚定命令组实际放置的 x（包括偏移的卡片动作栏），不退回所在窗口左边界。已有 toolbar 的 `slot_width` 仍为已缩放窗口坐标。`equal_width` 按活字体最长标题给全部槽等宽，只在实际内容宽度不够时换行；Lamp 光束预设复用此入口。
 
-**2.14 浮窗与决策宿主。** `components/window_shell` 的 `DrawFloatingWindow` 统一稳定 ID 与可变标题、Begin/End 配对、`PrepareFloatingWindow`、NoDocking 和缩放后的默认/最小尺寸。宿主显式持有 `FloatingWindowState`，其中含 scale 跟踪、原有 `HeightFollowsContentState` 和 `FlexPaneState`，不引入松散文件静态量。可选内容跟高在手动改高度后停止，scale 变化重置测量。`DrawFlexPane` 为唯一可滚动主体，接受首选/最小设计高度与底栏预留；实测固定 chrome 参与下一帧窗口下限。布局或文档生命周期变化时宿主重置这些视图态。
+**2.14 浮窗与决策宿主。** `components/window_shell` 的 `DrawFloatingWindow` 统一稳定 ID 与可变标题、Begin/End 配对、`PrepareFloatingWindow`、NoDocking 和缩放后的默认/最小尺寸。工具和真模态共用 `SetNextOwnedToolViewport`：即使拖回主窗矩形也保留独立原生视口，避免已合入主视口的工具无法前置于独立 sibling。Inspector 保留专用外壳，显式消费同一策略。`viewport_ownership` 在首次显示前落实 ImGui 父链，销毁/重建时更新原生关系；菜单自然归属实际宿主，不逐控件补 TopMost。共用的 GLFW focus 回调保留后端回调链，只在真实激活事件重排 sibling；有真模态时保持其高于无关工具，并保留自身 popup 子链。原生重排不主动激活或夺焦点，销毁视口前恢复回调。安装在 GLFW backend 初始化后，恢复在 backend/context 清理前；隐藏用例和标志检查不构成跨应用证据。窗口盘点、平台边界与试用步骤见[视觉规范 §9.8](gui-visual-language.md#98-窗口层级与应用激活)。
+
+宿主显式持有 `FloatingWindowState`，其中含 scale 跟踪、原有 `HeightFollowsContentState` 和 `FlexPaneState`，不引入松散文件静态量。可选内容跟高在手动改高度后停止，scale 变化重置测量。`DrawFlexPane` 为唯一可滚动主体，接受首选/最小设计高度与底栏预留；实测固定 chrome 参与下一帧窗口下限。布局或文档生命周期变化时宿主重置这些视图态。
 
 `ModalDialogQueue` 按稳定 uint64 身份排 confirmation/notice/custom 请求，不存 model 指针或回调；重复 pending ID 幂等。`DrawModalDialog` 仅借用本帧 custom body，串行呈现并按请求 ID 返回接受/取消。Confirmation 提供 Confirm/Cancel，notice 提供 OK，custom 由 body 返回结果；Esc 和标题关闭统一取消，嵌套 popup 保留自己的 Esc。业务写入与 staging 回退归宿主；`Clear()` 终止待呈现请求，不伪造业务接受。
 

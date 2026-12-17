@@ -503,6 +503,9 @@ if(BUILD_GUI)
     GIT_TAG 3.4
     OPTIONS "GLFW_BUILD_DOCS OFF" "GLFW_BUILD_EXAMPLES OFF" "GLFW_BUILD_TESTS OFF" "GLFW_INSTALL OFF"
   )
+  if(APPLE)
+    include(cmake/glfw_cocoa_input_lifetime.cmake)
+  endif()
 
   # Dear ImGui: immediate-mode GUI (docking branch, no CMake support — download only)
   CPMAddPackage(

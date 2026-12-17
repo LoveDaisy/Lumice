@@ -312,15 +312,6 @@ bool RenderSyncCell(const char* label, CrystalConfig& cr, int slot) {
   if (clicked) {
     components::RequestMenu(popup_id);
   }
-  // Same detached-modal contract as the wedge preset dropdown (see SetNextComboPopupTopMost and
-  // the wedge arming in SliderWithPresetEdit): this popup's width grows with the membership text
-  // and its height with the group count, so once the editor is detached into its own OS viewport
-  // a popup opened near an edge can outgrow that viewport — Begin then late-creates the popup's
-  // own OS viewport without TopMost, and it lands behind the editor's TopMost window. Queued here,
-  // between OpenPopup and BeginPopup: both of BeginPopup's early-out paths clear NextWindowData,
-  // so the class is consumed or dropped within this statement pair and cannot leak into an
-  // unrelated window on frames where the popup stays closed.
-  SetNextComboPopupTopMost();
   bool changed = false;
   if (const components::MenuPopup popup(popup_id); popup) {
     changed = RenderSyncPopupItems(cr, slot);
