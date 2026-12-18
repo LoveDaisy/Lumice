@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797579395146,
+  "lastUpdate": 1797579397560,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e4efb2f0d19d1c9c17723947960b0be385b58805",
-          "message": "Merge pull request #696 from LoveDaisy/goal/implement-interactive-3d-u-sphere-globe-in-path\n\nImplement interactive 3D u-Sphere Globe in Path Inspector",
-          "timestamp": "2026-12-03T05:02:37+08:00",
-          "tree_id": "45a1bd33391eeba6852e15bcfe3e5af4abcc003a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e4efb2f0d19d1c9c17723947960b0be385b58805"
-        },
-        "date": 1796246072270,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f2b546988b767b2a6739333f328d26dc27fd2ca1",
           "message": "Merge pull request #697 from LoveDaisy/goal/fix-analyze-direction-signs-and-wire-p-b-d-symme\n\nFix Analyze direction signs and wire P/B/D symmetry expansion",
           "timestamp": "2026-12-03T12:40:14+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2682b1fbb45657acc6900a14e157452bf4f1466c",
+          "message": "Merge pull request #815 from LoveDaisy/goal/recast-the-changelog-s-api-version-trigger-as-a\n\nRecast the changelog's API-version trigger as a cue",
+          "timestamp": "2026-12-18T15:29:45+08:00",
+          "tree_id": "f8c292b7b6b27e1d0c99fe65cd86c62c4787820a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/2682b1fbb45657acc6900a14e157452bf4f1466c"
+        },
+        "date": 1797579397012,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 89.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.9,
             "unit": "%"
           }
         ]
