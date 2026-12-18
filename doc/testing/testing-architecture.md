@@ -2647,7 +2647,7 @@ then there is no in-place workaround to reach for, and that is the design.
 
 `./scripts/test.sh inner` is the developer-machine iteration loop. It reads the current diff
 (`merge-base(HEAD, main)`..worktree, or `--files <paths>`), maps every changed file to a face,
-and runs only the faces' layers — plus the four diff-scoped checkers (§7.9's gate among them)
+and runs only the faces' layers — plus the five diff-scoped checkers (§7.9's gate among them)
 and `format.sh --check` on every invocation. It exists because quick's single undifferentiated
 scope had drifted out of shape for iteration: every task paid every layer (a raypath edit ran
 the GUI correctness pool), and plans that wrote "run quick after every step" produced 20–30-minute
@@ -2673,6 +2673,7 @@ path refuses the whole run (exit 2, nothing executed) naming `quick` as the mini
 | shell | `src/main.cpp`, `src/launcher/**` | fast e2e + `ctest -L unit-correctness` |
 | build-system | root `CMakeLists.txt`, `cmake/**` | ctest four labels (more, never less) |
 | scripts | `scripts/**` | checkers only — scripts are not build inputs; their own suites run through the test-only row below |
+| github | `.github/**` (except `.md`, which keeps the docs face) | checkers only — no build; workflow correctness is judged when the workflow runs |
 | test-only | `test/**` by root subtable | the changed root's own binary or label; a changed `test/unit-correctness/*.cpp` runs only its TUs' suites |
 | docs | `.md`, `doc/**` | no build layer at all; checkers only |
 | kernel (mode, not face) | `*.cu`, `*.metal`, `src/core/shared/**` | the parity layer, added on top of whatever else the diff picks |

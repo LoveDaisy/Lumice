@@ -1126,8 +1126,13 @@ PR 仍只恢复缓存；main push 的成功构建在测试前验证缓存可发�
 选择 `unit_correctness_test`（analytic 套件过滤）；core→ctest 四
 标签；shell（main/launcher）→fast e2e+`ctest -L unit-correctness`；构建系统（根 CMakeLists、
 cmake/**）→ctest 四标签（多跑不少跑）；scripts→仅恒跑层；test-only 按根目录子表；docs→无构建层
-仅恒跑层；kernel 模式（`*.cu`/`*.metal`/`src/core/shared/**`）独立于面追加 parity 层；未知→exit 2。
-恒跑层 = 四 diff-scoped checker + `format.sh --check`，每次必跑。
+仅恒跑层；kernel 模式（`*.cu`/`*.metal`/`src/core/shared/**`）独立于面追加 parity 层；未知（其余路径）→exit 2。
+
+| 面 | 触发路径 | 测试层 |
+|---|---|---|
+| github | `.github/**`（`.md` 仍归 docs 面） | 仅检查器（checkers only）——不构建；工作流的正确性由工作流实际运行裁定 |
+
+恒跑层 = 五 diff-scoped checker + `format.sh --check`，每次必跑。
 
 **同次包含消重。** 推导链同时展示原请求层与实际执行层，标注被哪层包含。完整四标签 ctest
 包含 unit 标签与 composition/parity/golden 的已注册目标，unit 标签包含默认选择下的定向 unit
