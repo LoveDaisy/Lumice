@@ -449,9 +449,16 @@ InputText 缓冲之外的第四个：Size）。
 原生桥接在 GLFW 创建之后、首次显示之前落实 `ParentViewportId`，销毁时先解除旧关系并
 恢复 GLFW focus 回调，不保存已销毁窗口句柄。共用 focus 回调只在真实激活事件调整 sibling
 次序；有真模态时保持其高于无关工具，并保留模态自身的 popup 子链，不激活或聚焦窗口。
-macOS 用 normal-level child windows；Windows 用 top-level owner（不是 `WS_CHILD` / `WS_EX_TOPMOST`）；
-X11 用 `WM_TRANSIENT_FOR`，最终堆叠由窗口管理器解释。不通过轮询强夺焦点，不把整个
-应用提升为全局置顶。当前 GLFW/ImGui 多视口依赖桌面窗口定位；Wayland 不是已验证路线。
+macOS 保持独立窗口与逻辑父链，不用 AppKit `addChildWindow`：各屏独立 Spaces 时，跨屏 child
+可能仍报告可见，却从目标屏的合成输出与系统命中中消失。应用前台时仅工具及临时视口用
+`NSNormalWindowLevel + 1`，`WillResignActive` 同步降回 normal，`DidBecomeActive` 按既有次序
+恢复；主窗不提层，后台不保留全局置顶。这样点击已是 key 的主窗（无新 focus 事件）也不会
+盖住工具。focus 重排排入主队列，等 GLFW 的 `makeKeyAndOrderFront` 完成后才执行；按窗口号
+重新解析存活窗口，不保留待销毁句柄。销毁当前 key 视口时，仅向仍可见的逻辑 owner
+交还 key，不激活或前置应用；关闭最后一个工具时移除应用激活观察者。
+Windows 用 top-level owner（不是 `WS_CHILD` / `WS_EX_TOPMOST`）；X11 用 `WM_TRANSIENT_FOR`，
+最终堆叠由窗口管理器解释。不通过轮询强夺焦点，不把整个应用提升为全局置顶。
+当前 GLFW/ImGui 多视口依赖桌面窗口定位；Wayland 不是已验证路线。
 macOS 的 GLFW 3.4 文本输入视图可能被系统保留至窗口销毁后；构建本地的 Cocoa TU 补丁让
 `firstRectForCharacterRange` 从仍存活的接收视图读取 frame，不再解引用已释放的 GLFW window。
 补丁不改机器共享依赖缓存，并以源码哈希闸要求依赖升级时重新核验。
@@ -460,7 +467,11 @@ macOS 的 GLFW 3.4 文本输入视图可能被系统保留至窗口销毁后；�
 确认两窗仍可见；交替激活两工具检查重叠区。打开边缘 Combo、楔角预设和 Sync Group 并实际
 选择，确认菜单可见、值更新、底层不误触；试 Settings 阻塞与 Escape。切换到一个干净的
 独立应用窗口并覆盖重叠区，确认工具不压住它，切回恢复。最后关闭重开、拖回主窗矩形，
-有第二显示器时拖到另一屏再返回。记录实际硬件、可见遮挡、输入结果及未测平台；不能将
+有第二显示器时对 Edit Entry、Lamp Scene 连续拖入另一屏，在按住拖动和松手后都观察目标屏
+实际合成输出，再以系统命中及控件/菜单的真实操作验证输入；一次拖回，并在主窗和工具
+分处两屏时点击/移动主窗。窗口矩形、on-screen 列表、`occlusionState` 及按窗口 ID 重组图像
+都不能单独证明可见或可操作。记录实际硬件、可见遮挡、输入结果及未测平台；不能将
 隐藏 `gui_test` 或 TopMost 标志当作跨应用证据。macOS 可额外运行
 `gui_test --native-viewports --filter native_viewports --fixed-dt` 的隔离可见原生回归；
-它检查真实 AppKit ownership / sibling / popup 生命周期，但不替代跨应用试用。
+它检查独立窗口、前台层级、sibling / popup 生命周期和跨屏系统命中，但不替代实际合成输出
+与跨应用试用。测试进程必须真正获得应用激活；后台启动时的 focus 请求不构成激活证据。

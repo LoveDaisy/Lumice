@@ -6,7 +6,8 @@ namespace lumice::gui {
 
 // Install after ImGui_ImplGlfw_InitForOpenGL; restore before backend shutdown. All secondary
 // viewports follow ImGui's parent chain, including tools outside the floating-window component.
-// Native ownership, never a global topmost level or periodic focus/raise, carries the ordering.
+// Platform ownership/activation carries ordering, never a permanent global topmost level
+// or periodic focus/raise. macOS retains logical owners rather than AppKit child windows.
 void InstallViewportOwnership();
 void RestoreViewportOwnership();
 

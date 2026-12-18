@@ -99,10 +99,12 @@ testing-architecture.md §4.12.
 - Native viewport regression is an **opt-in macOS desktop pool**:
   `gui_test --native-viewports --filter native_viewports --fixed-dt`. It creates a visible
   host with viewports enabled **before** backend initialization, uses the product ownership bridge,
-  and checks real AppKit relationships, sibling order, popup selection, tool recreation and
-  physical-monitor round trips when a second display is present. It is not registered in the
-  ordinary hidden pool, does not run in CI, and does not replace independent cross-application
-  occlusion evidence. The option requires this exact isolated filter; never flip viewports at runtime
+  and checks independent AppKit windows, foreground-only tool levels, sibling order, popup selection,
+  tool recreation and physical-monitor system hits (Edit Entry, Lamp Scene and Inspector) when a
+  second display is present. The process must actually acquire application activation; a background
+  focus request is not evidence that it did. It is not registered in the ordinary hidden pool, does
+  not run in CI, and does not replace actual display-composition or cross-application occlusion
+  evidence. The option requires this exact isolated filter; never flip viewports at runtime
   inside a hidden test.
 - GUI screenshot references live under `test/gui/references/`.
 
