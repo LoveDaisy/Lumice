@@ -24,6 +24,54 @@ def plan(*files: str) -> dict:
     return result
 
 
+@pytest.mark.parametrize("path,face,layers", [
+    (".github/workflows/release.yml", "github", ""),
+    (".github/dependabot.yml", "github", ""),
+    ("README.md", "docs", ""),
+    ("doc/figure.svg", "docs", ""),
+    (".github/README.md", "docs", ""),
+    ("src/gui/main.cpp", "gui", "ctest gui-correctness"),
+    ("src/analytic/band_sum.hpp", "analytic", "unit-gtest"),
+    ("src/core/quadrature.hpp", "core", "ctest"),
+    ("src/main.cpp", "shell", "fast-e2e ctest-unit-correctness"),
+    ("src/launcher/probe.c", "shell", "fast-e2e ctest-unit-correctness"),
+    ("CMakeLists.txt", "build-system", "ctest"),
+    ("cmake/export_surfaces.cmake", "build-system", "ctest"),
+    ("scripts/test_inner.py", "scripts", ""),
+    ("test/gui/test_gui_main.cpp", "test:test/gui/**", "ctest gui-correctness"),
+    ("test/unit-correctness/gui/test_config_summary_rows.cpp", "test:test/unit-correctness/gui/**", "ctest"),
+    ("test/unit-correctness/scripts/test_inner_coverage.py", "test:test/unit-correctness/scripts/**", "script-unit-pytest"),
+    ("test/composition-correctness/gui/test_document_roundtrip_chain.cpp", "test:test/composition-correctness/gui/**", "composition-gui"),
+    ("test/parity-cross-backend/backend/test_metal.py", "test:test/parity-cross-backend/**", "parity"),
+    ("test/golden-analytic/case.json", "test:test/golden-analytic/**", "golden-analytic"),
+    ("test/e2e-correctness/test_cli.py", "test:test/e2e-correctness/**", "fast-e2e"),
+    ("test/regression-sentinel/test_ms_filter_leak.py", "test:test/regression-sentinel/**", "fast-e2e"),
+    ("test/e2e/base.py", "test:test/e2e/**", "fast-e2e"),
+    ("test/fixtures/v3_config.json", "test:test/fixtures/**", "ctest fast-e2e"),
+    ("test/support/env_var.hpp", "test:test/support/**", "ctest fast-e2e"),
+    ("test/performance/test_throughput.py", "test:test/performance/**", ""),
+    ("test/unit-correctness/analytic/test_band_sum.cpp", "test-unit-tu", "unit-gtest"),
+    ("test/unit-correctness/data.json", "test-misc", "ctest fast-e2e"),
+    ("test/CMakeLists.txt", "test-misc", "ctest fast-e2e"),
+    ("src/core/shared/optics_shared.h", "core", "ctest parity"),
+])
+def test_face_table_preserves_selection(path: str, face: str, layers: str) -> None:
+    mapping = {"src/analytic/band_sum.hpp": "analytic", "src/core/quadrature.hpp": "foundation",
+               "src/core/shared/optics_shared.h": "foundation"}
+    with patch.object(test_inner, "load_layer_map", return_value=mapping):
+        result, rows = test_inner.derive([path], "main", False)
+    assert rows[0][2] == face
+    assert result["requested_layers"] == layers.split() + ["checkers", "format"]
+    executed = "ctest" if layers == "ctest parity" else layers
+    assert result["layers"] == executed.split() + ["checkers", "format"]
+    assert result["build_needed"] == (layers not in ("", "script-unit-pytest"))
+
+
+def test_unknown_path_still_refuses() -> None:
+    with pytest.raises(test_inner.DerivationError, match="pyproject.toml maps to no face"):
+        plan("pyproject.toml")
+
+
 def test_analytic_source_selects_analytic_unit_suites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(test_inner, "REPO", tmp_path)
     monkeypatch.setattr(test_inner, "load_layer_map", lambda: {"src/analytic/kernel.hpp": "analytic"})

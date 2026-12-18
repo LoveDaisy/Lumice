@@ -86,6 +86,7 @@ FACE_LAYERS: dict[str, list[str]] = {
     "shell": ["fast-e2e", "ctest-unit-correctness"],
     "build-system": ["ctest"],
     "scripts": [],
+    "github": [],
     "docs": [],
     "test-unit-tu": ["unit-gtest"],
     "test-misc": ["ctest", "fast-e2e"],
@@ -344,6 +345,8 @@ class Faces:
             return "build-system", "root CMakeLists.txt, cmake/**", FACE_LAYERS["build-system"]
         if rel.startswith("scripts/"):
             return "scripts", "scripts/**", FACE_LAYERS["scripts"]
+        if rel.startswith(".github/"):
+            return "github", ".github/**", FACE_LAYERS["github"]
         raise DerivationError(
             f"{rel} maps to no face — the minimal runnable set is `./scripts/test.sh quick` "
             f"(run it, or extend the face table in scripts/test_inner.py if this path "
