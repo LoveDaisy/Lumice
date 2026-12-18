@@ -65,9 +65,9 @@ GUI 包了同一个引擎，但**并非** JSON config 的完全超集 — 一些
 | 多 `render` 条目 | ❌（只一个预览）| ✅ | JSON 可声明任意多个 `render: [...]`；CLI 每个 entry 出一张图 |
 | 多层 scattering（≥ 2 个 entry） | ✅ | ✅ | GUI 的 `+ Layer` 编辑与 JSON `scene.scattering` 相同的有序层模型。 |
 | 有限距离灯光 | ✅（Light Source → Lamp；Lamp Scene (3D) 工具） | ✅（`scene.light_source.type: "lamp"`） | **当前限制：**只追踪首散射层，忽略续传概率。GUI 禁用新增/删除层及全部 Prob. 控件；后续层可见但只读。层、链接和概率仍会保存，供切回 Sun 使用。参与层的取向方位角须连续，灯接近头顶/脚下时天顶角与 roll 也须连续。参与层不支持方向过滤器；GUI 导入还会拒绝编辑器无法表示的过滤器。Lamp 下 Analyze / Path Inspector 不可用。窄向下光束可能排除片晶折射路径（先试 Omni）；等高点灯存在已知采样退化，黑图不一定意味着物理零光。未过滤的直通光可能压过晕形或漏入画面（用光路过滤器隔离）。详见 [GUI Scene](../gui/gui-guide_zh.md#scene场景) 与[灯光配置](../configuration_zh.md#有限距离灯光type-lamp)。 |
-| 镜头投影切换 | ✅（浮动镜头条）| ✅（`render[].lens.type`） | GUI 实时重投影；JSON 一次设定每个 render 的镜头 |
-| Overlay 网格 / 圈 / 参考点 | ✅（实时） | ✅（`render[].grid`） | 两边都画。GUI 把每个 overlay 开关、颜色、角度列表都存进 `.lmc`，`File ▶ Export Config` 把它们写成 `render[].grid`；CLI 把同样的线、圈、标注、标记合成到输出图上（自 v4.18 起）。详见 [`../configuration_zh.md`](../configuration_zh.md) "grid" |
-| 晶体预览样式（线框 / 隐藏线 / 透视 / 着色）| ✅ | ❌ | 纯 GUI 状态，与模拟无关 |
+| 镜头投影切换 | ✅（右侧面板 → View → Lens Type）| ✅（`render[].lens.type`） | GUI 实时重投影；JSON 一次设定每个 render 的镜头 |
+| Overlay 网格 / 圈 / 参考点 | ✅（实时） | ✅（`render[].grid`） | 两边都画。GUI 把每个 overlay 开关、颜色、角度列表都存进 `.lmc`，**Save ▶ Config JSON...** 把它们写成 `render[].grid`；CLI 把同样的线、圈、标注、标记合成到输出图上（自 v4.18 起）。详见 [`../configuration_zh.md`](../configuration_zh.md) "grid" |
+| 晶体预览样式（Wireframe / Hidden Line / X-Ray / Shaded）| ✅（Edit Entry → 预览样式选择器）| ❌ | 纯 GUI 状态，与模拟无关 |
 | `.lmc` 保存/加载 | ✅ | ❌ | `.lmc` 是 GUI 的二进制项目容器（JSON 文档状态 + 可选预览 payload）；给 CLI 用时导出 **Config JSON**。 |
 
 经验法则：**交互式探索**走 GUI，**批处理 / 可复现的跑**走 JSON + CLI。

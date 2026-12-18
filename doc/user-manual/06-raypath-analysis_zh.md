@@ -14,8 +14,8 @@ Sun 与视图控件，中间是主图，右侧是 AnalysisList。尚无 MC 图�
 拖动 Point 标记或 Alt/Option+单击主图可放置锥中心；普通拖动与滚轮仍是相机手势。
 
 主图把 MC 预览与所选路径的 Sky Map 叠在一起。**Layers** 独立控制 **MC Image**、
-**Path Density**、**Arc Curves**、**Blur Band**、**Dispersion**、**TIR Arcs**、**Corridor Walls**、
-**Optical Bounds** 与 **TIR Markers**（后四项中仅 TIR Arcs 初始开启）。
+**Path Density**、**Arc Curves**、**Blur Band**、**Dispersion**、**TIR Markers**、**TIR Arcs**、
+**Corridor Walls** 与 **Optical Bounds**（后四项中仅 TIR Arcs 初始开启）。
 MC 与 Density 同开时，以调暗的 MC 为参照混合诊断亮度；两者都关时，在暗天空上保留启用的曲线。
 Density 只用于屏幕：截图、全天导出与 Render 工作区不继承它。普通静止单击可见弧线选中原生节点，
 单击空天空则查询独立的三维 Fiber。这些路径拾取要求选中可检视的单晶体路径，不移动 ROI。

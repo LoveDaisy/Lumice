@@ -2,7 +2,7 @@
 
 # Configuration Summary
 
-The Summary window lays the current configuration out on one page — the crystals, their shapes and orientations, the sun, the light spectrum, the lens and view, the exposure — for a screenshot that someone else can read at a glance, without opening the app or a file. It shows the configuration only: the rendered picture is exported separately (Save → `Screenshot...`), and the page is not meant to be re-imported — for that, share the `.lmc` or the exported config JSON.
+The Summary window lays the current configuration out on one page — the crystals, their shapes and orientations, the light source, its spectrum, the lens and view, the exposure — for a screenshot that someone else can read at a glance, without opening the app or a file. It shows the configuration only: the rendered picture is exported separately (Save → `Screenshot...`), and the page is not meant to be re-imported — for that, share the `.lmc` or the exported config JSON.
 
 ## 1. Where it is
 
@@ -15,7 +15,7 @@ The window is a fixed 1200 px wide and laid out in two columns — the settings 
 From the top:
 
 - **Version** — the Lumice build that produced this picture. Two summaries that disagree are easiest to compare when both say which version drew them.
-- **Sun** — Altitude, Diameter, Spectrum (or the custom spectrum's table).
+- **Sun** — Altitude, Diameter, Spectrum (or the custom spectrum's table). For a lamp document this is **Lamp (meters; heights above ground)** instead: altitude, eye distance, eye height, radius, beam and crystal-height-bound switches and their enabled fields, range, extinction (/km), and spectrum. Inactive-source and disabled fields are omitted.
 - **Simulation** — Rays(M) (in millions, as the slider shows it), Max hits, Infinite rays.
 - **Render** — Lens Type, FOV, the camera's Elevation / Azimuth / Roll, Visible and Front, Resolution, EV and EV Anchor, Mode (screen / print), Show As (normal / channel_br, while Mode is Screen), and the ground colour — Sky Color under Screen, Paper Color under Print.
 - **Settings** — the few settings that have no control on the main panels and are edited only in the Settings panel (today: ray allocation). They are set apart so that, reading the page beside the app, you know where to look for them.

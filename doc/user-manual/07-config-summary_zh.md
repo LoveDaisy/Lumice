@@ -2,7 +2,7 @@
 
 # 配置总结
 
-Summary 窗口把当前配置摊在一页上——晶体及其形状、朝向，太阳，光谱，镜头与视角，曝光——让别人看一眼截图就明白，不必打开程序或文件。它只展示配置：渲染结果图另走 Save → `Screenshot...` 导出；这一页也不是用来重新导入的——要给别人复现，分享 `.lmc` 或导出的 config JSON。
+Summary 窗口把当前配置摊在一页上——晶体及其形状、朝向，光源及其光谱，镜头与视角，曝光——让别人看一眼截图就明白，不必打开程序或文件。它只展示配置：渲染结果图另走 Save → `Screenshot...` 导出；这一页也不是用来重新导入的——要给别人复现，分享 `.lmc` 或导出的 config JSON。
 
 ## 1. 在哪里
 
@@ -15,7 +15,7 @@ Summary 窗口把当前配置摊在一页上——晶体及其形状、朝向，
 自上而下：
 
 - **版本号**——画出这张图的 Lumice 版本。两张总结图有出入时，先看两边各是哪个版本画的，比较起来最省事。
-- **Sun**——Altitude、Diameter、Spectrum（或自定义光谱的表）。
+- **Sun**——Altitude、Diameter、Spectrum（或自定义光谱的表）。灯光文档则显示 **Lamp (meters; heights above ground)**：仰角、眼距与眼高、半径、光束与晶层高度界的开关及其已启用字段、范围、消光（/km）和光谱。不打印非当前光源及已禁用的字段。
 - **Simulation**——Rays(M)（以百万计，与滑条一致）、Max hits、Infinite rays。
 - **Render**——Lens Type、FOV、相机的 Elevation / Azimuth / Roll、Visible 与 Front、Resolution、EV 与 EV Anchor、Mode（screen / print）、Show As（normal / channel_br，仅 Mode 为 Screen 时），以及底色——Screen 下是 Sky Color，Print 下是 Paper Color。
 - **Settings**——主面板上没有控件、只能在 Settings 面板里改的少数设置（目前：ray allocation）。单独列出，是为了让你对着程序读这一页时知道该去哪里找它们。

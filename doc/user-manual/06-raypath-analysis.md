@@ -19,7 +19,7 @@ the picture to place the cone; ordinary drag and wheel remain camera gestures.
 
 The main picture combines the MC preview with the selected path's Sky Map. **Layers**
 independently controls **MC Image**, **Path Density**, **Arc Curves**, **Blur Band**,
-**Dispersion**, **TIR Arcs**, **Corridor Walls**, **Optical Bounds** and **TIR Markers**
+**Dispersion**, **TIR Markers**, **TIR Arcs**, **Corridor Walls** and **Optical Bounds**
 (the last four start off except TIR Arcs). MC and Density together blend a
 dim MC reference with diagnostic brightness; neither layer on leaves the enabled
 curves on dark sky. Density is screen-only: screenshots, full-sky exports and the
