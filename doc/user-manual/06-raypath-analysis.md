@@ -19,7 +19,8 @@ the picture to place the cone; ordinary drag and wheel remain camera gestures.
 
 The main picture combines the MC preview with the selected path's Sky Map. **Layers**
 independently controls **MC Image**, **Path Density**, **Arc Curves**, **Blur Band**,
-**Dispersion** and **TIR Markers** (initially off). MC and Density together blend a
+**Dispersion**, **TIR Arcs**, **Corridor Walls**, **Optical Bounds** and **TIR Markers**
+(the last four start off except TIR Arcs). MC and Density together blend a
 dim MC reference with diagnostic brightness; neither layer on leaves the enabled
 curves on dark sky. Density is screen-only: screenshots, full-sky exports and the
 Render workspace do not inherit it. Ordinary stationary clicks on visible arcs
@@ -48,14 +49,18 @@ Select a row to preview its path, read the compact path/decomposition summary an
 press **Inspect Path** (or double-click the row). Opening the single Inspector window
 reuses the selected path's runtime rather than restarting an identical query.
 Its contribution curve sits above side-by-side sky and crystal panes, with a
-collapsible **Text Information** sidebar and three draggable dividers. One shared
-Arc/Fiber cursor drives all views:
+collapsible **Text Information** sidebar and three draggable dividers. One
+shared cursor drives all views:
 
 - **Sky Map**: the default lower-left pane shares the main sky camera and cursor,
   with native Family / Caustic / Collapsed / Fiber curves and available local
   blur/chromatic information. Arcs appear while on-demand density is computing;
   the bottom status bar reports that work. Layer switches change drawing and picks,
-  not physics.
+  not physics. For two-free-axis reference manifolds such as Column and Lowitz,
+  **Overlays → TIR Arcs** shows dashed cyan internal critical-angle arcs; select a
+  step/face/piece in the Arc selector to link its local-sheet profile, sky, u-Sphere and crystal.
+  **Corridor Walls** shows dotted neutral geometry only, with no selection or profile;
+  both layers also obey **Arc Curves**.
 - **u-Sphere**: switch from Sky Map to an interactive 3D Globe of crystal-frame
   source directions. Blue boundaries, dashed orange TIR arcs, coarse deflection
   contours and critical points explain the retained support; the native trajectory
@@ -67,7 +72,7 @@ Arc/Fiber cursor drives all views:
   in **World** or **Crystal** coordinates, with cumulative **Energy %** and optional
   face tags under Overlays. Orbit/zoom/reset change observation, not the physical
   pose. A refused recovery does not produce an approximate replacement ray.
-- **1D Contribution Curve**: Total and toggleable native density, area, transmission
+- **1D Contribution Curve**: in ordinary Arc/Fiber profiles, Total and toggleable native density, area, transmission
   and applicable geometric factors share a log10 axis with **Fit** / **Full** ranges.
   Poles are labeled, physical zeros stay explicit and unavailable stretches break
   ink. Hover previews a node; click/drag locks it and moves the sky, globe and ray
@@ -76,7 +81,16 @@ Arc/Fiber cursor drives all views:
   not an integration of the MC spectrum.
 - **Text Information**: decomposition, qualified current-node optics, blur and
   dispersion, plus expandable Terrain Claims and Diagnostics. Terrain is requested
-  explicitly; readouts do not implement a second set of physics.
+  explicitly; readouts do not implement a second set of physics. Under **Selected optical summary**,
+  hover a step/face row's label or value to preview its single-interface Fresnel factor along a
+  supported native profile; **Pin** keeps one curve, **Unpin** clears it, and another Pin replaces it.
+  They use the reference index and are unavailable for aggregate Collapsed Arc or Random Radial statistics.
+
+For a **Random 3D** reference, the profile automatically shows **Radial I(delta)**, the single
+literal path's Haar-uniform SO(3) radiance versus deflection; click/drag to link the sky ring,
+u-Sphere contour and crystal witness, or select an entry in **Text Information → Radial Features**.
+**Overlays → Optical Bounds** adds optical bounds and closed critical rings; an independent
+empty-sky Fiber pick offers **Back to Radial** to restore the saved radial cursor.
 
 The Inspector starts from a **literal path** and expands the requested physical
 P/B/D class into sky-distinct representatives. Exact retained proper rotations may

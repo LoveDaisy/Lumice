@@ -83,12 +83,12 @@ Overlays (grid, circles, markers, labels, lens border) are drawn on top in their
 Want to build a halo recipe yourself instead of opening the example? The shortest path is:
 
 1. **File ▶ New** to start an empty project.
-2. In the Left Panel **Crystal** card, click **Edit** (or **+ Add**) to open the Crystal Editor:
+2. Click a crystal card in the Left Panel to open **Edit Entry**:
 
    ![Crystal editor dialog](../figs/gui_edit_crystal.jpg)
 
-   Pick a preset (e.g. **Hexagonal Prism**), tweak `height` or the face distances if you wish, and confirm.
-3. Open **Light Source** in the Left Panel and set `altitude` (sun height above the horizon). The GUI deliberately keeps the sun at azimuth 0; rotate the view around it instead.
+   Choose **Prism** or **Pyramid** and adjust the shape in this non-modal window; valid edits apply immediately, so finish with the title-bar close button, which keeps those edits.
+3. In the right panel's **Scene → Light Source**, choose **Sun** (set its `Altitude`) or **Lamp**; for lamp controls, see the [GUI guide's Scene section](../gui/gui-guide.md#scene).
 4. Open **Render** and pick a lens, resolution, and field of view — the Floating Lens Bar can re-project later, so any sane default is fine.
 5. Press **Run**.
 

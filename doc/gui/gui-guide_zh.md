@@ -29,7 +29,7 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 | 3 | Right Panel — View Parameters（右侧面板，视觉参数） | Scene（光源 + 模拟）、View（投影 + 相机）、Display（分辨率 / EV / 背景，含长宽比组合框）、Overlay（辅助线） |
 | 4 | Render Preview（渲染预览） | 光线累计形成的、按 lens 投影的冰晕图像 |
 | 5 | Status Bar（状态栏） | 模拟状态徽标、光线总数、当前分辨率 / lens / FOV、文件名、Log 切换 |
-| 6 | Popup Editor（编辑弹窗） | 从晶体卡片打开的模态编辑器；编辑 Crystal / Axis / Filter |
+| 6 | Popup Editor（编辑弹窗） | 从晶体卡片打开的非模态 Edit Entry 窗口；编辑 Crystal / Axis / Filter |
 
 左侧栏与右侧栏都可独立折叠 — 模拟过程中想让 Render Preview 占据更宽空间时很有用。
 
@@ -112,9 +112,9 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 每张晶体卡片对应散射层中的一项条目：
 
 - **缩略图**（左）：晶体几何的小尺寸 3D 预览；几何或取向变化时缓存自动重画。
-- **Crystal 行**：类型（`Prism` / `Pyramid`）+ `Edit` 按钮，打开 Popup Editor 的 Crystal tab。
-- **Axis 行**：晶体的 axis 标签（`Parry` / `Column` / `Lowitz` / `Plate` / `Random` / `Custom`）+ `Edit` 打开 Axis tab。标签是用户选择并随文档保存的名字，不会随参数自动改变；参数漂出该标签常用域时，文字后出现警告标记，悬停可看详情。
-- **Filter 行**：光路过滤器的单行摘要 + `Edit` 打开 Filter tab。
+- **Crystal 行**：类型（`Prism` / `Pyramid`）；点击卡片打开 Edit Entry。
+- **Axis 行**：晶体的 axis 标签（`Parry` / `Column` / `Lowitz` / `Plate` / `Random` / `Custom`）。标签是用户选择并随文档保存的名字，不会随参数自动改变；参数漂出该标签常用域时，文字后出现警告标记，悬停可看详情。
+- **Filter 行**：光路过滤器的单行摘要。
 - **占比滑块**（`Weight`）：本条目在所属 Layer 中的光线预算权重（0–100）；条目被排除时数值保留但不参与分配。
 - **操作轨**（右侧）：四个常驻槽位依次为参与开关、Link、Duplicate、Delete。
 
@@ -225,25 +225,20 @@ Analyze v2 在 MC 主图上发现光路、选择 ROI。AnalysisList 选中光路
 
 ## Popup Editor（编辑弹窗）
 
-晶体卡片上的 `Edit` 按钮会打开一个 **Edit Entry** 窗口，包含 Crystal / Axis / Filter 与每帧重画的晶体预览。顶部先显示共享状态，再是一条全宽 entry bar，包含参与开关与 Weight；这两个 entry 私有值不参与 Link 共享。底栏的选择器选择布局；编辑如何提交则在 **Settings** 里一次性选定，不在这个窗口里切换。
+点击晶体卡片会打开一个非模态 **Edit Entry** 窗口，包含 Crystal / Axis / Filter 与实时晶体预览。合法修改立即应用，冰晕预览仍可交互。编辑完后点标题栏关闭按钮：关闭保留已应用的修改，窗口没有底部动作行。
 
-布局选择器在两种形态之间切换，选择会随文档保存：
+顶部包含共享控件、参与开关与 Weight；这两个 entry 私有值不参与 Link 共享。右对齐的布局选择器在两种形态之间切换，选择会随文档保存：
 
-- **Compact（紧凑）**——预览在上，三个区块在下方共用一条 tab 栏。窗口窄，能留住弹窗后面大半的冰晕预览；换区块要点一次 tab。这是默认形态。
-- **Expanded（展开）**——左列是预览 + Crystal，右列是 Axis 叠 Filter，没有 tab 栏。三个区块一次全可见，代价是几乎盖住整个预览。
+- **Compact（紧凑）**——预览在上，Crystal / Axis / Filter 在下方共用一条 tab 栏；点 tab 换区块。这是默认的窄窗口形态。
+- **Expanded（展开）**——左列是预览 + Crystal，右列是 Axis 叠 Filter，没有 tab 栏。较宽的窗口同时显示三个区块。
 
-编辑的提交方式是 **Settings → Application preferences** 里的应用偏好：
+**Settings → Application preferences → Entry Edit startup style** 可选 Wireframe / Hidden Line / X-Ray / Shaded，供下一次应用启动使用；**Save as my defaults** 保存偏好，**Factory preview style** 在 Save 后恢复出厂选择。编辑器自身的样式选择器只改变当前会话；两个选择器都不改变修改的应用方式。
 
-- **Immediate（即时，默认）** —— 普通非模态窗口。合法改动每帧应用，背后的冰晕预览仍可交互，动作按钮为 **Close**；关闭不会撤销已经应用的改动。
-- **Staged（暂存，已弃用）** —— 阻塞式 modal，底栏为 **OK / Cancel**。带未提交改动的 tab 显示 `*`；OK 原子提交全部区块，Cancel、Esc 或标题栏关闭则丢弃。窗口底栏会显示 `Staged (deprecated)`：Staged 计划在 **5.0.0** 移除。
-
-模式在编辑器**打开**时采纳：在 Settings 勾选偏好并 Save 之后，此后新打开的每个 Edit Entry 都以所选模式打开，无须重启应用。已经打开的编辑器保持原模式——保存不会转换它、不会提交或丢弃草稿，在已打开的编辑器里切换卡片也不算「关闭后重开」。只有真正关闭过的编辑器才会重新读取偏好。该偏好属于应用本身：任何文档都不携带它，New、Open 与 Revert 都不会改动它。
-
-两档布局的宽度都是固定的，高度则可以拖：拖动窗口下边缘即可拉矮或拉高。预览和动作行保持原尺寸，高度差由区块区域吸收，所以 **Close** 或 **OK / Cancel** 始终留在窗口里。屏幕矮到放不下整个窗口时，窗口打开时就已经贴合屏幕；拖过的高度在关闭应用前一直保留。
+两档布局的宽度固定，高度可拖矮或拉高；编辑区域按需滚动。窗口高度受显示器工作区域限制。
 
 用旧版本的「并排 tab」布局保存的文档，打开后会显示为 **Expanded**——那种布局已不存在，Expanded 是与它最接近的继任者。
 
-自 v15 起，借助 ImGui multi-viewport，可以把 Edit Entry 窗口拖出主窗口、独立成一个 OS 窗口。
+Edit Entry 是独立的 OS 工具窗；拖动标题栏可将其移到预览旁或另一块显示器上。
 
 ![Popup Editor — Crystal / Axis / Filter](../figs/gui_edit_modal_combined.jpg)
 

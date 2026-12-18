@@ -29,7 +29,7 @@ The main window is split into six regions. The same numbering is used in the lab
 | 3 | Right Panel — View Parameters | Scene (Sun + Simulation), View (Projection + Camera), Display (Resolution / EV / Background, incl. the aspect combo), Overlay |
 | 4 | Render Preview | The lens-projected halo image accumulated as rays land |
 | 5 | Status Bar | Simulation state badge, ray count, current resolution / lens / FOV, file name, log toggle |
-| 6 | Popup Editor | Modal editor opened from a crystal card; edits Crystal / Axis / Filter |
+| 6 | Popup Editor | Non-modal Edit Entry window opened from a crystal card; edits Crystal / Axis / Filter |
 
 The left and right side panels can be collapsed independently — useful when you want a wider Render Preview during simulation.
 
@@ -108,7 +108,7 @@ From left to right, the Top Bar exposes:
   current session. **Factory** removes only this preference on Save (Hidden Line on the next
   start); closing without saving discards that edit. The `Custom/Factory` and `session` note
   distinguish the working default from the live preview. The style combo inside Entry Edit remains
-  temporary across modal reopen, New/Open/Revert and Reset View; it never writes defaults.
+  temporary across editor reopen, New/Open/Revert and Reset View; it never writes defaults.
   **Reset all my defaults** affects the document-default checkboxes, not application preferences.
 
   Nearly every listed setting is editable in place. A field whose stored choice the current
@@ -141,9 +141,9 @@ The left panel holds one or more **scattering layers**, each containing one or m
 Each crystal card reflects one entry in the scattering layer:
 
 - **Thumbnail** (left): a small 3D preview of the crystal geometry; the cache repaints when geometry or axis settings change.
-- **Crystal row**: type (`Prism` / `Pyramid`) + an `Edit` button that opens the Popup Editor on the Crystal tab.
-- **Axis row**: the crystal's axis label (`Parry` / `Column` / `Lowitz` / `Plate` / `Random` / `Custom`) + `Edit` opens the Axis tab. The label is whatever you picked for the crystal — it does not follow the parameters — and a warning mark after the word means the parameters have drifted outside the label's usual range (hover for the details).
-- **Filter row**: a one-line summary of the ray-path filter + `Edit` opens the Filter tab.
+- **Crystal row**: type (`Prism` / `Pyramid`); click the card to open Edit Entry.
+- **Axis row**: the crystal's axis label (`Parry` / `Column` / `Lowitz` / `Plate` / `Random` / `Custom`). The label is whatever you picked for the crystal — it does not follow the parameters — and a warning mark after the word means the parameters have drifted outside the label's usual range (hover for the details).
+- **Filter row**: a one-line summary of the ray-path filter.
 - **Weight slider**: how this entry shares its layer's ray budget (0–100). It is retained but becomes inert while the entry is excluded.
 - **Action rail** (right): four always-visible slots for participation, Link, Duplicate, and Delete.
 
@@ -266,25 +266,20 @@ The former class-map window and its coupled camera are retired; see the
 
 ## Popup Editor
 
-`Edit` buttons on a crystal card open one **Edit Entry** window holding Crystal, Axis, and Filter plus a crystal preview that redraws every frame. Its top area shows sharing state, then a full-width entry bar with the participation toggle and Weight control; these entry-private values are not shared by Link. The bottom row's selector chooses the layout; how edits commit is chosen once in **Settings**, not in this window.
+Click a crystal card to open one non-modal **Edit Entry** window holding Crystal, Axis, and Filter plus a live crystal preview. Valid edits apply immediately; the halo preview remains interactive. Finish with the title-bar close button: closing keeps applied edits, and there is no bottom action row.
 
-The layout selector chooses between two shapes, and the choice is saved with the document:
+The header holds sharing controls, the participation toggle and Weight; these entry-private values are not shared by Link. Its right-aligned layout selector chooses between two shapes, and the choice is saved with the document:
 
-- **Compact** — the preview on top, the three sections stacked below it behind a tab bar. Narrow, and it keeps most of the halo preview behind the modal visible; you click a tab to move between sections. This is the default.
-- **Expanded** — the preview and Crystal in a left column, Axis over Filter in a right column, no tab bar. All three sections are visible at once, at the cost of covering nearly all of the preview.
+- **Compact** — the preview on top, with Crystal / Axis / Filter below it behind a tab bar; click a tab to change sections. This is the default, narrower shape.
+- **Expanded** — the preview and Crystal in a left column, Axis over Filter in a right column, no tab bar. All three sections are visible at once in a wider window.
 
-How edits commit is an application preference under **Settings → Application preferences**:
+**Settings → Application preferences → Entry Edit startup style** chooses Wireframe / Hidden Line / X-Ray / Shaded for the next application start; **Save as my defaults** persists it and **Factory preview style** restores the factory choice on Save. The editor's own style selector changes only the current session; neither selector changes how edits apply.
 
-- **Immediate (default)** — a regular non-modal window. Valid changes are applied every frame, the halo preview remains interactive, and the action button is **Close**; closing cannot undo changes already applied.
-- **Staged (deprecated)** — a blocking modal with **OK / Cancel**. Tab labels gain `*` for uncommitted changes; OK commits all sections atomically, while Cancel, Esc, or the title-bar close discards them. The window says `Staged (deprecated)` on its button row: Staged is planned for removal in **5.0.0**.
-
-The mode is adopted when an editor is **opened**: tick the Settings checkbox and press Save, and every Edit Entry window you open afterwards starts in the chosen mode, without restarting the app. An editor that is already open keeps its mode — saving does not convert it, commit or discard its draft, and switching between cards inside an open editor is not "closing and reopening". Only a genuinely closed editor re-reads the preference. The preference belongs to the application: no document carries it, and New, Open and Revert leave it alone.
-
-In both layouts the window's width is fixed, but its height is yours: drag the bottom edge to make it shorter or taller. The preview and action row keep their size and the section area gives or takes the difference, so **Close** or **OK / Cancel** stays in view at any height. On a screen too short for the whole window it opens already fitted to the screen. A height you drag is kept until the app is closed.
+In both layouts the width is fixed and the height can be dragged shorter or taller; the editing area scrolls when needed. The window's height is bounded by the monitor's work area.
 
 A document saved by an older version that used the earlier side-by-side tab layout opens as **Expanded**, its closest successor; that layout no longer exists.
 
-Since v15 the Edit Entry window can be detached as its own OS window via ImGui multi-viewport — drag the title bar outside the host window to float it.
+Edit Entry is an independent OS tool window; drag its title bar to move it beside the preview or onto another display.
 
 ![Popup Editor — Crystal, Axis, Filter](../figs/gui_edit_modal_combined.jpg)
 

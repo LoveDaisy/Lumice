@@ -79,12 +79,12 @@ Continue 追加多少——曝光、叠加线、视角也都可以随便调。�
 不想直接打开示例，想自己搭一个光晕 recipe？最短路径：
 
 1. **File ▶ New** 新建空项目。
-2. 左侧面板 **Crystal** 卡片点 **Edit**（或 **+ Add**）打开晶体编辑器：
+2. 点击左侧面板的晶体卡片，打开 **Edit Entry**：
 
    ![晶体编辑对话框](../figs/gui_edit_crystal.jpg)
 
-   选个预设（例如 **Hexagonal Prism**），如有需要可调 `height` 或各面距离，确认。
-3. 打开 **Light Source**，设置 `altitude`（太阳高度角）。GUI 有意把太阳方位固定为 0；需要改变相对方位时旋转视角。
+   在这个非模态窗口中选 **Prism** 或 **Pyramid** 并调整形状；合法修改立即应用，完成后点标题栏关闭按钮，已应用的修改会保留。
+3. 在右侧面板 **Scene → Light Source** 选择 **Sun**（设置 `Altitude`）或 **Lamp**；灯光控件见 [GUI 指南的 Scene 节](../gui/gui-guide_zh.md#scene场景)。
 4. 打开 **Render**，挑镜头、分辨率、视场角 — 浮动镜头条之后还能切换，所以默认值就行。
 5. 点 **Run**。
 
