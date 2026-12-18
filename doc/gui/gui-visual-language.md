@@ -454,7 +454,8 @@ macOS 保持独立窗口与逻辑父链，不用 AppKit `addChildWindow`：各�
 `NSNormalWindowLevel + 1`，`WillResignActive` 同步降回 normal，`DidBecomeActive` 按既有次序
 恢复；主窗不提层，后台不保留全局置顶。这样点击已是 key 的主窗（无新 focus 事件）也不会
 盖住工具。focus 重排排入主队列，等 GLFW 的 `makeKeyAndOrderFront` 完成后才执行；按窗口号
-重新解析存活窗口，不保留待销毁句柄。关闭最后一个工具时移除应用激活观察者。
+重新解析存活窗口，不保留待销毁句柄。销毁当前 key 视口时，仅向仍可见的逻辑 owner
+交还 key，不激活或前置应用；关闭最后一个工具时移除应用激活观察者。
 Windows 用 top-level owner（不是 `WS_CHILD` / `WS_EX_TOPMOST`）；X11 用 `WM_TRANSIENT_FOR`，
 最终堆叠由窗口管理器解释。不通过轮询强夺焦点，不把整个应用提升为全局置顶。
 当前 GLFW/ImGui 多视口依赖桌面窗口定位；Wayland 不是已验证路线。

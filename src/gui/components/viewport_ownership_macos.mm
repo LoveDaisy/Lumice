@@ -92,6 +92,12 @@ void SetNativeViewportOwner(ImGuiViewport* viewport, ImGuiViewport* owner) {
     // Only tools, only while active: never raise the app or change keyboard focus.
     window.level = NSApp.active ? NSNormalWindowLevel + 1 : NSNormalWindowLevel;
   } else {
+    const auto found = g_owners.find(window);
+    if (found != g_owners.end() && NSApp.active && NSApp.keyWindow == window && found->second.visible) {
+      // AppKit no longer has a child relationship to return keyboard focus on close. Hand it
+      // back only when destroying the current key viewport; never activate or raise the owner.
+      [found->second makeKeyWindow];
+    }
     g_owners.erase(window);
     window.level = NSNormalWindowLevel;
     if (g_owners.empty() && g_active_observer) {

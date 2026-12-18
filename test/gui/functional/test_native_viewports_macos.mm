@@ -59,6 +59,9 @@ void DrawNativeProbe(ImGuiTestContext*) {
   auto* b = Native("Native tool B");
   if (probe.focus) {
     auto* target = probe.focus == 1 ? a : probe.focus == 2 ? b : root;
+    if (probe.focus == 4 && ImGui::GetTopMostPopupModal()) {
+      target = static_cast<NSWindow*>(ImGui::GetTopMostPopupModal()->Viewport->PlatformHandleRaw);
+    }
     [target makeKeyAndOrderFront:nil];
     probe.focus = 0;
   }
@@ -167,9 +170,12 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
     probe.focus = 1;
     ctx->Yield(5);
     IM_CHECK(probe.modal_above_tools);
-    ctx->KeyPress(ImGuiKey_Escape);
+    probe.focus = 4;
     ctx->Yield(3);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(5);
     IM_CHECK(ImGui::GetTopMostPopupModal() == nullptr);
+    IM_CHECK(NSApp.keyWindow == ImGui::GetMainViewport()->PlatformHandleRaw);
     probe.open = false;
   };
   auto* product = IM_REGISTER_TEST(engine, "native_viewports", "real_tools_drag_close_reopen_and_monitor_return");
@@ -200,6 +206,11 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
       ctx->Yield(8);
       IM_CHECK(HitsDesktop(Native("Lamp Scene (3D)###lamp_scene")));
       IM_CHECK(real.hit_edit);
+      const ImVec2 lamp_home = { ImGui::GetMainViewport()->Pos.x + 350, ImGui::GetMainViewport()->Pos.y + 150 };
+      ctx->WindowMove("###lamp_scene", lamp_home);
+      ctx->Yield(8);
+      ctx->WindowMove("###lamp_scene", lamp_home);
+      ctx->Yield(8);
       // The test engine teleports a title bar outside its MAIN-monitor mouse domain before
       // dragging. Finish that return with a second gesture, then assert the actual destination.
       ctx->WindowMove("Edit Entry", home);
