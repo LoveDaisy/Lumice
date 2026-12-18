@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797564174107,
+  "lastUpdate": 1797564176045,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "9a79855655770e6122de25e61bcf5ff0086a27a0",
-          "message": "Merge pull request #686 from LoveDaisy/goal/analyze-v2-3c-4-analyze-gui-23k\n\nfeat(analyze): switch workspace to v2 base and retire the old Analyze GUI",
-          "timestamp": "2026-12-02T12:04:14+08:00",
-          "tree_id": "03adbac0c1cdf7466d2b11b00eda4d9b56ab9390",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/9a79855655770e6122de25e61bcf5ff0086a27a0"
-        },
-        "date": 1796185214580,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 103.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.5,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "94303ce87b9b78f9a2c39aedab15fb1919a481e5",
           "message": "Merge pull request #687 from LoveDaisy/goal/harden-test-environment-spaced-paths-cmake-pytes\n\nHarden test environment: spaced paths, CMake pytest, composite OOM",
           "timestamp": "2026-12-02T15:37:37+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ed39f445eccb3b313e61604006d2b26dbd4a1452",
+          "message": "Merge pull request #809 from LoveDaisy/goal/declare-libx11-a-system-library-in-release-check\n\nDeclare libX11 a system library in release check",
+          "timestamp": "2026-12-18T11:19:30+08:00",
+          "tree_id": "24c3f9786e47dad27c0911ff83d199588e5b5296",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/ed39f445eccb3b313e61604006d2b26dbd4a1452"
+        },
+        "date": 1797564175711,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.4,
             "unit": "%"
           }
         ]
