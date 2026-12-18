@@ -119,7 +119,7 @@ in an isolated worktree on its own branch, and manages its review and merge; the
 that same treatment. The version's `CHANGELOG.md` section is written in that goal, in one batch,
 from a mechanical enumeration of every PR merged since the previous tag — never from memory, and
 not accumulated PR by PR beforehand (`CHANGELOG.md`'s own "Maintaining this file" rule says why).
-The tag is the owner's to create, on the merge commit.
+The tag is the owner's to create, on the commit validated by the pre-tag dry run below.
 
 1. **Version number**: the owner decides `X.Y.Z`. Semver is read against what a *user* can
    perceive — CLI, GUI, config files, produced images and files. The C API is part of the
@@ -164,7 +164,21 @@ The tag is the owner's to create, on the merge commit.
 5. **PR → CI → merge**: the engine pushes the goal branch and opens the PR per the goal's
    delivery policy; the last commit is the cut (`chore(release): cut X.Y.Z` — the standing
    prefix convention), on top of the changelog backfill. Merge as usual.
-6. **Tag** (owner): `git tag vX.Y.Z` on the merge commit, then `git push origin vX.Y.Z`.
+6. **Pre-tag dry run**: as soon as the release PR merges, dispatch
+   `gh workflow run release.yml --ref main` — it runs on `main`'s tip at that moment.
+   PR CI does not build the four platform packages, run their packaging checks (Windows
+   DLL imports, Linux NEEDED libraries, and packaged engine export surfaces), or perform
+   macOS signing and notarization (when signing secrets are configured). Without this gate,
+   a packaging defect first appears at the tag-triggered release, not at the PR.
+   The dispatch publishes nothing: `prepare` sets `is_release=false`; the tag-only
+   version check and `release` job are skipped. Builds and packaging checks still run, and
+   packages are uploaded as workflow artifacts kept for 7 days.
+   Wait for `gh run view <run-id> --json status,conclusion` to report `completed` and
+   `success` before tagging. Record the run's head commit with
+   `gh run view <run-id> --json headSha`: that is the commit the tag must name, even if
+   `main` has moved on. A later commit needing no changelog entry (a development-tooling
+   fix, for example) does not invalidate this evidence and need not be in the release.
+7. **Tag** (owner): `git tag vX.Y.Z <validated-head-sha>`, then `git push origin vX.Y.Z`.
    The release workflow (`.github/workflows/release.yml`) triggers on the `v*` tag push, runs
    the same `check --tag` before building — a `CMakeLists.txt` / `CHANGELOG.md` mismatch blocks
    the release — and uses `extract-notes` for the release page body.
@@ -185,12 +199,12 @@ there and must not gate them). This subsection is the single authority for that 
    land on the branch: each fix goal's worktree branches off `release/X.Y.Z`, and its PR targets
    it, not `main`.
 2. **Cut as usual, against the branch**: the release goal runs the numbered steps above with
-   one substitution — its PR targets `release/X.Y.Z`, and the owner's tag goes on that PR's
-   merge commit. The changelog enumeration baseline is the release branch
+   `release/X.Y.Z` in place of `main` for the PR target and dry-run dispatch ref; the owner's
+   tag names the dry run's head commit. The changelog enumeration baseline is the release branch
    (`v<prev_tag>..release/X.Y.Z`), not `main`: PRs below the branch point are outside the
    window even if `main` has since merged them, and PRs on the branch are inside it even if
    `main` has not.
-3. **The branch retires by construction; its fixes return by cherry-pick**: the release line
+3. **Keep the release branch; return its fixes by cherry-pick**: the release line
    never merges back into `main`. After the tag, each fix that shipped on `release/X.Y.Z`
    returns to the main line with its side-branch structure preserved: every original fix
    branch (one PR's commit set) is cherry-picked onto its own `port/<name>` branch cut fresh
@@ -199,9 +213,10 @@ there and must not gate them). This subsection is the single authority for that 
    port opens its own PR into `main`, passes CI, and the ports merge serially. The shape is
    not stylistic: `main` is branch-protected, so a direct push cannot carry the fixes across,
    and per-PR ports are what let CI judge each carried change on `main`'s current base. The
-   version's `CHANGELOG.md` section returns the same way, as its own port. When the ports
-   have landed, delete `release/X.Y.Z`; nothing else lingers: the fixes', the ports', and the
-   release goal's own branch die with their PR merges, as any PR branch does.
+   version's `CHANGELOG.md` section returns the same way, as its own port. Keep
+   `release/X.Y.Z` after its tag and after the ports have landed, alongside the tag anchoring
+   the version. Only the fixes', the ports', and the release goal's own PR branches die with
+   their PR merges; the release branch stays.
 
 While a release branch is active, `main` receives no release and the branch receives merges
 only; it is an escape hatch for one version, not a parallel track.
@@ -228,4 +243,7 @@ The release page's body is that version's `CHANGELOG.md` section; GitHub's auto-
 
 ### Before tagging
 
-Always run `python scripts/version.py check --tag vX.Y.Z` locally to verify version and changelog consistency before creating a tag. The CI check is a safety net, not a substitute for local verification.
+Both gates must pass before creating a tag:
+- Run `python scripts/version.py check --tag vX.Y.Z` locally to verify version and changelog
+  consistency. The CI check is a safety net, not a substitute for local verification.
+- The pre-tag release dry run above must conclude `success`; tag its validated head commit.
