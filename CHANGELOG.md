@@ -160,6 +160,118 @@ it was thinking of and false of the C struct beside it.
 
 </details>
 
+## [5.1.0] - 2026-12-18
+
+### ⚠️ Breaking Changes
+
+- **Project saves now use `.lmc` v8** (#787). Previously, 5.0.1 wrote v6 files; new saves
+  retain both Sun and Lamp edit buffers, including inactive beam/bound values and custom
+  spectra. 5.1.0 still opens v1–v7 Sun projects, but older applications reject v8 files.
+  Keep an original copy before saving if you need to reopen a project with an older Lumice.
+
+- **Lamp direction predicates inside complex filters are rejected in the active first layer**
+  (#805). These terms could previously pass validation despite direction filters being
+  unsupported for Lamp. Replace them with supported predicates before running that scene;
+  inactive later-layer definitions can remain stored for use with Sun.
+
+### GUI
+
+- **Added: street-lamp scenes can be edited and rendered in the GUI** (#787, #792, #793,
+  #794, #795, #796, #797, #802). Choose Sun or Lamp in Scene, or open the supplied
+  [street-lamp example](https://github.com/LoveDaisy/Lumice/blob/v5.1.0/examples/street_lamp_halo.json)
+  and Run. Edit ground distance and lamp/eye heights, or switch to eye distance and altitude;
+  control radius, spectrum, beam,
+  crystal height bounds, range and extinction. The non-modal Lamp Scene tool adds draggable
+  scene handles, beam presets and Aim at observer, perspective 3D plus exact Side/Top views,
+  orbit/pan/zoom and Fit. Its camera does not change the render camera. Heights are above
+  ground in the editor; JSON remains eye-relative and exports only the active physical source.
+  The GUI uses meters and extinction in /km, exported as /m. See the
+  [Scene guide](https://github.com/LoveDaisy/Lumice/blob/v5.1.0/doc/gui/gui-guide.md#scene),
+  [lamp configuration reference](https://github.com/LoveDaisy/Lumice/blob/v5.1.0/doc/configuration.md#finite-distance-lamp-type-lamp)
+  and [street-lamp recipe](https://github.com/LoveDaisy/Lumice/blob/v5.1.0/doc/user-manual/04-recipes.md).
+  Current simulation limits: only the first scattering layer participates, continuation
+  probabilities are ignored, and ground is a reference rather than an occluder. Active-layer
+  direction filters are unsupported; azimuth must be continuous, with continuous zenith and
+  roll also required near overhead/underfoot. Analyze and Path Inspector are unavailable for
+  Lamp. Start with Omni if a narrow downward beam removes the refracted path; an equal-height
+  point lamp has a known sampling degeneracy, and unfiltered direct-through light can dominate
+  the image, so use an explicit raypath filter when isolating a halo.
+
+- **Changed: fresh GUI lamp scenes start with extinction of 1 km⁻¹** (#802), exported as
+  0.001 m⁻¹, unless personal defaults override it. Existing projects/imports with omitted
+  extinction still mean no attenuation; explicit zero and stored values are retained.
+
+- **Changed: Lamp mode makes inactive scattering controls read-only** (#805). Later layers
+  remain visible but dimmed; adding/deleting layers and all Prob. controls are disabled with
+  explanations. Switching back to Sun restores editing without deleting layers, probabilities
+  or links. Shared first-layer crystals still update their stored siblings.
+
+- **Added: Random-orientation paths have a radial Inspector reference** (#780). The Radial
+  I(delta) plot shows single-path Haar-uniform radiance, aperture and effective transmission,
+  with optional color comparisons. Scrubbing synchronizes a sky ring, the u-Sphere contour
+  and an exact crystal/ray when recoverable. Critical/chromatic rings and point masses retain
+  distinct readouts; Back to Radial restores the saved cursor after Fiber inspection.
+
+- **Added: inspect individual Fresnel factors** (#784). Hover a step in the optical table or
+  a contact on the current exact ray to preview that interface's factor on the native profile;
+  Pin keeps one factor for comparison. Step/face labels disambiguate repeated contacts.
+  Aggregate Collapsed Arc and Random Radial profiles do not invent per-step witness curves.
+
+- **Added: TIR Arcs and optional Corridor Walls** (#786). Two-free-axis references such as
+  Column and Lowitz show selectable, step-specific critical-angle pieces by default; dotted
+  corridor walls are an optional geometry-only layer. A selected TIR piece synchronizes the
+  profile, sky, u-Sphere, crystal and optical table, with rho, A, T, 1/|J| and their local-sheet
+  contribution under free-angle dq, not summed sky density. Search coverage, piece ends and
+  stopped/partial profiles remain explicit; an empty sampled search does not prove absence.
+
+- **Changed: floating tools stay above the Lumice main window** (#803, #806), including
+  after dragging them back inside it, without remaining above other applications. Menus and
+  blocking dialogs follow their tool. On macOS, tools remain visible and usable when dragged
+  across displays with separate Spaces, and return keyboard focus on closing the active tool.
+
+- **Fixed: opening a lamp JSON no longer turns it into a Sun scene** (#787). The GUI retains
+  lamp geometry and spectrum; a nonzero imported lamp azimuth is absorbed into the camera and
+  crystal world frame so their relative directions remain intact.
+
+- **Fixed: saved Sun custom-spectrum drafts survive preset selection** (#787). A retained
+  custom spectrum is no longer lost on save/reopen merely because a preset is active.
+
+- **Fixed: linked crystal/filter entries remain linked after saving and reopening** (#805),
+  including across scattering layers. Older inline projects without link metadata keep their
+  entries independent rather than merging equal-valued crystals.
+
+- **Fixed: macOS text-input callbacks no longer dereference a destroyed tool window** (#803).
+  A system-retained input view can safely answer rectangle queries after its viewport closes.
+
+### CLI
+
+- **Changed: lamp compatibility checks follow the active scattering layer** (#787, #805).
+  Unsupported orientations or direction filters in inactive later layers no longer prevent a
+  Lamp run; structural/reference validation still covers the whole document. Active-layer
+  orientation/filter errors identify their layer and entry. The GUI still refuses direction
+  filters its editor cannot represent rather than silently dropping them on import.
+
+### Rendered output (GUI + CLI)
+
+- **Fixed: lamp annotations use the lamp's direction** (#787). Source-relative angular rings
+  and markers no longer use the inactive Sun direction when rendering a lamp scene.
+
+### Engine C API
+
+- **Added: boundary tracing, TIR profiles and active-layer queries** (#785, #805).
+  `LUMICE_API_VERSION` advances from 501 to 503: `lumice_analyze.h` adds controlled Q² corridor
+  boundary tracing, typed trace/piece readers and selected-piece TIR profiles;
+  `lumice_scene.h` adds `LUMICE_GetActiveScatteringLayerCount`. Existing symbols, enum values,
+  struct layouts and signatures are unchanged, so existing compiled consumers remain
+  compatible; consumers using the new functions need the new engine. The analytic library's
+  `LUMICE_ANALYTIC_API_VERSION` remains 8.
+
+### Release packages
+
+- **Changed: the Linux x64 GUI directly requires `libX11.so.6`** (#803) for floating-window
+  ownership. It is a system dependency, not bundled in the download; install the X11 runtime
+  if it is missing. The CLI does not gain this dependency.
+
 ## [5.0.1] - 2026-12-11
 
 ### ⚠️ Breaking Changes
