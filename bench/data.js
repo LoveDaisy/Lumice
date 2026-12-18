@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797580535590,
+  "lastUpdate": 1797580538084,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "f2b546988b767b2a6739333f328d26dc27fd2ca1",
-          "message": "Merge pull request #697 from LoveDaisy/goal/fix-analyze-direction-signs-and-wire-p-b-d-symme\n\nFix Analyze direction signs and wire P/B/D symmetry expansion",
-          "timestamp": "2026-12-03T12:40:14+08:00",
-          "tree_id": "34c61bbd9f149c8bc62b408bf017698f9c25ddb5",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/f2b546988b767b2a6739333f328d26dc27fd2ca1"
-        },
-        "date": 1796273636900,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 96,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8dd5f3872ac538f33e0baaf999137ade2fa926ab",
           "message": "Merge pull request #699 from LoveDaisy/goal/unify-render-analyze-3-column-shell-and-polish-a\n\nUnify Render/Analyze 3-column shell and polish Analyze main workspace",
           "timestamp": "2026-12-03T13:57:11+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2797266642e2685d0e4a39c3cf0ee6ae6f3d088e",
+          "message": "Merge pull request #816 from LoveDaisy/goal/create-the-output-directory-when-it-is-missing\n\nCreate the output directory when it is missing",
+          "timestamp": "2026-12-18T15:52:31+08:00",
+          "tree_id": "8d4e711a4a9ae94ad9ec36748c8b05996bf21dec",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/2797266642e2685d0e4a39c3cf0ee6ae6f3d088e"
+        },
+        "date": 1797580537431,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 101,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.1,
             "unit": "%"
           }
         ]
