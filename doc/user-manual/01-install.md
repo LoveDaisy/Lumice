@@ -53,10 +53,9 @@ After a successful release build, the artefacts you care about live here:
 
 ## Smoke test
 
-Run the bundled example config to confirm the binary works end-to-end. From the project root (the CLI does not create the output directory for you):
+Run the bundled example config to confirm the binary works end-to-end. From the project root (the CLI creates the output directory, including missing parents, if needed):
 
 ```bash
-mkdir -p /tmp/lumice-smoke
 ./build/cmake_install/static/Lumice -f examples/config_example.json -o /tmp/lumice-smoke
 ```
 

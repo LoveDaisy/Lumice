@@ -83,7 +83,7 @@ GUI 包了同一个引擎，但**并非** JSON config 的完全超集 — 一些
 
 ## 5. 输出文件去哪儿了？
 
-- CLI：写到 `-o <dir>` 指定的目录（默认当前目录）。JPG/PNG 下每个 `render` entry 一张图，命名 `img_<两位补零的 render id>.<format>`，例如 `img_01.jpg`。`--format npy` 改为每个 renderer 写 `img_XX.npy` 与 `img_XX.json` 元数据 sidecar；已配置的彩色合成图仍是图片文件。
+- CLI：写到 `-o <dir>` 指定的目录（不存在时自动创建；默认当前目录）。JPG/PNG 下每个 `render` entry 一张图，命名 `img_<两位补零的 render id>.<format>`，例如 `img_01.jpg`。`--format npy` 改为每个 renderer 写 `img_XX.npy` 与 `img_XX.json` 元数据 sidecar；已配置的彩色合成图仍是图片文件。
 - GUI：渲染图留在内存，选择 **Save ▶ Screenshot...**（或某个全景导出）才落盘；GUI 不会自行写出渲染图。
 
 ## 6. "我的光晕看上去淡 / 噪点多 / 不对" — 排查清单

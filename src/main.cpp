@@ -288,7 +288,7 @@ constexpr const char* kHelpSeedOption =
 
 void PrintRenderOptions() {
   std::cout << kHelpConfigOption
-            << "  -o <dir>           Output directory for rendered images (default: current directory)\n"
+            << "  -o <dir>           Output directory (created if missing; default: current directory)\n"
             << "  --format <fmt>     Output format: jpg, png, or npy (default: jpg). npy writes each\n"
             << "                     renderer's unexposed linear XYZ accumulator as float32 (H, W, 3)\n"
             << "                     plus a sidecar img_XX.json of the exposure scalars; any raypath\n"
@@ -1842,8 +1842,20 @@ void SaveAllRenderOutputs(LUMICE_Server* server, const LUMICE_Scene* scene, cons
 
 int RunRender(const RenderOptions& opts) {
   const SharedOptions& shared = opts.shared;
-  if (!std::filesystem::is_directory(opts.output_dir)) {
-    std::cerr << "Error: output directory does not exist: " << opts.output_dir.u8string() << "\n";
+  if (opts.output_dir.empty()) {
+    std::cerr << "Error: output directory must not be empty\n";
+    return 1;
+  }
+  std::error_code ec;
+  const auto status = std::filesystem::status(opts.output_dir, ec);
+  if (std::filesystem::exists(status) && !std::filesystem::is_directory(status)) {
+    std::cerr << "Error: output path exists and is not a directory: " << opts.output_dir.u8string() << "\n";
+    return 1;
+  }
+  std::filesystem::create_directories(opts.output_dir, ec);
+  if (ec) {
+    std::cerr << "Error: cannot create output directory: " << opts.output_dir.u8string() << ": " << ec.message()
+              << "\n";
     return 1;
   }
 

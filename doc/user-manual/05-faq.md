@@ -83,7 +83,7 @@ If you hit "I set X in the JSON and nothing happened", check this list first, th
 
 ## 5. Where do output files go?
 
-- CLI: into the directory passed via `-o <dir>` (default: current working directory). For JPG/PNG, one image per `render` entry is named `img_<render-id padded to two digits>.<format>` — for example `img_01.jpg`. `--format npy` instead writes `img_XX.npy` plus an `img_XX.json` metadata sidecar per renderer; a configured color composite remains an image file.
+- CLI: into the directory passed via `-o <dir>` (created if missing; default: current working directory). For JPG/PNG, one image per `render` entry is named `img_<render-id padded to two digits>.<format>` — for example `img_01.jpg`. `--format npy` instead writes `img_XX.npy` plus an `img_XX.json` metadata sidecar per renderer; a configured color composite remains an image file.
 - GUI: rendered images stay in memory until you choose **Save ▶ Screenshot...** (or one of the panorama exports). The GUI never writes a rendered image on its own.
 
 ## 6. "My halo looks faint / noisy / wrong" — checklist
