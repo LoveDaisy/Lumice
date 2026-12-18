@@ -137,13 +137,15 @@ its PR (`gh pr list --state merged --json number,mergeCommit`) before deciding i
 
 The second command is not redundant: dependabot bumps and admin-merged single-commit PRs land
 with no merge commit to grep for, and direct-to-main commits appear in no PR list at all.
-The third is the mechanical trigger for the `Breaking Changes` subsection: if a version
-constant moved (`LUMICE_API_VERSION` in `lumice_base.h`, or `LUMICE_ANALYTIC_API_VERSION` in
-`lumice_analytic_core.h`), at least one PR in the span changed a C API surface and its entry
-has to say what a compiled consumer sees. (Before the release is cut, `<tag>` does not exist
-yet — enumerate against the branch the release is being cut from: `main` for the default
-flow, the `release/X.Y.Z` branch for a release-branch cut; see `CONTRIBUTING.md`, "Releasing
-from a release branch". E.g. `v4.5.0..main`.)
+The third is the mechanical cue that the C API moved: if a version constant moved
+(`LUMICE_API_VERSION` in `lumice_api_version.h`, or `LUMICE_ANALYTIC_API_VERSION` in
+`lumice_analytic_core.h`), at least one PR in the span changed a C API surface and its entry has to
+say what a compiled consumer sees. Whether that entry sits under the artifact's `Added` or under
+`Breaking Changes` is decided by the qualifier in "Breaking changes" and by the header diff below,
+not by the number having moved: the constants advance on a purely additive change too. (Before the
+release is cut, `<tag>` does not exist yet — enumerate against the branch the release is being cut
+from: `main` for the default flow, the `release/X.Y.Z` branch for a release-branch cut; see
+`CONTRIBUTING.md`, "Releasing from a release branch". E.g. `v4.5.0..main`.)
 
 A PR's own description is not authoritative on whether it breaks the C API. Diff the header
 across each version boundary instead, to see *what* moved rather than only that it did:
