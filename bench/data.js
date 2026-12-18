@@ -1,56 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797563144325,
+  "lastUpdate": 1797564170447,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "9a79855655770e6122de25e61bcf5ff0086a27a0",
-          "message": "Merge pull request #686 from LoveDaisy/goal/analyze-v2-3c-4-analyze-gui-23k\n\nfeat(analyze): switch workspace to v2 base and retire the old Analyze GUI",
-          "timestamp": "2026-12-02T12:04:14+08:00",
-          "tree_id": "03adbac0c1cdf7466d2b11b00eda4d9b56ab9390",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/9a79855655770e6122de25e61bcf5ff0086a27a0"
-        },
-        "date": 1796185205860,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 267692.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 505646.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 525247.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 479068.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4798,6 +4750,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 306754.3,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ed39f445eccb3b313e61604006d2b26dbd4a1452",
+          "message": "Merge pull request #809 from LoveDaisy/goal/declare-libx11-a-system-library-in-release-check\n\nDeclare libX11 a system library in release check",
+          "timestamp": "2026-12-18T11:19:30+08:00",
+          "tree_id": "24c3f9786e47dad27c0911ff83d199588e5b5296",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/ed39f445eccb3b313e61604006d2b26dbd4a1452"
+        },
+        "date": 1797564168932,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 417011.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 499735.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 522457.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 306083.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
