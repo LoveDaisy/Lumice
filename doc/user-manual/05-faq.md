@@ -12,6 +12,7 @@ Lumice's JSON schema requires only a handful of fields; the rest fall back to de
 |-------|-----------|---------|-------|
 | `scene.ray_num` | yes | — | **Total** ray budget across every spectrum wavelength; can be `"infinite"` for an open-ended run |
 | `scene.max_hits` | yes | — | Maximum number of faces a ray may interact with (entry face included) before it is dropped |
+| `scene.light_source.type` | yes | — | Explicit `"sun"` or `"lamp"`; no parser default. Lamp-only geometry / medium fields: [finite-distance lamp](../configuration.md#finite-distance-lamp-type-lamp). |
 | `scene.light_source.altitude` | yes | — | Sun altitude above horizon (degrees) |
 | `scene.light_source.azimuth` | no | `0.0` | Sun azimuth (degrees) |
 | `scene.light_source.diameter` | no | `0.5` | Sun angular diameter (degrees); `0.5` ≈ real Sun |
@@ -63,6 +64,7 @@ The GUI wraps the same engine as the CLI but is **not a complete superset** of J
 |---------|-----|------------|-------|
 | Multiple `render` entries | ❌ (only one preview) | ✅ | A JSON config can declare any number of `render: [...]` entries; CLI emits one image per entry. |
 | Multi-layer scattering (≥ 2 `scattering` entries) | ✅ | ✅ | The GUI's `+ Layer` control edits the same ordered layer model that JSON stores in `scene.scattering`. |
+| Finite-distance lamp | ✅ (Light Source → Lamp; Lamp Scene (3D) tool) | ✅ (`scene.light_source.type: "lamp"`) | **Current limits:** first scattering layer only; continuation probabilities ignored. GUI add/delete-layer and all Prob. controls are disabled; later layers are visible but read-only. Layers, links and probabilities remain stored for returning to Sun. Participating orientations need continuous azimuth; near overhead/underfoot, zenith and roll must also be continuous. Active-layer direction filters are unsupported; GUI import also refuses filters its editor cannot represent. Analyze / Path Inspector are unavailable for Lamp. A narrow downward beam can remove plate refraction (try Omni); an equal-height point lamp has known sampling degeneracy, so darkness need not mean zero physical light. Unfiltered direct-through light can dominate or leak into the image (use a raypath filter). See [GUI Scene](../gui/gui-guide.md#scene) and [lamp configuration](../configuration.md#finite-distance-lamp-type-lamp). |
 | Lens projection switch | ✅ (Floating Lens Bar) | ✅ (`render[].lens.type`) | GUI re-projects on the fly; JSON sets it once per render entry. |
 | Overlay grid / circles / reference points | ✅ (live) | ✅ (`render[].grid`) | Both sides draw them. The GUI saves every overlay switch, colour and angle list into the `.lmc`, and `File ▶ Export Config` writes them out as `render[].grid`; the CLI composites the same lines, circles, labels and markers onto its output image (since v4.18). See [`../configuration.md`](../configuration.md) "grid". |
 | Crystal preview style (wireframe / hidden line / x-ray / shaded) | ✅ | ❌ | Pure GUI state; not part of the simulation. |

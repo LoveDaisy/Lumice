@@ -2,10 +2,10 @@
 
 # Recipes — Reproduce Classic Halos
 
-This chapter gives you three runnable recipes that reproduce well-known halo phenomena. Each recipe lists:
+This chapter gives you four runnable recipes for solar and street-lamp halos. Each recipe lists:
 
 - the phenomenon and what to look for in the output;
-- the minimal JSON config (drop-in for `Lumice -f <file>`);
+- a runnable JSON config (inline below or linked to the bundled example, for `Lumice -f <file>`);
 - expected runtime and visual signature;
 - pointers into the schema reference for tweaking.
 
@@ -181,6 +181,40 @@ Notes:
 - The **two scattering entries** model "every ray hits a plate, then a fraction proceed to a second plate". `scattering[i].prob` is the probability that an outgoing ray from layer `i` *continues* into layer `i+1` (the last entry's `prob` flips that ray to "outgoing", so set it to `0.0`). With `[0.5, 0.0]` half the rays exit after a single scatter (giving the bright 22° ring) and half continue into a second scatter (giving the dim 44° outer ring) — see [`../configuration.md`](../configuration.md) §`scattering`.
 - `max_hits` is raised to `12` because a doubly-scattered ray can take more bounces before exiting.
 - The 44° ring is dim — `ray_num=5e6` gives a usable preview; raise to `5e7` for a clean image.
+
+---
+
+## Recipe 4 — Street-lamp halo
+
+A finite-distance lamp illuminates nearly horizontal plate crystals. Unlike the solar recipes, this uses `scene.light_source.type: "lamp"`.
+
+**Expected output**: the bundled 500,000-ray preview shows a bright central vertical streak, two curved branches opening upwards, and a speckled horizontal band. The image is noisy, not a clean circular 22° ring; unfiltered direct-through light can dominate the halo.
+
+**Config**: use [`examples/street_lamp_halo.json`](../../examples/street_lamp_halo.json) as maintained in the repository, rather than copying a second version here. Its fields mean:
+
+- `crystal[0]`: `id: 1` identifies the `prism`; `shape.height: 0.1` makes it a thin plate.
+- `axis.zenith`: `gauss`, mean 0°, std 1° keeps the c-axis nearly vertical; `azimuth` and `roll` are each `uniform`, mean 0°, width (`std`) 360°.
+- `filter: []` and no entry-level `filter` mean this preview is unfiltered. The single `scattering` entry selects crystal 1 with relative `proportion: 100`; `prob: 0` is stored, but Lamp ignores continuation probabilities and traces only the first layer.
+- `light_source.type: "lamp"`, `altitude: 12`, `azimuth: 0`: a lamp 12° above the observer's horizon at azimuth 0°.
+- `distance: 20` is the eye-to-lamp slant distance in meters, not horizontal distance; `radius: 0.15` is the emitting sphere's radius in meters, not angular diameter.
+- `range: 0` leaves crystal-to-eye distance unlimited; `z_min: -1.6` sets the lower crystal bound 1.6 m below the eye. Omitted `z_max` leaves the upper height unbounded.
+- `extinction: 0` means no attenuation; omitted `beam` means omnidirectional emission; `spectrum: "D65"` selects that standard illuminant.
+- `ray_num: 500000` is the total ray budget; `max_hits: 8` caps face interactions per ray; `ray_allocation: "adaptive"` selects variance-based allocation among crystals.
+- `render[0].id: 1` identifies the output; `lens.type: "linear"`, `fov: 90` uses a rectilinear projection spanning 90° across the short edge of the `resolution: [1024, 768]` image.
+- `view` points at elevation 12°, azimuth 0°, roll 0°; `visible: "full"` includes both hemispheres; `background: [0, 0, 0]` is black.
+- `intensity_factor: 1` leaves the exposure multiplier at unity; `ev_mode: "relative"` uses relative exposure normalization.
+
+Run from the repository root:
+
+```bash
+./build/cmake_install/static/Lumice -f examples/street_lamp_halo.json -o /tmp/lamp-halo
+```
+
+The image is `/tmp/lamp-halo/img_01.jpg`. In the GUI, **Open** the same JSON and press **Run**; **Light Source → Lamp** selects this source in a new scene. **Lamp Scene (3D)...** edits lamp, eye, beam and crystal-layer geometry. GUI heights are above ground; JSON heights are eye-relative.
+
+**Try first**: add a 3–5 raypath filter to the scattering entry to isolate refracted light (fewer rays will be accepted). Change lamp altitude or distance and Run again after a finite run; in the GUI, Settings → **Lamp main panel coordinates** → `Eye distance & altitude` exposes those two quantities. Start with Omni if a narrow downward beam makes the image black. The 22° overlay is a measuring reference, not a promised lamp-halo position.
+
+Field details: [finite-distance lamp](../configuration.md#finite-distance-lamp-type-lamp), [raypath filters](../configuration.md#filter-filter-configuration), and [GUI Scene / current limits](../gui/gui-guide.md#scene); see also the lamp row in [FAQ](05-faq.md#3-gui-vs-json-capabilities).
 
 ## Where to go from here
 
