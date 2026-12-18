@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797569012514,
+  "lastUpdate": 1797569014477,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "515c7a70cae633f099a6ecc442bf68dd681cb2fb",
-          "message": "Merge pull request #690 from LoveDaisy/goal/fuse-analyze-sky-map-into-main-picture-with-asyn\n\nFuse Analyze Sky Map into main picture with async cache",
-          "timestamp": "2026-12-03T03:12:17+08:00",
-          "tree_id": "e474bbf0464ac5b44c9a3261e2cc73fcdef47330",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/515c7a70cae633f099a6ecc442bf68dd681cb2fb"
-        },
-        "date": 1796239522764,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "b550e4ad4f4280c9efd14443f1b27c2a15af60ef",
           "message": "Merge pull request #695 from LoveDaisy/goal/redesign-path-inspector-with-red-layout-1d-curve\n\nRedesign Path Inspector with red layout, 1D curve, and 3D crystal frames",
           "timestamp": "2026-12-03T04:14:10+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.9,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8f642f9b4060ea542a35f7eda1339da762591bc5",
+          "message": "Merge pull request #813 from LoveDaisy/goal/give-inner-a-face-for-github-workflow-diffs\n\nGive inner a face for GitHub workflow diffs",
+          "timestamp": "2026-12-18T12:40:43+08:00",
+          "tree_id": "e6f9e60da7e5f0ad3b8250a171224e49ab6387a6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8f642f9b4060ea542a35f7eda1339da762591bc5"
+        },
+        "date": 1797569014132,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 83.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94,
             "unit": "%"
           }
         ]
