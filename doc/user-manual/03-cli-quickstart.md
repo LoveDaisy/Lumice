@@ -14,10 +14,9 @@ The minimal call is:
 ./build/cmake_install/static/Lumice -f examples/config_example.json
 ```
 
-This writes JPEG output(s) to the current working directory. To pick an output directory:
+This writes JPEG output(s) to the current working directory. To pick an output directory (created along with missing parents if needed):
 
 ```bash
-mkdir -p /tmp/lumice-out
 ./build/cmake_install/static/Lumice -f examples/config_example.json -o /tmp/lumice-out
 ```
 
@@ -79,7 +78,7 @@ Subcommands:
 
 Options for render (the default subcommand):
   -f <file>          Specify the configuration file (required)
-  -o <dir>           Output directory for rendered images (default: current directory)
+  -o <dir>           Output directory (created if missing; default: current directory)
   --format <fmt>     Output format: jpg, png, or npy (default: jpg). npy writes each
                      renderer's unexposed linear XYZ accumulator as float32 (H, W, 3)
                      plus an img_XX.json sidecar with exposure scalars; a raypath-color

@@ -115,6 +115,27 @@ class TestCli(LumiceTestCase):
             f"No images found in {self.output_dir}",
         )
 
+    def test_output_directory_created_when_missing(self):
+        """CLI creates missing parents before rendering; the image is the oracle."""
+        cfg = _cheap_halo_22_config(self.output_dir, ray_num=100)
+        output_dir = Path(self.output_dir) / "missing" / "nested"
+        self.assertFalse(output_dir.parent.exists())
+        result = self.run_lumice(["-f", str(cfg), "-o", str(output_dir)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((output_dir / "img_01.jpg").is_file())
+
+    def test_output_directory_is_a_file(self):
+        """CLI rejects a regular-file output path before starting a simulation."""
+        cfg = _cheap_halo_22_config(self.output_dir, ray_num=100)
+        output_path = Path(self.output_dir) / "not_a_directory"
+        output_path.write_text("keep me")
+        result = self.run_lumice(["-f", str(cfg), "-o", str(output_path), "-v"])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"output path exists and is not a directory: {output_path}", result.stderr)
+        self.assertNotIn("GenerateScene", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(output_path.read_text(), "keep me")
+
     def test_log_flag_help_rows_match_their_levels(self):
         """Every help page describes `-v`/`-d` with the level each flag actually sets.
 

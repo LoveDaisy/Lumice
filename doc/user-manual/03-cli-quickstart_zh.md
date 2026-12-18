@@ -14,10 +14,9 @@
 ./build/cmake_install/static/Lumice -f examples/config_example.json
 ```
 
-这会把 JPEG 输出写到当前工作目录。指定输出目录：
+这会把 JPEG 输出写到当前工作目录。指定输出目录（不存在时连同缺失的父目录一起创建）：
 
 ```bash
-mkdir -p /tmp/lumice-out
 ./build/cmake_install/static/Lumice -f examples/config_example.json -o /tmp/lumice-out
 ```
 
@@ -79,7 +78,7 @@ Subcommands:
 
 Options for render (the default subcommand):
   -f <file>          Specify the configuration file (required)
-  -o <dir>           Output directory for rendered images (default: current directory)
+  -o <dir>           Output directory (created if missing; default: current directory)
   --format <fmt>     Output format: jpg, png, or npy (default: jpg). npy writes each
                      renderer's unexposed linear XYZ accumulator as float32 (H, W, 3)
                      plus an img_XX.json sidecar with exposure scalars; a raypath-color

@@ -52,10 +52,9 @@ Release 构建成功后，关键产物位置如下：
 
 ## Smoke test
 
-跑一遍内置示例配置，确认端到端可用。在项目根目录执行（CLI 不会替你创建输出目录）：
+跑一遍内置示例配置，确认端到端可用。在项目根目录执行（输出目录不存在时，CLI 会连同缺失的父目录一起创建）：
 
 ```bash
-mkdir -p /tmp/lumice-smoke
 ./build/cmake_install/static/Lumice -f examples/config_example.json -o /tmp/lumice-smoke
 ```
 
