@@ -26,7 +26,7 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 |---|------|------|
 | 1 | Top Bar（顶栏） | 文件操作（New / Open / Save）、模拟控制（Run / Stop / Continue / Revert）、面板折叠按钮 |
 | 2 | Left Panel — Crystal Parameters（左侧面板，晶体参数） | 散射层及每层中的晶体卡片（几何 / 取向 / 过滤器 / 占比） |
-| 3 | Right Panel — View Parameters（右侧面板，视觉参数） | Scene（光源 + 模拟）、View（投影 + 相机）、Display（分辨率 / EV / 背景，含长宽比组合框）、Overlay（辅助线） |
+| 3 | Right Panel — View Parameters（右侧面板，视觉参数） | Scene（Sun 或 Lamp 光源 + 模拟）、View（投影 + 相机）、Display（分辨率 / EV / 背景，含长宽比组合框）、Overlay（辅助线） |
 | 4 | Render Preview（渲染预览） | 光线累计形成的、按 lens 投影的冰晕图像 |
 | 5 | Status Bar（状态栏） | 模拟状态徽标、光线总数、当前分辨率 / lens / FOV、文件名、Log 切换 |
 | 6 | Popup Editor（编辑弹窗） | 从晶体卡片打开的非模态 Edit Entry 窗口；编辑 Crystal / Axis / Filter |

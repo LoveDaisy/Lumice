@@ -12,34 +12,33 @@ This chapter walks you through your first interactive simulation in the Lumice G
 ./build/cmake_install/static/LumiceGUI
 ```
 
-On first launch the main window opens with no project loaded:
+On first launch the main window opens a new, unsaved document using the defaults:
 
-![LumiceGUI default empty state](../figs/gui_screenshot_default.jpg)
+![LumiceGUI default document](../figs/gui_screenshot_default.jpg)
 
 ## 2. Tour of the main window
 
-The annotated screenshot below labels the six regions you will use most often. The same numbering is used throughout this manual.
+The annotated screenshot below labels five main-window regions; the table describes their roles.
 
 ![Annotated GUI layout (English)](../figs/gui_screenshot_example_06.jpg)
 
 | # | Region | Purpose |
 |---|--------|---------|
-| 1 | Top Bar | Open / save project, simulation Run/Stop/Continue, status badges |
-| 2 | Left Panel | Crystal list, Light Source, Scattering, Render configuration cards |
-| 3 | Crystal Preview | 3D preview of the currently selected crystal (wireframe / hidden line / x-ray / shaded) |
-| 4 | Render Preview | Live halo image accumulated as rays land |
-| 5 | Floating Lens Bar | Quick switch between lens projections (linear, equidistant fisheye, equal-area, …) |
-| 6 | Status Bar | Current ray count, elapsed time, log severity counts |
+| 1 | Top Bar | New / Open / Save, simulation Run / Stop / Continue / Revert, workspace and tool buttons |
+| 2 | Left Panel | Scattering layers and their crystal cards (shape / axis / filter / weight) |
+| 3 | Render Preview | Live halo image accumulated as rays land |
+| 4 | Right Panel | Scene (Sun or Lamp + Simulation), View (lens / camera), Display (resolution / exposure / background), Overlay |
+| 5 | Status Bar | Simulation state, accumulated rays and sampling density, resolution / lens / FOV, file name, Log toggle |
 
-> Region names are chosen for **what they do**, not what they look like — UI colours and pixel positions may drift between releases, but these six functions are stable.
+> Crystal thumbnails sit inside the Left Panel cards; click a card to open **Edit Entry** with a larger 3D preview and its style selector.
 
 ## 3. Load the bundled example
 
-`File ▶ Open` and choose `examples/config_example.json`. The Left Panel populates with the example scene's crystal pool, light source, scattering layer, and imported render view:
+Press **Open** in the Top Bar and choose `examples/config_example.json`. The Left Panel shows the example's scattering layers and crystal cards; the Right Panel holds the light source and simulation, view, display and overlay controls:
 
 ![Example loaded](../figs/gui_screenshot_example_01.jpg)
 
-The Crystal Preview shows the selected crystal in 3D. Click any crystal in the list to swap the preview.
+Each crystal card has a 3D thumbnail. Click a card to inspect and edit that entry in **Edit Entry**, whose preview stays visible alongside its controls.
 
 ## 4. Run a simulation and read the preview
 
@@ -49,8 +48,8 @@ Press the **Run** button in the Top Bar. The Render Preview accumulates rays in 
 
 While running:
 
-- The Status Bar shows ray count and elapsed time.
-- The Floating Lens Bar lets you switch lens projection without stopping the simulation — the same data is re-projected on the fly.
+- The Status Bar shows the simulation state and accumulated ray count (once non-zero), alongside sampling density and the current resolution / lens / FOV.
+- In the Right Panel, **View → Lens Type** switches projection without stopping the simulation — the same data is re-projected on the fly.
 - The grid overlay (visible above) helps you read angles in the preview, and it travels with the document: its switches, colours and angle lists are saved into the `.lmc`, and an exported JSON carries them as `render[].grid`, which the CLI draws onto its output image too.
 - The angular-distance rings (**Overlay ▶ Angular Distance from... ▶ Sun / Lens Center**, the **⋯** button at the end of each row) can be placed by pointing instead of typing a number: press the crosshair button next to **+** in that row's angle editor, then move over the preview. A ring about that family's centre follows the cursor, with its radius written beside it; **left-click** adds that radius to the list (unrounded, printed to 0.1°), **Esc** or a **right-click** cancels without changing the list. Over anything that is not sky — outside the lens circle, or the part hidden by the **Visibility** (Upper / Lower) or **Front** setting — there is no ring and a click does nothing, so you can simply aim again. While picking, dragging and scrolling do not move the camera. Pressing the button also switches that row's **Line** on (cancelling leaves it on). Rings already drawn cannot be dragged yet; to change one, delete it in the editor and pick again.
 
@@ -82,19 +81,19 @@ Overlays (grid, circles, markers, labels, lens border) are drawn on top in their
 
 Want to build a halo recipe yourself instead of opening the example? The shortest path is:
 
-1. **File ▶ New** to start an empty project.
+1. Press **New** in the Top Bar to start a document from your defaults.
 2. Click a crystal card in the Left Panel to open **Edit Entry**:
 
-   ![Crystal editor dialog](../figs/gui_edit_crystal.jpg)
+   ![Edit Entry window](../figs/gui_edit_crystal.jpg)
 
    Choose **Prism** or **Pyramid** and adjust the shape in this non-modal window; valid edits apply immediately, so finish with the title-bar close button, which keeps those edits.
 3. In the right panel's **Scene → Light Source**, choose **Sun** (set its `Altitude`) or **Lamp**; for lamp controls, see the [GUI guide's Scene section](../gui/gui-guide.md#scene).
-4. Open **Render** and pick a lens, resolution, and field of view — the Floating Lens Bar can re-project later, so any sane default is fine.
+4. In the Right Panel, choose **Lens Type** and **FOV** under **View**, and **Resolution** under **Display**. The lens and FOV can be changed later without re-running.
 5. Press **Run**.
 
 ## 6. Save and reload
 
-`File ▶ Save As` writes a `.lmc` (a binary project containing configuration and an optional preview cache; use Config JSON for the CLI). Reopening it in the GUI restores **crystal / light / render** data, the lens projection and the overlay settings — but **not** pure viewing state such as the crystal preview style. See [`05-faq.md`](05-faq.md) "GUI vs JSON capabilities" for the full divergence list.
+In the Top Bar, **Save ▶ Save** writes a `.lmc` (a binary project containing configuration and an optional preview cache; use **Save ▶ Config JSON...** for the CLI). Use **Save ▶ Save Copy** to choose a new file name. Reopening it in the GUI restores **crystal / light / render** data, the lens projection and the overlay settings — but **not** pure viewing state such as the crystal preview style. See [`05-faq.md`](05-faq.md) "GUI vs JSON capabilities" for the full divergence list.
 
 
 **Cached-preview capabilities:** a pre-v4 composited PNG has sky colour and exposure baked in;
@@ -114,5 +113,5 @@ To keep the picture itself, use `Save ▶ Screenshot...`. Before asking for a fi
 - Reproduce classic halos with ready-made recipes → [`04-recipes.md`](04-recipes.md)
 - Find out which raypaths make a halo, and exclude one → [`06-raypath-analysis.md`](06-raypath-analysis.md)
 - Share your configuration as one screenshot → [`07-config-summary.md`](07-config-summary.md)
-- Full panel reference → [`../gui-guide.md`](../gui/gui-guide.md)
+- Full panel reference → [`../gui/gui-guide.md`](../gui/gui-guide.md)
 - All field names and types → [`../configuration.md`](../configuration.md)

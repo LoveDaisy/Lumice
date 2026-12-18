@@ -26,7 +26,7 @@ The main window is split into six regions. The same numbering is used in the lab
 |---|--------|---------|
 | 1 | Top Bar | File operations (New / Open / Save), simulation Run / Stop / Continue / Revert, panel collapse toggles |
 | 2 | Left Panel — Crystal Parameters | Scattering layers and the crystal cards inside each layer (geometry / axis / filter / proportion) |
-| 3 | Right Panel — View Parameters | Scene (Sun + Simulation), View (Projection + Camera), Display (Resolution / EV / Background, incl. the aspect combo), Overlay |
+| 3 | Right Panel — View Parameters | Scene (Sun or Lamp + Simulation), View (Projection + Camera), Display (Resolution / EV / Background, incl. the aspect combo), Overlay |
 | 4 | Render Preview | The lens-projected halo image accumulated as rays land |
 | 5 | Status Bar | Simulation state badge, ray count, current resolution / lens / FOV, file name, log toggle |
 | 6 | Popup Editor | Non-modal Edit Entry window opened from a crystal card; edits Crystal / Axis / Filter |

@@ -12,34 +12,33 @@
 ./build/cmake_install/static/LumiceGUI
 ```
 
-首次启动后主窗口为空载状态：
+首次启动后主窗口打开一份使用默认配置、尚未保存的新文档：
 
-![LumiceGUI 默认空白状态](../figs/gui_screenshot_default.jpg)
+![LumiceGUI 默认文档](../figs/gui_screenshot_default.jpg)
 
 ## 2. 主窗口结构
 
-下图为主界面 6 区域的标注图，编号在本手册中保持一致。
+下图标注了主窗口的五个区域；各区域的用途见表格。
 
 ![GUI 布局标注图（中文）](../figs/gui_screenshot_example_07.jpg)
 
 | 编号 | 区域 | 用途 |
 |------|------|------|
-| 1 | 顶部栏（Top Bar） | 打开/保存项目、Run/Stop/Continue 模拟、状态徽标 |
-| 2 | 左侧面板（Left Panel） | 晶体列表、光源、散射、渲染配置卡片 |
-| 3 | 晶体预览（Crystal Preview） | 当前晶体的 3D 预览（线框 / 隐藏线 / 透视 / 着色）|
-| 4 | 渲染预览（Render Preview） | 边跑边累积的光晕图像 |
-| 5 | 浮动镜头条（Floating Lens Bar） | 在多种镜头投影间快速切换（线性、等距鱼眼、等积鱼眼……）|
-| 6 | 状态栏（Status Bar） | 当前光线数、耗时、日志严重度计数 |
+| 1 | 顶部栏（Top Bar） | New / Open / Save、模拟 Run / Stop / Continue / Revert、工作区与工具按钮 |
+| 2 | 左侧面板（Left Panel） | 散射层及其晶体卡片（形状 / 取向 / 过滤器 / 权重） |
+| 3 | 渲染预览（Render Preview） | 边跑边累积的光晕图像 |
+| 4 | 右侧面板（Right Panel） | Scene（Sun 或 Lamp + 模拟）、View（镜头 / 相机）、Display（分辨率 / 曝光 / 背景）、Overlay |
+| 5 | 状态栏（Status Bar） | 模拟状态、累计光线数与采样密度、分辨率 / 镜头 / FOV、文件名、Log 开关 |
 
-> 区域名按"功能"取，不按视觉位置 — UI 颜色 / 像素位置可能在版本间漂移，但这 6 个功能稳定。
+> 晶体缩略图位于左侧面板的卡片中；点击卡片会打开 **Edit Entry**，其中有较大的 3D 预览及其样式选择器。
 
 ## 3. 加载内置示例
 
-`File ▶ Open` 选择 `examples/config_example.json`。左侧面板会载入示例场景的晶体池、光源、散射层和导入的渲染视图：
+点击顶部栏的 **Open**，选择 `examples/config_example.json`。左侧面板显示示例的散射层和晶体卡片；右侧面板包含光源、模拟、视图、显示和叠加层控件：
 
 ![加载示例](../figs/gui_screenshot_example_01.jpg)
 
-晶体预览展示当前选中的晶体；点击列表里其他晶体即可切换预览对象。
+每张晶体卡片都有 3D 缩略图。点击卡片可在 **Edit Entry** 中查看和编辑该条目，窗口中的预览与控件同时可见。
 
 ## 4. 跑模拟、读预览
 
@@ -49,8 +48,8 @@
 
 模拟运行中：
 
-- 状态栏显示当前光线数与已耗时；
-- 浮动镜头条可以**不停机**切换镜头投影 — 同一份光线数据被实时重投影；
+- 状态栏显示模拟状态、累计光线数（非零时），以及采样密度和当前分辨率 / 镜头 / FOV；
+- 在右侧面板的 **View → Lens Type** 中可以**不停机**切换投影——同一份光线数据被实时重投影；
 - 上图的网格 overlay 帮你在预览里读角度，而且随文档一起走：它的开关、颜色、角度列表会存进 `.lmc`，导出的 JSON 里以 `render[].grid` 携带，CLI 同样会把它画到输出图上。
 - 角距离圆（**Overlay ▶ Angular Distance from... ▶ Sun / Lens Center**，每行末尾的 **⋯** 按钮打开角度编辑器）可以用指点代替敲数字：按编辑器里 **+** 旁边的十字准星按钮，再把鼠标移到预览上。一个以该族中心为圆心的圆会跟着光标走，旁边写着它的半径；**左键**把这个半径加进列表（不取整，列表按 0.1° 显示），**Esc** 或**右键**取消、不改列表。光标落在不是天空的地方——镜头圆外、被 **Visibility**（Upper / Lower）或 **Front** 设置裁掉的部分——不显示圆，点击也不生效，重新瞄准即可。拾取期间拖动和滚轮都不会转动视角。按下按钮会顺带打开该行的 **Line** 开关（取消后保持打开）。已经画出的圆目前还不能直接拖动；要改就在编辑器里删掉再重新拾取。
 
@@ -78,19 +77,19 @@ Continue 追加多少——曝光、叠加线、视角也都可以随便调。�
 
 不想直接打开示例，想自己搭一个光晕 recipe？最短路径：
 
-1. **File ▶ New** 新建空项目。
+1. 点击顶部栏的 **New**，从默认配置开始一份新文档。
 2. 点击左侧面板的晶体卡片，打开 **Edit Entry**：
 
-   ![晶体编辑对话框](../figs/gui_edit_crystal.jpg)
+   ![Edit Entry 窗口](../figs/gui_edit_crystal.jpg)
 
    在这个非模态窗口中选 **Prism** 或 **Pyramid** 并调整形状；合法修改立即应用，完成后点标题栏关闭按钮，已应用的修改会保留。
 3. 在右侧面板 **Scene → Light Source** 选择 **Sun**（设置 `Altitude`）或 **Lamp**；灯光控件见 [GUI 指南的 Scene 节](../gui/gui-guide_zh.md#scene场景)。
-4. 打开 **Render**，挑镜头、分辨率、视场角 — 浮动镜头条之后还能切换，所以默认值就行。
+4. 在右侧面板 **View** 中选择 **Lens Type** 和 **FOV**，在 **Display** 中选择 **Resolution**。镜头与 FOV 之后还能调整，无须重新模拟。
 5. 点 **Run**。
 
 ## 6. 保存与重载
 
-`File ▶ Save As` 写出 `.lmc` 文件（内含配置和可选预览缓存的二进制项目；CLI 使用导出的 Config JSON）。在 GUI 里重新打开它会还原**晶体 / 光源 / 渲染**数据、镜头投影与 overlay 设置，但**不**还原纯观察态（例如晶体预览样式）。差异完整列表见 [`05-faq_zh.md`](05-faq_zh.md) "GUI 与 JSON 能力差异"。
+在顶部栏使用 **Save ▶ Save** 写出 `.lmc` 文件（内含配置和可选预览缓存的二进制项目；CLI 使用 **Save ▶ Config JSON...** 导出）。用 **Save ▶ Save Copy** 可选择新文件名。在 GUI 里重新打开它会还原**晶体 / 光源 / 渲染**数据、镜头投影与 overlay 设置，但**不**还原纯观察态（例如晶体预览样式）。差异完整列表见 [`05-faq_zh.md`](05-faq_zh.md) "GUI 与 JSON 能力差异"。
 
 
 **缓存预览的能力边界：** v4 以前的已合成 PNG 烘焙了天空底色和曝光，仍可查看，但 Channel B−R
@@ -108,5 +107,5 @@ Run 不能恢复被丢弃的 filter 或不支持的分布。
 - 用现成 recipe 复现经典光晕 → [`04-recipes_zh.md`](04-recipes_zh.md)
 - 查一道晕是哪些光路做出来的，并排除某一条 → [`06-raypath-analysis_zh.md`](06-raypath-analysis_zh.md)
 - 把自己的配置截成一张图分享给别人 → [`07-config-summary_zh.md`](07-config-summary_zh.md)
-- 完整 GUI 面板参考 → [`../gui-guide_zh.md`](../gui/gui-guide_zh.md)
+- 完整 GUI 面板参考 → [`../gui/gui-guide_zh.md`](../gui/gui-guide_zh.md)
 - 全部字段名与类型 → [`../configuration_zh.md`](../configuration_zh.md)
