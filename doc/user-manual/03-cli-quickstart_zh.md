@@ -17,6 +17,7 @@
 这会把 JPEG 输出写到当前工作目录。指定输出目录：
 
 ```bash
+mkdir -p /tmp/lumice-out
 ./build/cmake_install/static/Lumice -f examples/config_example.json -o /tmp/lumice-out
 ```
 

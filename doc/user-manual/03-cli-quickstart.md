@@ -17,6 +17,7 @@ The minimal call is:
 This writes JPEG output(s) to the current working directory. To pick an output directory:
 
 ```bash
+mkdir -p /tmp/lumice-out
 ./build/cmake_install/static/Lumice -f examples/config_example.json -o /tmp/lumice-out
 ```
 

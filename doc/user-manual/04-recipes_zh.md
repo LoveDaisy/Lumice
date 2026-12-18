@@ -62,7 +62,12 @@
 
 三个欧拉角各自配 `uniform`（`mean=0, std=360`）让晶体取向在球面上各向同性。`src/core/random.cpp` 的 `AxisDistribution::IsFullSphereUniform` 识别该情形，`src/core/shared/lat_path_selection.hpp` 的 `lat_path::SelectLatPath` 再选择三后端共用的全球面路径。如果省略 `axis` 块，晶体会默认为单一固定取向，输出只会是弧线或亮斑，无法形成完整的 22° 圆环。单条 `scattering` 配 `prob: 0.0` 表示每条出射光线直接射出（单次散射 recipe）；多次散射写法见配方 3。
 
-跑：`./build/cmake_install/static/Lumice -f recipes/22-halo.json -o /tmp/out`
+跑：
+
+```bash
+mkdir -p /tmp/out
+./build/cmake_install/static/Lumice -f recipes/22-halo.json -o /tmp/out
+```
 
 棱柱字段语义见 [`../configuration_zh.md`](../configuration_zh.md) §`crystal`。
 
@@ -207,6 +212,7 @@ GUI 也能用 **+ Layer** 搭出同一场景；下方 JSON 是便于复现的 CL
 在仓库根目录运行：
 
 ```bash
+mkdir -p /tmp/lamp-halo
 ./build/cmake_install/static/Lumice -f examples/street_lamp_halo.json -o /tmp/lamp-halo
 ```
 

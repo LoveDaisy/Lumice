@@ -62,7 +62,12 @@ The most familiar halo: a bright ring at exactly 22° from the sun, caused by li
 
 The three `uniform` distributions (`mean=0, std=360` on each Euler angle) make the orientation isotropic on the sphere. `AxisDistribution::IsFullSphereUniform` in `src/core/random.cpp` recognizes the case, and `lat_path::SelectLatPath` in `src/core/shared/lat_path_selection.hpp` selects the shared full-sphere path used by all backends. Without `axis`, the crystal is locked to a single fixed orientation and you get arcs/spots, not a closed 22° ring. The single scattering entry with `prob: 0.0` makes every outgoing ray exit (single-scatter recipe); see Recipe 3 for the multi-scatter form.
 
-Run: `./build/cmake_install/static/Lumice -f recipes/22-halo.json -o /tmp/out`.
+Run:
+
+```bash
+mkdir -p /tmp/out
+./build/cmake_install/static/Lumice -f recipes/22-halo.json -o /tmp/out
+```
 
 For the prism field semantics, see [`../configuration.md`](../configuration.md) §`crystal`.
 
@@ -207,6 +212,7 @@ A finite-distance lamp illuminates nearly horizontal plate crystals. Unlike the 
 Run from the repository root:
 
 ```bash
+mkdir -p /tmp/lamp-halo
 ./build/cmake_install/static/Lumice -f examples/street_lamp_halo.json -o /tmp/lamp-halo
 ```
 
