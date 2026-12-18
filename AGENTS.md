@@ -285,9 +285,9 @@ fails the check.
   `LUMICE_API_VERSION` diff), never memory of what was merged: every PR in that output gets a
   recorded disposition, entry or one-sentence reason for none. `scripts/version.py set` validates
   the hand-written section rather than cutting one from an accumulator, so there is no
-  `[Unreleased]` section to keep current between releases. The tag is the owner's to create, on
-  the merge commit. Steps, in order, are in `CONTRIBUTING.md` "Release Process" — that is the one
-  copy; do not restate them here.
+  `[Unreleased]` section to keep current between releases. The tag is the owner's to create.
+  Steps, in order, are in `CONTRIBUTING.md` "Release Process" — that is the one copy; do not
+  restate them here.
 - CI (`.github/workflows/ci.yml`) triggers on `pull_request` and on `push` **filtered to `main` and
   `release/**`** (the release filter added 2026-11-23 so a merged release line's combined head gets
   its own validated run — release PRs each validated only their own view).
