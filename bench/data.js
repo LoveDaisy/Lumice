@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797565411462,
+  "lastUpdate": 1797565413959,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "94303ce87b9b78f9a2c39aedab15fb1919a481e5",
-          "message": "Merge pull request #687 from LoveDaisy/goal/harden-test-environment-spaced-paths-cmake-pytes\n\nHarden test environment: spaced paths, CMake pytest, composite OOM",
-          "timestamp": "2026-12-02T15:37:37+08:00",
-          "tree_id": "f65633a6e86f191179a6d5f247603cdf292b9dca",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/94303ce87b9b78f9a2c39aedab15fb1919a481e5"
-        },
-        "date": 1796197470308,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5baf4646d69c0bfe0f5295e874466992ede84560",
           "message": "Merge pull request #688 from LoveDaisy/goal/retire-legacy-raypath-stack-c-api-cli-and-obsole\n\nRetire legacy raypath stack, C API, CLI, and obsolete tests",
           "timestamp": "2026-12-02T18:38:33+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8b3efc5486566437c473b9afa6c0bdeca6a0139e",
+          "message": "Merge pull request #810 from LoveDaisy/goal/make-the-manual-s-output-commands-runnable-as-wr\n\nMake the manual's output commands runnable as written",
+          "timestamp": "2026-12-18T11:39:59+08:00",
+          "tree_id": "3066ad2ab342e2f6cb09631f58ff24a273145c57",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8b3efc5486566437c473b9afa6c0bdeca6a0139e"
+        },
+        "date": 1797565413383,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.5,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.7,
             "unit": "%"
           }
         ]
