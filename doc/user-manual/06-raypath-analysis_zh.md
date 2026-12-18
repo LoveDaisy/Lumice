@@ -14,7 +14,8 @@ Sun 与视图控件，中间是主图，右侧是 AnalysisList。尚无 MC 图�
 拖动 Point 标记或 Alt/Option+单击主图可放置锥中心；普通拖动与滚轮仍是相机手势。
 
 主图把 MC 预览与所选路径的 Sky Map 叠在一起。**Layers** 独立控制 **MC Image**、
-**Path Density**、**Arc Curves**、**Blur Band**、**Dispersion** 与 **TIR Markers**（初始关闭）。
+**Path Density**、**Arc Curves**、**Blur Band**、**Dispersion**、**TIR Arcs**、**Corridor Walls**、
+**Optical Bounds** 与 **TIR Markers**（后四项中仅 TIR Arcs 初始开启）。
 MC 与 Density 同开时，以调暗的 MC 为参照混合诊断亮度；两者都关时，在暗天空上保留启用的曲线。
 Density 只用于屏幕：截图、全天导出与 Render 工作区不继承它。普通静止单击可见弧线选中原生节点，
 单击空天空则查询独立的三维 Fiber。这些路径拾取要求选中可检视的单晶体路径，不移动 ROI。
@@ -34,11 +35,14 @@ Search 按不区分大小写的子串筛选正能量行，不改变捕获时的�
 选中一行预览路径，阅读紧凑的路径/分解摘要，按 **Inspect Path**（或双击该行）。
 打开单一 Inspector 会复用所选路径的 runtime，不重启相同查询。贡献曲线位于上方，
 下方并列天空与晶体视图，右侧是可折叠的 **Text Information** 边栏，三个分隔条均可拖动。
-所有视图共用一个 Arc/Fiber 游标：
+所有视图共用一个游标：
 
 - **Sky Map**：默认的左下视图，与主图共用天空相机和游标，显示原生 Family / Caustic /
   Collapsed / Fiber 曲线及可用的局部模糊、色散信息。按需计算密度时，弧线先显示，
-  底部状态栏报告计算状态。图层开关只改变绘制和拾取，不改变物理。
+  底部状态栏报告计算状态。图层开关只改变绘制和拾取，不改变物理。在 Column、Lowitz 等有两个
+  自由轴的参考流形上，**Overlays → TIR Arcs** 显示青色虚线的内部临界角弧；在 Arc 选择器中
+  选 step/face/piece，可联动其局部单页 profile、天空、u-Sphere 与晶体。
+  **Corridor Walls** 只显示中性色点线几何，没有选择或 profile；两层都受 **Arc Curves** 控制。
 - **u-Sphere**：从 Sky Map 切到交互式三维 Globe，查看晶体坐标系中的光源方向。
   蓝色边界、橙色虚线 TIR 弧、粗略偏折等值线与临界点解释保留的支撑；原生轨迹和点跟随共用游标。
   拖动旋转、滚轮缩放，Reset 或双击恢复路径相对视图。单击正面可见轨迹节点可选中它。
@@ -46,12 +50,21 @@ Search 按不区分大小写的子串筛选正能量行，不改变捕获时的�
 - **3D Crystal & Ray Trace**：当前姿态的真实接触点与方向，可选 **World** 或 **Crystal**
   坐标系，Overlays 中可控制累计 **Energy %** 与面标号。旋转/缩放/重置只改变观察，不改物理姿态。
   恢复拒答不会用近似路径替代。
-- **1D Contribution Curve**：Total 与可开关的原生密度、面积、透射及适用几何因子共用 log10 轴，
+- **1D Contribution Curve**：普通 Arc/Fiber profile 的 Total 与可开关的原生密度、面积、透射及适用几何因子共用 log10 轴，
   提供 **Fit** / **Full** 范围。极点明确标注、物理零值保留、不可用区间断开绘制。
   悬停预览节点，单击/拖动锁定节点，同时移动天空、球面与光线。**RGB** 在独立右轴显示蓝/红
   透射率比，并联动各视图的光谱事件标记；比较的是显式折射率，不是对 MC 光谱积分。
 - **Text Information**：分解、带限定的当前节点光学、模糊和色散，以及可展开的 Terrain Claims
-  与 Diagnostics。Terrain 须显式请求；读数不另算一套物理。
+  与 Diagnostics。Terrain 须显式请求；读数不另算一套物理。在 **Selected optical summary** 中，
+  悬停 step/face 行的标签或数值，可在受支持的原生 profile 上预览该界面的单独 Fresnel 因子；
+  **Pin** 保留一条曲线，**Unpin** 清除，另一行的 Pin 替换它。
+  这些曲线使用参考折射率，不适用于 Collapsed Arc 或 Random Radial 的聚合统计。
+
+**Random 3D** 参考的 profile 自动显示 **Radial I(delta)**，即单条字面路径在 Haar 均匀 SO(3)
+取向下的辐亮度随偏折角的变化；单击/拖动可联动天空圆环、u-Sphere 等值线与晶体 witness，
+也可在 **Text Information → Radial Features** 中选择条目。
+**Overlays → Optical Bounds** 增加光学边界与闭合临界环；独立的空天空 Fiber 拾取提供
+**Back to Radial**，恢复保存的径向游标。
 
 Inspector 从一条**字面路径**出发，将请求的物理 P/B/D 类展开为天空不同的代表。
 精确保留的正旋转可按守恒整数重数合并成员；非正镜像仍分开。成员选择器联动 profile、晶体与
