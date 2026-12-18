@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797561920466,
+  "lastUpdate": 1797561923251,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "fe8bb619a75178eb9d4a8cfc8d836c3dca6f06a7",
-          "message": "Merge pull request #684 from LoveDaisy/goal/port-locked-e2e-python-environment-to-main\n\nPort locked e2e Python environment to main",
-          "timestamp": "2026-12-02T09:12:42+08:00",
-          "tree_id": "264d02cdf265e34b635d7eba2b801a64f5ab5783",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/fe8bb619a75178eb9d4a8cfc8d836c3dca6f06a7"
-        },
-        "date": 1796174457059,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 96.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "9345c55f068a5c490b07356c211fbe1789f6446f",
           "message": "Merge pull request #685 from LoveDaisy/goal/quick-closing-build-gui-ci-gui\n\ntest: close locally with a complete parallel GUI pool",
           "timestamp": "2026-12-02T10:06:25+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8aeeafacd6a24af5410999735e424f091c6a5d66",
+          "message": "Merge pull request #807 from LoveDaisy/goal/document-street-lamps-in-the-user-manual\n\nDocument street lamps in the user manual",
+          "timestamp": "2026-12-18T10:35:28+08:00",
+          "tree_id": "5bcff77e41179160f4777dac12051a9b4431fed5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8aeeafacd6a24af5410999735e424f091c6a5d66"
+        },
+        "date": 1797561922493,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 91.9,
             "unit": "%"
           }
         ]
