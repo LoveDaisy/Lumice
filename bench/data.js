@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797581603451,
+  "lastUpdate": 1797581609516,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "8dd5f3872ac538f33e0baaf999137ade2fa926ab",
-          "message": "Merge pull request #699 from LoveDaisy/goal/unify-render-analyze-3-column-shell-and-polish-a\n\nUnify Render/Analyze 3-column shell and polish Analyze main workspace",
-          "timestamp": "2026-12-03T13:57:11+08:00",
-          "tree_id": "a390e318fcc32a7814b165ca80975bccbe566904",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/8dd5f3872ac538f33e0baaf999137ade2fa926ab"
-        },
-        "date": 1796277989449,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 893051.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1018267.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1155022.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 583637.6,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "391efd0ef052efe39fe5afe7b514131aea69d726",
           "message": "Merge pull request #701 from LoveDaisy/goal/polish-path-inspector-views-vertical-rho-legend\n\nPolish Path Inspector views: vertical rho legend, X-Ray crystal, u-Sphere overlays",
           "timestamp": "2026-12-03T15:28:29+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 577326.6,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1cf6008f77022844f06e71b1ba459175864567f6",
+          "message": "Merge pull request #817 from LoveDaisy/goal/drop-the-stale-tag-placement-restatement-in-agen\n\nDrop the stale tag-placement restatement in AGENTS.md",
+          "timestamp": "2026-12-18T16:10:22+08:00",
+          "tree_id": "f63d10a5336e546cfe989feafb5ba22543923d17",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1cf6008f77022844f06e71b1ba459175864567f6"
+        },
+        "date": 1797581608908,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 750720.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1001885.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1032169.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 575466.6,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
