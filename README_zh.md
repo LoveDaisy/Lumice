@@ -83,6 +83,10 @@ GUI 面板涵盖晶体几何与姿态分布、镜头与视角、光路过滤器�
 与加载等功能。每个面板（含所有镜头投影、晶体预览模式、编辑弹窗）的逐项说明位于
 [`doc/gui/gui-guide_zh.md`](doc/gui/gui-guide_zh.md)。
 
+要模拟有限距离的路灯，在 **Light Source** 中选择 **Lamp**，也可以直接 Open
+[`examples/street_lamp_halo.json`](examples/street_lamp_halo.json) 后 Run。
+[GUI 指南的 Scene 章节](doc/gui/gui-guide_zh.md#scene场景) 说明了米制单位、光束与晶层控件，以及当前限制。
+
 ## 文档
 
 | 文档 | 目标读者 | 内容概括 |

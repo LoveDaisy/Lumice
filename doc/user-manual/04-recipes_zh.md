@@ -2,10 +2,10 @@
 
 # 配方 — 复现经典光晕
 
-本章给出 3 个可直接运行的配方，复现广为人知的光晕现象。每个配方包含：
+本章给出 4 个可直接运行的配方，复现太阳与路灯照明下的光晕。每个配方包含：
 
 - 现象简述与输出特征；
-- 最小 JSON 配置（直接给 `Lumice -f <file>` 用）；
+- 可运行的 JSON 配置（下方内联或链接到随仓库提供的示例，直接给 `Lumice -f <file>` 用）；
 - 预期耗时与视觉效果；
 - 想调整参数时该去 schema 哪里查。
 
@@ -181,6 +181,40 @@ GUI 也能用 **+ Layer** 搭出同一场景；下方 JSON 是便于复现的 CL
 - **两个 scattering 条目** 表达"每条光线先打一片，部分光线继续打第二片"。`scattering[i].prob` 是从层 `i` 的出射光线*继续*进入层 `i+1` 的概率（最后一条 entry 的 `prob` 决定该光线是否最终射出，因此设为 `0.0`）。`[0.5, 0.0]` 表示一半光线单次散射后射出（贡献 22° 主环），一半继续二次散射（贡献 44° 暗环）——详见 [`../configuration_zh.md`](../configuration_zh.md) §`scattering`。
 - `max_hits` 提到 `12`，因为双次散射的光线在出射前可能多反射几次。
 - 44° 环本身较暗，`ray_num=5e6` 已能看到轮廓；想拿干净图请升到 `5e7`。
+
+---
+
+## 配方 4 — 路灯光晕
+
+有限距离的路灯照亮近水平片晶。与太阳配方不同，这里使用 `scene.light_source.type: "lamp"`。
+
+**预期输出**：随仓库提供的 50 万光线预览呈现一条中央明亮竖带、两条向上张开的曲线，以及一条带噪点的水平光带。画面噪点明显，并不是干净的 22° 圆环；未经过滤的直通光可能压过晕形。
+
+**配置**：直接使用仓库维护的 [`examples/street_lamp_halo.json`](../../examples/street_lamp_halo.json)，此处不再复制一份。各字段含义如下：
+
+- `crystal[0]`：`id: 1` 标识这个 `prism`；`shape.height: 0.1` 使其成为薄片。
+- `axis.zenith` 的 `gauss`、均值 0°、标准差 1° 让 c 轴近似竖直；`azimuth` 与 `roll` 均为 `uniform`，均值 0°、宽度（`std`）360°。
+- `filter: []` 且散射条目未指定 `filter`，表示未过滤预览。唯一的 `scattering` 条目选用晶体 1，相对权重 `proportion: 100`；`prob: 0` 会保存，但 Lamp 忽略续传概率，只追踪首层。
+- `light_source.type: "lamp"`、`altitude: 12`、`azimuth: 0`：灯在观察者地平线上方 12°、方位角 0°。
+- `distance: 20` 是眼睛到灯的斜距，单位米，不是水平距；`radius: 0.15` 是发光球半径，单位米，不是角直径。
+- `range: 0` 不限制晶体到眼睛的距离；`z_min: -1.6` 把晶层下界设在眼睛下方 1.6 m，省略 `z_max` 表示高度无上界。
+- `extinction: 0` 表示无衰减；省略 `beam` 表示全向发光；`spectrum: "D65"` 选用该标准光源。
+- `ray_num: 500000` 是光线总预算；`max_hits: 8` 限制每条光线与面的作用次数；`ray_allocation: "adaptive"` 按方差在晶体间分配采样。
+- `render[0].id: 1` 标识输出；`lens.type: "linear"`、`fov: 90` 使用直线投影，`resolution: [1024, 768]` 图像的短边覆盖 90°。
+- `view` 指向仰角 12°、方位角 0°、roll 0°；`visible: "full"` 包含上下两个半球；`background: [0, 0, 0]` 为黑色。
+- `intensity_factor: 1` 保持曝光倍率为 1；`ev_mode: "relative"` 使用相对曝光归一化。
+
+在仓库根目录运行：
+
+```bash
+./build/cmake_install/static/Lumice -f examples/street_lamp_halo.json -o /tmp/lamp-halo
+```
+
+图像写到 `/tmp/lamp-halo/img_01.jpg`。GUI 中 **Open** 同一个 JSON 后按 **Run**；新场景可用 **Light Source → Lamp** 选择灯光。**Lamp Scene (3D)...** 编辑灯、眼睛、光束和晶层几何。GUI 高度相对地面，JSON 高度相对眼睛。
+
+**先试什么**：给散射条目加一个 3–5 光路过滤器，隔离折射光（接受的光线会更少）。修改灯的仰角或距离，有限模拟结束后再次 Run；GUI 中通过 Settings → **Lamp main panel coordinates** → `Eye distance & altitude` 显示这两个量。若窄向下光束让图像变黑，先用 Omni。22° 叠加圈只是测量参考，不保证路灯晕就在该位置。
+
+字段详解：[有限距离灯光](../configuration_zh.md#有限距离灯光type-lamp)、[光路过滤器](../configuration_zh.md#filter过滤器配置)、[GUI Scene 与当前限制](../gui/gui-guide_zh.md#scene场景)；另见 [FAQ](05-faq_zh.md#3-gui-与-json-能力差异) 的灯光行。
 
 ## 接下来怎么玩
 
