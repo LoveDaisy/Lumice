@@ -45,7 +45,7 @@ void WindowFocused(GLFWwindow* window, int focused) {
   const auto* modal = ImGui::GetTopMostPopupModal();
   if (modal && modal->ViewportOwned && modal->Viewport->PlatformHandle && !IsWithin(viewport, modal->Viewport)) {
     OrderNativeViewportAboveSiblings(modal->Viewport);
-  } else if (viewport != ImGui::GetMainViewport()) {
+  } else {
     OrderNativeViewportAboveSiblings(viewport);
   }
 }

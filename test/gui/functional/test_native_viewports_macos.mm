@@ -15,11 +15,11 @@ namespace comp = lumice::gui::components;
 struct NativeProbe {
   bool open = true;
   int focus = 0, selected = 0;
-  bool owners = false, popup_owner = false, normal_levels = false;
+  bool independent = false, popup_independent = false, active_levels = false;
   bool above_main = false, a_above_b = false, b_above_a = false;
   comp::FloatingWindowState a, b;
   comp::ModalDialogQueue modal;
-  bool modal_owner = false, modal_above_tools = false;
+  bool modal_independent = false, modal_above_tools = false;
 };
 NativeProbe probe;
 
@@ -28,6 +28,11 @@ NSWindow* Native(const char* name) {
   return window && window->Viewport && window->ViewportOwned && window->Viewport->PlatformHandle ?
              static_cast<NSWindow*>(window->Viewport->PlatformHandleRaw) :
              nil;
+}
+
+bool HitsDesktop(NSWindow* window) {
+  return window && [NSWindow windowNumberAtPoint:NSMakePoint(NSMidX(window.frame), NSMidY(window.frame))
+                       belowWindowWithWindowNumber:0] == window.windowNumber;
 }
 
 void DrawNativeProbe(ImGuiTestContext*) {
@@ -57,8 +62,8 @@ void DrawNativeProbe(ImGuiTestContext*) {
     [target makeKeyAndOrderFront:nil];
     probe.focus = 0;
   }
-  probe.owners = a && b && a.parentWindow == root && b.parentWindow == root;
-  probe.normal_levels = a && b && a.level == NSNormalWindowLevel && b.level == NSNormalWindowLevel;
+  probe.independent = a && b && !a.parentWindow && !b.parentWindow;
+  probe.active_levels = a && b && a.level == NSNormalWindowLevel + 1 && b.level == NSNormalWindowLevel + 1;
   const auto windows = [NSApp orderedWindows];
   const auto root_index = [windows indexOfObject:root];
   const auto a_index = [windows indexOfObject:a];
@@ -66,44 +71,42 @@ void DrawNativeProbe(ImGuiTestContext*) {
   probe.above_main = a_index < root_index && b_index < root_index;
   probe.a_above_b = a_index < b_index;
   probe.b_above_a = b_index < a_index;
-  probe.popup_owner = false;
-  probe.modal_owner = false;
+  probe.popup_independent = false;
+  probe.modal_independent = false;
   for (const auto* window : ImGui::GetCurrentContext()->Windows) {
     if (!window->Active || !window->ViewportOwned)
       continue;
     auto* native = static_cast<NSWindow*>(window->Viewport->PlatformHandleRaw);
     if (window->Flags & ImGuiWindowFlags_Modal) {
-      probe.modal_owner = native && native.parentWindow == root && native.level == NSNormalWindowLevel;
+      probe.modal_independent = native && !native.parentWindow && native.level == NSNormalWindowLevel + 1;
       probe.modal_above_tools =
           native && [windows indexOfObject:native] < a_index && [windows indexOfObject:native] < b_index;
     } else if (window->Flags & ImGuiWindowFlags_Popup) {
-      probe.popup_owner = native && native.parentWindow == a && native.level == NSNormalWindowLevel;
+      probe.popup_independent = native && !native.parentWindow && native.level == NSNormalWindowLevel + 1;
     }
   }
 }
 struct RealToolProbe {
   ImVec2 imgui_pos{}, native_pos{}, second_display{};
-  bool has_second_display = false, owned = false, hit_edit = false;
-  int remaining_owner_mask = 0;
+  bool has_second_display = false, independent = false, hit_edit = false;
+  int remaining_tool_mask = 0;
 };
 RealToolProbe real;
 
 void ObserveRealTools(ImGuiTestContext*) {
   auto* edit = ImGui::FindWindowByName("Edit Entry");
   auto* native = Native("Edit Entry");
-  real.owned = native && native.parentWindow == ImGui::GetMainViewport()->PlatformHandleRaw;
+  real.independent = native && !native.parentWindow;
   // On separate Spaces, a cross-screen child can report visible and correct bounds while
   // WindowServer neither composites it nor routes input to it. Query the actual desktop hit.
-  real.hit_edit = native && [NSWindow windowNumberAtPoint:NSMakePoint(NSMidX(native.frame), NSMidY(native.frame))
-                              belowWindowWithWindowNumber:0] == native.windowNumber;
+  real.hit_edit = HitsDesktop(native);
   auto* colors = Native(ICON_FA_PALETTE " Colors");
   auto* summary = Native("Summary###ConfigSummary");
   auto* spectrum = Native("Custom Spectrum###Spectrum");
   auto* inspector = Native("Path Inspector");
-  auto* root = static_cast<NSWindow*>(ImGui::GetMainViewport()->PlatformHandleRaw);
-  real.remaining_owner_mask =
-      (colors && colors.parentWindow == root ? 1 : 0) | (summary && summary.parentWindow == root ? 2 : 0) |
-      (spectrum && spectrum.parentWindow == root ? 4 : 0) | (inspector && inspector.parentWindow == root ? 8 : 0);
+  real.remaining_tool_mask = (colors && !colors.parentWindow ? 1 : 0) | (summary && !summary.parentWindow ? 2 : 0) |
+                             (spectrum && !spectrum.parentWindow ? 4 : 0) |
+                             (inspector && !inspector.parentWindow ? 8 : 0);
   if (edit && edit->Viewport && edit->Viewport->PlatformHandle) {
     int x = 0, y = 0;
     glfwGetWindowPos(static_cast<GLFWwindow*>(edit->Viewport->PlatformHandle), &x, &y);
@@ -126,10 +129,12 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
   test->GuiFunc = DrawNativeProbe;
   test->TestFunc = [](ImGuiTestContext* ctx) {
     ResetTestState();
+    [NSApp activateIgnoringOtherApps:YES];
+    ctx->SleepNoSkip(0.2f, 0.01f);
     probe = {};
     ctx->Yield(8);
-    IM_CHECK(probe.owners);
-    IM_CHECK(probe.normal_levels);
+    IM_CHECK(probe.independent);
+    IM_CHECK(probe.active_levels);
     probe.focus = 3;
     ctx->Yield(3);
     IM_CHECK(probe.above_main);
@@ -142,22 +147,22 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
     ctx->SetRef("Native tool A");
     ctx->ItemClick("Menu");
     ctx->Yield(5);
-    IM_CHECK(probe.popup_owner);
+    IM_CHECK(probe.popup_independent);
     ctx->SetRef(ImGui::GetCurrentContext()->OpenPopupStack.back().Window);
     ctx->ItemClick("Choose");
     IM_CHECK_EQ(probe.selected, 1);
     ctx->SetRef("Native tool A");
     ctx->ItemClick("Menu");
     ctx->Yield(5);
-    IM_CHECK(probe.popup_owner);
+    IM_CHECK(probe.popup_independent);
     probe.open = false;
     ctx->Yield(5);
     probe.open = true;
     ctx->Yield(5);
-    IM_CHECK(probe.owners);
+    IM_CHECK(probe.independent);
     probe.modal.Push({ 1, comp::ModalKind::kConfirmation, "Native confirmation", "Modal remains blocking" });
     ctx->Yield(5);
-    IM_CHECK(probe.modal_owner);
+    IM_CHECK(probe.modal_independent);
     IM_CHECK(ImGui::GetTopMostPopupModal() != nullptr);
     probe.focus = 1;
     ctx->Yield(5);
@@ -175,7 +180,7 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
     gui::views::OpenLampScene();
     gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 0 }, gui::g_state);
     ctx->Yield(8);
-    IM_CHECK(real.owned);
+    IM_CHECK(real.independent);
     const ImVec2 home = { ImGui::GetMainViewport()->Pos.x + 150, ImGui::GetMainViewport()->Pos.y + 100 };
     ctx->WindowMove("Edit Entry", home);
     ctx->Yield(8);
@@ -190,6 +195,10 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(real.native_pos.y, real.imgui_pos.y);
       IM_CHECK_EQ(real.native_pos.x, real.second_display.x);
       IM_CHECK_EQ(real.native_pos.y, real.second_display.y);
+      IM_CHECK(real.hit_edit);
+      ctx->WindowMove("###lamp_scene", { real.second_display.x + 450, real.second_display.y });
+      ctx->Yield(8);
+      IM_CHECK(HitsDesktop(Native("Lamp Scene (3D)###lamp_scene")));
       IM_CHECK(real.hit_edit);
       // The test engine teleports a title bar outside its MAIN-monitor mouse domain before
       // dragging. Finish that return with a second gesture, then assert the actual destination.
@@ -207,7 +216,7 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
     IM_CHECK(!gui::IsEditModalOpen());
     gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 0 }, gui::g_state);
     ctx->Yield(5);
-    IM_CHECK(real.owned);
+    IM_CHECK(real.independent);
     ctx->WindowClose("###lamp_scene");
     ctx->Yield(5);
     IM_CHECK(!gui::views::LampSceneSession().open);
@@ -226,7 +235,12 @@ void RegisterNativeViewportTests(ImGuiTestEngine* engine) {
     gui::g_state.analysis.list.Select("native shell ownership probe");
     gui::g_state.analysis.inspector_open = true;
     ctx->Yield(8);
-    IM_CHECK_EQ(real.remaining_owner_mask, 15);
+    IM_CHECK_EQ(real.remaining_tool_mask, 15);
+    if (real.has_second_display) {
+      ctx->WindowMove("Path Inspector", real.second_display);
+      ctx->Yield(8);
+      IM_CHECK(HitsDesktop(Native("Path Inspector")));
+    }
     ctx->WindowClose("Path Inspector");
     ctx->WindowClose("Custom Spectrum###Spectrum");
     ctx->WindowClose("Summary###ConfigSummary");

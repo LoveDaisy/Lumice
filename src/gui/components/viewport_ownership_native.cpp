@@ -12,6 +12,10 @@
 namespace lumice::gui {
 
 void OrderNativeViewportAboveSiblings(ImGuiViewport* viewport) {
+  // These platforms already keep native owned tools above main without reordering it.
+  if (viewport == ImGui::GetMainViewport()) {
+    return;
+  }
 #ifdef _WIN32
   const auto window = static_cast<HWND>(viewport->PlatformHandleRaw);
   if (window) {
