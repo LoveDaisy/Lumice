@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797578507996,
+  "lastUpdate": 1797578513698,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "b550e4ad4f4280c9efd14443f1b27c2a15af60ef",
-          "message": "Merge pull request #695 from LoveDaisy/goal/redesign-path-inspector-with-red-layout-1d-curve\n\nRedesign Path Inspector with red layout, 1D curve, and 3D crystal frames",
-          "timestamp": "2026-12-03T04:14:10+08:00",
-          "tree_id": "055aa3d180a526bf55daac41a4bb52e15a2ee4a6",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/b550e4ad4f4280c9efd14443f1b27c2a15af60ef"
-        },
-        "date": 1796242890016,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 882749.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1015876.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1039953.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 578087.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "e4efb2f0d19d1c9c17723947960b0be385b58805",
           "message": "Merge pull request #696 from LoveDaisy/goal/implement-interactive-3d-u-sphere-globe-in-path\n\nImplement interactive 3D u-Sphere Globe in Path Inspector",
           "timestamp": "2026-12-03T05:02:37+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 582826.7,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0708993ad3605a1a7ed31a59a6dd4015508daff8",
+          "message": "Merge pull request #814 from LoveDaisy/goal/write-the-pre-tag-dry-run-into-the-release-proce\n\nWrite the pre-tag dry run into the release process",
+          "timestamp": "2026-12-18T15:18:06+08:00",
+          "tree_id": "de9689da132ff8bfc96f5d827e867e9b499617f6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0708993ad3605a1a7ed31a59a6dd4015508daff8"
+        },
+        "date": 1797578513256,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 862017.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 996749.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1025981.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 579240.6,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
