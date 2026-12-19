@@ -206,7 +206,10 @@ def cuda_configured(root: Path = ROOT) -> bool:
     for cache in (root / "build" / "CMakeCache.txt", root / "build" / "cmake_build" / "shared" / "CMakeCache.txt"):
         if cache.is_file():
             text = cache.read_text(encoding="utf-8", errors="replace")
-            if "BUILD_SHARED_LIBS:BOOL=ON" in text and "LUMICE_CUDA_ENABLED:BOOL=ON" in text:
+            # -DBUILD_SHARED_LIBS=ON can remain UNINITIALIZED: not every
+            # configure declares it as an option. Match the value, not the type.
+            enabled = set(re.findall(r"^(\w+):\w+=(?:ON|YES|TRUE|1)$", text, re.MULTILINE | re.IGNORECASE))
+            if {"BUILD_SHARED_LIBS", "LUMICE_CUDA_ENABLED"} <= enabled:
                 return True
     return False
 
