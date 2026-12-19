@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797713116682,
+  "lastUpdate": 1797713118738,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "b830a768b5b70951476d63306263a2fcaeb99293",
-          "message": "Merge pull request #705 from LoveDaisy/goal/smooth-collapsed-rank-1-fiber-tracking-in-causti\n\nSmooth collapsed rank-1 fiber tracking in caustic continuation (eliminate 3-1-6 jagged artifacts)",
-          "timestamp": "2026-12-04T03:19:35+08:00",
-          "tree_id": "029295a197a66e2cbd18ab2c15ce02b5f011e72e",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/b830a768b5b70951476d63306263a2fcaeb99293"
-        },
-        "date": 1796326178557,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 86.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "636216cf59475b737a92dc1489ca91ad6aa83086",
           "message": "Merge pull request #707 from LoveDaisy/goal/refactor-collapsed-rank-1-curves-to-base-space-f\n\nRefactor collapsed rank-1 curves to base-space fiber integration and dominant witness",
           "timestamp": "2026-12-04T16:39:08+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 91.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "62863174619126f0ed213646b3d83af83a3f20f8",
+          "message": "Merge pull request #826 from LoveDaisy/goal/fix-filter-unsaved-prompts-blank-rows-and-solo-p\n\nFix filter unsaved prompts, blank rows and Solo persistence",
+          "timestamp": "2026-12-20T04:42:29+08:00",
+          "tree_id": "22173bb37bc1171f3d44626b2e3da019285d2b7e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/62863174619126f0ed213646b3d83af83a3f20f8"
+        },
+        "date": 1797713118317,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 94.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.2,
             "unit": "%"
           }
         ]
