@@ -760,16 +760,19 @@ void RenderTopBar(float window_width) {
     // Keep both the shorter Colored label and a silent warning inside the same fixed slot.
     ImGui::SameLine(0.0f, 0.0f);
     components::PlaceControlX(channel_start_x + checkbox_width + style.ItemSpacing.x);
-    if (composite_empty) {
+    if (composite_empty || g_state.server_session_is_analysis) {
       {
         const components::ControlColors control_colors{ ImGuiCol_Text, WarningTextColor() };
         ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION);
       }
       if (components::InspectItem().hovered) {
-        SetWrappedTooltip(
-            "No visible color class currently matches any rays -- the composite would be empty.\n"
-            "Either no rays match (they may be blocked by a physical filter), or every matching\n"
-            "class is currently hidden. Open the Colors window to inspect per-class details.");
+        if (g_state.server_session_is_analysis)
+          SetWrappedTooltip("%s", kColorsAfterAnalyze);
+        else
+          SetWrappedTooltip(
+              "No visible color class currently matches any rays -- the composite would be empty.\n"
+              "Either no rays match (they may be blocked by a physical filter), or every matching\n"
+              "class is currently hidden. Open the Colors window to inspect per-class details.");
       }
     } else {
       ImGui::Dummy(ImVec2(pip_width, ImGui::GetFrameHeight()));

@@ -51,9 +51,11 @@ struct RenderSessionPresenter {
   RunIntent run_intent = RunIntent::kNone;
   bool dirty = false;
   uint64_t committed_epoch = 0;
-  // A server may still hold the previous document's result. A baked snapshot is
-  // a Revert baseline, not a live binding. Stop and Revert keep the live epoch.
-  bool HasLiveCommit() const { return committed_epoch != 0; }
+  // The last render's epoch still identifies its picture after Analyze replaces
+  // the consumer. Only the render consumer can recolor or continue it.
+  bool server_session_is_analysis = false;
+  void ObserveConsumer(uint64_t epoch, int session_kind);
+  bool HasLiveCommit() const { return committed_epoch != 0 && !server_session_is_analysis; }
   uint64_t display_epoch_floor = 0;
   unsigned long long last_uploaded_texture_serial = 0;
   bool upload_latched = false;
@@ -145,9 +147,12 @@ struct RenderSessionPresenter {
       state.natural_visible = natural_visible;
     }
   };
-  // Configuration behind the result, including a baked file. Only a successful engine
-  // commit establishes a nonzero committed_epoch and live display bindings.
+  // Revert and exposure interpret the retained picture, including a baked file.
+  // Server operations instead need the current render consumer's configuration.
   std::optional<ConfigSnapshot> last_committed_state;
+  const ConfigSnapshot* LiveCommitConfig() const {
+    return HasLiveCommit() && last_committed_state ? &*last_committed_state : nullptr;
+  }
   struct DisplayStateBaseline {
     std::vector<ColorClassDisplayState> color_display;
     int raypath_color_mode = 0;

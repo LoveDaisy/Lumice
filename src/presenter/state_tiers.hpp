@@ -269,8 +269,7 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     // analysis.started + the lifecycle observation, both written by SyncFromPoller.
     "analysis_result",
     "analysis_run_in_progress",
-    // The server's session kind as the poller last observed it (Continue's gate), written by
-    // SyncFromPoller.
+    // The observed analysis consumer retires Continue and live color pushes until a render commit.
     "server_session_is_analysis",
     // Dirty flag (this is the effect output, not an input to the reconciler)
     "dirty",

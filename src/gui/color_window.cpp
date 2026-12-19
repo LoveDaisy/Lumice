@@ -151,6 +151,8 @@ void PollColorClassSignal(const GuiState& state, LUMICE_Server* server, std::vec
 }
 
 std::vector<int> RefreshColorClassSignals(const GuiState& state, LUMICE_Server* server) {
+  if (state.server_session_is_analysis)
+    return std::vector<int>(state.raypath_color.size(), 1);  // No render lanes to sample.
   auto& local = GetLocalState();
   // Throttle the expensive server query by elapsed time, independently of rendering/frame pacing.
   const float now = std::chrono::duration<float>(std::chrono::steady_clock::now() - local.clock_origin).count();
@@ -353,6 +355,8 @@ void RenderClassEditor(GuiState& state, ColorClassPresenter& presenter, size_t p
 
 void RenderLegacyBody(GuiState& state, LUMICE_Server* server) {
   ImGui::TextDisabled("Legacy colors: multiple matches, no natural layer");
+  if (state.server_session_is_analysis)
+    ImGui::TextUnformatted(kColorsAfterAnalyze);
   ColorClassPresenter presenter(state);
   auto& local = GetLocalState();
   const auto signals = RefreshColorClassSignals(state, server);

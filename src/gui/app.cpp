@@ -2711,9 +2711,9 @@ bool DoRun(bool user_initiated) {
   // what keeps this predicate a superset of the server's decision (see the mismatch check after
   // the commit) without a shadow flag of our own — `g_state.analysis.started` is an intent for
   // the panel, not a copy of the server's judgement, and must not be used for this.
-  bool expect_rebuild = backend_reconstructed || !g_state.HasLiveCommit() || !g_state.last_committed_state ||
-                        !g_state.last_committed_state->renderer_resim.Matches(g_state.renderer) ||
-                        lc0.session_kind == LUMICE_SESSION_ANALYSIS;
+  const auto* live = g_state.LiveCommitConfig();
+  const bool expect_rebuild = backend_reconstructed || !live || !live->renderer_resim.Matches(g_state.renderer) ||
+                              lc0.session_kind == LUMICE_SESSION_ANALYSIS;
 
   // Single handle commit path (327.4 / 399.5): all filter types — including multi-segment
   // raypath / multi-value EE (expanded to N simple + 1 complex) — go through LUMICE_Scene, so
@@ -2903,6 +2903,11 @@ bool DoAnalyze() {
                     static_cast<int>(err), req.roi_mode);
     return false;
   }
+  // Retire display pushes before this frame's tail, without waiting for the
+  // poller to replace the last render observation.
+  LUMICE_SimLifecycleResult consumer{};
+  if (LUMICE_GetSimLifecycle(g_server, &consumer) == LUMICE_OK)
+    g_state.ObserveConsumer(consumer.epoch, consumer.session_kind);
   CaptureAnalysisScene(g_state, req);
   // The poller's snapshot still carries the previous result forward, and with the view just
   // cleared (held generation 0) the next SyncFromPoller would adopt it as new. Drop it there too.
@@ -3236,16 +3241,12 @@ void SyncFromPoller() {
   }
 
   // The analysis run's display state, derived the same way and beside it: intent + observation,
-  // every frame, one writer. A render commit does not bump the lifecycle epoch for an analysis
-  // (server.cpp StartRaypathAnalysis: same scene, same epoch), so nothing above changes while one
-  // runs — the picture is still the render's, and sim_state says so.
+  // every frame, one writer. Analyze has its own server epoch and consumer;
+  // the retained picture and its sim_state still belong to the last render.
   {
     const bool prev_in_progress = g_state.analysis_run_in_progress;
     g_state.analysis_run_in_progress = presenter::AnalysisListInProgress(
         g_state.analysis.started, snap && snap->valid ? std::optional<int>{ snap->lifecycle } : std::nullopt);
-    if (snap && snap->valid) {
-      g_state.server_session_is_analysis = snap->session_kind == LUMICE_SESSION_ANALYSIS;
-    }
     if (prev_in_progress && !g_state.analysis_run_in_progress) {
       GUI_LOG_INFO("[GUI] Raypath analysis finished");
     }

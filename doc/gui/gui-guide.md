@@ -136,6 +136,8 @@ Click **Halo color** next to Weight in either Edit Entry layout. Choose red. You
 
 Select the red population, click **Add rule**, choose yellow for `3-5`, and **Run**. Those paths turn yellow, the remaining rays through this population stay red, and unassigned rays retain their spectrum. Drag the grip to change Painter stacking, not assignment. Click the eye to hide, Alt-click to solo, or turn off **Enable colors** to see Full Spectrum. Hiding never reassigns rays. Deleting a rule or choosing **Natural** to remove a base color requires another run.
 
+**Run Analyze** keeps the last picture but stops live recoloring. You can still switch between its Colored and Full Spectrum views. Click **Run** in the top bar to render with any new colors, visibility or blending settings.
+
 Base colors follow the physical filter in Edit Entry. **Copy filter** makes independent conditions with the same symmetry settings. Legacy multi-match classes keep their original editor and semantics. See the [workspace and shortcuts](colors-interaction.md) for combinations and conflicts.
 
 ## Left Panel — Crystal Parameters

@@ -19,6 +19,7 @@ std::string FormatColorRefLayerLabel(const GuiState& state, const ColorClassRefC
 std::string FormatColorRefCrystalLabel(const GuiState& state, const ColorClassRefConfig& ref);
 const char* CrystalDisplayName(const GuiState& state, int pool_id);
 
+inline constexpr const char* kColorsAfterAnalyze = "Run again to apply colors after Analyze.";
 inline constexpr float kSignalPollIntervalSec = 0.5f;
 // Shared, epoch/server-keyed 500 ms signal cache; unknown new slots default to non-warning.
 std::vector<int> RefreshColorClassSignals(const GuiState& state, LUMICE_Server* server);

@@ -686,6 +686,7 @@ TEST(CompositePreview, TheReconcilerDrivenDisplayPushMatchesADirectPushByteForBy
     s.raypath_color[1].visible = true;
     s.raypath_color[1].z_order = 1;
     s.raypath_color_mode = LUMICE_COLOR_MODE_DOMINANT;
+    s.last_committed_state = gui::GuiState::ConfigSnapshot::From(s);
     return s;
   };
 

@@ -88,9 +88,11 @@ RenderSessionPresenter::DisplayStateBaseline RenderSessionPresenter::SnapshotDis
 namespace {
 // A mode change can bypass serial deduplication, and a latched failure can retain
 // a frame without uploading. Neither path may adopt an unbound or carried old payload.
-bool CurrentLiveFrame(const RenderSessionPresenter& session, const PreviewSnapshot& snapshot) {
-  return session.HasLiveCommit() && snapshot.valid && snapshot.payload &&
-         snapshot.payload->payload_epoch == session.committed_epoch;
+bool CurrentRenderFrame(const RenderSessionPresenter& session, const PreviewSnapshot& snapshot) {
+  // A retained RGB/XYZ pair can still switch views without a render consumer.
+  return session.committed_epoch && snapshot.valid && snapshot.payload &&
+         snapshot.payload->payload_epoch == session.committed_epoch &&
+         (!session.server_session_is_analysis || snapshot.payload == session.retained.accepted);
 }
 
 bool DisplayStateEqualAtCurrentSize(const SceneDocument& state,
@@ -178,9 +180,8 @@ void DiffAgainstCommitBaseline(const SceneDocument& state, const RenderSessionPr
 }
 void DiffAgainstDisplayBaseline(const SceneDocument& state, const RenderSessionPresenter& session,
                                 GuiEffects& effects) {
-  if (!session.HasLiveCommit() || !state.HasComposite() ||
-      (state.exclusive_colors &&
-       (!session.last_committed_state || RaypathColorStructChanged(state, *session.last_committed_state)))) {
+  const auto* live = session.LiveCommitConfig();
+  if (!live || !state.HasComposite() || (state.exclusive_colors && RaypathColorStructChanged(state, *live))) {
     return;  // nothing to push; leave baseline as-is
   }
   if (!session.last_pushed_display_state.has_value()) {
@@ -206,7 +207,7 @@ GuiEffects ReconcileGuiEffects(const SceneDocument& state, const RenderSessionPr
 }
 
 bool MatchesCommitExceptRayBudget(const SceneDocument& state, const RenderSessionPresenter& session) {
-  if (!session.HasLiveCommit() || !session.last_committed_state.has_value()) {
+  if (!session.LiveCommitConfig()) {
     return false;
   }
   GuiEffects effects;
@@ -216,6 +217,7 @@ bool MatchesCommitExceptRayBudget(const SceneDocument& state, const RenderSessio
 
 void RenderSessionPresenter::ResetDisplayGenerationForBackendSwap() {
   committed_epoch = 0;
+  server_session_is_analysis = false;
   display_epoch_floor = 0;
   last_uploaded_texture_serial = 0;
   upload_latched = false;
@@ -266,6 +268,7 @@ EngineCommit RenderSessionPresenter::Run(IEngineSession& engine, const SceneDocu
   dirty = false;  // A user Run also consumes pending edits; do not auto-commit them again.
   InvalidateEffectsBaselines();
   committed_epoch = result.epoch;
+  server_session_is_analysis = false;
   run_intent = RunIntent::kRunning;
   stats_ray_seg_num = 0;
   stats_sim_ray_num = 0;
@@ -324,7 +327,19 @@ bool RenderSessionPresenter::Revert(SceneDocument& document) {
   return true;
 }
 
+void RenderSessionPresenter::ObserveConsumer(uint64_t epoch, int session_kind) {
+  // Analyze replaces the consumer, even after it finishes or is stopped. Only a
+  // successful render commit restores it; a late poll must not undo either edge.
+  if (session_kind == LUMICE_SESSION_ANALYSIS && epoch > committed_epoch && !server_session_is_analysis) {
+    server_session_is_analysis = true;
+    InvalidateEffectsBaselines();
+    last_pushed_composite_ev.reset();
+  }
+}
+
 void RenderSessionPresenter::Observe(const PreviewSnapshot* snapshot, bool stop_inflight) {
+  if (committed_epoch && snapshot && snapshot->valid)
+    ObserveConsumer(snapshot->epoch, snapshot->session_kind);
   // Reconcile before advancing intent: a drained Stop paints its terminal state next frame.
   sim_state = ReconcileSimState(run_intent, committed_epoch, snapshot, dirty);
   if (run_intent == RunIntent::kStopping && !stop_inflight) {
@@ -343,14 +358,14 @@ void RenderSessionPresenter::Observe(const PreviewSnapshot* snapshot, bool stop_
 }
 
 bool RenderSessionPresenter::UploadRequested(const PreviewSnapshot& snapshot, bool show_composite) const {
-  return CurrentLiveFrame(*this, snapshot) &&
+  return CurrentRenderFrame(*this, snapshot) &&
          !ShouldBlockUploadForLatch(upload_latched, upload_latch_epoch, committed_epoch) &&
          ShouldFireCompositeUpload(snapshot, last_uploaded_texture_serial, display_epoch_floor, show_composite,
                                    last_uploaded_as_composite);
 }
 
 void RenderSessionPresenter::RetainPending(const PreviewSnapshot& snapshot) {
-  if (CurrentLiveFrame(*this, snapshot) && snapshot.texture_serial != retained.pending_serial &&
+  if (CurrentRenderFrame(*this, snapshot) && snapshot.texture_serial != retained.pending_serial &&
       snapshot.texture_serial != last_uploaded_texture_serial) {
     retained.pending = snapshot.payload;
     retained.pending_serial = snapshot.texture_serial;

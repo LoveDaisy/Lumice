@@ -107,6 +107,8 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 
 选中红色条目，点 **Add rule**，为 `3-5` 选黄色。点 **Run**：符合条件的光线归黄色，其余通过这个条目的光线归红色，未命中任何规则的光线仍是自然色。拖动把手只调整 Painter 的像素叠放。点眼睛隐藏，Alt 点眼睛单独显示；关闭 **Enable colors** 查看 Full Spectrum。隐藏不会改变归属，删除规则或点 **Natural** 撤销底色后须重新运行。
 
+**Run Analyze** 保留上次渲染的画面，但不再实时改色。仍可切换该画面的 Colored 和 Full Spectrum。改色、显隐或调整混合方式后，点顶栏 **Run** 重新渲染才会显示修改。
+
 整组自动跟随 Edit Entry 的物理 filter。**Copy filter** 创建独立副本，不跟随修改。旧格式已有颜色类的配置继续按多重匹配工作。详见[双栏编辑、组合条件与冲突说明](colors-interaction.md)。
 
 ## Left Panel — Crystal Parameters（左侧面板）

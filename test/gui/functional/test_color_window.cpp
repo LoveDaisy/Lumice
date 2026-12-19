@@ -400,7 +400,7 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       state.raypath_color.front().visible = false;
       IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kFailed);
       IM_CHECK(state.HasUnsavedChanges());
-      IM_CHECK(gui::PeekGuiWarning().find("Colors") == std::string::npos);
+      IM_CHECK(gui::PeekGuiWarning().find("Could not write") != std::string::npos);
     };
   }
   {
@@ -426,6 +426,7 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       state.analysis.list.SetRegion(lumice::presenter::AnalysisRegion::kWholeSky);
       state.analysis.list.SetBudget(0.1f, false);
       IM_CHECK(gui::DoAnalyze());
+      IM_CHECK(state.server_session_is_analysis && !state.HasLiveCommit());
       IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
         return state.server_session_is_analysis && state.analysis.list.Payload() && !state.analysis_run_in_progress;
       }));
@@ -445,6 +446,13 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       IM_CHECK(text.find("Run again to apply") != std::string::npos);
       IM_CHECK(!state.last_pushed_display_state && !gui::ReconcileGuiEffects(state).need_display_push);
       IM_CHECK(state.retained.accepted == picture && !state.dirty);
+      // The two buffers of the retained picture are still displayable without recomposition.
+      ctx->ItemClick("enable/###command");
+      ctx->Yield(3);
+      IM_CHECK(!state.last_uploaded_as_composite && state.retained.accepted == picture);
+      ctx->ItemClick("enable/###command");
+      ctx->Yield(3);
+      IM_CHECK(state.last_uploaded_as_composite && state.retained.accepted == picture);
       IM_CHECK(RunToDone(ctx));
       IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
         return state.retained.accepted && state.retained.accepted->payload_epoch == state.committed_epoch &&

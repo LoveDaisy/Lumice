@@ -208,6 +208,8 @@ void PaintMenu(GuiState& state, EntryId id, std::optional<size_t> index) {
       return;
     }
     ImGui::TextUnformatted("Halo color");
+    if (state.server_session_is_analysis)
+      ImGui::TextDisabled("%s", kColorsAfterAnalyze);
     if (auto chosen = Palette(rgb, id, true)) {
       Paint(state, id, index, *chosen);
     } else if (index && state.raypath_color[*index].IsPopulationBase() && DrawAction("Restore natural color")) {
@@ -375,7 +377,7 @@ Facts ReadFacts(const GuiState& state) {
   Facts facts;
   facts.pending = state.dirty || ReconcileGuiEffects(state, state).need_resim;
   const auto& payload = state.retained.accepted;
-  if (facts.pending || !state.exclusive_colors || !state.last_committed_state || !state.last_uploaded_texture_serial ||
+  if (facts.pending || !state.exclusive_colors || !state.LiveCommitConfig() || !state.last_uploaded_texture_serial ||
       !payload || !payload->frame || payload->payload_epoch != state.committed_epoch)
     return facts;
   // Stop clears the server's has_valid_data, not the assignment on a same-epoch
@@ -684,7 +686,8 @@ void RenderColorsWorkspace(GuiState& state) {
   const bool conflict = facts.ready && std::any_of(std::begin(facts.data.defeated), std::end(facts.data.defeated),
                                                    [](auto mask) { return mask != 0; });
   const bool can_revert = IsModified(state.sim_state) && state.last_committed_state.has_value();
-  ImGui::TextDisabled("%s", facts.pending && can_revert      ? "Changes pending - Run or Revert" :
+  ImGui::TextDisabled("%s", state.server_session_is_analysis && state.HasComposite() ? kColorsAfterAnalyze :
+                            facts.pending && can_revert      ? "Changes pending - Run or Revert" :
                             !facts.ready                     ? "Run to see assignments" :
                             disabled                         ? "Colors unavailable in this display" :
                             AnySolo(state.raypath_color)     ? "Solo - natural layer hidden" :

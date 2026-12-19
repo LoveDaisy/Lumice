@@ -342,6 +342,34 @@ TEST_F(RenderSessionPresenter, DisplayPushRetriesAfterCalibrationOrStopAndSettli
   EXPECT_EQ(engine.pushed_display->color_display.size(), 2u);
 }
 
+TEST_F(RenderSessionPresenter, AnalysisObservationRetiresLegacyDisplayUntilANewerRenderCommit) {
+  document.raypath_color.emplace_back();
+  Run();
+  Finish();
+  engine.Tail(session, document);
+  ASSERT_TRUE(session.last_pushed_display_state);
+  engine.Publish(2).session_kind = LUMICE_SESSION_ANALYSIS;
+  engine.Observe(session);
+  EXPECT_FALSE(session.LiveCommitConfig());
+  EXPECT_FALSE(session.last_pushed_display_state);
+  engine.commands.clear();
+  engine.Publish(1);  // Late render observation cannot resurrect its former consumer.
+  engine.Observe(session);
+  document.raypath_color.front().visible = false;
+  engine.Tail(session, document);
+  EXPECT_FALSE(session.Continue(engine, document));
+  EXPECT_TRUE(engine.commands.empty());
+  EXPECT_TRUE(session.Revert(document));
+  EXPECT_FALSE(session.LiveCommitConfig());
+  engine.commit.epoch = 3;
+  Run(true);
+  engine.Publish(2).session_kind = LUMICE_SESSION_ANALYSIS;
+  engine.Observe(session);
+  EXPECT_TRUE(session.LiveCommitConfig());
+  engine.Tail(session, document);
+  EXPECT_TRUE(session.last_pushed_display_state);
+}
+
 TEST_F(RenderSessionPresenter, DocumentSwitchAndBackendSwapDropOldEpochSpaceAndRearmUpload) {
   Run();
   Upload();
