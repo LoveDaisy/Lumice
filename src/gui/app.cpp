@@ -470,9 +470,6 @@ static void BeginUploadDiagnostics(diagnostics::UploadProvenance provenance, int
                                    bool has_texture_serial, unsigned long long texture_serial,
                                    const TexturePayload* payload, bool has_bundle_epoch,
                                    unsigned long long bundle_epoch);
-// The effective composite preference (defined beside the mode adjudication below); the
-// shared-context rebuild reads it from its earlier definition site.
-static bool EffectiveShowCompositePreview();
 
 // The FILE-side complete-source fact (814 §3.1/§3.3): a document opened from a .lmc carries its
 // full source in the renderer's CPU mirror — the open writes those bytes whether or not the GPU
@@ -776,8 +773,9 @@ static void RebuildPreviewAfterContextOom() {
   switch (src.role) {
     case ResolvedPreviewSource::Role::kAcceptedLive:
     case ResolvedPreviewSource::Role::kPendingUndisplayed:
-      use_composite = src.payload != nullptr &&
-                      ShouldUseCompositeUpload(src.payload->is_composite, EffectiveShowCompositePreview());
+      use_composite =
+          src.payload != nullptr &&
+          ShouldUseCompositeUpload(src.payload->is_composite, g_state.EffectiveShowCompositePreview(g_state.renderer));
       break;
     case ResolvedPreviewSource::Role::kFileMirror:
       use_composite = g_file_source.mode == PreviewRenderer::TextureMode::kSrgbComposited;
@@ -3074,17 +3072,6 @@ static XyzUploadCycle RunXyzUploadCycle(const XyzSourceView& src, unsigned long 
   return out;
 }
 
-// The effective composite preference: the user's toggle MINUS the channel-B-R exclusion — the
-// diagnostic reads B-R off the NORMAL (full-spectrum) picture, so while it is on screen the
-// composite preference is read as off (the toggle itself is untouched and applies again the
-// moment the display mode changes back). ONE adjudication for SyncFromPoller's live upload,
-// Retry's target mode and both success commits: the r5 finding had Retry recompute the
-// preference without the exclusion, so a B-R-mode retry of a failed composite frame uploaded
-// the palette instead of the spectrum and recorded the display mode to match.
-static bool EffectiveShowCompositePreview() {
-  return g_state.show_composite_preview && !IsChannelBrDisplay(g_state.renderer);
-}
-
 // task-348.3 (⑦) — see app.hpp. Pure predicate: no globals, no GL. Kept trivial on purpose
 // so the "only fire on false→true transition" time-guard lives at the call site and is
 // obvious in the diff (RenderTopBar), while this function pins the decision boundary that
@@ -3327,15 +3314,9 @@ void SyncFromPoller() {
   // raypath_color ⇒ is_composite==false ⇒ effective_composite==false ⇒ mode_changed==false ⇒ path
   // is bit-identical to pre-345.4.
   const auto& payload = snap->payload;
-  // The channel-B-R diagnostic reads B - R off the NORMAL picture; a composite's hues are a
-  // per-class palette the user chose, whose B - R would measure the palette, not the light. So while
-  // the diagnostic is on screen the preference is read as "full spectrum" — the preference itself is
-  // untouched and applies again the moment the mode goes back to Normal. Done here, not by the
-  // server, because the GUI never commits display_mode (it is display-time, and the kSimCommit arm
-  // of BuildScene leaves it at normal), so the server keeps producing the composite regardless. The
-  // CLI's twin is DoSnapshot's composite skip. Fed into BOTH predicates below, which is what turns a
-  // mode flip into an immediate re-upload through their mode-change OR-branch.
-  const bool show_composite = EffectiveShowCompositePreview();
+  // Tone and display mode are not committed. Choose between the two buffers of
+  // the same frame here so a display change can re-upload without restarting.
+  const bool show_composite = g_state.EffectiveShowCompositePreview(g_state.renderer);
   const bool effective_composite =
       payload != nullptr && ShouldUseCompositeUpload(payload->is_composite, show_composite);
 
@@ -3557,9 +3538,10 @@ void RetryPreviewUpload() {
   // commit time re-forked the mode under the channel-B-R diagnostic — the retry uploads XYZ
   // while recording the display as composite, and the next sync's mode-change branch then
   // re-uploads the very frame the retry just accepted.
-  const bool use_composite = target_is_file ?
-                                 g_file_source.mode == PreviewRenderer::TextureMode::kSrgbComposited :
-                                 ShouldUseCompositeUpload(target->is_composite, EffectiveShowCompositePreview());
+  const bool use_composite =
+      target_is_file ?
+          g_file_source.mode == PreviewRenderer::TextureMode::kSrgbComposited :
+          ShouldUseCompositeUpload(target->is_composite, g_state.EffectiveShowCompositePreview(g_state.renderer));
   UploadResult upload_result;
   int tier = -1;
   // The retry's frozen context: the XYZ walks bracket each candidate with

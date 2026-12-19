@@ -31,8 +31,8 @@ bool ScreenshotDisplayModeRenderable(const GuiState& state, const ScreenshotFram
   // against the upload it actually made.
   RenderConfig renderer = state.renderer;
   renderer.display_mode = mode;
-  const bool needs_composite = ShouldUseCompositeUpload(facts.payload_is_composite,
-                                                        state.show_composite_preview && !IsChannelBrDisplay(renderer));
+  const bool needs_composite =
+      ShouldUseCompositeUpload(facts.payload_is_composite, state.EffectiveShowCompositePreview(renderer));
   return needs_composite == state.last_uploaded_as_composite;
 }
 

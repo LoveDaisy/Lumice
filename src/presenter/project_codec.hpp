@@ -33,6 +33,8 @@ struct ProjectTextureView {
   XyzTextureMeta meta;
 };
 std::string SerializeGuiStateJson(const SceneDocument& state);
+// Writer projection for unsaved-edit checks, excluding allocator bookkeeping. Empty on failure.
+std::string ProjectBaseline(const SceneDocument& state);
 // Failed syntax or typed-schema reads leave the previous document untouched.
 bool DeserializeGuiStateJson(const std::string& json, SceneDocument& state);
 // Writes v11 for persisted legacy multi-match rules, v10 for filter switches/Solo, v9 for exclusive

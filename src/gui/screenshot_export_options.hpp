@@ -65,11 +65,8 @@ struct ScreenshotFrameFacts {
 // display mode equal to the current one.
 ScreenshotExportSelection MakeScreenshotExportSelectionFromState(const GuiState& state);
 
-// Can the texture now on screen be drawn in `mode`? The texture was uploaded as the composite or
-// as full spectrum according to the CURRENT mode (the channel-B-R diagnostic reads the full
-// spectrum even while the composite preview is selected — SyncFromPoller), so a mode that would
-// need the other upload cannot be exported without changing what the screen shows. False only
-// when a composite payload is being previewed; every other state renders both modes.
+// The requested mode must use the already uploaded texture. Print and Screen B-R
+// both need the full spectrum even when the stored preference is Colored.
 bool ScreenshotDisplayModeRenderable(const GuiState& state, const ScreenshotFrameFacts& facts, int mode);
 
 // Narrow `params` (a copy of the preview's params, as BuildExportParams returns it) to the

@@ -704,13 +704,21 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       normalized.next_entry_id = previous_next;
       IM_CHECK(gui::SerializeGuiStateJson(normalized) == saved);
       IM_CHECK(!state.HasUnsavedChanges());
-      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kSaved);
+      // Exercise the writer without moving the open document's saved baseline.
+      const auto copy = GuiTestTempPath("restored-allocator.lmc");
+      IM_CHECK(gui::SaveLmcFile(copy, state, gui::g_preview, false));
       gui::GuiState readback;
       gui::LmcTexture texture;
-      IM_CHECK(gui::LoadLmcFile(state.current_file_path, readback, texture));
+      IM_CHECK(gui::LoadLmcFile(copy, readback, texture));
       IM_CHECK_EQ(readback.next_entry_id, state.next_entry_id);
-      state.raypath_color.front().visible = !state.raypath_color.front().visible;
+      auto& visible = state.raypath_color.front().visible;
+      visible = !visible;
       IM_CHECK(state.HasUnsavedChanges());
+      visible = !visible;
+      ctx->ItemClick("##TopBar/###toolbar_new");
+      ctx->Yield(3);
+      IM_CHECK(!ImGui::IsPopupOpen("Unsaved Changes"));
+      IM_CHECK(state.current_file_path.empty() && state.raypath_color.empty());
     };
   }
   {

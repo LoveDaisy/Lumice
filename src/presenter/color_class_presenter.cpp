@@ -179,7 +179,8 @@ std::optional<size_t> PopulationPaint(const SceneDocument& document, EntryId id)
   if (id.value && document.exclusive_colors) {
     for (size_t i = 0; i < document.raypath_color.size(); ++i) {
       const auto& cls = document.raypath_color[i];
-      if (cls.population == id.value && (!result || cls.created > document.raypath_color[*result].created))
+      if (cls.IsPopulationBase() && cls.population == id.value &&
+          (!result || cls.created > document.raypath_color[*result].created))
         result = i;
     }
   }
@@ -285,16 +286,16 @@ void ColorClassPresenter::RestoreNatural(EntryId id) {
   // Imported projects can have multiple bases for one population. Removing only
   // the current winner would reveal an older base instead of natural light.
   auto& classes = document_.raypath_color;
-  classes.erase(
-      std::remove_if(classes.begin(), classes.end(), [&](const auto& cls) { return cls.population == id.value; }),
-      classes.end());
+  classes.erase(std::remove_if(classes.begin(), classes.end(),
+                               [&](const auto& cls) { return cls.IsPopulationBase() && cls.population == id.value; }),
+                classes.end());
   CompactZOrder(document_);
 }
 
 void ColorClassPresenter::RemoveMissingBases() {
   auto& classes = document_.raypath_color;
   for (size_t i = classes.size(); i-- > 0;) {
-    if (classes[i].population && !document_.Find(EntryId{ classes[i].population }))
+    if (classes[i].IsPopulationBase() && !document_.Find(EntryId{ classes[i].population }))
       DeleteClass(i);
   }
   // A custom condition is never dropped: that could silently broaden an AND.

@@ -34,7 +34,7 @@ const char* ColorsDisabledReason(const GuiState& state, bool no_visible_match) {
   if (!frame || !frame->is_composite || frame->payload_epoch != state.committed_epoch ||
       frame->payload_epoch <= state.display_epoch_floor)
     return "Run to generate a colored preview before switching views.";
-  if (state.last_uploaded_as_composite != state.show_composite_preview)
+  if (state.last_uploaded_as_composite != state.EffectiveShowCompositePreview(state.renderer))
     return "Waiting for the selected preview.";
   return nullptr;
 }

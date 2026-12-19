@@ -130,7 +130,7 @@ bool ReadExclusiveColors(SceneDocument& state, const json& colors) {
     cls.solo = item.value("solo", false);
     for (int i = 0; i < 3; ++i)
       cls.color[i] = item.at("color").at(i).get<float>();
-    if (!cls.population) {
+    if (!cls.IsPopulationBase()) {
       const auto combine = item.value("combine", std::string("any"));
       if (combine != "dnf" && combine != "all" && combine != "any")
         return false;

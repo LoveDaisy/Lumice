@@ -69,6 +69,11 @@ struct RenderSessionPresenter {
   float target_white = 135;
   bool show_composite_preview = true;
   bool last_uploaded_as_composite = false;
+  // Print needs linear Y and B-R measures the spectrum, not a chosen palette. Both
+  // temporarily override the toggle, including for a proposed screenshot mode.
+  bool EffectiveShowCompositePreview(const RenderConfig& target) const {
+    return show_composite_preview && !IsPrintTone(target) && !IsChannelBrDisplay(target);
+  }
   struct RetainedFrames {
     std::shared_ptr<const TexturePayload> accepted;
     std::shared_ptr<const TexturePayload> pending;

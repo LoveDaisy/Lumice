@@ -759,7 +759,7 @@ json ExclusiveColorsJson(const SceneDocument& state, bool display_order) {
                   { "color", { cls.color[0], cls.color[1], cls.color[2] } },
                   { "visible", cls.visible },
                   { "solo", cls.solo } };
-    if (cls.population) {
+    if (cls.IsPopulationBase()) {
       rule["population"] = cls.population;
     } else {
       rule["combine"] = cls.IsDnf() ? "dnf" : cls.combine == kDocumentCombineAll ? "all" : "any";

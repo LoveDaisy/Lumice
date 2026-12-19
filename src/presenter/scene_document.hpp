@@ -796,8 +796,7 @@ inline bool IsPrintTone(const RenderConfig& renderer) {
 
 // Is the channel-B-R diagnostic on SCREEN? The one place the GUI spells this, for IsPrintTone's
 // reason. "On screen", not merely "selected": under print the field is kept but inert (print never
-// computes R and B separately), so every exclusion this mode imposes — the background photo, the
-// raypath-colour composite — is lifted again while print is on, exactly as the picture says.
+// computes R and B separately). Print independently excludes the photo and composite.
 inline bool IsChannelBrDisplay(const RenderConfig& renderer) {
   return renderer.display_mode == kDocumentChannelBr && !IsPrintTone(renderer);
 }
@@ -1168,10 +1167,12 @@ struct ColorClassRefConfig {
 struct ColorClassStructState {
   // Any (0), All (1), or DNF (2): AND within each nonzero term, OR across terms.
   int combine = kDocumentCombineAny;
-  bool IsDnf() const { return combine == kDocumentCombineDnf; }
   std::vector<ColorClassRefConfig> match;
   uint32_t created = 0;
   uint32_t population = 0;  // Nonzero for whole-population paint, never a custom condition.
+
+  bool IsDnf() const { return combine == kDocumentCombineDnf; }
+  bool IsPopulationBase() const { return population != 0; }
 
   friend bool operator==(const ColorClassStructState& a, const ColorClassStructState& b) {
     return a.created == b.created && a.population == b.population && a.combine == b.combine && a.match == b.match;

@@ -68,13 +68,14 @@ std::string PopulationName(const GuiState& state, EntryId id) {
   const auto pos = state.Locate(id);
   if (pos.layer_idx < 0)
     return "Deleted population " + std::to_string(id.value);
-  return "L" + std::to_string(DisplayLayerNumber(pos.layer_idx)) + " / " + std::to_string(pos.entry_idx + 1) + "  " +
+  return "L" + std::to_string(DisplayLayerNumber(pos.layer_idx)) + " / " +
+         std::to_string(DisplayEntryNumber(pos.entry_idx)) + "  " +
          FormatCrystalIdentity(state, state.Find(id)->crystal_id);
 }
 
 std::string RuleName(const GuiState& state, const ColorClassConfig& cls) {
-  return cls.population ? PopulationName(state, EntryId{ cls.population }) :
-                          "Custom rule " + std::to_string(cls.created);
+  return cls.IsPopulationBase() ? PopulationName(state, EntryId{ cls.population }) :
+                                  "Custom rule " + std::to_string(cls.created);
 }
 
 const FilterConfig* FilterFor(const GuiState& state, const EntryCard& entry) {
@@ -86,7 +87,7 @@ std::string FilterDescription(const GuiState& state, const EntryCard& entry) {
 }
 
 std::string Summary(const GuiState& state, const ColorClassConfig& cls) {
-  if (cls.population) {
+  if (cls.IsPopulationBase()) {
     const auto* entry = state.Find(EntryId{ cls.population });
     return entry ? FilterDescription(state, *entry) : "Deleted population";
   }
@@ -186,7 +187,7 @@ void Paint(GuiState& state, EntryId id, std::optional<size_t> index, HaloColor r
 void Remove(GuiState& state, size_t index) {
   const EntryId id{ state.raypath_color[index].population };
   ColorClassPresenter presenter(state);
-  if (id.value)
+  if (state.raypath_color[index].IsPopulationBase())
     presenter.RestoreNatural(id);
   else
     presenter.DeleteClass(index);
@@ -209,7 +210,7 @@ void PaintMenu(GuiState& state, EntryId id, std::optional<size_t> index) {
     ImGui::TextUnformatted("Halo color");
     if (auto chosen = Palette(rgb, id, true)) {
       Paint(state, id, index, *chosen);
-    } else if (index && state.raypath_color[*index].population && DrawAction("Restore natural color")) {
+    } else if (index && state.raypath_color[*index].IsPopulationBase() && DrawAction("Restore natural color")) {
       Remove(state, *index);
       components::DismissMenu();
     }
@@ -434,7 +435,7 @@ void Details(GuiState& state, const std::vector<EntryId>& entries, const Facts& 
   if (!index && !entry)
     return;
   auto* cls = index ? &state.raypath_color[*index] : nullptr;
-  ImGui::TextUnformatted(cls && !cls->population ? RuleName(state, *cls).c_str() : "Population color");
+  ImGui::TextUnformatted(cls && !cls->IsPopulationBase() ? RuleName(state, *cls).c_str() : "Population color");
   if (view.reset_detail) {
     components::RevealFormSection();
     view.reset_detail = false;
@@ -451,11 +452,12 @@ void Details(GuiState& state, const std::vector<EntryId>& entries, const Facts& 
       }
     }
     ImGui::SameLine();
-    if (DrawAction(cls->population ? "Natural" : "Delete")) {
+    if (DrawAction(cls->IsPopulationBase() ? "Natural" : "Delete")) {
       Remove(state, *index);
       return;
     }
-    components::ItemTooltip(cls->population ? "Restore natural color. Keep custom rules." : "Delete this custom rule.");
+    components::ItemTooltip(cls->IsPopulationBase() ? "Restore natural color. Keep custom rules." :
+                                                      "Delete this custom rule.");
   }
   const auto limit = cls ? std::string{} : PaintLimit(state, view.entry);
   std::optional<HaloColor> color;
@@ -470,7 +472,7 @@ void Details(GuiState& state, const std::vector<EntryId>& entries, const Facts& 
   else if (!color)
     ImGui::TextDisabled("No base color");
   ImGui::Separator();
-  if (cls && !cls->population)
+  if (cls && !cls->IsPopulationBase())
     RuleDetail(state, *cls, entries);
   else if (entry)
     PopulationDetail(state, *entry);

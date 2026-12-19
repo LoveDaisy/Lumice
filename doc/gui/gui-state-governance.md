@@ -571,9 +571,10 @@ Lamp 下 Render 强制为当前工作区，Analyze 与 Inspector 不可用，切
 **Colors 面板**（`ColorClassConfig` = `ColorClassStructState` + `ColorClassDisplayState`）：
 
 `dirty` 是模拟状态，不是保存凭据。启动、新建、成功打开 `.lmc` 与成功保存记录项目写入器的配置投影
-`saved_project`，不含纹理；JSON 导入没有保存基线。New / Open / Quit 通过 `HasUnsavedChanges()` 同步比较投影，其中包括绑定条目通过 `FilterForProject` 保存的候选行、停用、Solo 和恢复选择；不能编码也视作未保存。
+`saved_project`，不含纹理和只供分配新 ID 的 `next_population`；JSON 导入没有保存基线。New / Open / Quit 通过 `HasUnsavedChanges()` 同步比较投影，其中包括绑定条目通过 `FilterForProject` 保存的候选行、停用、Solo 和恢复选择；不能编码也视作未保存。
 文件名星号只采样该比较结果，不参与丢弃裁决。Run / Revert 不重写文件基线，Save 不清模拟改动。
 例如收起右栏、平移背景图或调整 overlay 会改变工程文件，但不会要求重跑。
+复制条目再 Revert 不回收已分配的 ID。仅分配游标前移不构成未保存编辑，实际保存仍写入它；条目 ID 和配色绑定始终参与比较。
 带预览打开时，另用打开时的 `ConfigSnapshot` 比较物理编辑并支持 Revert；即使随后选择 Save anyway，这份基线也不随文件基线前移。
 `kLoaded` 没有已提交的引擎世代，不可 Continue、推送显示或读取分组；首次 Run 成功后才切换到实时结果。
 选择保存后，只有写入并关闭文件成功才继续排队的动作，取消或失败均丢弃队列动作。

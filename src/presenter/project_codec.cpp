@@ -1324,6 +1324,18 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
   return ProjectJson(state).dump(2);
 }
 
+std::string ProjectBaseline(const SceneDocument& state) {
+  try {
+    auto root = ProjectJson(state);
+    // Revert intentionally retires allocated IDs. Keep all actual IDs and bindings
+    // in the comparison, and still write the high-water mark on every real save.
+    root.erase("next_population");
+    return root.dump();
+  } catch (const json::exception&) {
+    return {};  // Never authorize discarding an unencodable edit.
+  }
+}
+
 
 // ========== Full SceneDocument JSON Deserialization ==========
 
