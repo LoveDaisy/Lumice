@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797689112123,
+  "lastUpdate": 1797689117575,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "391efd0ef052efe39fe5afe7b514131aea69d726",
-          "message": "Merge pull request #701 from LoveDaisy/goal/polish-path-inspector-views-vertical-rho-legend\n\nPolish Path Inspector views: vertical rho legend, X-Ray crystal, u-Sphere overlays",
-          "timestamp": "2026-12-03T15:28:29+08:00",
-          "tree_id": "81dd2099880bf916f4431b5e57193e3221e0abd9",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/391efd0ef052efe39fe5afe7b514131aea69d726"
-        },
-        "date": 1796283873684,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 814116.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1015387.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1041892.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 581592.6,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "85180b682413229b5c8cfbc3c133573f0f948427",
           "message": "Merge pull request #702 from LoveDaisy/goal/upgrade-bandsum-to-dual-fisheye-grid-smooth-deco\n\nUpgrade BandSum to dual-fisheye grid, smooth decoupled bandwidth, and CPU multithreading",
           "timestamp": "2026-12-03T22:34:54+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 575466.6,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d3100c182c711b94a59e623db9611ac5219ab854",
+          "message": "Merge pull request #822 from LoveDaisy/goal/restore-windows-cpu-startup-without-dynamic-cuda\n\nRestore Windows CPU startup without dynamic CUDA runtime",
+          "timestamp": "2026-12-19T22:02:15+08:00",
+          "tree_id": "7e970191c8aff60070479f3bc052a663f4dae9fc",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d3100c182c711b94a59e623db9611ac5219ab854"
+        },
+        "date": 1797689117002,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 966334.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1001428.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 837674.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 614430.2,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
