@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797698122796,
+  "lastUpdate": 1797698129106,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "85180b682413229b5c8cfbc3c133573f0f948427",
-          "message": "Merge pull request #702 from LoveDaisy/goal/upgrade-bandsum-to-dual-fisheye-grid-smooth-deco\n\nUpgrade BandSum to dual-fisheye grid, smooth decoupled bandwidth, and CPU multithreading",
-          "timestamp": "2026-12-03T22:34:54+08:00",
-          "tree_id": "db0597bc08cae43761940fa7290e4bff7ca976f0",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/85180b682413229b5c8cfbc3c133573f0f948427"
-        },
-        "date": 1796309383797,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1094430.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1016133.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1074987.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 538519.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4042a92e03f0ebc831654d2a1f6b3ad00295c614",
           "message": "Merge pull request #703 from LoveDaisy/goal/redesign-analyze-main-workspace-flow-unified-can\n\nRedesign Analyze main workspace flow, unified canvas layers, and visualization palette",
           "timestamp": "2026-12-03T23:57:24+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 614430.2,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ba415862133e7c1bba211d52a98b8b5ee7c0e291",
+          "message": "Merge pull request #824 from LoveDaisy/goal/fix-zenith-lut-tail-stripes-and-polar-sampling-h\n\nFix zenith LUT tail stripes and polar sampling holes",
+          "timestamp": "2026-12-20T00:25:19+08:00",
+          "tree_id": "71824c2e4d1cd62e793f085bdeb2004925f39310",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/ba415862133e7c1bba211d52a98b8b5ee7c0e291"
+        },
+        "date": 1797698128427,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1093448.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 990165.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 833527.7,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 691536.9,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
         ]
       }
