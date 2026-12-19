@@ -167,6 +167,8 @@ marker/pick/direct-point 占用），地图区写入并读取清除，帧瞬态�
 ### 文档重置 owner（as-built）
 `ResetFrontendState(reason)` 已是 New / Open(.lmc±baked) / Open(.json) / Revert 的单一前端重置 owner。它按 reason 重置预览纹理、poller staged、epoch/display 基线、trackball、分析/编辑器会话态等；Revert 只执行其有意的保留子集并通过 `InvalidateEffectsBaselines` 重推显示态。新增文档切换路径必须进入这个 owner，不能重新手写一份重置字段集。
 
+**服务器存在不代表当前文档已运行。** New / 成功 Open 先同步暂停旧 poller，再丢弃已发布的纹理。`committed_epoch != 0` 才表示当前文档在当前服务器上成功提交过渲染；文件自带的配置快照只提供 Revert 基线。首次成功提交前，旧版和互斥 Colors 都不向服务器推送显示设置、不读旧命中信号；提交失败也不恢复旧轮询。迟到的实时帧既不能上传，也不能作为 Retry / Save 的候选。当前工程的 Stop、Revert 保留原有实时绑定，仍能刷新显示。
+
 **工作区模式是独立的会话意图**：New 与成功 Open（JSON、blank/baked LMC）在 `app.cpp::ReplaceDocumentState` 这一命令接受边界只将原 `workspace.mode` 带入新状态，然后照常执行上述 reset；不是保留整份 `workspace` 或 `analysis`。旧分析列表、选择、天空点、查询意图和执行器绑定仍随文档清理；分隔比例与分析窗口开合仍按原整体替换规则重置。Revert 不捕获/恢复 mode，保留已采纳分析状态和绑定，只撤回各面 outstanding 查询；没有快照时不执行恢复。未保存提示 Cancel、空路径和加载失败不接受新文档，因此不改模式或旧文档身份。解析器仍从工厂状态解码，不负责会话迁移；mode 不进文档、导出、用户默认值或 `ConfigSnapshot`，冷启动仍为 Render。
 
 ### 与既有蓝图自洽

@@ -86,6 +86,13 @@ RenderSessionPresenter::DisplayStateBaseline RenderSessionPresenter::SnapshotDis
 
 
 namespace {
+// A mode change can bypass serial deduplication, and a latched failure can retain
+// a frame without uploading. Neither path may adopt an unbound or carried old payload.
+bool CurrentLiveFrame(const RenderSessionPresenter& session, const PreviewSnapshot& snapshot) {
+  return session.HasLiveCommit() && snapshot.valid && snapshot.payload &&
+         snapshot.payload->payload_epoch == session.committed_epoch;
+}
+
 bool DisplayStateEqualAtCurrentSize(const SceneDocument& state,
                                     const RenderSessionPresenter::DisplayStateBaseline& baseline) {
   if (state.natural_visible != baseline.natural_visible || state.raypath_color_mode != baseline.raypath_color_mode) {
@@ -171,7 +178,7 @@ void DiffAgainstCommitBaseline(const SceneDocument& state, const RenderSessionPr
 }
 void DiffAgainstDisplayBaseline(const SceneDocument& state, const RenderSessionPresenter& session,
                                 GuiEffects& effects) {
-  if (session.run_intent == RunIntent::kLoaded || !state.HasComposite() ||
+  if (!session.HasLiveCommit() || !state.HasComposite() ||
       (state.exclusive_colors &&
        (!session.last_committed_state || RaypathColorStructChanged(state, *session.last_committed_state)))) {
     return;  // nothing to push; leave baseline as-is
@@ -199,7 +206,7 @@ GuiEffects ReconcileGuiEffects(const SceneDocument& state, const RenderSessionPr
 }
 
 bool MatchesCommitExceptRayBudget(const SceneDocument& state, const RenderSessionPresenter& session) {
-  if (session.run_intent == RunIntent::kLoaded || !session.last_committed_state.has_value()) {
+  if (!session.HasLiveCommit() || !session.last_committed_state.has_value()) {
     return false;
   }
   GuiEffects effects;
@@ -248,7 +255,7 @@ EngineCommit RenderSessionPresenter::Run(IEngineSession& engine, const SceneDocu
   }
   const auto result = engine.Commit();
   if (result.error != LUMICE_OK) {
-    if (expect_rebuild) {
+    if (expect_rebuild && HasLiveCommit()) {
       engine.WakeForRestart();
     }
     return result;
@@ -277,6 +284,8 @@ EngineCommit RenderSessionPresenter::Run(IEngineSession& engine, const SceneDocu
 }
 
 bool RenderSessionPresenter::Continue(IEngineSession& engine, const SceneDocument& document) {
+  if (!HasLiveCommit())
+    return false;
   const auto result = engine.Continue(document.sim.infinite, document.sim.infinite ? 0 : SimRayCount(document.sim));
   if (result.error != LUMICE_OK) {
     return false;
@@ -308,7 +317,7 @@ bool RenderSessionPresenter::Revert(SceneDocument& document) {
   last_committed_state->ApplyTo(document);
   // Revert restores the submitted lane bindings in both color formats. Accept
   // refreshes for that generation again, without admitting any older frame.
-  if (document.HasComposite() && committed_epoch)
+  if (document.HasComposite() && HasLiveCommit())
     display_epoch_floor = committed_epoch - 1;
   InvalidateEffectsBaselines();
   dirty = false;
@@ -334,13 +343,14 @@ void RenderSessionPresenter::Observe(const PreviewSnapshot* snapshot, bool stop_
 }
 
 bool RenderSessionPresenter::UploadRequested(const PreviewSnapshot& snapshot, bool show_composite) const {
-  return snapshot.valid && !ShouldBlockUploadForLatch(upload_latched, upload_latch_epoch, committed_epoch) &&
+  return CurrentLiveFrame(*this, snapshot) &&
+         !ShouldBlockUploadForLatch(upload_latched, upload_latch_epoch, committed_epoch) &&
          ShouldFireCompositeUpload(snapshot, last_uploaded_texture_serial, display_epoch_floor, show_composite,
                                    last_uploaded_as_composite);
 }
 
 void RenderSessionPresenter::RetainPending(const PreviewSnapshot& snapshot) {
-  if (snapshot.payload && snapshot.texture_serial != retained.pending_serial &&
+  if (CurrentLiveFrame(*this, snapshot) && snapshot.texture_serial != retained.pending_serial &&
       snapshot.texture_serial != last_uploaded_texture_serial) {
     retained.pending = snapshot.payload;
     retained.pending_serial = snapshot.texture_serial;
@@ -393,7 +403,7 @@ void RenderSessionPresenter::ApplyEffects(const SceneDocument& document, IEngine
   } else if (effects.need_resim) {
     MarkDirty();
   }
-  if (effects.need_display_push) {
+  if (effects.need_display_push && HasLiveCommit()) {
     assert(engine);
     if (engine->PushDisplay(document)) {
       last_pushed_display_state = SnapshotDisplayState(document);

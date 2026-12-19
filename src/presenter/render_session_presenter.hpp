@@ -51,6 +51,9 @@ struct RenderSessionPresenter {
   RunIntent run_intent = RunIntent::kNone;
   bool dirty = false;
   uint64_t committed_epoch = 0;
+  // A server may still hold the previous document's result. A baked snapshot is
+  // a Revert baseline, not a live binding. Stop and Revert keep the live epoch.
+  bool HasLiveCommit() const { return committed_epoch != 0; }
   uint64_t display_epoch_floor = 0;
   unsigned long long last_uploaded_texture_serial = 0;
   bool upload_latched = false;

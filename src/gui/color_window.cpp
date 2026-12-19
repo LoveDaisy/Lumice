@@ -140,7 +140,7 @@ std::string FormatColorRefCrystalLabel(const GuiState& state, const ColorClassRe
 void PollColorClassSignal(const GuiState& state, LUMICE_Server* server, std::vector<int>& out_flags) {
   const size_t n = state.raypath_color.size();
   out_flags.resize(n, 1);
-  if (server == nullptr || n == 0) {
+  if (!state.HasLiveCommit() || server == nullptr || n == 0) {
     return;
   }
   std::vector<int> tmp(n, 0);

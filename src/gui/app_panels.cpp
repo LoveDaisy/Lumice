@@ -2415,7 +2415,7 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
 
   // A file preview has no live lanes. Never wake a previous document's server for it.
   // The sky is added by the shader, not baked into the composite a second time.
-  if (state.committed_epoch && PushCompositeExposure(state, g_server))
+  if (state.HasLiveCommit() && PushCompositeExposure(state, g_server))
     g_server_poller.WakeForRefresh(g_server);
   pp.exposure.intensity_scale = mono_ev.intensity_scale;
   // Overlap parameters for dual fisheye texture sampling.

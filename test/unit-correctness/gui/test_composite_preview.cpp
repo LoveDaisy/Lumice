@@ -675,8 +675,9 @@ TEST(CompositePreview, TheReconcilerDrivenDisplayPushMatchesADirectPushByteForBy
   // A GuiState mirror of the committed scene's display defaults. PushDisplayState reads only
   // {color, visible, solo, z_order, raypath_color_mode} — match/combine are structural-tier and not
   // on this channel — so the structural fields need not be JSON-perfect here.
-  auto MakeBaseline = [] {
+  auto MakeBaseline = [epoch = CaptureCompletedRun(srv).epoch] {
     gui::GuiState s;
+    s.committed_epoch = epoch;
     s.raypath_color.resize(2);
     s.raypath_color[0].color[0] = 1.0f;  // red, match-all
     s.raypath_color[0].visible = true;

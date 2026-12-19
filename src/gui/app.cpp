@@ -1775,8 +1775,12 @@ void LoadBackgroundWithDegrade(GuiState& state) {
 static void ResetPreviewBindings(bool keep_frame) {
   // Even Revert can restore different lanes under the same server and epoch.
   ResetColorClassSignalCache();
-  if (!keep_frame)
+  if (!keep_frame) {
+    // Quiesce even a completed run's heartbeat before dropping its publication.
+    // Invalidation alone cannot fence a tick still materializing the old scene.
+    g_server_poller.Stop();
     g_server_poller.InvalidateStagedTexture();
+  }
 }
 
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
@@ -2697,7 +2701,7 @@ bool DoRun(bool user_initiated) {
   // what keeps this predicate a superset of the server's decision (see the mismatch check after
   // the commit) without a shadow flag of our own — `g_state.analysis.started` is an intent for
   // the panel, not a copy of the server's judgement, and must not be used for this.
-  bool expect_rebuild = backend_reconstructed || !g_state.committed_epoch || !g_state.last_committed_state ||
+  bool expect_rebuild = backend_reconstructed || !g_state.HasLiveCommit() || !g_state.last_committed_state ||
                         !g_state.last_committed_state->renderer_resim.Matches(g_state.renderer) ||
                         lc0.session_kind == LUMICE_SESSION_ANALYSIS;
 
@@ -3254,7 +3258,7 @@ void SyncFromPoller() {
   // CPU backend has no such caps and always reports zeros, so this never fires on
   // CPU. Runs before the snapshot-validity early-return below because the tally
   // comes from the C API, not the poller snapshot.
-  {
+  if (g_state.HasLiveCommit()) {
     LUMICE_ColorOverflowInfo co{};
     if (LUMICE_GetColorOverflowInfo(g_server, &co) == LUMICE_OK &&
         (co.symmetry_group_overflow_count > 0 || co.or_summand_overflow_count > 0 ||
@@ -3307,12 +3311,8 @@ void SyncFromPoller() {
     return;  // No observation yet (or a valid=false restart reset). State already reconciled.
   }
 
-  // Upload XYZ float texture (GL call — must be on main thread). Gate is the pure
-  // ShouldFireCompositeUpload predicate (epoch-keyed serial dedup OR mode-change OR-branch — see
-  // app.hpp comment). Single source of truth shared with the regression test so the exact production
-  // fire-decision is pinned headlessly. AC4 zero-regression is preserved by boolean algebra: no
-  // raypath_color ⇒ is_composite==false ⇒ effective_composite==false ⇒ mode_changed==false ⇒ path
-  // is bit-identical to pre-345.4.
+  // Upload on the GL thread. The session verifies payload ownership before
+  // accepting either a new serial or a mode change, including on the Retry path.
   const auto& payload = snap->payload;
   // Tone and display mode are not committed. Choose between the two buffers of
   // the same frame here so a display change can re-upload without restarting.

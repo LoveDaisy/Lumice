@@ -168,6 +168,12 @@ TEST_F(RenderSessionPresenter, HardEditFencesLateFramesWithoutBlankingAndSoftEdi
   engine.commit.epoch = 2;
   Run();
   EXPECT_FALSE(session.UploadRequested(*engine.snapshot, false));
+  // The bundle can already name the new Run while it still carries old pixels.
+  engine.Publish(2);
+  engine.Texture(1, 3)->is_composite = true;
+  EXPECT_FALSE(session.UploadRequested(*engine.snapshot, true));
+  session.RetainPending(*engine.snapshot);
+  EXPECT_FALSE(session.retained.pending);
   engine.Texture(2, 3, 0);  // all rays filtered: the accepted terminal frame really is black
   EXPECT_TRUE(session.UploadRequested(*engine.snapshot, false));
   session.CompleteUpload(*engine.snapshot, false, true);
@@ -353,6 +359,7 @@ TEST_F(RenderSessionPresenter, DocumentSwitchAndBackendSwapDropOldEpochSpaceAndR
   EXPECT_EQ(session.run_intent, Intent::kLoaded);
   EXPECT_TRUE(session.last_committed_state);
   EXPECT_FALSE(gui::MatchesCommitExceptRayBudget(document, session));
+  EXPECT_FALSE(session.Continue(engine, document));
   EXPECT_FALSE(session.retained.accepted);
   session.ResetDocument(nullptr, false);
   engine.Observe(session);

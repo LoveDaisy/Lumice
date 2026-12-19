@@ -70,6 +70,7 @@ GuiState MakeBaselineState() {
   s.filters.push_back(Rule());
   s.layers.emplace_back();
   s.raypath_color.emplace_back();
+  s.committed_epoch = 1;
   s.last_committed_state = GuiState::ConfigSnapshot::From(s);
   GuiState::DisplayStateBaseline display;
   for (const auto& cls : s.raypath_color) {
