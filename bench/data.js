@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797717263493,
+  "lastUpdate": 1797717265504,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "636216cf59475b737a92dc1489ca91ad6aa83086",
-          "message": "Merge pull request #707 from LoveDaisy/goal/refactor-collapsed-rank-1-curves-to-base-space-f\n\nRefactor collapsed rank-1 curves to base-space fiber integration and dominant witness",
-          "timestamp": "2026-12-04T16:39:08+08:00",
-          "tree_id": "0ac7e142ce9965008ab90b91283b61d66783efa4",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/636216cf59475b737a92dc1489ca91ad6aa83086"
-        },
-        "date": 1796374038184,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 93.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "d537802d0114bcfca15f113ac16090b069c55e40",
           "message": "Merge pull request #706 from LoveDaisy/goal/fix-inspector-fiber-focus-handoff-profile-labels\n\nFix Inspector Fiber focus handoff, profile labels, and direct sky-point states",
           "timestamp": "2026-12-04T16:54:48+08:00",
@@ -13998,6 +13954,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Ubuntu x86_64",
             "value": 97.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eba04e4a65555cf7f2834eca5ff364772d8a41e5",
+          "message": "Merge pull request #827 from LoveDaisy/goal/preserve-pending-filter-restoration-across-analy\n\nPreserve pending filter restoration across Analyze Exclude",
+          "timestamp": "2026-12-20T05:52:05+08:00",
+          "tree_id": "faf5fac618300cf501f4ddb8185f89256372c32e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/eba04e4a65555cf7f2834eca5ff364772d8a41e5"
+        },
+        "date": 1797717265072,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 93.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.2,
             "unit": "%"
           },
           {
