@@ -266,13 +266,20 @@ struct ScopedStagedDocument {
     if (server == nullptr || !RunToIdleWithData(server, kColoredConfig)) {
       return;
     }
+    // The fixture commits through the C API instead of DoRun. Bind the GUI to
+    // that successful commit independently of what the poller publishes.
+    LUMICE_SimLifecycleResult live{};
+    if (LUMICE_GetSimLifecycle(server, &live) != LUMICE_OK || !live.epoch)
+      return;
+    gui::g_state.committed_epoch = live.epoch;
     // The global poller, not a local one: production SyncFromPoller reads only from g_server_poller,
     // so a composite has to be published there for the main thread to pick it up and upload it.
     gui::g_server_poller.ResetGenerationForTest();
     gui::g_server_poller.PollOnceForTest(server);
     YieldUntilTrue(ctx, kSettleYieldLimit, [] { return gui::g_preview.HasTexture(); });
     const auto snap = gui::g_server_poller.LoadSnapshot();
-    staged = gui::g_preview.HasTexture() && snap != nullptr && snap->payload != nullptr;
+    staged = gui::g_preview.HasTexture() && snap && snap->payload && gui::g_state.retained.accepted == snap->payload &&
+             gui::g_state.last_uploaded_texture_serial == snap->texture_serial;
   }
 
   ~ScopedStagedDocument() {
