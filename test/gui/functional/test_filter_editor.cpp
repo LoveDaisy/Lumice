@@ -2,10 +2,13 @@
 // Invalid drafts live in the document without executable factors; blank rows are editor affordances,
 // not match-all clauses. Grammar and reconstruction arithmetic have headless unit/chain owners.
 
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "IconsFontAwesome6.h"
+#include "gui/analyze_workspace.hpp"
 #include "gui/app.hpp"
 #include "gui/edit_modal_rules.hpp"  // kMaxSummandRows — the cap the add-row button enforces
 #include "gui/edit_modals.hpp"       // IsCurrentModalDApplicable
@@ -243,6 +246,8 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       gui::g_state.modal_layout_compact = true;
       ctx->Yield(2);
       SeedRows({ "3-5", "1-2", "entry:2" });
+      auto& state = gui::g_state;
+      state.filters[*state.layers[0].entries[0].filter_id].action = 1;
       OpenFilterModal(ctx);
       ctx->ItemClick("**/##row_enabled_1");
       SoloRow(ctx, "**/##row_enabled_2");
@@ -260,11 +265,53 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(RowTexts().size(), 2u);
       IM_CHECK(gui::CompiledFilter(*CommittedFilter()).param.empty());
       IM_CHECK(CaptureFilter(ctx, "omitted_solo.png"));
-      ctx->ItemClick("**/Restore selection##filter_restore");
+      const char* restore = "**/Restore selection##filter_restore";
+      IM_CHECK(ctx->ItemExists(restore));
+      ctx->ItemClick(kClose);
+
+      // Synthesize the measurement, not the write to the editor's document.
+      state.analysis_result.analyzed_scene = gui::GuiState::AnalysisSceneIdentity::From(state);
+      auto result = std::make_shared<lumice::presenter::AnalysisListPayload>();
+      result->info.present = 1;
+      result->info.entry_count = 1;
+      result->info.snapshot_generation = 1;
+      result->info.roi_mode = LUMICE_RAYPATH_ROI_FULL_SKY;
+      auto& entry = result->entries.emplace_back();
+      std::snprintf(entry.display, sizeof(entry.display), "C0:4-6");
+      entry.energy = 1;
+      entry.count = 1;
+      entry.chain_len = 1;
+      entry.chain[0].segment_len = 2;
+      entry.chain[0].segment[0] = 4;
+      entry.chain[0].segment[1] = 6;
+      IM_CHECK(state.analysis.list.Adopt(result));
+      state.analysis.list.Select("C0:4-6");
+      IM_CHECK(gui::ExcludeAnalysisSelection(state));
+      OpenFilterModal(ctx);
+      IM_CHECK(ctx->ItemExists(restore));
+      ctx->ItemClick(kClose);
+      const auto pending = GuiTestTempPath("excluded_pending.lmc");
+      IM_CHECK(gui::SaveLmcFile(pending, state, gui::g_preview, false));
+      gui::DoOpen(pending);
+      ctx->Yield(3);
+      IM_CHECK(state.current_file_path == pending && !state.HasUnsavedChanges());
+      OpenFilterModal(ctx);
+      IM_CHECK(CaptureFilter(ctx, "excluded_pending.png"));
+      ctx->ItemClick(restore);
+      ctx->Yield(2);
       IM_CHECK(ctx->ItemIsChecked("**/##row_enabled_0"));
       IM_CHECK(!ctx->ItemIsChecked("**/##row_enabled_1"));
-      IM_CHECK(gui::g_state.HasUnsavedChanges());
+      IM_CHECK(ctx->ItemIsChecked("**/##row_enabled_2"));
+      IM_CHECK(!ctx->ItemExists(restore));
+      IM_CHECK(state.HasUnsavedChanges());
       IM_CHECK(CaptureFilter(ctx, "omitted_restored.png"));
+      ctx->ItemClick(kClose);
+      const auto restored = GuiTestTempPath("excluded_restored.lmc");
+      const auto after_click = *CommittedFilter();
+      IM_CHECK(gui::SaveLmcFile(restored, state, gui::g_preview, false));
+      gui::DoOpen(restored);
+      IM_CHECK(state.current_file_path == restored && !state.HasUnsavedChanges());
+      IM_CHECK(CommittedFilter() && *CommittedFilter() == after_click);
     };
   }
   {
@@ -336,10 +383,25 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         ctx->ItemClick(all);
         IM_CHECK(gui::CompiledFilter(*CommittedFilter()).param.empty());
         IM_CHECK(capture("off"));
-        ctx->ItemClick(cluster);
+        // A manual edit replaces the pending combination, even on a different row.
+        const auto replaces_pending = [&](const char* control) {
+          auto& state = gui::g_state;
+          state.filters[*state.layers[0].entries[0].filter_id].param[0].participation.restore_enabled = true;
+          ctx->Yield(2);
+          const char* restore = "**/Restore selection##filter_restore";
+          if (!ctx->ItemExists(restore)) {
+            return false;
+          }
+          ctx->ItemClick(control);
+          ctx->Yield(2);
+          return !ctx->ItemExists(restore) && !CommittedFilter()->param[0].participation.restore_enabled;
+        };
+        IM_CHECK(replaces_pending(b));
+        ctx->ItemClick(b);
+        IM_CHECK(replaces_pending(cluster));
         ctx->ItemClick("**/###equiv_cluster");
         IM_CHECK(ctx->ItemIsChecked(chip));
-        ctx->ItemClick(chip);
+        IM_CHECK(replaces_pending(chip));
         IM_CHECK(!CommittedFilter()->param[3].participation.enabled);
         IM_CHECK(capture("chips"));
         SoloRow(ctx, chip);
@@ -352,7 +414,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         ctx->ItemClick(cluster);
         IM_CHECK(capture("cluster_on"));
         IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 2u);
-        ctx->ItemClick(all);
+        IM_CHECK(replaces_pending(all));
         IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 4u);
       };
       exercise(true);
