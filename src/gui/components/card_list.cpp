@@ -82,6 +82,12 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     const float top = inner.min.y + (inner.max.y - inner.min.y - side) * .5f;
     const ImRect handle = has_thumbnail ? ImRect({ inner.min.x, top }, { inner.min.x + side, top + side }) :
                                           ImRect(inner.min, { body_right, inner.max.y });
+    if (spec.reveal == card.id)
+      ImGui::ScrollToRect(ImGui::GetCurrentWindow(), ImRect(start, end), ImGuiScrollFlags_KeepVisibleEdgeY);
+    if (spec.inset) {
+      spec.inset(card, { { has_thumbnail ? handle.Max.x + spacing : inner.min.x, inner.min.y },
+                         { body_right, inner.max.y - UiPx(spec.footer_height) } });
+    }
     const bool reorderable = spec.mode == CardMode::kReorderable && card.selectable && !spec.select_on_press;
     ImGui::SetCursorScreenPos(inner.min);
     ImGui::BeginDisabled(!card.selectable);

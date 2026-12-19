@@ -130,6 +130,14 @@ From left to right, the Top Bar exposes:
   The Colored/Full Spectrum control and warning reserve a fixed slot, so signal or run-state updates never move neighbouring commands or change the label tier.
 - **Right panel collapse**: `<` / `>` mirror the left toggle (also bound to the `]` key).
 
+## Colors: populations and paths
+
+Click **Halo color** next to Weight in either Edit Entry layout. Choose red. You can now change it on the crystal card, independently of its link-group color. Open **Colors** to see populations without a base color at bottom left. **Assign colors** acts only on those populations.
+
+Select the red population, click **Add rule**, choose yellow for `3-5`, and **Run**. Those paths turn yellow, the remaining rays through this population stay red, and unassigned rays retain their spectrum. Drag the grip to change Painter stacking, not assignment. Click the eye to hide, Alt-click to solo, or turn off **Enable colors** to see Full Spectrum. Hiding never reassigns rays. Deleting a rule or choosing **Natural** to remove a base color requires another run.
+
+Base colors follow the physical filter in Edit Entry. **Copy filter** makes independent conditions with the same symmetry settings. Legacy multi-match classes keep their original editor and semantics. See the [workspace and shortcuts](colors-interaction.md) for combinations and conflicts.
+
 ## Left Panel — Crystal Parameters
 
 ### Layer & Crystal Cards

@@ -38,6 +38,7 @@
 #include "gui/gui_state.hpp"
 #include "gui/preview_renderer.hpp"
 #include "gui/xyz_half_codec.hpp"
+#include "presenter/document_json.hpp"
 #include "presenter/entry_editor_presenter.hpp"
 #include "support/scene_json_helpers.hpp"
 
@@ -324,16 +325,16 @@ TEST(LmcLoadAtomicityChain, DeletedPopulationCannotOverwriteReadableProject) {
   entries[0].id = EntryId{ 41 };
   entries.emplace_back().id = EntryId{ 42 };  // Same crystal, not a replacement for 41.
   source.EnsureEntityIds();
-  source.exclusive_colors = R"({"assignment":"exclusive","classes":[
+  ASSERT_TRUE(ReadExclusiveColors(source, nlohmann::json::parse(R"({"assignment":"exclusive","classes":[
     {"created":1,"population":41,"color":[1,0,0]},
-    {"created":2,"match":[{"population":41,"type":"raypath","raypath":[3,5]}],"color":[1,1,0]}]})";
+    {"created":2,"match":[{"population":41,"type":"raypath","raypath":[3,5]}],"color":[1,1,0]}]})")));
   PreviewRenderer preview;
   ASSERT_TRUE(SaveLmcFile(file.path, source, preview, false));
   const auto original = ReadAllBytes(file.path);
   LmcTexture texture;
   GuiState edited;
   ASSERT_TRUE(LoadLmcFile(file.path, edited, texture));
-  const auto rules = edited.exclusive_colors;
+  const auto rules = edited.raypath_color;
   std::string exported;
   ASSERT_TRUE(BuildExportJsonOrWarn(edited, &exported, nullptr));
   const auto original_export = exported;
@@ -345,16 +346,16 @@ TEST(LmcLoadAtomicityChain, DeletedPopulationCannotOverwriteReadableProject) {
     EXPECT_EQ(exported, original_export);
     GuiState reopened;
     ASSERT_TRUE(LoadLmcFile(file.path, reopened, texture));
-    EXPECT_EQ(reopened.exclusive_colors, rules);
+    EXPECT_EQ(reopened.raypath_color, rules);
     EXPECT_NE(reopened.Find(EntryId{ 41 }), nullptr);
   };
   expect_refused();
-  EXPECT_EQ(edited.exclusive_colors, rules);
+  EXPECT_EQ(edited.raypath_color, rules);
   // A dangling condition alone must also fail, not disappear from an AND.
-  edited.exclusive_colors = R"({"assignment":"exclusive","classes":[
-    {"created":2,"combine":"all","match":[{"population":42},{"population":41}],"color":[1,1,0]}]})";
+  ASSERT_TRUE(ReadExclusiveColors(edited, nlohmann::json::parse(R"({"assignment":"exclusive","classes":[
+    {"created":2,"combine":"all","match":[{"population":42},{"population":41}],"color":[1,1,0]}]})")));
   expect_refused();
-  edited.exclusive_colors = R"({"assignment":"exclusive","classes":[]})";
+  ASSERT_TRUE(ReadExclusiveColors(edited, nlohmann::json::parse(R"({"assignment":"exclusive","classes":[]})")));
   ASSERT_TRUE(SaveLmcFile(file.path, edited, preview, false));
   ASSERT_TRUE(LoadLmcFile(file.path, source, texture));
   EXPECT_EQ(source.Find(EntryId{ 41 }), nullptr);

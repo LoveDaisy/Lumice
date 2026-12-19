@@ -32,9 +32,18 @@ struct ColorFilterPlacement {
 std::vector<ColorFilterPlacement> CollectPlacementsWithFilter(const SceneDocument& document);
 
 // Mutations write only the document. Reconciliation, server publication and clocks belong to the host.
+using HaloColor = std::array<float, 3>;
+std::optional<size_t> PopulationPaint(const SceneDocument& document, EntryId id);
+std::optional<size_t> FindPaint(const SceneDocument& document, uint32_t created);
+std::string ValidateColorCondition(const std::string& text);
+std::string CopyFilterConditions(const FilterConfig& filter, uint32_t population, ColorClassConfig& result);
+
 class ColorClassPresenter {
  public:
   explicit ColorClassPresenter(SceneDocument& document) : document_(document) {}
+  std::string CheckCapacity(size_t count = 1) const;
+  size_t Assign(ColorClassConfig cls, HaloColor color);
+  void RemoveMissingBases();
   size_t AddClass(ColorClassConfig cls = {});
   bool DeleteClass(size_t physical);
   void ClearClasses();

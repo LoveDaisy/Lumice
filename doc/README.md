@@ -40,6 +40,7 @@ Coordinate conventions, crystal representation, orientation sampling, numerical 
 GUI usage, state ownership, lifecycle, layout history, and visual language:
 
 - [GUI guide](gui/gui-guide.md) ([中文](gui/gui-guide_zh.md))
+- [Colors workspace and shortcuts](gui/colors-interaction.md) · [Assignment and compositing](gui/colors-design.md) (Chinese)
 - [Custom spectrum and raypath color](gui/gui-custom-spectrum-and-raypath-color.md)
 - [GUI preview lifecycle architecture](gui/gui-preview-lifecycle-architecture.md)
 - [GUI state governance](gui/gui-state-governance.md)

@@ -32,6 +32,8 @@
 #include "gui/file_io.hpp"
 #include "gui/gui_state.hpp"
 #include "lumice_scene.h"
+#include "presenter/color_class_presenter.hpp"
+#include "presenter/entry_editor_presenter.hpp"
 #include "support/scene_json_helpers.hpp"
 
 namespace lumice::gui {
@@ -319,6 +321,43 @@ TEST(RaypathColorDocumentChain, ExclusiveIdentitySurvivesProjectAndEntryReorder)
   EXPECT_EQ(exported.at("raypath_color"), root.at("raypath_color"));
 }
 
+TEST(RaypathColorDocumentChain, DisplayOrderIsNotAssignmentOrderAcrossLinkAndReload) {
+  GuiState state = InitDefaultState();
+  EntryEditorPresenter editor(state, state);
+  auto id = state.layers.front().entries.front().id;
+  const auto other = editor.AddEntry(state.layers.front().id);
+  ColorClassPresenter painter(state);
+  ColorClassConfig base;
+  base.population = static_cast<uint32_t>(id.value);
+  painter.Assign(base, { 1, 0, 0 });
+  ColorClassConfig custom;
+  custom.combine = kDocumentCombineAll;
+  auto& ref = custom.match.emplace_back(PredicateRef("exit:5 & len:2-4"));
+  ref.population = base.population;
+  ref.sym_d = true;
+  painter.Assign(custom, { 0, 1, 0 });
+  ASSERT_TRUE(editor.LinkEntry(other, id));
+  EXPECT_FALSE(PopulationPaint(state, other));
+  ASSERT_TRUE(editor.ReorderEntry(id, 1));
+  ASSERT_TRUE(editor.UnlinkEntry(id));
+  ASSERT_TRUE(painter.MovePriority(1, -1));
+  const auto committed = CommitSceneJson(state).at("raypath_color").at("classes");
+  EXPECT_EQ(committed[0]["created"], 1);
+  const auto exported = nlohmann::json::parse(CoreJson(state)).at("raypath_color").at("classes");
+  EXPECT_EQ(exported[0]["created"], 2);
+  EXPECT_EQ(exported[1]["population"], id.value);
+  EXPECT_EQ(exported[0]["match"][0]["population"], id.value);
+  EXPECT_EQ(exported[0]["match"][0]["exit"], 5);
+  EXPECT_EQ(exported[0]["match"][0]["symmetry"], "D");
+  GuiState reopened;
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(state), reopened));
+  EXPECT_EQ(nlohmann::json::parse(CoreJson(reopened)).at("raypath_color").at("classes"), exported);
+  ASSERT_TRUE(editor.DeleteEntry(id));
+  ASSERT_EQ(state.raypath_color.size(), 1u);
+  EXPECT_EQ(state.raypath_color[0].match[0].population, id.value);
+  EXPECT_FALSE(BuildExportJsonOrWarn(state, nullptr, nullptr));
+}
+
 TEST(RaypathColorDocumentChain, NoClassesMeansNoColourBlockAtAll) {
   DoNew();
   EXPECT_FALSE(nlohmann::json::parse(CoreJson(g_state)).contains("raypath_color"));
@@ -356,6 +395,10 @@ TEST(RaypathColorDocumentChain, ClassesSurviveTheDocumentRoundTrip) {
 
   g_state.raypath_color = { a, b };
   g_state.raypath_color_mode = LUMICE_COLOR_MODE_PAINTER;
+  GuiState project;
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(g_state), project));
+  EXPECT_TRUE(project.LegacyColors());
+  EXPECT_EQ(project.raypath_color, g_state.raypath_color);
   const std::vector<ColorClassConfig> before = g_state.raypath_color;
 
   GuiState loaded = InitDefaultState();

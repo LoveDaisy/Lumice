@@ -38,6 +38,9 @@ struct CardListSpec {
   bool child_cards = false;
   float inner_padding = 6;  // design units, on all four sides
   // Optional body replaces title/subtitle/badges within the padded middle column.
+  // Submitted before the card hit target so an inset control owns its press, including link-pick mode.
+  std::function<void(const Card&, CanvasRect)> inset{};
+  std::optional<uint64_t> reveal{};
   std::function<void(const Card&, CanvasRect)> body{};
   float footer_height = 0;  // interactive footer, below body and strictly inside the middle column
   std::function<void(const Card&)> footer{};

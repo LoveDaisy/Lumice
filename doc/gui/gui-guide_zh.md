@@ -101,6 +101,14 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
   Colored/Full Spectrum 与告警也保留固定槽位，信号刷新或运行态变化不会推动邻钮或触发标签换档。
 - **右面板折叠按钮**：`<` / `>` 与左侧对称（也可用快捷键 `]`）。
 
+## Colors（整组与光路配色）
+
+在 Edit Entry 的 Weight 旁点 **Halo color**，选红色。以后可直接点晶体卡片上的红色方块改色，不影响链接身份色。打开 **Colors**，未指定底色的条目在左下方，**Assign colors** 只给这些条目上色。
+
+选中红色条目，点 **Add rule**，为 `3-5` 选黄色。点 **Run**：符合条件的光线归黄色，其余通过这个条目的光线归红色，未命中任何规则的光线仍是自然色。拖动把手只调整 Painter 的像素叠放。点眼睛隐藏，Alt 点眼睛单独显示；关闭 **Enable colors** 查看 Full Spectrum。隐藏不会改变归属，删除规则或点 **Natural** 撤销底色后须重新运行。
+
+整组自动跟随 Edit Entry 的物理 filter。**Copy filter** 创建独立副本，不跟随修改。旧格式已有颜色类的配置继续按多重匹配工作。详见[双栏编辑、组合条件与冲突说明](colors-interaction.md)。
+
 ## Left Panel — Crystal Parameters（左侧面板）
 
 ### 散射层与晶体卡片（Layer & Crystal Cards）

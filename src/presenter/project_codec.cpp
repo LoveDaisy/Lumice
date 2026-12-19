@@ -1117,8 +1117,8 @@ int RaypathCommaMigrationCount() {
 static json ProjectJson(const SceneDocument& state) {
   json root;
 
-  if (!state.exclusive_colors.empty()) {
-    root["exclusive_colors"] = json::parse(state.exclusive_colors);
+  if (state.exclusive_colors) {
+    root["exclusive_colors"] = ExclusiveColorsJson(state, true);
     root["next_population"] = state.next_entry_id;
   }
   // Inline values remain readable by older projects. Optional link keys preserve pool identity;
@@ -1138,7 +1138,7 @@ static json ProjectJson(const SceneDocument& state) {
           crystal_links.emplace(entry.crystal_id, static_cast<int>(crystal_links.size())).first->second;
       je["proportion"] = entry.proportion;
       je["enabled"] = entry.enabled;
-      if (!state.exclusive_colors.empty() && entry.PopulationId())
+      if (state.exclusive_colors && entry.PopulationId())
         je["population"] = entry.PopulationId();
       if (entry.filter_id) {
         auto filter = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id);
@@ -1156,6 +1156,31 @@ static json ProjectJson(const SceneDocument& state) {
   }
 
   // Sun
+  if (state.LegacyColors()) {
+    // Like the layer records, use the file's crystal links, not sparse in-memory pool handles.
+    // Keep inactive predicate text and empty classes editable, without running an engine export.
+    json classes = json::array();
+    for (const auto& cls : state.raypath_color) {
+      json refs = json::array();
+      for (const auto& ref : cls.match) {
+        const auto link = crystal_links.find(ref.crystal_pool_id);
+        refs.push_back({ { "layer", ref.layer_idx },
+                         { "crystal_link", link == crystal_links.end() ? -1 : link->second },
+                         { "whole", ref.match_all },
+                         { "predicate", ref.predicate_text },
+                         { "p", ref.sym_p },
+                         { "b", ref.sym_b },
+                         { "d", ref.sym_d } });
+      }
+      classes.push_back({ { "match", std::move(refs) },
+                          { "combine", cls.combine },
+                          { "visible", cls.visible },
+                          { "solo", cls.solo },
+                          { "rank", cls.z_order },
+                          { "color", { cls.color[0], cls.color[1], cls.color[2] } } });
+    }
+    root["legacy_colors"] = { { "mode", state.raypath_color_mode }, { "classes", std::move(classes) } };
+  }
   json sun;
   sun["altitude"] = state.sun.altitude;
   sun["diameter"] = state.sun.diameter;
@@ -1398,6 +1423,32 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
         }
       }
       state.layers.push_back(layer);
+    }
+    if (root.contains("legacy_colors")) {
+      if (root.contains("exclusive_colors"))
+        return false;
+      const auto& legacy = root.at("legacy_colors");
+      state.raypath_color_mode = legacy.at("mode").get<int>();
+      for (const auto& item : legacy.at("classes")) {
+        auto& cls = state.raypath_color.emplace_back();
+        cls.combine = item.at("combine").get<int>();
+        cls.z_order = item.at("rank").get<int>();
+        cls.visible = item.at("visible").get<bool>();
+        cls.solo = item.at("solo").get<bool>();
+        for (int k = 0; k < 3; ++k)
+          cls.color[k] = item.at("color").at(k).get<float>();
+        for (const auto& atom : item.at("match")) {
+          auto& ref = cls.match.emplace_back();
+          const int link = atom.at("crystal_link").get<int>();
+          ref.crystal_pool_id = link < 0 ? -1 : crystal_links.at(link);
+          ref.layer_idx = atom.at("layer").get<int>();
+          ref.match_all = atom.at("whole").get<bool>();
+          ref.predicate_text = atom.at("predicate").get<std::string>();
+          ref.sym_p = atom.at("p").get<bool>();
+          ref.sym_b = atom.at("b").get<bool>();
+          ref.sym_d = atom.at("d").get<bool>();
+        }
+      }
     }
   } else if (root.contains("crystals") && root.contains("scattering")) {
     // Legacy v1 .lmc format: pool-shaped already (top-level crystals/filters

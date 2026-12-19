@@ -104,7 +104,7 @@ GuiState MakeModifiedState() {
   ref.predicate_text = "3-5";
   cls.match.push_back(ref);
   s.raypath_color.push_back(cls);
-  s.exclusive_colors = R"({"assignment":"exclusive","classes":[]})";
+  s.exclusive_colors = true;
 
   return s;
 }
@@ -380,7 +380,7 @@ TEST(ConfigSnapshot, RoundTripPoolAndEntries) {
 // Mirror the production sizeof() guard at test scope as an extra reminder on the
 // baseline platform. Platform-gated because std::vector size varies across stdlibs.
 #if defined(__APPLE__) && defined(__aarch64__)
-static_assert(sizeof(GuiState::ConfigSnapshot) == 312,
+static_assert(sizeof(GuiState::ConfigSnapshot) == 296,
               "Test mirror: ConfigSnapshot size changed; update From/ApplyTo in gui_state.hpp");
 #endif
 

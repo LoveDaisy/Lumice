@@ -40,6 +40,7 @@ Lumice 文档按受众与主题组织。产品使用从用户手册开始；参�
 GUI 使用、状态归属、生命周期、布局历史与视觉语言：
 
 - [GUI 指南](gui/gui-guide_zh.md)（[English](gui/gui-guide.md)）
+- [Colors 双栏编辑与快捷配色](gui/colors-interaction.md) · [归属与合成](gui/colors-design.md)
 - [自定义光谱与光路染色](gui/gui-custom-spectrum-and-raypath-color.md)
 - [GUI 预览生命周期架构](gui/gui-preview-lifecycle-architecture.md)
 - [GUI 状态治理](gui/gui-state-governance.md)

@@ -97,7 +97,8 @@ struct RenderSessionPresenter {
     float renderer_background[3];
     float renderer_paper[3];
     std::vector<ColorClassConfig> raypath_color;
-    std::string exclusive_colors;
+    bool exclusive_colors = false;
+    bool natural_visible = true;
     // Kept inline: engine-only snapshot tests use this value projection without the GUI object library.
     static ConfigSnapshot From(const SceneDocument& state) {
       // Capture and restore the same resimulation projection; view preferences stay live.
@@ -114,6 +115,7 @@ struct RenderSessionPresenter {
       std::copy(std::begin(state.renderer.paper), std::end(state.renderer.paper), s.renderer_paper);
       s.raypath_color = state.raypath_color;
       s.exclusive_colors = state.exclusive_colors;
+      s.natural_visible = state.natural_visible;
       return s;
     }
     void ApplyTo(SceneDocument& state) const {
@@ -129,15 +131,18 @@ struct RenderSessionPresenter {
       std::copy(std::begin(renderer_paper), std::end(renderer_paper), state.renderer.paper);
       state.raypath_color = raypath_color;
       state.exclusive_colors = exclusive_colors;
+      state.natural_visible = natural_visible;
     }
   };
   std::optional<ConfigSnapshot> last_committed_state;
   struct DisplayStateBaseline {
     std::vector<ColorClassDisplayState> color_display;
     int raypath_color_mode = 0;
+    bool natural_visible = true;
 
     friend bool operator==(const DisplayStateBaseline& a, const DisplayStateBaseline& b) {
-      return a.color_display == b.color_display && a.raypath_color_mode == b.raypath_color_mode;
+      return a.natural_visible == b.natural_visible && a.color_display == b.color_display &&
+             a.raypath_color_mode == b.raypath_color_mode;
     }
     friend bool operator!=(const DisplayStateBaseline& a, const DisplayStateBaseline& b) { return !(a == b); }
   };

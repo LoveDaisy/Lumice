@@ -649,7 +649,7 @@ void RenderTopBar(float window_width) {
       // not close-then-reopen the window will not overwrite that choice.
       const bool opening = !g_state.color_window_open;
       g_state.color_window_open = !g_state.color_window_open;
-      if (opening && ShouldDefaultEnableColorsOnOpen(g_state.raypath_color.empty())) {
+      if (opening && ShouldDefaultEnableColorsOnOpen(!g_state.HasComposite())) {
         g_state.show_composite_preview = true;
       }
     }
@@ -679,7 +679,7 @@ void RenderTopBar(float window_width) {
   // Colors does not touch this window.
   ImGui::SameLine();
   const float channel_start_x = components::ReadLayout().cursor_x;
-  if (!g_state.raypath_color.empty()) {
+  if (g_state.HasComposite()) {
     // task-349.3 (#4): revert 348.3 icon-only Button back to a plain-text Checkbox
     // (no ICON_FA_PALETTE prefix) so this display-time toggle reads visually
     // distinct from the icon-bearing "Colors" open-window button one slot to the
@@ -703,13 +703,14 @@ void RenderTopBar(float window_width) {
     // recorded in learnings/code-quality.md; reverting the widget type must
     // re-swap the token set).
     const bool composite_now = g_state.last_uploaded_as_composite;
-    const std::vector<int>& signal_flags = RefreshColorClassSignals(g_state, g_server);
+    const bool legacy = g_state.LegacyColors();
     // task-fix-color-window-visibility-consistency: merged "composite would be
     // empty" predicate covers both prior triggers — no rays match, OR every
     // matching class is currently hidden (visible=false, or solo'd out by
     // another class). Single owner shared with the Colors-window Enable
     // checkbox so the two indicators cannot disagree.
-    const bool composite_empty = NoVisibleMatchedColorClass(g_state, signal_flags);
+    const bool composite_empty =
+        legacy && NoVisibleMatchedColorClass(g_state, RefreshColorClassSignals(g_state, g_server));
     const char* mode_label = composite_now ? "Colored" : "Full Spectrum";
     const std::string checkbox_id = std::string(mode_label) + "##CompositePreviewToggle";
     bool checked = composite_now;
@@ -2450,10 +2451,11 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
     // rc.exposure_offset (baseline, not override). Independent of Fix B's "no ev_auto" constraint
     // — this is a static perceptual compensation, not an auto-anchored term.
     constexpr float kColorModeEvBoost = 1.0f;
-    const bool composite_active = g_server != nullptr && !state.raypath_color.empty();
+    const bool composite_active = g_server != nullptr && state.HasComposite();
     // Fix B: push value == manual EV offset only (no ev_auto).
-    // + kColorModeEvBoost: static composite-mode brightness baseline (see above).
-    const float composite_ev_push = rc.exposure_offset + kColorModeEvBoost;
+    // Only legacy isolated classes have that boost. Exclusive Colors shares Full Spectrum's
+    // exposure, including when the only visible contribution is the unpainted sky.
+    const float composite_ev_push = rc.exposure_offset + (state.exclusive_colors ? 0.0f : kColorModeEvBoost);
     if (lumice::gui::ShouldPushCompositeExposure(composite_active, s_last_composite_active, composite_ev_push,
                                                  s_last_pushed_ev, kCompositeEvPushEpsilon) &&
         // A wake is a calibration join point in principle (app.cpp, JoinPendingCalibration): the

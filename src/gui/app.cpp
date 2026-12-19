@@ -2777,7 +2777,13 @@ bool DoRun(bool user_initiated) {
                  std::chrono::duration<double, std::milli>(run_end - run_start).count());
   } else {
     GUI_LOG_WARNING("[GUI] CommitConfig FAILED with error code {}", static_cast<int>(err));
-    if (g_state.use_lamp) {
+    if (g_state.exclusive_colors) {
+      if (user_initiated)
+        ClearGuiWarning();
+      SetGuiWarning(
+          "Scene rejected. Check the Log and any deleted populations in Colors. Exclusive Colors allows "
+          "16 classes, 16 distinct conditions including bases, 32 terms and up to 8 conditions per symmetry group.");
+    } else if (g_state.use_lamp) {
       if (user_initiated)
         ClearGuiWarning();
       SetGuiWarning(

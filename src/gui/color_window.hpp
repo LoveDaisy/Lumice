@@ -8,6 +8,9 @@ namespace lumice::gui {
 // Widgets mutate the document only. Frame-tail reconciliation owns all effects.
 void RenderColorWindow(GuiState& state, LUMICE_Server* server);
 void ResetColorWindowView();
+void ResetColorsWorkspace();
+void RenderColorsWorkspace(GuiState& state);
+void DrawHaloColor(GuiState& state, EntryId id, bool label);
 // On a deferred/failed push, leave the reconciler baseline unchanged so the next frame retries.
 // The poller wake refreshes display data only: never a restart or epoch reset.
 bool PushDisplayState(const SceneDocument& state, LUMICE_Server* server);

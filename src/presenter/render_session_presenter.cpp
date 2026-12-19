@@ -2,7 +2,6 @@
 
 #include <cassert>
 #include <cmath>
-#include <nlohmann/json.hpp>
 #include <unordered_map>
 
 #include "include/lumice_render.h"
@@ -11,7 +10,7 @@
 namespace lumice::gui {
 
 #if defined(__APPLE__) && defined(__aarch64__)
-static_assert(sizeof(RenderSessionPresenter::ConfigSnapshot) == 312,
+static_assert(sizeof(RenderSessionPresenter::ConfigSnapshot) == 296,
               "ConfigSnapshot changed; audit symmetric capture and restore");
 #endif
 
@@ -81,6 +80,7 @@ RenderSessionPresenter::DisplayStateBaseline RenderSessionPresenter::SnapshotDis
     b.color_display.push_back(static_cast<const ColorClassDisplayState&>(cls));
   }
   b.raypath_color_mode = state.raypath_color_mode;
+  b.natural_visible = state.natural_visible;
   return b;
 }
 
@@ -88,7 +88,7 @@ RenderSessionPresenter::DisplayStateBaseline RenderSessionPresenter::SnapshotDis
 namespace {
 bool DisplayStateEqualAtCurrentSize(const SceneDocument& state,
                                     const RenderSessionPresenter::DisplayStateBaseline& baseline) {
-  if (state.raypath_color_mode != baseline.raypath_color_mode) {
+  if (state.natural_visible != baseline.natural_visible || state.raypath_color_mode != baseline.raypath_color_mode) {
     return false;
   }
   for (size_t i = 0; i < state.raypath_color.size(); ++i) {
@@ -118,24 +118,10 @@ bool AnyEntryFilterPresenceChanged(const SceneDocument& state, const RenderSessi
 }
 // Compare by creation id, not Painter order. Appearance goes through the
 // display setters, never into the reset predicate.
-nlohmann::json AssignmentRules(const std::string& document) {
-  if (document.empty())
-    return nullptr;
-  auto colors = nlohmann::json::parse(document);
-  auto rules = nlohmann::json::object();
-  for (auto& rule : colors.at("classes")) {
-    for (auto key : { "color", "visible", "solo" })
-      rule.erase(key);
-    rules[rule.at("created").dump()] = rule;
-  }
-  return rules;
-}
-
 bool RaypathColorStructChanged(const SceneDocument& state, const RenderSessionPresenter::ConfigSnapshot& baseline) {
-  if (state.exclusive_colors != baseline.exclusive_colors &&
-      AssignmentRules(state.exclusive_colors) != AssignmentRules(baseline.exclusive_colors))
+  if (state.exclusive_colors != baseline.exclusive_colors)
     return true;
-  if (!state.exclusive_colors.empty()) {
+  if (state.exclusive_colors) {
     if (state.layers.size() != baseline.layers.size())
       return true;
     for (size_t i = 0; i < state.layers.size(); ++i) {
@@ -185,7 +171,9 @@ void DiffAgainstCommitBaseline(const SceneDocument& state, const RenderSessionPr
 }
 void DiffAgainstDisplayBaseline(const SceneDocument& state, const RenderSessionPresenter& session,
                                 GuiEffects& effects) {
-  if (state.raypath_color.empty()) {
+  if (!state.HasComposite() ||
+      (state.exclusive_colors &&
+       (!session.last_committed_state || RaypathColorStructChanged(state, *session.last_committed_state)))) {
     return;  // nothing to push; leave baseline as-is
   }
   if (!session.last_pushed_display_state.has_value()) {
@@ -264,6 +252,7 @@ EngineCommit RenderSessionPresenter::Run(IEngineSession& engine, const SceneDocu
   retained.pending.reset();
   retained.pending_serial = 0;
   last_committed_state = ConfigSnapshot::From(document);
+  dirty = false;  // A user Run also consumes pending edits; do not auto-commit them again.
   InvalidateEffectsBaselines();
   committed_epoch = result.epoch;
   run_intent = RunIntent::kRunning;
@@ -313,6 +302,9 @@ bool RenderSessionPresenter::Revert(SceneDocument& document) {
     return false;
   }
   last_committed_state->ApplyTo(document);
+  // The restored bindings once again describe the current server frame.
+  if (document.exclusive_colors && committed_epoch)
+    display_epoch_floor = committed_epoch - 1;
   InvalidateEffectsBaselines();
   dirty = false;
   return true;
@@ -383,8 +375,10 @@ void RenderSessionPresenter::CompleteUpload(const PreviewSnapshot& snapshot, boo
   last_uploaded_texture_serial = snapshot.texture_serial;
   // Use the source texel's units, not the target lens's. Landed intensity stays real so
   // relative exposure cancels it; absolute exposure consumes emitted energy independently.
+  const bool legacy_composite =
+      payload.is_composite && !(last_committed_state && last_committed_state->exclusive_colors);
   AdoptExposure(payload.snapshot_intensity, payload.emitted_energy, payload.effective_pixels,
-                payload.is_composite ? payload.p99_y : payload.axis_solid_angle * payload.anchor_l99_sky);
+                legacy_composite ? payload.p99_y : payload.axis_solid_angle * payload.anchor_l99_sky);
 }
 
 void RenderSessionPresenter::ApplyEffects(const SceneDocument& document, IEngineSession* engine,

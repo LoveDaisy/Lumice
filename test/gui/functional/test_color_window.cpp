@@ -7,9 +7,13 @@
 #include "IconsFontAwesome6.h"
 #include "gui/app.hpp"
 #include "gui/color_window.hpp"
+#include "gui/edit_modals.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/panels.hpp"
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
+#include "presenter/entry_editor_presenter.hpp"
+#include "support/gui_readiness.hpp"
 #include "support/scoped_result_frame.hpp"
 #include "test_gui_shared.hpp"
 #include "test_screenshot.hpp"
@@ -242,6 +246,258 @@ void EndRealServerScene() {
 }  // namespace
 
 void RegisterColorWindowTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "copy_filter_and_retarget_at_high_dpi");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      auto& state = gui::g_state;
+      gui::FilterConfig f;
+      f.SetRaypath({ "3-5" });
+      f.sym_p = f.sym_d = false;
+      gui::SetFilter(state, state.layers[0].entries[0], f);
+      state.layers.emplace_back().entries.push_back({ 0 });
+      state.EnsureEntityIds();
+      OpenColorsWindow(ctx);
+      ctx->ItemClick("**/##paint_0");
+      ctx->Yield(2);
+      ctx->ItemClick("**/Copy filter");
+      ctx->Yield(2);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(2));
+      auto& copy = state.raypath_color[1];
+      IM_CHECK_EQ(copy.match.size(), size_t(1));
+      IM_CHECK(!copy.match[0].sym_p && copy.match[0].sym_b && !copy.match[0].sym_d);
+      ctx->ItemClick("**/Edit Entry");
+      ctx->Yield(4);
+      ctx->SetRef("Edit Entry");
+      ctx->ItemInput("**/##row_text_0");
+      ctx->KeyCharsReplace("3-1");
+      ctx->Yield(3);
+      ctx->ItemClick("//Edit Entry/#CLOSE");
+      ctx->Yield(3);
+      IM_CHECK_STR_EQ(state.filters[0].RaypathText().c_str(), "3-1");
+      IM_CHECK_STR_EQ(copy.match[0].predicate_text.c_str(), "3-5");
+      ctx->SetRef(kColorsWindowRef);
+      ctx->ItemClick("**/" ICON_FA_PLUS " Condition");
+      ctx->Yield(3);
+      IM_CHECK_EQ(copy.match.size(), size_t(2));
+      const auto* detail = ctx->ItemInfo("**/1/Edit Entry").Window;
+      IM_CHECK(detail);
+      const auto popupChoice = [&](ImGuiID parent, const char* name, const char* key) {
+        ctx->ItemClick(ImHashStr("###selector", 0, ImHashStr(name, 0, parent)));
+        ctx->Yield(2);
+        ctx->ItemClick((std::string("//##Combo_00/") + key + "/###choice").c_str());
+      };
+      const auto scope = ImHashStr("class_2", 0, detail->ID);
+      popupChoice(ImHashStr("1", 0, scope), "population", std::to_string(state.layers[1].entries[0].id.value).c_str());
+      ctx->Yield(3);
+      IM_CHECK_EQ(copy.match[1].population, state.layers[1].entries[0].id.value);
+      ctx->ItemClick("**/1/P##condition");
+      IM_CHECK(!copy.match[0].sym_p && copy.match[1].sym_p);
+      popupChoice(scope, "combine", "all");
+      ctx->Yield(3);
+      IM_CHECK_EQ(copy.combine, gui::kDocumentCombineAll);
+      struct Scale {
+        ImGuiTestContext* ctx;
+        float previous = gui::g_ui_scale_multiplier;
+        ~Scale() {
+          gui::SetUiScaleMultiplierImmediate(previous);
+          ctx->Yield(4);
+        }
+      } restore{ ctx };
+      gui::SetUiScaleMultiplierImmediate(1.5f);
+      ctx->Yield(5);
+      ctx->WindowResize(kColorsWindowRef, { gui::UiPx(560), gui::UiPx(480) });
+      ctx->Yield(4);
+      ArchiveColors(ctx, "cross-layer-150.png");
+      ctx->ItemClick("**/stack/1/###card");
+      ctx->Yield(3);
+      ArchiveColors(ctx, "filter-updated-150.png");
+      ctx->ItemClick("**/Custom rule 2");
+      ctx->Yield(3);
+      ctx->ItemClick("**/1/Edit Entry");
+      ctx->Yield(3);
+      IM_CHECK_EQ(gui::GetEditModalTarget().layer_idx, 1);
+      ctx->ItemClick("//Edit Entry/#CLOSE");
+      CloseColorsWindow(ctx);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "exclusive_assignment_and_live_display");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      BeginRealServerScene(0.5f);
+      struct Cleanup {
+        ~Cleanup() { EndRealServerScene(); }
+      } cleanup;
+      auto& state = gui::g_state;
+      state.renderer.sim_resolution_index = 0;
+      state.EnsureEntityIds();
+      const auto first = state.layers[0].entries[0].id;
+      auto editor = gui::EntryEditorPresenter(state, state);
+      IM_CHECK(editor.DuplicateEntry(first).has_value());
+      gui::ColorClassPresenter painter(state);
+      gui::ColorClassConfig base;
+      base.population = static_cast<uint32_t>(first.value);
+      painter.Assign(base, { 1, 0, 0 });
+      gui::ColorClassConfig rule;
+      auto& condition = rule.match.emplace_back();
+      condition.population = base.population;
+      condition.match_all = false;
+      condition.predicate_text = "3-5";
+      condition.sym_p = condition.sym_b = condition.sym_d = true;
+      painter.Assign(rule, { 0, 1, 0 });
+      painter.Assign(rule, { 1, 1, 0 });
+      IM_CHECK(RunToDone(ctx));
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+        return state.last_uploaded_as_composite && state.retained.accepted &&
+               state.retained.accepted->payload_epoch == state.committed_epoch;
+      }));
+      const auto epoch = state.committed_epoch;
+      const auto accepted = state.retained.accepted;
+      LUMICE_ColorAssignment assignment{};
+      IM_CHECK_EQ(LUMICE_FrameGetColorAssignment(accepted->frame.get(), &assignment, 1), LUMICE_OK);
+      IM_CHECK_EQ(assignment.class_count, 3);
+      IM_CHECK_EQ(assignment.defeated[2], 2u);
+      const auto n = static_cast<size_t>(accepted->width) * accepted->height;
+      auto has_signal = [&](const float* plane) {
+        return std::any_of(plane, plane + n, [](float value) { return value > 0; });
+      };
+      IM_CHECK(has_signal(assignment.natural_xyz[1]));
+      IM_CHECK(has_signal(assignment.class_y[0]));
+      IM_CHECK(!has_signal(assignment.class_y[1]));
+      IM_CHECK(has_signal(assignment.class_y[2]));
+      ArchiveColors(ctx, "partial.png");
+      OpenColorsWindow(ctx);
+      ctx->ItemClick("**/stack/3/###card");
+      ctx->Yield(3);
+      ArchiveColors(ctx, "conflict.png");
+      const auto top = ctx->ItemInfo("**/stack/1/###card").RectFull;
+      const auto bottom = ctx->ItemInfo("**/stack/3/###card").RectFull;
+      ctx->MouseMoveToPos({ top.Min.x + gui::UiPx(8), top.GetCenter().y });
+      ctx->MouseDown(0);
+      ctx->MouseMoveToPos({ top.Min.x + gui::UiPx(8), bottom.Max.y - gui::UiPx(2) });
+      ctx->Yield(3);
+      ctx->MouseUp(0);
+      ctx->Yield(3);
+      IM_CHECK_EQ(state.raypath_color[0].z_order, 2);
+      ctx->ItemClick("**/##paint_5");
+      IM_CHECK_EQ(state.raypath_color[0].color[2], 1.f);
+      ctx->ItemClick("natural_visible/###command");
+      IM_CHECK(!state.natural_visible);
+      ctx->ItemClick("**/stack/3/actions/eye/###command");
+      IM_CHECK(!state.raypath_color[2].visible);
+      ctx->KeyDown(ImGuiMod_Alt);
+      ctx->ItemClick("**/stack/1/actions/eye/###command");
+      ctx->KeyUp(ImGuiMod_Alt);
+      IM_CHECK(state.raypath_color[0].solo);
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+        const auto& frame = state.retained.accepted;
+        if (!frame || frame == accepted || !frame->rgb_buffer)
+          return false;
+        bool blue = false;
+        for (size_t i = 0; i < n; ++i) {
+          const auto* pixel = frame->rgb_buffer + i * 3;
+          if (pixel[0] > pixel[2] || pixel[1] > pixel[2])
+            return false;
+          blue |= pixel[2] > pixel[0];
+        }
+        return blue;
+      }));
+      CloseColorsWindow(ctx);
+      ArchiveColors(ctx, "solo-blue.png");
+      OpenColorsWindow(ctx);
+      ctx->ItemClick("enable/###command");
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return !state.last_uploaded_as_composite; }));
+      CloseColorsWindow(ctx);
+      ArchiveColors(ctx, "spectrum.png");
+      IM_CHECK_EQ(state.committed_epoch, epoch);
+      IM_CHECK(!state.dirty);
+      gui::DoRevert();
+      IM_CHECK(state.natural_visible);
+      IM_CHECK_EQ(state.raypath_color[0].z_order, 0);
+      IM_CHECK(!state.raypath_color[0].solo);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "population_shortcuts_and_stack");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      auto& state = gui::g_state;
+      const auto id = state.layers[0].entries[0].id;
+      gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 0 }, state);
+      ctx->Yield(4);
+      ctx->SetRef("Edit Entry");
+      ctx->ItemClick("**/##halo_color");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("**/##paint_0");
+      ctx->Yield(3);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+      IM_CHECK_EQ(state.raypath_color[0].population, id.value);
+      IM_CHECK(!state.color_window_open);
+      ctx->ItemClick("//Edit Entry/#CLOSE");
+      ctx->Yield(3);
+      ArchiveColors(ctx, "card-red.png");
+      ctx->SetRef("##LeftPanel");
+      ctx->ItemClick("**/##halo_color");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("**/##paint_5");
+      ctx->Yield(2);
+      IM_CHECK(!gui::IsEditModalOpen());
+      IM_CHECK_EQ(state.raypath_color[0].color[2], 1.f);
+      ctx->SetRef("##LeftPanel");
+      ctx->ItemClick("**/##halo_color");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("Restore natural color");
+      ctx->Yield(2);
+      IM_CHECK(state.raypath_color.empty());
+      state.modal_layout_compact = false;
+      gui::OpenEditModal({ gui::EditTarget::kCrystal, 0, 0 }, state);
+      ctx->Yield(4);
+      ctx->SetRef("Edit Entry");
+      ctx->ItemClick("**/##halo_color");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("**/##paint_0");
+      ctx->Yield(2);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+      ctx->ItemClick("//Edit Entry/#CLOSE");
+      ctx->Yield(3);
+      auto editor = gui::EntryEditorPresenter(state, state);
+      const auto second = editor.AddEntry(state.layers[0].id);
+      IM_CHECK(second.value != id.value);
+      OpenColorsWindow(ctx);
+      ctx->WindowResize(kColorsWindowRef, ImVec2(720, 480));
+      ctx->Yield(3);
+      ArchiveColors(ctx, "workspace.png");
+      ctx->ItemClick("**/" ICON_FA_PLUS " Add rule");
+      ctx->ItemClick("**/##paint_2");
+      ctx->Yield(2);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(2));
+      IM_CHECK_EQ(state.raypath_color[1].match[0].population, id.value);
+      IM_CHECK_GT(state.raypath_color[1].color[1], .8f);
+      ctx->ItemClick("**/" ICON_FA_PLUS " Condition");
+      ctx->Yield(3);
+      ctx->WindowResize(kColorsWindowRef, ImVec2(560, 480));
+      ctx->Yield(3);
+      ArchiveColors(ctx, "conditions-narrow.png");
+      ctx->ItemClick("**/Assign colors");
+      ctx->Yield(3);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(3));
+      IM_CHECK_EQ(state.raypath_color.back().population, second.value);
+      IM_CHECK_EQ(state.raypath_color[0].color[0], 1.f);
+      ctx->ItemClick("**/Natural");
+      ctx->Yield(2);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(2));
+      IM_CHECK_EQ(state.raypath_color[1].match.size(), size_t(2));
+      ctx->ItemClick("**/Edit Entry");
+      ctx->Yield(4);
+      IM_CHECK_EQ(gui::GetEditModalTarget().entry_idx, 1);
+      ctx->ItemClick("//Edit Entry/#CLOSE");
+      CloseColorsWindow(ctx);
+    };
+  }
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "color_window", "shared_controls_route_edits_and_retain_invalid_drafts");
     t->TestFunc = [](ImGuiTestContext* ctx) {

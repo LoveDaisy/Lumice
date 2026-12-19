@@ -120,10 +120,7 @@ inline EligibilityVerdict ResolveDefaultEligibility(std::string_view field_name)
         // question that bit does not answer — that is the coupling this branch no longer has.
         return { DefaultEligibility::kEligible, IneligibleReason::kNone };
       case FieldTier::kDisplay:
-        // Currently only raypath_color_mode. Neither SerializeGuiStateJson nor
-        // DeserializeGuiStateJson touches it, so it is not in the persisted schema this
-        // override file reuses. Making it default-able would first require extending the .lmc
-        // format itself to persist it — an orthogonal, larger decision.
+        // Color display settings are nested in project collections, not standalone default keys.
         return { DefaultEligibility::kIneligible, IneligibleReason::kNotSerialized };
       case FieldTier::kView:
         if (!entry.app_preference_eligible && user_defaults_detail::Contains(kUnserializedViewFields, field_name)) {
@@ -823,8 +820,8 @@ struct DefaultDiffRow {
 //                     differ between the two sides (a file saved by an older build), which is
 //                     exactly why it must be excluded: that difference is not a setting the user
 //                     could adopt.
-inline constexpr const char* kDiffEngineExcludedRootKeys[] = { "layers", "exclusive_colors", "next_population",
-                                                               "schema_version", "app_version" };
+inline constexpr const char* kDiffEngineExcludedRootKeys[] = { "layers",        "exclusive_colors", "next_population",
+                                                               "legacy_colors", "schema_version",   "app_version" };
 
 // The raw (un-merged) override document in the active user-config directory. Empty object when
 // personal defaults are disabled or unavailable, which is also what "nothing saved" looks like.

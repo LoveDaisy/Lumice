@@ -1,6 +1,6 @@
 # Colors 设计与引擎接口 · 给整个 population 配色，再给部分光路改色
 
-2026-12-19 · §1 是下一版 GUI 的交互设想，尚未实现。§2–4 的归属与显示规则已可由配置、CLI 和引擎接口使用，见 §5–7。现有 GUI 和未显式启用新版的配置仍使用[原设计](gui-custom-spectrum-and-raypath-color.md)。
+2026-12-20 · GUI 操作见[双栏编辑与快捷配色](colors-interaction.md)。§2–7 是引擎归属、显示、配置与接口契约。旧配置中的多重匹配类继续使用[原设计](gui-custom-spectrum-and-raypath-color.md)。
 
 给 Population 1 染红，再把它的 `3-5` 染黄。用户应该看到黄色的 `3-5` 和红色的其余光路。新增一个尚未上色的 population，运行后就能看到它的自然光谱色。把红色拖到黄色上方时，两条弧交叉处的外观可以变化，`3-5` 仍然属于黄色。
 
@@ -15,13 +15,13 @@
 | 新建或导入成功 | 自动选中并显示新颜色卡片，使接下来的改色操作落在新项上。选中项、Solo 和 Painter 叠放顺序各自独立。 |
 | **Unpainted rays** | 新工程默认 Natural colors，可切为 Hidden。Full Spectrum 始终可以查看整个场景的原始光谱结果。 |
 
-当前的 [Whole](../../src/presenter/engine_scene_bridge.cpp) 已能表达某层、某晶体通过物理 filter 的全部光线。它不需要复制 filter 文本。现有颜色引用用层和晶体定位，[同层重复使用同一晶体会产生歧义](../../src/config/color_gate_table.cpp)。确定条目身份时需覆盖 Link、Unlink、重排、删除和重开工程，不能在引用失效后悄悄转到另一个条目。
+整组和自定义条件按条目 ID 绑定，不按层号和晶体组合猜测身份。重复使用同一晶体不影响整组配色。
 
 ### 两处 P/B/D 的作用范围
 
 - [Edit Entry](../../src/gui/edit_modals.cpp) 在整个物理 filter 上设置一组 P/B/D。一个 filter 内的各个 OR 行不能各选一套。
 - [Colors](../../src/gui/color_window.cpp) 在每个颜色条件（ref）上独立设置 P/B/D。两条自定义规则可以分别写 `3-5` 和 `3-5 [PBD]`。比较时采用[光路标签等价语义](../raypath/raypath-symmetry.md)，按实际展开后的集合判断。勾选数无法表示集合大小，展开也可能产生重复项。
-- 当前 [Import from filter](../../src/presenter/color_class_presenter.cpp) 复制单原子行，跳过复合行，新 ref 默认打开 P/B/D，之后独立于源 filter。B 会交换 1 和 2，所以保留旧文本 `4-1-7-2` 的规则仍可能命中新路径 `4-2-7-1`。关闭颜色规则的全部对称时，这两条路径就有区别。现有表现容易让用户以为卡片只是没有刷新。
+- **Copy filter** 只复制可完整表达的 Include 条件，并保留 P/B/D。复制后可独立编辑。
 
 ## 2. 每条光线只归一类
 
@@ -120,7 +120,7 @@
 悬空引用不会回退到同晶体的另一行。保存和读取共用条目绑定校验：若删除条目或层后仍有规则引用它，
 `SaveLmcFile` 在打开目标文件前返回失败，保留原文件。配置导出同样拒绝悬空引用，不会自动删除条件而将 AND 放宽。
 工程保存规则而不保存所有原始分组平面，重开后要重跑才能得到新帧数据。
-现有 Colors 面板不填充、不编辑这些新规则；选中、导入、提示、操作入口与交互外观均留待 GUI 切换。
+GUI 删除条目时撤销底色，但保留自定义条件供用户修复；既不会悄悄删除 AND 的一部分，也不会转绑。
 
 ## 6. 包含判定、存储与边界
 
@@ -153,9 +153,7 @@ N 条 Y 和自然 X、Y、Z。CPU 累加 double、帧快照 float，设备窗口
 
 ## 7. GUI 可用的引擎接口（C API 504）
 
-完整签名、返回码和借用规则见 [C API 参考](../interfaces/c_api_zh.md)。当前 presenter 只保留 JSON 载荷和
-条目身份，尚未把互斥规则的外观改动推送到显示接口。GUI 切换前需用类型化模型承载规则，并将按槽位的
-外观推送接入刷新流程；仅改文档字符串不会更新已提交的画面。
+完整签名、返回码和借用规则见 [C API 参考](../interfaces/c_api_zh.md)。GUI 在同一份类型化规则中分开结构与显示字段，按提交槽位推送外观，导出时才按绘制顺序排列类别。
 
 1. 用 `LUMICE_SceneFromJson[File]` / `LUMICE_SceneToJson` 读写整个配置，或对已建好散射层的场景调用
    `LUMICE_SceneSetExclusiveColors(scene, colors_json, populations, count)`。传 §5 的 `raypath_color`

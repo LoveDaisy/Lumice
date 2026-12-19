@@ -44,7 +44,7 @@ enum ShapeScalarSlot {
 };
 inline constexpr int kDocumentTonePrint = 1, kDocumentChannelBr = 1;
 inline constexpr int kDocumentColorDominant = 0, kDocumentColorAdditive = 1, kDocumentColorPainter = 2;
-inline constexpr int kDocumentCombineAny = 0, kDocumentCombineAll = 1;
+inline constexpr int kDocumentCombineAny = 0, kDocumentCombineAll = 1, kDocumentCombineDnf = 2;
 
 
 // IDs are document-local values, never positions. Exclusive Colors persists
@@ -1141,8 +1141,12 @@ struct ColorClassRefConfig {
   bool sym_b = false;
   bool sym_d = false;
 
+  uint32_t population = 0;  // Exclusive: stable entry identity instead of layer + crystal.
+  uint32_t term = 0;
+
   friend bool operator==(const ColorClassRefConfig& a, const ColorClassRefConfig& b) {
-    return a.layer_idx == b.layer_idx && a.crystal_pool_id == b.crystal_pool_id && a.match_all == b.match_all &&
+    return a.population == b.population && a.term == b.term && a.layer_idx == b.layer_idx &&
+           a.crystal_pool_id == b.crystal_pool_id && a.match_all == b.match_all &&
            a.predicate_text == b.predicate_text && a.sym_p == b.sym_p && a.sym_b == b.sym_b && a.sym_d == b.sym_d;
   }
   friend bool operator!=(const ColorClassRefConfig& a, const ColorClassRefConfig& b) { return !(a == b); }
@@ -1158,9 +1162,11 @@ struct ColorClassRefConfig {
 struct ColorClassStructState {
   int combine = 0;  // 0 = LUMICE_COLOR_COMBINE_ANY, 1 = LUMICE_COLOR_COMBINE_ALL
   std::vector<ColorClassRefConfig> match;
+  uint32_t created = 0;
+  uint32_t population = 0;  // Nonzero for whole-population paint, never a custom condition.
 
   friend bool operator==(const ColorClassStructState& a, const ColorClassStructState& b) {
-    return a.combine == b.combine && a.match == b.match;
+    return a.created == b.created && a.population == b.population && a.combine == b.combine && a.match == b.match;
   }
   friend bool operator!=(const ColorClassStructState& a, const ColorClassStructState& b) { return !(a == b); }
 };
@@ -1350,8 +1356,11 @@ struct SceneDocument {
   // rendered in z_order but this vector's order MUST stay stable across
   // reorder-drag operations (see doc/gui/gui-custom-spectrum-and-raypath-color.md §4.0).
   std::vector<ColorClassConfig> raypath_color;
-  // Opt-in engine document, not editable by the legacy Colors panel.
-  std::string exclusive_colors;
+  // Unconfigured documents need no extra accumulation planes until the first assignment.
+  bool exclusive_colors = false;
+  bool natural_visible = true;
+  bool LegacyColors() const { return !exclusive_colors && !raypath_color.empty(); }
+  bool HasComposite() const { return exclusive_colors || !raypath_color.empty(); }
   // Default = painter (mirrors core `kDefaultCompositeMode` per doc §4.8). GUI
   // cannot include config/raypath_color_config.hpp per AGENTS.md, so the enum
   // literal is duplicated here and kept in sync with the core default.

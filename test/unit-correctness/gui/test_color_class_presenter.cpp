@@ -528,6 +528,25 @@ TEST_F(ColorClassPresenter, RefCrudLayerRepairCombineAndWholeUseTheDocumentOnly)
   EXPECT_EQ(cls.match[0].predicate_text, "13-25");
 }
 
+TEST_F(ColorClassPresenter, CopiesOnlyFaithfulIncludesAndNeverPartOfAFilter) {
+  gui::FilterConfig filter;
+  filter.sym_b = false;
+  filter.SetRaypath({ "3-5" });
+  gui::ColorClassConfig copy;
+  ASSERT_TRUE(gui::CopyFilterConditions(filter, 42, copy).empty());
+  ASSERT_EQ(copy.match.size(), 1u);
+  EXPECT_FALSE(copy.match.front().sym_b);
+  EXPECT_EQ(copy.match.front().population, 42u);
+  filter.action = 1;
+  EXPECT_FALSE(gui::CopyFilterConditions(filter, 42, copy).empty());
+  filter.action = 0;
+  filter.param.push_back({ "1-2;3-5", gui::ParseSummandText("1-2;3-5") });
+  EXPECT_FALSE(gui::CopyFilterConditions(filter, 42, copy).empty());
+  EXPECT_EQ(copy.match.size(), 1u);
+  EXPECT_FALSE(gui::ValidateColorCondition("1-2-3-4-5-6-7-8-1-2-3-4-5-6-7-8").empty());
+  EXPECT_FALSE(gui::ValidateColorCondition("entry:3 & len:65").empty());
+}
+
 TEST_F(ColorClassPresenter, ImportFindsOnlyLiveFilteredPlacementsAndAppendsAtLowestPriority) {
   document.layers.resize(1);
   document.filters.push_back({});

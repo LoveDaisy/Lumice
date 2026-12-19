@@ -15,6 +15,7 @@
 #include "IconsFontAwesome6.h"
 #include "gui/app.hpp"
 #include "gui/axis_presets.hpp"
+#include "gui/color_window.hpp"
 #include "gui/components/controls.hpp"
 #include "gui/components/form_layout.hpp"
 #include "gui/components/object_orbit.hpp"
@@ -59,6 +60,7 @@ struct EntryEditWindow {
   std::optional<EntryId> binding;
   bool open = false;
   bool pending_tab = false;
+  bool request_focus = false;
   bool compact = true;
   ActiveTab tab = ActiveTab::kCrystal;
   EntryEditorView editor;
@@ -320,6 +322,7 @@ void OpenEditModal(const EditRequest& req, GuiState& state) {
   g_edit.binding = entry.id;
   g_edit.open = true;
   g_edit.pending_tab = true;
+  g_edit.request_focus = true;
   g_edit.tab = req.target == EditTarget::kAxis   ? ActiveTab::kAxis :
                req.target == EditTarget::kFilter ? ActiveTab::kFilter :
                                                    ActiveTab::kCrystal;
@@ -1413,6 +1416,10 @@ void NotifyLayerDeleted(GuiState& state, int deleted_layer_idx) {
   if (state.LinkSource() && !state.Find(*state.LinkSource())) {
     state.armed_mode.Disarm();
   }
+  if (state.exclusive_colors) {
+    ColorClassPresenter(state).RemoveMissingBases();
+    return;
+  }
   for (ColorClassConfig& cls : state.raypath_color) {
     for (ColorClassRefConfig& ref : cls.match) {
       ref.layer_idx = CompensatePositionalIndexForDeletion(ref.layer_idx, deleted_layer_idx);
@@ -1537,6 +1544,8 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
   spec.default_size = { width, state.modal_layout_compact ? 880.0f : 820.0f };
   spec.min_size = { width, 400 };
   spec.fixed_width = true;
+  spec.focus = g_edit.request_focus;
+  g_edit.request_focus = false;
   spec.height_follows_content = true;
   spec.flags = ImGuiWindowFlags_NoCollapse;
   MonitorRect monitor{};
@@ -1609,16 +1618,20 @@ void RenderEditModals(GuiState& state, GLFWwindow* window) {
     if (state.modal_layout_compact) {
       sharing();
       layout_switch();
-      participation();
-      weight();
-    } else {
-      participation();
-      const float weight_width = std::max(UiPx(240), ImGui::GetContentRegionAvail().x - UiPx(shared > 1 ? 410 : 360));
-      ImGui::BeginChild(
-          "##header_weight", { weight_width, ImGui::GetFrameHeight() }, ImGuiChildFlags_None,
-          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
-      weight();
-      ImGui::EndChild();
+    }
+    participation();
+    const float reserve = ImGui::CalcTextSize("Halo color").x + ImGui::GetFrameHeight() +
+                          ImGui::GetStyle().ItemSpacing.x * 2 +
+                          (state.modal_layout_compact ? 0 : UiPx(shared > 1 ? 410 : 360));
+    const float weight_width = std::max(UiPx(140), ImGui::GetContentRegionAvail().x - reserve);
+    ImGui::BeginChild(
+        "##header_weight", { weight_width, ImGui::GetFrameHeight() }, ImGuiChildFlags_None,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+    weight();
+    ImGui::EndChild();
+    ImGui::SameLine();
+    DrawHaloColor(state, entry_id, true);
+    if (!state.modal_layout_compact) {
       ImGui::SameLine();
       sharing();
       layout_switch();

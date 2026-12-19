@@ -213,6 +213,7 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
     { "log_panel_open", DefaultEligibility::kIneligible, IneligibleReason::kAppPreference },
     { "left_panel_collapsed", DefaultEligibility::kIneligible, IneligibleReason::kAppPreference },
     // Not in any persisted schema.
+    { "natural_visible", DefaultEligibility::kIneligible, IneligibleReason::kNotSerialized },
     { "raypath_color_mode", DefaultEligibility::kIneligible, IneligibleReason::kNotSerialized },
     // Session / derived.
     { "current_file_path", DefaultEligibility::kIneligible, IneligibleReason::kSessionOnly },

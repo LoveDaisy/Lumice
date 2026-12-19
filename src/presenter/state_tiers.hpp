@@ -140,6 +140,7 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     // raypath_color_mode participates in the display-state edge-trigger baseline
     // (last_pushed_display_state) alongside the ColorClassDisplayState of every raypath_color
     // entry; diff → need_display_push. Not auto_diff_excluded — same rationale as above.
+    { "natural_visible",            FieldTier::kDisplay,    false },
     { "raypath_color_mode",         FieldTier::kDisplay,    false },
 
     // ==== T-view: pure client-side view preference ==============================================

@@ -23,7 +23,7 @@ namespace lumice::gui {
 
 // Publication and polling remain host orchestration, never widget side effects.
 bool PushDisplayState(const SceneDocument& state, LUMICE_Server* server) {
-  if (server == nullptr || state.raypath_color.empty()) {
+  if (server == nullptr || !state.HasComposite()) {
     return false;
   }
   if (CalibrationPending() || g_stop_inflight.load()) {
@@ -49,6 +49,8 @@ bool PushDisplayState(const SceneDocument& state, LUMICE_Server* server) {
                   static_cast<int>(ec), n);
     return false;
   }
+  if (state.exclusive_colors && LUMICE_SetNaturalVisible(server, state.natural_visible) != LUMICE_OK)
+    return false;
   g_server_poller.WakeForRefresh(server);
   return true;
 }
@@ -178,6 +180,7 @@ void ResetColorClassSignalCacheForTest() {
 }
 
 void ResetColorWindowView() {
+  ResetColorsWorkspace();
   auto& local = GetLocalState();
   local.shell = {};
   local.cards = {};
@@ -219,12 +222,15 @@ void RenderImport(GuiState& state, ColorClassPresenter& presenter) {
   if (auto choice = components::DrawSelector("import", ICON_FA_FILE_IMPORT " Import from filter",
                                              { choices.data(), choices.size() }, UiPx(200), !placements.empty(),
                                              "No entries with a filter in the scene.")) {
+    const auto& placement = placements[static_cast<size_t>(*choice)];
+    const auto& filter = state.filters[placement.filter_id];
     int skipped = 0;
-    presenter.ImportFilter(placements[static_cast<size_t>(*choice)], skipped);
-    if (skipped) {
+    auto copy = BuildClassFromFilter(placement.layer_idx, placement.crystal_pool_id, filter, skipped);
+    if (filter.action || skipped || copy.match.empty()) {
       AppendLoadNotice(
-          std::to_string(skipped) +
-          " composite filter row(s) skipped: color predicates are single-atom; use Combine all across refs.");
+          "Cannot copy excluded, empty or compound filter rows into a legacy class. Nothing was imported.");
+    } else {
+      GetLocalState().selected = presenter.AddClass(std::move(copy));
     }
   }
 }
@@ -330,7 +336,8 @@ void RenderClassEditor(GuiState& state, ColorClassPresenter& presenter, size_t p
   ImGui::PopID();
 }
 
-void RenderBody(GuiState& state, LUMICE_Server* server) {
+void RenderLegacyBody(GuiState& state, LUMICE_Server* server) {
+  ImGui::TextDisabled("Legacy colors: multiple matches, no natural layer");
   ColorClassPresenter presenter(state);
   auto& local = GetLocalState();
   const auto signals = RefreshColorClassSignals(state, server);
@@ -451,7 +458,12 @@ void RenderColorWindow(GuiState& state, LUMICE_Server* server) {
   spec.min_size = { 560, 260 };
   spec.flags = ImGuiWindowFlags_NoCollapse;
   components::DrawFloatingWindow(ICON_FA_PALETTE " Colors", ICON_FA_PALETTE " Colors", &state.color_window_open, spec,
-                                 GetLocalState().shell, [&] { RenderBody(state, server); });
+                                 GetLocalState().shell, [&] {
+                                   if (state.LegacyColors())
+                                     RenderLegacyBody(state, server);
+                                   else
+                                     RenderColorsWorkspace(state);
+                                 });
 }
 
 }  // namespace lumice::gui

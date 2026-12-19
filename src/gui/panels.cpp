@@ -12,6 +12,7 @@
 #include "IconsFontAwesome6.h"
 #include "gui/app.hpp"
 #include "gui/axis_presets.hpp"
+#include "gui/color_window.hpp"
 #include "gui/components/card_list.hpp"
 #include "gui/components/form_layout.hpp"
 #include "gui/components/text_navigation.hpp"
@@ -604,6 +605,15 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   spec.thumbnail = [&](const components::Card& card, components::CanvasRect rect) {
     DrawCrystalCardThumbnail(state, card, rect);
   };
+  spec.inset = [&](const components::Card& card, components::CanvasRect rect) {
+    const EntryId id{ card.id };
+    if (!state.LinkSource() && PopulationPaint(state, id)) {
+      const float row = (rect.max.y - rect.min.y) / 3;
+      ImGui::SetCursorScreenPos(
+          { rect.max.x - ImGui::GetFrameHeight(), rect.min.y + (row - ImGui::GetFrameHeight()) * .5f });
+      DrawHaloColor(state, id, false);
+    }
+  };
   spec.body = [&](const components::Card& card, components::CanvasRect rect) {
     const auto* entry = state.Find(EntryId{ card.id });
     const auto& crystal = state.crystals[entry->crystal_id];
@@ -616,7 +626,13 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
       ImGui::SetCursorScreenPos({ rect.min.x, y });
       ImGui::TextUnformatted(labels[i]);
       ImGui::SetCursorScreenPos({ rect.min.x + UiPx(kLabelColWidth) + LabelColumnGapX(), y });
+      const bool chip = i == 0 && !state.LinkSource() && PopulationPaint(state, entry->id);
+      if (chip)
+        ImGui::GetWindowDrawList()->PushClipRect(rect.min,
+                                                 { rect.max.x - ImGui::GetFrameHeight() - UiPx(3), rect.max.y }, true);
       ImGui::TextUnformatted(values[i]);
+      if (chip)
+        ImGui::GetWindowDrawList()->PopClipRect();
       if (i == 1 && AxisLabelOutOfDomain(crystal.axis_preset, crystal.zenith, crystal.azimuth, crystal.roll)) {
         ImGui::SameLine(0, UiPx(4));
         ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION);

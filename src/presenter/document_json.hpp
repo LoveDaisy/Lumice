@@ -48,6 +48,9 @@ inline bool ValidColorBindings(const nlohmann::json& layers, const nlohmann::jso
 }
 
 // Restore authored IDs before EnsureEntityIds allocates missing local ones.
+nlohmann::json ExclusiveColorsJson(const SceneDocument& state, bool display_order);
+bool ReadExclusiveColors(SceneDocument& state, const nlohmann::json& colors);
+
 inline bool RestoreColorBindings(SceneDocument& state, const nlohmann::json& layers, const nlohmann::json& colors) {
   if (!ValidColorBindings(layers, colors) || layers.size() != state.layers.size())
     return false;
@@ -58,8 +61,7 @@ inline bool RestoreColorBindings(SceneDocument& state, const nlohmann::json& lay
     for (size_t k = 0; k < entries.size(); ++k)
       state.layers[i].entries[k].id = EntryId{ entries.at(k).value("population", uint32_t{ 0 }) };
   }
-  state.exclusive_colors = colors.dump();
-  return true;
+  return ReadExclusiveColors(state, colors);
 }
 
 inline constexpr int kEELenAbsoluteMax = 64;
