@@ -341,7 +341,7 @@ std::vector<FilterRowEdit> EntryEditorPresenter::FilterRows(EntryEditorView& vie
       out.push_back({ row.uid, row.source_uid, source.text.empty() && !source.factors.empty() ? "entry:" : source.text,
                       source.participation });
     } else {
-      out.push_back({ row.uid, row.source_uid, "", row.blank });
+      out.push_back({ row.uid, row.source_uid, "", {} });
     }
   }
   return out;
@@ -377,7 +377,7 @@ void EntryEditorPresenter::EditFilterRows(const std::vector<FilterRowEdit>& rows
         filter.param.push_back({ row.text, {}, row.participation });
       }
     }
-    view.rows.push_back({ row.uid, row.source_uid, index, index ? FilterParticipation{} : row.participation });
+    view.rows.push_back({ row.uid, row.source_uid, index });
   }
   view.document_rows = filter.param.size();
   if (filter.param.empty()) {

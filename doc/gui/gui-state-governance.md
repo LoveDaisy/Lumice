@@ -317,7 +317,7 @@ Lamp Scene 的 camera/grid/window/capture 是视图宿主的 T-session，不进�
 
 **它记录，但不裁决。** 加载路径上没有任何分支读它做决定：戳缺失 → 静默按正常文件加载（这是版本戳出现之前的所有存量文件，给它们记一条降级警告等于让每个老用户升级后白吃一条提示，与 §8.6 I3 想留痕的那类真实失效不是一回事）；戳的形态非法（字符串 / 负数 / 0 / 小数 / null）→ 等同缺失，但记一条 notice，因为文件对自己说了一句不可能为真的话；戳比当前构建**新** → 记一条 notice，**其余键照常全部生效**。
 
-最后这条是本节与 `.lmc` 策略的分水岭，也是这个设计最容易被"顺手加固"改错的地方。`.lmc` 的 `kLmcVersion` 是硬闸——一份读不全的整份文档不该假装能忠实显示，那是对的。覆盖文件的结构恰好相反：它是一袋各自独立、每个都已有"不存在即取工厂值"回退的提示（§8.4），因为其中一个键来自未来就拒掉整袋，比"忽略不认识的键、其余照常工作"这个**它今天已有的行为**更差。真实场景就摆在这里：用户从 release 页下载多个版本来回切换，跑一次新版再退回旧版，一道闸会让旧版拒掉他全部个人默认值。⇒ **任何情况下都不得因为版本号而拒绝或降级加载整份覆盖文件。**
+最后这条是本节与 `.lmc` 策略的分水岭，也是这个设计最容易被"顺手加固"改错的地方。`.lmc` 的 `IsReadableLmcVersion` 是硬闸——一份读不全的整份文档不该假装能忠实显示，那是对的。覆盖文件的结构恰好相反：它是一袋各自独立、每个都已有"不存在即取工厂值"回退的提示（§8.4），因为其中一个键来自未来就拒掉整袋，比"忽略不认识的键、其余照常工作"这个**它今天已有的行为**更差。真实场景就摆在这里：用户从 release 页下载多个版本来回切换，跑一次新版再退回旧版，一道闸会让旧版拒掉他全部个人默认值。⇒ **任何情况下都不得因为版本号而拒绝或降级加载整份覆盖文件。**
 
 那它现在有什么用？现在没有，将来才有——而这正是它必须先写进存量文件的原因。本仓库既有的迁移触发器全是**数据形态**而不是版本号（如 `MigrateLegacyRaypathCommaConnector` 每次 load 无条件按文本判别，`raypath_segments.hpp`），键存在性与值形态能覆盖绝大多数变更。它们覆盖不了的恰好是一格：键名没变、值没变、**语义**变了。`presets.axis.*` 存的是裸 zenith std，含义依赖 `ClassifyAxisPreset` 的阈值常量——那两个常量哪天挪动，存量文件里的值就会静默映射到另一个预设，任何形态判别都看不出来。判别位必须在那次变更**之前**就在文件里，所以它今天先写，等有人需要时再读。
 
@@ -664,6 +664,13 @@ valid prefix. Invalid rows have empty `factors`. Reconciliation compares compile
 effective filter presence; engine translation skips empty factors; project saving formats only
 compiled rows. Raw draft-only changes therefore do not request a re-simulation or persist an
 invalid row. Removing a previously compiled predicate still changes the executable scene.
+
+`SavedFilterChoices` compares the reachable candidate rows against a **file** baseline, not
+`last_committed_state`. Successful writes and document switches replace it. Auto-commit and
+Revert never do. `FilterForProject` drops uncompiled rows for both this comparison and the codec.
+If the Solo target was dropped, surviving rows are off; `restore_enabled` on v10 object rows
+records the switches that **Restore selection** can bring back. A reader unaware of that key
+still sees `enabled: false`. Blank editor slots carry only keyboard identity, never switches.
 
 The historical positional-compensation descriptions below explain the retired entry mechanism;
 color-class references still use wire-format layer positions and retain their deletion mapping.

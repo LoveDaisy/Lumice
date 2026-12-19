@@ -682,35 +682,30 @@ static void RefreshCpuTextureForSave() {
 // only by that popup's "Save anyway" branch and by DoSave/DoSaveAs' own
 // non-kModified fallthrough below (code-review-01 M1: RenderUnsavedPopup no
 // longer bypasses the gate — it now calls DoSave()/DoSaveAs()).
-void PerformSave() {
-  if (g_state.current_file_path.empty()) {
-    g_state.current_file_path = ShowSaveDialog();
-    if (g_state.current_file_path.empty()) {
-      return;
-    }
+static bool SaveProjectTo(const std::filesystem::path& path) {
+  if (path.empty()) {
+    return false;
   }
   RefreshCpuTextureForSave();
-  if (SaveLmcFile(g_state.current_file_path, g_state, g_preview, g_state.save_texture)) {
-    g_state.dirty = false;
-    g_state.unsaved_filter_choices = false;
-    GUI_LOG_INFO("[GUI] DoSave: {}", PathToU8(g_state.current_file_path));
+  if (!SaveLmcFile(path, g_state, g_preview, g_state.save_texture)) {
+    return false;
   }
+  g_state.current_file_path = path;
+  g_state.dirty = false;
+  g_state.saved_filter_choices = SavedFilterChoices::From(g_state);
+  GUI_LOG_INFO("[GUI] DoSave: {}", PathToU8(path));
+  return true;
 }
 
-void PerformSaveAs() {
-  auto path = ShowSaveDialog();
-  if (!path.empty()) {
-    g_state.current_file_path = path;
-    RefreshCpuTextureForSave();
-    if (SaveLmcFile(path, g_state, g_preview, g_state.save_texture)) {
-      g_state.dirty = false;
-      g_state.unsaved_filter_choices = false;
-      GUI_LOG_INFO("[GUI] DoSaveAs: {}", PathToU8(path));
-    }
-  }
+bool PerformSave() {
+  return g_state.current_file_path.empty() ? PerformSaveAs() : SaveProjectTo(g_state.current_file_path);
 }
 
-void DoSave() {
+bool PerformSaveAs() {
+  return SaveProjectTo(ShowSaveDialog());
+}
+
+bool DoSave() {
   // Gate on kModified: the last committed run does not reflect the current
   // config, so the on-screen preview being about to serialize is a snapshot
   // of a stale config. Rather than silently freeze it and clear Modified,
@@ -718,9 +713,9 @@ void DoSave() {
   if (g_state.sim_state == GuiState::SimState::kModified) {
     g_show_save_modified_popup = true;
     g_pending_save_kind = PendingSaveKind::kSave;
-    return;
+    return false;
   }
-  PerformSave();
+  return PerformSave();
 }
 
 void DoSaveAs() {
@@ -1798,7 +1793,6 @@ void LoadBackgroundWithDegrade(GuiState& state) {
 }
 
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
-  state.unsaved_filter_choices = false;
   ResetRenderDialogs();
   ResetColorWindowView();
   views::ResetLampScene();
@@ -1884,6 +1878,7 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // would erase exactly what the switch just built. The poller-side fence and the payload
   // retention belong to the previous document's picture in every non-Revert reason.
   if (reason != FrontendResetReason::kRevert) {
+    state.saved_filter_choices = SavedFilterChoices::From(state);
     g_server_poller.InvalidateStagedTexture();
     // A document switch re-authorizes the upload cycle (814): a latch recorded by the previous
     // document's failed upload belongs to that document's generation, not to this one. The retry

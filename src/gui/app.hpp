@@ -394,10 +394,11 @@ std::vector<float> ComputeGridLongitudeAngles(float step);
 // applies; when that defers to RenderSaveModifiedPopup, the pending
 // New/Open/Quit action is threaded through g_pending_action and only resumes
 // once "Save anyway" actually performs the save (see app_panels.cpp).
-void DoSave();
+// True only after a successful write; a deferred Save is not permission to leave.
+bool DoSave();
 void DoSaveAs();
-void PerformSave();
-void PerformSaveAs();
+bool PerformSave();
+bool PerformSaveAs();
 // Save > Screenshot...: opens the export options popup, prefilled from the panel. The file dialog
 // and the render happen in PerformScreenshotExport, once the user confirms.
 void DoExportPreviewPng();

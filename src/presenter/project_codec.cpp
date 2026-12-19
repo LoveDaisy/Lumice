@@ -302,29 +302,26 @@ json SerializeFilterForGui(const FilterConfig& f, int id) {
 
   j["type"] = "sop";
   json summands = json::array();
-  // A soloed invalid draft is omitted like any other draft. Freeze its empty
-  // effective selection so reopening cannot silently activate the other rows.
-  const bool omitted_solo = std::any_of(f.param.begin(), f.param.end(),
-                                        [](const auto& row) { return row.participation.solo && row.factors.empty(); });
-  for (const auto& s : f.param) {
-    if (!s.factors.empty()) {
-      std::string text = FormatDocumentSummand(s.factors);
-      // Keep a valid equivalent spelling, but never let stale/draft text override compiled values.
-      if (ValidateDocumentSummand(s.text).state == DocumentValidation::kValid &&
-          ParseDocumentSummand(s.text) == s.factors) {
-        text = s.text;
+  for (const auto& s : FilterForProject(f).param) {
+    std::string text = FormatDocumentSummand(s.factors);
+    // Keep a valid equivalent spelling, but never let stale/draft text override compiled values.
+    if (ValidateDocumentSummand(s.text).state == DocumentValidation::kValid &&
+        ParseDocumentSummand(s.text) == s.factors) {
+      text = s.text;
+    }
+    // An imported wildcard has one empty raypath factor, unlike a blank editor row.
+    if (text.empty()) {
+      text = "entry:";
+    }
+    if (!(s.participation == FilterParticipation{})) {
+      json row = { { "text", text }, { "enabled", s.participation.enabled }, { "solo", s.participation.solo } };
+      if (s.participation.restore_enabled) {
+        // Older v10 readers see disabled rows, never an unintended live rule.
+        row["restore_enabled"] = true;
       }
-      // An imported wildcard has one empty raypath factor, unlike a blank editor row.
-      if (text.empty()) {
-        text = "entry:";
-      }
-      if (omitted_solo || !s.participation.enabled || s.participation.solo) {
-        summands.push_back({ { "text", text },
-                             { "enabled", !omitted_solo && s.participation.enabled },
-                             { "solo", s.participation.solo } });
-      } else {
-        summands.push_back(text);
-      }
+      summands.push_back(std::move(row));
+    } else {
+      summands.push_back(text);
     }
   }
   j["summands"] = std::move(summands);
@@ -1051,6 +1048,7 @@ std::optional<FilterConfig> ParseFilterFromGuiJson(const json& jf) {
       if (js.is_object()) {
         participation.enabled = js.value("enabled", true);
         participation.solo = js.value("solo", false);
+        participation.restore_enabled = js.value("restore_enabled", false);
       }
       sop.push_back(SummandText{ text, ParseDocumentSummand(text), participation });
     }
@@ -2156,6 +2154,7 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
     out.write(reinterpret_cast<const char*>(tex_bytes.data()), static_cast<std::streamsize>(tex_bytes.size()));
   }
 
+  out.close();  // A buffered write can still fail at close. Do not advance the file baseline on failure.
   return out.good();
 }
 
