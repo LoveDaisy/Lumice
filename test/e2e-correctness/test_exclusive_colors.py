@@ -24,9 +24,14 @@ class Display(c.Structure):
     _fields_ = [("rgb", c.c_float * 3), ("visible", c.c_int), ("solo", c.c_int)]
 
 
-class Render(c.Structure):
-    _fields_ = [("id", c.c_int), ("width", c.c_int), ("height", c.c_int),
-                ("pixels", c.POINTER(c.c_ubyte)), ("p99", c.c_float)]
+def color_function(lib, name, *argtypes):
+    # Bind a private function pointer, not the attribute cached on capi_runner's CDLL.
+    return c.CFUNCTYPE(c.c_int, c.c_void_p, *argtypes)((name, lib))
+
+
+def get_assignment(lib, frame, rows, count):
+    fn = color_function(lib, "LUMICE_FrameGetColorAssignment", c.POINTER(Assignment), c.c_int)
+    return fn(frame, rows, count)
 
 
 def scene():
@@ -39,11 +44,6 @@ def scene():
 @contextmanager
 def simulate(tmp_path, doc, backend=0):
     lib = api._load_lib()
-    lib.LUMICE_FrameGetColorAssignment.argtypes = [c.c_void_p, c.POINTER(Assignment), c.c_int]
-    lib.LUMICE_SetNaturalVisible.argtypes = [c.c_void_p, c.c_int]
-    lib.LUMICE_SetRaypathColors.argtypes = [c.c_void_p, c.POINTER(Display), c.c_int, c.POINTER(c.c_int), c.c_int]
-    for fn in (lib.LUMICE_FrameGetRender, lib.LUMICE_FrameGetComposite):
-        fn.argtypes = [c.c_void_p, c.POINTER(Render), c.c_int]
     path = tmp_path / "colors.json"
     path.write_text(json.dumps(doc))
     cfg = api.LUMICE_ServerConfig(1, 137, backend)
@@ -63,7 +63,7 @@ def read(lib, server, index=0):
         raw = (api.LUMICE_RawXyzResult * 2)()
         rows = (Assignment * 2)()
         assert lib.LUMICE_FrameGetRawXyz(frame, raw, 2) == 0
-        assert lib.LUMICE_FrameGetColorAssignment(frame, rows, 2) == 0
+        assert get_assignment(lib, frame, rows, 2) == 0
         a, r = rows[index], raw[index]
         assert r.has_valid_data
         xyz = api._copy_xyz_plane(r, index, "colors").reshape(-1, 3)
@@ -74,10 +74,11 @@ def read(lib, server, index=0):
         y = [np.ctypeslib.as_array(a.y[i], (n,)).copy() for i in range(a.count)]
         np.testing.assert_allclose(natural[:, 1] + sum(y), xyz[:, 1], rtol=2e-5, atol=1e-7)
         images = []
-        for fn in (lib.LUMICE_FrameGetRender, lib.LUMICE_FrameGetComposite):
-            result = (Render * 2)()
-            assert fn(frame, result, 2) == 0 and result[index].pixels
-            images.append(c.string_at(result[index].pixels, n * 3))
+        composite = color_function(lib, "LUMICE_FrameGetComposite", c.POINTER(api.LUMICE_RenderResult), c.c_int)
+        for fn in (lib.LUMICE_FrameGetRender, composite):
+            result = (api.LUMICE_RenderResult * 2)()
+            assert fn(frame, result, 2) == 0 and result[index].img_buffer
+            images.append(c.string_at(result[index].img_buffer, n * 3))
         return xyz, natural, y, a.defeated[:a.count], a.created[:a.count], r.epoch, *images
 
 
@@ -89,6 +90,9 @@ def test_partition_and_live_display(tmp_path):
         assert ids == [2, 1] and ties == [0, 0]
         assert np.any((natural[:, 1] > 0) & (y[0] > 0) & (y[1] > 0))
         display = (Display * 2)(Display((1, 1, 0), 1, 0), Display((1, 0, 0), 1, 0))
+        set_colors = color_function(lib, "LUMICE_SetRaypathColors", c.POINTER(Display), c.c_int,
+                                    c.POINTER(c.c_int), c.c_int)
+        set_natural_visible = color_function(lib, "LUMICE_SetNaturalVisible", c.c_int)
         previous = initial
         crossing = (y[0] > 0) & (y[1] > 0)
         for mode, hide, solo in [(2, False, False), (2, True, False), (1, False, True), (0, False, False)]:
@@ -96,7 +100,7 @@ def test_partition_and_live_display(tmp_path):
             display[1].solo = int(solo)
             if solo:
                 display[1].rgb[:] = [0, 0, 1]
-            assert lib.LUMICE_SetRaypathColors(server, display, 2, (c.c_int * 2)(1, 0), mode) == 0
+            assert set_colors(server, display, 2, (c.c_int * 2)(1, 0), mode) == 0
             now = read(*session)
             assert now[5] == epoch and now[6] == mono and now[-1] != previous
             if previous is initial:
@@ -106,7 +110,7 @@ def test_partition_and_live_display(tmp_path):
             previous = now[-1]
             for i, plane in enumerate((xyz, natural, y)):
                 np.testing.assert_array_equal(now[i], plane)
-        assert lib.LUMICE_SetNaturalVisible(server, 0) == 0
+        assert set_natural_visible(server, 0) == 0
         hidden = read(*session)
         assert hidden[-1] != previous and hidden[5] == epoch
         np.testing.assert_array_equal(hidden[1], natural)
@@ -129,7 +133,7 @@ def test_live_frame_survives_recommit(tmp_path):
     doc = scene()
     with simulate(tmp_path, doc) as (lib, server), api._result_frame(lib, server) as old:
         held = Assignment()
-        assert lib.LUMICE_FrameGetColorAssignment(old, c.byref(held), 1) == 0
+        assert get_assignment(lib, old, c.byref(held), 1) == 0
         assert held.count == 2
         original = np.ctypeslib.as_array(held.y[0], (96 * 48,)).copy()
         assert original.any()
