@@ -425,6 +425,52 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "manual_ev_survives_server_replacement");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      BeginRealServerScene(0.2f);
+      struct Cleanup {
+        ~Cleanup() { EndRealServerScene(); }
+      } cleanup;
+      auto& state = gui::g_state;
+      state.renderer.sim_resolution_index = 0;
+      state.renderer.exposure_offset = -3.0f;
+      state.EnsureEntityIds();
+      gui::ColorClassConfig base;
+      base.population = static_cast<uint32_t>(state.layers[0].entries[0].id.value);
+      gui::ColorClassPresenter(state).Assign(base, { 1, 0, 0 });
+      OpenColorsWindow(ctx);
+      IM_CHECK(RunToDone(ctx));
+      const auto first = state.retained.accepted;
+      IM_CHECK_EQ(state.worker_count, 0);
+      state.worker_count = 1;
+      IM_CHECK(RunToDone(ctx));
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+        return state.last_uploaded_as_composite && state.retained.accepted && state.retained.accepted != first;
+      }));
+      // Re-bake the same finished accumulation at both settings. Different runs do not share rays.
+      gui::g_server_poller.Stop();
+      const auto pixels = []() -> std::vector<unsigned char> {
+        lumice::test::ScopedResultFrame frame(gui::g_server);
+        LUMICE_RenderResult image{};
+        if (LUMICE_FrameGetComposite(frame.get(), &image, 1) != LUMICE_OK || !image.img_buffer)
+          return {};
+        return { image.img_buffer, image.img_buffer + size_t(image.img_width) * image.img_height * 3 };
+      };
+      const auto actual = pixels();
+      IM_CHECK(!actual.empty());
+      IM_CHECK_EQ(LUMICE_SetCompositeExposure(gui::g_server, 0), LUMICE_OK);
+      const auto neutral = pixels();
+      IM_CHECK_EQ(LUMICE_SetCompositeExposure(gui::g_server, -3), LUMICE_OK);
+      const auto manual = pixels();
+      IM_CHECK_EQ(neutral.size(), actual.size());
+      IM_CHECK(manual != neutral);
+      IM_CHECK(actual == manual);
+      CloseColorsWindow(ctx);
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "color_window", "exclusive_assignment_and_live_display");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();

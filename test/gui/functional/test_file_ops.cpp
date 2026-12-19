@@ -598,8 +598,22 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       gui::g_preview.UpdateCpuTextureData(baked.data(), kBakedW, kBakedH);
       const ScopedDocumentFile file("lumice_switch_baked.lmc");
       const auto& path = file.path;
-      gui::g_state.sun.altitude = 39.0f;
+      auto& state = gui::g_state;
+      state.sun.altitude = 39.0f;
+      auto& entry = state.layers[0].entries[0];
+      gui::FilterConfig filter;
+      filter.SetRaypath({ "3-1" });
+      gui::SetFilter(state, entry, filter);
+      gui::ColorClassConfig base;
+      base.population = static_cast<uint32_t>(entry.id.value);
+      gui::ColorClassPresenter(state).Assign(base, { 1, 0, 0 });
       IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, /*save_texture=*/true));
+      const auto file_bytes = [&] {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+      };
+      const auto original = file_bytes();
+      IM_CHECK(!original.empty());
       gui::g_state.sun.altitude = 12.0f;
 
       ScopedStagedDocument previous(ctx);
@@ -642,7 +656,38 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(static_cast<int>(g_gl_op.center_g), 0xFF);
       IM_CHECK_EQ(static_cast<int>(g_gl_op.center_b), 0xFF);
 
-      std::remove(path.c_str());
+      // Edit the physical filter through the painted population before running the loaded scene.
+      ctx->ItemClick("##TopBar/Render");
+      state.color_window_open = true;
+      ctx->Yield(3);
+      ctx->SetRef("//" ICON_FA_PALETTE " Colors");
+      ctx->ItemClick("**/Edit Entry");
+      ctx->Yield(3);
+      ctx->SetRef("Edit Entry");
+      ctx->ItemInput("**/##row_text_0");
+      ctx->KeyCharsReplace("3-5");
+      ctx->Yield(3);
+      ctx->ItemClick("//Edit Entry/#CLOSE");
+      ctx->SetRef("");
+      state.color_window_open = false;
+      ctx->Yield(3);
+      IM_CHECK_STR_EQ(state.filters[0].RaypathText().c_str(), "3-5");
+      IM_CHECK(state.HasUnsavedChanges());
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kDeferred);
+      ctx->Yield(3);
+      ctx->ItemClick("Save Modified Config/Cancel");
+      ctx->Yield(2);
+      IM_CHECK(file_bytes() == original);
+      IM_CHECK_EQ(state.sim_state, gui::GuiState::SimState::kModified);
+      ctx->ItemClick("##TopBar/Revert");
+      ctx->Yield(3);
+      IM_CHECK_STR_EQ(state.filters[0].RaypathText().c_str(), "3-1");
+      IM_CHECK_EQ(state.sim_state, gui::GuiState::SimState::kDone);
+      IM_CHECK_EQ(state.committed_epoch, 0u);
+      IM_CHECK(!state.retained.accepted && !state.last_uploaded_texture_serial);
+      IM_CHECK(!state.HasUnsavedChanges());
+      SampleCenterPixel(ctx);
+      IM_CHECK(g_gl_op.export_ok && !g_gl_op.center_r && g_gl_op.center_g == 255 && g_gl_op.center_b == 255);
     };
   }
 }
