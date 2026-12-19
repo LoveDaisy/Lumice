@@ -27,7 +27,6 @@
 #include "gui/gui_constants.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/input_text_reload.hpp"
-#include "gui/raypath_segments.hpp"  // FormatSummandText (non-degenerate SoP summary)
 #include "gui/semantic_colors.hpp"
 #include "gui/shape_scalar_domain.hpp"
 #include "gui/slider_format_rules.hpp"
@@ -611,6 +610,7 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
       const float row = (rect.max.y - rect.min.y) / 3;
       ImGui::SetCursorScreenPos(
           { rect.max.x - ImGui::GetFrameHeight(), rect.min.y + (row - ImGui::GetFrameHeight()) * .5f });
+      const components::DisabledControls disabled(!editable);
       DrawHaloColor(state, id, false);
     }
   };
@@ -642,16 +642,8 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
                                     .c_str());
       }
       if (i == 2 && entry->filter_id) {
-        const auto filter = CompiledFilter(state.filters[*entry->filter_id]);
-        std::string sop;
-        for (const auto& summand : filter.param) {
-          if (!sop.empty()) {
-            sop += " OR ";
-          }
-          const auto text = FormatSummandText(summand.factors);
-          sop += text.empty() ? "*" : text;
-        }
-        components::ItemTooltip(sop.empty() ? "No active filter" : sop.c_str());
+        const auto& filter = state.filters[*entry->filter_id];
+        components::ItemTooltip(FullFilterSummary(&filter).c_str());
       }
     }
   };

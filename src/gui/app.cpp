@@ -675,56 +675,35 @@ static void RefreshCpuTextureForSave() {
   g_preview.UpdateCpuXyzTextureData(payload.xyz_buffer, payload.width, payload.height, meta);
 }
 
-// task-cleanup-hardening AC4: PerformSave / PerformSaveAs are the actual
-// serialization body (existing DoSave/DoSaveAs pre-353.5). DoSave / DoSaveAs
-// now front them with a sim_state == kModified check that opens
-// RenderSaveModifiedPopup; PerformSave / PerformSaveAs are called directly
-// only by that popup's "Save anyway" branch and by DoSave/DoSaveAs' own
-// non-kModified fallthrough below (code-review-01 M1: RenderUnsavedPopup no
-// longer bypasses the gate — it now calls DoSave()/DoSaveAs()).
-static bool SaveProjectTo(const std::filesystem::path& path) {
-  if (path.empty()) {
-    return false;
-  }
+SaveResult PerformSave(PendingSaveKind kind) {
+  if (kind == PendingSaveKind::kNone)
+    return SaveResult::kCancelled;
+  const auto path = kind == PendingSaveKind::kSaveAs || g_state.current_file_path.empty() ? ShowSaveDialog() :
+                                                                                            g_state.current_file_path;
+  if (path.empty())
+    return SaveResult::kCancelled;
   RefreshCpuTextureForSave();
   if (!SaveLmcFile(path, g_state, g_preview, g_state.save_texture)) {
-    return false;
+    ClearGuiWarning();
+    SetGuiWarning(g_state.exclusive_colors ?
+                      "Could not save. In Colors, replace deleted populations or remove the affected rules. "
+                      "Check the file location and Log for details." :
+                      "Could not save. Check the file location and Log for details.");
+    return SaveResult::kFailed;
   }
   g_state.current_file_path = path;
-  g_state.dirty = false;
-  g_state.saved_filter_choices = SavedFilterChoices::From(g_state);
-  GUI_LOG_INFO("[GUI] DoSave: {}", PathToU8(path));
-  return true;
+  g_state.RememberProject();
+  GUI_LOG_INFO("[GUI] Saved: {}", PathToU8(path));
+  return SaveResult::kSaved;
 }
 
-bool PerformSave() {
-  return g_state.current_file_path.empty() ? PerformSaveAs() : SaveProjectTo(g_state.current_file_path);
-}
-
-bool PerformSaveAs() {
-  return SaveProjectTo(ShowSaveDialog());
-}
-
-bool DoSave() {
-  // Gate on kModified: the last committed run does not reflect the current
-  // config, so the on-screen preview being about to serialize is a snapshot
-  // of a stale config. Rather than silently freeze it and clear Modified,
-  // prompt: Run first / Save anyway / Cancel.
+SaveResult DoSave(PendingSaveKind kind) {
   if (g_state.sim_state == GuiState::SimState::kModified) {
     g_show_save_modified_popup = true;
-    g_pending_save_kind = PendingSaveKind::kSave;
-    return false;
+    g_pending_save_kind = kind;
+    return SaveResult::kDeferred;
   }
-  return PerformSave();
-}
-
-void DoSaveAs() {
-  if (g_state.sim_state == GuiState::SimState::kModified) {
-    g_show_save_modified_popup = true;
-    g_pending_save_kind = PendingSaveKind::kSaveAs;
-    return;
-  }
-  PerformSaveAs();
+  return PerformSave(kind);
 }
 
 // Build PreviewParams for export: copy the publication the export renders through, but override
@@ -1878,7 +1857,6 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // would erase exactly what the switch just built. The poller-side fence and the payload
   // retention belong to the previous document's picture in every non-Revert reason.
   if (reason != FrontendResetReason::kRevert) {
-    state.saved_filter_choices = SavedFilterChoices::From(state);
     g_server_poller.InvalidateStagedTexture();
     // A document switch re-authorizes the upload cycle (814): a latch recorded by the previous
     // document's failed upload belongs to that document's generation, not to this one. The retry
@@ -2209,6 +2187,7 @@ void DoOpen(const std::filesystem::path& path) {
     // the deserialized alpha, not a hard-coded value. Runs after ResetFrontendState which
     // already ClearBackground()'d, so a missing bg_path leaves the preview blank (as before).
     LoadBackgroundWithDegrade(g_state);
+    g_state.RememberProject();
 
     // Notify: same downgrade, same sentence as the JSON-import branch above (kShapeDistDowngradeNotice).
     if (TakeShapeDistDowngradeCount() > 0) {
@@ -2270,6 +2249,7 @@ void DoNew() {
   SurfaceUserDefaultsDowngrades();
   ResetFrontendState(g_state, FrontendResetReason::kNewDocument);
   LoadBackgroundWithDegrade(g_state);
+  g_state.RememberProject();
   GUI_LOG_INFO("[GUI] DoNew");
 }
 
@@ -2780,9 +2760,10 @@ bool DoRun(bool user_initiated) {
     if (g_state.exclusive_colors) {
       if (user_initiated)
         ClearGuiWarning();
-      SetGuiWarning(
-          "Scene rejected. Check the Log and any deleted populations in Colors. Exclusive Colors allows "
-          "16 classes, 16 distinct conditions including bases, 32 terms and up to 8 conditions per symmetry group.");
+      SetGuiWarning("Scene rejected. Check the Log and any deleted populations in Colors. Exclusive Colors allows " +
+                    std::to_string(kExclusiveMaxClasses) + " classes, " + std::to_string(kExclusiveMaxConditions) +
+                    " distinct conditions including bases, " + std::to_string(kExclusiveMaxTerms) +
+                    " terms and up to " + std::to_string(kExclusiveMaxPerGroup) + " conditions per symmetry group.");
     } else if (g_state.use_lamp) {
       if (user_initiated)
         ClearGuiWarning();

@@ -97,9 +97,7 @@ static bool ReadColorPredicate(const json& jr, ColorClassRefConfig& ref) {
     p.entry_text = DecodeEEFaceFromJson(jr, "entry");
     p.exit_text = DecodeEEFaceFromJson(jr, "exit");
     DecodeEELengthFromJson(jr, p.length_mode, p.min_len, p.max_len);
-    ref.predicate_text = FormatEntryExitFactorText(p);
-    if (p.entry_text.empty())
-      ref.predicate_text.erase(0, sizeof("entry: & ") - 1);
+    ref.predicate_text = ColorFactorText(p);
   } else if (type != "none") {
     return false;
   }

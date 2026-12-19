@@ -257,13 +257,7 @@ void EndProgrammaticWindowResize();
 extern bool g_show_unsaved_popup;
 extern PendingAction g_pending_action;
 
-// task-cleanup-hardening AC4: Save-modified prompt state. Set by DoSave /
-// DoSaveAs when sim_state == kModified; consumed by RenderSaveModifiedPopup.
-// PerformSave / PerformSaveAs bypass the check directly — the only caller
-// besides RenderSaveModifiedPopup's own "Save anyway" branch is DoSave /
-// DoSaveAs themselves (non-kModified fallthrough). RenderUnsavedPopup's
-// "Save" button routes through DoSave() (code-review-01 M1), so it defers to
-// this popup rather than bypassing the check.
+// A deferred save awaits confirmation of the stale preview.
 extern bool g_show_save_modified_popup;
 extern PendingSaveKind g_pending_save_kind;
 
@@ -378,27 +372,11 @@ std::vector<float> ComputeGridLongitudeAngles(float step);
 
 // Business operations
 //
-// DoSave / DoSaveAs — the user-invoked save entry points (menu / keyboard
-// shortcut). Gate on sim_state == kModified: if the last committed run does
-// not reflect the current config, queue g_show_save_modified_popup and
-// return; RenderSaveModifiedPopup resumes the actual serialization if the
-// user picks Save anyway. When sim_state != kModified, fall through to
-// PerformSave / PerformSaveAs directly (no popup).
-//
-// PerformSave / PerformSaveAs — internal, do the actual RefreshCpuTextureForSave
-// + SaveLmcFile + dirty=false sequence. Exposed here (not just a .cpp static)
-// because RenderSaveModifiedPopup's "Save anyway" branch calls them directly
-// after the user has explicitly acknowledged the kModified warning.
-// RenderUnsavedPopup's "Save" button does NOT call these directly — it routes
-// through DoSave()/DoSaveAs() (code-review-01 M1) so the kModified gate still
-// applies; when that defers to RenderSaveModifiedPopup, the pending
-// New/Open/Quit action is threaded through g_pending_action and only resumes
-// once "Save anyway" actually performs the save (see app_panels.cpp).
-// True only after a successful write; a deferred Save is not permission to leave.
-bool DoSave();
-void DoSaveAs();
-bool PerformSave();
-bool PerformSaveAs();
+// Only a completed write permits a chained New/Open/Quit. A stale preview defers
+// the choice to Save Modified Config; cancelling either dialog abandons the chain.
+enum class SaveResult { kSaved, kCancelled, kFailed, kDeferred };
+SaveResult DoSave(PendingSaveKind kind = PendingSaveKind::kSave);
+SaveResult PerformSave(PendingSaveKind kind = PendingSaveKind::kSave);
 // Save > Screenshot...: opens the export options popup, prefilled from the panel. The file dialog
 // and the render happen in PerformScreenshotExport, once the user confirms.
 void DoExportPreviewPng();

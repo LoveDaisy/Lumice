@@ -258,14 +258,15 @@ void RegisterStatusBarTests(ImGuiTestEngine* engine) {
           g_state.renderer.lens_type = 0;
           g_state.renderer.fov = 60.0f;
           g_state.current_file_path = "scene.lmc";
-          g_state.dirty = false;
+          g_state.RememberProject();
         } },
       { "lens0-fov60-named-dirty",
         [] {
           g_state.renderer.lens_type = 0;
           g_state.renderer.fov = 60.0f;
           g_state.current_file_path = "scene.lmc";
-          g_state.dirty = true;
+          g_state.RememberProject();
+          g_state.sun.altitude += 1.0f;
         } },
     };
     CheckVariantsAreDistinct(ctx, kScene, IM_ARRAYSIZE(kScene));

@@ -250,6 +250,8 @@ TEST_F(ColorClassPresenter, TogglingWholeCrystalNeverDiscardsTheTypedExpression)
 TEST_F(ColorClassPresenter, ImportingAFilterKeepsTheRowsARefCanCarryAndCountsTheRest) {
   gui::FilterConfig f;
   f.name = "src_filter";
+  f.action = 1;  // Legacy Import takes positive rows even from an Exclude filter.
+  f.sym_b = f.sym_d = false;
   f.param.clear();
   f.param.push_back(
       gui::SummandText{ std::string{ "3-5" }, std::vector<gui::Factor>{ gui::Factor{ gui::RaypathParams{} } } });

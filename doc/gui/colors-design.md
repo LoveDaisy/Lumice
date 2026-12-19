@@ -20,7 +20,7 @@
 ### 两处 P/B/D 的作用范围
 
 - [Edit Entry](../../src/gui/edit_modals.cpp) 在整个物理 filter 上设置一组 P/B/D。一个 filter 内的各个 OR 行不能各选一套。
-- [Colors](../../src/gui/color_window.cpp) 在每个颜色条件（ref）上独立设置 P/B/D。两条自定义规则可以分别写 `3-5` 和 `3-5 [PBD]`。比较时采用[光路标签等价语义](../raypath/raypath-symmetry.md)，按实际展开后的集合判断。勾选数无法表示集合大小，展开也可能产生重复项。
+- [Colors](../../src/gui/colors_workspace.cpp) 在每个颜色条件（ref）上独立设置 P/B/D。两条自定义规则可以分别写 `3-5` 和 `3-5 [PBD]`。比较时采用[光路标签等价语义](../raypath/raypath-symmetry.md)，按实际展开后的集合判断。勾选数无法表示集合大小，展开也可能产生重复项。
 - **Copy filter** 只复制可完整表达的 Include 条件，并保留 P/B/D。复制后可独立编辑。
 
 ## 2. 每条光线只归一类

@@ -442,6 +442,9 @@ written, a notice names its location.
 
 ### Project File Format (`.lmc`)
 
+Run refreshes the simulation, not the saved project. New, Open and Quit check for unsaved edits,
+including display-only color changes. Cancelling or failing a requested save keeps the project open.
+
 Lumice reads **v1–v10** and saves the oldest format that preserves the project:
 
 - **v8** for ordinary projects.

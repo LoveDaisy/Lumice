@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <map>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "IconsFontAwesome6.h"
@@ -17,6 +19,7 @@
 #include "gui/tooltip.hpp"
 #include "include/lumice_engine.h"
 #include "presenter/axis_presets.hpp"
+#include "presenter/config_summary_presenter.hpp"
 #include "presenter/entry_editor_presenter.hpp"
 
 namespace lumice::gui {
@@ -36,9 +39,11 @@ struct Workspace {
   unsigned edit_generation = 0;
   components::CardListState stack, natural;
   EntryId draft_entry;
+  bool menu_draft = false;
   HaloColor draft{ 1, 1, 1 };
   std::weak_ptr<const TexturePayload> inspected;
-  std::array<std::optional<bool>, 16> assigned{};
+  static_assert(kExclusiveMaxClasses == std::extent_v<decltype(LUMICE_ColorAssignment::class_y)>);
+  std::array<std::optional<bool>, kExclusiveMaxClasses> assigned{};
 
   void Select(EntryId id, uint32_t rule = 0) {
     reveal_condition = false;
@@ -70,27 +75,7 @@ const FilterConfig* FilterFor(const GuiState& state, const EntryCard& entry) {
 }
 
 std::string FilterDescription(const GuiState& state, const EntryCard& entry) {
-  const auto* filter = FilterFor(state, entry);
-  if (!filter || filter->param.empty())
-    return "No filter";
-  std::string paths;
-  for (const auto& row : filter->param) {
-    if (row.factors.empty())
-      continue;
-    if (!paths.empty())
-      paths += " OR ";
-    paths += FormatSummandText(row.factors);
-  }
-  if (paths.empty())
-    return "No active filter";
-  std::string sym;
-  if (filter->sym_p)
-    sym += 'P';
-  if (filter->sym_b)
-    sym += 'B';
-  if (filter->sym_d)
-    sym += 'D';
-  return (filter->action ? "Exclude " : "Include ") + paths + (sym.empty() ? "" : " [" + sym + "]");
+  return FullFilterSummary(FilterFor(state, entry));
 }
 
 std::string Summary(const GuiState& state, const ColorClassConfig& cls) {
@@ -99,11 +84,17 @@ std::string Summary(const GuiState& state, const ColorClassConfig& cls) {
     return entry ? FilterDescription(state, *entry) : "Deleted population";
   }
   std::string result;
+  std::map<uint32_t, std::string> terms;
   for (const auto& ref : cls.match) {
+    auto& group = cls.combine == kDocumentCombineDnf ? terms[ref.term] : result;
+    if (!group.empty())
+      group += cls.combine == kDocumentCombineAny ? " OR " : " AND ";
+    group += (ref.match_all ? "Whole" : ref.predicate_text) + ("  " + PopulationName(state, EntryId{ ref.population }));
+  }
+  for (const auto& term : terms) {
     if (!result.empty())
-      result += cls.combine == kDocumentCombineAll ? " AND " : cls.combine == kDocumentCombineDnf ? " / " : " OR ";
-    result +=
-        (ref.match_all ? "Whole" : ref.predicate_text) + ("  " + PopulationName(state, EntryId{ ref.population }));
+      result += " OR ";
+    result += "[" + term.second + "]";
   }
   return result;
 }
@@ -138,7 +129,7 @@ std::optional<HaloColor> Palette(const float* rgb, EntryId id, bool menu = false
     components::DismissMenu();
   // A first custom pick must outlive the drag. Moving the row on its first intermediate
   // RGB would destroy the picker under the mouse. Existing colors can update immediately.
-  const bool drafting = !rgb && view.draft_entry == id;
+  const bool drafting = !rgb && view.draft_entry == id && view.menu_draft == menu;
   const HaloColor current = rgb ? HaloColor{ rgb[0], rgb[1], rgb[2] } : drafting ? view.draft : HaloColor{ 1, 1, 1 };
   ImGui::PushID(std::to_string(id.value).c_str());
   if (auto color = components::DrawColorField("custom_rgb", current)) {
@@ -146,6 +137,7 @@ std::optional<HaloColor> Palette(const float* rgb, EntryId id, bool menu = false
       result = color;
     else {
       view.draft_entry = id;
+      view.menu_draft = menu;
       view.draft = *color;
     }
   }
@@ -186,14 +178,20 @@ void Paint(GuiState& state, EntryId id, std::optional<size_t> index, HaloColor r
 
 void Remove(GuiState& state, size_t index) {
   const EntryId id{ state.raypath_color[index].population };
-  ColorClassPresenter(state).DeleteClass(index);
+  ColorClassPresenter presenter(state);
+  if (id.value)
+    presenter.RestoreNatural(id);
+  else
+    presenter.DeleteClass(index);
   view.Select(id);
 }
 
 void PaintMenu(GuiState& state, EntryId id, std::optional<size_t> index) {
   const float* rgb = index ? state.raypath_color[*index].color : nullptr;
-  if (Chip("##halo_color", rgb))
+  if (Chip("##halo_color", rgb)) {
+    view.draft_entry = {};
     components::RequestMenu("paint_menu");
+  }
   components::ItemTooltip(rgb ? "Change halo color" : "Natural spectrum. Click to assign a halo color.");
   if (const components::MenuPopup menu("paint_menu"); menu) {
     const auto limit = index ? std::string{} : PaintLimit(state, id);
@@ -634,13 +632,8 @@ void RenderColorsWorkspace(GuiState& state) {
   if (!limit.empty())
     components::ItemTooltip(limit.c_str());
   ImGui::SameLine();
-  const char* disabled = IsPrintTone(state.renderer)        ? kColorsDisabledPrintModeTooltip :
-                         IsChannelBrDisplay(state.renderer) ? kColorsDisabledChannelBrTooltip :
-                                                              nullptr;
-  if (Toggle("enable", "Enable colors", state.last_uploaded_as_composite,
-             disabled               ? disabled :
-             state.exclusive_colors ? nullptr :
-                                      "Assign a color first."))
+  const char* disabled = ColorsDisabledReason(state, false);
+  if (Toggle("enable", "Enable colors", state.last_uploaded_as_composite, disabled))
     ToggleCompositePreview(state);
   ImGui::SameLine();
   ImGui::TextUnformatted("Blend");
@@ -678,8 +671,8 @@ void RenderColorsWorkspace(GuiState& state) {
   const bool conflict = facts.ready && std::any_of(std::begin(facts.data.defeated), std::end(facts.data.defeated),
                                                    [](auto mask) { return mask != 0; });
   ImGui::TextDisabled("%s", facts.pending                    ? "Changes pending - Run or Revert" :
-                            disabled                         ? "Colors unavailable in this display" :
                             !facts.ready                     ? "Run to see assignments" :
+                            disabled                         ? "Colors unavailable in this display" :
                             AnySolo(state.raypath_color)     ? "Solo - natural layer hidden" :
                             conflict                         ? "Overlap - select a marked rule for ownership" :
                             state.last_uploaded_as_composite ? "Live display" :

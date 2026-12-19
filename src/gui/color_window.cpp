@@ -21,6 +21,24 @@
 
 namespace lumice::gui {
 
+const char* ColorsDisabledReason(const GuiState& state, bool no_visible_match) {
+  if (IsPrintTone(state.renderer))
+    return kColorsDisabledPrintModeTooltip;
+  if (IsChannelBrDisplay(state.renderer))
+    return kColorsDisabledChannelBrTooltip;
+  if (!state.HasComposite())
+    return "Assign a color first.";
+  if (no_visible_match)
+    return kColorsDisabledNoMatchTooltip;
+  const auto& frame = state.retained.accepted;
+  if (!frame || !frame->is_composite || frame->payload_epoch != state.committed_epoch ||
+      frame->payload_epoch <= state.display_epoch_floor)
+    return "Run to generate a colored preview before switching views.";
+  if (state.last_uploaded_as_composite != state.show_composite_preview)
+    return "Waiting for the selected preview.";
+  return nullptr;
+}
+
 // Publication and polling remain host orchestration, never widget side effects.
 bool PushDisplayState(const SceneDocument& state, LUMICE_Server* server) {
   if (server == nullptr || !state.HasComposite()) {
@@ -222,15 +240,12 @@ void RenderImport(GuiState& state, ColorClassPresenter& presenter) {
   if (auto choice = components::DrawSelector("import", ICON_FA_FILE_IMPORT " Import from filter",
                                              { choices.data(), choices.size() }, UiPx(200), !placements.empty(),
                                              "No entries with a filter in the scene.")) {
-    const auto& placement = placements[static_cast<size_t>(*choice)];
-    const auto& filter = state.filters[placement.filter_id];
     int skipped = 0;
-    auto copy = BuildClassFromFilter(placement.layer_idx, placement.crystal_pool_id, filter, skipped);
-    if (filter.action || skipped || copy.match.empty()) {
+    GetLocalState().selected = presenter.ImportFilter(placements[static_cast<size_t>(*choice)], skipped);
+    if (skipped) {
       AppendLoadNotice(
-          "Cannot copy excluded, empty or compound filter rows into a legacy class. Nothing was imported.");
-    } else {
-      GetLocalState().selected = presenter.AddClass(std::move(copy));
+          std::to_string(skipped) +
+          " composite filter row(s) skipped: color predicates are single-atom; use Combine all across refs.");
     }
   }
 }
@@ -364,11 +379,7 @@ void RenderLegacyBody(GuiState& state, LUMICE_Server* server) {
     }
   }
   const bool empty = NoVisibleMatchedColorClass(state, signals);
-  const bool print = IsPrintTone(state.renderer), channel = IsChannelBrDisplay(state.renderer);
-  const char* reason = print   ? kColorsDisabledPrintModeTooltip :
-                       channel ? kColorsDisabledChannelBrTooltip :
-                       empty   ? kColorsDisabledNoMatchTooltip :
-                                 nullptr;
+  const char* reason = ColorsDisabledReason(state, empty);
   const Command enable{
     "enable", "Enable colors", nullptr, !reason, reason, Command::Role::kToggle, state.last_uploaded_as_composite
   };

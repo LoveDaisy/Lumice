@@ -97,6 +97,7 @@ struct RenderSessionPresenter {
     float renderer_background[3];
     float renderer_paper[3];
     std::vector<ColorClassConfig> raypath_color;
+    int raypath_color_mode = kDocumentColorPainter;
     bool exclusive_colors = false;
     bool natural_visible = true;
     // Kept inline: engine-only snapshot tests use this value projection without the GUI object library.
@@ -115,6 +116,7 @@ struct RenderSessionPresenter {
       std::copy(std::begin(state.renderer.paper), std::end(state.renderer.paper), s.renderer_paper);
       s.raypath_color = state.raypath_color;
       s.exclusive_colors = state.exclusive_colors;
+      s.raypath_color_mode = state.raypath_color_mode;
       s.natural_visible = state.natural_visible;
       return s;
     }
@@ -131,6 +133,7 @@ struct RenderSessionPresenter {
       std::copy(std::begin(renderer_paper), std::end(renderer_paper), state.renderer.paper);
       state.raypath_color = raypath_color;
       state.exclusive_colors = exclusive_colors;
+      state.raypath_color_mode = raypath_color_mode;
       state.natural_visible = natural_visible;
     }
   };

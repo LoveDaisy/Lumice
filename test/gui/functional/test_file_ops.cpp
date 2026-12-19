@@ -36,6 +36,8 @@
 #include "gui/gui_state.hpp"
 #include "gui/server_poller.hpp"
 #include "imgui_internal.h"
+#include "presenter/color_class_presenter.hpp"
+#include "presenter/entry_editor_presenter.hpp"
 #include "support/scoped_result_frame.hpp"
 #include "test_gui_shared.hpp"
 
@@ -339,6 +341,72 @@ void DriveNewIntoTheModifiedPrompt(ImGuiTestContext* ctx) {
 }  // namespace
 
 void RegisterFileOpsTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "file_ops", "missing_population_stops_both_save_chains");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      const ScopedDocumentFile file("missing_population.lmc");
+      auto& state = gui::g_state;
+      ctx->Yield(3);
+      IM_CHECK(!state.HasUnsavedChanges());
+      state.current_file_path = file.path;
+      const auto id = state.layers[0].entries[0].id;
+      gui::EntryEditorPresenter entries(state, state);
+      IM_CHECK(entries.DuplicateEntry(id).has_value());
+      gui::ColorClassPresenter paint(state);
+      gui::ColorClassConfig base, rule;
+      base.population = static_cast<uint32_t>(id.value);
+      rule.match.emplace_back().population = base.population;
+      paint.Assign(base, { 1, 0, 0 });
+      paint.Assign(rule, { 0, 1, 0 });
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kSaved);
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(entries.DeleteEntry(id));
+      IM_CHECK(state.HasUnsavedChanges());
+      const auto invalid = gui::SerializeGuiStateJson(state);
+      const auto expect_blocked = [&] {
+        ctx->Yield(3);
+        IM_CHECK_EQ(gui::g_pending_action, gui::PendingAction::kNone);
+        IM_CHECK_EQ(gui::g_pending_save_kind, gui::PendingSaveKind::kNone);
+        IM_CHECK(gui::PeekGuiWarning().find("Colors") != std::string::npos);
+        IM_CHECK(state.current_file_path == file.path);
+        IM_CHECK(state.HasUnsavedChanges());
+        IM_CHECK(gui::SerializeGuiStateJson(state) == invalid);
+        ctx->ItemClick("Warning/OK");
+        ctx->Yield(2);
+      };
+      ctx->ItemClick("##TopBar/###toolbar_new");
+      ctx->ItemClick("Unsaved Changes/Save");
+      expect_blocked();
+      if (ctx->IsError())
+        return;
+      state.run_intent = gui::RunIntent::kLoaded;
+      state.dirty = true;
+      ctx->Yield(2);
+      DriveNewIntoTheModifiedPrompt(ctx);
+      ctx->ItemClick("Save Modified Config/Save anyway");
+      expect_blocked();
+      if (ctx->IsError())
+        return;
+      // The failed save did not replace the file, and fixing the reference allows
+      // saving again without completing an old New or consuming pending simulation work.
+      gui::GuiState original;
+      gui::LmcTexture tex;
+      IM_CHECK(gui::LoadLmcFile(file.path, original, tex));
+      IM_CHECK_EQ(original.raypath_color.size(), size_t(2));
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+      state.raypath_color.front().match.front().population = static_cast<uint32_t>(state.layers[0].entries[0].id.value);
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kDeferred);
+      ctx->Yield(3);
+      ctx->ItemClick("Save Modified Config/Save anyway");
+      ctx->Yield(2);
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(state.dirty);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+    };
+  }
+
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "file_ops", "each_save_menu_item_is_gated_on_its_own_precondition");
     t->GuiFunc = [](ImGuiTestContext*) {

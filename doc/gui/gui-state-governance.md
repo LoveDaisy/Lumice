@@ -27,7 +27,7 @@
 |---|---|---|---|
 | **T-struct·hard** | 拓扑变，抬 epoch floor 栅栏旧世代的迟到帧；**不清屏**，屏上画面保持到新世代替换（`gui-preview-lifecycle-architecture.md` §7.1） | `MarkStructHardDirty()`（`gui_state.hpp`；前名 `MarkFilterDirty`，被 S4 正名）= MarkDirty + display_epoch_floor=committed_epoch（2026-09-28 前还当场清零 snapshot_intensity / p99_raw_y，已去掉） | 编辑谓词/combine/增删类/增删 ref、filter 结构变、staged filter commit |
 | **T-struct·soft** | 配置脏但保留 carry-forward 纹理，旧世代迟到帧不设栅栏 | `MarkDirty()`（gui_state.hpp:693）只置 dirty | 晶体几何/朝向、光谱、layer/prob、sim_resolution |
-| **T-display** | 纯显示，即时下发 server，**不 dirty / 不 epoch** | `PushDisplayState`→`LUMICE_SetRaypathColors` | color rgb / visible / solo / z_order / composite mode |
+| **T-display** | 纯显示，即时下发 server，**不 dirty / 不 epoch** | `PushDisplayState`→`LUMICE_SetRaypathColors` | color rgb / visible / solo / z_order / natural_visible / composite mode |
 | **T-view** | 纯客户端显示或应用启动偏好 | 无 server 下发；启动输入仅播种一次 | lens / fov / view / exposure / background / `entry_edit_preview_style` |
 | **T-session** | 会话偏好，不持久、不 dirty、不进 ConfigSnapshot | 直接改字段 | show_composite_preview / color_window_open / trackball / look_at |
 
@@ -568,14 +568,18 @@ Lamp 下 Render 强制为当前工作区，Analyze 与 Inspector 不可用，切
 | `analysis_run_in_progress` | DERIVED（每帧从 `started` + poller 观测派生） | 不写主文档 | 文档切换清；其余由 reconcile 每帧重算 |
 | `analysis_freshness`（2026-11-14 失效统一，§10.1） | DERIVED（`kDerivedFieldsExcludeList` 登记；每帧 `RenderWorkspacePanels` 入口恰好派生一次，`ComputeAnalysisFreshness` 经 `AnalysisFreshnessFor`） | 不写主文档（派生只写该字段，I-display-inert） | 派生字段不缓存语义：文档切换 / Run / Revert 后下一帧重算即是当前真值，无需任何重同步路径；五个消费面（§10.1 展示行）只读 |
 
-**Colors 面板**（`ColorClassConfig` = `ColorClassStructState` + `ColorClassDisplayState`；`ColorClassRefConfig` 7 字段；
-`raypath_color_mode`；面板自身无 TU-local 编辑缓冲）：
+**Colors 面板**（`ColorClassConfig` = `ColorClassStructState` + `ColorClassDisplayState`）：
+
+`dirty` 是模拟状态，不是保存凭据。启动、新建、成功打开 `.lmc` 与成功保存记录项目写入器的配置投影
+`saved_project`，不含纹理；JSON 导入没有保存基线。New / Open / Quit 同步比较投影，不能编码也视作未保存。
+文件名星号只采样该比较结果，不参与丢弃裁决。Run / Revert 不重写文件基线，Save 不清模拟改动。
+选择保存后，只有写入并关闭文件成功才继续排队的动作，取消或失败均丢弃队列动作。
 
 | 字段 | 档位 | 面板→主窗口 | 主窗口→面板 |
 |---|---|---|---|
-| `combine` / `match`（含每个 ref 的 `layer_idx` / `crystal_pool_id` / `match_all` / `predicate_text` / `sym_p/b/d`） | T-struct·hard | 面板直接改 `state.raypath_color` 本体，`RaypathColorStructChanged` 每帧 diff → `MarkStructHardDirty` | New：整体替换；Open：文档内容整体赋值；Revert：`ConfigSnapshot::raypath_color` 与 `crystals` / `layers` 在同一次 `ApplyTo` 里原子回滚——**ref 索引不失配**。**删层**（`NotifyLayerDeleted`，`src/gui/edit_modals.cpp`）现同时遍历每个 ref 做位置补偿，规则与编辑弹窗 `g_modal_layer_idx` 的补偿共用同一个纯函数 `CompensatePositionalIndexForDeletion`（同文件；§11 普查后它有了第三个消费者 `pick_link_source`，并因此从 `CompensateLayerIndexForDeletion` 改名——它从未依赖下标是层的）：`layer_idx == deleted` → `-1` 悬空（`ResolveColorRef` 走既有 `kLayerMissing` 分支，面板显示 " (deleted)"）；`layer_idx > deleted` → `--layer_idx`；小于 → 不动。这一遍历**不**挂在「模态是否开着」的门槛之后。之前的缺口：ref 保留旧下标而静默指向前移进来的那一层，且 `ResolveColorRef` 的两种检测（越界 / 新层不含该 crystal）都是副作用式的，当后一层恰好复用同一 `crystal_pool_id` 时零提示——`test/composition-correctness/gui/test_color_ref_layer_delete_chain.cpp` 钉住的正是「下标 + 物理层身份」这一对，而不是单独的 `kResolved` |
-| `color[3]` / `visible` / `solo` / `z_order` / `raypath_color_mode` | T-display | `DiffAgainstDisplayBaseline` 每帧 diff → `PushDisplayState` 直推 server，不经 dirty / epoch（有意双通道） | Revert 回滚字段后由 `InvalidateEffectsBaselines` 强制下一帧重推 |
-| 面板「选中 / 展开」态 | T-session（ImGui 折叠态，按 widget ID） | 不存在于 `GuiState` | 无可回滚之物——Colors 的编辑就是改本体，本体已随 Revert 回滚 |
+| `exclusive_colors` / `created` / `population` / `combine` / `match`（含每个 ref 的 `population` / `term`；旧格式使用 `layer_idx` / `crystal_pool_id` / `match_all` / `predicate_text` / `sym_p/b/d`） | T-struct·hard | 面板直接改 `state.raypath_color` 本体，`RaypathColorStructChanged` 每帧 diff → `MarkStructHardDirty` | New：整体替换；Open：文档内容整体赋值；Revert：`ConfigSnapshot::raypath_color` 与 `crystals` / `layers` 在同一次 `ApplyTo` 里原子回滚——**ref 索引不失配**。**删层**（`NotifyLayerDeleted`，`src/gui/edit_modals.cpp`）现同时遍历每个 ref 做位置补偿，规则与编辑弹窗 `g_modal_layer_idx` 的补偿共用同一个纯函数 `CompensatePositionalIndexForDeletion`（同文件；§11 普查后它有了第三个消费者 `pick_link_source`，并因此从 `CompensateLayerIndexForDeletion` 改名——它从未依赖下标是层的）：`layer_idx == deleted` → `-1` 悬空（`ResolveColorRef` 走既有 `kLayerMissing` 分支，面板显示 " (deleted)"）；`layer_idx > deleted` → `--layer_idx`；小于 → 不动。这一遍历**不**挂在「模态是否开着」的门槛之后。之前的缺口：ref 保留旧下标而静默指向前移进来的那一层，且 `ResolveColorRef` 的两种检测（越界 / 新层不含该 crystal）都是副作用式的，当后一层恰好复用同一 `crystal_pool_id` 时零提示——`test/composition-correctness/gui/test_color_ref_layer_delete_chain.cpp` 钉住的正是「下标 + 物理层身份」这一对，而不是单独的 `kResolved` |
+| `color[3]` / `visible` / `solo` / `z_order` / `natural_visible` / `raypath_color_mode` | T-display | `DiffAgainstDisplayBaseline` 每帧 diff → `PushDisplayState`，不经 dirty / epoch；互斥规则结构与提交快照不符或尚未提交时不推，以免错绑旧帧的通道 | Revert 回滚字段后由 `InvalidateEffectsBaselines` 强制下一帧重推 |
+| 双栏选择、滚动、拾色草稿与命中缓存 | T-session（`colors_workspace.cpp` 的 `Workspace`） | 选择以 `created` / `EntryId` 寻址，卡片和 Edit Entry 设色也更新选择 | `ResetFrontendState` 经 `ResetColorWindowView` 复位，换文档或 Revert 不复用旧目标 |
 
 `crystal_pool_id` 的重指向半支**结构性不适用**：crystal 池 append-only（全仓无 `crystals.erase`）。这是「当前不存在
 这个攻击面」，不是「验证过没问题」；若将来加入 crystal 删除 / 压缩，本行要重审。同理，`state.layers` 今天只有
@@ -665,9 +669,9 @@ effective filter presence; engine translation skips empty factors; project savin
 compiled rows. Raw draft-only changes therefore do not request a re-simulation or persist an
 invalid row. Removing a previously compiled predicate still changes the executable scene.
 
-`SavedFilterChoices` compares the reachable candidate rows against a **file** baseline, not
-`last_committed_state`. Successful writes and document switches replace it. Auto-commit and
-Revert never do. `FilterForProject` drops uncompiled rows for both this comparison and the codec.
+`HasUnsavedChanges` compares the project writer’s projection against the **file** baseline, not
+`last_committed_state`. The writer visits bound entries and applies `FilterForProject`, so
+inactive candidates count but orphaned pool slots and uncompiled rows do not.
 If the Solo target was dropped, surviving rows are off; `restore_enabled` on v10 object rows
 records the switches that **Restore selection** can bring back. A reader unaware of that key
 still sees `enabled: false`. Blank editor slots carry only keyboard identity, never switches.

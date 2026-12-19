@@ -105,6 +105,8 @@ GuiState MakeModifiedState() {
   cls.match.push_back(ref);
   s.raypath_color.push_back(cls);
   s.exclusive_colors = true;
+  s.raypath_color_mode = kDocumentColorDominant;
+  s.natural_visible = false;
 
   return s;
 }
@@ -153,6 +155,8 @@ TEST(ConfigSnapshot, FromCapturesAllConfigFields) {
 
   // task-349.2 Step 2: raypath_color mirror.
   EXPECT_EQ(snap.exclusive_colors, s.exclusive_colors);
+  EXPECT_EQ(snap.raypath_color_mode, s.raypath_color_mode);
+  EXPECT_EQ(snap.natural_visible, s.natural_visible);
   ASSERT_EQ(snap.raypath_color.size(), s.raypath_color.size());
   EXPECT_FLOAT_EQ(snap.raypath_color[0].color[0], 0.2f);
   EXPECT_EQ(snap.raypath_color[0].combine, 1);
@@ -232,6 +236,8 @@ TEST(ConfigSnapshot, ApplyToRestoresConfigFieldsAndPreservesRuntimeState) {
   // task-349.2 Step 2: raypath_color is CONFIG, ApplyTo replaces it (junk
   // classes seeded above are gone, source content restored 1:1).
   EXPECT_EQ(target.exclusive_colors, source.exclusive_colors);
+  EXPECT_EQ(target.raypath_color_mode, source.raypath_color_mode);
+  EXPECT_EQ(target.natural_visible, source.natural_visible);
   ASSERT_EQ(target.raypath_color.size(), source.raypath_color.size());
   EXPECT_EQ(target.raypath_color[0].combine, source.raypath_color[0].combine);
   EXPECT_FLOAT_EQ(target.raypath_color[0].color[1], source.raypath_color[0].color[1]);

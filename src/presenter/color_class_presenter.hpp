@@ -4,6 +4,14 @@
 
 namespace lumice::gui {
 
+// Keep in sync with config/color_class_table.{hpp,cpp} (classes, terms, literal length)
+// and config/color_gate_table.cpp (distinct conditions by population and symmetry).
+inline constexpr size_t kExclusiveMaxClasses = 16;
+inline constexpr size_t kExclusiveMaxTerms = 32;
+inline constexpr size_t kExclusiveMaxConditions = 16;
+inline constexpr size_t kExclusiveMaxPerGroup = 8;
+inline constexpr size_t kExclusiveMaxFaces = 15;
+
 // Physical slots bind server lanes. Display ordering must never move those slots.
 std::vector<size_t> ColorClassDisplayOrder(const SceneDocument& document);
 void CompactZOrder(SceneDocument& document);
@@ -35,6 +43,7 @@ std::vector<ColorFilterPlacement> CollectPlacementsWithFilter(const SceneDocumen
 using HaloColor = std::array<float, 3>;
 std::optional<size_t> PopulationPaint(const SceneDocument& document, EntryId id);
 std::optional<size_t> FindPaint(const SceneDocument& document, uint32_t created);
+std::string ColorFactorText(const Factor& factor);
 std::string ValidateColorCondition(const std::string& text);
 std::string CopyFilterConditions(const FilterConfig& filter, uint32_t population, ColorClassConfig& result);
 
@@ -44,6 +53,7 @@ class ColorClassPresenter {
   std::string CheckCapacity(size_t count = 1) const;
   size_t Assign(ColorClassConfig cls, HaloColor color);
   void RemoveMissingBases();
+  void RestoreNatural(EntryId id);
   size_t AddClass(ColorClassConfig cls = {});
   bool DeleteClass(size_t physical);
   void ClearClasses();

@@ -808,8 +808,8 @@ struct DefaultDiffRow {
 // answered structurally by what SerializeGuiStateJson emits, and the answer for every OTHER root
 // key is "yes". Special cases:
 //   layers          — the entries of namespace 4. crystals / filters have no root key of their own
-//                     (they are serialized inline under layers[].entries[]), and raypath_color is
-//                     not serialized at all. Exclusive Colors and its ID allocator are also document-local.
+//                     (they are serialized inline under layers[].entries[]). Both legacy_colors and
+//                     exclusive_colors, and the population allocator, are document-local too.
 //                     A key path into it would carry a document-local index, which cannot be a
 //                     personal default.
 //   schema_version  — a format version constant, not a SceneDocument field at all. It is identical on

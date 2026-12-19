@@ -441,8 +441,8 @@ TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader
     EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), version);
     GuiState loaded;
     ASSERT_TRUE(LoadLmcFile(file.path, loaded, texture));
-    if (!source.exclusive_colors.empty()) {
-      EXPECT_EQ(nlohmann::json::parse(loaded.exclusive_colors), nlohmann::json::parse(source.exclusive_colors));
+    if (source.exclusive_colors) {
+      EXPECT_EQ(ExclusiveColorsJson(loaded, true), ExclusiveColorsJson(source, true));
       ASSERT_NE(loaded.Find(entry.id), nullptr);
       EXPECT_EQ(loaded.next_entry_id, source.next_entry_id);
     }
@@ -452,7 +452,8 @@ TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader
     EXPECT_EQ(test::CoreJson(loaded), test::CoreJson(source));
   };
   check(8);
-  source.exclusive_colors = R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})";
+  ASSERT_TRUE(ReadExclusiveColors(source, nlohmann::json::parse(
+      R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})")));
   check(9);
   rows[0].participation.enabled = false;
   check(10);

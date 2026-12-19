@@ -253,6 +253,10 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     // Display-time composite/xyz toggle (own single-writer contract, orthogonal to sim/dirty)
     "show_composite_preview",
     "last_uploaded_as_composite",
+    // Project writer baseline and sampled status hint (not simulation inputs)
+    "saved_project",
+    "next_file_indicator_update",
+    "file_indicator_modified",
     // Revert baseline
     "last_committed_state",
     // Edge-trigger baseline for display-state push. Updated by
@@ -269,7 +273,6 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     "server_session_is_analysis",
     // Dirty flag (this is the effect output, not an input to the reconciler)
     "dirty",
-    "saved_filter_choices",  // File prompt only, independent of simulation state.
     // Runtime-derived aspect clamp info (populated by ApplyAspectRatio)
     "aspect_clamp",
     // CPU-readable mirror of the background TEXTURE's pixels, written by LoadAndUploadBgImage

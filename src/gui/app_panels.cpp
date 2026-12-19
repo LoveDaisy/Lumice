@@ -24,6 +24,7 @@
 #include "gui/components/controls.hpp"
 #include "gui/components/form_layout.hpp"
 #include "gui/components/picture_input.hpp"
+#include "gui/components/text_navigation.hpp"
 #include "gui/components/window_shell.hpp"
 #include "gui/components/workspace_shell.hpp"
 #include "gui/composite_exposure_push.hpp"
@@ -577,7 +578,7 @@ void RenderTopBar(float window_width) {
           DoSave();
         }
         if (components::DrawMenuAction("Save Copy")) {
-          DoSaveAs();
+          DoSave(PendingSaveKind::kSaveAs);
         }
       }
       ImGui::Separator();
@@ -714,8 +715,7 @@ void RenderTopBar(float window_width) {
     const char* mode_label = composite_now ? "Colored" : "Full Spectrum";
     const std::string checkbox_id = std::string(mode_label) + "##CompositePreviewToggle";
     bool checked = composite_now;
-    const bool print_disabled = IsPrintTone(g_state.renderer);
-    const bool channel_disabled = IsChannelBrDisplay(g_state.renderer);
+    const char* reason = ColorsDisabledReason(g_state, composite_empty);
     {
       // The check mark must contrast with the selected accent-filled checkbox.
       const components::ControlColors composite_colors(
@@ -723,11 +723,9 @@ void RenderTopBar(float window_width) {
             { ImGuiCol_FrameBgHovered, AccentColor(0.75f) },
             { ImGuiCol_CheckMark, components::ControlColor(ImGuiCol_Text) } },
           composite_now);
-      // doc/rendering/print-mode-subtractive-ink.md §7 instance 2 — the top-bar half. Its twin is the Colors
-      // window's "Enable colors" checkbox (color_window.cpp), and the two read the same predicate and
-      // the same two tooltip constants in the same priority order so they cannot drift.
+      // Both Colors editors use the same eligibility and explanation as the toolbar.
       {
-        const components::DisabledControls disabled{ composite_empty || print_disabled || channel_disabled };
+        const components::DisabledControls disabled{ reason != nullptr };
         if (Checkbox(checkbox_id.c_str(), &checked)) {
           ToggleCompositePreview(g_state);
         }
@@ -738,12 +736,8 @@ void RenderTopBar(float window_width) {
     // "no matches" reason (a12: shared string with the Colors-window mirror);
     // when enabled, show the existing "Currently: Colored / Full Spectrum" hint.
     if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
-      if (print_disabled) {
-        SetWrappedTooltip("%s", kColorsDisabledPrintModeTooltip);
-      } else if (channel_disabled) {
-        SetWrappedTooltip("%s", kColorsDisabledChannelBrTooltip);
-      } else if (composite_empty) {
-        SetWrappedTooltip("%s", kColorsDisabledNoMatchTooltip);
+      if (reason) {
+        SetWrappedTooltip("%s", reason);
       } else {
         SetWrappedTooltip(
             "Toggle colored composite / full-spectrum preview.\n"
@@ -3310,7 +3304,14 @@ void RenderStatusBar(float window_width, float window_height) {
     ImGui::Text("No file");
   } else {
     auto filename = g_state.current_file_path.filename().u8string();
-    if (g_state.HasUnsavedChanges()) {
+    // Sample the status hint, not the safety decision: destructive actions always
+    // compare synchronously. Do not serialize a named project at display frequency.
+    const double now = components::ReadViewTiming().seconds;
+    if (now >= g_state.next_file_indicator_update) {
+      g_state.file_indicator_modified = g_state.HasUnsavedChanges();
+      g_state.next_file_indicator_update = now + 0.25;
+    }
+    if (g_state.file_indicator_modified) {
       ImGui::Text("%s *", filename.c_str());
     } else {
       ImGui::Text("%s", filename.c_str());
@@ -3676,16 +3677,19 @@ void ResolvePendingAction(GLFWwindow* window) {
   g_pending_action = PendingAction::kNone;
 }
 
+static void ResumeAfterSave(GLFWwindow* window, SaveResult result) {
+  if (result == SaveResult::kSaved)
+    ResolvePendingAction(window);
+  else if (result != SaveResult::kDeferred)
+    g_pending_action = PendingAction::kNone;
+}
+
 void RenderUnsavedPopup(GLFWwindow* window) {
   if (const auto action = DrawRenderDecision(
           8, g_show_unsaved_popup, "Unsaved Changes", "You have unsaved changes. Save before continuing?",
           { { "save", "Save" }, { "discard", "Don't Save" }, { "cancel", "Cancel" } })) {
     if (*action == "save") {
-      if (DoSave()) {
-        ResolvePendingAction(window);
-      } else if (!g_show_save_modified_popup) {
-        g_pending_action = PendingAction::kNone;
-      }
+      ResumeAfterSave(window, DoSave());
     } else if (*action == "discard") {
       ResolvePendingAction(window);
     } else {
@@ -3705,11 +3709,7 @@ void RenderSaveModifiedPopup(GLFWwindow* window) {
     const auto kind = g_pending_save_kind;
     g_pending_save_kind = PendingSaveKind::kNone;
     if (*action == "save") {
-      if ((kind == PendingSaveKind::kSave && PerformSave()) || (kind == PendingSaveKind::kSaveAs && PerformSaveAs())) {
-        ResolvePendingAction(window);
-      } else {
-        g_pending_action = PendingAction::kNone;
-      }
+      ResumeAfterSave(window, PerformSave(kind));
     } else {
       g_pending_action = PendingAction::kNone;
       if (*action == "run") {

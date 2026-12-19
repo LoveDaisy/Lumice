@@ -1539,12 +1539,6 @@ std::vector<Layer> CompiledLayers(const std::vector<Layer>& layers,
 FilterConfig CompiledFilter(const FilterConfig& filter);
 FilterConfig FilterForProject(const FilterConfig& filter);
 
-// File identity is independent of both the running scene and transient pool allocation keys.
-struct SavedFilterChoices {
-  std::vector<std::pair<EntryId, FilterConfig>> bindings;
-  static SavedFilterChoices From(const SceneDocument& document);
-  bool Matches(const SceneDocument& document) const;
-};
 bool CompiledFiltersEqual(const StableIdPool<FilterId, FilterConfig>& a, const StableIdPool<FilterId, FilterConfig>& b);
 
 inline const char* CrystalTypeName(CrystalType type) {

@@ -1,8 +1,29 @@
 #include "gui/file_io.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include "gui/app.hpp"
 #include "gui/gui_state.hpp"
 namespace lumice::gui {
+// Use the writer's projection, not a second list of fields. An unencodable edit must
+// never make a destructive action look safe, even if the baseline is also unavailable.
+static std::string ProjectBaseline(const SceneDocument& document) {
+  try {
+    return SerializeGuiStateJson(document);
+  } catch (const nlohmann::json::exception&) {
+    return {};
+  }
+}
+
+void GuiState::RememberProject() {
+  saved_project = ProjectBaseline(*this);
+  next_file_indicator_update = 0;
+}
+
+bool GuiState::HasUnsavedChanges() const {
+  return saved_project.empty() || saved_project != ProjectBaseline(*this);
+}
+
 bool SaveLmcFile(const std::filesystem::path& path, const GuiState& state, const PreviewRenderer& preview,
                  bool save_texture) {
   ProjectTextureView texture;

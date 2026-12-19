@@ -8,6 +8,7 @@ namespace lumice::gui {
 // Widgets mutate the document only. Frame-tail reconciliation owns all effects.
 void RenderColorWindow(GuiState& state, LUMICE_Server* server);
 void ResetColorWindowView();
+const char* ColorsDisabledReason(const GuiState& state, bool no_visible_match);
 void ResetColorsWorkspace();
 void RenderColorsWorkspace(GuiState& state);
 void DrawHaloColor(GuiState& state, EntryId id, bool label);
