@@ -9,6 +9,7 @@
 #include "gui/color_window.hpp"
 #include "gui/edit_modals.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/gui_state_reconcile.hpp"
 #include "gui/panels.hpp"
 #include "gui/theme.hpp"
 #include "imgui_internal.h"
@@ -269,9 +270,100 @@ void EndRealServerScene() {
   gui::g_state.display_epoch_floor = 0;
 }
 
+// Both documents share a real CPU server. Equal lane counts are deliberate: the server
+// would accept the second document's legacy display settings for the first one's lanes.
+void SwitchFromLiveColors(ImGuiTestContext* ctx, bool baked) {
+  ResetTestState();
+  const ScopedPopups guard(ctx);
+  BeginRealServerScene(0.2f);
+  struct Cleanup {
+    ~Cleanup() {
+      g_frame_observer = {};
+      EndRealServerScene();
+    }
+  } cleanup;
+  auto& state = gui::g_state;
+  state.renderer.sim_resolution_index = 0;
+  state.EnsureEntityIds();
+  const auto first = state.layers[0].entries[0].id;
+  gui::EntryEditorPresenter editor(state, state);
+  IM_CHECK(editor.DuplicateEntry(first).has_value());
+  gui::ColorClassPresenter painter(state);
+  gui::ColorClassConfig base, rule;
+  base.population = static_cast<uint32_t>(first.value);
+  painter.Assign(base, { 1, 0, 0 });
+  auto& ref = rule.match.emplace_back();
+  ref.population = base.population;
+  ref.match_all = false;
+  ref.predicate_text = "3-5";
+  ref.sym_p = ref.sym_b = ref.sym_d = true;
+  painter.Assign(rule, { 1, 1, 0 });
+  const auto path = GuiTestTempPath(baked ? "exclusive-baked.lmc" : "legacy-blank.lmc");
+  auto next = state;
+  next.sun.altitude = 51;
+  if (baked) {
+    const std::vector<unsigned char> pixels(12 * 6 * 3, 127);
+    gui::g_preview.UpdateCpuTextureData(pixels.data(), 12, 6);
+  } else {
+    next.exclusive_colors = false;
+    next.raypath_color = { MakeMatchAllClass(0, 1, 0, 0), MakeMatchAllClass(0, 0, 1, 1) };
+  }
+  IM_CHECK(gui::SaveLmcFile(path, next, gui::g_preview, baked));
+  IM_CHECK(RunToDone(ctx));
+  IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return state.last_uploaded_as_composite; }));
+  const auto previous = state.committed_epoch;
+  bool opened = false;
+  g_frame_observer.before_swap = [&] {
+    if (!opened) {
+      gui::DoOpen(path);  // Baked upload needs the render thread's GL context.
+      opened = true;
+    }
+  };
+  ctx->Yield(3);
+  g_frame_observer = {};
+  IM_CHECK(opened && state.sun.altitude == 51 && !state.committed_epoch);
+  IM_CHECK_EQ(state.exclusive_colors, baked);
+  IM_CHECK_EQ(state.last_committed_state.has_value(), baked);
+  IM_CHECK(!gui::ReconcileGuiEffects(state).need_display_push && !state.last_pushed_display_state);
+  if (baked) {
+    IM_CHECK(editor.DeleteEntry(first));
+    IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+    const auto before = gui::g_server_poller.LoadSnapshot();
+    IM_CHECK(gui::DoRun(true));
+    IM_CHECK(!state.committed_epoch && !gui::PeekGuiWarning().empty());
+    // A restart would publish a reset synchronously, even before the worker's first tick.
+    IM_CHECK(gui::g_server_poller.LoadSnapshot() == before);
+  } else {
+    std::vector<int> flags{ 7, 7 };
+    gui::PollColorClassSignal(state, gui::g_server, flags);
+    IM_CHECK(flags[0] == 7 && flags[1] == 7);
+  }
+  // Force the stale publication independently of the producer guards. Exercise both the
+  // normal frame pump and the source a failed upload would retain for Retry/Save.
+  gui::g_server_poller.Stop();
+  gui::g_server_poller.ResetGenerationForTest();
+  gui::g_server_poller.PollOnceForTest(gui::g_server);
+  const auto late = gui::g_server_poller.LoadSnapshot();
+  IM_CHECK(late && late->valid && late->payload && late->payload->payload_epoch == previous);
+  state.RetainPending(*late);
+  ctx->Yield(3);
+  IM_CHECK(!state.retained.accepted && !state.retained.pending && !state.last_uploaded_texture_serial);
+  IM_CHECK_EQ(gui::g_preview.HasTexture(), baked);
+  if (baked)
+    IM_CHECK_EQ(gui::g_preview.GetTextureWidth(), 12);
+}
+
 }  // namespace
 
 void RegisterColorWindowTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "switch_from_live_colors_to_blank_legacy");
+    t->TestFunc = [](ImGuiTestContext* ctx) { SwitchFromLiveColors(ctx, false); };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "switch_from_live_colors_to_rejected_baked_run");
+    t->TestFunc = [](ImGuiTestContext* ctx) { SwitchFromLiveColors(ctx, true); };
+  }
   {
     auto* t = IM_REGISTER_TEST(engine, "color_window", "copy_filter_and_retarget_at_high_dpi");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -338,6 +430,13 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       ctx->WindowResize(kColorsWindowRef, { gui::UiPx(560), gui::UiPx(480) });
       ctx->Yield(4);
       ArchiveColors(ctx, "cross-layer-150.png");
+      const auto* list = ctx->ItemInfo("**/stack/1/###card").Window;
+      IM_CHECK(list);
+      ctx->MouseMove("**/stack/1/###card");
+      ctx->MouseWheel(ImVec2(-4, 0));
+      ctx->Yield(3);
+      IM_CHECK_EQ(list->ScrollMax.x, 0.0f);
+      IM_CHECK_EQ(list->Scroll.x, 0.0f);
       ctx->ItemClick("**/stack/1/###card");
       ctx->Yield(3);
       ArchiveColors(ctx, "filter-updated-150.png");
