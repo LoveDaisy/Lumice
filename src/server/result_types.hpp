@@ -394,6 +394,12 @@ struct ResultFrame {
   std::vector<RenderResult> render_results_;
   std::vector<RawXyzResult> xyz_results_;
   std::vector<CompositeResult> composite_results_;
+  struct Assignment {
+    std::vector<std::shared_ptr<const float[]>> planes;
+    std::vector<unsigned> conflicts;
+    std::vector<unsigned> created;
+  };
+  std::vector<Assignment> assignments_;  // indexed like xyz_results_ when exclusive
   std::optional<StatsResult> stats_result_;
   // The analysis run's result (Server::StartRaypathAnalysis). Set only when the
   // consumer set that produced this snapshot held a RaypathHistogramConsumer,

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
@@ -857,6 +858,8 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
       for (int k = 0; k < layer.entry_count; k++) {
         const auto& ej = entries[k];
         auto& e = layer.entries[k];
+        if (ej.contains("population"))
+          out->populations[i][k] = ns::ColorId(ej.at("population"));
         if (!ej.contains("crystal")) {
           return LUMICE_ERR_MISSING_FIELD;
         }
@@ -1509,7 +1512,10 @@ LUMICE_ErrorCode JsonToConfig(const nlohmann::json& root, ConfigScratch* out) {
   // v4.9: compositions[i].term_ids/term_counts are also owning
   // heap pointers — same memset-would-leak hazard as raypath_color; release first.
   ConfigReleaseCompositions(out);
-  std::memset(out, 0, sizeof(ConfigScratch));
+  // Value-initialize in place: the Colors object is non-trivial and the
+  // entire scratch object is too large for a stack temporary.
+  std::destroy_at(out);
+  std::uninitialized_value_construct_n(out, 1);
   out->spectrum = "D65";  // Safe default (memset leaves nullptr)
 
   // Crystals (required)
@@ -1578,7 +1584,12 @@ LUMICE_ErrorCode JsonToConfig(const nlohmann::json& root, ConfigScratch* out) {
 
   // Raypath color classes (optional, Design 2)
   if (root.contains("raypath_color")) {
-    err = JsonToRaypathColor(root.at("raypath_color"), out);
+    const auto& colors = root.at("raypath_color");
+    if (colors.contains("assignment")) {
+      out->exclusive_colors = colors.get<ns::RaypathColorConfig>();
+      return LUMICE_OK;
+    }
+    err = JsonToRaypathColor(colors, out);
     if (err != LUMICE_OK) {
       return err;
     }

@@ -1,5 +1,8 @@
 #include "config/color_class_table.hpp"
 
+#include <algorithm>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -37,8 +40,9 @@ uint8_t ResolveRefToBit(const RaypathColorRef& ref, const ColorGateTable& table)
     // same tuple or a ref with non-default symmetry_ would silently resolve to
     // the first same-predicate entry (default symmetry) and inherit its bit —
     // directly violating AC2 (bit map preserved across symmetry).
-    if (e.layer_ == ref.layer_ && e.crystal_id_ == ref.crystal_ && e.predicate_ == ref.predicate_ &&
-        e.symmetry_ == ref.symmetry_) {
+    if (e.population_ == ref.population_ &&
+        (ref.population_ || (e.layer_ == ref.layer_ && e.crystal_id_ == ref.crystal_)) &&
+        e.predicate_ == ref.predicate_ && e.symmetry_ == ref.symmetry_) {
       return e.bit_;
     }
   }
@@ -48,12 +52,28 @@ uint8_t ResolveRefToBit(const RaypathColorRef& ref, const ColorGateTable& table)
 
 }  // namespace
 
-ColorClassTable BuildColorClassTable(const RaypathColorConfig& color_cfg, const SceneConfig& /*scene*/,
+ColorClassTable BuildColorClassTable(const RaypathColorConfig& color_cfg, const SceneConfig& scene,
                                      const ColorGateTable& gate_table) {
   ColorClassTable out;
+  auto& program = out.program_;
+  program.enabled = color_cfg.exclusive_;
+  out.natural_ = color_cfg.natural_;
+  if (program.enabled && color_cfg.classes_.size() > 16)
+    throw std::invalid_argument("Colors: maximum 16 classes");
+  std::set<uint32_t> serials;
+  unsigned populations = 0;
   out.classes_.reserve(color_cfg.classes_.size());
 
   for (const auto& cc : color_cfg.classes_) {
+    const auto index = out.classes_.size();
+    std::map<unsigned, unsigned> terms;
+    if (program.enabled) {
+      if (!cc.created_ || !serials.insert(cc.created_).second || cc.match_.empty())
+        throw std::invalid_argument("Colors: expected unique created and nonempty rule");
+      program.created[index] = cc.created_;
+      if (cc.whole_)
+        populations |= 1u << index;
+    }
     ColorClass cls{};
     cls.color_[0] = cc.color_[0];
     cls.color_[1] = cc.color_[1];
@@ -63,7 +83,7 @@ ColorClassTable BuildColorClassTable(const RaypathColorConfig& color_cfg, const 
     // yields identical iteration order to the pre-342.2 code (which used the vector
     // position directly). LUMICE_SetRaypathColors overrides this later at display-time.
     cls.z_order_ = static_cast<int>(out.classes_.size());
-    if (cc.combine_ == "any") {
+    if (cc.combine_ == "any" || (program.enabled && cc.combine_ == "dnf")) {
       cls.combine_ = ColorClassCombine::kAny;
     } else if (cc.combine_ == "all") {
       cls.combine_ = ColorClassCombine::kAll;
@@ -84,9 +104,19 @@ ColorClassTable BuildColorClassTable(const RaypathColorConfig& color_cfg, const 
         ++skipped;
         continue;
       }
+      if (program.enabled) {
+        if ((cc.combine_ == "dnf") != (ref.term_ != 0))
+          throw std::invalid_argument("Colors: term required only for dnf");
+        terms[cc.combine_ == "any" ? ref_bit : ref.term_] |= 1u << ref_bit;
+      }
       cls.member_bits_ |= (static_cast<uint64_t>(1) << ref_bit);
     }
 
+    for (const auto& term : terms) {
+      if (program.count == 32)
+        throw std::invalid_argument("Colors: maximum 32 conjunctions");
+      program.terms[program.count++] = (1u << (16 + index)) | term.second;
+    }
     if (skipped > 0) {
       LOG_WARNING("raypath_color: color class skipped {} ref(s) that overflowed the {}-bit component budget", skipped,
                   ComponentTable::kMaxBits);
@@ -105,10 +135,22 @@ ColorClassTable BuildColorClassTable(const RaypathColorConfig& color_cfg, const 
     out.classes_.push_back(cls);
   }
 
+  if (program.enabled)
+    CompileSpecificity(scene, gate_table, populations, program);
   return out;
 }
 
 bool NeedsRebuild(const ColorClassTable& old_table, const ColorClassTable& new_table) {
+  if (old_table.program_.enabled != new_table.program_.enabled)
+    return true;
+  if (old_table.program_.enabled) {
+    const auto& a = old_table.program_;
+    const auto& b = new_table.program_;
+    if (a.count != b.count || !std::equal(a.terms, a.terms + a.count, b.terms) ||
+        !std::equal(std::begin(a.suppress), std::end(a.suppress), b.suppress) ||
+        !std::equal(std::begin(a.created), std::end(a.created), b.created))
+      return true;
+  }
   if (old_table.classes_.size() != new_table.classes_.size()) {
     return true;
   }

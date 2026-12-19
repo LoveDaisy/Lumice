@@ -1,6 +1,7 @@
 #ifndef CONFIG_RAYPATH_COLOR_CONFIG_H_
 #define CONFIG_RAYPATH_COLOR_CONFIG_H_
 
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -35,6 +36,8 @@ inline constexpr const char* kDefaultCompositeMode = "painter";
 // none) — see filter_config.hpp. Default `predicate_` = `NoneFilterParam{}`
 // is the wire-form "no `type` field", meaning match-all (whole-crystal color).
 
+uint32_t ColorId(const nlohmann::json& value);
+
 struct RaypathColorRef {
   IdType layer_ = 0;
   IdType crystal_ = kInvalidId;
@@ -46,6 +49,8 @@ struct RaypathColorRef {
   // — same semantics as the physical filter's `symmetry` field, evaluated
   // via the same `Crystal::ReduceRaypath` / `FilterSpec::Create` pipeline.
   uint8_t symmetry_ = FilterConfig::kSymNone;
+  uint32_t population_ = 0;
+  uint32_t term_ = 0;
 };
 
 // One color class = an RGB color, a boolean combine over the members, a set of
@@ -58,8 +63,11 @@ struct ColorClassConfig {
   bool visible_ = true;
   bool solo_ = false;
   std::vector<RaypathColorRef> match_;
+  uint32_t created_ = 0;
+  bool whole_ = false;
 };
 
+struct ColorClassTable;
 struct RaypathColorConfig {
   std::vector<ColorClassConfig> classes_;
   // Display-time composite mode ("dominant" | "additive" | "painter"). Unknown
@@ -67,6 +75,10 @@ struct RaypathColorConfig {
   // adapter/builder); the DTO layer stores the string verbatim. Default matches
   // `kDefaultCompositeMode` — currently "painter" per doc §4.8.
   std::string mode_ = kDefaultCompositeMode;
+  bool exclusive_ = false;
+  bool natural_ = true;
+  // Only populated on the immutable simulator session copy, never parsed or saved.
+  std::shared_ptr<const ColorClassTable> compiled_;
 };
 
 // JSON representation:

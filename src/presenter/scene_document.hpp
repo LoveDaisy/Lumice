@@ -1304,6 +1304,8 @@ struct SceneDocument {
   // rendered in z_order but this vector's order MUST stay stable across
   // reorder-drag operations (see doc/gui/gui-custom-spectrum-and-raypath-color.md §4.0).
   std::vector<ColorClassConfig> raypath_color;
+  // Opt-in engine document, not editable by the legacy Colors panel.
+  std::string exclusive_colors;
   // Default = painter (mirrors core `kDefaultCompositeMode` per doc §4.8). GUI
   // cannot include config/raypath_color_config.hpp per AGENTS.md, so the enum
   // literal is duplicated here and kept in sync with the core default.

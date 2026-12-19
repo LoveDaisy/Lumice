@@ -113,6 +113,7 @@ class ServerImpl {
   // when non-null, z_order must be a permutation of [0, class_count) where z_order[i] is the
   // new drawing rank of class i (sorted ascending by the compositor). Runs under consumer_mutex_ only — never touches
   // Stop/Start/scene_generation_/committed_epoch_/consumers_/scene_mutex_.
+  Error SetNaturalVisible(bool visible);
   Error SetRaypathColors(const ColorClassDisplay* classes, int class_count, const int* z_order, CompositeMode mode);
 
   // task-345.3: display-time update of the composite-path EV multiplier.
@@ -1420,7 +1421,9 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
   for (const auto& [_, r] : config_manager_.renderers_) {
     new_renders->push_back(r);
   }
-  auto new_raypath_color = std::make_shared<const RaypathColorConfig>(config_manager_.raypath_color_);
+  auto new_raypath_color = std::make_shared<RaypathColorConfig>(config_manager_.raypath_color_);
+  if (new_raypath_color->exclusive_)
+    new_raypath_color->compiled_ = std::make_shared<const ColorClassTable>(class_table);
   {
     std::lock_guard<std::mutex> lock(scene_mutex_);
     active_scene_ = std::move(new_scene);
@@ -1835,6 +1838,14 @@ bool ServerImpl::DoSnapshot() {
       r.anchor_l99_sky_ = frame->anchor_l99_sky_;
       frame->xyz_results_.push_back(r);
       frame->xyz_storage_.push_back(rc->SnapshotXyzStorage());
+      if (snap_class_table.program_.enabled) {
+        auto& assignment = frame->assignments_.emplace_back();
+        const auto& planes = rc->ColorPlanes();
+        assignment.planes.assign(planes.begin(), planes.end());
+        assignment.conflicts = rc->ColorConflicts();
+        const auto* serials = snap_class_table.program_.created;
+        assignment.created.assign(serials, serials + snap_class_table.classes_.size());
+      }
     }
     // task-336.3: only colored consumers (ColoredMask()!=0) produce a composite.
     // Zero-config consumers (mask 0) are skipped → no composite, mono path
@@ -1857,8 +1868,8 @@ bool ServerImpl::DoSnapshot() {
       // per class by the user would hand it a difference that measures the palette, not the light.
       // Same consequence as print, too — config untouched, composite back the moment the display
       // mode returns to normal.
-      if (rc == nullptr || rc->ColoredMask() == 0 || rc->Tone() == RenderConfig::kPrint ||
-          rc->DisplayMode() == RenderConfig::kDisplayChannelBr) {
+      if (rc == nullptr || (rc->ColoredMask() == 0 && !snap_class_table.program_.enabled) ||
+          rc->Tone() == RenderConfig::kPrint || rc->DisplayMode() == RenderConfig::kDisplayChannelBr) {
         continue;
       }
       // task-345.3: display-time EV multiplier + participating-P99 anchor
@@ -2855,6 +2866,15 @@ void ServerImpl::SetPreferredBackend(BackendKind backend) {
 // active_composite_mode_ is a per-frame plumbing input read under the same lock by
 // DoSnapshot. NO Stop/Start, NO scene_generation_/committed_epoch_ bump, NO consumers_
 // rebuild, NO scene_mutex_. AC2/AC3 requirement.
+Error ServerImpl::SetNaturalVisible(bool visible) {
+  std::lock_guard<TicketMutex> lock(consumer_mutex_);
+  if (!active_class_table_.program_.enabled)
+    return Error::InvalidConfig("Natural visibility requires exclusive Colors");
+  active_class_table_.natural_ = visible;
+  snapshot_dirty_ = true;
+  return Error::Success();
+}
+
 Error ServerImpl::SetRaypathColors(const ColorClassDisplay* classes, int class_count, const int* z_order,
                                    CompositeMode mode) {
   if (class_count < 0 || (class_count > 0 && classes == nullptr)) {
@@ -3140,6 +3160,12 @@ bool Server::BackendFellBack() const {
     return false;
   }
   return impl_->BackendFellBack();
+}
+
+Error Server::SetNaturalVisible(bool visible) {
+  if (!impl_)
+    return Error::ServerNotReady("Server is terminated");
+  return impl_->SetNaturalVisible(visible);
 }
 
 Error Server::SetRaypathColors(const ColorClassDisplay* classes, int class_count, const int* z_order,

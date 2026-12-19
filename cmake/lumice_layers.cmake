@@ -70,6 +70,7 @@ set(LUMICE_LAYER_foundation_FILES
   core/raypath.hpp
   core/shared/divergent_shared.h
   core/shared/accum_shared.h
+  core/shared/color_assignment.h
   core/shared/lat_path_selection.hpp
   core/shared/lm_shims.h
   core/shared/optics_shared.h
@@ -198,6 +199,7 @@ set(LUMICE_LAYER_analytic_FILES
 
 set(LUMICE_LAYER_scene_FILES
   config/color_class_table.cpp
+  config/color_specificity.cpp
   config/color_class_table.hpp
   config/color_gate_table.cpp
   config/color_gate_table.hpp

@@ -168,6 +168,8 @@ class RenderConsumer : public IConsume {
   //
   // ColoredMask(): union of all class member-bits. Zero when no raypath_color
   // is configured; used by DoSnapshot to gate compositor invocation.
+  const auto& ColorPlanes() const { return snapshot_lane_y_; }
+  const auto& ColorConflicts() const { return snapshot_conflicts_; }
   uint64_t ColoredMask() const { return class_table_.referenced_mask_; }
   // Per-color-class lane accessor (task-339.4's compositor consumes this
   // directly, one lane per class in list order = z-order). Returns pointer to
@@ -347,7 +349,7 @@ class RenderConsumer : public IConsume {
   // Whether this consumer has any color classes to accumulate into. The gate
   // is checked in four places (constructor, Consume() buffer growth, Consume()
   // has_lanes flag, ConsumeDeviceFused warning) so it lives as a helper.
-  bool HasColorClasses() const { return !class_table_.classes_.empty(); }
+  bool HasColorClasses() const { return class_table_.LaneCount() != 0; }
 
   // (Re)build angular_dist_masks_ from config_.angular_dist_grid_ and sun_, skipping the work when
   // neither has changed since the last build. See the member's declaration for why this is not a
@@ -653,7 +655,9 @@ class RenderConsumer : public IConsume {
   // the same batches along the same unbounded chain.
   ColorClassTable class_table_;
   std::vector<std::unique_ptr<double[]>> lane_y_;
-  std::vector<std::unique_ptr<float[]>> snapshot_lane_y_;
+  std::shared_ptr<FrameBufferPool<float>> lane_pool_;
+  std::vector<std::shared_ptr<float[]>> snapshot_lane_y_;
+  std::vector<unsigned> conflicts_, snapshot_conflicts_;
   size_t lane_pixel_count_ = 0;  // W * H
   // Per-ray component mask side-cars (parallel to w_buf_ / overlap_w_buf_).
   // Grown in Consume() only when the class table is non-empty (Minor #1 from

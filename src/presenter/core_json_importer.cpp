@@ -648,7 +648,10 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
       // natural new-class placement) — the wire form has no z_order field (mirrors
       // LUMICE_ColorClass / scene_config_to_json.cpp ConfigToJson), so this default is what the plan's
       // roundtrip test relies on to compare equal via ColorClassConfig::operator==.
-      if (root.contains("raypath_color")) {
+      if (root.contains("raypath_color") && root.at("raypath_color").contains("assignment")) {
+        if (!RestoreColorBindings(state, jscattering, root.at("raypath_color")))
+          return false;
+      } else if (root.contains("raypath_color")) {
         const auto& jrc = root["raypath_color"];
         const json* classes_arr = nullptr;
         // Bare-array wire form / object with no "mode" field defaults to painter

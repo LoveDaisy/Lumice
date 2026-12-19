@@ -2,9 +2,44 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 
 #include "presenter/scene_document.hpp"
 namespace lumice::gui {
+// Before EnsureEntityIds allocates any missing ids, validate authored
+// addresses. A stale reference must never attach to a newly numbered card.
+inline bool RestoreColorBindings(SceneDocument& state, const nlohmann::json& layers, const nlohmann::json& colors) {
+  if (colors.at("assignment") != "exclusive" || !colors.at("classes").is_array())
+    return false;
+  std::set<uint64_t> seen;
+  for (size_t i = 0; i < state.layers.size(); ++i) {
+    const auto& entries = layers.at(i).at("entries");
+    for (size_t k = 0; k < state.layers[i].entries.size(); ++k) {
+      const auto& entry = entries.at(k);
+      if (!entry.contains("population"))
+        continue;
+      const auto& value = entry.at("population");
+      if (!value.is_number_unsigned() || value == 0 || value > UINT32_MAX || !seen.insert(value.get<uint64_t>()).second)
+        return false;
+      state.layers[i].entries[k].id = EntryId{ value.get<uint64_t>() };
+    }
+  }
+  for (const auto& rule : colors.at("classes")) {
+    if (!rule.contains("created"))
+      return false;
+    if (rule.contains("population")) {
+      if (!seen.count(rule.at("population").get<uint64_t>()))
+        return false;
+    } else {
+      for (const auto& ref : rule.at("match"))
+        if (!seen.count(ref.at("population").get<uint64_t>()))
+          return false;
+    }
+  }
+  state.exclusive_colors = colors.dump();
+  return true;
+}
+
 inline constexpr int kEELenAbsoluteMax = 64;
 // Lens type JSON names (shared by Core config and GuiState JSON), indexed by the GUI
 // RenderConfig::lens_type value and mirroring core's own wire vocabulary verbatim (see

@@ -119,6 +119,10 @@ struct ConfigScratch {
   // Scene: scattering
   LUMICE_ScatterLayer scattering[LUMICE_MAX_CONFIG_SCATTER_LAYERS];
   int scatter_count;
+  unsigned populations[LUMICE_MAX_CONFIG_SCATTER_LAYERS][LUMICE_MAX_CONFIG_SCATTER_ENTRIES];
+  // The exclusive language has no legacy C struct equivalent. Store the
+  // canonical object made by the engine codec; null selects legacy classes.
+  nlohmann::json exclusive_colors;
 
   // Raypath color classes. raypath_color_count == 0 disables the color
   // path entirely. Ownership: raypath_color is owned by this struct and must be allocated /

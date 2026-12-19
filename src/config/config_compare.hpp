@@ -159,7 +159,8 @@ inline bool operator==(const LightSourceConfig& a, const LightSourceConfig& b) {
 // ---- Scene config ----
 
 inline bool operator==(const ScatteringSetting& a, const ScatteringSetting& b) {
-  return a.filter_ == b.filter_ && a.crystal_ == b.crystal_ && a.crystal_proportion_ == b.crystal_proportion_;
+  return a.population_ == b.population_ && a.filter_ == b.filter_ && a.crystal_ == b.crystal_ &&
+         a.crystal_proportion_ == b.crystal_proportion_;
 }
 
 inline bool operator==(const MsInfo& a, const MsInfo& b) {
@@ -174,16 +175,18 @@ inline bool operator==(const SceneConfig& a, const SceneConfig& b) {
 // ---- Raypath color config ----
 
 inline bool operator==(const RaypathColorRef& a, const RaypathColorRef& b) {
-  return a.layer_ == b.layer_ && a.crystal_ == b.crystal_ && a.predicate_ == b.predicate_ && a.symmetry_ == b.symmetry_;
+  return a.population_ == b.population_ && a.term_ == b.term_ && a.layer_ == b.layer_ && a.crystal_ == b.crystal_ &&
+         a.predicate_ == b.predicate_ && a.symmetry_ == b.symmetry_;
 }
 
 inline bool operator==(const ColorClassConfig& a, const ColorClassConfig& b) {
   return std::equal(std::begin(a.color_), std::end(a.color_), std::begin(b.color_)) && a.combine_ == b.combine_ &&
-         a.visible_ == b.visible_ && a.solo_ == b.solo_ && a.match_ == b.match_;
+         a.visible_ == b.visible_ && a.solo_ == b.solo_ && a.created_ == b.created_ && a.whole_ == b.whole_ &&
+         a.match_ == b.match_;
 }
 
 inline bool operator==(const RaypathColorConfig& a, const RaypathColorConfig& b) {
-  return a.classes_ == b.classes_ && a.mode_ == b.mode_;
+  return a.exclusive_ == b.exclusive_ && a.natural_ == b.natural_ && a.classes_ == b.classes_ && a.mode_ == b.mode_;
 }
 
 // ---- ConfigManager ----

@@ -317,6 +317,23 @@ typedef struct LUMICE_ColorClassDisplay_ {
 LUMICE_API LUMICE_ErrorCode LUMICE_SetRaypathColors(LUMICE_Server* server, const LUMICE_ColorClassDisplay* classes,
                                                     int class_count, const int* z_order, int mode);
 
+// Exclusive Colors only. Same threading and refresh contract as SetRaypathColors.
+LUMICE_API LUMICE_ErrorCode LUMICE_SetNaturalVisible(LUMICE_Server* server, int visible);
+
+// One row per renderer, in FrameGetRawXyz order, same dimensions and frame lifetime.
+// class_y[i] is pre-exposure, indexed in config order; defeated[i] has bit j set iff
+// i won a real tie against j. created[i] is the stable serial, not the display rank.
+// Legacy/no snapshot: zero rows. Same sentinel convention as FrameGetRawXyz.
+typedef struct LUMICE_ColorAssignment_ {
+  const float* natural_xyz[3];
+  int class_count;
+  const float* class_y[16];
+  unsigned created[16];
+  unsigned defeated[16];
+} LUMICE_ColorAssignment;
+LUMICE_API LUMICE_ErrorCode LUMICE_FrameGetColorAssignment(const LUMICE_ResultFrame* frame, LUMICE_ColorAssignment* out,
+                                                           int max_count);
+
 // Display-time EV for the composite (raypath_color) path only.
 // `ev_total` is applied as `2^ev_total` inside the composite bake — a single scalar shared
 // by every participating color class (per-class renormalization stays structurally excluded;

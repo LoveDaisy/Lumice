@@ -867,6 +867,12 @@ LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetSimParams(LUMICE_Scene* scene, int in
 // mode: LUMICE_RAY_ALLOCATION_PROPORTIONAL / _ADAPTIVE. Any other value is rejected with
 // LUMICE_ERR_INVALID_CONFIG and leaves the scene untouched.
 LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetRayAllocation(LUMICE_Scene* scene, int mode);
+// Replace the exclusive raypath_color object and bind stable population ids in
+// scattering layer/entry order (zero = unreferenced, one id per entry). The
+// scene owns a deep copy; CommitScene validates against the actual scene.
+LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char* colors_json,
+                                                           const unsigned* populations, int count);
+
 LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene* scene, int raypath_color_mode);
 
 // ---------- Serialization: decoupled from commit ----------

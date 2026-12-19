@@ -281,6 +281,30 @@ TEST(RaypathColorDocumentChain, EveryClassShapeEmitsTheSameBlockUnderBothIntents
 // No classes means no key at all, in both documents. A document with an empty colour block is not
 // the same document as one written before colouring existed, and the whole point of omitting the
 // key is that those two stay byte-identical.
+TEST(RaypathColorDocumentChain, ExclusiveIdentitySurvivesProjectAndEntryReorder) {
+  auto root =
+      nlohmann::json::parse(std::string(kConfigPrologue) + R"({"assignment":"exclusive","natural":false,"classes":[
+    {"created":22,"population":9,"color":[1,0,0]},
+    {"created":11,"match":[{"population":7,"type":"raypath","raypath":[3,5],"symmetry":"PB"}],"color":[1,1,0]}]}})");
+  auto& entries = root["scene"]["scattering"][0]["entries"];
+  entries[0]["population"] = 9;
+  entries.push_back({ { "crystal", 1 }, { "population", 7 } });
+  GuiState state = InitDefaultState();
+  ASSERT_TRUE(DeserializeFromJson(root.dump(), state));
+  auto& cards = state.layers.at(0).entries;
+  ASSERT_EQ(cards.size(), 2u);
+  EXPECT_EQ(cards[0].crystal_id, cards[1].crystal_id);
+  std::swap(cards[0], cards[1]);
+  GuiState reopened = InitDefaultState();
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(state), reopened));
+  auto exported = nlohmann::json::parse(CoreJson(reopened));
+  EXPECT_EQ(exported["scene"]["scattering"][0]["entries"][0]["population"], 7);
+  EXPECT_EQ(exported["scene"]["scattering"][0]["entries"][1]["population"], 9);
+  root["raypath_color"]["mode"] = "painter";
+  EXPECT_EQ(exported["raypath_color"], root["raypath_color"]);
+  EXPECT_GT(reopened.NewEntryId().value, 9u);
+}
+
 TEST(RaypathColorDocumentChain, NoClassesMeansNoColourBlockAtAll) {
   DoNew();
   EXPECT_FALSE(nlohmann::json::parse(CoreJson(g_state)).contains("raypath_color"));

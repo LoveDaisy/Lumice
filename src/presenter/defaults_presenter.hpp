@@ -55,10 +55,7 @@ enum class IneligibleReason {
 // Fields the user override file must never be able to fill in, keyed by the mechanism that
 // makes them ineligible rather than by an enumerated name list (the list IS kFieldTierTable).
 inline constexpr const char* kCollectionFields[] = {
-  "crystals",
-  "layers",
-  "filters",
-  "raypath_color",
+  "crystals", "layers", "filters", "raypath_color", "exclusive_colors",
 };
 
 // FieldTier::kView members that SerializeGuiStateJson does NOT emit a root key for, i.e.
@@ -108,7 +105,7 @@ inline EligibilityVerdict ResolveDefaultEligibility(std::string_view field_name)
       case FieldTier::kSession:
         return { DefaultEligibility::kIneligible, IneligibleReason::kSessionOnly };
       case FieldTier::kStructHard:
-        // Both current members (filters / raypath_color) are collections.
+        // Filters and both color formats are collections.
         return { DefaultEligibility::kIneligible, IneligibleReason::kCollection };
       case FieldTier::kStructSoft:
         if (user_defaults_detail::Contains(kCollectionFields, field_name)) {
@@ -812,10 +809,10 @@ struct DefaultDiffRow {
 
 // Root keys the walk skips. This is NOT the "which fields may be defaults" list — that question is
 // answered structurally by what SerializeGuiStateJson emits, and the answer for every OTHER root
-// key is "yes". Exactly three special cases live here:
-//   layers          — the whole of namespace 4. crystals / filters have no root key of their own
+// key is "yes". Special cases:
+//   layers          — the entries of namespace 4. crystals / filters have no root key of their own
 //                     (they are serialized inline under layers[].entries[]), and raypath_color is
-//                     not serialized at all, so excluding this one key excludes the namespace.
+//                     not serialized at all. Exclusive Colors and its ID allocator are also document-local.
 //                     A key path into it would carry a document-local index, which cannot be a
 //                     personal default.
 //   schema_version  — a format version constant, not a SceneDocument field at all. It is identical on
@@ -826,7 +823,8 @@ struct DefaultDiffRow {
 //                     differ between the two sides (a file saved by an older build), which is
 //                     exactly why it must be excluded: that difference is not a setting the user
 //                     could adopt.
-inline constexpr const char* kDiffEngineExcludedRootKeys[] = { "layers", "schema_version", "app_version" };
+inline constexpr const char* kDiffEngineExcludedRootKeys[] = { "layers", "exclusive_colors", "next_population",
+                                                               "schema_version", "app_version" };
 
 // The raw (un-merged) override document in the active user-config directory. Empty object when
 // personal defaults are disabled or unavailable, which is also what "nothing saved" looks like.

@@ -263,6 +263,7 @@ struct KernelParams {
   uint32_t color_class_count;
   uint64_t color_class_bits[kMaxColorClassesDevice];
   uint8_t  color_class_combine[kMaxColorClassesDevice];
+  ColorProgram assignment;
   // task-device-flat-and-terms: byte offset (in bytes) inside the shared
   // complex_sub_desc_buf_ where the flat `and_term_counts` region begins. The
   // kernel derives `gate_and_term_counts = base + offset` via reinterpret_cast
@@ -307,7 +308,7 @@ struct KernelParams {
 // alignment of 8 (color_class_bits), so no tail pad. That the two numbers move independently is
 // the whole reason both are asserted rather than one derived from the other.
 static_assert(sizeof(lm_proj::ProjParams) == 72u, "ProjParams layout drift — check projection_shared.h");
-static_assert(sizeof(KernelParams) == 640u + sizeof(divergent::DeviceParams),
+static_assert(sizeof(KernelParams) == 640u + sizeof(ColorProgram) + sizeof(divergent::DeviceParams),
               "KernelParams size mismatch — update host struct to match Metal-side layout");
 
 // Device root-gen latitude path tags. Numeric wire encoding is single-sourced
@@ -1461,7 +1462,7 @@ void MetalTraceBackend::Impl::EnsureClassLaneBuf(const std::vector<std::pair<int
   // (class_count * Σ W_i*H_i, or 1 for the dummy branch). Regrown only when the
   // requested layout would need more floats than the current allocation.
   const size_t pix = TotalPixels(dims);
-  const size_t needed_elems = (class_count_ == 0) ? 1u : (class_count_ * pix);
+  const size_t needed_elems = std::max<size_t>(1, class_table_.DeviceOffset(pix,dims.size(),class_count_));
   // explore-359 FIX: zero ONLY on (re)allocation — NOT every BeginSession.
   // class_lane_buf_ is a scrum-312 third-clock PERSISTENT accumulator (twin of
   // xyz_image): it accumulates across batches within a drain window and is
@@ -1848,7 +1849,7 @@ void MetalTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& session_spe
     for (size_t ci = 0; ci < ms.setting_.size(); ++ci) {
       const auto& setting = ms.setting_[ci];
       ColorGatePlacement placement = ColorGatePlacementFor(
-          color_gate_table_, static_cast<IdType>(mi), setting.crystal_.id_);
+          color_gate_table_, static_cast<IdType>(mi), setting.crystal_.id_, setting.population_);
       if (placement.predicates_.empty()) { continue; }
       RandomNumberGenerator color_proto_rng(0xC0FEFEEDu ^
                                             static_cast<uint32_t>(mi * 65537u + ci));
@@ -2832,6 +2833,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // class table into KernelParams. class_count_==0 → hot-path branch skip in
   // MSL (AC4 zero-cost); non-zero → per-class predicate over this_mask + atomic
   // add of cmf_y * cw into class_lane_buf_[c * W*H + pix].
+  params.assignment = class_table_.program_;
   params.color_class_count = static_cast<uint32_t>(class_count_);
   std::memset(params.color_class_bits, 0, sizeof(params.color_class_bits));
   std::memset(params.color_class_combine, 0, sizeof(params.color_class_combine));
@@ -3383,7 +3385,7 @@ void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
     // Empty raypath_color → empty class_table → class_count_==0 → MSL color
     // lane accumulation branch is skipped (AC4 zero-cost) and class_lane_buf_
     // stays a 4-byte dummy allocation (Metal requires non-nil bindings).
-    impl_->class_table_ = BuildColorClassTable(color_cfg, *spec.scene, impl_->color_gate_table_);
+    impl_->class_table_ = color_cfg.compiled_ ? *color_cfg.compiled_ : BuildColorClassTable(color_cfg, *spec.scene, impl_->color_gate_table_);
     const size_t class_count_raw = impl_->class_table_.classes_.size();
     // Runtime clamp (not just the assert below, which -DNDEBUG release builds
     // compile out): KernelParams.color_class_bits/combine are fixed-size
@@ -3423,8 +3425,9 @@ void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
   impl_->EnsureClassLaneBuf(dims);
   {
     size_t pix_prefix = 0;
+    size_t renderer = 0;
     for (auto& plane : impl_->planes_) {
-      plane.desc.lane_off = static_cast<uint32_t>(impl_->class_count_ * pix_prefix);
+      plane.desc.lane_off = static_cast<uint32_t>(impl_->class_table_.DeviceOffset(pix_prefix,renderer++,impl_->class_count_));
       pix_prefix += static_cast<size_t>(plane.w) * static_cast<size_t>(plane.h);
     }
   }
@@ -4018,14 +4021,14 @@ void MetalTraceBackend::ReadbackFarXyzAccum(std::vector<std::vector<float>>& far
 // When class_count_==0 this is a no-op (empty vector, class_count=0) — the
 // consumer's ConsumeDeviceFused stays byte-identical to pre-358.1 (AC4).
 void MetalTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane_planes, size_t& class_count) {
-  class_count = impl_->class_count_;
-  if (impl_->class_count_ == 0 || impl_->class_lane_buf_ == nil) {
+  class_count = impl_->class_table_.program_.enabled ? impl_->class_table_.LaneCount() : impl_->class_count_;
+  if (class_count == 0 || impl_->class_lane_buf_ == nil) {
     lane_planes.clear();
     return;
   }
   const size_t pix = Impl::TotalPixels(impl_->alloc_dims_);
   assert(pix > 0);
-  const size_t total = impl_->class_count_ * pix;
+  const size_t total = impl_->class_table_.DeviceOffset(pix,impl_->alloc_dims_.size(),class_count);
   // Runtime gate (not just the assert below, which -DNDEBUG release builds
   // compile out): alloc_dims_ (set by EnsureImage) and the dims EnsureClassLaneBuf
   // sized class_lane_buf_ against are both driven from the same BeginSession
@@ -4053,9 +4056,9 @@ void MetalTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane
   size_t pix_prefix = 0;
   for (size_t i = 0; i < impl_->alloc_dims_.size(); ++i) {
     const size_t pix_i = static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
-    const size_t region = impl_->class_count_ * pix_i;
+    const size_t region = impl_->class_table_.DeviceOffset(pix_i,1,class_count);
     lane_planes[i].resize(region);
-    std::memcpy(lane_planes[i].data(), lane_base + impl_->class_count_ * pix_prefix, region * sizeof(float));
+    std::memcpy(lane_planes[i].data(), lane_base + impl_->class_table_.DeviceOffset(pix_prefix,i,class_count), region * sizeof(float));
     pix_prefix += pix_i;
   }
   // Reset the device accumulator so the next window starts clean (mirrors

@@ -1,14 +1,20 @@
 #ifndef CONFIG_COLOR_CLASS_TABLE_H_
 #define CONFIG_COLOR_CLASS_TABLE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
+
+#include "core/shared/color_assignment.h"
 
 namespace lumice {
 
 struct ColorGateTable;
 struct RaypathColorConfig;
 struct SceneConfig;
+
+void CompileSpecificity(const SceneConfig& scene, const ColorGateTable& gates, unsigned populations,
+                        ColorProgram& program);
 
 enum class ColorClassCombine { kAny, kAll };
 
@@ -41,6 +47,13 @@ struct ColorClass {
 struct ColorClassTable {
   std::vector<ColorClass> classes_;
   uint64_t referenced_mask_ = 0;
+  ColorProgram program_{};
+  bool natural_ = true;
+  size_t LaneCount() const { return classes_.size() + (program_.enabled ? 3 : 0); }
+  size_t TieSlots() const { return program_.enabled ? classes_.size() * classes_.size() : 0; }
+  size_t DeviceOffset(size_t pixels, size_t renderers, size_t legacy_count) const {
+    return program_.enabled ? LaneCount() * pixels + TieSlots() * renderers : legacy_count * pixels;
+  }
 };
 
 // Pure function: Design 2 (2026-07-08) color-class DTO + scene (retained for

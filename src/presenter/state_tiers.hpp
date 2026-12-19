@@ -133,6 +133,7 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     // display-part diff → need_display_push (drives LUMICE_SetRaypathColors, orthogonal to
     // dirty/epoch). Formerly auto_diff_excluded=true; the exclusion is dropped now that the
     // routing is expressible in the diff logic. See doc/gui/gui-state-governance.md T1.
+    { "exclusive_colors",           FieldTier::kStructHard, false },
     { "raypath_color",              FieldTier::kStructHard, false },
 
     // ==== T-display: display-time push, no dirty/epoch touch ====================================

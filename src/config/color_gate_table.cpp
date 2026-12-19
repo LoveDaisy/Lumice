@@ -1,5 +1,7 @@
 #include "config/color_gate_table.hpp"
 
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -56,12 +58,37 @@ void VerifyRefPlacementIsUnambiguous(const RaypathColorRef& ref, const SceneConf
 
 ColorGateTable BuildColorGateTable(const RaypathColorConfig& color_cfg, const SceneConfig& scene) {
   ColorGateTable table;
+  std::map<uint32_t, std::pair<IdType, IdType>> placements;
+  if (color_cfg.exclusive_) {
+    for (size_t i = 0; i < scene.ms_.size(); ++i)
+      for (const auto& e : scene.ms_[i].setting_) {
+        if (e.population_ &&
+            !placements.emplace(e.population_, std::make_pair(static_cast<IdType>(i), e.crystal_.id_)).second)
+          throw std::invalid_argument("Colors: duplicate population");
+      }
+  }
+  std::map<uint32_t, std::set<uint8_t>> groups;
+  std::map<std::pair<uint32_t, uint8_t>, unsigned> per_group;
   size_t next_bit = 0;
   size_t overflow_count = 0;
 
   for (const auto& cc : color_cfg.classes_) {
     for (const auto& ref : cc.match_) {
-      VerifyRefPlacementIsUnambiguous(ref, scene);
+      auto layer = ref.layer_;
+      auto crystal = ref.crystal_;
+      if (color_cfg.exclusive_) {
+        if (!placements.count(ref.population_))
+          throw std::invalid_argument("Colors: missing population");
+        std::tie(layer, crystal) = placements.at(ref.population_);
+        auto& group = groups[ref.population_];
+        group.insert(ref.symmetry_);
+        if (group.size() > 4)
+          throw std::invalid_argument("Colors: more than four symmetry groups on one population");
+      } else {
+        if (ref.population_)
+          throw std::invalid_argument("Colors: population requires exclusive assignment");
+        VerifyRefPlacementIsUnambiguous(ref, scene);
+      }
 
       // Structural dedup: same (layer, crystal_id, predicate, symmetry) reuses
       // the same bit. Symmetry is part of the dedup key because two refs that
@@ -72,7 +99,7 @@ ColorGateTable BuildColorGateTable(const RaypathColorConfig& color_cfg, const Sc
       // bit budget is capped at 64, so this loop is tiny.
       bool duplicate = false;
       for (const auto& existing : table.entries_) {
-        if (existing.layer_ == ref.layer_ && existing.crystal_id_ == ref.crystal_ &&
+        if (existing.population_ == ref.population_ && existing.layer_ == layer && existing.crystal_id_ == crystal &&
             existing.predicate_ == ref.predicate_ && existing.symmetry_ == ref.symmetry_) {
           duplicate = true;
           break;
@@ -82,9 +109,12 @@ ColorGateTable BuildColorGateTable(const RaypathColorConfig& color_cfg, const Sc
         continue;
       }
 
+      if (color_cfg.exclusive_ && (next_bit >= 16 || ++per_group[{ ref.population_, ref.symmetry_ }] > 8))
+        throw std::invalid_argument("Colors: exceeds 16 distinct refs or 8 per symmetry group");
       ColorGateEntry entry{};
-      entry.layer_ = ref.layer_;
-      entry.crystal_id_ = ref.crystal_;
+      entry.layer_ = layer;
+      entry.crystal_id_ = crystal;
+      entry.population_ = ref.population_;
       entry.predicate_ = ref.predicate_;
       entry.symmetry_ = ref.symmetry_;
       if (next_bit < ComponentTable::kMaxBits) {
@@ -110,10 +140,11 @@ ColorGateTable BuildColorGateTable(const RaypathColorConfig& color_cfg, const Sc
   return table;
 }
 
-ColorGatePlacement ColorGatePlacementFor(const ColorGateTable& table, IdType layer, IdType crystal_id) {
+ColorGatePlacement ColorGatePlacementFor(const ColorGateTable& table, IdType layer, IdType crystal_id,
+                                         uint32_t population) {
   ColorGatePlacement out;
   for (const auto& e : table.entries_) {
-    if (e.layer_ != layer || e.crystal_id_ != crystal_id) {
+    if (e.layer_ != layer || e.crystal_id_ != crystal_id || (e.population_ && e.population_ != population)) {
       continue;
     }
     out.predicates_.push_back(e.predicate_);

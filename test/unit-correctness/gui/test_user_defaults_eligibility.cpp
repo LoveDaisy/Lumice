@@ -97,7 +97,8 @@ namespace {
 // The single armed_mode session slot replaces both link and angular picker storage.
 // 101 with lamp / use_lamp: retained source settings and the active-source selector are
 // structural-soft document fields, eligible for personal defaults just like sun.
-constexpr std::size_t kExpectedGovernedFieldCount = 101;
+// Exclusive color rules belong to document-local entries.
+constexpr std::size_t kExpectedGovernedFieldCount = 102;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;
@@ -197,6 +198,7 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
     { "crystals", DefaultEligibility::kIneligible, IneligibleReason::kCollection },
     { "layers", DefaultEligibility::kIneligible, IneligibleReason::kCollection },
     { "filters", DefaultEligibility::kIneligible, IneligibleReason::kCollection },
+    { "exclusive_colors", DefaultEligibility::kIneligible, IneligibleReason::kCollection },
     { "raypath_color", DefaultEligibility::kIneligible, IneligibleReason::kCollection },
     // namespace 3 — app preferences. use_gpu_backend and worker_count are the two members with a
     // storage channel of their own (the `app` root key), so they are eligible; the rest still have

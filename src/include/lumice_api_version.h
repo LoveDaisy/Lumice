@@ -649,6 +649,7 @@
 // All previous enum values, layouts, signatures and dispatch behavior remain unchanged.
 // ADDED (v5.03): LUMICE_GetActiveScatteringLayerCount in lumice_scene.h exposes the solver's
 // leading active-layer count without changing stored topology. Existing symbols and layouts unchanged.
-#define LUMICE_API_VERSION 503
+// 504: exclusive Colors scene, display and result-frame accessors (additive).
+#define LUMICE_API_VERSION 504
 
 #endif  // LUMICE_API_VERSION_H_

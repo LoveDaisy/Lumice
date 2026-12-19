@@ -274,6 +274,8 @@ LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene* scene, const LUMICE_Col
   if (!scene || !color_class || !out_id) {
     return LUMICE_ERR_NULL_ARG;
   }
+  if (scene->root.contains("raypath_color") && scene->root.at("raypath_color").contains("assignment"))
+    return LUMICE_ERR_INVALID_CONFIG;
   if (color_class->match_count < 0 || color_class->match_count > LUMICE_MAX_CONFIG_COLOR_REFS) {
     return LUMICE_ERR_INVALID_CONFIG;
   }
@@ -436,6 +438,37 @@ LUMICE_ErrorCode LUMICE_SceneSetRayAllocation(LUMICE_Scene* scene, int mode) {
   return LUMICE_OK;
 }
 
+
+LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char* colors_json,
+                                                const unsigned* populations, int count) {
+  if (!scene || !colors_json || (count && !populations))
+    return LUMICE_ERR_NULL_ARG;
+  try {
+    auto colors = nlohmann::json::parse(colors_json).get<ns::RaypathColorConfig>();
+    if (!colors.exclusive_)
+      return LUMICE_ERR_INVALID_CONFIG;
+    auto next = scene->root;
+    int i = 0;
+    for (auto& layer : next.at("scene").at("scattering"))
+      for (auto& entry : layer.at("entries")) {
+        if (i >= count)
+          return LUMICE_ERR_INVALID_CONFIG;
+        if (populations[i])
+          entry["population"] = populations[i];
+        else
+          entry.erase("population");
+        ++i;
+      }
+    if (i != count)
+      return LUMICE_ERR_INVALID_CONFIG;
+    next["raypath_color"] = colors;
+    scene->root.swap(next);
+    return LUMICE_OK;
+  } catch (const std::exception& e) {
+    LOG_ERROR("LUMICE_SceneSetExclusiveColors: {}", e.what());
+    return LUMICE_ERR_INVALID_CONFIG;
+  }
+}
 
 LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene* scene, int raypath_color_mode) {
   if (!scene) {
@@ -716,7 +749,9 @@ static LUMICE_ErrorCode JsonToScene(const nlohmann::json& root, LUMICE_Scene** o
     return err;
   }
   try {
-    *out_scene = new LUMICE_Scene_{ ConfigToJson(*tmp) };
+    auto scene = std::make_unique<LUMICE_Scene_>();
+    scene->root = ConfigToJson(*tmp);
+    *out_scene = scene.release();
   } catch (const std::exception& e) {
     LOG_ERROR("LUMICE_SceneFromJson: failed to re-encode parsed config: {}", e.what());
     return LUMICE_ERR_INVALID_CONFIG;

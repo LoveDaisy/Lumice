@@ -583,6 +583,7 @@ set(lumice_include
 
 set(lumice_config_src
   "${PROJ_SRC_DIR}/config/color_class_table.cpp"
+  "${PROJ_SRC_DIR}/config/color_specificity.cpp"
   "${PROJ_SRC_DIR}/config/color_gate_table.cpp"
   "${PROJ_SRC_DIR}/config/component_table.cpp"
   "${PROJ_SRC_DIR}/config/config_manager.cpp"
@@ -661,6 +662,7 @@ if(APPLE)
   set(LUMICE_METAL_SHARED_HDRS
       "${PROJ_SRC_DIR}/core/shared/lm_shims.h"
       "${PROJ_SRC_DIR}/core/shared/projection_shared.h"
+      "${PROJ_SRC_DIR}/core/shared/color_assignment.h"
       "${PROJ_SRC_DIR}/util/projection_domain.h"
       "${PROJ_SRC_DIR}/core/shared/optics_shared.h"
       "${PROJ_SRC_DIR}/core/shared/traversal_shared.h"

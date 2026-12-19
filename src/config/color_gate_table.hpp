@@ -45,6 +45,7 @@ struct ColorGateEntry {
   // treated as distinct color-matching equivalence classes and each gets its
   // own bit (see scrum-color-predicate-symmetry §3 decision 2 — AC2).
   uint8_t symmetry_ = FilterConfig::kSymNone;
+  uint32_t population_ = 0;
 };
 
 struct ColorGateTable {
@@ -109,7 +110,8 @@ ColorGateTable BuildColorGateTable(const RaypathColorConfig& color_cfg, const Sc
 // view (predicates + bits, both in insertion order). Missing (layer, crystal_id)
 // yields an empty ColorGatePlacement (silently — the emit gate has nothing to
 // do for that placement).
-ColorGatePlacement ColorGatePlacementFor(const ColorGateTable& table, IdType layer, IdType crystal_id);
+ColorGatePlacement ColorGatePlacementFor(const ColorGateTable& table, IdType layer, IdType crystal_id,
+                                         uint32_t population = 0);
 
 // In-order group formation of a placement's predicates by symmetry value
 // (first-occurrence order): predicates sharing the same P/B/D symmetry

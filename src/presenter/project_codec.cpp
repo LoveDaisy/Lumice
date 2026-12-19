@@ -1101,6 +1101,10 @@ int RaypathCommaMigrationCount() {
 std::string SerializeGuiStateJson(const SceneDocument& state) {
   json root;
 
+  if (!state.exclusive_colors.empty()) {
+    root["exclusive_colors"] = json::parse(state.exclusive_colors);
+    root["next_population"] = state.next_entry_id;
+  }
   // Inline values remain readable by older projects. Optional link keys preserve pool identity;
   // without them old inline entries remain independent even when their values happen to match.
   root["layers"] = json::array();
@@ -1118,6 +1122,8 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
           crystal_links.emplace(entry.crystal_id, static_cast<int>(crystal_links.size())).first->second;
       je["proportion"] = entry.proportion;
       je["enabled"] = entry.enabled;
+      if (!state.exclusive_colors.empty() && entry.id.value)
+        je["population"] = entry.id.value;
       if (entry.filter_id.has_value() && !CompiledFilter(state.filters[*entry.filter_id]).param.empty()) {
         je["filter"] = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id++);
         je["filter_link"] = filter_links.emplace(*entry.filter_id, static_cast<int>(filter_links.size())).first->second;
@@ -1278,6 +1284,9 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
   }
 
   SceneDocument state;
+  if (root.contains("exclusive_colors")) {
+    state.next_entry_id = root.at("next_population").get<uint64_t>();
+  }
   // Absent project fields retain the historical wire default, not the new-scene seed.
   state.lamp.extinction_per_km = 0;
   ResetRaypathCommaMigrationCount();
@@ -1645,6 +1654,8 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
         RaypathCommaMigrationCount());
   }
 
+  if (root.contains("exclusive_colors") && !RestoreColorBindings(state, root.at("layers"), root.at("exclusive_colors")))
+    return false;
   state.EnsureEntityIds();
   out_state = std::move(state);
   return true;

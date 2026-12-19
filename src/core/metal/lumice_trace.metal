@@ -20,6 +20,7 @@ using namespace metal;
 // RenderConsumer (host #ifdef branch). Single-source contract: any future
 // CUDA emit gate (S2) uses the same call.
 #include "../shared/accum_shared.h"
+#include "../shared/color_assignment.h"
 using namespace lm_pcg;
 
 // --- DeviceFilterDesc mirror (must match src/core/device_filter_desc.hpp) ---
@@ -596,6 +597,7 @@ struct KernelParams {
   uint  color_class_count;
   ulong color_class_bits[kMaxColorClassesDeviceMsl];
   uchar color_class_combine[kMaxColorClassesDeviceMsl];
+  lumice::ColorProgram assignment;
   // task-device-flat-and-terms: byte offset (in bytes) into the
   // complex_sub_desc_buf allocation where the AND-term counts region begins.
   // The kernel reinterprets `gate_sub_desc_buf + and_term_counts_base_offset`
@@ -713,7 +715,10 @@ inline void AccumRendererPlanes(constant KernelParams& prm,
         // into each active class whose predicate matches this_mask. Mirrors
         // CPU RenderConsumer::AccumulateColorClassLanes; zero-cost when
         // color_class_count == 0 (single branch skip).
-        if (prm.color_class_count != 0u) {
+        if (prm.assignment.enabled) {
+          lumice::AccumulateExclusive(class_lane_buf + lane_off, prm.assignment, uint(this_mask),
+                                      prm.color_class_count, uint(iw_i) * uint(ih_i), pix, cmf_x * hw, cmf_y * hw, cmf_z * hw);
+        } else if (prm.color_class_count != 0u) {
           uint pix_stride = uint(iw_i) * uint(ih_i);
           float y_val = cmf_y * hw;
           for (uint c = 0u; c < prm.color_class_count; c++) {

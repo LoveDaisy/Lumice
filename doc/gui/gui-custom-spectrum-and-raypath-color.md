@@ -1,5 +1,7 @@
 # 设计：GUI 自定义光谱 + per-raypath 颜色标记
 
+> [Colors 设计与接口](colors-design.md)记录了显式启用的互斥归属、自然光通道与尚未切换的 GUI。下文的多重计色仍是旧格式和现有编辑器的语义。
+
 状态：**两项功能均已 as-built；本文保留设计演进与被推翻分支。**
 - **功能 1（自定义离散光谱）**已落地：GUI `RenderSpectrumModal`、`.lmc` / config round-trip 与“`ray_num` 为跨波长总数”的语义均为当前行为（CHANGELOG 4.3.4）。
 - **功能 2（per-raypath 颜色标记）**已全栈交付（CHANGELOG 4.3.5–4.3.6）：placement-scoped 谓词、跨层 component 掩码、rule-lane consumer、CPU / Metal / CUDA parity、C API、非模态 Colors 窗、host composite 预览、display-time recolor / visibility / z-order，以及默认 painter alpha-over 合成均已落地。当前实现入口见 `src/config/raypath_color_config.hpp`、`src/server/component_compositor.cpp`、`src/gui/color_window.cpp` 与三后端 trace backend。

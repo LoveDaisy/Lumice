@@ -1413,7 +1413,18 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
   // ref.crystal_pool_id (GUI pool index) resolves to the same scene crystal id the scattering
   // entries reference. Orphan/invalid refs are skipped at ref level; class-cap / ref-cap
   // overflow returns nullptr with color_overflow populated.
-  if (!AddColorClasses(state, crystal_pool_to_core, scene.get(), color_overflow)) {
+  if (!state.exclusive_colors.empty()) {
+    std::vector<unsigned> ids;
+    for (const auto& layer : state.layers)
+      for (const auto& entry : layer.entries) {
+        if (entry.id.value > UINT32_MAX)
+          return nullptr;
+        ids.push_back(static_cast<unsigned>(entry.id.value));
+      }
+    if (LUMICE_SceneSetExclusiveColors(scene.get(), state.exclusive_colors.c_str(), ids.data(),
+                                       static_cast<int>(ids.size())) != LUMICE_OK)
+      return nullptr;
+  } else if (!AddColorClasses(state, crystal_pool_to_core, scene.get(), color_overflow)) {
     return nullptr;
   }
 

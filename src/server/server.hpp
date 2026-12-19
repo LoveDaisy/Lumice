@@ -367,6 +367,7 @@ class Server {
    * @return Error::Success on success. Never restarts the simulation — accumulator, epoch,
    *         and consumers stay put. Only the next acquired result frame re-composites.
    */
+  Error SetNaturalVisible(bool visible);
   Error SetRaypathColors(const ColorClassDisplay* classes, int class_count, const int* z_order, CompositeMode mode);
 
   /**

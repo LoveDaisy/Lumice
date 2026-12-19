@@ -1631,6 +1631,16 @@ GUI 的日志文件原先无条件写在 `$HOME` 下，现改为与此目录同�
 
 交互式 GUI 二进制在两个开关都不传时默认自动探测 OS 目录；GUI 测试二进制则默认禁用，这样一张视觉回归参考图就不会依赖拍摄它的那台机器上恰好存在的 `user_defaults.json`。
 
+## 互斥着色（显式启用）
+
+见[可直接运行的配置](../examples/colors_exclusive.json)与[设计、限制和接口](gui/colors-design.md)。
+设置 `raypath_color.assignment: "exclusive"`，给被引用的散射条目指定不重复的 `population` 正整数，
+与晶体编号无关。每类用独立的 `created` 正整数表示创建次序，`color` 为线性 RGB。整组颜色写
+`population`，自定义规则写 `match`，引用条目并指定光路条件。先选自定义规则，再选整组；同级淘汰严格超集，
+还有平局则后创建者胜。剩余光线默认显示自身的自然光谱色，`natural: false` 可隐藏。数组从前到后叠放，
+与创建次序无关。默认 `painter`，可选 `additive`、`dominant`。原图不变，另存 `_components` 图。
+不写 `assignment` 仍是可重复计色且无自然底层的旧格式，现有 GUI 编辑器仍使用旧格式。
+
 ## CLI 浮点原始导出（`--format npy`）
 
 `Lumice render --format npy` 对 `render` 中的每个条目，把 8-bit 图像烘焙之前的**未曝光线性 XYZ

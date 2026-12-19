@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <nlohmann/json.hpp>
 #include <unordered_map>
 
 #include "include/lumice_render.h"
@@ -10,7 +11,7 @@
 namespace lumice::gui {
 
 #if defined(__APPLE__) && defined(__aarch64__)
-static_assert(sizeof(RenderSessionPresenter::ConfigSnapshot) == 288,
+static_assert(sizeof(RenderSessionPresenter::ConfigSnapshot) == 312,
               "ConfigSnapshot changed; audit symmetric capture and restore");
 #endif
 
@@ -115,7 +116,38 @@ bool AnyEntryFilterPresenceChanged(const SceneDocument& state, const RenderSessi
   }
   return false;
 }
+// Compare by creation id, not Painter order. Appearance goes through the
+// display setters, never into the reset predicate.
+nlohmann::json AssignmentRules(const std::string& document) {
+  if (document.empty())
+    return nullptr;
+  auto colors = nlohmann::json::parse(document);
+  auto rules = nlohmann::json::object();
+  for (auto& rule : colors.at("classes")) {
+    for (auto key : { "color", "visible", "solo" })
+      rule.erase(key);
+    rules[rule.at("created").dump()] = rule;
+  }
+  return rules;
+}
+
 bool RaypathColorStructChanged(const SceneDocument& state, const RenderSessionPresenter::ConfigSnapshot& baseline) {
+  if (state.exclusive_colors != baseline.exclusive_colors &&
+      AssignmentRules(state.exclusive_colors) != AssignmentRules(baseline.exclusive_colors))
+    return true;
+  if (!state.exclusive_colors.empty()) {
+    if (state.layers.size() != baseline.layers.size())
+      return true;
+    for (size_t i = 0; i < state.layers.size(); ++i) {
+      const auto& entries = state.layers[i].entries;
+      const auto& previous = baseline.layers[i].entries;
+      if (entries.size() != previous.size())
+        return true;
+      for (size_t k = 0; k < entries.size(); ++k)
+        if (entries[k].id != previous[k].id)
+          return true;
+    }
+  }
   if (state.raypath_color.size() != baseline.raypath_color.size()) {
     return true;
   }

@@ -305,3 +305,85 @@ TEST(NeedsRebuild, IgnoresZOrder) {
   c.classes_[0].member_bits_ = 0b100;
   EXPECT_TRUE(NeedsRebuild(a, c));
 }
+
+TEST(ExclusiveColors, InclusionAndResidualTies) {
+  auto scene = MakeScene({ { 1, 1 }, { 1 } });
+  scene.ms_[0].setting_[0].population_ = 10;
+  scene.ms_[0].setting_[1].population_ = 11;
+  scene.ms_[1].setting_[0].population_ = 12;
+  auto atom = [](SimpleFilterParam param, uint32_t population = 10, uint8_t symmetry = 0) {
+    auto ref = Ref(0, 1, param, symmetry);
+    ref.population_ = population;
+    return ref;
+  };
+  auto rule = [](unsigned created, std::vector<RaypathColorRef> refs, std::string combine = "any") {
+    auto cls = Class(1, 0, 0, refs);
+    cls.combine_ = combine;
+    cls.created_ = created;
+    return cls;
+  };
+  auto compile = [&](std::vector<ColorClassConfig> rules) {
+    RaypathColorConfig config;
+    config.exclusive_ = true;
+    config.classes_ = rules;
+    auto gates = BuildColorGateTable(config, scene);
+    return BuildColorClassTable(config, scene, gates).program_;
+  };
+  const auto exact = atom(lumice::RaypathFilterParam{ { 3, 5 } });
+  const auto other = atom(lumice::RaypathFilterParam{ { 3, 6 } });
+  auto entry = atom(EntryExitFilterParam{ 3, std::nullopt, 1, std::nullopt });
+  auto exit5 = atom(EntryExitFilterParam{ std::nullopt, 5, 1, std::nullopt });
+  auto exit6 = atom(EntryExitFilterParam{ std::nullopt, 6, 1, std::nullopt });
+  auto two = atom(EntryExitFilterParam{ std::nullopt, std::nullopt, 2, 2 });
+  auto path = rule(1, { exact });
+  auto broad = rule(9, { entry });
+  auto cross = rule(8, { exit5 });
+  auto both = rule(2, { entry, exit5 }, "all");
+  auto subset = [&](ColorClassConfig smaller, ColorClassConfig larger) {
+    const auto program = compile({ smaller, larger });
+    EXPECT_EQ(program.suppress[0], 2u);
+    EXPECT_EQ(program.suppress[1], 0u);
+  };
+  subset(path, rule(2, { exact, other }));
+  subset(both, broad);
+  subset(path, broad);
+  subset(rule(4, { exact, atom(lumice::RaypathFilterParam{ { 1, 3 } }, 12) }, "all"), path);
+  subset(path,
+         rule(3, { atom(exact.predicate_, 10, FilterConfig::kSymP | FilterConfig::kSymB | FilterConfig::kSymD) }));
+  // B swaps the two basal faces but leaves every prism-only word alone.
+  auto same = compile({ path, rule(2, { atom(exact.predicate_, 10, FilterConfig::kSymB) }) });
+  EXPECT_EQ(lumice::AssignColor(same, 3, 2).tied, 1u);
+  subset(rule(1, { atom(lumice::RaypathFilterParam{ { 1, 3 } }) }),
+         rule(2, { atom(lumice::RaypathFilterParam{ { 1, 3 } }, 10, FilterConfig::kSymB) }));
+  auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  axis.azimuth_dist = { lumice::DistributionType::kUniform, 0, 360 };
+  axis.roll_dist.center = 0;
+  auto mirrored = rule(2, { atom(exact.predicate_, 10, FilterConfig::kSymD) });
+  subset(path, mirrored);
+  axis.roll_dist.center = 17;
+  EXPECT_EQ(lumice::AssignColor(compile({ path, mirrored }), 3, 2).tied, 1u);
+  auto eq = compile({ path, rule(10, { entry, exit5, two }, "all") });
+  EXPECT_EQ(lumice::AssignColor(eq, 15, 2).tied, 1u);
+  auto full = compile({ broad, cross, both });
+  EXPECT_EQ(lumice::AssignColor(full, 3, 3).winner, 2u);
+  EXPECT_EQ(lumice::AssignColor(full, 3, 3).tied, 0u);
+  auto partial = compile({ broad, cross, path });
+  EXPECT_EQ(lumice::AssignColor(partial, 7, 3).winner, 2u);
+  EXPECT_EQ(lumice::AssignColor(partial, 7, 3).tied, 0u);
+  EXPECT_EQ(lumice::AssignColor(partial, 3, 3).tied, 2u);
+  // A,C,B in creation order: the newest B loses to A, but C beats A.
+  auto cycle = compile({ rule(1, { entry, two }, "all"), cross, broad });
+  EXPECT_EQ(lumice::AssignColor(cycle, 7, 3).winner, 1u);
+  EXPECT_EQ(lumice::AssignColor(cycle, 7, 3).tied, 1u);
+  EXPECT_EQ(lumice::AssignColor(cycle, 5, 3).winner, 2u);
+  auto dnf = rule(3, { entry, exit5, entry, exit6 }, "dnf");
+  for (size_t i = 0; i < 4; ++i)
+    dnf.match_[i].term_ = 1 + static_cast<unsigned>(i / 2);
+  subset(dnf, broad);
+  auto product = compile({ dnf, broad });
+  EXPECT_EQ(lumice::AssignColor(product, 5, 2).winner, 0u);
+  EXPECT_EQ(lumice::AssignColor(product, 1, 2).winner, 1u);
+  EXPECT_THROW(compile({ broad, broad }), std::invalid_argument);
+  scene.ms_[0].setting_.erase(scene.ms_[0].setting_.begin());
+  EXPECT_THROW(compile({ path }), std::invalid_argument);
+}
