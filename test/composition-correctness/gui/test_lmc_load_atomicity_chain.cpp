@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
@@ -317,6 +318,32 @@ void ExpectLoadFailsAndDocumentUnchanged(const std::filesystem::path& path, cons
 //
 // All three keep the JSON section intact and valid, so the loader gets all the way past
 // DeserializeGuiStateJson before it fails. That is the window this task exists to close.
+
+TEST(LmcLoadAtomicityChain, InvalidExclusiveColorsCannotReplaceAReadableFile) {
+  TempFile file{ TempPath("lumice_exclusive_bad_color.lmc") };
+  GuiState source = FileDocument();
+  source.layers[0].entries[0].id = EntryId{ 41 };
+  source.EnsureEntityIds();
+  ASSERT_TRUE(ReadExclusiveColors(source, nlohmann::json::parse(R"({"assignment":"exclusive","classes":[
+    {"created":1,"population":41,"color":[0,1,0]}]})")));
+  ASSERT_TRUE(SaveLmcFile(file.path, source));
+  const auto original = ReadAllBytes(file.path);
+  LmcTexture texture;
+  GuiState edited;
+  ASSERT_TRUE(LoadLmcFile(file.path, edited, texture));
+  for (float bad :
+       { 300.f / 255, -0.1f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+    edited.raypath_color.front().color[0] = bad;
+    EXPECT_FALSE(SaveLmcFile(file.path, edited));
+    EXPECT_EQ(ReadAllBytes(file.path), original);
+  }
+  edited.raypath_color.front().color[0] = 0;
+  edited.raypath_color.front().created = 0;
+  EXPECT_FALSE(SaveLmcFile(file.path, edited));
+  EXPECT_EQ(ReadAllBytes(file.path), original);
+  ASSERT_TRUE(LoadLmcFile(file.path, edited, texture));
+  EXPECT_EQ(edited.raypath_color, source.raypath_color);
+}
 
 TEST(LmcLoadAtomicityChain, DeletedPopulationCannotOverwriteReadableProject) {
   TempFile file{ TempPath("lumice_exclusive_deleted_population.lmc") };

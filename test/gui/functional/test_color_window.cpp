@@ -356,6 +356,112 @@ void SwitchFromLiveColors(ImGuiTestContext* ctx, bool baked) {
 
 void RegisterColorWindowTests(ImGuiTestEngine* engine) {
   {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "custom_rgb_keyboard_save_and_reopen");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      auto& state = gui::g_state;
+      const auto id = state.layers[0].entries[0].id;
+      gui::ColorClassConfig base;
+      base.population = static_cast<uint32_t>(id.value);
+      gui::ColorClassPresenter(state).Assign(base, { 0, 1, 0 });
+      const auto path = GuiTestTempPath("color-keyboard.lmc");
+      state.current_file_path = path;
+      state.save_texture = false;
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kSaved);
+      gui::DoOpen(path);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+      OpenColorsWindow(ctx);
+      const auto* detail = ctx->ItemInfo("**/Natural").Window;
+      IM_CHECK(detail);
+      const auto scope = ImHashStr("class_1", 0, detail->ID);
+      const auto palette = ImHashStr(std::to_string(id.value).c_str(), 0, scope);
+      ctx->ItemClick(ColorEditSwatchId(ImHashStr("##color", 0, ImHashStr("custom_rgb", 0, palette))));
+      ctx->Yield(3);
+      const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+      IM_CHECK(!popups.empty() && popups.back().Window);
+      ctx->SetRef(popups.back().Window);
+      ctx->ItemInput("##picker/##rgb/##X");
+      ctx->KeyCharsReplace("300");
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(3);
+      ArchiveColors(ctx, "custom-rgb.png");
+      IM_CHECK_EQ(state.raypath_color.front().color[0], 1.0f);
+      IM_CHECK(state.HasUnsavedChanges());
+      ctx->KeyPress(ImGuiKey_Escape);
+      CloseColorsWindow(ctx);
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kSaved);
+      IM_CHECK(!state.HasUnsavedChanges());
+      gui::GuiState loaded;
+      gui::LmcTexture texture;
+      IM_CHECK(gui::LoadLmcFile(path, loaded, texture));
+      IM_CHECK(loaded.raypath_color == state.raypath_color);
+      state.current_file_path = path.parent_path();  // An existing directory, not an invalid rule.
+      state.raypath_color.front().visible = false;
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kFailed);
+      IM_CHECK(state.HasUnsavedChanges());
+      IM_CHECK(gui::PeekGuiWarning().find("Colors") == std::string::npos);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "analyze_retires_live_colors_until_render_runs_again");
+    t->GuiFunc = BeginPanelCapture;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      BeginRealServerScene(0.2f);
+      struct Cleanup {
+        ~Cleanup() { EndRealServerScene(); }
+      } cleanup;
+      auto& state = gui::g_state;
+      state.renderer.sim_resolution_index = 0;
+      state.EnsureEntityIds();
+      gui::ColorClassConfig base;
+      base.population = static_cast<uint32_t>(state.layers[0].entries[0].id.value);
+      gui::ColorClassPresenter(state).Assign(base, { 1, 0, 0 });
+      IM_CHECK(RunToDone(ctx));
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return state.last_uploaded_as_composite; }));
+      const auto render_epoch = state.committed_epoch;
+      ctx->ItemClick("##TopBar/Analyze");
+      state.analysis.list.SetRegion(lumice::presenter::AnalysisRegion::kWholeSky);
+      state.analysis.list.SetBudget(0.1f, false);
+      IM_CHECK(gui::DoAnalyze());
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+        return state.server_session_is_analysis && state.analysis.list.Payload() && !state.analysis_run_in_progress;
+      }));
+      LUMICE_SimLifecycleResult live{};
+      IM_CHECK_EQ(LUMICE_GetSimLifecycle(gui::g_server, &live), LUMICE_OK);
+      IM_CHECK(live.session_kind == LUMICE_SESSION_ANALYSIS && live.epoch > render_epoch);
+      const auto picture = state.retained.accepted;
+      IM_CHECK(picture && picture->payload_epoch == render_epoch);
+      ctx->ItemClick("##TopBar/Render");
+      OpenColorsWindow(ctx);
+      ctx->ItemClick("**/##paint_5");
+      ctx->ItemClick("natural_visible/###command");
+      IM_CHECK(!state.natural_visible && state.raypath_color.front().color[2] == 1.f);
+      const auto text = ReadPanel(ctx);
+      ArchiveColors(ctx, "after-analyze.png");
+      IM_CHECK(text.find("Live display") == std::string::npos);
+      IM_CHECK(text.find("Run again to apply") != std::string::npos);
+      IM_CHECK(!state.last_pushed_display_state && !gui::ReconcileGuiEffects(state).need_display_push);
+      IM_CHECK(state.retained.accepted == picture && !state.dirty);
+      IM_CHECK(RunToDone(ctx));
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+        return state.retained.accepted && state.retained.accepted->payload_epoch == state.committed_epoch &&
+               state.last_uploaded_as_composite;
+      }));
+      IM_CHECK(state.committed_epoch > live.epoch && !state.server_session_is_analysis);
+      const auto& frame = *state.retained.accepted;
+      bool blue = false;
+      for (int i = 0; i < frame.width * frame.height; ++i)
+        blue |= frame.rgb_buffer[3 * i + 2] > frame.rgb_buffer[3 * i];
+      IM_CHECK(blue && state.last_pushed_display_state && !state.last_pushed_display_state->natural_visible);
+      IM_CHECK(ReadPanel(ctx).find("Live display") != std::string::npos);
+      ArchiveColors(ctx, "after-render.png");
+      CloseColorsWindow(ctx);
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "color_window", "switch_from_live_colors_to_blank_legacy");
     t->TestFunc = [](ImGuiTestContext* ctx) { SwitchFromLiveColors(ctx, false); };
   }
