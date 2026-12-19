@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797700278341,
+  "lastUpdate": 1797700280369,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "4042a92e03f0ebc831654d2a1f6b3ad00295c614",
-          "message": "Merge pull request #703 from LoveDaisy/goal/redesign-analyze-main-workspace-flow-unified-can\n\nRedesign Analyze main workspace flow, unified canvas layers, and visualization palette",
-          "timestamp": "2026-12-03T23:57:24+08:00",
-          "tree_id": "f6b185e1e4f12b087eba7926f4274df775de32f3",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/4042a92e03f0ebc831654d2a1f6b3ad00295c614"
-        },
-        "date": 1796314435401,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 97.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "947e728042884c101e483edb560791062d714f7f",
           "message": "Merge pull request #704 from LoveDaisy/goal/redesign-path-inspector-arc-fiber-context-flow-a\n\nRedesign Path Inspector Arc/Fiber context flow and polish 3D Crystal and u-Sphere panes",
           "timestamp": "2026-12-04T01:26:28+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c090e7459378a4086369ce0cd05dba2a55154b1c",
+          "message": "Merge pull request #823 from LoveDaisy/goal/implement-exclusive-colors-assignment-and-natura\n\nImplement exclusive Colors assignment and natural unpainted rays",
+          "timestamp": "2026-12-20T01:06:47+08:00",
+          "tree_id": "bda291e65cd3b6027422881f84a330c8cd065257",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/c090e7459378a4086369ce0cd05dba2a55154b1c"
+        },
+        "date": 1797700280160,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.1,
             "unit": "%"
           }
         ]
