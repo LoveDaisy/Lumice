@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797705262797,
+  "lastUpdate": 1797705266978,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "947e728042884c101e483edb560791062d714f7f",
-          "message": "Merge pull request #704 from LoveDaisy/goal/redesign-path-inspector-arc-fiber-context-flow-a\n\nRedesign Path Inspector Arc/Fiber context flow and polish 3D Crystal and u-Sphere panes",
-          "timestamp": "2026-12-04T01:26:28+08:00",
-          "tree_id": "1bf5383fa8abf59b6b0aeb3db69b15d034d62309",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/947e728042884c101e483edb560791062d714f7f"
-        },
-        "date": 1796319744588,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 811093,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1017016.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 808894.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 586786.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "b830a768b5b70951476d63306263a2fcaeb99293",
           "message": "Merge pull request #705 from LoveDaisy/goal/smooth-collapsed-rank-1-fiber-tracking-in-causti\n\nSmooth collapsed rank-1 fiber tracking in caustic continuation (eliminate 3-1-6 jagged artifacts)",
           "timestamp": "2026-12-04T03:19:35+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 607153.4,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "24450425ebdb13fe473200daa6bcffccd03fd87b",
+          "message": "Merge pull request #825 from LoveDaisy/goal/add-filter-row-toggles-and-solo\n\nAdd filter row toggles and solo",
+          "timestamp": "2026-12-20T02:31:50+08:00",
+          "tree_id": "13b93232e634dae5196f4a88846cca36a32a8cb8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/24450425ebdb13fe473200daa6bcffccd03fd87b"
+        },
+        "date": 1797705266603,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1137734.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1076321.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 777411.1,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 609454.8,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
