@@ -133,10 +133,9 @@ registry, the shared sink), so a stripped and an unstripped build behave identic
 
 ### 2.3 Only from a build without CUDA
 
-With `LUMICE_CUDA_ENABLED`, `lumice_obj` links `CUDA::cudart` **PUBLIC** and defines
-`LUMICE_CUDA_ENABLED=1`. A shared library linked from it would carry a load-time dependency on the
-CUDA runtime, and an LI Python process would then fail to load it on any machine without CUDA —
-for a computation that never touches a GPU. Since the library stopped linking `lumice_obj`
+With `LUMICE_CUDA_ENABLED`, `lumice_obj` links `CUDA::cudart_static` on Windows and
+`CUDA::cudart` elsewhere as a **PUBLIC** dependency. The latter needs the CUDA runtime at
+load time, even for a computation that never touches a GPU. Since the analytic library stopped linking `lumice_obj`
 (§2.1), that dependency no longer reaches it structurally: `lumice_foundation_obj` links no CUDA
 target. The target is still defined only in a configure with `LUMICE_CUDA_ENABLED=OFF`, and the
 published artifact is produced from one; lifting that condition is a packaging decision, not

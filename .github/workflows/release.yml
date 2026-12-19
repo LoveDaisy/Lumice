@@ -115,11 +115,11 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       # GLAD2 runs the Python code generator at CMake configure time (needs Jinja2).
-      - name: Install GLAD2 Python dependencies
+      - name: Install GLAD2 and PE inspection dependencies
         if: matrix.msvc && matrix.build_gui == 'ON'
         shell: pwsh
         run: |
-          python -m pip install jinja2
+          python -m pip install jinja2 pefile==2024.8.26
           $pythonDir = Split-Path (Get-Command python).Source
           echo "LUMICE_PYTHON_ARGS=-DPython_EXECUTABLE=$(Get-Command python | Select-Object -ExpandProperty Source)" >> $env:GITHUB_ENV
 
@@ -458,58 +458,6 @@ jobs:
           }
           "LUMICE_ENGINE_FILES=$($engines -join ' ')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # Bundle the dynamic CUDA runtime next to the executables so the CUDA
-      # backend loads on a user machine that has an NVIDIA driver but no CUDA
-      # Toolkit installed. cudart is dynamically linked (CUDA::cudart); the
-      # NVIDIA display driver provides libcuda/nvcuda.dll separately.
-      - name: Bundle CUDA runtime DLL (Windows CUDA artifact)
-        if: runner.os == 'Windows' && matrix.cuda == 'ON'
-        shell: pwsh
-        run: |
-          $dll = Get-ChildItem "$env:CUDA_PATH\bin\cudart64_*.dll" | Select-Object -First 1
-          if (-not $dll) { throw "cudart64 DLL not found under $env:CUDA_PATH\bin" }
-          Write-Host "Bundling CUDA runtime: $($dll.FullName)"
-          Copy-Item $dll.FullName -Destination install/
-          Write-Host "install/ contents:"
-          Get-ChildItem install/ | Select-Object Name, Length
-
-      # The merge check above asks "are the files we expect present"; this asks the question
-      # the executables ask at start-up: "is every DLL I import either in this directory or a
-      # Windows system DLL". They are not the same question, and the first shipped-shape build
-      # of this row proved it: with BUILD_SHARED_LIBS=ON the GUI's vendored GLFW/nfd/glad also
-      # came out as DLLs, LumiceGUI.exe imported them, nothing packaged them, and the merge
-      # check was green — the executable died at load with STATUS_DLL_NOT_FOUND (0xC0000135)
-      # on the reference box. (Root CMakeLists.txt now pins those three static; this step is
-      # what makes a recurrence a red job instead of a broken zip.) Runs after the cudart
-      # bundle step because cudart64_12.dll is one of the imports it has to find. The
-      # allowlist is the set of DLLs every supported Windows carries plus the VC++
-      # Redistributable the env: comment above declares as this package's dependency:
-      # VCRUNTIME140.dll, VCRUNTIME140_1.dll, MSVCP140.dll, MSVCP140_1.dll and MSVCP140_2.dll,
-      # plus api-ms-win-crt-*. The MSVCP140_1.dll / MSVCP140_2.dll satellite imports arrived
-      # with the 5.0.0 binaries; run 48017002922 failed because this list omitted them.
-      - name: Check every imported DLL is packaged or a system DLL (windows-x64)
-        if: matrix.isa_split && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $system = '^(KERNEL32|USER32|GDI32|SHELL32|IMM32|WINMM|ADVAPI32|ole32|OLEAUT32|MSVCP140|MSVCP140_1|MSVCP140_2|VCRUNTIME140|VCRUNTIME140_1|api-ms-win-[a-z0-9-]+)\.dll$'
-          $bad = @()
-          foreach ($f in @('Lumice.exe', 'LumiceGUI.exe', 'lumice-engine.baseline.dll', 'lumice-engine.x86-64-v3.dll')) {
-            $out = & dumpbin /nologo /dependents "install\$f"
-            if ($LASTEXITCODE) { throw "dumpbin failed on install\$f" }
-            $imports = $out | Where-Object { $_ -match '^\s+(\S+\.dll)\s*$' } | ForEach-Object { $matches[1] }
-            foreach ($dll in $imports) {
-              $packaged = Test-Path "install\$dll"
-              $isSystem = $dll -imatch $system
-              Write-Host ("  {0,-28} imports {1,-40} {2}" -f $f, $dll, $(if ($packaged) { 'packaged' } elseif ($isSystem) { 'system' } else { 'MISSING' }))
-              if (-not $packaged -and -not $isSystem) { $bad += "$f -> $dll" }
-            }
-          }
-          if ($bad) {
-            Write-Error "Package would not start: imported DLLs neither packaged nor system: $($bad -join '; ')"
-            exit 1
-          }
-
       # Each packaged engine DLL's export table against the declared engine surface — the
       # Linux step above, for the same reason (the export table does not depend on the tier, so
       # both DLLs must equal the same set) and with the same script; `dumpbin` comes from the
@@ -676,6 +624,14 @@ jobs:
           cd install
           Compress-Archive -Path * -DestinationPath ${{ github.workspace }}/lumice-${{ needs.prepare.outputs.version }}-${{ matrix.name }}.zip
 
+      # Inspect the exact archive before upload. A hosted Windows runner has the
+      # toolkit but no GPU. Run the extracted CLI with only Windows on PATH.
+      - name: Check Windows ZIP imports and CPU fallback
+        if: matrix.isa_split && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python scripts/check_windows_package.py lumice-${{ needs.prepare.outputs.version }}-${{ matrix.name }}.zip --smoke fallback
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -701,7 +657,10 @@ jobs:
           merge-multiple: true
 
       - name: Extract CHANGELOG section
-        run: python scripts/version.py extract-notes "${{ needs.prepare.outputs.version }}" > changelog-section.md
+        run: |
+          echo '[System requirements / 系统要求](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/doc/system-requirements.md)' > changelog-section.md
+          echo >> changelog-section.md
+          python scripts/version.py extract-notes "${{ needs.prepare.outputs.version }}" >> changelog-section.md
 
       # body_path supplies the hand-written section; generate_release_notes appends
       # the auto-generated PR list after it.
