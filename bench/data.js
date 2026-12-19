@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797689117575,
+  "lastUpdate": 1797689120037,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "391efd0ef052efe39fe5afe7b514131aea69d726",
-          "message": "Merge pull request #701 from LoveDaisy/goal/polish-path-inspector-views-vertical-rho-legend\n\nPolish Path Inspector views: vertical rho legend, X-Ray crystal, u-Sphere overlays",
-          "timestamp": "2026-12-03T15:28:29+08:00",
-          "tree_id": "81dd2099880bf916f4431b5e57193e3221e0abd9",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/391efd0ef052efe39fe5afe7b514131aea69d726"
-        },
-        "date": 1796283876526,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.3,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "85180b682413229b5c8cfbc3c133573f0f948427",
           "message": "Merge pull request #702 from LoveDaisy/goal/upgrade-bandsum-to-dual-fisheye-grid-smooth-deco\n\nUpgrade BandSum to dual-fisheye grid, smooth decoupled bandwidth, and CPU multithreading",
           "timestamp": "2026-12-03T22:34:54+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d3100c182c711b94a59e623db9611ac5219ab854",
+          "message": "Merge pull request #822 from LoveDaisy/goal/restore-windows-cpu-startup-without-dynamic-cuda\n\nRestore Windows CPU startup without dynamic CUDA runtime",
+          "timestamp": "2026-12-19T22:02:15+08:00",
+          "tree_id": "7e970191c8aff60070479f3bc052a663f4dae9fc",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d3100c182c711b94a59e623db9611ac5219ab854"
+        },
+        "date": 1797689119401,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 96.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.6,
             "unit": "%"
           }
         ]
