@@ -22,6 +22,7 @@
 #include "gui/aspect_ratio_rules.hpp"
 #include "gui/color_window.hpp"
 #include "gui/components/window_shell.hpp"
+#include "gui/composite_exposure_push.hpp"
 #include "gui/config_summary_window.hpp"
 #include "gui/defaults_panel.hpp"
 #include "gui/diagnostics_platform.hpp"
@@ -1792,7 +1793,7 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   assert((reason == FrontendResetReason::kOpenBaked) == (baked != nullptr));
 
   if (reason != FrontendResetReason::kRevert) {
-    state.ResetDocument(reason == FrontendResetReason::kOpenBaked, state.dirty);
+    state.ResetDocument(baked ? &state : nullptr, state.dirty);
   }
 
   // The diagnostics recorder's document identity: every non-revert reason is
@@ -2574,6 +2575,22 @@ ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated) {
   return nullptr;
 }
 
+// The server supplies its own anchor. Only legacy isolated classes need the perceptual boost;
+// exclusive Colors and Full Spectrum use the same manual offset. Never add ev_auto here.
+bool PushCompositeExposure(GuiState& state, LUMICE_Server* server) {
+  auto& last = state.last_pushed_composite_ev;
+  const bool active = server && state.HasComposite();
+  if (!active)
+    last.reset();
+  constexpr float kLegacyBoost = 1.0f;
+  const float ev = state.renderer.exposure_offset + (state.exclusive_colors ? 0.0f : kLegacyBoost);
+  if (!ShouldPushCompositeExposure(active, last.has_value(), ev, last.value_or(0), 1e-4f) || CalibrationPending() ||
+      g_stop_inflight.load() || LUMICE_SetCompositeExposure(server, ev) != LUMICE_OK)
+    return false;
+  last = ev;
+  return true;
+}
+
 namespace {
 class RealEngineSession final : public IEngineSession {
  public:
@@ -2582,6 +2599,9 @@ class RealEngineSession final : public IEngineSession {
   EngineCommit Commit() override {
     int reused = 0;
     const auto error = LUMICE_CommitScene(server_, scene_, &reused);
+    // Prime a replacement server before the first poll, even if no slider moved.
+    if (error == LUMICE_OK)
+      PushCompositeExposure(state_, server_);
     return ReadCommit(error, reused != 0);
   }
   EngineCommit Continue(bool infinite, LUMICE_RayCount rays) override {
@@ -2679,7 +2699,7 @@ bool DoRun(bool user_initiated) {
   // what keeps this predicate a superset of the server's decision (see the mismatch check after
   // the commit) without a shadow flag of our own — `g_state.analysis.started` is an intent for
   // the panel, not a copy of the server's judgement, and must not be used for this.
-  bool expect_rebuild = backend_reconstructed || !g_state.last_committed_state.has_value() ||
+  bool expect_rebuild = backend_reconstructed || !g_state.committed_epoch || !g_state.last_committed_state ||
                         !g_state.last_committed_state->renderer_resim.Matches(g_state.renderer) ||
                         lc0.session_kind == LUMICE_SESSION_ANALYSIS;
 

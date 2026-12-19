@@ -171,7 +171,7 @@ void DiffAgainstCommitBaseline(const SceneDocument& state, const RenderSessionPr
 }
 void DiffAgainstDisplayBaseline(const SceneDocument& state, const RenderSessionPresenter& session,
                                 GuiEffects& effects) {
-  if (!state.HasComposite() ||
+  if (session.run_intent == RunIntent::kLoaded || !state.HasComposite() ||
       (state.exclusive_colors &&
        (!session.last_committed_state || RaypathColorStructChanged(state, *session.last_committed_state)))) {
     return;  // nothing to push; leave baseline as-is
@@ -199,7 +199,7 @@ GuiEffects ReconcileGuiEffects(const SceneDocument& state, const RenderSessionPr
 }
 
 bool MatchesCommitExceptRayBudget(const SceneDocument& state, const RenderSessionPresenter& session) {
-  if (!session.last_committed_state.has_value()) {
+  if (session.run_intent == RunIntent::kLoaded || !session.last_committed_state.has_value()) {
     return false;
   }
   GuiEffects effects;
@@ -217,12 +217,16 @@ void RenderSessionPresenter::ResetDisplayGenerationForBackendSwap() {
   snapshot_emitted_energy = 0;
   p99_raw_y = 0;
   last_uploaded_as_composite = false;
+  last_pushed_composite_ev.reset();
   InvalidateEffectsBaselines();
 }
 
-void RenderSessionPresenter::ResetDocument(bool has_baked_result, bool document_dirty) {
+void RenderSessionPresenter::ResetDocument(const SceneDocument* baked_document, bool document_dirty) {
   *this = RenderSessionPresenter{};
-  run_intent = has_baked_result ? RunIntent::kLoaded : RunIntent::kNone;
+  if (baked_document) {
+    run_intent = RunIntent::kLoaded;
+    last_committed_state = ConfigSnapshot::From(*baked_document);
+  }
   dirty = document_dirty;
 }
 

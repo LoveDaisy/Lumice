@@ -102,6 +102,32 @@ void OpenColorsWindow(ImGuiTestContext* ctx) {
   ctx->SetRef(kColorsWindowRef);
 }
 
+// Capture the actual panel text, not just the assignment that the view could have used.
+void BeginPanelCapture(ImGuiTestContext*) {
+  if (!g_frame_observer.before_swap)
+    return;
+  ImGui::SetNextWindowPos({ -10000, -10000 });
+  ImGui::Begin("##AssignmentCapture", nullptr,
+               ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+  ImGui::LogToBuffer();
+  ImGui::GetCurrentContext()->LogWindow = nullptr;
+  ImGui::End();
+}
+
+std::string ReadPanel(ImGuiTestContext* ctx) {
+  std::string text;
+  g_frame_observer.before_swap = [&] {
+    auto& context = *ImGui::GetCurrentContext();
+    if (context.LogEnabled) {
+      text = context.LogBuffer.c_str();
+      ImGui::LogFinish();
+    }
+  };
+  ctx->Yield(2);
+  g_frame_observer = {};
+  return text;
+}
+
 void ArchiveColors(ImGuiTestContext* ctx, const char* filename) {
   ctx->MouseMoveToPos(ImVec2(-100, -100));
   ctx->Yield(2);
@@ -325,18 +351,27 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
     };
   }
   {
-    auto* t = IM_REGISTER_TEST(engine, "color_window", "manual_stop_keeps_refreshed_assignments");
-    // Capture the actual panel text, not just the assignment that the view could have used.
-    t->GuiFunc = [](ImGuiTestContext*) {
-      if (!g_frame_observer.before_swap)
-        return;
-      ImGui::SetNextWindowPos({ -10000, -10000 });
-      ImGui::Begin("##AssignmentCapture", nullptr,
-                   ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
-      ImGui::LogToBuffer();
-      ImGui::GetCurrentContext()->LogWindow = nullptr;
-      ImGui::End();
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "json_import_before_run_offers_no_revert");
+    t->GuiFunc = BeginPanelCapture;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      std::string json;
+      IM_CHECK(gui::BuildExportJsonOrWarn(gui::g_state, &json, nullptr));
+      const auto path = GuiTestTempPath("before-run.json");
+      IM_CHECK(gui::ExportConfigJson(path, json));
+      gui::DoOpen(path);
+      IM_CHECK(gui::g_state.dirty && !gui::g_state.last_committed_state);
+      gui::g_state.color_window_open = true;
+      const auto text = ReadPanel(ctx);
+      IM_CHECK(text.find("Run to see assignments") != std::string::npos);
+      IM_CHECK(text.find("Run or Revert") == std::string::npos);
+      CloseColorsWindow(ctx);
     };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "manual_stop_keeps_refreshed_assignments");
+    t->GuiFunc = BeginPanelCapture;
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups guard(ctx);
@@ -383,20 +418,7 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
         return frame != stopped && has_tie() && LUMICE_FrameGetRawXyz(frame->frame.get(), &raw, 1) == LUMICE_OK &&
                !raw.has_valid_data;
       }));
-      const auto read_panel = [&] {
-        std::string text;
-        g_frame_observer.before_swap = [&] {
-          auto& context = *ImGui::GetCurrentContext();
-          if (context.LogEnabled) {
-            text = context.LogBuffer.c_str();
-            ImGui::LogFinish();
-          }
-        };
-        ctx->Yield(2);
-        g_frame_observer = {};
-        return text;
-      };
-      const auto refreshed = read_panel();
+      const auto refreshed = ReadPanel(ctx);
       IM_CHECK(refreshed.find("Received rays") != std::string::npos);
       IM_CHECK(refreshed.find("shared rays went to this rule") != std::string::npos);
       ArchiveColors(ctx, "stopped-refresh.png");
@@ -405,7 +427,7 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       const auto previous = state.retained.accepted;
       const auto expect_waiting = [&] {
         state.CompleteDisplay(false, false);
-        const auto pending = read_panel();
+        const auto pending = ReadPanel(ctx);
         IM_CHECK(state.retained.accepted == previous);
         IM_CHECK(pending.find("Run to see assignments") != std::string::npos);
         IM_CHECK(pending.find("Received rays") == std::string::npos);

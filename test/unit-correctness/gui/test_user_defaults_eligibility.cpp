@@ -100,7 +100,8 @@ namespace {
 // Exclusive color rules belong to document-local entries.
 // Replace the filter-only file baseline with the project projection (same count),
 // then add natural_visible and two derived status-bar fields.
-constexpr std::size_t kExpectedGovernedFieldCount = 106;
+// The last successful composite exposure push belongs to the server session only.
+constexpr std::size_t kExpectedGovernedFieldCount = 107;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;
@@ -221,6 +222,7 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
     { "save_texture", DefaultEligibility::kIneligible, IneligibleReason::kSessionOnly },
     { "sim_state", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
     { "dirty", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
+    { "last_pushed_composite_ev", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
     { "saved_project", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
     { "next_file_indicator_update", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
     { "file_indicator_modified", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },

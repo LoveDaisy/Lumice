@@ -264,6 +264,7 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     // InvalidateEffectsBaselines on DoRun / DoRevert / backend swap so the next reconcile
     // unconditionally re-pushes (repush discipline; fixes 偏离 B').
     "last_pushed_display_state",
+    "last_pushed_composite_ev",
     // Raypath analysis: the result on show (poller-fed) and the in-progress flag derived from
     // analysis.started + the lifecycle observation, both written by SyncFromPoller.
     "analysis_result",

@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <initializer_list>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,7 +26,6 @@
 #include "gui/components/text_navigation.hpp"
 #include "gui/components/window_shell.hpp"
 #include "gui/components/workspace_shell.hpp"
-#include "gui/composite_exposure_push.hpp"
 #include "gui/config_summary_window.hpp"
 #include "gui/copyable_text.hpp"
 #include "gui/crystal_preview.hpp"
@@ -2415,75 +2413,10 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
   const lumice::gui::MonoExposure mono_ev = lumice::gui::ComputeMonoExposure(rc.ev_mode, mono_ev_in);
   pp.exposure.intensity_factor = mono_ev.intensity_factor;
 
-  // Fix B DECOUPLE: the composite path is now server-side self-
-  // anchored on participating-P99 (see doc/rendering/ev-pipeline-architecture.md §6.6).
-  // GUI must push ONLY the manual `exposure_offset` here — folding `ev_auto`
-  // back in would multiply the auto-anchor by the auto-EV a second time and
-  // reintroduce the double-count that Fix B is meant to eliminate. The mono
-  // shader-uniform path above still uses `ev_total = exposure_offset +
-  // ev_auto` because the mono pipeline anchors off the mono ExposureScale
-  // (integral over the whole image), not off a self-anchored P99.
-  //
-  // Push guard logic (value-changed OR off->on edge) lives in
-  // ShouldPushCompositeExposure (gui/composite_exposure_push.hpp,
-  // code-review round 1 Major #1 + Minor #1) so the four branches are
-  // independently unit-testable rather than only reachable through a full
-  // ImGui frame. See that header for the off->on rationale (plan-review
-  // Minor #2).
-  //
-  // The two statics are the push's memory and live HERE, inside the one shared assembly, rather
-  // than beside a host: the baseline must be single across every face that publishes the
-  // picture, or two hosts would push against each other's idea of "last pushed" (each storing
-  // its own value the other's push would wrongly read as unchanged, or as changed).
-  {
-    static float s_last_pushed_ev = std::numeric_limits<float>::quiet_NaN();
-    static bool s_last_composite_active = false;
-    constexpr float kCompositeEvPushEpsilon = 1e-4f;
-    // Fixed +1.0 EV (2x) brightness boost baked into the composite-mode
-    // exposure baseline (owner-observed perceptual gap, record A1): single-color composite reads
-    // dimmer than full-spectrum at the same manual exposure offset. Stacked on top of
-    // rc.exposure_offset (baseline, not override). Independent of Fix B's "no ev_auto" constraint
-    // — this is a static perceptual compensation, not an auto-anchored term.
-    constexpr float kColorModeEvBoost = 1.0f;
-    const bool composite_active = g_server != nullptr && state.HasComposite();
-    // Fix B: push value == manual EV offset only (no ev_auto).
-    // Only legacy isolated classes have that boost. Exclusive Colors shares Full Spectrum's
-    // exposure, including when the only visible contribution is the unpainted sky.
-    const float composite_ev_push = rc.exposure_offset + (state.exclusive_colors ? 0.0f : kColorModeEvBoost);
-    if (lumice::gui::ShouldPushCompositeExposure(composite_active, s_last_composite_active, composite_ev_push,
-                                                 s_last_pushed_ev, kCompositeEvPushEpsilon) &&
-        // A wake is a calibration join point in principle (app.cpp, JoinPendingCalibration): the
-        // poller must not observe the startup calibration's run on this server. But this is a
-        // display-time refresh on the render path, not a user-initiated command — joining here
-        // would block the whole frame for calibration's up-to-2s worst case (code review round
-        // 1, Major #3). Skip the push entirely while calibration is still actually running
-        // (s_last_pushed_ev is left unset, so this condition is re-evaluated true every frame
-        // until it isn't — no state is lost, the push just lands once calibration finishes).
-        // The async Stop has the same exclusion: do not re-wake the worker it is pausing.
-        !CalibrationPending() && !g_stop_inflight.load()) {
-      LUMICE_SetCompositeExposure(g_server, composite_ev_push);
-      // Wake a paused poller so the next frame can pick up the freshly re-baked
-      // composite even after a finite sim has completed (the same rationale as the
-      // color window's PushDisplayState path in color_window.cpp).
-      // No-op when the poller is already running. WakeForRefresh (not WakeForRestart)
-      // preserves valid=true across the wake edge — same display-time-inert contract
-      // as color/visible/solo/z_order edits.
-      g_server_poller.WakeForRefresh(g_server);
-      s_last_pushed_ev = composite_ev_push;
-    }
-    s_last_composite_active = composite_active;
-
-    // NO background push. It used to ride this same display-time channel, for a reason that has
-    // since stopped being true: the composite image is baked server-side into sRGB bytes, and
-    // there was no shader stage left where a linear background could still be added. There is
-    // now — PreviewRenderer::TextureMode::kSrgbRadiance — and the sky joins the composite there,
-    // in the same line and the same order as it joins the mono path. Adding it server-side as
-    // well would paint it twice; and while it was added server-side, the composite could not
-    // receive the target lens's relative illumination at all, because scaling a texel with the
-    // sky summed into it dims the sky too. The C API surface (LUMICE_SetCompositeBackground)
-    // stays for non-GUI consumers; its all-zero default is an algebraic no-op, which is what the
-    // GUI now relies on.
-  }
+  // A file preview has no live lanes. Never wake a previous document's server for it.
+  // The sky is added by the shader, not baked into the composite a second time.
+  if (state.committed_epoch && PushCompositeExposure(state, g_server))
+    g_server_poller.WakeForRefresh(g_server);
   pp.exposure.intensity_scale = mono_ev.intensity_scale;
   // Overlap parameters for dual fisheye texture sampling.
   pp.source.max_abs_dz = kDualFisheyeOverlap;

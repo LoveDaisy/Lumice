@@ -656,6 +656,14 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(static_cast<int>(g_gl_op.center_g), 0xFF);
       IM_CHECK_EQ(static_cast<int>(g_gl_op.center_b), 0xFF);
 
+      // A persisted view preference affects the file but does not stale the result.
+      IM_CHECK(!state.HasUnsavedChanges());
+      state.right_panel_collapsed = !state.right_panel_collapsed;
+      ctx->Yield(2);
+      IM_CHECK(state.HasUnsavedChanges() && !state.dirty);
+      state.right_panel_collapsed = !state.right_panel_collapsed;
+      IM_CHECK(!state.HasUnsavedChanges());
+
       // Edit the physical filter through the painted population before running the loaded scene.
       ctx->ItemClick("##TopBar/Render");
       state.color_window_open = true;

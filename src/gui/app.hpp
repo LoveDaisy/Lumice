@@ -243,6 +243,9 @@ void JoinPendingCalibration();
 // calibration's up-to-2s worst case.
 bool CalibrationPending();
 
+// Returns true only after a changed exposure was successfully sent to the server.
+bool PushCompositeExposure(GuiState& state, LUMICE_Server* server);
+
 // Aspect ratio state
 // Settle resize provenance after a full GLFW event poll, before scale rebuilding or NewFrame.
 void FinishWindowEventPoll();

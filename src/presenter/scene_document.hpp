@@ -1166,7 +1166,9 @@ struct ColorClassRefConfig {
 // structurally cannot see display fields" guarantee (plan §3 D1). No aggregate initialisation
 // use, no sizeof-static_assert on this type — verified by grep before choosing inheritance.
 struct ColorClassStructState {
-  int combine = 0;  // 0 = LUMICE_COLOR_COMBINE_ANY, 1 = LUMICE_COLOR_COMBINE_ALL
+  // Any (0), All (1), or DNF (2): AND within each nonzero term, OR across terms.
+  int combine = kDocumentCombineAny;
+  bool IsDnf() const { return combine == kDocumentCombineDnf; }
   std::vector<ColorClassRefConfig> match;
   uint32_t created = 0;
   uint32_t population = 0;  // Nonzero for whole-population paint, never a custom condition.

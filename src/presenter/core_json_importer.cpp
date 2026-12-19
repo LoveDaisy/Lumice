@@ -141,7 +141,7 @@ bool ReadExclusiveColors(SceneDocument& state, const json& colors) {
         ColorClassRefConfig ref;
         ref.population = atom.at("population").get<uint32_t>();
         ref.term = atom.value("term", uint32_t{});
-        if ((cls.combine == kDocumentCombineDnf) != (ref.term != 0))
+        if (cls.IsDnf() != (ref.term != 0))
           return false;
         if (!ReadColorPredicate(atom, ref) || (ref.match_all && atom.value("type", std::string{}) == "raypath") ||
             (!ref.match_all && !ValidateColorCondition(ref.predicate_text).empty()))

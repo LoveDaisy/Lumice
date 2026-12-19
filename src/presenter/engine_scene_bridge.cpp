@@ -762,7 +762,7 @@ json ExclusiveColorsJson(const SceneDocument& state, bool display_order) {
     if (cls.population) {
       rule["population"] = cls.population;
     } else {
-      rule["combine"] = cls.combine == kDocumentCombineDnf ? "dnf" : cls.combine == kDocumentCombineAll ? "all" : "any";
+      rule["combine"] = cls.IsDnf() ? "dnf" : cls.combine == kDocumentCombineAll ? "all" : "any";
       rule["match"] = json::array();
       for (const auto& ref : cls.match) {
         json item = { { "population", ref.population } };

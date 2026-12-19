@@ -137,6 +137,8 @@ struct RenderSessionPresenter {
       state.natural_visible = natural_visible;
     }
   };
+  // Configuration behind the result, including a baked file. Only a successful engine
+  // commit establishes a nonzero committed_epoch and live display bindings.
   std::optional<ConfigSnapshot> last_committed_state;
   struct DisplayStateBaseline {
     std::vector<ColorClassDisplayState> color_display;
@@ -150,6 +152,7 @@ struct RenderSessionPresenter {
     friend bool operator!=(const DisplayStateBaseline& a, const DisplayStateBaseline& b) { return !(a == b); }
   };
   std::optional<DisplayStateBaseline> last_pushed_display_state;
+  std::optional<float> last_pushed_composite_ev;
 
   void MarkDirty() { dirty = true; }
   // A hard edit fences late old pixels, but MUST NOT clear the accepted picture or exposure.
@@ -159,8 +162,7 @@ struct RenderSessionPresenter {
   }
   void InvalidateEffectsBaselines() { last_pushed_display_state.reset(); }
   void ResetDisplayGenerationForBackendSwap();
-  // Result presence and unsaved document status are independent command inputs.
-  void ResetDocument(bool has_baked_result, bool document_dirty);
+  void ResetDocument(const SceneDocument* baked_document, bool document_dirty);
   EngineCommit Run(IEngineSession& engine, const SceneDocument& document, bool expect_rebuild);
   bool Continue(IEngineSession& engine, const SceneDocument& document);
   bool RequestStop(IEngineSession& engine);

@@ -14,6 +14,7 @@
 #include "gui/components/window_shell.hpp"
 #include "gui/edit_modals.hpp"
 #include "gui/panels.hpp"
+#include "gui/sim_state_rules.hpp"
 #include "gui/symmetry_ui.hpp"
 #include "gui/theme.hpp"
 #include "gui/tooltip.hpp"
@@ -31,6 +32,8 @@ constexpr HaloColor kPalette[] = { { 1, .12f, .09f }, { 1, .48f, .06f }, { 1, .8
                                    { .09f, .78f, 1 }, { .27f, .43f, 1 }, { .81f, .32f, 1 }, { 1, .33f, .59f } };
 
 struct Workspace {
+  // created == 0 selects an unpainted entry. A custom rule has no entry of its own:
+  // its condition targets must never become the selection's population.
   uint32_t created = 0;
   EntryId entry;
   bool reveal = false;
@@ -90,7 +93,7 @@ std::string Summary(const GuiState& state, const ColorClassConfig& cls) {
   std::string result;
   std::map<uint32_t, std::string> terms;
   for (const auto& ref : cls.match) {
-    auto& group = cls.combine == kDocumentCombineDnf ? terms[ref.term] : result;
+    auto& group = cls.IsDnf() ? terms[ref.term] : result;
     if (!group.empty())
       group += cls.combine == kDocumentCombineAny ? " OR " : " AND ";
     group += (ref.match_all ? "Whole" : ref.predicate_text) + ("  " + PopulationName(state, EntryId{ ref.population }));
@@ -325,7 +328,7 @@ void Condition(GuiState& state, ColorClassRefConfig& ref, const std::vector<Entr
 
 void RuleDetail(GuiState& state, ColorClassConfig& cls, const std::vector<EntryId>& entries) {
   ImGui::TextDisabled("Independent conditions");
-  if (cls.combine == kDocumentCombineDnf) {
+  if (cls.IsDnf()) {
     ImGui::TextWrapped("All conditions in each term must match. Any term is enough.");
   } else {
     if (DrawAction(ICON_FA_PLUS " Condition")) {
@@ -350,7 +353,7 @@ void RuleDetail(GuiState& state, ColorClassConfig& cls, const std::vector<EntryI
     }
     ImGui::AlignTextToFramePadding();
     ImGui::Text("Condition %zu", i + 1);
-    if (cls.combine == kDocumentCombineDnf) {
+    if (cls.IsDnf()) {
       ImGui::SameLine();
       ImGui::Text("Term %u", cls.match[i].term);
     }
@@ -467,10 +470,10 @@ void Details(GuiState& state, const std::vector<EntryId>& entries, const Facts& 
   else if (!color)
     ImGui::TextDisabled("No base color");
   ImGui::Separator();
-  if (entry)
-    PopulationDetail(state, *entry);
-  else if (!cls->population)
+  if (cls && !cls->population)
     RuleDetail(state, *cls, entries);
+  else if (entry)
+    PopulationDetail(state, *entry);
 }
 
 void List(GuiState& state, const std::vector<EntryId>& entries, const Facts& facts) {
@@ -681,7 +684,8 @@ void RenderColorsWorkspace(GuiState& state) {
   ImGui::SameLine();
   const bool conflict = facts.ready && std::any_of(std::begin(facts.data.defeated), std::end(facts.data.defeated),
                                                    [](auto mask) { return mask != 0; });
-  ImGui::TextDisabled("%s", facts.pending                    ? "Changes pending - Run or Revert" :
+  const bool can_revert = IsModified(state.sim_state) && state.last_committed_state.has_value();
+  ImGui::TextDisabled("%s", facts.pending && can_revert      ? "Changes pending - Run or Revert" :
                             !facts.ready                     ? "Run to see assignments" :
                             disabled                         ? "Colors unavailable in this display" :
                             AnySolo(state.raypath_color)     ? "Solo - natural layer hidden" :
