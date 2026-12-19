@@ -636,8 +636,9 @@ representative path 的 computing/not requested/error/refused；健康路径不�
 `presenter/scene_document.hpp` owns the framework-free document values. `GuiState` inherits
 `SceneDocument` and `EntryEditorSession`; the tier checker reads both base declarations.
 `EntryId` / `LayerId` are document-local stable identities, not positions. Legacy files
-receive IDs on import. [Exclusive Colors](colors-design.md) projects use `.lmc` v9 instead
-of v8 to persist addressable entry IDs, the allocator cursor and the rules. Their bindings
+receive IDs on import. [Exclusive Colors](colors-design.md) projects require at least `.lmc` v9
+to persist addressable entry IDs, the allocator cursor and the rules. Disabled filter rows or
+Solo require v10 even when exclusive Colors is also present. Population bindings
 are checked before assigning missing local IDs on import and before opening a save target.
 A deleted entry cannot redirect its rules to a sibling sharing the same crystal.
 Crystal/filter pools allocate monotonic keys; erasure never shifts another live key.

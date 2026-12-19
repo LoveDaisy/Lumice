@@ -422,6 +422,57 @@ TEST(LmcLoadAtomicityChain, FilterChoicesRoundTripWithLinksAndIndependentDuplica
   check("3-5");
 }
 
+TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader) {
+  TempFile file{ TempPath("lumice_filter_colors.lmc") };
+  PreviewRenderer preview;
+  LmcTexture texture;
+  auto source = FileDocument();
+  auto& entry = source.layers[0].entries[0];
+  entry.id = EntryId{ 41 };
+  entry.filter_id = 0;
+  source.next_entry_id = 80;
+  source.filters.emplace_back();
+  auto& rows = source.filters[0].param;
+  rows = { CompileSummand("3-5", LUMICE_CRYSTAL_PRISM), CompileSummand("1-2", LUMICE_CRYSTAL_PRISM) };
+  const auto check = [&](uint32_t version) {
+    SCOPED_TRACE(version);
+    ASSERT_TRUE(SaveLmcFile(file.path, source, preview, false));
+    EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), version);
+    GuiState loaded;
+    ASSERT_TRUE(LoadLmcFile(file.path, loaded, texture));
+    if (!source.exclusive_colors.empty()) {
+      EXPECT_EQ(nlohmann::json::parse(loaded.exclusive_colors), nlohmann::json::parse(source.exclusive_colors));
+      ASSERT_NE(loaded.Find(entry.id), nullptr);
+      EXPECT_EQ(loaded.next_entry_id, source.next_entry_id);
+    }
+    ASSERT_TRUE(loaded.layers.at(0).entries.at(0).filter_id);
+    EXPECT_EQ(loaded.filters[*loaded.layers[0].entries[0].filter_id].param, rows);
+    ASSERT_FALSE(test::CoreJson(source).empty());
+    EXPECT_EQ(test::CoreJson(loaded), test::CoreJson(source));
+  };
+  check(8);
+  source.exclusive_colors = R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})";
+  check(9);
+  rows[0].participation.enabled = false;
+  check(10);
+  rows[0].participation = { true, true };
+  check(10);
+
+  // The invalid Solo target is not persisted, but its absence must not wake the other row.
+  rows[0] = { "3-", {}, { true, true } };
+  ASSERT_TRUE(SaveLmcFile(file.path, source, preview, false));
+  EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), 10u);
+  GuiState loaded;
+  ASSERT_TRUE(LoadLmcFile(file.path, loaded, texture));
+  const auto* bound = loaded.Find(entry.id);
+  ASSERT_NE(bound, nullptr);
+  ASSERT_TRUE(bound->filter_id);
+  const auto& filter = loaded.filters[*bound->filter_id];
+  ASSERT_EQ(filter.param.size(), 1u);
+  EXPECT_EQ(filter.param.front().text, "1-2");
+  EXPECT_TRUE(CompiledFilter(filter).param.empty());
+}
+
 TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMetadata) {
   TempFile legacy{ TempPath("lumice_v7_grouped_rows.lmc") };
   TempFile saved{ TempPath("lumice_v6_flat_rows.lmc") };
