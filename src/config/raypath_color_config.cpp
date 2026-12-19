@@ -168,6 +168,11 @@ void from_json(const nlohmann::json& j, RaypathColorConfig& c) {
     if (j.contains("classes")) {
       for (const auto& jc : j.at("classes")) {
         if (c.exclusive_) {
+          for (auto key :
+               { "type", "raypath", "entry", "exit", "min_len", "max_len", "symmetry", "term", "layer", "crystal" })
+            if (jc.contains(key))
+              throw std::invalid_argument(std::string("Colors: misplaced class field '") + key +
+                                          "'; predicates belong in match refs");
           if (!jc.at("color").is_array() || jc.at("color").size() != 3)
             throw std::invalid_argument("Colors: expected RGB");
           for (const auto& v : jc.at("color"))

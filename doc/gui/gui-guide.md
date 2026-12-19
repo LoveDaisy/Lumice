@@ -361,7 +361,7 @@ For a valid row with one literal path, the compact **⋯** button beside delete 
 
 Two or more operator-equivalent single-path rows with identical canonical non-path AND factors become a collapsed **`path (K equiv)`** cluster. Open the header to see compact, wrapping chips; a chip's **×** deletes only that OR row. The header's **⋯** menu reopens expansion to add back removed variants. At one remaining member the cluster becomes an editable row again. Invalid, non-path and multi-segment rows stay ordinary inputs.
 
-A focused input stays in place while you type. On Enter or blur, a matching path joins its cluster, opens it and briefly highlights the joined chip. Enter still creates a blank row below, Esc undoes the edit/blank-row creation, and Tab navigates normally. Clusters are derived from the current crystal and predicates, not stored groups: reopening or reloading reconstructs them collapsed, and folding never modifies the document or restarts simulation. Legacy v7 `.lmc` grouped rows are accepted on read; saves remain v6 with plain string summands.
+A focused input stays in place while you type. On Enter or blur, a matching path joins its cluster, opens it and briefly highlights the joined chip. Enter still creates a blank row below, Esc undoes the edit/blank-row creation, and Tab navigates normally. Clusters are derived from the current crystal and predicates, not stored groups: reopening or reloading reconstructs them collapsed, and folding never modifies the document or restarts simulation. Legacy v7 `.lmc` grouped rows are accepted on read; saves use plain string summands regardless of container version.
 
 For the filter architecture behind this editor (physical gate semantics, the `ComplexFilterParam` sum-of-products, the 1:1 crystal binding), see [`filter-architecture.md`](../raypath/filter-architecture.md).
 
@@ -428,11 +428,12 @@ written, a notice names its location.
 
 ### Project File Format (`.lmc`)
 
-Lumice uses a binary project file format (`.lmc`) that stores:
-
-The current writer uses **v8**, retaining both Sun and Lamp edit buffers, including inactive
-beam/bound values and custom spectra. It still reads v1–v7 Sun projects. Older applications
-reject v8 at the file-version gate instead of silently opening a Lamp project as Sun.
+Ordinary projects use **v8**. Projects containing [exclusive Colors](colors-design.md),
+including an empty rule list, use **v9** so v8 readers refuse them rather than dropping
+rules and population IDs. The current reader accepts v1–v9. Removing a referenced entry
+or layer without updating the rules blocks saving before the destination is opened.
+Both current formats retain Sun and Lamp editing buffers, including inactive beam/bound
+values and custom spectra. Pre-v8 readers reject v8 rather than opening a Lamp project as Sun.
 The v6 float16 texture representation is unchanged. Optional per-entry `crystal_link` / `filter_link`
 keys preserve shared pool identity across layers while retaining inline values; conflicting definitions
 of one link are rejected. Old inline files without link keys keep their entries independent.

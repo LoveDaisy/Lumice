@@ -239,7 +239,8 @@ tempted to reach back for a per-server cache.
 
 - **Precondition**: `frame != NULL`, `out != NULL`.
 - **Postcondition**: `out[0..count-1]` filled with sRGB uint8 results — mono/full-spectrum for
-  `FrameGetRender`, one per colored renderer for `FrameGetComposite`. Sentinel at `out[count]`
+  `FrameGetRender`, one per eligible colored renderer for `FrameGetComposite`. Exclusive empty
+  classes still have natural XYZ; print and B-R omit the composite only. Sentinel at `out[count]`
   if `count < max_count` (§5). `img_buffer` stays valid for as long as `frame` is held.
 - **Internal**: reads `frame->frame_->render_results_` / `composite_results_`, both already
   materialized when the frame was built (`c_api_engine.cpp` `LUMICE_FrameGetRender` / `LUMICE_FrameGetComposite`). No lock is taken
@@ -258,12 +259,23 @@ tempted to reach back for a per-server cache.
 - **Internal**: reads `frame->frame_->xyz_results_` (`c_api_engine.cpp` `LUMICE_FrameGetRawXyz`), lock-free for the
   same reason as above.
 
+#### `LUMICE_FrameGetColorAssignment(frame, out, max_count)` (v5.04)
+
+- **Precondition**: live frame, non-null `LUMICE_ColorAssignment` array, nonnegative capacity.
+- **Postcondition**: exclusive rows in raw XYZ order, including renderers with no composite.
+  `class_y[i]` and `natural_xyz[k]` borrow W×H pre-exposure planes from this frame. The
+  creation serials and actual defeated masks are copied values indexed by committed slot.
+  A zero class count is valid. A legacy or empty frame has zero rows. See §5 for termination.
+- **Internal**: `ResultFrame::assignments_` co-owns the planes borrowed from `lane_pool_`;
+  subsequent snapshots, commits and server destruction cannot recycle a held frame's storage.
+  Finish all pointer use before releasing this frame, as for `xyz_buffer`.
+
 #### `LUMICE_FrameGetStats(frame, out)`
 
 - **Precondition**: `frame != NULL`, `out != NULL`.
 - **Postcondition**: `out` filled with the stats this frame's snapshot carries; writes an
   all-zero struct if the frame carries none (e.g. acquired before the first snapshot). Unlike
-  the other three, this is a **plain value copy** — no pointer into the frame survives past the
+  the plane and image getters, this is a **plain value copy** — no pointer into the frame survives past the
   call, so nothing dangles after `LUMICE_ReleaseResultFrame`. There is no separate
   "cached, may be stale" stats read anymore: a frame's stats ARE the stats of the snapshot it is.
 - **Internal**: `frame->frame_->stats_result_` is an `std::optional<StatsResult>`
@@ -391,7 +403,7 @@ false and no snapshot is ever prepared). It still does **not** call
 | `LUMICE_AcquireResultFrame` | Yes | `do_snapshot_mutex_` (serializes the two-phase snapshot pass) + `consumer_mutex_` (reads `has_ever_consumed_`) + atomic `published_frame_` load | Materializes a pending snapshot if any, then hands the caller an independent, reference-counted share of the published frame — see §9 |
 | `LUMICE_ReleaseResultFrame` | Per-handle | caller-owned handle lifetime + atomic `shared_ptr` control-block refcount | NULL-safe no-op. All reads and borrowed-pointer uses on one wrapper must finish before that wrapper is released exactly once. Distinct acquired wrappers may be read or released concurrently; the publication's pixels are freed only when its last holder releases. |
 | All `LUMICE_FrameGet*` functions | Yes while that frame handle remains live | none needed for immutable frame data | Multiple threads may read the same live wrapper, but `ReleaseResultFrame` on that wrapper must wait for every read and borrowed-pointer use to finish. |
-| `LUMICE_SetRaypathColors` | Yes* | `consumer_mutex_` (TicketMutex) | Display-time only: updates color/visible/solo/z-order/mode on the active class table, sets `snapshot_dirty_`. Never touches Stop/Start/`scene_generation_`/`committed_epoch_`/`consumers_`. *Safe vs `AcquireResultFrame`/`FrameGet*`, but NOT vs a concurrent `LUMICE_CommitScene` (same single-owner rule; the commit writes `active_class_table_` partly outside `consumer_mutex_`, a pre-existing race). |
+| `LUMICE_SetRaypathColors` / `LUMICE_SetNaturalVisible` | Yes* | `consumer_mutex_` (TicketMutex) | Display-time only: updates color/visible/solo/z-order/mode or natural visibility on the active class table, sets `snapshot_dirty_`. Never touches Stop/Start/`scene_generation_`/`committed_epoch_`/`consumers_`. *Safe vs `AcquireResultFrame`/`FrameGet*`, but NOT vs a concurrent `LUMICE_CommitScene` (same single-owner rule; the commit writes `active_class_table_` partly outside `consumer_mutex_`, a pre-existing race). |
 | `LUMICE_SetCompositeBackground` | Yes* | `consumer_mutex_` (TicketMutex) | Display-time only: updates the composite-path background linear RGB, sets `snapshot_dirty_`. Never touches Stop/Start/`scene_generation_`/`committed_epoch_`/`consumers_`. *Same caveat as `LUMICE_SetRaypathColors`: safe vs `AcquireResultFrame`/`FrameGet*`, not vs a concurrent `LUMICE_CommitScene`. |
 | `LUMICE_GetCrystalMesh` | Yes | — | No shared state (no `server` param; uses a local RNG per call) |
 | `LUMICE_ValidateRaypathText` | Yes | — | Pure function |
@@ -435,6 +447,7 @@ is a zero-initialized struct written at `out[count]` **only** when
 | `LUMICE_FrameGetRender` | `img_buffer` | `NULL` |
 | `LUMICE_FrameGetComposite` | `img_buffer` | `NULL` |
 | `LUMICE_FrameGetRawXyz` | `xyz_buffer` | `NULL` |
+| `LUMICE_FrameGetColorAssignment` | `natural_xyz[0]` | `NULL` |
 
 `LUMICE_FrameGetStats` is NOT part of this table: it has no `max_count` and returns exactly one
 value (an all-zero `LUMICE_StatsResult` when the frame carries no stats), so there is no array
@@ -497,12 +510,12 @@ natural zero values act as sentinels even when the API fills all N slots
 ```c
 LUMICE_RawXyzResult arr[N];
 LUMICE_FrameGetRawXyz(frame, arr, N);
-for (int i = 0; i < N; i++) {
-    // use arr[i] directly — check individual fields for validity
+for (int i = 0; i < N && arr[i].xyz_buffer != NULL; i++) {
+    // use this valid row; a full array has no sentinel
 }
 ```
 
-No sentinel is needed when the caller uses direct indexing.
+No spare slot is needed when iteration is bounded by the capacity.
 
 ---
 
@@ -547,21 +560,21 @@ identical.
 
 ### §6.3 What the struct path bought, and where it went
 
-The struct path existed to skip JSON string serialization in the GUI's 50 ms
-commit cycle, and it was the only entry point exposing `out_reused`. Both
-properties survive it: the Scene handle is built through typed `Add*`/`Set*`
-calls with no string round-trip, and `out_reused` is now available to every
-caller.
+The scene handle still avoids a full JSON string round-trip on GUI commits and exposes
+`out_reused` to all callers. Legacy `Add*`/`Set*` calls build the scene from typed values;
+`LUMICE_SceneSetExclusiveColors` accepts the **color subobject** as JSON plus a positional
+ID array after scattering assembly. It deep-copies and replaces the entire color block,
+including any legacy classes. The common commit path validates references and compiles rules.
+Empty exclusive `classes` retains the block and natural planes; only legacy empty classes
+can be omitted. See [C API](c_api.md) and [Colors](../gui/colors-design.md).
 
-Per-raypath color classes ride the same single path. There is **no** separate
-struct→core translation for color: the encoder emits `raypath_color` in the
-exact wire shape core's `RaypathColorConfig::from_json` reads. A scene with zero
-color classes omits the key entirely, keeping the mono JSON shape byte-for-byte
-unchanged.
+### §6.4 Display-time color setters
 
-### §6.4 Display-time color setter (`LUMICE_SetRaypathColors`)
+`LUMICE_SetNaturalVisible` changes only the exclusive natural layer's visibility, not its
+accumulation. It uses the same lock and next-acquisition refresh as `LUMICE_SetRaypathColors`.
+Neither mutates the original scene or an already acquired frame.
 
-Changing **member structure** (a class's `match[]` refs / `combine`) is a
+Changing **member structure** (population bindings, `match[]`, `combine`, `created`) is a
 re-simulation event and must go through `LUMICE_CommitScene` (dirty → rebuild lanes →
 re-accumulate). Changing only **appearance** (per-class RGB, `visible`, `solo`,
 z-order, composite mode) does NOT need re-simulation: `LUMICE_SetRaypathColors`
@@ -569,7 +582,7 @@ mutates the active class table in place under `consumer_mutex_`, sets
 `snapshot_dirty_`, and the next `LUMICE_AcquireResultFrame` / `LUMICE_FrameGetComposite`
 re-composites the SAME accumulated per-class Y-lanes. It never advances the epoch or
 clears the accumulator (AC2).
-`class_count` must equal the committed `raypath_color_count` (mismatch =
+`class_count` must equal the committed class count, excluding natural XYZ (mismatch =
 `LUMICE_ERR_INVALID_CONFIG` — the caller changed structure and must re-commit);
 `z_order`, when non-NULL, must be a permutation of `[0, class_count)` (AC3). The
 z-order is decoupled from the Y-lane physical index: the compositor sorts by
@@ -653,11 +666,11 @@ new restriction.
 | `has_ever_consumed_` | `false` — new simulation data required |
 | `snapshot_dirty_` | `false` |
 | `snapshot_generation_` | **Unchanged** — only `PrepareSnapshot` increments it; poller tracks its own `last_generation_` |
-| A frame ALREADY acquired before the commit | **Still fully valid.** Its `img_buffer` / `xyz_buffer` pointers keep working exactly as before — see the rule below |
+| A frame ALREADY acquired before the commit | **Still fully valid.** Its image, XYZ and assignment pointers keep working exactly as before — see the rule below |
 | `has_valid_data` (C API field) | `0` on the NEXT acquired frame — maps from `has_ever_consumed_=false` |
 | A frame's `StatsResult` | Frozen to whatever snapshot that frame was built from — never rewritten in place, so it cannot go stale under a held frame |
 
-**Rule (v4.15, see §9 for why this replaced the old one)**: `img_buffer` / `xyz_buffer` validity
+**Rule (v4.15, see §9 for why this replaced the old one)**: image, XYZ and assignment plane validity
 is governed by **frame lifetime, not commit lifecycle**. A `LUMICE_ResultFrame` is an immutable,
 independently reference-counted publication — `LUMICE_CommitScene` never reaches into a frame a
 caller is holding, on either the reuse or the rebuild consumer path, because a commit produces
@@ -867,6 +880,7 @@ to-do status.
 | Source location | Document section |
 |----------------|-----------------|
 | `src/include/lumice_engine.h` (result frame API block comment + declarations; line numbers cited before the header split are gone) | §3.3 Result Frame APIs, §5 Sentinel Pattern |
+| `src/server/c_api_engine.cpp` (`LUMICE_FrameGetColorAssignment`) | §3.3, §5.1 Frame borrow and sentinel |
 | `src/server/c_api_engine.cpp` (`LUMICE_FrameGetRawXyz` sentinel) | §5.2 Overflow fix |
 | `src/server/c_api_engine.cpp` (`LUMICE_FrameGetComposite` sentinel) | §5.2 Overflow fix |
 | `src/server/c_api_engine.cpp` (`LUMICE_FrameGetRender` sentinel) | §5.2 Overflow fix |

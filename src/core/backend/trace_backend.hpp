@@ -546,26 +546,10 @@ class TraceBackend {
 
   // task-358.1 Step 4 (AC3 device-side per-color-class Y-lane accumulation).
   //
-  // Backends that also fuse per-color-class rule-lane accumulation on device
-  // (currently Metal, CUDA to follow in 358.2) copy the flattened
-  // `class_count * W * H` atomic-float buffer here and reset the device side
-  // for the next window. Called by the simulator right after ReadbackXyzAccum
-  // (same drain cadence), so the caller MUST already have waited on any
-  // outstanding device work (mirrored guarantee).
-  //
-  // `lane_data` is resized to one entry per renderer, `lane_data[i]` to
-  // `class_count * W_i * H_i`; when the session carries no raypath_color
-  // config (`class_count == 0` = default), the base impl leaves it empty and
-  // the consumer's ConsumeDeviceFused path stays byte-identical to pre-358.1
-  // (AC4 zero-cost). `class_count` stays ONE scalar: the colour-class
-  // definitions are per-session (they describe ray paths, not pixels) — only
-  // the accumulation buffer's SHAPE follows the renderer. Layout inside each
-  // inner vector matches the MSL kernel's write layout:
-  //     lane_data[i][c * (W_i * H_i) + (py * W_i + px)]
-  //
-  // Default: no-op (CPU stays on the per-ray outgoing_component_ path;
-  // CUDA/Metal-without-lane-support fall back to the RenderConsumer host-side
-  // rule-lane accumulation).
+  // Metal and CUDA drain and reset color regions after ReadbackXyzAccum
+  // (same wait requirement). See SimData::lane_pixel_data_ for the layout.
+  // class_count here is the number of pixel planes, including natural XYZ
+  // in exclusive mode but not the trailing tie matrix. CPU uses per-ray masks.
   virtual void ReadbackClassLanes(std::vector<std::vector<float>>& lane_data, size_t& class_count) {
     lane_data.clear();
     class_count = 0;

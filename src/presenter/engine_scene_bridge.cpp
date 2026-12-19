@@ -445,7 +445,7 @@ bool BuildExportJsonOrWarn(const SceneDocument& state, std::string* out_json, st
     }
     return false;
   }
-  if (out_json) {
+  if (out_json || !state.exclusive_colors.empty()) {
     // LUMICE_SceneToJson emits compact JSON (root.dump()); the exported file is read and edited
     // by humans and fed to the CLI, so restore the 2-space indentation the GUI has always
     // written. Re-indenting here (rather than widening the C API with a pretty-print flag) keeps
@@ -461,7 +461,16 @@ bool BuildExportJsonOrWarn(const SceneDocument& state, std::string* out_json, st
       return false;
     }
     buf.resize(len);
-    *out_json = json::parse(buf).dump(2);
+    const auto root = json::parse(buf);
+    // Export does not commit the scene. Apply the same wire binding gate as
+    // project save before giving the caller anything it could write to disk.
+    if (!state.exclusive_colors.empty() &&
+        !ValidColorBindings(root.at("scene").at("scattering"), root.at("raypath_color"))) {
+      GUI_LOG_WARNING("[FileIO] BuildExportJsonOrWarn: invalid exclusive Colors bindings");
+      return false;
+    }
+    if (out_json)
+      *out_json = root.dump(2);
   }
   return true;
 }
@@ -1418,9 +1427,13 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
     for (const auto& layer : state.layers)
       for (const auto& entry : layer.entries)
         ids.push_back(entry.PopulationId());
-    if (LUMICE_SceneSetExclusiveColors(scene.get(), state.exclusive_colors.c_str(), ids.data(),
-                                       static_cast<int>(ids.size())) != LUMICE_OK)
+    const auto err = LUMICE_SceneSetExclusiveColors(scene.get(), state.exclusive_colors.c_str(), ids.data(),
+                                                    static_cast<int>(ids.size()));
+    if (err != LUMICE_OK) {
+      GUI_LOG_WARNING("[FileIO] Cannot bind exclusive Colors to {} scattering entries (error {})", ids.size(),
+                      static_cast<int>(err));
       return nullptr;
+    }
   } else if (!AddColorClasses(state, crystal_pool_to_core, scene.get(), color_overflow)) {
     return nullptr;
   }

@@ -446,7 +446,7 @@ GUI 的网格由 overlay 状态 + FOV 派生，核心文档的逐行角度表在
 
 Lamp 的数值入口沿用同一个 `SceneDocument` 和 `FieldSchema`。`use_lamp` 选择当前物理源，
 `sun` / `lamp` 分开保存几何和光谱；快照捕获/恢复两份，模拟 diff 只比较活跃源及启用的 beam/高度界。
-编辑非活跃备选值不触发重算。`.lmc` v8 保存两源和未启用选项，旧 Sun 文档缺键仍默认 Sun；
+编辑非活跃备选值不触发重算。`.lmc` 自 v8 起保存两源和未启用选项，旧 Sun 文档缺键仍默认 Sun；
 v8 文件由旧二进制的版本闸拒读，不能静默解释成太阳。JSON 导出只写活跃物理源，米/度；
 消光从 GUI 的 /km 除以 1000 写成 /m。Lamp JSON 导入非零方位时，相机与晶体世界方位中心一同减去
 源方位（全圆均匀律不变），局部 beam 方位保持。主预览、Look At 和参考线读取当前源高度；
@@ -635,8 +635,12 @@ representative path 的 computing/not requested/error/refused；健康路径不�
 
 `presenter/scene_document.hpp` owns the framework-free document values. `GuiState` inherits
 `SceneDocument` and `EntryEditorSession`; the tier checker reads both base declarations.
-`EntryId` / `LayerId` are document-local stable identities assigned on import, not serialized
-positions. Crystal/filter pools allocate monotonic keys; erasure never shifts another live key.
+`EntryId` / `LayerId` are document-local stable identities, not positions. Legacy files
+receive IDs on import. [Exclusive Colors](colors-design.md) projects use `.lmc` v9 instead
+of v8 to persist addressable entry IDs, the allocator cursor and the rules. Their bindings
+are checked before assigning missing local IDs on import and before opening a save target.
+A deleted entry cannot redirect its rules to a sibling sharing the same crystal.
+Crystal/filter pools allocate monotonic keys; erasure never shifts another live key.
 Existing integer-facing pool references remain keys, not live-slot ordinals. File codecs compact
 reachable slots at the wire boundary without changing the runtime pools.
 

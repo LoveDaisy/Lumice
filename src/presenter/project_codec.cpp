@@ -1098,7 +1098,7 @@ int RaypathCommaMigrationCount() {
   return g_raypath_comma_migrated_count;
 }
 
-std::string SerializeGuiStateJson(const SceneDocument& state) {
+static json ProjectJson(const SceneDocument& state) {
   json root;
 
   if (!state.exclusive_colors.empty()) {
@@ -1269,7 +1269,11 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
   // panel grows a "difference" row reading "this build vs. the build that saved the file".
   root["app_version"] = ProjectWriterVersion();
 
-  return root.dump(2);
+  return root;
+}
+
+std::string SerializeGuiStateJson(const SceneDocument& state) {
+  return ProjectJson(state).dump(2);
 }
 
 
@@ -2019,7 +2023,19 @@ static bool DecodeXyzHalfTextureSection(const std::vector<unsigned char>& sectio
 }
 
 bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, const ProjectTextureView& preview) {
-  std::string json_payload = SerializeGuiStateJson(state);
+  // Check the exact payload before opening (and truncating) an existing project.
+  std::string json_payload;
+  try {
+    const auto root = ProjectJson(state);
+    if (root.contains("exclusive_colors") && !ValidColorBindings(root.at("layers"), root.at("exclusive_colors"))) {
+      GUI_LOG_ERROR("[LMC] Cannot save: invalid or missing population binding in exclusive Colors");
+      return false;
+    }
+    json_payload = root.dump(2);
+  } catch (const json::exception& error) {
+    GUI_LOG_ERROR("[LMC] Cannot serialize project: {}", error.what());
+    return false;
+  }
 
   // Encode the texture section in memory if requested. The renderer's CPU mirror says which of
   // the three encodings it holds (PreviewRenderer::GetCpuTextureMode), and the flags written

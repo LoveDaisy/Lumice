@@ -141,6 +141,8 @@ CPU 批的原因是 cache/setup 摊薄("32 光线/晶体"是 CPU 决策)；GPU �
   Metal 放在 `KernelParams::renderers[kMaxRenderersDevice]` 常量空间里（30 个 buffer 绑定已经用满，
   N 个 renderer 共用 image / landed_weight / class_lane 三个绑定，靠偏移分片），CUDA 放在每个 `Impl`
   一份的设备缓冲 `d_renderers_` 里（运行时下标访问，常驻 L1 广播优于 `.param` 空间）。
+  `lane_off` 以 float 计，包含此前各 renderer 的完整区域。[互斥着色](../gui/colors-design.md)在
+  每个区域内把自然 XYZ 三面和平局矩阵追加到各类 Y 面之后；零类也要保留自然三面。
   上限 `kMaxRenderersDevice` / `kMaxRenderersDeviceCuda` = 4，与 C API 解析期拒绝的
   `LUMICE_MAX_CONFIG_RENDERERS` 数值相同但**故意不用 `static_assert` 绑死**：后端支持得比 API 少是合法状态，
   只是走回退。

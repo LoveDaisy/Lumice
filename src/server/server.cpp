@@ -1833,20 +1833,15 @@ bool ServerImpl::DoSnapshot() {
         assignment.created.assign(serials, serials + snap_class_table.classes_.size());
       }
     }
-    // task-336.3: only colored consumers (ColoredMask()!=0) produce a composite.
-    // Zero-config consumers (mask 0) are skipped → no composite, mono path
-    // untouched (plan §0 / risk-5 rollback).
-    //
-    // The print operator is the second skip reason, and it is a DIFFERENT statement from the
-    // first: mask 0 means "nothing was configured", print means "it was configured and cannot be
-    // shown". Raypath colour puts the whole payload in the HUE — which path a ray took is read off
-    // the colour and nothing else — while print deposits one neutral ink whose only degree of
-    // freedom is density (doc/rendering/print-mode-subtractive-ink.md §7). Compositing under print would
-    // collapse every class onto the same grey, i.e. produce a picture that answers no question.
-    // The CONFIG is left completely alone (raypath_color_ and the class table are untouched, and
-    // the consumers still accumulate their per-class lanes), so switching tone back to screen
-    // restores the composite on the very next snapshot — that is the mechanism behind "the
-    // configuration is not lost", not a promise.
+    // A zero legacy mask disables compositing. Exclusive Colors still
+    // has natural XYZ planes when there are no classes.
+    // Print cannot show either format. Raypath colour puts the whole payload in the HUE — which path a ray took is read
+    // off the colour and nothing else — while print deposits one neutral ink whose only degree of freedom is density
+    // (doc/rendering/print-mode-subtractive-ink.md §7). Compositing under print would collapse every class onto the
+    // same grey, i.e. produce a picture that answers no question. The CONFIG is left completely alone (raypath_color_
+    // and the class table are untouched, and the consumers still accumulate their per-class lanes), so switching tone
+    // back to screen restores the composite on the very next snapshot — that is the mechanism behind "the configuration
+    // is not lost", not a promise.
     for (const auto& c : snapshot_consumers) {
       auto* rc = dynamic_cast<RenderConsumer*>(c.get());
       // The channel-B-R display mode is the third skip reason, and the same statement print makes:

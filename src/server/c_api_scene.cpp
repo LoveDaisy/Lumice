@@ -461,6 +461,10 @@ LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char*
       }
     if (i != count)
       return LUMICE_ERR_INVALID_CONFIG;
+    const auto previous = next.find("raypath_color");
+    if (previous != next.end() && !previous->contains("assignment") && previous->contains("classes") &&
+        !previous->at("classes").empty())
+      LOG_WARNING("LUMICE_SceneSetExclusiveColors: replacing legacy color classes");
     next["raypath_color"] = colors;
     scene->root.swap(next);
     return LUMICE_OK;

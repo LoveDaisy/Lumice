@@ -250,11 +250,7 @@ bool CompositeColorClassesLinear(const RenderConsumer& consumer, const ColorClas
     return true;
   }
 
-  // task-347 (Fix B) reorder: gather participants + compute the anchor P99
-  // BEFORE the exposure scalar. The old order ran ComputeParticipatingP99Y
-  // AFTER the pixel loop (only as an out-parameter report); moving it here
-  // lets the P99 feed ParticipatingExposureScale so a visibility change
-  // re-anchors the composite in the SAME DoSnapshot call.
+  // Report participating P99 in both formats. Only legacy relative exposure uses it.
   const std::vector<ActiveClass> active = GatherActiveClasses(consumer, class_table);
   if (active.empty()) {
     if (out_participating_p99_y != nullptr) {
@@ -264,22 +260,8 @@ bool CompositeColorClassesLinear(const RenderConsumer& consumer, const ColorClas
   }
   const float participating_p99 = ComputeParticipatingP99Y(active, n);
 
-  // Single-scalar exposure invariant (a03 / doc §4.3): every participating
-  // lane sees the SAME anchor; per-lane / per-class renormalization is the
-  // scrum-336 spike's false-color bug and is structurally excluded. Fix B:
-  // the anchor `A` comes from the participating-P99 self-anchor (not the mono
-  // ExposureScale) so hiding a bright class instantly re-anchors the rest.
-  //
-  // doc §4.8: split A / s.
-  //   - dominant / additive: keep the pre-existing single scalar
-  //     `s = A * display_exposure_scale` (byte-for-byte behavior preserved).
-  //   - painter: alpha driven by `A` alone (self-anchor only) so the occluder
-  //     structure is EV-independent; `display_exposure_scale` becomes a pure
-  //     post-composite brightness multiplier + clamp, applied per-pixel below.
-  // Which anchor `A` is depends on the renderer's ev_mode; RenderConsumer::CompositeAnchorScale
-  // owns that choice, so everything below stays one single-scalar path. Under kAbsolute the
-  // participating P99 is not the anchor and is still reported out — it remains a true statistic
-  // about the frame, just no longer the thing the exposure is measured against.
+  // All participating lanes share A. Painter uses A alone for opacity and
+  // applies display EV to the result; dominant and additive use their product.
   //
   // TIMING, and it differs from the mono preview's: `config_.ev_mode_` is refreshed at
   // CommitConfig, so flipping the GUI's exposure Mode combo reaches THIS path on the next Run,

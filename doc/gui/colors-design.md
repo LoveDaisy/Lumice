@@ -94,7 +94,8 @@
   与 population 分属不同编号空间。新建时发比现存最大值大的序号，不因改色或移动而重新发号；用尽时不要回绕。
   `classes` 数组次序只指定初始叠放，靠前在上；保存拖动结果时按绘制顺序写数组，保留序号。
 - `color` 必填，线性 RGB 三个 0–1 数值；`visible` 默认 true，`solo` 默认 false。整组直接写
-  `population`，不能同时写条件。自定义规则写非空 `match` 数组；每个 ref 写 `population`，
+  `population`，不能同时写条件。`type`、`raypath`、首尾、长度、`symmetry`、`term` 等条件字段
+  不能直接写在类上，引擎会拒绝而非忽略。自定义规则写非空 `match` 数组；每个 ref 写 `population`，
   可选 `symmetry`（省略为字面匹配，字符 P、B、D），以及 `type: raypath` + `raypath` 数组，
   或 `type: entry_exit` + 可选 `entry`、`exit`、`min_len`、`max_len`（闭区间）。无谓词的 ref
   表示“经过该条目”，可用来约束另一段；它仍属于自定义规则，与整组兜底不同。新版不支持方向锥和晶体 ID 谓词。
@@ -115,7 +116,9 @@
 只懂 v8 的旧版会拒读，避免回存时丢失规则；未启用的工程仍写 v8，新版可读 v1–9。
 若导入的 ID 已达 uint32 上限，后续分配的超范围本地 ID 只作编辑身份，导出与保存时保持未命名，不回绕。
 链接、解除链接只换晶体引用，条目 ID 不变；移动条目时 ID 随行。删除条目时调用方须删除或修改引用，
-悬空引用不会回退到同晶体的另一行。工程保存规则而不保存所有原始分组平面，重开后要重跑才能得到新帧数据。
+悬空引用不会回退到同晶体的另一行。保存和读取共用条目绑定校验：若删除条目或层后仍有规则引用它，
+`SaveLmcFile` 在打开目标文件前返回失败，保留原文件。配置导出同样拒绝悬空引用，不会自动删除条件而将 AND 放宽。
+工程保存规则而不保存所有原始分组平面，重开后要重跑才能得到新帧数据。
 现有 Colors 面板不填充、不编辑这些新规则；选中、导入、提示、操作入口与交互外观均留待 GUI 切换。
 
 ## 6. 包含判定、存储与边界
@@ -149,10 +152,15 @@ N 条 Y 和自然 X、Y、Z。CPU 累加 double、帧快照 float，设备窗口
 
 ## 7. GUI 可用的引擎接口（C API 504）
 
+完整签名、返回码和借用规则见 [C API 参考](../interfaces/c_api_zh.md)。当前 presenter 只保留 JSON 载荷和
+条目身份，尚未把互斥规则的外观改动推送到显示接口。GUI 切换前需用类型化模型承载规则，并将按槽位的
+外观推送接入刷新流程；仅改文档字符串不会更新已提交的画面。
+
 1. 用 `LUMICE_SceneFromJson[File]` / `LUMICE_SceneToJson` 读写整个配置，或对已建好散射层的场景调用
    `LUMICE_SceneSetExclusiveColors(scene, colors_json, populations, count)`。传 §5 的 `raypath_color`
    对象字符串和**按层、层内按 entry 顺序**排列的 ID 数组（0 表示未命名），长度为全部 entry 数。
-   接口深拷贝，替换整个着色块。不要再混入旧 `SceneAddColorClass`。`LUMICE_CommitScene` 校验并重新模拟；
+   接口深拷贝，替换整个着色块（含旧格式类）；条目数正确不保证顺序正确。互斥场景再调用
+   `SceneAddColorClass` 会被拒绝；切回旧格式须另建或加载旧场景。`LUMICE_CommitScene` 校验并重新模拟；
    每次成功提交都会更新 epoch，不要把显示更改当成提交。
 2. `LUMICE_SetRaypathColors` 按**提交时**的类槽位传颜色、眼睛、Solo、各槽位的绘制名次和模式，
    `LUMICE_SetNaturalVisible` 切换自然色。只标记下一帧需要重新合成，不清累积、不改变归属。

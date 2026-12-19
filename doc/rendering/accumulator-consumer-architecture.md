@@ -46,7 +46,7 @@ responsibilities:
 3. **Transform** XYZ data to sRGB for CLI image export (`RenderConsumer::PostSnapshot`).
 4. **Expose** raw XYZ data for GPU-side rendering in the GUI path
    (`RenderConsumer::GetRawXyzResult`).
-5. **Composite** per-color-class lanes into one sRGB image when raypath coloring is
+5. **Composite** per-color-class lanes and, in exclusive mode, unpainted XYZ into one sRGB image when raypath coloring is
    configured (`CompositeColorClassesLinear`, driven from `DoSnapshot` Phase 2).
 
 Every one of those products leaves the subsystem inside a single immutable
@@ -296,7 +296,8 @@ Phase 2  (no lock of its own — still inside do_snapshot_mutex_):
   SnapshotImageStorage() → frame->render_storage_   ┐ lifetime anchors, parallel
   GetRawXyzResult() → frame->xyz_results_           │ to the view structs
   SnapshotXyzStorage()  → frame->xyz_storage_       ┘
-  CompositeColorClassesLinear() for each consumer with ColoredMask() != 0
+  ColorPlanes() + ColorConflicts() → frame->assignments_ (exclusive; also copy creation IDs)
+  CompositeColorClassesLinear() for eligible screen renderers (exclusive or nonzero legacy mask)
                                             → frame->composite_results_
 
 Publish (no lock):
@@ -351,7 +352,9 @@ reader points at is a **buffer**, not a consumer. Two mechanisms close that:
   `shared_ptr` arrays held parallel to the view structs, so
   `render_results_[i].img_buffer_` is exactly `render_storage_[i].get()` and
   `xyz_results_[i].xyz_buffer_` is exactly `xyz_storage_[i].get()`. A view pointer
-  is valid for precisely as long as its frame is held.
+  is valid for precisely as long as its frame is held. Exclusive assignment rows co-own
+  their own snapshot planes directly; `LUMICE_FrameGetColorAssignment` borrows them
+  in raw XYZ order, not the potentially shorter composite list.
 - **`FrameBufferPool` outlives its consumer.** The deleter of every buffer the pool
   hands out keeps a `shared_ptr` to the pool itself, so a frame may legitimately
   outlive the `RenderConsumer` that produced it — which is exactly what a
@@ -396,7 +399,9 @@ predicate: `CommitConfig` calls the `ColorClassTable` overload of `NeedsRebuild`
 structural rather than a plain `referenced_mask_` compare, so a reshape at the same
 mask (e.g. "one 2-bit `any` class" ↔ "two 1-bit classes") still rebuilds — a reused
 `RenderConsumer` would otherwise keep a stale per-class lane layout. This check is
-orthogonal to the per-renderer one above.
+orthogonal to the per-renderer one above. Switching assignment format changes the layout;
+exclusive rebuild checks also cover compiled terms, suppression masks and creation serials.
+Display order, colors and natural visibility do not change those slots.
 
 ### §5.2 Field-Set Guard and Size Tripwire
 
@@ -485,8 +490,9 @@ destroying and reconstructing consumers.
 | `snapshot_xyz_` = a `shared_ptr<float[]>` of `W × H × 3`, **re-borrowed per snapshot** | `RenderConsumer::PrepareSnapshot` (`xyz_pool_->Acquire`) | **Not** a fixed allocation: each snapshot takes a fresh buffer from `xyz_pool_`; the previous one lives as long as the frame co-owning it, then returns to the pool. Constructor borrows the first one so the getters never see null |
 | `snapshot_image_buffer_` = a `shared_ptr<uint8_t[]>` of `W × H × 3` bytes, **re-borrowed per snapshot** | `RenderConsumer::PostSnapshot` (`image_pool_->Acquire`) | Same treatment as above; borrowed *before* the `total_pix <= 0 / snapshot_intensity_ <= 0` early-out so both exits hand the frame a buffer this snapshot owns |
 | A `FrameBufferPool` serves exactly one element count | `FrameBufferPool::Acquire` | A request for a different count drops the free list rather than growing a size-indexed structure. Free list is capped at `kMaxFreeBuffers` (8); beyond it a returned buffer is simply freed |
-| `d_buf_`/`w_buf_`/`xy_buf_`/`overlap_w_buf_`/`wl_buf_`/`overlap_wl_buf_` capacity ≥ max(rays, outgoing) | `RenderConsumer::Consume` (`render.cpp:220-228`, the `needed > buf_capacity_` block) | Grow-only; never shrink. `comp_buf_`/`overlap_comp_buf_` grow in the same block but **only** when the class table is non-empty (zero-config = zero extra allocation) |
-| Per-class lanes: `lane_y_` (`double`) and `snapshot_lane_y_` (`float`), each `class_count` arrays of `W × H` values | `RenderConsumer::RenderConsumer`; narrowed in `PrepareSnapshot` | Allocated only when the class table is non-empty. `Reset()` zeros `lane_y_` but deliberately **not** `snapshot_lane_y_` — `PrepareSnapshot` overwrites every element, mirroring `snapshot_xyz_` |
+| `d_buf_`/`w_buf_`/`xy_buf_`/`overlap_w_buf_`/`wl_buf_`/`overlap_wl_buf_` capacity ≥ max(rays, outgoing) | `RenderConsumer::Consume` (`render.cpp:220-228`, the `needed > buf_capacity_` block) | Grow-only; never shrink. Component buffers also grow for any nonzero lane count, including all-natural exclusive scenes |
+| `lane_y_` (`double`) and `snapshot_lane_y_` (`float`): W × H per plane | `RenderConsumer::RenderConsumer`, `PrepareSnapshot` | Legacy: N class Y planes. [Exclusive Colors](../gui/colors-design.md): N class Y in committed order, then unpainted X, Y, Z (N+3 even for N=0). `PrepareSnapshot` borrows fresh exclusive planes from `lane_pool_` before narrowing. `Reset` clears sums and conflict bits, not held frames |
+| GPU color readback: one region per renderer | `ReadbackClassLanes`, `ConsumeDeviceFused` | `lane_class_count_` counts pixel planes. Exclusive regions append N² winner-major tie slots after those planes. The consumer ORs positive slots into per-winner masks, copied to the frame with the corresponding snapshot |
 | The buffer behind a published view is valid for as long as its frame is held | `ResultFrame` doc comment (`server.hpp`) | Not "until the next call": a later snapshot publishes a *new* frame and cannot disturb an outstanding one. §4.3 |
 | StatsConsumer accumulation **and** snapshot counters zeroed on `Reset()` | `StatsConsumer::Reset` | All ten fields — both halves of each split counter and all four snapshot fields |
 

@@ -306,6 +306,22 @@ TEST(NeedsRebuild, IgnoresZOrder) {
   EXPECT_TRUE(NeedsRebuild(a, c));
 }
 
+TEST(ExclusiveColors, MisplacedPredicateCannotBecomeWholePopulationPaint) {
+  auto config = nlohmann::json::parse(R"({"assignment":"exclusive","classes":[
+    {"created":22,"color":[1,0,0],"population":41,"type":"raypath","raypath":[3,5]}]})");
+  EXPECT_THROW(config.get<RaypathColorConfig>(), std::invalid_argument);
+  auto& rule = config["classes"][0];
+  rule.erase("type");
+  EXPECT_THROW(config.get<RaypathColorConfig>(), std::invalid_argument);
+  rule.erase("raypath");
+  EXPECT_NO_THROW(config.get<RaypathColorConfig>());
+  rule.erase("population");
+  rule["match"] = nlohmann::json::parse(R"([{"population":41,"type":"raypath","raypath":[3,5]}])");
+  EXPECT_NO_THROW(config.get<RaypathColorConfig>());
+  rule["entry"] = 3;
+  EXPECT_THROW(config.get<RaypathColorConfig>(), std::invalid_argument);
+}
+
 TEST(ExclusiveColors, InclusionAndResidualTies) {
   auto scene = MakeScene({ { 1, 1 }, { 1 } });
   scene.ms_[0].setting_[0].population_ = 10;

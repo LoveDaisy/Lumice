@@ -45,7 +45,9 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 503        // ABI 版本，编码为 major*100 + minor（v5.03）
+#define LUMICE_API_VERSION 504        // ABI 版本，编码为 major*100 + minor（v5.04）
+// v5.04 追加 SceneSetExclusiveColors、SetNaturalVisible、FrameGetColorAssignment
+// 和 LUMICE_ColorAssignment；既有符号及结构体布局不变。
 // v5.03 追加 GetActiveScatteringLayerCount；既有符号及结构体布局不变。
 // v5.01 追加 Random 径向剖面与原始特征目录；现有结构体布局不变。
 // v4.78 追加算子等价字面光路展开与分组；没有结构体布局变化。
@@ -541,7 +543,7 @@ LUMICE_ErrorCode LUMICE_SceneSetRayAllocation(LUMICE_Scene*, int mode);
 LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene*, int raypath_color_mode);
 ```
 
-每个 `Set*` 都是幂等的（后写覆盖先写）且可以任意顺序调用。`scene` 为 `NULL` 返回 `LUMICE_ERR_NULL_ARG`，值非法返回 `LUMICE_ERR_INVALID_CONFIG` / `LUMICE_ERR_INVALID_VALUE`。
+上述设置后写覆盖先写。下文的 `LUMICE_SceneSetExclusiveColors` 要在添加散射层之后调用。`scene` 为 `NULL` 返回 `LUMICE_ERR_NULL_ARG`，值非法返回 `LUMICE_ERR_INVALID_CONFIG` / `LUMICE_ERR_INVALID_VALUE`。
 
 `LUMICE_SceneSetRayAllocation`（v4.38）设置 `scene.ray_allocation`——`doc/configuration.md` 里的逐晶体光线分配模式。`mode` 取 `LUMICE_RAY_ALLOCATION_PROPORTIONAL`（0，落盘字符串 `"proportional"`：每个晶体按人口占比分到光线）或 `LUMICE_RAY_ALLOCATION_ADAPTIVE`（1，`"adaptive"`：按各晶体实测的逐光线能量方差分配——期望画面不变，噪声在晶体之间更均匀）。它有意不做成位置参数的 `LUMICE_SceneSetSimParams` 的一个参数。从不调用它的句柄不写这个键，commit 时由 core 默认值决定；`LUMICE_SceneFromJson` / `ToJson` 仍逐字保留文档自己的拼写。
 
@@ -621,10 +623,50 @@ LUMICE_ErrorCode LUMICE_CommitScene(LUMICE_Server* server, const LUMICE_Scene* s
 
 任何错误路径上 `*out_reused` 都保持不变。注意这里不做整场景重校验：每个 `Add*`/`Set*` 都已校验过自己的输入，这里还能暴露的是 core 的跨字段 / 语义拒绝（例如 `max_hits` 越界）。
 
+#### LUMICE_SceneSetExclusiveColors（v5.04，`lumice_scene.h`）
+
+```c
+LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char* colors_json,
+                                                const unsigned* populations, int count);
+```
+
+先添加全部散射层。`colors_json` 是以 NUL 结尾的[示例](../../examples/colors_exclusive.json)中
+`raypath_color` **对象**，不是整份场景；须有 `"assignment":"exclusive"` 和 `classes` 数组。
+`count` 为全部条目数，`populations` 按层、层内按条目顺序每项传一个 ID，包括未启用条目。
+0 表示取消命名，非零 ID 必须唯一。长度正确但顺序错会绑定到错误条目，接口无法代为识别。
+
+成功返回 `LUMICE_OK`，深拷贝并整体替换着色块（含旧格式类）和条目 ID。场景、JSON 或非空数组的
+指针为空返回 `LUMICE_ERR_NULL_ARG`；JSON、格式或条目数错误返回 `LUMICE_ERR_INVALID_CONFIG`，不替换。
+提交场景时再检查引用、创建序号和[容量限制](../gui/colors-design.md)。旧格式用 `LUMICE_SceneAddColorClass`
+追加类，允许重复计色；互斥场景调用它返回 `LUMICE_ERR_INVALID_CONFIG`。要切回旧格式须另建或加载旧场景；
+`LUMICE_SceneSetColorMode` 只改合成方式，清空互斥 `classes` 则保留全部自然色。
+
+每条放行光线只归一处：先自定义规则，再整组 population，最后自然光。同级先淘汰严格超集，再由
+后创建者打破剩余平局。修改绑定、条件、组合或创建序号后须重新 `LUMICE_CommitScene`。
+
+#### LUMICE_SetRaypathColors 与 LUMICE_SetNaturalVisible（后者自 v5.04，`lumice_engine.h`）
+
+```c
+LUMICE_ErrorCode LUMICE_SetRaypathColors(LUMICE_Server* server,
+                                         const LUMICE_ColorClassDisplay* classes,
+                                         int class_count, const int* z_order, int mode);
+LUMICE_ErrorCode LUMICE_SetNaturalVisible(LUMICE_Server* server, int visible);
+```
+
+- `classes[i]` 的 RGB、显隐、Solo 按**提交时的槽位**寻址，不按绘制顺序或创建序号。`class_count`
+  必须与已提交的类数一致，不计自然层。`z_order` 为 `NULL` 时不变，否则须是 `[0,class_count)` 的排列，
+  `z_order[i]` 指定槽位 i 的绘制名次，0 在最上。`mode` 取 `LUMICE_COLOR_MODE_PAINTER`（默认）、
+  `_DOMINANT` 或 `_ADDITIVE`。计数不匹配或排列非法返回 `LUMICE_ERR_INVALID_CONFIG`，模式越界返回
+  `LUMICE_ERR_INVALID_VALUE`，计数为负或正数配空数组指针返回 `LUMICE_ERR_NULL_ARG`。
+- `LUMICE_SetNaturalVisible` 的 `visible` 为 0 时隐藏自然层，非零时显示（有 Solo 时仍隐藏）；
+  非互斥场景返回 `LUMICE_ERR_INVALID_CONFIG`。
+- 两者 `server` 为空均返回 `LUMICE_ERR_NULL_ARG`。成功返回 `LUMICE_OK`，下次取新帧才见变化；
+  不改变已持有的帧、场景句柄、归属、累积或 epoch。不要与 `LUMICE_CommitScene` 并发调用。
+
 ### 结果获取
 
 结果从**结果帧**（result frame）读取——一份不可变的仿真快照，调用方持有它的一份生命周期。
-取帧、读其四个视图中需要的若干个、释放：
+取帧、读所需视图、释放：
 
 ```c
 LUMICE_ResultFrame* frame = NULL;
@@ -646,11 +688,9 @@ server-taking getter 下，这块内存只在**下一次** getter 调用之前�
   「xyz + composite」入口去凑同世代。
 - **帧之间互相独立**：取第二帧不影响第一帧，调用方想持有多少帧都可以——跨 server 销毁也成立。
 
-四个读取函数保持了它们所替代的 getter 的数组+哨兵形态，只有第一个参数不同：
-- `out` 数组大小至少为 `max_count + 1`（含哨兵位）
-- 有效结果之后紧跟一个全零的哨兵条目
-- 调用方循环到哨兵自然结束
-- 帧或 `out` 为 `NULL` 时一律返回 `LUMICE_ERR_NULL_ARG`
+数组读取函数的 `max_count` 是 `out` 的实际容量。**仅在数组有余位时**才在有效结果后写入全零哨兵；
+遇到哨兵或到达容量就停止。要保证有哨兵，分配和传入的容量都须比最大行数多一。Stats 只写一个值。
+帧或 `out` 为 `NULL` 时返回 `LUMICE_ERR_NULL_ARG`。
 
 #### LUMICE_AcquireResultFrame
 
@@ -702,7 +742,9 @@ LUMICE_ErrorCode LUMICE_FrameGetComposite(const LUMICE_ResultFrame* frame, LUMIC
 ```
 
 **哨兵**：末尾条目的 `img_buffer == NULL`；未配置 `raypath_color` 时结果为空（`out[0]` 即哨兵），
-mono 路径不受影响。`composite_p99_y` 在这条路径上有意义。
+mono 路径不受影响。互斥模式即使 `classes: []`，在曝光锚有效且支持合成的渲染器上仍返回合成图。
+Print 和 B-R 渲染器不出合成图，但保留原始平面。`composite_p99_y` 报告参与显示的 Y（含可见自然层），
+仅旧格式相对曝光用它定标；互斥模式使用全光谱标尺。
 
 #### LUMICE_FrameGetRawXyz
 
@@ -713,6 +755,30 @@ LUMICE_ErrorCode LUMICE_FrameGetRawXyz(const LUMICE_ResultFrame* frame, LUMICE_R
 ```
 
 **哨兵**：末尾条目的 `xyz_buffer == NULL`。
+
+#### LUMICE_FrameGetColorAssignment (v5.04, `lumice_engine.h`)
+
+```c
+typedef struct LUMICE_ColorAssignment_ {
+    const float* natural_xyz[3];
+    int class_count;
+    const float* class_y[16];
+    unsigned created[16];
+    unsigned defeated[16];
+} LUMICE_ColorAssignment;
+LUMICE_ErrorCode LUMICE_FrameGetColorAssignment(const LUMICE_ResultFrame* frame,
+                                                LUMICE_ColorAssignment* out, int max_count);
+```
+
+成功返回 `LUMICE_OK`，向 `out` 写最多 `max_count` 行，顺序同 `LUMICE_FrameGetRawXyz`。
+尺寸和 `has_valid_data` 取同帧对应的原始行。所有平面指针均借自该帧，指向只读的 W×H 曝光前 float 数组，
+**仅在调用 `LUMICE_ReleaseResultFrame(frame)` 之前有效**。`natural_xyz[0..2]` 是未染色的 X、Y、Z。
+对 `0 <= i < class_count <= 16`，`class_y[i]` 是提交槽位 i 的归属 Y，`created[i]` 是创建序号。
+`defeated[i]` 的位 j 表示该渲染器累积中至少有一次实际投影命中在消解严格包含后仍平局，且 i 击败 j；
+不是次数或理论交集。隐藏不改变这些值。
+
+旧格式或没有快照时为零行。哨兵为 `natural_xyz[0] == NULL`，**仅在有余位时写**；`class_count == 0`
+是合法的全自然色行。`frame` 或 `out` 为空返回 `LUMICE_ERR_NULL_ARG`，负容量返回 `LUMICE_ERR_INVALID_VALUE`。
 
 #### LUMICE_FrameGetStats
 
@@ -1079,7 +1145,7 @@ server 句柄存活期间由多个线程调用。这些调用可以彼此并发�
 
 每次成功的 `LUMICE_AcquireResultFrame` 都返回一个独立句柄，持有不可变发布帧的一份引用。已取得
 的帧可以比 server 活得更久，彼此互不干扰。任意数量的线程都可以在同一存活帧上调用
-`LUMICE_FrameGet*`，读侧无需加锁。`FrameGet*` 返回的指针（`img_buffer` / `xyz_buffer`）仍然是
+`LUMICE_FrameGet*`，读侧无需加锁。`FrameGet*` 返回的指针（`img_buffer`、`xyz_buffer`、`class_y[i]`、`natural_xyz[k]`）仍然是
 该帧内部的借用，因此同一帧句柄上的全部 `FrameGet*` 调用与借出指针使用结束前，不得调用
 `LUMICE_ReleaseResultFrame`。每个句柄只释放一次；各次独立 acquire 得到的句柄可以彼此并发地
 读取或释放。
@@ -1276,7 +1342,7 @@ extern "C" {
 
 ### Q5: 如何判断结果数组是否为空？
 
-**A**: 检查数组第一个元素是否为哨兵。渲染与 composite 结果：`renders[0].img_buffer == NULL` 表示无结果；raw XYZ 为 `xyz[0].xyz_buffer == NULL`。`LUMICE_FrameGetStats` 写的是单个值而非数组，其「无结果」形态是全零结构体（`sim_ray_num == 0`）。
+**A**: 检查数组第一个元素是否为哨兵。渲染与 composite 结果：`renders[0].img_buffer == NULL` 表示无结果；raw XYZ 为 `xyz[0].xyz_buffer == NULL`，着色归属为 `rows[0].natural_xyz[0] == NULL`。`LUMICE_FrameGetStats` 写的是单个值而非数组，其「无结果」形态是全零结构体（`sim_ray_num == 0`）。
 
 ## 相关文档
 

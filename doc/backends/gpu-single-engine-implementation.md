@@ -440,8 +440,7 @@ owner 于 2026-09-20 在 §10.2–§10.4 的数据上裁定取 E，原话：「�
 2. 用户可感的两账本偏差——图像账本（`flt_buf`）与标量账本（`snapshot_intensity`）在任何场景上的偏差大到
    曝光 / 亮度可见（E 的已知残差是 +0.045%，远低于可感阈值；出现 ≥0.1% 量级即已超 `_T_R_RATIO_TOL`）。
 
-同缺陷族、本次**未修**的已知风险：`d_anchor_buf_`（曝光锚点平面）与 `d_class_lane_buf_`（per-class Y-lane
-平面）与 `d_xyz_buf_` 同样是跨整个 drain 窗口的逐出射 fp32 `atomicAdd`（`EmitToDeviceXyz` 里的
+同缺陷族、本次**未修**的已知风险：`d_anchor_buf_`（曝光锚点平面）与 `d_class_lane_buf_`（各类 Y 面，[互斥模式](../gui/colors-design.md)还包括自然 XYZ 和平局标志）与 `d_xyz_buf_` 同样是跨整个 drain 窗口的逐出射 fp32 `atomicAdd`（`EmitToDeviceXyz` 里的
 `AccumAnchorY` 与 `FanColorClassLanes`）。今天没有任何一手红态数据（没有测试读这两块平面的两账本），
 按「举证责任在增加一方」不在本次交付内改；若将来证实可观测，修法就是本节 E 的同形——给那块平面配一块
 double fold 平面、挂到同一个 `LaunchXyzFold` 节拍上——不需要新的机制。

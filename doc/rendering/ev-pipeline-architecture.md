@@ -37,7 +37,7 @@ cover:
 |------|------------|
 | **internal buffer** | Per-`Consume()` accumulation target (`internal_xyz_`). Written under the consumer mutex; never read by the GUI. |
 | **snapshot buffer** | Point-in-time copy of the internal buffer (`snapshot_xyz_`). Produced by `PrepareSnapshot()`; read by `GetRawXyzResult()` and the poller. |
-| **EV anchor (P99)** | Mono relative exposure uses `anchor_l99_sky`: the P99 radiance per steradian of the session's fixed full-sky equal-area anchor plane, computed by `AnchorConsumer` and paired with each renderer's `axis_solid_angle`. The GUI reads those published fields and calls `LUMICE_ComputeEvAuto`; it does not compute a P99 over its texture. Composite relative exposure is the deliberate exception: `ComputeParticipatingP99Y` measures participating color-class lanes in the current view. `kAbsolute` uses neither P99 as its scale denominator, though the GUI still computes and displays mono `ev_auto`. |
+| **EV anchor (P99)** | Mono relative exposure uses `anchor_l99_sky`: the P99 radiance per steradian of the session's fixed full-sky equal-area anchor plane, computed by `AnchorConsumer` and paired with each renderer's `axis_solid_angle`. The GUI reads those published fields and calls `LUMICE_ComputeEvAuto`; it does not compute a P99 over its texture. Exclusive Colors shares that anchor. Legacy composite relative exposure is the exception: `ComputeParticipatingP99Y` measures participating color-class lanes in the current view. `kAbsolute` uses neither P99 as its scale denominator, though the GUI still computes and displays mono `ev_auto`. |
 | **`kNormScale`** | Display brightness baseline constant (0.08), defined once in `core/color_util.hpp`. Maps per-pixel radiance to a [0, 1] range at EV = 0 so that the average illuminated pixel is ~5% brightness and bright halo features (~20× average) approach full white. Independent of resolution and FOV. Under `ev_mode = kAbsolute` it is a live factor of `ExposureScale()` (§2.3, §2.6); under `kRelative` it only reaches the C API caller inside `snapshot_intensity` and cancels out of the self-anchored formula, exactly as before this pipeline had two modes. |
 | **`ev_mode`** | `RenderConfig::EvMode` (`kRelative` default / `kAbsolute`) — a first-class, appearance-only config field (does not trigger `NeedsRebuild`) selecting which exposure anchor `ExposureScale()`/`CompositeAnchorScale()` use. See §2.6. |
 | **emitted energy** | `SimData::emitted_energy_`, summed into `RenderConsumer::total_/snapshot_emitted_energy_` and exposed as `LUMICE_RawXyzResult::emitted_energy`. The total spectral energy the light source emitted into the snapshot — fixed by the source and the ray budget, unaffected by filters, scene pass rate, or lens clipping. The `kAbsolute` denominator. See §2.6 and §7. |
@@ -156,17 +156,16 @@ the one formula in this API a consumer could not reproduce (§2.8).
 > any two reads off ONE frame are same-generation by construction). Semantics:
 >
 > - **Composite path** — populated with the P99 over the union of NON-ZERO
->   UNEXPOSED (raw lane) Y values across every participating color class (visible or
->   solo). This is the anchor the GUI's auto-EV feeds into `ComputeEvAuto` for the
->   composite display.
+>   UNEXPOSED Y values across participating lanes, including natural Y when visible.
+>   This value sets the scale only for legacy relative exposure. Exclusive Colors
+>   reports it as a diagnostic, not a second exposure multiplier.
 > - **Mono path** (`LUMICE_FrameGetRender`) — always `0`; consumers must ignore it
 >   on the mono read.
 >
-> The carve-out exists because the per-color-class lane data does not cross the C API
-> boundary (`src/gui/` may only see the C API surface), so the GUI cannot derive this
-> statistic itself the way it does for the mono path. Also, the composite path needs
-> a "participating classes union" anchor rather than the mono full-spectrum P99: mixing
-> non-participating pixels back in was the historical "composite too dim" root cause. The algorithm (`nth_element` at `⌊count × 0.99⌋`) has a **single owner**,
+> Legacy class planes do not cross the C API boundary. Exclusive planes do, via
+> `LUMICE_FrameGetColorAssignment`, including hidden contributions. Neither
+> format needs a client-side reconstruction of the participating statistic.
+> The algorithm (`nth_element` at `⌊count × 0.99⌋`) has a **single owner**,
 > `core/ev_anchor.hpp::NthElementP99`; both this composite anchor
 > (`ComputeParticipatingP99Y`) and the mono-path `LUMICE_ComputeP99Y` call it, and what
 > stays local to each is only the question of which values participate. No mirror
@@ -237,7 +236,7 @@ exactly, leaving `2^exposure_offset × target_linear / anchor`. Pinned by
 (`test/unit-correctness/gui/test_mono_exposure_scale.cpp`) at three values of
 `snapshot_intensity`, because one value cannot tell "cancels" from "agrees here".
 
-**The composite path is the exception and does not converge.** When `raypath_color` is active the
+**The legacy GUI composite path is the exception.** When legacy `raypath_color` is active the
 payload carries `composite_p99_y` instead — a P99 over the participating class lanes of this same
 buffer (§6.6) — and it needs no conversion, being already in the buffer's units.
 `SyncFromPoller` is the single place that picks between the two.
@@ -283,8 +282,13 @@ kAbsolute:
       differently-configured scenes comparable at one EV.
 ```
 
-`CompositeAnchorScale(participating_p99_y)` is the single call the compositor
-makes; it hides the mode decision from `component_compositor.cpp` entirely:
+`CompositeColorClassesLinear` selects the anchor by **assignment format** before
+applying the display EV. [Exclusive Colors](../gui/colors-design.md) always uses
+`consumer.ExposureScale()` above: the full-sky radiance anchor in relative mode,
+emitted energy in absolute mode. Natural XYZ and painted Y share that scale, so
+hiding, soloing or moving a layer does not re-meter the rest. The participating
+P99 is still reported (§2.4). The **legacy** path calls
+`consumer.CompositeAnchorScale(participating_p99_y)`:
 
 ```
 kRelative: ParticipatingExposureScale(participating_p99_y)  — the participating
@@ -533,12 +537,12 @@ config file fully determines the brightness" is still false under `relative`, an
 
 #### What is NOT covered
 
-`ParticipatingExposureScale` — the composite (raypath-colour) path's anchor (§6.6) — was audited
+`ParticipatingExposureScale` — the legacy relative composite anchor (§6.6) — was audited
 and deliberately left alone. It anchors the *participating class lanes* of this view, which is a
 different physical question ("which rays are being shown"), and it has never had the divergence
 this section removes: it is computed once, server-side, and the GUI reads the same
 `composite_p99_y` field the CLI's own bake used. One consequence is worth knowing, because it is
-new: mono `relative` is now view-independent while composite `relative` is not, so toggling
+new: mono and exclusive `relative` are view-independent while legacy composite `relative` is not, so toggling
 raypath colour changes how the brightness responds to a fov change.
 
 ---
@@ -752,7 +756,7 @@ Rationale — manual + auto EV in the GUI are entirely display-time:
 - Composite preview: `RenderPreviewPanel` pushes `LUMICE_SetCompositeExposure(ev_total)`
   per frame → `display_ev_total_` → `display_exposure_scale = 2^display_ev_total_` →
   the compositor multiplies it into the single shared exposure scalar
-  `s = A × display_exposure_scale`, where `A = RenderConsumer::CompositeAnchorScale(participating_p99)`
+  `s = A × display_exposure_scale`, with `A = RenderConsumer::CompositeAnchorScale(participating_p99)` for this legacy GUI
   (§2.6 picks the `kRelative`/`kAbsolute` formula for `A`; §2.4 composite-path exception
   covers `participating_p99`). If `intensity_factor_` also carried `2^exposure_offset`, the
   manual EV portion would be counted twice in `s`, producing 2× amplification on Re-Run.
@@ -811,7 +815,9 @@ Regression pins:
   mechanism layer below (`test_component_compositor.cpp`) is unaffected and still pins the scale
   arithmetic.
 
-### §6.6 Composite-path server-side self-anchor
+### §6.6 Legacy relative composite: server-side self-anchor
+
+This history describes the legacy format. For the exclusive and absolute cases see §2.6.
 
 The composite exposure scalar `s` was originally sourced from `RenderConsumer::ExposureScale()`
 — the same mono-path integrated-intensity normalization used by the standalone Y-lane. That
@@ -837,7 +843,7 @@ Fix B — **serve-side self-anchor at the compositor**:
 - `CompositeColorClassesLinear` (component_compositor.cpp) reorders internal steps to
   `GatherActiveClasses → ComputeParticipatingP99Y → ParticipatingExposureScale(p99) *
   display_exposure_scale → per-pixel composite`. Every visibility/solo change flips
-  `snapshot_dirty_` and the next `LUMICE_FrameGetComposite` read recomputes p99 over the (now
+  `snapshot_dirty_` and the next `LUMICE_AcquireResultFrame` recomputes p99 over the (now
   smaller) active set, so `s` grows, and the remaining classes' pixels brighten in the same
   call — no GUI round-trip needed.
 - **GUI decoupling**: `RenderPreviewPanel` (app_panels.cpp) now pushes only the manual

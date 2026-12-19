@@ -123,11 +123,12 @@ typedef struct LUMICE_RenderResult_ {
                                     // from. Valid until that frame is released with
                                     // LUMICE_ReleaseResultFrame().
                                     // Sentinel: img_buffer == NULL
-  // Composite-only auto-EV anchor. Populated by LUMICE_FrameGetComposite —
+  // Composite-only Y statistic. Populated by LUMICE_FrameGetComposite —
   // MEANINGFUL ONLY on the composite path. LUMICE_FrameGetRender (mono/full-spectrum)
   // leaves this at 0 and consumers must ignore it there. Composite path: P99 over the
   // union of NON-ZERO UNEXPOSED (raw lane) Y values across every participating color
-  // class (the anchor the GUI's auto-EV feeds into ComputeEvAuto for composite display).
+  // class, including visible natural Y. This anchors legacy relative exposure
+  // only; exclusive Colors always uses the full-spectrum exposure.
   // 0 on the composite path means no participating class carried any positive Y this
   // snapshot (all-black composite / all classes hidden). See doc/rendering/ev-pipeline-architecture.md
   // §2.4 for why this field is composite-only.
@@ -317,13 +318,15 @@ typedef struct LUMICE_ColorClassDisplay_ {
 LUMICE_API LUMICE_ErrorCode LUMICE_SetRaypathColors(LUMICE_Server* server, const LUMICE_ColorClassDisplay* classes,
                                                     int class_count, const int* z_order, int mode);
 
-// Exclusive Colors only. Same threading and refresh contract as SetRaypathColors.
+// Show (nonzero) or hide (zero) natural XYZ. Non-exclusive: LUMICE_ERR_INVALID_CONFIG.
+// Same threading and refresh contract as SetRaypathColors.
 LUMICE_API LUMICE_ErrorCode LUMICE_SetNaturalVisible(LUMICE_Server* server, int visible);
 
 // One row per renderer, in FrameGetRawXyz order, same dimensions and frame lifetime.
 // class_y[i] is pre-exposure, indexed in config order; defeated[i] has bit j set iff
 // i won a real tie against j. created[i] is the stable serial, not the display rank.
-// Legacy/no snapshot: zero rows. Same sentinel convention as FrameGetRawXyz.
+// Legacy/no snapshot: zero rows. Sentinel natural_xyz[0] == NULL only if
+// there is spare capacity; class_count == 0 is a valid all-natural row.
 typedef struct LUMICE_ColorAssignment_ {
   const float* natural_xyz[3];
   int class_count;
@@ -455,7 +458,8 @@ LUMICE_API LUMICE_ErrorCode LUMICE_FrameGetRawXyz(const LUMICE_ResultFrame* fram
 
 // Per-raypath composite sRGB images, one per colored renderer (img_buffer == NULL sentinel).
 // Empty (out[0] sentinel) when no `raypath_color` is configured — the mono path below is
-// unaffected. composite_p99_y is meaningful here (see its field docs).
+// unaffected. Exclusive scenes can return a composite even with zero classes.
+// Print and B-R renderers are omitted. See composite_p99_y for metering.
 LUMICE_API LUMICE_ErrorCode LUMICE_FrameGetComposite(const LUMICE_ResultFrame* frame, LUMICE_RenderResult* out,
                                                      int max_count);
 
