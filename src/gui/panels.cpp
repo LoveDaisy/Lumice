@@ -632,7 +632,8 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
           if (!sop.empty()) {
             sop += " OR ";
           }
-          sop += FormatSummandText(summand.factors);
+          const auto text = FormatSummandText(summand.factors);
+          sop += text.empty() ? "*" : text;
         }
         components::ItemTooltip(sop.empty() ? "No active filter" : sop.c_str());
       }

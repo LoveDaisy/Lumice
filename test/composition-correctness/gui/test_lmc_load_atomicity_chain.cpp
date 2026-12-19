@@ -39,6 +39,7 @@
 #include "gui/preview_renderer.hpp"
 #include "gui/xyz_half_codec.hpp"
 #include "presenter/entry_editor_presenter.hpp"
+#include "support/scene_json_helpers.hpp"
 
 namespace lumice::gui {
 namespace {
@@ -373,7 +374,7 @@ TEST(LmcLoadAtomicityChain, FilterChoicesRoundTripWithLinksAndIndependentDuplica
   filter.action = 1;
   filter.param = { CompileSummand("3-5", LUMICE_CRYSTAL_PRISM), CompileSummand("1-2 & len:2", LUMICE_CRYSTAL_PRISM) };
   filter.param[0].participation.enabled = false;
-  const auto check = [&](size_t active) {
+  const auto check = [&](const char* active) {
     ASSERT_TRUE(SaveLmcFile(file.path.string(), source, preview, false));
     EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), 10u);
     GuiState loaded;
@@ -385,21 +386,40 @@ TEST(LmcLoadAtomicityChain, FilterChoicesRoundTripWithLinksAndIndependentDuplica
     const int shared = *reopened[0].filter_id;
     EXPECT_EQ(reopened[1].filter_id, shared);
     EXPECT_EQ(loaded.filters[shared], filter);
-    EXPECT_EQ(CompiledFilter(loaded.filters[shared]).param.size(), active);
+    auto baseline = loaded;
+    if (active) {
+      baseline.filters[shared].param = { CompileSummand(active, LUMICE_CRYSTAL_PRISM) };
+    } else {
+      for (auto& entry : baseline.layers[0].entries) {
+        entry.filter_id.reset();
+      }
+    }
+    ASSERT_FALSE(test::CommitSceneJson(loaded).is_null());
+    EXPECT_EQ(test::CommitSceneJson(loaded), test::CommitSceneJson(baseline));
+    EXPECT_EQ(test::CoreJson(loaded), test::CoreJson(baseline));
     EntryEditorPresenter editor(loaded, loaded);
-    const auto duplicate = editor.DuplicateEntry(reopened[0].id);
+    const auto first = reopened[0].id;
+    const auto second = reopened[1].id;
+    const auto duplicate = editor.DuplicateEntry(first);
     ASSERT_TRUE(duplicate);
     const auto copied = loaded.Find(*duplicate)->filter_id;
     ASSERT_TRUE(copied);
     EXPECT_NE(*copied, shared);
-    loaded.filters[shared].param[0].participation.enabled = true;
+    ASSERT_TRUE(editor.Select(first));
+    EntryEditorView view;
+    auto rows = editor.FilterRows(view);
+    rows[0].participation = {};
+    editor.EditFilterRows(rows, view);
+    ASSERT_TRUE(editor.Select(second));
+    ASSERT_TRUE(editor.ActiveFilter());
+    EXPECT_EQ(editor.ActiveFilter()->param[0].participation, FilterParticipation{});
     EXPECT_EQ(loaded.filters[*copied], filter);
   };
-  check(1);
+  check("1-2 & len:2");
   filter.param[1].participation.enabled = false;
-  check(0);
+  check(nullptr);
   filter.param[0].participation.solo = true;
-  check(1);
+  check("3-5");
 }
 
 TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMetadata) {

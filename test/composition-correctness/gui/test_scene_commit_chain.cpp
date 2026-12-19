@@ -105,22 +105,33 @@ TEST(SceneCommitChain, FilterSwitchesMatchIndependentlyAuthoredCommitAndCliScene
     g_state.layers[0].entries[0].filter_id = 0;
     f = saved;
   };
+  const auto check_import = [&](const char* expected, int expected_skips) {
+    int skipped = 0;
+    const auto placements = CollectPlacementsWithFilter(g_state);
+    ASSERT_EQ(placements.size(), 1u);
+    ColorClassPresenter colors(g_state);
+    const auto index = colors.ImportFilter(placements.front(), skipped);
+    const auto& cls = g_state.raypath_color.at(index);
+    EXPECT_EQ(skipped, expected_skips);
+    EXPECT_EQ(cls.match.size(), 1u);
+    if (!cls.match.empty()) {
+      EXPECT_EQ(cls.match.front().predicate_text, expected);
+    }
+    colors.ClearClasses();
+  };
   for (int action : { 0, 1 }) {
     f = SopFilter({ "1-2", "3-5;4-6 & len:2", "entry:3" });
     f.action = action;
     f.param[0].participation.enabled = false;
     compare({ "3-5;4-6 & len:2", "entry:3" });
     EXPECT_EQ(SummarizeSopExpansion(f).clause_count, 3u);
+    EXPECT_EQ(FilterSummary(f).find("3-5;4-6"), 0u);
+    EXPECT_NE(FilterSummary(f).find("(+1 more)"), std::string::npos);
+    check_import("entry:3", 1);
     f.param[0].participation.solo = true;
     compare({ "1-2" });
     EXPECT_EQ(FilterSummary(f).find("1-2"), 0u);
-    int skipped = 0;
-    const auto cls = BuildClassFromFilter(0, 0, f, skipped);
-    EXPECT_EQ(skipped, 0);
-    EXPECT_EQ(cls.match.size(), 1u);
-    if (!cls.match.empty()) {
-      EXPECT_EQ(cls.match.front().predicate_text, "1-2");
-    }
+    check_import("1-2", 0);
     for (auto& row : f.param) {
       row.participation = { false, false };
     }

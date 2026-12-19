@@ -24,7 +24,7 @@ const char* const kAddRow = "**/+ Add OR row##summand_add";
 // takes effect on the frame after the popup opens.
 //
 void OpenFilterModal(ImGuiTestContext* ctx) {
-  OpenCardEditor(ctx, 0, kFilterTabRef);
+  OpenCardEditor(ctx, 0, gui::g_state.modal_layout_compact ? kFilterTabRef : kCrystalTabRef);
   ctx->Yield(4);
 }
 
@@ -86,7 +86,10 @@ std::vector<std::string> RowTexts() {
   return gui::GetFilterEditorTexts();
 }
 
-bool CaptureFilter(ImGuiTestContext* ctx, const char* file) {
+bool CaptureFilter(ImGuiTestContext* ctx, const std::string& file) {
+  if (!g_keep_export_png) {
+    return true;
+  }
   ctx->MouseMoveToPos({ -100, -100 });
   ctx->Yield(2);
   auto& frame = g_fullframe_capture;
@@ -116,9 +119,12 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       const ScopedPopups guard(ctx);
       gui::g_state.modal_layout_compact = true;
       ctx->Yield(2);
-      SeedRows({ "entry:2", "3-5;4-6 & len:2", "3-1-4-5", "3-4-1-5" });
+      SeedRows({ "3-5", "3-5;4-6 & len:2", "3-1-4-5", "3-4-1-5" });
       OpenFilterModal(ctx);
       const auto exercise = [&](bool compact) {
+        const auto capture = [&](const char* stage) {
+          return CaptureFilter(ctx, std::string(compact ? "compact_" : "expanded_") + stage + ".png");
+        };
         const char* a = "**/##row_enabled_0";
         const char* b = "**/##row_enabled_1";
         const char* cluster = "**/##cluster_enabled_2";
@@ -128,38 +134,68 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
         ctx->Yield(2);
         IM_CHECK(!ctx->ItemIsChecked(b));
         IM_CHECK(!CommittedFilter()->param[1].participation.enabled);
+        IM_CHECK(capture("mixed"));
         EditRowText(ctx, "**/##row_text_1", compact ? "3-5;4-6 & len:3" : "3-5;4-6 & len:2");
         IM_CHECK(!CommittedFilter()->param[1].participation.enabled);
         IM_CHECK(gui::g_state.HasUnsavedChanges());
-        IM_CHECK(CaptureFilter(ctx, compact ? "filter_compact.png" : "filter_expanded.png"));
+        IM_CHECK(capture("edited"));
+        const auto mixed = CommittedFilter()->param;
+        ctx->KeyPress(ImGuiKey_Enter);
+        ctx->Yield(3);
+        IM_CHECK_EQ(RowTexts().size(), 5u);
+        IM_CHECK(RowTexts()[2].empty());
+        IM_CHECK(capture("enter"));
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->Yield(3);
+        IM_CHECK_EQ(RowTexts().size(), 4u);
+        IM_CHECK(CommittedFilter()->param == mixed);
+        IM_CHECK(capture("esc"));
+        ctx->ItemClick("**/" ICON_FA_ELLIPSIS "##row_actions_0");
+        ctx->ItemClick("//$FOCUSED/Insert reversed path");
+        ctx->Yield(2);
+        IM_CHECK_EQ(RowTexts().size(), 5u);
+        IM_CHECK(RowTexts()[1] == "5-3");
+        IM_CHECK(CommittedFilter()->param[1].participation.enabled);
+        IM_CHECK(CommittedFilter()->param[2] == mixed[1]);
+        IM_CHECK(capture("reversed"));
+        ctx->ItemClick(compact ? "**/" ICON_FA_XMARK "##row_delete_5" : "**/" ICON_FA_XMARK "##row_delete_7");
+        IM_CHECK(CommittedFilter()->param == mixed);
+        IM_CHECK(capture("deleted"));
         SoloRow(ctx, a);
         IM_CHECK(ctx->ItemIsChecked(a));
         IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 1u);
+        IM_CHECK(capture("solo_a"));
         SoloRow(ctx, b);
         IM_CHECK(!ctx->ItemIsChecked(a));
         IM_CHECK(ctx->ItemIsChecked(b));
         IM_CHECK_EQ(gui::SummarizeSopExpansion(*CommittedFilter()).clause_count, 2u);
+        IM_CHECK(capture("solo_b"));
         SoloRow(ctx, b);
+        IM_CHECK(CommittedFilter()->param == mixed);
+        IM_CHECK(capture("restored"));
         IM_CHECK(!ctx->ItemIsChecked(b));
         IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 3u);
         ctx->ItemClick(all);
         IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 4u);
+        IM_CHECK(capture("all"));
         ctx->ItemClick(all);
         IM_CHECK(gui::CompiledFilter(*CommittedFilter()).param.empty());
-        IM_CHECK(CaptureFilter(ctx, compact ? "filter_off_compact.png" : "filter_off_expanded.png"));
+        IM_CHECK(capture("off"));
         ctx->ItemClick(cluster);
         ctx->ItemClick("**/###equiv_cluster");
         IM_CHECK(ctx->ItemIsChecked(chip));
         ctx->ItemClick(chip);
         IM_CHECK(!CommittedFilter()->param[3].participation.enabled);
-        IM_CHECK(CaptureFilter(ctx, compact ? "filter_chips_compact.png" : "filter_chips_expanded.png"));
+        IM_CHECK(capture("chips"));
         SoloRow(ctx, chip);
         IM_CHECK(CommittedFilter()->param[3].participation.solo);
-        IM_CHECK(CaptureFilter(ctx, compact ? "filter_solo_compact.png" : "filter_solo_expanded.png"));
+        IM_CHECK(capture("chip_solo"));
         SoloRow(ctx, chip);
         IM_CHECK(!ctx->ItemIsChecked(chip));
         ctx->ItemClick("**/###equiv_cluster");
+        IM_CHECK(capture("folded_mixed"));
         ctx->ItemClick(cluster);
+        IM_CHECK(capture("cluster_on"));
         IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 2u);
         ctx->ItemClick(all);
         IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 4u);
@@ -170,6 +206,48 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       ctx->Yield(4);
       IM_CHECK(!gui::g_state.modal_layout_compact);
       exercise(false);
+      IM_CHECK(!ctx->IsError());
+      ctx->ItemClick("**/##row_enabled_1");
+      const auto reopen = [&](const char* name) {
+        const auto before = *CommittedFilter();
+        ctx->ItemClick(kClose);
+        const auto path = GuiTestTempPath(std::string(name) + ".lmc");
+        IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false));
+        gui::DoOpen(path);
+        ctx->Yield(3);
+        IM_CHECK(CommittedFilter() != nullptr);
+        IM_CHECK(*CommittedFilter() == before);
+        OpenFilterModal(ctx);
+        IM_CHECK(!ctx->ItemIsChecked("**/##row_enabled_1"));
+        IM_CHECK(CaptureFilter(ctx, std::string(name) + ".png"));
+      };
+      reopen("reopen_mixed");
+      IM_CHECK(!ctx->IsError());
+      IM_CHECK(ctx->ItemIsChecked("**/##row_enabled_0"));
+      ctx->ItemClick("**/All##filter_rows");
+      ctx->ItemClick("**/All##filter_rows");
+      reopen("reopen_off");
+      IM_CHECK(!ctx->IsError());
+      IM_CHECK(gui::CompiledFilter(*CommittedFilter()).param.empty());
+      ctx->ItemClick("**/##row_enabled_1");
+      IM_CHECK_EQ(gui::SummarizeSopExpansion(*CommittedFilter()).clause_count, 2u);
+      IM_CHECK(CaptureFilter(ctx, "reopen_reactivated.png"));
+
+      // A file may contain more than the editor's normal typing limit. A toggle
+      // must not write back a truncated (and potentially different) predicate.
+      ctx->ItemClick(kClose);
+      const auto imported = "3-5" + std::string(gui::kFilterTextCapacity, ' ') + "& len:2";
+      SeedRows({ imported.c_str(), "1-2" });
+      const auto path = GuiTestTempPath("long_candidate.lmc");
+      IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false));
+      gui::DoOpen(path);
+      ctx->Yield(3);
+      OpenFilterModal(ctx);
+      ctx->ItemClick("**/##row_enabled_0");
+      ctx->ItemClick("**/##row_enabled_1");
+      IM_CHECK(!CommittedFilter()->param.front().participation.enabled);
+      IM_CHECK(CommittedFilter()->param.front().text == imported);
+      IM_CHECK_EQ(CommittedFilter()->param.front().factors.size(), 2u);
     };
   }
   {
