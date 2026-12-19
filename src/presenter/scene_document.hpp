@@ -301,17 +301,23 @@ struct EntryExitParams {
 
 using Factor = std::variant<RaypathParams, EntryExitParams>;
 
-inline std::string FormatEntryExitFactorText(const EntryExitParams& ep) {
-  std::string out = "entry:" + ep.entry_text;
-  if (!ep.exit_text.empty()) {
-    out += " & exit:" + ep.exit_text;
-  }
+inline std::string FormatEntryExitFactorText(const EntryExitParams& ep, bool omit_wildcard_entry = false) {
+  std::string out;
+  const auto append = [&](const std::string& part) {
+    if (!out.empty())
+      out += " & ";
+    out += part;
+  };
+  if (!omit_wildcard_entry || !ep.entry_text.empty())
+    append("entry:" + ep.entry_text);
+  if (!ep.exit_text.empty())
+    append("exit:" + ep.exit_text);
   if (ep.length_mode == 1) {
-    out += " & len:" + std::to_string(ep.min_len);
+    append("len:" + std::to_string(ep.min_len));
   } else if (ep.length_mode == 2) {
-    out += " & len:<=" + std::to_string(ep.max_len);
+    append("len:<=" + std::to_string(ep.max_len));
   } else if (ep.length_mode == 3) {
-    out += " & len:" + std::to_string(ep.min_len) + "-" + std::to_string(ep.max_len);
+    append("len:" + std::to_string(ep.min_len) + "-" + std::to_string(ep.max_len));
   }
   return out;
 }

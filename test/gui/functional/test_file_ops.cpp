@@ -351,6 +351,8 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK(!state.HasUnsavedChanges());
       state.current_file_path = file.path;
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kSaved);
+      IM_CHECK(!state.HasUnsavedChanges());
       const auto id = state.layers[0].entries[0].id;
       gui::EntryEditorPresenter entries(state, state);
       IM_CHECK(entries.DuplicateEntry(id).has_value());

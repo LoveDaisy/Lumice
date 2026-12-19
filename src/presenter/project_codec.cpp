@@ -1795,22 +1795,24 @@ static constexpr uint32_t kLmcMagic = 0x00434D4C;  // "LMC\0" as little-endian u
 // of it shows); the bump is what stops a v=5 binary from inflating half the bytes it expects and
 // reading them as floats.
 // Choose the oldest reader that can reproduce every feature in the payload.
-// A v9 reader understands populations but ignores switches on object rows.
+// A v9 reader understands populations but ignores row switches and legacy_colors.
 static constexpr uint32_t kLmcLegacyVersion = 8;
 static constexpr uint32_t kLmcExclusiveColorsVersion = 9;
-static constexpr uint32_t kLmcFilterSwitchVersion = 10;
+static constexpr uint32_t kLmcFilterSwitchAndLegacyColorsVersion = 10;
 
 static bool IsReadableLmcVersion(uint32_t version) {
-  return version >= 1 && version <= kLmcFilterSwitchVersion;
+  return version >= 1 && version <= kLmcFilterSwitchAndLegacyColorsVersion;
 }
 
 static uint32_t RequiredLmcVersion(const json& root) {
+  if (root.contains("legacy_colors"))
+    return kLmcFilterSwitchAndLegacyColorsVersion;
   for (const auto& layer : root.at("layers")) {
     for (const auto& entry : layer.at("entries")) {
       if (entry.contains("filter")) {
         const auto& rows = entry.at("filter").at("summands");
         if (std::any_of(rows.begin(), rows.end(), [](const json& row) { return row.is_object(); })) {
-          return kLmcFilterSwitchVersion;
+          return kLmcFilterSwitchAndLegacyColorsVersion;
         }
       }
     }

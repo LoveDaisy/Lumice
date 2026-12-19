@@ -302,8 +302,9 @@ bool RenderSessionPresenter::Revert(SceneDocument& document) {
     return false;
   }
   last_committed_state->ApplyTo(document);
-  // The restored bindings once again describe the current server frame.
-  if (document.exclusive_colors && committed_epoch)
+  // Revert restores the submitted lane bindings in both color formats. Accept
+  // refreshes for that generation again, without admitting any older frame.
+  if (document.HasComposite() && committed_epoch)
     display_epoch_floor = committed_epoch - 1;
   InvalidateEffectsBaselines();
   dirty = false;

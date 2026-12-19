@@ -450,6 +450,8 @@ Lumice reads **v1–v10** and saves the oldest format that preserves the project
 - **v8** for ordinary projects.
 - **v9** is reserved for [exclusive Colors](colors-design.md), including an empty rule list.
 - **v10** for disabled filter rows or Solo, including projects that also use exclusive Colors.
+  Saving legacy multi-match classes also uses v10: `legacy_colors` retains their rules and Blend
+  without converting them into exclusive assignments.
 
 Older readers reject unsupported versions rather than silently enabling candidates or dropping
 color rules and population IDs. Removing a referenced entry or layer without updating the rules

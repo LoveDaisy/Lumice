@@ -307,7 +307,7 @@ void ResetTestState() {
   // "invalidated" because the prior test's server is now dangling, or false-
   // negative "hit throttle" because the prior test's keys happen to match).
   // Deterministic per-test reset restores the same-invariant as g_state.
-  gui::ResetColorClassSignalCacheForTest();
+  gui::ResetColorClassSignalCache();
 
   // Modal state (edit_modals.cpp / defaults_panel.cpp file-scope statics)
   gui::ResetModalState();

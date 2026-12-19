@@ -250,7 +250,7 @@ void PopulationDetail(GuiState& state, const EntryCard& entry) {
     ColorClassConfig copy;
     const auto error = CopyFilterConditions(*filter, entry.PopulationId(), copy);
     const bool clicked = AvailableAction("Copy filter", error.empty() && reason.empty());
-    components::ItemTooltip("Create an independent custom rule, including the current P/B/D settings.");
+    components::ItemTooltip("Copy only active rows, including their current P/B/D settings. The copy is independent.");
     if (!error.empty())
       ImGui::TextWrapped("%s", error.c_str());
     if (clicked) {
@@ -640,7 +640,7 @@ void RenderColorsWorkspace(GuiState& state) {
   ImGui::SameLine();
   const Command modes[] = { { "dominant", "Dominant" }, { "additive", "Additive" }, { "painter", "Painter" } };
   if (auto mode = components::DrawSelector("mode", modes[std::clamp(state.raypath_color_mode, 0, 2)].caption,
-                                           { modes, 3 }, UiPx(116)))
+                                           { modes, 3 }, UiPx(116), state.HasComposite(), "Assign a color first."))
     state.raypath_color_mode = *mode;
   ImGui::Separator();
   const auto area = ImGui::GetContentRegionAvail();

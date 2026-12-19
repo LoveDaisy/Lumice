@@ -259,8 +259,10 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       state.layers.emplace_back().entries.push_back({ 0 });
       state.EnsureEntityIds();
       OpenColorsWindow(ctx);
+      IM_CHECK(IsDisabled(ctx->ItemInfo("mode/###selector")));
       ctx->ItemClick("**/##paint_0");
       ctx->Yield(2);
+      IM_CHECK(!IsDisabled(ctx->ItemInfo("mode/###selector")));
       ctx->ItemClick("**/Copy filter");
       ctx->Yield(2);
       IM_CHECK_EQ(state.raypath_color.size(), size_t(2));
@@ -741,7 +743,7 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(cached, b);
       LUMICE_DestroyServer(a);
       LUMICE_DestroyServer(b);
-      gui::ResetColorClassSignalCacheForTest();
+      gui::ResetColorClassSignalCache();
     };
   }
 
@@ -785,30 +787,57 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "color_window", "revert_repushes_server_display_state");
     t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
       BeginRealServerScene(/*ray_num_millions=*/0.5f);
-      gui::g_state.raypath_color.push_back(MakeMatchAllClass(1.0f, 0.0f, 0.0f, /*z_order=*/0));
-      gui::g_state.raypath_color_mode = LUMICE_COLOR_MODE_DOMINANT;
-
+      struct Cleanup {
+        ~Cleanup() { EndRealServerScene(); }
+      } cleanup;
+      auto& state = gui::g_state;
+      state.renderer.sim_resolution_index = 0;
+      state.raypath_color.push_back(MakeMatchAllClass(1.0f, 0.0f, 0.0f, /*z_order=*/0));
+      state.raypath_color_mode = LUMICE_COLOR_MODE_DOMINANT;
       IM_CHECK(RunToDone(ctx));
-      unsigned long long r = 0;
-      unsigned long long g = 0;
-      ReadCompositeChannelSums(0, 1, r, g);
-      IM_CHECK(r > g);  // committed baseline: red
-
-      gui::g_state.raypath_color[0].color[0] = 0.0f;  // display-time edit: red -> green
-      gui::g_state.raypath_color[0].color[1] = 1.0f;
+      const auto epoch = state.committed_epoch;
+      // Observe accepted uploads rather than acquiring a separate server frame: a
+      // server-side color change alone does not prove the GUI admitted the refresh.
+      const auto uploaded = [&](unsigned long long after, int channel) {
+        const auto& frame = state.retained.accepted;
+        if (state.texture_upload_count <= after || !state.last_uploaded_as_composite || !frame ||
+            frame->payload_epoch != epoch || !frame->rgb_buffer)
+          return false;
+        const auto pixels = static_cast<size_t>(frame->width) * frame->height;
+        unsigned long long red = 0, green = 0;
+        for (size_t i = 0; i < pixels; ++i) {
+          red += frame->rgb_buffer[i * 3];
+          green += frame->rgb_buffer[i * 3 + 1];
+        }
+        return channel == 0 ? red > green : green > red;
+      };
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return uploaded(0, 0); }));
+      gui::ColorClassPresenter(state).AddClass();
       ctx->Yield(3);
-      ReadCompositeChannelSums(0, 1, r, g);
-      IM_CHECK(g > r);  // sanity: the edit reached the server before the revert
-
+      IM_CHECK_EQ(state.display_epoch_floor, epoch);
+      IM_CHECK(state.sim_state == gui::GuiState::SimState::kModified);
+      ctx->ItemClick("##TopBar/Revert");
+      ctx->Yield(3);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+      IM_CHECK_LT(state.display_epoch_floor, epoch);
+      IM_CHECK(!IsDisabled(ctx->ItemInfo("##TopBar/Colored##CompositePreviewToggle")));
+      auto count = state.texture_upload_count;
+      ctx->ItemClick("##TopBar/Colored##CompositePreviewToggle");
+      IM_CHECK(lumice::test::AwaitGuiReady(
+          ctx, [&] { return state.texture_upload_count > count && !state.last_uploaded_as_composite; }));
+      count = state.texture_upload_count;
+      ctx->ItemClick("##TopBar/Full Spectrum##CompositePreviewToggle");
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return uploaded(count, 0); }));
+      count = state.texture_upload_count;
+      state.raypath_color[0].color[0] = 0.0f;
+      state.raypath_color[0].color[1] = 1.0f;
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return uploaded(count, 1); }));
+      count = state.texture_upload_count;
       gui::DoRevert();
-      IM_CHECK_EQ(gui::g_state.raypath_color[0].color[0], 1.0f);
-      IM_CHECK_EQ(gui::g_state.raypath_color[0].color[1], 0.0f);
-      ctx->Yield(3);
-      ReadCompositeChannelSums(0, 1, r, g);
-      IM_CHECK(r > g);  // and the server followed it back
-
-      EndRealServerScene();
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return uploaded(count, 0); }));
+      IM_CHECK_EQ(state.committed_epoch, epoch);
     };
   }
 

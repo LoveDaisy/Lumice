@@ -531,6 +531,14 @@ TEST_F(ColorClassPresenter, RefCrudLayerRepairCombineAndWholeUseTheDocumentOnly)
 }
 
 TEST_F(ColorClassPresenter, CopiesOnlyFaithfulIncludesAndNeverPartOfAFilter) {
+  gui::EntryExitParams ee;
+  EXPECT_TRUE(gui::ColorFactorText(ee).empty());
+  ee.exit_text = "3";
+  EXPECT_EQ(gui::ColorFactorText(ee), "exit:3");
+  ee.length_mode = 1;
+  ee.min_len = 4;
+  EXPECT_EQ(gui::ColorFactorText(ee), "exit:3 & len:4");
+  EXPECT_EQ(gui::FormatEntryExitFactorText(ee), "entry: & exit:3 & len:4");
   gui::FilterConfig filter;
   filter.sym_b = false;
   filter.SetRaypath({ "3-5" });

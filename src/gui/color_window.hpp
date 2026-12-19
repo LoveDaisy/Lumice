@@ -24,7 +24,7 @@ std::vector<int> RefreshColorClassSignals(const GuiState& state, LUMICE_Server* 
 void PollColorClassSignal(const GuiState& state, LUMICE_Server* server, std::vector<int>& out_flags);
 void GetColorClassSignalCacheKeysForTest(LUMICE_Server** server_out, uint64_t* epoch_out, size_t* flags_size_out,
                                          float* last_poll_time_out);
-void ResetColorClassSignalCacheForTest();
+void ResetColorClassSignalCache();
 
 inline constexpr const char* kColorsDisabledPrintModeTooltip =
     "Print mode lays one neutral ink, so there is no hue left to tell the color classes apart.\n"

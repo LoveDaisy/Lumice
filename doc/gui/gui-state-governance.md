@@ -140,7 +140,7 @@ marker/pick/direct-point 占用），地图区写入并读取清除，帧瞬态�
 ### 其它（已固化，供裁定，非本次主线）
 - **S2** `show_composite_preview` 双写路径（app.cpp:1021 vs app_panels.cpp:288）违背自声明单写者契约。
 - **S4** ~~`MarkFilterDirty` 名不副实~~ **已由 scrum-353.5 落地正名为 `MarkStructHardDirty`**（gui_state.hpp:782），与档位表 T-struct·hard 对齐。
-- **S5** ~~signal 缓存无 server/epoch 键控~~ **已由 scrum-353.5 落地**：`RefreshColorClassSignals`（color_window.cpp）在入口比较 `(server, committed_epoch)`，任一 mismatch 即清 `signal_flags` + `last_poll_time=-1000` 强制立即重 poll，后端切换/epoch 递增不再展示旧信号。
+- **S5：signal 缓存按 server/epoch 键控**。`RefreshColorClassSignals`（color_window.cpp）在入口比较 `(server, committed_epoch)`，任一 mismatch 即清 `signal_flags` + `last_poll_time=-1000` 强制立即重 poll，后端切换/epoch 递增不再展示旧信号。文档切换与 Revert 还通过 `ResetColorWindowView` 清缓存：同一后端、同一世代也可能恢复不同的类槽，不能沿用首帧前的无信号结果。
 - **偏离 E（Save 裁定，已落地）**：owner 裁定 = kModified 态 Save 前弹提示（"Run first / Save anyway / Cancel"）——scrum-353.5 落地。Save anyway 保留"存所见"能力，但由用户显式确认；同时**不清 kModified**（保留视觉线索）。
 - **偏离 F（Revert 字段范围，已落地）**：~~Revert 恢复的 `renderer` 字段集宽于「什么才算改动」判定集——`ConfigSnapshot::From`/`ApplyTo` 整体拷贝 `RenderConfig`，于是改视角/换镜头/调 FOV 这些**从未点亮过 Revert 按钮**的操作会被 Revert 连带回滚（入不算改动、出算回滚）~~ **已修复**：这组字段的清单现在只声明在 `RenderConfigResimFields`（`gui_state.hpp`）一处，**「什么才算改动」与「Revert 恢复什么」读的是同一个真源**——该类型自己拥有三个方向：`From`（捕获）/ `Matches`（判定，`gui_state_reconcile.cpp::DiffAgainstCommitBaseline` 与 `app.cpp::DoRun` 的 `expect_rebuild` 都调它）/ `ApplyTo`（恢复）。`ConfigSnapshot` 的 Revert 基线字段随之从整份 `RenderConfig` 收窄为 `RenderConfigResimFields renderer_resim`，T-view 字段（lens_type / fov / elevation / azimuth / roll / visible / front）与 `exposure_offset` **结构性地不在基线里**（不是"捕获了但恢复时跳过"，那会让 `From`/`ApplyTo` 不对称），Revert 后保持用户当前实时值。
 
@@ -571,14 +571,14 @@ Lamp 下 Render 强制为当前工作区，Analyze 与 Inspector 不可用，切
 **Colors 面板**（`ColorClassConfig` = `ColorClassStructState` + `ColorClassDisplayState`）：
 
 `dirty` 是模拟状态，不是保存凭据。启动、新建、成功打开 `.lmc` 与成功保存记录项目写入器的配置投影
-`saved_project`，不含纹理；JSON 导入没有保存基线。New / Open / Quit 同步比较投影，不能编码也视作未保存。
+`saved_project`，不含纹理；JSON 导入没有保存基线。New / Open / Quit 通过 `HasUnsavedChanges()` 同步比较投影，其中包括绑定条目通过 `FilterForProject` 保存的候选行、停用、Solo 和恢复选择；不能编码也视作未保存。
 文件名星号只采样该比较结果，不参与丢弃裁决。Run / Revert 不重写文件基线，Save 不清模拟改动。
 选择保存后，只有写入并关闭文件成功才继续排队的动作，取消或失败均丢弃队列动作。
 
 | 字段 | 档位 | 面板→主窗口 | 主窗口→面板 |
 |---|---|---|---|
 | `exclusive_colors` / `created` / `population` / `combine` / `match`（含每个 ref 的 `population` / `term`；旧格式使用 `layer_idx` / `crystal_pool_id` / `match_all` / `predicate_text` / `sym_p/b/d`） | T-struct·hard | 面板直接改 `state.raypath_color` 本体，`RaypathColorStructChanged` 每帧 diff → `MarkStructHardDirty` | New：整体替换；Open：文档内容整体赋值；Revert：`ConfigSnapshot::raypath_color` 与 `crystals` / `layers` 在同一次 `ApplyTo` 里原子回滚——**ref 索引不失配**。**删层**（`NotifyLayerDeleted`，`src/gui/edit_modals.cpp`）现同时遍历每个 ref 做位置补偿，规则与编辑弹窗 `g_modal_layer_idx` 的补偿共用同一个纯函数 `CompensatePositionalIndexForDeletion`（同文件；§11 普查后它有了第三个消费者 `pick_link_source`，并因此从 `CompensateLayerIndexForDeletion` 改名——它从未依赖下标是层的）：`layer_idx == deleted` → `-1` 悬空（`ResolveColorRef` 走既有 `kLayerMissing` 分支，面板显示 " (deleted)"）；`layer_idx > deleted` → `--layer_idx`；小于 → 不动。这一遍历**不**挂在「模态是否开着」的门槛之后。之前的缺口：ref 保留旧下标而静默指向前移进来的那一层，且 `ResolveColorRef` 的两种检测（越界 / 新层不含该 crystal）都是副作用式的，当后一层恰好复用同一 `crystal_pool_id` 时零提示——`test/composition-correctness/gui/test_color_ref_layer_delete_chain.cpp` 钉住的正是「下标 + 物理层身份」这一对，而不是单独的 `kResolved` |
-| `color[3]` / `visible` / `solo` / `z_order` / `natural_visible` / `raypath_color_mode` | T-display | `DiffAgainstDisplayBaseline` 每帧 diff → `PushDisplayState`，不经 dirty / epoch；互斥规则结构与提交快照不符或尚未提交时不推，以免错绑旧帧的通道 | Revert 回滚字段后由 `InvalidateEffectsBaselines` 强制下一帧重推 |
+| `color[3]` / `visible` / `solo` / `z_order` / `natural_visible` / `raypath_color_mode` | T-display | `DiffAgainstDisplayBaseline` 每帧 diff → `PushDisplayState`，不经 dirty / epoch；互斥规则结构与提交快照不符或尚未提交时不推，以免错绑旧帧的通道 | 两种格式 Revert 都重新允许当前提交世代的帧通过上传栅栏，回滚字段后由 `InvalidateEffectsBaselines` 强制下一帧重推 |
 | 双栏选择、滚动、拾色草稿与命中缓存 | T-session（`colors_workspace.cpp` 的 `Workspace`） | 选择以 `created` / `EntryId` 寻址，卡片和 Edit Entry 设色也更新选择 | `ResetFrontendState` 经 `ResetColorWindowView` 复位，换文档或 Revert 不复用旧目标 |
 
 `crystal_pool_id` 的重指向半支**结构性不适用**：crystal 池 append-only（全仓无 `crystals.erase`）。这是「当前不存在
@@ -642,7 +642,8 @@ representative path 的 computing/not requested/error/refused；健康路径不�
 `EntryId` / `LayerId` are document-local stable identities, not positions. Legacy files
 receive IDs on import. [Exclusive Colors](colors-design.md) projects require at least `.lmc` v9
 to persist addressable entry IDs, the allocator cursor and the rules. Disabled filter rows or
-Solo require v10 even when exclusive Colors is also present. Population bindings
+Solo require v10 even when exclusive Colors is also present. Persisting legacy multi-match classes
+under `legacy_colors` also requires v10. Population bindings
 are checked before assigning missing local IDs on import and before opening a save target.
 A deleted entry cannot redirect its rules to a sibling sharing the same crystal.
 Crystal/filter pools allocate monotonic keys; erasure never shifts another live key.

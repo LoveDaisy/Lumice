@@ -194,11 +194,9 @@ std::optional<size_t> FindPaint(const SceneDocument& document, uint32_t created)
 }
 
 std::string ColorFactorText(const Factor& factor) {
-  auto text = FormatFactor(factor);
-  // A wildcard entry isn't a second condition. A wildcard alone means Whole.
-  if (text.rfind("entry: & ", 0) == 0)
-    text.erase(0, sizeof("entry: & ") - 1);
-  return text == "entry:" ? std::string{} : text;
+  if (const auto* ee = std::get_if<EntryExitParams>(&factor))
+    return FormatEntryExitFactorText(*ee, /*omit_wildcard_entry=*/true);
+  return FormatFactor(factor);
 }
 
 std::string ValidateColorCondition(const std::string& text) {
@@ -225,6 +223,13 @@ std::string ValidateColorCondition(const std::string& text) {
 std::string CopyFilterConditions(const FilterConfig& filter, uint32_t population, ColorClassConfig& result) {
   if (filter.action != 0)
     return "Filter Out excludes these paths. Use population color instead.";
+  // Invalid drafts do not participate in the engine. Refuse a selected draft
+  // explicitly rather than making a partial copy look complete.
+  const bool solo = HasFilterSolo(filter.param);
+  for (const auto& row : filter.param) {
+    if (row.participation.Selected(solo) && row.factors.empty())
+      return "Finish the filter draft in Edit Entry before copying.";
+  }
   ColorClassConfig copy;
   const auto active = CompiledFilter(filter);
   for (const auto& row : active.param) {

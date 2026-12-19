@@ -189,7 +189,7 @@ void GetColorClassSignalCacheKeysForTest(LUMICE_Server** server_out, uint64_t* e
   }
 }
 
-void ResetColorClassSignalCacheForTest() {
+void ResetColorClassSignalCache() {
   auto& local = GetLocalState();
   local.signal_flags.clear();
   local.last_poll_time = -1000.0f;
@@ -199,6 +199,9 @@ void ResetColorClassSignalCacheForTest() {
 
 void ResetColorWindowView() {
   ResetColorsWorkspace();
+  // Revert can restore different lanes without changing the server or epoch.
+  // Do not reuse a miss sampled before the first frame or for the edited list.
+  ResetColorClassSignalCache();
   auto& local = GetLocalState();
   local.shell = {};
   local.cards = {};

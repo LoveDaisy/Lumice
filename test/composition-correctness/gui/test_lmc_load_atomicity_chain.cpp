@@ -441,6 +441,11 @@ TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader
     EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), version);
     GuiState loaded;
     ASSERT_TRUE(LoadLmcFile(file.path, loaded, texture));
+    EXPECT_EQ(loaded.LegacyColors(), source.LegacyColors());
+    if (source.LegacyColors()) {
+      EXPECT_EQ(loaded.raypath_color_mode, source.raypath_color_mode);
+      EXPECT_EQ(loaded.raypath_color, source.raypath_color);
+    }
     if (source.exclusive_colors) {
       EXPECT_EQ(ExclusiveColorsJson(loaded, true), ExclusiveColorsJson(source, true));
       ASSERT_NE(loaded.Find(entry.id), nullptr);
@@ -452,8 +457,15 @@ TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader
     EXPECT_EQ(test::CoreJson(loaded), test::CoreJson(source));
   };
   check(8);
-  ASSERT_TRUE(ReadExclusiveColors(source, nlohmann::json::parse(
-      R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})")));
+  source.raypath_color.emplace_back().match.emplace_back().crystal_pool_id = entry.crystal_id;
+  source.raypath_color_mode = kDocumentColorAdditive;
+  check(10);
+  rows[0].participation.enabled = false;
+  check(10);
+  rows[0].participation = {};
+  ASSERT_TRUE(ReadExclusiveColors(
+      source, nlohmann::json::parse(
+                  R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})")));
   check(9);
   rows[0].participation.enabled = false;
   check(10);
