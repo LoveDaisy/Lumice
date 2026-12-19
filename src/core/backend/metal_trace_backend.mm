@@ -980,7 +980,7 @@ struct MetalTraceBackend::Impl {
   // the shader when gp.lat_path == kLatPathLutInverseCdf (gp.lat_lut_n > 0).
   id<MTLBuffer> lat_lut_theta_buf_ = nil;  // LatLut::kNodes float (colatitude nodes)
   id<MTLBuffer> lat_lut_cdf_buf_   = nil;  // LatLut::kNodes float (CDF)
-  id<MTLBuffer> lat_lut_flip_buf_  = nil;  // LatLut::kNodes float (flip prob)
+  id<MTLBuffer> lat_lut_flip_buf_  = nil;  // LatLut::kNodes float (packed slope and flip probability)
 
   // Continuation ping-pong (indexed by ms_idx & 1).
   // scrum-267 task-fused-emit-gate Step 4b: the parallel cont_crystal_id /
@@ -2169,7 +2169,7 @@ void MetalTraceBackend::Impl::UploadLatLut(const AxisDistribution& axis) {
   constexpr size_t kLen = static_cast<size_t>(LatLut::kNodes) * sizeof(float);
   std::memcpy([lat_lut_theta_buf_ contents], lut->theta.data(), kLen);
   std::memcpy([lat_lut_cdf_buf_ contents], lut->cdf.data(), kLen);
-  std::memcpy([lat_lut_flip_buf_ contents], lut->flip_prob.data(), kLen);
+  std::memcpy([lat_lut_flip_buf_ contents], lut->cells.data(), kLen);
 }
 
 void MetalTraceBackend::Impl::ResolveLayerCrystalForCi(const ScatteringSetting& setting,
@@ -2899,7 +2899,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
       auto* packed = static_cast<float*>([rec_sink_buf contents]);
       std::copy(lut->theta.begin(), lut->theta.end(), packed);
       std::copy(lut->cdf.begin(), lut->cdf.end(), packed + LatLut::kNodes);
-      std::copy(lut->flip_prob.begin(), lut->flip_prob.end(), packed + 2 * LatLut::kNodes);
+      std::copy(lut->cells.begin(), lut->cells.end(), packed + 2 * LatLut::kNodes);
     }
   }
   EnsureContBuffer(out_slot);

@@ -3069,7 +3069,7 @@ void CudaTraceBackend::Impl::UploadLatLut(const AxisDistribution& axis) {
             "UploadLatLut cudaMemcpy d_lat_lut_theta");
   CheckCuda(cudaMemcpy(d_lat_lut_cdf_, lut->cdf.data(), kBytes, cudaMemcpyHostToDevice),
             "UploadLatLut cudaMemcpy d_lat_lut_cdf");
-  CheckCuda(cudaMemcpy(d_lat_lut_flip_, lut->flip_prob.data(), kBytes, cudaMemcpyHostToDevice),
+  CheckCuda(cudaMemcpy(d_lat_lut_flip_, lut->cells.data(), kBytes, cudaMemcpyHostToDevice),
             "UploadLatLut cudaMemcpy d_lat_lut_flip");
 }
 

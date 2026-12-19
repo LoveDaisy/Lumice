@@ -475,8 +475,8 @@ TEST(AxisPoseDensity, HaarNormalizationTypeMatrixAndPinnedSheets) {
 }
 
 TEST(AxisPoseDensity, TierTwoRealizedSamplerJointHistogram) {
-  // Widths >=3 degrees: the realized 257-node LUT has a resolution floor of up to 180/256
-  // degrees per node. Narrower end-to-end tests would judge interpolation, not the continuum law.
+  // This broad histogram tests the continuum law; local LUT interpolation and
+  // narrow polar caps have separate deterministic angular-integral oracles.
   // Four populated joint bins each have >2% mass (5% is >7 sigma at N=1e6). Off-diagonal
   // az/roll bins detect a missing +pi on EITHER coordinate, not just latitude folding.
   constexpr size_t kSamples = 1000000;

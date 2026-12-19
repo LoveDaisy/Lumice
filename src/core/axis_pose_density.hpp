@@ -10,10 +10,8 @@
 namespace lumice {
 
 // The normalized CONTINUUM target of AxisDistribution, not the realized inverse LUT. The
-// 257-node LUT has a maximum 180/256 degree spacing, piecewise-constant density and endpoint
-// atoms. Sampler comparisons therefore use widths >=3 degrees and a 5% binned tolerance;
-// continuum comparisons may use widths >=0.1 degrees. Laplace proposal clamp atoms (~5e-31
-// each in ProposalLatFromU) are outside this continuum approximation contract.
+// latter uses a nonuniform grid, linear density within each cell, cell-averaged
+// flip probabilities and finite-precision quantiles. See crystal-orientation-sampling.md.
 //
 // Input parameters are degrees. Valid domain: known types, finite |center| <=360, finite spread;
 // kNoRandom ignores spread; every other spread is in [0.001,360]. A pinned latitude must be in

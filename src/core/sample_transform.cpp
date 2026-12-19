@@ -18,8 +18,7 @@ float TransformDistribution(const Distribution& dist, DistributionLatentDraw dra
       return draw.value * dist.Std() + dist.Mean();
     case DistributionType::kZigzag:
       // Rectified arcsine: |A·sin(2πU) + B| where A is the amplitude and B the tilt offset.
-      // The abs() is intentional: fold (flip=true) is unconditionally skipped — abs() guarantees
-      // phi >= 0 for all kZigzag inputs regardless of the amplitude / tilt values.
+      // Rectify before the pole fold: the raw latitude can still exceed 90 degrees.
       return std::abs(dist.Amplitude() * std::sin(draw.value * 2.0f * math::kPi) + dist.Tilt());
     case DistributionType::kLaplacian: {
       // Laplace inverse CDF: μ - b·sign(U-0.5)·ln(1-2|U-0.5|), returns degrees.
@@ -75,9 +74,9 @@ LatitudeSample TransformFullSphereLatitude(float unit_uniform) {
 }
 
 LatitudeSample TransformLatitudeLut(const LatLut& lut, LatitudeLutDraw draw) {
-  const float theta_z = lm_pcg::invert_lat_lut(draw.quantile, lut.theta.data(), lut.cdf.data(), LatLut::kNodes);
-  const uint32_t bin = lm_pcg::lat_lut_bin(theta_z, lut.theta.data(), LatLut::kNodes);
-  return { math::kPi_2 - theta_z, draw.flip_uniform < lut.flip_prob[bin] };
+  const auto sample =
+      lm_pcg::invert_lat_lut(draw.quantile, lut.theta.data(), lut.cdf.data(), lut.cells.data(), LatLut::kNodes);
+  return { math::kPi_2 - sample.theta, draw.flip_uniform < sample.flip_prob };
 }
 
 LatitudeSample TransformLegacyLatitude(float degrees) {

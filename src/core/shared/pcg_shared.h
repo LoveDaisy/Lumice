@@ -331,29 +331,22 @@ LM_FN void normalize_latitude(float phi, LM_THREAD float& phi_out, LM_THREAD boo
   phi_out = LM_PI_2F - theta;
 }
 
-// Unified area-measure latitude sampler (330.2 core-lut-sampler; design:
-// doc/geometry/near-pole-area-measure-sampling.md + explore unify-orientation-sampling-cosine-measure).
-// Numerical inverse-CDF over a uniform-theta node table: theta_nodes[i] / cdf_nodes[i]
-// for i in [0, n_nodes-1], with cdf_nodes STRICTLY increasing (BuildLatLut enforces the
-// monotonicity lift; both the search predicate and the interpolation denominator rely on
-// it). Given a uniform draw xi, returns colatitude theta = F^-1(xi) by binary search +
-// linear interpolation.
-//
-// RNG-agnostic single source: the host CPU sampler (RandomNumberGenerator) and the device
-// gen/transit kernels (PcgStream) each draw their own xi and call THIS one function — the
-// mirrored rejection loops disappear. Pointers are LM_DEVICE so the table lives in a Metal
-// `device` buffer bound separately (NOT embedded in the setBytes GenRootKernelParams
-// struct, which cannot carry device pointers) / a plain CUDA/host pointer.
-//
-// Node placement is uniform-theta (NOT equal-xi) with a fixed binary search: explore
-// exp3/exp5 showed equal-xi O(1) indexing smears the extreme tail and a guide table has a
-// warp-stalling worst case, while uniform-theta + binary search is tail-exact at N=256.
-// With (n_nodes-1) a power of two (256 intervals) the `hi-lo>1` loop runs a constant 8
-// iterations for every xi → warp-uniform, no control divergence. xi is clamped into the
-// representable CDF span so the (possibly lifted) endpoints and xi==1.0 resolve cleanly;
-// the denom>0 guard makes a degenerate (bit-equal) bin return its lower node instead of NaN.
-LM_FN float invert_lat_lut(float xi, LM_DEVICE const float* theta_nodes, LM_DEVICE const float* cdf_nodes,
-                           uint32_t n_nodes) {
+// Two 12-bit codes in an exactly representable integer, not a bit cast (device
+// fast math may flush subnormals). Signed slope and Bernoulli probability keep
+// -1/0/1 and 0/0.5/1 exact, respectively. No extra table or device binding.
+LM_FN float lat_cell(float slope, float flip) {
+  return LM_FLOOR((slope + 1.0f) * 2047.0f + 0.5f) * 4096.0f + LM_FLOOR(flip * 4094.0f + 0.5f);
+}
+
+struct LatDraw {
+  float theta;
+  float flip_prob;
+};
+
+// Fixed eight steps for 256 intervals. Upper-bound search skips equal rounded
+// CDF values; never manufacture probability by lifting an empty interval.
+LM_FN LatDraw invert_lat_lut(float xi, LM_DEVICE const float* theta_nodes, LM_DEVICE const float* cdf_nodes,
+                             LM_DEVICE const float* cells, uint32_t n_nodes) {
   xi = LM_CLAMP(xi, cdf_nodes[0], cdf_nodes[n_nodes - 1u]);
   uint32_t lo = 0u;
   uint32_t hi = n_nodes - 1u;
@@ -365,26 +358,18 @@ LM_FN float invert_lat_lut(float xi, LM_DEVICE const float* theta_nodes, LM_DEVI
       hi = mid;
     }
   }
-  float c0 = cdf_nodes[lo];
-  float c1 = cdf_nodes[lo + 1u];
-  float denom = c1 - c0;
-  float w = denom > 0.0f ? (xi - c0) / denom : 0.0f;
-  return theta_nodes[lo] + w * (theta_nodes[lo + 1u] - theta_nodes[lo]);
-}
-
-// Flip-table bin index for a colatitude sampled from the uniform-theta LUT (330.2).
-// theta_nodes are UNIFORMLY spaced over [theta_nodes[0], theta_nodes[n-1]], so the
-// containing interval is a direct O(1) computation (no search). Returns an index in
-// [0, n_nodes-2]; the caller reads flip_prob[idx] and draws a Bernoulli flip bit. Host and
-// device compute the same index this way, keeping the flip semantics single-sourced.
-LM_FN uint32_t lat_lut_bin(float theta, LM_DEVICE const float* theta_nodes, uint32_t n_nodes) {
-  float span = theta_nodes[n_nodes - 1u] - theta_nodes[0];
-  float t = span > 0.0f ? (theta - theta_nodes[0]) / span : 0.0f;
-  int idx = static_cast<int>(t * static_cast<float>(n_nodes - 1u));
-  idx = idx < 0 ? 0 : idx;
-  int last = static_cast<int>(n_nodes) - 2;
-  idx = idx > last ? last : idx;
-  return static_cast<uint32_t>(idx);
+  uint32_t code = static_cast<uint32_t>(cells[lo]);
+  float slope = (static_cast<float>(code >> 12u) - 2047.0f) / 2047.0f;
+  float flip = static_cast<float>(code & 4095u) / 4094.0f;
+  float mass = cdf_nodes[hi] - cdf_nodes[lo];
+  float u = mass > 0.0f ? LM_CLAMP((xi - cdf_nodes[lo]) / mass, 0.0f, 1.0f) : 1.0f;
+  // Integral of 1 + slope*(2*t-1) is u=t*(1-slope+slope*t).
+  // Rationalized root, with the discriminant as a mixture of squares. At
+  // slope=1 this is sqrt(u), the polar area law rather than uniform angle.
+  float l = 1.0f - slope, r = 1.0f + slope;
+  float denom = l + LM_SQRT((1.0f - u) * l * l + u * r * r);
+  float t = denom > 0.0f ? 2.0f * u / denom : 0.0f;
+  return { theta_nodes[lo] + t * (theta_nodes[hi] - theta_nodes[lo]), flip };
 }
 
 // Replicates InitRay_rot + SampleSphericalPointsSph (simulator.cpp:138-150 +
@@ -418,17 +403,9 @@ LM_FN void sample_lat_lon_roll(LM_THREAD PcgStream& s, GenRootKernelParams gp, L
     float raw = pcg_get_dist(s, kDistGaussianLegacy, gp.lat_mean_rad, gp.lat_std_rad);
     normalize_latitude(raw, phi, flip);
   } else if (gp.lat_path == kLatPathLutInverseCdf) {
-    // Unified area-measure inverse-CDF LUT (330.2; sole non-degenerate path since 330.3). One
-    // uniform draw + fixed binary search (no rejection loop, attempts_total stays 1); flip via the
-    // per-bin probability reproduces the pole-crossing azimuth flip. Same single-source
-    // invert_lat_lut / lat_lut_bin as the CPU sampler (math.cpp). The three LUT arrays are bound as
-    // separate device buffers (they cannot live inside the setBytes-uploaded GenRootKernelParams
-    // struct).
-    float xi = pcg_uniform(s);
-    float colatitude = invert_lat_lut(xi, lat_lut_theta, lat_lut_cdf, gp.lat_lut_n);
-    phi = LM_PI_2F - colatitude;  // colatitude-from-zenith (theta_z in [0,pi]) -> latitude in [-pi/2,pi/2]
-    uint32_t bin = lat_lut_bin(colatitude, lat_lut_theta, gp.lat_lut_n);
-    flip = pcg_uniform(s) < lat_lut_flip[bin];
+    const LatDraw draw = invert_lat_lut(pcg_uniform(s), lat_lut_theta, lat_lut_cdf, lat_lut_flip, gp.lat_lut_n);
+    phi = LM_PI_2F - draw.theta;
+    flip = pcg_uniform(s) < draw.flip_prob;
   }
   if (gp.lat_path != kLatPathFullSphere) {
     lon = pcg_get_dist(s, gp.az_type, gp.az_mean_rad, gp.az_std_rad);
