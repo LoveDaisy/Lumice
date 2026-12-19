@@ -142,6 +142,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_pending_action == gui::PendingAction::kNone);
       IM_CHECK(state.HasUnsavedChanges());
       IM_CHECK(CommittedFilter() && !CommittedFilter()->param.back().participation.enabled);
+      ctx->ItemClick("Warning/OK");
       gui::DoOpen(path);
       ctx->Yield(2);
       IM_CHECK(!state.HasUnsavedChanges());

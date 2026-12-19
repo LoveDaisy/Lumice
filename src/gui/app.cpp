@@ -1771,8 +1771,18 @@ void LoadBackgroundWithDegrade(GuiState& state) {
   }
 }
 
+// A new document or a new server can reuse the old numeric epoch. Do not let
+// carry-forward republish the old frame as the first upload of the new session.
+static void ResetPreviewBindings(bool keep_frame) {
+  // Even Revert can restore different lanes under the same server and epoch.
+  ResetColorClassSignalCache();
+  if (!keep_frame)
+    g_server_poller.InvalidateStagedTexture();
+}
+
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
   ResetRenderDialogs();
+  ResetPreviewBindings(reason == FrontendResetReason::kRevert);
   ResetColorWindowView();
   views::ResetLampScene();
   // reason/payload consistency: baked payload is present iff and only if kOpenBaked.
@@ -1857,7 +1867,6 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // would erase exactly what the switch just built. The poller-side fence and the payload
   // retention belong to the previous document's picture in every non-Revert reason.
   if (reason != FrontendResetReason::kRevert) {
-    g_server_poller.InvalidateStagedTexture();
     // A document switch re-authorizes the upload cycle (814): a latch recorded by the previous
     // document's failed upload belongs to that document's generation, not to this one. The retry
     // source belongs to the old document too, and the ladder's established tier restarts — one
@@ -2492,6 +2501,7 @@ bool MaybeReconstructServerForConstructionProperties() {
   // display_epoch_floor (else the preview freezes on the previous backend's texture). See
   // GuiState::ResetDisplayGenerationForBackendSwap. The epoch is re-read from the new server by
   // DoRun's post-commit LUMICE_GetSimLifecycle.
+  ResetPreviewBindings(/*keep_frame=*/false);
   g_state.ResetDisplayGenerationForBackendSwap();
   // The fresh server restarts its epoch authority at 0: the recorder must open
   // a new server namespace now, or a pre-swap run's failure and a post-swap
@@ -2762,8 +2772,10 @@ bool DoRun(bool user_initiated) {
         ClearGuiWarning();
       SetGuiWarning("Scene rejected. Check the Log and any deleted populations in Colors. Exclusive Colors allows " +
                     std::to_string(kExclusiveMaxClasses) + " classes, " + std::to_string(kExclusiveMaxConditions) +
-                    " distinct conditions including bases, " + std::to_string(kExclusiveMaxTerms) +
-                    " terms and up to " + std::to_string(kExclusiveMaxPerGroup) + " conditions per symmetry group.");
+                    " distinct conditions including bases, " + std::to_string(kExclusiveMaxTerms) + " terms, " +
+                    std::to_string(kExclusiveMaxGroupsPerPopulation) + " symmetry groups per population, " +
+                    std::to_string(kExclusiveMaxPerGroup) + " conditions per group and " +
+                    std::to_string(kExclusiveMaxFaces) + " faces per path.");
     } else if (g_state.use_lamp) {
       if (user_initiated)
         ClearGuiWarning();

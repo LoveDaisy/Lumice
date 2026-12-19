@@ -35,8 +35,8 @@ struct ProjectTextureView {
 std::string SerializeGuiStateJson(const SceneDocument& state);
 // Failed syntax or typed-schema reads leave the previous document untouched.
 bool DeserializeGuiStateJson(const std::string& json, SceneDocument& state);
-// Writes v10 for filter switches/Solo or persisted legacy multi-match rules, v9 for exclusive
-// Colors alone and v8 otherwise. The reader accepts versions 1 through 10.
+// Writes v11 for persisted legacy multi-match rules, v10 for filter switches/Solo, v9 for exclusive
+// Colors alone and v8 otherwise. The reader accepts versions 1 through 11.
 // Pixel pointers are borrowed only for this call, never uploaded or retained.
 bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, const ProjectTextureView& texture = {});
 // A failed read leaves the previous document untouched; texture is meaningful only on success.

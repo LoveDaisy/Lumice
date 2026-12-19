@@ -140,7 +140,7 @@ marker/pick/direct-point 占用），地图区写入并读取清除，帧瞬态�
 ### 其它（已固化，供裁定，非本次主线）
 - **S2** `show_composite_preview` 双写路径（app.cpp:1021 vs app_panels.cpp:288）违背自声明单写者契约。
 - **S4** ~~`MarkFilterDirty` 名不副实~~ **已由 scrum-353.5 落地正名为 `MarkStructHardDirty`**（gui_state.hpp:782），与档位表 T-struct·hard 对齐。
-- **S5：signal 缓存按 server/epoch 键控**。`RefreshColorClassSignals`（color_window.cpp）在入口比较 `(server, committed_epoch)`，任一 mismatch 即清 `signal_flags` + `last_poll_time=-1000` 强制立即重 poll，后端切换/epoch 递增不再展示旧信号。文档切换与 Revert 还通过 `ResetColorWindowView` 清缓存：同一后端、同一世代也可能恢复不同的类槽，不能沿用首帧前的无信号结果。
+- **S5：signal 缓存按 server/epoch 键控**。`RefreshColorClassSignals`（color_window.cpp）在入口比较 `(server, committed_epoch)`，任一 mismatch 即清 `signal_flags` + `last_poll_time=-1000` 强制立即重 poll，后端切换/epoch 递增不再展示旧信号。文档切换、服务器重建与 Revert 还通过 `ResetPreviewBindings` 清缓存：同一后端、同一世代也可能恢复不同的类槽，不能沿用首帧前的无信号结果。
 - **偏离 E（Save 裁定，已落地）**：owner 裁定 = kModified 态 Save 前弹提示（"Run first / Save anyway / Cancel"）——scrum-353.5 落地。Save anyway 保留"存所见"能力，但由用户显式确认；同时**不清 kModified**（保留视觉线索）。
 - **偏离 F（Revert 字段范围，已落地）**：~~Revert 恢复的 `renderer` 字段集宽于「什么才算改动」判定集——`ConfigSnapshot::From`/`ApplyTo` 整体拷贝 `RenderConfig`，于是改视角/换镜头/调 FOV 这些**从未点亮过 Revert 按钮**的操作会被 Revert 连带回滚（入不算改动、出算回滚）~~ **已修复**：这组字段的清单现在只声明在 `RenderConfigResimFields`（`gui_state.hpp`）一处，**「什么才算改动」与「Revert 恢复什么」读的是同一个真源**——该类型自己拥有三个方向：`From`（捕获）/ `Matches`（判定，`gui_state_reconcile.cpp::DiffAgainstCommitBaseline` 与 `app.cpp::DoRun` 的 `expect_rebuild` 都调它）/ `ApplyTo`（恢复）。`ConfigSnapshot` 的 Revert 基线字段随之从整份 `RenderConfig` 收窄为 `RenderConfigResimFields renderer_resim`，T-view 字段（lens_type / fov / elevation / azimuth / roll / visible / front）与 `exposure_offset` **结构性地不在基线里**（不是"捕获了但恢复时跳过"，那会让 `From`/`ApplyTo` 不对称），Revert 后保持用户当前实时值。
 
@@ -581,6 +581,8 @@ Lamp 下 Render 强制为当前工作区，Analyze 与 Inspector 不可用，切
 | `color[3]` / `visible` / `solo` / `z_order` / `natural_visible` / `raypath_color_mode` | T-display | `DiffAgainstDisplayBaseline` 每帧 diff → `PushDisplayState`，不经 dirty / epoch；互斥规则结构与提交快照不符或尚未提交时不推，以免错绑旧帧的通道 | 两种格式 Revert 都重新允许当前提交世代的帧通过上传栅栏，回滚字段后由 `InvalidateEffectsBaselines` 强制下一帧重推 |
 | 双栏选择、滚动、拾色草稿与命中缓存 | T-session（`colors_workspace.cpp` 的 `Workspace`） | 选择以 `created` / `EntryId` 寻址，卡片和 Edit Entry 设色也更新选择 | `ResetFrontendState` 经 `ResetColorWindowView` 复位，换文档或 Revert 不复用旧目标 |
 
+互斥着色只读已接纳预览帧的 `LUMICE_ColorAssignment`，按当前提交世代、类数和逐槽 `created` 校验，配置待运行时不借用旧帧。Stop 会清除服务器的 `has_valid_data`，却不撤销这一帧的归属；同世代显示刷新仍可读。重建服务器时数字世代可能重复，故清空轮询器的暂存帧并以新服务器的首次成功上传为界，保留画面不代表保留归属。冲突位随帧更新；运行中仅选中槽的信号扫描按 0.5 秒采样，结束或停止后新帧立即检查。
+
 `crystal_pool_id` 的重指向半支**结构性不适用**：crystal 池 append-only（全仓无 `crystals.erase`）。这是「当前不存在
 这个攻击面」，不是「验证过没问题」；若将来加入 crystal 删除 / 压缩，本行要重审。同理，`state.layers` 今天只有
 **一个**会改变既有下标含义的写点——`src/gui/panels.cpp` 里那次 `erase`（全仓无 `layers.insert` / swap / 重排入口；
@@ -643,7 +645,7 @@ representative path 的 computing/not requested/error/refused；健康路径不�
 receive IDs on import. [Exclusive Colors](colors-design.md) projects require at least `.lmc` v9
 to persist addressable entry IDs, the allocator cursor and the rules. Disabled filter rows or
 Solo require v10 even when exclusive Colors is also present. Persisting legacy multi-match classes
-under `legacy_colors` also requires v10. Population bindings
+under `legacy_colors` requires v11 because v10 readers ignore that key. Population bindings
 are checked before assigning missing local IDs on import and before opening a save target.
 A deleted entry cannot redirect its rules to a sibling sharing the same crystal.
 Crystal/filter pools allocate monotonic keys; erasure never shifts another live key.

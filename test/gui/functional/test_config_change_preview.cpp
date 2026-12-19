@@ -289,10 +289,12 @@ void RegisterConfigChangePreviewTests(ImGuiTestEngine* engine) {
       IM_CHECK(!state.HasUnsavedChanges());
       IM_CHECK(commit(b));
       state.current_file_path = path / "cannot_write.lmc";
-      gui::PerformSave();
+      IM_CHECK_EQ(gui::PerformSave(), gui::SaveResult::kFailed);
       IM_CHECK(state.HasUnsavedChanges());
+      c->Yield(2);
+      c->ItemClick("Warning/OK");
       state.current_file_path = path;
-      gui::PerformSave();
+      IM_CHECK_EQ(gui::PerformSave(), gui::SaveResult::kSaved);
       IM_CHECK(!state.HasUnsavedChanges());
       const auto mixed_epoch = state.committed_epoch;
       c->ItemInput("**/##row_text_1");

@@ -24,6 +24,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -31,6 +32,7 @@
 #include "gui/app.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gui_state.hpp"
+#include "lumice_engine.h"
 #include "lumice_scene.h"
 #include "presenter/color_class_presenter.hpp"
 #include "presenter/entry_editor_presenter.hpp"
@@ -283,6 +285,74 @@ TEST(RaypathColorDocumentChain, EveryClassShapeEmitsTheSameBlockUnderBothIntents
 // No classes means no key at all, in both documents. A document with an empty colour block is not
 // the same document as one written before colouring existed, and the whole point of omitting the
 // key is that those two stay byte-identical.
+TEST(RaypathColorDocumentChain, ExclusiveLimitsMatchEngineCommitBoundaries) {
+  using Json = nlohmann::json;
+  static_assert(kExclusiveMaxClasses == 16 && kExclusiveMaxTerms == 32 && kExclusiveMaxConditions == 16);
+  static_assert(kExclusiveMaxGroupsPerPopulation == 4 && kExclusiveMaxPerGroup == 8 && kExclusiveMaxFaces == 15);
+  auto doc = InitDefaultState();
+  doc.sim.infinite = false;
+  doc.sim.ray_num_millions = .001f;
+  doc.renderer.sim_resolution_index = 0;
+  auto scene = BuildScene(doc, SceneIntent::kSimCommit);
+  ASSERT_TRUE(scene);
+  std::unique_ptr<LUMICE_Server, decltype(&LUMICE_DestroyServer)> server(LUMICE_CreateServer(), LUMICE_DestroyServer);
+  ASSERT_TRUE(server);
+  const unsigned population = 1;
+  const auto check = [&](const char* limit, size_t maximum, const auto& make_classes) {
+    SCOPED_TRACE(limit);
+    const auto commit = [&](size_t count, LUMICE_ErrorCode expected) {
+      SCOPED_TRACE(count);
+      const Json colors = { { "assignment", "exclusive" }, { "classes", make_classes(count) } };
+      ASSERT_EQ(LUMICE_SceneSetExclusiveColors(scene.get(), colors.dump().c_str(), &population, 1), LUMICE_OK);
+      EXPECT_EQ(LUMICE_CommitScene(server.get(), scene.get(), nullptr), expected);
+      LUMICE_StopServer(server.get());
+    };
+    commit(maximum, LUMICE_OK);
+    commit(maximum + 1, LUMICE_ERR_INVALID_CONFIG);
+  };
+  const Json rule = { { "created", 1 }, { "color", { 1, 0, 0 } } };
+  check("classes", kExclusiveMaxClasses, [&](size_t n) {
+    auto classes = Json::array();
+    for (size_t i = 0; i < n; ++i) {
+      auto base = rule;
+      base["created"] = i + 1;
+      base["population"] = population;
+      classes.push_back(base);
+    }
+    return classes;
+  });
+  // Vary only one budget at a time: DNF terms reuse one gate, and the global
+  // gate case spreads distinct paths over three groups of at most six.
+  const auto one_rule = [&](const char* limit, size_t maximum, const auto& make_ref, bool dnf = false) {
+    check(limit, maximum, [&](size_t n) {
+      auto cls = rule;
+      cls["combine"] = dnf ? "dnf" : "any";
+      for (size_t i = 0; i < n; ++i) {
+        auto ref = make_ref(i);
+        ref["population"] = population;
+        cls["match"].push_back(ref);
+      }
+      return Json::array({ cls });
+    });
+  };
+  one_rule("terms", kExclusiveMaxTerms, [](size_t i) { return Json{ { "term", i + 1 } }; }, true);
+  const char* symmetry[] = { "", "P", "B", "D", "PB" };
+  one_rule("groups", kExclusiveMaxGroupsPerPopulation, [&](size_t i) { return Json{ { "symmetry", symmetry[i] } }; });
+  const auto path = [](size_t i) { return Json{ { "type", "raypath" }, { "raypath", { 3 + i / 6, 3 + i % 6 } } }; };
+  one_rule("per group", kExclusiveMaxPerGroup, path);
+  one_rule("conditions", kExclusiveMaxConditions, [&](size_t i) {
+    auto ref = path(i);
+    ref["symmetry"] = symmetry[i / 6];
+    return ref;
+  });
+  check("faces", kExclusiveMaxFaces, [&](size_t n) {
+    auto cls = rule;
+    cls["match"] =
+        Json::array({ { { "population", population }, { "type", "raypath" }, { "raypath", std::vector<int>(n, 3) } } });
+    return Json::array({ cls });
+  });
+}
+
 TEST(RaypathColorDocumentChain, ExclusiveIdentitySurvivesProjectAndEntryReorder) {
   auto root =
       nlohmann::json::parse(std::string(kConfigPrologue) + R"({"assignment":"exclusive","natural":false,"classes":[

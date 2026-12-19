@@ -445,17 +445,17 @@ written, a notice names its location.
 Run refreshes the simulation, not the saved project. New, Open and Quit check for unsaved edits,
 including display-only color changes. Cancelling or failing a requested save keeps the project open.
 
-Lumice reads **v1–v10** and saves the oldest format that preserves the project:
+Lumice reads **v1–v11** and saves the oldest format that preserves the project:
 
 - **v8** for ordinary projects.
 - **v9** is reserved for [exclusive Colors](colors-design.md), including an empty rule list.
 - **v10** for disabled filter rows or Solo, including projects that also use exclusive Colors.
-  Saving legacy multi-match classes also uses v10: `legacy_colors` retains their rules and Blend
+- **v11** for legacy multi-match classes, with or without filter switches: `legacy_colors` retains their rules and Blend
   without converting them into exclusive assignments.
 
 Older readers reject unsupported versions rather than silently enabling candidates or dropping
 color rules and population IDs. Removing a referenced entry or layer without updating the rules
-blocks saving before the destination is opened. All three formats retain Sun and Lamp editing
+blocks saving before the destination is opened. All four formats retain Sun and Lamp editing
 buffers, including inactive beam/bound values and custom spectra. Pre-v8 readers reject v8 rather
 than opening a Lamp project as Sun.
 The v6 float16 texture representation is unchanged. Optional per-entry `crystal_link` / `filter_link`

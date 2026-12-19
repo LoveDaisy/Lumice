@@ -459,9 +459,10 @@ TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader
   check(8);
   source.raypath_color.emplace_back().match.emplace_back().crystal_pool_id = entry.crystal_id;
   source.raypath_color_mode = kDocumentColorAdditive;
-  check(10);
+  // The last reader without legacy_colors accepts any header through v10.
+  check(11);
   rows[0].participation.enabled = false;
-  check(10);
+  check(11);
   rows[0].participation = {};
   ASSERT_TRUE(ReadExclusiveColors(
       source, nlohmann::json::parse(
@@ -486,7 +487,9 @@ TEST(LmcLoadAtomicityChain, OmittedSoloCanRestoreOnlyTheSurvivingChoices) {
     entries.push_back(entries.front());
     entries.back().id = EntryId{ 42 };
     source.next_entry_id = 80;
-    source.exclusive_colors = R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})";
+    ASSERT_TRUE(ReadExclusiveColors(
+        source, nlohmann::json::parse(
+                    R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})")));
     source.filters.emplace_back();
     auto& filter = source.filters[0];
     filter.action = action;
@@ -513,7 +516,7 @@ TEST(LmcLoadAtomicityChain, OmittedSoloCanRestoreOnlyTheSurvivingChoices) {
       ASSERT_TRUE(SaveLmcFile(file.path, input, preview, false));
       EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), 10u);
       ASSERT_TRUE(LoadLmcFile(file.path, output, texture));
-      EXPECT_EQ(nlohmann::json::parse(output.exclusive_colors), nlohmann::json::parse(source.exclusive_colors));
+      EXPECT_EQ(ExclusiveColorsJson(output, true), ExclusiveColorsJson(source, true));
       ASSERT_NE(output.Find(EntryId{ 41 }), nullptr);
       ASSERT_NE(output.Find(EntryId{ 42 }), nullptr);
       ASSERT_EQ(output.Find(EntryId{ 41 })->filter_id, 0);
@@ -587,7 +590,7 @@ TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMet
   EXPECT_EQ(clean_json["layers"][0]["entries"][0]["filter"]["summands"], nlohmann::json(expected));
   EXPECT_EQ(clean_json.dump().find("\"group\""), std::string::npos);
   // The read extension is bounded: a future, unknown container still fails atomically.
-  WriteU32Field(bytes, kVersionField, 11);
+  WriteU32Field(bytes, kVersionField, 12);
   ASSERT_TRUE(WriteAllBytes(legacy.path, bytes));
   const std::string before = SerializeGuiStateJson(loaded);
   EXPECT_FALSE(LoadLmcFile(legacy.path.string(), loaded, texture));

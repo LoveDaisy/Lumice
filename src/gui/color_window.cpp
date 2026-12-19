@@ -99,7 +99,6 @@ std::string BuildClassSummary(const GuiState& state, const ColorClassConfig& cls
   }
   return out;
 }
-constexpr float kSignalPollIntervalSec = 0.5f;
 
 struct WindowLocalState {
   std::vector<int> signal_flags;
@@ -190,6 +189,7 @@ void GetColorClassSignalCacheKeysForTest(LUMICE_Server** server_out, uint64_t* e
 }
 
 void ResetColorClassSignalCache() {
+  ResetAssignmentSamples();
   auto& local = GetLocalState();
   local.signal_flags.clear();
   local.last_poll_time = -1000.0f;
@@ -199,9 +199,6 @@ void ResetColorClassSignalCache() {
 
 void ResetColorWindowView() {
   ResetColorsWorkspace();
-  // Revert can restore different lanes without changing the server or epoch.
-  // Do not reuse a miss sampled before the first frame or for the edited list.
-  ResetColorClassSignalCache();
   auto& local = GetLocalState();
   local.shell = {};
   local.cards = {};

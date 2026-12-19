@@ -325,6 +325,106 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "manual_stop_keeps_refreshed_assignments");
+    // Capture the actual panel text, not just the assignment that the view could have used.
+    t->GuiFunc = [](ImGuiTestContext*) {
+      if (!g_frame_observer.before_swap)
+        return;
+      ImGui::SetNextWindowPos({ -10000, -10000 });
+      ImGui::Begin("##AssignmentCapture", nullptr,
+                   ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+      ImGui::LogToBuffer();
+      ImGui::GetCurrentContext()->LogWindow = nullptr;
+      ImGui::End();
+    };
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      BeginRealServerScene(1);
+      struct Cleanup {
+        ~Cleanup() {
+          g_frame_observer = {};
+          gui::JoinPendingStop();
+          EndRealServerScene();
+        }
+      } cleanup;
+      auto& state = gui::g_state;
+      state.sim.infinite = true;
+      state.renderer.sim_resolution_index = 0;
+      state.EnsureEntityIds();
+      gui::ColorClassPresenter painter(state);
+      gui::ColorClassConfig rule;
+      auto& ref = rule.match.emplace_back();
+      ref.population = static_cast<uint32_t>(state.layers[0].entries[0].id.value);
+      ref.match_all = false;
+      ref.predicate_text = "3-5";
+      ref.sym_p = ref.sym_b = ref.sym_d = true;
+      painter.Assign(rule, { 1, 0, 0 });
+      painter.Assign(rule, { 1, 1, 0 });
+      IM_CHECK(gui::DoRun(true));
+      OpenColorsWindow(ctx);
+      ctx->ItemClick("**/stack/2/###card");
+      const auto epoch = state.committed_epoch;
+      const auto has_tie = [&] {
+        const auto& frame = state.retained.accepted;
+        LUMICE_ColorAssignment data{};
+        return frame && frame->payload_epoch == epoch &&
+               LUMICE_FrameGetColorAssignment(frame->frame.get(), &data, 1) == LUMICE_OK && data.defeated[1] == 1;
+      };
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, has_tie));
+      gui::DoStop();
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return state.run_intent == gui::RunIntent::kStopped; }));
+      const auto stopped = state.retained.accepted;
+      ctx->ItemClick("natural_visible/###command");
+      IM_CHECK(!state.natural_visible);
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] {
+        LUMICE_RawXyzResult raw{};
+        const auto& frame = state.retained.accepted;
+        return frame != stopped && has_tie() && LUMICE_FrameGetRawXyz(frame->frame.get(), &raw, 1) == LUMICE_OK &&
+               !raw.has_valid_data;
+      }));
+      const auto read_panel = [&] {
+        std::string text;
+        g_frame_observer.before_swap = [&] {
+          auto& context = *ImGui::GetCurrentContext();
+          if (context.LogEnabled) {
+            text = context.LogBuffer.c_str();
+            ImGui::LogFinish();
+          }
+        };
+        ctx->Yield(2);
+        g_frame_observer = {};
+        return text;
+      };
+      const auto refreshed = read_panel();
+      IM_CHECK(refreshed.find("Received rays") != std::string::npos);
+      IM_CHECK(refreshed.find("shared rays went to this rule") != std::string::npos);
+      ArchiveColors(ctx, "stopped-refresh.png");
+      // Hold back the first successful upload with the real failure latch. The retained
+      // preview belongs to the old Run even if the replacement server reuses its epoch.
+      const auto previous = state.retained.accepted;
+      const auto expect_waiting = [&] {
+        state.CompleteDisplay(false, false);
+        const auto pending = read_panel();
+        IM_CHECK(state.retained.accepted == previous);
+        IM_CHECK(pending.find("Run to see assignments") != std::string::npos);
+        IM_CHECK(pending.find("Received rays") == std::string::npos);
+        IM_CHECK(pending.find("shared rays went to") == std::string::npos);
+      };
+      state.sun.altitude += 1;
+      IM_CHECK(gui::DoRun(true));
+      IM_CHECK_NE(state.committed_epoch, epoch);
+      expect_waiting();
+      IM_CHECK(!ctx->IsError());
+      state.worker_count = 1;
+      IM_CHECK(gui::DoRun(true));
+      IM_CHECK_EQ(state.committed_epoch, epoch);
+      expect_waiting();
+      IM_CHECK(!ctx->IsError());
+      CloseColorsWindow(ctx);
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "color_window", "exclusive_assignment_and_live_display");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();

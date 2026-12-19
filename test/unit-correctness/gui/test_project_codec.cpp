@@ -317,7 +317,7 @@ TEST(ProjectCodec, CorruptionLeavesPreviousDocumentUntouched) {
   bad[0] = 0;
   expect_refused(bad);
   bad = good;
-  bad[4] = 11;  // First unknown container version.
+  bad[4] = 12;  // First unknown container version.
   expect_refused(bad);
   bad = good;
   bad[4] = 0;

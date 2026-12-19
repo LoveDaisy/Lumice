@@ -1,12 +1,16 @@
 #pragma once
 
+#include <type_traits>
+
+#include "include/lumice_engine.h"
 #include "presenter/filter_text.hpp"
 
 namespace lumice::gui {
 
-// Keep in sync with config/color_class_table.{hpp,cpp} (classes, terms, literal length)
-// and config/color_gate_table.cpp (distinct conditions by population and symmetry).
+// The composition test checks each limit against actual engine commits.
 inline constexpr size_t kExclusiveMaxClasses = 16;
+static_assert(kExclusiveMaxClasses == std::extent_v<decltype(LUMICE_ColorAssignment::class_y)>);
+inline constexpr size_t kExclusiveMaxGroupsPerPopulation = 4;
 inline constexpr size_t kExclusiveMaxTerms = 32;
 inline constexpr size_t kExclusiveMaxConditions = 16;
 inline constexpr size_t kExclusiveMaxPerGroup = 8;

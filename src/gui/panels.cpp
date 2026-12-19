@@ -604,12 +604,16 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   spec.thumbnail = [&](const components::Card& card, components::CanvasRect rect) {
     DrawCrystalCardThumbnail(state, card, rect);
   };
+  // CardList submits the inset before the body of each card. Reserve exactly
+  // the chip we drew, even when its popup removes the paint in this frame.
+  std::optional<float> chip_left;
   spec.inset = [&](const components::Card& card, components::CanvasRect rect) {
     const EntryId id{ card.id };
+    chip_left.reset();
     if (!state.LinkSource() && PopulationPaint(state, id)) {
+      chip_left = rect.max.x - ImGui::GetFrameHeight();
       const float row = (rect.max.y - rect.min.y) / 3;
-      ImGui::SetCursorScreenPos(
-          { rect.max.x - ImGui::GetFrameHeight(), rect.min.y + (row - ImGui::GetFrameHeight()) * .5f });
+      ImGui::SetCursorScreenPos({ *chip_left, rect.min.y + (row - ImGui::GetFrameHeight()) * .5f });
       const components::DisabledControls disabled(!editable);
       DrawHaloColor(state, id, false);
     }
@@ -626,10 +630,9 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
       ImGui::SetCursorScreenPos({ rect.min.x, y });
       ImGui::TextUnformatted(labels[i]);
       ImGui::SetCursorScreenPos({ rect.min.x + UiPx(kLabelColWidth) + LabelColumnGapX(), y });
-      const bool chip = i == 0 && !state.LinkSource() && PopulationPaint(state, entry->id);
+      const bool chip = i == 0 && chip_left.has_value();
       if (chip)
-        ImGui::GetWindowDrawList()->PushClipRect(rect.min,
-                                                 { rect.max.x - ImGui::GetFrameHeight() - UiPx(3), rect.max.y }, true);
+        ImGui::GetWindowDrawList()->PushClipRect(rect.min, { *chip_left - UiPx(3), rect.max.y }, true);
       ImGui::TextUnformatted(values[i]);
       if (chip)
         ImGui::GetWindowDrawList()->PopClipRect();

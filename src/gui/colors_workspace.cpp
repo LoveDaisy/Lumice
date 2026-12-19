@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <map>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 #include "IconsFontAwesome6.h"
@@ -11,6 +10,7 @@
 #include "gui/color_window.hpp"
 #include "gui/components/card_list.hpp"
 #include "gui/components/form_layout.hpp"
+#include "gui/components/text_navigation.hpp"
 #include "gui/components/window_shell.hpp"
 #include "gui/edit_modals.hpp"
 #include "gui/panels.hpp"
@@ -41,9 +41,13 @@ struct Workspace {
   EntryId draft_entry;
   bool menu_draft = false;
   HaloColor draft{ 1, 1, 1 };
-  std::weak_ptr<const TexturePayload> inspected;
-  static_assert(kExclusiveMaxClasses == std::extent_v<decltype(LUMICE_ColorAssignment::class_y)>);
-  std::array<std::optional<bool>, kExclusiveMaxClasses> assigned{};
+  struct LaneSample {
+    std::weak_ptr<const TexturePayload> frame;
+    uint64_t epoch = 0;
+    double next_scan = 0;
+    bool matched = false;
+  };
+  std::array<LaneSample, kExclusiveMaxClasses> lanes{};
 
   void Select(EntryId id, uint32_t rule = 0) {
     reveal_condition = false;
@@ -220,7 +224,7 @@ void EditSource(GuiState& state, EntryId id) {
     return;
   const bool editable = ScatteringLayerEditable(state, p.layer_idx);
   if (AvailableAction("Edit Entry", editable)) {
-    OpenEditModal({ EditTarget::kFilter, p.layer_idx, p.entry_idx }, state);
+    OpenEditModal({ EditTarget::kFilter, p.layer_idx, p.entry_idx, /*request_focus=*/true }, state);
   }
 }
 
@@ -373,16 +377,16 @@ Facts ReadFacts(const GuiState& state) {
   Facts facts;
   facts.pending = state.dirty || ReconcileGuiEffects(state, state).need_resim;
   const auto& payload = state.retained.accepted;
-  if (facts.pending || !state.exclusive_colors || !state.last_committed_state || !payload || !payload->frame ||
-      payload->payload_epoch != state.committed_epoch)
+  if (facts.pending || !state.exclusive_colors || !state.last_committed_state || !state.last_uploaded_texture_serial ||
+      !payload || !payload->frame || payload->payload_epoch != state.committed_epoch)
     return facts;
-  LUMICE_RawXyzResult raw{};
-  if (LUMICE_FrameGetRawXyz(payload->frame.get(), &raw, 1) != LUMICE_OK || !raw.has_valid_data ||
-      LUMICE_FrameGetColorAssignment(payload->frame.get(), &facts.data, 1) != LUMICE_OK || !facts.data.natural_xyz[0] ||
+  // Stop clears the server's has_valid_data, not the assignment on a same-epoch
+  // display refresh. The poller already fenced pre-consumption frames of a new Run.
+  if (LUMICE_FrameGetColorAssignment(payload->frame.get(), &facts.data, 1) != LUMICE_OK || !facts.data.natural_xyz[0] ||
       facts.data.class_count != static_cast<int>(state.raypath_color.size()))
     return facts;
   for (int i = 0; i < facts.data.class_count; ++i)
-    if (facts.data.created[i] != state.raypath_color[i].created)
+    if (!facts.data.class_y[i] || facts.data.created[i] != state.raypath_color[i].created)
       return facts;
   facts.ready = true;
   return facts;
@@ -394,16 +398,19 @@ void Outcome(const GuiState& state, const Facts& facts, size_t index) {
   const auto& cls = state.raypath_color[index];
   const auto& frame = state.retained.accepted;
   const float* y = facts.data.class_y[index];
-  // A missed class can require scanning an entire plane. Do it once per selected lane and accepted frame.
-  if (view.inspected.lock() != frame) {
-    view.inspected = frame;
-    view.assigned = {};
-  }
-  auto& observed = view.assigned[index];
-  if (!observed)
-    observed =
+  // A miss scans the entire plane. Sample live hits at the signal cadence, but
+  // inspect a new epoch or a final/stopped frame immediately. Ties are never sampled.
+  auto& sample = view.lanes[index];
+  const double now = components::ReadViewTiming().seconds;
+  if (sample.frame.lock() != frame &&
+      (sample.epoch != frame->payload_epoch || state.run_intent != RunIntent::kRunning || now >= sample.next_scan)) {
+    sample.frame = frame;
+    sample.epoch = frame->payload_epoch;
+    sample.next_scan = now + kSignalPollIntervalSec;
+    sample.matched =
         std::any_of(y, y + static_cast<size_t>(frame->width) * frame->height, [](float value) { return value > 0; });
-  const bool matched = *observed;
+  }
+  const bool matched = sample.matched;
   ImGui::Text("%s  /  %s", matched ? "Received rays" : "No assigned rays",
               cls.solo                                            ? "Solo" :
               EffectiveVisible(cls, AnySolo(state.raypath_color)) ? "Visible" :
@@ -592,6 +599,10 @@ void DrawHaloColor(GuiState& state, EntryId id, bool label) {
   }
   PaintMenu(state, id, PopulationPaint(state, id));
   ImGui::PopID();
+}
+
+void ResetAssignmentSamples() {
+  view.lanes = {};
 }
 
 void ResetColorsWorkspace() {

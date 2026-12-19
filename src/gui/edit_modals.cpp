@@ -322,7 +322,7 @@ void OpenEditModal(const EditRequest& req, GuiState& state) {
   g_edit.binding = entry.id;
   g_edit.open = true;
   g_edit.pending_tab = true;
-  g_edit.request_focus = true;
+  g_edit.request_focus = req.request_focus;
   g_edit.tab = req.target == EditTarget::kAxis   ? ActiveTab::kAxis :
                req.target == EditTarget::kFilter ? ActiveTab::kFilter :
                                                    ActiveTab::kCrystal;
