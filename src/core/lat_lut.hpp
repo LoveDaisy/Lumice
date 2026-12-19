@@ -9,30 +9,15 @@
 
 namespace lumice {
 
-// Precomputed inverse-CDF lookup table for unified area-measure latitude sampling
-// (330.2 core-lut-sampler; design: doc/geometry/near-pole-area-measure-sampling.md + explore
-// unify-orientation-sampling-cosine-measure). One branchless path replaces the near-pole
-// tight-envelope (Rayleigh/Gamma) and off-pole generic-rejection latitude samplers.
-//
-//   theta[i]      colatitude-from-zenith nodes, UNIFORMLY spaced over
-//                 [theta[0], theta[kNodes-1]] (the mass-bracketing sub-interval of [0, pi]).
-//                 Consumed by lm_pcg::invert_lat_lut (fixed 8-step binary search + interp).
-//   cdf[i]        strictly-increasing CDF of the folded area-measure target at theta[i].
-//   flip_prob[i]  P(flip = true | colatitude in [theta[i], theta[i+1])), i in [0, kNodes-2];
-//                 flip_prob[kNodes-1] is unused. flip rotates azimuth/roll by pi downstream,
-//                 so it must be reproduced (for a symmetric near-pole proposal P(flip)~0.5,
-//                 and a non-uniform azimuth would be wrongly un-symmetrized if flip were dropped).
-//
-// The target is built by DETERMINISTIC quadrature that pushes the exact per-family latitude
-// proposal through the SAME fold the samplers use (lm_pcg::normalize_latitude) and weights by
-// sin(theta) (= cos(latitude), the spherical area Jacobian) — so the LUT reproduces the folded
-// semantics exactly, not an idealized unfolded distribution. Sampling from it is exact up to
-// the node resolution (explore exp3: uniform-theta + binary search is tail-exact at N=256).
+// Folded spherical area measure, built in double and shared by CPU, Metal and CUDA.
+// theta: nonuniform colatitude knots in radians. cdf: nondecreasing, including 0 and 1.
+// cells[i]: linear density shape and conditional pole-flip probability on interval i;
+// see lm_pcg::lat_cell. The final slot is unused (three equal-sized device arrays).
 struct LatLut {
   static constexpr uint32_t kNodes = 257;  // 256 intervals: power of two -> constant 8-step search
   std::array<float, kNodes> theta{};
   std::array<float, kNodes> cdf{};
-  std::array<float, kNodes> flip_prob{};
+  std::array<float, kNodes> cells{};
 };
 
 // Build the LUT for a latitude Distribution (center/spread in DEGREES, axis-dist convention).
