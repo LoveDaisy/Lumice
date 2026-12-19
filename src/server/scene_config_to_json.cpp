@@ -721,7 +721,12 @@ nlohmann::json ConfigToJson(const ConfigScratch& c) {
 
   scene["scattering"] = json::array();
   for (int i = 0; i < c.scatter_count; i++) {
-    scene["scattering"].push_back(ScatterLayerToJson(c.scattering[i]));
+    auto layer = ScatterLayerToJson(c.scattering[i]);
+    for (int k = 0; k < c.scattering[i].entry_count; ++k) {
+      if (c.populations[i][k])
+        layer["entries"][k]["population"] = c.populations[i][k];
+    }
+    scene["scattering"].push_back(std::move(layer));
   }
   root["scene"] = scene;
 
@@ -737,7 +742,9 @@ nlohmann::json ConfigToJson(const ConfigScratch& c) {
   // shape `{"mode": ..., "classes": [...]}` — core RaypathColorConfig::from_json accepts both
   // the bare-array (dominant-only) and object shapes, so emitting the object form does not
   // constrain the reader; it simplifies the emit path (no mode string comparison branch).
-  if (c.raypath_color_count > 0) {
+  if (!c.exclusive_colors.is_null()) {
+    root["raypath_color"] = c.exclusive_colors;
+  } else if (c.raypath_color_count > 0) {
     nlohmann::json classes = nlohmann::json::array();
     for (int i = 0; i < c.raypath_color_count; i++) {
       classes.push_back(ColorClassToJson(c.raypath_color[i]));

@@ -46,7 +46,9 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 503        // ABI version, encoded major*100 + minor (v5.03)
+#define LUMICE_API_VERSION 504        // ABI version, encoded major*100 + minor (v5.04)
+// v5.04 adds SceneSetExclusiveColors, SetNaturalVisible and FrameGetColorAssignment
+// with LUMICE_ColorAssignment; existing symbols and layouts are unchanged.
 // v5.03 adds GetActiveScatteringLayerCount; existing symbols and layouts are unchanged.
 // v5.01 adds Random radial profiles and raw feature catalogs; existing layouts unchanged.
 // v4.78 adds operator-equivalent literal path expansion/grouping; no layout changes.
@@ -745,7 +747,7 @@ Two deliberate exceptions:
 
 Separately from the core's own rules, the C API enforces per-kind soft capacity ceilings
 (`LUMICE_MAX_CONFIG_*`, listed in `lumice_scene.h`) at `Add*` / parse time — e.g. at most
-`LUMICE_MAX_CONFIG_COLOR_REFS` match refs on one color class. Exceeding one returns
+`LUMICE_MAX_CONFIG_COLOR_REFS` match refs on one legacy color class. Exceeding one returns
 `LUMICE_ERR_INVALID_CONFIG`.
 
 Renderers round-trip in full. Up to v4.10 a renderer's `lens` / `lens_shift` / `view` /
@@ -853,7 +855,8 @@ LUMICE_ErrorCode LUMICE_SceneSetRayAllocation(LUMICE_Scene*, int mode);
 LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene*, int raypath_color_mode);
 ```
 
-Each `Set*` is idempotent (last write wins) and callable in any order. Returns
+The settings above are last-write-wins. For `LUMICE_SceneSetExclusiveColors` below,
+build the scattering entries first. These calls return
 `LUMICE_ERR_NULL_ARG` for a `NULL` scene, `LUMICE_ERR_INVALID_CONFIG` / `LUMICE_ERR_INVALID_VALUE`
 for an invalid value.
 
@@ -970,12 +973,10 @@ cross-field / semantic rejection from the core (e.g. `max_hits` out of range).
 
 #### Per-raypath color classes (`raypath_color`) and `LUMICE_SetRaypathColors`
 
-A scene carries an optional set of *color classes*: each has an RGB color plus a set of
-placement-scoped *match* predicates `{layer, crystal, predicate}` that decide which surviving rays
-get color-tagged. The composite mode (`LUMICE_COLOR_MODE_DOMINANT` / `_ADDITIVE` / `_PAINTER`) is
-a scene setting. A scene with no color classes disables color entirely — the mono
-`LUMICE_FrameGetRender` output and the emitted JSON are byte-identical to a config that never
-mentioned the feature.
+**Legacy:** `LUMICE_SceneAddColorClass` appends a class with `{layer, crystal, predicate}`
+refs. A ray may contribute to several classes. Zero legacy classes disable compositing.
+`LUMICE_SceneSetColorMode` selects Painter (default), Additive or Dominant in either format;
+it does not switch assignment rules.
 
 ```c
 LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene*, const LUMICE_ColorClass*, int* out_id);
@@ -994,9 +995,36 @@ that is gone with the struct.
 > JSON default. Set `visible = 1` explicitly for every class you want shown, or the compositor
 > silently omits it.
 
+#### LUMICE_SceneSetExclusiveColors (v5.04, `lumice_scene.h`)
+
+```c
+LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char* colors_json,
+                                                const unsigned* populations, int count);
+```
+
+After adding all scattering layers, pass the NUL-terminated **`raypath_color` object**
+from the [example](../../examples/colors_exclusive.json), not a whole scene. It must specify
+`"assignment":"exclusive"` and a `classes` array. `count` must equal the total number of
+entries. `populations` binds one unsigned ID per entry, in layer order then entry order,
+including inactive entries. Zero removes a name; nonzero IDs must be unique. A permutation
+of the right length cannot be detected and changes the bindings.
+
+`LUMICE_OK` replaces the entire color block (including any legacy classes) and IDs by value.
+`LUMICE_ERR_NULL_ARG` means a null scene, JSON or nonempty ID array; invalid JSON, wrong
+format or count mismatch returns `LUMICE_ERR_INVALID_CONFIG` without replacement. Commit
+validates references, creation serials and [limits](../gui/colors-design.md) against the scene.
+On an exclusive scene, `LUMICE_SceneAddColorClass` returns `LUMICE_ERR_INVALID_CONFIG`;
+load or construct a legacy scene to switch back. Empty exclusive classes retain natural XYZ.
+
+Each surviving ray goes to one custom rule, else one whole population, else natural light.
+Within a tier, strict subsets win before creation order breaks residual ties. Neither drawing
+order nor visibility participates in assignment.
+
+#### Display changes (`lumice_engine.h`)
+
 Two disjoint change paths — pick by whether the *members* change:
 
-- **Structure change** (`match[]` refs / `combine`) → **re-simulation**. Rebuild the scene's color
+- **Structure change** (bindings, conditions, `combine` or `created`) → **re-simulation**. Rebuild the scene's color
   classes and re-commit with `LUMICE_CommitScene`. Read the composite images via
   `LUMICE_FrameGetComposite` (one sRGB `LUMICE_RenderResult` per colored renderer).
 - **Appearance change** (RGB / visible / solo / z-order / composite mode) →
@@ -1009,21 +1037,33 @@ LUMICE_ErrorCode LUMICE_SetRaypathColors(LUMICE_Server* server,
 ```
 
 **Parameters**:
-- `classes`: per-class appearance patch (color, visible, solo). `class_count`
-  must equal the committed `raypath_color_count`.
+- `classes[i]`: color, visible and solo for **committed slot i**, not drawing rank or
+  creation serial. `class_count` must match the committed number of painted classes;
+  the natural layer is not a slot.
 - `z_order`: optional (`NULL` = unchanged); when set, must be a permutation of
   `[0, class_count)` where `z_order[i]` is the new drawing rank of class `i`.
 - `mode`: `LUMICE_COLOR_MODE_*`.
 
 **Return value**:
-- `LUMICE_OK`: success — the next `LUMICE_FrameGetComposite` re-composites the
+- `LUMICE_OK`: success — the next `LUMICE_AcquireResultFrame` re-composites the
   already-accumulated data with the new appearance. The simulation epoch and
   accumulator are untouched (no restart).
-- `LUMICE_ERR_NULL_ARG`: `server` is `NULL`, or `classes` is `NULL` with
+- `LUMICE_ERR_NULL_ARG`: `server` is `NULL`, `class_count` is negative, or `classes` is `NULL` with
   `class_count > 0`.
 - `LUMICE_ERR_INVALID_VALUE`: `mode` out of range.
 - `LUMICE_ERR_INVALID_CONFIG`: `class_count` mismatch (structure changed —
   re-commit the config) or `z_order` is not a valid permutation.
+
+#### LUMICE_SetNaturalVisible (v5.04, `lumice_engine.h`)
+
+```c
+LUMICE_ErrorCode LUMICE_SetNaturalVisible(LUMICE_Server* server, int visible);
+```
+
+Zero hides the unpainted layer; nonzero shows it unless a class is soloed. A null server
+returns `LUMICE_ERR_NULL_ARG`, a non-exclusive session `LUMICE_ERR_INVALID_CONFIG`.
+On `LUMICE_OK`, acquire a new frame to see the change. Both display setters leave held frames,
+the scene handle, assignment, accumulator and epoch unchanged. Do not race them with `LUMICE_CommitScene`.
 
 #### LUMICE_GetColorClassSignal (AC4 empty-arc detector)
 
@@ -1060,7 +1100,7 @@ throttles its poll to 500ms (`kSignalPollIntervalSec` in `color_window.cpp`).
 ### Retrieving Results
 
 Results are read from a **result frame** — an immutable snapshot of the simulation that the
-caller holds a share of. Acquire one, read as many of its four views as you need, release it:
+caller holds a share of. Acquire one, read the views you need, release it:
 
 ```c
 LUMICE_ResultFrame* frame = NULL;
@@ -1084,12 +1124,10 @@ Two further properties come free from the model:
 - **Frames are independent.** Acquiring a second frame does not affect the first, and a caller
   may hold as many as it likes — including across a server teardown.
 
-The four read functions keep the array + sentinel shape of the getters they replace, so only the
-first argument differs:
-- The `out` array must be at least `max_count + 1` in size (to include the sentinel entry)
-- A zero-valued sentinel entry immediately follows the valid results
-- The caller loops until it encounters the sentinel
-- All of them return `LUMICE_ERR_NULL_ARG` on a `NULL` frame or `out`
+For array getters, pass the actual capacity of `out` as `max_count`. A zero sentinel
+follows the rows **only if space remains**. Stop at the sentinel or `max_count`, whichever
+comes first. To guarantee a sentinel, allocate **and pass** one more than the maximum
+number of rows. Stats is a single value. Null `frame` or `out` returns `LUMICE_ERR_NULL_ARG`.
 
 #### LUMICE_AcquireResultFrame
 
@@ -1145,7 +1183,10 @@ LUMICE_ErrorCode LUMICE_FrameGetComposite(const LUMICE_ResultFrame* frame, LUMIC
 
 **Sentinel**: the trailing entry has `img_buffer == NULL`; the result is empty (`out[0]` is the
 sentinel) when no `raypath_color` is configured, which leaves the mono path unaffected.
-`composite_p99_y` is meaningful here.
+Exclusive `classes: []` still produces a composite on eligible renderers with a valid
+exposure anchor. Print and B-R renderers are omitted, not removed from the raw views.
+`composite_p99_y` reports participating Y (including visible natural Y); only legacy
+relative exposure uses it as the anchor. Exclusive uses the full-spectrum scale.
 
 #### LUMICE_FrameGetRawXyz
 
@@ -1156,6 +1197,32 @@ LUMICE_ErrorCode LUMICE_FrameGetRawXyz(const LUMICE_ResultFrame* frame, LUMICE_R
 ```
 
 **Sentinel**: the trailing entry has `xyz_buffer == NULL`.
+
+#### LUMICE_FrameGetColorAssignment (v5.04, `lumice_engine.h`)
+
+```c
+typedef struct LUMICE_ColorAssignment_ {
+    const float* natural_xyz[3];
+    int class_count;
+    const float* class_y[16];
+    unsigned created[16];
+    unsigned defeated[16];
+} LUMICE_ColorAssignment;
+LUMICE_ErrorCode LUMICE_FrameGetColorAssignment(const LUMICE_ResultFrame* frame,
+                                                LUMICE_ColorAssignment* out, int max_count);
+```
+
+On `LUMICE_OK`, `out` contains up to `max_count` rows in `LUMICE_FrameGetRawXyz` order.
+Use the same frame's raw row for dimensions and `has_valid_data`. Each pointer borrows a
+read-only W×H pre-exposure float plane **until `LUMICE_ReleaseResultFrame(frame)`**.
+`natural_xyz[0..2]` are unpainted X, Y and Z. For `0 <= i < class_count <= 16`, `class_y[i]`
+is the assigned Y in committed slot i, `created[i]` its creation serial. Bit j of `defeated[i]`
+means i won a residual tie against j on at least one projected hit in this renderer's
+accumulation. These are not counts or theoretical intersections. Hiding a layer changes none of them.
+
+Legacy or absent snapshot: zero rows. Sentinel: `natural_xyz[0] == NULL` **only with spare
+capacity**; `class_count == 0` is a valid all-natural row. Null `frame` or `out` returns
+`LUMICE_ERR_NULL_ARG`; negative capacity returns `LUMICE_ERR_INVALID_VALUE`.
 
 #### LUMICE_FrameGetStats
 
@@ -1699,7 +1766,7 @@ returns, no server call is valid.
 Each successful `LUMICE_AcquireResultFrame` returns an independent handle holding a reference to an
 immutable published frame. Acquired frames may outlive the server and do not interfere with one
 another. Any number of threads may call `LUMICE_FrameGet*` functions on the same live frame without
-a read-side lock. A pointer returned by `FrameGet*` (`img_buffer` / `xyz_buffer`) remains a borrow
+a read-side lock. A pointer returned by `FrameGet*` (`img_buffer`, `xyz_buffer`, `class_y[i]` or `natural_xyz[k]`) remains a borrow
 into that frame, so the caller must not call `LUMICE_ReleaseResultFrame` on that handle until all
 `FrameGet*` calls and all uses of those pointers have finished. Release each handle exactly once;
 distinct acquired handles may be read and released concurrently.
@@ -1900,7 +1967,7 @@ extern "C" {
 
 ### Q5: How do I check if the result array is empty?
 
-**A**: Check whether the first element is the sentinel. For render and composite results: `renders[0].img_buffer == NULL` means no results; for raw XYZ, `xyz[0].xyz_buffer == NULL`. `LUMICE_FrameGetStats` writes a single value rather than an array, so its "no results" form is an all-zero struct (`sim_ray_num == 0`).
+**A**: Check whether the first element is the sentinel. For render and composite results: `renders[0].img_buffer == NULL` means no results; for raw XYZ, `xyz[0].xyz_buffer == NULL`; for assignment, `rows[0].natural_xyz[0] == NULL`. `LUMICE_FrameGetStats` writes a single value rather than an array, so its "no results" form is an all-zero struct (`sim_ray_num == 0`).
 
 ## Related Documentation
 

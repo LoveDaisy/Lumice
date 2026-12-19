@@ -326,18 +326,11 @@ struct SimData {
   // backend that does not produce it) is empty, which the consumer reads as "no far-side share".
   std::vector<std::vector<float>> xyz_pixel_data_far_;
   std::vector<float> xyz_landed_weight_;
-  // task-358.1 Step 4 (AC3 device-side per-color-class Y-lane accumulation):
-  // per-class flattened Y accumulator produced by GPU backends that also fuse
-  // rule-lane accumulation on-device, again one entry per renderer. Layout:
-  //     lane_pixel_data_[i][c * W_i*H_i + (py*W_i+px)] = Y for class c at (px, py) of renderer i
-  // Populated by Simulator::DrainDeviceXyz via TraceBackend::ReadbackClassLanes
-  // and folded into RenderConsumer::lane_y_ by ConsumeDeviceFused. Empty when
-  // the session has no raypath_color config OR the backend does not accumulate
-  // on device (CPU path stays on per-ray outgoing_component_).
-  // `lane_class_count_` stays ONE scalar for the whole batch: the colour classes are
-  // defined per session (they describe ray paths), only the buffer shape follows the
-  // renderer. It is a redundant witness of `lane_pixel_data_[i].size() / (W_i*H_i)` —
-  // carried so the consumer can validate the shape without knowing W/H.
+  // GPU drain: one region per renderer, each with lane_class_count_ planes
+  // of W_i*H_i floats. Legacy stores N class Y planes. Exclusive stores those
+  // then natural X, Y, Z (even at N=0), then N*N winner-major tie flags
+  // that are not pixel planes. ConsumeDeviceFused folds the planes into
+  // lane_y_ and ORs observed ties. CPU carries outgoing_component_ instead.
   std::vector<std::vector<float>> lane_pixel_data_;
   size_t lane_class_count_ = 0;
   // The EXPOSURE ANCHOR plane, when a backend accumulated one on device.

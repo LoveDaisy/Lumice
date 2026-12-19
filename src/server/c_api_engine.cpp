@@ -324,6 +324,39 @@ LUMICE_ErrorCode LUMICE_FrameGetRawXyz(const LUMICE_ResultFrame* frame, LUMICE_R
 }
 
 
+LUMICE_ErrorCode LUMICE_SetNaturalVisible(LUMICE_Server* server, int visible) {
+  if (!server)
+    return LUMICE_ERR_NULL_ARG;
+  return ns::capi::ToCApiErrorCode(server->server_->SetNaturalVisible(visible != 0).code);
+}
+
+LUMICE_ErrorCode LUMICE_FrameGetColorAssignment(const LUMICE_ResultFrame* frame, LUMICE_ColorAssignment* out,
+                                                int max_count) {
+  if (!frame || !out)
+    return LUMICE_ERR_NULL_ARG;
+  if (max_count < 0)
+    return LUMICE_ERR_INVALID_VALUE;
+  const auto& rows = frame->frame_->assignments_;
+  for (int i = 0; i < max_count; ++i) {
+    out[i] = {};
+    if (static_cast<size_t>(i) >= rows.size())
+      break;
+    const auto& row = rows[i];
+    auto n = row.created.size();
+    if (row.planes.size() != n + 3 || row.conflicts.size() != n || n > 16)
+      return LUMICE_ERR_INVALID_CONFIG;
+    out[i].class_count = static_cast<int>(n);
+    for (size_t j = 0; j < n; ++j) {
+      out[i].class_y[j] = row.planes[j].get();
+      out[i].created[j] = row.created[j];
+      out[i].defeated[j] = row.conflicts[j];
+    }
+    for (size_t j = 0; j < 3; ++j)
+      out[i].natural_xyz[j] = row.planes[n + j].get();
+  }
+  return LUMICE_OK;
+}
+
 LUMICE_ErrorCode LUMICE_FrameGetComposite(const LUMICE_ResultFrame* frame, LUMICE_RenderResult* out, int max_count) {
   if (!frame || !out) {
     return LUMICE_ERR_NULL_ARG;

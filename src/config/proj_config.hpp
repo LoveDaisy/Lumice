@@ -17,6 +17,7 @@ struct ScatteringSetting {
   FilterConfig filter_;
   CrystalConfig crystal_;
   float crystal_proportion_;
+  uint32_t population_ = 0;
 };
 
 struct MsInfo {

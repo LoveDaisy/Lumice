@@ -33,7 +33,7 @@ size_t LUMICE_GetActiveScatteringLayerCount(LUMICE_LightSourceType type, size_t 
 
 
 // =============== Scene (opaque handle) ===============
-// Empty-scene skeleton: the same shape ConfigToJson emits for a zero-initialized ConfigScratch,
+// Empty-scene skeleton: the same shape ConfigToJson emits for a value-initialized ConfigScratch,
 // minus the optional raypath_color (absent until SetColorMode/AddColorClass — the same
 // "count == 0 → omit the key" isomorphism the batch path keeps). Scene scalars default to a
 // default config's values; Set* overwrites them.
@@ -274,6 +274,8 @@ LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene* scene, const LUMICE_Col
   if (!scene || !color_class || !out_id) {
     return LUMICE_ERR_NULL_ARG;
   }
+  if (scene->root.contains("raypath_color") && scene->root.at("raypath_color").contains("assignment"))
+    return LUMICE_ERR_INVALID_CONFIG;
   if (color_class->match_count < 0 || color_class->match_count > LUMICE_MAX_CONFIG_COLOR_REFS) {
     return LUMICE_ERR_INVALID_CONFIG;
   }
@@ -437,6 +439,41 @@ LUMICE_ErrorCode LUMICE_SceneSetRayAllocation(LUMICE_Scene* scene, int mode) {
 }
 
 
+LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char* colors_json,
+                                                const unsigned* populations, int count) {
+  if (!scene || !colors_json || (count && !populations))
+    return LUMICE_ERR_NULL_ARG;
+  try {
+    auto colors = nlohmann::json::parse(colors_json).get<ns::RaypathColorConfig>();
+    if (!colors.exclusive_)
+      return LUMICE_ERR_INVALID_CONFIG;
+    auto next = scene->root;
+    int i = 0;
+    for (auto& layer : next.at("scene").at("scattering"))
+      for (auto& entry : layer.at("entries")) {
+        if (i >= count)
+          return LUMICE_ERR_INVALID_CONFIG;
+        if (populations[i])
+          entry["population"] = populations[i];
+        else
+          entry.erase("population");
+        ++i;
+      }
+    if (i != count)
+      return LUMICE_ERR_INVALID_CONFIG;
+    const auto previous = next.find("raypath_color");
+    if (previous != next.end() && !previous->contains("assignment") && previous->contains("classes") &&
+        !previous->at("classes").empty())
+      LOG_WARNING("LUMICE_SceneSetExclusiveColors: replacing legacy color classes");
+    next["raypath_color"] = colors;
+    scene->root.swap(next);
+    return LUMICE_OK;
+  } catch (const std::exception& e) {
+    LOG_ERROR("LUMICE_SceneSetExclusiveColors: {}", e.what());
+    return LUMICE_ERR_INVALID_CONFIG;
+  }
+}
+
 LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene* scene, int raypath_color_mode) {
   if (!scene) {
     return LUMICE_ERR_NULL_ARG;
@@ -502,8 +539,7 @@ LUMICE_ColorClass* ConfigCreateColorClasses(ConfigScratch* cfg, int count) {
   }
   // Create-or-replace: any existing allocation must be released before we overwrite the
   // pointer. Guards the "consecutive Create with different counts" pattern from leaking
-  // the previous allocation, and pairs with the memset-before-Release entry in JsonToConfig
-  // (which calls Release explicitly to make the intent obvious).
+  // the previous allocation. JsonToConfig also releases these before reconstructing the scratch.
   if (cfg->raypath_color) {
     std::free(cfg->raypath_color);  // NOLINT(cppcoreguidelines-no-malloc): C ABI boundary; see block comment above.
     cfg->raypath_color = nullptr;
@@ -583,7 +619,7 @@ LUMICE_ErrorCode LUMICE_CompositionSetClauses(LUMICE_ComplexComposition* comp, i
 
   // Create-or-replace: release any prior allocation before overwriting the pointers,
   // guarding "consecutive Set with different clause_count" from leaking the previous
-  // allocation. Pairs with the memset-before-Release entry in JsonToConfig.
+  // allocation. JsonToConfig releases prior allocations before resetting the scratch.
   LUMICE_CompositionReleaseClauses(comp);
 
   if (clause_count == 0) {
@@ -694,8 +730,7 @@ const int* LUMICE_CompositionClauseTerms(const LUMICE_ComplexComposition* comp, 
 // The temporary ConfigScratch is heap-allocated (it is large; this scrum's history includes a real
 // 512 KB stack overflow from an oversized on-stack copy of this struct). Its owning heap fields
 // (raypath_color, compositions[].term_ids/term_counts) are freed on EVERY return path by the
-// custom deleter — JsonToConfig may leave them partially allocated when it fails mid-parse (same
-// hazard JsonToConfig itself guards against with its memset-before-Release entry).
+// custom deleter — JsonToConfig may leave them partially allocated when it fails mid-parse.
 namespace {
 struct ConfigDeleter {
   void operator()(ConfigScratch* cfg) const {
@@ -716,7 +751,9 @@ static LUMICE_ErrorCode JsonToScene(const nlohmann::json& root, LUMICE_Scene** o
     return err;
   }
   try {
-    *out_scene = new LUMICE_Scene_{ ConfigToJson(*tmp) };
+    auto scene = std::make_unique<LUMICE_Scene_>();
+    scene->root = ConfigToJson(*tmp);
+    *out_scene = scene.release();
   } catch (const std::exception& e) {
     LOG_ERROR("LUMICE_SceneFromJson: failed to re-encode parsed config: {}", e.what());
     return LUMICE_ERR_INVALID_CONFIG;

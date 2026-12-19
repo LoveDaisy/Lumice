@@ -20,9 +20,8 @@ void BuildWorkerProjectionSidecars(SimData& sim_data, const std::vector<RenderCo
   const size_t n = sim_data.outgoing_w_.size();
   // The simulator's collection loop pushes d / w / component in lock-step for every outgoing
   // ray. The component list is carried into the sidecar only when it is present, so the
-  // consumer's "no outgoing_component_ on this batch" branch keeps the same trigger it has on
-  // its own loop (main_component_ empty ⇔ outgoing_component_ empty) rather than seeing a list
-  // of zeros.
+  // consumer can distinguish absent masks from zero masks on each nonempty hit list.
+  // Either list may be empty independently of the other.
   assert(sim_data.outgoing_d_.size() == 3 * n);
   const bool has_component = sim_data.outgoing_component_.size() == n;
   assert(has_component || sim_data.outgoing_component_.empty());

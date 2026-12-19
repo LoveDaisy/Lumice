@@ -388,8 +388,8 @@ LayerHandlePtr CpuTraceBackend::TraceLayer(const RootRaySource& roots) {
     // CrystalConfig::id_ (NOT ci, NOT crystal_spec.crystal_id) — the ref key
     // authors write in raypath_color[].match[]. Placement is empty when no
     // color predicates apply to this (layer, crystal_id).
-    ColorGatePlacement color_placement =
-        ColorGatePlacementFor(color_gate_table_, static_cast<IdType>(ms_idx_), setting.crystal_.id_);
+    ColorGatePlacement color_placement = ColorGatePlacementFor(color_gate_table_, static_cast<IdType>(ms_idx_),
+                                                               setting.crystal_.id_, setting.population_);
     // scrum-color-predicate-symmetry: per-symmetry color spec groups produced
     // by the shared helper (a12, same code path as legacy simulator.cpp). Owned
     // vector's lifetime covers TraceCrystalBatch below via the non-owning

@@ -2,9 +2,66 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 
 #include "presenter/scene_document.hpp"
 namespace lumice::gui {
+// Check the actual wire bindings on both save and load. Never repair a
+// deleted population by dropping a condition or following its crystal.
+inline bool ValidColorBindings(const nlohmann::json& layers, const nlohmann::json& colors) {
+  if (!layers.is_array() || !colors.contains("assignment") || colors.at("assignment") != "exclusive" ||
+      !colors.contains("classes") || !colors.at("classes").is_array())
+    return false;
+  auto population = [](const nlohmann::json& item) -> uint32_t {
+    if (!item.contains("population"))
+      return 0;
+    const auto& value = item.at("population");
+    return value.is_number_unsigned() && value <= UINT32_MAX ? value.get<uint32_t>() : 0;
+  };
+  std::set<uint32_t> named;
+  for (const auto& layer : layers) {
+    if (!layer.contains("entries") || !layer.at("entries").is_array())
+      return false;
+    for (const auto& entry : layer.at("entries")) {
+      if (!entry.contains("population"))
+        continue;
+      const auto id = population(entry);
+      if (!id || !named.insert(id).second)
+        return false;
+    }
+  }
+  for (const auto& rule : colors.at("classes")) {
+    if (!rule.contains("created"))
+      return false;
+    if (rule.contains("population")) {
+      if (rule.contains("match") || !named.count(population(rule)))
+        return false;
+    } else {
+      if (!rule.contains("match") || !rule.at("match").is_array() || rule.at("match").empty())
+        return false;
+      for (const auto& ref : rule.at("match"))
+        if (!named.count(population(ref)))
+          return false;
+    }
+  }
+  return true;
+}
+
+// Restore authored IDs before EnsureEntityIds allocates missing local ones.
+inline bool RestoreColorBindings(SceneDocument& state, const nlohmann::json& layers, const nlohmann::json& colors) {
+  if (!ValidColorBindings(layers, colors) || layers.size() != state.layers.size())
+    return false;
+  for (size_t i = 0; i < state.layers.size(); ++i) {
+    const auto& entries = layers.at(i).at("entries");
+    if (entries.size() != state.layers[i].entries.size())
+      return false;
+    for (size_t k = 0; k < entries.size(); ++k)
+      state.layers[i].entries[k].id = EntryId{ entries.at(k).value("population", uint32_t{ 0 }) };
+  }
+  state.exclusive_colors = colors.dump();
+  return true;
+}
+
 inline constexpr int kEELenAbsoluteMax = 64;
 // Lens type JSON names (shared by Core config and GuiState JSON), indexed by the GUI
 // RenderConfig::lens_type value and mirroring core's own wire vocabulary verbatim (see

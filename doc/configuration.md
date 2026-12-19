@@ -1702,6 +1702,20 @@ Two CLI switches (deliberately not environment variables — a user-facing behav
 
 The interactive GUI binary defaults to auto-detecting the OS directory when neither flag is passed. The GUI test binary defaults to disabled instead, so a visual-regression reference image never depends on whichever `user_defaults.json` happens to exist on the machine that captured it.
 
+## Exclusive Colors (opt-in)
+
+See [a runnable scene](../examples/colors_exclusive.json) and the [design and API](gui/colors-design.md).
+Set `raypath_color.assignment` to `"exclusive"`. Give referenced scattering entries distinct positive
+`population` IDs, independent of crystal IDs. Each class has a distinct positive `created` serial and
+linear RGB `color`. Give it either a `population` (all surviving rays through that entry) or a nonempty
+`match` of population-addressed path predicates (`combine`: `any`, `all`, or `dnf` with a positive
+`term` per ref). A matching custom rule wins over whole paint. Remove strict supersets before choosing
+the newest remaining match. Unmatched rays retain their own spectrum unless `natural` is false.
+Class array order is front-to-back, not creation order. Painter is the default; `additive` and
+`dominant` remain available. The ordinary render is unchanged; the second image uses the
+`_components` suffix. Omitting `assignment` keeps the old, potentially overlapping classes and no
+natural layer. The existing GUI editor still authors the old format.
+
 ## CLI Raw Float Export (`--format npy`)
 
 `Lumice render --format npy` writes, for every entry in `render`, the **unexposed linear XYZ

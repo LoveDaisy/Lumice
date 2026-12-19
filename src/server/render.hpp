@@ -166,13 +166,13 @@ class RenderConsumer : public IConsume {
   // task-339.3 read-only accessors. Both read snapshot state, mirroring
   // GetRawXyzResult()'s tearing-free contract.
   //
-  // ColoredMask(): union of all class member-bits. Zero when no raypath_color
-  // is configured; used by DoSnapshot to gate compositor invocation.
+  // Snapshot planes are in config order, followed in exclusive mode by
+  // unpainted X, Y, Z. Conflict bits index classes only, not natural planes.
+  const auto& ColorPlanes() const { return snapshot_lane_y_; }
+  const auto& ColorConflicts() const { return snapshot_conflicts_; }
+  // Only legacy compositing can be skipped on a zero mask.
   uint64_t ColoredMask() const { return class_table_.referenced_mask_; }
-  // Per-color-class lane accessor (task-339.4's compositor consumes this
-  // directly, one lane per class in list order = z-order). Returns pointer to
-  // a W*H float array of accumulated Y for the class at `class_idx`, or
-  // nullptr when the index is out of range.
+  // W*H snapshot plane (class Y or appended natural X/Y/Z), null beyond LaneCount().
   const float* GetColorClassLaneY(size_t class_idx) const;
   // task-342.3 (AC4 empty-arc feedback): whether the given class has any
   // non-zero pixel in its snapshot Y-lane. O(W*H) scan; only called from the
@@ -323,9 +323,7 @@ class RenderConsumer : public IConsume {
   const std::vector<annotation::Label>& AngularDistLabelsForTest() const { return angular_dist_labels_; }
   const std::vector<annotation::Label>& ViewDistLabelsForTest() const { return view_dist_labels_; }
 
-  // The composite path's anchor, chosen by `config_.ev_mode_`. This exists so the compositor has
-  // ONE call to make and the mode decision has ONE owner — the compositor keeps its single-scalar
-  // structure (doc §4.3) and never learns that two anchors exist.
+  // Legacy composite anchor. Exclusive composition uses ExposureScale directly.
   //   kRelative: ParticipatingExposureScale(participating_p99_y) — unchanged, the participating
   //              pixels anchor themselves, so hiding a bright class re-brightens the rest.
   //   kAbsolute: ExposureScale() — the SAME scalar the mono path uses, argument ignored.
@@ -347,7 +345,7 @@ class RenderConsumer : public IConsume {
   // Whether this consumer has any color classes to accumulate into. The gate
   // is checked in four places (constructor, Consume() buffer growth, Consume()
   // has_lanes flag, ConsumeDeviceFused warning) so it lives as a helper.
-  bool HasColorClasses() const { return !class_table_.classes_.empty(); }
+  bool HasColorClasses() const { return class_table_.LaneCount() != 0; }
 
   // (Re)build angular_dist_masks_ from config_.angular_dist_grid_ and sun_, skipping the work when
   // neither has changed since the last build. See the member's declaration for why this is not a
@@ -642,22 +640,17 @@ class RenderConsumer : public IConsume {
   std::unique_ptr<float[]> overlap_wl_buf_;
   size_t buf_capacity_ = 0;
 
-  // task-339.3: per-color-class Y-lane state. `class_table_` is the runtime
-  // color-class table (list of classes, each with color + combine + member_bits
-  // + visible/solo). Lane arrays are compact: index i = class at index i in
-  // class_table_.classes_ (also z-order). Only allocated when the table has
-  // any classes → zero-config path stays at pre-336 zero heap allocations.
-  // Snapshot lanes shadow lane_y_ under the two-phase snapshot protocol
-  // (PrepareSnapshot narrows each double to the float the compositor reads).
-  // lane_y_ is double for the same reason internal_xyz_ is: a per-ray Y-slice of
-  // the same batches along the same unbounded chain.
+  // Class Y in committed slot order (not drawing order), then exclusive
+  // natural XYZ. PrepareSnapshot narrows the double planes to float and
+  // borrows fresh exclusive planes so retained frames stay immutable.
   ColorClassTable class_table_;
   std::vector<std::unique_ptr<double[]>> lane_y_;
-  std::vector<std::unique_ptr<float[]>> snapshot_lane_y_;
+  std::shared_ptr<FrameBufferPool<float>> lane_pool_;
+  std::vector<std::shared_ptr<float[]>> snapshot_lane_y_;
+  std::vector<unsigned> conflicts_, snapshot_conflicts_;
   size_t lane_pixel_count_ = 0;  // W * H
   // Per-ray component mask side-cars (parallel to w_buf_ / overlap_w_buf_).
-  // Grown in Consume() only when the class table is non-empty (Minor #1 from
-  // 336.2 review: zero-config = zero extra allocation).
+  // Grown only for sessions with lanes, including all-natural exclusive scenes.
   std::unique_ptr<uint64_t[]> comp_buf_;
   std::unique_ptr<uint64_t[]> overlap_comp_buf_;
   // One-shot warning latches for backends that do not yet populate

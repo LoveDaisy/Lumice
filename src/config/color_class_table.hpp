@@ -1,14 +1,20 @@
 #ifndef CONFIG_COLOR_CLASS_TABLE_H_
 #define CONFIG_COLOR_CLASS_TABLE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
+
+#include "core/shared/color_assignment.h"
 
 namespace lumice {
 
 struct ColorGateTable;
 struct RaypathColorConfig;
 struct SceneConfig;
+
+void CompileSpecificity(const SceneConfig& scene, const ColorGateTable& gates, unsigned populations,
+                        ColorProgram& program);
 
 enum class ColorClassCombine { kAny, kAll };
 
@@ -34,37 +40,29 @@ struct ColorClass {
   int z_order_ = 0;
 };
 
-// Ordered color-class list; list order = z-order for the 339.4 per-class
-// compositor. `referenced_mask_` is the OR of all classes' `member_bits_` —
-// used by the server to decide whether to allocate per-color-class Y-lanes,
-// and as the compositor's early-exit gate.
+// Class order fixes Y lane indices, not display order. Legacy classes match
+// via member_bits_ and combine_; for exclusive rules only program_ is
+// authoritative (the union of member bits cannot encode grouped DNF).
 struct ColorClassTable {
   std::vector<ColorClass> classes_;
   uint64_t referenced_mask_ = 0;
+  ColorProgram program_{};
+  bool natural_ = true;  // Display only: never disables accumulation.
+  // Exclusive layouts append natural X/Y/Z to the class Y planes, then
+  // one winner/loser matrix per renderer in the device buffer.
+  size_t LaneCount() const { return classes_.size() + (program_.enabled ? 3 : 0); }
+  size_t TieSlots() const { return program_.enabled ? classes_.size() * classes_.size() : 0; }
+  size_t DeviceOffset(size_t pixels, size_t renderers, size_t legacy_count) const {
+    return program_.enabled ? LaneCount() * pixels + TieSlots() * renderers : legacy_count * pixels;
+  }
 };
 
-// Pure function: Design 2 (2026-07-08) color-class DTO + scene (retained for
-// legacy signature parity; the ambiguity check now lives in
-// `BuildColorGateTable`) + placement-scoped color-gate table → runtime
-// color-class table.
-//
-// Each `RaypathColorRef` maps to exactly one bit via a lookup in
-// `ColorGateTable.entries_` matching (layer, crystal_id, predicate) —
-// removing the Fork-C omit-summand OR-union branch (Design 2 refs carry
-// exactly one predicate, so exactly one bit resolves per ref).
-//
-// Errors (all std::invalid_argument, caught by server → Error::InvalidConfig):
-//   - unknown `combine` string. (Ambiguity / out-of-range layer / missing
-//     placement were already reported by BuildColorGateTable; the caller
-//     invokes it first, so this function only encounters valid refs.)
-// Contract violation (assert / defensive throw): a ref whose
-//   (layer, crystal_id, predicate) has no matching gate-table entry — should
-//   be unreachable because both callers read the same config, but guarded so
-//   silent misresolution cannot happen.
-// Warnings (via LOG_WARNING, non-fatal):
-//   - a class ends up with member_bits_ == 0 (all its refs hit kNoBit):
-//     class is kept in the list to preserve z-order but contributes 0 to
-//     `referenced_mask_` and is a no-op at predicate time.
+// Compile against the same scene and gate table. Invalid combine modes or
+// missing gates throw std::invalid_argument. Exclusive compilation also
+// rejects empty rules, zero/duplicate creation IDs, inconsistent DNF terms,
+// unsupported predicates, literals outside 1..15 faces, more than 16 classes
+// or more than 32 conjunctions. Legacy classes with only kNoBit refs are
+// retained for display ordering and never match.
 ColorClassTable BuildColorClassTable(const RaypathColorConfig& color_cfg, const SceneConfig& scene,
                                      const ColorGateTable& gate_table);
 

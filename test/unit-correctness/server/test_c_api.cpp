@@ -1602,6 +1602,19 @@ TEST_F(ServerLifecycleApi, GetColorOverflowInfoReportsPredicateDrops) {
   EXPECT_EQ(info.symmetry_group_overflow_count, 0);
   EXPECT_EQ(info.or_summand_overflow_count, 0);
   EXPECT_EQ(info.color_class_overflow_count, 0);
+
+  // The gate table builds, then duplicate creation IDs fail class validation.
+  // Neither step may publish diagnostics for an uncommitted scene.
+  base["scene"]["scattering"][0]["entries"][0]["population"] = 41;
+  base["raypath_color"] = nlohmann::json::parse(R"({"assignment":"exclusive","classes":[
+      {"population":41,"created":1,"color":[1,0,0]}, {"population":41,"created":1,"color":[0,1,0]}]})");
+  ASSERT_EQ(CommitJsonConfig(server_, base.dump().c_str()), LUMICE_ERR_INVALID_CONFIG);
+  ASSERT_EQ(LUMICE_GetColorOverflowInfo(server_, &info), LUMICE_OK);
+  EXPECT_EQ(info.component_overflow_count, 1);
+  base["raypath_color"]["classes"][1]["created"] = 2;
+  ASSERT_EQ(CommitJsonConfig(server_, base.dump().c_str()), LUMICE_OK);
+  ASSERT_EQ(LUMICE_GetColorOverflowInfo(server_, &info), LUMICE_OK);
+  EXPECT_EQ(info.component_overflow_count, 0);
 }
 
 TEST_F(ServerLifecycleApi, GetColorOverflowInfoNullArgs) {

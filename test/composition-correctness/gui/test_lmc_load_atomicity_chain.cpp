@@ -38,6 +38,7 @@
 #include "gui/gui_state.hpp"
 #include "gui/preview_renderer.hpp"
 #include "gui/xyz_half_codec.hpp"
+#include "presenter/entry_editor_presenter.hpp"
 
 namespace lumice::gui {
 namespace {
@@ -315,6 +316,50 @@ void ExpectLoadFailsAndDocumentUnchanged(const std::filesystem::path& path, cons
 // All three keep the JSON section intact and valid, so the loader gets all the way past
 // DeserializeGuiStateJson before it fails. That is the window this task exists to close.
 
+TEST(LmcLoadAtomicityChain, DeletedPopulationCannotOverwriteReadableProject) {
+  TempFile file{ TempPath("lumice_exclusive_deleted_population.lmc") };
+  GuiState source = FileDocument();
+  auto& entries = source.layers[0].entries;
+  entries[0].id = EntryId{ 41 };
+  entries.emplace_back().id = EntryId{ 42 };  // Same crystal, not a replacement for 41.
+  source.EnsureEntityIds();
+  source.exclusive_colors = R"({"assignment":"exclusive","classes":[
+    {"created":1,"population":41,"color":[1,0,0]},
+    {"created":2,"match":[{"population":41,"type":"raypath","raypath":[3,5]}],"color":[1,1,0]}]})";
+  PreviewRenderer preview;
+  ASSERT_TRUE(SaveLmcFile(file.path, source, preview, false));
+  const auto original = ReadAllBytes(file.path);
+  LmcTexture texture;
+  GuiState edited;
+  ASSERT_TRUE(LoadLmcFile(file.path, edited, texture));
+  const auto rules = edited.exclusive_colors;
+  std::string exported;
+  ASSERT_TRUE(BuildExportJsonOrWarn(edited, &exported, nullptr));
+  const auto original_export = exported;
+  ASSERT_TRUE(DocumentOps(edited).DeleteEntry(EntryId{ 41 }));
+  auto expect_refused = [&] {
+    EXPECT_FALSE(SaveLmcFile(file.path, edited, preview, false));
+    EXPECT_EQ(ReadAllBytes(file.path), original);
+    EXPECT_FALSE(BuildExportJsonOrWarn(edited, &exported, nullptr));
+    EXPECT_EQ(exported, original_export);
+    GuiState reopened;
+    ASSERT_TRUE(LoadLmcFile(file.path, reopened, texture));
+    EXPECT_EQ(reopened.exclusive_colors, rules);
+    EXPECT_NE(reopened.Find(EntryId{ 41 }), nullptr);
+  };
+  expect_refused();
+  EXPECT_EQ(edited.exclusive_colors, rules);
+  // A dangling condition alone must also fail, not disappear from an AND.
+  edited.exclusive_colors = R"({"assignment":"exclusive","classes":[
+    {"created":2,"combine":"all","match":[{"population":42},{"population":41}],"color":[1,1,0]}]})";
+  expect_refused();
+  edited.exclusive_colors = R"({"assignment":"exclusive","classes":[]})";
+  ASSERT_TRUE(SaveLmcFile(file.path, edited, preview, false));
+  ASSERT_TRUE(LoadLmcFile(file.path, source, texture));
+  EXPECT_EQ(source.Find(EntryId{ 41 }), nullptr);
+  EXPECT_NE(source.Find(EntryId{ 42 }), nullptr);
+}
+
 TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMetadata) {
   TempFile legacy{ TempPath("lumice_v7_grouped_rows.lmc") };
   TempFile saved{ TempPath("lumice_v6_flat_rows.lmc") };
@@ -360,7 +405,7 @@ TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMet
   EXPECT_EQ(clean_json["layers"][0]["entries"][0]["filter"]["summands"], nlohmann::json(expected));
   EXPECT_EQ(clean_json.dump().find("\"group\""), std::string::npos);
   // The read extension is bounded: a future, unknown container still fails atomically.
-  WriteU32Field(bytes, kVersionField, 9);
+  WriteU32Field(bytes, kVersionField, 10);
   ASSERT_TRUE(WriteAllBytes(legacy.path, bytes));
   const std::string before = SerializeGuiStateJson(loaded);
   EXPECT_FALSE(LoadLmcFile(legacy.path.string(), loaded, texture));

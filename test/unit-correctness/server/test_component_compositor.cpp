@@ -202,6 +202,28 @@ RaypathColorRef MakeRef(uint16_t layer, uint16_t crystal, SimpleFilterParam pred
 // -----------------------------------------------------------------------------
 // A. Per-pixel mode math.
 // -----------------------------------------------------------------------------
+TEST(ComponentCompositor, ExclusiveSamePixelConservesRawLuminance) {
+  auto table = MakeSingletonClassTable(3, { kRed, kGreen });
+  table.program_.enabled = 1;
+  table.program_.count = 2;
+  table.program_.terms[0] = (1u << 16) | 1u;
+  table.program_.terms[1] = (2u << 16) | 2u;
+  table.program_.created[0] = 2;
+  table.program_.created[1] = 1;
+  table.program_.suppress[1] = 1;
+  RenderConsumer consumer(MakeRenderConfig(3), lumice::test::kTestThreadBudget, table);
+  const auto y = SpectrumToYSingle(kWl, 1.0f);
+  consumer.Consume(MakeBatch({ 1, 3, 0 }, { 70 / y, 30 / y, 20 / y }));
+  consumer.PrepareSnapshot();
+  const int p = FindLitPixel(consumer, 9);
+  ASSERT_GE(p, 0);
+  EXPECT_FLOAT_EQ(consumer.GetColorClassLaneY(0)[p], 70);
+  EXPECT_FLOAT_EQ(consumer.GetColorClassLaneY(1)[p], 30);
+  EXPECT_FLOAT_EQ(consumer.ColorPlanes()[3][p], 20);
+  EXPECT_FLOAT_EQ(consumer.GetRawXyzResult().xyz_buffer_[3 * p + 1], 120);
+  EXPECT_EQ(consumer.ColorConflicts()[1], 0u);
+}
+
 TEST(ComponentCompositor, DominantAdditivePainterPerPixelMath) {
   constexpr int kRes = 3;  // 9 px → single lit pixel exposed Y < 1 (no clamp)
   const int total_pix = kRes * kRes;

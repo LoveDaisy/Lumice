@@ -368,6 +368,8 @@ class Server {
    *         and consumers stay put. Only the next acquired result frame re-composites.
    */
   Error SetRaypathColors(const ColorClassDisplay* classes, int class_count, const int* z_order, CompositeMode mode);
+  // Exclusive-only display change. Does not restart or reassign rays.
+  Error SetNaturalVisible(bool visible);
 
   /**
    * @brief Per-color-class empty-arc detector (task-342.3 AC4).

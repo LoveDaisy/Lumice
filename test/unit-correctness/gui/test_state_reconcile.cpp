@@ -116,6 +116,8 @@ const Row kStructuralRows[] = {
   { "renderer.sim_resolution_index", "renderer", [](GuiState& s) { s.renderer.sim_resolution_index += 1; }, true, false,
     false },
   { "filters", "filters", [](GuiState& s) { s.filters.push_back(Rule()); }, true, true, false },
+  { "exclusive assignment", "exclusive_colors",
+    [](GuiState& s) { s.exclusive_colors = R"({"assignment":"exclusive","classes":[]})"; }, true, true, false },
   { "raypath_color cardinality", "raypath_color", [](GuiState& s) { s.raypath_color.emplace_back(); }, true, true,
     false },
   { "raypath_color combine rule", "raypath_color", [](GuiState& s) { s.raypath_color[0].combine = 1; }, true, true,

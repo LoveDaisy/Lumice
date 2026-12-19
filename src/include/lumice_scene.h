@@ -830,11 +830,12 @@ LUMICE_API LUMICE_ErrorCode LUMICE_SceneAddRenderer(LUMICE_Scene* scene, const L
 LUMICE_API LUMICE_ErrorCode LUMICE_SceneGetRenderer(const LUMICE_Scene* scene, int index, LUMICE_RenderParam* out);
 LUMICE_API LUMICE_ErrorCode LUMICE_SceneAddScatterLayer(LUMICE_Scene* scene, const LUMICE_ScatterLayer* layer,
                                                         int* out_id);
+// Appends a legacy class only. Exclusive scenes return LUMICE_ERR_INVALID_CONFIG.
 LUMICE_API LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene* scene, const LUMICE_ColorClass* color_class,
                                                       int* out_id);
 
 // ---------- Scalar / whole-group settings, grouped by subsystem ----------
-// Each Set* is idempotent (last write wins) and callable in any order. Returns
+// Last write wins. SetExclusiveColors requires the scattering entries first. Returns
 // LUMICE_ERR_NULL_ARG for a NULL scene, LUMICE_ERR_INVALID_CONFIG / _INVALID_VALUE for an
 // invalid value.
 //
@@ -867,6 +868,14 @@ LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetSimParams(LUMICE_Scene* scene, int in
 // mode: LUMICE_RAY_ALLOCATION_PROPORTIONAL / _ADAPTIVE. Any other value is rejected with
 // LUMICE_ERR_INVALID_CONFIG and leaves the scene untouched.
 LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetRayAllocation(LUMICE_Scene* scene, int mode);
+// Replace the entire raypath_color block (including any legacy classes) with
+// a deep copy of the exclusive JSON object. Bind one ID per existing entry in
+// layer then entry order (zero = unnamed). A correct count cannot detect a
+// permuted array. CommitScene validates the bindings. To return to legacy
+// classes, build or load a legacy scene; an empty exclusive list is all-natural.
+LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetExclusiveColors(LUMICE_Scene* scene, const char* colors_json,
+                                                           const unsigned* populations, int count);
+
 LUMICE_API LUMICE_ErrorCode LUMICE_SceneSetColorMode(LUMICE_Scene* scene, int raypath_color_mode);
 
 // ---------- Serialization: decoupled from commit ----------

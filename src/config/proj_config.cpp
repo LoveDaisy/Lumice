@@ -28,6 +28,8 @@ void to_json(nlohmann::json& j, const SceneConfig& s) {
     nlohmann::json entries = nlohmann::json::array();
     for (const auto& e : m.setting_) {
       nlohmann::json j_entry;
+      if (e.population_)
+        j_entry["population"] = e.population_;
       j_entry["crystal"] = e.crystal_.id_;
       j_entry["proportion"] = e.crystal_proportion_;
       if (e.filter_.id_ != kInvalidId) {

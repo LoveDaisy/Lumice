@@ -72,7 +72,7 @@ inline bool IsValidMarkerId(int id) {
 // It is still an OWNING type (raypath_color, and each compositions[i]'s term_ids/term_counts),
 // so it must never be copied by value — enforced by scripts/check_policies.py's
 // `no-config-by-value-copy` gate, which lists it in GUARDED_OWNING_TYPES. Use ConfigScratchGuard
-// for scope-bound release.
+// for scope-bound release. Construct with ConfigScratch{}; the JSON member makes bytewise reset invalid.
 struct ConfigScratch {
   // Crystals
   LUMICE_CrystalParam crystals[LUMICE_MAX_CONFIG_CRYSTALS];
@@ -119,13 +119,16 @@ struct ConfigScratch {
   // Scene: scattering
   LUMICE_ScatterLayer scattering[LUMICE_MAX_CONFIG_SCATTER_LAYERS];
   int scatter_count;
+  unsigned populations[LUMICE_MAX_CONFIG_SCATTER_LAYERS][LUMICE_MAX_CONFIG_SCATTER_ENTRIES];
+  // The exclusive language has no legacy C struct equivalent. Store the
+  // canonical object made by the engine codec; null selects legacy classes.
+  nlohmann::json exclusive_colors;
 
-  // Raypath color classes. raypath_color_count == 0 disables the color
-  // path entirely. Ownership: raypath_color is owned by this struct and must be allocated /
-  // released only through ConfigCreateColorClasses / ConfigReleaseColorClasses. Zero-initializing
-  // this struct (e.g. `ConfigScratch cfg{};`) leaves raypath_color == nullptr /
-  // raypath_color_count == 0, which is the "no color classes" state and is safe to release
-  // (Release is idempotent / null-safe).
+  // Legacy raypath color classes. Count zero does not disable an exclusive
+  // document, which always retains its natural XYZ planes. Ownership: raypath_color is owned by this struct and must be
+  // allocated / released only through ConfigCreateColorClasses / ConfigReleaseColorClasses. Value-initializing this
+  // struct (e.g. `ConfigScratch cfg{};`) leaves raypath_color == nullptr / raypath_color_count == 0, which is the "no
+  // color classes" state and is safe to release (Release is idempotent / null-safe).
   LUMICE_ColorClass* raypath_color;
   int raypath_color_count;
   int raypath_color_mode;  // LUMICE_COLOR_MODE_DOMINANT / _ADDITIVE / _PAINTER

@@ -20,6 +20,15 @@ namespace {
 struct ActiveClass {
   size_t idx;
   const float* lane;
+  const float* x = nullptr;
+  const float* z = nullptr;
+
+  void Natural(size_t p, float scale, float* rgb) const {
+    float xyz[3]{ x[p] * scale, lane[p] * scale, z[p] * scale };
+    float clipped[3];
+    GamutClipXyz(xyz, clipped);
+    XyzToLinearRgb(clipped, rgb);
+  }
 };
 
 // Visibility axis (plan §4): solo (when any class is solo'd) restricts to the
@@ -63,6 +72,11 @@ std::vector<ActiveClass> GatherActiveClasses(const RenderConsumer& consumer, con
     }
     active.push_back({ idx, lane });
   }
+  if (class_table.program_.enabled && class_table.natural_ && !any_solo) {
+    const auto n = class_table.classes_.size();
+    active.push_back(
+        { n, consumer.GetColorClassLaneY(n + 1), consumer.GetColorClassLaneY(n), consumer.GetColorClassLaneY(n + 2) });
+  }
   return active;
 }
 
@@ -80,7 +94,12 @@ void CompositeDominantPixel(const std::vector<ActiveClass>& active, const ColorC
     }
   }
   if (best >= 0) {
-    const float* c = class_table.classes_[active[static_cast<size_t>(best)].idx].color_;
+    const auto& winner = active[static_cast<size_t>(best)];
+    if (winner.x) {
+      winner.Natural(p, s, out);
+      return;
+    }
+    const float* c = class_table.classes_[winner.idx].color_;
     out[0] = c[0] * best_ey;
     out[1] = c[1] * best_ey;
     out[2] = c[2] * best_ey;
@@ -95,6 +114,13 @@ void CompositeAdditivePixel(const std::vector<ActiveClass>& active, const ColorC
   for (size_t k = 0; k < active.size(); ++k) {
     const float ey = active[k].lane[p] * s;
     if (ey <= 0.0f) {
+      continue;
+    }
+    if (active[k].x) {
+      float rgb[3];
+      active[k].Natural(p, s, rgb);
+      for (int j = 0; j < 3; ++j)
+        acc[j] += rgb[j];
       continue;
     }
     const float* c = class_table.classes_[active[k].idx].color_;
@@ -125,6 +151,13 @@ void CompositePainterPixel(const std::vector<ActiveClass>& active, const ColorCl
                            float participating_exposure_scale, size_t p, float* out) {
   float T = 1.0f;
   for (size_t k = 0; k < active.size() && T > 0.0f; ++k) {
+    if (active[k].x) {
+      float rgb[3];
+      active[k].Natural(p, participating_exposure_scale, rgb);
+      for (int j = 0; j < 3; ++j)
+        out[j] += T * rgb[j];
+      break;
+    }
     const float alpha = std::min(active[k].lane[p] * participating_exposure_scale, 1.0f);
     if (alpha <= 0.0f) {
       continue;
@@ -202,7 +235,7 @@ float ComputeParticipatingP99Y(const std::vector<ActiveClass>& active, size_t pi
 bool CompositeColorClassesLinear(const RenderConsumer& consumer, const ColorClassTable& class_table, CompositeMode mode,
                                  float display_exposure_scale, std::vector<float>& out_linear_rgb,
                                  float* out_participating_p99_y) {
-  if (class_table.referenced_mask_ == 0) {
+  if (!class_table.program_.enabled && class_table.referenced_mask_ == 0) {
     return false;
   }
 
@@ -217,11 +250,7 @@ bool CompositeColorClassesLinear(const RenderConsumer& consumer, const ColorClas
     return true;
   }
 
-  // task-347 (Fix B) reorder: gather participants + compute the anchor P99
-  // BEFORE the exposure scalar. The old order ran ComputeParticipatingP99Y
-  // AFTER the pixel loop (only as an out-parameter report); moving it here
-  // lets the P99 feed ParticipatingExposureScale so a visibility change
-  // re-anchors the composite in the SAME DoSnapshot call.
+  // Report participating P99 in both formats. Only legacy relative exposure uses it.
   const std::vector<ActiveClass> active = GatherActiveClasses(consumer, class_table);
   if (active.empty()) {
     if (out_participating_p99_y != nullptr) {
@@ -231,22 +260,8 @@ bool CompositeColorClassesLinear(const RenderConsumer& consumer, const ColorClas
   }
   const float participating_p99 = ComputeParticipatingP99Y(active, n);
 
-  // Single-scalar exposure invariant (a03 / doc §4.3): every participating
-  // lane sees the SAME anchor; per-lane / per-class renormalization is the
-  // scrum-336 spike's false-color bug and is structurally excluded. Fix B:
-  // the anchor `A` comes from the participating-P99 self-anchor (not the mono
-  // ExposureScale) so hiding a bright class instantly re-anchors the rest.
-  //
-  // doc §4.8: split A / s.
-  //   - dominant / additive: keep the pre-existing single scalar
-  //     `s = A * display_exposure_scale` (byte-for-byte behavior preserved).
-  //   - painter: alpha driven by `A` alone (self-anchor only) so the occluder
-  //     structure is EV-independent; `display_exposure_scale` becomes a pure
-  //     post-composite brightness multiplier + clamp, applied per-pixel below.
-  // Which anchor `A` is depends on the renderer's ev_mode; RenderConsumer::CompositeAnchorScale
-  // owns that choice, so everything below stays one single-scalar path. Under kAbsolute the
-  // participating P99 is not the anchor and is still reported out — it remains a true statistic
-  // about the frame, just no longer the thing the exposure is measured against.
+  // All participating lanes share A. Painter uses A alone for opacity and
+  // applies display EV to the result; dominant and additive use their product.
   //
   // TIMING, and it differs from the mono preview's: `config_.ev_mode_` is refreshed at
   // CommitConfig, so flipping the GUI's exposure Mode combo reaches THIS path on the next Run,
@@ -257,7 +272,10 @@ bool CompositeColorClassesLinear(const RenderConsumer& consumer, const ColorClas
   // multipliers — the pushed value is a bare stop count with no mode branch in it, and the mode
   // chooses only which anchor `A` is — so they cannot contradict each other; the composite simply
   // reaches the new anchor later. Do not read "mono is same-frame" as a promise about this path.
-  const float A = consumer.CompositeAnchorScale(participating_p99);
+  // Exclusive Colors keeps the physical exposure so an unpainted sky
+  // alone is identical to the natural rendering, not independently metered.
+  const float A =
+      class_table.program_.enabled ? consumer.ExposureScale() : consumer.CompositeAnchorScale(participating_p99);
   if (A <= 0.0f) {
     // task-347 semantic tightening: `participating_p99` is now known even on
     // this early-return path (it was computed above). Publish it so consumers

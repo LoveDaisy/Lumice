@@ -1291,6 +1291,7 @@ SceneDocument LoadDefaultDocument(std::optional<std::filesystem::path> override_
   state.layers.clear();
   state.filters.clear();
   state.raypath_color.clear();
+  state.exclusive_colors.clear();
 
 
   return state;

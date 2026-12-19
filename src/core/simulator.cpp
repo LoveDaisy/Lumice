@@ -802,6 +802,9 @@ namespace {
 // scene equality compares everything else. See RayAllocationInputsChanged.
 SceneConfig MaskRayAllocationIndifferentFields(const SceneConfig& scene) {
   SceneConfig masked = scene;
+  for (auto& layer : masked.ms_)
+    for (auto& entry : layer.setting_)
+      entry.population_ = 0;
   masked.ray_num_ = 0;
   masked.geom_clock_ = 0;
   masked.ray_allocation_ = SceneConfig::RayAllocationMode::kProportional;
@@ -1855,7 +1858,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       // `MatchSummandMask` then reports per-predicate matches without a second
       // predicate implementation. Depends only on config, so compute once per ci.
       ColorGatePlacement color_placement =
-          ColorGatePlacementFor(color_gate_table, static_cast<IdType>(mi), s.crystal_.id_);
+          ColorGatePlacementFor(color_gate_table, static_cast<IdType>(mi), s.crystal_.id_, s.population_);
 
       bool deterministic = IsDeterministic(s.crystal_.param_);
 

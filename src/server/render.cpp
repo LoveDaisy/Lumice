@@ -246,12 +246,17 @@ RenderConsumer::RenderConsumer(RenderConfig config, int thread_budget, ColorClas
   // task-339.3: allocate one W*H Y-lane per color class (compact by z-order).
   // Empty class table → no lane state, pre-336 zero heap allocations.
   if (HasColorClasses() && lane_pixel_count_ > 0) {
-    size_t class_count = class_table_.classes_.size();
+    size_t class_count = class_table_.LaneCount();
+    if (class_table_.program_.enabled) {
+      conflicts_.resize(class_table_.classes_.size());
+      lane_pool_ = std::make_shared<FrameBufferPool<float>>();
+    }
     lane_y_.resize(class_count);
     snapshot_lane_y_.resize(class_count);
     for (size_t i = 0; i < class_count; ++i) {
       lane_y_[i] = std::make_unique<double[]>(lane_pixel_count_);
-      snapshot_lane_y_[i] = std::make_unique<float[]>(lane_pixel_count_);
+      snapshot_lane_y_[i] = lane_pool_ ? lane_pool_->Acquire(lane_pixel_count_) :
+                                         std::shared_ptr<float[]>(std::make_unique<float[]>(lane_pixel_count_));
     }
   }
 }
@@ -451,13 +456,17 @@ void RenderConsumer::ConsumeDeviceFused(const SimData& data) {
   const std::vector<float>& lanes =
       renderer_index_ < data.lane_pixel_data_.size() ? data.lane_pixel_data_[renderer_index_] : kNoLanes;
   const bool lane_shape_ok = !lanes.empty() && lane_slots > 0 && data.lane_class_count_ > 0 && pix_wh > 0 &&
-                             lanes.size() == data.lane_class_count_ * pix_wh;
+                             lanes.size() == data.lane_class_count_ * pix_wh + class_table_.TieSlots();
   if (lane_shape_ok) {
     // Iterate min(server-side lane count, drained class count) — the server
     // sizes lane_y_ from RaypathColorConfig at consumer construction so both
     // paths should agree, but tolerate a smaller drain gracefully rather than
     // walking past the smaller allocation.
     const size_t n_classes = std::min(lane_slots, data.lane_class_count_);
+    for (size_t i = 0; i < class_table_.TieSlots(); ++i) {
+      if (lanes[data.lane_class_count_ * pix_wh + i] > 0)
+        conflicts_[i / conflicts_.size()] |= 1u << (i % conflicts_.size());
+    }
     for (size_t c = 0; c < n_classes; ++c) {
       double* dst = lane_y_[c].get();
       const float* src = lanes.data() + c * pix_wh;
@@ -541,48 +550,30 @@ void RenderConsumer::Consume(const SimData& data) {
       // so consume_count_ and LogConsumeProfile's per-batch averages keep their meaning.
       auto t0 = std::chrono::steady_clock::now();
       const auto& pr = data.projected_[renderer_index_];
-      const bool per_ray_wl = !pr.main_wl_.empty();
-      const size_t main_n = pr.main_pixel_.size();
-      if (main_n > 0) {
-        if (per_ray_wl) {
-          SpectrumToXyzPerRay(pr.main_wl_.data(), pr.main_w_.data(), pr.main_pixel_.data(), internal_xyz_.get(),
-                              main_n);
-        } else {
-          SpectrumToXyz(data.curr_wl_, pr.main_w_.data(), pr.main_pixel_.data(), internal_xyz_.get(), main_n);
-        }
-      }
-      total_intensity_ += pr.landed_weight_;
-      const bool has_component = HasColorClasses() && !pr.main_component_.empty();
-      if (has_component && main_n > 0) {
-        AccumulateColorClassLanes(per_ray_wl, pr.main_wl_.data(), data.curr_wl_, pr.main_w_.data(),
-                                  pr.main_component_.data(), pr.main_pixel_.data(), main_n);
-      }
-      const size_t overlap_n = pr.overlap_pixel_.size();
-      if (overlap_n > 0) {
-        // Pass 2 does NOT update total_intensity_ — preserves normalization (same rule as
-        // the projecting branch below).
-        if (per_ray_wl) {
-          SpectrumToXyzPerRay(pr.overlap_wl_.data(), pr.overlap_w_.data(), pr.overlap_pixel_.data(),
-                              internal_xyz_.get(), overlap_n);
-        } else {
-          SpectrumToXyz(data.curr_wl_, pr.overlap_w_.data(), pr.overlap_pixel_.data(), internal_xyz_.get(), overlap_n);
-        }
-        // On the globe every non-landed hit is a back-side hit; its share is also kept apart (see
-        // internal_far_xyz_). Same inputs, same call, a second accumulator.
-        if (internal_far_xyz_ != nullptr) {
-          if (per_ray_wl) {
-            SpectrumToXyzPerRay(pr.overlap_wl_.data(), pr.overlap_w_.data(), pr.overlap_pixel_.data(),
-                                internal_far_xyz_.get(), overlap_n);
-          } else {
-            SpectrumToXyz(data.curr_wl_, pr.overlap_w_.data(), pr.overlap_pixel_.data(), internal_far_xyz_.get(),
-                          overlap_n);
-          }
-        }
-        if (has_component) {
-          AccumulateColorClassLanes(per_ray_wl, pr.overlap_wl_.data(), data.curr_wl_, pr.overlap_w_.data(),
-                                    pr.overlap_component_.data(), pr.overlap_pixel_.data(), overlap_n);
-        }
-      }
+      // A globe batch can land exclusively on the back. Each hit list owns
+      // its sidecars; an empty main list says nothing about the overlap.
+      auto accumulate = [&](const auto& pixels, const auto& weights, const auto& wavelengths, const auto& components,
+                            bool overlap) {
+        const size_t n = pixels.size();
+        if (n == 0)
+          return;
+        const bool per_ray_wl = !wavelengths.empty();
+        auto add_xyz = [&](auto* target) {
+          if (per_ray_wl)
+            SpectrumToXyzPerRay(wavelengths.data(), weights.data(), pixels.data(), target, n);
+          else
+            SpectrumToXyz(data.curr_wl_, weights.data(), pixels.data(), target, n);
+        };
+        add_xyz(internal_xyz_.get());
+        if (overlap && internal_far_xyz_)
+          add_xyz(internal_far_xyz_.get());
+        if (HasColorClasses() && components.size() == n)
+          AccumulateColorClassLanes(per_ray_wl, wavelengths.data(), data.curr_wl_, weights.data(), components.data(),
+                                    pixels.data(), n);
+      };
+      accumulate(pr.main_pixel_, pr.main_w_, pr.main_wl_, pr.main_component_, false);
+      accumulate(pr.overlap_pixel_, pr.overlap_w_, pr.overlap_wl_, pr.overlap_component_, true);
+      total_intensity_ += pr.landed_weight_;  // Only main hits participate in normalization.
       consume_count_++;
       consume_accum_us_ += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
       return;
@@ -806,6 +797,22 @@ void RenderConsumer::AccumulateColorClassLanes(bool per_ray_wl, const float* wl_
   size_t class_count = lane_y_.size();
   for (size_t i = 0; i < num; ++i) {
     uint64_t mask = comp_buf[i];
+    if (class_table_.program_.enabled) {
+      const auto n = static_cast<unsigned>(class_table_.classes_.size());
+      const auto decision = AssignColor(class_table_.program_, static_cast<unsigned>(mask), n);
+      const size_t pixel = static_cast<size_t>(xy_buf[i]);
+      const float wavelength = per_ray_wl ? wl_buf[i] : curr_wl;
+      if (decision.winner == n) {
+        float xyz[3]{};
+        SpectrumToXyz(wavelength, w_buf + i, nullptr, xyz);
+        for (size_t j = 0; j < 3; ++j)
+          lane_y_[n + j][pixel] += xyz[j];
+      } else {
+        conflicts_[decision.winner] |= decision.tied;
+        lane_y_[decision.winner][pixel] += SpectrumToYSingle(wavelength, w_buf[i]);
+      }
+      continue;
+    }
     if ((mask & ref_mask) == 0) {
       continue;
     }
@@ -874,7 +881,10 @@ void RenderConsumer::PrepareSnapshot() {
   // two-phase snapshot protocol, narrowed the same way as the plane above.
   // PostSnapshot is not touched: lanes carry raw Y, no EV/sRGB conversion
   // (compositor multiplies by ExposureScale()).
+  snapshot_conflicts_ = conflicts_;
   for (size_t c = 0; c < lane_y_.size(); ++c) {
+    if (lane_pool_)
+      snapshot_lane_y_[c] = lane_pool_->Acquire(lane_pixel_count_);
     const double* src = lane_y_[c].get();
     float* dst = snapshot_lane_y_[c].get();
     for (size_t p = 0; p < lane_pixel_count_; ++p) {
@@ -1533,6 +1543,7 @@ void RenderConsumer::Reset() {
   }
   // task-339.3: zero per-class lanes; snapshot_lane_y_ is not zeroed here
   // (PrepareSnapshot will overwrite it, mirroring snapshot_xyz_).
+  std::fill(conflicts_.begin(), conflicts_.end(), 0u);
   for (auto& lane : lane_y_) {
     std::fill_n(lane.get(), lane_pixel_count_, 0.0);
   }

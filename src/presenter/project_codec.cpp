@@ -1098,9 +1098,13 @@ int RaypathCommaMigrationCount() {
   return g_raypath_comma_migrated_count;
 }
 
-std::string SerializeGuiStateJson(const SceneDocument& state) {
+static json ProjectJson(const SceneDocument& state) {
   json root;
 
+  if (!state.exclusive_colors.empty()) {
+    root["exclusive_colors"] = json::parse(state.exclusive_colors);
+    root["next_population"] = state.next_entry_id;
+  }
   // Inline values remain readable by older projects. Optional link keys preserve pool identity;
   // without them old inline entries remain independent even when their values happen to match.
   root["layers"] = json::array();
@@ -1118,6 +1122,8 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
           crystal_links.emplace(entry.crystal_id, static_cast<int>(crystal_links.size())).first->second;
       je["proportion"] = entry.proportion;
       je["enabled"] = entry.enabled;
+      if (!state.exclusive_colors.empty() && entry.PopulationId())
+        je["population"] = entry.PopulationId();
       if (entry.filter_id.has_value() && !CompiledFilter(state.filters[*entry.filter_id]).param.empty()) {
         je["filter"] = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id++);
         je["filter_link"] = filter_links.emplace(*entry.filter_id, static_cast<int>(filter_links.size())).first->second;
@@ -1263,7 +1269,11 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
   // panel grows a "difference" row reading "this build vs. the build that saved the file".
   root["app_version"] = ProjectWriterVersion();
 
-  return root.dump(2);
+  return root;
+}
+
+std::string SerializeGuiStateJson(const SceneDocument& state) {
+  return ProjectJson(state).dump(2);
 }
 
 
@@ -1278,6 +1288,9 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
   }
 
   SceneDocument state;
+  if (root.contains("exclusive_colors")) {
+    state.next_entry_id = root.at("next_population").get<uint64_t>();
+  }
   // Absent project fields retain the historical wire default, not the new-scene seed.
   state.lamp.extinction_per_km = 0;
   ResetRaypathCommaMigrationCount();
@@ -1645,6 +1658,8 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
         RaypathCommaMigrationCount());
   }
 
+  if (root.contains("exclusive_colors") && !RestoreColorBindings(state, root.at("layers"), root.at("exclusive_colors")))
+    return false;
   state.EnsureEntityIds();
   out_state = std::move(state);
   return true;
@@ -1706,7 +1721,10 @@ static constexpr uint32_t kLmcMagic = 0x00434D4C;  // "LMC\0" as little-endian u
 // still read (float32, then quantized on upload like any live frame, so it shows what a v6 re-save
 // of it shows); the bump is what stops a v=5 binary from inflating half the bytes it expects and
 // reading them as floats.
-static constexpr uint32_t kLmcVersion = 8;
+// Keep ordinary projects readable by v8 (Lamp). Only exclusive Colors needs
+// v9: a v8 reader would silently discard the rules and their population IDs.
+static constexpr uint32_t kLmcLegacyVersion = 8;
+static constexpr uint32_t kLmcVersion = 9;
 static constexpr uint32_t kLmcHeaderSize = 44;
 static constexpr uint32_t kLmcFlagHasTexture = 0x1;
 // Set iff the texture section holds radiance-only pixels (v >= 4). Read rather than inferred from
@@ -2005,7 +2023,19 @@ static bool DecodeXyzHalfTextureSection(const std::vector<unsigned char>& sectio
 }
 
 bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, const ProjectTextureView& preview) {
-  std::string json_payload = SerializeGuiStateJson(state);
+  // Check the exact payload before opening (and truncating) an existing project.
+  std::string json_payload;
+  try {
+    const auto root = ProjectJson(state);
+    if (root.contains("exclusive_colors") && !ValidColorBindings(root.at("layers"), root.at("exclusive_colors"))) {
+      GUI_LOG_ERROR("[LMC] Cannot save: invalid or missing population binding in exclusive Colors");
+      return false;
+    }
+    json_payload = root.dump(2);
+  } catch (const json::exception& error) {
+    GUI_LOG_ERROR("[LMC] Cannot serialize project: {}", error.what());
+    return false;
+  }
 
   // Encode the texture section in memory if requested. The renderer's CPU mirror says which of
   // the three encodings it holds (PreviewRenderer::GetCpuTextureMode), and the flags written
@@ -2065,7 +2095,7 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
   // Write header
   uint32_t flags = has_texture ? tex_flags : 0;
   WriteU32(out, kLmcMagic);
-  WriteU32(out, kLmcVersion);
+  WriteU32(out, state.exclusive_colors.empty() ? kLmcLegacyVersion : kLmcVersion);
   WriteU32(out, flags);
   WriteU64(out, json_offset);
   WriteU64(out, json_size);
@@ -2112,9 +2142,8 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
     return false;
   }
 
-  constexpr uint32_t kMaxReadableLmcVersion = 8;  // v8 adds retained Lamp editing state.
-  if (version > kMaxReadableLmcVersion) {
-    GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kMaxReadableLmcVersion);
+  if (version > kLmcVersion) {
+    GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kLmcVersion);
     return false;
   }
   if (version < 1) {

@@ -306,9 +306,7 @@ constexpr size_t kMaxColorClassesDevice = 16u;
 //                             layout.
 //   color_bits_offset       : same as color_desc_offset — 0 in the independent
 //                             d_color_bit_map_ layout, kept for name parity.
-//   color_class_count       : number of active color classes (0 → skip lane
-//                             accumulation; d_class_lane_buf_ stays a 4-byte
-//                             dummy).
+//   color_class_count       : N painted classes. Exclusive mode also writes natural XYZ at N=0.
 //   color_class_bits[]      : per-class OR-union of member component bits (matches
 //                             ColorClass.member_bits_).
 //   color_class_combine[]   : per-class predicate combinator (0 = kAny; 1 = kAll).
@@ -319,12 +317,13 @@ struct ColorGateParams {
   uint32_t color_class_count;
   unsigned long long color_class_bits[kMaxColorClassesDevice];
   uint8_t  color_class_combine[kMaxColorClassesDevice];
+  ColorProgram assignment;
 };
 // Layout audit: 4 uint32 (16B) + ulong[16] (128B, at 16 → 8-aligned) +
 // uint8[16] (16B, at 144). Total 160B; trailing pad to align to 8B not needed
 // (160 % 8 == 0). This is CUDA-only and passed by value to the kernel; unlike
 // Metal's KernelParams the layout does not need to match a MSL sibling struct.
-static_assert(sizeof(ColorGateParams) == 160u,
+static_assert(sizeof(ColorGateParams) == 160u + sizeof(ColorProgram),
               "ColorGateParams size mismatch — update layout audit above if fields "
               "are added or reordered");
 
@@ -353,9 +352,7 @@ constexpr size_t kMaxRenderersDeviceCuda = 4u;
 //   xyz_off   : float index into d_xyz_buf_ where this renderer's W*H*3 XYZ
 //               plane starts. Planes are packed back-to-back in renderer order.
 //   lane_off  : float index into d_class_lane_buf_ where this renderer's
-//               class_count*W*H lane region starts, laid out class-major
-//               inside the region exactly as the single-renderer buffer was:
-//               lane[lane_off + c * W*H + pix].
+//               color region starts (see SimData::lane_pixel_data_).
 //   far_off   : float index into d_xyz_buf_ where this renderer's
 //               FAR-SIDE-ONLY W*H*3 plane starts — the globe back-side hits'
 //               share of its XYZ plane, kept apart so the host can clip a
@@ -476,7 +473,7 @@ __device__ inline void FanColorClassLanes(float* d_class_lane_buf,
                                            const ColorGateParams& color_params,
                                            unsigned long long this_mask, uint32_t pix,
                                            uint32_t img_w, uint32_t img_h,
-                                           float cmf_y, float weight);
+                                           float cmf_x, float cmf_y, float cmf_z, float weight);
 
 // S2 device-fused projection + XYZ accumulation for the ms_mode==0 emit gate.
 // Mirrors the Metal final-layer `proj_type==0 / proj_type==1` blocks
@@ -502,9 +499,7 @@ __device__ inline void FanColorClassLanes(float* d_class_lane_buf,
 // Overlap-ring hits are included to match CPU RenderConsumer's Pass 2
 // AccumulateColorClassLanes semantics (Metal MSL: lumice_trace.metal:848-863
 // / :997-1010) — an overlap hit contributes to lane Y without contributing to
-// landed_weight. Zero-cost when color_params.color_class_count == 0 (single
-// branch skip inside FanColorClassLanes) so the existing physical-filter path
-// pays nothing when no raypath_color config is present.
+// landed_weight. Only legacy zero-class sessions skip all color writes.
 // Online ray-allocation tally: how many addresses the per-warp partial sums of one
 // (layer, ci) dispatch are spread over (a power of two; the epilogue masks with
 // it). Device layout per ci: [w × kAllocTallySlots][w² × kAllocTallySlots].
@@ -525,11 +520,7 @@ __device__ inline void EmitToDeviceXyz(float* __restrict__ d_xyz_buf,
                                        // / lane-region offsets each.
                                        const RendererPlaneDesc* __restrict__ d_renderers,
                                        uint32_t num_renderers,
-                                       // task-358.2 Y-lane fan-out args. Pass
-                                       // nullptr for d_class_lane_buf when the
-                                       // caller has no lane accumulator; the
-                                       // FanColorClassLanes call is skipped
-                                       // whenever color_class_count == 0.
+                                       // Exclusive sessions require a real buffer even without classes.
                                        float* d_class_lane_buf,
                                        const ColorGateParams& color_params,
                                        unsigned long long this_mask,
@@ -614,11 +605,10 @@ __device__ inline void EmitToDeviceXyz(float* __restrict__ d_xyz_buf,
         // class at this projected pixel. Overlap-ring hits included (bump_landed
         // may be false) to match CPU/Metal semantics — an overlap contributes to
         // lane Y though not to landed_weight. Region r of the lane buffer starts
-        // at rd.lane_off (0 when class_count==0: the buffer is then a dummy that
-        // FanColorClassLanes never touches).
+        // at rd.lane_off, including any natural planes and tie slots.
         if (d_class_lane_buf != nullptr) {
           FanColorClassLanes(d_class_lane_buf + rd.lane_off, color_params, this_mask, pix_flat,
-                             static_cast<uint32_t>(proj.img_w), static_cast<uint32_t>(proj.img_h), cmf_y, w_hit);
+                             static_cast<uint32_t>(proj.img_w), static_cast<uint32_t>(proj.img_h), cmf_x, cmf_y, cmf_z, w_hit);
         }
       }
     }
@@ -701,17 +691,18 @@ __device__ inline unsigned long long ApplyLayerColorBits(unsigned long long carr
   return m;
 }
 
-// task-358.2 Step 4 (AC3 device-side Y-lane accumulation). Mirrors MSL
-// (lumice_trace.metal:848-863 and :997-1010): fan each ray's Y (cmf_y * w)
-// into every active color class whose predicate over `this_mask` is
-// satisfied. Zero-cost when class_count==0 (single branch skip); no-op when
-// bits==0 (class contributes no lanes). CUDA `atomicAdd(float*, float)` is
-// direct (no `atomic_float` type wrapper needed, unlike MSL).
+// Exclusive mode writes one winner or natural XYZ. Legacy mode fans Y
+// into each matching class, with no writes for zero classes.
 __device__ inline void FanColorClassLanes(float* d_class_lane_buf,
                                            const ColorGateParams& color_params,
                                            unsigned long long this_mask, uint32_t pix,
                                            uint32_t img_w, uint32_t img_h,
-                                           float cmf_y, float weight) {
+                                           float cmf_x, float cmf_y, float cmf_z, float weight) {
+  if (color_params.assignment.enabled) {
+    AccumulateExclusive(d_class_lane_buf, color_params.assignment, static_cast<unsigned>(this_mask),
+                        color_params.color_class_count, img_w * img_h, pix, cmf_x * weight, cmf_y * weight, cmf_z * weight);
+    return;
+  }
   if (color_params.color_class_count == 0u) {
     return;
   }
@@ -886,11 +877,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        uint32_t* d_exit_comp_cnt,
                                        uint32_t comp_cap,
                                        uint32_t capture_ray_mask,
-                                       // task-358.2 (cuda-color-parity): Design-2
-                                       // color-pass params. See ColorGateParams
-                                       // comment for field semantics + zero-cost
-                                       // (has_color_groups==0 / class_count==0)
-                                       // gating.
+                                       // Color parameters (see ColorGateParams).
                                        ColorGateParams color_params,
                                        // task-358.2: independent color-region
                                        // filter descriptors + summand→color-bit
@@ -901,16 +888,8 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        // dummy fallback above).
                                        const DeviceFilterDesc* __restrict__ d_color_filter_desc,
                                        const uint8_t* __restrict__ d_color_bit_map,
-                                       // Device Y-lane accumulator. Sized
-                                       // class_count * Σ W_i*H_i floats, one
-                                       // region per renderer packed in renderer
-                                       // order (d_renderers[r].lane_off); a 4B
-                                       // dummy when class_count==0 (kernel
-                                       // branch skip so no read/write occurs).
-                                       // Written via atomicAdd(float*, float).
-                                       // Pixel stride (img_w * img_h) is derived
-                                       // inside EmitToDeviceXyz from that
-                                       // renderer's proj.img_w / proj.img_h so
+                                       // Packed renderer regions at d_renderers[r].lane_off.
+                                       // Only a legacy session without classes uses a dummy.
                                        // no separate size params are needed.
                                        float* __restrict__ d_class_lane_buf,
                                        // Exposure-anchor plane + its fixed projection.
@@ -1152,10 +1131,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
             const float cmf_x = d_wl_pool[wl_idx].cmf_x;
             const float cmf_y = d_wl_pool[wl_idx].cmf_y;
             const float cmf_z = d_wl_pool[wl_idx].cmf_z;
-            // task-358.2 Step 4: EmitToDeviceXyz also fans per-class Y-lane on
-            // each projected hit; d_class_lane_buf may be nullptr / a 4B dummy
-            // when class_count==0 (kernel skips the inner loop). task-358.3:
-            // this_mask now carries only Design-2 colour bits (Fork-C retired).
+            // Accumulate color on every projected hit, including unpainted rays.
             EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
                             cmf_x, cmf_y, cmf_z, w_refl_e,
                             d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
@@ -2509,15 +2485,8 @@ struct CudaTraceBackend::Impl {
   // bindable (kernel color pass gated by `color_params.has_color_groups`).
   DeviceFilterDesc* d_color_filter_desc_ = nullptr;
   uint8_t*          d_color_bit_map_     = nullptr;
-  // task-358.2 Step 4 (AC3 device Y-lane): per-class atomic-float accumulator.
-  //   `class_count_ * Σ W_i*H_i` floats when class_count_ > 0 — one region per
-  //   renderer packed in renderer order (region r starts at
-  //   planes_[r].desc.lane_off); a 4-byte dummy otherwise so the kernel pointer
-  //   stays bindable. Zeroed on allocation and after each drain
-  //   (ReadbackClassLanes). Inside a region the layout matches MSL and CPU
-  //   RenderConsumer: buf[lane_off + c * (W * H) + (py * W + px)]. Regrown
-  //   lazily by EnsureClassLaneBuf on shape / class-count change. Mirrors Metal
-  //   `class_lane_buf_`.
+  // Atomic color regions in renderer order. See SimData::lane_pixel_data_
+  // for the readback layout. ReadbackClassLanes clears them after each drain.
   float*  d_class_lane_buf_        = nullptr;
   size_t  class_lane_pix_capacity_ = 0;  // element count d_class_lane_buf_ was allocated for
   // The EXPOSURE ANCHOR plane and its fixed projection (core/anchor_buffer.hpp).
@@ -2684,11 +2653,7 @@ struct CudaTraceBackend::Impl {
   // window totals. Mirrors Metal EnsureImage.
   // `far[i]`: renderer i keeps a far-side plane (packed after the XYZ planes).
   void EnsureXyzBuf(const std::vector<std::pair<uint32_t, uint32_t>>& dims, const std::vector<bool>& far_flags);
-  // task-358.2 Step 4: grow-only allocation of the per-class Y-lane accumulator
-  // (class_count_ * Σ W_i*H_i floats, or a 4B dummy when class_count_==0 so the
-  // kernel pointer stays bindable). Zeroes the buffer on alloc + on regrow.
-  // Post-drain (ReadbackClassLanes) zeroing lives in the readback itself.
-  // Mirrors Metal EnsureClassLaneBuf.
+  // Grow-only allocation, zeroed on alloc and regrow.
   void EnsureClassLaneBuf(const std::vector<std::pair<uint32_t, uint32_t>>& dims);
   // Allocate the device descriptor array once (kMaxRenderersDeviceCuda entries)
   // and upload planes_[*].desc into it. Called by BeginSession after every
@@ -2861,9 +2826,7 @@ void CudaTraceBackend::Impl::Reset(bool keep_persistent_buffers) {
     alloc_dims_.clear();  // buffer freed → clear its remembered dims
     alloc_far_.clear();
     cudaFree(d_renderers_);  d_renderers_ = nullptr;
-    // task-358.2 Step 4 (AC3): per-class Y-lane accumulator (class_count_ *
-    // W * H floats). Freed on full teardown; ReadbackClassLanes handles the
-    // per-batch drain-and-zero.
+    // Full teardown; normal drain-and-zero lives in ReadbackClassLanes.
     cudaFree(d_class_lane_buf_); d_class_lane_buf_ = nullptr;
     class_lane_pix_capacity_ = 0;
     cudaFree(d_anchor_buf_); d_anchor_buf_ = nullptr;
@@ -3703,12 +3666,7 @@ void CudaTraceBackend::Impl::UploadRendererDescs() {
             "UploadRendererDescs cudaMemcpy d_renderers");
 }
 
-// task-358.2 Step 4 (AC3 device-side Y-lane accumulation). Mirrors Metal
-// EnsureClassLaneBuf: grow-only allocation of the atomic-float accumulator,
-// sized `class_count_ * Σ W_i*H_i` when active (one region per renderer) or a
-// single float when class_count_==0 (bindable dummy for the kernel arg).
-// Zeroed on alloc + on regrow via cudaMemset; per-batch drain-and-zero lives
-// in ReadbackClassLanes. Called from BeginSession after class_count_ is known.
+// Allocate packed renderer regions, or one bindable float when no lanes are needed.
 void CudaTraceBackend::Impl::EnsureClassLaneBuf(const std::vector<std::pair<uint32_t, uint32_t>>& dims) {
   auto ck = [this](cudaError_t e, const char* ctx) {
     if (e != cudaSuccess) {
@@ -3718,7 +3676,7 @@ void CudaTraceBackend::Impl::EnsureClassLaneBuf(const std::vector<std::pair<uint
     }
   };
   const size_t pix = TotalPixels(dims);
-  const size_t needed_elems = (class_count_ == 0) ? 1u : (class_count_ * pix);
+  const size_t needed_elems = std::max<size_t>(1, class_table_.DeviceOffset(pix,dims.size(),class_count_));
   // explore-359 FIX (mirror Metal metal_trace_backend.mm EnsureClassLaneBuf):
   // zero ONLY on (re)allocation, NOT every BeginSession. d_class_lane_buf_ is a
   // scrum-312 third-clock PERSISTENT accumulator (twin of d_xyz_buf_): it
@@ -3982,7 +3940,7 @@ void CudaTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& spec) {
   if (spec.raypath_color != nullptr) {
     const RaypathColorConfig& color_cfg = *spec.raypath_color;
     color_gate_table_ = BuildColorGateTable(color_cfg, *spec.scene);
-    class_table_      = BuildColorClassTable(color_cfg, *spec.scene, color_gate_table_);
+    class_table_      = color_cfg.compiled_ ? *color_cfg.compiled_ : BuildColorClassTable(color_cfg, *spec.scene, color_gate_table_);
     const size_t class_count_raw = class_table_.classes_.size();
     // Runtime clamp (mirrors Metal metal_trace_backend.mm:2619-2632): the
     // ColorGateParams::color_class_bits[]/color_class_combine[] arrays are
@@ -4005,7 +3963,7 @@ void CudaTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& spec) {
       for (size_t ci = 0; ci < ms.setting_.size(); ++ci) {
         const auto& setting = ms.setting_[ci];
         ColorGatePlacement placement = ColorGatePlacementFor(
-            color_gate_table_, static_cast<IdType>(mi), setting.crystal_.id_);
+            color_gate_table_, static_cast<IdType>(mi), setting.crystal_.id_, setting.population_);
         if (placement.predicates_.empty()) {
           continue;
         }
@@ -4570,17 +4528,13 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
     impl_->EnsureLandedWeightBuf(dims.size());
     impl_->EnsureXyzBuf(dims, far_flags);
 
-    // task-358.2 Step 4 (AC3 device-side Y-lane accumulation). Sized against
-    // class_count_ (set inside EnsureFilterBuffers above) and Σ W_i*H_i, one
-    // region per renderer. Zeroed on allocation, then re-zeroed by
-    // ReadbackClassLanes after every drain window. When class_count_==0 this
-    // allocates a 4B dummy (kernel branch skip means it is never read). The
-    // region offsets are the class-count-scaled pixel prefix sums.
+    // Offsets include preceding renderers’ tie matrices, not just their pixel planes.
     impl_->EnsureClassLaneBuf(dims);
     {
       size_t pix_prefix = 0;
+      size_t renderer = 0;
       for (auto& plane : impl_->planes_) {
-        plane.desc.lane_off = static_cast<uint32_t>(impl_->class_count_ * pix_prefix);
+        plane.desc.lane_off = static_cast<uint32_t>(impl_->class_table_.DeviceOffset(pix_prefix,renderer++,impl_->class_count_));
         pix_prefix += static_cast<size_t>(plane.w) * static_cast<size_t>(plane.h);
       }
     }
@@ -5099,6 +5053,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     color_params.has_color_groups   = impl_->has_color_groups_ ? 1u : 0u;
     color_params.color_desc_offset  = impl_->color_desc_offset_;  // 0 in CUDA's independent-buffer layout
     color_params.color_bits_offset  = impl_->color_bits_offset_;
+    color_params.assignment = impl_->class_table_.program_;
     color_params.color_class_count  = static_cast<uint32_t>(impl_->class_count_);
     for (size_t c = 0; c < impl_->class_count_; ++c) {
       const auto& cls = impl_->class_table_.classes_[c];
@@ -5176,10 +5131,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         impl_->d_exit_comp_cnt_,
         static_cast<uint32_t>(impl_->exit_comp_cap_),
         impl_->capture_ray_mask_ ? 1u : 0u,
-        // task-358.2 (cuda-color-parity): Design-2 color-pass args (POD by value
-        // + independent color descriptors + per-class Y-lane buffer). Zero-cost
-        // when has_color_groups_==false / class_count_==0: the kernel branches
-        // skip the entire pass, dummies never read.
+        // Exclusive accumulation also runs with no predicate groups.
         color_params,
         impl_->d_color_filter_desc_,
         impl_->d_color_bit_map_,
@@ -5681,16 +5633,11 @@ void CudaTraceBackend::ReadbackRayMask(std::vector<uint64_t>& masks, std::vector
   weights = impl_->captured_ws_;
 }
 
-// task-358.2 Step 4 (AC3 device-side per-color-class Y-lane accumulation).
-// Mirrors MetalTraceBackend::ReadbackClassLanes (metal_trace_backend.mm:3104-
-// 3138): D2H copy of the flattened `class_count * W * H` accumulator + a
-// device-side memset so the next window starts clean. Called from the
-// simulator right after ReadbackXyzAccum. Guards on the buffer being
-// allocated + class_count_ non-zero — the base virtual returns empty when the
-// session carries no raypath_color config (AC4 zero-cost).
+// Drain the packed color regions after ReadbackXyzAccum and reset the device
+// for the next window. The output count includes natural planes, not tie flags.
 void CudaTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane_planes, size_t& class_count) {
-  class_count = impl_->class_count_;
-  if (impl_->class_count_ == 0 || impl_->d_class_lane_buf_ == nullptr) {
+  class_count = impl_->class_table_.program_.enabled ? impl_->class_table_.LaneCount() : impl_->class_count_;
+  if (class_count == 0 || impl_->d_class_lane_buf_ == nullptr) {
     lane_planes.clear();
     return;
   }
@@ -5698,7 +5645,7 @@ void CudaTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane_
   // atomicAdd writes into d_class_lane_buf_ must finalize before the D2H copy.
   cudaDeviceSynchronize();
   const size_t pix = Impl::TotalPixels(impl_->alloc_dims_);
-  const size_t total = impl_->class_count_ * pix;
+  const size_t total = impl_->class_table_.DeviceOffset(pix,impl_->alloc_dims_.size(),class_count);
   // Under-allocation guard (release-safe, mirrors ReadbackXyzAccum's Bug-1
   // fix): d_class_lane_buf_ sizing is driven by EnsureClassLaneBuf(dims) at
   // BeginSession, but if a caller resizes render dims mid-window without a
@@ -5725,9 +5672,9 @@ void CudaTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane_
   size_t pix_prefix = 0;
   for (size_t i = 0; i < impl_->alloc_dims_.size(); ++i) {
     const size_t pix_i = static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
-    const size_t region = impl_->class_count_ * pix_i;
+    const size_t region = impl_->class_table_.DeviceOffset(pix_i,1,class_count);
     lane_planes[i].resize(region);
-    CheckCuda(cudaMemcpy(lane_planes[i].data(), impl_->d_class_lane_buf_ + impl_->class_count_ * pix_prefix,
+    CheckCuda(cudaMemcpy(lane_planes[i].data(), impl_->d_class_lane_buf_ + impl_->class_table_.DeviceOffset(pix_prefix,i,class_count),
                          region * sizeof(float), cudaMemcpyDeviceToHost),
               "ReadbackClassLanes D2H d_class_lane_buf");
     pix_prefix += pix_i;

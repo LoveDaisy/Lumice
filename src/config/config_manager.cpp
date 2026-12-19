@@ -44,7 +44,7 @@ void to_json(nlohmann::json& j, const ConfigManager& m) {
   // the "empty container ⇒ no key" convention used by crystal/filter/render
   // and to keep round-trips of pre-336 configs byte-identical in the missing
   // case.
-  if (!m.raypath_color_.classes_.empty()) {
+  if (m.raypath_color_.exclusive_ || !m.raypath_color_.classes_.empty()) {
     j["raypath_color"] = m.raypath_color_;
   }
 }
@@ -285,6 +285,8 @@ static MsInfo ParseScatteringInfo(const nlohmann::json& j_s, const ConfigManager
     IdType crystal_id = j_entry.at("crystal").get<IdType>();
     ScatteringSetting setting{ kDefaultNoneFilter, m.crystals_.at(crystal_id), 100.0f };
 
+    if (j_entry.contains("population"))
+      setting.population_ = ColorId(j_entry.at("population"));
     if (j_entry.contains("proportion")) {
       j_entry.at("proportion").get_to(setting.crystal_proportion_);
     }

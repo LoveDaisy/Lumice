@@ -1,0 +1,27 @@
+{
+  "crystal": [
+    {"id": 1, "type": "prism", "shape": {"height": 1.2},
+     "axis": {"zenith": {"type": "uniform", "mean": 90, "std": 360},
+              "azimuth": {"type": "uniform", "mean": 0, "std": 360}}}
+  ],
+  "filter": [],
+  "scene": {
+    "light_source": {"type": "sun", "altitude": 20, "spectrum": "D65"},
+    "ray_num": 1000000, "max_hits": 7,
+    "scattering": [{"prob": 0, "entries": [
+      {"population": 41, "crystal": 1, "proportion": 80},
+      {"population": 42, "crystal": 1, "proportion": 20}
+    ]}]
+  },
+  "raypath_color": {
+    "assignment": "exclusive",
+    "classes": [
+      {"created": 2, "color": [1, 1, 0], "match": [
+        {"population": 41, "type": "raypath", "raypath": [3, 5], "symmetry": "PBD"}
+      ]},
+      {"created": 1, "color": [1, 0, 0], "population": 41}
+    ]
+  },
+  "render": [{"id": 1, "lens": {"type": "dual_fisheye_equal_area", "fov": 180},
+              "resolution": [512, 256], "view": {"elevation": 0}, "visible": "full"}]
+}

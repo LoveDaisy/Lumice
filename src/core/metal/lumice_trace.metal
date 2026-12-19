@@ -20,6 +20,7 @@ using namespace metal;
 // RenderConsumer (host #ifdef branch). Single-source contract: any future
 // CUDA emit gate (S2) uses the same call.
 #include "../shared/accum_shared.h"
+#include "../shared/color_assignment.h"
 using namespace lm_pcg;
 
 // --- DeviceFilterDesc mirror (must match src/core/device_filter_desc.hpp) ---
@@ -493,9 +494,7 @@ struct ExitStats {
 //               W*H*3 XYZ plane starts. Planes are packed back-to-back in
 //               renderer order.
 //   lane_off  : float index into `class_lane_buf` (buffer 29) where this
-//               renderer's color_class_count*W*H lane region starts, laid out
-//               class-major inside the region exactly as the single-renderer
-//               buffer was: lane[lane_off + c * W*H + pix].
+//               renderer’s color region starts (see SimData::lane_pixel_data_).
 //   far_off   : float index into `image` (buffer 7) where this renderer's
 //               FAR-SIDE-ONLY W*H*3 plane starts — the globe back-side hits'
 //               share of its XYZ plane, kept apart so the host can clip a
@@ -586,8 +585,7 @@ struct KernelParams {
   uint color_bits_offset;
   uint color_max_groups_per_slot;
   // task-358.1 Step 4 (AC3 device-side Y-lane accumulation):
-  //   color_class_count   : number of active color classes (0 → skip lane
-  //                         accumulation, class_lane_buf is a 4-byte dummy).
+  //   color_class_count   : N painted classes, excluding natural XYZ.
   //   color_class_bits[]  : per-class OR-union of member component bits (matches
   //                         host ColorClass.member_bits_; ulong for MSL uint64).
   //   color_class_combine[]: per-class combinator; 0 = kAny ((mask & bits) != 0),
@@ -596,6 +594,7 @@ struct KernelParams {
   uint  color_class_count;
   ulong color_class_bits[kMaxColorClassesDeviceMsl];
   uchar color_class_combine[kMaxColorClassesDeviceMsl];
+  lumice::ColorProgram assignment;
   // task-device-flat-and-terms: byte offset (in bytes) into the
   // complex_sub_desc_buf allocation where the AND-term counts region begins.
   // The kernel reinterprets `gate_sub_desc_buf + and_term_counts_base_offset`
@@ -709,11 +708,11 @@ inline void AccumRendererPlanes(constant KernelParams& prm,
         if (pr.hits[hi].bump_landed) {
           landed_acc[r] += hw;
         }
-        // Per-colour-class Y-lane accumulation: fan this ray's Y (cmf_y * cw)
-        // into each active class whose predicate matches this_mask. Mirrors
-        // CPU RenderConsumer::AccumulateColorClassLanes; zero-cost when
-        // color_class_count == 0 (single branch skip).
-        if (prm.color_class_count != 0u) {
+        // Exclusive writes a winner or natural XYZ even at N=0; legacy fans out Y.
+        if (prm.assignment.enabled) {
+          lumice::AccumulateExclusive(class_lane_buf + lane_off, prm.assignment, uint(this_mask),
+                                      prm.color_class_count, uint(iw_i) * uint(ih_i), pix, cmf_x * hw, cmf_y * hw, cmf_z * hw);
+        } else if (prm.color_class_count != 0u) {
           uint pix_stride = uint(iw_i) * uint(ih_i);
           float y_val = cmf_y * hw;
           for (uint c = 0u; c < prm.color_class_count; c++) {
@@ -812,15 +811,8 @@ kernel void trace_layer_kernel(
     device ulong*                  exit_comp_mask      [[buffer(21)]],
     device float*                  exit_comp_w         [[buffer(22)]],
     device atomic_uint*            exit_comp_cnt       [[buffer(27)]],
-    // task-358.1 Step 4 (AC3 device-side Y-lane accumulation): per-color-class
-    // atomic-float accumulator, one region per renderer packed in renderer
-    // order (prm.renderers[r].lane_off). Inside a region the layout is
-    // column-major-by-class:
-    //   class_lane_buf[lane_off + class_idx * (W * H) + (py * W + px)]
-    // The host allocates class_count * ΣW*H atomic_floats (or a 4-byte dummy
-    // when class_count==0 so this binding stays non-nil). Each emit adds
-    // cmf_y * cw to every class whose predicate matches the ray's this_mask;
-    // read back + folded into RenderConsumer::lane_y_ each drain window.
+    // One atomic-float region per renderer at prm.renderers[r].lane_off.
+    // Exclusive regions append natural XYZ and tie flags to the class Y planes.
     device atomic_float*           class_lane_buf      [[buffer(29)]],
     // The exposure-anchor plane: atomic_float[anchor_proj.img_w * anchor_proj.img_h] of Y.
     // Fixed size (a build constant, not a function of the session), so unlike class_lane_buf
