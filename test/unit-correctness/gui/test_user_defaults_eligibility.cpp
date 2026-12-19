@@ -219,7 +219,7 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
     { "save_texture", DefaultEligibility::kIneligible, IneligibleReason::kSessionOnly },
     { "sim_state", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
     { "dirty", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
-    { "unsaved_filter_choices", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
+    { "saved_filter_choices", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
   };
 
   for (const auto& e : kExpectations) {

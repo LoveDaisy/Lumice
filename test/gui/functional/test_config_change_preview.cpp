@@ -250,6 +250,75 @@ void RegisterConfigChangePreviewTests(ImGuiTestEngine* engine) {
         SimState::kModified);
   };
 
+  t = IM_REGISTER_TEST(engine, "config_change_preview", "filter_saved_choices_follow_file_not_auto_commit");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const auto seed = [] {
+      AttachFilterToFirstCard();
+      auto& filter = gui::g_state.filters[*gui::g_state.layers[0].entries[0].filter_id];
+      filter.action = 1;
+      filter.param.push_back(gui::CompileSummand("1-2", LUMICE_CRYSTAL_PRISM));
+      gui::g_state.modal_layout_compact = true;
+    };
+    const auto edit = [](ImGuiTestContext* c) {
+      const ScopedPopups guard(c);
+      auto& state = gui::g_state;
+      const auto path = GuiTestTempPath("running_choices.lmc");
+      state.current_file_path = path;
+      state.save_texture = false;
+      gui::PerformSave();
+      IM_CHECK(std::filesystem::exists(path) && !state.HasUnsavedChanges());
+      OpenCardEditor(c, 0, kFilterTabRef);
+      const char* a = "**/##row_enabled_0";
+      const char* b = "**/##row_enabled_1";
+      const auto commit = [&](const char* target, bool solo = false) {
+        const auto epoch = state.committed_epoch;
+        if (solo)
+          c->KeyDown(ImGuiMod_Alt);
+        c->ItemClick(target);
+        if (solo)
+          c->KeyUp(ImGuiMod_Alt);
+        return DriveUntil(c, [&] { return state.committed_epoch > epoch && !state.dirty; }, 10);
+      };
+      IM_CHECK(commit(b));
+      IM_CHECK(state.HasUnsavedChanges());
+      IM_CHECK(commit(b));
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(commit(a, true));
+      IM_CHECK(commit(b, true));
+      IM_CHECK(commit(b, true));
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(commit(b));
+      state.current_file_path = path / "cannot_write.lmc";
+      gui::PerformSave();
+      IM_CHECK(state.HasUnsavedChanges());
+      state.current_file_path = path;
+      gui::PerformSave();
+      IM_CHECK(!state.HasUnsavedChanges());
+      const auto mixed_epoch = state.committed_epoch;
+      c->ItemInput("**/##row_text_1");
+      c->KeyCharsReplace("3-5");
+      c->Yield(3);
+      IM_CHECK(state.HasUnsavedChanges());
+      c->KeyCharsReplace("1-2");
+      c->Yield(3);
+      IM_CHECK_EQ(state.committed_epoch, mixed_epoch);
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(commit(b));
+      IM_CHECK(commit(b));
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(commit(b, true));
+      IM_CHECK(commit(a, true));
+      // Restoring this combination changes Solo, not the executable set.
+      c->KeyDown(ImGuiMod_Alt);
+      c->ItemClick(a);
+      c->KeyUp(ImGuiMod_Alt);
+      c->Yield(3);
+      IM_CHECK(!state.HasUnsavedChanges());
+      c->WindowClose("//Edit Entry");
+    };
+    ObserveEdit(ctx, RunStart::kRunning, seed, edit, 0.0);
+  };
+
   t = IM_REGISTER_TEST(engine, "config_change_preview", "filter_candidate_edits_preserve_run_until_enabled");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     const auto seed = [] {
@@ -271,7 +340,7 @@ void RegisterConfigChangePreviewTests(ImGuiTestEngine* engine) {
       c->Yield(4);
       IM_CHECK_EQ(state.committed_epoch, epoch);
       IM_CHECK(state.sim_state == initial);
-      IM_CHECK(!state.dirty && state.unsaved_filter_choices);
+      IM_CHECK(!state.dirty && state.HasUnsavedChanges());
       IM_CHECK(analysis.Matches(state));
       if (initial == SimState::kDone) {
         state.current_file_path = GuiTestTempPath("inactive_edit.lmc");

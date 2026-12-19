@@ -320,10 +320,12 @@ inline std::string FormatEntryExitFactorText(const EntryExitParams& ep) {
 struct FilterParticipation {
   bool enabled = true;
   bool solo = false;
+  // An omitted Solo draft leaves an all-off selection with these switches recoverable.
+  bool restore_enabled = false;
 
   bool Selected(bool any_solo) const { return any_solo ? solo : enabled; }
   friend bool operator==(FilterParticipation a, FilterParticipation b) {
-    return a.enabled == b.enabled && a.solo == b.solo;
+    return a.enabled == b.enabled && a.solo == b.solo && a.restore_enabled == b.restore_enabled;
   }
 };
 
@@ -334,10 +336,16 @@ bool HasFilterSolo(const Rows& rows) {
 
 template <typename Rows>
 void CommitFilterSolo(Rows& rows) {
-  if (HasFilterSolo(rows)) {
-    for (auto& row : rows) {
-      row.participation = { row.participation.solo, false };
-    }
+  const bool solo = HasFilterSolo(rows);
+  for (auto& row : rows) {
+    row.participation = { row.participation.Selected(solo), false };
+  }
+}
+
+template <typename Rows>
+void RestoreFilterSelection(Rows& rows) {
+  for (auto& row : rows) {
+    row.participation = { row.participation.enabled || row.participation.restore_enabled, false };
   }
 }
 
@@ -1516,6 +1524,14 @@ SummandText CompileSummand(std::string text, int kind);
 std::vector<Layer> CompiledLayers(const std::vector<Layer>& layers,
                                   const StableIdPool<FilterId, FilterConfig>& filters);
 FilterConfig CompiledFilter(const FilterConfig& filter);
+FilterConfig FilterForProject(const FilterConfig& filter);
+
+// File identity is independent of both the running scene and transient pool allocation keys.
+struct SavedFilterChoices {
+  std::vector<std::pair<EntryId, FilterConfig>> bindings;
+  static SavedFilterChoices From(const SceneDocument& document);
+  bool Matches(const SceneDocument& document) const;
+};
 bool CompiledFiltersEqual(const StableIdPool<FilterId, FilterConfig>& a, const StableIdPool<FilterId, FilterConfig>& b);
 
 inline const char* CrystalTypeName(CrystalType type) {

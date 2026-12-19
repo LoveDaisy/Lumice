@@ -3679,9 +3679,10 @@ void RenderUnsavedPopup(GLFWwindow* window) {
           8, g_show_unsaved_popup, "Unsaved Changes", "You have unsaved changes. Save before continuing?",
           { { "save", "Save" }, { "discard", "Don't Save" }, { "cancel", "Cancel" } })) {
     if (*action == "save") {
-      DoSave();
-      if (!g_show_save_modified_popup) {
+      if (DoSave()) {
         ResolvePendingAction(window);
+      } else if (!g_show_save_modified_popup) {
+        g_pending_action = PendingAction::kNone;
       }
     } else if (*action == "discard") {
       ResolvePendingAction(window);
@@ -3702,12 +3703,11 @@ void RenderSaveModifiedPopup(GLFWwindow* window) {
     const auto kind = g_pending_save_kind;
     g_pending_save_kind = PendingSaveKind::kNone;
     if (*action == "save") {
-      if (kind == PendingSaveKind::kSave) {
-        PerformSave();
-      } else if (kind == PendingSaveKind::kSaveAs) {
-        PerformSaveAs();
+      if ((kind == PendingSaveKind::kSave && PerformSave()) || (kind == PendingSaveKind::kSaveAs && PerformSaveAs())) {
+        ResolvePendingAction(window);
+      } else {
+        g_pending_action = PendingAction::kNone;
       }
-      ResolvePendingAction(window);
     } else {
       g_pending_action = PendingAction::kNone;
       if (*action == "run") {

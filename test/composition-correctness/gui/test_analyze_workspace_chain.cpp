@@ -16,6 +16,7 @@
 #include "gui/gui_state.hpp"
 #include "gui/raypath_segments.hpp"
 #include "include/lumice_scene.h"
+#include "support/scene_json_helpers.hpp"
 
 namespace {
 namespace gui = lumice::gui;
@@ -609,6 +610,28 @@ TEST_F(AnalyzeWorkspaceChain, ExcludeKeepsDisabledCandidatesAndDeduplicatesOnlyA
   EXPECT_EQ(rows[1], saved[1]);
   EXPECT_EQ(rows[2].text, "3-5");
   EXPECT_TRUE(rows[2].Active(false));
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExcludeExtendsTheSoloSelectionNotTheMaskedChoices) {
+  auto state = Scene();
+  state.filters = { Filter("Candidates", 1, { "3-5", "1-2", "4-6" }) };
+  state.layers[0].entries[0].filter_id = 0;
+  state.layers[1].entries[0].filter_id = 0;
+  state.filters[0].param[1].participation = { false, true };
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  const auto& rows = state.filters[0].param;
+  ASSERT_EQ(rows.size(), 4u);
+  EXPECT_FALSE(gui::HasFilterSolo(rows));
+  EXPECT_FALSE(rows[0].participation.enabled);
+  EXPECT_FALSE(rows[2].participation.enabled);
+  auto expected = state;
+  expected.filters[0] = Filter("Candidates", 1, { "1-2", "3-5" });
+  EXPECT_FALSE(ExportedJson(state).empty());
+  EXPECT_EQ(ExportedJson(state), ExportedJson(expected));
+  ASSERT_FALSE(lumice::test::CommitSceneJson(state).is_null());
+  EXPECT_EQ(lumice::test::CommitSceneJson(state), lumice::test::CommitSceneJson(expected));
 }
 
 TEST_F(AnalyzeWorkspaceChain, ExcludeProtectsEvenAnEntirelyDisabledInFilter) {

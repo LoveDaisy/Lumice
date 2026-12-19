@@ -457,20 +457,73 @@ TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader
   check(10);
   rows[0].participation = { true, true };
   check(10);
+}
 
-  // The invalid Solo target is not persisted, but its absence must not wake the other row.
-  rows[0] = { "3-", {}, { true, true } };
-  ASSERT_TRUE(SaveLmcFile(file.path, source, preview, false));
-  EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), 10u);
-  GuiState loaded;
-  ASSERT_TRUE(LoadLmcFile(file.path, loaded, texture));
-  const auto* bound = loaded.Find(entry.id);
-  ASSERT_NE(bound, nullptr);
-  ASSERT_TRUE(bound->filter_id);
-  const auto& filter = loaded.filters[*bound->filter_id];
-  ASSERT_EQ(filter.param.size(), 1u);
-  EXPECT_EQ(filter.param.front().text, "1-2");
-  EXPECT_TRUE(CompiledFilter(filter).param.empty());
+TEST(LmcLoadAtomicityChain, OmittedSoloCanRestoreOnlyTheSurvivingChoices) {
+  TempFile file{ TempPath("lumice_omitted_solo.lmc") };
+  PreviewRenderer preview;
+  LmcTexture texture;
+  const auto exercise = [&](int action) {
+    SCOPED_TRACE(action);
+    auto source = FileDocument();
+    auto& entries = source.layers[0].entries;
+    entries.front().filter_id = 0;
+    entries.front().id = EntryId{ 41 };
+    entries.push_back(entries.front());
+    entries.back().id = EntryId{ 42 };
+    source.next_entry_id = 80;
+    source.exclusive_colors = R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})";
+    source.filters.emplace_back();
+    auto& filter = source.filters[0];
+    filter.action = action;
+    filter.param = { CompileSummand("3-5", LUMICE_CRYSTAL_PRISM), CompileSummand("entry:2", LUMICE_CRYSTAL_PRISM),
+                     CompileSummand("1-2 & len:2", LUMICE_CRYSTAL_PRISM), CompileSummand("4-6", LUMICE_CRYSTAL_PRISM) };
+    filter.param[2].participation.enabled = false;
+    filter.param[1] = { action ? "3-" : "bad", {}, { true, true } };
+    const auto compare = [&](const GuiState& actual, bool restored) {
+      auto baseline = source;
+      baseline.filters[0].param = { CompileSummand("3-5", LUMICE_CRYSTAL_PRISM),
+                                    CompileSummand("4-6", LUMICE_CRYSTAL_PRISM) };
+      if (!restored) {
+        for (auto& entry : baseline.layers[0].entries) {
+          entry.filter_id.reset();
+        }
+      }
+      ASSERT_FALSE(test::CommitSceneJson(actual).is_null());
+      ASSERT_FALSE(test::CoreJson(actual).empty());
+      EXPECT_EQ(test::CommitSceneJson(actual), test::CommitSceneJson(baseline));
+      EXPECT_EQ(test::CoreJson(actual), test::CoreJson(baseline));
+    };
+    compare(source, false);
+    const auto round_trip = [&](const GuiState& input, GuiState& output) {
+      ASSERT_TRUE(SaveLmcFile(file.path, input, preview, false));
+      EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), 10u);
+      ASSERT_TRUE(LoadLmcFile(file.path, output, texture));
+      EXPECT_EQ(nlohmann::json::parse(output.exclusive_colors), nlohmann::json::parse(source.exclusive_colors));
+      ASSERT_NE(output.Find(EntryId{ 41 }), nullptr);
+      ASSERT_NE(output.Find(EntryId{ 42 }), nullptr);
+      ASSERT_EQ(output.Find(EntryId{ 41 })->filter_id, 0);
+      EXPECT_EQ(output.Find(EntryId{ 42 })->filter_id, 0);
+      EXPECT_EQ(output.filters[0].action, action);
+    };
+    GuiState loaded;
+    ASSERT_NO_FATAL_FAILURE(round_trip(source, loaded));
+    compare(loaded, false);
+    auto& rows = loaded.filters[0].param;
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_FALSE(HasFilterSolo(rows));
+    EXPECT_TRUE(CompiledFilter(loaded.filters[0]).param.empty());
+    RestoreFilterSelection(rows);
+    const SumOfProducts expected{ filter.param[0], filter.param[2], filter.param[3] };
+    EXPECT_EQ(rows, expected);
+    compare(loaded, true);
+    GuiState reopened;
+    ASSERT_NO_FATAL_FAILURE(round_trip(loaded, reopened));
+    EXPECT_EQ(reopened.filters[0].param, expected);
+    compare(reopened, true);
+  };
+  exercise(0);
+  exercise(1);
 }
 
 TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMetadata) {

@@ -63,8 +63,8 @@ struct GuiState : SceneDocument, EntryEditorSession, RenderSessionPresenter {
   // File management
   std::filesystem::path current_file_path;
   // Candidate edits need a Save prompt even when the run is still current.
-  bool unsaved_filter_choices = false;
-  bool HasUnsavedChanges() const { return dirty || unsaved_filter_choices; }
+  SavedFilterChoices saved_filter_choices;
+  bool HasUnsavedChanges() const { return dirty || !saved_filter_choices.Matches(*this); }
   bool save_texture = true;  // Whether to include texture in .lmc save (UI-only, not serialized)
 
   // Request a GPU trace backend (Metal on Apple, CUDA on NVIDIA). Toggling this

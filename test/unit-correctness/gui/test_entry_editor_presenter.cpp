@@ -441,7 +441,9 @@ TEST(EntryFilterRows, InactiveEditsPreserveImportedWildcardsAcrossRowInsertions)
   rows.insert(rows.begin(), { view.next_row_uid++, UINT64_MAX, "", { false, false } });
   p.EditFilterRows(rows, view);
   rows = p.FilterRows(view);
+  EXPECT_EQ(rows.front().participation, FilterParticipation{});
   rows.front().text = "3-5";
+  rows.front().participation.enabled = false;
   p.EditFilterRows(rows, view);
   ASSERT_EQ(p.ActiveFilter()->param.size(), 2u);
   EXPECT_FALSE(p.ActiveFilter()->param[0].participation.enabled);

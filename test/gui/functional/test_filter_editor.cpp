@@ -113,6 +113,161 @@ void SoloRow(ImGuiTestContext* ctx, const char* row) {
 
 void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
   {
+    auto* t = IM_REGISTER_TEST(engine, "filter_editor", "file_prompt_survives_failed_save_and_revert_to_unsaved_run");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      auto& state = gui::g_state;
+      SeedRows({ "3-5", "1-2" });
+      const auto path = GuiTestTempPath("choices_prompt.lmc");
+      state.current_file_path = path;
+      IM_CHECK(gui::PerformSave());
+      const int slot = *state.layers[0].entries.front().filter_id;
+      state.filters[slot].param.back().participation.enabled = false;
+      state.last_committed_state = gui::GuiState::ConfigSnapshot::From(state);
+      state.filters[slot].param.front().participation.enabled = false;
+      gui::DoRevert();
+      IM_CHECK(!state.dirty && state.HasUnsavedChanges());
+      IM_CHECK(state.filters[slot].param.front().participation.enabled);
+      IM_CHECK(CaptureFilter(ctx, "revert_to_unsaved_run.png"));
+      state.current_file_path = path / "unwritable.lmc";
+      ctx->Yield(2);
+      ctx->ItemClick("##TopBar/###toolbar_new");
+      ctx->Yield(2);
+      ctx->ItemClick("Unsaved Changes/Save");
+      ctx->Yield(2);
+      IM_CHECK(gui::g_pending_action == gui::PendingAction::kNone);
+      IM_CHECK(state.HasUnsavedChanges());
+      IM_CHECK(CommittedFilter() && !CommittedFilter()->param.back().participation.enabled);
+      gui::DoOpen(path);
+      ctx->Yield(2);
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(CaptureFilter(ctx, "opened_saved_choices.png"));
+      state.last_committed_state = gui::GuiState::ConfigSnapshot::From(state);
+      state.filters[*state.layers[0].entries.front().filter_id].param.front().participation.enabled = false;
+      gui::DoRevert();
+      IM_CHECK(!state.HasUnsavedChanges());
+      state.sun.altitude += 1;
+      state.MarkDirty();
+      gui::CheckUnsavedAndDo(gui::PendingAction::kOpen);
+      ctx->Yield(3);
+      IM_CHECK(gui::g_pending_action == gui::PendingAction::kOpen);
+      ctx->ItemClick("Unsaved Changes/Cancel");
+      gui::DoRevert();
+      ctx->Yield(2);
+      IM_CHECK(!state.HasUnsavedChanges());
+      ctx->ItemClick("##TopBar/###toolbar_new");
+      ctx->Yield(2);
+      IM_CHECK(state.current_file_path.empty() && !CommittedFilter());
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "filter_editor", "blank_slots_and_solo_exit");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      const auto exercise = [&](bool compact) {
+        ResetTestState();
+        const ScopedPopups guard(ctx);
+        gui::g_state.modal_layout_compact = compact;
+        ctx->Yield(2);
+        SeedRows({ "3-5", "1-2", "3-1-4-5", "3-4-1-5" });
+        OpenFilterModal(ctx);
+        const char* a = "**/##row_enabled_0";
+        const char* b = "**/##row_enabled_1";
+        const char* all = "**/All##filter_rows";
+        const auto capture = [&](const char* stage) {
+          return CaptureFilter(ctx, std::string(compact ? "compact_" : "expanded_") + stage + ".png");
+        };
+        ctx->ItemClick(b);
+        const auto mixed = CommittedFilter()->param;
+        SoloRow(ctx, a);
+        ctx->ItemInput("**/##row_text_1");
+        ctx->KeyPress(ImGuiKey_Enter);
+        ctx->Yield(3);
+        IM_CHECK_EQ(RowTexts().size(), 5u);
+        const auto blank = ctx->ItemInfo("**/##row_enabled_4");
+        ctx->MouseMoveToPos(blank.RectFull.GetCenter());
+        ctx->MouseClick(0);
+        ctx->Yield(2);
+        IM_CHECK(capture("solo_blank"));
+        IM_CHECK(CommittedFilter()->param.front().participation.solo);
+        IM_CHECK(IsDisabled(blank));
+        EditRowText(ctx, "**/##row_text_4", "   ");
+        IM_CHECK(IsDisabled(ctx->ItemInfo("**/##row_enabled_4")));
+        IM_CHECK(capture("spaces"));
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->Yield(3);
+        IM_CHECK_EQ(RowTexts().size(), 4u);
+        SoloRow(ctx, a);
+        IM_CHECK(CommittedFilter()->param == mixed);
+        ctx->ItemClick(kAddRow);
+        ctx->ItemClick(all);
+        IM_CHECK(ctx->ItemIsChecked(all));
+        IM_CHECK(capture("all_with_slot"));
+        ctx->ItemClick(all);
+        IM_CHECK(gui::CompiledFilter(*CommittedFilter()).param.empty());
+        EditRowText(ctx, "**/##row_text_5", "entry:2");
+        IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 1u);
+        IM_CHECK(CommittedFilter()->param.back().participation.enabled);
+        EditRowText(ctx, "**/##row_text_1", "  ");
+        IM_CHECK_EQ(CommittedFilter()->param.size(), 4u);
+        IM_CHECK(IsDisabled(ctx->ItemInfo(b)));
+        IM_CHECK(capture("cleared"));
+        EditRowText(ctx, "**/##row_text_1", "1-2");
+        IM_CHECK(CommittedFilter()->param[1].participation.enabled);
+        SoloRow(ctx, a);
+        ctx->ItemClick(b);
+        const auto clicked = gui::CompiledFilter(*CommittedFilter());
+        IM_CHECK_EQ(clicked.param.size(), 2u);
+        IM_CHECK(clicked.param[0].factors == gui::ParseSummandText("3-5") &&
+                 clicked.param[1].factors == gui::ParseSummandText("1-2"));
+        SoloRow(ctx, b);
+        ctx->ItemClick("**/##cluster_enabled_2");
+        const auto clustered = gui::CompiledFilter(*CommittedFilter());
+        IM_CHECK_EQ(clustered.param.size(), 3u);
+        IM_CHECK(clustered.param[0].factors == gui::ParseSummandText("1-2") &&
+                 clustered.param[1].factors == gui::ParseSummandText("3-1-4-5") &&
+                 clustered.param[2].factors == gui::ParseSummandText("3-4-1-5"));
+        IM_CHECK(capture("cluster_exit"));
+        ctx->ItemClick(kClose);
+      };
+      exercise(true);
+      IM_CHECK(!ctx->IsError());
+      exercise(false);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "filter_editor", "restore_after_omitted_solo");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      gui::g_state.modal_layout_compact = true;
+      ctx->Yield(2);
+      SeedRows({ "3-5", "1-2", "entry:2" });
+      OpenFilterModal(ctx);
+      ctx->ItemClick("**/##row_enabled_1");
+      SoloRow(ctx, "**/##row_enabled_2");
+      EditRowText(ctx, "**/##row_text_2", "3-");
+      IM_CHECK(gui::CompiledFilter(*CommittedFilter()).param.empty());
+      ctx->ItemClick(kClose);
+      const auto path = GuiTestTempPath("omitted_solo.lmc");
+      gui::g_state.current_file_path = path;
+      gui::PerformSave();
+      IM_CHECK(!gui::g_state.HasUnsavedChanges());
+      gui::DoOpen(path);
+      ctx->Yield(3);
+      OpenFilterModal(ctx);
+      IM_CHECK(!gui::g_state.HasUnsavedChanges());
+      IM_CHECK_EQ(RowTexts().size(), 2u);
+      IM_CHECK(gui::CompiledFilter(*CommittedFilter()).param.empty());
+      IM_CHECK(CaptureFilter(ctx, "omitted_solo.png"));
+      ctx->ItemClick("**/Restore selection##filter_restore");
+      IM_CHECK(ctx->ItemIsChecked("**/##row_enabled_0"));
+      IM_CHECK(!ctx->ItemIsChecked("**/##row_enabled_1"));
+      IM_CHECK(gui::g_state.HasUnsavedChanges());
+      IM_CHECK(CaptureFilter(ctx, "omitted_restored.png"));
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "filter_editor", "row_switches_solo_and_clusters_in_both_layouts");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
@@ -224,6 +379,13 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       reopen("reopen_mixed");
       IM_CHECK(!ctx->IsError());
       IM_CHECK(ctx->ItemIsChecked("**/##row_enabled_0"));
+      IM_CHECK(!gui::g_state.HasUnsavedChanges());
+      EditRowText(ctx, "**/##row_text_1", "3-5;4-6 & len:3");
+      IM_CHECK(gui::g_state.HasUnsavedChanges());
+      IM_CHECK(CaptureFilter(ctx, "candidate_unsaved.png"));
+      EditRowText(ctx, "**/##row_text_1", "3-5;4-6 & len:2");
+      IM_CHECK(!gui::g_state.HasUnsavedChanges());
+      IM_CHECK(CaptureFilter(ctx, "candidate_saved_again.png"));
       ctx->ItemClick("**/All##filter_rows");
       ctx->ItemClick("**/All##filter_rows");
       reopen("reopen_off");

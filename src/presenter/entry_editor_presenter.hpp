@@ -12,7 +12,6 @@ struct FilterRowIdentity {
   uint64_t uid = 0;
   uint64_t source_uid = UINT64_MAX;
   std::optional<size_t> document_row;
-  FilterParticipation blank{};
 };
 struct FilterRowEdit {
   uint64_t uid = 0;
