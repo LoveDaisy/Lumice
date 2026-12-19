@@ -67,9 +67,9 @@ proposed 采样器**有意偏离**当前采样器（更精确）：
 
 | 层 | 位置 | 现状（统一 LUT） |
 |----|------|------|
-| **device sampler（单源→Metal shader+CUDA）** | `pcg_shared.h::sample_lat_lon_roll` | 仅 `kLatPathLutInverseCdf` 分支：`invert_lat_lut` + `lat_lut_bin`（一次 uniform draw，无拒绝循环）；另存 `kFullSphere`/`kNoRandom`/`kGaussLegacy` 退化路 |
-| **CPU sampler** | `src/core/random.cpp::RandomSampler::SampleSphericalPointsSph` | 镜像同上（共享 `invert_lat_lut`/`lat_lut_bin`）|
-| **LUT 构建（host）** | `src/core/lat_lut.cpp::BuildLatLut` | 一次性 per-axis 构建 theta/cdf/flip 节点表（`lm_pcg::normalize_latitude` 单源折叠），线程本地缓存 |
+| **device sampler（单源→Metal shader+CUDA）** | `pcg_shared.h::sample_lat_lon_roll` | 仅 `kLatPathLutInverseCdf` 分支：`invert_lat_lut`（二分一次，格内线性密度反演，同格条件翻转，共两次 uniform draw，无拒绝循环）；另存 `kFullSphere`/`kNoRandom`/`kGaussLegacy` 退化路 |
+| **CPU sampler** | `src/core/random.cpp::RandomSampler::SampleSphericalPointsSph` | 镜像同上（由 `TransformLatitudeLut` 共享 `invert_lat_lut`）|
+| **LUT 构建（host）** | `src/core/lat_lut.cpp::BuildLatLut` | 按取向分布构建非等距 theta/cdf/格参数表，跨线程、跨后端缓存；现行算法见 [取向采样 §4.3](crystal-orientation-sampling_zh.md#43-统一逆-cdf-lut-klutinversecdf) |
 | **host path-selection ×3** | `lat_path::SelectLatPath`（`lat_path_selection.hpp`，单源） | 非退化分布 → `{kLutInverseCdf, 1.0f}`；三后端各调同一函数 |
 | **struct 镜像** | `GenRootKernelParams`（`pcg_shared.h`）↔ `metal_trace_backend.mm` | 布局冻结（`lat_dist_type`/`lat_rejection_m` 死字段）；LUT 数组走独立 device buffer（不入 setBytes struct）|
 

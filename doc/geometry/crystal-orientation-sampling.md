@@ -200,33 +200,47 @@ Build (host-side, once per axis distribution — `src/core/lat_lut.cpp::BuildLat
 memoized by `GetSharedLatLut` declared in `src/core/lat_lut.hpp` across CPU worker threads and both GPU
 backends, never rebuilt per ray):
 
-- A deterministic quadrature evaluates the exact per-family proposal
-  density, folded through the same `normalize_latitude` wrap the sampler
-  itself uses, and weighted by sin(θ) — the spherical area Jacobian from
-  §4.1 — producing `LatLut::kNodes = 257` uniformly-spaced colatitude nodes
-  with a strictly-increasing CDF.
-- A per-bin `flip_prob` records the probability that a sample in that bin
-  crosses the pole and needs its azimuth/roll flipped by π, so the near-pole
-  proposal stays symmetric.
+Let θ be colatitude and c = π/2 − μ the raw center in radians. Integrate the
+proposal at the preimages +θ and −θ modulo 2π **separately**, weighting both
+by sin θ. The negative branch carries the pole flip. A grid of equal-probability
+proposal samples is unsuitable here: the last few Laplace samples stand for
+widely separated directions even after area weighting.
 
-Sample (one uniform draw, no rejection loop):
+- For Laplace, the periodic sum is proportional to exp(−d/b) + exp(−(2π−d)/b),
+  d = (θ ∓ c) mod 2π for the two branches. Put a knot at the folded cusp.
+  Integrate each exponential times sin θ analytically on either side; the
+  primitive for exp(kθ) sin θ is exp(kθ)(k sin θ − cos θ)/(1+k²).
+- Gaussian uses four-point Gauss–Legendre integration over images within
+  12σ (uniform wrapped limit at σ ≥ 360°). For both smooth tails, distribute
+  knots uniformly in the square root of distance from the folded center, out
+  to 24b or 9σ or the pole, whichever comes first. **Include the remaining
+  interval to each pole**; the resolution boundary is not a probability cutoff.
+- Uniform and rectified zigzag split at folds and support edges. Cluster knots
+  near edges by cosine spacing. Integrate uniform by the cosine difference,
+  zigzag in arcsine phase, removing its endpoint singularities.
 
-1. Draw ξ ~ U(0,1).
-2. `invert_lat_lut` resolves ξ against the CDF with a fixed 8-step binary
-   search plus linear interpolation (256 intervals = 2⁸, so the search cost
-   is constant).
-3. Look up `flip_prob` for the resolved bin and flip azimuth/roll by π with
-   that probability.
+Each of 256 intervals stores a linear density in fractional position t:
+`1 + s (2t − 1)`. Fit s to the two half-interval masses, limited to [−1,1]
+for nonnegativity. Force zero density at a pole, so the north cap starts
+with `t = sqrt(u)`, not a dead zone or uniform angle. Normalize in double
+before rounding to fp32. The 257 CDF values run from 0 to 1; equal values
+are allowed. Never lift a plateau by an ulp: that creates artificial tail mass.
 
-This path is rejection-free: the `rejection_m` field on `LatPathDecision`
-(and the frozen device wire struct that mirrors it) is a constant `1.0` on
-every one of the four paths. Accuracy is governed by node count rather than
-by an envelope constant — the lookup is exact up to node-resolution error,
-not an approximation with a rejection tail.
+CPU, Metal and CUDA call `lm_pcg::invert_lat_lut`. One uniform draw selects
+an interval by eight upper-bound steps, skipping empty cells. Solve
+`u = t (1 − s + s t)` for the local quantile using the rationalized root.
+Use a second draw against that same interval's flipped mass fraction; on a
+flip add π to **both** azimuth and roll. The shape and probability use two
+12-bit codes in one exactly representable float (max rounding errors about
+1/4094 and 1/8188); the three arrays still occupy 3,084 bytes. This is an
+approximation: finite angular resolution, cell-averaged flip, fp32 knots and
+24-bit device draws limit rare events. The deterministic `LatitudeMeasure`
+tests compare actual inversion to independent local integrals, not to another
+consumer of this table or just a global goodness-of-fit statistic.
 
 ### 4.4 Complexity
 
-All four paths are O(1) per sample; none loops. What differs is what
+All four paths are O(1) per sample; none uses rejection. What differs is what
 "exact" means for each:
 
 | Path | Cost | Exactness |
@@ -234,7 +248,7 @@ All four paths are O(1) per sample; none loops. What differs is what
 | `kFullSphere` | one `asin` | exact (closed form) |
 | `kNoRandom` | none | exact (no distribution) |
 | `kGaussLegacy` | one Gaussian draw | intentionally NOT area-corrected — reproduces pre-fix legacy behavior |
-| `kLutInverseCdf` | one uniform draw + fixed 8-step binary search | exact up to `LatLut` node resolution (257 nodes) |
+| `kLutInverseCdf` | two uniform draws + 8-step search + square root | piecewise-linear density and conditional flip (§4.3) |
 
 There is no acceptance-rate concept left to report: the per-distribution
 rejection loop this table used to describe (§5.2), and the near-pole
