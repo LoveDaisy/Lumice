@@ -92,7 +92,9 @@ def _expected(lib: str) -> set[str]:
 
 @pytest.mark.parametrize("lib", _LIBS)
 def test_export_set_equals_header_declarations(lib: str) -> None:
-    expected = _expected(lib)
+    # Only the table check includes cudart_static's data export. The child
+    # process below still resolves just the functions declared in our headers.
+    expected = ces.expected(ces.SURFACE_KEY[lib], windows_cuda=sys.platform == "win32" and ces.cuda_configured(ROOT))
     bad = []
     for path in _find_all(lib):
         extra, missing = ces.compare(_exported(path), expected)

@@ -48,7 +48,15 @@ def check_imports(archive, win7):
         if pe.FILE_HEADER.Machine != pefile.MACHINE_TYPE["IMAGE_FILE_MACHINE_AMD64"]:
             errors.append(f"{name}: expected AMD64")
         if name in ENGINES:
-            exports[name] = {s.name for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.name}
+            symbols = pe.DIRECTORY_ENTRY_EXPORT.symbols
+            exports[name] = {s.name for s in symbols if s.name}
+            for symbol in symbols:
+                if not symbol.name or symbol.forwarder:
+                    errors.append(f"{name}: unnamed or forwarded export at ordinal {symbol.ordinal}")
+                elif symbol.name == check_export_surface.CUDA_DATA_EXPORT.encode():
+                    section = pe.get_section_by_rva(symbol.address)
+                    if not section or section.Characteristics & pefile.SECTION_CHARACTERISTICS["IMAGE_SCN_MEM_EXECUTE"]:
+                        errors.append(f"{name}: expected a CUDA data marker, not code")
         normal = getattr(pe, "DIRECTORY_ENTRY_IMPORT", [])
         delay = getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", [])
         if name in SHELLS | ENGINES and not any(m.dll.lower() == b"vcruntime140.dll" for m in normal):
@@ -82,7 +90,7 @@ def check_imports(archive, win7):
         if required - provided:
             errors.append(f"{name}: missing shell imports {required - provided}")
     if check_export_surface.check(
-        "ENGINE", sorted(exports), read=lambda path: {s.decode("ascii") for s in exports[path.name]}
+        "ENGINE", sorted(exports), read=lambda path: {s.decode("ascii") for s in exports[path.name]}, windows_cuda=True
     ):
         errors.append("engine export mismatch")
     if errors:

@@ -469,7 +469,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $files = $env:LUMICE_ENGINE_FILES -split ' ' | Where-Object { $_ } | ForEach-Object { "install\$_" }
-          python scripts/check_export_surface.py engine @files
+          python scripts/check_export_surface.py --windows-cuda engine @files
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # macOS code signing + notarization (Developer ID Application certificate).

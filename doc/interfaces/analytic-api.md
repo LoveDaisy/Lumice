@@ -208,7 +208,10 @@ from a Release, non-CUDA, baseline-ISA configure. The mechanisms, as built with 
   is not restricted — the shells and bridges may call the capability the engine exports.
 - **Test**: `test/e2e-correctness/test_export_symbol_scope.py` compares each built library's
   export table (`nm -D` / `nm -gU` / `dumpbin /exports`) with its headers and loads it; it runs in
-  CI on Linux, macOS, and Windows under both cl.exe and clang-cl. The reading and comparing is
+  CI on Linux, macOS, and Windows under both cl.exe and clang-cl. For Windows CUDA engines
+  and test libraries only, the expected table also includes `NvOptimusEnablementCuda`:
+  `cudart_static.lib` exports this data marker independently of the `.def`. It is not a
+  Lumice function. The reading and comparing is
   `scripts/check_export_surface.py`, which `.github/workflows/release.yml` also runs on every
   engine file it packages — both ISA builds on linux-x64 and on windows-x64, read and never
   loaded, since the export table does not depend on the tier. That is the check for the one
