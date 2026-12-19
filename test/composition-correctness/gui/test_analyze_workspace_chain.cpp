@@ -16,6 +16,7 @@
 #include "gui/gui_state.hpp"
 #include "gui/raypath_segments.hpp"
 #include "include/lumice_scene.h"
+#include "support/gui/gui_test_harness.hpp"
 #include "support/scene_json_helpers.hpp"
 
 namespace {
@@ -632,6 +633,68 @@ TEST_F(AnalyzeWorkspaceChain, ExcludeExtendsTheSoloSelectionNotTheMaskedChoices)
   EXPECT_EQ(ExportedJson(state), ExportedJson(expected));
   ASSERT_FALSE(lumice::test::CommitSceneJson(state).is_null());
   EXPECT_EQ(lumice::test::CommitSceneJson(state), lumice::test::CommitSceneJson(expected));
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExcludePreservesPendingSelectionAcrossSaveAndRestore) {
+  auto source = Scene();
+  source.filters = { Filter("Candidates", 1, { "3-5", "1-2" }) };
+  source.layers[0].entries[0].filter_id = 0;
+  source.layers[1].entries[0].filter_id = 0;
+  auto& filter = source.filters[0];
+  filter.sym_p = false;  // 4-6 must be distinct from 3-5.
+  filter.param[1].participation.enabled = false;
+  filter.param.push_back({ "3-", {}, { true, true } });
+
+  lumice::test::TempDir dir;
+  const auto path = dir.Path() / "pending.lmc";
+  gui::LmcTexture texture;
+  const auto reopen = [&](const gui::GuiState& input, gui::GuiState& output) {
+    return gui::SaveLmcFile(path, input) && gui::LoadLmcFile(path, output, texture);
+  };
+  gui::GuiState loaded;
+  ASSERT_TRUE(reopen(source, loaded));
+  ASSERT_EQ(loaded.filters[0].param.size(), 2u);
+  ASSERT_TRUE(loaded.filters[0].param[0].participation.restore_enabled);
+  ASSERT_TRUE(gui::CompiledFilter(loaded.filters[0]).param.empty());
+  const auto exclude = [](gui::GuiState& state) {
+    ASSERT_TRUE(Capture(state, Result({ PathRow("C0:4-6", 0, { 4, 6 }) })));
+    state.analysis.list.Select("C0:4-6");
+    ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  };
+  auto candidates = Filter("Candidates", 1, { "3-5", "1-2", "4-6" });
+  candidates.sym_p = false;
+  candidates.param[0].participation = { false, false, true };
+  const auto check = [&](const gui::GuiState& state, std::initializer_list<const char*> active) {
+    EXPECT_EQ(state.filters[0], candidates);
+    EXPECT_EQ(state.layers[0].entries[0].filter_id, 0);
+    EXPECT_EQ(state.layers[1].entries[0].filter_id, 0);
+    auto expected = state;
+    expected.filters[0] = Filter("Candidates", 1, active);
+    expected.filters[0].sym_p = false;
+    ASSERT_FALSE(lumice::test::CommitSceneJson(state).is_null());
+    EXPECT_EQ(lumice::test::CommitSceneJson(state), lumice::test::CommitSceneJson(expected));
+    ASSERT_FALSE(lumice::test::CoreJson(state).empty());
+    EXPECT_EQ(lumice::test::CoreJson(state), lumice::test::CoreJson(expected));
+  };
+
+  auto solo = loaded;
+  solo.filters[0].param[1].participation.solo = true;
+  ASSERT_NO_FATAL_FAILURE(exclude(solo));
+  check(solo, { "1-2", "4-6" });
+  candidates.param[1].participation.enabled = false;
+  ASSERT_NO_FATAL_FAILURE(exclude(loaded));
+  check(loaded, { "4-6" });
+  ASSERT_NO_FATAL_FAILURE(exclude(loaded));  // Already active: no duplicate, no loss of pending switches.
+  check(loaded, { "4-6" });
+  gui::GuiState pending;
+  ASSERT_TRUE(reopen(loaded, pending));
+  check(pending, { "4-6" });
+  gui::RestoreFilterSelection(pending.filters[0].param);
+  candidates.param[0].participation = {};
+  check(pending, { "3-5", "4-6" });
+  gui::GuiState restored;
+  ASSERT_TRUE(reopen(pending, restored));
+  check(restored, { "3-5", "4-6" });
 }
 
 TEST_F(AnalyzeWorkspaceChain, ExcludeProtectsEvenAnEntirelyDisabledInFilter) {
