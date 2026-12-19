@@ -33,7 +33,7 @@ size_t LUMICE_GetActiveScatteringLayerCount(LUMICE_LightSourceType type, size_t 
 
 
 // =============== Scene (opaque handle) ===============
-// Empty-scene skeleton: the same shape ConfigToJson emits for a zero-initialized ConfigScratch,
+// Empty-scene skeleton: the same shape ConfigToJson emits for a value-initialized ConfigScratch,
 // minus the optional raypath_color (absent until SetColorMode/AddColorClass — the same
 // "count == 0 → omit the key" isomorphism the batch path keeps). Scene scalars default to a
 // default config's values; Set* overwrites them.
@@ -535,8 +535,7 @@ LUMICE_ColorClass* ConfigCreateColorClasses(ConfigScratch* cfg, int count) {
   }
   // Create-or-replace: any existing allocation must be released before we overwrite the
   // pointer. Guards the "consecutive Create with different counts" pattern from leaking
-  // the previous allocation, and pairs with the memset-before-Release entry in JsonToConfig
-  // (which calls Release explicitly to make the intent obvious).
+  // the previous allocation. JsonToConfig also releases these before reconstructing the scratch.
   if (cfg->raypath_color) {
     std::free(cfg->raypath_color);  // NOLINT(cppcoreguidelines-no-malloc): C ABI boundary; see block comment above.
     cfg->raypath_color = nullptr;
@@ -616,7 +615,7 @@ LUMICE_ErrorCode LUMICE_CompositionSetClauses(LUMICE_ComplexComposition* comp, i
 
   // Create-or-replace: release any prior allocation before overwriting the pointers,
   // guarding "consecutive Set with different clause_count" from leaking the previous
-  // allocation. Pairs with the memset-before-Release entry in JsonToConfig.
+  // allocation. JsonToConfig releases prior allocations before resetting the scratch.
   LUMICE_CompositionReleaseClauses(comp);
 
   if (clause_count == 0) {
@@ -727,8 +726,7 @@ const int* LUMICE_CompositionClauseTerms(const LUMICE_ComplexComposition* comp, 
 // The temporary ConfigScratch is heap-allocated (it is large; this scrum's history includes a real
 // 512 KB stack overflow from an oversized on-stack copy of this struct). Its owning heap fields
 // (raypath_color, compositions[].term_ids/term_counts) are freed on EVERY return path by the
-// custom deleter — JsonToConfig may leave them partially allocated when it fails mid-parse (same
-// hazard JsonToConfig itself guards against with its memset-before-Release entry).
+// custom deleter — JsonToConfig may leave them partially allocated when it fails mid-parse.
 namespace {
 struct ConfigDeleter {
   void operator()(ConfigScratch* cfg) const {

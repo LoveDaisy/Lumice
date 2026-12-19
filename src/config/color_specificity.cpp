@@ -117,7 +117,8 @@ void CompileSpecificity(const SceneConfig& scene, const ColorGateTable& gates, u
     for (auto prefix : prefixes)
       for (auto segment : segments) {
         auto mask = prefix | segment;
-        next.insert(mask);
+        if (!next.insert(mask).second)
+          continue;
         auto hits = ColorMatches(program, mask);
         for (unsigned i = 0; i < 16; ++i)
           if (hits & (1u << i))
@@ -126,10 +127,13 @@ void CompileSpecificity(const SceneConfig& scene, const ColorGateTable& gates, u
     prefixes.swap(next);
   }
   for (unsigned i = 0; i < 16; ++i) {
-    if (populations & (1u << i))
-      continue;
-    program.suppress[i] = populations;
+    // Custom beats whole unconditionally. Within either tier, only a
+    // strict subset wins (e.g. L2 implies a single-entry L1, not vice versa).
+    const bool whole = (populations & (1u << i)) != 0;
+    program.suppress[i] = whole ? 0u : populations;
     for (unsigned j = 0; j < 16; ++j) {
+      if (whole != ((populations & (1u << j)) != 0))
+        continue;
       if (!(counterexamples[i] & (1u << j)) && (counterexamples[j] & (1u << i)))
         program.suppress[i] |= 1u << j;
     }

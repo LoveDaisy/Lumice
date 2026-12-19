@@ -1122,8 +1122,8 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
           crystal_links.emplace(entry.crystal_id, static_cast<int>(crystal_links.size())).first->second;
       je["proportion"] = entry.proportion;
       je["enabled"] = entry.enabled;
-      if (!state.exclusive_colors.empty() && entry.id.value)
-        je["population"] = entry.id.value;
+      if (!state.exclusive_colors.empty() && entry.PopulationId())
+        je["population"] = entry.PopulationId();
       if (entry.filter_id.has_value() && !CompiledFilter(state.filters[*entry.filter_id]).param.empty()) {
         je["filter"] = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id++);
         je["filter_link"] = filter_links.emplace(*entry.filter_id, static_cast<int>(filter_links.size())).first->second;
@@ -1717,7 +1717,10 @@ static constexpr uint32_t kLmcMagic = 0x00434D4C;  // "LMC\0" as little-endian u
 // still read (float32, then quantized on upload like any live frame, so it shows what a v6 re-save
 // of it shows); the bump is what stops a v=5 binary from inflating half the bytes it expects and
 // reading them as floats.
-static constexpr uint32_t kLmcVersion = 8;
+// Keep ordinary projects readable by v8 (Lamp). Only exclusive Colors needs
+// v9: a v8 reader would silently discard the rules and their population IDs.
+static constexpr uint32_t kLmcLegacyVersion = 8;
+static constexpr uint32_t kLmcVersion = 9;
 static constexpr uint32_t kLmcHeaderSize = 44;
 static constexpr uint32_t kLmcFlagHasTexture = 0x1;
 // Set iff the texture section holds radiance-only pixels (v >= 4). Read rather than inferred from
@@ -2076,7 +2079,7 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
   // Write header
   uint32_t flags = has_texture ? tex_flags : 0;
   WriteU32(out, kLmcMagic);
-  WriteU32(out, kLmcVersion);
+  WriteU32(out, state.exclusive_colors.empty() ? kLmcLegacyVersion : kLmcVersion);
   WriteU32(out, flags);
   WriteU64(out, json_offset);
   WriteU64(out, json_size);
@@ -2123,9 +2126,8 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
     return false;
   }
 
-  constexpr uint32_t kMaxReadableLmcVersion = 8;  // v8 adds retained Lamp editing state.
-  if (version > kMaxReadableLmcVersion) {
-    GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kMaxReadableLmcVersion);
+  if (version > kLmcVersion) {
+    GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kLmcVersion);
     return false;
   }
   if (version < 1) {

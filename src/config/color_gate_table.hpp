@@ -23,17 +23,10 @@ namespace lumice {
 struct RaypathColorConfig;
 struct SceneConfig;
 
-// One entry per (layer, crystal_id, unique-predicate) tuple. `bit_` is the
-// assigned component position in [0, 64) or the sentinel
-// `ComponentTable::kNoBit` when the total unique-predicate count exceeds
-// `ComponentTable::kMaxBits` (soft cap; overflow entries are recorded so
-// UI/logging can surface warnings but they cannot participate in the uint64
-// mask).
-//
-// `crystal_id_` is `CrystalConfig::id_` (NOT the setting_[] slot index) — the
-// key the user writes in JSON. Bit assignment uses lexicographic
-// (layer, crystal_id, predicate insertion) order — deterministic and
-// idempotent (`BuildColorGateTable` is a pure function of its inputs).
+// One bit per (placement, predicate, symmetry) in first-reference order.
+// Legacy placement is (layer, crystal_id); exclusive placement is a unique
+// population, resolved here to its layer and crystal (not a slot index).
+// Only legacy tables allow kNoBit for overflow beyond the 64-bit mask.
 struct ColorGateEntry {
   IdType layer_;
   IdType crystal_id_;
@@ -78,35 +71,19 @@ struct ColorGatePlacement {
   std::vector<uint8_t> symmetries_;
 };
 
-// Build the CPU-only color-predicate → component-bit table for one commit.
-//
-// Semantics (see doc/gui/gui-custom-spectrum-and-raypath-color.md §4.0):
-//   - Walk color_cfg.classes_[].match_[]; for each ref, verify (layer,
-//     crystal_id) is in scope and, per placement, resolve to EXACTLY ONE
-//     scattering setting on that layer (§3.2 decision 2(b) — throw on
-//     ambiguity to keep the Design-2 "physical-filter-independent" contract
-//     honest; the alternative OR-across-settings silently changes
-//     semantics on migrated fixtures).
-//   - Within a (layer, crystal_id), dedupe predicates by structural equality
-//     (SimpleFilterParam operator== from config_compare.hpp). Distinct
-//     placements never share bits, even when the predicate structure is
-//     equal (satisfies the placement-scoped承诺 #2 layer key).
-//   - Assign bits in insertion order; overflow past `ComponentTable::kMaxBits`
-//     gets `kNoBit` and a single warning log per build.
-//
-// Throws std::invalid_argument on:
-//   - layer index out of range;
-//   - crystal_id has 0 matches on the specified layer;
-//   - crystal_id matches >= 2 settings on the specified layer (Design 2
-//     forbids ambiguity — physically distinct placements must use distinct
-//     `CrystalConfig::id_`s, even when the geometry is copied).
+// Build the shared gate table. Legacy refs must resolve to exactly one
+// entry by layer and crystal and cannot specify population IDs. Exclusive
+// refs require a named entry and unique nonzero IDs for all named entries.
+// Invalid placements or exceeding exclusive limits (16 atoms, 4 symmetry
+// groups per population, 8 atoms per group) throw std::invalid_argument.
+// Legacy overflow instead records kNoBit and a diagnostic count.
 //
 // The function is a pure fn of (color_cfg, scene) — deterministic and
 // idempotent. Two independent invocations with equal inputs return equal
 // outputs (asserted by test_color_gate_table's Idempotence test).
 ColorGateTable BuildColorGateTable(const RaypathColorConfig& color_cfg, const SceneConfig& scene);
 
-// Runtime helper: slice `table` by (layer, crystal_id) into a dense placement
+// Slice by layer and crystal, plus population for exclusive entries, into a dense placement
 // view (predicates + bits, both in insertion order). Missing (layer, crystal_id)
 // yields an empty ColorGatePlacement (silently — the emit gate has nothing to
 // do for that placement).

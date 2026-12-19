@@ -1416,11 +1416,8 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
   if (!state.exclusive_colors.empty()) {
     std::vector<unsigned> ids;
     for (const auto& layer : state.layers)
-      for (const auto& entry : layer.entries) {
-        if (entry.id.value > UINT32_MAX)
-          return nullptr;
-        ids.push_back(static_cast<unsigned>(entry.id.value));
-      }
+      for (const auto& entry : layer.entries)
+        ids.push_back(entry.PopulationId());
     if (LUMICE_SceneSetExclusiveColors(scene.get(), state.exclusive_colors.c_str(), ids.data(),
                                        static_cast<int>(ids.size())) != LUMICE_OK)
       return nullptr;

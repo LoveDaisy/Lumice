@@ -159,6 +159,73 @@ def test_physical_filter_oracle(tmp_path):
             np.testing.assert_array_equal(filtered[2][0], y[i])
 
 
+def test_globe_back_only(tmp_path):
+    doc = scene()
+    entries = doc["scene"]["scattering"][0]["entries"]
+    entries.pop()
+    entries[0]["filter"] = 1
+    doc["filter"] = [dict(id=1, action="filter_in", type="raypath", raypath=[3, 5], symmetry="PBD")]
+    renderer = doc["render"][0]
+    renderer.update(lens=dict(type="globe", fov=30), view=dict(azimuth=0, elevation=20), globe_back_fade=2)
+    rules = doc["raypath_color"]["classes"]
+    rules.clear()
+    with simulate(tmp_path, doc) as session:
+        raw, natural, *_ = read(*session)
+        assert raw[:, 1].sum() > 0
+        np.testing.assert_array_equal(natural, raw)
+    rules.extend([dict(created=1, population=41, color=[1, 0, 0]),
+                  dict(created=2, population=41, color=[0, 1, 0])])
+    with simulate(tmp_path, doc) as session:
+        xyz, natural, y, ties, *_ = read(*session)
+        np.testing.assert_array_equal(xyz, raw)
+        np.testing.assert_array_equal(y[1], raw[:, 1])
+        assert not natural.any() and not y[0].any() and ties == [0, 1]
+    # Disabling the back contribution must leave no front-side witness.
+    renderer["globe_back_fade"] = 0
+    with simulate(tmp_path, doc) as session:
+        xyz, _, _, ties, *_ = read(*session)
+        assert not xyz.any() and ties == [0, 0]
+
+
+def test_whole_population_specificity(tmp_path):
+    doc = scene()
+    layers = doc["scene"]["scattering"]
+    alternative = layers[0]["entries"].pop()
+    layers[0]["prob"] = 0.5
+    layers.append(dict(prob=0, entries=[dict(crystal=1, population=43, proportion=100)]))
+    rules = [dict(created=9, population=41, color=[1, 0, 0]),
+             dict(created=3, population=43, color=[0, 1, 0])]
+    doc["raypath_color"]["classes"] = rules
+    # Only one way to reach 43, but a path can stop at 41. Use 43 alone
+    # as the independent oracle for all second-layer contributions.
+    with simulate(tmp_path, doc) as session:
+        _, natural, y, ties, *_ = read(*session)
+        assert not natural.any() and all(p.any() for p in y) and ties == [0, 0]
+    rules[0]["created"] = 2
+    with simulate(tmp_path, doc) as session:
+        reordered = read(*session)
+        np.testing.assert_array_equal(reordered[2], y)
+        assert reordered[3] == [0, 0]
+    first = rules.pop(0)
+    with simulate(tmp_path, doc) as session:
+        _, natural, second, *_ = read(*session)
+        np.testing.assert_array_equal(natural[:, 1], y[0])
+        np.testing.assert_array_equal(second[0], y[1])
+    # Even a narrower whole population cannot suppress a custom rule.
+    rules.insert(0, dict(created=2, match=[dict(population=41)], color=[1, 0, 0]))
+    with simulate(tmp_path, doc) as session:
+        xyz, _, custom, ties, *_ = read(*session)
+        np.testing.assert_array_equal(custom[0], xyz[:, 1])
+        assert not custom[1].any() and ties == [0, 0]
+    # With another route into 43 neither whole rule implies the other.
+    rules[0] = first
+    layers[0]["entries"].append(alternative)
+    for created, expected in [(9, [2, 0]), (2, [0, 1])]:
+        first["created"] = created
+        with simulate(tmp_path, doc) as session:
+            assert read(*session)[3] == expected
+
+
 def test_only_residual_real_ties_are_reported(tmp_path):
     doc = scene()
     entry = dict(population=41, type="entry_exit", entry=3)

@@ -113,8 +113,9 @@ class ServerImpl {
   // when non-null, z_order must be a permutation of [0, class_count) where z_order[i] is the
   // new drawing rank of class i (sorted ascending by the compositor). Runs under consumer_mutex_ only — never touches
   // Stop/Start/scene_generation_/committed_epoch_/consumers_/scene_mutex_.
-  Error SetNaturalVisible(bool visible);
   Error SetRaypathColors(const ColorClassDisplay* classes, int class_count, const int* z_order, CompositeMode mode);
+  // Exclusive-only display change. Does not restart or reassign rays.
+  Error SetNaturalVisible(bool visible);
 
   // task-345.3: display-time update of the composite-path EV multiplier.
   // `ev_total` is applied as `2^ev_total` inside DoSnapshot Phase 2 (a single
@@ -1202,31 +1203,10 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
   CompositeMode composite_mode = CompositeMode::kDominant;
   // The render's own validation step, run inside ParseConfigManager's try on the parsed
   // document so its throws map onto the same Error vocabulary as the parse itself.
-  // Color-class schema build path. BuildColorClassTable
-  // resolves id → ci (setting_[] slot) using the scene and may throw
-  // std::invalid_argument on any config error (unknown combine, missing
-  // (crystal,filter) pair, degenerate duplicate, out-of-range summand,
-  // combine:"all" ban) — that lands in the std::exception catch → Error::InvalidConfig.
-  // class_table feeds directly into the RenderConsumer (per-class Y-lane accumulation)
-  // and into the compositor (CompositeColorClassesLinear); no legacy per-bit adapter layer.
-  const auto build_colour_tables = [this, &class_table, &composite_mode](const ConfigManager& parsed) {
-    ColorGateTable color_gate_table = BuildColorGateTable(parsed.raypath_color_, parsed.scene_);
-    // task-gui-feedback-affordances Step 5 (AC1): carry the component-bit
-    // overflow count (predicates that hit `kNoBit`) out so the GUI DoRun path
-    // can surface a "coloring degraded" modal via LUMICE_GetColorOverflowInfo.
-    // Written on the successful (non-throwing) branch — a parse/config error
-    // above leaves the prior counter untouched, matching the "keep prior
-    // committed state" semantics of the surrounding try/catch.
-    last_color_component_overflow_count_.store(color_gate_table.component_overflow_count_, std::memory_order_release);
-    // task-color-degrade-gui-surfacing: synchronously reset the async GPU
-    // color-degrade tally on commit. These are re-populated from the worker's
-    // first batch (ConsumeData); zeroing here ensures that switching FROM an
-    // overflowing config TO a non-overflowing one does not leave a stale count
-    // that the GUI poll path would read (before the first batch lands) and
-    // falsely surface a degrade modal for the new, clean config.
-    last_color_symmetry_group_overflow_.store(0, std::memory_order_release);
-    last_color_or_summand_overflow_.store(0, std::memory_order_release);
-    last_color_class_overflow_.store(0, std::memory_order_release);
+  size_t component_overflow = 0;
+  const auto build_colour_tables = [&component_overflow, &class_table, &composite_mode](const ConfigManager& parsed) {
+    const auto color_gate_table = BuildColorGateTable(parsed.raypath_color_, parsed.scene_);
+    component_overflow = color_gate_table.component_overflow_count_;
     class_table = BuildColorClassTable(parsed.raypath_color_, parsed.scene_, color_gate_table);
     composite_mode = ParseCompositeMode(parsed.raypath_color_.mode_);
   };
@@ -1430,6 +1410,12 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
     active_renders_ = std::move(new_renders);
     active_raypath_color_ = std::move(new_raypath_color);
     active_ray_alloc_ = std::move(next_ray_alloc);
+    // Only a successful commit replaces diagnostics. The old workers have
+    // drained; the first new GPU batch will supply its own device counts.
+    last_color_component_overflow_count_.store(component_overflow, std::memory_order_release);
+    last_color_symmetry_group_overflow_.store(0, std::memory_order_release);
+    last_color_or_summand_overflow_.store(0, std::memory_order_release);
+    last_color_class_overflow_.store(0, std::memory_order_release);
     scene_generation_.fetch_add(1);
     // Publish the new lifecycle epoch alongside the accumulator reset. Stop()
     // above has drained all workers, so no in-flight batch reads a half-updated
@@ -2859,13 +2845,6 @@ void ServerImpl::SetPreferredBackend(BackendKind backend) {
 }
 
 
-// =============== ServerImpl::SetRaypathColors ===============
-// Display-time update of the color-class appearance without touching the simulation
-// lifecycle. Runs entirely under consumer_mutex_: color/visible/solo/z_order are appearance
-// fields (NeedsRebuild ignores them, so a full-rebuild is neither needed nor useful);
-// active_composite_mode_ is a per-frame plumbing input read under the same lock by
-// DoSnapshot. NO Stop/Start, NO scene_generation_/committed_epoch_ bump, NO consumers_
-// rebuild, NO scene_mutex_. AC2/AC3 requirement.
 Error ServerImpl::SetNaturalVisible(bool visible) {
   std::lock_guard<TicketMutex> lock(consumer_mutex_);
   if (!active_class_table_.program_.enabled)
@@ -2875,6 +2854,13 @@ Error ServerImpl::SetNaturalVisible(bool visible) {
   return Error::Success();
 }
 
+// =============== ServerImpl::SetRaypathColors ===============
+// Display-time update of the color-class appearance without touching the simulation
+// lifecycle. Runs entirely under consumer_mutex_: color/visible/solo/z_order are appearance
+// fields (NeedsRebuild ignores them, so a full-rebuild is neither needed nor useful);
+// active_composite_mode_ is a per-frame plumbing input read under the same lock by
+// DoSnapshot. NO Stop/Start, NO scene_generation_/committed_epoch_ bump, NO consumers_
+// rebuild, NO scene_mutex_. AC2/AC3 requirement.
 Error ServerImpl::SetRaypathColors(const ColorClassDisplay* classes, int class_count, const int* z_order,
                                    CompositeMode mode) {
   if (class_count < 0 || (class_count > 0 && classes == nullptr)) {

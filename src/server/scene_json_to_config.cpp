@@ -1505,18 +1505,14 @@ static LUMICE_ErrorCode JsonToComplexComposition(const nlohmann::json& fj, Confi
 }
 
 LUMICE_ErrorCode JsonToConfig(const nlohmann::json& root, ConfigScratch* out) {
-  // v4.8: raypath_color is an owning heap pointer. If `out` was reused across two Parse
-  // calls, memset would clobber the pointer without freeing it — release first so the
-  // memset that follows sees a defensibly-null field. Release is null-safe / idempotent.
+  // Release C allocations before reconstructing the live scratch object.
   ConfigReleaseColorClasses(out);
-  // v4.9: compositions[i].term_ids/term_counts are also owning
-  // heap pointers — same memset-would-leak hazard as raypath_color; release first.
   ConfigReleaseCompositions(out);
   // Value-initialize in place: the Colors object is non-trivial and the
   // entire scratch object is too large for a stack temporary.
   std::destroy_at(out);
   std::uninitialized_value_construct_n(out, 1);
-  out->spectrum = "D65";  // Safe default (memset leaves nullptr)
+  out->spectrum = "D65";
 
   // Crystals (required)
   if (!root.contains("crystal") || !root.at("crystal").is_array()) {

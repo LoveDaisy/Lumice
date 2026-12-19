@@ -170,6 +170,33 @@ TEST(ProjectCodec, MissingLampExtinctionRetainsHistoricalZeroIndependentlyOfNewS
   EXPECT_FLOAT_EQ(loaded.lamp.extinction_per_km, 0);
 }
 
+TEST(ProjectCodec, ExclusiveColorsRequiresNewerReaderEvenWhenAllNatural) {
+  CodecFile file;
+  SceneDocument state;
+  ASSERT_TRUE(DeserializeGuiStateJson(HistoricalJson(7), state));
+  state.layers.at(0).entries.at(0).id = EntryId{ 41 };
+  state.next_entry_id = 52;
+  Json colors = Json::parse(R"({"assignment":"exclusive","classes":[
+      {"created":9,"population":41,"color":[1,0,0]}, {"created":3,"population":41,"color":[0,1,0]}]})");
+  auto check_roundtrip = [&] {
+    state.exclusive_colors = colors.dump();
+    ASSERT_TRUE(SaveLmcFile(file.path, state, {}));
+    std::ifstream in(file.path, std::ios::binary);
+    uint32_t header[2]{};
+    ASSERT_TRUE(in.read(reinterpret_cast<char*>(header), sizeof(header)));
+    EXPECT_GT(header[1], 8u);  // The last pre-Colors reader rejects versions above 8.
+    SceneDocument after;
+    LmcTexture texture;
+    ASSERT_TRUE(LoadLmcFile(file.path, after, texture));
+    EXPECT_EQ(after.exclusive_colors, state.exclusive_colors);
+    EXPECT_EQ(after.layers.at(0).entries.at(0).id.value, 41u);
+    EXPECT_EQ(after.NewEntryId().value, 52u);
+  };
+  check_roundtrip();
+  colors["classes"].clear();
+  check_roundtrip();
+}
+
 TEST(ProjectCodec, LampV8RetainsBothSourceBuffersAndInactiveBeamAndBounds) {
   CodecFile file;
   SceneDocument state;
@@ -288,7 +315,7 @@ TEST(ProjectCodec, CorruptionLeavesPreviousDocumentUntouched) {
   bad[0] = 0;
   expect_refused(bad);
   bad = good;
-  bad[4] = 9;
+  bad[4] = 10;  // First unknown container version.
   expect_refused(bad);
   bad = good;
   bad[4] = 0;

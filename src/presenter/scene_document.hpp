@@ -47,7 +47,8 @@ inline constexpr int kDocumentColorDominant = 0, kDocumentColorAdditive = 1, kDo
 inline constexpr int kDocumentCombineAny = 0, kDocumentCombineAll = 1;
 
 
-// IDs are document-local values, never positions or serialized identities.
+// IDs are document-local values, never positions. Exclusive Colors persists
+// addressable entry IDs as population bindings.
 template <typename Tag>
 struct EntityId {
   uint64_t value = 0;
@@ -373,7 +374,7 @@ struct FilterConfig {
   friend bool operator!=(const FilterConfig& a, const FilterConfig& b) { return !(a == b); }
 };
 
-// Identity is session-only and excluded from executable-value equality.
+// Identity is compared separately from executable values for exclusive Colors.
 struct EntryCard {
   int crystal_id = 0;
   std::optional<int> filter_id;
@@ -381,6 +382,10 @@ struct EntryCard {
 
   bool enabled = true;
   EntryId id;
+
+  // An imported UINT32_MAX population can push the document allocator beyond
+  // the wire range. Such local entries are unnamed, never wrapped or reused.
+  uint32_t PopulationId() const { return id.value <= UINT32_MAX ? static_cast<uint32_t>(id.value) : 0; }
 
   friend bool operator==(const EntryCard& a, const EntryCard& b) {
     return a.crystal_id == b.crystal_id && a.filter_id == b.filter_id && a.proportion == b.proportion &&

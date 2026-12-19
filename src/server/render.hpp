@@ -166,15 +166,13 @@ class RenderConsumer : public IConsume {
   // task-339.3 read-only accessors. Both read snapshot state, mirroring
   // GetRawXyzResult()'s tearing-free contract.
   //
-  // ColoredMask(): union of all class member-bits. Zero when no raypath_color
-  // is configured; used by DoSnapshot to gate compositor invocation.
+  // Snapshot planes are in config order, followed in exclusive mode by
+  // unpainted X, Y, Z. Conflict bits index classes only, not natural planes.
   const auto& ColorPlanes() const { return snapshot_lane_y_; }
   const auto& ColorConflicts() const { return snapshot_conflicts_; }
+  // Only legacy compositing can be skipped on a zero mask.
   uint64_t ColoredMask() const { return class_table_.referenced_mask_; }
-  // Per-color-class lane accessor (task-339.4's compositor consumes this
-  // directly, one lane per class in list order = z-order). Returns pointer to
-  // a W*H float array of accumulated Y for the class at `class_idx`, or
-  // nullptr when the index is out of range.
+  // W*H snapshot plane (class Y or appended natural X/Y/Z), null beyond LaneCount().
   const float* GetColorClassLaneY(size_t class_idx) const;
   // task-342.3 (AC4 empty-arc feedback): whether the given class has any
   // non-zero pixel in its snapshot Y-lane. O(W*H) scan; only called from the

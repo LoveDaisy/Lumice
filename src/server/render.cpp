@@ -550,48 +550,30 @@ void RenderConsumer::Consume(const SimData& data) {
       // so consume_count_ and LogConsumeProfile's per-batch averages keep their meaning.
       auto t0 = std::chrono::steady_clock::now();
       const auto& pr = data.projected_[renderer_index_];
-      const bool per_ray_wl = !pr.main_wl_.empty();
-      const size_t main_n = pr.main_pixel_.size();
-      if (main_n > 0) {
-        if (per_ray_wl) {
-          SpectrumToXyzPerRay(pr.main_wl_.data(), pr.main_w_.data(), pr.main_pixel_.data(), internal_xyz_.get(),
-                              main_n);
-        } else {
-          SpectrumToXyz(data.curr_wl_, pr.main_w_.data(), pr.main_pixel_.data(), internal_xyz_.get(), main_n);
-        }
-      }
-      total_intensity_ += pr.landed_weight_;
-      const bool has_component = HasColorClasses() && !pr.main_component_.empty();
-      if (has_component && main_n > 0) {
-        AccumulateColorClassLanes(per_ray_wl, pr.main_wl_.data(), data.curr_wl_, pr.main_w_.data(),
-                                  pr.main_component_.data(), pr.main_pixel_.data(), main_n);
-      }
-      const size_t overlap_n = pr.overlap_pixel_.size();
-      if (overlap_n > 0) {
-        // Pass 2 does NOT update total_intensity_ — preserves normalization (same rule as
-        // the projecting branch below).
-        if (per_ray_wl) {
-          SpectrumToXyzPerRay(pr.overlap_wl_.data(), pr.overlap_w_.data(), pr.overlap_pixel_.data(),
-                              internal_xyz_.get(), overlap_n);
-        } else {
-          SpectrumToXyz(data.curr_wl_, pr.overlap_w_.data(), pr.overlap_pixel_.data(), internal_xyz_.get(), overlap_n);
-        }
-        // On the globe every non-landed hit is a back-side hit; its share is also kept apart (see
-        // internal_far_xyz_). Same inputs, same call, a second accumulator.
-        if (internal_far_xyz_ != nullptr) {
-          if (per_ray_wl) {
-            SpectrumToXyzPerRay(pr.overlap_wl_.data(), pr.overlap_w_.data(), pr.overlap_pixel_.data(),
-                                internal_far_xyz_.get(), overlap_n);
-          } else {
-            SpectrumToXyz(data.curr_wl_, pr.overlap_w_.data(), pr.overlap_pixel_.data(), internal_far_xyz_.get(),
-                          overlap_n);
-          }
-        }
-        if (has_component) {
-          AccumulateColorClassLanes(per_ray_wl, pr.overlap_wl_.data(), data.curr_wl_, pr.overlap_w_.data(),
-                                    pr.overlap_component_.data(), pr.overlap_pixel_.data(), overlap_n);
-        }
-      }
+      // A globe batch can land exclusively on the back. Each hit list owns
+      // its sidecars; an empty main list says nothing about the overlap.
+      auto accumulate = [&](const auto& pixels, const auto& weights, const auto& wavelengths, const auto& components,
+                            bool overlap) {
+        const size_t n = pixels.size();
+        if (n == 0)
+          return;
+        const bool per_ray_wl = !wavelengths.empty();
+        auto add_xyz = [&](auto* target) {
+          if (per_ray_wl)
+            SpectrumToXyzPerRay(wavelengths.data(), weights.data(), pixels.data(), target, n);
+          else
+            SpectrumToXyz(data.curr_wl_, weights.data(), pixels.data(), target, n);
+        };
+        add_xyz(internal_xyz_.get());
+        if (overlap && internal_far_xyz_)
+          add_xyz(internal_far_xyz_.get());
+        if (HasColorClasses() && components.size() == n)
+          AccumulateColorClassLanes(per_ray_wl, wavelengths.data(), data.curr_wl_, weights.data(), components.data(),
+                                    pixels.data(), n);
+      };
+      accumulate(pr.main_pixel_, pr.main_w_, pr.main_wl_, pr.main_component_, false);
+      accumulate(pr.overlap_pixel_, pr.overlap_w_, pr.overlap_wl_, pr.overlap_component_, true);
+      total_intensity_ += pr.landed_weight_;  // Only main hits participate in normalization.
       consume_count_++;
       consume_accum_us_ += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
       return;

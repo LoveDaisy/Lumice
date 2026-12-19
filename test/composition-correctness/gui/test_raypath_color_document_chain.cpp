@@ -303,6 +303,20 @@ TEST(RaypathColorDocumentChain, ExclusiveIdentitySurvivesProjectAndEntryReorder)
   root["raypath_color"]["mode"] = "painter";
   EXPECT_EQ(exported["raypath_color"], root["raypath_color"]);
   EXPECT_GT(reopened.NewEntryId().value, 9u);
+
+  // One named card at the wire limit, one anonymous card sharing its crystal.
+  entries[0]["population"] = UINT32_MAX;
+  entries[1].erase("population");
+  auto& rules = root["raypath_color"]["classes"];
+  rules[0]["population"] = UINT32_MAX;
+  rules[1]["match"][0]["population"] = UINT32_MAX;
+  ASSERT_TRUE(DeserializeFromJson(root.dump(), state));
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(state), reopened));
+  exported = nlohmann::json::parse(CoreJson(reopened));
+  const auto& restored = exported.at("scene").at("scattering").at(0).at("entries");
+  EXPECT_EQ(restored.at(0).at("population"), UINT32_MAX);
+  EXPECT_FALSE(restored.at(1).contains("population"));
+  EXPECT_EQ(exported.at("raypath_color"), root.at("raypath_color"));
 }
 
 TEST(RaypathColorDocumentChain, NoClassesMeansNoColourBlockAtAll) {
