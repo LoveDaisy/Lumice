@@ -98,9 +98,9 @@ namespace {
 // 101 with lamp / use_lamp: retained source settings and the active-source selector are
 // structural-soft document fields, eligible for personal defaults just like sun.
 // Exclusive color rules belong to document-local entries.
-// Filter candidate edits also have a file-only Save prompt flag.
-// The saved document projection and the two status-bar cache fields are runtime only.
-constexpr std::size_t kExpectedGovernedFieldCount = 105;
+// Replace the filter-only file baseline with the project projection (same count),
+// then add natural_visible and two derived status-bar fields.
+constexpr std::size_t kExpectedGovernedFieldCount = 106;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;
@@ -213,7 +213,7 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
     { "log_to_file", DefaultEligibility::kIneligible, IneligibleReason::kAppPreference },
     { "log_panel_open", DefaultEligibility::kIneligible, IneligibleReason::kAppPreference },
     { "left_panel_collapsed", DefaultEligibility::kIneligible, IneligibleReason::kAppPreference },
-    // Not in any persisted schema.
+    // Stored inside Colors collections, not serialized as standalone default keys.
     { "natural_visible", DefaultEligibility::kIneligible, IneligibleReason::kNotSerialized },
     { "raypath_color_mode", DefaultEligibility::kIneligible, IneligibleReason::kNotSerialized },
     // Session / derived.
@@ -221,6 +221,9 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
     { "save_texture", DefaultEligibility::kIneligible, IneligibleReason::kSessionOnly },
     { "sim_state", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
     { "dirty", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
+    { "saved_project", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
+    { "next_file_indicator_update", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
+    { "file_indicator_modified", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
   };
 
   for (const auto& e : kExpectations) {
