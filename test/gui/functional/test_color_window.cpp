@@ -447,6 +447,81 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "print_uses_spectrum_then_restores_colored_pixels");
+    static gui::ScreenshotRender* request = nullptr;
+    t->GuiFunc = [](ImGuiTestContext*) {
+      if (request) {
+        *request = gui::RenderScreenshot(gui::MakeScreenshotExportSelectionFromState(gui::g_state));
+        request = nullptr;
+      }
+    };
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      BeginRealServerScene(0.2f);
+      struct Cleanup {
+        ~Cleanup() {
+          request = nullptr;
+          EndRealServerScene();
+        }
+      } cleanup;
+      auto& state = gui::g_state;
+      state.renderer.sim_resolution_index = 0;
+      state.EnsureEntityIds();
+      gui::ColorClassConfig base;
+      base.population = static_cast<uint32_t>(state.layers[0].entries[0].id.value);
+      gui::ColorClassPresenter(state).Assign(base, { 1, 0, 0 });
+      OpenColorsWindow(ctx);
+      IM_CHECK(RunToDone(ctx));
+      IM_CHECK(lumice::test::AwaitGuiReady(ctx, [&] { return state.last_uploaded_as_composite; }));
+      // Hold one terminal snapshot: only a change of display input may cause another upload.
+      gui::g_server_poller.Stop();
+      ctx->Yield(3);
+      const auto epoch = state.committed_epoch;
+      const auto serial = state.last_uploaded_texture_serial;
+      const auto uploads = state.texture_upload_count;
+      const auto capture = [&](gui::ScreenshotRender& shot) {
+        request = &shot;
+        ctx->Yield(2);
+        return !request && !shot.rgba.empty();
+      };
+      gui::ScreenshotRender colored, print, restored;
+      IM_CHECK(capture(colored));
+      IM_CHECK(!IsDisabled(ctx->ItemInfo("enable/###command")));
+      ArchiveColors(ctx, "print-before.png");
+      state.renderer.tone = LUMICE_TONE_PRINT;
+      ctx->Yield(3);
+      IM_CHECK(capture(print));
+      ArchiveColors(ctx, "print-ink.png");
+      IM_CHECK_EQ(print.rgba.size(), colored.rgba.size());
+      // Neutral ink on white paper must darken where the red population was visible.
+      bool neutral = true, ink = false;
+      for (size_t i = 0; i < print.rgba.size(); i += 4) {
+        neutral &= print.rgba[i] == print.rgba[i + 1] && print.rgba[i] == print.rgba[i + 2];
+        ink |= colored.rgba[i] > colored.rgba[i + 1] && print.rgba[i] < 255;
+      }
+      IM_CHECK(neutral && ink);
+      IM_CHECK(state.show_composite_preview && !state.last_uploaded_as_composite);
+      IM_CHECK(gui::g_preview.GetTextureMode() == gui::PreviewRenderer::TextureMode::kXyz);
+      IM_CHECK(IsDisabled(ctx->ItemInfo("enable/###command")));
+      IM_CHECK(IsDisabled(ctx->ItemInfo("//##TopBar/Full Spectrum##CompositePreviewToggle")));
+      IM_CHECK_EQ(state.texture_upload_count, uploads + 1);
+      state.renderer.tone = LUMICE_TONE_SCREEN;
+      ctx->Yield(3);
+      IM_CHECK(capture(restored));
+      ArchiveColors(ctx, "print-restored.png");
+      IM_CHECK(restored.rgba == colored.rgba);
+      IM_CHECK(state.show_composite_preview && state.last_uploaded_as_composite);
+      IM_CHECK(!IsDisabled(ctx->ItemInfo("enable/###command")));
+      IM_CHECK(!IsDisabled(ctx->ItemInfo("//##TopBar/Colored##CompositePreviewToggle")));
+      IM_CHECK_EQ(state.texture_upload_count, uploads + 2);
+      IM_CHECK_EQ(state.last_uploaded_texture_serial, serial);
+      IM_CHECK_EQ(state.committed_epoch, epoch);
+      IM_CHECK(!state.dirty);
+      CloseColorsWindow(ctx);
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "color_window", "manual_ev_survives_server_replacement");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
@@ -616,6 +691,26 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       IM_CHECK(state.natural_visible);
       IM_CHECK_EQ(state.raypath_color[0].z_order, 0);
       IM_CHECK(!state.raypath_color[0].solo);
+
+      // Revert restores the saved edits, not the allocator: a discarded ID must stay retired.
+      const auto previous_next = state.next_entry_id;
+      IM_CHECK(editor.DuplicateEntry(first).has_value());
+      ctx->Yield(3);
+      IM_CHECK(state.HasUnsavedChanges());
+      ctx->ItemClick("##TopBar/Revert");
+      ctx->Yield(3);
+      IM_CHECK_GT(state.next_entry_id, previous_next);
+      gui::SceneDocument normalized = state;
+      normalized.next_entry_id = previous_next;
+      IM_CHECK(gui::SerializeGuiStateJson(normalized) == saved);
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kSaved);
+      gui::GuiState readback;
+      gui::LmcTexture texture;
+      IM_CHECK(gui::LoadLmcFile(state.current_file_path, readback, texture));
+      IM_CHECK_EQ(readback.next_entry_id, state.next_entry_id);
+      state.raypath_color.front().visible = !state.raypath_color.front().visible;
+      IM_CHECK(state.HasUnsavedChanges());
     };
   }
   {
