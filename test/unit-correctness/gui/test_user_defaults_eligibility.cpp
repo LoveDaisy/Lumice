@@ -98,7 +98,8 @@ namespace {
 // 101 with lamp / use_lamp: retained source settings and the active-source selector are
 // structural-soft document fields, eligible for personal defaults just like sun.
 // Exclusive color rules belong to document-local entries.
-constexpr std::size_t kExpectedGovernedFieldCount = 102;
+// Filter candidate edits also have a file-only Save prompt flag.
+constexpr std::size_t kExpectedGovernedFieldCount = 103;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;
@@ -218,6 +219,7 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
     { "save_texture", DefaultEligibility::kIneligible, IneligibleReason::kSessionOnly },
     { "sim_state", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
     { "dirty", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
+    { "unsaved_filter_choices", DefaultEligibility::kIneligible, IneligibleReason::kDerivedRuntime },
   };
 
   for (const auto& e : kExpectations) {

@@ -102,24 +102,30 @@ constexpr uint64_t kNoSummandRowUid = UINT64_MAX;
 struct SummandRowBuf {
   uint64_t uid = 0;
   uint64_t source_uid = kNoSummandRowUid;
-  char text[kSummandRowBufSize]{};
+  // The typing limit must not truncate an imported expression when another
+  // row changes or a checkbox causes the entire list to be written back.
+  std::vector<char> text;
+  explicit SummandRowBuf(const std::string& initial = {}) : text(std::max(kSummandRowBufSize, initial.size() + 1)) {
+    std::copy(initial.begin(), initial.end(), text.begin());
+  }
+  FilterParticipation participation{};
 };
 // Frame-local adapters only. Authored text is read from and written to the document, never retained.
 std::vector<SummandRowBuf> ReadRows() {
   std::vector<SummandRowBuf> rows;
   for (const auto& source : Editor().FilterRows(g_edit.editor)) {
-    SummandRowBuf row;
+    SummandRowBuf row(source.text);
     row.uid = source.uid;
     row.source_uid = source.source_uid;
-    std::snprintf(row.text, sizeof(row.text), "%s", source.text.c_str());
-    rows.push_back(row);
+    row.participation = source.participation;
+    rows.push_back(std::move(row));
   }
   return rows;
 }
 void WriteRows(const std::vector<SummandRowBuf>& rows) {
   std::vector<FilterRowEdit> edits;
   for (const auto& row : rows) {
-    edits.push_back({ row.uid, row.source_uid, row.text });
+    edits.push_back({ row.uid, row.source_uid, row.text.data(), row.participation });
   }
   Editor().EditFilterRows(edits, g_edit.editor);
 }
@@ -131,7 +137,8 @@ void AppendBlankSummandRow(std::vector<SummandRowBuf>& rows) {
 SumOfProducts BuildSopFromRows(const std::vector<SummandRowBuf>& rows) {
   SumOfProducts out;
   for (const auto& row : rows) {
-    out.push_back(CompileSummand(row.text, CurrentValidationKind()));
+    out.push_back(CompileSummand(row.text.data(), CurrentValidationKind()));
+    out.back().participation = row.participation;
   }
   return out;
 }
@@ -713,7 +720,7 @@ static int FirstFaceTheCrystalLacks(const char* row_text, const LUMICE_CrystalPa
 
 static void RenderSummandTabGuard(std::vector<SummandRowBuf>& rows) {
   auto* target = FindSummandRow(rows, g_summand_handoff.target_uid);
-  g_summand_handoff.TabAway(target ? target->text : nullptr, kSummandRowBufSize);
+  g_summand_handoff.TabAway(target ? target->text.data() : nullptr, target ? target->text.size() : 0);
 }
 
 static bool EquivalentPathPresent(const std::vector<SummandRowBuf>& rows, const std::string& path) {
@@ -753,11 +760,11 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
       reason = "Unequal endpoints conflict with this row's entry:/exit: factors.";
     } else if (AtSummandRowCap(rows.size())) {
       reason = "Maximum OR rows reached.";
-    } else if (ReplaceEquivalentPath(row.text, desc, reversed).size() >= kSummandRowBufSize) {
+    } else if (ReplaceEquivalentPath(row.text.data(), desc, reversed).size() >= kSummandRowBufSize) {
       reason = "The reversed row exceeds the editor text capacity.";
     }
     if (components::DrawMenuAction("Insert reversed path", nullptr, false, reason == nullptr)) {
-      additions.push_back(ReplaceEquivalentPath(row.text, desc, reversed));
+      additions.push_back(ReplaceEquivalentPath(row.text.data(), desc, reversed));
       reverse_insert = true;
     }
     if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
@@ -828,7 +835,7 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
       ImGui::TextDisabled("%s", present ? "Already in filter" : "Covered by P/B/D");
     }
     if (!present && it->second) {
-      selected.push_back(ReplaceEquivalentPath(row.text, desc, path));
+      selected.push_back(ReplaceEquivalentPath(row.text.data(), desc, path));
     }
     ImGui::PopID();
   }
@@ -844,6 +851,29 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
       components::DismissMenu();
     }
   }
+}
+
+// Checkbox marks and counts always show the actual selection. A plain
+// click during Solo starts editing that selection. Alt-click restores the
+// saved choices, which stay attached to their rows across insertions.
+static void DrawRowParticipation(std::vector<SummandRowBuf>& rows, SummandRowBuf& row, bool& solo) {
+  const std::string id = "##row_enabled_" + std::to_string(row.uid);
+  const bool selected = row.participation.Selected(solo);
+  const auto edit = components::DrawRowCheckbox(id.c_str(), selected);
+  if (edit == components::CheckEdit::kAlternate && !TrimRaypathSegment(row.text.data()).empty()) {
+    const bool enter = !row.participation.solo;
+    for (auto& item : rows) {
+      item.participation.solo = false;
+    }
+    row.participation.solo = enter;
+    solo = enter;
+  } else if (edit == components::CheckEdit::kToggle) {
+    CommitFilterSolo(rows);
+    solo = false;
+    row.participation.enabled = !selected;
+  }
+  components::ItemTooltip("Toggle this OR row. Alt+click to solo, switch rows or restore the previous selection.");
+  ImGui::SameLine();
 }
 
 static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
@@ -886,7 +916,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   std::unordered_map<std::string, std::vector<size_t>> buckets;
   for (size_t i = 0; i < rows.size(); ++i) {
     const auto& row = rows[i];
-    descriptions.push_back(DescribeEquivalentRow(row.text, kind));
+    descriptions.push_back(DescribeEquivalentRow(row.text.data(), kind));
     // A focused editor (and a crossing into it) stays an ordinary row until blur/commit.
     if (!descriptions.back().path.empty() && components::ActiveControl() != ResolveSummandRowInputId(row.uid) &&
         !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
@@ -925,6 +955,28 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   }
   g_equiv_reveal.clear();
 
+  bool solo = HasFilterSolo(rows);
+  const auto selected = [&](const auto& r) { return r.participation.Selected(solo); };
+  const auto count = static_cast<size_t>(std::count_if(rows.begin(), rows.end(), selected));
+  if (components::DrawRowCheckbox("All##filter_rows", count == rows.size(), count && count < rows.size()) !=
+      components::CheckEdit::kNone) {
+    for (auto& r : rows) {
+      r.participation = { count != rows.size(), false };
+    }
+    solo = false;
+  }
+  ImGui::SameLine();
+  if (solo) {
+    const auto target = std::find_if(rows.begin(), rows.end(), selected);
+    ImGui::Text("Solo · row %zu", static_cast<size_t>(target - rows.begin()) + 1);
+  } else if (std::none_of(filter.param.begin(), filter.param.end(), [](const auto& r) { return r.Active(false); })) {
+    ImGui::TextUnformatted("No active filter");
+  } else {
+    ImGui::TextDisabled("%zu/%zu enabled", count, rows.size());
+  }
+  ImGui::SameLine();
+  ImGui::TextDisabled("Alt+click to %s", solo ? "restore" : "solo");
+
   for (size_t i = 0; i < rows.size(); ++i) {
     if (representatives[i] != i) {
       continue;
@@ -934,13 +986,30 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     const auto& desc = descriptions[i];
     if (clusters[i].size() >= 2) {
       bool& open = g_equiv_open[row.uid];
-      const std::string label = std::string(open ? ICON_FA_CHEVRON_DOWN " " : ICON_FA_CHEVRON_RIGHT " ") + desc.path +
-                                " (" + std::to_string(clusters[i].size()) + " equiv)" +
-                                (desc.residual.empty() ? "" : " & " + desc.residual) + "###equiv_cluster";
-      if (components::DrawAction(
-              label.c_str(),
-              ImVec2(std::max(UiPx(40), ImGui::GetContentRegionAvail().x - action_btn_w - item_spacing_x), 0))) {
-        open = !open;
+      const auto& members = clusters[i];
+      const size_t checked = std::count_if(members.begin(), members.end(), [&](size_t m) { return selected(rows[m]); });
+      const std::string cluster_id = "##cluster_enabled_" + std::to_string(row.uid);
+      if (components::DrawRowCheckbox(cluster_id.c_str(), checked == members.size(),
+                                      checked && checked < members.size()) != components::CheckEdit::kNone) {
+        CommitFilterSolo(rows);
+        solo = false;
+        for (size_t member : members) {
+          rows[member].participation.enabled = checked != members.size();
+        }
+      }
+      components::ItemTooltip("Toggle all equivalent paths in this cluster.");
+      ImGui::SameLine();
+      const std::string label = std::string(open ? ICON_FA_CHEVRON_DOWN " " : ICON_FA_CHEVRON_RIGHT " ") +
+                                std::to_string(checked) + "/" + std::to_string(members.size()) + " equiv · " +
+                                desc.path + (desc.residual.empty() ? "" : " & " + desc.residual) + "###equiv_cluster";
+      {
+        const components::ControlColors dim({ { ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled) } },
+                                            checked == 0);
+        if (components::DrawAction(
+                label.c_str(),
+                ImVec2(std::max(UiPx(40), ImGui::GetContentRegionAvail().x - action_btn_w - item_spacing_x), 0))) {
+          open = !open;
+        }
       }
       ImGui::SameLine();
       const size_t previous_additions = additions.size();
@@ -952,9 +1021,10 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
         bool first_chip = true;
         for (size_t member : clusters[i]) {
-          const auto& chip = rows[member];
+          auto& chip = rows[member];
           const std::string chip_label = ICON_FA_XMARK "###equiv_chip_" + std::to_string(chip.uid);
-          const float width = ImGui::CalcTextSize(descriptions[member].path.c_str()).x + del_btn_w +
+          const float width = ImGui::GetFrameHeight() + item_spacing_x +
+                              ImGui::CalcTextSize(descriptions[member].path.c_str()).x + del_btn_w +
                               ImGui::GetStyle().ItemInnerSpacing.x;
           if (!first_chip && components::InspectItem().max.x + item_spacing_x + width <= right) {
             ImGui::SameLine();
@@ -964,11 +1034,15 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
           // The path is a read-only chip; only its trailing cross deletes the OR member.
           {
             const components::ControlGroup control_group{};
-
-            const components::TextWrap wrap{ components::ReadLayout().cursor_x +
-                                             std::max(UiPx(20), right - ImGui::GetCursorScreenPos().x - del_btn_w -
-                                                                    ImGui::GetStyle().ItemInnerSpacing.x) };
-            ImGui::TextUnformatted(descriptions[member].path.c_str());
+            DrawRowParticipation(rows, chip, solo);
+            {
+              const components::ControlColors dim(
+                  { { ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled) } }, !selected(chip));
+              const components::TextWrap wrap{ components::ReadLayout().cursor_x +
+                                               std::max(UiPx(20), right - ImGui::GetCursorScreenPos().x - del_btn_w -
+                                                                      ImGui::GetStyle().ItemInnerSpacing.x) };
+              ImGui::TextUnformatted(descriptions[member].path.c_str());
+            }
 
             ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
             PushDestructiveStyle();
@@ -988,7 +1062,8 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
       continue;
     }
 
-    const auto v = ValidateSummandText(row.text, kind);
+    DrawRowParticipation(rows, row, solo);
+    const auto v = ValidateSummandText(row.text.data(), kind);
     // Empty row keeps a neutral FrameBg (wildcard, matches "no filter" semantic).
     const bool is_empty = (row.text[0] == '\0');
     const char* validation_hint = v.state == LUMICE_RAYPATH_VALID      ? nullptr :
@@ -1003,12 +1078,14 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     bool enter_accepted = false;
     ImGuiID active_before_input = 0;
     {
+      const components::ControlColors dim({ { ImGuiCol_Text, components::ControlColor(ImGuiCol_TextDisabled) } },
+                                          !selected(row));
       const components::ControlWidth control_width{ desc.path.empty() ?
                                                         row_item_width :
                                                         row_item_width - action_btn_w - item_spacing_x };
       const ImGuiID active_id = components::ActiveControl();
-      const auto crossing = g_summand_handoff.BeforeField(input_id, row.text, sizeof(row.text));
-      if (crossing == components::TextHandoff::Event::kCancel && TrimRaypathSegment(row.text).empty()) {
+      const auto crossing = g_summand_handoff.BeforeField(input_id, row.text.data(), row.text.size());
+      if (crossing == components::TextHandoff::Event::kCancel && TrimRaypathSegment(row.text.data()).empty()) {
         esc_delete_idx = i;
       } else if (crossing == components::TextHandoff::Event::kEnter && !AtSummandRowCap(rows.size())) {
         enter_insert_idx = i + 1;
@@ -1019,7 +1096,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
       // must navigate too. Only the input that actually processed Enter can claim the event.
       active_before_input = active_id;  // this frame's owner of the box, entering the call
       enter_accepted =
-          components::DrawValidatedText("row_editor", row.text, sizeof(row.text),
+          components::DrawValidatedText("row_editor", row.text.data(), row.text.size(),
                                         { "",
                                           validation_hint,
                                           std::max(1.0f, ImGui::GetContentRegionAvail().x - del_btn_w - item_spacing_x -
@@ -1030,7 +1107,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
                                           text_id,
                                           v.state == LUMICE_RAYPATH_INCOMPLETE })
               .entered;
-      g_summand_handoff.AfterField(input_id, row.text, sizeof(row.text));
+      g_summand_handoff.AfterField(input_id, row.text.data(), row.text.size());
       if (components::ActiveControl() == input_id) {
         g_equiv_edit_uid = row.uid;
       } else if (editing_uid == row.uid && !(g_summand_handoff.active && g_summand_handoff.target_uid == row.uid)) {
@@ -1048,7 +1125,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
       }
     } else if (active_before_input == input_id && components::ActiveControl() == 0 &&
                components::TextEscapeRequested() && !components::UnclaimedPrimaryPress() &&
-               TrimRaypathSegment(row.text).empty()) {
+               TrimRaypathSegment(row.text.data()).empty()) {
       esc_delete_idx = i;
     }
 
@@ -1078,7 +1155,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
         case LUMICE_RAYPATH_VALID:
           // Valid text can still name a face this shape does not have: the row then matches
           // nothing through it. A warning, not an error — the filter commits as written.
-          if (const int face = FirstFaceTheCrystalLacks(row.text, crystal_param, filter_symmetry); face != 0) {
+          if (const int face = FirstFaceTheCrystalLacks(row.text.data(), crystal_param, filter_symmetry); face != 0) {
             {
               const components::ControlColors control_colors{ ImGuiCol_Text, WarningTextColor() };
               ImGui::TextWrapped(
@@ -1096,8 +1173,8 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   }
 
   auto* handoff_target = FindSummandRow(rows, g_summand_handoff.target_uid);
-  g_summand_handoff.EndFrame(handoff_submitted_this_frame, handoff_target ? handoff_target->text : nullptr,
-                             kSummandRowBufSize);
+  g_summand_handoff.EndFrame(handoff_submitted_this_frame, handoff_target ? handoff_target->text.data() : nullptr,
+                             handoff_target ? handoff_target->text.size() : 0);
 
   if (esc_delete_idx != static_cast<size_t>(-1)) {
     const uint64_t dying_source = rows[esc_delete_idx].source_uid;
@@ -1147,7 +1224,6 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     SummandRowBuf blank{};
     blank.uid = g_edit.editor.next_row_uid++;
     blank.source_uid = enter_insert_source;
-    blank.text[0] = '\0';
     rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(enter_insert_idx), blank);
     ArmSummandHandoff(blank.uid);
   }
@@ -1156,9 +1232,8 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
   if (!additions.empty()) {
     size_t position = reverse_insert ? addition_source + 1 : rows.size();
     for (const auto& text : additions) {
-      SummandRowBuf added{};
+      SummandRowBuf added(text);
       added.uid = g_edit.editor.next_row_uid++;
-      std::snprintf(added.text, sizeof(added.text), "%s", text.c_str());
       if (!reverse_insert) {
         MarkEquivalentJoin(added.uid);
       }
@@ -1203,9 +1278,21 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
            "  new row       = OR alternative (sum-of-products)\n"
            "  blank row     = states nothing, dropped (all rows blank = no filter)");
 
-  const bool show_live_preview = rows.size() > 1 || (rows.size() == 1 && rows[0].text[0] != '\0');
-  if (show_live_preview) {
-    SumOfProducts live_sop = BuildSopFromRows(rows);
+  for (auto& row : rows) {
+    if (row.participation.solo && TrimRaypathSegment(row.text.data()).empty()) {
+      row.participation.solo = false;
+    }
+  }
+  FilterConfig live;
+  live.param = BuildSopFromRows(rows);
+  const auto active = CompiledFilter(live);
+  if (active.param.empty()) {
+    if (HasFilterSolo(live.param)) {
+      ImGui::TextUnformatted("No active filter");
+    }
+    ImGui::TextDisabled("Clauses: 0 / %d", LUMICE_MAX_CONFIG_CLAUSES);
+  } else {
+    const auto& live_sop = active.param;
     // Row count here is small (soft cap = kMaxSummandRows, typically single
     // digits). Per-frame re-parse cost is negligible for immediate-mode UI;
     // no caching needed. If the cap ever grows materially, revisit.
@@ -1220,9 +1307,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     const ImVec2 preview_max = components::InspectItem().max;
     components::DrawCopyableTextTarget("##filter_preview_copy_target", { preview_min, preview_max }, preview_text);
 
-    FilterConfig probe;  // throwaway wrapper — SummarizeSopExpansion only reads .param
-    probe.param = live_sop;
-    const SopExpansionSummary sop_summary = SummarizeSopExpansion(probe);
+    const SopExpansionSummary sop_summary = SummarizeSopExpansion(active);
     char clause_line[128] = { 0 };
     std::snprintf(clause_line, sizeof(clause_line), "Clauses: %zu / %d", sop_summary.clause_count,
                   LUMICE_MAX_CONFIG_CLAUSES);
@@ -1248,10 +1333,22 @@ static void RenderFilterModal() {
   const bool changed =
       rows.size() != original.size() ||
       !std::equal(rows.begin(), rows.end(), original.begin(), [](const SummandRowBuf& a, const SummandRowBuf& b) {
-        return a.uid == b.uid && a.source_uid == b.source_uid && std::strcmp(a.text, b.text) == 0;
+        return a.uid == b.uid && a.source_uid == b.source_uid && a.participation == b.participation &&
+               std::strcmp(a.text.data(), b.text.data()) == 0;
       });
+  const auto has_choices = [] {
+    const auto* f = Editor().ActiveFilter();
+    return f && std::any_of(f->param.begin(), f->param.end(), [](const auto& row) {
+             return !row.factors.empty() && !(row.participation == FilterParticipation{});
+           });
+  };
+  const bool had_choices = has_choices();
   if (changed) {
+    const auto previous = CurrentFilter();
     WriteRows(rows);
+    if ((had_choices || has_choices()) && previous != CurrentFilter()) {
+      g_edit.document->unsaved_filter_choices = true;
+    }
   }
   auto filter = CurrentFilter();
   const auto before = filter;
@@ -1266,9 +1363,11 @@ static void RenderFilterModal() {
   RenderSymmetryCheckboxes(filter.sym_p, filter.sym_b, filter.sym_d, SymmetryAvailabilityFor(CurrentCrystal()),
                            SymmetryCheckboxMeaning::kFilterLabel, "filter_modal");
   if (filter != before) {
+    g_edit.document->unsaved_filter_choices |= had_choices;
     Editor().SetFilter(std::move(filter));
   }
   if (components::DrawAction("Remove Filter##filter")) {
+    g_edit.document->unsaved_filter_choices |= had_choices;
     Editor().RemoveFilter();
     g_edit.editor.rows.clear();
     g_edit.editor.document_rows = 0;

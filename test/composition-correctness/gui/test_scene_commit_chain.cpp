@@ -39,6 +39,7 @@
 #include "lumice_base.h"
 #include "lumice_editor.h"
 #include "lumice_scene.h"
+#include "presenter/color_class_presenter.hpp"
 #include "presenter/config_summary_presenter.hpp"
 #include "support/scene_json_helpers.hpp"
 
@@ -85,6 +86,87 @@ FilterConfig SopFilter(const std::vector<std::string>& rows) {
 }
 
 // ---------------------------------------------------------------------------------------------
+TEST(SceneCommitChain, FilterSwitchesMatchIndependentlyAuthoredCommitAndCliScenes) {
+  SeedOneEntryDocument();
+  auto& f = g_state.filters[0];
+  const auto compare = [&](const std::vector<std::string>& expected) {
+    const auto actual_commit = CommitSceneJson(g_state);
+    const auto actual_export = CoreJson(g_state);
+    const auto saved = f;
+    f = SopFilter(expected);
+    f.action = saved.action;
+    if (expected.empty()) {
+      g_state.layers[0].entries[0].filter_id.reset();
+    }
+    EXPECT_FALSE(actual_commit.is_null());
+    EXPECT_FALSE(actual_export.empty());
+    EXPECT_EQ(actual_commit, CommitSceneJson(g_state));
+    EXPECT_EQ(actual_export, CoreJson(g_state));
+    g_state.layers[0].entries[0].filter_id = 0;
+    f = saved;
+  };
+  const auto check_import = [&](const char* expected, int expected_skips) {
+    int skipped = 0;
+    const auto placements = CollectPlacementsWithFilter(g_state);
+    ASSERT_EQ(placements.size(), 1u);
+    ColorClassPresenter colors(g_state);
+    const auto index = colors.ImportFilter(placements.front(), skipped);
+    const auto& cls = g_state.raypath_color.at(index);
+    EXPECT_EQ(skipped, expected_skips);
+    EXPECT_EQ(cls.match.size(), 1u);
+    if (!cls.match.empty()) {
+      EXPECT_EQ(cls.match.front().predicate_text, expected);
+    }
+    colors.ClearClasses();
+  };
+  for (int action : { 0, 1 }) {
+    f = SopFilter({ "1-2", "3-5;4-6 & len:2", "entry:3" });
+    f.action = action;
+    f.param[0].participation.enabled = false;
+    compare({ "3-5;4-6 & len:2", "entry:3" });
+    EXPECT_EQ(SummarizeSopExpansion(f).clause_count, 3u);
+    EXPECT_EQ(FilterSummary(f).find("3-5;4-6"), 0u);
+    EXPECT_NE(FilterSummary(f).find("(+1 more)"), std::string::npos);
+    check_import("entry:3", 1);
+    f.param[0].participation.solo = true;
+    compare({ "1-2" });
+    EXPECT_EQ(FilterSummary(f).find("1-2"), 0u);
+    check_import("1-2", 0);
+    for (auto& row : f.param) {
+      row.participation = { false, false };
+    }
+    compare({});
+    EXPECT_EQ(FilterSummary(f), "No active filter");
+    EXPECT_TRUE(CollectPlacementsWithFilter(g_state).empty());
+    f.param[1].participation.enabled = true;
+    compare({ "3-5;4-6 & len:2" });
+  }
+}
+
+TEST(SceneCommitChain, DisabledRowsLeaveTheRunAndAnalysisCurrentUntilReactivated) {
+  SeedOneEntryDocument();
+  auto& f = g_state.filters[0];
+  f = SopFilter({ "1-2", "3-5" });
+  f.param[1].participation.enabled = false;
+  g_state.last_committed_state = GuiState::ConfigSnapshot::From(g_state);
+  const auto analyzed = GuiState::AnalysisSceneIdentity::From(g_state);
+  f.param[1] = { "4-6", ParseSummandText("4-6"), { false, false } };
+  EXPECT_TRUE(analyzed.Matches(g_state));
+  EXPECT_FALSE(ReconcileGuiEffects(g_state, g_state).need_resim);
+  f.param[1].participation.enabled = true;
+  EXPECT_FALSE(analyzed.Matches(g_state));
+  EXPECT_TRUE(ReconcileGuiEffects(g_state, g_state).need_resim);
+  f.param.resize(LUMICE_MAX_CONFIG_CLAUSES + 1, f.param.front());
+  f.param.back().participation.enabled = false;
+  EXPECT_FALSE(SummarizeSopExpansion(f).overflow);
+  EXPECT_EQ(SummarizeSopExpansion(f).clause_count, static_cast<size_t>(LUMICE_MAX_CONFIG_CLAUSES));
+  f.param.back().participation.enabled = true;
+  EXPECT_TRUE(SummarizeSopExpansion(f).overflow);
+  EXPECT_FALSE(BuildScene(g_state, SceneIntent::kSimCommit));
+  std::string json, warning;
+  EXPECT_FALSE(BuildExportJsonOrWarn(g_state, &json, &warning));
+}
+
 // The two intents: one document, two readers, and a divergence set that has to be exactly this.
 
 // AC0 red-state pin: the exported config must describe the picture on screen, not the fixed

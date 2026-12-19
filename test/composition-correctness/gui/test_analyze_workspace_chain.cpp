@@ -593,6 +593,37 @@ TEST_F(AnalyzeWorkspaceChain, ExcludeAppendsToExistingOutAndCreatesOneSharedOutF
   EXPECT_EQ(state.filters[2].action, 1);
 }
 
+TEST_F(AnalyzeWorkspaceChain, ExcludeKeepsDisabledCandidatesAndDeduplicatesOnlyActiveRows) {
+  auto state = Scene();
+  state.filters = { Filter("Candidates", 1, { "3-5", "1-2" }) };
+  state.layers[0].entries[0].filter_id = 0;
+  state.layers[1].entries[0].filter_id = 0;
+  state.filters[0].param[0].participation.enabled = false;
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  const auto saved = state.filters[0].param;
+  ASSERT_TRUE(gui::ExcludeAnalysisSelection(state));
+  const auto& rows = state.filters[0].param;
+  ASSERT_EQ(rows.size(), 3u);
+  EXPECT_EQ(rows[0], saved[0]);
+  EXPECT_EQ(rows[1], saved[1]);
+  EXPECT_EQ(rows[2].text, "3-5");
+  EXPECT_TRUE(rows[2].Active(false));
+}
+
+TEST_F(AnalyzeWorkspaceChain, ExcludeProtectsEvenAnEntirelyDisabledInFilter) {
+  auto state = Scene();
+  state.filters = { Filter("Candidates", 0, { "1-2" }) };
+  state.layers[1].entries[0].filter_id = 0;
+  state.filters[0].param[0].participation.enabled = false;
+  ASSERT_TRUE(Capture(state));
+  state.analysis.list.Select("C0:3-5");
+  const auto filters = state.filters;
+  EXPECT_FALSE(gui::ExcludeAnalysisSelection(state));
+  EXPECT_NE(state.analysis.message.find("In filter"), std::string::npos);
+  EXPECT_EQ(filters, state.filters);
+}
+
 TEST_F(AnalyzeWorkspaceChain, ExistingOutExclusionIsIdempotentAndDoesNotDirtyAnUnchangedDocument) {
   auto state = Scene();
   state.filters = { Filter("Already excluded", 1, { "3-5", "1-2" }) };

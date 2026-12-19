@@ -250,6 +250,52 @@ void RegisterConfigChangePreviewTests(ImGuiTestEngine* engine) {
         SimState::kModified);
   };
 
+  t = IM_REGISTER_TEST(engine, "config_change_preview", "filter_candidate_edits_preserve_run_until_enabled");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const auto seed = [] {
+      AttachFilterToFirstCard();
+      auto& filter = gui::g_state.filters[*gui::g_state.layers[0].entries[0].filter_id];
+      filter.action = 1;  // All-off Out must still produce a picture.
+      filter.param.front().participation.enabled = false;
+      gui::g_state.modal_layout_compact = true;
+    };
+    const auto edit = [](ImGuiTestContext* c) {
+      const ScopedPopups guard(c);
+      auto& state = gui::g_state;
+      const auto epoch = state.committed_epoch;
+      const auto analysis = gui::GuiState::AnalysisSceneIdentity::From(state);
+      const auto initial = state.sim_state;
+      OpenCardEditor(c, 0, kFilterTabRef);
+      c->ItemInput("**/##row_text_0");
+      c->KeyCharsReplace("3-5");
+      c->Yield(4);
+      IM_CHECK_EQ(state.committed_epoch, epoch);
+      IM_CHECK(state.sim_state == initial);
+      IM_CHECK(!state.dirty && state.unsaved_filter_choices);
+      IM_CHECK(analysis.Matches(state));
+      if (initial == SimState::kDone) {
+        state.current_file_path = GuiTestTempPath("inactive_edit.lmc");
+        gui::DoSave();
+        IM_CHECK(!state.HasUnsavedChanges());
+        IM_CHECK(std::filesystem::exists(state.current_file_path));
+      }
+      c->ItemClick("**/##row_enabled_0");
+      c->Yield(3);
+      IM_CHECK(!analysis.Matches(state));
+      c->WindowClose("//Edit Entry");
+    };
+    const auto finished = ObserveEdit(ctx, RunStart::kFinished, seed, edit, 100.0);
+    IM_CHECK(!ctx->IsError());
+    IM_CHECK(finished.state_at_end == SimState::kModified);
+    IM_CHECK_EQ(finished.epoch_at_end, finished.epoch_at_edit);
+    IM_CHECK_GT(finished.end_lit, 0.0);
+    const auto running = ObserveEdit(ctx, RunStart::kRunning, seed, edit, 1500.0);
+    IM_CHECK(!ctx->IsError());
+    IM_CHECK_GT(running.epoch_at_end, running.epoch_at_edit);
+    IM_CHECK_GT(running.uploads_delta, 0ull);
+    IM_CHECK_GT(running.end_lit, 0.0);
+  };
+
   // Duplicate, then Revert: the state returns to Done, and the picture must be the one Done refers to.
   t = IM_REGISTER_TEST(engine, "config_change_preview", "dup_filtered_card_then_revert_keeps_picture");
   t->TestFunc = [](ImGuiTestContext* ctx) {

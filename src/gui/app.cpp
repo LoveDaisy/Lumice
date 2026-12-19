@@ -692,6 +692,7 @@ void PerformSave() {
   RefreshCpuTextureForSave();
   if (SaveLmcFile(g_state.current_file_path, g_state, g_preview, g_state.save_texture)) {
     g_state.dirty = false;
+    g_state.unsaved_filter_choices = false;
     GUI_LOG_INFO("[GUI] DoSave: {}", PathToU8(g_state.current_file_path));
   }
 }
@@ -703,6 +704,7 @@ void PerformSaveAs() {
     RefreshCpuTextureForSave();
     if (SaveLmcFile(path, g_state, g_preview, g_state.save_texture)) {
       g_state.dirty = false;
+      g_state.unsaved_filter_choices = false;
       GUI_LOG_INFO("[GUI] DoSaveAs: {}", PathToU8(path));
     }
   }
@@ -1796,6 +1798,7 @@ void LoadBackgroundWithDegrade(GuiState& state) {
 }
 
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
+  state.unsaved_filter_choices = false;
   ResetRenderDialogs();
   ResetColorWindowView();
   views::ResetLampScene();
@@ -3719,7 +3722,7 @@ void PreviewSourceExtent(int* out_w, int* out_h) {
 }
 
 void CheckUnsavedAndDo(PendingAction action) {
-  if (g_state.dirty) {
+  if (g_state.HasUnsavedChanges()) {
     g_pending_action = action;
     g_show_unsaved_popup = true;
   } else {

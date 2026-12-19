@@ -302,6 +302,10 @@ json SerializeFilterForGui(const FilterConfig& f, int id) {
 
   j["type"] = "sop";
   json summands = json::array();
+  // A soloed invalid draft is omitted like any other draft. Freeze its empty
+  // effective selection so reopening cannot silently activate the other rows.
+  const bool omitted_solo = std::any_of(f.param.begin(), f.param.end(),
+                                        [](const auto& row) { return row.participation.solo && row.factors.empty(); });
   for (const auto& s : f.param) {
     if (!s.factors.empty()) {
       std::string text = FormatDocumentSummand(s.factors);
@@ -311,7 +315,16 @@ json SerializeFilterForGui(const FilterConfig& f, int id) {
         text = s.text;
       }
       // An imported wildcard has one empty raypath factor, unlike a blank editor row.
-      summands.push_back(text.empty() ? "entry:" : text);
+      if (text.empty()) {
+        text = "entry:";
+      }
+      if (omitted_solo || !s.participation.enabled || s.participation.solo) {
+        summands.push_back({ { "text", text },
+                             { "enabled", !omitted_solo && s.participation.enabled },
+                             { "solo", s.participation.solo } });
+      } else {
+        summands.push_back(text);
+      }
     }
   }
   j["summands"] = std::move(summands);
@@ -1034,7 +1047,12 @@ std::optional<FilterConfig> ParseFilterFromGuiJson(const json& jf) {
                         text, reason);
         continue;
       }
-      sop.push_back(SummandText{ text, ParseDocumentSummand(text) });
+      FilterParticipation participation;
+      if (js.is_object()) {
+        participation.enabled = js.value("enabled", true);
+        participation.solo = js.value("solo", false);
+      }
+      sop.push_back(SummandText{ text, ParseDocumentSummand(text), participation });
     }
     // An empty summands array is not a valid state, and the disposition is the one at the bottom
     // of this function: no predicate means no filter. It used to be backfilled here with a 1-row /
@@ -1124,9 +1142,15 @@ static json ProjectJson(const SceneDocument& state) {
       je["enabled"] = entry.enabled;
       if (!state.exclusive_colors.empty() && entry.PopulationId())
         je["population"] = entry.PopulationId();
-      if (entry.filter_id.has_value() && !CompiledFilter(state.filters[*entry.filter_id]).param.empty()) {
-        je["filter"] = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id++);
-        je["filter_link"] = filter_links.emplace(*entry.filter_id, static_cast<int>(filter_links.size())).first->second;
+      if (entry.filter_id) {
+        auto filter = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id);
+        const auto& rows = filter.at("summands");
+        if (!rows.empty()) {
+          je["filter"] = std::move(filter);
+          ++ser_filter_id;
+          je["filter_link"] =
+              filter_links.emplace(*entry.filter_id, static_cast<int>(filter_links.size())).first->second;
+        }
       }
       jl["entries"].push_back(je);
     }
@@ -1257,7 +1281,7 @@ static json ProjectJson(const SceneDocument& state) {
   // connector: a ',' inside a raypath token is rejected by the validator, and one found on
   // load is rewritten to '-' (see MigrateDocumentComma). Loader is tolerant of
   // older forms (v=1/v=2/v=3 all still migrate correctly), so this is a soft signal, not a
-  // load gate — the binary kLmcVersion header is the actual gate (see §2.7).
+  // load gate — the binary version header is the actual gate (see §2.7).
   //
   // The constant carries the coupling note with the overlay's own independent counter; read it
   // (file_io.hpp) before bumping this.
@@ -1686,7 +1710,7 @@ static constexpr uint32_t kLmcMagic = 0x00434D4C;  // "LMC\0" as little-endian u
 // degenerate form with the sum-of-products "summands" array. v=1/v=2 files are
 // still loadable (their filters upgrade to a SoP via DocumentLegacyRaypath /
 // DocumentLegacyEntryExit); newer files are rejected by older binaries (they reject
-// any version > kLmcVersion). The bump is mandatory: without it an old binary
+// any unsupported version). The bump is mandatory: without it an old binary
 // (gate=2) would pass a v=3 file's header and then silently load empty filters
 // (the summands array carries no legacy `type`/`raypath_text`). .lmc is a
 // GUI-internal git-ignored format with no external release contract.
@@ -1721,10 +1745,30 @@ static constexpr uint32_t kLmcMagic = 0x00434D4C;  // "LMC\0" as little-endian u
 // still read (float32, then quantized on upload like any live frame, so it shows what a v6 re-save
 // of it shows); the bump is what stops a v=5 binary from inflating half the bytes it expects and
 // reading them as floats.
-// Keep ordinary projects readable by v8 (Lamp). Only exclusive Colors needs
-// v9: a v8 reader would silently discard the rules and their population IDs.
+// Choose the oldest reader that can reproduce every feature in the payload.
+// A v9 reader understands populations but ignores switches on object rows.
 static constexpr uint32_t kLmcLegacyVersion = 8;
-static constexpr uint32_t kLmcVersion = 9;
+static constexpr uint32_t kLmcExclusiveColorsVersion = 9;
+static constexpr uint32_t kLmcFilterSwitchVersion = 10;
+
+static bool IsReadableLmcVersion(uint32_t version) {
+  return version >= 1 && version <= kLmcFilterSwitchVersion;
+}
+
+static uint32_t RequiredLmcVersion(const json& root) {
+  for (const auto& layer : root.at("layers")) {
+    for (const auto& entry : layer.at("entries")) {
+      if (entry.contains("filter")) {
+        const auto& rows = entry.at("filter").at("summands");
+        if (std::any_of(rows.begin(), rows.end(), [](const json& row) { return row.is_object(); })) {
+          return kLmcFilterSwitchVersion;
+        }
+      }
+    }
+  }
+  return root.contains("exclusive_colors") ? kLmcExclusiveColorsVersion : kLmcLegacyVersion;
+}
+
 static constexpr uint32_t kLmcHeaderSize = 44;
 static constexpr uint32_t kLmcFlagHasTexture = 0x1;
 // Set iff the texture section holds radiance-only pixels (v >= 4). Read rather than inferred from
@@ -2024,6 +2068,7 @@ static bool DecodeXyzHalfTextureSection(const std::vector<unsigned char>& sectio
 
 bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, const ProjectTextureView& preview) {
   // Check the exact payload before opening (and truncating) an existing project.
+  uint32_t version;
   std::string json_payload;
   try {
     const auto root = ProjectJson(state);
@@ -2031,6 +2076,7 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
       GUI_LOG_ERROR("[LMC] Cannot save: invalid or missing population binding in exclusive Colors");
       return false;
     }
+    version = RequiredLmcVersion(root);
     json_payload = root.dump(2);
   } catch (const json::exception& error) {
     GUI_LOG_ERROR("[LMC] Cannot serialize project: {}", error.what());
@@ -2095,7 +2141,7 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
   // Write header
   uint32_t flags = has_texture ? tex_flags : 0;
   WriteU32(out, kLmcMagic);
-  WriteU32(out, state.exclusive_colors.empty() ? kLmcLegacyVersion : kLmcVersion);
+  WriteU32(out, version);
   WriteU32(out, flags);
   WriteU64(out, json_offset);
   WriteU64(out, json_size);
@@ -2142,12 +2188,8 @@ bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTex
     return false;
   }
 
-  if (version > kLmcVersion) {
-    GUI_LOG_ERROR("[LMC] File version {} is newer than supported version {}", version, kLmcVersion);
-    return false;
-  }
-  if (version < 1) {
-    GUI_LOG_ERROR("[LMC] Invalid version: {}", version);
+  if (!IsReadableLmcVersion(version)) {
+    GUI_LOG_ERROR("[LMC] Unsupported file version {}", version);
     return false;
   }
   // v=1 files are read via the same DeserializeGuiStateJson path: the parser is

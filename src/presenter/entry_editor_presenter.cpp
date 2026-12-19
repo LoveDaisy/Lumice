@@ -196,7 +196,9 @@ void EntryEditorPresenter::SetFilter(FilterConfig filter) {
   }
   const auto kind = ActiveCrystal()->type == CrystalType::kPrism ? LUMICE_CRYSTAL_PRISM : LUMICE_CRYSTAL_PYRAMID;
   for (auto& row : filter.param) {
-    row = CompileSummand(row.text, kind);
+    if (!row.text.empty() || row.factors.empty()) {
+      row.factors = CompileSummand(row.text, kind).factors;
+    }
   }
   if (entry->filter_id) {
     document_.filters[*entry->filter_id] = std::move(filter);
@@ -333,7 +335,14 @@ std::vector<FilterRowEdit> EntryEditorPresenter::FilterRows(EntryEditorView& vie
   }
   std::vector<FilterRowEdit> out;
   for (const auto& row : view.rows) {
-    out.push_back({ row.uid, row.source_uid, row.document_row ? filter->param[*row.document_row].text : "" });
+    if (row.document_row) {
+      const auto& source = filter->param[*row.document_row];
+      // Give imported match-all factors an editable, non-blank spelling.
+      out.push_back({ row.uid, row.source_uid, source.text.empty() && !source.factors.empty() ? "entry:" : source.text,
+                      source.participation });
+    } else {
+      out.push_back({ row.uid, row.source_uid, "", row.blank });
+    }
   }
   return out;
 }
@@ -342,6 +351,17 @@ void EntryEditorPresenter::EditFilterRows(const std::vector<FilterRowEdit>& rows
     return;
   }
   FilterConfig filter = ActiveFilter() ? *ActiveFilter() : FilterConfig{};
+  // Editing another row must not turn an imported match-all factor into
+  // a different predicate (or a blank) just because its UI spelling is entry:.
+  std::unordered_map<uint64_t, SummandText> wildcards;
+  for (const auto& previous : view.rows) {
+    if (previous.document_row && *previous.document_row < filter.param.size()) {
+      const auto& source = filter.param[*previous.document_row];
+      if (source.text.empty() && !source.factors.empty()) {
+        wildcards.emplace(previous.uid, source);
+      }
+    }
+  }
   filter.param.clear();
   view.rows.clear();
   view.entry = session_.active_entry;
@@ -349,9 +369,15 @@ void EntryEditorPresenter::EditFilterRows(const std::vector<FilterRowEdit>& rows
     std::optional<size_t> index;
     if (!TrimRaypathSegment(row.text).empty()) {
       index = filter.param.size();
-      filter.param.push_back({ row.text, {} });
+      const auto wildcard = wildcards.find(row.uid);
+      if (row.text == "entry:" && wildcard != wildcards.end()) {
+        filter.param.push_back(wildcard->second);
+        filter.param.back().participation = row.participation;
+      } else {
+        filter.param.push_back({ row.text, {}, row.participation });
+      }
     }
-    view.rows.push_back({ row.uid, row.source_uid, index });
+    view.rows.push_back({ row.uid, row.source_uid, index, index ? FilterParticipation{} : row.participation });
   }
   view.document_rows = filter.param.size();
   if (filter.param.empty()) {

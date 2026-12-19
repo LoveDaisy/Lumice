@@ -268,6 +268,7 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     "server_session_is_analysis",
     // Dirty flag (this is the effect output, not an input to the reconciler)
     "dirty",
+    "unsaved_filter_choices",  // File prompt only, independent of simulation state.
     // Runtime-derived aspect clamp info (populated by ApplyAspectRatio)
     "aspect_clamp",
     // CPU-readable mirror of the background TEXTURE's pixels, written by LoadAndUploadBgImage
