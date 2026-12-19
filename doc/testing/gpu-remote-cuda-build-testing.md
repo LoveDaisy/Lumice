@@ -186,8 +186,9 @@
   `python scripts/check_windows_package.py FILE.zip --win7 DIR` 用
   [WinExports](https://github.com/learn-more/winexports/tree/master/data/exports/nt61_x64)
   的 `nt61_x64` 目录核对系统 DLL 符号。VC/UCRT、转发和运行时加载须另验。
-  在支持 x86-64-v3 的 Windows CUDA 参照机加 `--smoke cuda`，无设备的同级机器加
-  `--smoke fallback`。两者都从空目录解压，子进程 PATH 只保留系统目录，分别检查两个引擎的
+  在支持 x86-64-v3 的 Windows CUDA 参照机分别加 `--smoke cuda` 和 `--smoke fallback`。
+  后者仅对子进程设 `CUDA_VISIBLE_DEVICES=-1`，模拟设备不可用，不等于卸载驱动。
+  两者都从空目录解压，子进程 PATH 只保留系统目录，分别检查两个引擎的
   CPU 和 CUDA 请求、实际后端、射线数与回退。图形桌面另按[用户步骤](../system-requirements.md#checking-an-older-windows-pc)
   验证 GUI。以下 parity 测试仍用测试库。
 
@@ -224,8 +225,7 @@
 1. 本机改代码 + Mac build/单测/Metal parity（`./scripts/test.sh quick`）。
 2. 同步到 CUDA 参照机（Linux rsync / Windows tarball）。
 3. 各自 build，**逐个查 EXIT 码 + grep 告警**。
-4. Linux 参照机跑 CUDA parity battery（30/30，七个文件）；Windows 侧同一 battery 已实测跑通
-   （前五个文件 `22 passed`，2026-09-16），前提是应用了 §3 的 DLL 同目录做法——不是只验编译。
+4. Linux 和 Windows 参照机分别跑 CUDA parity battery（七个文件），核对实际运行数量和退出码，不能只验编译。
 5.（按需）CLI 冒烟核路由与 `Stats`、染色密度门。
 6. commit + push + PR，CI 的 `windows-cuda-compile` job 再兜一层 Windows 编译。
 

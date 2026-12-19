@@ -96,6 +96,11 @@ def smoke(archive, mode):
     root = os.environ["SystemRoot"]
     folders = [Path(root) / "System32", Path(root)]
     env["PATH"] = os.pathsep.join(map(str, folders))
+    if mode == "fallback":
+        # Hide devices from the child only. Do not force a CPU route: the CLI
+        # must probe CUDA, discover no eligible device and issue its warning.
+        env["CUDA_VISIBLE_DEVICES"] = "-1"
+    print(f"PATH={env['PATH']} CUDA_VISIBLE_DEVICES={env.get('CUDA_VISIBLE_DEVICES', '<unset>')}")
     for folder in folders:
         if any(folder.glob("cudart*.dll")):
             raise SystemExit(f"dynamic cudart in {folder}")
@@ -146,7 +151,7 @@ def main():
     parser.add_argument(
         "--smoke",
         choices=("fallback", "cuda"),
-        help="run both tiers on a v3-capable Windows host without/with a CUDA device",
+        help="run both tiers on v3-capable Windows; fallback hides devices, cuda requires a working GPU",
     )
     args = parser.parse_args()
     print(args.zip, hashlib.sha256(args.zip.read_bytes()).hexdigest())
