@@ -49,7 +49,7 @@ namespace {
 // uint32 / flags: uint32 / json_offset: uint64 / json_size: uint64 / tex_offset: uint64 /
 // tex_size: uint64"); the constants themselves are file-static there, so a test that needs to
 // corrupt one section without disturbing the others has to restate the offsets. If the layout ever
-// changes, kLmcVersion is bumped in the same edit (file_io.cpp calls that bump mandatory) and
+// changes, the codec must bump the container version in the same edit and
 // these three constants have to follow — otherwise the corruptions below land on the wrong bytes
 // and these cases quietly stop testing what they name.
 constexpr size_t kVersionField = 4;
