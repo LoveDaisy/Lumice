@@ -221,6 +221,14 @@ std::string ValidateColorCondition(const std::string& text) {
   return {};
 }
 
+ColorClassRefConfig NewPopulationCondition(uint32_t population, std::string predicate) {
+  auto ref = NewRef(-1, -1);
+  ref.population = population;
+  ref.match_all = predicate.empty();
+  ref.predicate_text = std::move(predicate);
+  return ref;
+}
+
 std::string CopyFilterConditions(const FilterConfig& filter, uint32_t population, ColorClassConfig& result) {
   if (filter.action != 0)
     return "Filter Out excludes these paths. Use population color instead.";
@@ -236,13 +244,10 @@ std::string CopyFilterConditions(const FilterConfig& filter, uint32_t population
   for (const auto& row : active.param) {
     if (!SingleColorAtom(row))
       return "Compound filter rows cannot be copied as single conditions. Use population color instead.";
-    auto ref = NewRef(0, 0);
-    ref.population = population;
+    auto ref = NewPopulationCondition(population, ColorFactorText(row.factors.front()));
     ref.sym_p = filter.sym_p;
     ref.sym_b = filter.sym_b;
     ref.sym_d = filter.sym_d;
-    ref.predicate_text = ColorFactorText(row.factors.front());
-    ref.match_all = ref.predicate_text.empty();
     if (!ref.match_all) {
       const auto error = ValidateColorCondition(ref.predicate_text);
       if (!error.empty())

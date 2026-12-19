@@ -47,10 +47,12 @@ inline bool ValidColorBindings(const nlohmann::json& layers, const nlohmann::jso
   return true;
 }
 
-// Restore authored IDs before EnsureEntityIds allocates missing local ones.
+// Painter order for files/exports, physical slots for commits. Null rejects an unencodable predicate.
 nlohmann::json ExclusiveColorsJson(const SceneDocument& state, bool display_order);
+// Accept only engine-valid colors with unique nonzero creation IDs.
 bool ReadExclusiveColors(SceneDocument& state, const nlohmann::json& colors);
 
+// Restore authored IDs before EnsureEntityIds allocates missing local ones.
 inline bool RestoreColorBindings(SceneDocument& state, const nlohmann::json& layers, const nlohmann::json& colors) {
   if (!ValidColorBindings(layers, colors) || layers.size() != state.layers.size())
     return false;

@@ -292,11 +292,7 @@ void SwitchFromLiveColors(ImGuiTestContext* ctx, bool baked) {
   gui::ColorClassConfig base, rule;
   base.population = static_cast<uint32_t>(first.value);
   painter.Assign(base, { 1, 0, 0 });
-  auto& ref = rule.match.emplace_back();
-  ref.population = base.population;
-  ref.match_all = false;
-  ref.predicate_text = "3-5";
-  ref.sym_p = ref.sym_b = ref.sym_d = true;
+  rule.match.push_back(gui::NewPopulationCondition(base.population));
   painter.Assign(rule, { 1, 1, 0 });
   const auto path = GuiTestTempPath(baked ? "exclusive-baked.lmc" : "legacy-blank.lmc");
   auto next = state;
@@ -323,11 +319,14 @@ void SwitchFromLiveColors(ImGuiTestContext* ctx, bool baked) {
   g_frame_observer = {};
   IM_CHECK(opened && state.sun.altitude == 51 && !state.committed_epoch);
   IM_CHECK_EQ(state.exclusive_colors, baked);
+  IM_CHECK_EQ(state.raypath_color.size(), size_t(2));
   IM_CHECK_EQ(state.last_committed_state.has_value(), baked);
   IM_CHECK(!gui::ReconcileGuiEffects(state).need_display_push && !state.last_pushed_display_state);
   if (baked) {
     IM_CHECK(editor.DeleteEntry(first));
     IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+    IM_CHECK_EQ(state.raypath_color.front().match.front().layer_idx, -1);
+    IM_CHECK_EQ(state.raypath_color.front().match.front().crystal_pool_id, -1);
     const auto before = gui::g_server_poller.LoadSnapshot();
     IM_CHECK(gui::DoRun(true));
     IM_CHECK(!state.committed_epoch && !gui::PeekGuiWarning().empty());
@@ -1086,6 +1085,9 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       IM_CHECK(a && b && a != b);
       const bool ready = RunToIdleWithData(a, kSingleClassConfig);
       IM_CHECK(ready);
+      LUMICE_SimLifecycleResult live{};
+      IM_CHECK_EQ(LUMICE_GetSimLifecycle(a, &live), LUMICE_OK);
+      gui::g_state.committed_epoch = live.epoch;
       gui::g_state.raypath_color.resize(2);
       std::vector<int> flags{ 7 };
       gui::PollColorClassSignal(gui::g_state, a, flags);

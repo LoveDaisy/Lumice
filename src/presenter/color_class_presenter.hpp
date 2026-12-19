@@ -49,6 +49,9 @@ std::optional<size_t> PopulationPaint(const SceneDocument& document, EntryId id)
 std::optional<size_t> FindPaint(const SceneDocument& document, uint32_t created);
 std::string ColorFactorText(const Factor& factor);
 std::string ValidateColorCondition(const std::string& text);
+// Exclusive conditions never address a legacy layer or crystal slot.
+inline constexpr char kDefaultColorPredicate[] = "3-5";
+ColorClassRefConfig NewPopulationCondition(uint32_t population, std::string predicate = kDefaultColorPredicate);
 std::string CopyFilterConditions(const FilterConfig& filter, uint32_t population, ColorClassConfig& result);
 
 class ColorClassPresenter {

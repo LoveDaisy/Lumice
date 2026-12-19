@@ -547,6 +547,14 @@ TEST_F(ColorClassPresenter, CopiesOnlyFaithfulIncludesAndNeverPartOfAFilter) {
   ASSERT_EQ(copy.match.size(), 1u);
   EXPECT_FALSE(copy.match.front().sym_b);
   EXPECT_EQ(copy.match.front().population, 42u);
+  auto fresh = gui::NewPopulationCondition(42);
+  EXPECT_EQ(fresh.layer_idx, -1);
+  EXPECT_EQ(fresh.crystal_pool_id, -1);
+  EXPECT_FALSE(fresh.match_all);
+  EXPECT_TRUE(fresh.sym_p && fresh.sym_b && fresh.sym_d);
+  EXPECT_EQ(fresh.predicate_text, "3-5");
+  fresh.sym_b = false;
+  EXPECT_EQ(copy.match.front(), fresh);
   filter.action = 1;
   EXPECT_FALSE(gui::CopyFilterConditions(filter, 42, copy).empty());
   filter.action = 0;

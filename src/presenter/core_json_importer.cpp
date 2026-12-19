@@ -138,8 +138,7 @@ bool ReadExclusiveColors(SceneDocument& state, const json& colors) {
                     combine == "all" ? kDocumentCombineAll :
                                        kDocumentCombineAny;
       for (const auto& atom : item.at("match")) {
-        ColorClassRefConfig ref;
-        ref.population = atom.at("population").get<uint32_t>();
+        auto ref = NewPopulationCondition(atom.at("population").get<uint32_t>(), {});
         ref.term = atom.value("term", uint32_t{});
         if (cls.IsDnf() != (ref.term != 0))
           return false;

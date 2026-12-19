@@ -233,14 +233,8 @@ void EditSource(GuiState& state, EntryId id) {
 }
 
 void NewRule(GuiState& state, EntryId id, ColorClassConfig cls = {}) {
-  if (cls.match.empty()) {
-    ColorClassRefConfig ref;
-    ref.population = static_cast<uint32_t>(id.value);
-    ref.match_all = false;
-    ref.predicate_text = "3-5";
-    ref.sym_p = ref.sym_b = ref.sym_d = true;
-    cls.match.push_back(ref);
-  }
+  if (cls.match.empty())
+    cls.match.push_back(NewPopulationCondition(static_cast<uint32_t>(id.value)));
   const auto index =
       ColorClassPresenter(state).Assign(std::move(cls), kPalette[state.raypath_color.size() % std::size(kPalette)]);
   view.Select(state.raypath_color[index]);
@@ -304,7 +298,7 @@ void Condition(GuiState& state, ColorClassRefConfig& ref, const std::vector<Entr
   if (Toggle("whole", "Whole", ref.match_all)) {
     ref.match_all = !ref.match_all;
     if (!ref.match_all && ref.predicate_text.empty())
-      ref.predicate_text = "3-5";
+      ref.predicate_text = kDefaultColorPredicate;
   }
   ImGui::SameLine();
   EditSource(state, EntryId{ ref.population });
@@ -530,12 +524,15 @@ void List(GuiState& state, const std::vector<EntryId>& entries, const Facts& fac
       PaintMenu(state, EntryId{ state.raypath_color[*index].population }, index);
   };
   spec.body = [](const components::Card& card, components::CanvasRect rect) {
-    ImGui::SetCursorScreenPos({ rect.min.x + ImGui::GetFrameHeight() + UiPx(6), rect.min.y + UiPx(3) });
-    {
-      const components::ControlGroup group;
-      ImGui::TextUnformatted(card.title);
-      ImGui::TextDisabled("%s", card.subtitle);
-    }
+    // The card clips ink, not layout. Only register the visible text slot so a long
+    // predicate cannot create horizontal scroll range in the whole column.
+    const ImVec2 start{ rect.min.x + ImGui::GetFrameHeight() + UiPx(6), rect.min.y + UiPx(3) };
+    auto* ink = ImGui::GetWindowDrawList();
+    ink->AddText(start, ImGui::GetColorU32(ImGuiCol_Text), card.title);
+    ink->AddText({ start.x, start.y + components::ReadLayout().line_with_spacing },
+                 ImGui::GetColorU32(ImGuiCol_TextDisabled), card.subtitle);
+    ImGui::SetCursorScreenPos(start);
+    ImGui::Dummy({ std::max(0.0f, rect.max.x - start.x), rect.max.y - start.y });
     components::ItemTooltip(card.subtitle);
   };
   if (!cards.empty()) {
