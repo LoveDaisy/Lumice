@@ -681,13 +681,23 @@ SaveResult PerformSave(PendingSaveKind kind) {
   if (path.empty())
     return SaveResult::kCancelled;
   RefreshCpuTextureForSave();
-  if (!SaveLmcFile(path, g_state, g_preview, g_state.save_texture)) {
+  const auto result = SaveLmcFile(path, g_state, g_preview, g_state.save_texture);
+  const auto fail = [](const char* message) {
     ClearGuiWarning();
-    SetGuiWarning(g_state.exclusive_colors ?
-                      "Could not save. In Colors, replace deleted populations or remove the affected rules. "
-                      "Check the file location and Log for details." :
-                      "Could not save. Check the file location and Log for details.");
+    SetGuiWarning(message);
     return SaveResult::kFailed;
+  };
+  switch (result.status) {
+    case ProjectSaveResult::kInvalidBindings:
+      return fail("Could not save. In Colors, replace deleted populations or remove the affected rules.");
+    case ProjectSaveResult::kInvalidColors:
+      return fail("Could not save. Check the color values and rules in Colors.");
+    case ProjectSaveResult::kSerialize:
+      return fail("Could not encode the project. Check the Log for details.");
+    case ProjectSaveResult::kIo:
+      return fail("Could not write the project. Check the file location, permissions and available space.");
+    case ProjectSaveResult::kSaved:
+      break;
   }
   g_state.current_file_path = path;
   g_state.RememberProject();

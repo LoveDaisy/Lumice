@@ -404,8 +404,8 @@ bool ExportDualFisheyeAndWait(ImGuiTestContext* ctx, const std::string& path) {
 bool WriteXyzLmcFile(const std::string& path, const std::vector<float>& xyz, int w, int h,
                      const gui::XyzTextureMeta& meta) {
   gui::g_preview.UpdateCpuXyzTextureData(xyz.data(), w, h, meta);
-  const bool ok = gui::SaveLmcFile(path, gui::g_state, gui::g_preview, /*save_texture=*/true);
-  return ok;
+  return gui::SaveLmcFile(path, gui::g_state, gui::g_preview, /*save_texture=*/true).status ==
+         gui::ProjectSaveResult::kSaved;
 }
 
 // The whole live viewport capture as one byte buffer (RGBA, top-down), for cases that compare

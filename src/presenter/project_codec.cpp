@@ -2131,21 +2131,34 @@ static bool DecodeXyzHalfTextureSection(const std::vector<unsigned char>& sectio
   return true;
 }
 
-bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, const ProjectTextureView& preview) {
+ProjectSaveResult SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state,
+                              const ProjectTextureView& preview) {
   // Check the exact payload before opening (and truncating) an existing project.
   uint32_t version;
   std::string json_payload;
   try {
     const auto root = ProjectJson(state);
-    if (root.contains("exclusive_colors") && !ValidColorBindings(root.at("layers"), root.at("exclusive_colors"))) {
-      GUI_LOG_ERROR("[LMC] Cannot save: invalid or missing population binding in exclusive Colors");
-      return false;
+    if (root.contains("exclusive_colors")) {
+      const auto& colors = root.at("exclusive_colors");
+      if (colors.is_null())
+        return { ProjectSaveResult::kInvalidColors };
+      if (!ValidColorBindings(root.at("layers"), colors)) {
+        GUI_LOG_ERROR("[LMC] Cannot save: invalid or missing population binding in exclusive Colors");
+        return { ProjectSaveResult::kInvalidBindings };
+      }
+      // Use the same engine grammar and typed projection as Open. Successful ID
+      // binding alone says nothing about RGB, predicate or creation-ID validity.
+      SceneDocument decoded;
+      if (!ReadExclusiveColors(decoded, colors)) {
+        GUI_LOG_ERROR("[LMC] Cannot save: unreadable exclusive Colors");
+        return { ProjectSaveResult::kInvalidColors };
+      }
     }
     version = RequiredLmcVersion(root);
     json_payload = root.dump(2);
   } catch (const json::exception& error) {
     GUI_LOG_ERROR("[LMC] Cannot serialize project: {}", error.what());
-    return false;
+    return { ProjectSaveResult::kSerialize };
   }
 
   // Encode the texture section in memory if requested. The renderer's CPU mirror says which of
@@ -2194,7 +2207,8 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
 
   std::ofstream out(path, std::ios::binary);
   if (!out.is_open()) {
-    return false;
+    GUI_LOG_ERROR("[LMC] Cannot open for writing: {}", PathToU8(path));
+    return { ProjectSaveResult::kIo };
   }
 
   // Compute offsets
@@ -2222,7 +2236,11 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
   }
 
   out.close();  // A buffered write can still fail at close. Do not advance the file baseline on failure.
-  return out.good();
+  if (!out.good()) {
+    GUI_LOG_ERROR("[LMC] Cannot finish writing: {}", PathToU8(path));
+    return { ProjectSaveResult::kIo };
+  }
+  return { ProjectSaveResult::kSaved };
 }
 
 bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTexture& tex) try {

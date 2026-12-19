@@ -37,10 +37,15 @@ std::string SerializeGuiStateJson(const SceneDocument& state);
 std::string ProjectBaseline(const SceneDocument& state);
 // Failed syntax or typed-schema reads leave the previous document untouched.
 bool DeserializeGuiStateJson(const std::string& json, SceneDocument& state);
+struct ProjectSaveResult {
+  enum Status { kSaved, kInvalidBindings, kInvalidColors, kSerialize, kIo } status;
+  explicit operator bool() const { return status == kSaved; }
+};
 // Writes v11 for persisted legacy multi-match rules, v10 for filter switches/Solo, v9 for exclusive
 // Colors alone and v8 otherwise. The reader accepts versions 1 through 11.
 // Pixel pointers are borrowed only for this call, never uploaded or retained.
-bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, const ProjectTextureView& texture = {});
+ProjectSaveResult SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state,
+                              const ProjectTextureView& texture = {});
 // A failed read leaves the previous document untouched; texture is meaningful only on success.
 bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTexture& texture);
 const char* ShapeDistTypeToString(ShapeDistType type);

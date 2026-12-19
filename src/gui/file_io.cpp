@@ -13,8 +13,8 @@ bool GuiState::HasUnsavedChanges() const {
   return saved_project.empty() || saved_project != ProjectBaseline(*this);
 }
 
-bool SaveLmcFile(const std::filesystem::path& path, const GuiState& state, const PreviewRenderer& preview,
-                 bool save_texture) {
+ProjectSaveResult SaveLmcFile(const std::filesystem::path& path, const GuiState& state, const PreviewRenderer& preview,
+                              bool save_texture) {
   ProjectTextureView texture;
   if (save_texture && preview.HasCpuTexture()) {
     texture = { preview.GetCpuTextureWidth(),     preview.GetCpuTextureHeight(), preview.GetCpuTextureMode(),

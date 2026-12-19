@@ -207,7 +207,7 @@ bool WriteValidLmc(const std::filesystem::path& path, bool with_texture) {
     const std::vector<unsigned char> px = TexturePixels();
     preview.UpdateCpuTextureData(px.data(), 4, 4);
   }
-  return SaveLmcFile(path, FileDocument(), preview, with_texture);
+  return SaveLmcFile(path, FileDocument(), preview, with_texture).status == ProjectSaveResult::kSaved;
 }
 
 // Same, through the CPU mirror the production Save path fills (RefreshCpuTextureForSave →
@@ -217,7 +217,7 @@ bool WriteValidXyzLmc(const std::filesystem::path& path) {
   PreviewRenderer preview;
   const std::vector<float> px = XyzTexels();
   preview.UpdateCpuXyzTextureData(px.data(), 4, 4, XyzMeta());
-  return SaveLmcFile(path, FileDocument(), preview, /*save_texture=*/true);
+  return SaveLmcFile(path, FileDocument(), preview, /*save_texture=*/true).status == ProjectSaveResult::kSaved;
 }
 
 // What the v6 writer stores for XyzTexels(): the same codec call it makes, so the expectation
@@ -334,12 +334,12 @@ TEST(LmcLoadAtomicityChain, InvalidExclusiveColorsCannotReplaceAReadableFile) {
   for (float bad :
        { 300.f / 255, -0.1f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
     edited.raypath_color.front().color[0] = bad;
-    EXPECT_FALSE(SaveLmcFile(file.path, edited));
+    EXPECT_EQ(SaveLmcFile(file.path, edited).status, ProjectSaveResult::kInvalidColors);
     EXPECT_EQ(ReadAllBytes(file.path), original);
   }
   edited.raypath_color.front().color[0] = 0;
   edited.raypath_color.front().created = 0;
-  EXPECT_FALSE(SaveLmcFile(file.path, edited));
+  EXPECT_EQ(SaveLmcFile(file.path, edited).status, ProjectSaveResult::kInvalidColors);
   EXPECT_EQ(ReadAllBytes(file.path), original);
   ASSERT_TRUE(LoadLmcFile(file.path, edited, texture));
   EXPECT_EQ(edited.raypath_color, source.raypath_color);
@@ -367,7 +367,7 @@ TEST(LmcLoadAtomicityChain, DeletedPopulationCannotOverwriteReadableProject) {
   const auto original_export = exported;
   ASSERT_TRUE(DocumentOps(edited).DeleteEntry(EntryId{ 41 }));
   auto expect_refused = [&] {
-    EXPECT_FALSE(SaveLmcFile(file.path, edited, preview, false));
+    EXPECT_EQ(SaveLmcFile(file.path, edited, preview, false).status, ProjectSaveResult::kInvalidBindings);
     EXPECT_EQ(ReadAllBytes(file.path), original);
     EXPECT_FALSE(BuildExportJsonOrWarn(edited, &exported, nullptr));
     EXPECT_EQ(exported, original_export);
