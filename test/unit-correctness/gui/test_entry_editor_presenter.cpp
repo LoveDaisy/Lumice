@@ -426,6 +426,28 @@ TEST(EntryFilterRows, BlankAffordancesCarryOnlyIdentityAndRawDraftLivesInDocumen
   EXPECT_EQ(p.FilterRows(view).size(), 2u);
 }
 
+TEST(EntryFilterRows, InactiveEditsPreserveImportedWildcardsAcrossRowInsertions) {
+  auto s = test::SceneBuilder().Build();
+  auto p = test::EntryPresenter(s);
+  p.Select(s.layers[0].entries[0].id);
+  FilterConfig f;
+  f.SetRaypath(RaypathParams{});
+  p.SetFilter(f);
+  EntryEditorView view;
+  auto rows = p.FilterRows(view);
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].text, "entry:");
+  const auto baseline = EngineJson(s);
+  rows.insert(rows.begin(), { view.next_row_uid++, UINT64_MAX, "", { false, false } });
+  p.EditFilterRows(rows, view);
+  rows = p.FilterRows(view);
+  rows.front().text = "3-5";
+  p.EditFilterRows(rows, view);
+  ASSERT_EQ(p.ActiveFilter()->param.size(), 2u);
+  EXPECT_FALSE(p.ActiveFilter()->param[0].participation.enabled);
+  EXPECT_EQ(EngineJson(s), baseline);
+}
+
 TEST(EntryFilterRows, LinkedFilterCreationEditingAndRemovalKeepTheShareAtomic) {
   auto s = ThreeEntries();
   auto p = test::EntryPresenter(s);

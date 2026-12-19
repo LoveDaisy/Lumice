@@ -3308,7 +3308,7 @@ void RenderStatusBar(float window_width, float window_height) {
     ImGui::Text("No file");
   } else {
     auto filename = g_state.current_file_path.filename().u8string();
-    if (g_state.dirty) {
+    if (g_state.HasUnsavedChanges()) {
       ImGui::Text("%s *", filename.c_str());
     } else {
       ImGui::Text("%s", filename.c_str());

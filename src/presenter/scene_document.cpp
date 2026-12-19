@@ -167,11 +167,13 @@ std::vector<Layer> CompiledLayers(const std::vector<Layer>& layers,
 
 FilterConfig CompiledFilter(const FilterConfig& filter) {
   FilterConfig out = filter;
+  const bool solo = HasFilterSolo(out.param);
   out.param.erase(
-      std::remove_if(out.param.begin(), out.param.end(), [](const SummandText& row) { return row.factors.empty(); }),
+      std::remove_if(out.param.begin(), out.param.end(), [solo](const SummandText& row) { return !row.Active(solo); }),
       out.param.end());
   for (auto& row : out.param) {
     row.text.clear();
+    row.participation = {};
   }
   return out;
 }

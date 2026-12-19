@@ -380,7 +380,7 @@ int main(int argc, char** argv) {
 
   // Window close callback: intercept to check for unsaved changes
   glfwSetWindowCloseCallback(window, [](GLFWwindow* w) {
-    if (gui::g_state.dirty) {
+    if (gui::g_state.HasUnsavedChanges()) {
       glfwSetWindowShouldClose(w, GLFW_FALSE);
       gui::g_pending_action = gui::PendingAction::kQuit;
       gui::g_show_unsaved_popup = true;

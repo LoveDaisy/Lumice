@@ -337,6 +337,8 @@ inline bool DrawInlineAction(const char* caption) {
 }
 bool DrawChoiceItem(const char* caption, bool selected = false, ImGuiSelectableFlags flags = 0, ImVec2 size = {});
 bool DrawMenuAction(const char* caption, const char* shortcut = nullptr, bool selected = false, bool enabled = true);
+enum class CheckEdit { kNone, kToggle, kAlternate };
+CheckEdit DrawRowCheckbox(const char* label, bool checked, bool mixed = false);
 bool DrawRadioChoice(const char* caption, bool selected);
 inline bool DrawRadioChoice(const char* caption, int* value, int choice) {
   if (!DrawRadioChoice(caption, *value == choice)) {

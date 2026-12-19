@@ -626,7 +626,7 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
                                     .c_str());
       }
       if (i == 2 && entry->filter_id) {
-        const auto& filter = state.filters[*entry->filter_id];
+        const auto filter = CompiledFilter(state.filters[*entry->filter_id]);
         std::string sop;
         for (const auto& summand : filter.param) {
           if (!sop.empty()) {
@@ -634,7 +634,7 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
           }
           sop += FormatSummandText(summand.factors);
         }
-        components::ItemTooltip(sop.c_str());
+        components::ItemTooltip(sop.empty() ? "No active filter" : sop.c_str());
       }
     }
   };

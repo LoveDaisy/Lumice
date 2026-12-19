@@ -76,7 +76,10 @@ std::string FilterSummary(const std::optional<FilterConfig>& f) {
   if (!f.has_value()) {
     return "None";
   }
-  const auto& fc = f.value();
+  const auto fc = CompiledFilter(*f);
+  if (fc.param.empty()) {
+    return "No active filter";
+  }
 
   std::string body;
   if (fc.IsDegenerateSingleFactor()) {

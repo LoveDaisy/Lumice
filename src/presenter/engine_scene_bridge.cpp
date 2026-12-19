@@ -285,8 +285,9 @@ static ExpandedFilter ExpandSopToClauses(const FilterConfig& f) {
   ExpandedFilter ef;
   const size_t kMaxClauses = static_cast<size_t>(LUMICE_MAX_CONFIG_CLAUSES);
   const size_t kMaxTerms = static_cast<size_t>(LUMICE_MAX_CONFIG_TERMS);
+  const bool solo = HasFilterSolo(f.param);
   for (const auto& summand : f.param) {
-    if (summand.factors.empty()) {
+    if (!summand.Active(solo)) {
       // A factor-less row (blank / all-whitespace summand text) states no predicate, so it
       // states nothing — and nothing is not "everything". It used to lower to one clause
       // holding a single match-all term, which under filter_in widens the whole OR to
@@ -296,7 +297,7 @@ static ExpandedFilter ExpandSopToClauses(const FilterConfig& f) {
       // rows before building the filter — so this is the load/expand side catching up to the
       // editor rather than a new rule.
       //
-      // ⚠️ This drops ONE shape: a row with NO factors at all. A row holding one factor whose
+      // Among selected rows this drops only rows without factors. A row holding one factor whose
       // text is empty is a different shape and a different statement — it is the editor's
       // match-all, it reaches FactorAlternatives' empty-text branch, and make_term commits it
       // as core's `none`. Both core decoders build that shape for the two spellings core reads

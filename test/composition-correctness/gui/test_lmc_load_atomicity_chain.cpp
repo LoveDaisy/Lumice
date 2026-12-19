@@ -360,6 +360,48 @@ TEST(LmcLoadAtomicityChain, DeletedPopulationCannotOverwriteReadableProject) {
   EXPECT_NE(source.Find(EntryId{ 42 }), nullptr);
 }
 
+TEST(LmcLoadAtomicityChain, FilterChoicesRoundTripWithLinksAndIndependentDuplicates) {
+  TempFile file{ TempPath("filter_choices.lmc") };
+  PreviewRenderer preview;
+  LmcTexture texture;
+  auto source = FileDocument();
+  auto& entries = source.layers[0].entries;
+  entries[0].filter_id = 0;
+  entries.push_back(entries[0]);
+  source.filters.emplace_back();
+  auto& filter = source.filters[0];
+  filter.action = 1;
+  filter.param = { CompileSummand("3-5", LUMICE_CRYSTAL_PRISM), CompileSummand("1-2 & len:2", LUMICE_CRYSTAL_PRISM) };
+  filter.param[0].participation.enabled = false;
+  const auto check = [&](size_t active) {
+    ASSERT_TRUE(SaveLmcFile(file.path.string(), source, preview, false));
+    EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), 10u);
+    GuiState loaded;
+    ASSERT_TRUE(LoadLmcFile(file.path.string(), loaded, texture));
+    loaded.EnsureEntityIds();
+    const auto& reopened = loaded.layers[0].entries;
+    ASSERT_EQ(reopened.size(), 2u);
+    ASSERT_TRUE(reopened[0].filter_id);
+    const int shared = *reopened[0].filter_id;
+    EXPECT_EQ(reopened[1].filter_id, shared);
+    EXPECT_EQ(loaded.filters[shared], filter);
+    EXPECT_EQ(CompiledFilter(loaded.filters[shared]).param.size(), active);
+    EntryEditorPresenter editor(loaded, loaded);
+    const auto duplicate = editor.DuplicateEntry(reopened[0].id);
+    ASSERT_TRUE(duplicate);
+    const auto copied = loaded.Find(*duplicate)->filter_id;
+    ASSERT_TRUE(copied);
+    EXPECT_NE(*copied, shared);
+    loaded.filters[shared].param[0].participation.enabled = true;
+    EXPECT_EQ(loaded.filters[*copied], filter);
+  };
+  check(1);
+  filter.param[1].participation.enabled = false;
+  check(0);
+  filter.param[0].participation.solo = true;
+  check(1);
+}
+
 TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMetadata) {
   TempFile legacy{ TempPath("lumice_v7_grouped_rows.lmc") };
   TempFile saved{ TempPath("lumice_v6_flat_rows.lmc") };
@@ -392,6 +434,8 @@ TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMet
   ASSERT_EQ(actual.size(), expected.size());
   for (size_t i = 0; i < expected.size(); ++i) {
     EXPECT_EQ(actual[i].text, expected[i]);
+    EXPECT_TRUE(actual[i].participation.enabled);
+    EXPECT_FALSE(actual[i].participation.solo);
     EXPECT_FALSE(actual[i].factors.empty());
   }
   ASSERT_TRUE(SaveLmcFile(saved.path.string(), loaded, preview, false));
@@ -405,7 +449,7 @@ TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMet
   EXPECT_EQ(clean_json["layers"][0]["entries"][0]["filter"]["summands"], nlohmann::json(expected));
   EXPECT_EQ(clean_json.dump().find("\"group\""), std::string::npos);
   // The read extension is bounded: a future, unknown container still fails atomically.
-  WriteU32Field(bytes, kVersionField, 10);
+  WriteU32Field(bytes, kVersionField, 11);
   ASSERT_TRUE(WriteAllBytes(legacy.path, bytes));
   const std::string before = SerializeGuiStateJson(loaded);
   EXPECT_FALSE(LoadLmcFile(legacy.path.string(), loaded, texture));

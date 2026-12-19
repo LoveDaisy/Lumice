@@ -78,7 +78,11 @@ ColorClassConfig BuildClassFromFilter(int layer_idx, int crystal_pool_id, const 
   ColorClassConfig cls;
   cls.combine = LUMICE_COLOR_COMBINE_ANY;
   skipped_rows = 0;
+  const bool solo = HasFilterSolo(f.param);
   for (const auto& row : f.param) {
+    if (!row.Active(solo)) {
+      continue;
+    }
     if (row.factors.size() != 1 || CountFactorAlternatives(row.factors[0]) != 1) {
       skipped_rows++;
       continue;
@@ -156,7 +160,8 @@ std::vector<ColorFilterPlacement> CollectPlacementsWithFilter(const SceneDocumen
     const auto& entries = document.layers[li].entries;
     for (size_t ei = 0; ei < entries.size(); ++ei) {
       const auto& entry = entries[ei];
-      if (entry.filter_id && document.filters.Contains(*entry.filter_id)) {
+      if (entry.filter_id && document.filters.Contains(*entry.filter_id) &&
+          !CompiledFilter(document.filters[*entry.filter_id]).param.empty()) {
         out.push_back({ static_cast<int>(li), static_cast<int>(ei), entry.crystal_id, *entry.filter_id });
       }
     }

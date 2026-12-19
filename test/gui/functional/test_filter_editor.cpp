@@ -12,6 +12,7 @@
 #include "gui/file_io.hpp"           // SaveLmcFile / LoadLmcFile
 #include "gui/gui_state.hpp"
 #include "gui/raypath_segments.hpp"  // ParseSummandText / FormatSopExpansionPreview — the preview's own spelling
+#include "support/gui_readiness.hpp"
 #include "test_gui_shared.hpp"
 
 namespace {
@@ -85,9 +86,92 @@ std::vector<std::string> RowTexts() {
   return gui::GetFilterEditorTexts();
 }
 
+bool CaptureFilter(ImGuiTestContext* ctx, const char* file) {
+  ctx->MouseMoveToPos({ -100, -100 });
+  ctx->Yield(2);
+  auto& frame = g_fullframe_capture;
+  frame.Reset();
+  frame.requested.store(true);
+  if (!lumice::test::AwaitGuiReady(ctx, [&] { return frame.done.load(); })) {
+    return false;
+  }
+  const auto rgb = lumice::test::StripAlpha(frame.pixels.data(), frame.width, frame.height);
+  return lumice::test::SavePng(GuiTestTempPath(file).string().c_str(), rgb.data(), frame.width, frame.height, 3);
+}
+
+void SoloRow(ImGuiTestContext* ctx, const char* row) {
+  ctx->KeyDown(ImGuiMod_Alt);
+  ctx->ItemClick(row);
+  ctx->KeyUp(ImGuiMod_Alt);
+  ctx->Yield(2);
+}
+
 }  // namespace
 
 void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "filter_editor", "row_switches_solo_and_clusters_in_both_layouts");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      gui::g_state.modal_layout_compact = true;
+      ctx->Yield(2);
+      SeedRows({ "entry:2", "3-5;4-6 & len:2", "3-1-4-5", "3-4-1-5" });
+      OpenFilterModal(ctx);
+      const auto exercise = [&](bool compact) {
+        const char* a = "**/##row_enabled_0";
+        const char* b = "**/##row_enabled_1";
+        const char* cluster = "**/##cluster_enabled_2";
+        const char* chip = "**/##row_enabled_3";
+        const char* all = "**/All##filter_rows";
+        ctx->ItemClick(b);
+        ctx->Yield(2);
+        IM_CHECK(!ctx->ItemIsChecked(b));
+        IM_CHECK(!CommittedFilter()->param[1].participation.enabled);
+        EditRowText(ctx, "**/##row_text_1", compact ? "3-5;4-6 & len:3" : "3-5;4-6 & len:2");
+        IM_CHECK(!CommittedFilter()->param[1].participation.enabled);
+        IM_CHECK(gui::g_state.HasUnsavedChanges());
+        IM_CHECK(CaptureFilter(ctx, compact ? "filter_compact.png" : "filter_expanded.png"));
+        SoloRow(ctx, a);
+        IM_CHECK(ctx->ItemIsChecked(a));
+        IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 1u);
+        SoloRow(ctx, b);
+        IM_CHECK(!ctx->ItemIsChecked(a));
+        IM_CHECK(ctx->ItemIsChecked(b));
+        IM_CHECK_EQ(gui::SummarizeSopExpansion(*CommittedFilter()).clause_count, 2u);
+        SoloRow(ctx, b);
+        IM_CHECK(!ctx->ItemIsChecked(b));
+        IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 3u);
+        ctx->ItemClick(all);
+        IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 4u);
+        ctx->ItemClick(all);
+        IM_CHECK(gui::CompiledFilter(*CommittedFilter()).param.empty());
+        IM_CHECK(CaptureFilter(ctx, compact ? "filter_off_compact.png" : "filter_off_expanded.png"));
+        ctx->ItemClick(cluster);
+        ctx->ItemClick("**/###equiv_cluster");
+        IM_CHECK(ctx->ItemIsChecked(chip));
+        ctx->ItemClick(chip);
+        IM_CHECK(!CommittedFilter()->param[3].participation.enabled);
+        IM_CHECK(CaptureFilter(ctx, compact ? "filter_chips_compact.png" : "filter_chips_expanded.png"));
+        SoloRow(ctx, chip);
+        IM_CHECK(CommittedFilter()->param[3].participation.solo);
+        IM_CHECK(CaptureFilter(ctx, compact ? "filter_solo_compact.png" : "filter_solo_expanded.png"));
+        SoloRow(ctx, chip);
+        IM_CHECK(!ctx->ItemIsChecked(chip));
+        ctx->ItemClick("**/###equiv_cluster");
+        ctx->ItemClick(cluster);
+        IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 2u);
+        ctx->ItemClick(all);
+        IM_CHECK_EQ(gui::CompiledFilter(*CommittedFilter()).param.size(), 4u);
+      };
+      exercise(true);
+      IM_CHECK(!ctx->IsError());
+      ctx->ItemClick("**/modal_layout/expanded/###command");
+      ctx->Yield(4);
+      IM_CHECK(!gui::g_state.modal_layout_compact);
+      exercise(false);
+    };
+  }
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "filter_editor", "operator_expansion_inserts_flat_rows_and_rebuilds_chips");
     t->TestFunc = [](ImGuiTestContext* ctx) {

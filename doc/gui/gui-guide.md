@@ -318,7 +318,11 @@ Ray-path filtering for the crystal. The tab has two parts:
 
 The predicate is a **sum-of-products**: an OR of rows, each row an AND of factors.
 
-- **Each row is one OR term.** Add rows with `+ Add OR row`; a filter matches a ray if **any** row matches.
+- **Each row is one OR term.** New rows start checked. A ray matches when any active row matches. Uncheck a row to set aside its entire expression, including `&` factors and `;` alternatives. You can edit the dimmed text without turning the row back on. **×** deletes the row.
+- **All** shows a filled square for a mixed selection. Click once to enable all rows, then again to turn them all off. **Filter In/Out** and **P/B/D** apply to the whole list.
+- **Alt+click** a checkbox to solo that row, even if it was off. Alt+click a different row to switch, then Alt+click the current solo row to restore the previous combination. Checkmarks show the current selection. A normal click during Solo edits that selection and ends Solo.
+- **No active filter** means no checked row supplies a valid rule. Both In and Out then pass rays without filtering. The preview, clause limit, card summary, Colors import and CLI Config JSON use only active rules. Changing an active rule updates a running simulation automatically. After a completed run, **Modified** waits for **Run**. You can save edits to inactive candidates without rerunning or invalidating Analyze.
+- **Save .lmc** keeps valid rows in order, their switches, Solo and links. Linked entries share edits. Duplicate creates an independent copy. Analyze **Exclude** keeps inactive Out candidates and adds an active exclusion when needed. It ends Solo on an Out filter it extends. An In filter blocks Exclude even when fully off, protecting its candidates.
 - **Within a row, `&` is AND.** `3-5 & entry:2` matches rays that satisfy both factors.
 - **A blank row states nothing, so it is dropped.** It is not a wildcard: a row that matched every ray would widen the whole OR to everything (making your other rows moot), or — under **Exclude** — hide every ray and render a black frame. A filter whose rows are *all* blank is simply no filter, the same as leaving the crystal's filter unset. This holds whether the blank row was typed here or came from a `.lmc` file, so loading a config with an empty row applies the rows that say something and ignores the one that does not.
 
@@ -359,9 +363,9 @@ For a valid row with one literal path, the compact **⋯** button beside delete 
 - **Expand equivalent paths...** opens **Equivalent raypaths**: the outgoing halo position/shape is identical at every crystal orientation, but energy and visibility may differ. **Reorder commuting reflections** starts on: reorder perpendicular or parallel internal reflections, such as basal faces 1/2 across prism faces 3–8. **Swap parallel opposite faces** starts off: replace internal reflections with parallel opposite faces, such as `1 <-> 2` or `3 <-> 6`. This is distinct from P/B/D crystal symmetry and path reversal. Already-present paths are disabled. Variants marked **Covered by P/B/D** start unchecked because the current filter already covers them; you may explicitly opt in. Insert preserves the other AND factors verbatim. More than 64 variants, a row-cap overflow, or a selected row exceeding the text capacity disables insertion rather than inserting a partial list.
 - **Insert reversed path** is a quick-input shortcut, **not** an equivalent path. It inserts the reversed token immediately below its source, preserving the other factors. Reversing entry and exit faces generally produces a different halo on oriented crystals. The action is disabled for palindromes, existing reversed paths, a full row list, or unequal endpoints combined with `entry:`/`exit:` factors.
 
-Two or more operator-equivalent single-path rows with identical canonical non-path AND factors become a collapsed **`path (K equiv)`** cluster. Open the header to see compact, wrapping chips; a chip's **×** deletes only that OR row. The header's **⋯** menu reopens expansion to add back removed variants. At one remaining member the cluster becomes an editable row again. Invalid, non-path and multi-segment rows stay ordinary inputs.
+Two or more operator-equivalent single-path rows with identical canonical non-path AND factors become a collapsed **`enabled/total equiv · path`** cluster. The header checkbox toggles the cluster and shows mixed selections. Open the header to toggle or Alt+click individual chips. Each chip’s **×** deletes only that OR row. The header's **⋯** menu reopens expansion to add back removed variants. At one remaining member the cluster becomes an editable row again. Invalid, non-path and multi-segment rows stay ordinary inputs.
 
-A focused input stays in place while you type. On Enter or blur, a matching path joins its cluster, opens it and briefly highlights the joined chip. Enter still creates a blank row below, Esc undoes the edit/blank-row creation, and Tab navigates normally. Clusters are derived from the current crystal and predicates, not stored groups: reopening or reloading reconstructs them collapsed, and folding never modifies the document or restarts simulation. Legacy v7 `.lmc` grouped rows are accepted on read; saves use plain string summands regardless of container version.
+A focused input stays in place while you type. On Enter or blur, a matching path joins its cluster, opens it and briefly highlights the joined chip. Enter still creates a blank row below, Esc undoes the edit/blank-row creation, and Tab navigates normally. Clusters are derived from the current crystal and predicates, not stored groups: reopening or reloading reconstructs them collapsed, and folding never modifies the document or restarts simulation. Rows in older projects, including v7 grouped rows, default to checked.
 
 For the filter architecture behind this editor (physical gate semantics, the `ComplexFilterParam` sum-of-products, the 1:1 crystal binding), see [`filter-architecture.md`](../raypath/filter-architecture.md).
 
@@ -428,12 +432,17 @@ written, a notice names its location.
 
 ### Project File Format (`.lmc`)
 
-Ordinary projects use **v8**. Projects containing [exclusive Colors](colors-design.md),
-including an empty rule list, use **v9** so v8 readers refuse them rather than dropping
-rules and population IDs. The current reader accepts v1–v9. Removing a referenced entry
-or layer without updating the rules blocks saving before the destination is opened.
-Both current formats retain Sun and Lamp editing buffers, including inactive beam/bound
-values and custom spectra. Pre-v8 readers reject v8 rather than opening a Lamp project as Sun.
+Lumice reads **v1–v10** and saves the oldest format that preserves the project:
+
+- **v8** for ordinary projects.
+- **v9** is reserved for [exclusive Colors](colors-design.md), including an empty rule list.
+- **v10** for disabled filter rows or Solo, including projects that also use exclusive Colors.
+
+Older readers reject unsupported versions rather than silently enabling candidates or dropping
+color rules and population IDs. Removing a referenced entry or layer without updating the rules
+blocks saving before the destination is opened. All three formats retain Sun and Lamp editing
+buffers, including inactive beam/bound values and custom spectra. Pre-v8 readers reject v8 rather
+than opening a Lamp project as Sun.
 The v6 float16 texture representation is unchanged. Optional per-entry `crystal_link` / `filter_link`
 keys preserve shared pool identity across layers while retaining inline values; conflicting definitions
 of one link are rejected. Old inline files without link keys keep their entries independent.

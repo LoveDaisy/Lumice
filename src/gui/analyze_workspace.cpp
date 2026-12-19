@@ -250,8 +250,13 @@ presenter::AnalysisDocumentValue DocumentValue(const GuiState& state) {
     value.name = filter.name;
     value.action = filter.action;
     value.symmetry = (filter.sym_p ? 1 : 0) | (filter.sym_b ? 2 : 0) | (filter.sym_d ? 4 : 0);
+    // Preserve the slot (including an inactive In filter), but deduplicate
+    // Exclude against only the predicates that actually run.
+    const bool solo = HasFilterSolo(filter.param);
     for (const auto& row : filter.param) {
-      value.rows.push_back(row.text);
+      if (row.Active(solo)) {
+        value.rows.push_back(row.text);
+      }
     }
     out.filters[id.value] = std::move(value);
   }
@@ -1034,17 +1039,20 @@ bool ExcludeAnalysisSelection(GuiState& state) {
     filter.sym_p = (value.symmetry & 1) != 0;
     filter.sym_b = (value.symmetry & 2) != 0;
     filter.sym_d = (value.symmetry & 4) != 0;
-    for (size_t row = 0; row < value.rows.size(); ++row) {
-      // Exclude appends rows without reordering the existing prefix. Text alone is
-      // not a complete row encoding: an empty-text wildcard has one factor, whereas
-      // an editor blank has none. Retain the complete unchanged row, including that
-      // distinction, and parse only genuinely added or changed text.
-      if (state.filters.Contains(static_cast<int>(slot)) && row < state.filters[slot].param.size() &&
-          state.filters[slot].param[row].text == value.rows[row]) {
-        filter.param.push_back(state.filters[slot].param[row]);
-      } else {
-        filter.param.push_back({ value.rows[row], ParseSummandText(value.rows[row]) });
+    // Exclude only appends. Keep the complete original rows, including
+    // drafts, disabled candidates and imported empty-text wildcards.
+    size_t prefix = 0;
+    if (state.filters.Contains(static_cast<int>(slot))) {
+      filter = state.filters[slot];
+      prefix = CompiledFilter(filter).param.size();
+      if (value.rows.size() == prefix) {
+        continue;
       }
+      // Add to the current selection without awakening other candidates.
+      CommitFilterSolo(filter.param);
+    }
+    for (size_t row = prefix; row < value.rows.size(); ++row) {
+      filter.param.push_back({ value.rows[row], ParseSummandText(value.rows[row]) });
     }
     if (filters.Contains(static_cast<int>(slot))) {
       filters[slot] = std::move(filter);

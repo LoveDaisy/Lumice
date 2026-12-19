@@ -316,12 +316,41 @@ inline std::string FormatEntryExitFactorText(const EntryExitParams& ep) {
   return out;
 }
 
+// Solo temporarily overrides the saved choices without moving or copying rows.
+struct FilterParticipation {
+  bool enabled = true;
+  bool solo = false;
+
+  bool Selected(bool any_solo) const { return any_solo ? solo : enabled; }
+  friend bool operator==(FilterParticipation a, FilterParticipation b) {
+    return a.enabled == b.enabled && a.solo == b.solo;
+  }
+};
+
+template <typename Rows>
+bool HasFilterSolo(const Rows& rows) {
+  return std::any_of(rows.begin(), rows.end(), [](const auto& row) { return row.participation.solo; });
+}
+
+template <typename Rows>
+void CommitFilterSolo(Rows& rows) {
+  if (HasFilterSolo(rows)) {
+    for (auto& row : rows) {
+      row.participation = { row.participation.solo, false };
+    }
+  }
+}
+
 // Raw editor text and compiled semantics have distinct lifetimes; an invalid draft has no factors.
 struct SummandText {
   std::string text;
   std::vector<Factor> factors;
 
-  friend bool operator==(const SummandText& a, const SummandText& b) { return a.text == b.text; }
+  FilterParticipation participation{};
+  bool Active(bool any_solo) const { return participation.Selected(any_solo) && !factors.empty(); }
+  friend bool operator==(const SummandText& a, const SummandText& b) {
+    return a.text == b.text && a.participation == b.participation;
+  }
   friend bool operator!=(const SummandText& a, const SummandText& b) { return !(a == b); }
 };
 

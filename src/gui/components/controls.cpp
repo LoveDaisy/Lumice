@@ -837,6 +837,17 @@ bool DrawMenuAction(const char* caption, const char* shortcut, bool selected, bo
   return ImGui::MenuItem(caption, shortcut, selected, enabled);
 }
 
+CheckEdit DrawRowCheckbox(const char* label, bool checked, bool mixed) {
+  // Keep the surrounding text editors' tab sequence intact.
+  ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
+  const bool changed = TriStateCheckbox(label, &checked, mixed);
+  ImGui::PopItemFlag();
+  if (!changed) {
+    return CheckEdit::kNone;
+  }
+  return ImGui::GetIO().KeyAlt ? CheckEdit::kAlternate : CheckEdit::kToggle;
+}
+
 bool DrawRadioChoice(const char* caption, bool selected) {
   return ImGui::RadioButton(caption, selected);
 }
