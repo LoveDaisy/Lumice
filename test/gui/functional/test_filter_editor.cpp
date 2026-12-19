@@ -294,6 +294,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::SaveLmcFile(pending, state, gui::g_preview, false));
       gui::DoOpen(pending);
       ctx->Yield(3);
+      IM_CHECK(state.current_file_path == pending && !state.HasUnsavedChanges());
       OpenFilterModal(ctx);
       IM_CHECK(CaptureFilter(ctx, "excluded_pending.png"));
       ctx->ItemClick(restore);
@@ -304,6 +305,13 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(!ctx->ItemExists(restore));
       IM_CHECK(state.HasUnsavedChanges());
       IM_CHECK(CaptureFilter(ctx, "omitted_restored.png"));
+      ctx->ItemClick(kClose);
+      const auto restored = GuiTestTempPath("excluded_restored.lmc");
+      const auto after_click = *CommittedFilter();
+      IM_CHECK(gui::SaveLmcFile(restored, state, gui::g_preview, false));
+      gui::DoOpen(restored);
+      IM_CHECK(state.current_file_path == restored && !state.HasUnsavedChanges());
+      IM_CHECK(CommittedFilter() && *CommittedFilter() == after_click);
     };
   }
   {

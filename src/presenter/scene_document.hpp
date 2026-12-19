@@ -336,9 +336,13 @@ bool HasFilterSolo(const Rows& rows) {
 
 template <typename Rows>
 void CommitFilterSolo(Rows& rows) {
-  const bool solo = HasFilterSolo(rows);
+  if (!HasFilterSolo(rows)) {
+    return;
+  }
+  // Exclude extends the current selection without discarding pending restoration.
   for (auto& row : rows) {
-    row.participation = { row.participation.Selected(solo), false };
+    row.participation.enabled = row.participation.solo;
+    row.participation.solo = false;
   }
 }
 

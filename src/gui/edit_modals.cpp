@@ -854,6 +854,15 @@ static void RenderEquivalentActions(const SummandRowBuf& row, const EquivalentRo
   }
 }
 
+// Only a manual change starts a new combination in place of the recoverable one.
+static void BeginManualFilterSelection(std::vector<SummandRowBuf>& rows, bool& solo) {
+  CommitFilterSolo(rows);
+  solo = false;
+  for (auto& row : rows) {
+    row.participation.restore_enabled = false;
+  }
+}
+
 // Checkbox marks and counts always show the actual selection. A plain
 // click during Solo starts editing that selection. Alt-click restores the
 // saved choices, which stay attached to their rows across insertions.
@@ -871,8 +880,7 @@ static void DrawRowParticipation(std::vector<SummandRowBuf>& rows, SummandRowBuf
     row.participation.solo = enter;
     solo = enter;
   } else if (edit == components::CheckEdit::kToggle) {
-    CommitFilterSolo(rows);
-    solo = false;
+    BeginManualFilterSelection(rows, solo);
     row.participation.enabled = !selected;
   }
   components::ItemTooltip("Toggle this OR row. Alt+click to solo, switch rows or restore the previous selection.");
@@ -966,12 +974,12 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
     const components::DisabledControls disabled{ total == 0 };
     if (components::DrawRowCheckbox("All##filter_rows", total && count == total, count && count < total) !=
         components::CheckEdit::kNone) {
+      BeginManualFilterSelection(rows, solo);
       for (auto& r : rows) {
         if (!r.Blank()) {
-          r.participation = { count != total, false };
+          r.participation.enabled = count != total;
         }
       }
-      solo = false;
     }
   }
   ImGui::SameLine();
@@ -1007,8 +1015,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
       const std::string cluster_id = "##cluster_enabled_" + std::to_string(row.uid);
       if (components::DrawRowCheckbox(cluster_id.c_str(), checked == members.size(),
                                       checked && checked < members.size()) != components::CheckEdit::kNone) {
-        CommitFilterSolo(rows);
-        solo = false;
+        BeginManualFilterSelection(rows, solo);
         for (size_t member : members) {
           rows[member].participation.enabled = checked != members.size();
         }
