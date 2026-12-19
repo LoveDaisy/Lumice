@@ -970,7 +970,7 @@ jobs:
           -DCMAKE_CUDA_COMPILER_LAUNCHER=sccache
 
       # Build the Lumice CLI plus the test binaries; this drives nvcc through
-      # cuda_trace_backend.cu and links CUDA::cudart, exercising both compile and
+      # cuda_trace_backend.cu and links CUDA::cudart_static, exercising both compile and
       # link paths under MSVC, and compiles the CUDA test TUs through cl.exe.
       # This step's log must show nvcc invocation for the .cu TU.
       - name: Build (compiles cuda_trace_backend.cu via nvcc + the CUDA test TUs)
@@ -1210,9 +1210,7 @@ jobs:
 
       # The one run this job makes. The output directory is the top-level CMakeLists.txt's
       # CMAKE_RUNTIME_OUTPUT_DIRECTORY (anchored on the source dir, not on -B). Runs the
-      # legacy CPU backend: the CUDA-linked binary starts without a GPU (cudart is on PATH
-      # from the toolkit step, the device probe finds nothing and routes to CPU), which is
-      # the same thing windows-cuda-compile's test binaries already rely on.
+      # legacy CPU backend with the CUDA runtime linked statically and no GPU.
       - name: Assert the isa key reports x86-64-v3 under clang-cl
         shell: pwsh
         run: |

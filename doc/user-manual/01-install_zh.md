@@ -2,6 +2,8 @@
 
 # 安装与构建 Lumice
 
+使用预编译包请先看[系统要求与 GPU 加速](../system-requirements.md#中文速览)。
+
 本章带你从一份干净的 clone，走到一个可用的 `Lumice` 二进制文件（需要的话再加上 `LumiceGUI`），并执行一次 smoke test 确认工具链就位。
 
 ## 前置依赖
@@ -43,7 +45,7 @@ Release 构建成功后，关键产物位置如下：
 | 产物 | 路径 | 用途 |
 |------|------|------|
 | CLI 二进制 | `build/cmake_install/static/Lumice` | 命令行执行 JSON 配置 |
-| GUI 二进制 | `build/cmake_install/static/LumiceGUI` | 交互式 GUI（仅 `-g` 构建产出；除系统 OpenGL 驱动外无其他运行时依赖）|
+| GUI 二进制 | `build/cmake_install/static/LumiceGUI` | 交互式 GUI（仅 `-g` 构建产出；需要桌面环境和 OpenGL 3.3 Core，Linux 还需要 X11 和 GTK 3）|
 
 > 两棵树都按 flavor 分开：`-s`（shared）构建与静态构建永不共用目录。CMake 构建树是
 > `build/cmake_build/<flavor>/`。本手册其余章节默认使用 `build/cmake_install/static/` 下的 Release 产物。

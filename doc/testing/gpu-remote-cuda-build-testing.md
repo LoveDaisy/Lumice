@@ -38,12 +38,9 @@
 
 - **un-skip 闸**：CUDA parity pytest 先以 `platform in (Linux, Windows) and
   os.environ["LUMICE_HAS_CUDA"] == "1"` 计算 CUDA 可用谓词，再对其取反做 `skipif`。
-  **必须设 `LUMICE_HAS_CUDA=1`** 才会跑（不是 `LUMICE_CUDA_ENABLED`——那个是 runtime 路由用的，
-  **两个都要设**）。
-- **CApiRunner 找 lib**：`LUMICE_LIB` 指向 shared lib（`.so`/`.dll`），cudart 需与之**同目录**。
-  ⚠️ **仅 Linux 上"或在 PATH（`LD_LIBRARY_PATH`）"成立——Windows 不成立**：Python 3.8+ 起
-  `ctypes.CDLL` 在 Windows 上不再搜索 `PATH`（改为显式 `add_dll_directory`），把 CUDA `bin`
-  塞进 `PATH` 并不能让 `cudart64_12.dll` 被加载；Windows 侧实测可行的做法见 §3。
+  **必须设 `LUMICE_HAS_CUDA=1`** 才会跑。`-DLUMICE_CUDA_ENABLED=ON` 是构建选项。
+- **CApiRunner 找 lib**：`LUMICE_LIB` 指向 shared 测试库。Linux 仍需让动态加载器找到
+  cudart。Windows 将 cudart 静态链接到使用 CUDA 的目标，无需复制运行库 DLL。
 - **parity battery 七文件**：`test/parity-cross-backend/backend/test_cuda_{exit_seam,filter,multi_ms,energy_accounting,hostgen_fallback,hit_budget,multi_renderer}_parity.py`。
 - **别信 subprocess 自报**：读 build EXIT、grep 告警、亲看 pytest 计数（`N passed`）。
   ⚠️ 管道会吃掉退出码——`cmd | tail` 的 `$?` 是 `tail` 的。要么读前台命令的 `$?`，
@@ -183,12 +180,22 @@
   但凡涉及 CUDA 运行时行为（parity、数值、吞吐），仍然必须在这台机器上真跑本节的协议，
   别把 CI 的绿当成运行时也验过了。
 
+- **Windows 发布包验证**。在目标提交上手动运行 Release 工作流（`workflow_dispatch`，不打 tag），
+  下载 `lumice-windows-x64` 制品，取出其中的产品 ZIP。记录提交、工作流链接和脚本打印的 SHA-256。
+  在同一提交的源码根目录用 `python -m pip install pefile==2024.8.26` 准备检查工具。
+  `python scripts/check_windows_package.py FILE.zip --win7 DIR` 用
+  [WinExports](https://github.com/learn-more/winexports/tree/master/data/exports/nt61_x64)
+  的 `nt61_x64` 目录核对系统 DLL 符号。VC/UCRT、转发和运行时加载须另验。
+  在支持 x86-64-v3 的 Windows CUDA 参照机分别加 `--smoke cuda` 和 `--smoke fallback`。
+  后者仅对子进程设 `CUDA_VISIBLE_DEVICES=-1`，模拟设备不可用，不等于卸载驱动。
+  两者都从空目录解压，子进程 PATH 只保留系统目录，分别检查两个引擎的
+  CPU 和 CUDA 请求、实际后端、射线数与回退。图形桌面另按[用户步骤](../system-requirements.md#checking-an-older-windows-pc)
+  验证 GUI。以下 parity 测试仍用测试库。
+
 - **parity**：
   ```bat
   set LUMICE_HAS_CUDA=1
-  set LUMICE_CUDA_ENABLED=1
   set LUMICE_LIB=<仓库>\build\Release\shared\bin\lumice_testapi.dll
-  copy <CUDA>\bin\cudart64_12.dll <仓库>\build\Release\shared\bin\
   set PYTHONUTF8=1
   python.exe -m pytest -v -m slow test\parity-cross-backend\backend\test_cuda_exit_seam_parity.py ^
     test\parity-cross-backend\backend\test_cuda_filter_parity.py ^
@@ -203,10 +210,6 @@
   第六、第七个文件加入后尚未在 Windows 侧实测，它们与前五个走同一条 ctypes 路径，没有 Windows 特有的依赖）。
   `LUMICE_LIB` 指向 `lumice_testapi.dll`，不是 `lumice.dll`——同 §2 的理由，ctypes harness
   加载的是带 `LUMICE_TEST_*` 钩子的测试超集（`test/e2e/capi_runner.py::lib_candidates` 是权威）。
-  - ⚠️ **不要**把 CUDA `bin` 塞进 `PATH` 期待 `LUMICE_LIB` 能带出 `cudart64_12.dll`——
-    Python 3.8+ 起 `ctypes.CDLL` 在 Windows 上不再搜索 `PATH`（见 §1）。实测可行做法是把
-    `cudart64_12.dll` **复制到被加载的 dll 同目录**（即 `LUMICE_LIB` 所在目录）；照此做之后
-    CUDA parity battery 在 Windows 上第一次真正跑通。
   - ⚠️ **`set PYTHONUTF8=1` 必带**：中文 Windows 控制台默认 GBK codec，parity 测试的
     docstring/traceback 若含非 ASCII 字符（数学符号、破折号），pytest 渲染输出时会
     `UnicodeEncodeError` 崩掉 —— parity 已算完但断言未执行，**假失败遮蔽真结果**。
@@ -222,8 +225,7 @@
 1. 本机改代码 + Mac build/单测/Metal parity（`./scripts/test.sh quick`）。
 2. 同步到 CUDA 参照机（Linux rsync / Windows tarball）。
 3. 各自 build，**逐个查 EXIT 码 + grep 告警**。
-4. Linux 参照机跑 CUDA parity battery（30/30，七个文件）；Windows 侧同一 battery 已实测跑通
-   （前五个文件 `22 passed`，2026-09-16），前提是应用了 §3 的 DLL 同目录做法——不是只验编译。
+4. Linux 和 Windows 参照机分别跑 CUDA parity battery（七个文件），核对实际运行数量和退出码，不能只验编译。
 5.（按需）CLI 冒烟核路由与 `Stats`、染色密度门。
 6. commit + push + PR，CI 的 `windows-cuda-compile` job 再兜一层 Windows 编译。
 

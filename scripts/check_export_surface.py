@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Compare what a built shared library exports with what its headers declare.
 
-    check_export_surface.py <engine|testapi|analytic> FILE [FILE ...]
+    check_export_surface.py [--windows-cuda] <engine|testapi|analytic> FILE [FILE ...]
+
+Windows CUDA builds must additionally export the single NVIDIA data marker below.
 
 Each FILE's dynamic export table is read with the platform's own tool — `nm -D --defined-only` on
 Linux, `nm -gU` on macOS, `dumpbin /exports` on Windows — and must equal, name for name, the set
@@ -87,9 +89,17 @@ def surfaces() -> dict[str, list[str]]:
     return check_policies.parse_export_surfaces((ROOT / check_policies.EXPORT_SURFACES_REL).read_text(encoding="utf-8"))
 
 
-def expected(key: str) -> set[str]:
-    """What the library whose declaration key is `key` (ENGINE / TESTAPI / ANALYTIC) must export."""
-    return set(gen_export_list.parse_headers([ROOT / rel for rel in surfaces()[key]]))
+# cudart_static.lib carries /EXPORT:NvOptimusEnablementCuda,DATA independently
+# of the .def file. This is not a Lumice API or a general export exemption.
+CUDA_DATA_EXPORT = "NvOptimusEnablementCuda"
+
+
+def expected(key: str, *, windows_cuda: bool = False) -> set[str]:
+    """The exact name set for this surface and link configuration."""
+    names = set(gen_export_list.parse_headers([ROOT / rel for rel in surfaces()[key]]))
+    if windows_cuda and key in {"ENGINE", "TESTAPI"}:
+        names.add(CUDA_DATA_EXPORT)
+    return names
 
 
 # --- actual side: parse (pure) ----------------------------------------------
@@ -156,13 +166,13 @@ def describe(name: str, extra: list[str], missing: list[str]) -> str:
     return f"{name}: exported but not declared: {extra}; declared but not exported: {missing}"
 
 
-def check(key: str, files: list[Path], read=exported, out=sys.stdout) -> int:
+def check(key: str, files: list[Path], read=exported, out=sys.stdout, *, windows_cuda: bool = False) -> int:
     """Check every file against surface `key`; one line per file. 0 only if all of them match
     and there was at least one. `read` is the export-table reader (injectable for tests)."""
     if not files:
         print("FAIL: no files given — nothing was checked", file=out)
         return 1
-    want = expected(key)
+    want = expected(key, windows_cuda=windows_cuda)
     failed = 0
     for f in files:
         try:
@@ -196,7 +206,10 @@ def cuda_configured(root: Path = ROOT) -> bool:
     for cache in (root / "build" / "CMakeCache.txt", root / "build" / "cmake_build" / "shared" / "CMakeCache.txt"):
         if cache.is_file():
             text = cache.read_text(encoding="utf-8", errors="replace")
-            if "BUILD_SHARED_LIBS:BOOL=ON" in text and "LUMICE_CUDA_ENABLED:BOOL=ON" in text:
+            # -DBUILD_SHARED_LIBS=ON can remain UNINITIALIZED: not every
+            # configure declares it as an option. Match the value, not the type.
+            enabled = set(re.findall(r"^(\w+):\w+=(?:ON|YES|TRUE|1)$", text, re.MULTILINE | re.IGNORECASE))
+            if {"BUILD_SHARED_LIBS", "LUMICE_CUDA_ENABLED"} <= enabled:
                 return True
     return False
 
@@ -205,8 +218,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("surface", choices=sorted(k.lower() for k in SURFACE_KEY.values()))
     ap.add_argument("files", nargs="*", type=Path)
+    ap.add_argument("--windows-cuda", action="store_true", help="require the static CUDA runtime's data export")
     args = ap.parse_args(argv)
-    return check(args.surface.upper(), args.files)
+    return check(args.surface.upper(), args.files, windows_cuda=args.windows_cuda)
 
 
 if __name__ == "__main__":

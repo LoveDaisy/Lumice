@@ -726,6 +726,11 @@ endif()
 # - Mac/Windows host builds without nvcc keep BUILD_GUI/perf paths intact when
 #   LUMICE_CUDA_ENABLED is OFF (no enable_language(CUDA) at all).
 if(LUMICE_CUDA_ENABLED)
+  if(WIN32)
+    # Keep implicit CUDA links in sync with the explicit OBJECT-library dependency.
+    # The engine must load before we can probe the driver and fall back to CPU.
+    set(CMAKE_CUDA_RUNTIME_LIBRARY Static)
+  endif()
   enable_language(CUDA)
   find_package(CUDAToolkit REQUIRED)
   set(CMAKE_CUDA_STANDARD 17)
@@ -916,7 +921,11 @@ if(APPLE)
 endif()
 
 if(LUMICE_CUDA_ENABLED)
-  target_link_libraries(lumice_obj PUBLIC CUDA::cudart)
+  if(WIN32)
+    target_link_libraries(lumice_obj PUBLIC CUDA::cudart_static)
+  else()
+    target_link_libraries(lumice_obj PUBLIC CUDA::cudart)
+  endif()
   target_compile_definitions(lumice_obj PUBLIC LUMICE_CUDA_ENABLED=1)
   if(MSVC)
     # Windows CUDA build (scrum-309).

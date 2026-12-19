@@ -2,6 +2,8 @@
 
 # Install and Build Lumice
 
+Using a prebuilt download? See [system requirements and GPU options](../system-requirements.md).
+
 This chapter walks you from a fresh clone to a working `Lumice` binary (and, if you want it, `LumiceGUI`), plus a smoke test that confirms the toolchain is wired up correctly.
 
 ## Prerequisites
@@ -43,7 +45,7 @@ After a successful release build, the artefacts you care about live here:
 | Artefact | Path | Purpose |
 |----------|------|---------|
 | CLI binary | `build/cmake_install/static/Lumice` | Run a JSON config from the command line |
-| GUI binary | `build/cmake_install/static/LumiceGUI` | Interactive GUI app (only built with `-g`; no runtime dependency beyond the system's OpenGL driver) |
+| GUI binary | `build/cmake_install/static/LumiceGUI` | Interactive GUI app (only built with `-g`; requires a desktop and OpenGL 3.3 Core, plus X11 and GTK 3 on Linux) |
 
 > Both trees are per-flavor: a `-s` (shared) build never shares a directory with a static one. The
 > CMake build tree is `build/cmake_build/<flavor>/`. Release artefacts in `build/cmake_install/static/`

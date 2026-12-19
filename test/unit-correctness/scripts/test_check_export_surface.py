@@ -76,6 +76,18 @@ def test_parse_dumpbin_reads_only_table_rows() -> None:
     assert ces.parse_dumpbin(DUMPBIN) == {"LUMICE_A", "LUMICE_B"}
 
 
+def test_windows_cuda_requires_exactly_one_extra_data_export(tmp_path: Path) -> None:
+    cache = tmp_path / "build" / "CMakeCache.txt"
+    cache.parent.mkdir()
+    cache.write_text("BUILD_SHARED_LIBS:UNINITIALIZED=ON\nLUMICE_CUDA_ENABLED:BOOL=ON\n")
+    assert ces.cuda_configured(tmp_path)
+    for key in ("ENGINE", "TESTAPI", "ANALYTIC"):
+        api = ces.expected(key)
+        assert "NvOptimusEnablementCuda" not in api
+        extra = set() if key == "ANALYTIC" else {"NvOptimusEnablementCuda"}
+        assert ces.expected(key, windows_cuda=True) == api | extra
+
+
 def test_compare_reports_both_directions() -> None:
     assert ces.compare({"A", "B"}, {"A", "B"}) == ([], [])
     assert ces.compare({"A", "X"}, {"A", "B"}) == (["X"], ["B"])

@@ -14,6 +14,11 @@ target_include_directories(Lumice PRIVATE
     ${stb_SOURCE_DIR})
 target_link_libraries(Lumice PRIVATE
     lumice)
+if(WIN32 AND NOT BUILD_SHARED_LIBS)
+  # Keep the CLI's /IMPLIB output distinct from the static engine input
+  # lumice.lib on case-insensitive filesystems (LNK1149 with static CUDA).
+  set_target_properties(Lumice PROPERTIES ARCHIVE_OUTPUT_NAME "Lumice_cli")
+endif()
 # Shared builds (Linux/macOS) link a shell against the engine library by its SONAME
 # (liblumice.so / @rpath/liblumice.dylib) and resolve it at start-up from the sibling lib/ dir
 # the root CMakeLists installs it to, so build/cmake_install/shared/ is self-contained and

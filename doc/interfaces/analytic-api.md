@@ -133,10 +133,9 @@ registry, the shared sink), so a stripped and an unstripped build behave identic
 
 ### 2.3 Only from a build without CUDA
 
-With `LUMICE_CUDA_ENABLED`, `lumice_obj` links `CUDA::cudart` **PUBLIC** and defines
-`LUMICE_CUDA_ENABLED=1`. A shared library linked from it would carry a load-time dependency on the
-CUDA runtime, and an LI Python process would then fail to load it on any machine without CUDA —
-for a computation that never touches a GPU. Since the library stopped linking `lumice_obj`
+With `LUMICE_CUDA_ENABLED`, `lumice_obj` links `CUDA::cudart_static` on Windows and
+`CUDA::cudart` elsewhere as a **PUBLIC** dependency. The latter needs the CUDA runtime at
+load time, even for a computation that never touches a GPU. Since the analytic library stopped linking `lumice_obj`
 (§2.1), that dependency no longer reaches it structurally: `lumice_foundation_obj` links no CUDA
 target. The target is still defined only in a configure with `LUMICE_CUDA_ENABLED=OFF`, and the
 published artifact is produced from one; lifting that condition is a packaging decision, not
@@ -209,7 +208,10 @@ from a Release, non-CUDA, baseline-ISA configure. The mechanisms, as built with 
   is not restricted — the shells and bridges may call the capability the engine exports.
 - **Test**: `test/e2e-correctness/test_export_symbol_scope.py` compares each built library's
   export table (`nm -D` / `nm -gU` / `dumpbin /exports`) with its headers and loads it; it runs in
-  CI on Linux, macOS, and Windows under both cl.exe and clang-cl. The reading and comparing is
+  CI on Linux, macOS, and Windows under both cl.exe and clang-cl. For Windows CUDA engines
+  and test libraries only, the expected table also includes `NvOptimusEnablementCuda`:
+  `cudart_static.lib` exports this data marker independently of the `.def`. It is not a
+  Lumice function. The reading and comparing is
   `scripts/check_export_surface.py`, which `.github/workflows/release.yml` also runs on every
   engine file it packages — both ISA builds on linux-x64 and on windows-x64, read and never
   loaded, since the export table does not depend on the tier. That is the check for the one

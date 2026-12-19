@@ -25,8 +25,7 @@
 // - The DLL is loaded by absolute path with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
 //   LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, never by name. The trust boundary of the package is the
 //   installation directory; PATH and the working directory are not part of it, and a same-named
-//   DLL placed in either must not be picked up. (The flags also let the engine's own imports —
-//   cudart64_*.dll next to it — resolve from that same directory.)
+//   DLL placed in either must not be picked up. Windows 7 needs the search flags from KB2533623.
 //
 // - The delay-load notification hook NEVER returns NULL from dliNotePreLoadLibrary. Measured on
 //   the reference box: a NULL from that notification does not reach the failure hook, it makes
