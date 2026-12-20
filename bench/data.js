@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797745200194,
+  "lastUpdate": 1797745202542,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e242faeed6e94eadc55e5641416d1da33c4c2d0c",
-          "message": "Merge pull request #708 from LoveDaisy/goal/add-multi-wavelength-along-curve-tir-root-findin\n\nfeat(analyze): spectral TIR events and collapsed fiber integrals",
-          "timestamp": "2026-12-04T19:25:33+08:00",
-          "tree_id": "05db90aca957cda8387ca10f779cce50090f5b34",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e242faeed6e94eadc55e5641416d1da33c4c2d0c"
-        },
-        "date": 1796384321939,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.3,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8384ac2f0f6d86282b32448fb20b612c5d34c9bd",
           "message": "Merge pull request #709 from LoveDaisy/goal/expose-collapsed-arc-fibration-witness-crystal-a\n\nExpose collapsed-arc fibration, witness crystal, and Q^2 fiber in Path Inspector",
           "timestamp": "2026-12-04T20:55:35+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 96.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cbc62ab973723a20f3b91f1efb2cef0695461dfb",
+          "message": "Merge pull request #829 from LoveDaisy/goal/clarify-custom-color-controls-and-rule-symmetry\n\nClarify custom color controls and rule symmetry",
+          "timestamp": "2026-12-20T13:37:21+08:00",
+          "tree_id": "6b7503307a4964f3227a13b793d0efd9d4f0fec5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/cbc62ab973723a20f3b91f1efb2cef0695461dfb"
+        },
+        "date": 1797745201913,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 90.4,
             "unit": "%"
           }
         ]
