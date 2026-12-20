@@ -58,6 +58,84 @@ using cuda_test::MakeRandomAxisScene;
 using cuda_test::MakeRenderConfig;
 using cuda_test::MakeTwoLayerScene;
 
+// The decoded entry is observable independently of the final gate. A
+// conventional isotropic launch would also include both basal faces.
+TEST(CudaRichExit, DirectedLampEntryAndFlux) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device";
+  }
+  auto scene = MakePrismScene(8);
+  LampParam lamp{};
+  lamp.altitude_ = 12;
+  lamp.distance_ = 20;
+  lamp.radius_ = .15f;
+  lamp.z_min_ = -1.6f;
+  lamp.extinction_ = .001f;
+  scene.light_source_.lamp_ = lamp;
+  auto& setting = scene.ms_[0].setting_[0];
+  setting.crystal_.axis_.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+  setting.crystal_.axis_.roll_dist = setting.crystal_.axis_.azimuth_dist;
+  setting.crystal_.axis_.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+  setting.filter_.symmetry_ = sym::kSymP | sym::kSymB | sym::kSymD;
+  setting.filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 3, 1, 5, 8, 2 } } };
+
+  auto render = MakeFullViewRender();
+  SessionSpec spec;
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = WlParam{ 555, 1 };
+  spec.seed = 1387;
+  HostRayBatch host{};
+  host.count = 131072;
+  CudaTraceBackend backend;
+  CudaTraceBackendTestHooks hooks(backend);
+  const auto crystal = Crystal::CreatePrism(1);
+  auto run = [&](const SceneConfig& config, bool directed) {
+    spec.scene = &config;
+    backend.BeginSession(spec);
+    backend.TraceLayer(RootRaySource::FromHost(host));
+    std::vector<float> points;
+    std::vector<uint32_t> faces;
+    ASSERT_EQ(hooks.ReadbackRootEntryPoint(points, faces, host.count), host.count);
+    std::set<IdType> entries;
+    for (auto face : faces) {
+      if (face != 0xffffffffu) {
+        if (face >= 8u) {
+          ADD_FAILURE() << "invalid entry polygon " << face;
+          continue;
+        }
+        entries.insert(crystal.GetFn(static_cast<IdType>(face)));
+      }
+    }
+    EXPECT_EQ(entries.size(), directed ? 6u : 8u);
+    EXPECT_EQ(entries.count(1), directed ? 0u : 1u);
+    EXPECT_EQ(entries.count(2), directed ? 0u : 1u);
+    std::vector<float> xyz(render.resolution_[0] * render.resolution_[1] * 3);
+    std::vector<XyzImageData> images{ { xyz.data(), render.resolution_[0], render.resolution_[1] } };
+    std::vector<float> landed;
+    backend.ReadbackXyzAccum(images, landed);
+    backend.EndSession();
+    double y = 0;
+    for (size_t i = 1; i < xyz.size(); i += 3) {
+      y += xyz[i];
+    }
+    if (directed) {
+      // Independent 555 nm volume integral in test/support/lamp_31582_oracle.py.
+      constexpr double kY = 3.2563e-10;
+      EXPECT_NEAR(y / host.count, kY, .15 * kY);
+    } else {
+      EXPECT_GT(y, 0);
+    }
+  };
+  auto basal = MakePrismScene(8);
+  basal.light_source_.lamp_ = lamp;
+  basal.ms_[0].setting_[0] = setting;
+  basal.ms_[0].setting_[0].filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 1, 3 } } };
+  run(scene, true);
+  run(basal, false);
+  run(scene, true);
+}
+
 // Drive CUDA backend on the prism config and return the drained exit records.
 // Skips the body (returns empty) if no CUDA device is enumerated at runtime,
 // matching how the Python parity layer handles CUDA-host-only runs.
