@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797776102952,
+  "lastUpdate": 1797776109087,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "8384ac2f0f6d86282b32448fb20b612c5d34c9bd",
-          "message": "Merge pull request #709 from LoveDaisy/goal/expose-collapsed-arc-fibration-witness-crystal-a\n\nExpose collapsed-arc fibration, witness crystal, and Q^2 fiber in Path Inspector",
-          "timestamp": "2026-12-04T20:55:35+08:00",
-          "tree_id": "3c5c8d046f61c8bc585bb5238db436650f046e5d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/8384ac2f0f6d86282b32448fb20b612c5d34c9bd"
-        },
-        "date": 1796389661407,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 921508.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1020428,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 727286.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 578463,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "d0979a15a777475d73e128acaaee8b1fbb8e758a",
           "message": "Merge pull request #710 from LoveDaisy/goal/link-spectral-profiles-and-multi-wavelength-crit\n\nfeat(inspector): link spectral profiles and critical events",
           "timestamp": "2026-12-04T23:36:14+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 636211.8,
             "unit": "rays/sec",
             "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c410e1315dc61d67b3f02661c97d98fd02cbd935",
+          "message": "Merge pull request #830 from LoveDaisy/goal/reuse-invariant-lamp-orientation-integrals\n\nReuse invariant lamp orientation integrals",
+          "timestamp": "2026-12-20T22:12:07+08:00",
+          "tree_id": "a972247cb79c8dc87021cd2688d247f3b4775e1c",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/c410e1315dc61d67b3f02661c97d98fd02cbd935"
+        },
+        "date": 1797776108628,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1132231.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1005918,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1030038.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 621662.1,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
