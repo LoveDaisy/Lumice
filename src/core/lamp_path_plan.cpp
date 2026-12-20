@@ -130,8 +130,9 @@ const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, cons
   // Conservative validation window: keep the Snell radicals away from n=1
   // and the unfolded unit-diameter calculations on moderate aspect ratios.
   constexpr float kIndexMin = 1.2f, kIndexMax = 1.4f;
-  if (pool.empty() || !std::all_of(pool.begin(), pool.end(),
-                                   [](const WlEntry& wl) { return wl.n_idx > kIndexMin && wl.n_idx < kIndexMax; })) {
+  if (pool.empty() || !std::all_of(pool.begin(), pool.end(), [kIndexMin, kIndexMax](const WlEntry& wl) {
+        return wl.n_idx > kIndexMin && wl.n_idx < kIndexMax;
+      })) {
     return "index outside (1.2,1.4)";
   }
   constexpr float kHeightMin = 0.05f, kHeightMax = 5.0f;
