@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797745195056,
+  "lastUpdate": 1797745200194,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e242faeed6e94eadc55e5641416d1da33c4c2d0c",
-          "message": "Merge pull request #708 from LoveDaisy/goal/add-multi-wavelength-along-curve-tir-root-findin\n\nfeat(analyze): spectral TIR events and collapsed fiber integrals",
-          "timestamp": "2026-12-04T19:25:33+08:00",
-          "tree_id": "05db90aca957cda8387ca10f779cce50090f5b34",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e242faeed6e94eadc55e5641416d1da33c4c2d0c"
-        },
-        "date": 1796384319103,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 884210.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1010182.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 723508.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 590722.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "8384ac2f0f6d86282b32448fb20b612c5d34c9bd",
           "message": "Merge pull request #709 from LoveDaisy/goal/expose-collapsed-arc-fibration-witness-crystal-a\n\nExpose collapsed-arc fibration, witness crystal, and Q^2 fiber in Path Inspector",
           "timestamp": "2026-12-04T20:55:35+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 970031.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cbc62ab973723a20f3b91f1efb2cef0695461dfb",
+          "message": "Merge pull request #829 from LoveDaisy/goal/clarify-custom-color-controls-and-rule-symmetry\n\nClarify custom color controls and rule symmetry",
+          "timestamp": "2026-12-20T13:37:21+08:00",
+          "tree_id": "6b7503307a4964f3227a13b793d0efd9d4f0fec5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/cbc62ab973723a20f3b91f1efb2cef0695461dfb"
+        },
+        "date": 1797745199694,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 902991.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1076397.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 986128.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 636211.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
           }
         ]
       }
