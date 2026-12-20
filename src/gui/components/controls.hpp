@@ -182,7 +182,8 @@ std::optional<int> DrawDomainInt(const char* id, const char* label, int value, i
 
 // Indexed collection colors have no static registry leaf. Share the same color editor,
 // without pretending an unrelated document field governs their applicability.
-std::optional<std::array<float, 3>> DrawColorField(const char* id, std::array<float, 3> value);
+std::optional<std::array<float, 3>> DrawColorField(const char* id, std::array<float, 3> value,
+                                                   const char* action = nullptr);
 // Dense Render swatch: the supplied label is the established item identity, with no RGB inputs.
 bool DrawColorSwatch(const char* label, float* rgb);
 

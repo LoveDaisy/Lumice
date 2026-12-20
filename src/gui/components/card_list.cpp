@@ -65,8 +65,8 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const float full_width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
     const float height = UiPx(spec.height), padding = UiPx(spec.inner_padding);
-    const ImVec2 end(start.x + full_width, start.y + height);
-    const CanvasRect inner{ { start.x + padding, start.y + padding }, { end.x - padding, end.y - padding } };
+    ImVec2 end(start.x + full_width, start.y + height);
+    CanvasRect inner{ { start.x + padding, start.y + padding }, { end.x - padding, end.y - padding } };
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     float action_width = 0;
     if (spec.mode == CardMode::kReorderable) {
@@ -79,6 +79,17 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
     const float body_right = inner.max.x - (action_width > 0 ? action_width + spacing : 0);
     const bool has_thumbnail = spec.thumbnail && spec.thumbnail_width > 0;
     const float side = has_thumbnail ? std::min(UiPx(spec.thumbnail_width), inner.max.y - inner.min.y) : 0;
+    const std::string badge =
+        card.link_group && action_width == 0 ?
+            std::string(ICON_FA_LINK) + (card.number_link_group ? " " + std::to_string(card.link_group) : "") :
+            "";
+    const float badge_space = badge.empty() ? 0 : ImGui::CalcTextSize(badge.c_str()).x + spacing;
+    if (spec.measure_body && !spec.child_cards) {
+      const float left = inner.min.x + (has_thumbnail ? side + spacing : 0);
+      const float needed = spec.measure_body(card, body_right - badge_space - left) + UiPx(spec.footer_height);
+      inner.max.y = std::max(inner.max.y, inner.min.y + needed);
+      end.y = inner.max.y + padding;
+    }
     const float top = inner.min.y + (inner.max.y - inner.min.y - side) * .5f;
     const ImRect handle = has_thumbnail ? ImRect({ inner.min.x, top }, { inner.min.x + side, top + side }) :
                                           ImRect(inner.min, { body_right, inner.max.y });
@@ -151,11 +162,6 @@ CardListEdit DrawCardList(const char* id, Rows<Card> cards, CardListSpec spec, C
       ink->PopClipRect();
       text_x = slot.max.x + spacing;
     }
-    const std::string badge =
-        card.link_group && action_width == 0 ?
-            std::string(ICON_FA_LINK) + (card.number_link_group ? " " + std::to_string(card.link_group) : "") :
-            "";
-    const float badge_space = badge.empty() ? 0 : ImGui::CalcTextSize(badge.c_str()).x + spacing;
     const CanvasRect body{ { text_x, inner.min.y },
                            { body_right - badge_space, inner.max.y - UiPx(spec.footer_height) } };
     ink->PushClipRect(body.min, body.max, true);

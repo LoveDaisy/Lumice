@@ -21,21 +21,23 @@
 
 namespace lumice::gui {
 
+std::string SymmetryLetters(bool p, bool b, bool d) {
+  std::string sym;
+  if (p)
+    sym += 'P';
+  if (b)
+    sym += 'B';
+  if (d)
+    sym += 'D';
+  return sym;
+}
+
 namespace {
 
 // Append " <In|Out>[ <sym>]" suffix shared by every filter type's summary.
 std::string FilterSummarySuffix(const FilterConfig& fc) {
   std::string suffix = (fc.action == 0) ? " In" : " Out";
-  std::string sym;
-  if (fc.sym_p) {
-    sym += "P";
-  }
-  if (fc.sym_b) {
-    sym += "B";
-  }
-  if (fc.sym_d) {
-    sym += "D";
-  }
+  const auto sym = SymmetryLetters(fc.sym_p, fc.sym_b, fc.sym_d);
   if (!sym.empty()) {
     suffix += " " + sym;
   }

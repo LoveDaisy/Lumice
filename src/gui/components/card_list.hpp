@@ -42,6 +42,8 @@ struct CardListSpec {
   std::function<void(const Card&, CanvasRect)> inset{};
   std::optional<uint64_t> reveal{};
   std::function<void(const Card&, CanvasRect)> body{};
+  // Non-child rows can grow to fit a wrapped body. Both width and height are in screen units.
+  std::function<float(const Card&, float)> measure_body{};
   float footer_height = 0;  // interactive footer, below body and strictly inside the middle column
   std::function<void(const Card&)> footer{};
   CardRelations* relations = nullptr;

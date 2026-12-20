@@ -72,6 +72,7 @@
 #include "presenter/scene_document.hpp"
 
 namespace lumice::gui {
+std::string SymmetryLetters(bool p, bool b, bool d);
 std::string FullFilterSummary(const FilterConfig* filter);
 std::string FilterSummary(const std::optional<FilterConfig>& filter);
 
