@@ -284,6 +284,10 @@ class Simulator {
     // reads its CONTENT: SimData carries the segment count alone
     // (`ray_seg_count_`), see the note there.
     RayBuffer all_data{};
+    // Private to one worker Run, spanning all wavelength and geometry batches.
+    uint64_t lamp_root = 0;
+    uint32_t lamp_seed = 0;
+    uint32_t lamp_paths = kInvalidId;
   };
   // `emitted_weight` is the per-ray spectral weight to CHARGE THE NORMALIZATION
   // DENOMINATOR with, deliberately separate from `wl_param.weight_`, which is the

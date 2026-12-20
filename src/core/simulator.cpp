@@ -26,10 +26,13 @@
 #include "config/sim_data.hpp"
 #include "core/backend/cpu_trace_backend.hpp"
 #include "core/backend/trace_backend.hpp"
+#include "core/backend/wl_pool.hpp"
 #include "core/buffer.hpp"
 #include "core/crystal.hpp"
+#include "core/device_filter_desc.hpp"
 #include "core/divergent_sampler.hpp"
 #include "core/filter_spec.hpp"
+#include "core/lamp_path_plan.hpp"
 #include "core/lat_lut.hpp"
 #include "core/math.hpp"
 #include "core/optics.hpp"
@@ -355,36 +358,84 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
 }
 
 
-// NOLINTNEXTLINE(readability-function-size)
-// Space 1: trace uniform body-frame incidence independently of the world pose.
-// The small-batch incident vector is an explicit event payload. root_ray_idx_ is
-// only a stable key into it, never an index read back from bounded all_data storage.
-static std::vector<divergent::Vec3> InitDivergentRays(RandomNumberGenerator& rng, const WlParam& wavelength,
-                                                      size_t count, const Crystal& crystal, size_t crystal_id,
-                                                      RayBuffer buffer[2], RayBuffer& all_data, float correction) {
-  buffer[0].size_ = count;
-  std::vector<divergent::Vec3> incident(count);
-  for (size_t i = 0; i < count; ++i) {
+// Keep the chosen polygon word alongside the incident direction. Both are
+// indexed by the compact root index, independent of hit-loop compaction.
+struct LampIncidence {
+  std::vector<divergent::Vec3> directions;
+  std::vector<uint32_t> literals;
+};
+
+static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam& wavelength, size_t count,
+                                       const Crystal& crystal, size_t crystal_id, RayBuffer buffer[2],
+                                       RayBuffer& all_data, float correction, const divergent::LampPlan* plan,
+                                       float index, uint32_t seed, uint64_t& cursor) {
+  LampIncidence incident;
+  incident.directions.reserve(count);
+  if (plan) {
+    incident.literals.reserve(count);
+  }
+  buffer[0].size_ = 0;
+  for (size_t attempt = 0; attempt < count; ++attempt) {
+    const size_t i = buffer[0].size_;
     auto& r = buffer[0][i];
-    const float z = 2 * rng.GetUniform() - 1;
-    const float phi = 2 * math::kPi * rng.GetUniform();
-    const float h = std::sqrt(std::max(0.0f, (1 - z) * (1 + z)));
-    incident[i] = { h * std::cos(phi), h * std::sin(phi), z };
-    r.d_[0] = incident[i].x;
-    r.d_[1] = incident[i].y;
-    r.d_[2] = incident[i].z;
-    r.crystal_rot_ = Rotation();
     r.w_ = wavelength.weight_ * correction;
+    if (plan) {
+      const uint64_t root = cursor++;
+      lm_pcg::PcgStream stream{ lm_pcg::pcg_seed_with_high(seed, static_cast<uint32_t>(root >> 32)),
+                                static_cast<uint32_t>(root), 0 };
+      uint32_t literal = 0;
+      r.w_ *= divergent::SampleLampPath(*plan, index, stream, r.d_, r.p_, literal);
+      if (!literal) {
+        continue;  // Still charged in original_ray_num and emitted_ray_equivalent.
+      }
+      incident.literals.push_back(literal);
+      r.from_face_ = kInvalidId;
+      r.to_face_ = divergent::LampEntryPolygon(literal);
+    } else {
+      const float z = 2 * rng.GetUniform() - 1;
+      const float phi = 2 * math::kPi * rng.GetUniform();
+      const float h = std::sqrt(std::max(0.0f, (1 - z) * (1 + z)));
+      r.d_[0] = h * std::cos(phi);
+      r.d_[1] = h * std::sin(phi);
+      r.d_[2] = z;
+    }
+    incident.directions.push_back({ r.d_[0], r.d_[1], r.d_[2] });
+    ++buffer[0].size_;
+    r.crystal_rot_ = Rotation();
     r.prev_ray_idx_ = kInfSize;
     buffer[0].SetComponent(i, 0);
     if (buffer[0].HasChainIds()) {
       buffer[0].SetChainId(i, ChainIdInterningTable::kRootChainId);
     }
   }
-  InitRay_p_fid(crystal, buffer);
+  if (!plan) {
+    InitRay_p_fid(crystal, buffer);
+  }
   InitRay_other_info(crystal, crystal_id, all_data.size_, buffer);
   all_data.EmplaceBack(buffer[0]);
   return incident;
+}
+
+// HitSurface produces reflection then transmission. Follow transmission at
+// entry and exit, reflection in between. An orbit match alone would allow
+// another member to claim the proposal's weight. Reject before recording,
+// color tagging, allocation tallies or analysis interning.
+static void SelectLampChildren(RayBuffer& children, const std::vector<uint32_t>& literals, size_t base, size_t hit) {
+  for (size_t j = 0; j < children.size_; ++j) {
+    auto& r = children[j];
+    const uint32_t remaining = literals.at(r.root_ray_idx_ - base) >> (4 * (hit + 1));
+    // Propagate skips TIR children, leaving their destination slots stale.
+    if (r.IsTir()) {
+      r.to_face_ = kInvalidId;
+      continue;
+    }
+    const bool transmit = hit == 0 || remaining == 0;
+    const bool matches = remaining ? r.to_face_ == divergent::LampEntryPolygon(remaining) : r.to_face_ == kInvalidId;
+    if ((j % 2 != 0) != transmit || !matches) {
+      r.w_ = -1;
+      r.to_face_ = kInvalidId;
+    }
+  }
 }
 
 void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,              // input
@@ -1839,6 +1890,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
     for (size_t ci = 0; ci < ms_crystal_cnt && !stop_; ci++) {
       const auto& s = m.setting_[ci];
       std::optional<DivergentEventSampler> divergent_sampler;
+      std::optional<divergent::LampPlan> lamp_plan;
       if (divergent_mode) {
         divergent_sampler.emplace(*config.light_source_.lamp_, s.crystal_.axis_);
       }
@@ -1946,6 +1998,36 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                                                       chain_id_session_.symmetry);
           chain_ctx = &chain_ctx_storage;
         }
+        const float refractive_index = curr_crystal.GetRefractiveIndex(wl);
+        if (divergent_mode && cn == 0) {
+          // Rebuild for each actual CPU wavelength. Only deterministic shapes
+          // can qualify, so the plan remains valid across geometry batches.
+          const auto* simple = std::get_if<SimpleFilterParam>(&s.filter_.param_);
+          const char* reason = "requires a simple raypath";
+          if (simple && std::holds_alternative<RaypathFilterParam>(*simple)) {
+            const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
+            reason =
+                MakeLampPlan(s.crystal_.param_, curr_crystal, desc, { { refractive_index, wl_param.weight_, 0, 0, 0 } },
+                             ms_crystal_cnt, false, lamp_plan.emplace());
+          }
+          if (reason) {
+            lamp_plan.reset();
+          } else if (!workspace.lamp_root) {
+            // Draw once from the Run's worker RNG. Even workers initialized
+            // on the same clock tick have distinct session seeds.
+            const auto high = static_cast<uint32_t>(rng_.GetUniformIndex(65536));
+            workspace.lamp_seed = session_seed_ ^ (high << 16) ^ static_cast<uint32_t>(rng_.GetUniformIndex(65536));
+          }
+          const auto paths = lamp_plan ? lamp_plan->count : 0u;
+          if (workspace.lamp_paths != paths) {
+            workspace.lamp_paths = paths;
+            if (reason) {
+              ILOG_VERBOSE(logger_, "CPU lamp ordinary tracing: {}", reason);
+            } else {
+              ILOG_VERBOSE(logger_, "CPU lamp paths={}", paths);
+            }
+          }
+        }
         // Reuse spec across cn batches when crystal is invariant (deterministic).
         // Random crystals: rebuild per cn batch since each batch may produce a new crystal.
         if (!spec || !deterministic) {
@@ -1966,10 +2048,11 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
 
         // 1. Initialize data
         const size_t divergent_root_base = all_data.size_;
-        std::vector<divergent::Vec3> divergent_incident;
+        LampIncidence divergent_incident;
         if (divergent_mode) {
-          divergent_incident = InitDivergentRays(rng_, wl_param, curr_ray_num, curr_crystal, curr_crystal_id,
-                                                 buffer_data, all_data, corrections[ci]);
+          divergent_incident = InitDivergentRays(
+              rng_, wl_param, curr_ray_num, curr_crystal, curr_crystal_id, buffer_data, all_data, corrections[ci],
+              lamp_plan ? &*lamp_plan : nullptr, refractive_index, workspace.lamp_seed, workspace.lamp_root);
         } else if (first_ms) {
           InitRayFirstMs(rng_, config.light_source_.param_, wl_param, curr_ray_num,  // input
                          curr_crystal, curr_crystal_id, s.crystal_.axis_,            // input
@@ -1983,14 +2066,19 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
         }
 
         // 2. Start tracing
-        float refractive_index = curr_crystal.GetRefractiveIndex(wl);
         for (size_t i = 0; i < config.max_hits_ && !stop_; i++) {
+          if (buffer_data[0].size_ == 0) {
+            break;
+          }
           // 2.1 Trace rays. Deal with d, p, w, fid
           size_t curr_batch_size = buffer_data[0].size_;
           TraceRayBasicInfo(curr_crystal, refractive_index, curr_batch_size,  // input
                             buffer_data);                                     // output
 
           // 2.2 Fill other information: append face-number to raypath
+          if (lamp_plan) {
+            SelectLampChildren(buffer_data[1], divergent_incident.literals, divergent_root_base, i);
+          }
           FillRayOtherInfo(curr_crystal, buffer_data);
 
           // 2.3 Collect data. And set ray properties: state.
@@ -2035,7 +2123,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                 }
               };
               if (divergent_sampler) {
-                const auto u = divergent_incident.at(r.root_ray_idx_ - divergent_root_base);
+                const auto u = divergent_incident.directions.at(r.root_ray_idx_ - divergent_root_base);
                 const divergent::Event event{ u, { r.d_[0], r.d_[1], r.d_[2] }, r.w_ };
                 const auto samples = divergent_sampler->Sample(event, rng_);
                 stochastic_orientation_sample_count += DivergentEventSampler::kReuse;
