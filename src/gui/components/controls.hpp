@@ -208,6 +208,8 @@ struct TextEdit {
 // Buffer is host-owned. Enter reports entered for any text, submitted only for valid text.
 // Esc restores activation text and cancels; Tab leaves focus traversal to ImGui. No text mirror.
 TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, ValidatedTextSpec spec = {});
+// Resizable for transactional input: validate the whole paste, never a prefix that happened to fit.
+TextEdit DrawValidatedText(const char* id, std::string& buffer, ValidatedTextSpec spec = {});
 
 // Rectangles, positions and deltas are already ImGui/GLFW window coordinates, not framebuffer
 // pixels. Only design hit sizes are scaled by the component.

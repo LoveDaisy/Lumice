@@ -158,6 +158,36 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
     };
   }
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "overlay_controls", "paste_validates_beyond_the_former_buffer_end");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups popup_guard(ctx);
+      const ScopedRef panel(ctx, "//##RightPanel");
+      gui::g_state.angular_dist_section_open = true;
+      ctx->Yield(3);
+      ctx->ItemClick("**/###sun_circles_fold");
+      ctx->ItemClick("**/##add_angles");
+      ctx->KeyChars("9");
+      // A cut after byte 511 leaves a valid shorter angle. Dropping the oversized paste
+      // altogether would instead commit the stale 9. Neither is a valid transaction.
+      const std::string suffix = std::string(508, ' ') + "146";
+      ImGui::SetClipboardText((suffix + "x").c_str());
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      const auto& sun = gui::g_state.circles[gui::AngularDistFamily::kSun];
+      IM_CHECK(sun.angles == std::vector<float>({ 22, 46 }));
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].feedback == gui::CircleResult::kInvalid);
+      ctx->ItemClick("**/##add_angles");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_A);
+      ImGui::SetClipboardText(("9" + suffix).c_str());
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK(sun.angles == std::vector<float>({ 9, 22, 46, 146 }));
+    };
+  }
   // P32's layout half, in its table form. Two claims, and they are different: every row's Line
   // checkbox starts at the same x (a column is a column), and no row's NAME runs into it (the name
   // column is wide enough for the longest name there is). The second is the one the table exists

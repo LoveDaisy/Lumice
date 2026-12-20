@@ -988,7 +988,7 @@ Each entry has its own `value`, sRGB `color`, `opacity` and optional `width_px` 
 `angular_dist` additionally accepts `center` (a marker name: `sun` by default, `antisolar`, `anthelion`, `subsun`, `zenith` or `nadir`) and `draw` (0 or absent inherits the family switches; 1 line, 2 label, 3 both). Example: `{"value":22.5,"center":"antisolar","draw":3,"width_px":5,"opacity":0.4}`. No marker need be enabled. `view_dist` always follows the camera axis.
 
 - `grid.horizon_style` accepts `color`, `opacity` and `width_px` (defaults `[0.8,0.2,0.2]`, 0.6 and 3). The `horizon` and `horizon_label` switches still control visibility.
-- `grid.display_overlay` defaults to false: legacy CLI files blend individual lines in linear light. GUI exports set it to true to blend on the displayed sRGB image and treat a uniformly styled coordinate grid as one layer. Circles blend individually in list order, then `view_dist`, then horizon. A repeated 50% stroke covers 75%; back-side fade multiplies each stroke's opacity before blending. GUI import of core JSON still ignores `grid`; save a project to retain editable overlays.
+- `grid.display_overlay` defaults to false: legacy CLI files blend individual lines in linear light. GUI exports set it to true to blend on the displayed sRGB image and treat a uniformly styled coordinate grid as one layer. After emission, this mode draws the visible background and annotations even if no rays land in this view. Circles blend individually in list order, then `view_dist`, then horizon. A repeated 50% stroke covers 75%; back-side fade multiplies each stroke's opacity before blending. GUI import of core JSON still ignores `grid`; save a project to retain editable overlays.
 
 **`longitude`, and why not `azimuth`**
 

@@ -173,10 +173,8 @@ void ApplyDisplayMode(RenderConfig::DisplayMode mode, bool print_mode, float rgb
   }
 }
 
-// The "no energy at all" image, for the early exit that has no frame to draw on at all (no ray has
-// landed yet, or a degenerate resolution). The other exit — a live frame with a zero exposure
-// scale — no longer comes here: it draws the annotations onto this same colour instead, in
-// PostSnapshot.
+// Pre-emission snapshots and legacy CLI views without landings have a flat ground.
+// A live display export instead draws its sky and annotations in PostSnapshot.
 void FillZeroEnergyImage(uint8_t* buf, size_t total_pix, bool print_mode, const float paper[3],
                          RenderConfig::DisplayMode display_mode) {
   float zero_energy[3];
@@ -967,12 +965,22 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
     collect_layers(longitude_masks_, config_.longitude_grid_, layers.grid);
   }
 
-  layers.union_grid =
-      config_.display_overlay_ && std::all_of(layers.grid.begin(), layers.grid.end(), [&](const LineLayer& layer) {
-        const auto& first = layers.grid.front();
-        return first.alpha == layer.alpha &&
-               std::equal(std::begin(first.rgb), std::end(first.rgb), std::begin(layer.rgb));
-      });
+  // Both Globe sides use this decision. Derive it from enabled grid styles, not from
+  // the masks that happened to produce a drawable layer on one side.
+  const GridLineParam* grid_style = nullptr;
+  const auto same_style = [&](const GridLineParam& line) {
+    if (line.opacity_ <= 0)
+      return true;
+    if (!grid_style)
+      grid_style = &line;
+    return line.opacity_ == grid_style->opacity_ &&
+           std::equal(std::begin(line.color_), std::end(line.color_), std::begin(grid_style->color_));
+  };
+  layers.union_grid = config_.display_overlay_ &&
+                      (!config_.elevation_grid_line_ ||
+                       std::all_of(config_.elevation_grid_.begin(), config_.elevation_grid_.end(), same_style)) &&
+                      (!config_.longitude_grid_line_ ||
+                       std::all_of(config_.longitude_grid_.begin(), config_.longitude_grid_.end(), same_style));
   layers.angular_dist.reserve(angular_dist_masks_.size());
   collect_layers(angular_dist_masks_, config_.angular_dist_grid_, layers.angular_dist, config_.angular_dist_grid_line_,
                  true);
@@ -1140,30 +1148,27 @@ void RenderConsumer::FinishPixel(AnnotationLayers& layers, int i, bool print_mod
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void RenderConsumer::PostSnapshot() {
-  int total_pix = config_.resolution_[0] * config_.resolution_[1];
-  // Resolved here, at the top, because BOTH early exits below need it as well as the pixel loop:
-  // the zero-energy colour is the paper under kPrint, so "the simulation has produced nothing yet"
-  // must not fall through to a black frame (AC5).
+  const int total_pix = config_.resolution_[0] * config_.resolution_[1];
   const bool print_mode = config_.tone_ == RenderConfig::kPrint;
-  // Fresh borrow for the same reason PrepareSnapshot takes one (the previous mono
-  // image belongs to the previously published frame). Taken before the early-out below
-  // so BOTH exits hand the frame a buffer this snapshot owns.
+  // Borrow before any early exit: the previously published frame still owns its image.
   snapshot_image_buffer_ = image_pool_->Acquire(static_cast<size_t>(std::max(total_pix, 0)) * 3u);
-  if (total_pix <= 0 || snapshot_intensity_ <= 0) {
-    FillZeroEnergyImage(snapshot_image_buffer_.get(), static_cast<size_t>(std::max(total_pix, 0)), print_mode,
-                        config_.paper_, config_.display_mode_);
+  if (total_pix <= 0)
+    return;
+
+  // A GUI export describes the displayed sky, even when this lens received no light.
+  // Emission distinguishes that frame from a snapshot before the first batch. Legacy
+  // CLI configurations still produce their original flat image on zero landings.
+  const bool no_landings = snapshot_intensity_ <= 0;
+  if (no_landings && !(config_.display_overlay_ && snapshot_emitted_energy_ > 0)) {
+    FillZeroEnergyImage(snapshot_image_buffer_.get(), static_cast<size_t>(total_pix), print_mode, config_.paper_,
+                        config_.display_mode_);
     return;
   }
 
-  // Intensity scaling uses config_.intensity_factor_ (from CLI JSON / CommitConfig snapshot).
-  // GUI rendering uses a separate path: exposure_offset → shader uniform (see app_panels.cpp).
-  // The scale expression lives in ExposureScale(), the single source shared with the
-  // compositor. Its guard is on the emitted-energy denominator,
-  // a different quantity from the snapshot_intensity_ tested above, so ask it for
-  // the value and test that — restating its guard here would be two conditions
-  // free to drift apart.
-  float scale = ExposureScale();
-  if (scale <= 0.0f) {
+  // ExposureScale owns both denominator guards. An empty display view may have no
+  // relative anchor either: its zero XYZ still goes through the visible-sky loop.
+  const float scale = ExposureScale();
+  if (scale <= 0.0f && !no_landings) {
     // No exposure — `intensity_factor: 0` is the way a config says "the grid only, no light" —
     // but the annotations are geometry, not light, and are drawn all the same. Every pixel starts
     // at the tone's zero-energy colour, which is what the loop below produces for a pixel that
@@ -1408,8 +1413,8 @@ void RenderConsumer::PaintLabels() {
   collect(longitude_labels_, config_.longitude_grid_);
   collect(angular_dist_labels_, config_.angular_dist_grid_);
   collect(view_dist_labels_, config_.view_dist_grid_);
-  // Label-only horizons use the same style.
-  {
+  // At zero opacity even a no-op linear blend can lose a byte on the sRGB round trip.
+  if (config_.horizon_style_.opacity_ > 0) {
     float horizon_rgb[3];
     AnnotationColor(config_.display_overlay_, config_.horizon_style_.color_, horizon_rgb);
     for (const annotation::Label& label : horizon_labels_) {

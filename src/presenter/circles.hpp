@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -70,10 +71,20 @@ inline CircleGroups DefaultCircles() {
   groups[AngularDistFamily::kSubsun] = { false, false, { 22, 46 }, { 0.8f, 0.65f, 1 } };
   return groups;
 }
-constexpr float kAngularDistCircleDuplicateEpsilonDeg = 0.01f;
+constexpr double kAngularDistCircleDuplicateEpsilonDeg = 0.01;
 inline auto MatchingCircle(const std::vector<float>& angles, float value) {
-  return std::find_if(angles.begin(), angles.end(),
-                      [value](float a) { return std::abs(a - value) < kAngularDistCircleDuplicateEpsilonDeg; });
+  return std::find_if(angles.begin(), angles.end(), [value](float a) {
+    // The band is open: a decimal gap of exactly 0.01 must survive at every radius.
+    // Each rounded float represents up to half the spacing to its adjacent float.
+    // Merge only if even the outer edges of those rounding intervals are inside.
+    const auto [lo, hi] = std::minmax(a, value);
+    const double gap = static_cast<double>(hi) - lo;
+    if (gap >= kAngularDistCircleDuplicateEpsilonDeg)
+      return false;
+    const double outer_gap =
+        static_cast<double>(std::nextafter(hi, std::numeric_limits<float>::infinity())) - std::nextafter(lo, 0.f);
+    return (gap + outer_gap) * 0.5 < kAngularDistCircleDuplicateEpsilonDeg;
+  });
 }
 inline bool AngularDistCircleAlreadyPresent(const std::vector<float>& angles, float value) {
   return MatchingCircle(angles, value) != angles.end();
@@ -89,7 +100,7 @@ enum class CircleResult { kApplied, kDuplicate, kInvalid, kMultipleValues, kFull
 inline const char* CircleFeedback(CircleResult result) {
   switch (result) {
     case CircleResult::kDuplicate:
-      return "Already set (within 0.01 deg).";
+      return "Already set (less than 0.01 deg apart).";
     case CircleResult::kInvalid:
       return "Enter angles from 0.1 to 180 deg.";
     case CircleResult::kMultipleValues:

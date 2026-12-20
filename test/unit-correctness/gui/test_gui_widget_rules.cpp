@@ -405,6 +405,24 @@ TEST(AngularDistRules, DuplicateTestUsesTheHundredthDegreeBand) {
   EXPECT_FALSE(AngularDistCircleAlreadyPresent({}, 22.0f));
 }
 
+TEST(AngularDistRules, HundredthBoundaryIsExclusiveForBatchAndReplacement) {
+  for (const std::string base : { "22", "46", "179" }) {
+    for (const std::string suffix : { ".0099", ".01", ".0101" }) {
+      SCOPED_TRACE(base + suffix);
+      const bool duplicate = suffix == ".0099";
+      const auto expected = duplicate ? CircleResult::kDuplicate : CircleResult::kApplied;
+      std::vector<float> batch;
+      EXPECT_EQ(EditCircles(batch, base + " " + base + suffix), expected);
+      EXPECT_EQ(batch.size(), duplicate ? 1u : 2u);
+      std::vector<float> replaced;
+      EXPECT_EQ(EditCircles(replaced, "1 " + base), CircleResult::kApplied);
+      const auto before = replaced;
+      EXPECT_EQ(EditCircles(replaced, base + suffix, 0), expected);
+      EXPECT_EQ(replaced, duplicate ? before : batch);
+    }
+  }
+}
+
 TEST(AngularDistRules, LimitBitesExactlyAtTheBufferSize) {
   EXPECT_FALSE(AngularDistCirclesAtLimit(0));
   EXPECT_FALSE(AngularDistCirclesAtLimit(static_cast<std::size_t>(kMaxAnnotationCircles) - 1));

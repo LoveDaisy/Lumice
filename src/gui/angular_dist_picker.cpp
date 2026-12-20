@@ -1,9 +1,8 @@
 #include "gui/angular_dist_picker.hpp"
 
-#include <cstdio>
-
 #include "gui/annotation_anchors.hpp"  // GuiSunWorldDir
 #include "gui/overlay_labels.hpp"      // PixelToWorldDir
+#include "util/annotation_angle.hpp"
 #include "util/sky_direction.hpp"
 
 namespace lumice::gui {
@@ -70,9 +69,7 @@ void InjectAngularDistPickPreview(AngularDistFamily family, float angle_deg, Ove
 }
 
 std::string FormatAngularDistPickReadout(float angle_deg) {
-  char buf[32];
-  std::snprintf(buf, sizeof(buf), "%.1f\xc2\xb0", angle_deg);
-  return buf;
+  return FormatCircleAngle(angle_deg);
 }
 
 }  // namespace lumice::gui

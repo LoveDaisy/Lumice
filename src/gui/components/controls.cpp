@@ -18,6 +18,7 @@
 #include "gui/toolbar_layout.hpp"
 #include "gui/tooltip.hpp"
 #include "imgui_internal.h"
+#include "misc/cpp/imgui_stdlib.h"
 #include "util/fatal.hpp"
 
 namespace lumice::gui {
@@ -551,7 +552,9 @@ struct ScopedListPaste {
   static inline thread_local ScopedListPaste* active = nullptr;
 
   ScopedListPaste() {
-    IM_ASSERT(!active);
+    // Nesting would save our own reader as the backend and recurse even in release builds.
+    if (active)
+      FatalAbort("Nested list paste adapters");
     active = this;
     io.Platform_GetClipboardTextFn = [](ImGuiContext* ctx) -> const char* {
       const char* source = active->read ? active->read(ctx) : nullptr;
@@ -571,9 +574,9 @@ struct ScopedListPaste {
   ScopedListPaste(const ScopedListPaste&) = delete;
   ScopedListPaste& operator=(const ScopedListPaste&) = delete;
 };
-}  // namespace
 
-TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, ValidatedTextSpec spec) {
+TextEdit DrawValidatedTextImpl(const char* id, char* buffer, size_t capacity, std::string* resizable,
+                               ValidatedTextSpec spec) {
   ImGui::PushID(id);
   ImGui::BeginDisabled(!spec.enabled);
   const ImGuiID input_id = ImGui::GetID(spec.input_id);
@@ -604,8 +607,14 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
     std::optional<ScopedListPaste> paste;
     if (spec.preserve_paste_separators)
       paste.emplace();
-    edit.entered =
-        ImGui::InputTextWithHint(spec.input_id, spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
+    if (resizable) {
+      edit.entered =
+          ImGui::InputTextWithHint(spec.input_id, spec.hint, resizable, ImGuiInputTextFlags_EnterReturnsTrue);
+      buffer = resizable->data();  // The resize callback may have moved the buffer.
+    } else {
+      edit.entered =
+          ImGui::InputTextWithHint(spec.input_id, spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
+    }
   }
   edit.submitted = edit.entered && (spec.draft_error ? spec.draft_error(buffer).empty() : !invalid);
   edit.edited = ImGui::IsItemEdited();
@@ -627,6 +636,16 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
   }
   ImGui::PopID();
   return edit;
+}
+
+}  // namespace
+
+TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, ValidatedTextSpec spec) {
+  return DrawValidatedTextImpl(id, buffer, capacity, nullptr, std::move(spec));
+}
+
+TextEdit DrawValidatedText(const char* id, std::string& buffer, ValidatedTextSpec spec) {
+  return DrawValidatedTextImpl(id, buffer.data(), 0, &buffer, std::move(spec));
 }
 
 void DrawCopyableTextTarget(const char* id, CanvasRect rect, const std::string& text) {

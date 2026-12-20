@@ -64,8 +64,7 @@ void ArmAngularDistPicker(GuiState& state, AngularDistFamily family);
 // rule as the eventual click.
 void InjectAngularDistPickPreview(AngularDistFamily family, float angle_deg, OverlayDecoration& overlay);
 
-// The readout drawn beside the cursor: the radius in the format the editor's list prints
-// its entries in ("%.1f°"), so the number read at the click is the number the list then shows.
+// The readout beside the cursor uses the circle labels' precision (up to hundredths).
 std::string FormatAngularDistPickReadout(float angle_deg);
 
 }  // namespace lumice::gui

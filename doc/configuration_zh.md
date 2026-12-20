@@ -904,7 +904,7 @@ C API 字段同步改名（`LUMICE_RenderParam.angular_dist` / `angular_dist_cou
 `angular_dist` 还可指定 `center`（默认 `sun`，另有 `antisolar`、`anthelion`、`subsun`、`zenith`、`nadir`）及 `draw`（0 或缺省沿用本族开关，1 只画线、2 只标字、3 两者都画）。例如 `{"value":22.5,"center":"antisolar","draw":3,"width_px":5,"opacity":0.4}`。无需显示同名标记。`view_dist` 始终以镜头光轴为圆心。
 
 - `grid.horizon_style` 可设 `color`、`opacity`、`width_px`，默认分别为 `[0.8,0.2,0.2]`、0.6、3。仍由 `horizon`、`horizon_label` 开关控制显示。
-- `grid.display_overlay` 默认 false，保留旧 CLI 线性光逐线混合。GUI 导出时设为 true，在显示图像的 sRGB 空间混色，同样式经纬网只覆盖一次。角距圈按列表逐条混合，再画 `view_dist` 和地平线。两条重合的 50% 圈等效 75%，背面按每笔不透明度乘衰减系数。GUI 导入核心 JSON 仍不读取 `grid`；请保存项目来保留可编辑的辅助线。
+- `grid.display_overlay` 默认 false，保留旧 CLI 线性光逐线混合。GUI 导出时设为 true，在显示图像的 sRGB 空间混色，同样式经纬网只覆盖一次。此模式下，已经发射光线但当前视场没有落点时，仍绘制可见背景和标注。角距圈按列表逐条混合，再画 `view_dist` 和地平线。两条重合的 50% 圈等效 75%，背面按每笔不透明度乘衰减系数。GUI 导入核心 JSON 仍不读取 `grid`；请保存项目来保留可编辑的辅助线。
 
 **为什么叫 `longitude` 而不是 `azimuth`**
 

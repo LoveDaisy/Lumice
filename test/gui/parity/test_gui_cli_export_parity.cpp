@@ -299,10 +299,20 @@
 
 namespace {
 
-enum class StrokeFixture { kDefault, kView, kStyled, kMinHorizon, kMinCircle, kSubsunClose, kAnthelionOpposite };
+enum class StrokeFixture {
+  kDefault,
+  kView,
+  kStyled,
+  kMinHorizon,
+  kMinCircle,
+  kSubsunClose,
+  kAnthelionOpposite,
+  kSubsunNoLanding
+};
 
 bool NarrowRing(StrokeFixture fixture) {
-  return fixture == StrokeFixture::kSubsunClose || fixture == StrokeFixture::kAnthelionOpposite;
+  return fixture == StrokeFixture::kSubsunClose || fixture == StrokeFixture::kAnthelionOpposite ||
+         fixture == StrokeFixture::kSubsunNoLanding;
 }
 
 bool IsolatedStroke(StrokeFixture fixture) {
@@ -1176,6 +1186,7 @@ const LinesOnlyScene kLinesOnlyScenes[] = {
   {"min_stroke_horizon", "full_sky_dual_fisheye", 4, StrokeFixture::kMinHorizon},
   {"min_stroke_circle", "full_sky_dual_fisheye", 4, StrokeFixture::kMinCircle},
   {"narrow_ring_subsun", "full_sky_dual_fisheye", 4, StrokeFixture::kSubsunClose},
+  {"narrow_ring_no_landing", "full_sky_dual_fisheye", 4, StrokeFixture::kSubsunNoLanding},
   {"narrow_ring_anthelion", "full_sky_dual_fisheye", 4, StrokeFixture::kAnthelionOpposite},
 };
 // clang-format on
@@ -1443,7 +1454,14 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
   {
     std::ifstream in(LUMICE_E2E_CONFIG_DIR "/halo_22.json");
     IM_CHECK(in.is_open());
-    const std::string json_str((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string json_str((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (scene.strokes == StrokeFixture::kSubsunNoLanding) {
+      // The full sky receives light but no ray lands in the CLI's narrow view. The GUI
+      // still draws the subsun circle on white, so a bare zero-energy frame cannot pass.
+      auto document = nlohmann::json::parse(json_str);
+      document["crystal"][0]["axis"] = { { "zenith", 30 }, { "azimuth", 0 }, { "roll", 0 } };
+      json_str = document.dump();
+    }
     IM_CHECK(gui::DeserializeFromJson(json_str, gui::g_state));
   }
 

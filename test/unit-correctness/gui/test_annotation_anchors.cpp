@@ -40,6 +40,26 @@ gui::AnnotationAnchors::ViewKey KeyFor(const gui::AnnotationViewInput& in) {
 
 }  // namespace
 
+TEST(AnnotationAnchors, CircleLabelsAndPickReadoutDistinguishHundredths) {
+  auto input = MakeView();
+  const auto family = gui::AngularDistFamily::kView;
+  input.angles[family] = { 22.01f, 22.03f };
+  gui::AnnotationAnchors anchors;
+  anchors.Compute(KeyFor(input));
+  for (const float angle : input.angles[family]) {
+    const std::string expected = angle == 22.01f ? "22.01°" : "22.03°";
+    EXPECT_EQ(gui::FormatAngularDistPickReadout(angle), expected);
+    bool found = false;
+    for (const auto& label : anchors.CircleLabels(family)) {
+      if (label.value_deg == angle) {
+        EXPECT_EQ(label.text, expected);
+        found = true;
+      }
+    }
+    EXPECT_TRUE(found);
+  }
+}
+
 TEST(AnnotationAnchors, NarrowFieldPickerResolvesBothEndsOfTheAngularRange) {
   auto input = MakeView();
   input.lens_type = gui::kLensTypeLinear;

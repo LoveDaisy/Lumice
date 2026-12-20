@@ -37,7 +37,7 @@ struct GuiState : SceneDocument, EntryEditorSession, RenderSessionPresenter {
   struct CircleEditorSession {
     bool open = false;
     CircleResult feedback = CircleResult::kApplied;
-    char paste[512]{};
+    std::string paste;
   };
   ByCenter<CircleEditorSession> circle_editors;
   ByCenter<CircleEditorSession> settings_circle_editors;

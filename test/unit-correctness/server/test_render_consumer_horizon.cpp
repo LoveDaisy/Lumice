@@ -25,6 +25,7 @@
 #include "server/render.hpp"
 #include "support/render_anchor.hpp"
 #include "support/thread_budget.hpp"
+#include "util/color_space.hpp"
 
 namespace lumice {
 namespace {
@@ -90,6 +91,70 @@ bool LooksLikeTheOutline(const std::vector<uint8_t>& img, int i) {
 bool IsBlack(const std::vector<uint8_t>& img, int i) {
   return img[static_cast<size_t>(i) * 3] == 0 && img[static_cast<size_t>(i) * 3 + 1] == 0 &&
          img[static_cast<size_t>(i) * 3 + 2] == 0;
+}
+
+// Exercise both pre-emission and a projected-out ray on the same camera. The latter
+// has no relative anchor either, but a display export still has a sky and label geometry.
+TEST(RenderConsumerHorizon, EmptyViewIsNotAnUnstartedFrame) {
+  auto cfg = MakeOutlineConfig(false);
+  cfg.view_.el_ = 0;
+  cfg.visible_ = RenderConfig::kFull;
+  std::fill_n(cfg.background_, 3, 1.f);
+  auto render = [&](bool emitted) {
+    RenderConsumer rc(cfg, test::kTestThreadBudget, ColorClassTable{});
+    if (emitted) {
+      auto batch = MakeOneRayBatch();
+      batch.emitted_energy_ = 1;
+      rc.Consume(batch);
+    }
+    test::TakeSnapshotAtFormerSelfAnchor(&rc);
+    const auto raw = rc.GetRawXyzResult();
+    EXPECT_EQ(raw.snapshot_intensity_, 0);
+    EXPECT_EQ(raw.snapshot_emitted_energy_, emitted ? 1 : 0);
+    return std::get<RenderResult>(rc.GetResult()).CopyBuffer();
+  };
+  const std::vector<uint8_t> black(kTotalPix * 3, 0);
+  EXPECT_EQ(render(true), black);  // legacy CLI
+  cfg.display_overlay_ = true;
+  EXPECT_EQ(render(false), black);
+  const auto sky = render(true);
+  EXPECT_EQ(sky, std::vector<uint8_t>(kTotalPix * 3, 255));
+  cfg.horizon_label_ = true;
+  EXPECT_NE(render(true), sky);
+  EXPECT_EQ(render(false), black);
+  cfg.ev_mode_ = RenderConfig::kAbsolute;
+  EXPECT_EQ(render(false), black);
+  EXPECT_NE(render(true), black);
+}
+
+TEST(RenderConsumerHorizon, TransparentPrintLabelLeavesPaperBytesAlone) {
+  auto cfg = MakeOutlineConfig(false);
+  cfg.visible_ = RenderConfig::kFull;
+  cfg.lens_.fov_ = 90;
+  cfg.view_.el_ = 0;
+  cfg.resolution_[0] = 512;
+  cfg.resolution_[1] = 256;
+  cfg.tone_ = RenderConfig::kPrint;
+  std::fill_n(cfg.paper_, 3, SrgbToLinear(7.5f / 255));
+  cfg.intensity_factor_ = 0;
+  cfg.horizon_style_.opacity_ = 0;
+  const auto render = [&] {
+    RenderConsumer rc(cfg, test::kTestThreadBudget, ColorClassTable{});
+    auto data = MakeOneRayBatch();
+    data.outgoing_d_ = { -1, 0, 0 };
+    rc.Consume(data);
+    test::TakeSnapshotAtFormerSelfAnchor(&rc);
+    EXPECT_GT(rc.GetRawXyzResult().snapshot_intensity_, 0);
+    EXPECT_EQ(!rc.HorizonLabelsForTest().empty(), cfg.horizon_label_);
+    return std::get<RenderResult>(rc.GetResult()).CopyBuffer();
+  };
+  const auto paper = render();
+  ASSERT_EQ(paper.size(), 512u * 256 * 3);
+  EXPECT_EQ(paper.front(), 7);
+  cfg.horizon_label_ = true;
+  EXPECT_EQ(render(), paper);
+  cfg.horizon_style_.opacity_ = 1;
+  EXPECT_NE(render(), paper);
 }
 
 TEST(RenderConsumerHorizon, PaintedPixelsAreExactlyTheMaskedOnes) {

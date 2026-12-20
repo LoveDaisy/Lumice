@@ -8,6 +8,7 @@
 #include "core/geo3d.hpp"
 #include "core/math.hpp"
 #include "core/parallel_rows.hpp"
+#include "util/annotation_angle.hpp"
 #include "util/sky_direction.hpp"
 
 namespace lumice::annotation {
@@ -422,7 +423,7 @@ void WalkRingFamily(const WalkContext& ctx, const float ref_dir[3], const std::v
       RingDirAt(ref_dir, u, v, cos_d, sin_d, phi, d);
       samples.push_back(SampleWorldDir(ctx, AltitudeDegOfDir(d[2]), d[0], d[1], d[2]));
     }
-    const std::string text = FormatAngleDeg(value);
+    const std::string text = FormatCircleAngle(value);
 
     int boundary_count = 0;
     for (size_t i = 1; i < samples.size(); ++i) {

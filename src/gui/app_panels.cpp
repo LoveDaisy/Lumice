@@ -1768,8 +1768,9 @@ void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, CircleEd
   for (size_t i = 0; i < shown.size(); ++i) {
     if (i % cols)
       ImGui::SameLine();
-    char value[32];
-    std::snprintf(value, sizeof(value), "%.6g", shown[i]);
+    char formatted[32];
+    std::snprintf(formatted, sizeof(formatted), "%.6g", shown[i]);
+    std::string value(formatted);
     const auto index = std::to_string(i);
     components::ValidatedTextSpec spec;
     spec.input_id = "##angle";
@@ -1777,7 +1778,7 @@ void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, CircleEd
     spec.width = 60;
     // ImGui owns the active draft. Rebuild inactive cells from the sorted document each frame.
     spec.draft_error = [](const char*) { return std::string{}; };
-    if (components::DrawValidatedText(index.c_str(), value, sizeof(value), spec).entered)
+    if (components::DrawValidatedText(index.c_str(), value, spec).entered)
       draft.feedback = EditCircles(angles, value, static_cast<int>(i));
     ImGui::SameLine(0, UiPx(2));
     if (components::DrawInlineAction(("x##del_" + index).c_str()))
@@ -1810,13 +1811,13 @@ void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, CircleEd
                                                          "Click to add a ring. Esc or right-click cancels.");
     };
   }
-  const auto edit = components::DrawValidatedText("paste", draft.paste, sizeof(draft.paste), spec);
+  const auto edit = components::DrawValidatedText("paste", draft.paste, spec);
   if (edit.edited || edit.cancelled)
     draft.feedback = CircleResult::kApplied;
   if (edit.entered) {
     draft.feedback = EditCircles(angles, draft.paste);
     if (draft.feedback == CircleResult::kApplied || draft.feedback == CircleResult::kDuplicate)
-      draft.paste[0] = '\0';
+      draft.paste.clear();
   }
   if (draft.feedback != CircleResult::kApplied)
     ImGui::TextWrapped("%s", CircleFeedback(draft.feedback));
