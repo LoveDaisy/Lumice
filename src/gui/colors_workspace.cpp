@@ -96,12 +96,18 @@ std::string Summary(const GuiState& state, const ColorClassConfig& cls) {
   for (const auto& ref : cls.match) {
     auto& group = cls.IsDnf() ? terms[ref.term] : result;
     if (!group.empty())
-      group += cls.combine == kDocumentCombineAny ? " OR " : " AND ";
-    group += (ref.match_all ? "Whole" : ref.predicate_text) + ("  " + PopulationName(state, EntryId{ ref.population }));
+      group += cls.combine == kDocumentCombineAny ? "\nOR " : "\nAND ";
+    group += ref.match_all ? "Whole" : ref.predicate_text;
+    if (!ref.match_all) {
+      const auto sym = SymmetryLetters(ref.sym_p, ref.sym_b, ref.sym_d);
+      if (!sym.empty())
+        group += " [" + sym + "]";
+    }
+    group += "  " + PopulationName(state, EntryId{ ref.population });
   }
   for (const auto& term : terms) {
     if (!result.empty())
-      result += " OR ";
+      result += "\nOR ";
     result += "[" + term.second + "]";
   }
   return result;
@@ -129,9 +135,10 @@ bool Chip(const char* id, const float* rgb) {
 std::optional<HaloColor> Palette(const float* rgb, EntryId id, bool menu = false) {
   std::optional<HaloColor> result;
   for (size_t i = 0; i < std::size(kPalette); ++i) {
+    if (i)
+      ImGui::SameLine(0, UiPx(4));
     if (Chip(("##paint_" + std::to_string(i)).c_str(), kPalette[i].data()))
       result = kPalette[i];
-    ImGui::SameLine(0, UiPx(4));
   }
   if (result && menu)
     components::DismissMenu();
@@ -140,7 +147,7 @@ std::optional<HaloColor> Palette(const float* rgb, EntryId id, bool menu = false
   const bool drafting = !rgb && view.draft_entry == id && view.menu_draft == menu;
   const HaloColor current = rgb ? HaloColor{ rgb[0], rgb[1], rgb[2] } : drafting ? view.draft : HaloColor{ 1, 1, 1 };
   ImGui::PushID(std::to_string(id.value).c_str());
-  if (auto color = components::DrawColorField("custom_rgb", current)) {
+  if (auto color = components::DrawColorField("custom_rgb", current, "Custom…")) {
     if (rgb)
       result = color;
     else {
@@ -491,9 +498,7 @@ void List(GuiState& state, const std::vector<EntryId>& entries, const Facts& fac
       for (const auto mask : facts.data.defeated)
         conflict |= (mask & (1u << i)) != 0;
     titles.push_back((conflict ? ICON_FA_TRIANGLE_EXCLAMATION " " : "") + RuleName(state, cls));
-    const bool missing = std::any_of(cls.match.begin(), cls.match.end(),
-                                     [&](const auto& ref) { return !state.Find(EntryId{ ref.population }); });
-    summaries.push_back(missing ? "Deleted population" : Summary(state, cls));
+    summaries.push_back(Summary(state, cls));
     Command eye{ "eye", cls.solo ? "S" : EffectiveVisible(cls, solo) ? ICON_FA_EYE : ICON_FA_EYE_SLASH };
     eye.alternate_key = "solo";
     eye.notice = "Show or hide. Alt-click to solo; repeat to restore visibility.";
@@ -525,14 +530,34 @@ void List(GuiState& state, const std::vector<EntryId>& entries, const Facts& fac
     if (index)
       PaintMenu(state, EntryId{ state.raypath_color[*index].population }, index);
   };
-  spec.body = [](const components::Card& card, components::CanvasRect rect) {
-    // The card clips ink, not layout. Only register the visible text slot so a long
-    // predicate cannot create horizontal scroll range in the whole column.
-    const ImVec2 start{ rect.min.x + ImGui::GetFrameHeight() + UiPx(6), rect.min.y + UiPx(3) };
+  // Rule paths and their symmetry can differ only in the last condition. Wrap within
+  // the actual text slot rather than hiding that distinction behind a tooltip.
+  const float inset = ImGui::GetFrameHeight() + UiPx(6);
+  const float subtitle_y = UiPx(3) + components::ReadLayout().line_with_spacing;
+  const auto rule_card = [&](const components::Card& card) {
+    if (spec.mode != components::CardMode::kReorderable)
+      return false;
+    const auto index = FindPaint(state, static_cast<uint32_t>(card.id));
+    return index && !state.raypath_color[*index].IsPopulationBase();
+  };
+  spec.measure_body = [&](const components::Card& card, float width) {
+    if (!rule_card(card))
+      return 0.0f;
+    const float wrap = std::max(1.0f, width - inset);
+    return subtitle_y + ImGui::CalcTextSize(card.subtitle, nullptr, false, wrap).y + UiPx(3);
+  };
+  spec.body = [&](const components::Card& card, components::CanvasRect rect) {
+    const ImVec2 start{ rect.min.x + inset, rect.min.y + UiPx(3) };
     auto* ink = ImGui::GetWindowDrawList();
     ink->AddText(start, ImGui::GetColorU32(ImGuiCol_Text), card.title);
-    ink->AddText({ start.x, start.y + components::ReadLayout().line_with_spacing },
-                 ImGui::GetColorU32(ImGuiCol_TextDisabled), card.subtitle);
+    const ImVec2 subtitle{ start.x, rect.min.y + subtitle_y };
+    if (rule_card(card)) {
+      ImGui::SetCursorScreenPos(subtitle);
+      const components::TextWrap wrap(components::ReadLayout().cursor_x + rect.max.x - start.x);
+      ImGui::TextDisabled("%s", card.subtitle);
+    } else {
+      ink->AddText(subtitle, ImGui::GetColorU32(ImGuiCol_TextDisabled), card.subtitle);
+    }
     ImGui::SetCursorScreenPos(start);
     ImGui::Dummy({ std::max(0.0f, rect.max.x - start.x), rect.max.y - start.y });
     components::ItemTooltip(card.subtitle);
@@ -580,6 +605,7 @@ void List(GuiState& state, const std::vector<EntryId>& entries, const Facts& fac
   }
   for (size_t i = 0; i < unpainted.size(); ++i)
     cards.push_back({ unpainted[i].value, titles[i].c_str(), summaries[i].c_str() });
+  spec.measure_body = {};
   spec.mode = components::CardMode::kCompact;
   spec.thumbnail_width = 0;
   spec.selected = view.created ? 0 : view.entry.value;

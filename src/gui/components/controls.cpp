@@ -515,8 +515,18 @@ std::optional<std::array<float, 3>> DrawColorField(const char* id, const FieldBi
   return field.enabled_ ? edit : std::nullopt;
 }
 
-std::optional<std::array<float, 3>> DrawColorField(const char* id, std::array<float, 3> value) {
+std::optional<std::array<float, 3>> DrawColorField(const char* id, std::array<float, 3> value, const char* action) {
   ImGui::PushID(id);
+  if (action) {
+    if (DrawAction(action)) {
+      // Activate ColorEdit3's own swatch: both targets share one picker, including its
+      // original-color reference, drag/drop and popup ownership inside nested menus.
+      ImGui::PushID("##color");
+      ImGui::ActivateItemByID(ImGui::GetID("##ColorButton"));
+      ImGui::PopID();
+    }
+    ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+  }
   const auto edit = EditRgb("##color", value, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
   ImGui::PopID();
   return edit;

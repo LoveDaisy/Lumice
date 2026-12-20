@@ -145,6 +145,34 @@ void ArchiveColors(ImGuiTestContext* ctx, const char* filename) {
   ctx->LogInfo("archived: %s", path.c_str());
 }
 
+struct RestoreScale {
+  ImGuiTestContext* ctx;
+  float previous = gui::g_ui_scale_multiplier;
+  ~RestoreScale() {
+    gui::SetUiScaleMultiplierImmediate(previous);
+    ctx->Yield(4);
+  }
+};
+
+void EditCustomRed(ImGuiTestContext* ctx, const char* red) {
+  const auto field = ctx->ItemInfo("**/Custom…");
+  IM_CHECK(field.RectClipped.Contains(field.RectFull));
+  const auto depth = ImGui::GetCurrentContext()->OpenPopupStack.Size;
+  ctx->ItemClick(field.ID);
+  ctx->Yield(3);
+  const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+  IM_CHECK_EQ(popups.Size, depth + 1);
+  ctx->SetRef(popups.back().Window);
+  ctx->ItemInput("##picker/##rgb/##X");
+  ctx->KeyCharsReplace(red);
+  ctx->KeyPress(ImGuiKey_Enter);
+  ctx->Yield(2);
+  ctx->KeyPress(ImGuiKey_Escape);
+  ctx->Yield(3);
+  IM_CHECK_EQ(popups.Size, depth);
+  ctx->SetRef(depth ? "//$FOCUSED" : kColorsWindowRef);
+}
+
 void CloseColorsWindow(ImGuiTestContext* ctx) {
   ctx->SetRef("");
   gui::g_state.color_window_open = false;
@@ -356,6 +384,116 @@ void SwitchFromLiveColors(ImGuiTestContext* ctx, bool baked) {
 
 void RegisterColorWindowTests(ImGuiTestEngine* engine) {
   {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "custom_action_targets_and_apply");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      auto& state = gui::g_state;
+      const auto first = state.layers[0].entries[0].id;
+      const auto second = gui::EntryEditorPresenter(state, state).AddEntry(state.layers[0].id);
+      OpenColorsWindow(ctx);
+      ctx->WindowResize(kColorsWindowRef, { 720, 480 });
+      ctx->Yield(3);
+      ArchiveColors(ctx, "default-detail.png");
+      const auto check_first_pick = [&] {
+        const auto action = ctx->ItemInfo("**/Custom…");
+        const auto apply = ctx->ItemInfo("**/Apply");
+        IM_CHECK(action.RectClipped.Contains(action.RectFull));
+        IM_CHECK(apply.RectClipped.Contains(apply.RectFull));
+        IM_CHECK_GE(apply.RectFull.Min.x - action.RectFull.Max.x, ImGui::GetFrameHeight());
+        IM_CHECK_LE(ctx->ItemInfo("**/##paint_7").RectFull.Max.y, action.RectFull.Min.y);
+      };
+      check_first_pick();
+      const RestoreScale restore{ ctx };
+      gui::SetUiScaleMultiplierImmediate(1.5f);
+      ctx->Yield(5);
+      ctx->WindowResize(kColorsWindowRef, { gui::UiPx(560), gui::UiPx(480) });
+      ctx->Yield(3);
+      check_first_pick();
+      ArchiveColors(ctx, "first-detail-150.png");
+      EditCustomRed(ctx, "51");
+      IM_CHECK(state.raypath_color.empty());
+      ctx->ItemClick("**/Apply");
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+      IM_CHECK_EQ(state.raypath_color[0].population, first.value);
+      IM_CHECK_EQ(state.raypath_color[0].color[0], .2f);
+      ctx->ItemClick("**/##paint_0");
+      IM_CHECK_EQ(state.raypath_color[0].color[0], 1.f);
+      EditCustomRed(ctx, "102");
+      IM_CHECK_EQ(state.raypath_color[0].color[0], .4f);
+      const auto key = std::to_string(second.value);
+      ctx->ItemClick(("**/natural/" + key + "/" + key + "/##halo_color").c_str());
+      ctx->SetRef("//$FOCUSED");
+      check_first_pick();
+      EditCustomRed(ctx, "153");
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+      ArchiveColors(ctx, "menu-draft.png");
+      ctx->ItemClick("**/Apply");
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(2));
+      IM_CHECK_EQ(state.raypath_color[1].population, second.value);
+      IM_CHECK_EQ(state.raypath_color[1].color[0], .6f);
+      ctx->SetRef(kColorsWindowRef);
+      ctx->ItemClick("**/stack/1/##halo_color");
+      ctx->SetRef("//$FOCUSED");
+      EditCustomRed(ctx, "204");
+      IM_CHECK_EQ(state.raypath_color[0].color[0], .8f);
+      IM_CHECK_EQ(state.raypath_color[1].color[0], .6f);
+      ctx->ItemClick("**/##paint_0");
+      IM_CHECK_EQ(state.raypath_color[0].color[0], 1.f);
+      IM_CHECK_EQ(state.raypath_color[1].color[0], .6f);
+      CloseColorsWindow(ctx);
+    };
+  }
+  {
+    auto* t = IM_REGISTER_TEST(engine, "color_window", "condition_symmetry_in_both_panes");
+    t->GuiFunc = BeginPanelCapture;
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      OpenColorsWindow(ctx);
+      ctx->WindowResize(kColorsWindowRef, { 560, 480 });
+      ctx->Yield(3);
+      ArchiveColors(ctx, "first-detail.png");
+      ctx->ItemClick("**/##halo_color");
+      ArchiveColors(ctx, "first-menu.png");
+      ctx->SetRef("//$FOCUSED");
+      ctx->ItemClick("**/##paint_0");
+      ctx->SetRef(kColorsWindowRef);
+      ctx->ItemClick("**/" ICON_FA_PLUS " Add rule");
+      ctx->ItemClick("**/0/P##condition");
+      ctx->ItemClick("**/0/D##condition");
+      ctx->ItemClick("**/0/B##condition");
+      ctx->ItemClick(ICON_FA_PLUS " Custom rule");
+      ctx->ItemClick("**/0/P##condition");
+      ctx->ItemClick("**/0/D##condition");
+      ctx->ItemClick(ICON_FA_PLUS " Custom rule");
+      ctx->ItemClick("**/stack/1/###card");
+      ArchiveColors(ctx, "same-path.png");
+      const auto text = ReadPanel(ctx);
+      // One occurrence in the stack, one beside the associated rule in the population detail.
+      const auto in_both = [&](const char* path) { return text.find(path) != text.rfind(path); };
+      IM_CHECK(in_both("3-5  L1"));
+      IM_CHECK(in_both("3-5 [B]  L1"));
+      IM_CHECK(in_both("3-5 [PBD]  L1"));
+      ctx->ItemClick("**/Custom rule 4");
+      ctx->ItemClick("**/" ICON_FA_PLUS " Condition");
+      ctx->ItemClick("**/1/B##condition");
+      ArchiveColors(ctx, "mixed-symmetry.png");
+      const auto mixed = ReadPanel(ctx);
+      IM_CHECK(mixed.find("3-5 [PBD]") != std::string::npos);
+      IM_CHECK(mixed.find("OR 3-5 [PD]") != std::string::npos);
+      ctx->ItemClick("**/1/whole/###command");
+      const auto whole = ReadPanel(ctx);
+      IM_CHECK(whole.find("OR Whole  L1") != std::string::npos);
+      IM_CHECK(whole.find("[PD]") == std::string::npos);
+      ctx->ItemClick("**/stack/1/###card");
+      ArchiveColors(ctx, "associated-whole.png");
+      const auto related = ReadPanel(ctx);
+      IM_CHECK(related.find("OR Whole  L1") != related.rfind("OR Whole  L1"));
+      CloseColorsWindow(ctx);
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "color_window", "custom_rgb_keyboard_save_and_reopen");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
@@ -479,6 +617,7 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
   }
   {
     auto* t = IM_REGISTER_TEST(engine, "color_window", "copy_filter_and_retarget_at_high_dpi");
+    t->GuiFunc = BeginPanelCapture;
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups guard(ctx);
@@ -530,14 +669,10 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       popupChoice(scope, "combine", "all");
       ctx->Yield(3);
       IM_CHECK_EQ(copy.combine, gui::kDocumentCombineAll);
-      struct Scale {
-        ImGuiTestContext* ctx;
-        float previous = gui::g_ui_scale_multiplier;
-        ~Scale() {
-          gui::SetUiScaleMultiplierImmediate(previous);
-          ctx->Yield(4);
-        }
-      } restore{ ctx };
+      const auto all = ReadPanel(ctx);
+      IM_CHECK(all.find("3-5 [B]  L1") != std::string::npos);
+      IM_CHECK(all.find("AND 3-5 [PB]  L2") != std::string::npos);
+      const RestoreScale restore{ ctx };
       gui::SetUiScaleMultiplierImmediate(1.5f);
       ctx->Yield(5);
       ctx->WindowResize(kColorsWindowRef, { gui::UiPx(560), gui::UiPx(480) });
@@ -559,6 +694,11 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       IM_CHECK_EQ(gui::GetEditModalTarget().layer_idx, 1);
       ctx->ItemClick("//Edit Entry/#CLOSE");
+      // A broken target must not replace every other condition with a generic warning.
+      state.layers.pop_back();
+      const auto missing = ReadPanel(ctx);
+      IM_CHECK(missing.find("3-5 [B]  L1") != std::string::npos);
+      IM_CHECK(missing.find("AND 3-5 [PB]  Deleted population") != std::string::npos);
       CloseColorsWindow(ctx);
     };
   }
@@ -945,6 +1085,10 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       ctx->SetRef("Edit Entry");
       ctx->ItemClick("**/##halo_color");
       ctx->SetRef("//$FOCUSED");
+      ArchiveColors(ctx, "entry-menu.png");
+      EditCustomRed(ctx, "51");
+      IM_CHECK(state.raypath_color.empty());
+      IM_CHECK(gui::IsEditModalOpen());
       ctx->ItemClick("**/##paint_0");
       ctx->Yield(3);
       IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
@@ -962,6 +1106,10 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
       ctx->SetRef("##LeftPanel");
       ctx->ItemClick("**/##halo_color");
       ctx->SetRef("//$FOCUSED");
+      ArchiveColors(ctx, "card-menu.png");
+      EditCustomRed(ctx, "102");
+      IM_CHECK_EQ(state.raypath_color.back().color[0], .4f);
+      IM_CHECK_EQ(state.raypath_color.front().color[0], 1.f);
       ctx->ItemClick("**/##paint_5");
       ctx->Yield(2);
       IM_CHECK(!gui::IsEditModalOpen());
@@ -1110,14 +1258,7 @@ void RegisterColorWindowTests(ImGuiTestEngine* engine) {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "color_window", "cards_remain_operable_at_high_dpi");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
-      struct RestoreScale {
-        ImGuiTestContext* ctx;
-        float previous = gui::g_ui_scale_multiplier;
-        ~RestoreScale() {
-          gui::SetUiScaleMultiplierImmediate(previous);
-          ctx->Yield(4);
-        }
-      } restore{ ctx };
+      const RestoreScale restore{ ctx };
       gui::g_state.raypath_color.push_back(MakeMatchAllClass(1, 0, 0, 1));
       gui::g_state.raypath_color.push_back(MakeMatchAllClass(0, 0, 1, 0));
       OpenColorsWindow(ctx);

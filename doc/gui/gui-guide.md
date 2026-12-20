@@ -134,6 +134,10 @@ From left to right, the Top Bar exposes:
 
 Click **Halo color** next to Weight in either Edit Entry layout. Choose red. You can now change it on the crystal card, independently of its link-group color. Open **Colors** to see populations without a base color at bottom left. **Assign colors** acts only on those populations.
 
+In the Colors detail pane or any swatch menu, click a preset to apply it immediately. Click **Custom…** or the preview beside it to open the picker. For a first custom base color, close the picker and click **Apply**. Existing colors update as you edit.
+
+The list and the population’s related rules show each path’s enabled symmetries: `3-5` for none, `3-5 [B]` for B only, or `3-5 [PBD]` for all three. **Whole** has no suffix.
+
 Select the red population, click **Add rule**, choose yellow for `3-5`, and **Run**. Those paths turn yellow, the remaining rays through this population stay red, and unassigned rays retain their spectrum. Drag the grip to change Painter stacking, not assignment. Click the eye to hide, Alt-click to solo, or turn off **Enable colors** to see Full Spectrum. Hiding never reassigns rays. Deleting a rule or choosing **Natural** to remove a base color requires another run.
 
 **Run Analyze** keeps the last picture but stops live recoloring. You can still switch between its Colored and Full Spectrum views. Click **Run** in the top bar to render with any new colors, visibility or blending settings.
