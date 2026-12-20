@@ -87,3 +87,47 @@ def test_lamp_capi_analysis_keeps_chain_capture_with_gpu_preference(tmp_path):
     assert sum(entry.count for entry in result.entries) > 0
     assert all(len(entry.chain) == 1 and entry.chain[0][0] == 1 and entry.chain[0][1]
                for entry in result.entries)
+
+
+@pytest.mark.slow
+def test_directed_lamp_records_unreduced_members_across_cpu_sessions(tmp_path):
+    from test.e2e import capi_runner as cr
+
+    doc = lamp_scene("column", ray_num=32768)
+    doc["crystal"][0]["shape"]["height"] = 1
+    doc["crystal"][0]["axis"]["zenith"]["std"] = 1
+    doc["scene"]["light_source"].update(
+        altitude=12, azimuth=0, distance=20, radius=.15, extinction=.001, z_min=-1.6, spectrum="D65")
+    doc["filter"] = [{"id": 1, "type": "raypath", "raypath": [3, 1, 5, 8, 2],
+                      "symmetry": "PBD", "action": "filter_in"}]
+    doc["scene"]["scattering"][0]["entries"][0]["filter"] = 1
+    config = tmp_path / "column.json"
+    config.write_text(json.dumps(doc))
+    request = cr.LUMICE_RaypathAnalysisRequest()
+    request.roi_mode = cr.LUMICE_RAYPATH_ROI_FULL_SKY
+    request.infinite = cr.LUMICE_RAYPATH_RAY_BUDGET_SCENE_DEFAULT
+    # Six side labels, two traversal senses, and both choices of first cap.
+    expected = {(3 + i, cap, 3 + (i + step) % 6, 3 + (i + step + 3) % 6, 3 - cap)
+                for i in range(6) for cap in (1, 2) for step in (-2, 2)}
+    first, replay = cr.run_raypath_analysis_capi_sessions(
+        str(config), request, sessions=2, sim_seed=9137, num_workers=1, chain_id_symmetry=0)
+    assert first.entries == replay.entries
+    assert first.sim_ray_num == replay.sim_ray_num == doc["scene"]["ray_num"]
+    assert len(first.entries) == len(expected)
+    assert all(len(e.chain) == 1 and e.chain[0][0] == 1 and e.energy > 0 for e in first.entries)
+    assert {tuple(e.chain[0][1]) for e in first.entries} == expected
+    assert first.other_count == first.truncated_chain_count == 0
+
+    # The independent continuous D65 integral (lamp_31582_oracle.py with
+    # uniform wavelengths) gives 9.83e-11. Allow MC noise at ~4k exits.
+    rendered = cr.run_scene_capi_buffered(str(config), sim_seed=9137)
+    assert rendered.routed_backend == "legacy" and not rendered.fell_back
+    assert rendered.emitted_energy == pytest.approx(first.sim_ray_num * 87.95327, rel=1e-5)
+    assert rendered.flt_buf[:, :, 1].sum() / rendered.emitted_energy == pytest.approx(
+        9.83e-11, rel=.15, abs=0)
+
+    doc["scene"]["max_hits"] = 4
+    config.write_text(json.dumps(doc))
+    short = cr.run_raypath_analysis_capi(str(config), request, num_workers=2, chain_id_symmetry=0)
+    assert short.sim_ray_num == first.sim_ray_num
+    assert not short.entries and short.other_count == 0

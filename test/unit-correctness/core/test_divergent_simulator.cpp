@@ -34,9 +34,14 @@ lumice::SceneConfig MakeLampScene() {
 struct RunOutput {
   std::vector<lumice::SimData> batches;
   lumice::RayBuffer history;
+  std::vector<float> first_entry_heights;
 };
 void CaptureHistory(void* ctx, const lumice::RayBuffer& history) {
-  static_cast<RunOutput*>(ctx)->history = history;
+  auto& result = *static_cast<RunOutput*>(ctx);
+  result.history = history;
+  if (history.size_ > 0) {
+    result.first_entry_heights.push_back(history[0].p_[2]);
+  }
 }
 RunOutput RunLamp(const lumice::SceneConfig& scene, bool chain_ids = false) {
   auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
@@ -110,6 +115,56 @@ TEST(DivergentSimulator, IsotropicEventMassMatchesIntegratedBandSumIncludingOver
       EXPECT_NEAR(d[0] * d[0] + d[1] * d[1] + d[2] * d[2], 1, 2e-5);
     }
   }
+}
+
+TEST(DivergentSimulator, DirectedLampUsesFreshRootsForEachSpectrumEntryAndChargesEveryAttempt) {
+  auto scene = MakeLampScene();
+  scene.ray_num_ = 4096;
+  auto& filter = scene.ms_[0].setting_[0].filter_;
+  filter.action_ = lumice::FilterConfig::kFilterIn;
+  const std::vector<lumice::IdType> literal{ 3, 1, 5, 8, 2 };
+  filter.param_ = lumice::SimpleFilterParam{ lumice::RaypathFilterParam{ literal } };
+  filter.symmetry_ = lumice::FilterConfig::kSymNone;
+  scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 450, 1 }, { 650, 2 } };
+  const auto result = RunLamp(scene, true);
+  ASSERT_EQ(result.batches.size(), 2u);
+  // Height uses the same full-face interval at both wavelengths. Resetting
+  // the proposal cursor between batches would replay this draw.
+  ASSERT_EQ(result.first_entry_heights.size(), 2u);
+  EXPECT_NE(result.first_entry_heights[0], result.first_entry_heights[1]);
+  const auto& blue = result.batches.front();
+  const auto& red = result.batches.back();
+  EXPECT_EQ(blue.curr_wl_, 450);
+  EXPECT_EQ(red.curr_wl_, 650);
+  EXPECT_EQ(blue.root_ray_count_, scene.ray_num_);
+  EXPECT_EQ(red.root_ray_count_, scene.ray_num_);
+  EXPECT_EQ(blue.emitted_energy_, 4096);
+  EXPECT_EQ(red.emitted_energy_, 8192);
+  ASSERT_EQ(blue.chain_id_table_delta_.size(), 1u);
+  EXPECT_EQ(blue.chain_id_table_delta_[0].segment, literal);
+  EXPECT_TRUE(red.chain_id_table_delta_.empty());
+  for (const auto& batch : result.batches) {
+    EXPECT_GT(Mass(batch), 0);
+    EXPECT_EQ(batch.outgoing_chain_id_.size(), batch.outgoing_w_.size());
+    for (auto id : batch.outgoing_chain_id_) {
+      EXPECT_EQ(id, blue.chain_id_table_delta_[0].id);
+    }
+  }
+  // Count distinct crystal exits before spatial reuse. The history observer
+  // captures the last wavelength only. Every surviving root can exit once.
+  std::vector<bool> seen(result.history.size_);
+  size_t exits = 0;
+  for (size_t i = 0; i < result.history.size_; ++i) {
+    const auto& ray = result.history[i];
+    if (ray.IsOutgoing()) {
+      EXPECT_FALSE(seen.at(ray.root_ray_idx_));
+      seen.at(ray.root_ray_idx_) = true;
+      ++exits;
+    }
+  }
+  EXPECT_GT(exits, 100u);
+  EXPECT_LT(exits, scene.ray_num_);
+  EXPECT_EQ(red.stochastic_orientation_sample_count_, exits * lumice::DivergentEventSampler::kReuse);
 }
 
 TEST(DivergentSimulator, SingleScatteringIgnoresContinuationProbabilityAndNeverTracesLayerTwo) {
