@@ -38,12 +38,11 @@ AnnotationAnchors::ViewKey MakeAnnotationViewKey(const AnnotationViewInput& in, 
   key.elevation = needs_view ? in.elevation : 0.0f;
   key.roll = needs_view ? in.roll : 0.0f;
   GuiSunWorldDir(in.sun_altitude_deg, key.sun_dir);
-  const size_t n = std::min(in.angular_dist_deg.size(), static_cast<size_t>(kMaxAnnotationCircles));
-  key.angular_dist_deg.assign(in.angular_dist_deg.begin(), in.angular_dist_deg.begin() + n);
-  // The same per-family ceiling for the axis-referenced list: the bound is the shader's canvas for
-  // one family's levels, and each family has its own (gui_constants.hpp).
-  const size_t nv = std::min(in.view_dist_deg.size(), static_cast<size_t>(kMaxAnnotationCircles));
-  key.view_dist_deg.assign(in.view_dist_deg.begin(), in.view_dist_deg.begin() + nv);
+  for (const auto& spec : kCircleSpecs) {
+    const auto& angles = in.angles[spec.family];
+    key.angles[spec.family].assign(
+        angles.begin(), angles.begin() + std::min(angles.size(), static_cast<size_t>(kMaxAnnotationCircles)));
+  }
   // Clamped to the API's own ceiling rather than passed through: a request past it is REJECTED,
   // not truncated (lumice_render.h), which would drop the circles and the grid together over a limit only
   // one family exceeded. The narrowest FOV the GUI allows expands to 720 meridians, so this is a
@@ -94,12 +93,24 @@ LUMICE_AnnotationView BuildAnnotationView(const AnnotationAnchors::ViewKey& key)
   return view;
 }
 
+namespace {
+// A successful request owns storage, including empty results. Never reuse an output
+// slot across centres, or a later request will overwrite the previous allocation.
+struct AnchorResult {
+  LUMICE_AnnotationAnchors value{};
+  AnchorResult() = default;
+  AnchorResult(const AnchorResult&) = delete;
+  AnchorResult& operator=(const AnchorResult&) = delete;
+  ~AnchorResult() { LUMICE_ReleaseAnnotationAnchors(&value); }
+};
+}  // namespace
+
 void AnnotationAnchors::Compute(const ViewKey& key) {
   has_result_ = false;
   width_ = 0;
   height_ = 0;
-  angular_dist_labels_.clear();
-  view_dist_labels_.clear();
+  for (auto& labels : circle_labels_.values)
+    labels.clear();
   grid_labels_.clear();
   horizon_labels_.clear();
   marker_points_.fill(Point{});
@@ -108,18 +119,16 @@ void AnnotationAnchors::Compute(const ViewKey& key) {
   // caller can ask for, and a user who turns the markers on while every angle list is empty is the
   // ordinary case, not a corner one. Left out, the function would return before calling core at
   // all and the markers would silently never appear.
-  if ((key.angular_dist_deg.empty() && key.view_dist_deg.empty() && key.elevation_deg.empty() &&
-       key.longitude_deg.empty() && key.marker_ids.empty() && !key.horizon) ||
+  const bool no_circles =
+      std::all_of(key.angles.values.begin(), key.angles.values.end(), [](const auto& a) { return a.empty(); });
+  if ((no_circles && key.elevation_deg.empty() && key.longitude_deg.empty() && key.marker_ids.empty() &&
+       !key.horizon) ||
       key.width <= 0 || key.height <= 0) {
     return;
   }
 
   LUMICE_AnnotationRequest req{};
   req.view = BuildAnnotationView(key);
-  req.angular_dist_deg = key.angular_dist_deg.data();
-  req.angular_dist_count = static_cast<int>(key.angular_dist_deg.size());
-  req.view_dist_deg = key.view_dist_deg.data();
-  req.view_dist_count = static_cast<int>(key.view_dist_deg.size());
   req.elevation_deg = key.elevation_deg.data();
   req.elevation_count = static_cast<int>(key.elevation_deg.size());
   req.longitude_deg = key.longitude_deg.data();
@@ -129,8 +138,9 @@ void AnnotationAnchors::Compute(const ViewKey& key) {
   req.horizon = key.horizon ? 1 : 0;
   std::copy(std::begin(key.sun_dir), std::end(key.sun_dir), std::begin(req.reference_dir));
 
-  LUMICE_AnnotationAnchors out{};
-  const LUMICE_ErrorCode err = LUMICE_ComputeAnnotationAnchors(&req, &out);
+  AnchorResult primary;
+  const auto& out = primary.value;
+  const LUMICE_ErrorCode err = LUMICE_ComputeAnnotationAnchors(&req, &primary.value);
   if (err != LUMICE_OK) {
     GUI_LOG_WARNING("[Overlay] LUMICE_ComputeAnnotationAnchors failed: {}", static_cast<int>(err));
     return;
@@ -159,18 +169,40 @@ void AnnotationAnchors::Compute(const ViewKey& key) {
     // POINTS (read above), not labels, because a marker carries no text of core's. The GUI draws a
     // NAME beside one when asked, but that string is kMarkerDisplayNames — the consumer's
     // vocabulary, which is exactly why core does not ship it.
-    if (l.kind == LUMICE_ANNOTATION_ANGULAR_DIST) {
-      angular_dist_labels_.push_back(Label{ l.px, l.py, l.value_deg, std::string(l.text) });
-    } else if (l.kind == LUMICE_ANNOTATION_VIEW_DIST) {
-      view_dist_labels_.push_back(Label{ l.px, l.py, l.value_deg, std::string(l.text) });
-    } else if (l.kind == LUMICE_ANNOTATION_ELEVATION || l.kind == LUMICE_ANNOTATION_LONGITUDE) {
+    if (l.kind == LUMICE_ANNOTATION_ELEVATION || l.kind == LUMICE_ANNOTATION_LONGITUDE) {
       grid_labels_.push_back(Label{ l.px, l.py, l.value_deg, std::string(l.text) });
     } else if (l.kind == LUMICE_ANNOTATION_HORIZON) {
       horizon_labels_.push_back(Label{ l.px, l.py, l.value_deg, std::string(l.text) });
     }
   }
+  // Use the same view for every centre. A marker projection is neither necessary nor
+  // sufficient for its ring to intersect the image.
+  for (const auto& spec : kCircleSpecs) {
+    const auto& angles = key.angles[spec.family];
+    if (angles.empty())
+      continue;
+    LUMICE_AnnotationRequest rings{};
+    rings.view = req.view;
+    if (spec.family == AngularDistFamily::kView) {
+      rings.view_dist_deg = angles.data();
+      rings.view_dist_count = static_cast<int>(angles.size());
+    } else {
+      if (LUMICE_ResolveAnnotationMarkerDirection(spec.marker, key.sun_dir, rings.reference_dir) != LUMICE_OK)
+        continue;
+      rings.angular_dist_deg = angles.data();
+      rings.angular_dist_count = static_cast<int>(angles.size());
+    }
+    AnchorResult result;
+    if (LUMICE_ComputeAnnotationAnchors(&rings, &result.value) != LUMICE_OK) {
+      GUI_LOG_WARNING("[Overlay] Cannot place {} labels", spec.name);
+      continue;
+    }
+    for (int i = 0; i < result.value.label_count; ++i) {
+      const auto& l = result.value.labels[i];
+      circle_labels_[spec.family].push_back(Label{ l.px, l.py, l.value_deg, std::string(l.text) });
+    }
+  }
   has_result_ = true;
-  LUMICE_ReleaseAnnotationAnchors(&out);
 }
 
 }  // namespace lumice::gui

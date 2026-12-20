@@ -54,5 +54,13 @@ inline constexpr float kAnnotationLineFwidthMaxDeg = 2.0f;
 // either side of the curve is a 3 px line — the same figure the marker rings and the lens border
 // use for their own pixel-space edges.
 inline constexpr float kAnnotationLineHalfWidthPx = 1.5f;
+inline constexpr float kDefaultStrokePx = 2 * kAnnotationLineHalfWidthPx;
+// Strict pixel-centre sampling misses both rows when a level runs halfway between them
+// at a full width of 1 px or less. Leave a quarter-pixel margin on each side of that tie.
+inline constexpr float kMinStrokePx = 1.5f;
+inline constexpr float kMaxStrokePx = 12.0f;
+inline constexpr bool ValidStrokePx(float px) {
+  return px >= kMinStrokePx && px <= kMaxStrokePx;
+}
 
 }  // namespace lumice

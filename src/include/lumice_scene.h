@@ -498,6 +498,12 @@ typedef struct LUMICE_GridLine_ {
   float width;
   float opacity;
   float color[3];
+  // v505. Nominal full width [1.5,12] px; zero selects 3 px. Legacy width stays inert.
+  float width_px;
+  // angular_dist only: zero for the sun, otherwise 1 + LUMICE_ANNOTATION_MARKER_*.
+  int center;
+  // angular_dist only: zero inherits family switches, 1 line, 2 label, 3 both.
+  int draw;
 } LUMICE_GridLine;
 
 // One entry of a renderer's marker list: WHICH named sky direction gets a ring, and what colour.
@@ -567,7 +573,7 @@ typedef struct LUMICE_RenderParam_ {
   // every consumer draws). RENDERED: the CLI renderer builds each entry's mask through core's
   // in-process annotation layer and composites it with that entry's own `opacity` and
   // `color`. `width` is read and round-tripped but does NOT affect the image — the mask
-  // generator derives its own local half-width and takes no width input.
+  // generator uses width_px (default 3), not width.
   // RENAMED (v4.17) from central_grid / central_grid_count; see the BREAKING note at
   // LUMICE_API_VERSION.
   LUMICE_GridLine angular_dist[LUMICE_MAX_CONFIG_GRID_LINES];
@@ -731,17 +737,25 @@ typedef struct LUMICE_RenderParam_ {
   // screen operator produced, independent of `tone` as a field; under LUMICE_TONE_PRINT it is kept
   // but has no effect (print never computes R and B separately).
   int display_mode;
+  // v505. Zero custom_horizon_style keeps the historical sRGB (.8,.2,.2), opacity .6.
+  int custom_horizon_style;
+  float horizon_color[3];
+  float horizon_opacity;
+  float horizon_width_px;  // independent of custom_horizon_style, zero selects 3 px
+  // Nonzero = GUI overlay convention: blend on the display (sRGB) image, one
+  // coverage for a uniformly styled coordinate grid. Legacy zero: linear, per line.
+  int display_overlay;
 } LUMICE_RenderParam;
 // The exact-size pin, the same duty RenderConfig's own carries on the C++ side: a field appended
 // to this struct is an ABI event that has to be declared at LUMICE_API_VERSION, and the two
 // numbers moving together is what shows the declaration was made. `>=`-style pins (LUMICE_RayCount
 // above) guard an invariant that never changes; this one is expected to change, once per append,
-// and every change is a bump. LUMICE_GridLine is 24 bytes (six 4-byte fields) and
-// LUMICE_MarkerStyle 20, so the arrays account for 4 * 64 * 24 + 6 * 20 of it.
+// and every change is a bump. LUMICE_GridLine is 36 bytes (nine 4-byte fields) and
+// LUMICE_MarkerStyle 20, so the arrays account for 4 * 64 * 36 + 6 * 20 of it.
 #if defined(__cplusplus)
-static_assert(sizeof(LUMICE_RenderParam) == 6460, "LUMICE_RenderParam layout changed — bump LUMICE_API_VERSION");
+static_assert(sizeof(LUMICE_RenderParam) == 9560, "LUMICE_RenderParam layout changed — bump LUMICE_API_VERSION");
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(LUMICE_RenderParam) == 6460, "LUMICE_RenderParam layout changed — bump LUMICE_API_VERSION");
+_Static_assert(sizeof(LUMICE_RenderParam) == 9560, "LUMICE_RenderParam layout changed — bump LUMICE_API_VERSION");
 #endif
 
 // =============== Scene (opaque handle) ===============

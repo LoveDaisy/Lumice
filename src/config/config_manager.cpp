@@ -75,7 +75,7 @@ RenderConfig ParseRenderConfig(const nlohmann::json& j_render, const ConfigManag
     j_render.at("front").get_to(render.front_);
   }
   // "background_color" is not, and never was, a schema key — but it is a very natural guess next to
-  // ray_color / sun_circles_color / zenith_nadir_color, and the repo's own e2e corpus has written it
+  // ray_color, and the repo's own e2e corpus has written it
   // by mistake in a dozen files across several commits. Unknown keys are otherwise ignored in
   // silence, which is exactly why the mistake kept recurring; the value it carries is dropped either
   // way, so the warning is the only thing that can tell the author. Kept per-parser rather than
@@ -154,6 +154,10 @@ RenderConfig ParseRenderConfig(const nlohmann::json& j_render, const ConfigManag
     if (j_grid.contains("longitude")) {
       j_grid.at("longitude").get_to(render.longitude_grid_);
     }
+    if (j_grid.contains("display_overlay"))
+      j_grid.at("display_overlay").get_to(render.display_overlay_);
+    if (j_grid.contains("horizon_style"))
+      j_grid.at("horizon_style").get_to(render.horizon_style_);
     if (j_grid.contains("horizon")) {
       j_grid.at("horizon").get_to(render.horizon_);
     }

@@ -154,6 +154,7 @@ struct Request {
   // Skip the curve walk entirely. A consumer that draws no text has no use for the anchors, and in
   // ComputeOverlay the masks alone are ~4x cheaper than masks + anchors.
   bool labels = true;
+  float half_width_px = kAnnotationLineHalfWidthPx;
 };
 
 // A projected point in image pixel space, or a miss.

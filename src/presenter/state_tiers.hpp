@@ -161,22 +161,13 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     { "show_horizon_label",         FieldTier::kView,       false },
     { "show_grid_line",             FieldTier::kView,       false },
     { "show_grid_label",            FieldTier::kView,       false },
-    { "show_sun_circles_line",      FieldTier::kView,       false },
-    { "show_sun_circles_label",     FieldTier::kView,       false },
-    { "sun_circle_angles",          FieldTier::kView,       false },
+    { "circles", FieldTier::kView, false },
+    { "horizon_width_px", FieldTier::kView,false },
+    { "grid_width_px", FieldTier::kView,false },
     { "horizon_color",              FieldTier::kView,       false },
     { "grid_color",                 FieldTier::kView,       false },
-    { "sun_circles_color",          FieldTier::kView,       false },
     { "horizon_alpha",              FieldTier::kView,       false },
     { "grid_alpha",                 FieldTier::kView,       false },
-    { "sun_circles_alpha",          FieldTier::kView,       false },
-    // The axis-referenced ring family (view_dist), field for field the sun circles' twin; its
-    // section fold state sits with it, at the same tier markers_section_open has below.
-    { "show_view_dist_line",        FieldTier::kView,       false },
-    { "show_view_dist_label",       FieldTier::kView,       false },
-    { "view_dist_angles",           FieldTier::kView,       false },
-    { "view_dist_color",            FieldTier::kView,       false },
-    { "view_dist_alpha",            FieldTier::kView,       false },
     { "angular_dist_section_open",     FieldTier::kView,       false },
     // Sky reference-point markers. One row for the whole array, which is this table's grain (the
     // same grain `renderer` is registered at) — the array's members are per-marker appearance, not
@@ -216,6 +207,8 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     // state — one struct, one row, the same grain `analysis` registers at. Never persisted or
     // dirty. New/successful Open preserve mode only; other members reset. Revert keeps them.
     { "workspace",                  FieldTier::kSession,    false },
+    { "circle_editors", FieldTier::kSession,false },
+    { "settings_circle_editors", FieldTier::kSession,false },
     { "look_at",                    FieldTier::kSession,    false },
     // An Angular Distance pick in flight (armed + which family) — a gesture, not the document.
     { "current_file_path",          FieldTier::kSession,    false },

@@ -82,6 +82,7 @@ set(LUMICE_LAYER_foundation_FILES
   include/lumice_api_version.h
   include/lumice_base.h
   util/projection_domain.h
+  util/annotation_angle.hpp
   util/annotation_line_width.hpp
   util/benchmark_rate.hpp
   util/bit_utils.hpp
@@ -355,6 +356,7 @@ set(LUMICE_LAYER_presenter_FILES
   presenter/project_codec.cpp
   presenter/project_codec.hpp
   presenter/project_texture.hpp
+  presenter/circles.hpp
   presenter/scene_constants.hpp
   presenter/xyz_half_codec.hpp
   presenter/filter_text.hpp

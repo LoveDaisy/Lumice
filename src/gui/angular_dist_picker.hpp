@@ -13,7 +13,7 @@
 //
 // The radius is measured the way the shader measures a fragment's distance: the pixel inverted
 // through the shader's own inverse projection (PixelToWorldDir, overlay_labels.hpp — the CPU
-// mirror of the GLSL, formula for formula), then acos(dot) against the centre the shader uses. That
+// mirror of the GLSL, formula for formula), then SkySeparationDeg against the same centre. That
 // is what puts the ring through the cursor pixel even at a lens's rim.
 //
 // Whether the pixel is sky at all is a separate question with a separate authority:
@@ -35,7 +35,7 @@
 namespace lumice::gui {
 
 // The world direction the family's rings are centred on, as the preview shader takes it:
-//   kSun   u_reference_dir, filled from GuiSunWorldDir(sun altitude) (annotation_anchors.hpp)
+//   sky    LUMICE_ResolveAnnotationMarkerDirection from the active sun direction
 //   kView  view_axis = -u_view_matrix[2], the camera's forward, from BuildViewMatrix on the
 //          preview's own ViewProjection (so a lens that ignores roll sees roll 0 here too)
 void AngularDistFamilyCenterDir(AngularDistFamily family, const ViewProjection& view_proj, float sun_altitude_deg,
@@ -59,22 +59,12 @@ std::optional<float> AngularDistAtCanvasPixel(AngularDistFamily family, const LU
 // GuiState and is the caller's to clear.
 void ArmAngularDistPicker(GuiState& state, AngularDistFamily family);
 
-// The family's list in `state`.
-std::vector<float>& AngularDistFamilyAngles(GuiState& state, AngularDistFamily family);
 
-// Add a picked radius to `angles` under the rules the editor's "+" button applies: clamped into
-// ClampAngularDistCircleAngle's band, not added again when AngularDistCircleAlreadyPresent says
-// the list holds it, not added at all past AngularDistCirclesAtLimit; the list stays sorted.
-// Returns whether the list changed.
-bool CommitAngularDistPick(std::vector<float>& angles, float angle_deg);
-
-// Put the candidate ring on this frame's picture: `angle_deg` appended to the family's levels in
-// `overlay` (the frame's own copy — the document's list is untouched) and the family's line forced
-// on for this frame. Called only with a pickable radius; no call, no ring.
+// Apply the candidate to the preview copy only, using the same limits and duplicate
+// rule as the eventual click.
 void InjectAngularDistPickPreview(AngularDistFamily family, float angle_deg, OverlayDecoration& overlay);
 
-// The readout drawn beside the cursor: the radius in the format the editor's list prints
-// its entries in ("%.1f°"), so the number read at the click is the number the list then shows.
+// The readout beside the cursor uses the circle labels' precision (up to hundredths).
 std::string FormatAngularDistPickReadout(float angle_deg);
 
 }  // namespace lumice::gui

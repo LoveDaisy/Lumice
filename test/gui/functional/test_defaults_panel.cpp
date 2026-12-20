@@ -55,6 +55,30 @@ class Panel {
 }  // namespace
 void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
   {
+    auto* test = IM_REGISTER_TEST(engine, "defaults_panel", "circle_style_save_cancel_and_reset");
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      Panel panel(ctx, "defaults_circle_style");
+      auto& group = gui::g_state.circles[gui::AngularDistFamily::kSubsun];
+      group.alpha = .35f;
+      group.width_px = 5;
+      panel.Open();
+      ctx->ItemInputValue("**/###search", "overlay_subsun_dist");
+      ctx->Yield(3);
+      panel.Click("defaults_save");
+      const auto persisted = gui::ReadActiveOverlayDoc();
+      IM_CHECK_EQ(persisted.at("overlay_subsun_dist_width_px").get<float>(), 5.f);
+      IM_CHECK_EQ(persisted.at("overlay_subsun_dist_alpha").get<float>(), .35f);
+      panel.Click("defaults_reset_all");
+      panel.Click("defaults_close");
+      IM_CHECK(gui::ReadActiveOverlayDoc() == persisted);
+      panel.Open();
+      panel.Click("defaults_reset_all");
+      panel.Click("defaults_save");
+      IM_CHECK(!gui::ReadActiveOverlayDoc().contains("overlay_subsun_dist_width_px"));
+      IM_CHECK_EQ(group.width_px, 5.f);
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "defaults_panel", "modal_blocks_document_and_close_discards_preferences");
     test->TestFunc = [](ImGuiTestContext* ctx) {
       Panel panel(ctx, "defaults_shell_cancel");

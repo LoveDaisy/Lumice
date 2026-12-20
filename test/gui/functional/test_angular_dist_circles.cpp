@@ -81,17 +81,18 @@ void RunRenderRequest() {
   params.exposure.intensity_factor = 1.0f;
   params.exposure.intensity_scale = 0.0f;  // 8-bit RGB mode; no simulation has been run
 
-  params.overlay.show_sun_circles = g_req.show_line;
-  params.overlay.sun_circles_color[0] = kCircleR;
-  params.overlay.sun_circles_color[1] = kCircleG;
-  params.overlay.sun_circles_color[2] = kCircleB;
-  params.overlay.sun_circles_alpha = 1.0f;  // opaque: the pixel test reads a colour, not a blend
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line = g_req.show_line;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].color[0] = kCircleR;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].color[1] = kCircleG;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].color[2] = kCircleB;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].alpha =
+      1.0f;  // opaque: the pixel test reads a colour, not a blend
 
   // WHERE the circle is, as the definition the shader evaluates per fragment: the radius list and
   // the direction it is centred on — the same two things the anchor request carries — rather than
   // a mask computed for a canvas. Nothing about the probe's size enters here; the shader derives
   // the curve from each fragment's own direction.
-  params.overlay.angular_dist_deg = { kCircleDeg };
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].angles = { kCircleDeg };
   gui::GuiSunWorldDir(g_req.sun_altitude, params.overlay.reference_dir);
 
   g_req.rgba = gui::RenderExportToRgba(gui::g_preview, params, kProbeW, kProbeH);

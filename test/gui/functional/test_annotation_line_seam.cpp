@@ -77,7 +77,7 @@ void RunRenderRequest() {
   params.exposure.intensity_scale = 0.0f;  // 8-bit RGB mode; no simulation has been run
 
   params.overlay.show_horizon = false;
-  params.overlay.show_sun_circles = false;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line = false;
   params.overlay.show_grid = true;
   params.overlay.grid_color[0] = kGridR;
   params.overlay.grid_color[1] = kGridG;

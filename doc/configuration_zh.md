@@ -877,7 +877,7 @@ v4.26 起可用——那一版给每族加了自己的 `*_line` 开关：`label:
 列表非空与否"，所以要 `elevation` 的标注就等于要等高线本身。
 
 它们**不**控制的是标注的**不透明度**。标注用它所属那族自己的颜色与不透明度绘制——`angular_dist`
-/ `view_dist` / `elevation` / `longitude` 各条目自己的 `opacity` 与 `color`，地平线则用一个固定常量——
+/ `view_dist` / `elevation` / `longitude` 各条目自己的 `opacity` 与 `color`，地平线则用 `horizon_style`——
 所以 `"opacity": 0` 的线连同它的标注一起不可见。这与 GUI 一致：标注从来都取它所属那族的外观；
 让标注比线活得久的渲染器，画出来的东西是预览里看不到的。
 
@@ -899,10 +899,12 @@ C API 字段同步改名（`LUMICE_RenderParam.angular_dist` / `angular_dist_cou
 
 **四族线各自画什么、忽略什么**
 
-`value`、`opacity`、`color` 对四者全部生效：每条线各自成曲线、各自上色、各自按自己的不透明度
-混合。`width` 会被读取、校验并原样写回，但**不影响任何像素**——线的粗细来自它所属那个场的局部
-梯度，这样一条曲线穿过投影被拉伸的区域时仍保持一条线的宽度，而这个算法没有任何宽度入口。设置了
-`width` 的配置不算错误，只是画出来一样。
+每条线独立设置 `value`、sRGB `color`、`opacity` 和可选的 `width_px`（名义全宽 1.5–12 像素，省略为 3）。绘制时用局部角度梯度换算半宽，Globe 背面也适用。旧 `width` 仍读写但不参与绘制。
+
+`angular_dist` 还可指定 `center`（默认 `sun`，另有 `antisolar`、`anthelion`、`subsun`、`zenith`、`nadir`）及 `draw`（0 或缺省沿用本族开关，1 只画线、2 只标字、3 两者都画）。例如 `{"value":22.5,"center":"antisolar","draw":3,"width_px":5,"opacity":0.4}`。无需显示同名标记。`view_dist` 始终以镜头光轴为圆心。
+
+- `grid.horizon_style` 可设 `color`、`opacity`、`width_px`，默认分别为 `[0.8,0.2,0.2]`、0.6、3。仍由 `horizon`、`horizon_label` 开关控制显示。
+- `grid.display_overlay` 默认 false，保留旧 CLI 线性光逐线混合。GUI 导出时设为 true，在显示图像的 sRGB 空间混色，同样式经纬网只覆盖一次。此模式下，已经发射光线但当前视场没有落点时，仍绘制可见背景和标注。角距圈按列表逐条混合，再画 `view_dist` 和地平线。两条重合的 50% 圈等效 75%，背面按每笔不透明度乘衰减系数。GUI 导入核心 JSON 仍不读取 `grid`；请保存项目来保留可编辑的辅助线。
 
 **为什么叫 `longitude` 而不是 `azimuth`**
 

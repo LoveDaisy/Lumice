@@ -79,15 +79,15 @@ void RunRenderRequest() {
   params.exposure.intensity_factor = 1.0f;
   params.exposure.intensity_scale = 0.0f;  // 8-bit RGB mode; no simulation has been run
 
-  params.overlay.show_view_dist = g_req.show_line;
-  params.overlay.view_dist_color[0] = kCircleR;
-  params.overlay.view_dist_color[1] = kCircleG;
-  params.overlay.view_dist_color[2] = kCircleB;
-  params.overlay.view_dist_alpha = 1.0f;
-  params.overlay.view_dist_deg = { g_req.level_deg };
+  params.overlay.circles[lumice::gui::AngularDistFamily::kView].line = g_req.show_line;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kView].color[0] = kCircleR;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kView].color[1] = kCircleG;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kView].color[2] = kCircleB;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kView].alpha = 1.0f;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kView].angles = { g_req.level_deg };
   // The sun circles stay OFF, but their reference direction is still uploaded and still varies
   // between cases: a view-circle shader that read u_reference_dir by mistake would move with it.
-  params.overlay.show_sun_circles = false;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line = false;
   gui::GuiSunWorldDir(g_req.sun_altitude, params.overlay.reference_dir);
 
   g_req.rgba = gui::RenderExportToRgba(gui::g_preview, params, g_req.probe_w, g_req.probe_h);
@@ -395,10 +395,10 @@ void RegisterViewDistCircleTests(ImGuiTestEngine* engine) {
       gui::g_state.renderer.elevation = 0.0f;
       gui::g_state.renderer.azimuth = 0.0f;
       gui::g_state.renderer.roll = 0.0f;
-      gui::g_state.view_dist_color[0] = kCircleR;
-      gui::g_state.view_dist_color[1] = kCircleG;
-      gui::g_state.view_dist_color[2] = kCircleB;
-      gui::g_state.view_dist_alpha = 1.0f;
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kView].color[0] = kCircleR;
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kView].color[1] = kCircleG;
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kView].color[2] = kCircleB;
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kView].alpha = 1.0f;
       ctx->MouseMoveToPos(ImVec2(-100.0f, -100.0f));
       ctx->Yield(6);
 
@@ -409,10 +409,10 @@ void RegisterViewDistCircleTests(ImGuiTestEngine* engine) {
       // unaffected either way, and the rest of this test's "one circle added, one ring on screen"
       // arithmetic still holds.
       IM_CHECK(!gui::g_state.angular_dist_section_open);
-      IM_CHECK(!gui::g_state.view_dist_angles.empty());
-      IM_CHECK(!gui::g_state.show_view_dist_line);
-      IM_CHECK(!gui::g_state.show_view_dist_label);
-      gui::g_state.view_dist_angles.clear();
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles.empty());
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kView].line);
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kView].label);
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles.clear();
 
       Frame baseline;
       IM_CHECK(CaptureViewport(ctx, &baseline));
@@ -426,20 +426,19 @@ void RegisterViewDistCircleTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(gui::g_state.angular_dist_section_open);
       ctx->ItemClick("**/###view_dist_fold");
-      ctx->SetRef("");
       ctx->Yield(3);
       ctx->ItemClick("**/22\xc2\xb0");
       ctx->Yield(2);
-      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->ItemClick("**/###view_dist_fold");
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_state.view_dist_angles.size(), static_cast<size_t>(1));
-      IM_CHECK_EQ(gui::g_state.view_dist_angles[0], kCircleDeg);
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles.size(), static_cast<size_t>(1));
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles[0], kCircleDeg);
 
       ctx->SetRef("//##RightPanel");
       ctx->ItemClick("**/##view_dist_line");
       ctx->SetRef("");
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.show_view_dist_line);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].line);
       ctx->MouseMoveToPos(ImVec2(-100.0f, -100.0f));
       ctx->Yield(4);
 
@@ -457,7 +456,7 @@ void RegisterViewDistCircleTests(ImGuiTestEngine* engine) {
       }
       IM_CHECK_EQ(found, 4);
       // The line switch alone asks core for no anchors: the label half is off.
-      IM_CHECK(gui::PreviewAnnotationAnchors().ViewDistLabels().empty());
+      IM_CHECK(gui::PreviewAnnotationAnchors().CircleLabels(lumice::gui::AngularDistFamily::kView).empty());
 
       // The label switch, with the line left ON: anchors appear, and the frame changes again
       // (text is drawn). Then the line switch OFF with the label left ON: the ring goes, the
@@ -466,8 +465,8 @@ void RegisterViewDistCircleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/##view_dist_label");
       ctx->SetRef("");
       ctx->Yield(4);
-      IM_CHECK(gui::g_state.show_view_dist_label);
-      IM_CHECK(!gui::PreviewAnnotationAnchors().ViewDistLabels().empty());
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].label);
+      IM_CHECK(!gui::PreviewAnnotationAnchors().CircleLabels(lumice::gui::AngularDistFamily::kView).empty());
       Frame both_on;
       IM_CHECK(CaptureViewport(ctx, &both_on));
       IM_CHECK_GT(DifferingPixels(line_on, both_on), static_cast<std::size_t>(0));
@@ -476,8 +475,8 @@ void RegisterViewDistCircleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/##view_dist_line");
       ctx->SetRef("");
       ctx->Yield(4);
-      IM_CHECK(!gui::g_state.show_view_dist_line);
-      IM_CHECK(!gui::PreviewAnnotationAnchors().ViewDistLabels().empty());
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kView].line);
+      IM_CHECK(!gui::PreviewAnnotationAnchors().CircleLabels(lumice::gui::AngularDistFamily::kView).empty());
       Frame label_only;
       IM_CHECK(CaptureViewport(ctx, &label_only));
       IM_CHECK_GT(DifferingPixels(baseline, label_only), static_cast<std::size_t>(0));
@@ -488,8 +487,8 @@ void RegisterViewDistCircleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/##view_dist_label");
       ctx->SetRef("");
       ctx->Yield(4);
-      IM_CHECK(!gui::g_state.show_view_dist_label);
-      IM_CHECK(gui::PreviewAnnotationAnchors().ViewDistLabels().empty());
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kView].label);
+      IM_CHECK(gui::PreviewAnnotationAnchors().CircleLabels(lumice::gui::AngularDistFamily::kView).empty());
       Frame restored;
       IM_CHECK(CaptureViewport(ctx, &restored));
       IM_CHECK_EQ(DifferingPixels(baseline, restored), static_cast<std::size_t>(0));

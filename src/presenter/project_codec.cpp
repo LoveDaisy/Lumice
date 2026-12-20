@@ -1251,23 +1251,21 @@ static json ProjectJson(const SceneDocument& state) {
   root["overlay_horizon_label"] = state.show_horizon_label;
   root["overlay_grid_line"] = state.show_grid_line;
   root["overlay_grid_label"] = state.show_grid_label;
-  root["overlay_sun_circles_line"] = state.show_sun_circles_line;
-  root["overlay_sun_circles_label"] = state.show_sun_circles_label;
-  root["overlay_sun_circle_angles"] = state.sun_circle_angles;
   root["overlay_horizon_color"] = { state.horizon_color[0], state.horizon_color[1], state.horizon_color[2] };
   root["overlay_grid_color"] = { state.grid_color[0], state.grid_color[1], state.grid_color[2] };
-  root["overlay_sun_circles_color"] = { state.sun_circles_color[0], state.sun_circles_color[1],
-                                        state.sun_circles_color[2] };
   root["overlay_horizon_alpha"] = state.horizon_alpha;
   root["overlay_grid_alpha"] = state.grid_alpha;
-  root["overlay_sun_circles_alpha"] = state.sun_circles_alpha;
-  // The view circles: the sun circles' keys with the family's own prefix, plus the fold state of
-  // the section that holds them (a view preference like markers_section_open below).
-  root["overlay_view_dist_line"] = state.show_view_dist_line;
-  root["overlay_view_dist_label"] = state.show_view_dist_label;
-  root["overlay_view_dist_angles"] = state.view_dist_angles;
-  root["overlay_view_dist_color"] = { state.view_dist_color[0], state.view_dist_color[1], state.view_dist_color[2] };
-  root["overlay_view_dist_alpha"] = state.view_dist_alpha;
+  root["overlay_horizon_width_px"] = state.horizon_width_px;
+  root["overlay_grid_width_px"] = state.grid_width_px;
+  for (const auto& spec : kCircleSpecs) {
+    const auto& c = state.circles[spec.family];
+    root[spec.Key("line")] = c.line;
+    root[spec.Key("label")] = c.label;
+    root[spec.Key("alpha")] = c.alpha;
+    root[spec.Key("color")] = c.color;
+    root[spec.Key("width_px")] = c.width_px;
+    root[spec.AnglesKey()] = c.angles;
+  }
   root[kAngularDistSectionOpenKey] = state.angular_dist_section_open;
   // The reference-point markers: THREE FLAT KEYS PER MARKER, not one array key holding six
   // objects. The shape is forced by what reads this document downstream — defaults_diff.cpp walks
@@ -1639,20 +1637,6 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
       root.value("overlay_horizon_label", root.value("overlay_horizon", SceneDocument{}.show_horizon_label));
   state.show_grid_line = root.value("overlay_grid_line", root.value("overlay_grid", SceneDocument{}.show_grid_line));
   state.show_grid_label = root.value("overlay_grid_label", root.value("overlay_grid", SceneDocument{}.show_grid_label));
-  state.show_sun_circles_line =
-      root.value("overlay_sun_circles_line", root.value("overlay_sun_circles", SceneDocument{}.show_sun_circles_line));
-  state.show_sun_circles_label = root.value("overlay_sun_circles_label",
-                                            root.value("overlay_sun_circles", SceneDocument{}.show_sun_circles_label));
-  if (root.contains("overlay_sun_circle_angles") && root["overlay_sun_circle_angles"].is_array()) {
-    state.sun_circle_angles.clear();
-    for (const auto& v : root["overlay_sun_circle_angles"]) {
-      if (v.is_number() && static_cast<int>(state.sun_circle_angles.size()) < kMaxAnnotationCircles) {
-        float angle = std::clamp(v.get<float>(), 0.1f, 180.0f);
-        state.sun_circle_angles.push_back(angle);
-      }
-    }
-    std::sort(state.sun_circle_angles.begin(), state.sun_circle_angles.end());
-  }
   auto read_color3 = [&root](const char* key, float* out) {
     if (root.contains(key) && root[key].is_array() && root[key].size() == 3) {
       for (int i = 0; i < 3; i++) {
@@ -1662,27 +1646,34 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
   };
   read_color3("overlay_horizon_color", state.horizon_color);
   read_color3("overlay_grid_color", state.grid_color);
-  read_color3("overlay_sun_circles_color", state.sun_circles_color);
   state.horizon_alpha = root.value("overlay_horizon_alpha", SceneDocument{}.horizon_alpha);
   state.grid_alpha = root.value("overlay_grid_alpha", SceneDocument{}.grid_alpha);
-  state.sun_circles_alpha = root.value("overlay_sun_circles_alpha", SceneDocument{}.sun_circles_alpha);
-  // The view circles. No legacy single-visibility key to fall back to — the family postdates the
-  // line/label split — so each key reads straight to its own struct default. The angle list is
-  // read through the same cap-and-sort the sun circles' list is: a hand-edited document past the
-  // cap is truncated rather than refused, exactly as for its twin.
-  state.show_view_dist_line = root.value("overlay_view_dist_line", SceneDocument{}.show_view_dist_line);
-  state.show_view_dist_label = root.value("overlay_view_dist_label", SceneDocument{}.show_view_dist_label);
-  if (root.contains("overlay_view_dist_angles") && root["overlay_view_dist_angles"].is_array()) {
-    state.view_dist_angles.clear();
-    for (const auto& v : root["overlay_view_dist_angles"]) {
-      if (v.is_number() && static_cast<int>(state.view_dist_angles.size()) < kMaxAnnotationCircles) {
-        state.view_dist_angles.push_back(std::clamp(v.get<float>(), 0.1f, 180.0f));
+  const auto read_width = [&root](const std::string& key) {
+    const float px = root.value(key, kDefaultStrokePx);
+    return ValidStrokePx(px) ? px : kDefaultStrokePx;
+  };
+  state.horizon_width_px = read_width("overlay_horizon_width_px");
+  state.grid_width_px = read_width("overlay_grid_width_px");
+  state.circles = DefaultCircles();
+  for (const auto& spec : kCircleSpecs) {
+    auto& c = state.circles[spec.family];
+    const bool legacy = spec.family == AngularDistFamily::kSun && root.value("overlay_sun_circles", false);
+    c.line = root.value(spec.Key("line"), legacy);
+    c.label = root.value(spec.Key("label"), legacy);
+    c.alpha = std::clamp(root.value(spec.Key("alpha"), c.alpha), 0.f, 1.f);
+    read_color3(spec.Key("color").c_str(), c.color);
+    c.width_px = read_width(spec.Key("width_px"));
+    const auto it = root.find(spec.AnglesKey());
+    if (it != root.end() && it->is_array()) {
+      c.angles.clear();
+      for (const auto& v : *it) {
+        if (v.is_number())
+          InsertCircle(c.angles, ClampAngularDistCircleAngle(v.get<float>()));
+        if (AngularDistCirclesAtLimit(c.angles.size()))
+          break;
       }
     }
-    std::sort(state.view_dist_angles.begin(), state.view_dist_angles.end());
   }
-  read_color3("overlay_view_dist_color", state.view_dist_color);
-  state.view_dist_alpha = root.value("overlay_view_dist_alpha", SceneDocument{}.view_dist_alpha);
   // Read the current key, then the legacy one (the section was "View Circles" before both
   // angular-distance families moved under one header), then the struct default; only the current
   // key is ever written back.

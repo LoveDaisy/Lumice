@@ -15,7 +15,6 @@
 #include "gui/analyze_runtime.hpp"
 #include "gui/analyze_workspace.hpp"
 #include "gui/angular_dist_picker.hpp"
-#include "gui/angular_dist_rules.hpp"
 #include "gui/annotation_anchors.hpp"
 #include "gui/app.hpp"
 #include "gui/aspect_ratio_rules.hpp"
@@ -171,11 +170,10 @@ AnnotationViewInput AnnotationViewInputFor(const GuiState& state, const RenderCo
   // every angle in it is a level the shader tests per fragment and a curve the label walk walks.
   // A family whose list is empty is simply not computed (AnnotationAnchors::Compute), and not
   // drawn.
-  if (state.show_sun_circles_line || state.show_sun_circles_label) {
-    in.angular_dist_deg = state.sun_circle_angles;
-  }
-  if (state.show_view_dist_line || state.show_view_dist_label) {
-    in.view_dist_deg = state.view_dist_angles;
+  for (const auto& spec : kCircleSpecs) {
+    const auto& c = state.circles[spec.family];
+    if (c.line || c.label)
+      in.angles[spec.family] = c.angles;
   }
   if (state.show_grid_line || state.show_grid_label) {
     const float step = ComputeGridStep(rc.fov);
@@ -199,12 +197,9 @@ AnnotationViewInput AnnotationViewInputFor(const GuiState& state, const RenderCo
 
 AnnotationViewInput AnnotationAnchorRequestFor(const GuiState& state, const RenderConfig& rc) {
   AnnotationViewInput in = AnnotationViewInputFor(state, rc);
-  if (!state.show_sun_circles_label) {
-    in.angular_dist_deg.clear();
-  }
-  if (!state.show_view_dist_label) {
-    in.view_dist_deg.clear();
-  }
+  for (const auto& spec : kCircleSpecs)
+    if (!state.circles[spec.family].label)
+      in.angles[spec.family].clear();
   if (!state.show_grid_label) {
     in.elevation_deg.clear();
     in.longitude_deg.clear();
@@ -268,22 +263,14 @@ void ApplyPrintInk(const RenderConfig& rc, CurveLabelSet* set) {
 
 }  // namespace
 
-CurveLabelSet BuildSunCirclesLabelSet(const AnnotationAnchors& cache, const GuiState& state, float vp_w, float vp_h) {
+CurveLabelSet BuildCircleLabelSet(AngularDistFamily family, const AnnotationAnchors& cache, const GuiState& state,
+                                  float vp_w, float vp_h) {
   CurveLabelSet set;
-  std::copy(std::begin(state.sun_circles_color), std::end(state.sun_circles_color), std::begin(set.color));
-  set.alpha = state.sun_circles_alpha;
-  set.group = kGroupSunCircles;
-  FillCurveLabelSet(cache, cache.AngularDistLabels(), vp_w, vp_h, &set);
-  ApplyPrintInk(state.renderer, &set);
-  return set;
-}
-
-CurveLabelSet BuildViewDistLabelSet(const AnnotationAnchors& cache, const GuiState& state, float vp_w, float vp_h) {
-  CurveLabelSet set;
-  std::copy(std::begin(state.view_dist_color), std::end(state.view_dist_color), std::begin(set.color));
-  set.alpha = state.view_dist_alpha;
-  set.group = kGroupViewCircles;
-  FillCurveLabelSet(cache, cache.ViewDistLabels(), vp_w, vp_h, &set);
+  const auto& c = state.circles[family];
+  std::copy_n(c.color, 3, set.color);
+  set.alpha = c.alpha;
+  set.group = kGroupSunCircles + static_cast<int>(family);
+  FillCurveLabelSet(cache, cache.CircleLabels(family), vp_w, vp_h, &set);
   ApplyPrintInk(state.renderer, &set);
   return set;
 }
@@ -1019,356 +1006,87 @@ bool PreviewShowsPicture() {
   return g_preview.HasTexture() || g_preview.HasBackground();
 }
 
-// The two families' fold presets (see the comment at their use site below for the provenance
-// split). File scope so the defaults panel's angle rows offer the same tables the folds do — one
-// list of halo radii, one of framing radii, not a third copy of either.
-constexpr float kSunCircleFoldPresets[] = { 9.0f, 22.0f, 28.0f, 46.0f };
-constexpr float kLensCenterCircleFoldPresets[] = { 22.0f, 46.0f, 90.0f };
-constexpr std::size_t kSunCircleFoldPresetCount = sizeof(kSunCircleFoldPresets) / sizeof(kSunCircleFoldPresets[0]);
-constexpr std::size_t kLensCenterCircleFoldPresetCount =
-    sizeof(kLensCenterCircleFoldPresets) / sizeof(kLensCenterCircleFoldPresets[0]);
-
-// The angle list behind an angular-distance row's fold: presets, a custom-angle input, and the
-// current list with per-entry delete.
-//
-// A named function rather than statements inside the row loop. A table row IS a loop body here, so
-// a popup written inline would be built once per row — several popups sharing one name, of which
-// the last one submitted wins. Having exactly one construction site is a property worth being able
-// to check by reading, not by trusting the loop's shape to stay what it is today.
-//
-// `family` is a parameter because the editor has TWO callers — the Sun row's fold edits the
-// sun circles' list, the Lens Center row's fold edits the view circles' — and the list (with the
-// family its Pick button arms) is the only thing about the editor that differs between them,
-// EXCEPT for the preset buttons: those are
-// now also passed in (`presets`/`preset_count`), one table per family (Sun keeps halo radii
-// 9/22/28/46, Lens Center gets framing radii 22/46/90 — see the two callers in
-// RenderAngularDistSection for both tables). The rules the editor applies to whichever list it is
-// handed (duplicate test, cap, clamp band) are angular_dist_rules.hpp's, already pure functions of
-// the list; what was left bound to one family was only WHICH vector to draw and WHICH buttons to
-// offer. The typed scratch value is one `static` shared by both callers on purpose: only one popup
-// is open at a time, and a number half-typed for one family is not a value worth keeping apart per
-// family.
-void RenderCircleAnglePopup(AngularDistFamily family, const float* presets, size_t preset_count,
-                            bool allow_pick = true) {
-  std::vector<float>& angles = AngularDistFamilyAngles(g_state, family);
-  bool at_limit = AngularDistCirclesAtLimit(angles.size());
-
-  // Preset buttons
-  for (size_t i = 0; i < preset_count; ++i) {
-    const float p = presets[i];
-    const bool already = AngularDistCircleAlreadyPresent(angles, p);
-    char label[16];
-    std::snprintf(label, sizeof(label), "%.0f\xc2\xb0", p);
-    {
-      const components::DisabledControls disabled{ already || at_limit };
-      if (components::DrawAction(label)) {
-        angles.push_back(p);
-        std::sort(angles.begin(), angles.end());
-      }
-    }
-    ImGui::SameLine();
-  }
-  ImGui::NewLine();
-
-  // Custom angle input
-  static float custom_angle = 22.0f;
-  {
-    const components::ControlWidth control_width{ UiPx(60.0f) };
-    components::ScalarSpec angle_spec{ "", 0, 180, "%.1f" };
-    angle_spec.layout.label = LabelPlacement::kNone;
-    angle_spec.input_only = true;
-    angle_spec.input_width = 60;
-    if (auto angle = components::DrawDomainScalar("custom_angle", angle_spec, custom_angle)) {
-      custom_angle = *angle;
-    }
-  }
-  ImGui::SameLine();
-  {
-    const components::DisabledControls disabled{ at_limit };
-    if (components::DrawAction("+##add_circle")) {
-      custom_angle = ClampAngularDistCircleAngle(custom_angle);
-      angles.push_back(custom_angle);
-      std::sort(angles.begin(), angles.end());
-    }
-  }
-
-  // Pick the radius on the preview instead of typing it (angular_dist_picker.hpp). On the typed
-  // input's row because it is the same act — adding one radius — by pointing rather than by number.
-  // Greyed at the cap for the reason "+" is, and with no picture on screen, where there is nothing
-  // to point at. Closes the popup: the next click belongs to the preview. Omitted entirely by the
-  // defaults panel's invocations (allow_pick=false): the modal covers the picture, so the button
-  // would arm a picker the user cannot click into until the panel closes.
-  if (allow_pick) {
-    ImGui::SameLine();
-    const bool can_pick = !at_limit && PreviewShowsPicture();
-    {
-      const components::DisabledControls disabled{ !can_pick };
-      if (components::DrawAction(ICON_FA_CROSSHAIRS "##pick_circle")) {
-        ArmAngularDistPicker(g_state, family);
-        components::DismissMenu();
-      }
-    }
-    if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
-      SetWrappedTooltip("%s", at_limit               ? "The list is full." :
-                              !PreviewShowsPicture() ? "Needs a picture on the preview to point at." :
-                                                       "Pick on preview: a ring follows the cursor; click to add it.\n"
-                                                       "Esc or right click cancels.");
-    }
-  }
-
-  // Current list with delete buttons
-  ImGui::Separator();
-  int remove_idx = -1;
-  for (int i = 0; i < static_cast<int>(angles.size()); i++) {
-    ImGui::Text("%.1f\xc2\xb0", angles[i]);
-    ImGui::SameLine();
-    char del_label[32];
-    std::snprintf(del_label, sizeof(del_label), "x##del_%d", i);
-    if (components::DrawInlineAction(del_label)) {
-      remove_idx = i;
-    }
-  }
-  if (remove_idx >= 0) {
-    angles.erase(angles.begin() + remove_idx);
-  }
-}
-
-// The one FAMILY-WIDE marker field left behind a fold: the radius. Family-wide is why it is here
-// and not in a per-row cell of the section's table — radius applies to all six rings at once
-// (GuiState::markers_radius_px, mirroring LUMICE_RenderParam's own family/entry split), so a cell
-// per row would be six controls editing one value.
-//
-// The family's OTHER field, alpha, used to sit beside it in this popup and does not any more: the
-// section's table now opens with an "All" row (RenderMarkersSection), and that row's Alpha cell
-// is the natural home for a value the whole family shares — it puts the field in the column its
-// six siblings leave empty, one click closer than a fold. Radius has no such column, so it stays
-// here, reached from the All row's fold cell.
-void RenderMarkersFamilyPopup() {
-  const FieldEditorConstraint radius_c = ConstraintFor(kMarkersRadiusKey, g_state);
-  // The same control the alpha cells of the tables above use. The name has to be drawn here rather
-  // than passed in: DragFloatField folds its whole label argument into the widget id ("##" + label),
-  // so nothing of it is ever displayed — and unlike an alpha cell, a field in a popup has no column
-  // header to take its name from.
-  constexpr float kFieldWidth = 100.0f;
+void StyleField(const GuiState& state, const char* label, const std::string& id, const std::string& key, float& value) {
+  const auto c = ConstraintFor(key, state);
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted("Radius");
-  ImGui::SameLine();
-  components::NextControlWidth(UiPx(kFieldWidth));
-  DragFloatField("Radius##markers_family", &g_state.markers_radius_px, static_cast<float>(radius_c.min_value),
-                 static_cast<float>(radius_c.max_value), radius_c.fmt, radius_c.scale);
+  ImGui::TextUnformatted(label);
+  ImGui::SameLine(UiPx(78));
+  components::NextControlWidth(UiPx(110));
+  DragFloatField(id.c_str(), &value, static_cast<float>(c.min_value), static_cast<float>(c.max_value), c.fmt, c.scale);
 }
 
-// One auxiliary line, as the table reads it. Every row answers the same questions — colour, name,
-// line, text label, opacity — which is exactly why the table is the right shape for them
-// (doc/gui/gui-visual-language.md §4.4). `label` is null for a row that draws no text label at all;
-// that cell is then left EMPTY rather than filled with a disabled control or an explanatory word,
-// because "this one has no text" is what an empty cell in a labelled column already says.
-struct OverlayRowSpec {
-  const char* name;
-  const char* color_id;
-  float* color;
-  // The registry key this row's swatch is gated by, or null for a row whose colour has no gate.
-  // `color_id` above cannot serve: that is an ImGui item id, and the registry is keyed by the
-  // serialization field name. Deliberately given NO default member initialiser, so a row added
-  // later cannot silently inherit "ungated" — the compiler demands the answer.
-  const char* color_field;
-  const char* line_id;
-  bool* line;
-  const char* label_id;  // null ⇒ no text label for this overlay; the cell stays empty.
-  bool* label;
-  const char* alpha_id;
-  const char* alpha_field;
-  float* alpha;
-  // Triple hash, unlike every other id above, and not a slip: the fold button's label carries a
-  // visible glyph, and ImGui hashes the WHOLE label for "glyph##suffix" — the id would then contain
-  // the icon codepoint, so renaming the icon would silently rename the item. "###suffix" hashes the
-  // suffix alone. Null for a row with no fold.
-  const char* fold_id;
-  // What the fold holds, when it holds anything: the ring family whose angle list the row's popup
-  // edits. nullopt for a row with no fold — a row offers a fold exactly when it owns a field the
-  // others lack, and today that field is always a list of ring radii. The FAMILY rather than a
-  // pointer to its list, because the popup needs to know more than which vector to draw: its Pick
-  // button arms the picker for a family (angular_dist_picker.hpp), and a list pointer plus a family
-  // would be two fields stating one thing. The family's list is AngularDistFamilyAngles'. (The
-  // reference-point markers' two family fields are NOT here: they belong to their section's
-  // header, not to a row in a table.)
-  std::optional<AngularDistFamily> fold_family;
-  // The fold's preset buttons — a second thing that differs per family, alongside fold_family: the
-  // Sun row's presets are halo astronomy's standing radii (9/22/28/46), the Lens Center row's are
-  // framing/calibration radii with a different provenance (22/46/90, matching its own default list).
-  // Null (with fold_presets_count 0) for a row with no fold, set explicitly like fold_family rather
-  // than defaulted — same reasoning as color_field's "no default member initialiser" above.
-  const float* fold_presets;
-  size_t fold_presets_count;
-};
 
-// The six columns ALL THREE overlay tables use — the main table's three line rows, the Angular
-// Distance section's two, the Reference Points section's six — declared once so the sections' rows
-// line up with the rows above them rather than merely looking as if they do. The tables have to be
-// three — each section is collapsible, and a table cannot be half-hidden — so this function is what
-// stops them being three column layouts as well.
-//
-// The Alpha width is calibrated against THIS panel's width budget and not carried over from the
-// wider layout the first table was written for: the right panel is kRightPanelWidth (300 px) wide,
-// which leaves a table ~274 px, and the fixed columns plus cell padding claim all but ~129 px of
-// it. Anything this column takes comes straight off the Name column, which is the only stretching
-// one — so this number is the name column's budget stated from the other side. The arbiter is not
-// this comment but test_overlay_controls.cpp's the_columns_line_up_and_no_name_is_cut_off, which
-// now measures the marker names against it too.
-constexpr int kOverlayTableColumnCount = 6;
+// Every table uses the same columns. A separate table per circle lets an expanded editor
+// span the full sidebar width without claiming horizontal space from the name or switches.
+constexpr int kOverlayTableColumnCount = 5;
 std::array<components::GridColumn, kOverlayTableColumnCount> OverlayTableColumns() {
   const float cell = ImGui::GetFrameHeight();
   return { { { "##color", ImGuiTableColumnFlags_WidthFixed, cell },
              { "##name", ImGuiTableColumnFlags_WidthStretch },
              { "Line", ImGuiTableColumnFlags_WidthFixed, std::max(cell, ImGui::CalcTextSize("Line").x) },
              { "Label", ImGuiTableColumnFlags_WidthFixed, std::max(cell, ImGui::CalcTextSize("Label").x) },
-             { "Alpha", ImGuiTableColumnFlags_WidthFixed, UiPx(54.6f) },
-             { "##fold", ImGuiTableColumnFlags_WidthFixed, cell } } };
+             { "##style", ImGuiTableColumnFlags_WidthFixed,
+               ImGui::CalcTextSize("Style").x + 2 * ImGui::GetStyle().FramePadding.x } } };
 }
-
-// The body every table of OverlayRowSpec rows shares: the six columns, the optional header row,
-// and one row per spec with its fold popup. The main table (three rows, headed) and the Angular
-// Distance section's table (two rows, unheaded — the main table's headers already stand over these
-// same columns) are the two callers; the reference-point section's rows have a different shape
-// (no per-row alpha or fold, family-wide fields on the header) and keep their own loop.
-//
-// `rows` + `count` rather than a container: the callers hold C arrays sized by their initialiser,
-// and this tree is C++17, so there is no std::span to hand over.
-void RenderOverlayRowsTable(const char* table_id, const OverlayRowSpec* rows, int count, bool with_headers) {
-  // Name is the ONLY stretching column. That is the mechanism behind "the name is not cut off":
-  // every other column states the width it needs, and whatever is left goes to the names — rather
-  // than the names getting what is left over after an x anchor derived from the longest of them.
-  constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
-  const ImVec2 outer_size(ImGui::GetContentRegionAvail().x, 0.0f);
-  const auto columns = OverlayTableColumns();
-  const components::RecordGrid grid(table_id, { columns.data(), columns.size() }, kFlags, with_headers, outer_size);
-  if (!grid) {
-    return;
+void OverlayRow(const GuiState& state, const char* name, const std::string& id, float* color, bool& line, bool* label,
+                float& alpha, float* width, GuiState::CircleEditorSession* editor = nullptr) {
+  const std::string key = "overlay_" + id;
+  const std::string item = "##" + id;
+  components::RecordCursor cursor;
+  cursor.Row();
+  cursor.Column(0);
+  const auto constraint = ConstraintFor(key + "_color", state);
+  {
+    const components::DisabledControls disabled{ !constraint.enabled };
+    components::DrawColorSwatch((item + "_color").c_str(), color);
   }
-
-  for (int i = 0; i < count; ++i) {
-    const OverlayRowSpec& row = rows[i];
-    components::RecordCursor{}.Row();
-
-    components::RecordCursor{}.Column(0);
-    const FieldEditorConstraint color_c =
-        row.color_field != nullptr ? ConstraintFor(row.color_field, g_state) : FieldEditorConstraint{};
-    {
-      const components::DisabledControls disabled{ !color_c.enabled };
-      components::DrawColorSwatch(row.color_id, row.color);
-    }
-    if (color_c.disabled_reason != nullptr && components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
-      SetWrappedTooltip("%s", color_c.disabled_reason);
-    }
-
-    components::RecordCursor{}.Column(1);
+  if (constraint.disabled_reason && components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered)
+    SetWrappedTooltip("%s", constraint.disabled_reason);
+  cursor.Column(1);
+  if (editor) {
+    components::SetDisclosureOpen(editor->open, ImGuiCond_Always);
+    editor->open = components::DrawDisclosure((id + "_fold").c_str(), name);
+  } else {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(row.name);
-
-    components::RecordCursor{}.Column(2);
-    Checkbox(row.line_id, row.line);
-
-    // Empty cell, on purpose — see OverlayRowSpec::label.
-    if (row.label != nullptr) {
-      components::RecordCursor{}.Column(3);
-      Checkbox(row.label_id, row.label);
-    }
-
-    components::RecordCursor{}.Column(4);
-    const FieldEditorConstraint alpha_c = ConstraintFor(row.alpha_field, g_state);
-    // A single DragFloat rather than the [slider][input] pair the panel used: the pair needs about
-    // twice this cell's width, and the width it would take comes straight off the name column
-    // (doc/gui/gui-visual-language.md §7 records the cell-sized single control as the verified form).
-    components::NextControlWidth(-FLT_MIN);
-    // row.alpha_id already carries its own leading "##" (e.g. "##grid_alpha"); DragFloatField
-    // prepends another "##" itself, so the +2 here skips the one already present — without it the
-    // resolved id would be "####grid_alpha", not the "##grid_alpha" that this table's own gui_test
-    // reference (test_overlay_controls.cpp) and test_defaults_panel.cpp both depend on. Not a typo
-    // — do not "clean up".
-    DragFloatField(row.alpha_id + 2, row.alpha, static_cast<float>(alpha_c.min_value),
-                   static_cast<float>(alpha_c.max_value), alpha_c.fmt, alpha_c.scale);
-
-    if (!row.fold_family.has_value()) {
-      continue;  // Empty fold cell: this overlay has no field the others lack.
-    }
-    components::RecordCursor{}.Column(5);
-    // Unconditional, for every fold. Whether a row offers one is a property of the ROW — of whether
-    // it owns a field the others lack — and the fold cells of a table's rows sit in one column,
-    // directly above one another. A cell left empty by anything else than "this row has no extra
-    // field" says the wrong thing in that column, which is what a condition on the circles being
-    // drawn used to say here: it read as the angle editor having gone missing, not as a considered
-    // state (test_overlay_controls.cpp pins this across both switches).
-    if (components::DrawInlineAction((std::string(ICON_FA_ELLIPSIS) + row.fold_id).c_str())) {
-      components::RequestMenu(row.fold_id);
-    }
-    if (components::InspectItem().hovered) {
-      SetWrappedTooltip("Edit angles");
-    }
-    if (const components::MenuPopup popup(row.fold_id); popup) {
-      RenderCircleAnglePopup(*row.fold_family, row.fold_presets, row.fold_presets_count);
-    }
+    ImGui::TextUnformatted(name);
+  }
+  cursor.Column(2);
+  Checkbox((item + "_line").c_str(), &line);
+  if (label) {
+    cursor.Column(3);
+    Checkbox((item + "_label").c_str(), label);
+  }
+  cursor.Column(4);
+  const std::string style = "###" + id + "_style";
+  if (components::DrawInlineAction(("Style" + style).c_str()))
+    components::RequestMenu(style.c_str());
+  if (const components::MenuPopup popup(style.c_str()); popup) {
+    ImGui::TextUnformatted(name);
+    if (width)
+      StyleField(state, "Width", id + "_width_px", key + "_width_px", *width);
+    StyleField(state, "Opacity", id + "_alpha", key + "_alpha", alpha);
   }
 }
-
-// The two families of iso-angular rings — constant angular distance from the SUN (the 22°/46°
-// halo circles) and constant angular distance from the OPTICAL AXIS (the view circles, a framing /
-// calibration tool) — as one collapsed section under the three line rows, holding a two-row table
-// of the same six columns.
-//
-// WHY ONE SECTION FOR BOTH, and not the sun circles as a fourth row of the main table with the
-// view circles in a section of their own, which is how this panel first shipped: the two rows are
-// the same thing measured from two centres — the same list of radii, the same editor, the same
-// rules (angular_dist_rules.hpp) — and the owner's call on seeing the split form was that they
-// belong together under the name they share. That call knowingly sets aside the argument the
-// split form rested on, doc/gui/gui-layout-architecture.md §8's "keep the most-often-co-adjusted
-// switches on one screen" (the 22°/46° switch now sits one click away, behind this header); it is
-// a decision, recorded here so that §8 is not read back into a reason to split them again.
-//
-// The header carries NO button. Each row owns its fold — the angle editor for ITS list — in the
-// table's fold column, the way the sun circles' row always did; the view circles' editor used to
-// hang off their section's header only because a one-row table had no second row to hold it
-// apart from. Nothing family-wide is left for a header button to act on: two line switches and
-// two label switches are not a batch, and the alphas are per row. The open state is SERIALIZED
-// (angular_dist_section_open), like markers_section_open, so a document that had the section open
-// reopens with it open; it defaults CLOSED.
-void RenderAngularDistSection() {
-  // Same externally-owned open-state protocol as RenderMarkersSection, for the same reason.
-  components::SetDisclosureOpen(g_state.angular_dist_section_open, ImGuiCond_Always);
-  // AllowOverlap kept although nothing is drawn on this header: a button added to it later would
-  // otherwise silently never receive its click — a CollapsingHeader spans the full content width
-  // and claims hover first, and the failure is invisible in a rendered frame (the button still
-  // LOOKS present). The Reference Points header carried this flag for exactly that reason while it
-  // had buttons; it no longer does, so this is now the only header with it.
-  const bool section_open =
-      components::DrawDisclosure("Angular Distance from...##angular_dist", ImGuiTreeNodeFlags_AllowOverlap);
-  g_state.angular_dist_section_open = section_open;
-  if (!section_open) {
+void RenderAngularDistSection(GuiState& state) {
+  components::SetDisclosureOpen(state.angular_dist_section_open, ImGuiCond_Always);
+  state.angular_dist_section_open = components::DrawDisclosure("Angular Distance from...##angular_dist");
+  if (!state.angular_dist_section_open)
     return;
+  const auto columns = OverlayTableColumns();
+  for (const auto& spec : kCircleSpecs) {
+    auto& group = state.circles[spec.family];
+    auto& editor = state.circle_editors[spec.family];
+    const std::string table = std::string("##angles_") + spec.id;
+    if (const components::RecordGrid grid(table.c_str(), { columns.data(), columns.size() },
+                                          ImGuiTableFlags_SizingFixedFit, false,
+                                          { ImGui::GetContentRegionAvail().x, 0 });
+        grid) {
+      OverlayRow(state, spec.name, spec.id, group.color, group.line, &group.label, group.alpha, &group.width_px,
+                 &editor);
+    }
+    if (editor.open)
+      RenderCircleAngleEditor(state, spec.family, CircleEditorSurface::kSidebar);
   }
-
-  // "Sun" / "Lens Center": the section title now carries the "from" ("Angular Distance from..."),
-  // so the name column only needs to say WHAT each row is measured from — an owner naming call
-  // made after seeing the merged section (PR #362), absorbing the "from" that used to sit on every
-  // row into the one title above them. "Lens Center" rather than "Axis" or "View Center": on this
-  // 300 px panel the name column has ~96 px, and test_overlay_controls.cpp's
-  // the_columns_line_up_and_no_name_is_cut_off is the arbiter of what fits. Display strings only —
-  // no id, no serialization key; the ids and keys keep the families' own names.
-  //
-  // The two families' fold presets, shared with RenderCircleAngleEditorPopup (file scope below):
-  // Sun keeps halo astronomy's standing radii (9°/28° are pyramid-crystal halo radii with no
-  // meaning about the lens centre); Lens Center's match its own default list — framing/calibration
-  // radii, not halo radii, so they have their own table rather than sharing Sun's.
-  const OverlayRowSpec rows[] = {
-    { "Sun", "##sun_circles_color", g_state.sun_circles_color, "overlay_sun_circles_color", "##sun_circles_line",
-      &g_state.show_sun_circles_line, "##sun_circles_label", &g_state.show_sun_circles_label, "##sun_circles_alpha",
-      "overlay_sun_circles_alpha", &g_state.sun_circles_alpha, "###sun_circles_fold", AngularDistFamily::kSun,
-      kSunCircleFoldPresets, kSunCircleFoldPresetCount },
-    { "Lens Center", "##view_dist_color", g_state.view_dist_color, "overlay_view_dist_color", "##view_dist_line",
-      &g_state.show_view_dist_line, "##view_dist_label", &g_state.show_view_dist_label, "##view_dist_alpha",
-      "overlay_view_dist_alpha", &g_state.view_dist_alpha, "###view_dist_fold", AngularDistFamily::kView,
-      kLensCenterCircleFoldPresets, kLensCenterCircleFoldPresetCount },
-  };
-  RenderOverlayRowsTable("##AngularDistTable", rows, 2, /*with_headers=*/false);
 }
 
 // The sky reference points, as a collapsed section under the line rows and the Angular Distance
@@ -1382,19 +1100,19 @@ void RenderAngularDistSection() {
 //
 // The section is closed by default and its open state is SERIALIZED (markers_section_open), so a
 // document that had the family open reopens with it open.
-void RenderMarkersSection() {
+void RenderMarkersSection(GuiState& state) {
   // Externally-owned open state, in the one form ImGui supports: seed the header from the field
   // every frame, then take the header's own return value back. A click lands between those two
   // steps, so the value read back is the post-click one and the field follows the user rather than
   // fighting them.
-  components::SetDisclosureOpen(g_state.markers_section_open, ImGuiCond_Always);
+  components::SetDisclosureOpen(state.markers_section_open, ImGuiCond_Always);
   // No overlap flag on the header, because nothing is drawn on it any more. The [All] / [None] /
   // [...] trio that used to sit right-aligned on this row needed that flag to be clickable at all
   // (a CollapsingHeader spans the full content width and claims hover first), and its absence
   // failed invisibly — the buttons still LOOKED present. Everything family-wide now lives in the
   // table's own first row, where it is an ordinary cell and needs no hit-test exception.
   const bool section_open = components::DrawDisclosure("Reference Points##markers");
-  g_state.markers_section_open = section_open;
+  state.markers_section_open = section_open;
 
   if (!section_open) {
     return;
@@ -1412,20 +1130,7 @@ void RenderMarkersSection() {
   // two different pairs of columns rather than as one pair continued.
 
 
-  // The "All" row: the family, as one row over the same six columns its six members use. It is
-  // DERIVED — nothing here is a field of its own. Line and Label are the AND of the six `show` /
-  // `label` flags, drawn tri-state (a filled square when the six disagree), and a click fans the
-  // flipped AND back out to all six; the six entries stay the single authority, and this row is
-  // never serialized (test_document_roundtrip_chain / test_json_document_contract_chain would
-  // notice a key). Alpha and the fold hold the family's two shared fields, which is why those two
-  // cells are the only ones in this table's Alpha and fold columns that are not empty.
-  //
-  // Two id conventions meet in this one row, on purpose — do not "unify" them. Line/Label take the
-  // prefix form of their six sibling cells (`##marker_line_<serial>` → `##marker_line_all`);
-  // Alpha takes the suffix form every other table's alpha cell uses (`##grid_alpha`,
-  // `##sun_circles_alpha` → `##markers_all_alpha`), so test_overlay_controls.cpp's domain-clamp
-  // case reaches it through the same `row + "_alpha"` spelling as the other five, with no special
-  // path for this one.
+  // The All row controls visibility and the shared marker style.
   {
     components::RecordCursor{}.Row();
     components::RecordCursor{}.Column(0);
@@ -1439,7 +1144,7 @@ void RenderMarkersSection() {
     bool any_show = false;
     bool all_label = true;
     bool any_label = false;
-    for (const MarkerAppearance& m : g_state.markers) {
+    for (const MarkerAppearance& m : state.markers) {
       all_show = all_show && m.show;
       any_show = any_show || m.show;
       all_label = all_label && m.label;
@@ -1450,52 +1155,41 @@ void RenderMarkersSection() {
     // The AND goes in, not the OR — that is what makes "mixed → all on" fall out of ImGui's own
     // flip with no rule of this row's own (see TriStateCheckbox).
     if (TriStateCheckbox("##marker_line_all", &all_show, any_show && !all_show)) {
-      for (MarkerAppearance& m : g_state.markers) {
+      for (MarkerAppearance& m : state.markers) {
         m.show = all_show;
       }
     }
 
     components::RecordCursor{}.Column(3);
     if (TriStateCheckbox("##marker_label_all", &all_label, any_label && !all_label)) {
-      for (MarkerAppearance& m : g_state.markers) {
+      for (MarkerAppearance& m : state.markers) {
         m.label = all_label;
       }
     }
 
     components::RecordCursor{}.Column(4);
-    // The same DragFloatField + registry constraint the other tables' alpha cells are, hand-written
-    // here because this section has never shared RenderOverlayRowsTable's loop (its rows have a
-    // different shape). The id it resolves to is "##markers_all_alpha" — see the note above.
-    const FieldEditorConstraint alpha_c = ConstraintFor(kMarkersAlphaKey, g_state);
-    components::NextControlWidth(-FLT_MIN);
-    DragFloatField("markers_all_alpha", &g_state.markers_alpha, static_cast<float>(alpha_c.min_value),
-                   static_cast<float>(alpha_c.max_value), alpha_c.fmt, alpha_c.scale);
-
-    components::RecordCursor{}.Column(5);
-    // Triple hash for the same reason the other tables' row folds use one: the label carries a
-    // visible glyph, and ImGui hashes the WHOLE label for "glyph##suffix", so the id would contain
-    // the icon codepoint and renaming the icon would silently rename the item.
     constexpr const char* kFamilyFoldId = "###markers_family_fold";
-    if (components::DrawInlineAction((std::string(ICON_FA_ELLIPSIS) + kFamilyFoldId).c_str())) {
+    if (components::DrawInlineAction("Style###markers_family_fold")) {
       components::RequestMenu(kFamilyFoldId);
     }
     if (components::InspectItem().hovered) {
-      SetWrappedTooltip("Marker radius");
+      SetWrappedTooltip("Marker radius and opacity");
     }
     if (const components::MenuPopup popup(kFamilyFoldId); popup) {
-      RenderMarkersFamilyPopup();
+      StyleField(state, "Radius", "Radius##markers_family", kMarkersRadiusKey, state.markers_radius_px);
+      StyleField(state, "Opacity", "markers_all_alpha", kMarkersAlphaKey, state.markers_alpha);
     }
   }
 
   for (int i = 0; i < LUMICE_ANNOTATION_MARKER_COUNT; ++i) {
-    MarkerAppearance& m = g_state.markers[i];
+    MarkerAppearance& m = state.markers[i];
     components::RecordCursor{}.Row();
 
     components::RecordCursor{}.Column(0);
     // Through ConstraintFor for the same reason the Show checkbox above is: this swatch and the
     // defaults panel's row for the very same key must not answer "can I edit this" differently.
     // doc/rendering/print-mode-subtractive-ink.md §7 instance 4 is what makes them able to disagree.
-    const FieldEditorConstraint marker_color_c = ConstraintFor(MarkerFieldKey(i, MarkerKeyPart::kColor), g_state);
+    const FieldEditorConstraint marker_color_c = ConstraintFor(MarkerFieldKey(i, MarkerKeyPart::kColor), state);
     {
       const components::DisabledControls disabled{ !marker_color_c.enabled };
       components::DrawColorSwatch((std::string("##marker_color_") + kMarkerSerialNames[i]).c_str(), m.color);
@@ -1541,54 +1235,23 @@ void RenderMarkersSection() {
   }
 }
 
-// The Overlay group: the three auxiliary lines drawn over the preview, as one table — plus, below
-// it, two collapsed sections of their own: the angular-distance circles (both families, see the
-// header there for why one section) and the sky reference points (see its header for why not rows).
-//
-// It replaces four stacked two-row blocks that repeated the word "Alpha" four times and anchored
-// their checkboxes at an x computed from the width of the longest name — an arrangement in which
-// adding a name longer than "Angular Distance" silently overlapped the Line column.
-
 }  // namespace
 
 void RenderOverlayControlsGroup(GuiState& state) {
-  const OverlayRowSpec rows[] = {
-    { "Horizon", "##horizon_color", g_state.horizon_color, "overlay_horizon_color", "##horizon_line",
-      &g_state.show_horizon_line, "##horizon_label", &g_state.show_horizon_label, "##horizon_alpha",
-      "overlay_horizon_alpha", &g_state.horizon_alpha, nullptr, std::nullopt, nullptr, 0 },
-    { "Grid", "##grid_color", g_state.grid_color, "overlay_grid_color", "##grid_line", &g_state.show_grid_line,
-      "##grid_label", &g_state.show_grid_label, "##grid_alpha", "overlay_grid_alpha", &g_state.grid_alpha, nullptr,
-      std::nullopt, nullptr, 0 },
-    // The lens image circle. No text label (null label id, empty cell) and no fold: unlike the
-    // angular-distance circles in the section below, the circle itself owns no field of its own —
-    // the shader derives it from the lens type, the FOV and the viewport, and the colour, line and
-    // alpha cells of this row are drawing attributes. The swatch is wired to
-    // overlay_lens_border_color so the print gate reaches it
-    // (doc/rendering/print-mode-subtractive-ink.md §7 instance 4) — see the matching note in
-    // field_editor_registry.cpp for why the boundary comes from the document rather than
-    // from consistency with its neighbours.
-    { "Lens Border", "##lens_border_color", g_state.lens_border_color, "overlay_lens_border_color",
-      "##lens_border_line", &g_state.show_lens_border_line, nullptr, nullptr, "##lens_border_alpha",
-      "overlay_lens_border_alpha", &g_state.lens_border_alpha, nullptr, std::nullopt, nullptr, 0 },
-  };
-
-  // The Alpha column width is calibrated against THIS panel's width budget, not carried over from
-  // the wider layout this table was first written for: the right panel is kRightPanelWidth (300 px)
-  // wide, which leaves the table ~274 px, and the fixed columns plus cell padding claim all but
-  // ~129 px of it. Anything that column takes comes straight off the Name column, which is the only
-  // stretching one — so that number (kAlphaColWidth in SetupOverlayTableColumns) is the name
-  // column's budget stated from the other side. The arbiter is not this comment but
-  // test_overlay_controls.cpp's the_columns_line_up_and_no_name_is_cut_off: if a font or style
-  // change makes a name overflow, that literal is the one knob to turn. The two sections' tables
-  // reuse these same widths, so their names are measured against the same budget — and it is a
-  // real budget: "From View Center" did not fit it (see RenderAngularDistSection).
-  RenderOverlayRowsTable("##OverlaysTable", rows, 3, /*with_headers=*/true);
-
-  // The two collapsed sections under the three line rows, in this order: the angular-distance
-  // circles are LINE families and sit against the table they would otherwise be rows of; the
-  // reference points are a different kind of thing and come after.
-  RenderAngularDistSection();
-  RenderMarkersSection();
+  const auto columns = OverlayTableColumns();
+  if (const components::RecordGrid grid("##OverlaysTable", { columns.data(), columns.size() },
+                                        ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg, true,
+                                        { ImGui::GetContentRegionAvail().x, 0 });
+      grid) {
+    OverlayRow(state, "Horizon", "horizon", state.horizon_color, state.show_horizon_line, &state.show_horizon_label,
+               state.horizon_alpha, &state.horizon_width_px);
+    OverlayRow(state, "Grid", "grid", state.grid_color, state.show_grid_line, &state.show_grid_label, state.grid_alpha,
+               &state.grid_width_px);
+    OverlayRow(state, "Lens Border", "lens_border", state.lens_border_color, state.show_lens_border_line, nullptr,
+               state.lens_border_alpha, nullptr);
+  }
+  RenderAngularDistSection(state);
+  RenderMarkersSection(state);
 }
 
 // The Render right panel's View group (Lens / Visibility / Pose / Look At), extracted so the
@@ -2089,15 +1752,76 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
   }
 }
 
-void RenderCircleAngleEditorPopup(AngularDistFamily family, bool allow_pick) {
-  switch (family) {
-    case AngularDistFamily::kSun:
-      RenderCircleAnglePopup(family, kSunCircleFoldPresets, kSunCircleFoldPresetCount, allow_pick);
-      break;
-    case AngularDistFamily::kView:
-      RenderCircleAnglePopup(family, kLensCenterCircleFoldPresets, kLensCenterCircleFoldPresetCount, allow_pick);
-      break;
+void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, CircleEditorSurface surface) {
+  const bool sidebar = surface == CircleEditorSurface::kSidebar;
+  auto& draft = (sidebar ? state.circle_editors : state.settings_circle_editors)[family];
+  auto& angles = state.circles[family].angles;
+  const auto view = DescribeCircles(family, angles);
+  ImGui::PushID(CircleInfo(family).id);
+  // Keep the displayed order stable until all cells have submitted this frame.
+  const auto shown = angles;
+  const int cols =
+      std::clamp(static_cast<int>(ImGui::GetContentRegionAvail().x /
+                                  (UiPx(62) + ImGui::CalcTextSize("x").x + 2 * ImGui::GetStyle().FramePadding.x +
+                                   ImGui::GetStyle().ItemSpacing.x)),
+                 1, 4);
+  for (size_t i = 0; i < shown.size(); ++i) {
+    if (i % cols)
+      ImGui::SameLine();
+    char formatted[32];
+    std::snprintf(formatted, sizeof(formatted), "%.6g", shown[i]);
+    std::string value(formatted);
+    const auto index = std::to_string(i);
+    components::ValidatedTextSpec spec;
+    spec.input_id = "##angle";
+    spec.preserve_paste_separators = true;
+    spec.width = 60;
+    // ImGui owns the active draft. Rebuild inactive cells from the sorted document each frame.
+    spec.draft_error = [](const char*) { return std::string{}; };
+    if (components::DrawValidatedText(index.c_str(), value, spec).entered)
+      draft.feedback = EditCircles(angles, value, static_cast<int>(i));
+    ImGui::SameLine(0, UiPx(2));
+    if (components::DrawInlineAction(("x##del_" + index).c_str()))
+      draft.feedback = RemoveCircle(angles, i);
   }
+  for (size_t i = 0; i < view.count; ++i) {
+    if (i)
+      ImGui::SameLine();
+    char label[16];
+    std::snprintf(label, sizeof(label), "%.0f\xc2\xb0", view.presets[i]);
+    bool selected = view.selected[i];
+    if (Checkbox(label, &selected))
+      draft.feedback = ToggleCircle(angles, view.presets[i]);
+  }
+  components::ValidatedTextSpec spec;
+  spec.hint = "Add: 9, 22.5, 46 + Enter";
+  spec.input_id = "##add_angles";
+  spec.preserve_paste_separators = true;
+  if (sidebar) {
+    spec.action_width = 50;
+    spec.trailing_action = [&] {
+      const components::DisabledControls disabled{ view.full || !PreviewShowsPicture() };
+      if (components::DrawAction("Pick##pick_circle")) {
+        ArmAngularDistPicker(state, family);
+        draft.feedback = CircleResult::kApplied;
+      }
+      if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered)
+        SetWrappedTooltip("%s", view.full              ? CircleFeedback(CircleResult::kFull) :
+                                !PreviewShowsPicture() ? "Needs a picture in the preview." :
+                                                         "Click to add a ring. Esc or right-click cancels.");
+    };
+  }
+  const auto edit = components::DrawValidatedText("paste", draft.paste, spec);
+  if (edit.edited || edit.cancelled)
+    draft.feedback = CircleResult::kApplied;
+  if (edit.entered) {
+    draft.feedback = EditCircles(angles, draft.paste);
+    if (draft.feedback == CircleResult::kApplied || draft.feedback == CircleResult::kDuplicate)
+      draft.paste.clear();
+  }
+  if (draft.feedback != CircleResult::kApplied)
+    ImGui::TextWrapped("%s", CircleFeedback(draft.feedback));
+  ImGui::PopID();
 }
 
 void RenderRightPanel(GLFWwindow* window, float window_width, float window_height) {
@@ -2454,17 +2178,13 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
   // core's anchors are turned into draw-list text).
   pp.overlay.show_horizon = state.show_horizon_line;
   pp.overlay.show_grid = state.show_grid_line;
-  pp.overlay.show_sun_circles = state.show_sun_circles_line;
-  pp.overlay.show_view_dist = state.show_view_dist_line;
+  pp.overlay.circles = state.circles;
+  pp.overlay.horizon_width_px = state.horizon_width_px;
+  pp.overlay.grid_width_px = state.grid_width_px;
   std::copy(std::begin(state.horizon_color), std::end(state.horizon_color), std::begin(pp.overlay.horizon_color));
   std::copy(std::begin(state.grid_color), std::end(state.grid_color), std::begin(pp.overlay.grid_color));
-  std::copy(std::begin(state.sun_circles_color), std::end(state.sun_circles_color),
-            std::begin(pp.overlay.sun_circles_color));
-  std::copy(std::begin(state.view_dist_color), std::end(state.view_dist_color), std::begin(pp.overlay.view_dist_color));
   pp.overlay.horizon_alpha = state.horizon_alpha;
   pp.overlay.grid_alpha = state.grid_alpha;
-  pp.overlay.sun_circles_alpha = state.sun_circles_alpha;
-  pp.overlay.view_dist_alpha = state.view_dist_alpha;
   // WHERE the curves are, as the definition the shader evaluates per fragment, and WHERE their
   // text and the markers go, as core's answer for this frame — both from the ONE builder
   // (AnnotationViewInputFor), so the line and the label on it, or the ring and its name, cannot
@@ -2487,8 +2207,6 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
     const AnnotationViewInput curves = AnnotationViewInputFor(state, rc);
     pp.overlay.elevation_deg = curves.elevation_deg;
     pp.overlay.longitude_deg = curves.longitude_deg;
-    pp.overlay.angular_dist_deg = curves.angular_dist_deg;
-    pp.overlay.view_dist_deg = curves.view_dist_deg;
     GuiSunWorldDir(curves.sun_altitude_deg, pp.overlay.reference_dir);
     anchors.Compute(MakeAnnotationViewKey(AnnotationAnchorRequestFor(state, rc), target.vp_w_px, target.vp_h_px));
   }
@@ -2543,19 +2261,16 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
   // as the FramebufferScale the backend multiplies by. Feeding device pixels here and scale 1
   // there also lands the positions correctly, which is why the export path's half-done version
   // of this conversion looked right while rendering the text at 1/dpi of its size.
-  if (state.show_horizon_label || state.show_grid_label || state.show_sun_circles_label || state.show_view_dist_label ||
-      AnyMarkerLabelShown(state)) {
+  {
     // Every set goes into ONE vector so they take part in one collision pass, which is where
     // the per-set group is read.
     if (state.show_horizon_label) {
       curve_labels.push_back(BuildHorizonLabelSet(anchors, state, target.canvas_w_pt, target.canvas_h_pt));
     }
-    if (state.show_sun_circles_label) {
-      curve_labels.push_back(BuildSunCirclesLabelSet(anchors, state, target.canvas_w_pt, target.canvas_h_pt));
-    }
-    if (state.show_view_dist_label) {
-      curve_labels.push_back(BuildViewDistLabelSet(anchors, state, target.canvas_w_pt, target.canvas_h_pt));
-    }
+    for (const auto& spec : kCircleSpecs)
+      if (state.circles[spec.family].label)
+        curve_labels.push_back(
+            BuildCircleLabelSet(spec.family, anchors, state, target.canvas_w_pt, target.canvas_h_pt));
     if (state.show_grid_label) {
       curve_labels.push_back(BuildGridLabelSet(anchors, state, target.canvas_w_pt, target.canvas_h_pt));
     }
@@ -2584,8 +2299,8 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
     pp.bg.alpha = 0.0f;
     pp.overlay.show_horizon = false;
     pp.overlay.show_grid = false;
-    pp.overlay.show_sun_circles = false;
-    pp.overlay.show_view_dist = false;
+    for (auto& c : pp.overlay.circles.values)
+      c.line = false;
     pp.overlay.show_lens_border = false;
     pp.overlay.marker_screen_pos = MakeAllSentinelMarkerPositions();
     // Not part of `pp`: the curve labels are rasterized by the deferred pass from this vector,
@@ -2670,10 +2385,11 @@ void ApplyAngularDistPickGesture(GuiState& state, PreviewParams& pp, const ImVec
     components::DrawCursorReadout(FormatAngularDistPickReadout(*angle),
                                   { UiPx(kAngularDistPickReadoutOffsetXPt), UiPx(kAngularDistPickReadoutOffsetYPt) });
     if (confirm_pick) {
-      const bool added = CommitAngularDistPick(AngularDistFamilyAngles(state, family), *angle);
-      GUI_LOG_INFO("[Overlay] angular distance picked: {:.2f} deg ({} family){}", *angle,
-                   family == AngularDistFamily::kSun ? "sun" : "lens-center",
-                   added ? "" : " — already in the list, not added again");
+      auto& editor = state.circle_editors[family];
+      editor.feedback = InsertCircle(state.circles[family].angles, *angle);
+      if (editor.feedback != CircleResult::kApplied)
+        editor.open = true;
+      GUI_LOG_INFO("[Overlay] {}: {:.2f} deg {}", CircleInfo(family).name, *angle, CircleFeedback(editor.feedback));
       mode.Disarm();
       // Every latch producer declares its owner: this spelling is the LEFT press's latch,
       // and the button-keyed cleanup at the top of the panel reads this field to decide
@@ -3435,11 +3151,11 @@ namespace {
 // switches — the ONLY thing that decides whether a box can be ticked, so a box can take away what
 // the screen shows and never add what it does not.
 struct ScreenshotOptionRow {
-  const char* name;
-  const char* line_id;
+  std::string name;
+  std::string line_id;
   bool* line_sel;
   bool line_on;
-  const char* label_id;
+  std::string label_id;
   bool* label_sel;
   bool label_on;
 };
@@ -3468,20 +3184,23 @@ void RenderScreenshotExportOptionsPopup() {
   const auto action = DrawRenderDecision(
       6, g_show_screenshot_export_options_popup, "Screenshot Export Options",
       "Include in this screenshot:", { { "export", "Export..." }, { "cancel", "Cancel" } }, [&] {
-        const ScreenshotOptionRow rows[] = {
+        std::vector<ScreenshotOptionRow> rows = {
           { "Horizon", "##ss_horizon_line", &sel.horizon_line, g_state.show_horizon_line, "##ss_horizon_label",
             &sel.horizon_label, g_state.show_horizon_label },
           { "Grid", "##ss_grid_line", &sel.grid_line, g_state.show_grid_line, "##ss_grid_label", &sel.grid_label,
             g_state.show_grid_label },
-          { "Lens Border", "##ss_lens_border_line", &sel.lens_border_line, g_state.show_lens_border_line, nullptr,
-            nullptr, false },
-          { "Sun Circles", "##ss_sun_circles_line", &sel.sun_circles_line, g_state.show_sun_circles_line,
-            "##ss_sun_circles_label", &sel.sun_circles_label, g_state.show_sun_circles_label },
-          { "Lens Center Circles", "##ss_view_dist_line", &sel.view_dist_line, g_state.show_view_dist_line,
-            "##ss_view_dist_label", &sel.view_dist_label, g_state.show_view_dist_label },
-          { "Reference Points", "##ss_markers_line", &sel.markers_line, AnyMarkerShown(g_state), "##ss_markers_label",
-            &sel.markers_label, AnyMarkerLabelShown(g_state) },
+          { "Lens Border", "##ss_lens_border_line", &sel.lens_border_line, g_state.show_lens_border_line, "", nullptr,
+            false },
         };
+        for (const auto& spec : kCircleSpecs) {
+          const auto& group = g_state.circles[spec.family];
+          auto& selection = sel.circles[spec.family];
+          const auto id = std::string("##ss_") + spec.id;
+          rows.push_back({ std::string(spec.name) + " Circles", id + "_line", &selection.line, group.line,
+                           id + "_label", &selection.label, group.label });
+        }
+        rows.push_back({ "Reference Points", "##ss_markers_line", &sel.markers_line, AnyMarkerShown(g_state),
+                         "##ss_markers_label", &sel.markers_label, AnyMarkerLabelShown(g_state) });
         constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
         const float check_w = ImGui::GetFrameHeight();
         const components::GridColumn columns[] = {
@@ -3494,12 +3213,12 @@ void RenderScreenshotExportOptionsPopup() {
             components::RecordCursor{}.Row();
             components::RecordCursor{}.Next();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(row.name);
+            ImGui::TextUnformatted(row.name.c_str());
             components::RecordCursor{}.Next();
-            ScreenshotOptionCheckbox(row.line_id, row.line_sel, row.line_on);
+            ScreenshotOptionCheckbox(row.line_id.c_str(), row.line_sel, row.line_on);
             components::RecordCursor{}.Next();
-            if (row.label_id != nullptr) {
-              ScreenshotOptionCheckbox(row.label_id, row.label_sel, row.label_on);
+            if (!row.label_id.empty()) {
+              ScreenshotOptionCheckbox(row.label_id.c_str(), row.label_sel, row.label_on);
             }
           }
         }

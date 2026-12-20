@@ -197,7 +197,7 @@ void RegisterBgColorPickerModeTests(ImGuiTestEngine* engine) {
       // Turn every overlay on so "off" below is a change, not the default.
       gui::g_state.show_horizon_line = true;
       gui::g_state.show_grid_line = true;
-      gui::g_state.show_sun_circles_line = true;
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line = true;
       gui::g_state.show_lens_border_line = true;
       gui::g_state.bg_alpha = 0.5f;
       ctx->Yield(2);
@@ -209,7 +209,7 @@ void RegisterBgColorPickerModeTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_preview_vp.params.bg.alpha, 0.0f);
       IM_CHECK_EQ(gui::g_preview_vp.params.overlay.show_horizon, false);
       IM_CHECK_EQ(gui::g_preview_vp.params.overlay.show_grid, false);
-      IM_CHECK_EQ(gui::g_preview_vp.params.overlay.show_sun_circles, false);
+      IM_CHECK_EQ(gui::g_preview_vp.params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line, false);
       IM_CHECK_EQ(gui::g_preview_vp.params.overlay.show_lens_border, false);
       IM_CHECK_EQ(gui::g_preview_vp.curve_labels.empty(), true);
       // The document is untouched — this is a display-time override, not a state change.

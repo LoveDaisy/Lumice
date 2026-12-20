@@ -1,19 +1,18 @@
 #include "gui/angular_dist_picker.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-
-#include "gui/angular_dist_rules.hpp"
 #include "gui/annotation_anchors.hpp"  // GuiSunWorldDir
 #include "gui/overlay_labels.hpp"      // PixelToWorldDir
+#include "util/annotation_angle.hpp"
+#include "util/sky_direction.hpp"
 
 namespace lumice::gui {
 
 void AngularDistFamilyCenterDir(AngularDistFamily family, const ViewProjection& view_proj, float sun_altitude_deg,
                                 float out[3]) {
-  if (family == AngularDistFamily::kSun) {
-    GuiSunWorldDir(sun_altitude_deg, out);
+  if (family != AngularDistFamily::kView) {
+    float sun[3];
+    GuiSunWorldDir(sun_altitude_deg, sun);
+    LUMICE_ResolveAnnotationMarkerDirection(CircleInfo(family).marker, sun, out);
     return;
   }
   // The shader's `view_axis = -u_view_matrix[2]`: the third column of the column-major matrix,
@@ -54,53 +53,23 @@ std::optional<float> AngularDistAtCanvasPixel(AngularDistFamily family, const LU
 
   float c[3];
   AngularDistFamilyCenterDir(family, view_proj, sun_altitude_deg, c);
-  // The shader's own expression: acos(clamp(dot(world_dir, centre), -1, 1)) * DEG.
-  const float dot = std::max(-1.0f, std::min(1.0f, d[0] * c[0] + d[1] * c[1] + d[2] * c[2]));
-  constexpr float kRad2Deg = 57.29577951308232f;
-  return std::acos(dot) * kRad2Deg;
-}
-
-std::vector<float>& AngularDistFamilyAngles(GuiState& state, AngularDistFamily family) {
-  return family == AngularDistFamily::kSun ? state.sun_circle_angles : state.view_dist_angles;
+  return SkySeparationDeg(c, d[0], d[1], d[2]);
 }
 
 void ArmAngularDistPicker(GuiState& state, AngularDistFamily family) {
   state.armed_mode.Arm(AngularDistPick{ family });
   // The picture host preserves an already owned press; this intent applies to the next one.
-  if (family == AngularDistFamily::kSun) {
-    state.show_sun_circles_line = true;
-  } else {
-    state.show_view_dist_line = true;
-  }
-}
-
-bool CommitAngularDistPick(std::vector<float>& angles, float angle_deg) {
-  if (AngularDistCirclesAtLimit(angles.size())) {
-    return false;
-  }
-  const float a = ClampAngularDistCircleAngle(angle_deg);
-  if (AngularDistCircleAlreadyPresent(angles, a)) {
-    return false;
-  }
-  angles.push_back(a);
-  std::sort(angles.begin(), angles.end());
-  return true;
+  state.circles[family].line = true;
 }
 
 void InjectAngularDistPickPreview(AngularDistFamily family, float angle_deg, OverlayDecoration& overlay) {
-  if (family == AngularDistFamily::kSun) {
-    overlay.angular_dist_deg.push_back(angle_deg);
-    overlay.show_sun_circles = true;
-  } else {
-    overlay.view_dist_deg.push_back(angle_deg);
-    overlay.show_view_dist = true;
-  }
+  auto& group = overlay.circles[family];
+  InsertCircle(group.angles, angle_deg);
+  group.line = true;
 }
 
 std::string FormatAngularDistPickReadout(float angle_deg) {
-  char buf[32];
-  std::snprintf(buf, sizeof(buf), "%.1f\xc2\xb0", angle_deg);
-  return buf;
+  return FormatCircleAngle(angle_deg);
 }
 
 }  // namespace lumice::gui

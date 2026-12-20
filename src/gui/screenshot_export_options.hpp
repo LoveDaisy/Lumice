@@ -41,10 +41,11 @@ struct ScreenshotExportSelection {
   bool horizon_label = true;
   bool grid_line = true;
   bool grid_label = true;
-  bool sun_circles_line = true;
-  bool sun_circles_label = true;
-  bool view_dist_line = true;
-  bool view_dist_label = true;
+  struct IncludeCircle {
+    bool line = true;
+    bool label = true;
+  };
+  ByCenter<IncludeCircle> circles;
   bool lens_border_line = true;  // the lens border has no label
   // The six reference points as one family: clearing a bit drops every point's ring (or name);
   // leaving it set keeps each point exactly as its own switch in GuiState::markers says.

@@ -8,6 +8,7 @@
 #include <string>
 
 #include "config/config_compare.hpp"
+#include "util/annotation_line_width.hpp"
 #include "util/color_space.hpp"
 #include "util/lens_focal.hpp"
 #include "util/lens_fov_default.hpp"
@@ -36,15 +37,72 @@ void from_json(const nlohmann::json& j, ViewParam& v) {
 
 
 // ========== GridLineParam ==========
+namespace {
+
+// The id spellings, indexed by MarkerRefId. One table for both directions, so the writer and the
+// reader cannot drift into two vocabularies.
+//
+// The words are the annotation layer's own (annotation::MarkerId), lowercased: a persisted schema
+// that renamed them would give one concept two names across the C API boundary, which is the defect
+// `longitude` vs `azimuth` was already fixed for once.
+constexpr const char* kMarkerIdNames[] = {
+  "zenith", "nadir", "sun", "subsun", "anthelion", "antisolar",
+};
+constexpr int kMarkerIdNameCount = static_cast<int>(sizeof(kMarkerIdNames) / sizeof(kMarkerIdNames[0]));
+
+constexpr int kErrCodeInvalidValue = 404;
+float ReadStroke(const nlohmann::json& j) {
+  const auto width = j.find("width_px");
+  if (width == j.end())
+    return 0;
+  if (!width->is_number() || !ValidStrokePx(width->get<float>()))
+    throw nlohmann::detail::out_of_range::create(kErrCodeInvalidValue, "width_px must be a number from 1.5 to 12", j);
+  return width->get<float>();
+}
+}  // namespace
+void to_json(nlohmann::json& j, const HorizonStyle& h) {
+  j["color"] = h.color_;
+  j["opacity"] = h.opacity_;
+  if (h.width_px_)
+    j["width_px"] = h.width_px_;
+}
+void from_json(const nlohmann::json& j, HorizonStyle& h) {
+  if (!j.is_object())
+    throw nlohmann::detail::out_of_range::create(kErrCodeInvalidValue, "expected horizon_style object", j);
+  h.width_px_ = ReadStroke(j);
+  if (j.contains("color"))
+    j.at("color").get_to(h.color_);
+  h.opacity_ = std::clamp(j.value("opacity", h.opacity_), 0.f, 1.f);
+}
 void to_json(nlohmann::json& j, const GridLineParam& l) {
   j["value"] = l.value_;
   j["color"] = l.color_;
   j["opacity"] = l.opacity_;
   j["width"] = l.width_;
+  if (l.width_px_)
+    j["width_px"] = l.width_px_;
+  if (l.center_ > 0 && l.center_ <= kMarkerIdNameCount)
+    j["center"] = kMarkerIdNames[l.center_ - 1];
+  if (l.draw_)
+    j["draw"] = l.draw_;
 }
 
 void from_json(const nlohmann::json& j, GridLineParam& l) {
   j.at("value").get_to(l.value_);
+  l.width_px_ = ReadStroke(j);
+  if (j.contains("center")) {
+    const auto name = j.at("center").get<std::string>();
+    const auto* found = std::find(std::begin(kMarkerIdNames), std::end(kMarkerIdNames), name);
+    if (found == std::end(kMarkerIdNames))
+      throw nlohmann::detail::out_of_range::create(kErrCodeInvalidValue, "unknown circle center [" + name + "]", j);
+    l.center_ = 1 + static_cast<int>(found - std::begin(kMarkerIdNames));
+  }
+  if (j.contains("draw")) {
+    const auto& draw = j.at("draw");
+    if (!draw.is_number_integer() || draw < 0 || draw > 3)
+      throw nlohmann::detail::out_of_range::create(kErrCodeInvalidValue, "expected draw flags 0..3", j);
+    l.draw_ = draw.get<int>();
+  }
 
   if (j.contains("color")) {
     j.at("color").get_to(l.color_);
@@ -87,21 +145,6 @@ void from_json(const nlohmann::json& j, ZenithNadirParam& z) {
 
 
 // ========== MarkerStyleParam ==========
-namespace {
-
-// The id spellings, indexed by MarkerRefId. One table for both directions, so the writer and the
-// reader cannot drift into two vocabularies.
-//
-// The words are the annotation layer's own (annotation::MarkerId), lowercased: a persisted schema
-// that renamed them would give one concept two names across the C API boundary, which is the defect
-// `longitude` vs `azimuth` was already fixed for once.
-constexpr const char* kMarkerIdNames[] = {
-  "zenith", "nadir", "sun", "subsun", "anthelion", "antisolar",
-};
-constexpr int kMarkerIdNameCount = static_cast<int>(sizeof(kMarkerIdNames) / sizeof(kMarkerIdNames[0]));
-
-}  // namespace
-
 void to_json(nlohmann::json& j, const MarkerStyleParam& m) {
   const auto idx = static_cast<int>(m.id_);
   // Defensive, not expected: every MarkerRefId value has a name. An id outside the table would
@@ -118,7 +161,6 @@ void to_json(nlohmann::json& j, const MarkerStyleParam& m) {
 // `enabled` and `color` stay optional and keep the member defaults, as everywhere else in this file.
 void from_json(const nlohmann::json& j, MarkerStyleParam& m) {
   constexpr int kErrCodeMissingKey = 403;
-  constexpr int kErrCodeInvalidValue = 404;
 
   if (!j.contains("id")) {
     throw nlohmann::detail::out_of_range::create(kErrCodeMissingKey, "grid.markers entry is missing key [id]", j);
@@ -165,8 +207,6 @@ void to_json(nlohmann::json& j, const LensParam& l) {
 }
 
 void from_json(const nlohmann::json& j, LensParam& l) {
-  constexpr int kErrCodeInvalidValue = 404;
-
   j.at("type").get_to(l.type_);
   if (j.contains("fov")) {
     j.at("fov").get_to(l.fov_);
@@ -329,6 +369,8 @@ void to_json(nlohmann::json& j, const RenderConfig& r) {
   j["grid"].emplace("elevation", r.elevation_grid_);
   j["grid"].emplace("longitude", r.longitude_grid_);
   j["grid"].emplace("horizon", r.horizon_);
+  j["grid"]["display_overlay"] = r.display_overlay_;
+  j["grid"]["horizon_style"] = r.horizon_style_;
   // The other three families' line switches, beside the lists they gate. No "grid" in the key
   // names: they already sit under "grid", exactly as "elevation" / "longitude" / "angular_dist"
   // above drop the suffix their C++ members carry.
@@ -414,7 +456,7 @@ bool NeedsRebuild(const RenderConfig& a, const RenderConfig& b) {
   // APPEARANCE, for tone_'s reason: it post-processes the finished pixels and never touches the
   // buffer being accumulated into, so a config that flips it reaches an existing consumer through
   // ResetWith() with no rebuild.
-  static_assert(sizeof(RenderConfig) == 280,
+  static_assert(sizeof(RenderConfig) == 304,
                 "RenderConfig layout changed — re-check the classification in NeedsRebuild");
   // Compare layout-affecting fields only. Appearance fields (background, ray_color,
   // intensity_factor, ev_mode, grids) are handled by ResetWith() without rebuild.

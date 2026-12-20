@@ -378,7 +378,7 @@ class RenderConsumer : public IConsume {
   void RebuildHorizonAnnotation();
 
   // The annotation layers of one snapshot, made blend-ready: each line family's per-line masks
-  // paired with that line's linear colour and opacity, the horizon's fixed appearance, and the
+  // paired with its blend-space colour and opacity, the horizon style, and the
   // marker rings. Built by BuildAnnotationLayers() once per snapshot from the masks this class
   // already holds and from config_'s appearance fields — never from the exposure — and consumed
   // per pixel by CompositeAnnotations(). The two are the ONE implementation of "draw the
@@ -395,6 +395,7 @@ class RenderConsumer : public IConsume {
     float rgb[3];
   };
   struct AnnotationLayers {
+    bool union_grid = false;
     bool paint_outline = false;
     float outline_rgb[3]{ 0.0f, 0.0f, 0.0f };
     std::vector<LineLayer> grid;          // parallels then meridians, under the circles
@@ -418,8 +419,9 @@ class RenderConsumer : public IConsume {
     std::vector<uint8_t> on_marker_ring;
   };
   AnnotationLayers BuildAnnotationLayers() const;
-  // Composite every layer onto `rgb` (linear, this pixel's colour with its background already in)
-  // in the fixed layer order. Reads horizon_mask_ and the layers' masks at pixel `i`.
+  // FinishPixel accepts linear RGB with background. CompositeAnnotations operates
+  // in the selected colour space, before or after the display transfer.
+  void FinishPixel(AnnotationLayers& layers, int i, bool print_mode, float rgb[3]);
   void CompositeAnnotations(AnnotationLayers& layers, int i, bool print_mode, float rgb[3]) const;
 
   // Draw the cached label anchors' text into snapshot_image_buffer_. Called at the END of
@@ -429,8 +431,7 @@ class RenderConsumer : public IConsume {
   // two-dimensional, and threading it through there would buy a full-canvas coverage buffer and
   // put a second concern inside the one function that must stay a straight element-wise map.
   //
-  // Blends in LINEAR RGB, like every other annotation layer: the bytes it reads are decoded back
-  // out of sRGB, mixed, and re-encoded. Only the pixels a glyph actually covers are touched.
+  // Decode and re-encode only for legacy linear blending. Touch only covered glyph pixels.
   void PaintLabels();
 
 
@@ -469,9 +470,17 @@ class RenderConsumer : public IConsume {
   // globe with globe_back_fade_ > 0.
   std::vector<uint8_t> horizon_far_mask_;
   std::vector<float> globe_far_weight_;
-  // Whether horizon_mask_ has been filled at all. Not a change detector like the *_masks_built_
-  // flags below: nothing this mask depends on can move under a reused consumer (the view is a
-  // NeedsRebuild field), so this only stops ResetWith from redoing the sweep.
+  float horizon_width_px_ = 0;
+  // Reuse is keyed by geometry and label demand, never colour or opacity.
+  struct StrokeKey {
+    float angle;
+    float width_px;
+    int center;
+    bool label;
+    bool operator==(const StrokeKey& other) const {
+      return angle == other.angle && width_px == other.width_px && center == other.center && label == other.label;
+    }
+  };
   bool horizon_mask_built_ = false;
   // One W*H mask per entry of config_.angular_dist_grid_, index-aligned with it. Per LINE, not
   // per category, because each entry carries its own opacity_ / color_ and a category-wide union
@@ -486,7 +495,7 @@ class RenderConsumer : public IConsume {
   std::vector<std::vector<uint8_t>> angular_dist_masks_;
   std::vector<std::vector<uint8_t>> angular_dist_far_masks_;
   // What angular_dist_masks_ was last built from — the change detector for the paragraph above.
-  std::vector<float> angular_dist_mask_angles_;
+  std::vector<StrokeKey> angular_dist_strokes_;
   float angular_dist_mask_sun_[3]{ 0.0f, 0.0f, 0.0f };
   bool angular_dist_masks_built_ = false;
   // The axis-referenced twin, index-aligned with config_.view_dist_grid_. Same per-LINE rationale
@@ -499,7 +508,7 @@ class RenderConsumer : public IConsume {
   // own near-side masks below. All five are empty unless the lens is the globe with
   // globe_back_fade_ > 0 — a layout field, so a consumer never sees that change under it.
   std::vector<std::vector<uint8_t>> view_dist_far_masks_;
-  std::vector<float> view_dist_mask_angles_;
+  std::vector<StrokeKey> view_dist_strokes_;
   bool view_dist_masks_built_ = false;
   // Parallels and meridians, index-aligned with config_.elevation_grid_ / config_.longitude_grid_.
   // Same per-LINE rationale and same rebuild lifetime as angular_dist_masks_ above, with one
@@ -507,11 +516,11 @@ class RenderConsumer : public IConsume {
   // the change detector compares the angle list alone.
   std::vector<std::vector<uint8_t>> elevation_masks_;
   std::vector<std::vector<uint8_t>> elevation_far_masks_;
-  std::vector<float> elevation_mask_angles_;
+  std::vector<StrokeKey> elevation_strokes_;
   bool elevation_masks_built_ = false;
   std::vector<std::vector<uint8_t>> longitude_masks_;
   std::vector<std::vector<uint8_t>> longitude_far_masks_;
-  std::vector<float> longitude_mask_angles_;
+  std::vector<StrokeKey> longitude_strokes_;
   bool longitude_masks_built_ = false;
   // The label anchors, one vector per family, harvested from the same ComputeOverlay calls that
   // built the masks beside them (the horizon's from RebuildHorizonAnnotation's single call).

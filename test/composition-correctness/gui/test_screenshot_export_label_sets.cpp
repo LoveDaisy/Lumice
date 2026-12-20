@@ -46,8 +46,8 @@ gui::AnnotationAnchors ComputeFullSkyView() {
   vin.visible = gui::kVisibleFull;
   vin.overlap = gui::kDualFisheyeOverlap;
   vin.sun_altitude_deg = 20.0f;
-  vin.angular_dist_deg = { 22.0f, 46.0f };
-  vin.view_dist_deg = { 45.0f };
+  vin.angles[lumice::gui::AngularDistFamily::kSun] = { 22.0f, 46.0f };
+  vin.angles[lumice::gui::AngularDistFamily::kView] = { 45.0f };
   vin.elevation_deg = gui::ComputeGridElevationAngles(30.0f);
   vin.longitude_deg = gui::ComputeGridLongitudeAngles(30.0f);
   vin.horizon = true;
@@ -63,8 +63,8 @@ gui::GuiState AllLabelsOn() {
   gui::GuiState state;
   state.show_horizon_label = true;
   state.show_grid_label = true;
-  state.show_sun_circles_label = true;
-  state.show_view_dist_label = true;
+  state.circles[lumice::gui::AngularDistFamily::kSun].label = true;
+  state.circles[lumice::gui::AngularDistFamily::kView].label = true;
   for (gui::MarkerAppearance& m : state.markers) {
     m.label = true;
   }
@@ -78,11 +78,11 @@ std::vector<gui::CurveLabelSet> PreviewLabelSets(const gui::AnnotationAnchors& c
   if (state.show_horizon_label) {
     sets.push_back(gui::BuildHorizonLabelSet(cache, state, kW, kH));
   }
-  if (state.show_sun_circles_label) {
-    sets.push_back(gui::BuildSunCirclesLabelSet(cache, state, kW, kH));
+  if (state.circles[lumice::gui::AngularDistFamily::kSun].label) {
+    sets.push_back(gui::BuildCircleLabelSet(lumice::gui::AngularDistFamily::kSun, cache, state, kW, kH));
   }
-  if (state.show_view_dist_label) {
-    sets.push_back(gui::BuildViewDistLabelSet(cache, state, kW, kH));
+  if (state.circles[lumice::gui::AngularDistFamily::kView].label) {
+    sets.push_back(gui::BuildCircleLabelSet(lumice::gui::AngularDistFamily::kView, cache, state, kW, kH));
   }
   if (state.show_grid_label) {
     sets.push_back(gui::BuildGridLabelSet(cache, state, kW, kH));
@@ -180,10 +180,6 @@ TEST(ScreenshotExportLabelSets, ClearingALabelBitDropsOnlyThatFamilysText) {
       state.horizon_color, gui::kGroupGrid },
     { "grid", &gui::ScreenshotExportSelection::grid_label, &gui::GuiState::show_grid_label, state.grid_color,
       gui::kGroupGrid },
-    { "sun circles", &gui::ScreenshotExportSelection::sun_circles_label, &gui::GuiState::show_sun_circles_label,
-      state.sun_circles_color, gui::kGroupSunCircles },
-    { "view circles", &gui::ScreenshotExportSelection::view_dist_label, &gui::GuiState::show_view_dist_label,
-      state.view_dist_color, gui::kGroupViewCircles },
   };
   for (const Case& c : cases) {
     SCOPED_TRACE(c.name);
@@ -197,6 +193,15 @@ TEST(ScreenshotExportLabelSets, ClearingALabelBitDropsOnlyThatFamilysText) {
     ExpectSameSets(got, PreviewLabelSets(cache, without));
     EXPECT_FALSE(HasFamily(got, c.color, c.group)) << "the family's text is still in the export";
   }
+  for (const auto& spec : gui::kCircleSpecs) {
+    auto enabled = state;
+    enabled.circles[spec.family].label = true;
+    auto sel = gui::MakeScreenshotExportSelectionFromState(enabled);
+    sel.circles[spec.family].label = false;
+    auto got = gui::BuildScreenshotExportLabelSets(cache, enabled, sel, kW, kH);
+    enabled.circles[spec.family].label = false;
+    ExpectSameSets(got, PreviewLabelSets(cache, enabled));
+  }
 }
 
 // A label bit set for a family the panel has off adds nothing.
@@ -206,8 +211,8 @@ TEST(ScreenshotExportLabelSets, ASetBitCannotAddTextThePanelHasOff) {
   gui::GuiState state;
   state.show_horizon_label = false;
   state.show_grid_label = false;
-  state.show_sun_circles_label = false;
-  state.show_view_dist_label = false;
+  state.circles[lumice::gui::AngularDistFamily::kSun].label = false;
+  state.circles[lumice::gui::AngularDistFamily::kView].label = false;
   for (gui::MarkerAppearance& m : state.markers) {
     m.label = false;
   }

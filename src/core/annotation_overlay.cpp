@@ -8,6 +8,8 @@
 #include "core/geo3d.hpp"
 #include "core/math.hpp"
 #include "core/parallel_rows.hpp"
+#include "util/annotation_angle.hpp"
+#include "util/sky_direction.hpp"
 
 namespace lumice::annotation {
 
@@ -217,12 +219,6 @@ float AzimuthDegOfDir(float wx, float wy) {
   return std::atan2(-wy, -wx) * math::kRadToDegree;
 }
 
-// Angular distance in degrees between a direction and a (unit) reference.
-float AngularDistDegOfDir(const float ref[3], float wx, float wy, float wz) {
-  const float d = ref[0] * wx + ref[1] * wy + ref[2] * wz;
-  return std::acos(std::clamp(d, -1.0f, 1.0f)) * math::kRadToDegree;
-}
-
 // Where one named direction lands. The SINGLE place a marker becomes a canvas point: both the
 // legacy `zenith_nadir` switch and the general `markers` list call this, which is what makes them
 // return identical points by construction rather than by two implementations agreeing. Runs
@@ -427,7 +423,7 @@ void WalkRingFamily(const WalkContext& ctx, const float ref_dir[3], const std::v
       RingDirAt(ref_dir, u, v, cos_d, sin_d, phi, d);
       samples.push_back(SampleWorldDir(ctx, AltitudeDegOfDir(d[2]), d[0], d[1], d[2]));
     }
-    const std::string text = FormatAngleDeg(value);
+    const std::string text = FormatCircleAngle(value);
 
     int boundary_count = 0;
     for (size_t i = 1; i < samples.size(); ++i) {
@@ -610,13 +606,13 @@ Overlay ComputeOverlay(const Request& req, int thread_budget) {
           az_field[i] = AzimuthDegOfDir(dir.x, dir.y);
         }
         if (need_dist) {
-          dist_field[i] = AngularDistDegOfDir(ref_dir, dir.x, dir.y, dir.z);
+          dist_field[i] = SkySeparationDeg(ref_dir, dir.x, dir.y, dir.z);
         }
         if (need_view_dist) {
           // Same level set, centred on the optical axis. `dir` is already shift-aware (PixelToWorld
           // consumes lens_shift), so the circle lands around the axis's pixel without any extra
           // handling here.
-          view_dist_field[i] = AngularDistDegOfDir(forward, dir.x, dir.y, dir.z);
+          view_dist_field[i] = SkySeparationDeg(forward, dir.x, dir.y, dir.z);
         }
         if (need_far) {
           float mu = 0.0f;
@@ -641,10 +637,10 @@ Overlay ComputeOverlay(const Request& req, int thread_budget) {
             far_az_field[i] = AzimuthDegOfDir(far_dir.x, far_dir.y);
           }
           if (need_dist) {
-            far_dist_field[i] = AngularDistDegOfDir(ref_dir, far_dir.x, far_dir.y, far_dir.z);
+            far_dist_field[i] = SkySeparationDeg(ref_dir, far_dir.x, far_dir.y, far_dir.z);
           }
           if (need_view_dist) {
-            far_view_dist_field[i] = AngularDistDegOfDir(forward, far_dir.x, far_dir.y, far_dir.z);
+            far_view_dist_field[i] = SkySeparationDeg(forward, far_dir.x, far_dir.y, far_dir.z);
           }
         }
       }
@@ -653,48 +649,49 @@ Overlay ComputeOverlay(const Request& req, int thread_budget) {
 
   if (req.horizon) {
     out.horizon = mask_detail::LevelSetMaskFromField(alt_field, imaged, out.drawable, width, height, { 0.0f }, false,
-                                                     thread_budget);
+                                                     thread_budget, req.half_width_px);
   }
   if (!req.elevation_deg.empty()) {
     out.elevation = mask_detail::LevelSetMaskFromField(alt_field, imaged, out.drawable, width, height,
-                                                       req.elevation_deg, false, thread_budget);
+                                                       req.elevation_deg, false, thread_budget, req.half_width_px);
   }
   if (!req.longitude_deg.empty()) {
     // Circular: azimuth wraps at +/-180, and both the local gradient and the distance to a level
     // have to be measured on the circle or the seam draws a spurious full-height meridian.
     out.longitude = mask_detail::LevelSetMaskFromField(az_field, imaged, out.drawable, width, height, req.longitude_deg,
-                                                       true, thread_budget);
+                                                       true, thread_budget, req.half_width_px);
   }
   if (!req.angular_dist_deg.empty()) {
-    out.angular_dist = mask_detail::LevelSetMaskFromField(dist_field, imaged, out.drawable, width, height,
-                                                          req.angular_dist_deg, false, thread_budget);
+    out.angular_dist = mask_detail::LevelSetMaskFromField(
+        dist_field, imaged, out.drawable, width, height, req.angular_dist_deg, false, thread_budget, req.half_width_px);
   }
   if (need_view_dist) {
     out.view_dist = mask_detail::LevelSetMaskFromField(view_dist_field, imaged, out.drawable, width, height,
-                                                       req.view_dist_deg, false, thread_budget);
+                                                       req.view_dist_deg, false, thread_budget, req.half_width_px);
   }
 
   if (need_far) {
     Overlay::FarSideLines& fs = out.far_side;
     if (req.horizon) {
       fs.horizon = mask_detail::LevelSetMaskFromField(far_alt_field, far_imaged, far_drawable, width, height, { 0.0f },
-                                                      false, thread_budget);
+                                                      false, thread_budget, req.half_width_px);
     }
     if (!req.elevation_deg.empty()) {
       fs.elevation = mask_detail::LevelSetMaskFromField(far_alt_field, far_imaged, far_drawable, width, height,
-                                                        req.elevation_deg, false, thread_budget);
+                                                        req.elevation_deg, false, thread_budget, req.half_width_px);
     }
     if (!req.longitude_deg.empty()) {
       fs.longitude = mask_detail::LevelSetMaskFromField(far_az_field, far_imaged, far_drawable, width, height,
-                                                        req.longitude_deg, true, thread_budget);
+                                                        req.longitude_deg, true, thread_budget, req.half_width_px);
     }
     if (!req.angular_dist_deg.empty()) {
-      fs.angular_dist = mask_detail::LevelSetMaskFromField(far_dist_field, far_imaged, far_drawable, width, height,
-                                                           req.angular_dist_deg, false, thread_budget);
+      fs.angular_dist =
+          mask_detail::LevelSetMaskFromField(far_dist_field, far_imaged, far_drawable, width, height,
+                                             req.angular_dist_deg, false, thread_budget, req.half_width_px);
     }
     if (need_view_dist) {
       fs.view_dist = mask_detail::LevelSetMaskFromField(far_view_dist_field, far_imaged, far_drawable, width, height,
-                                                        req.view_dist_deg, false, thread_budget);
+                                                        req.view_dist_deg, false, thread_budget, req.half_width_px);
     }
   }
 

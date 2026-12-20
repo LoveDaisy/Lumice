@@ -36,6 +36,7 @@
 #include "server/render.hpp"
 #include "support/render_anchor.hpp"
 #include "support/thread_budget.hpp"
+#include "util/annotation_line_width.hpp"
 
 namespace lumice {
 namespace {
@@ -326,6 +327,41 @@ RenderConfig MakeGlobeConfig(float view_az, float view_el, const std::vector<Gri
 
 size_t CountMarked(const std::vector<uint8_t>& mask) {
   return static_cast<size_t>(std::count(mask.begin(), mask.end(), uint8_t{ 1 }));
+}
+TEST(RenderConsumerAngularDist, StrokeAndCentreSurviveReuseAndGlobeFade) {
+  auto cfg = MakeGlobeConfig(180, -kSunAltitude, { Line(22, 0.5f, 1, 0, 0) });
+  cfg.visible_ = RenderConfig::kFull;
+  cfg.intensity_factor_ = 0;  // Exclude the independent light sample from the opacity oracle.
+  cfg.globe_back_fade_ = 3;
+  cfg.display_overlay_ = true;
+  auto& line = cfg.angular_dist_grid_.front();
+  line.width_px_ = kMinStrokePx;
+  RenderConsumer rc(cfg, lumice::test::kTestThreadBudget, ColorClassTable{}, MakeSun());
+  const auto narrow = SnapshotOnce(&rc);
+  const auto marked = [](const auto& bytes) {
+    return std::count_if(bytes.begin(), bytes.end(), [](auto b) { return b != 0; });
+  };
+  ASSERT_GT(marked(narrow), 0);
+  line.width_px_ = 6;
+  rc.ResetWith(cfg, MakeSun());
+  const auto wide = SnapshotOnce(&rc);
+  EXPECT_GT(marked(wide), marked(narrow));
+  line.opacity_ = 0.25f;
+  rc.ResetWith(cfg, MakeSun());
+  const auto faint = SnapshotOnce(&rc);
+  EXPECT_EQ(marked(faint), marked(wide));
+  EXPECT_LT(*std::max_element(faint.begin(), faint.end()), *std::max_element(wide.begin(), wide.end()));
+  line.center_ = annotation::kMarkerAntisolar + 1;
+  rc.ResetWith(cfg, MakeSun());
+  const auto back = SnapshotOnce(&rc);
+  EXPECT_EQ(CountMarked(rc.AngularDistMasksForTest().front()), 0u);
+  EXPECT_GT(marked(back), 0);
+  line.width_px_ = kMinStrokePx;
+  rc.ResetWith(cfg, MakeSun());
+  const auto back_thin = SnapshotOnce(&rc);
+  EXPECT_LT(marked(back_thin), marked(back));
+  RenderConsumer fresh(cfg, lumice::test::kTestThreadBudget, ColorClassTable{}, MakeSun());
+  EXPECT_EQ(SnapshotOnce(&fresh), back_thin);
 }
 
 TEST(RenderConsumerAngularDist, GlobeCircleAppearsAtTheGlobeRadius) {

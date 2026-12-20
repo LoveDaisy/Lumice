@@ -149,8 +149,8 @@ void RegisterScreenshotExportOptionsTests(ImGuiTestEngine* engine) {
       ResetTestState();
       SetHorizonAndGrid(/*horizon_line=*/true, /*horizon_label=*/false, /*grid_line=*/false, /*grid_label=*/true);
       gui::g_state.show_lens_border_line = true;
-      gui::g_state.show_sun_circles_line = false;
-      gui::g_state.show_sun_circles_label = false;
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line = false;
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].label = false;
       for (gui::MarkerAppearance& m : gui::g_state.markers) {
         m.show = false;
         m.label = false;
@@ -162,7 +162,8 @@ void RegisterScreenshotExportOptionsTests(ImGuiTestEngine* engine) {
       IM_CHECK(sel.horizon_line && !sel.horizon_label);
       IM_CHECK(!sel.grid_line && sel.grid_label);
       IM_CHECK(sel.lens_border_line);
-      IM_CHECK(!sel.sun_circles_line && !sel.sun_circles_label);
+      IM_CHECK(!sel.circles[lumice::gui::AngularDistFamily::kSun].line &&
+               !sel.circles[lumice::gui::AngularDistFamily::kSun].label);
       IM_CHECK(!sel.markers_line && sel.markers_label);
 
       IM_CHECK(!IsDisabled(ctx->ItemInfo("**/##ss_horizon_line")));

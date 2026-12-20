@@ -247,21 +247,21 @@ void SeedNonDefaultView() {
   // annotation whose export carries DATA rather than a flag, so leaving it at its (off) default
   // would make every assertion about it below vacuous and would hide the intent divergence it
   // introduces from IntentionalDivergenceFieldsMatchDocumentedSet.
-  g_state.show_sun_circles_line = true;
-  g_state.sun_circle_angles = { 9.0f, 22.0f, 46.0f };
-  g_state.sun_circles_color[0] = 0.25f;
-  g_state.sun_circles_color[1] = 0.50f;
-  g_state.sun_circles_color[2] = 0.75f;
-  g_state.sun_circles_alpha = 0.4f;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].line = true;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].angles = { 9.0f, 22.0f, 46.0f };
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].color[0] = 0.25f;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].color[1] = 0.50f;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].color[2] = 0.75f;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].alpha = 0.4f;
   // The view circles, on for the same reason the sun circles are: a second family whose export
   // carries DATA, and a list that is EMPTY by default — so left alone, both arms would agree on an
   // empty list and the divergence its three keys introduce would be vacuous.
-  g_state.show_view_dist_line = true;
-  g_state.view_dist_angles = { 15.0f, 30.0f };
-  g_state.view_dist_color[0] = 0.10f;
-  g_state.view_dist_color[1] = 0.80f;
-  g_state.view_dist_color[2] = 0.30f;
-  g_state.view_dist_alpha = 0.35f;
+  g_state.circles[lumice::gui::AngularDistFamily::kView].line = true;
+  g_state.circles[lumice::gui::AngularDistFamily::kView].angles = { 15.0f, 30.0f };
+  g_state.circles[lumice::gui::AngularDistFamily::kView].color[0] = 0.10f;
+  g_state.circles[lumice::gui::AngularDistFamily::kView].color[1] = 0.80f;
+  g_state.circles[lumice::gui::AngularDistFamily::kView].color[2] = 0.30f;
+  g_state.circles[lumice::gui::AngularDistFamily::kView].alpha = 0.35f;
   // The coordinate grid, on for the same reason the circles are: it is the other annotation whose
   // export carries DATA, and leaving it at its default would make every assertion about it vacuous.
   // fov 55 picks a 10 deg step (ComputeGridStep), which expands to 16 parallels and 36 meridians —
@@ -279,8 +279,8 @@ void SeedNonDefaultView() {
   // two switches would then agree by accident.
   g_state.show_horizon_label = true;
   g_state.show_grid_label = true;
-  g_state.show_sun_circles_label = true;
-  g_state.show_view_dist_label = true;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].label = true;
+  g_state.circles[lumice::gui::AngularDistFamily::kView].label = true;
   // The front-hemisphere clip, ON. It is a view setting like the five above and diverges the same
   // way (constant on the commit arm, the user's switch on the export arm), so leaving it at its
   // off default would make both halves of the divergence vacuous for this field.
@@ -459,7 +459,7 @@ TEST(SceneCommitChain, TheExportIntentTurnsOffCircleLinesWithoutDroppingTheirLab
   SeedNonDefaultView();  // leaves show_sun_circles_label true
   // Everything else about the circles stays as the fixture set it — only the switch moves, so a
   // difference in the output can be attributed to the switch and nothing else.
-  g_state.show_sun_circles_line = false;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].line = false;
 
   nlohmann::json export_doc;
   ASSERT_NO_THROW(export_doc = nlohmann::json::parse(CoreJson(g_state)));
@@ -480,8 +480,8 @@ TEST(SceneCommitChain, TheExportIntentTurnsOffCircleLinesWithoutDroppingTheirLab
 // except the one boolean.
 TEST(SceneCommitChain, TheExportIntentOmitsCirclesTheUserTurnedOffEntirely) {
   SeedNonDefaultView();
-  g_state.show_sun_circles_line = false;
-  g_state.show_sun_circles_label = false;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].line = false;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].label = false;
 
   nlohmann::json export_doc;
   ASSERT_NO_THROW(export_doc = nlohmann::json::parse(CoreJson(g_state)));
@@ -883,13 +883,13 @@ TEST(SceneCommitChain, IntentionalDivergenceFieldsMatchDocumentedSet) {
       commit_doc["render"][0].erase(key);
       export_doc["render"][0].erase(key);
     }
-    // "grid" itself stays in the comparison below: only its sixteen diverging sub-fields are
+    // "grid" itself stays in the comparison below: only its diverging sub-fields are
     // exempted here, by sub-key rather than by erasing the whole object, so any remaining grid
     // sub-field keeps being checked for an accidental intent-dependent drift.
     for (const char* sub :
-         { "horizon", "angular_dist", "view_dist", "elevation", "longitude", "markers", "markers_opacity",
-           "markers_radius_px", "horizon_label", "label", "angular_dist_label", "view_dist_label", "elevation_line",
-           "longitude_line", "angular_dist_line", "view_dist_line" }) {
+         { "horizon", "horizon_style", "display_overlay", "angular_dist", "view_dist", "elevation", "longitude",
+           "markers", "markers_opacity", "markers_radius_px", "horizon_label", "label", "angular_dist_label",
+           "view_dist_label", "elevation_line", "longitude_line", "angular_dist_line", "view_dist_line" }) {
       EXPECT_TRUE(commit_doc["render"][0]["grid"].contains(sub))
           << "offset " << offset << ": \"grid." << sub << "\" is no longer emitted";
       commit_doc["render"][0]["grid"].erase(sub);

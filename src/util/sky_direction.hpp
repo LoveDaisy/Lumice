@@ -43,6 +43,17 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr float kDeg2Rad = kPi / 180.0f;
 constexpr float kRad2Deg = 180.0f / kPi;
 
+// Great-circle separation of two nonzero sky directions. Near parallel or antiparallel,
+// acos(dot) loses the first-order change across adjacent pixels; the cross product retains it.
+// Shared by the mask fields and cursor readout. GLSL twin: skySeparationDeg in preview_renderer.cpp.
+inline float SkySeparationDeg(const float ref[3], float x, float y, float z) {
+  const float cx = ref[1] * z - ref[2] * y;
+  const float cy = ref[2] * x - ref[0] * z;
+  const float cz = ref[0] * y - ref[1] * x;
+  const float dot = ref[0] * x + ref[1] * y + ref[2] * z;
+  return std::atan2(std::sqrt(cx * cx + cy * cy + cz * cz), dot) * kRad2Deg;
+}
+
 // Direction light travels -> (altitude, azimuth) in degrees of the sky point it comes from —
 // which for an OUTGOING ray direction is exactly the sky point the ray is displayed at.
 // Altitude in [-90, 90]; azimuth wrapped into (-180, 180]. `dir` need not be normalized beyond

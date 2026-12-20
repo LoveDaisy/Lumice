@@ -101,7 +101,7 @@ namespace {
 // Replace the filter-only file baseline with the project projection (same count),
 // then add natural_visible and two derived status-bar fields.
 // The last successful composite exposure push belongs to the server session only.
-constexpr std::size_t kExpectedGovernedFieldCount = 107;
+constexpr std::size_t kExpectedGovernedFieldCount = 102;
 
 std::vector<std::string> AllGovernedFieldNames() {
   std::vector<std::string> names;
@@ -194,7 +194,7 @@ TEST(UserDefaultsEligibility, RepresentativeFieldsMapToTheDesignedVerdicts) {
     // The view circles' list and fold state: pinned for the same reason `markers` is — a vector
     // field and a panel-fold bool that are nonetheless eligible, because the tier decides, and
     // neither key path carries a document-local index.
-    { "view_dist_angles", DefaultEligibility::kEligible, IneligibleReason::kNone },
+    { "circles", DefaultEligibility::kEligible, IneligibleReason::kNone },
     { "angular_dist_section_open", DefaultEligibility::kEligible, IneligibleReason::kNone },
     { "show_lens_border_line", DefaultEligibility::kEligible, IneligibleReason::kNone },
     // namespace 4 — collections. A key path into these carries a document-local index.

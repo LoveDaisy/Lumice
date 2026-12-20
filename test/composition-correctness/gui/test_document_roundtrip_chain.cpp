@@ -325,10 +325,10 @@ const std::vector<FieldProbe>& FieldProbes() {
       // NOT {22, 46}: that is already the default, so a serializer that dropped the key entirely
       // would still round-trip it. The EveryProbeWritesSomethingOtherThanTheDefault case below
       // exists because this exact mistake was made here first and passed.
-      [](GuiState& s) { s.sun_circle_angles = { 9.0f, 22.0f, 46.0f }; },
+      [](GuiState& s) { s.circles[lumice::gui::AngularDistFamily::kSun].angles = { 9.0f, 22.0f, 46.0f }; },
       [](const GuiState& s) {
         std::string out;
-        for (float a : s.sun_circle_angles) {
+        for (float a : s.circles[lumice::gui::AngularDistFamily::kSun].angles) {
           out += std::to_string(a) + ";";
         }
         return out;
@@ -341,21 +341,23 @@ const std::vector<FieldProbe>& FieldProbes() {
     // which owns the commit/export split; this file owns the .lmc round trip.
     { "overlay.view_dist",
       [](GuiState& s) {
-        s.show_view_dist_line = true;
-        s.show_view_dist_label = true;
-        s.view_dist_angles = { 15.0f, 30.0f, 45.0f };
-        s.view_dist_color[0] = 0.1f;
-        s.view_dist_color[1] = 0.2f;
-        s.view_dist_color[2] = 0.3f;
-        s.view_dist_alpha = 0.7f;
+        s.circles[lumice::gui::AngularDistFamily::kView].line = true;
+        s.circles[lumice::gui::AngularDistFamily::kView].label = true;
+        s.circles[lumice::gui::AngularDistFamily::kView].angles = { 15.0f, 30.0f, 45.0f };
+        s.circles[lumice::gui::AngularDistFamily::kView].color[0] = 0.1f;
+        s.circles[lumice::gui::AngularDistFamily::kView].color[1] = 0.2f;
+        s.circles[lumice::gui::AngularDistFamily::kView].color[2] = 0.3f;
+        s.circles[lumice::gui::AngularDistFamily::kView].alpha = 0.7f;
         s.angular_dist_section_open = true;
       },
       [](const GuiState& s) {
-        std::string out = std::to_string(s.show_view_dist_line) + " " + std::to_string(s.show_view_dist_label) + " ";
-        for (float a : s.view_dist_angles) {
+        std::string out = std::to_string(s.circles[lumice::gui::AngularDistFamily::kView].line) + " " +
+                          std::to_string(s.circles[lumice::gui::AngularDistFamily::kView].label) + " ";
+        for (float a : s.circles[lumice::gui::AngularDistFamily::kView].angles) {
           out += std::to_string(a) + ";";
         }
-        out += " " + JoinFloats(s.view_dist_color, 3) + " " + std::to_string(s.view_dist_alpha) + " " +
+        out += " " + JoinFloats(s.circles[lumice::gui::AngularDistFamily::kView].color, 3) + " " +
+               std::to_string(s.circles[lumice::gui::AngularDistFamily::kView].alpha) + " " +
                std::to_string(s.angular_dist_section_open);
         return out;
       } },
@@ -370,11 +372,11 @@ const std::vector<FieldProbe>& FieldProbes() {
       [](GuiState& s) {
         s.horizon_alpha = 0.3f;
         s.grid_alpha = 0.4f;
-        s.sun_circles_alpha = 0.6f;
+        s.circles[lumice::gui::AngularDistFamily::kSun].alpha = 0.6f;
       },
       [](const GuiState& s) {
         return std::to_string(s.horizon_alpha) + " " + std::to_string(s.grid_alpha) + " " +
-               std::to_string(s.sun_circles_alpha);
+               std::to_string(s.circles[lumice::gui::AngularDistFamily::kSun].alpha);
       } },
   };
   return kProbes;

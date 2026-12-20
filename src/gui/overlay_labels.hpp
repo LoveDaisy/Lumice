@@ -24,17 +24,13 @@ struct OverlayLabel {
 // parallel marker mean different things and may crowd, two circle markers may not. Public because
 // the sets built in app_panels.cpp choose between them by name rather than by literal.
 constexpr int kGroupGrid = 0;
-constexpr int kGroupSunCircles = 1;
 // The sky reference points' names. Its own group, not the circles': a marker's name sits beside a
 // single point rather than along a curve, and two DIFFERENT reference points that happen to project
 // close together must both stay named — suppressing one would say the sky has fewer named
 // directions than it does, which is the opposite of what this family is for.
 constexpr int kGroupMarkers = 2;
-// The view circles (about the optical axis) are their own group, not the sun circles': the two
-// families are told apart by colour, and a 22 deg ring about the sun crossing a 30 deg ring about
-// the axis is two different facts that may crowd — while two rings of ONE family may not, since
-// nothing but the number distinguishes them. Same reasoning as the grid/circle split above.
-constexpr int kGroupViewCircles = 3;
+// One collision group per centre. Labels in different colours are independent.
+constexpr int kGroupSunCircles = kGroupMarkers + 1;
 
 // Turn core's label anchors into OverlayLabels the two draw paths already understand. Kept here
 // rather than in either caller because both of them need it and the conversion — canvas pixels to

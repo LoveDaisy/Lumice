@@ -45,7 +45,7 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 ```c
 // lumice_api_version.h——叶子头；在使用该宏的文件里显式包含
 //（lumice_base.h 刻意不包含它，原因见下）
-#define LUMICE_API_VERSION 504        // ABI 版本，编码为 major*100 + minor（v5.04）
+#define LUMICE_API_VERSION 505        // ABI 版本，编码为 major*100 + minor（v5.05）
 // v5.04 追加 SceneSetExclusiveColors、SetNaturalVisible、FrameGetColorAssignment
 // 和 LUMICE_ColorAssignment；既有符号及结构体布局不变。
 // v5.03 追加 GetActiveScatteringLayerCount；既有符号及结构体布局不变。
@@ -66,6 +66,8 @@ Lumice 的 C API 按能力拆成六个头文件，每个能力一个；按用到
 #define LUMICE_MAX_RENDER_RESULTS 16  // 渲染结果数组最大容量
 #define LUMICE_MAX_STATS_RESULTS 1    // 统计结果数组最大容量
 ```
+
+**ABI 505：必须重新编译场景客户端。** `LUMICE_GridLine` 24 → 36 字节、`LUMICE_RenderParam` 6460 → 9560 字节。新增 `width_px`（0 取 3 px，旧 `width` 仍无效），`angular_dist` 的 `center`（0 为太阳，否则为标记 ID + 1）、`draw`（0 沿用开关，位 0 线、位 1 字）。渲染器新增 `custom_horizon_style`、`horizon_color`、`horizon_opacity`、独立的 `horizon_width_px` 和 `display_overlay`。见[配置说明](../configuration_zh.md)。
 
 `LUMICE_API_VERSION` 让调用方把编译时依赖的 ABI 钉死，在不匹配时编译期报错，而不是撞上结构体布局漂移导致的静默 UB：
 
@@ -250,7 +252,7 @@ ProfileDefaults 的选项控制上下文校验、掠射提示及相对秩判据�
 
 **v4.49** 是纯追加加一处行为恢复。新增 `LUMICE_CouldFilterMatchFace(crystal, face, symmetry)`——考虑 filter 自身 P/B/D 的 `LUMICE_CouldCrystalHaveFace`（没有面积的面仍可经由 filter 对称重新编号到的面匹配）——以及 `LUMICE_ExpandRaypathClass(crystal, faces, n, symmetry, semantics, out, &count)`，按两种含义之一（`LUMICE_SYMMETRY_SEMANTICS_LABEL` / `LUMICE_SYMMETRY_SEMANTICS_PHYSICAL`）给出一条光路在一组对称位下的等价类（至多 `LUMICE_MAX_RAYPATH_CLASS_MEMBERS` 个成员）。行为：**filter** 的 P/B/D 恢复为标号等价，与 v4.46 及以前相同——P、B 不论晶体形状与取向都生效，D 不变。下文 v4.47、v4.48 所述的收窄现在只适用于光路分析列表的分组；`LUMICE_GetCrystalSymmetry` 与 `LUMICE_IsPApplicable` / `LUMICE_IsBApplicable` 含义不变，服务于该分组与 filter 编辑器的提示（见 `raypath-symmetry.zh.md` §1.1）。没有结构体变化。
 
-**最近一次这样的 break 是 v4.48。** `LUMICE_CrystalSymmetry` 在 `d_effective` 之后新增尾部字段 `p_effective`、`b_effective`（sizeof 16 → 24）；`LUMICE_GetCrystalSymmetry` 会写满整个结构体，调用方需重新编译。同时新增 `LUMICE_IsPApplicable(roll 类型, roll 全宽)` 与 `LUMICE_IsBApplicable(方位角类型, 方位角全宽, zenith 类型, zenith 中心, zenith 全宽)`——P、B 的取向分布一半（对应 `LUMICE_IsDApplicable`）。光路约化现在只在 roll 对 60° 平移不变（满圈 uniform）时应用 P，只在 zenith 关于 90° 对称且方位角满圈 uniform 时应用 B：Parry 弧不再把 3-5 与 4-6 并为一行，板状晶体不再把 1-3 与 2-3 并为一行。`p_effective` / `b_effective` 是这两个条件再与形状相交（`rotation_step < 6` / `horizontal_mirror`）。
+**v4.48 也有布局变更。** `LUMICE_CrystalSymmetry` 在 `d_effective` 之后新增尾部字段 `p_effective`、`b_effective`（sizeof 16 → 24）；`LUMICE_GetCrystalSymmetry` 会写满整个结构体，调用方需重新编译。同时新增 `LUMICE_IsPApplicable(roll 类型, roll 全宽)` 与 `LUMICE_IsBApplicable(方位角类型, 方位角全宽, zenith 类型, zenith 中心, zenith 全宽)`——P、B 的取向分布一半（对应 `LUMICE_IsDApplicable`）。光路约化现在只在 roll 对 60° 平移不变（满圈 uniform）时应用 P，只在 zenith 关于 90° 对称且方位角满圈 uniform 时应用 B：Parry 弧不再把 3-5 与 4-6 并为一行，板状晶体不再把 1-3 与 2-3 并为一行。`p_effective` / `b_effective` 是这两个条件再与形状相交（`rotation_step < 6` / `horizontal_mirror`）。
 
 **`p_effective` 的当前语义（不占版本号——零 ABI 变化，无结构体变化）：** 它现在报告分析分组自身的推导——保留旋转集（roll 周期性，加上「zenith 关于 0°/180° 对称且方位角满圈 uniform」时极点折回的 180° 子群，再与形状实有旋转相交）——而非 roll 探针再交 `rotation_step`。Lowitz 对齐（zenith 高斯中心在极点、roll 锁定）会把 `p_effective` 从 0 翻到 1：其 180° 子群在该处合并分析行。`LUMICE_IsPApplicable` 本身不变，仍回答 roll 单一问题；台账见 `lumice_api_version.h`。
 

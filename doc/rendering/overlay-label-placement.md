@@ -92,8 +92,9 @@ dual_fisheye 经度 x-span 114/256px → 227/384px，各点唯一。
 2. `EmitCurveLabel` 在每条可见弧的 invis→vis 入口产一个锚。完全可见的纬圈或地平线退回一个
    canonical 可见样本；`WalkRingFamily` 为完全可见的太阳角距圈或视轴角距圈产至多四个 90° 间隔锚点。
 3. 子午线使用上文 owner 选定的赤道优先规则，不走通用弧入口。
-4. 当前曲线家族为 horizon、elevation、longitude、以太阳为中心的 angular-distance circle 和以
-   lens center 为中心的 view-distance circle。具名天空 marker 作为点样本复用同一投影/可见性 frame。
+4. 曲线家族为 horizon、elevation、longitude、以天球参考方向为中心的 angular-distance circle 和以
+   lens center 为中心的 view-distance circle。GUI 按组请求，使用同一视图；Sun、Antisolar、Anthelion、
+   Subsun 的参考方向复用 marker 方向解析，不要求该点可见或开启。角度标签按所选圆心解释。
 5. GUI `annotation_anchors.cpp` 把 C API 结果转换成带类型的 anchor sets；`overlay_labels.cpp` 负责
    外观、视口 clamp 与碰撞抑制。因此 CLI 与 GUI 共享 placement 语义和 clamp 规则，但末端有意分叉：
    GUI 可抑制拥挤 label，CLI 绘制 core 交付的每一个 anchor。

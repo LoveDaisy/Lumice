@@ -17,11 +17,22 @@ struct ViewParam {
 void to_json(nlohmann::json& j, const ViewParam& v);
 void from_json(const nlohmann::json& j, ViewParam& v);
 
+struct HorizonStyle {
+  float color_[3]{ 0.8f, 0.2f, 0.2f };
+  float opacity_{ 0.6f };
+  float width_px_{};  // zero = historical stroke
+};
+void to_json(nlohmann::json& j, const HorizonStyle& style);
+void from_json(const nlohmann::json& j, HorizonStyle& style);
+
 struct GridLineParam {
   float value_{};
-  float width_{ 1.0f };
+  float width_{ 1.0f };  // legacy, inert
   float opacity_{ 1.0f };
   float color_[3]{ 1.0f, 1.0f, 1.0f };
+  float width_px_{};
+  int center_{};  // angular_dist: 0 = sun, otherwise MarkerRefId + 1
+  int draw_{};    // angular_dist: 0 = inherit, otherwise bit 0 line / bit 1 label
 };
 
 void to_json(nlohmann::json& j, const GridLineParam& l);
@@ -283,10 +294,8 @@ struct RenderConfig {
   bool angular_dist_grid_line_ = true;
   bool view_dist_grid_line_ = true;
   // Draw the TEXT labels — the angle each line stands for, "22\u00b0" and the like — next to the
-  // three line families. One switch per family, mirroring the GUI's three
-  // (show_horizon_label / show_grid_label / show_sun_circles_label, gui_state.hpp), because those
-  // three are independently settable there and a config that could not express the same three
-  // states would be unable to describe what the GUI is showing.
+  // line families. As in the GUI, labels are independent of the line switches. Named angular
+  // distance groups can override the family defaults per entry via GridLineParam::draw_.
   //
   // TWO LAYERS, and they are not the same statement. Whether the label GEOMETRY is computed is
   // what these fields decide, independently of whether the family's own line is drawn: a
@@ -332,6 +341,8 @@ struct RenderConfig {
   // sets nothing else looks like the legacy pair.
   float markers_opacity_ = 0.6f;
   float markers_radius_px_ = 8.0f;
+  HorizonStyle horizon_style_;
+  bool display_overlay_ = false;
 };
 
 // The field-set guard for RenderConfig, kept beside the struct so the list of names has one owner
@@ -362,7 +373,7 @@ inline void RenderConfigFieldSetGuard(const RenderConfig& c) {
                                 angular_dist_grid, view_dist_grid, elevation_grid, longitude_grid, horizon,
                                 elevation_grid_line, longitude_grid_line, angular_dist_grid_line, view_dist_grid_line,
                                 horizon_label, grid_label, angular_dist_label, view_dist_label, zenith_nadir, markers,
-                                markers_opacity, markers_radius_px] = c;
+                                markers_opacity, markers_radius_px, horizon_style, display_overlay] = c;
 }
 
 NLOHMANN_JSON_SERIALIZE_ENUM(    // declare

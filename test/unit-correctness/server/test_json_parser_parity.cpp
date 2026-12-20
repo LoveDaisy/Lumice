@@ -307,6 +307,9 @@ void AddGridLines(const char* name, const std::vector<lumice::GridLineParam>& a,
   for (std::size_t i = 0; i < a.size(); i++) {
     const std::string prefix = std::string(name) + "[" + std::to_string(i) + "].";
     AddFloat((prefix + "value").c_str(), a[i].value_, b[i].value_, out);
+    AddFloat((prefix + "width_px").c_str(), a[i].width_px_, b[i].width_px_, out);
+    AddScalar((prefix + "center").c_str(), a[i].center_, b[i].center_, out);
+    AddScalar((prefix + "draw").c_str(), a[i].draw_, b[i].draw_, out);
     AddFloat((prefix + "width").c_str(), a[i].width_, b[i].width_, out);
     AddFloat((prefix + "opacity").c_str(), a[i].opacity_, b[i].opacity_, out);
     AddFloatArray((prefix + "color").c_str(), a[i].color_, b[i].color_, 3, out);
@@ -347,8 +350,8 @@ void AddMarkers(const std::vector<lumice::MarkerStyleParam>& a, const std::vecto
 // already being wasted between ZenithNadirParam and markers_. So the assert below is a tripwire
 // for MOST additions, not for all of them, and adding a field is not licensed by it staying quiet.
 std::string FieldDiff(const lumice::RenderConfig& a, const lumice::RenderConfig& b) {
-  static_assert(sizeof(lumice::RenderConfig) == 280, "Update FieldDiff when RenderConfig fields change");
-  static_assert(sizeof(lumice::GridLineParam) == 24, "Update AddGridLines when GridLineParam fields change");
+  static_assert(sizeof(lumice::RenderConfig) == 304, "Update FieldDiff when RenderConfig fields change");
+  static_assert(sizeof(lumice::GridLineParam) == 36, "Update AddGridLines when GridLineParam fields change");
   static_assert(sizeof(lumice::MarkerStyleParam) == 20, "Update AddMarkers when MarkerStyleParam fields change");
   std::string out;
   AddScalar("id", a.id_, b.id_, &out);
@@ -376,6 +379,10 @@ std::string FieldDiff(const lumice::RenderConfig& a, const lumice::RenderConfig&
   AddGridLines("grid.view_dist", a.view_dist_grid_, b.view_dist_grid_, &out);
   AddGridLines("grid.elevation", a.elevation_grid_, b.elevation_grid_, &out);
   AddGridLines("grid.longitude", a.longitude_grid_, b.longitude_grid_, &out);
+  AddFloatArray("grid.horizon_style.color", a.horizon_style_.color_, b.horizon_style_.color_, 3, &out);
+  AddFloat("grid.horizon_style.opacity", a.horizon_style_.opacity_, b.horizon_style_.opacity_, &out);
+  AddFloat("grid.horizon_style.width_px", a.horizon_style_.width_px_, b.horizon_style_.width_px_, &out);
+  AddScalar("grid.display_overlay", a.display_overlay_, b.display_overlay_, &out);
   AddScalar("grid.horizon", static_cast<int>(a.horizon_), static_cast<int>(b.horizon_), &out);
   AddScalar("grid.elevation_line", static_cast<int>(a.elevation_grid_line_), static_cast<int>(b.elevation_grid_line_),
             &out);
@@ -1266,6 +1273,17 @@ TEST(JsonParserParity, GridFamilyLineSwitchesExplicitTrueIsNotConfusedWithOmitte
   ASSERT_TRUE(ParseWithBoth(text, &p));
   EXPECT_TRUE(p.via_capi.renderers_.begin()->second == p.core.renderers_.begin()->second);
   EXPECT_TRUE(p.via_capi.renderers_.begin()->second.elevation_grid_line_);
+}
+
+TEST(JsonParserParity, StrokeWidthRequiresANumberInRange) {
+  for (const auto* value : { "true", "false", "0.5", "1", "12.1" }) {
+    for (const auto& grid : { std::string(R"({"view_dist":[{"value":22,"width_px":)") + value + "}]}",
+                              std::string(R"({"horizon_style":{"width_px":)") + value + "}}" }) {
+      const auto text = WrapRenderWithGrid(grid);
+      EXPECT_FALSE(ParseWithCore(text).ok) << grid;
+      EXPECT_FALSE(CapiAcceptsEndToEnd(text)) << grid;
+    }
+  }
 }
 
 // --- render.grid.view_dist / view_dist_line / view_dist_label: the axis-referenced family (v4.39) ---

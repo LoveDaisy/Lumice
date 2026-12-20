@@ -76,13 +76,12 @@ bool DrawBoundField(const std::string& key, const FieldSchemaEntry& schema, GuiS
           constraint.enabled, constraint.disabled_reason, nullptr, 420);
       return changed;
     }
-    case FieldControl::kSunAngles:
-    case FieldControl::kViewAngles: {
-      const auto family =
-          schema.control == FieldControl::kSunAngles ? AngularDistFamily::kSun : AngularDistFamily::kView;
-      const auto before = AngularDistFamilyAngles(state, family);
-      components::DrawPopupMenu(id, "Edit angles...", [&] { RenderCircleAngleEditorPopup(family, false); });
-      return before != AngularDistFamilyAngles(state, family);
+    case FieldControl::kCircleAngles: {
+      const auto family = schema.family;
+      const auto before = state.circles[family].angles;
+      components::DrawPopupMenu(id, "Edit angles...",
+                                [&] { RenderCircleAngleEditor(state, family, CircleEditorSurface::kSettings); });
+      return before != state.circles[family].angles;
     }
     case FieldControl::kBackground: {
       const components::Command command{ "choose", "Choose file..." };

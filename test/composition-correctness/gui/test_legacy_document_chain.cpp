@@ -138,8 +138,8 @@ const LegacyDocCase kGuiNativeCases[] = {
       EXPECT_TRUE(s.show_horizon_label);
       EXPECT_FALSE(s.show_grid_line);
       EXPECT_FALSE(s.show_grid_label);
-      EXPECT_TRUE(s.show_sun_circles_line);
-      EXPECT_TRUE(s.show_sun_circles_label);
+      EXPECT_TRUE(s.circles[lumice::gui::AngularDistFamily::kSun].line);
+      EXPECT_TRUE(s.circles[lumice::gui::AngularDistFamily::kSun].label);
     } },
 
   // A hand-edited file can carry both spellings. The specific keys win, or the split is undoable by
@@ -420,8 +420,8 @@ TEST(LegacyDocumentChain, OverlayLineAndLabelStaySeparateThroughASave) {
   g_state.show_horizon_label = false;
   g_state.show_grid_line = false;
   g_state.show_grid_label = true;
-  g_state.show_sun_circles_line = true;
-  g_state.show_sun_circles_label = true;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].line = true;
+  g_state.circles[lumice::gui::AngularDistFamily::kSun].label = true;
 
   GuiState loaded;
   ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(g_state), loaded));
@@ -429,8 +429,8 @@ TEST(LegacyDocumentChain, OverlayLineAndLabelStaySeparateThroughASave) {
   EXPECT_FALSE(loaded.show_horizon_label);
   EXPECT_FALSE(loaded.show_grid_line);
   EXPECT_TRUE(loaded.show_grid_label);
-  EXPECT_TRUE(loaded.show_sun_circles_line);
-  EXPECT_TRUE(loaded.show_sun_circles_label);
+  EXPECT_TRUE(loaded.circles[lumice::gui::AngularDistFamily::kSun].line);
+  EXPECT_TRUE(loaded.circles[lumice::gui::AngularDistFamily::kSun].label);
 }
 
 // A document written to an actual file and read back off it. Everything else here works on strings;

@@ -295,8 +295,29 @@
 #include "support/gui_readiness.hpp"
 #include "support/pixel_diff_metrics.hpp"
 #include "test_gui_shared.hpp"
+#include "util/annotation_line_width.hpp"
 
 namespace {
+
+enum class StrokeFixture {
+  kDefault,
+  kView,
+  kStyled,
+  kMinHorizon,
+  kMinCircle,
+  kSubsunClose,
+  kAnthelionOpposite,
+  kSubsunNoLanding
+};
+
+bool NarrowRing(StrokeFixture fixture) {
+  return fixture == StrokeFixture::kSubsunClose || fixture == StrokeFixture::kAnthelionOpposite ||
+         fixture == StrokeFixture::kSubsunNoLanding;
+}
+
+bool IsolatedStroke(StrokeFixture fixture) {
+  return fixture == StrokeFixture::kMinHorizon || fixture == StrokeFixture::kMinCircle || NarrowRing(fixture);
+}
 
 struct ParityScene {
   const char* name;
@@ -328,7 +349,7 @@ struct ParityScene {
   // not two implementations of the same curve — they are two readings of one. See the exclusion
   // note above for why that makes turning them on raise the PSNR rather than lower it.
   bool show_sun_circles;
-  // The view-center angular-distance circles (grid.view_dist / GuiState::show_view_dist_line) —
+  // The view-center angular-distance circles (grid.view_dist / circles[kView].line) —
   // the same "two readings of one curve" family as show_sun_circles above (same core geometric
   // definition, AngularDistDegOfDir, evaluated from a different reference direction), so turning
   // it on should raise the PSNR the same way the other three do rather than lower it. OFF on
@@ -336,7 +357,7 @@ struct ParityScene {
   // were calibrated (the block-mean means/sigmas documented above kScenes[] were all measured
   // without it), and turning it on here would silently invalidate every one of those measured
   // numbers rather than add coverage. Coverage for this family instead comes from a dedicated
-  // membership-mask row in kLinesOnlyScenes (LinesOnlyScene::force_view_dist), which is measured
+  // membership-mask row in kLinesOnlyScenes (StrokeFixture::kView), which is measured
   // fresh rather than folded into an existing calibration.
   bool show_view_dist;
   // The coordinate grid, on in both scenes for the same reason the circles are: both arms
@@ -388,6 +409,7 @@ struct ParityScene {
   // defaulted, unlike every field above, so the rows that predate it keep their initializers
   // byte-unchanged and read as normal without restating it.
   int display_mode = 0;
+  StrokeFixture strokes = StrokeFixture::kDefault;
 };
 
 // Both scenes share one document (test/e2e/configs/halo_22.json: prism crystals, sun at 20
@@ -1025,11 +1047,7 @@ constexpr int kSceneCount = sizeof(kScenes) / sizeof(kScenes[0]);
 // and the two masks are XORed; the XOR's pixel count and its largest 8-connected blob are the
 // reading (support/pixel_diff_metrics.hpp, the mask entry). Membership rather than colour, because
 // the two arms do not agree on the BYTES of a half-transparent line and are not asked to here: the
-// CLI composites the sun circles (alpha 0.5) and the horizon (0.6) in linear light before the
-// transfer curve, the preview shader after it, so a circle pixel reads (255,242,193) on one arm
-// and (255,242,166) on the other — the GRID OPACITY note above the field table. Whether the pixel
-// IS a circle pixel is what the two arms must agree on, and the masks read identical counts
-// (4061 / 4697 / 3132 circle pixels on the three scenes, arm for arm).
+// The geometry rows measure membership only. The style row also checks the actual blended bytes.
 //
 // THE CANVAS IS WHITE AND THE GRID IS BLACK, and that is the mechanism that makes the simulation
 // absent rather than merely faint. Both arms compute out = clamp(L * scale + background) and
@@ -1089,11 +1107,7 @@ struct LinesOnlyScene {
   const char* base_scene;
   // The XOR's largest 8-connected blob may not exceed this.
   int max_cc_threshold;
-  // Forces show_view_dist on for this row on top of whatever the base scene says (every kScenes[]
-  // row leaves it off — see the field's comment on ParityScene). Only the dedicated
-  // "view_dist_lines" row below sets this; the original three stay byte-for-byte the scenes their
-  // thresholds were calibrated against.
-  bool force_view_dist = false;
+  StrokeFixture strokes = StrokeFixture::kDefault;
 };
 
 //
@@ -1167,7 +1181,13 @@ const LinesOnlyScene kLinesOnlyScenes[] = {
   {"single_lens_angled_lines", "single_lens_angled", /*max_cc_threshold=*/4},
   {"full_sky_dual_fisheye_lines", "full_sky_dual_fisheye", /*max_cc_threshold=*/4},
   {"single_lens_rectilinear_lines", "single_lens_rectilinear", /*max_cc_threshold=*/4},
-  {"view_dist_lines", "full_sky_dual_fisheye", /*max_cc_threshold=*/4, /*force_view_dist=*/true},
+  {"view_dist_lines", "full_sky_dual_fisheye", /*max_cc_threshold=*/4, StrokeFixture::kView},
+  {"styled_circles", "full_sky_dual_fisheye", 4, StrokeFixture::kStyled},
+  {"min_stroke_horizon", "full_sky_dual_fisheye", 4, StrokeFixture::kMinHorizon},
+  {"min_stroke_circle", "full_sky_dual_fisheye", 4, StrokeFixture::kMinCircle},
+  {"narrow_ring_subsun", "full_sky_dual_fisheye", 4, StrokeFixture::kSubsunClose},
+  {"narrow_ring_no_landing", "full_sky_dual_fisheye", 4, StrokeFixture::kSubsunNoLanding},
+  {"narrow_ring_anthelion", "full_sky_dual_fisheye", 4, StrokeFixture::kAnthelionOpposite},
 };
 // clang-format on
 constexpr int kLinesOnlySceneCount = sizeof(kLinesOnlyScenes) / sizeof(kLinesOnlyScenes[0]);
@@ -1175,7 +1195,7 @@ constexpr int kLinesOnlySceneCount = sizeof(kLinesOnlyScenes) / sizeof(kLinesOnl
 // The four overrides a lines-only scene applies to its base row — see the note above for why
 // each is what it is. The exposure is the EV slider's domain floor, not a smaller number.
 constexpr float kLinesOnlyExposureOffset = -8.0f;
-// The ray budget of every lines-only scene, pinned rather than inherited from the base row: the
+// Default lines-only budget (the narrow rings use 1M), pinned rather than inherited from the base row: the
 // simulated image is exposed out of the frame by kLinesOnlyExposureOffset above, so a lines-only
 // scene's ray budget buys it nothing but wall-clock — it does not follow a base row's ray_num when
 // that row's budget changes (e.g. the 2026-09-24 export_parity doubling), see MakeLinesOnlyScene.
@@ -1199,8 +1219,23 @@ ParityScene MakeLinesOnlyScene(const LinesOnlyScene& lines, const ParityScene& b
   ParityScene s = base;
   s.name = lines.name;
   s.show_markers = false;
-  if (lines.force_view_dist) {
+  if (lines.strokes == StrokeFixture::kView || lines.strokes == StrokeFixture::kStyled) {
     s.show_view_dist = true;
+  }
+  s.strokes = lines.strokes;
+  if (IsolatedStroke(s.strokes)) {
+    // Full visibility on an even 2:1 canvas: the horizon bisects two rows of pixel centres.
+    s.lens_type = gui::kLensTypeLinear;
+    s.fov = 90;
+    s.azimuth = s.elevation = s.roll = 0;
+    s.show_grid = s.show_sun_circles = false;
+    s.show_horizon = s.strokes == StrokeFixture::kMinHorizon;
+    s.show_view_dist = s.strokes == StrokeFixture::kMinCircle;
+    if (NarrowRing(s.strokes)) {
+      // Aim at the subsun (the opposite of the anthelion) for the fixture's +20 degree Sun.
+      s.fov = 1;
+      s.elevation = -20;
+    }
   }
   s.exposure_offset = kLinesOnlyExposureOffset;
   std::copy(std::begin(kLinesOnlyCanvasSrgb), std::end(kLinesOnlyCanvasSrgb), std::begin(s.background_srgb));
@@ -1208,8 +1243,8 @@ ParityScene MakeLinesOnlyScene(const LinesOnlyScene& lines, const ParityScene& b
   // Not consulted by the lines-only comparison; zeroed so a reader cannot mistake the base row's
   // calibration for one that applies here.
   s.bm4_threshold = 0.0;
-  // See the note above kLinesOnlyRayNumMillions's declaration for why this is pinned, not inherited.
-  s.ray_num_millions = kLinesOnlyRayNumMillions;
+  // The narrow-field reproduction uses 1M rays. The white canvas removes the light on both arms.
+  s.ray_num_millions = NarrowRing(s.strokes) ? 1.f : kLinesOnlyRayNumMillions;
   return s;
 }
 
@@ -1301,6 +1336,8 @@ struct ExportedRenderInfo {
   // test_scene_commit_chain.cpp, where it is a question about a field and needs no rendered frame;
   // this is the ON half, asked of the document the child process below actually reads.
   bool horizon = false;
+  float horizon_width_px = 0;
+  float view_width_px = 0;
   // The tone operator the exported document names, and the ground it names for it. Read as the
   // STRING the schema actually carries ("screen" / "print", render_config.cpp's to_json), not as an
   // int: an export that wrote the enum's ordinal would parse back to the right tone in this fixture
@@ -1348,7 +1385,12 @@ ExportedRenderInfo ParseExportedRenderInfo(const std::string& json_str) {
     }
   }
   if (jr.contains("grid")) {
-    info.horizon = jr["grid"].value("horizon", false);
+    const auto& grid = jr["grid"];
+    info.horizon = grid.value("horizon", false);
+    if (grid.contains("horizon_style"))
+      info.horizon_width_px = grid["horizon_style"].value("width_px", 0.f);
+    if (grid.contains("view_dist") && !grid["view_dist"].empty())
+      info.view_width_px = grid["view_dist"][0].value("width_px", 0.f);
   }
   info.tone = jr.value("tone", std::string());
   info.display_mode = jr.value("display_mode", std::string());
@@ -1412,7 +1454,14 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
   {
     std::ifstream in(LUMICE_E2E_CONFIG_DIR "/halo_22.json");
     IM_CHECK(in.is_open());
-    const std::string json_str((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string json_str((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (scene.strokes == StrokeFixture::kSubsunNoLanding) {
+      // The full sky receives light but no ray lands in the CLI's narrow view. The GUI
+      // still draws the subsun circle on white, so a bare zero-energy frame cannot pass.
+      auto document = nlohmann::json::parse(json_str);
+      document["crystal"][0]["axis"] = { { "zenith", 30 }, { "azimuth", 0 }, { "roll", 0 } };
+      json_str = document.dump();
+    }
     IM_CHECK(gui::DeserializeFromJson(json_str, gui::g_state));
   }
 
@@ -1443,45 +1492,49 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
   gui::g_state.aspect_preset = scene.aspect_preset;
   gui::g_state.aspect_portrait = scene.aspect_portrait;
   gui::g_state.show_horizon_line = scene.show_horizon;
-  gui::g_state.show_sun_circles_line = scene.show_sun_circles;
-  gui::g_state.show_view_dist_line = scene.show_view_dist;
+  gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line = scene.show_sun_circles;
+  gui::g_state.circles[lumice::gui::AngularDistFamily::kView].line = scene.show_view_dist;
   gui::g_state.show_grid_line = scene.show_grid;
   std::copy(std::begin(scene.grid_srgb), std::end(scene.grid_srgb), std::begin(gui::g_state.grid_color));
   for (gui::MarkerAppearance& m : gui::g_state.markers) {
     m.show = scene.show_markers;
   }
-  // FULL OPACITY, deliberately, and not the 0.3 a user gets. The two arms composite an overlay
-  // line in different colour spaces — the CLI blends it into radiance before the transfer curve
-  // (server/render.cpp PostSnapshot), the preview shader after it (overlayAuxLines runs on the
-  // already-gamma-encoded colour) — so a partially transparent line lands on different bytes on
-  // the two sides even when it covers the same pixels. Measured on this scene at alpha 0.3 over
-  // its background: 129 vs 160 per channel, 2.7 dB off the whole-frame PSNR. At alpha 1 the
-  // background term drops out of both formulas and they agree exactly, which is what lets this
-  // gate measure WHERE the curves land — the thing this task changed — instead of re-measuring
-  // a divergence it did not introduce and does not fix. See the exclusion note in the header.
+  // Preserve the opacity and level fixtures the geometry rows were calibrated on.
   gui::g_state.grid_alpha = 1.0f;
-  // The markers take the same override for the same reason, and they need it more than the
-  // lines do: a ring is a handful of pixels, so a per-pixel byte difference on every one of
-  // them is most of what the marker contributes to the frame at all.
   gui::g_state.markers_alpha = 1.0f;
-  // The horizon is the one line that CANNOT take that override, and the reason is a decision
-  // rather than an oversight: core has no per-annotation appearance fields for it (unlike
-  // GridLineParam) and paints it from a file-scope constant, kOutlineAlpha = 0.6 in
-  // server/render.cpp, chosen to equal this GUI default. Raising the GUI side to 1 would make
-  // the two arms disagree about the line's COLOUR, which is a larger error than the
-  // colour-space residual the shared 0.6 leaves. So the value is pinned rather than overridden
-  // — pinned, and not merely left at its default, so that a change to either constant fails
-  // here instead of quietly re-introducing the residual at a new size.
   gui::g_state.horizon_alpha = 0.6f;
-  // The default list, {22, 46}, is what a user gets; keeping it means this scene compares the
-  // circles anyone would actually draw.
-  gui::g_state.sun_circle_angles = { 22.0f, 46.0f };
-  // Same full-opacity override and the same reasoning as grid_alpha/markers_alpha above — the
-  // colour-space residual between the two composite orders only vanishes at alpha 1. A distinct
-  // level list from sun_circle_angles (30/60 rather than 22/46) so a scene with both families on
-  // reads two visually separate rings rather than one family's angles doubling as the other's.
-  gui::g_state.view_dist_alpha = 1.0f;
-  gui::g_state.view_dist_angles = { 30.0f, 60.0f };
+  gui::g_state.circles[gui::AngularDistFamily::kSun].angles = { 22, 46 };
+  gui::g_state.circles[gui::AngularDistFamily::kView].alpha = 1.0f;
+  gui::g_state.circles[gui::AngularDistFamily::kView].angles = { 30, 60 };
+  if (scene.strokes == StrokeFixture::kMinHorizon)
+    gui::g_state.horizon_width_px = lumice::kMinStrokePx;
+  if (scene.strokes == StrokeFixture::kMinCircle) {
+    auto& group = gui::g_state.circles[gui::AngularDistFamily::kView];
+    group.width_px = lumice::kMinStrokePx;
+    group.angles = { 22 };
+  }
+  if (NarrowRing(scene.strokes)) {
+    const bool opposite = scene.strokes == StrokeFixture::kAnthelionOpposite;
+    auto& group = gui::g_state.circles[opposite ? gui::AngularDistFamily::kAnthelion : gui::AngularDistFamily::kSubsun];
+    group.line = true;
+    group.alpha = 1;
+    group.width_px = lumice::kMinStrokePx;
+    group.angles = { opposite ? 179.9f : 0.1f };
+  }
+  if (scene.strokes == StrokeFixture::kStyled) {
+    gui::g_state.grid_alpha = .25f;
+    gui::g_state.grid_width_px = 2;
+    gui::g_state.horizon_width_px = 5;
+    for (const auto& spec : gui::kCircleSpecs) {
+      auto& group = gui::g_state.circles[spec.family];
+      group.line = true;
+      group.width_px = 6;
+      group.alpha = .5f;
+      group.angles = { 22, 22.5f };
+    }
+    // The old document path could supply duplicate radii. Exercise the renderer independently of input sanitization.
+    gui::g_state.circles[gui::AngularDistFamily::kSun].angles = { 22, 22 };
+  }
   gui::g_state.sim.infinite = false;
   gui::g_state.sim.ray_num_millions = scene.ray_num_millions;
 
@@ -1534,6 +1587,11 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
   IM_CHECK_EQ(info.markers_listed, LUMICE_ANNOTATION_MARKER_COUNT);
   IM_CHECK_EQ(info.markers_enabled, scene.show_markers ? LUMICE_ANNOTATION_MARKER_COUNT : 0);
   IM_CHECK_EQ(info.horizon, scene.show_horizon);
+  if (scene.strokes == StrokeFixture::kMinHorizon) {
+    IM_CHECK_EQ(info.horizon_width_px, lumice::kMinStrokePx);
+  } else if (scene.strokes == StrokeFixture::kMinCircle) {
+    IM_CHECK_EQ(info.view_width_px, lumice::kMinStrokePx);
+  }
   // The tone fields, asserted on the DOCUMENT rather than on GuiState for the reason the marker
   // and horizon checks above give: this is the text the child process reads. A scene whose paper
   // never reached the export would otherwise compare two frames that agreed because both were
@@ -1577,8 +1635,8 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
   // the number moves for a reason no one can attribute. Measured worth: this suite read 2.4 dB
   // lower under the full-suite invocation than under --filter, and it was these values that
   // said which of the two arms had drifted.
-  IM_CHECK_EQ(vp.params.overlay.show_sun_circles, scene.show_sun_circles);
-  IM_CHECK_EQ(vp.params.overlay.show_view_dist, scene.show_view_dist);
+  IM_CHECK_EQ(vp.params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line, scene.show_sun_circles);
+  IM_CHECK_EQ(vp.params.overlay.circles[lumice::gui::AngularDistFamily::kView].line, scene.show_view_dist);
   IM_CHECK_EQ(vp.params.overlay.show_grid, scene.show_grid);
   // The preview arm's own reading of the same switch. There is no enable flag in this struct —
   // a marker that is off is written as the sentinel position — so the check is that every slot
@@ -1599,19 +1657,21 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
     }
   }
   IM_CHECK_EQ(vp.params.overlay.show_horizon, scene.show_horizon);
-  IM_CHECK_EQ(vp.params.overlay.grid_alpha, 1.0f);
+  IM_CHECK_EQ(vp.params.overlay.grid_alpha, gui::g_state.grid_alpha);
   IM_CHECK_EQ(vp.params.overlay.markers_alpha, 1.0f);
-  IM_CHECK_EQ(vp.params.overlay.sun_circles_alpha, gui::g_state.sun_circles_alpha);
-  IM_CHECK_EQ(vp.params.overlay.view_dist_alpha, gui::g_state.view_dist_alpha);
+  IM_CHECK_EQ(vp.params.overlay.circles[lumice::gui::AngularDistFamily::kSun].alpha,
+              gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].alpha);
+  IM_CHECK_EQ(vp.params.overlay.circles[lumice::gui::AngularDistFamily::kView].alpha,
+              gui::g_state.circles[lumice::gui::AngularDistFamily::kView].alpha);
   // The curve DEFINITIONS the shader evaluates reached PreviewParams: the circle radii and the
   // grid's level lists. What this pins is the half the fixture can see from here; whether the
   // shader draws the same curve the CLI does from the same definition is what the PSNR below
   // is for.
   if (scene.show_sun_circles) {
-    IM_CHECK(!vp.params.overlay.angular_dist_deg.empty());
+    IM_CHECK(!vp.params.overlay.circles[lumice::gui::AngularDistFamily::kSun].angles.empty());
   }
   if (scene.show_view_dist) {
-    IM_CHECK(!vp.params.overlay.view_dist_deg.empty());
+    IM_CHECK(!vp.params.overlay.circles[lumice::gui::AngularDistFamily::kView].angles.empty());
   }
   if (scene.show_grid) {
     IM_CHECK(!vp.params.overlay.elevation_deg.empty());
@@ -1683,6 +1743,29 @@ void RenderAndLoadBothArms(ImGuiTestContext* ctx, const ParityScene& scene, Scop
   IM_CHECK(imgs.ok);
 }
 
+// A single 8-connected arc need not close. Its complement must not have a 4-connected
+// path from the unpainted centre to the canvas edge. Only used for fully framed rings.
+bool EnclosesCentre(std::vector<unsigned char> mask, int w, int h) {
+  const int centre = (h / 2) * w + w / 2;
+  if (mask[centre])
+    return false;
+  std::vector<int> pending{ centre };
+  mask[centre] = 1;
+  while (!pending.empty()) {
+    const int p = pending.back();
+    pending.pop_back();
+    if (p < w || p >= (h - 1) * w || p % w == 0 || p % w == w - 1)
+      return false;
+    for (int q : { p - w, p + w, p - 1, p + 1 }) {
+      if (!mask[q]) {
+        mask[q] = 1;
+        pending.push_back(q);
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 void RegisterExportParityTests(ImGuiTestEngine* engine) {
@@ -1716,6 +1799,14 @@ void RegisterExportParityTests(ImGuiTestEngine* engine) {
         n_gui += gui_mask[p];
         n_cli += cli_mask[p];
         xor_mask[p] = gui_mask[p] ^ cli_mask[p];
+        // GL rounds and the CLI truncates; compare all three channels with one code of latitude.
+        if (lines.strokes == StrokeFixture::kStyled) {
+          for (int j = 0; j < 3; ++j) {
+            const auto i = p * 3 + j;
+            if (std::abs(int(imgs.gui_rgb[i]) - int(imgs.cli_rgb[i])) > 1)
+              xor_mask[p] = 1;
+          }
+        }
       }
       const lumice::test::PixelDiffResult diff = lumice::test::ComputePixelDiffFromMask(xor_mask, imgs.w, imgs.h);
       // Same "n_diff=... maxcc=..." spelling CheckAgainstReference prints under the pixel ruler,
@@ -1725,6 +1816,22 @@ void RegisterExportParityTests(ImGuiTestEngine* engine) {
       // -1 is the ruler's "malformed mask" return; asked first so it cannot pass as "under K".
       IM_CHECK_GE(diff.max_cc, 0);
       IM_CHECK_LE(diff.max_cc, lines.max_cc_threshold);
+      if (IsolatedStroke(lines.strokes)) {
+        // Agreement cannot detect two blank images or two identically fragmented curves.
+        // Even the smallest ring has radius ~51 px and nominal width 1.5 px, broadened on
+        // diagonals by the L1 gradient. Retain the ordinary fixtures' minimum footprint.
+        IM_CHECK_GE(n_gui, imgs.h);
+        IM_CHECK_GE(n_cli, imgs.h);
+        IM_CHECK_EQ(lumice::test::ComputePixelDiffFromMask(gui_mask, imgs.w, imgs.h).max_cc, n_gui);
+        IM_CHECK_EQ(lumice::test::ComputePixelDiffFromMask(cli_mask, imgs.w, imgs.h).max_cc, n_cli);
+        if (scene.show_horizon) {
+          IM_CHECK_GE(n_gui, imgs.w);
+          IM_CHECK_GE(n_cli, imgs.w);
+        } else {
+          IM_CHECK(EnclosesCentre(gui_mask, imgs.w, imgs.h));
+          IM_CHECK(EnclosesCentre(cli_mask, imgs.w, imgs.h));
+        }
+      }
 
       if (!g_keep_export_png) {
         std::error_code ec;

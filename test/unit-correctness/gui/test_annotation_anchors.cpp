@@ -10,8 +10,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <vector>
 
+#include "gui/angular_dist_picker.hpp"
 #include "gui/annotation_anchors.hpp"
 #include "gui/app.hpp"
 #include "gui/gui_constants.hpp"
@@ -38,6 +40,93 @@ gui::AnnotationAnchors::ViewKey KeyFor(const gui::AnnotationViewInput& in) {
 
 }  // namespace
 
+TEST(AnnotationAnchors, CircleLabelsAndPickReadoutDistinguishHundredths) {
+  auto input = MakeView();
+  const auto family = gui::AngularDistFamily::kView;
+  input.angles[family] = { 22.01f, 22.03f };
+  gui::AnnotationAnchors anchors;
+  anchors.Compute(KeyFor(input));
+  for (const float angle : input.angles[family]) {
+    const std::string expected = angle == 22.01f ? "22.01°" : "22.03°";
+    EXPECT_EQ(gui::FormatAngularDistPickReadout(angle), expected);
+    bool found = false;
+    for (const auto& label : anchors.CircleLabels(family)) {
+      if (label.value_deg == angle) {
+        EXPECT_EQ(label.text, expected);
+        found = true;
+      }
+    }
+    EXPECT_TRUE(found);
+  }
+}
+
+TEST(AnnotationAnchors, NarrowFieldPickerResolvesBothEndsOfTheAngularRange) {
+  auto input = MakeView();
+  input.lens_type = gui::kLensTypeLinear;
+  input.fov = 1;
+  input.elevation = -20;
+  input.sun_altitude_deg = 20;
+  const auto view = gui::BuildAnnotationView(gui::MakeAnnotationViewKey(input, 1024, 512));
+  gui::ViewProjection projection{};
+  projection.lens_type = input.lens_type;
+  projection.fov = input.fov;
+  projection.elevation = input.elevation;
+  // Independent pinhole radius at (563.5, 255.5), with the optical axis on the subsun.
+  constexpr double rad = 3.141592653589793 / 180;
+  const double radius = std::atan(std::hypot(51.5, 0.5) * std::tan(0.5 * rad) / 256) / rad;
+  for (auto family :
+       { gui::AngularDistFamily::kView, gui::AngularDistFamily::kSubsun, gui::AngularDistFamily::kAnthelion }) {
+    const auto measured = gui::AngularDistAtCanvasPixel(family, view, projection, 20, 563, 255);
+    SCOPED_TRACE(gui::CircleInfo(family).name);
+    EXPECT_TRUE(measured.has_value());
+    if (measured)
+      EXPECT_NEAR(*measured, family == gui::AngularDistFamily::kAnthelion ? 180 - radius : radius, 0.00005);
+  }
+}
+
+TEST(AnnotationAnchors, FiveCentresMeasureTheSamePixelAndLabelOffscreenArcs) {
+  auto input = MakeView();
+  input.elevation = 10;
+  // Along the solar meridian: sun +30, subsun -30, their antipodes and the camera at +10.
+  // Neither the 160 nor the 140 degree centre lies in this 120 degree frame.
+  struct Case {
+    gui::AngularDistFamily family;
+    float at_axis;
+    float radius;
+  };
+  const Case cases[] = { { gui::AngularDistFamily::kSun, 20, 22 },
+                         { gui::AngularDistFamily::kView, 0, 15 },
+                         { gui::AngularDistFamily::kAntisolar, 160, 158 },
+                         { gui::AngularDistFamily::kAnthelion, 140, 135 },
+                         { gui::AngularDistFamily::kSubsun, 40, 45 } };
+  for (const auto& c : cases)
+    input.angles[c.family] = { c.radius };
+  const auto key = gui::MakeAnnotationViewKey(input, 401, 401);
+  const auto view = gui::BuildAnnotationView(key);
+  gui::ViewProjection projection{};
+  projection.lens_type = input.lens_type;
+  projection.fov = input.fov;
+  projection.elevation = input.elevation;
+  gui::AnnotationAnchors anchors;
+  anchors.Compute(key);
+  for (const auto& c : cases) {
+    SCOPED_TRACE(gui::CircleInfo(c.family).name);
+    const auto measured = gui::AngularDistAtCanvasPixel(c.family, view, projection, 30, 200, 200);
+    EXPECT_TRUE(measured.has_value());
+    if (measured)
+      EXPECT_NEAR(*measured, c.at_axis, 0.05f);
+    EXPECT_FALSE(anchors.CircleLabels(c.family).empty());
+    for (const auto& label : anchors.CircleLabels(c.family)) {
+      EXPECT_EQ(label.value_deg, c.radius);
+      // The C anchor and pixel-centred cursor differ by at most a raster cell here.
+      const auto at_label = gui::AngularDistAtCanvasPixel(c.family, view, projection, 30, static_cast<int>(label.px),
+                                                          static_cast<int>(label.py));
+      if (at_label)
+        EXPECT_NEAR(*at_label, c.radius, 1.f);
+    }
+  }
+}
+
 TEST(AnnotationAnchors, AResultCanHoldOneFamilyAndNotAnother) {
   // Grid only. The circles' labels must come back EMPTY, not as some default anchor.
   gui::AnnotationViewInput grid_only = MakeView();
@@ -49,16 +138,17 @@ TEST(AnnotationAnchors, AResultCanHoldOneFamilyAndNotAnother) {
   EXPECT_EQ(anchors.Width(), 96);
   EXPECT_EQ(anchors.Height(), 96);
   EXPECT_FALSE(anchors.GridLabels().empty());
-  EXPECT_TRUE(anchors.AngularDistLabels().empty()) << "a family that was not requested must not produce anchors";
+  EXPECT_TRUE(anchors.CircleLabels(lumice::gui::AngularDistFamily::kSun).empty())
+      << "a family that was not requested must not produce anchors";
 
   // The mirror image, on the SAME instance: switching to circles-only must clear the grid's
   // labels rather than leave the previous result's behind. This is the half a fresh instance
   // cannot see, and it is the half that bites.
   gui::AnnotationViewInput circles_only = MakeView();
-  circles_only.angular_dist_deg = { 22.0f, 46.0f };
+  circles_only.angles[lumice::gui::AngularDistFamily::kSun] = { 22.0f, 46.0f };
   anchors.Compute(KeyFor(circles_only));
   ASSERT_TRUE(anchors.HasResult());
-  EXPECT_FALSE(anchors.AngularDistLabels().empty());
+  EXPECT_FALSE(anchors.CircleLabels(lumice::gui::AngularDistFamily::kSun).empty());
   EXPECT_TRUE(anchors.GridLabels().empty()) << "the previous key's grid labels survived into a result that did "
                                                "not ask for them";
 }
@@ -66,7 +156,7 @@ TEST(AnnotationAnchors, AResultCanHoldOneFamilyAndNotAnother) {
 TEST(AnnotationAnchors, OneCallServesEveryFamily) {
   gui::AnnotationViewInput all = MakeView();
   all.horizon = true;
-  all.angular_dist_deg = { 22.0f, 46.0f };
+  all.angles[lumice::gui::AngularDistFamily::kSun] = { 22.0f, 46.0f };
   all.elevation_deg = gui::ComputeGridElevationAngles(gui::ComputeGridStep(all.fov));
   all.longitude_deg = gui::ComputeGridLongitudeAngles(gui::ComputeGridStep(all.fov));
   all.marker_ids = { LUMICE_ANNOTATION_MARKER_SUN };
@@ -75,7 +165,7 @@ TEST(AnnotationAnchors, OneCallServesEveryFamily) {
   anchors.Compute(KeyFor(all));
   ASSERT_TRUE(anchors.HasResult());
   EXPECT_FALSE(anchors.HorizonLabels().empty());
-  EXPECT_FALSE(anchors.AngularDistLabels().empty());
+  EXPECT_FALSE(anchors.CircleLabels(lumice::gui::AngularDistFamily::kSun).empty());
   EXPECT_FALSE(anchors.GridLabels().empty());
   EXPECT_TRUE(anchors.MarkerPoint(LUMICE_ANNOTATION_MARKER_SUN).valid)
       << "a 120 deg fisheye on the horizon images a sun at altitude 30";

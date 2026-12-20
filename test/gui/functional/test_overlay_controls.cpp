@@ -1,10 +1,10 @@
 // The right panel's Overlay group: the auxiliary lines drawn over the preview and the angle lists
-// behind the two angular-distance rows' folds.
+// behind the five angular-distance rows' folds.
 //
 // What this suite is for. `RenderOverlaysTab` (src/gui/app_panels.cpp) draws three rows of the same
-// record — colour, name, line, text label, opacity — as one ImGui table, followed by two collapsed
-// sections each holding a table of its own: "Angular Distance", two rows of that same record (the
-// sun-centred and the axis-centred ring families, each with a fold to its own angle list), and
+// record — colour, name, line, text label, style — as one ImGui table, followed by two collapsed
+// sections each holding a table of its own: "Angular Distance", five rows of that same record
+// (each with a fold to its own angle list), and
 // "Reference Points", six sky-marker rows. Its one non-obvious property is a LAYOUT one: the
 // columns have to line up across rows whose names have very different widths — ACROSS ALL THREE
 // TABLES, which are three tables only because the sections fold — and the longest name must not be
@@ -19,10 +19,7 @@
 // table's own column rectangles, which is a stronger reading of the same claim — an anchor can be
 // consistent across rows and still overlap a name, whereas a column cannot.
 //
-// The angle editor behind each angular-distance row's fold is the other half: it is a popup, its
-// preset buttons have to know which angles are already in the list, or the user gets duplicates
-// that draw on top of each other — and there are two lists, so the editor a row opens has to edit
-// that row's.
+// Presets toggle the same sorted list the inline editor and preview picker edit.
 //
 // Deliberately NOT here, with where each lives instead. Where the labels are PLACED around the sky
 // is unit-correctness/gui/test_overlay_labels.cpp; the overlay colours reaching the renderer is
@@ -76,13 +73,14 @@ struct ScopedRef {
 // The three line rows of the main table, by the id suffix their widgets carry.
 const char* const kRows[] = { "horizon", "grid", "lens_border" };
 
-// The two rows of the Angular Distance section's table, by id suffix and by the name each displays.
+// The five rows of the Angular Distance section's table, by id suffix and by the name each displays.
 // Mirrored for the reason NameOfRow gives. The section header now carries the "from"
 // ("Angular Distance from...##angular_dist"), so the rows only name what they are measured from —
 // "Lens Center" rather than "Axis" or "View Center" (an owner naming call, PR #362); the width
 // check the_columns_line_up_and_no_name_is_cut_off is still the arbiter of whether it fits.
-const char* const kAngularDistRows[] = { "sun_circles", "view_dist" };
-const char* const kAngularDistNames[] = { "Sun", "Lens Center" };
+const char* const kAngularDistRows[] = { "sun_circles", "view_dist", "antisolar_dist", "anthelion_dist",
+                                         "subsun_dist" };
+const char* const kAngularDistNames[] = { "Sun", "Lens Center", "Antisolar", "Anthelion", "Subsun" };
 
 // The six reference-point rows of the second table, by the id suffix their widgets carry. Mirrored
 // from kMarkerSerialNames for the same reason NameOfRow mirrors the display names: a rename there
@@ -106,6 +104,90 @@ const char* NameOfRow(const std::string& row) {
 }  // namespace
 
 void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "overlay_controls", "inline_replace_paste_toggle_and_style");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups popup_guard(ctx);
+      const ScopedRef panel(ctx, "//##RightPanel");
+      gui::g_state.angular_dist_section_open = true;
+      ctx->Yield(3);
+      ctx->ItemClick("**/###sun_circles_fold");
+      ctx->Yield(2);
+      ctx->ItemInputValue("**/##angle", "22.5");
+      ctx->Yield(2);
+      auto& sun = gui::g_state.circles[gui::AngularDistFamily::kSun];
+      IM_CHECK_EQ(sun.angles.front(), 22.5f);
+      // Replacing one value with two cells must not turn them into one valid angle (122).
+      ctx->ItemClick("**/##angle");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_A);
+      ImGui::SetClipboardText("1\r22");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK(sun.angles == std::vector<float>({ 22.5f, 46 }));
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].feedback ==
+               gui::CircleResult::kMultipleValues);
+      // Route a spreadsheet paste through the actual single-line widget, not text injection.
+      ctx->ItemClick("**/##add_angles");
+      ImGui::SetClipboardText("1\r\n22\t9, 28 46\n50");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
+      IM_CHECK_STR_EQ(ImGui::GetClipboardText(), "1\r\n22\t9, 28 46\n50");
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK(sun.angles == std::vector<float>({ 1, 9, 22, 22.5f, 28, 46, 50 }));
+      ctx->ItemClick("**/9\xc2\xb0");
+      ctx->Yield(2);
+      IM_CHECK(sun.angles == std::vector<float>({ 1, 22, 22.5f, 28, 46, 50 }));
+      ctx->ItemClick("**/###antisolar_dist_fold");
+      ctx->Yield(2);
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].open);
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kAntisolar].open);
+      ctx->ItemClick("**/###antisolar_dist_style");
+      ctx->SetRef("");
+      ctx->Yield(3);
+      ctx->ItemInputValue("**/##antisolar_dist_width_px", 6.0f);
+      ctx->ItemInputValue("**/##antisolar_dist_alpha", 0.25f);
+      ctx->Yield(2);
+      const auto& anti = gui::g_state.circles[gui::AngularDistFamily::kAntisolar];
+      IM_CHECK_EQ(anti.width_px, 6.f);
+      IM_CHECK_EQ(anti.alpha, .25f);
+      IM_CHECK_EQ(anti.angles.front(), 22.f);
+      IM_CHECK_EQ(sun.width_px, 3.f);
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(2);
+    };
+  }
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "overlay_controls", "paste_validates_beyond_the_former_buffer_end");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups popup_guard(ctx);
+      const ScopedRef panel(ctx, "//##RightPanel");
+      gui::g_state.angular_dist_section_open = true;
+      ctx->Yield(3);
+      ctx->ItemClick("**/###sun_circles_fold");
+      ctx->ItemClick("**/##add_angles");
+      ctx->KeyChars("9");
+      // A cut after byte 511 leaves a valid shorter angle. Dropping the oversized paste
+      // altogether would instead commit the stale 9. Neither is a valid transaction.
+      const std::string suffix = std::string(508, ' ') + "146";
+      ImGui::SetClipboardText((suffix + "x").c_str());
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      const auto& sun = gui::g_state.circles[gui::AngularDistFamily::kSun];
+      IM_CHECK(sun.angles == std::vector<float>({ 22, 46 }));
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].feedback == gui::CircleResult::kInvalid);
+      ctx->ItemClick("**/##add_angles");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_A);
+      ImGui::SetClipboardText(("9" + suffix).c_str());
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK(sun.angles == std::vector<float>({ 9, 22, 46, 146 }));
+    };
+  }
   // P32's layout half, in its table form. Two claims, and they are different: every row's Line
   // checkbox starts at the same x (a column is a column), and no row's NAME runs into it (the name
   // column is wide enough for the longest name there is). The second is the one the table exists
@@ -227,7 +309,7 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         const ImGuiTestItemInfo line = ctx->ItemInfo(("**/##" + row + "_line").c_str());
         ImGuiID color_id = 0;
         if (line.Window != nullptr) {
-          const ImGuiID table_id = ImGui::GetIDWithSeed("##AngularDistTable", nullptr, line.Window->ID);
+          const ImGuiID table_id = ImGui::GetIDWithSeed(("##angles_" + row).c_str(), nullptr, line.Window->ID);
           const ImGuiID swatch_group = ImGui::GetIDWithSeed(("##" + row + "_color").c_str(), nullptr, table_id);
           color_id = ColorEditSwatchId(swatch_group);
         }
@@ -241,7 +323,7 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
                     static_cast<double>(line.RectFull.Min.x), static_cast<double>(line_x));
           break;
         }
-        const float name_w = ImGui::CalcTextSize(kAngularDistNames[i]).x;
+        const float name_w = ImGui::CalcTextSize(kAngularDistNames[i]).x + ImGui::GetFontSize();
         const float name_room = line.RectFull.Min.x - color.RectFull.Max.x;
         if (name_room < name_w) {
           IM_ERRORF("angular-distance row %s: %.1f px between the swatch and Line, the name needs %.1f", row.c_str(),
@@ -276,7 +358,7 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       IM_CHECK(header_text(1).empty());
       IM_CHECK_EQ(header_text(2), std::string("Line"));
       IM_CHECK_EQ(header_text(3), std::string("Label"));
-      IM_CHECK_EQ(header_text(4), std::string("Alpha"));
+      IM_CHECK_EQ(header_text(4), std::string(""));
     };
   }
 
@@ -305,8 +387,8 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
       ctx->Yield(3);
-      IM_CHECK(!gui::g_state.show_sun_circles_line);
-      IM_CHECK(!gui::g_state.show_sun_circles_label);
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line);
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].label);
 
       {
         // Named ref for the reason the case above gives: without it a fold button scrolled out of
@@ -392,8 +474,8 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
       ctx->Yield(3);
-      IM_CHECK(!gui::g_state.show_sun_circles_line);
-      IM_CHECK(!gui::g_state.show_sun_circles_label);
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line);
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].label);
       IM_CHECK(!gui::g_state.angular_dist_section_open);
 
       // Both helpers name the right panel for their lookup, for the reason the cases above give: a
@@ -414,9 +496,9 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
           ctx->ItemClick("**/###sun_circles_fold");
         }
         ctx->Yield(3);
-        // Released before the lookup: the editor is a popup, a different window.
+        const ScopedRef panel_ref(ctx, "//##RightPanel");
         const bool opened = ctx->ItemExists("**/9\xc2\xb0");
-        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->ItemClick("**/###sun_circles_fold");
         ctx->Yield(2);
         return opened;
       };
@@ -429,17 +511,17 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
 
       click_in_panel("**/##sun_circles_line");
       ctx->Yield(3);
-      IM_CHECK(gui::g_state.show_sun_circles_line);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line);
       IM_CHECK(editor_opens());  // lines only
 
       click_in_panel("**/##sun_circles_label");
       ctx->Yield(3);
-      IM_CHECK(gui::g_state.show_sun_circles_label);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].label);
       IM_CHECK(editor_opens());  // lines and labels
 
       click_in_panel("**/##sun_circles_line");
       ctx->Yield(3);
-      IM_CHECK(!gui::g_state.show_sun_circles_line);
+      IM_CHECK(!gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line);
       IM_CHECK(editor_opens());  // labels only
 
       click_in_panel("**/##sun_circles_label");
@@ -449,29 +531,22 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // P32. The preset buttons are the fast path into the angle list, and each one has to know whether
-  // its angle is already there — a second 22-degree circle is not a second circle, it is the same
-  // circle drawn twice at double opacity. Adding also keeps the list sorted, so the delete buttons
-  // below it stay in the order the user reads.
+  // Check the selected state against out-of-order additions and deletion.
   {
-    ImGuiTest* t =
-        IM_REGISTER_TEST(engine, "overlay_controls", "an_angle_preset_disables_once_it_is_in_the_sorted_list");
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "overlay_controls", "an_angle_preset_tracks_membership_in_the_sorted_list");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       ResetTestState();
       const ScopedPopups popup_guard(ctx);
-      gui::g_state.show_sun_circles_line = true;
-      gui::g_state.sun_circle_angles.clear();
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line = true;
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.clear();
       gui::g_state.angular_dist_section_open = true;  // the row, and so its fold, live in the section
       ctx->Yield(3);
 
-      // Named ref for the fold button only, for the reason given in the case above. Scoped to just
-      // this click is deliberate: the presets and the delete rows live in the popup, a different
-      // window, which a panel-prefixed ref would exclude — so the ref must not still be set once we
-      // get there.
       {
         const ScopedRef panel_ref(ctx, "//##RightPanel");
         ctx->ItemClick("**/###sun_circles_fold");
       }
+      const ScopedRef editor_ref(ctx, "//##RightPanel");
       ctx->Yield(3);
 
       // All four presets the editor offers (9 / 22 / 28 / 46 degrees), deliberately clicked out of
@@ -488,8 +563,9 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         }
         ctx->ItemClick(ref.c_str());
         ctx->Yield(2);
-        if (!IsDisabled(ctx->ItemInfo(ref.c_str()))) {
-          IM_ERRORF("preset %s is still offered after it was added", deg);
+        if (!ctx->ItemIsChecked(ref.c_str())) {
+          IM_ERRORF("preset %s not selected", deg);
+          break;
         }
 
         if (ctx->IsError()) {
@@ -497,35 +573,26 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         }
       }
 
-      IM_CHECK_EQ(gui::g_state.sun_circle_angles.size(), (size_t)4);
-      IM_CHECK(std::is_sorted(gui::g_state.sun_circle_angles.begin(), gui::g_state.sun_circle_angles.end()));
-      IM_CHECK_EQ(gui::g_state.sun_circle_angles.front(), 9.0f);
-      IM_CHECK_EQ(gui::g_state.sun_circle_angles.back(), 46.0f);
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.size(), (size_t)4);
+      IM_CHECK(std::is_sorted(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.begin(),
+                              gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.end()));
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.front(), 9.0f);
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.back(), 46.0f);
 
       // The per-row delete removes THAT angle, not the last one — the rows are drawn in list order,
       // so removing row 0 must take the smallest.
       ctx->ItemClick("**/x##del_0");
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_state.sun_circle_angles.size(), (size_t)3);
-      IM_CHECK_EQ(gui::g_state.sun_circle_angles.front(), 22.0f);
-      // ...and the preset it freed is on offer again.
-      IM_CHECK(!IsDisabled(ctx->ItemInfo("**/9\xc2\xb0")));
-
-      ctx->KeyPress(ImGuiKey_Escape);  // dismiss the popup
-      ctx->Yield(2);
-      gui::g_state.show_sun_circles_line = false;
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.size(), (size_t)3);
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.front(), 22.0f);
+      IM_CHECK(!ctx->ItemIsChecked("**/9\xc2\xb0"));
+      gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line = false;
       gui::g_state.angular_dist_section_open = false;
       ctx->Yield(2);
     };
   }
 
-  // The marker family's radius behind the All row's fold. Same proposition as the angle list above
-  // — that folding a minority field away did not put it out of reach — and it needs stating
-  // separately because the two folds hold entirely different editors.
-  //
-  // The radius only: the family's alpha, which shared this popup while the fold hung off the
-  // section header, now has a cell of its own in the All row and is read by the alpha-cell case at
-  // the end of this file along with the other five. Nothing but the radius is left behind a fold.
+  // Marker radius and opacity share the All row style menu.
   {
     ImGuiTest* t =
         IM_REGISTER_TEST(engine, "overlay_controls", "the_marker_family_fields_are_editable_behind_the_fold");
@@ -565,17 +632,7 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // The two rows' folds, once the section is open, each edit THEIR OWN list. This is the point of
-  // parameterising the popup (RenderCircleAnglePopup takes the vector): a popup still bound to the
-  // first family would pass every check on the sun circles' row and fail here by adding a 9 deg SUN
-  // circle when the Lens Center fold was clicked. Both directions, because a binding that was
-  // right for one row and wrong for the other is the shape the defect would take.
-  //
-  // The Lens Center half drives a CUSTOM angle rather than a preset button: its preset table
-  // ({22, 46, 90}) is identical to its default list (gui_state.hpp's view_dist_angles), so every
-  // preset button starts disabled (already present) and clicking one would prove nothing about
-  // which list got mutated. 15 deg is in neither list, so `+##add_circle` after typing it is
-  // unambiguous.
+  // Edit each row and check the other list stays unchanged in both directions.
   {
     ImGuiTest* t =
         IM_REGISTER_TEST(engine, "overlay_controls", "the_two_rows_fold_independently_once_the_section_is_open");
@@ -584,9 +641,9 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       const ScopedPopups popup_guard(ctx);
       gui::g_state.angular_dist_section_open = true;
       ctx->Yield(3);
-      const std::vector<float> view_before = gui::g_state.view_dist_angles;
+      const std::vector<float> view_before = gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles;
       IM_CHECK(!view_before.empty());  // the {22, 46, 90} default: non-empty, so "untouched" means something
-      const std::vector<float> sun_before = gui::g_state.sun_circle_angles;
+      const std::vector<float> sun_before = gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles;
       IM_CHECK(!sun_before.empty());  // the 22/46 pair: the other list is non-empty, so "untouched" means something
 
       // Lens Center: type 15 deg and add it, the sun list is untouched; delete it, still untouched.
@@ -595,17 +652,17 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         ctx->ItemClick("**/###view_dist_fold");
       }
       ctx->Yield(3);
-      ctx->ItemInputValue("**/custom_angle/###scalar_input", 15.0f);
-      ctx->ItemClick("**/+##add_circle");
+      ctx->SetRef("//##RightPanel");
+      ctx->ItemInputValue("**/##add_angles", "15");
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_state.view_dist_angles.size(), view_before.size() + 1);
-      IM_CHECK_EQ(gui::g_state.view_dist_angles.front(), 15.0f);
-      IM_CHECK(gui::g_state.sun_circle_angles == sun_before);
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles.size(), view_before.size() + 1);
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles.front(), 15.0f);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles == sun_before);
       ctx->ItemClick("**/x##del_0");
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.view_dist_angles == view_before);
-      IM_CHECK(gui::g_state.sun_circle_angles == sun_before);
-      ctx->KeyPress(ImGuiKey_Escape);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles == view_before);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles == sun_before);
+      ctx->ItemClick("**/###view_dist_fold");
       ctx->Yield(2);
 
       // Sun, the other way round: add 9 deg (not in the default pair, so it sorts to the
@@ -614,17 +671,18 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         const ScopedRef panel_ref(ctx, "//##RightPanel");
         ctx->ItemClick("**/###sun_circles_fold");
       }
+      const ScopedRef editor_ref(ctx, "//##RightPanel");
       ctx->Yield(3);
       IM_CHECK(ctx->ItemExists("**/9\xc2\xb0"));
       ctx->ItemClick("**/9\xc2\xb0");
       ctx->Yield(2);
-      IM_CHECK_EQ(gui::g_state.sun_circle_angles.size(), sun_before.size() + 1);
-      IM_CHECK_EQ(gui::g_state.sun_circle_angles.front(), 9.0f);
-      IM_CHECK(gui::g_state.view_dist_angles == view_before);
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.size(), sun_before.size() + 1);
+      IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.front(), 9.0f);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles == view_before);
       ctx->ItemClick("**/x##del_0");
       ctx->Yield(2);
-      IM_CHECK(gui::g_state.sun_circle_angles == sun_before);
-      IM_CHECK(gui::g_state.view_dist_angles == view_before);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles == sun_before);
+      IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles == view_before);
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->Yield(2);
 
@@ -658,10 +716,10 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         IM_CHECK(gui::g_state.angular_dist_section_open);
         IM_CHECK(ctx->ItemExists("**/##sun_circles_line"));
         IM_CHECK(ctx->ItemExists("**/##sun_circles_label"));
-        IM_CHECK(ctx->ItemExists("**/##sun_circles_alpha"));
+        IM_CHECK(!ctx->ItemExists("**/##sun_circles_alpha"));
         IM_CHECK(ctx->ItemExists("**/##view_dist_line"));
         IM_CHECK(ctx->ItemExists("**/##view_dist_label"));
-        IM_CHECK(ctx->ItemExists("**/##view_dist_alpha"));
+        IM_CHECK(!ctx->ItemExists("**/##view_dist_alpha"));
       }
 
       const std::string doc = gui::SerializeGuiStateJson(gui::g_state);
@@ -676,16 +734,6 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
     };
   }
 
-  // The six alpha cells — three in the main table, two in the Angular Distance section, and the
-  // Reference Points family's own in its All row — at both ends of each declared domain. Literals
-  // throughout, for the reason
-  // spelled out at the head of functional/test_scene_controls.cpp: the call site reads the registry,
-  // so asking the registry what to expect would compare one line of code against itself.
-  //
-  // The cell is a single DragFloat now rather than a [slider][input] pair, and ItemInputValue drives
-  // it through its text-entry path — which is exactly the path that only clamps because
-  // DragFloatField passes ImGuiSliderFlags_AlwaysClamp and then clamps again unconditionally, so
-  // this is a check on that helper as much as on the domain.
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "overlay_controls", "the_overlay_alphas_clamp_to_their_declared_domains");
     t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -703,12 +751,21 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         float* slot;
       };
       const AlphaCell kCells[] = {
-        { "horizon", &gui::g_state.horizon_alpha },         { "grid", &gui::g_state.grid_alpha },
-        { "lens_border", &gui::g_state.lens_border_alpha }, { "sun_circles", &gui::g_state.sun_circles_alpha },
-        { "view_dist", &gui::g_state.view_dist_alpha },     { "markers_all", &gui::g_state.markers_alpha },
+        { "horizon", &gui::g_state.horizon_alpha },
+        { "grid", &gui::g_state.grid_alpha },
+        { "lens_border", &gui::g_state.lens_border_alpha },
+        { "sun_circles", &gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].alpha },
+        { "view_dist", &gui::g_state.circles[lumice::gui::AngularDistFamily::kView].alpha },
+        { "markers_all", &gui::g_state.markers_alpha },
       };
       for (const AlphaCell& cell : kCells) {
-        const std::string ref = "**/##" + std::string(cell.row) + "_alpha";
+        const std::string row = cell.row;
+        const auto trigger =
+            row == "markers_all" ? std::string("**/###markers_family_fold") : "**/###" + row + "_style";
+        ctx->ItemClick(trigger.c_str());
+        ctx->Yield(2);
+        ctx->SetRef("");
+        const std::string ref = "**/##" + row + "_alpha";
         ctx->ItemInputValue(ref.c_str(), 100.0f);
         ctx->Yield();
         if (*cell.slot != 1.0f) {
@@ -722,10 +779,12 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
         if (*cell.slot != 0.0f) {
           IM_ERRORF("%s: clamped to %f, expected the 0.0 minimum", ref.c_str(), static_cast<double>(*cell.slot));
         }
-
         if (ctx->IsError()) {
           break;
         }
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->Yield(2);
+        ctx->SetRef("//##RightPanel");
       }
       gui::g_state.angular_dist_section_open = false;
       gui::g_state.markers_section_open = false;

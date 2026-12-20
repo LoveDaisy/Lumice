@@ -59,7 +59,7 @@ PreviewParams CallerParams() {
   // equirectangular sky is a line across a picture nobody asked to annotate.
   params.overlay.show_horizon = true;
   params.overlay.show_grid = true;
-  params.overlay.show_sun_circles = true;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line = true;
   // The lens border belongs to the preview's lens, and a panorama export replaces that lens
   // outright — so drawing the old lens's image circle over the new projection would annotate the
   // picture with a boundary that is not in it.
@@ -96,7 +96,8 @@ TEST(ExportPresets, EachPresetOverwritesOnlyTheViewAndTheDecorations) {
 
     EXPECT_FALSE(params.overlay.show_horizon) << preset.name << ": a decoration survived into the export";
     EXPECT_FALSE(params.overlay.show_grid) << preset.name << ": a decoration survived into the export";
-    EXPECT_FALSE(params.overlay.show_sun_circles) << preset.name << ": a decoration survived into the export";
+    EXPECT_FALSE(params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line)
+        << preset.name << ": a decoration survived into the export";
     EXPECT_FALSE(params.overlay.show_lens_border) << preset.name << ": a decoration survived into the export";
     EXPECT_FALSE(params.bg.enabled) << preset.name << ": the background image survived into the export";
 

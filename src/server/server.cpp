@@ -1008,8 +1008,10 @@ bool ColorDiffers(const float (&c)[3], const float (&ref)[3]) {
 // fully transparent line is a better failure than a missing line for a config the user is staring
 // at and cannot explain.
 bool HasNonDefaultAnnotationColour(const RenderConfig& rc) {
+  if ((rc.horizon_ || rc.horizon_label_) && ColorDiffers(rc.horizon_style_.color_, HorizonStyle{}.color_))
+    return true;
   const GridLineParam kGridDefault{};
-  for (const auto* family : { &rc.angular_dist_grid_, &rc.elevation_grid_, &rc.longitude_grid_ }) {
+  for (const auto* family : { &rc.angular_dist_grid_, &rc.view_dist_grid_, &rc.elevation_grid_, &rc.longitude_grid_ }) {
     for (const auto& line : *family) {
       if (ColorDiffers(line.color_, kGridDefault.color_)) {
         return true;

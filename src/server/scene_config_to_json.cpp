@@ -441,6 +441,9 @@ static std::vector<ns::GridLineParam> GridLinesToCore(const LUMICE_GridLine* lin
     ns::GridLineParam g;
     g.value_ = lines[i].value;
     g.width_ = lines[i].width;
+    g.width_px_ = lines[i].width_px;
+    g.center_ = lines[i].center;
+    g.draw_ = lines[i].draw;
     g.opacity_ = lines[i].opacity;
     g.color_[0] = lines[i].color[0];
     g.color_[1] = lines[i].color[1];
@@ -535,6 +538,16 @@ nlohmann::json RendererToJson(const LUMICE_RenderParam& r, int id) {
   jr["grid"]["elevation"] = GridLinesToCore(r.elevation_grid, r.elevation_grid_count);
   jr["grid"]["longitude"] = GridLinesToCore(r.longitude_grid, r.longitude_grid_count);
   jr["grid"]["horizon"] = r.horizon != 0;
+  jr["grid"]["display_overlay"] = r.display_overlay != 0;
+  {
+    ns::HorizonStyle h;
+    h.width_px_ = r.horizon_width_px;
+    if (r.custom_horizon_style) {
+      std::copy_n(r.horizon_color, 3, h.color_);
+      h.opacity_ = r.horizon_opacity;
+    }
+    jr["grid"]["horizon_style"] = h;
+  }
   // The other three families' line switches, beside the lists they gate. Same key names core's own
   // to_json writes, for the same reason the label block below states.
   jr["grid"]["elevation_line"] = r.elevation_line != 0;
