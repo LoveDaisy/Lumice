@@ -766,7 +766,6 @@ __device__ inline void CaptureComponentExit(unsigned long long* d_exit_comp_mask
 //   inside the ray advance `slot` per draw, so multiple emit sites per ray
 //   (entry external-reflect + per-bounce refracted exit) consume disjoint
 //   prob streams — matches CPU's per-emit `rng.GetUniform()` cadence.
-template <bool Directed>
 __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        // 3 × n_roots (crystal-local)
                                        const float* __restrict__ d_pos,         // 3 × n_roots (crystal-local)
                                        const float* __restrict__ d_ws,          // n_roots
@@ -905,7 +904,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        // epilogue at the end of this kernel.
                                        float* __restrict__ d_tally_w,
                                        float* __restrict__ d_tally_w2,
-                                       divergent::DeviceParams divergent_params,
+                                       bool directed, divergent::DeviceParams divergent_params,
                                        const float* d_lat_lut_theta, const float* d_lat_lut_cdf,
                                        const float* d_lat_lut_flip) {
   const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -1014,11 +1013,11 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
   // self-hit the first slab sweep would return t≈0 against the entry face.
   // Mirrors the CPU/Metal Propagate which uses `to_face_` as the from_face
   // guard for the first iteration.
-  // Only the directed specialization receives a packed literal. The entry
+  // Only a directed dispatch receives a packed literal. The entry
   // interaction below consumes its low nibble. Empty proposals have zero
   // weight and decode to the invalid polygon sentinel.
   const uint32_t entry = d_from_poly[tid];
-  uint32_t from_poly = Directed ? divergent::LampEntryPolygon(entry) : entry;
+  uint32_t from_poly = directed ? divergent::LampEntryPolygon(entry) : entry;
   uint32_t remaining = entry >> 4;
 
   // Per-ray crystal->world rotation (row-major). frame invariant 6.
@@ -1275,7 +1274,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
 
     // The orbit filter alone would credit a different member reached
     // from an overlapping proposal. Require the chosen literal as well.
-    if constexpr (Directed) {
+    if (directed) {
       if (hit_poly != divergent::LampEntryPolygon(remaining)) {
         break;
       }
@@ -4891,8 +4890,9 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     impl_->UploadLatLut(ms_setting.crystal_.axis_);
 
     // ── Generate / transit this ci's root rays into root buf [0, ci_n) ──────
-    // Select both specializations from one decision. Ordinary tracing
-    // retains its polygon ABI and carries no literal through the hit loop.
+    // Generation and tracing must agree on the entry buffer encoding.
+    // Keep one trace kernel: duplicating it changes CUDA projection inlining
+    // and degrades ordinary lamp throughput even with no active filter.
     const bool directed = first_ms && impl_->ms_layer_idx_ == 0 && impl_->lamp_directed_;
     if (first_ms && (!impl_->disable_device_gen_ || impl_->scene_->light_source_.lamp_)) {
       // Device root-gen (296.6): samples orientation + sun-cone dir + entry point
@@ -5157,8 +5157,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     constexpr int kTraceBlockSize = 256;
     static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
     impl_->packed_roots_ = directed;
-    const auto trace = directed ? trace_single_ms_kernel<true> : trace_single_ms_kernel<false>;
-    trace<<<grid, kTraceBlockSize, 0, impl_->stream_>>>(
+    trace_single_ms_kernel<<<grid, kTraceBlockSize, 0, impl_->stream_>>>(
         impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
         cin, geom_poly_n, geom_poly_d,
         impl_->d_root_pool_shape_,
@@ -5216,7 +5215,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         // proportional layer (the kernel then skips the two atomics).
         alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci) * kAllocTallySlots : nullptr,
         alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci + 1) * kAllocTallySlots : nullptr,
-        divergent_params, impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_);
+        directed, divergent_params, impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_);
     ck_reset(cudaGetLastError(), "kernel launch");
     // S2: ev_end_kernel_ recorded inside the loop captures real kernel time.
     // The original outside-loop placement (right next to ev_end_h2d_) collapsed
