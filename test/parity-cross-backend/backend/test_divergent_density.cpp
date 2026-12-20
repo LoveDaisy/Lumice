@@ -90,7 +90,7 @@ struct AllocationProbe {
 
 template <class Backend>
 AllocationProbe RunAllocationProbe(float distance) {
-  SceneConfig scene;
+  SceneConfig scene{};
   scene.max_hits_ = 5;
   scene.ray_allocation_ = SceneConfig::RayAllocationMode::kAdaptive;
   LampParam lamp;
@@ -98,7 +98,7 @@ AllocationProbe RunAllocationProbe(float distance) {
   lamp.distance_ = distance;
   scene.light_source_.lamp_ = lamp;
   scene.light_source_.spectrum_ = std::vector<WlParam>{ { 555.0f, 1.0f } };
-  ScatteringSetting setting;
+  ScatteringSetting setting{};  // The pass-through filter needs a defined inclusive action.
   PrismCrystalParam prism;
   prism.h_ = { DistributionType::kNoRandom, 1.0f, 0.0f };
   for (auto& d : prism.d_) {
@@ -112,7 +112,7 @@ AllocationProbe RunAllocationProbe(float distance) {
   ms.prob_ = 0.0f;
   ms.setting_.push_back(setting);
   scene.ms_.push_back(ms);
-  RenderConfig render;
+  RenderConfig render{};
   render.lens_.type_ = LensParam::kDualFisheyeEqualArea;
   render.lens_.fov_ = 180.0f;
   render.resolution_[0] = 128;
