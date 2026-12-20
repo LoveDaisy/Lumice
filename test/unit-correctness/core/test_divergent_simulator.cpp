@@ -10,7 +10,9 @@
 
 #include "config/config_manager.hpp"
 #include "config/light_config.hpp"
+#include "core/axis_pose_density.hpp"
 #include "core/backend/cpu_trace_backend.hpp"
+#include "core/def.hpp"
 #include "core/divergent_sampler.hpp"
 #include "core/simulator.hpp"
 #include "core/trace_ops.hpp"
@@ -177,6 +179,26 @@ TEST(DivergentSimulator, NarrowPlateColumnParryAndSmoothAzimuthProduceWeightedAn
   }
 }
 
+TEST(DivergentSampler, DeviceNormalizersFollowFullCrystalRotationsAndReconfiguredWorkers) {
+  const auto scene = MakeLampScene();
+  const auto& lamp = *scene.light_source_.lamp_;
+  auto rotate = [&](float center) {
+    auto axis = scene.ms_[0].setting_[0].crystal_.axis_;
+    // Reuse the same config storage across batches and then change one parameter on restart.
+    for (float spread : { 1.0f, 1.0f, 3.0f, 1.0f }) {
+      for (size_t i = 0; i < lumice::kMaxCrystalNum; ++i) {
+        axis.latitude_dist = { lumice::DistributionType::kGaussian, center + static_cast<float>(i), spread };
+        const lumice::AxisPoseDensity fresh(axis);
+        const auto params = lumice::MakeDeviceDivergentParams(lamp, axis, {});
+        EXPECT_EQ(params.density.latitude_normalizer, static_cast<float>(fresh.LatitudeNormalizer()));
+      }
+    }
+  };
+  std::thread worker(rotate, 75.0f);
+  rotate(10.0f);
+  worker.join();
+}
+
 TEST(DivergentSampler, ClosedAzimuthDensityIncludesTwoPiAndTheLatitudeFoldSheet) {
   for (bool flipped : { false, true }) {
     for (float radius : { 0.0f, 0.15f }) {
@@ -227,12 +249,22 @@ TEST(DivergentSampler, WideToroidEvaluatesSmoothAzimuthOnTheReconstructedWorldPo
   axis.azimuth_dist = { lumice::DistributionType::kGaussian, 30, 50 };
   lumice::DivergentEventSampler gaussian(lamp, axis);
   EXPECT_EQ(gaussian.Kind(), dv::Sampler::kToroid);
+  axis.roll_dist = { lumice::DistributionType::kGaussian, 20, 80 };
+  const lumice::AxisPoseDensity fresh(axis);
+  const lumice::DivergentEventSampler rolled(lamp, axis);
+  // Force eviction before drawing: already constructed samplers must retain their own laws.
+  for (size_t i = 0; i < lumice::kMaxCrystalNum; ++i) {
+    axis.roll_dist.center = static_cast<float>(i);
+    lumice::MakeDeviceDivergentParams(lamp, axis, {});
+  }
   const dv::Event event{ { 1, 0, 0 }, { 0, 1, 0 }, 1 };
-  lumice::RandomNumberGenerator rng_a(456), rng_b(456);
+  lumice::RandomNumberGenerator rng_a(456), rng_b(456), rng_c(456);
   const auto a = uniform.Sample(event, rng_a);
   const auto b = gaussian.Sample(event, rng_b);
+  const auto c = rolled.Sample(event, rng_c);
   ASSERT_EQ(a.count, lumice::DivergentEventSampler::kReuse);
   ASSERT_EQ(b.count, a.count);
+  ASSERT_EQ(c.count, a.count);
   for (int i = 0; i < a.count; ++i) {
     const auto& p = a.placements[i];
     const double azimuth = std::atan2(p.pose.m[5], p.pose.m[2]);
@@ -245,6 +277,10 @@ TEST(DivergentSampler, WideToroidEvaluatesSmoothAzimuthOnTheReconstructedWorldPo
     const double expected = p.weight * std::sqrt(lumice::math::kTwoPi) / sigma * wrapped;
     EXPECT_NEAR(b.placements[i].weight, expected, expected * 2e-5);
     EXPECT_FLOAT_EQ(b.placements[i].sky.x, p.sky.x);
+    const auto& r = p.pose.m;
+    const double latitude = std::atan2(static_cast<double>(r[8]), std::hypot(static_cast<double>(r[6]), r[7]));
+    const auto density = fresh.EvaluateAngles(azimuth, latitude, std::atan2(-r[7], r[6]));
+    EXPECT_FLOAT_EQ(c.placements[i].weight, p.weight * static_cast<float>(density.value));
   }
 }
 
