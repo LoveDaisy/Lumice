@@ -607,6 +607,7 @@ set(lumice_core_src
   "${PROJ_SRC_DIR}/core/crystal_param.cpp"
   "${PROJ_SRC_DIR}/core/device_filter_desc.cpp"
   "${PROJ_SRC_DIR}/core/divergent_sampler.cpp"
+  "${PROJ_SRC_DIR}/core/lamp_path_plan.cpp"
   "${PROJ_SRC_DIR}/core/filter_spec.cpp"
   "${PROJ_SRC_DIR}/core/geo3d.cpp"
   "${PROJ_SRC_DIR}/core/geo3d_closedform.cpp"
@@ -668,6 +669,7 @@ if(APPLE)
       "${PROJ_SRC_DIR}/core/shared/traversal_shared.h"
       "${PROJ_SRC_DIR}/core/shared/pcg_shared.h"
       "${PROJ_SRC_DIR}/core/shared/divergent_shared.h"
+      "${PROJ_SRC_DIR}/core/shared/lamp_path_shared.h"
       "${PROJ_SRC_DIR}/core/shared/accum_shared.h")
 
   # scrum-306.1 H7: optional shader debug info for the GPU profiler (off by default).

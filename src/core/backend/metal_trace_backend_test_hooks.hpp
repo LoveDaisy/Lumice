@@ -94,11 +94,13 @@ class MetalTraceBackendTestHooks {
   size_t ReadbackRecSink(std::vector<float>& out, size_t count);
   // K-shape pool `root_tf` widened absolute-index readback. Each entry is the
   // pool-wide polygon index of the ray's initial hit face (or kInvalidId =
-  // 0xffffffff on "triangle has no polygon backing"). Used by tests that
+  // 0xffffffff for an unbacked triangle or rejected proposal). Packed directed
+  // lamp literals are decoded back to their entry polygon. Used by tests that
   // want to verify the widened 32-bit range without hitting sentinel
   // collisions. See ReadbackRecSink above for the out-param convention
   // rationale.
   size_t ReadbackRootTf(std::vector<uint32_t>& out, size_t count);
+  uint32_t RootLiteralCount() const;
   // Per-ray root weight (root_w_buf) the gen_root / transit_root kernel (or the
   // host-gen fallback) wrote for the layer just traced — the carried-in weight
   // times the allocation correction times the projected-area entry weight.

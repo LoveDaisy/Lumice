@@ -33,6 +33,92 @@ using metal_test::MakeRectangularRender;
 using metal_test::RelErr;
 using metal_test::ShouldSkipMetalTests;
 
+TEST(MetalTraceBackend, DirectedLampEntryAndMonochromaticFlux) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP() << "LUMICE_SKIP_METAL_TESTS set";
+  }
+  auto scene = MakeMetalScene(8, 1);
+  LampParam lamp{};
+  lamp.altitude_ = 12;
+  lamp.distance_ = 20;
+  lamp.radius_ = .15f;
+  lamp.z_min_ = -1.6f;
+  lamp.extinction_ = .001f;
+  scene.light_source_.lamp_ = lamp;
+  auto& setting = scene.ms_[0].setting_[0];
+  setting.crystal_.axis_.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+  setting.crystal_.axis_.roll_dist = setting.crystal_.axis_.azimuth_dist;
+  setting.crystal_.axis_.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+  setting.filter_.symmetry_ = sym::kSymP | sym::kSymB | sym::kSymD;
+  setting.filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 3, 1, 5, 8, 2 } } };
+  auto render = MakeRectangularRender();
+  SessionSpec spec;
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = WlParam{ 555, 1 };
+  spec.seed = 1387;
+  HostRayBatch host{};
+  host.count = 131072;
+  MetalTraceBackend backend;
+  backend.BeginSession(spec);
+  auto layer = backend.TraceLayer(RootRaySource::FromHost(host));
+  ASSERT_NE(layer, nullptr);
+  std::vector<uint32_t> faces;
+  MetalTraceBackendTestHooks hooks(backend);
+  ASSERT_EQ(hooks.ReadbackRootTf(faces, host.count), host.count);
+  const auto crystal = Crystal::CreatePrism(1);
+  EXPECT_EQ(hooks.RootLiteralCount(), 24u);
+  size_t side_entries = 0;
+  for (auto face : faces) {
+    if (face == 0xffffffffu) {
+      continue;
+    }
+    if (face >= 8 || crystal.GetFn(static_cast<IdType>(face)) < 3) {
+      ADD_FAILURE() << "invalid decoded side entry " << face;
+    } else {
+      ++side_entries;
+    }
+  }
+  EXPECT_GT(side_entries, 0u);
+  std::vector<float> xyz(render.resolution_[0] * render.resolution_[1] * 3);
+  XyzImageData img{ xyz.data(), render.resolution_[0], render.resolution_[1] };
+  backend.ReadbackImage(img);
+  backend.EndSession();
+  // Reproduce with test/support/lamp_31582_oracle.py.
+  // Independent volume-ball integration (8 x 400k, SE 0.16%) with closed-form
+  // finite-face cuts and distances solved in the incident/exit plane. Allow
+  // 15% for this small GPU sample; losing a mirror or doubling it must fail.
+  constexpr double kY = 3.2563e-10;
+  EXPECT_NEAR(ChannelSum(xyz, 1) / host.count, kY, .15 * kY);
+
+  // Reuse the same backend across both kinds of ordinary positive filter
+  // and a return to directed sampling. Basal entries must survive readback.
+  const auto directed_filter = setting.filter_.param_;
+  auto rerun = [&](const FilterParam& filter, uint32_t literals) {
+    setting.filter_.param_ = filter;
+    backend.BeginSession(spec);
+    auto next = backend.TraceLayer(RootRaySource::FromHost(host));
+    ASSERT_NE(next, nullptr);
+    EXPECT_EQ(hooks.RootLiteralCount(), literals);
+    ASSERT_EQ(hooks.ReadbackRootTf(faces, host.count), host.count);
+    if (!literals) {
+      EXPECT_TRUE(std::any_of(faces.begin(), faces.end(), [&](uint32_t face) {
+        return face < 8 && crystal.GetFn(static_cast<IdType>(face)) <= 2;
+      }));
+    }
+    backend.ReadbackImage(img);
+    EXPECT_GT(ChannelSum(xyz, 1), 0);
+    backend.EndSession();
+    EXPECT_EQ(hooks.RootLiteralCount(), 0u);
+  };
+  SimpleFilterParam basal = RaypathFilterParam{ { 1, 3 } };
+  rerun(basal, 0);
+  ComplexFilterParam either;
+  either.filters_ = { { { 1, basal } }, { { 1, basal } } };
+  rerun(either, 0);
+  rerun(directed_filter, 24);
+}
+
 // =============================================================================
 // Test E — single-layer parity: CPU vs Metal with identical SessionSpec and
 // seed must produce XYZ images whose per-channel sums agree within the
