@@ -1,11 +1,10 @@
 #include "gui/angular_dist_picker.hpp"
 
-#include <algorithm>
-#include <cmath>
 #include <cstdio>
 
 #include "gui/annotation_anchors.hpp"  // GuiSunWorldDir
 #include "gui/overlay_labels.hpp"      // PixelToWorldDir
+#include "util/sky_direction.hpp"
 
 namespace lumice::gui {
 
@@ -55,10 +54,7 @@ std::optional<float> AngularDistAtCanvasPixel(AngularDistFamily family, const LU
 
   float c[3];
   AngularDistFamilyCenterDir(family, view_proj, sun_altitude_deg, c);
-  // The shader's own expression: acos(clamp(dot(world_dir, centre), -1, 1)) * DEG.
-  const float dot = std::max(-1.0f, std::min(1.0f, d[0] * c[0] + d[1] * c[1] + d[2] * c[2]));
-  constexpr float kRad2Deg = 57.29577951308232f;
-  return std::acos(dot) * kRad2Deg;
+  return SkySeparationDeg(c, d[0], d[1], d[2]);
 }
 
 void ArmAngularDistPicker(GuiState& state, AngularDistFamily family) {

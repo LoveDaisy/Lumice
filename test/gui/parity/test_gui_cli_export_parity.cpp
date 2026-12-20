@@ -299,7 +299,15 @@
 
 namespace {
 
-enum class StrokeFixture { kDefault, kView, kStyled, kMinHorizon, kMinCircle };
+enum class StrokeFixture { kDefault, kView, kStyled, kMinHorizon, kMinCircle, kSubsunClose, kAnthelionOpposite };
+
+bool NarrowRing(StrokeFixture fixture) {
+  return fixture == StrokeFixture::kSubsunClose || fixture == StrokeFixture::kAnthelionOpposite;
+}
+
+bool IsolatedStroke(StrokeFixture fixture) {
+  return fixture == StrokeFixture::kMinHorizon || fixture == StrokeFixture::kMinCircle || NarrowRing(fixture);
+}
 
 struct ParityScene {
   const char* name;
@@ -1167,6 +1175,8 @@ const LinesOnlyScene kLinesOnlyScenes[] = {
   {"styled_circles", "full_sky_dual_fisheye", 4, StrokeFixture::kStyled},
   {"min_stroke_horizon", "full_sky_dual_fisheye", 4, StrokeFixture::kMinHorizon},
   {"min_stroke_circle", "full_sky_dual_fisheye", 4, StrokeFixture::kMinCircle},
+  {"narrow_ring_subsun", "full_sky_dual_fisheye", 4, StrokeFixture::kSubsunClose},
+  {"narrow_ring_anthelion", "full_sky_dual_fisheye", 4, StrokeFixture::kAnthelionOpposite},
 };
 // clang-format on
 constexpr int kLinesOnlySceneCount = sizeof(kLinesOnlyScenes) / sizeof(kLinesOnlyScenes[0]);
@@ -1174,7 +1184,7 @@ constexpr int kLinesOnlySceneCount = sizeof(kLinesOnlyScenes) / sizeof(kLinesOnl
 // The four overrides a lines-only scene applies to its base row — see the note above for why
 // each is what it is. The exposure is the EV slider's domain floor, not a smaller number.
 constexpr float kLinesOnlyExposureOffset = -8.0f;
-// The ray budget of every lines-only scene, pinned rather than inherited from the base row: the
+// Default lines-only budget (the narrow rings use 1M), pinned rather than inherited from the base row: the
 // simulated image is exposed out of the frame by kLinesOnlyExposureOffset above, so a lines-only
 // scene's ray budget buys it nothing but wall-clock — it does not follow a base row's ray_num when
 // that row's budget changes (e.g. the 2026-09-24 export_parity doubling), see MakeLinesOnlyScene.
@@ -1202,14 +1212,19 @@ ParityScene MakeLinesOnlyScene(const LinesOnlyScene& lines, const ParityScene& b
     s.show_view_dist = true;
   }
   s.strokes = lines.strokes;
-  if (s.strokes == StrokeFixture::kMinHorizon || s.strokes == StrokeFixture::kMinCircle) {
+  if (IsolatedStroke(s.strokes)) {
     // Full visibility on an even 2:1 canvas: the horizon bisects two rows of pixel centres.
     s.lens_type = gui::kLensTypeLinear;
     s.fov = 90;
     s.azimuth = s.elevation = s.roll = 0;
     s.show_grid = s.show_sun_circles = false;
     s.show_horizon = s.strokes == StrokeFixture::kMinHorizon;
-    s.show_view_dist = !s.show_horizon;
+    s.show_view_dist = s.strokes == StrokeFixture::kMinCircle;
+    if (NarrowRing(s.strokes)) {
+      // Aim at the subsun (the opposite of the anthelion) for the fixture's +20 degree Sun.
+      s.fov = 1;
+      s.elevation = -20;
+    }
   }
   s.exposure_offset = kLinesOnlyExposureOffset;
   std::copy(std::begin(kLinesOnlyCanvasSrgb), std::end(kLinesOnlyCanvasSrgb), std::begin(s.background_srgb));
@@ -1217,8 +1232,8 @@ ParityScene MakeLinesOnlyScene(const LinesOnlyScene& lines, const ParityScene& b
   // Not consulted by the lines-only comparison; zeroed so a reader cannot mistake the base row's
   // calibration for one that applies here.
   s.bm4_threshold = 0.0;
-  // See the note above kLinesOnlyRayNumMillions's declaration for why this is pinned, not inherited.
-  s.ray_num_millions = kLinesOnlyRayNumMillions;
+  // The narrow-field reproduction uses 1M rays. The white canvas removes the light on both arms.
+  s.ray_num_millions = NarrowRing(s.strokes) ? 1.f : kLinesOnlyRayNumMillions;
   return s;
 }
 
@@ -1480,6 +1495,14 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
     group.width_px = lumice::kMinStrokePx;
     group.angles = { 22 };
   }
+  if (NarrowRing(scene.strokes)) {
+    const bool opposite = scene.strokes == StrokeFixture::kAnthelionOpposite;
+    auto& group = gui::g_state.circles[opposite ? gui::AngularDistFamily::kAnthelion : gui::AngularDistFamily::kSubsun];
+    group.line = true;
+    group.alpha = 1;
+    group.width_px = lumice::kMinStrokePx;
+    group.angles = { opposite ? 179.9f : 0.1f };
+  }
   if (scene.strokes == StrokeFixture::kStyled) {
     gui::g_state.grid_alpha = .25f;
     gui::g_state.grid_width_px = 2;
@@ -1702,6 +1725,29 @@ void RenderAndLoadBothArms(ImGuiTestContext* ctx, const ParityScene& scene, Scop
   IM_CHECK(imgs.ok);
 }
 
+// A single 8-connected arc need not close. Its complement must not have a 4-connected
+// path from the unpainted centre to the canvas edge. Only used for fully framed rings.
+bool EnclosesCentre(std::vector<unsigned char> mask, int w, int h) {
+  const int centre = (h / 2) * w + w / 2;
+  if (mask[centre])
+    return false;
+  std::vector<int> pending{ centre };
+  mask[centre] = 1;
+  while (!pending.empty()) {
+    const int p = pending.back();
+    pending.pop_back();
+    if (p < w || p >= (h - 1) * w || p % w == 0 || p % w == w - 1)
+      return false;
+    for (int q : { p - w, p + w, p - 1, p + 1 }) {
+      if (!mask[q]) {
+        mask[q] = 1;
+        pending.push_back(q);
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 void RegisterExportParityTests(ImGuiTestEngine* engine) {
@@ -1752,13 +1798,21 @@ void RegisterExportParityTests(ImGuiTestEngine* engine) {
       // -1 is the ruler's "malformed mask" return; asked first so it cannot pass as "under K".
       IM_CHECK_GE(diff.max_cc, 0);
       IM_CHECK_LE(diff.max_cc, lines.max_cc_threshold);
-      if (lines.strokes == StrokeFixture::kMinHorizon || lines.strokes == StrokeFixture::kMinCircle) {
+      if (IsolatedStroke(lines.strokes)) {
         // Agreement cannot detect two blank images or two identically fragmented curves.
-        // Each stroke marks at least a canvas height worth of pixels in a single 8-connected set.
+        // Even the smallest ring has radius ~51 px and nominal width 1.5 px, broadened on
+        // diagonals by the L1 gradient. Retain the ordinary fixtures' minimum footprint.
         IM_CHECK_GE(n_gui, imgs.h);
         IM_CHECK_GE(n_cli, imgs.h);
         IM_CHECK_EQ(lumice::test::ComputePixelDiffFromMask(gui_mask, imgs.w, imgs.h).max_cc, n_gui);
         IM_CHECK_EQ(lumice::test::ComputePixelDiffFromMask(cli_mask, imgs.w, imgs.h).max_cc, n_cli);
+        if (scene.show_horizon) {
+          IM_CHECK_GE(n_gui, imgs.w);
+          IM_CHECK_GE(n_cli, imgs.w);
+        } else {
+          IM_CHECK(EnclosesCentre(gui_mask, imgs.w, imgs.h));
+          IM_CHECK(EnclosesCentre(cli_mask, imgs.w, imgs.h));
+        }
       }
 
       if (!g_keep_export_png) {

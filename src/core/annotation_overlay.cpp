@@ -8,6 +8,7 @@
 #include "core/geo3d.hpp"
 #include "core/math.hpp"
 #include "core/parallel_rows.hpp"
+#include "util/sky_direction.hpp"
 
 namespace lumice::annotation {
 
@@ -215,12 +216,6 @@ float AltitudeDegOfDir(float wz) {
 // meridian level set and a meridian curve walk are talking about the same angle.
 float AzimuthDegOfDir(float wx, float wy) {
   return std::atan2(-wy, -wx) * math::kRadToDegree;
-}
-
-// Angular distance in degrees between a direction and a (unit) reference.
-float AngularDistDegOfDir(const float ref[3], float wx, float wy, float wz) {
-  const float d = ref[0] * wx + ref[1] * wy + ref[2] * wz;
-  return std::acos(std::clamp(d, -1.0f, 1.0f)) * math::kRadToDegree;
 }
 
 // Where one named direction lands. The SINGLE place a marker becomes a canvas point: both the
@@ -610,13 +605,13 @@ Overlay ComputeOverlay(const Request& req, int thread_budget) {
           az_field[i] = AzimuthDegOfDir(dir.x, dir.y);
         }
         if (need_dist) {
-          dist_field[i] = AngularDistDegOfDir(ref_dir, dir.x, dir.y, dir.z);
+          dist_field[i] = SkySeparationDeg(ref_dir, dir.x, dir.y, dir.z);
         }
         if (need_view_dist) {
           // Same level set, centred on the optical axis. `dir` is already shift-aware (PixelToWorld
           // consumes lens_shift), so the circle lands around the axis's pixel without any extra
           // handling here.
-          view_dist_field[i] = AngularDistDegOfDir(forward, dir.x, dir.y, dir.z);
+          view_dist_field[i] = SkySeparationDeg(forward, dir.x, dir.y, dir.z);
         }
         if (need_far) {
           float mu = 0.0f;
@@ -641,10 +636,10 @@ Overlay ComputeOverlay(const Request& req, int thread_budget) {
             far_az_field[i] = AzimuthDegOfDir(far_dir.x, far_dir.y);
           }
           if (need_dist) {
-            far_dist_field[i] = AngularDistDegOfDir(ref_dir, far_dir.x, far_dir.y, far_dir.z);
+            far_dist_field[i] = SkySeparationDeg(ref_dir, far_dir.x, far_dir.y, far_dir.z);
           }
           if (need_view_dist) {
-            far_view_dist_field[i] = AngularDistDegOfDir(forward, far_dir.x, far_dir.y, far_dir.z);
+            far_view_dist_field[i] = SkySeparationDeg(forward, far_dir.x, far_dir.y, far_dir.z);
           }
         }
       }

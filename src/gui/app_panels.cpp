@@ -1006,8 +1006,8 @@ bool PreviewShowsPicture() {
   return g_preview.HasTexture() || g_preview.HasBackground();
 }
 
-void StyleField(const char* label, const std::string& id, const std::string& key, float& value) {
-  const auto c = ConstraintFor(key, g_state);
+void StyleField(const GuiState& state, const char* label, const std::string& id, const std::string& key, float& value) {
+  const auto c = ConstraintFor(key, state);
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(label);
   ImGui::SameLine(UiPx(78));
@@ -1028,14 +1028,14 @@ std::array<components::GridColumn, kOverlayTableColumnCount> OverlayTableColumns
              { "##style", ImGuiTableColumnFlags_WidthFixed,
                ImGui::CalcTextSize("Style").x + 2 * ImGui::GetStyle().FramePadding.x } } };
 }
-void OverlayRow(const char* name, const std::string& id, float* color, bool& line, bool* label, float& alpha,
-                float* width, GuiState::CircleEditorSession* editor = nullptr) {
+void OverlayRow(const GuiState& state, const char* name, const std::string& id, float* color, bool& line, bool* label,
+                float& alpha, float* width, GuiState::CircleEditorSession* editor = nullptr) {
   const std::string key = "overlay_" + id;
   const std::string item = "##" + id;
   components::RecordCursor cursor;
   cursor.Row();
   cursor.Column(0);
-  const auto constraint = ConstraintFor(key + "_color", g_state);
+  const auto constraint = ConstraintFor(key + "_color", state);
   {
     const components::DisabledControls disabled{ !constraint.enabled };
     components::DrawColorSwatch((item + "_color").c_str(), color);
@@ -1063,8 +1063,8 @@ void OverlayRow(const char* name, const std::string& id, float* color, bool& lin
   if (const components::MenuPopup popup(style.c_str()); popup) {
     ImGui::TextUnformatted(name);
     if (width)
-      StyleField("Width", id + "_width_px", key + "_width_px", *width);
-    StyleField("Opacity", id + "_alpha", key + "_alpha", alpha);
+      StyleField(state, "Width", id + "_width_px", key + "_width_px", *width);
+    StyleField(state, "Opacity", id + "_alpha", key + "_alpha", alpha);
   }
 }
 void RenderAngularDistSection(GuiState& state) {
@@ -1081,10 +1081,11 @@ void RenderAngularDistSection(GuiState& state) {
                                           ImGuiTableFlags_SizingFixedFit, false,
                                           { ImGui::GetContentRegionAvail().x, 0 });
         grid) {
-      OverlayRow(spec.name, spec.id, group.color, group.line, &group.label, group.alpha, &group.width_px, &editor);
+      OverlayRow(state, spec.name, spec.id, group.color, group.line, &group.label, group.alpha, &group.width_px,
+                 &editor);
     }
     if (editor.open)
-      RenderCircleAngleEditor(state, spec.family, true);
+      RenderCircleAngleEditor(state, spec.family, CircleEditorSurface::kSidebar);
   }
 }
 
@@ -1099,19 +1100,19 @@ void RenderAngularDistSection(GuiState& state) {
 //
 // The section is closed by default and its open state is SERIALIZED (markers_section_open), so a
 // document that had the family open reopens with it open.
-void RenderMarkersSection() {
+void RenderMarkersSection(GuiState& state) {
   // Externally-owned open state, in the one form ImGui supports: seed the header from the field
   // every frame, then take the header's own return value back. A click lands between those two
   // steps, so the value read back is the post-click one and the field follows the user rather than
   // fighting them.
-  components::SetDisclosureOpen(g_state.markers_section_open, ImGuiCond_Always);
+  components::SetDisclosureOpen(state.markers_section_open, ImGuiCond_Always);
   // No overlap flag on the header, because nothing is drawn on it any more. The [All] / [None] /
   // [...] trio that used to sit right-aligned on this row needed that flag to be clickable at all
   // (a CollapsingHeader spans the full content width and claims hover first), and its absence
   // failed invisibly — the buttons still LOOKED present. Everything family-wide now lives in the
   // table's own first row, where it is an ordinary cell and needs no hit-test exception.
   const bool section_open = components::DrawDisclosure("Reference Points##markers");
-  g_state.markers_section_open = section_open;
+  state.markers_section_open = section_open;
 
   if (!section_open) {
     return;
@@ -1143,7 +1144,7 @@ void RenderMarkersSection() {
     bool any_show = false;
     bool all_label = true;
     bool any_label = false;
-    for (const MarkerAppearance& m : g_state.markers) {
+    for (const MarkerAppearance& m : state.markers) {
       all_show = all_show && m.show;
       any_show = any_show || m.show;
       all_label = all_label && m.label;
@@ -1154,14 +1155,14 @@ void RenderMarkersSection() {
     // The AND goes in, not the OR — that is what makes "mixed → all on" fall out of ImGui's own
     // flip with no rule of this row's own (see TriStateCheckbox).
     if (TriStateCheckbox("##marker_line_all", &all_show, any_show && !all_show)) {
-      for (MarkerAppearance& m : g_state.markers) {
+      for (MarkerAppearance& m : state.markers) {
         m.show = all_show;
       }
     }
 
     components::RecordCursor{}.Column(3);
     if (TriStateCheckbox("##marker_label_all", &all_label, any_label && !all_label)) {
-      for (MarkerAppearance& m : g_state.markers) {
+      for (MarkerAppearance& m : state.markers) {
         m.label = all_label;
       }
     }
@@ -1175,20 +1176,20 @@ void RenderMarkersSection() {
       SetWrappedTooltip("Marker radius and opacity");
     }
     if (const components::MenuPopup popup(kFamilyFoldId); popup) {
-      StyleField("Radius", "Radius##markers_family", kMarkersRadiusKey, g_state.markers_radius_px);
-      StyleField("Opacity", "markers_all_alpha", kMarkersAlphaKey, g_state.markers_alpha);
+      StyleField(state, "Radius", "Radius##markers_family", kMarkersRadiusKey, state.markers_radius_px);
+      StyleField(state, "Opacity", "markers_all_alpha", kMarkersAlphaKey, state.markers_alpha);
     }
   }
 
   for (int i = 0; i < LUMICE_ANNOTATION_MARKER_COUNT; ++i) {
-    MarkerAppearance& m = g_state.markers[i];
+    MarkerAppearance& m = state.markers[i];
     components::RecordCursor{}.Row();
 
     components::RecordCursor{}.Column(0);
     // Through ConstraintFor for the same reason the Show checkbox above is: this swatch and the
     // defaults panel's row for the very same key must not answer "can I edit this" differently.
     // doc/rendering/print-mode-subtractive-ink.md §7 instance 4 is what makes them able to disagree.
-    const FieldEditorConstraint marker_color_c = ConstraintFor(MarkerFieldKey(i, MarkerKeyPart::kColor), g_state);
+    const FieldEditorConstraint marker_color_c = ConstraintFor(MarkerFieldKey(i, MarkerKeyPart::kColor), state);
     {
       const components::DisabledControls disabled{ !marker_color_c.enabled };
       components::DrawColorSwatch((std::string("##marker_color_") + kMarkerSerialNames[i]).c_str(), m.color);
@@ -1242,15 +1243,15 @@ void RenderOverlayControlsGroup(GuiState& state) {
                                         ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg, true,
                                         { ImGui::GetContentRegionAvail().x, 0 });
       grid) {
-    OverlayRow("Horizon", "horizon", state.horizon_color, state.show_horizon_line, &state.show_horizon_label,
+    OverlayRow(state, "Horizon", "horizon", state.horizon_color, state.show_horizon_line, &state.show_horizon_label,
                state.horizon_alpha, &state.horizon_width_px);
-    OverlayRow("Grid", "grid", state.grid_color, state.show_grid_line, &state.show_grid_label, state.grid_alpha,
+    OverlayRow(state, "Grid", "grid", state.grid_color, state.show_grid_line, &state.show_grid_label, state.grid_alpha,
                &state.grid_width_px);
-    OverlayRow("Lens Border", "lens_border", state.lens_border_color, state.show_lens_border_line, nullptr,
+    OverlayRow(state, "Lens Border", "lens_border", state.lens_border_color, state.show_lens_border_line, nullptr,
                state.lens_border_alpha, nullptr);
   }
   RenderAngularDistSection(state);
-  RenderMarkersSection();
+  RenderMarkersSection(state);
 }
 
 // The Render right panel's View group (Lens / Visibility / Pose / Look At), extracted so the
@@ -1751,8 +1752,9 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
   }
 }
 
-void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, bool allow_pick) {
-  auto& draft = (allow_pick ? state.circle_editors : state.settings_circle_editors)[family];
+void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, CircleEditorSurface surface) {
+  const bool sidebar = surface == CircleEditorSurface::kSidebar;
+  auto& draft = (sidebar ? state.circle_editors : state.settings_circle_editors)[family];
   auto& angles = state.circles[family].angles;
   const auto view = DescribeCircles(family, angles);
   ImGui::PushID(CircleInfo(family).id);
@@ -1794,7 +1796,7 @@ void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, bool all
   spec.hint = "Add: 9, 22.5, 46 + Enter";
   spec.input_id = "##add_angles";
   spec.preserve_paste_separators = true;
-  if (allow_pick) {
+  if (sidebar) {
     spec.action_width = 50;
     spec.trailing_action = [&] {
       const components::DisabledControls disabled{ view.full || !PreviewShowsPicture() };

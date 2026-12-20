@@ -13,7 +13,7 @@
 //
 // The radius is measured the way the shader measures a fragment's distance: the pixel inverted
 // through the shader's own inverse projection (PixelToWorldDir, overlay_labels.hpp — the CPU
-// mirror of the GLSL, formula for formula), then acos(dot) against the centre the shader uses. That
+// mirror of the GLSL, formula for formula), then SkySeparationDeg against the same centre. That
 // is what puts the ring through the cursor pixel even at a lens's rim.
 //
 // Whether the pixel is sky at all is a separate question with a separate authority:

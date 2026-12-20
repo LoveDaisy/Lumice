@@ -85,15 +85,19 @@ inline bool AngularDistCirclesAtLimit(size_t n) {
 inline float ClampAngularDistCircleAngle(float angle) {
   return std::clamp(angle, 0.1f, 180.f);
 }
-enum class CircleResult { kApplied, kDuplicate, kInvalid, kFull };
+enum class CircleResult { kApplied, kDuplicate, kInvalid, kMultipleValues, kFull };
 inline const char* CircleFeedback(CircleResult result) {
   switch (result) {
     case CircleResult::kDuplicate:
       return "Already set (within 0.01 deg).";
     case CircleResult::kInvalid:
       return "Enter angles from 0.1 to 180 deg.";
-    case CircleResult::kFull:
-      return "16 angles max. Remove one first.";
+    case CircleResult::kMultipleValues:
+      return "Replace one angle at a time. Paste lists in Add.";
+    case CircleResult::kFull: {
+      static const auto message = std::to_string(kMaxAnnotationCircles) + " angles max. Remove one first.";
+      return message.c_str();
+    }
     case CircleResult::kApplied:
       return "";
   }
@@ -135,7 +139,7 @@ inline CircleResult EditCircles(std::vector<float>& angles, std::string text, in
   bool duplicate = false;
   while (input >> token) {
     if (++count > 1 && replace >= 0)
-      return CircleResult::kInvalid;
+      return CircleResult::kMultipleValues;
     const std::string degree = "\xc2\xb0";
     if (token.size() >= 2 && token.compare(token.size() - 2, 2, degree) == 0)
       token.resize(token.size() - 2);

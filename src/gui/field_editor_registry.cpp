@@ -79,7 +79,8 @@ bool DrawBoundField(const std::string& key, const FieldSchemaEntry& schema, GuiS
     case FieldControl::kCircleAngles: {
       const auto family = schema.family;
       const auto before = state.circles[family].angles;
-      components::DrawPopupMenu(id, "Edit angles...", [&] { RenderCircleAngleEditor(state, family, false); });
+      components::DrawPopupMenu(id, "Edit angles...",
+                                [&] { RenderCircleAngleEditor(state, family, CircleEditorSurface::kSettings); });
       return before != state.circles[family].angles;
     }
     case FieldControl::kBackground: {

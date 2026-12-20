@@ -126,7 +126,8 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       ctx->KeyPress(ImGuiKey_Enter);
       ctx->Yield(2);
       IM_CHECK(sun.angles == std::vector<float>({ 22.5f, 46 }));
-      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].feedback == gui::CircleResult::kInvalid);
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].feedback ==
+               gui::CircleResult::kMultipleValues);
       // Route a spreadsheet paste through the actual single-line widget, not text injection.
       ctx->ItemClick("**/##add_angles");
       ImGui::SetClipboardText("1\r\n22\t9, 28 46\n50");

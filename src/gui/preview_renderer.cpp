@@ -731,6 +731,14 @@ float wrapAngleDiffDeg(float d) {
   return d - 360.0 * floor((d + 180.0) / 360.0);
 }
 
+// Match SkySeparationDeg (util/sky_direction.hpp), including the neighbouring samples:
+// acos(dot) quantizes whole pixels away when zoomed in on either end of the angular range.
+float skySeparationDeg(vec3 centre, vec3 dir) {
+  float d = dot(centre, dir);
+  // GLSL atan(y, x) is undefined at x == 0. Orthogonal directions are exactly 90 degrees.
+  return d == 0.0 ? 90.0 : atan(length(cross(centre, dir)), d) * (180.0 / PI);
+}
+
 // Whether a fragment at distance `d_deg` (already wrapped for a circular field) from a level is
 // on the line, given the local gradient `grad` in degrees per pixel: the SET the CPU marks,
 // |d| < grad * kAnnotationLineHalfWidthPx, and nothing more. 1 or 0.
@@ -831,7 +839,7 @@ vec3 drawAuxCurves(vec3 world_dir, vec4 nx, vec4 ny, vec3 color, float alpha_sca
   // a change on either side has somewhere to look:
   //   altitude_deg      mask_detail::AltitudeDeg           (src/core/lens_proj_build.hpp)
   //   azimuth_deg       annotation::AzimuthDegOfDir        (src/core/annotation_overlay.cpp)
-  //   angular_dist_deg  annotation::AngularDistDegOfDir    (src/core/annotation_overlay.cpp)
+  //   angular_dist_deg  SkySeparationDeg                  (src/util/sky_direction.hpp)
   //   view_dist_val     the same function about the camera forward (RequestFrame::forward there)
   // The optical axis is -u_view_matrix[2]: BuildViewMatrix's third column is -forward (the front
   // clip in main() reads the same column for the same fact). For the full-sky lenses, whose
@@ -880,10 +888,10 @@ vec3 drawAuxCurves(vec3 world_dir, vec4 nx, vec4 ny, vec3 color, float alpha_sca
   // Each covering stroke blends once (including adjacent radii and the Globe back side).
   for (int g = 0; g < u_group_count; ++g) {
     vec3 centre = u_centres[g].xyz;
-    float angle = acos(clamp(dot(world_dir, centre), -1.0, 1.0)) * DEG;
+    float angle = skySeparationDeg(centre, world_dir);
     float fw = 0.0;
-    if (nx.w >= 0.5) fw += abs(acos(clamp(dot(nx.xyz, centre), -1.0, 1.0)) * DEG - angle);
-    if (ny.w >= 0.5) fw += abs(acos(clamp(dot(ny.xyz, centre), -1.0, 1.0)) * DEG - angle);
+    if (nx.w >= 0.5) fw += abs(skySeparationDeg(centre, nx.xyz) - angle);
+    if (ny.w >= 0.5) fw += abs(skySeparationDeg(centre, ny.xyz) - angle);
     float grad = lineGradientDeg(fw);
     for (int i = 0; i < u_counts[g]; ++i) {
       float radius = u_radii[g * 4 + (i >> 2)][i & 3];

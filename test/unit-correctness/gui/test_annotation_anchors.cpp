@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <vector>
 
 #include "gui/angular_dist_picker.hpp"
@@ -38,6 +39,30 @@ gui::AnnotationAnchors::ViewKey KeyFor(const gui::AnnotationViewInput& in) {
 }
 
 }  // namespace
+
+TEST(AnnotationAnchors, NarrowFieldPickerResolvesBothEndsOfTheAngularRange) {
+  auto input = MakeView();
+  input.lens_type = gui::kLensTypeLinear;
+  input.fov = 1;
+  input.elevation = -20;
+  input.sun_altitude_deg = 20;
+  const auto view = gui::BuildAnnotationView(gui::MakeAnnotationViewKey(input, 1024, 512));
+  gui::ViewProjection projection{};
+  projection.lens_type = input.lens_type;
+  projection.fov = input.fov;
+  projection.elevation = input.elevation;
+  // Independent pinhole radius at (563.5, 255.5), with the optical axis on the subsun.
+  constexpr double rad = 3.141592653589793 / 180;
+  const double radius = std::atan(std::hypot(51.5, 0.5) * std::tan(0.5 * rad) / 256) / rad;
+  for (auto family :
+       { gui::AngularDistFamily::kView, gui::AngularDistFamily::kSubsun, gui::AngularDistFamily::kAnthelion }) {
+    const auto measured = gui::AngularDistAtCanvasPixel(family, view, projection, 20, 563, 255);
+    SCOPED_TRACE(gui::CircleInfo(family).name);
+    EXPECT_TRUE(measured.has_value());
+    if (measured)
+      EXPECT_NEAR(*measured, family == gui::AngularDistFamily::kAnthelion ? 180 - radius : radius, 0.00005);
+  }
+}
 
 TEST(AnnotationAnchors, FiveCentresMeasureTheSamePixelAndLabelOffscreenArcs) {
   auto input = MakeView();

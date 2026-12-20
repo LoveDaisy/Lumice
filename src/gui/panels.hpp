@@ -171,7 +171,8 @@ void ResetPendingDeleteState();
 int CountEntriesSharing(const GuiState& state, int crystal_id, const std::optional<int>& filter_id);
 
 // Shared by the inline sidebar and the Settings popup. Only the sidebar can arm picking.
-void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, bool allow_pick);
+enum class CircleEditorSurface { kSidebar, kSettings };
+void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, CircleEditorSurface surface);
 
 // Unlink the given entry from any shared crystal/filter pool slot: clone the
 // current pool content into a fresh slot so the entry becomes independent.
