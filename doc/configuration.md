@@ -647,7 +647,7 @@ overhead/underfoot lamp, zenith and roll must also be continuous. Wide/random la
 overhead lamps use toroid sampling; narrow/frozen zenith or roll use pose closure,
 including smooth nonuniform azimuth. Lamp scenes run on the CPU backend and on the Metal and CUDA backends; a backend without lamp support falls back to CPU.
 
-**Direct path sampling on Metal.** Rerun the project with GPU enabled to
+**Direct path sampling on Metal and CUDA.** Rerun the project with GPU enabled to
 resample a rare positive raypath such as PBD 3–1–5–8–2. Opening a saved
 preview alone does not recompute it. The gain is more qualifying rays per
 second. A fixed ray budget can take longer and the noise pattern changes.
@@ -656,7 +656,7 @@ The first layer must have one population, a deterministic regular hexagonal
 prism (six unit face distances, no synchronized scalars, absolute height
 0.05–5 in units of circumdiameter), and one inclusive 2–7 hit raypath
 starting on a side face. All sampled indices of refraction must lie strictly
-between 1.2 and 1.4. Metal uses ordinary sampling for other cases, including
+between 1.2 and 1.4. Both backends use ordinary sampling for other cases, including
 basal entry, exclusions, compound filters and any orbit it cannot unfold in
 full. Verbose logs report the reason or the number of directed literals.
 

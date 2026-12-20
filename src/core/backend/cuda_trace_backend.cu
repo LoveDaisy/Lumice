@@ -75,7 +75,7 @@
 #include "config/sim_data.hpp"
 #include "core/crystal.hpp"
 #include "core/divergent_sampler.hpp"
-#include "core/shared/divergent_shared.h"
+#include "core/lamp_path_plan.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
 #include "core/filter_spec.hpp"
@@ -904,7 +904,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        // epilogue at the end of this kernel.
                                        float* __restrict__ d_tally_w,
                                        float* __restrict__ d_tally_w2,
-                                       divergent::DeviceParams divergent_params,
+                                       bool directed, divergent::DeviceParams divergent_params,
                                        const float* d_lat_lut_theta, const float* d_lat_lut_cdf,
                                        const float* d_lat_lut_flip) {
   const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -1013,7 +1013,12 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
   // self-hit the first slab sweep would return t≈0 against the entry face.
   // Mirrors the CPU/Metal Propagate which uses `to_face_` as the from_face
   // guard for the first iteration.
-  uint32_t from_poly = d_from_poly[tid];
+  // Only a directed dispatch receives a packed literal. The entry
+  // interaction below consumes its low nibble. Empty proposals have zero
+  // weight and decode to the invalid polygon sentinel.
+  const uint32_t entry = d_from_poly[tid];
+  uint32_t from_poly = directed ? divergent::LampEntryPolygon(entry) : entry;
+  uint32_t remaining = entry >> 4;
 
   // Per-ray crystal->world rotation (row-major). frame invariant 6.
   const float* rot = d_rot_c2w + static_cast<size_t>(tid) * 9u;
@@ -1265,6 +1270,15 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
     // hard exit — if it does, geometry data is anomalous.
     if (hit_poly == kInvalidIdU32 || t_best <= -lm_traversal::kSlabEps) {
       break;
+    }
+
+    // The orbit filter alone would credit a different member reached
+    // from an overlapping proposal. Require the chosen literal as well.
+    if (directed) {
+      if (hit_poly != divergent::LampEntryPolygon(remaining)) {
+        break;
+      }
+      remaining >>= 4;
     }
 
     // Advance origin to hit point.
@@ -1710,6 +1724,7 @@ __global__ void transit_multi_ms_kernel(
 // GPU backends cannot drift on the PCG hash or the sample logic. The transit
 // kernel above is the per-layer sibling (incident dir from the continuation
 // buffer instead of the sun; weight carried instead of pool-sampled).
+template <bool Directed>
 __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × n_rays (crystal-local)
                                 float* __restrict__ d_root_p,           // 3 × n_rays (crystal-local entry point)
                                 float* __restrict__ d_root_w,           // n_rays (spd weight)
@@ -1735,6 +1750,7 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
                                 // its ray-effective d_poly_n / d_poly_d pointers.
                                 const uint4* __restrict__ d_pool_shape_table,
                                 uint2* __restrict__ d_pool_shape_out,
+                                const divergent::LampPlan* lamp_plan,
                                 lm_pcg::GenRootKernelParams gp,
                                 uint32_t n_rays,
                                 // [TEST-ONLY] scrum-328.2 Step 1 RNG-probe / attempt-count observability
@@ -1815,6 +1831,25 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   }
   float mat9[9];
   lm_pcg::build_crystal_rotation_9(lon, lat, roll, mat9);
+
+  if constexpr (Directed) {
+    const auto& wl = d_wl_pool[wl_idx];
+    uint32_t literal = 0;
+    float dir[3] = {}, point[3] = {};
+    const float factor = divergent::SampleLampPath(*lamp_plan, wl.n_idx, stream, dir, point, literal);
+    for (uint32_t k = 0; k < 3; ++k) {
+      d_root_d[3u * tid + k] = dir[k];
+      d_root_p[3u * tid + k] = point[k];
+    }
+    d_root_from_poly[tid] = literal;
+    d_root_w[tid] = wl.spd_weight * gp.alloc_correction * factor;
+    const uint4 shape = d_pool_shape_table[0];
+    d_pool_shape_out[tid] = uint2{shape.x, shape.y};
+    for (uint32_t k = 0; k < 9; ++k) {
+      d_root_rot[9u * tid + k] = k % 4 == 0 ? 1.0f : 0.0f;
+    }
+    return;
+  }
 
   // 2. Incident direction in the sun cone (WORLD space) → crystal-local.
   float d_world[3];
@@ -2369,6 +2404,10 @@ struct CudaTraceBackend::Impl {
   bool illuminant_mode_ = false;
   IlluminantType illuminant_{};
   std::vector<WlEntry> wl_pool_host_;
+  DeviceFilterDesc first_filter_{};
+  divergent::LampPlan* d_lamp_plan_ = nullptr;
+  bool lamp_directed_ = false;
+  bool packed_roots_ = false;  // Last dispatch only, for entry-point readback.
   WlEntry* d_wl_pool_ = nullptr;  // wl_pool_size_ × WlEntry, uploaded once per BeginSession
 
   cudaEvent_t ev_start_h2d_{};
@@ -2761,6 +2800,9 @@ void CudaTraceBackend::Impl::Reset(bool keep_persistent_buffers) {
     pool_scene_ = nullptr;
     // increment 4: filter descriptors + wl pool persist across the keep path;
     // free + invalidate them only here on full teardown (d_wl_pool_ freed below).
+    cudaFree(d_lamp_plan_); d_lamp_plan_ = nullptr;
+    lamp_directed_ = false;
+    packed_roots_ = false;
     cudaFree(d_filter_desc_);      d_filter_desc_ = nullptr;
     cudaFree(d_complex_sub_desc_); d_complex_sub_desc_ = nullptr;
     // task-device-flat-and-terms: parallel flat buffer for AND-term counts;
@@ -3866,6 +3908,7 @@ void CudaTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& spec) {
   }
 
   // Upload descriptors.
+  first_filter_ = descs.front();
   size_t descs_bytes = n_slot * sizeof(DeviceFilterDesc);
   ck(cudaMalloc(&d_filter_desc_, descs_bytes), "cudaMalloc d_filter_desc");
   ck(cudaMemcpy(d_filter_desc_, descs.data(), descs_bytes, cudaMemcpyHostToDevice), "cudaMemcpy d_filter_desc");
@@ -4363,6 +4406,7 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
     if (impl_->wl_pool_uploaded_ && !impl_->illuminant_mode_) {
       impl_->wl_pool_uploaded_ = false;
     }
+    const bool refresh_plan = !impl_->wl_pool_uploaded_ || !impl_->filter_built_;
     if (!impl_->wl_pool_uploaded_) {
       impl_->wl_pool_size_ = ResolveWlPoolSize(wl_logger);
       impl_->illuminant_ = impl_->illuminant_mode_ ? std::get<IlluminantType>(spectrum) : IlluminantType{};
@@ -4432,6 +4476,28 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
     // (ms_mode==1) can call DeviceFilterCheck, and the final-layer host filter
     // info is captured for DrainExits. Idempotent across BeginSession calls.
     impl_->EnsureFilterBuffers(spec);
+
+    // The support test depends on every sampled index. Discrete wavelengths
+    // can change while the scene and its filter descriptors stay cached.
+    if (refresh_plan) {
+      impl_->lamp_directed_ = false;
+      if (spec.scene->light_source_.lamp_) {
+        divergent::LampPlan plan{};
+        const char* reason = MakeLampPlan(ms_setting.crystal_.param_, crystal_for_geom, impl_->first_filter_,
+                                          impl_->wl_pool_host_, spec.scene->ms_[0].setting_.size(), false, plan);
+        if (reason) {
+          ILOG_VERBOSE(wl_logger, "CUDA lamp ordinary tracing: {}", reason);
+        } else {
+          if (!impl_->d_lamp_plan_) {
+            CheckCuda(cudaMalloc(&impl_->d_lamp_plan_, sizeof(plan)), "cudaMalloc lamp plan");
+          }
+          CheckCuda(cudaMemcpy(impl_->d_lamp_plan_, &plan, sizeof(plan), cudaMemcpyHostToDevice),
+                    "cudaMemcpy lamp plan");
+          impl_->lamp_directed_ = true;
+          ILOG_VERBOSE(wl_logger, "CUDA lamp paths={}", plan.count);
+        }
+      }
+    }
 
     // task-358.3: reset the per-session ray-mask capture accumulators (renamed
     // from component-mask; Fork-C ComponentTable retired).
@@ -4824,6 +4890,10 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     impl_->UploadLatLut(ms_setting.crystal_.axis_);
 
     // ── Generate / transit this ci's root rays into root buf [0, ci_n) ──────
+    // Generation and tracing must agree on the entry buffer encoding.
+    // Keep one trace kernel: duplicating it changes CUDA projection inlining
+    // and degrades ordinary lamp throughput even with no active filter.
+    const bool directed = first_ms && impl_->ms_layer_idx_ == 0 && impl_->lamp_directed_;
     if (first_ms && (!impl_->disable_device_gen_ || impl_->scene_->light_source_.lamp_)) {
       // Device root-gen (296.6): samples orientation + sun-cone dir + entry point
       // + per-ray wl on device for THIS ci's crystal geometry. gen_ray_count_ is
@@ -4857,7 +4927,8 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
                               impl_->probe_stream_ == RngProbeStream::kGen)
                                  ? impl_->d_rng_probe_
                                  : nullptr;
-      gen_root_kernel<<<grid, 256, 0, impl_->stream_>>>(impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
+      const auto generate = directed ? gen_root_kernel<true> : gen_root_kernel<false>;
+      generate<<<grid, 256, 0, impl_->stream_>>>(impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
                                      impl_->d_rot_c2w_, impl_->d_root_wl_idx_, geom_tri_vtx,
                                      geom_tri_norm, geom_tri_area, geom_tri_to_poly,
                                      impl_->d_wl_pool_,
@@ -4868,7 +4939,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
                                      // the next transit/trace can read it in the [0, cin) window.
                                      ci_pool_shape_table,
                                      impl_->d_root_pool_shape_,
-                                     gp, cin,
+                                     impl_->d_lamp_plan_, gp, cin,
                                      gen_probe_arg,
                                      static_cast<uint32_t>(impl_->probe_ci_start_ + probe_win_off),
                                      impl_->d_lat_attempts_,
@@ -5085,6 +5156,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     }
     constexpr int kTraceBlockSize = 256;
     static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
+    impl_->packed_roots_ = directed;
     trace_single_ms_kernel<<<grid, kTraceBlockSize, 0, impl_->stream_>>>(
         impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
         cin, geom_poly_n, geom_poly_d,
@@ -5143,7 +5215,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         // proportional layer (the kernel then skips the two atomics).
         alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci) * kAllocTallySlots : nullptr,
         alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci + 1) * kAllocTallySlots : nullptr,
-        divergent_params, impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_);
+        directed, divergent_params, impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_);
     ck_reset(cudaGetLastError(), "kernel launch");
     // S2: ev_end_kernel_ recorded inside the loop captures real kernel time.
     // The original outside-loop placement (right next to ev_end_h2d_) collapsed
@@ -6147,6 +6219,11 @@ size_t CudaTraceBackendTestHooks::ReadbackRootEntryPoint(std::vector<float>& p_o
             "ReadbackRootEntryPoint D2H d_pos_");
   CheckCuda(cudaMemcpy(face_out.data(), impl.d_from_poly_, count * sizeof(uint32_t), cudaMemcpyDeviceToHost),
             "ReadbackRootEntryPoint D2H d_from_poly_");
+  if (impl.packed_roots_) {
+    for (auto& face : face_out) {
+      face = divergent::LampEntryPolygon(face);
+    }
+  }
   return count;
 }
 
