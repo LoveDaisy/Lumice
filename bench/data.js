@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797789197952,
+  "lastUpdate": 1797789200127,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d0979a15a777475d73e128acaaee8b1fbb8e758a",
-          "message": "Merge pull request #710 from LoveDaisy/goal/link-spectral-profiles-and-multi-wavelength-crit\n\nfeat(inspector): link spectral profiles and critical events",
-          "timestamp": "2026-12-04T23:36:14+08:00",
-          "tree_id": "dc9ade57b29055ed6329569eb691da7ba30f6e4a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d0979a15a777475d73e128acaaee8b1fbb8e758a"
-        },
-        "date": 1796399333898,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 84.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.6,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "33d1e7cdb88998b130d7a4c22c087e4146b130cd",
           "message": "Merge pull request #715 from LoveDaisy/goal/document-2d-non-caustic-bright-ribbons-in-doc-an\n\nDocument 2D non-caustic bright ribbons in doc/analytic",
           "timestamp": "2026-12-05T11:13:08+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 91.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e535ef5da5945ad6b0595641879b9fc6c4503473",
+          "message": "Merge pull request #831 from LoveDaisy/goal/ship-direct-metal-sampling-for-filtered-lamps\n\nShip direct Metal sampling for filtered lamps",
+          "timestamp": "2026-12-21T01:50:40+08:00",
+          "tree_id": "39ce2d99f53458101da40ec9dbd8e70ca26fc5bc",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e535ef5da5945ad6b0595641879b9fc6c4503473"
+        },
+        "date": 1797789199651,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 94.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 91.7,
             "unit": "%"
           }
         ]
