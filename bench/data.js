@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797800210864,
+  "lastUpdate": 1797800213502,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e0a408e616b7ab4cec3be8b0cbc1870fe294cfd6",
-          "message": "Merge pull request #718 from LoveDaisy/goal/add-inspector-bottom-status-bar-and-u-sphere-sky\n\nAdd Inspector status footer and synchronized Sky Map pane",
-          "timestamp": "2026-12-05T14:35:28+08:00",
-          "tree_id": "7c17dbf52f06d75c0ff9464f8d8c0a4d9bdc5bf7",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e0a408e616b7ab4cec3be8b0cbc1870fe294cfd6"
-        },
-        "date": 1796453093677,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 117.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5404d0c710fa59f078598c5b2f836df96042c891",
           "message": "Merge pull request #717 from LoveDaisy/goal/optimize-collapsed-rank-1-fibration-and-lazy-fib\n\nOptimize collapsed rank-1 fibration and lazy fiber samples",
           "timestamp": "2026-12-05T17:13:48+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b21daedb18063f84420378b39e1c8ca6150434b4",
+          "message": "Merge pull request #834 from LoveDaisy/goal/upgrade-overlay-circle-editing-and-line-style-de\n\nUpgrade overlay circle editing and line style defaults",
+          "timestamp": "2026-12-21T04:54:19+08:00",
+          "tree_id": "836efc2870e50353410ef3b7778861370ed460c1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b21daedb18063f84420378b39e1c8ca6150434b4"
+        },
+        "date": 1797800212864,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 93.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.1,
             "unit": "%"
           }
         ]
