@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797793534134,
+  "lastUpdate": 1797793536421,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "33d1e7cdb88998b130d7a4c22c087e4146b130cd",
-          "message": "Merge pull request #715 from LoveDaisy/goal/document-2d-non-caustic-bright-ribbons-in-doc-an\n\nDocument 2D non-caustic bright ribbons in doc/analytic",
-          "timestamp": "2026-12-05T11:13:08+08:00",
-          "tree_id": "bd9f9ece609a6c804a81a64fdae2c3db0c7b2d28",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/33d1e7cdb88998b130d7a4c22c087e4146b130cd"
-        },
-        "date": 1796440928315,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 103.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f172d222f2202d345e9c5e06276a8a55c07b7cf3",
           "message": "Merge pull request #716 from LoveDaisy/goal/polish-analyze-main-workspace-ux-dropdowns-toolt\n\nPolish Analyze main workspace UX, dropdowns, tooltips, and busy feedback",
           "timestamp": "2026-12-05T12:45:19+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 91.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bd0d2c453e509e1929aec754655cc075ecef2ad2",
+          "message": "Merge pull request #832 from LoveDaisy/goal/accelerate-filtered-lamps-on-native-cuda\n\nSample filtered lamp paths directly on native CUDA",
+          "timestamp": "2026-12-21T03:02:31+08:00",
+          "tree_id": "2f17dfe2c26aef49fe70ddb8f0371293367aa8e9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/bd0d2c453e509e1929aec754655cc075ecef2ad2"
+        },
+        "date": 1797793535903,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 78.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.5,
             "unit": "%"
           }
         ]
