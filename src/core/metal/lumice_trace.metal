@@ -14,6 +14,7 @@ using namespace metal;
 // directive below.
 #include "../shared/pcg_shared.h"
 #include "../shared/divergent_shared.h"
+#include "../shared/lamp_path_shared.h"
 // task-metal-device-fused-consumer (S1): host/MSL/CUDA XYZ accumulation
 // primitive. AccumXyzToPixel is the only call site for atomic adds into
 // xyz_image and landed_weight; cross-batch host-side Neumaier sits in
@@ -456,12 +457,12 @@ struct WlEntry {
   float cmf_z;
 };
 
-// Merged exit-stats accumulator for trace_layer_kernel. One 16-byte struct
+// Merged exit-stats accumulator for trace_layer_kernel. One 20-byte struct
 // bound at buffer(14); buffer(15) carries the per-ray pool-shape offset
 // (`r_pool_shape`) that the K-shape geometry pool feeds in.
 // Field order MUST match the host mirror `struct ExitStats` in
 // metal_trace_backend.mm (see the static_assert there). All fields sit at
-// natural 4-byte alignment; total sizeof == 16.
+// natural 4-byte alignment; total sizeof == 20.
 //   count / w_sum     : diagnostic tally of EVERY filter-pass polygon exit —
 //                       continuation writes included (parity harness). count is
 //                       atomic per exit; w_sum is accumulated per ray and added
@@ -481,6 +482,7 @@ struct ExitStats {
   atomic_float w_sum;
   atomic_float tally_w;
   atomic_float tally_w2;
+  atomic_uint lamp_exits;  // Positive path/complex filters only, before K spatial attempts.
 };
 
 // Everything that is PER-RENDERER in a session, as the kernel sees it. The
@@ -619,6 +621,7 @@ struct KernelParams {
   // time cap because this is `constant`-space data, not a buffer.
   RendererPlaneDesc renderers[kMaxRenderersDeviceMsl];
   lumice::divergent::DeviceParams divergent;
+  uint directed_literal_count;  // Nonzero: root_tf holds packed literals, not absolute indices.
 };
 
 // Add one emitted ray's Y into the exposure-anchor plane.
@@ -739,7 +742,7 @@ kernel void trace_layer_kernel(
     device const float*    root_d   [[buffer(0)]],
     device const float*    root_p   [[buffer(1)]],
     device const float*    root_w   [[buffer(2)]],
-    device const uint*     root_tf  [[buffer(3)]],
+    device const uint*     root_tf  [[buffer(3)]],  // Absolute polygon or packed directed lamp literal.
     device const float*    poly_n   [[buffer(4)]],
     device const float*    poly_d   [[buffer(5)]],
     constant KernelParams& prm      [[buffer(6)]],
@@ -841,6 +844,12 @@ kernel void trace_layer_kernel(
   const lumice::divergent::Vec3 incident = { dx, dy, dz };
   float w  = root_w[tid];
   uint to_face = root_tf[tid];
+  // A directed root carries the selected literal, not just its first face.
+  // The ordinary filter alone would accept a different member of the orbit
+  // and double count overlaps between their proposal domains.
+  const bool directed = kDivergent && prm.directed_literal_count != 0;
+  uint expected = directed ? to_face : 0u;
+  if (directed) { to_face = lumice::divergent::LampEntryPolygon(expected); }
 
   // Per-ray crystal->world rotation (row-major; world = m*v, mirroring
   // Rotation::Apply on the CPU). Applied to the exit direction before
@@ -907,6 +916,7 @@ kernel void trace_layer_kernel(
   // the uint count remains atomic per exit. Exit weight includes continuation
   // writes, while the allocation tallies include only image-bound exits.
   float exit_weight_acc = 0.0f;
+  uint lamp_exit_acc = 0;
   float tally_w_acc  = 0.0f;
   float tally_w2_acc = 0.0f;
   // Per-renderer landed weight, accumulated in registers along the ray's path
@@ -917,6 +927,10 @@ kernel void trace_layer_kernel(
 
   for (uint hit = 0u; hit < prm.max_hits; hit++) {
     if (to_face == kInvalidId) { break; }
+    if (directed) {
+      if ((expected & 15u) != to_face + 1u) { break; }
+      expected >>= 4;
+    }
     // Contract split (K-shape pool):
     //   * poly_n / poly_d / tri_* consume ABSOLUTE pool-wide
     //     polygon indices (to_face, cont_face, far_face all absolute).
@@ -1249,6 +1263,7 @@ kernel void trace_layer_kernel(
             // bump_landed (primary, not overlap — parity with Pass 2).
             // Exposure anchor — same call, same reason, as the mid-exit tail above.
             if (kDivergent) {
+              ++lamp_exit_acc;
               const lumice::divergent::Event event = { incident, { cdx, cdy, cdz }, cw };
               const auto samples = lumice::divergent::SampleEvent(prm.divergent, event, placement_stream,
                   rec_sink, rec_sink + prm.divergent.proposal.lat_lut_n,
@@ -1316,6 +1331,17 @@ kernel void trace_layer_kernel(
       atomic_fetch_add_explicit(&exit_stats->tally_w2, group_w2, memory_order_relaxed);
     }
   }
+  // Count before spatial reuse, including equivalent ordinary positive
+  // controls. Read the uniform gate once here, outside the hit loop.
+  if (kDivergent) {
+    device const auto& f = gate_filter_desc[prm.ms_layer_idx * prm.filter_desc_max_ci + prm.crystal_id];
+    if (f.action == 0 && (f.type == kDevFilterTypeRaypath || f.type == kDevFilterTypeComplex)) {
+      uint exits = simd_sum(lamp_exit_acc);
+      if (exits && simd_is_first()) {
+        atomic_fetch_add_explicit(&exit_stats->lamp_exits, exits, memory_order_relaxed);
+      }
+    }
+  }
   // Per-renderer landed weight: same reduction shape, one word per renderer.
   // Uniform control flow here (every active lane runs the same trip count), which
   // is what simd_sum needs.
@@ -1371,6 +1397,7 @@ kernel void gen_root_kernel(
     device const float*     tri_area      [[buffer(7)]],
     device const uint*      tri_to_poly   [[buffer(8)]],
     constant GenRootKernelParams& gp      [[buffer(9)]],
+    constant lumice::divergent::LampPlan& plan               [[buffer(17)]],
     // scrum-268.8 (DR-3): per-ray wavelength pool + per-ray wl_idx output.
     // Pool entries provide the spd_weight (replacing the deleted gp.ray_weight)
     // and feed the trace kernel's per-ray optics on the next stage.
@@ -1468,6 +1495,21 @@ kernel void gen_root_kernel(
   build_crystal_rotation_9(lon, lat, roll, mat9);
 
   // 2. Sample incident direction in WORLD space, then rotate into crystal-local.
+  if (plan.count != 0u) {
+    float dir[3] = {}, point[3] = {};
+    uint literal = 0;
+    float factor = lumice::divergent::SampleLampPath(plan, wl_pool[wl_idx].n_idx, stream, dir, point, literal);
+    root_pool_shape[tid] = pool_shape_table[0].xy;
+    for (uint k = 0; k < 3; ++k) {
+      root_d[tid*3+k] = dir[k];
+      root_p[tid*3+k] = point[k];
+    }
+    for (uint k = 0; k < 9; ++k) { root_rot[tid*9+k] = k % 4 == 0 ? 1.0f : 0.0f; }
+    root_tf[tid] = literal;
+    root_w[tid] = wl_pool[wl_idx].spd_weight * gp.alloc_correction * factor;
+    return;
+  }
+
   float d_world[3];
   sample_sph_cap(stream, gp.sun_lon, gp.sun_lat, gp.sun_half_angle, d_world);
   float d_crystal[3];

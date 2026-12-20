@@ -69,6 +69,7 @@ set(LUMICE_LAYER_foundation_FILES
   core/raypath.cpp
   core/raypath.hpp
   core/shared/divergent_shared.h
+  core/shared/lamp_path_shared.h
   core/shared/accum_shared.h
   core/shared/color_assignment.h
   core/shared/lat_path_selection.hpp
@@ -264,6 +265,8 @@ set(LUMICE_LAYER_sim_FILES
   core/device_filter_desc.hpp
   core/divergent_sampler.cpp
   core/divergent_sampler.hpp
+  core/lamp_path_plan.cpp
+  core/lamp_path_plan.hpp
   core/ev_anchor.hpp
   core/filter_spec.cpp
   core/filter_spec.hpp

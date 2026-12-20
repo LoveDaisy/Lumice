@@ -39,6 +39,7 @@
 #include "core/exit_seam.hpp"
 #include "core/filter_spec.hpp"
 #include "core/geo3d.hpp"
+#include "core/lamp_path_plan.hpp"
 #include "core/lat_lut.hpp"          // BuildLatLut / LatLut (330.2 unified LUT sampler)
 #include "core/anchor_buffer.hpp"    // BuildAnchorProjParams / kAnchorWidth (exposure anchor)
 #include "core/lens_proj_build.hpp"  // BuildProjParams / ProjParams (315.3 unified render projection)
@@ -151,7 +152,7 @@ constexpr uint32_t kInvalidIdU32 = 0xffffffffu;
 // count / w_sum feed the parity harness, including continuation exits. The
 // kernel updates count per exit, but reduces w_sum once per SIMD-group, even
 // on proportional dispatches (unlike the image-only allocation tallies).
-// Field order (count, w_sum, tally_w, tally_w2) MUST match the MSL definition; host
+// Field order (count, w_sum, tally_w, tally_w2, lamp_exits) MUST match the MSL definition; host
 // reads/writes non-atomically after `waitUntilCompleted` (unified memory +
 // relaxed-order atomics on the device side are fully ordered by the CB
 // completion barrier).
@@ -164,12 +165,14 @@ struct ExitStats {
   float    w_sum;
   float    tally_w;
   float    tally_w2;
+  uint32_t lamp_exits;
 };
-static_assert(sizeof(ExitStats) == 16u,
+static_assert(sizeof(ExitStats) == 20u,
               "ExitStats size mismatch — must match MSL struct in lumice_trace.metal");
 static_assert(offsetof(ExitStats, count) == 0u, "ExitStats::count offset drift");
 static_assert(offsetof(ExitStats, w_sum) == 4u, "ExitStats::w_sum offset drift");
 static_assert(offsetof(ExitStats, tally_w) == 8u, "ExitStats::tally_w offset drift");
+static_assert(offsetof(ExitStats, lamp_exits) == 16u, "ExitStats::lamp_exits offset drift");
 static_assert(offsetof(ExitStats, tally_w2) == 12u, "ExitStats::tally_w2 offset drift");
 
 // Mirror of the Metal-side KernelParams (host layout MUST match the .metal
@@ -290,6 +293,7 @@ struct KernelParams {
   // field above keeps its offset. Mirrors the MSL array of the same name.
   RendererPlaneDesc renderers[kMaxRenderersDevice];
   divergent::DeviceParams divergent;
+  uint32_t directed_literal_count;  // Nonzero selects packed root_tf; implicit tail padding to 8 bytes.
 };
 // sizeof(ProjParams) == 72 (5 ints + 4 floats + float[9]). Two fields have left it in the 478
 // series: rectangular's `az0` (the lens now consumes the full camera pose out of `rot` like every
@@ -307,7 +311,7 @@ struct KernelParams {
 // alignment of 8 (color_class_bits), so no tail pad. That the two numbers move independently is
 // the whole reason both are asserted rather than one derived from the other.
 static_assert(sizeof(lm_proj::ProjParams) == 72u, "ProjParams layout drift — check projection_shared.h");
-static_assert(sizeof(KernelParams) == 640u + sizeof(ColorProgram) + sizeof(divergent::DeviceParams),
+static_assert(sizeof(KernelParams) == 648u + sizeof(ColorProgram) + sizeof(divergent::DeviceParams),
               "KernelParams size mismatch — update host struct to match Metal-side layout");
 
 // Device root-gen latitude path tags. Numeric wire encoding is single-sourced
@@ -730,7 +734,13 @@ struct MetalTraceBackend::Impl {
   // EncodeGenRoot encode pass into its own cb so gen and trace share a single
   // Metal queue round-trip. Reset by DispatchLayer after consumption and by
   // Reset() as a defensive session-boundary cleanup.
-  std::optional<GenRootKernelParams> pending_gen_params_{};
+  struct RootDispatch {
+    GenRootKernelParams params;
+    divergent::LampPlan plan{};
+  };
+  std::optional<RootDispatch> pending_gen_params_{};
+  // Metadata for the last root buffer, never an input to a subsequent dispatch.
+  uint32_t root_literal_count_ = 0;
 
   // task-268.7 architectural-layer move: DispatchLayer now commits without
   // waiting; the last committed command buffer parks here so TraceLayer's
@@ -871,6 +881,7 @@ struct MetalTraceBackend::Impl {
   id<MTLBuffer> root_d_buf  = nil;
   id<MTLBuffer> root_p_buf  = nil;
   id<MTLBuffer> root_w_buf  = nil;
+  // Absolute entry polygon, or packed one-based polygon nibbles for directed lamp roots.
   id<MTLBuffer> root_tf_buf = nil;
   // Per-ray crystal->world rotation (9 floats/ray, row-major, == Rotation::mat_).
   // The kernel applies mat*exit_dir before projection to return exit rays from
@@ -1003,7 +1014,7 @@ struct MetalTraceBackend::Impl {
   size_t        max_produced = 0;
 
   // Exit-ray statistics buffer (parity harness + online allocation tallies).
-  // One 16-byte `ExitStats` allocation bound at buffer(14); buffer(15) carries
+  // One `ExitStats` allocation bound at buffer(14); buffer(15) carries
   // the per-ray pool-shape offset carrier
   // (`r_pool_shape`) that the K-shape geometry pool feeds into
   // `trace_layer_kernel`. Populated by the kernel in both ms_mode branches and
@@ -1291,7 +1302,7 @@ struct MetalTraceBackend::Impl {
   size_t InjectHostRoots(const HostRayBatch& host);
   GenRootKernelParams BuildGenRootParams(const ScatteringSetting& setting,
                                           size_t crystal_ray_num) const;
-  void EncodeGenRoot(id<MTLCommandBuffer> cb, const GenRootKernelParams& gp);
+  void EncodeGenRoot(id<MTLCommandBuffer> cb, const RootDispatch& dispatch);
   // scrum-267 task-device-resident-continuation: build the transit_root_kernel
   // params (re-uses BuildGenRootParams' orientation+geometry fields and only
   // overrides PCG seed / base; transit_seed nonce isolates the stream from
@@ -2248,7 +2259,7 @@ size_t MetalTraceBackend::Impl::GenerateFirstLayerRootsForCi(const ScatteringSet
     // continue in TraceLayer happens before GenerateFirstLayerRootsForCi, and
     // the device-gen path always returns crystal_ray_num > 0), so the stash
     // is always consumed within the same ci iteration.
-    pending_gen_params_ = gp;
+    pending_gen_params_.emplace().params = gp;
     root_ray_count += crystal_ray_num;
     if (!setting.crystal_.axis_.IsAxisDeterministic()) {
       orientation_count_this_batch_ += crystal_ray_num;
@@ -2536,7 +2547,8 @@ GenRootKernelParams MetalTraceBackend::Impl::BuildGenRootParams(
 // have no other live encoder when invoking this; this function calls
 // endEncoding before returning.
 void MetalTraceBackend::Impl::EncodeGenRoot(id<MTLCommandBuffer> cb,
-                                            const GenRootKernelParams& gp) {
+                                            const RootDispatch& dispatch) {
+  const auto& gp = dispatch.params;
   @autoreleasepool {
     // 330.2 S3b: guarantee the LUT buffers exist before binding (Metal forbids
     // nil bindings even on the non-LUT paths that never read their contents).
@@ -2553,6 +2565,7 @@ void MetalTraceBackend::Impl::EncodeGenRoot(id<MTLCommandBuffer> cb,
     [enc setBuffer:tri_area_buf_  offset:0 atIndex:7];
     [enc setBuffer:tri_to_poly_buf_ offset:0 atIndex:8];
     [enc setBytes:&gp length:sizeof(GenRootKernelParams) atIndex:9];
+    [enc setBytes:&dispatch.plan length:sizeof(dispatch.plan) atIndex:17];
     // scrum-268.8 (DR-3): wavelength pool + per-ray wl_idx output buffer.
     [enc setBuffer:wl_pool_buf_     offset:0 atIndex:10];
     [enc setBuffer:root_wl_idx_buf_ offset:0 atIndex:11];
@@ -2915,6 +2928,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   }
   {
     auto* es = static_cast<ExitStats*>([exit_stats_buf_ contents]);
+    es->lamp_exits = 0u;
     es->count = 0u;
     es->w_sum = 0.0f;
     es->tally_w = 0.0f;
@@ -2935,6 +2949,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // gen_root only stashes on the FIRST MS layer (transit-root is non-first).
   if (pending_gen_params_.has_value()) {
     assert(existing_cb == nil && "gen_root stash + existing_cb both set");
+    params.directed_literal_count = pending_gen_params_->plan.count;
     EncodeGenRoot(cb, *pending_gen_params_);
     pending_gen_params_.reset();
   }
@@ -3010,6 +3025,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   [cb commit];
   pending_cb_ = cb;
   pending_out_slot_ = out_slot;
+  root_literal_count_ = params.directed_literal_count;
 }
 
 void MetalTraceBackend::Impl::WaitAndReadbackLayer() {
@@ -3056,6 +3072,10 @@ void MetalTraceBackend::Impl::WaitAndReadbackLayer() {
     last_stats.exit_w_sum += es->w_sum;
     // This dispatch alone, for the (layer, ci) tally TraceLayer records next.
     last_dispatch_stats_ = *es;
+    if (spec.scene->light_source_.lamp_ && (root_literal_count_ || es->lamp_exits)) {
+      ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp paths={} exits={} placements={}",
+                   root_literal_count_, es->lamp_exits, es->count);
+    }
   }
 }
 
@@ -3075,6 +3095,7 @@ void MetalTraceBackend::Impl::Reset() {
   // iteration that set it; clearing here protects against stale state if a
   // session ends mid-ci on an error path.
   pending_gen_params_.reset();
+  root_literal_count_ = 0;
   // task-268.7: in a healthy run TraceLayer drains pending_cb_ at the ci-loop
   // tail (and again before overflow check); clearing here is the defensive
   // session-boundary cleanup mirror of the gen_params reset above.
@@ -3653,6 +3674,16 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
                                     !impl_->disable_device_gen_;
           in_count = impl_->GenerateFirstLayerRootsForCi(setting, ci, ci_n, can_use_device_gen,
                                                           attempts_win_off, alloc.corrections[ci]);
+          if (impl_->spec.scene->light_source_.lamp_ && impl_->pending_gen_params_) {
+            const auto* filters = static_cast<const DeviceFilterDesc*>([impl_->filter_desc_buf_ contents]);
+            const auto slot = impl_->ms_idx * impl_->filter_desc_max_ci_ + ci;
+            const char* reason = MakeLampPlan(setting.crystal_.param_, impl_->current_crystal, filters[slot],
+                                              impl_->wl_pool_host_, crystal_cnt, use_host,
+                                              impl_->pending_gen_params_->plan);
+            if (reason && impl_->root_ray_count == ci_n) {
+              ILOG_VERBOSE(EffectiveLogger(impl_->logger_), "Metal lamp ordinary tracing: {}", reason);
+            }
+          }
         }
       } else {
         // scrum-267 task-device-resident-continuation Step 3: device frame-
@@ -4307,6 +4338,10 @@ size_t MetalTraceBackendTestHooks::ReadbackRecSink(std::vector<float>& out, size
   return count;
 }
 
+uint32_t MetalTraceBackendTestHooks::RootLiteralCount() const {
+  return backend_.impl_->root_literal_count_;
+}
+
 size_t MetalTraceBackendTestHooks::ReadbackRootTf(std::vector<uint32_t>& out, size_t count) {
   // [TEST-ONLY] K-shape pool widened root_tf_buf readback. See header for
   // sentinel semantics.
@@ -4322,6 +4357,9 @@ size_t MetalTraceBackendTestHooks::ReadbackRootTf(std::vector<uint32_t>& out, si
   }
   out.assign(count, 0u);
   std::memcpy(out.data(), [impl.root_tf_buf contents], count * sizeof(uint32_t));
+  if (impl.root_literal_count_) {
+    for (auto& word : out) { word = divergent::LampEntryPolygon(word); }
+  }
   return count;
 }
 
