@@ -540,6 +540,39 @@ bool DrawColorSwatch(const char* label, float* rgb) {
   return false;
 }
 
+namespace {
+// Single-line ImGui filters CR/LF/Tab before CallbackCharFilter runs. Adapt the read only
+// during this widget's paste, leaving shortcuts, selection, undo and the system clipboard alone.
+// The backend owns Platform_ClipboardUserData, so pass the scoped copy separately.
+struct ScopedListPaste {
+  ImGuiPlatformIO& io = ImGui::GetPlatformIO();
+  decltype(io.Platform_GetClipboardTextFn) read = io.Platform_GetClipboardTextFn;
+  std::string text;
+  static inline thread_local ScopedListPaste* active = nullptr;
+
+  ScopedListPaste() {
+    IM_ASSERT(!active);
+    active = this;
+    io.Platform_GetClipboardTextFn = [](ImGuiContext* ctx) -> const char* {
+      const char* source = active->read ? active->read(ctx) : nullptr;
+      if (!source)
+        return nullptr;
+      active->text = source;
+      for (char& c : active->text)
+        if (c == '\r' || c == '\n' || c == '\t')
+          c = ' ';
+      return active->text.c_str();
+    };
+  }
+  ~ScopedListPaste() {
+    io.Platform_GetClipboardTextFn = read;
+    active = nullptr;
+  }
+  ScopedListPaste(const ScopedListPaste&) = delete;
+  ScopedListPaste& operator=(const ScopedListPaste&) = delete;
+};
+}  // namespace
+
 TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, ValidatedTextSpec spec) {
   ImGui::PushID(id);
   ImGui::BeginDisabled(!spec.enabled);
@@ -567,8 +600,13 @@ TextEdit DrawValidatedText(const char* id, char* buffer, size_t capacity, Valida
   }
   const bool escaped = was_active && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   const bool tabbed = was_active && ImGui::IsKeyPressed(ImGuiKey_Tab, false);
-  edit.entered =
-      ImGui::InputTextWithHint(spec.input_id, spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
+  {
+    std::optional<ScopedListPaste> paste;
+    if (spec.preserve_paste_separators)
+      paste.emplace();
+    edit.entered =
+        ImGui::InputTextWithHint(spec.input_id, spec.hint, buffer, capacity, ImGuiInputTextFlags_EnterReturnsTrue);
+  }
   edit.submitted = edit.entered && (spec.draft_error ? spec.draft_error(buffer).empty() : !invalid);
   edit.edited = ImGui::IsItemEdited();
   edit.cancelled = escaped;

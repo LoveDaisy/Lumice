@@ -498,7 +498,7 @@ typedef struct LUMICE_GridLine_ {
   float width;
   float opacity;
   float color[3];
-  // v505. Nominal full width [0.5,12] px; zero selects 3 px. Legacy width stays inert.
+  // v505. Nominal full width [1.5,12] px; zero selects 3 px. Legacy width stays inert.
   float width_px;
   // angular_dist only: zero for the sun, otherwise 1 + LUMICE_ANNOTATION_MARKER_*.
   int center;

@@ -36,6 +36,7 @@
 #include "server/render.hpp"
 #include "support/render_anchor.hpp"
 #include "support/thread_budget.hpp"
+#include "util/annotation_line_width.hpp"
 
 namespace lumice {
 namespace {
@@ -334,7 +335,7 @@ TEST(RenderConsumerAngularDist, StrokeAndCentreSurviveReuseAndGlobeFade) {
   cfg.globe_back_fade_ = 3;
   cfg.display_overlay_ = true;
   auto& line = cfg.angular_dist_grid_.front();
-  line.width_px_ = 1;
+  line.width_px_ = kMinStrokePx;
   RenderConsumer rc(cfg, lumice::test::kTestThreadBudget, ColorClassTable{}, MakeSun());
   const auto narrow = SnapshotOnce(&rc);
   const auto marked = [](const auto& bytes) {
@@ -355,7 +356,7 @@ TEST(RenderConsumerAngularDist, StrokeAndCentreSurviveReuseAndGlobeFade) {
   const auto back = SnapshotOnce(&rc);
   EXPECT_EQ(CountMarked(rc.AngularDistMasksForTest().front()), 0u);
   EXPECT_GT(marked(back), 0);
-  line.width_px_ = 1;
+  line.width_px_ = kMinStrokePx;
   rc.ResetWith(cfg, MakeSun());
   const auto back_thin = SnapshotOnce(&rc);
   EXPECT_LT(marked(back_thin), marked(back));

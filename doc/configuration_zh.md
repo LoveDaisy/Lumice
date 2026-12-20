@@ -899,7 +899,7 @@ C API 字段同步改名（`LUMICE_RenderParam.angular_dist` / `angular_dist_cou
 
 **四族线各自画什么、忽略什么**
 
-每条线独立设置 `value`、sRGB `color`、`opacity` 和可选的 `width_px`（名义全宽 0.5–12 像素，省略为 3）。绘制时用局部角度梯度换算半宽，Globe 背面也适用。旧 `width` 仍读写但不参与绘制。
+每条线独立设置 `value`、sRGB `color`、`opacity` 和可选的 `width_px`（名义全宽 1.5–12 像素，省略为 3）。绘制时用局部角度梯度换算半宽，Globe 背面也适用。旧 `width` 仍读写但不参与绘制。
 
 `angular_dist` 还可指定 `center`（默认 `sun`，另有 `antisolar`、`anthelion`、`subsun`、`zenith`、`nadir`）及 `draw`（0 或缺省沿用本族开关，1 只画线、2 只标字、3 两者都画）。例如 `{"value":22.5,"center":"antisolar","draw":3,"width_px":5,"opacity":0.4}`。无需显示同名标记。`view_dist` 始终以镜头光轴为圆心。
 

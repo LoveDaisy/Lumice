@@ -931,7 +931,10 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
                                                 const std::vector<GridLineParam>& lines, std::vector<LineLayer>& out,
                                                 bool enabled = true, bool angular = false) {
     for (size_t k = 0; k < masks.size() && k < lines.size(); ++k) {
-      if (!(angular && lines[k].draw_ ? (lines[k].draw_ & 1) != 0 : enabled))
+      // Only angular_dist supports per-entry overrides. Zero inherits the family switch.
+      const int draw = angular ? lines[k].draw_ : 0;
+      const bool draw_line = draw ? (draw & 1) != 0 : enabled;
+      if (!draw_line)
         continue;
       if (masks[k].size() != static_cast<size_t>(total_pix)) {
         continue;  // degenerate view: ComputeOverlay returned an empty mask

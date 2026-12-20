@@ -294,10 +294,8 @@ struct RenderConfig {
   bool angular_dist_grid_line_ = true;
   bool view_dist_grid_line_ = true;
   // Draw the TEXT labels — the angle each line stands for, "22\u00b0" and the like — next to the
-  // three line families. One switch per family, mirroring the GUI's three
-  // (show_horizon_label / show_grid_label / show_sun_circles_label, gui_state.hpp), because those
-  // three are independently settable there and a config that could not express the same three
-  // states would be unable to describe what the GUI is showing.
+  // line families. As in the GUI, labels are independent of the line switches. Named angular
+  // distance groups can override the family defaults per entry via GridLineParam::draw_.
   //
   // TWO LAYERS, and they are not the same statement. Whether the label GEOMETRY is computed is
   // what these fields decide, independently of whether the family's own line is drawn: a

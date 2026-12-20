@@ -983,7 +983,7 @@ change; see the BREAKING note at `LUMICE_API_VERSION` in `src/include/lumice_api
 
 **What the four line families draw, and what they ignore**
 
-Each entry has its own `value`, sRGB `color`, `opacity` and optional `width_px` (nominal full width 0.5–12 pixels; omitted = 3). The renderer scales half that width by the local angular gradient, including the back of a Globe. The original `width` key still round-trips without affecting pixels.
+Each entry has its own `value`, sRGB `color`, `opacity` and optional `width_px` (nominal full width 1.5–12 pixels; omitted = 3). The renderer scales half that width by the local angular gradient, including the back of a Globe. The original `width` key still round-trips without affecting pixels.
 
 `angular_dist` additionally accepts `center` (a marker name: `sun` by default, `antisolar`, `anthelion`, `subsun`, `zenith` or `nadir`) and `draw` (0 or absent inherits the family switches; 1 line, 2 label, 3 both). Example: `{"value":22.5,"center":"antisolar","draw":3,"width_px":5,"opacity":0.4}`. No marker need be enabled. `view_dist` always follows the camera axis.
 

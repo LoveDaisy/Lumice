@@ -199,6 +199,7 @@ struct ValidatedTextSpec {
   // Valid-prefix editors publish only valid text. ImGui owns their active draft; the host
   // supplies its validator so invalid keystrokes stay editable rather than reloading a prefix.
   std::function<std::string(const char*)> draft_error{};
+  bool preserve_paste_separators = false;  // Map pasted CR/LF/Tab to spaces before single-line filtering.
 };
 struct TextEdit {
   bool edited = false, submitted = false, cancelled = false, tabbed = false;

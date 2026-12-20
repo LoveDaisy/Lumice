@@ -61,6 +61,8 @@ struct CircleGroup {
 using CircleGroups = ByCenter<CircleGroup>;
 inline CircleGroups DefaultCircles() {
   CircleGroups groups;
+  // Sky markers share starting radii and presets for comparing the same angles about different
+  // directions. Lens Center keeps its separate optical-axis set.
   groups[AngularDistFamily::kSun].angles = { 22, 46 };
   groups[AngularDistFamily::kView] = { false, false, { 22, 46, 90 }, { 0.4f, 0.9f, 1 } };
   groups[AngularDistFamily::kAntisolar] = { false, false, { 22, 46 }, { 1, 0.5f, 0.6f } };

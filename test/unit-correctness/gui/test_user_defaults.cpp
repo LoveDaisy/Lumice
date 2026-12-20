@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -38,6 +39,7 @@
 #include "gui/gui_state_tiers.hpp"
 #include "gui/user_defaults.hpp"
 #include "support/user_defaults_test_env.hpp"
+#include "util/annotation_line_width.hpp"
 
 namespace {
 
@@ -216,7 +218,7 @@ TEST_F(UserDefaults, OverlayStylesRestartAndDocumentOverridesStaySeparate) {
                     { "overlay_horizon_width_px", 6.f },
                     { "overlay_horizon_alpha", .75f } };
   for (const auto& spec : gui::kCircleSpecs) {
-    defaults[spec.Key("width_px")] = 1.f + static_cast<int>(spec.family);
+    defaults[spec.Key("width_px")] = std::max(lumice::kMinStrokePx, 1.f + static_cast<int>(spec.family));
     defaults[spec.Key("alpha")] = .1f * (1 + static_cast<int>(spec.family));
   }
   const auto dir = DirWith("circle_styles", defaults);

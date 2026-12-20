@@ -1,10 +1,10 @@
 // The right panel's Overlay group: the auxiliary lines drawn over the preview and the angle lists
-// behind the two angular-distance rows' folds.
+// behind the five angular-distance rows' folds.
 //
 // What this suite is for. `RenderOverlaysTab` (src/gui/app_panels.cpp) draws three rows of the same
-// record — colour, name, line, text label, opacity — as one ImGui table, followed by two collapsed
-// sections each holding a table of its own: "Angular Distance", two rows of that same record (the
-// sun-centred and the axis-centred ring families, each with a fold to its own angle list), and
+// record — colour, name, line, text label, style — as one ImGui table, followed by two collapsed
+// sections each holding a table of its own: "Angular Distance", five rows of that same record
+// (each with a fold to its own angle list), and
 // "Reference Points", six sky-marker rows. Its one non-obvious property is a LAYOUT one: the
 // columns have to line up across rows whose names have very different widths — ACROSS ALL THREE
 // TABLES, which are three tables only because the sections fold — and the longest name must not be
@@ -73,7 +73,7 @@ struct ScopedRef {
 // The three line rows of the main table, by the id suffix their widgets carry.
 const char* const kRows[] = { "horizon", "grid", "lens_border" };
 
-// The two rows of the Angular Distance section's table, by id suffix and by the name each displays.
+// The five rows of the Angular Distance section's table, by id suffix and by the name each displays.
 // Mirrored for the reason NameOfRow gives. The section header now carries the "from"
 // ("Angular Distance from...##angular_dist"), so the rows only name what they are measured from —
 // "Lens Center" rather than "Axis" or "View Center" (an owner naming call, PR #362); the width
@@ -118,12 +118,26 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       auto& sun = gui::g_state.circles[gui::AngularDistFamily::kSun];
       IM_CHECK_EQ(sun.angles.front(), 22.5f);
-      ctx->ItemInputValue("**/##add_angles", "9, 28 46 50");
+      // Replacing one value with two cells must not turn them into one valid angle (122).
+      ctx->ItemClick("**/##angle");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_A);
+      ImGui::SetClipboardText("1\r22");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
+      ctx->KeyPress(ImGuiKey_Enter);
       ctx->Yield(2);
-      IM_CHECK(sun.angles == std::vector<float>({ 9, 22.5f, 28, 46, 50 }));
+      IM_CHECK(sun.angles == std::vector<float>({ 22.5f, 46 }));
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].feedback == gui::CircleResult::kInvalid);
+      // Route a spreadsheet paste through the actual single-line widget, not text injection.
+      ctx->ItemClick("**/##add_angles");
+      ImGui::SetClipboardText("1\r\n22\t9, 28 46\n50");
+      ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
+      IM_CHECK_STR_EQ(ImGui::GetClipboardText(), "1\r\n22\t9, 28 46\n50");
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK(sun.angles == std::vector<float>({ 1, 9, 22, 22.5f, 28, 46, 50 }));
       ctx->ItemClick("**/9\xc2\xb0");
       ctx->Yield(2);
-      IM_CHECK_EQ(sun.angles.front(), 22.5f);
+      IM_CHECK(sun.angles == std::vector<float>({ 1, 22, 22.5f, 28, 46, 50 }));
       ctx->ItemClick("**/###antisolar_dist_fold");
       ctx->Yield(2);
       IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].open);

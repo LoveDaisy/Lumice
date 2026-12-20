@@ -1771,6 +1771,7 @@ void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, bool all
     const auto index = std::to_string(i);
     components::ValidatedTextSpec spec;
     spec.input_id = "##angle";
+    spec.preserve_paste_separators = true;
     spec.width = 60;
     // ImGui owns the active draft. Rebuild inactive cells from the sorted document each frame.
     spec.draft_error = [](const char*) { return std::string{}; };
@@ -1792,6 +1793,7 @@ void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, bool all
   components::ValidatedTextSpec spec;
   spec.hint = "Add: 9, 22.5, 46 + Enter";
   spec.input_id = "##add_angles";
+  spec.preserve_paste_separators = true;
   if (allow_pick) {
     spec.action_width = 50;
     spec.trailing_action = [&] {

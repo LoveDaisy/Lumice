@@ -1275,6 +1275,17 @@ TEST(JsonParserParity, GridFamilyLineSwitchesExplicitTrueIsNotConfusedWithOmitte
   EXPECT_TRUE(p.via_capi.renderers_.begin()->second.elevation_grid_line_);
 }
 
+TEST(JsonParserParity, StrokeWidthRequiresANumberInRange) {
+  for (const auto* value : { "true", "false", "0.5", "1", "12.1" }) {
+    for (const auto& grid : { std::string(R"({"view_dist":[{"value":22,"width_px":)") + value + "}]}",
+                              std::string(R"({"horizon_style":{"width_px":)") + value + "}}" }) {
+      const auto text = WrapRenderWithGrid(grid);
+      EXPECT_FALSE(ParseWithCore(text).ok) << grid;
+      EXPECT_FALSE(CapiAcceptsEndToEnd(text)) << grid;
+    }
+  }
+}
+
 // --- render.grid.view_dist / view_dist_line / view_dist_label: the axis-referenced family (v4.39) ---
 //
 // Three new keys with the same default shape as the angular_dist three (list empty, line switch

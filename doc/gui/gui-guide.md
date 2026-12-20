@@ -251,7 +251,7 @@ The lens choice changes the geometry of the projected image dramatically:
 
 ### Overlay
 
-Use the swatch for colour, `Line` for the stroke and `Label` for its text. You can show either independently. `Style` opens opacity and full width (0.5–12 pixels, initially 3) for `Horizon`, `Grid` and each circle group. Opacity also applies to labels. Print uses ink rather than the chosen colour. `Lens Border` has opacity only.
+Use the swatch for colour, `Line` for the stroke and `Label` for its text. You can show either independently. `Style` opens opacity and full width (1.5–12 pixels, initially 3) for `Horizon`, `Grid` and each circle group. Opacity also applies to labels. Print uses ink rather than the chosen colour. `Lens Border` has opacity only.
 
 To reuse a style, open **Settings**, search for `width_px` or `alpha`, check **Keep** for the desired rows and choose **Save as my defaults**. New documents use those values; opening an existing project uses its own settings. Closing without saving discards pending default changes, not edits to the current document.
 
@@ -262,7 +262,7 @@ It applies to the seven fisheye-family lenses that have such a boundary — `fis
 Expand **Angular Distance from...**. `Sun`, `Lens Center` (the optical axis), `Antisolar` (opposite the Sun), `Anthelion` (opposite azimuth, same altitude) and `Subsun` (reflected across the horizon) work independently. A centre need not be marked or in the frame.
 
 - Expand any number of rows. Replace a value and press Enter, or use **x** to remove it. Check or uncheck a preset to toggle that angle.
-- Paste degrees separated by spaces, commas or semicolons, e.g. `9, 22.5, 46`, and press Enter. Each list holds 16 sorted angles from 0.1° through 180°. Repeats within 0.01° are skipped; a conflicting replacement, malformed or over-capacity batch leaves the list unchanged.
+- Paste degrees separated by spaces, tabs, line breaks, commas or semicolons, e.g. `9, 22.5, 46`, and press Enter. Each list holds 16 sorted angles from 0.1° through 180°. Repeats within 0.01° are skipped; a conflicting replacement, malformed or over-capacity batch leaves the list unchanged.
 - **Pick** turns on that group's line. Point at the preview to read the angle, then click to add it. Esc or right-click cancels the pick. Picking is unavailable in Settings.
 
 **Reference Points** controls the six markers separately. The `All` row toggles all lines or names; its `Style` sets their shared opacity and marker radius, not the circle stroke width.

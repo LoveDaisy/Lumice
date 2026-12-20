@@ -50,17 +50,14 @@ constexpr const char* kMarkerIdNames[] = {
 };
 constexpr int kMarkerIdNameCount = static_cast<int>(sizeof(kMarkerIdNames) / sizeof(kMarkerIdNames[0]));
 
-}  // namespace
-
-namespace {
 constexpr int kErrCodeInvalidValue = 404;
 float ReadStroke(const nlohmann::json& j) {
-  if (!j.contains("width_px"))
+  const auto width = j.find("width_px");
+  if (width == j.end())
     return 0;
-  const float px = j.at("width_px").get<float>();
-  if (!ValidStrokePx(px))
-    throw nlohmann::detail::out_of_range::create(kErrCodeInvalidValue, "width_px must be 0.5 to 12", j);
-  return px;
+  if (!width->is_number() || !ValidStrokePx(width->get<float>()))
+    throw nlohmann::detail::out_of_range::create(kErrCodeInvalidValue, "width_px must be a number from 1.5 to 12", j);
+  return width->get<float>();
 }
 }  // namespace
 void to_json(nlohmann::json& j, const HorizonStyle& h) {
