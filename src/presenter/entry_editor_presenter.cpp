@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 
 #include "include/lumice_editor.h"
+#include "presenter/color_class_presenter.hpp"
 #include "presenter/filter_text.hpp"
 #include "presenter/shape_scalar_domain.hpp"
 
@@ -160,6 +161,7 @@ bool EntryEditorPresenter::DeleteEntry(EntryId id) {
   if (!ops_.DeleteEntry(id)) {
     return false;
   }
+  ColorClassPresenter(document_).RemoveMissingBases();
   if (session_.active_entry == id) {
     const auto& entries = document_.layers[p.layer_idx].entries;
     session_.active_entry = entries[std::min(static_cast<size_t>(p.entry_idx), entries.size() - 1)].id;

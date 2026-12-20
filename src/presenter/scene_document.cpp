@@ -180,49 +180,6 @@ FilterConfig FilterForProject(const FilterConfig& filter) {
   return out;
 }
 
-// Visit bound entries, not pool slots: clearing and retyping the last row can allocate a new key.
-// Status checks run every frame, so borrow the common draft-free case without copying the rows.
-template <typename Visit>
-static bool VisitProjectFilters(const SceneDocument& document, Visit visit) {
-  for (const auto& layer : document.layers) {
-    for (const auto& entry : layer.entries) {
-      if (!entry.filter_id || !document.filters.Contains(*entry.filter_id)) {
-        continue;
-      }
-      const auto& filter = document.filters[*entry.filter_id];
-      const auto check = [&](const FilterConfig& value) { return value.param.empty() || visit(entry.id, value); };
-      const bool drafts =
-          std::any_of(filter.param.begin(), filter.param.end(), [](const auto& row) { return row.factors.empty(); });
-      if (!(drafts ? check(FilterForProject(filter)) : check(filter))) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-SavedFilterChoices SavedFilterChoices::From(const SceneDocument& document) {
-  SavedFilterChoices saved;
-  VisitProjectFilters(document, [&](EntryId id, const FilterConfig& filter) {
-    saved.bindings.emplace_back(id, filter);
-    return true;
-  });
-  return saved;
-}
-
-bool SavedFilterChoices::Matches(const SceneDocument& document) const {
-  auto saved = bindings.begin();
-  return VisitProjectFilters(document,
-                             [&](EntryId id, const FilterConfig& filter) {
-                               if (saved == bindings.end() || saved->first != id || saved->second != filter) {
-                                 return false;
-                               }
-                               ++saved;
-                               return true;
-                             }) &&
-         saved == bindings.end();
-}
-
 FilterConfig CompiledFilter(const FilterConfig& filter) {
   FilterConfig out = filter;
   const bool solo = HasFilterSolo(out.param);

@@ -484,13 +484,19 @@ std::optional<int> DrawChoiceField(const char* id, const FieldBinding& field, in
 
 namespace {
 std::optional<std::array<float, 3>> EditRgb(const char* label, std::array<float, 3> value, ImGuiColorEditFlags flags) {
+  const auto normalize = [](auto& rgb) {
+    for (auto& channel : rgb)
+      channel = std::isfinite(channel) ? std::clamp(channel, 0.0f, 1.0f) : 0.0f;
+  };
   auto shown = value;
-  for (auto& channel : shown) {
-    channel = std::isfinite(channel) ? std::clamp(channel, 0.0f, 1.0f) : 0.0f;
-  }
+  normalize(shown);
   const bool edited = ImGui::ColorEdit3(label, shown.data(), flags);
   RememberPopupEscapeOwner();
-  return edited && shown != value ? std::optional<std::array<float, 3>>(shown) : std::nullopt;
+  if (!edited)
+    return std::nullopt;
+  // Numeric entry and paste can bypass the picker's drag limits.
+  normalize(shown);
+  return shown != value ? std::optional<std::array<float, 3>>(shown) : std::nullopt;
 }
 }  // namespace
 

@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
@@ -38,6 +39,7 @@
 #include "gui/gui_state.hpp"
 #include "gui/preview_renderer.hpp"
 #include "gui/xyz_half_codec.hpp"
+#include "presenter/document_json.hpp"
 #include "presenter/entry_editor_presenter.hpp"
 #include "support/scene_json_helpers.hpp"
 
@@ -205,7 +207,7 @@ bool WriteValidLmc(const std::filesystem::path& path, bool with_texture) {
     const std::vector<unsigned char> px = TexturePixels();
     preview.UpdateCpuTextureData(px.data(), 4, 4);
   }
-  return SaveLmcFile(path, FileDocument(), preview, with_texture);
+  return SaveLmcFile(path, FileDocument(), preview, with_texture).status == ProjectSaveResult::kSaved;
 }
 
 // Same, through the CPU mirror the production Save path fills (RefreshCpuTextureForSave →
@@ -215,7 +217,7 @@ bool WriteValidXyzLmc(const std::filesystem::path& path) {
   PreviewRenderer preview;
   const std::vector<float> px = XyzTexels();
   preview.UpdateCpuXyzTextureData(px.data(), 4, 4, XyzMeta());
-  return SaveLmcFile(path, FileDocument(), preview, /*save_texture=*/true);
+  return SaveLmcFile(path, FileDocument(), preview, /*save_texture=*/true).status == ProjectSaveResult::kSaved;
 }
 
 // What the v6 writer stores for XyzTexels(): the same codec call it makes, so the expectation
@@ -317,6 +319,32 @@ void ExpectLoadFailsAndDocumentUnchanged(const std::filesystem::path& path, cons
 // All three keep the JSON section intact and valid, so the loader gets all the way past
 // DeserializeGuiStateJson before it fails. That is the window this task exists to close.
 
+TEST(LmcLoadAtomicityChain, InvalidExclusiveColorsCannotReplaceAReadableFile) {
+  TempFile file{ TempPath("lumice_exclusive_bad_color.lmc") };
+  GuiState source = FileDocument();
+  source.layers[0].entries[0].id = EntryId{ 41 };
+  source.EnsureEntityIds();
+  ASSERT_TRUE(ReadExclusiveColors(source, nlohmann::json::parse(R"({"assignment":"exclusive","classes":[
+    {"created":1,"population":41,"color":[0,1,0]}]})")));
+  ASSERT_TRUE(SaveLmcFile(file.path, source));
+  const auto original = ReadAllBytes(file.path);
+  LmcTexture texture;
+  GuiState edited;
+  ASSERT_TRUE(LoadLmcFile(file.path, edited, texture));
+  for (float bad :
+       { 300.f / 255, -0.1f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+    edited.raypath_color.front().color[0] = bad;
+    EXPECT_EQ(SaveLmcFile(file.path, edited).status, ProjectSaveResult::kInvalidColors);
+    EXPECT_EQ(ReadAllBytes(file.path), original);
+  }
+  edited.raypath_color.front().color[0] = 0;
+  edited.raypath_color.front().created = 0;
+  EXPECT_EQ(SaveLmcFile(file.path, edited).status, ProjectSaveResult::kInvalidColors);
+  EXPECT_EQ(ReadAllBytes(file.path), original);
+  ASSERT_TRUE(LoadLmcFile(file.path, edited, texture));
+  EXPECT_EQ(edited.raypath_color, source.raypath_color);
+}
+
 TEST(LmcLoadAtomicityChain, DeletedPopulationCannotOverwriteReadableProject) {
   TempFile file{ TempPath("lumice_exclusive_deleted_population.lmc") };
   GuiState source = FileDocument();
@@ -324,37 +352,37 @@ TEST(LmcLoadAtomicityChain, DeletedPopulationCannotOverwriteReadableProject) {
   entries[0].id = EntryId{ 41 };
   entries.emplace_back().id = EntryId{ 42 };  // Same crystal, not a replacement for 41.
   source.EnsureEntityIds();
-  source.exclusive_colors = R"({"assignment":"exclusive","classes":[
+  ASSERT_TRUE(ReadExclusiveColors(source, nlohmann::json::parse(R"({"assignment":"exclusive","classes":[
     {"created":1,"population":41,"color":[1,0,0]},
-    {"created":2,"match":[{"population":41,"type":"raypath","raypath":[3,5]}],"color":[1,1,0]}]})";
+    {"created":2,"match":[{"population":41,"type":"raypath","raypath":[3,5]}],"color":[1,1,0]}]})")));
   PreviewRenderer preview;
   ASSERT_TRUE(SaveLmcFile(file.path, source, preview, false));
   const auto original = ReadAllBytes(file.path);
   LmcTexture texture;
   GuiState edited;
   ASSERT_TRUE(LoadLmcFile(file.path, edited, texture));
-  const auto rules = edited.exclusive_colors;
+  const auto rules = edited.raypath_color;
   std::string exported;
   ASSERT_TRUE(BuildExportJsonOrWarn(edited, &exported, nullptr));
   const auto original_export = exported;
   ASSERT_TRUE(DocumentOps(edited).DeleteEntry(EntryId{ 41 }));
   auto expect_refused = [&] {
-    EXPECT_FALSE(SaveLmcFile(file.path, edited, preview, false));
+    EXPECT_EQ(SaveLmcFile(file.path, edited, preview, false).status, ProjectSaveResult::kInvalidBindings);
     EXPECT_EQ(ReadAllBytes(file.path), original);
     EXPECT_FALSE(BuildExportJsonOrWarn(edited, &exported, nullptr));
     EXPECT_EQ(exported, original_export);
     GuiState reopened;
     ASSERT_TRUE(LoadLmcFile(file.path, reopened, texture));
-    EXPECT_EQ(reopened.exclusive_colors, rules);
+    EXPECT_EQ(reopened.raypath_color, rules);
     EXPECT_NE(reopened.Find(EntryId{ 41 }), nullptr);
   };
   expect_refused();
-  EXPECT_EQ(edited.exclusive_colors, rules);
+  EXPECT_EQ(edited.raypath_color, rules);
   // A dangling condition alone must also fail, not disappear from an AND.
-  edited.exclusive_colors = R"({"assignment":"exclusive","classes":[
-    {"created":2,"combine":"all","match":[{"population":42},{"population":41}],"color":[1,1,0]}]})";
+  ASSERT_TRUE(ReadExclusiveColors(edited, nlohmann::json::parse(R"({"assignment":"exclusive","classes":[
+    {"created":2,"combine":"all","match":[{"population":42},{"population":41}],"color":[1,1,0]}]})")));
   expect_refused();
-  edited.exclusive_colors = R"({"assignment":"exclusive","classes":[]})";
+  ASSERT_TRUE(ReadExclusiveColors(edited, nlohmann::json::parse(R"({"assignment":"exclusive","classes":[]})")));
   ASSERT_TRUE(SaveLmcFile(file.path, edited, preview, false));
   ASSERT_TRUE(LoadLmcFile(file.path, source, texture));
   EXPECT_EQ(source.Find(EntryId{ 41 }), nullptr);
@@ -440,8 +468,13 @@ TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader
     EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), version);
     GuiState loaded;
     ASSERT_TRUE(LoadLmcFile(file.path, loaded, texture));
-    if (!source.exclusive_colors.empty()) {
-      EXPECT_EQ(nlohmann::json::parse(loaded.exclusive_colors), nlohmann::json::parse(source.exclusive_colors));
+    EXPECT_EQ(loaded.LegacyColors(), source.LegacyColors());
+    if (source.LegacyColors()) {
+      EXPECT_EQ(loaded.raypath_color_mode, source.raypath_color_mode);
+      EXPECT_EQ(loaded.raypath_color, source.raypath_color);
+    }
+    if (source.exclusive_colors) {
+      EXPECT_EQ(ExclusiveColorsJson(loaded, true), ExclusiveColorsJson(source, true));
       ASSERT_NE(loaded.Find(entry.id), nullptr);
       EXPECT_EQ(loaded.next_entry_id, source.next_entry_id);
     }
@@ -451,7 +484,16 @@ TEST(LmcLoadAtomicityChain, FilterSwitchesAndExclusiveColorsUseTheRequiredReader
     EXPECT_EQ(test::CoreJson(loaded), test::CoreJson(source));
   };
   check(8);
-  source.exclusive_colors = R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})";
+  source.raypath_color.emplace_back().match.emplace_back().crystal_pool_id = entry.crystal_id;
+  source.raypath_color_mode = kDocumentColorAdditive;
+  // The last reader without legacy_colors accepts any header through v10.
+  check(11);
+  rows[0].participation.enabled = false;
+  check(11);
+  rows[0].participation = {};
+  ASSERT_TRUE(ReadExclusiveColors(
+      source, nlohmann::json::parse(
+                  R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})")));
   check(9);
   rows[0].participation.enabled = false;
   check(10);
@@ -472,7 +514,9 @@ TEST(LmcLoadAtomicityChain, OmittedSoloCanRestoreOnlyTheSurvivingChoices) {
     entries.push_back(entries.front());
     entries.back().id = EntryId{ 42 };
     source.next_entry_id = 80;
-    source.exclusive_colors = R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})";
+    ASSERT_TRUE(ReadExclusiveColors(
+        source, nlohmann::json::parse(
+                    R"({"assignment":"exclusive","classes":[{"created":1,"population":41,"color":[1,0,0]}]})")));
     source.filters.emplace_back();
     auto& filter = source.filters[0];
     filter.action = action;
@@ -499,7 +543,7 @@ TEST(LmcLoadAtomicityChain, OmittedSoloCanRestoreOnlyTheSurvivingChoices) {
       ASSERT_TRUE(SaveLmcFile(file.path, input, preview, false));
       EXPECT_EQ(ReadU32Field(ReadAllBytes(file.path), kVersionField), 10u);
       ASSERT_TRUE(LoadLmcFile(file.path, output, texture));
-      EXPECT_EQ(nlohmann::json::parse(output.exclusive_colors), nlohmann::json::parse(source.exclusive_colors));
+      EXPECT_EQ(ExclusiveColorsJson(output, true), ExclusiveColorsJson(source, true));
       ASSERT_NE(output.Find(EntryId{ 41 }), nullptr);
       ASSERT_NE(output.Find(EntryId{ 42 }), nullptr);
       ASSERT_EQ(output.Find(EntryId{ 41 })->filter_id, 0);
@@ -573,7 +617,7 @@ TEST(LmcLoadAtomicityChain, V7GroupedRowsLoadAndResaveAsCurrentStringsWithoutMet
   EXPECT_EQ(clean_json["layers"][0]["entries"][0]["filter"]["summands"], nlohmann::json(expected));
   EXPECT_EQ(clean_json.dump().find("\"group\""), std::string::npos);
   // The read extension is bounded: a future, unknown container still fails atomically.
-  WriteU32Field(bytes, kVersionField, 11);
+  WriteU32Field(bytes, kVersionField, 12);
   ASSERT_TRUE(WriteAllBytes(legacy.path, bytes));
   const std::string before = SerializeGuiStateJson(loaded);
   EXPECT_FALSE(LoadLmcFile(legacy.path.string(), loaded, texture));

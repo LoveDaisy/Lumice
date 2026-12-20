@@ -88,7 +88,8 @@ g_state.p99_raw_y = payload->axis_solid_angle * payload->anchor_l99_sky;
 g_state.ev_auto = ComputeEvAuto(g_state.p99_raw_y, g_state.snapshot_intensity, target_white);
 ```
 
-(The composite / raypath-colour preview is the one exception: it anchors to `composite_p99_y`,
+(Exclusive Colors uses this same physical anchor as Full Spectrum. Only a legacy multi-match
+composite anchors to `composite_p99_y`,
 the P99 over the participating class lanes, which is already in the buffer's units and needs no
 conversion.)
 

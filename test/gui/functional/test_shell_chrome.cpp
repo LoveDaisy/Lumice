@@ -624,15 +624,14 @@ void RegisterShellChromeTests(ImGuiTestEngine* engine) {
           ctx->PopupCloseAll();
           gui::g_state.run_intent = gui::RunIntent::kNone;
           ApplyWindowBasis(ctx, width, 640);
-          gui::g_state.dirty = true;
+          gui::g_state.sun.altitude = 12.0f;
           ctx->ItemClick("##TopBar/###toolbar_open");
           IM_CHECK_EQ(gui::g_pending_action, gui::PendingAction::kOpen);
           if (ctx->IsError()) {
             return;
           }
           ctx->ItemClick("Unsaved Changes/Cancel");
-          gui::g_state.dirty = false;
-          gui::g_state.sun.altitude = 12.0f;
+          gui::g_state.RememberProject();
           ctx->ItemClick("##TopBar/###toolbar_new");
           IM_CHECK_NE(gui::g_state.sun.altitude, 12.0f);
           if (ctx->IsError()) {

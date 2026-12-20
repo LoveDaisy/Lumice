@@ -1,8 +1,20 @@
 #pragma once
 
+#include <type_traits>
+
+#include "include/lumice_engine.h"
 #include "presenter/filter_text.hpp"
 
 namespace lumice::gui {
+
+// The composition test checks each limit against actual engine commits.
+inline constexpr size_t kExclusiveMaxClasses = 16;
+static_assert(kExclusiveMaxClasses == std::extent_v<decltype(LUMICE_ColorAssignment::class_y)>);
+inline constexpr size_t kExclusiveMaxGroupsPerPopulation = 4;
+inline constexpr size_t kExclusiveMaxTerms = 32;
+inline constexpr size_t kExclusiveMaxConditions = 16;
+inline constexpr size_t kExclusiveMaxPerGroup = 8;
+inline constexpr size_t kExclusiveMaxFaces = 15;
 
 // Physical slots bind server lanes. Display ordering must never move those slots.
 std::vector<size_t> ColorClassDisplayOrder(const SceneDocument& document);
@@ -32,9 +44,23 @@ struct ColorFilterPlacement {
 std::vector<ColorFilterPlacement> CollectPlacementsWithFilter(const SceneDocument& document);
 
 // Mutations write only the document. Reconciliation, server publication and clocks belong to the host.
+using HaloColor = std::array<float, 3>;
+std::optional<size_t> PopulationPaint(const SceneDocument& document, EntryId id);
+std::optional<size_t> FindPaint(const SceneDocument& document, uint32_t created);
+std::string ColorFactorText(const Factor& factor);
+std::string ValidateColorCondition(const std::string& text);
+// Exclusive conditions never address a legacy layer or crystal slot.
+inline constexpr char kDefaultColorPredicate[] = "3-5";
+ColorClassRefConfig NewPopulationCondition(uint32_t population, std::string predicate = kDefaultColorPredicate);
+std::string CopyFilterConditions(const FilterConfig& filter, uint32_t population, ColorClassConfig& result);
+
 class ColorClassPresenter {
  public:
   explicit ColorClassPresenter(SceneDocument& document) : document_(document) {}
+  std::string CheckCapacity(size_t count = 1) const;
+  size_t Assign(ColorClassConfig cls, HaloColor color);
+  void RemoveMissingBases();
+  void RestoreNatural(EntryId id);
   size_t AddClass(ColorClassConfig cls = {});
   bool DeleteClass(size_t physical);
   void ClearClasses();

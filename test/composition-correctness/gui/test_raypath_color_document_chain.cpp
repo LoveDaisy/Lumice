@@ -24,6 +24,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -31,7 +32,10 @@
 #include "gui/app.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gui_state.hpp"
+#include "lumice_engine.h"
 #include "lumice_scene.h"
+#include "presenter/color_class_presenter.hpp"
+#include "presenter/entry_editor_presenter.hpp"
 #include "support/scene_json_helpers.hpp"
 
 namespace lumice::gui {
@@ -281,6 +285,74 @@ TEST(RaypathColorDocumentChain, EveryClassShapeEmitsTheSameBlockUnderBothIntents
 // No classes means no key at all, in both documents. A document with an empty colour block is not
 // the same document as one written before colouring existed, and the whole point of omitting the
 // key is that those two stay byte-identical.
+TEST(RaypathColorDocumentChain, ExclusiveLimitsMatchEngineCommitBoundaries) {
+  using Json = nlohmann::json;
+  static_assert(kExclusiveMaxClasses == 16 && kExclusiveMaxTerms == 32 && kExclusiveMaxConditions == 16);
+  static_assert(kExclusiveMaxGroupsPerPopulation == 4 && kExclusiveMaxPerGroup == 8 && kExclusiveMaxFaces == 15);
+  auto doc = InitDefaultState();
+  doc.sim.infinite = false;
+  doc.sim.ray_num_millions = .001f;
+  doc.renderer.sim_resolution_index = 0;
+  auto scene = BuildScene(doc, SceneIntent::kSimCommit);
+  ASSERT_TRUE(scene);
+  std::unique_ptr<LUMICE_Server, decltype(&LUMICE_DestroyServer)> server(LUMICE_CreateServer(), LUMICE_DestroyServer);
+  ASSERT_TRUE(server);
+  const unsigned population = 1;
+  const auto check = [&](const char* limit, size_t maximum, const auto& make_classes) {
+    SCOPED_TRACE(limit);
+    const auto commit = [&](size_t count, LUMICE_ErrorCode expected) {
+      SCOPED_TRACE(count);
+      const Json colors = { { "assignment", "exclusive" }, { "classes", make_classes(count) } };
+      ASSERT_EQ(LUMICE_SceneSetExclusiveColors(scene.get(), colors.dump().c_str(), &population, 1), LUMICE_OK);
+      EXPECT_EQ(LUMICE_CommitScene(server.get(), scene.get(), nullptr), expected);
+      LUMICE_StopServer(server.get());
+    };
+    commit(maximum, LUMICE_OK);
+    commit(maximum + 1, LUMICE_ERR_INVALID_CONFIG);
+  };
+  const Json rule = { { "created", 1 }, { "color", { 1, 0, 0 } } };
+  check("classes", kExclusiveMaxClasses, [&](size_t n) {
+    auto classes = Json::array();
+    for (size_t i = 0; i < n; ++i) {
+      auto base = rule;
+      base["created"] = i + 1;
+      base["population"] = population;
+      classes.push_back(base);
+    }
+    return classes;
+  });
+  // Vary only one budget at a time: DNF terms reuse one gate, and the global
+  // gate case spreads distinct paths over three groups of at most six.
+  const auto one_rule = [&](const char* limit, size_t maximum, const auto& make_ref, bool dnf = false) {
+    check(limit, maximum, [&](size_t n) {
+      auto cls = rule;
+      cls["combine"] = dnf ? "dnf" : "any";
+      for (size_t i = 0; i < n; ++i) {
+        auto ref = make_ref(i);
+        ref["population"] = population;
+        cls["match"].push_back(ref);
+      }
+      return Json::array({ cls });
+    });
+  };
+  one_rule("terms", kExclusiveMaxTerms, [](size_t i) { return Json{ { "term", i + 1 } }; }, true);
+  const char* symmetry[] = { "", "P", "B", "D", "PB" };
+  one_rule("groups", kExclusiveMaxGroupsPerPopulation, [&](size_t i) { return Json{ { "symmetry", symmetry[i] } }; });
+  const auto path = [](size_t i) { return Json{ { "type", "raypath" }, { "raypath", { 3 + i / 6, 3 + i % 6 } } }; };
+  one_rule("per group", kExclusiveMaxPerGroup, path);
+  one_rule("conditions", kExclusiveMaxConditions, [&](size_t i) {
+    auto ref = path(i);
+    ref["symmetry"] = symmetry[i / 6];
+    return ref;
+  });
+  check("faces", kExclusiveMaxFaces, [&](size_t n) {
+    auto cls = rule;
+    cls["match"] =
+        Json::array({ { { "population", population }, { "type", "raypath" }, { "raypath", std::vector<int>(n, 3) } } });
+    return Json::array({ cls });
+  });
+}
+
 TEST(RaypathColorDocumentChain, ExclusiveIdentitySurvivesProjectAndEntryReorder) {
   auto root =
       nlohmann::json::parse(std::string(kConfigPrologue) + R"({"assignment":"exclusive","natural":false,"classes":[
@@ -317,6 +389,43 @@ TEST(RaypathColorDocumentChain, ExclusiveIdentitySurvivesProjectAndEntryReorder)
   EXPECT_EQ(restored.at(0).at("population"), UINT32_MAX);
   EXPECT_FALSE(restored.at(1).contains("population"));
   EXPECT_EQ(exported.at("raypath_color"), root.at("raypath_color"));
+}
+
+TEST(RaypathColorDocumentChain, DisplayOrderIsNotAssignmentOrderAcrossLinkAndReload) {
+  GuiState state = InitDefaultState();
+  EntryEditorPresenter editor(state, state);
+  auto id = state.layers.front().entries.front().id;
+  const auto other = editor.AddEntry(state.layers.front().id);
+  ColorClassPresenter painter(state);
+  ColorClassConfig base;
+  base.population = static_cast<uint32_t>(id.value);
+  painter.Assign(base, { 1, 0, 0 });
+  ColorClassConfig custom;
+  custom.combine = kDocumentCombineAll;
+  auto& ref = custom.match.emplace_back(PredicateRef("exit:5 & len:2-4"));
+  ref.population = base.population;
+  ref.sym_d = true;
+  painter.Assign(custom, { 0, 1, 0 });
+  ASSERT_TRUE(editor.LinkEntry(other, id));
+  EXPECT_FALSE(PopulationPaint(state, other));
+  ASSERT_TRUE(editor.ReorderEntry(id, 1));
+  ASSERT_TRUE(editor.UnlinkEntry(id));
+  ASSERT_TRUE(painter.MovePriority(1, -1));
+  const auto committed = CommitSceneJson(state).at("raypath_color").at("classes");
+  EXPECT_EQ(committed[0]["created"], 1);
+  const auto exported = nlohmann::json::parse(CoreJson(state)).at("raypath_color").at("classes");
+  EXPECT_EQ(exported[0]["created"], 2);
+  EXPECT_EQ(exported[1]["population"], id.value);
+  EXPECT_EQ(exported[0]["match"][0]["population"], id.value);
+  EXPECT_EQ(exported[0]["match"][0]["exit"], 5);
+  EXPECT_EQ(exported[0]["match"][0]["symmetry"], "D");
+  GuiState reopened;
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(state), reopened));
+  EXPECT_EQ(nlohmann::json::parse(CoreJson(reopened)).at("raypath_color").at("classes"), exported);
+  ASSERT_TRUE(editor.DeleteEntry(id));
+  ASSERT_EQ(state.raypath_color.size(), 1u);
+  EXPECT_EQ(state.raypath_color[0].match[0].population, id.value);
+  EXPECT_FALSE(BuildExportJsonOrWarn(state, nullptr, nullptr));
 }
 
 TEST(RaypathColorDocumentChain, NoClassesMeansNoColourBlockAtAll) {
@@ -356,6 +465,10 @@ TEST(RaypathColorDocumentChain, ClassesSurviveTheDocumentRoundTrip) {
 
   g_state.raypath_color = { a, b };
   g_state.raypath_color_mode = LUMICE_COLOR_MODE_PAINTER;
+  GuiState project;
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(g_state), project));
+  EXPECT_TRUE(project.LegacyColors());
+  EXPECT_EQ(project.raypath_color, g_state.raypath_color);
   const std::vector<ColorClassConfig> before = g_state.raypath_color;
 
   GuiState loaded = InitDefaultState();

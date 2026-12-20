@@ -6,8 +6,8 @@
 #include "presenter/project_codec.hpp"
 namespace lumice::gui {
 struct GuiState;
-bool SaveLmcFile(const std::filesystem::path& path, const GuiState& state, const PreviewRenderer& preview,
-                 bool save_texture);
+ProjectSaveResult SaveLmcFile(const std::filesystem::path& path, const GuiState& state, const PreviewRenderer& preview,
+                              bool save_texture);
 bool LoadLmcFile(const std::filesystem::path& path, GuiState& state, LmcTexture& texture);
 bool DeserializeFromJson(const std::string& json, GuiState& state);
 bool DeserializeGuiStateJson(const std::string& json, GuiState& state);

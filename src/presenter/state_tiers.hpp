@@ -140,6 +140,7 @@ inline constexpr FieldTierEntry kFieldTierTable[] = {
     // raypath_color_mode participates in the display-state edge-trigger baseline
     // (last_pushed_display_state) alongside the ColorClassDisplayState of every raypath_color
     // entry; diff → need_display_push. Not auto_diff_excluded — same rationale as above.
+    { "natural_visible",            FieldTier::kDisplay,    false },
     { "raypath_color_mode",         FieldTier::kDisplay,    false },
 
     // ==== T-view: pure client-side view preference ==============================================
@@ -252,6 +253,10 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     // Display-time composite/xyz toggle (own single-writer contract, orthogonal to sim/dirty)
     "show_composite_preview",
     "last_uploaded_as_composite",
+    // Project writer baseline and sampled status hint (not simulation inputs)
+    "saved_project",
+    "next_file_indicator_update",
+    "file_indicator_modified",
     // Revert baseline
     "last_committed_state",
     // Edge-trigger baseline for display-state push. Updated by
@@ -259,16 +264,15 @@ inline constexpr const char* kDerivedFieldsExcludeList[] = {
     // InvalidateEffectsBaselines on DoRun / DoRevert / backend swap so the next reconcile
     // unconditionally re-pushes (repush discipline; fixes 偏离 B').
     "last_pushed_display_state",
+    "last_pushed_composite_ev",
     // Raypath analysis: the result on show (poller-fed) and the in-progress flag derived from
     // analysis.started + the lifecycle observation, both written by SyncFromPoller.
     "analysis_result",
     "analysis_run_in_progress",
-    // The server's session kind as the poller last observed it (Continue's gate), written by
-    // SyncFromPoller.
+    // The observed analysis consumer retires Continue and live color pushes until a render commit.
     "server_session_is_analysis",
     // Dirty flag (this is the effect output, not an input to the reconciler)
     "dirty",
-    "saved_filter_choices",  // File prompt only, independent of simulation state.
     // Runtime-derived aspect clamp info (populated by ApplyAspectRatio)
     "aspect_clamp",
     // CPU-readable mirror of the background TEXTURE's pixels, written by LoadAndUploadBgImage

@@ -184,8 +184,8 @@ frame and cannot disturb this one.
 > out of it. See [`doc/interfaces/capi-lifecycle-architecture.md`](../interfaces/capi-lifecycle-architecture.md) §9.
 
 **Composite EV setter**: `LUMICE_SetCompositeExposure(server, ev_total)` is
-the display-time counterpart to `LUMICE_SetRaypathColors` — the GUI uses it to push the
-combined manual + auto EV onto the composite bake. `ev_total` is applied as `2^ev_total`
+the display-time counterpart to `LUMICE_SetRaypathColors`. The GUI pushes the manual offset
+(plus 1 EV only for legacy classes); the server supplies the anchor, so `ev_auto` is not added. `ev_total` is applied as `2^ev_total`
 inside the compositor as a single global scalar shared by every color class (per-lane renormalization stays structurally excluded — that was the false-color failure found during
 its original design). No accumulator reset, no epoch bump; flips `snapshot_dirty_` so the
 next result-frame acquisition rebakes the composite. Mono path is untouched.
@@ -753,13 +753,11 @@ Rationale — manual + auto EV in the GUI are entirely display-time:
 
 - Mono preview: `app.cpp RefreshPreviewParams` writes `pp.exposure.intensity_factor = 2^ev_total`
   directly to the shader uniform (§4.1). It never reads `RenderConfig::intensity_factor_`.
-- Composite preview: `RenderPreviewPanel` pushes `LUMICE_SetCompositeExposure(ev_total)`
-  per frame → `display_ev_total_` → `display_exposure_scale = 2^display_ev_total_` →
-  the compositor multiplies it into the single shared exposure scalar
-  `s = A × display_exposure_scale`, with `A = RenderConsumer::CompositeAnchorScale(participating_p99)` for this legacy GUI
-  (§2.6 picks the `kRelative`/`kAbsolute` formula for `A`; §2.4 composite-path exception
-  covers `participating_p99`). If `intensity_factor_` also carried `2^exposure_offset`, the
-  manual EV portion would be counted twice in `s`, producing 2× amplification on Re-Run.
+- Composite preview: `PushCompositeExposure` primes the server after a successful commit and
+  updates it on display edits. Its last successful value belongs to that session, not to a
+  preview window or a numeric epoch. Replacing the server resets it even when the slider
+  stays still. The compositor multiplies its anchor by `2^display_ev_total_` exactly once;
+  committing the same offset in `intensity_factor_` would count the manual EV twice.
 
 The **CLI/config export path** (`SerializeCoreConfig` in `src/gui/file_io.cpp`) is
 different — it DOES bake `2^exposure_offset` into the exported JSON's

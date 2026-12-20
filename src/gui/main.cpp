@@ -273,6 +273,7 @@ int main(int argc, char** argv) {
   // Personal defaults apply to a NEW document only (invariant I1) — startup shows one.
   gui::g_state = gui::MakeNewDocumentState();
   gui::InitializeCrystalPreviewSession(gui::g_state);
+  gui::g_state.RememberProject();
   gui::SurfaceUserDefaultsDowngrades();
 
   // skip_calibration already parsed above (before glfwSwapInterval).
@@ -434,7 +435,7 @@ int main(int argc, char** argv) {
     // Keyboard shortcuts
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
       if (io.KeyShift) {
-        gui::DoSaveAs();
+        gui::DoSave(gui::PendingSaveKind::kSaveAs);
       } else {
         gui::DoSave();
       }

@@ -395,6 +395,7 @@ TEST_F(UserDefaults, ac3_ineligible_keys_cannot_be_smuggled_in) {
   doc["layers"] = json::array();
   doc["layers"].push_back({ { "prob", 0.5f }, { "entries", json::array() } });
   doc["layers"].push_back({ { "prob", 0.5f }, { "entries", json::array() } });
+  doc["legacy_colors"] = { { "mode", gui::kDocumentColorAdditive }, { "classes", json::array() } };
   doc["raypath_color"] = json::array();
   doc["raypath_color"].push_back({ { "color", { 1.0f, 0.0f, 0.0f } } });
   EXPECT_TRUE(gui::WriteUserDefaultsFile(dir, doc));
@@ -412,6 +413,7 @@ TEST_F(UserDefaults, ac3_ineligible_keys_cannot_be_smuggled_in) {
   EXPECT_EQ(state.crystals.size(), static_cast<size_t>(1));
   EXPECT_EQ(state.filters.size(), static_cast<size_t>(0));
   EXPECT_EQ(state.raypath_color.size(), static_cast<size_t>(0));
+  EXPECT_EQ(state.raypath_color_mode, gui::kDocumentColorPainter);
 }
 
 // The `app` root key: read / write / erase, and — the part that is easy to get backwards — that it

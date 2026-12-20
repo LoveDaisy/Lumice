@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <initializer_list>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,9 +23,9 @@
 #include "gui/components/controls.hpp"
 #include "gui/components/form_layout.hpp"
 #include "gui/components/picture_input.hpp"
+#include "gui/components/text_navigation.hpp"
 #include "gui/components/window_shell.hpp"
 #include "gui/components/workspace_shell.hpp"
-#include "gui/composite_exposure_push.hpp"
 #include "gui/config_summary_window.hpp"
 #include "gui/copyable_text.hpp"
 #include "gui/crystal_preview.hpp"
@@ -577,7 +576,7 @@ void RenderTopBar(float window_width) {
           DoSave();
         }
         if (components::DrawMenuAction("Save Copy")) {
-          DoSaveAs();
+          DoSave(PendingSaveKind::kSaveAs);
         }
       }
       ImGui::Separator();
@@ -649,7 +648,7 @@ void RenderTopBar(float window_width) {
       // not close-then-reopen the window will not overwrite that choice.
       const bool opening = !g_state.color_window_open;
       g_state.color_window_open = !g_state.color_window_open;
-      if (opening && ShouldDefaultEnableColorsOnOpen(g_state.raypath_color.empty())) {
+      if (opening && ShouldDefaultEnableColorsOnOpen(!g_state.HasComposite())) {
         g_state.show_composite_preview = true;
       }
     }
@@ -679,7 +678,7 @@ void RenderTopBar(float window_width) {
   // Colors does not touch this window.
   ImGui::SameLine();
   const float channel_start_x = components::ReadLayout().cursor_x;
-  if (!g_state.raypath_color.empty()) {
+  if (g_state.HasComposite()) {
     // task-349.3 (#4): revert 348.3 icon-only Button back to a plain-text Checkbox
     // (no ICON_FA_PALETTE prefix) so this display-time toggle reads visually
     // distinct from the icon-bearing "Colors" open-window button one slot to the
@@ -703,18 +702,18 @@ void RenderTopBar(float window_width) {
     // recorded in learnings/code-quality.md; reverting the widget type must
     // re-swap the token set).
     const bool composite_now = g_state.last_uploaded_as_composite;
-    const std::vector<int>& signal_flags = RefreshColorClassSignals(g_state, g_server);
+    const bool legacy = g_state.LegacyColors();
     // task-fix-color-window-visibility-consistency: merged "composite would be
     // empty" predicate covers both prior triggers — no rays match, OR every
     // matching class is currently hidden (visible=false, or solo'd out by
     // another class). Single owner shared with the Colors-window Enable
     // checkbox so the two indicators cannot disagree.
-    const bool composite_empty = NoVisibleMatchedColorClass(g_state, signal_flags);
+    const bool composite_empty =
+        legacy && NoVisibleMatchedColorClass(g_state, RefreshColorClassSignals(g_state, g_server));
     const char* mode_label = composite_now ? "Colored" : "Full Spectrum";
     const std::string checkbox_id = std::string(mode_label) + "##CompositePreviewToggle";
     bool checked = composite_now;
-    const bool print_disabled = IsPrintTone(g_state.renderer);
-    const bool channel_disabled = IsChannelBrDisplay(g_state.renderer);
+    const char* reason = ColorsDisabledReason(g_state, composite_empty);
     {
       // The check mark must contrast with the selected accent-filled checkbox.
       const components::ControlColors composite_colors(
@@ -722,11 +721,9 @@ void RenderTopBar(float window_width) {
             { ImGuiCol_FrameBgHovered, AccentColor(0.75f) },
             { ImGuiCol_CheckMark, components::ControlColor(ImGuiCol_Text) } },
           composite_now);
-      // doc/rendering/print-mode-subtractive-ink.md §7 instance 2 — the top-bar half. Its twin is the Colors
-      // window's "Enable colors" checkbox (color_window.cpp), and the two read the same predicate and
-      // the same two tooltip constants in the same priority order so they cannot drift.
+      // Both Colors editors use the same eligibility and explanation as the toolbar.
       {
-        const components::DisabledControls disabled{ composite_empty || print_disabled || channel_disabled };
+        const components::DisabledControls disabled{ reason != nullptr };
         if (Checkbox(checkbox_id.c_str(), &checked)) {
           ToggleCompositePreview(g_state);
         }
@@ -737,12 +734,8 @@ void RenderTopBar(float window_width) {
     // "no matches" reason (a12: shared string with the Colors-window mirror);
     // when enabled, show the existing "Currently: Colored / Full Spectrum" hint.
     if (components::InspectItem(ImGuiHoveredFlags_AllowWhenDisabled).hovered) {
-      if (print_disabled) {
-        SetWrappedTooltip("%s", kColorsDisabledPrintModeTooltip);
-      } else if (channel_disabled) {
-        SetWrappedTooltip("%s", kColorsDisabledChannelBrTooltip);
-      } else if (composite_empty) {
-        SetWrappedTooltip("%s", kColorsDisabledNoMatchTooltip);
+      if (reason) {
+        SetWrappedTooltip("%s", reason);
       } else {
         SetWrappedTooltip(
             "Toggle colored composite / full-spectrum preview.\n"
@@ -767,16 +760,19 @@ void RenderTopBar(float window_width) {
     // Keep both the shorter Colored label and a silent warning inside the same fixed slot.
     ImGui::SameLine(0.0f, 0.0f);
     components::PlaceControlX(channel_start_x + checkbox_width + style.ItemSpacing.x);
-    if (composite_empty) {
+    if (composite_empty || g_state.server_session_is_analysis) {
       {
         const components::ControlColors control_colors{ ImGuiCol_Text, WarningTextColor() };
         ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION);
       }
       if (components::InspectItem().hovered) {
-        SetWrappedTooltip(
-            "No visible color class currently matches any rays -- the composite would be empty.\n"
-            "Either no rays match (they may be blocked by a physical filter), or every matching\n"
-            "class is currently hidden. Open the Colors window to inspect per-class details.");
+        if (g_state.server_session_is_analysis)
+          SetWrappedTooltip("%s", kColorsAfterAnalyze);
+        else
+          SetWrappedTooltip(
+              "No visible color class currently matches any rays -- the composite would be empty.\n"
+              "Either no rays match (they may be blocked by a physical filter), or every matching\n"
+              "class is currently hidden. Open the Colors window to inspect per-class details.");
       }
     } else {
       ImGui::Dummy(ImVec2(pip_width, ImGui::GetFrameHeight()));
@@ -2420,74 +2416,10 @@ void AssemblePreviewPictureParams(GuiState& state, PreviewParams& pp, std::vecto
   const lumice::gui::MonoExposure mono_ev = lumice::gui::ComputeMonoExposure(rc.ev_mode, mono_ev_in);
   pp.exposure.intensity_factor = mono_ev.intensity_factor;
 
-  // Fix B DECOUPLE: the composite path is now server-side self-
-  // anchored on participating-P99 (see doc/rendering/ev-pipeline-architecture.md §6.6).
-  // GUI must push ONLY the manual `exposure_offset` here — folding `ev_auto`
-  // back in would multiply the auto-anchor by the auto-EV a second time and
-  // reintroduce the double-count that Fix B is meant to eliminate. The mono
-  // shader-uniform path above still uses `ev_total = exposure_offset +
-  // ev_auto` because the mono pipeline anchors off the mono ExposureScale
-  // (integral over the whole image), not off a self-anchored P99.
-  //
-  // Push guard logic (value-changed OR off->on edge) lives in
-  // ShouldPushCompositeExposure (gui/composite_exposure_push.hpp,
-  // code-review round 1 Major #1 + Minor #1) so the four branches are
-  // independently unit-testable rather than only reachable through a full
-  // ImGui frame. See that header for the off->on rationale (plan-review
-  // Minor #2).
-  //
-  // The two statics are the push's memory and live HERE, inside the one shared assembly, rather
-  // than beside a host: the baseline must be single across every face that publishes the
-  // picture, or two hosts would push against each other's idea of "last pushed" (each storing
-  // its own value the other's push would wrongly read as unchanged, or as changed).
-  {
-    static float s_last_pushed_ev = std::numeric_limits<float>::quiet_NaN();
-    static bool s_last_composite_active = false;
-    constexpr float kCompositeEvPushEpsilon = 1e-4f;
-    // Fixed +1.0 EV (2x) brightness boost baked into the composite-mode
-    // exposure baseline (owner-observed perceptual gap, record A1): single-color composite reads
-    // dimmer than full-spectrum at the same manual exposure offset. Stacked on top of
-    // rc.exposure_offset (baseline, not override). Independent of Fix B's "no ev_auto" constraint
-    // — this is a static perceptual compensation, not an auto-anchored term.
-    constexpr float kColorModeEvBoost = 1.0f;
-    const bool composite_active = g_server != nullptr && !state.raypath_color.empty();
-    // Fix B: push value == manual EV offset only (no ev_auto).
-    // + kColorModeEvBoost: static composite-mode brightness baseline (see above).
-    const float composite_ev_push = rc.exposure_offset + kColorModeEvBoost;
-    if (lumice::gui::ShouldPushCompositeExposure(composite_active, s_last_composite_active, composite_ev_push,
-                                                 s_last_pushed_ev, kCompositeEvPushEpsilon) &&
-        // A wake is a calibration join point in principle (app.cpp, JoinPendingCalibration): the
-        // poller must not observe the startup calibration's run on this server. But this is a
-        // display-time refresh on the render path, not a user-initiated command — joining here
-        // would block the whole frame for calibration's up-to-2s worst case (code review round
-        // 1, Major #3). Skip the push entirely while calibration is still actually running
-        // (s_last_pushed_ev is left unset, so this condition is re-evaluated true every frame
-        // until it isn't — no state is lost, the push just lands once calibration finishes).
-        // The async Stop has the same exclusion: do not re-wake the worker it is pausing.
-        !CalibrationPending() && !g_stop_inflight.load()) {
-      LUMICE_SetCompositeExposure(g_server, composite_ev_push);
-      // Wake a paused poller so the next frame can pick up the freshly re-baked
-      // composite even after a finite sim has completed (the same rationale as the
-      // color window's PushDisplayState path in color_window.cpp).
-      // No-op when the poller is already running. WakeForRefresh (not WakeForRestart)
-      // preserves valid=true across the wake edge — same display-time-inert contract
-      // as color/visible/solo/z_order edits.
-      g_server_poller.WakeForRefresh(g_server);
-      s_last_pushed_ev = composite_ev_push;
-    }
-    s_last_composite_active = composite_active;
-
-    // NO background push. It used to ride this same display-time channel, for a reason that has
-    // since stopped being true: the composite image is baked server-side into sRGB bytes, and
-    // there was no shader stage left where a linear background could still be added. There is
-    // now — PreviewRenderer::TextureMode::kSrgbRadiance — and the sky joins the composite there,
-    // in the same line and the same order as it joins the mono path. Adding it server-side as
-    // well would paint it twice; and while it was added server-side, the composite could not
-    // receive the target lens's relative illumination at all, because scaling a texel with the
-    // sky summed into it dims the sky too. The C API surface (LUMICE_SetCompositeBackground)
-    // stays for non-GUI consumers; its all-zero default is an algebraic no-op, which is what the
-    // GUI now relies on.
-  }
+  // A file preview has no live lanes. Never wake a previous document's server for it.
+  // The sky is added by the shader, not baked into the composite a second time.
+  if (state.HasLiveCommit() && PushCompositeExposure(state, g_server))
+    g_server_poller.WakeForRefresh(g_server);
   pp.exposure.intensity_scale = mono_ev.intensity_scale;
   // Overlap parameters for dual fisheye texture sampling.
   pp.source.max_abs_dz = kDualFisheyeOverlap;
@@ -3308,7 +3240,14 @@ void RenderStatusBar(float window_width, float window_height) {
     ImGui::Text("No file");
   } else {
     auto filename = g_state.current_file_path.filename().u8string();
-    if (g_state.HasUnsavedChanges()) {
+    // Sample the status hint, not the safety decision: destructive actions always
+    // compare synchronously. Do not serialize a named project at display frequency.
+    const double now = components::ReadViewTiming().seconds;
+    if (now >= g_state.next_file_indicator_update) {
+      g_state.file_indicator_modified = g_state.HasUnsavedChanges();
+      g_state.next_file_indicator_update = now + 0.25;
+    }
+    if (g_state.file_indicator_modified) {
       ImGui::Text("%s *", filename.c_str());
     } else {
       ImGui::Text("%s", filename.c_str());
@@ -3674,16 +3613,19 @@ void ResolvePendingAction(GLFWwindow* window) {
   g_pending_action = PendingAction::kNone;
 }
 
+static void ResumeAfterSave(GLFWwindow* window, SaveResult result) {
+  if (result == SaveResult::kSaved)
+    ResolvePendingAction(window);
+  else if (result != SaveResult::kDeferred)
+    g_pending_action = PendingAction::kNone;
+}
+
 void RenderUnsavedPopup(GLFWwindow* window) {
   if (const auto action = DrawRenderDecision(
           8, g_show_unsaved_popup, "Unsaved Changes", "You have unsaved changes. Save before continuing?",
           { { "save", "Save" }, { "discard", "Don't Save" }, { "cancel", "Cancel" } })) {
     if (*action == "save") {
-      if (DoSave()) {
-        ResolvePendingAction(window);
-      } else if (!g_show_save_modified_popup) {
-        g_pending_action = PendingAction::kNone;
-      }
+      ResumeAfterSave(window, DoSave());
     } else if (*action == "discard") {
       ResolvePendingAction(window);
     } else {
@@ -3703,11 +3645,7 @@ void RenderSaveModifiedPopup(GLFWwindow* window) {
     const auto kind = g_pending_save_kind;
     g_pending_save_kind = PendingSaveKind::kNone;
     if (*action == "save") {
-      if ((kind == PendingSaveKind::kSave && PerformSave()) || (kind == PendingSaveKind::kSaveAs && PerformSaveAs())) {
-        ResolvePendingAction(window);
-      } else {
-        g_pending_action = PendingAction::kNone;
-      }
+      ResumeAfterSave(window, PerformSave(kind));
     } else {
       g_pending_action = PendingAction::kNone;
       if (*action == "run") {

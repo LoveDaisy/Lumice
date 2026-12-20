@@ -44,6 +44,22 @@ std::string FilterSummarySuffix(const FilterConfig& fc) {
 
 }  // namespace
 
+// Unabridged form for the entry tooltip and the population detail/list. Like the
+// physical filter, it ignores incomplete draft rows rather than showing them as terms.
+std::string FullFilterSummary(const FilterConfig* filter) {
+  if (!filter)
+    return "None";
+  std::string body;
+  const auto active = CompiledFilter(*filter);
+  for (const auto& row : active.param) {
+    if (!body.empty())
+      body += " OR ";
+    const auto text = FormatSummandText(row.factors);
+    body += text.empty() ? "*" : text;
+  }
+  return body.empty() ? "No active filter" : body + FilterSummarySuffix(active);
+}
+
 // Generate filter summary text from filter config.
 //
 // Format dispatched by FilterParamVariant alternative:

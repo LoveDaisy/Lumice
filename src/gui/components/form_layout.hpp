@@ -155,6 +155,10 @@ void DrawStatusText(ImVec4 color, const char* format, Args... args) {
 inline void SetDisclosureOpen(bool open, ImGuiCond condition = 0) {
   ImGui::SetNextItemOpen(open, condition);
 }
+// Align a newly inserted section with the top of its scrolling form. Call after its heading.
+inline void RevealFormSection() {
+  ImGui::SetScrollHereY(0);
+}
 inline void FollowLogTail(float tolerance = 20) {
   if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - tolerance) {
     ImGui::SetScrollHereY(1);

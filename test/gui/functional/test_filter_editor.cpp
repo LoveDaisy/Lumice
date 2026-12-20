@@ -124,7 +124,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       SeedRows({ "3-5", "1-2" });
       const auto path = GuiTestTempPath("choices_prompt.lmc");
       state.current_file_path = path;
-      IM_CHECK(gui::PerformSave());
+      IM_CHECK_EQ(gui::PerformSave(), gui::SaveResult::kSaved);
       const int slot = *state.layers[0].entries.front().filter_id;
       state.filters[slot].param.back().participation.enabled = false;
       state.last_committed_state = gui::GuiState::ConfigSnapshot::From(state);
@@ -142,6 +142,7 @@ void RegisterFilterEditorTests(ImGuiTestEngine* engine) {
       IM_CHECK(gui::g_pending_action == gui::PendingAction::kNone);
       IM_CHECK(state.HasUnsavedChanges());
       IM_CHECK(CommittedFilter() && !CommittedFilter()->param.back().participation.enabled);
+      ctx->ItemClick("Warning/OK");
       gui::DoOpen(path);
       ctx->Yield(2);
       IM_CHECK(!state.HasUnsavedChanges());

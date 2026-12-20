@@ -1117,8 +1117,8 @@ int RaypathCommaMigrationCount() {
 static json ProjectJson(const SceneDocument& state) {
   json root;
 
-  if (!state.exclusive_colors.empty()) {
-    root["exclusive_colors"] = json::parse(state.exclusive_colors);
+  if (state.exclusive_colors) {
+    root["exclusive_colors"] = ExclusiveColorsJson(state, true);
     root["next_population"] = state.next_entry_id;
   }
   // Inline values remain readable by older projects. Optional link keys preserve pool identity;
@@ -1138,7 +1138,7 @@ static json ProjectJson(const SceneDocument& state) {
           crystal_links.emplace(entry.crystal_id, static_cast<int>(crystal_links.size())).first->second;
       je["proportion"] = entry.proportion;
       je["enabled"] = entry.enabled;
-      if (!state.exclusive_colors.empty() && entry.PopulationId())
+      if (state.exclusive_colors && entry.PopulationId())
         je["population"] = entry.PopulationId();
       if (entry.filter_id) {
         auto filter = SerializeFilterForGui(state.filters[*entry.filter_id], ser_filter_id);
@@ -1153,6 +1153,32 @@ static json ProjectJson(const SceneDocument& state) {
       jl["entries"].push_back(je);
     }
     root["layers"].push_back(jl);
+  }
+
+  if (state.LegacyColors()) {
+    // Like the layer records, use the file's crystal links, not sparse in-memory pool handles.
+    // Keep inactive predicate text and empty classes editable, without running an engine export.
+    json classes = json::array();
+    for (const auto& cls : state.raypath_color) {
+      json refs = json::array();
+      for (const auto& ref : cls.match) {
+        const auto link = crystal_links.find(ref.crystal_pool_id);
+        refs.push_back({ { "layer", ref.layer_idx },
+                         { "crystal_link", link == crystal_links.end() ? -1 : link->second },
+                         { "whole", ref.match_all },
+                         { "predicate", ref.predicate_text },
+                         { "p", ref.sym_p },
+                         { "b", ref.sym_b },
+                         { "d", ref.sym_d } });
+      }
+      classes.push_back({ { "match", std::move(refs) },
+                          { "combine", cls.combine },
+                          { "visible", cls.visible },
+                          { "solo", cls.solo },
+                          { "rank", cls.z_order },
+                          { "color", { cls.color[0], cls.color[1], cls.color[2] } } });
+    }
+    root["legacy_colors"] = { { "mode", state.raypath_color_mode }, { "classes", std::move(classes) } };
   }
 
   // Sun
@@ -1298,6 +1324,18 @@ std::string SerializeGuiStateJson(const SceneDocument& state) {
   return ProjectJson(state).dump(2);
 }
 
+std::string ProjectBaseline(const SceneDocument& state) {
+  try {
+    auto root = ProjectJson(state);
+    // Revert intentionally retires allocated IDs. Keep all actual IDs and bindings
+    // in the comparison, and still write the high-water mark on every real save.
+    root.erase("next_population");
+    return root.dump();
+  } catch (const json::exception&) {
+    return {};  // Never authorize discarding an unencodable edit.
+  }
+}
+
 
 // ========== Full SceneDocument JSON Deserialization ==========
 
@@ -1398,6 +1436,32 @@ bool DeserializeGuiStateJson(const std::string& json_str, SceneDocument& out_sta
         }
       }
       state.layers.push_back(layer);
+    }
+    if (root.contains("legacy_colors")) {
+      if (root.contains("exclusive_colors"))
+        return false;
+      const auto& legacy = root.at("legacy_colors");
+      state.raypath_color_mode = legacy.at("mode").get<int>();
+      for (const auto& item : legacy.at("classes")) {
+        auto& cls = state.raypath_color.emplace_back();
+        cls.combine = item.at("combine").get<int>();
+        cls.z_order = item.at("rank").get<int>();
+        cls.visible = item.at("visible").get<bool>();
+        cls.solo = item.at("solo").get<bool>();
+        for (int k = 0; k < 3; ++k)
+          cls.color[k] = item.at("color").at(k).get<float>();
+        for (const auto& atom : item.at("match")) {
+          auto& ref = cls.match.emplace_back();
+          const int link = atom.at("crystal_link").get<int>();
+          ref.crystal_pool_id = link < 0 ? -1 : crystal_links.at(link);
+          ref.layer_idx = atom.at("layer").get<int>();
+          ref.match_all = atom.at("whole").get<bool>();
+          ref.predicate_text = atom.at("predicate").get<std::string>();
+          ref.sym_p = atom.at("p").get<bool>();
+          ref.sym_b = atom.at("b").get<bool>();
+          ref.sym_d = atom.at("d").get<bool>();
+        }
+      }
     }
   } else if (root.contains("crystals") && root.contains("scattering")) {
     // Legacy v1 .lmc format: pool-shaped already (top-level crystals/filters
@@ -1744,16 +1808,19 @@ static constexpr uint32_t kLmcMagic = 0x00434D4C;  // "LMC\0" as little-endian u
 // of it shows); the bump is what stops a v=5 binary from inflating half the bytes it expects and
 // reading them as floats.
 // Choose the oldest reader that can reproduce every feature in the payload.
-// A v9 reader understands populations but ignores switches on object rows.
+// v9 ignores row switches; v10 readers can silently discard legacy_colors.
 static constexpr uint32_t kLmcLegacyVersion = 8;
 static constexpr uint32_t kLmcExclusiveColorsVersion = 9;
 static constexpr uint32_t kLmcFilterSwitchVersion = 10;
+static constexpr uint32_t kLmcLegacyColorsVersion = 11;
 
 static bool IsReadableLmcVersion(uint32_t version) {
-  return version >= 1 && version <= kLmcFilterSwitchVersion;
+  return version >= 1 && version <= kLmcLegacyColorsVersion;
 }
 
 static uint32_t RequiredLmcVersion(const json& root) {
+  if (root.contains("legacy_colors"))
+    return kLmcLegacyColorsVersion;
   for (const auto& layer : root.at("layers")) {
     for (const auto& entry : layer.at("entries")) {
       if (entry.contains("filter")) {
@@ -2064,21 +2131,34 @@ static bool DecodeXyzHalfTextureSection(const std::vector<unsigned char>& sectio
   return true;
 }
 
-bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, const ProjectTextureView& preview) {
+ProjectSaveResult SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state,
+                              const ProjectTextureView& preview) {
   // Check the exact payload before opening (and truncating) an existing project.
   uint32_t version;
   std::string json_payload;
   try {
     const auto root = ProjectJson(state);
-    if (root.contains("exclusive_colors") && !ValidColorBindings(root.at("layers"), root.at("exclusive_colors"))) {
-      GUI_LOG_ERROR("[LMC] Cannot save: invalid or missing population binding in exclusive Colors");
-      return false;
+    if (root.contains("exclusive_colors")) {
+      const auto& colors = root.at("exclusive_colors");
+      if (colors.is_null())
+        return { ProjectSaveResult::kInvalidColors };
+      if (!ValidColorBindings(root.at("layers"), colors)) {
+        GUI_LOG_ERROR("[LMC] Cannot save: invalid or missing population binding in exclusive Colors");
+        return { ProjectSaveResult::kInvalidBindings };
+      }
+      // Use the same engine grammar and typed projection as Open. Successful ID
+      // binding alone says nothing about RGB, predicate or creation-ID validity.
+      SceneDocument decoded;
+      if (!ReadExclusiveColors(decoded, colors)) {
+        GUI_LOG_ERROR("[LMC] Cannot save: unreadable exclusive Colors");
+        return { ProjectSaveResult::kInvalidColors };
+      }
     }
     version = RequiredLmcVersion(root);
     json_payload = root.dump(2);
   } catch (const json::exception& error) {
     GUI_LOG_ERROR("[LMC] Cannot serialize project: {}", error.what());
-    return false;
+    return { ProjectSaveResult::kSerialize };
   }
 
   // Encode the texture section in memory if requested. The renderer's CPU mirror says which of
@@ -2127,7 +2207,8 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
 
   std::ofstream out(path, std::ios::binary);
   if (!out.is_open()) {
-    return false;
+    GUI_LOG_ERROR("[LMC] Cannot open for writing: {}", PathToU8(path));
+    return { ProjectSaveResult::kIo };
   }
 
   // Compute offsets
@@ -2155,7 +2236,11 @@ bool SaveLmcFile(const std::filesystem::path& path, const SceneDocument& state, 
   }
 
   out.close();  // A buffered write can still fail at close. Do not advance the file baseline on failure.
-  return out.good();
+  if (!out.good()) {
+    GUI_LOG_ERROR("[LMC] Cannot finish writing: {}", PathToU8(path));
+    return { ProjectSaveResult::kIo };
+  }
+  return { ProjectSaveResult::kSaved };
 }
 
 bool LoadLmcFile(const std::filesystem::path& path, SceneDocument& state, LmcTexture& tex) try {

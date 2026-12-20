@@ -47,6 +47,11 @@ inline bool ValidColorBindings(const nlohmann::json& layers, const nlohmann::jso
   return true;
 }
 
+// Painter order for files/exports, physical slots for commits. Null rejects an unencodable predicate.
+nlohmann::json ExclusiveColorsJson(const SceneDocument& state, bool display_order);
+// Accept only engine-valid colors with unique nonzero creation IDs.
+bool ReadExclusiveColors(SceneDocument& state, const nlohmann::json& colors);
+
 // Restore authored IDs before EnsureEntityIds allocates missing local ones.
 inline bool RestoreColorBindings(SceneDocument& state, const nlohmann::json& layers, const nlohmann::json& colors) {
   if (!ValidColorBindings(layers, colors) || layers.size() != state.layers.size())
@@ -58,8 +63,7 @@ inline bool RestoreColorBindings(SceneDocument& state, const nlohmann::json& lay
     for (size_t k = 0; k < entries.size(); ++k)
       state.layers[i].entries[k].id = EntryId{ entries.at(k).value("population", uint32_t{ 0 }) };
   }
-  state.exclusive_colors = colors.dump();
-  return true;
+  return ReadExclusiveColors(state, colors);
 }
 
 inline constexpr int kEELenAbsoluteMax = 64;

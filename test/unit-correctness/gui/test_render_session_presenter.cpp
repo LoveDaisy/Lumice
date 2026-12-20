@@ -168,6 +168,12 @@ TEST_F(RenderSessionPresenter, HardEditFencesLateFramesWithoutBlankingAndSoftEdi
   engine.commit.epoch = 2;
   Run();
   EXPECT_FALSE(session.UploadRequested(*engine.snapshot, false));
+  // The bundle can already name the new Run while it still carries old pixels.
+  engine.Publish(2);
+  engine.Texture(1, 3)->is_composite = true;
+  EXPECT_FALSE(session.UploadRequested(*engine.snapshot, true));
+  session.RetainPending(*engine.snapshot);
+  EXPECT_FALSE(session.retained.pending);
   engine.Texture(2, 3, 0);  // all rays filtered: the accepted terminal frame really is black
   EXPECT_TRUE(session.UploadRequested(*engine.snapshot, false));
   session.CompleteUpload(*engine.snapshot, false, true);
@@ -336,6 +342,34 @@ TEST_F(RenderSessionPresenter, DisplayPushRetriesAfterCalibrationOrStopAndSettli
   EXPECT_EQ(engine.pushed_display->color_display.size(), 2u);
 }
 
+TEST_F(RenderSessionPresenter, AnalysisObservationRetiresLegacyDisplayUntilANewerRenderCommit) {
+  document.raypath_color.emplace_back();
+  Run();
+  Finish();
+  engine.Tail(session, document);
+  ASSERT_TRUE(session.last_pushed_display_state);
+  engine.Publish(2).session_kind = LUMICE_SESSION_ANALYSIS;
+  engine.Observe(session);
+  EXPECT_FALSE(session.LiveCommitConfig());
+  EXPECT_FALSE(session.last_pushed_display_state);
+  engine.commands.clear();
+  engine.Publish(1);  // Late render observation cannot resurrect its former consumer.
+  engine.Observe(session);
+  document.raypath_color.front().visible = false;
+  engine.Tail(session, document);
+  EXPECT_FALSE(session.Continue(engine, document));
+  EXPECT_TRUE(engine.commands.empty());
+  EXPECT_TRUE(session.Revert(document));
+  EXPECT_FALSE(session.LiveCommitConfig());
+  engine.commit.epoch = 3;
+  Run(true);
+  engine.Publish(2).session_kind = LUMICE_SESSION_ANALYSIS;
+  engine.Observe(session);
+  EXPECT_TRUE(session.LiveCommitConfig());
+  engine.Tail(session, document);
+  EXPECT_TRUE(session.last_pushed_display_state);
+}
+
 TEST_F(RenderSessionPresenter, DocumentSwitchAndBackendSwapDropOldEpochSpaceAndRearmUpload) {
   Run();
   Upload();
@@ -347,12 +381,15 @@ TEST_F(RenderSessionPresenter, DocumentSwitchAndBackendSwapDropOldEpochSpaceAndR
   EXPECT_EQ(session.last_uploaded_texture_serial, 0u);
   EXPECT_FALSE(session.upload_latched);
   EXPECT_EQ(session.snapshot_intensity, 0);
-  session.ResetDocument(true, false);
+  session.ResetDocument(&document, false);
   engine.Observe(session);
   EXPECT_EQ(session.sim_state, State::kDone);
   EXPECT_EQ(session.run_intent, Intent::kLoaded);
-  EXPECT_FALSE(session.last_committed_state);
-  session.ResetDocument(false, false);
+  EXPECT_TRUE(session.last_committed_state);
+  EXPECT_FALSE(gui::MatchesCommitExceptRayBudget(document, session));
+  EXPECT_FALSE(session.Continue(engine, document));
+  EXPECT_FALSE(session.retained.accepted);
+  session.ResetDocument(nullptr, false);
   engine.Observe(session);
   EXPECT_EQ(session.sim_state, State::kIdle);
 }
@@ -361,17 +398,23 @@ TEST_F(RenderSessionPresenter, DocumentResetSeparatesImportedUnsavedStatusFromBa
   Run();
   Upload();
   Finish();
-  session.ResetDocument(false, true);  // JSON import is a new unsaved document, without a result.
+  session.ResetDocument(nullptr, true);  // JSON import is a new unsaved document, without a result.
   engine.Observe(session);
   EXPECT_TRUE(session.dirty);
   EXPECT_EQ(session.sim_state, State::kIdle);
   EXPECT_FALSE(session.last_committed_state);
   EXPECT_FALSE(session.retained.accepted);
-  session.ResetDocument(true, false);  // Saved baked document has a result, but no unsaved edit.
+  document.raypath_color.emplace_back();
+  session.ResetDocument(&document, false);  // Saved baked document has a result, but no unsaved edit.
   engine.Observe(session);
   EXPECT_FALSE(session.dirty);
   EXPECT_EQ(session.sim_state, State::kDone);
-  session.ResetDocument(false, false);  // New / saved blank document.
+  engine.commands.clear();
+  document.raypath_color.front().visible = false;
+  engine.Tail(session, document);
+  EXPECT_TRUE(engine.commands.empty());
+  EXPECT_FALSE(session.dirty);
+  session.ResetDocument(nullptr, false);  // New / saved blank document.
   engine.Observe(session);
   EXPECT_FALSE(session.dirty);
   EXPECT_EQ(session.sim_state, State::kIdle);
@@ -402,7 +445,7 @@ TEST_F(RenderSessionPresenter, RetentionTracksNewestFailedSourceButNeverReplaces
   Run();
   EXPECT_FALSE(session.retained.pending);                       // a new run cannot retry the failed old generation
   EXPECT_EQ(session.retained.accepted->snapshot_intensity, 9);  // anti-flicker carry-forward
-  session.ResetDocument(false, false);
+  session.ResetDocument(nullptr, false);
   EXPECT_FALSE(session.retained.accepted);
   EXPECT_FALSE(session.retained.pending);
 }
@@ -453,7 +496,7 @@ TEST_F(RenderSessionPresenter, AutoCommitGateUsesInjectedTimeAndRearmsForEachEpo
   EXPECT_FALSE(session.DeferAutoCommit(true, 1, LUMICE_LIFECYCLE_RUNNING, 0, 602, 500));
   EXPECT_FALSE(session.DeferAutoCommit(false, 1, LUMICE_LIFECYCLE_RUNNING, 1, 603, 500));
   EXPECT_FALSE(session.DeferAutoCommit(false, 1, LUMICE_LIFECYCLE_COMPLETED, 0, 604, 500));
-  session.ResetDocument(false, false);
+  session.ResetDocument(nullptr, false);
   EXPECT_TRUE(session.DeferAutoCommit(false, 1, LUMICE_LIFECYCLE_RUNNING, 0, 10000, 500));
 }
 

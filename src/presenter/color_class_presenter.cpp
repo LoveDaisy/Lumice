@@ -4,9 +4,14 @@
 #include <numeric>
 
 #include "include/lumice_scene.h"
+#include "presenter/document_json.hpp"
 
 namespace lumice::gui {
 namespace {
+bool SingleColorAtom(const SummandText& row) {
+  return row.factors.size() == 1 && CountFactorAlternatives(row.factors.front()) == 1;
+}
+
 ColorClassRefConfig NewRef(int layer, int crystal) {
   ColorClassRefConfig ref;
   ref.layer_idx = layer;
@@ -83,7 +88,7 @@ ColorClassConfig BuildClassFromFilter(int layer_idx, int crystal_pool_id, const 
     if (!row.Active(solo)) {
       continue;
     }
-    if (row.factors.size() != 1 || CountFactorAlternatives(row.factors[0]) != 1) {
+    if (!SingleColorAtom(row)) {
       skipped_rows++;
       continue;
     }
@@ -169,7 +174,140 @@ std::vector<ColorFilterPlacement> CollectPlacementsWithFilter(const SceneDocumen
   return out;
 }
 
+std::optional<size_t> PopulationPaint(const SceneDocument& document, EntryId id) {
+  std::optional<size_t> result;
+  if (id.value && document.exclusive_colors) {
+    for (size_t i = 0; i < document.raypath_color.size(); ++i) {
+      const auto& cls = document.raypath_color[i];
+      if (cls.IsPopulationBase() && cls.population == id.value &&
+          (!result || cls.created > document.raypath_color[*result].created))
+        result = i;
+    }
+  }
+  return result;
+}
+
+std::optional<size_t> FindPaint(const SceneDocument& document, uint32_t created) {
+  for (size_t i = 0; i < document.raypath_color.size(); ++i)
+    if (document.raypath_color[i].created == created)
+      return i;
+  return std::nullopt;
+}
+
+std::string ColorFactorText(const Factor& factor) {
+  if (const auto* ee = std::get_if<EntryExitParams>(&factor))
+    return FormatEntryExitFactorText(*ee, /*omit_wildcard_entry=*/true);
+  return FormatFactor(factor);
+}
+
+std::string ValidateColorCondition(const std::string& text) {
+  if (TrimRaypathSegment(text).empty())
+    return "Enter a condition or select Whole.";
+  const auto validation = ValidateSingleAtomText(text);
+  if (validation.state != LUMICE_RAYPATH_VALID)
+    return validation.message.empty() ? "Incomplete condition" : validation.message;
+  const auto factors = ParseSummandText(text);
+  if (const auto* path = std::get_if<RaypathParams>(&factors.front())) {
+    const auto paths = ParseRaypathTextMultiSegment(path->raypath_text);
+    if (paths.empty() || paths.front().empty())
+      return "Enter a valid path.";
+    if (paths.front().size() > kExclusiveMaxFaces)
+      return "Colors supports paths of up to " + std::to_string(kExclusiveMaxFaces) + " faces.";
+  } else {
+    const auto& ee = std::get<EntryExitParams>(factors.front());
+    if (ee.min_len > kEELenAbsoluteMax || ee.max_len > kEELenAbsoluteMax)
+      return "Length must be between 1 and " + std::to_string(kEELenAbsoluteMax) + ".";
+  }
+  return {};
+}
+
+ColorClassRefConfig NewPopulationCondition(uint32_t population, std::string predicate) {
+  auto ref = NewRef(-1, -1);
+  ref.population = population;
+  ref.match_all = predicate.empty();
+  ref.predicate_text = std::move(predicate);
+  return ref;
+}
+
+std::string CopyFilterConditions(const FilterConfig& filter, uint32_t population, ColorClassConfig& result) {
+  if (filter.action != 0)
+    return "Filter Out excludes these paths. Use population color instead.";
+  // Invalid drafts do not participate in the engine. Refuse a selected draft
+  // explicitly rather than making a partial copy look complete.
+  const bool solo = HasFilterSolo(filter.param);
+  for (const auto& row : filter.param) {
+    if (row.participation.Selected(solo) && row.factors.empty())
+      return "Finish the filter draft in Edit Entry before copying.";
+  }
+  ColorClassConfig copy;
+  const auto active = CompiledFilter(filter);
+  for (const auto& row : active.param) {
+    if (!SingleColorAtom(row))
+      return "Compound filter rows cannot be copied as single conditions. Use population color instead.";
+    auto ref = NewPopulationCondition(population, ColorFactorText(row.factors.front()));
+    ref.sym_p = filter.sym_p;
+    ref.sym_b = filter.sym_b;
+    ref.sym_d = filter.sym_d;
+    if (!ref.match_all) {
+      const auto error = ValidateColorCondition(ref.predicate_text);
+      if (!error.empty())
+        return error + " Use population color instead.";
+    }
+    copy.match.push_back(std::move(ref));
+  }
+  if (copy.match.empty())
+    return "No filter conditions to copy. Use population color instead.";
+  if (copy.match.size() > kExclusiveMaxPerGroup)
+    return "Too many filter rows. Use population color instead.";
+  result = std::move(copy);
+  return {};
+}
+
+std::string ColorClassPresenter::CheckCapacity(size_t count) const {
+  if (document_.LegacyColors())
+    return "Legacy multi-match colors: edit classes in Colors. Population paint requires exclusive assignment.";
+  if (document_.raypath_color.size() + count > kExclusiveMaxClasses)
+    return "Colors supports " + std::to_string(kExclusiveMaxClasses) +
+           " rules including population colors. Remove a rule first.";
+  for (const auto& cls : document_.raypath_color)
+    if (cls.created > UINT32_MAX - count)
+      return "No creation IDs left.";
+  return {};
+}
+
+size_t ColorClassPresenter::Assign(ColorClassConfig cls, HaloColor color) {
+  assert(CheckCapacity().empty());
+  document_.exclusive_colors = true;
+  cls.created = 1;
+  for (const auto& existing : document_.raypath_color)
+    cls.created = std::max(cls.created, existing.created + 1);
+  std::copy(color.begin(), color.end(), cls.color);
+  return AddClass(std::move(cls));
+}
+
+void ColorClassPresenter::RestoreNatural(EntryId id) {
+  if (!document_.exclusive_colors || !id.value)
+    return;
+  // Imported projects can have multiple bases for one population. Removing only
+  // the current winner would reveal an older base instead of natural light.
+  auto& classes = document_.raypath_color;
+  classes.erase(std::remove_if(classes.begin(), classes.end(),
+                               [&](const auto& cls) { return cls.IsPopulationBase() && cls.population == id.value; }),
+                classes.end());
+  CompactZOrder(document_);
+}
+
+void ColorClassPresenter::RemoveMissingBases() {
+  auto& classes = document_.raypath_color;
+  for (size_t i = classes.size(); i-- > 0;) {
+    if (classes[i].IsPopulationBase() && !document_.Find(EntryId{ classes[i].population }))
+      DeleteClass(i);
+  }
+  // A custom condition is never dropped: that could silently broaden an AND.
+}
+
 size_t ColorClassPresenter::AddClass(ColorClassConfig cls) {
+  assert(!document_.exclusive_colors || cls.created != 0);
   cls.z_order = static_cast<int>(document_.raypath_color.size());
   document_.raypath_color.push_back(std::move(cls));
   return document_.raypath_color.size() - 1;

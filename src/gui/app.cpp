@@ -22,6 +22,7 @@
 #include "gui/aspect_ratio_rules.hpp"
 #include "gui/color_window.hpp"
 #include "gui/components/window_shell.hpp"
+#include "gui/composite_exposure_push.hpp"
 #include "gui/config_summary_window.hpp"
 #include "gui/defaults_panel.hpp"
 #include "gui/diagnostics_platform.hpp"
@@ -469,9 +470,6 @@ static void BeginUploadDiagnostics(diagnostics::UploadProvenance provenance, int
                                    bool has_texture_serial, unsigned long long texture_serial,
                                    const TexturePayload* payload, bool has_bundle_epoch,
                                    unsigned long long bundle_epoch);
-// The effective composite preference (defined beside the mode adjudication below); the
-// shared-context rebuild reads it from its earlier definition site.
-static bool EffectiveShowCompositePreview();
 
 // The FILE-side complete-source fact (814 §3.1/§3.3): a document opened from a .lmc carries its
 // full source in the renderer's CPU mirror — the open writes those bytes whether or not the GPU
@@ -675,56 +673,45 @@ static void RefreshCpuTextureForSave() {
   g_preview.UpdateCpuXyzTextureData(payload.xyz_buffer, payload.width, payload.height, meta);
 }
 
-// task-cleanup-hardening AC4: PerformSave / PerformSaveAs are the actual
-// serialization body (existing DoSave/DoSaveAs pre-353.5). DoSave / DoSaveAs
-// now front them with a sim_state == kModified check that opens
-// RenderSaveModifiedPopup; PerformSave / PerformSaveAs are called directly
-// only by that popup's "Save anyway" branch and by DoSave/DoSaveAs' own
-// non-kModified fallthrough below (code-review-01 M1: RenderUnsavedPopup no
-// longer bypasses the gate — it now calls DoSave()/DoSaveAs()).
-static bool SaveProjectTo(const std::filesystem::path& path) {
-  if (path.empty()) {
-    return false;
-  }
+SaveResult PerformSave(PendingSaveKind kind) {
+  if (kind == PendingSaveKind::kNone)
+    return SaveResult::kCancelled;
+  const auto path = kind == PendingSaveKind::kSaveAs || g_state.current_file_path.empty() ? ShowSaveDialog() :
+                                                                                            g_state.current_file_path;
+  if (path.empty())
+    return SaveResult::kCancelled;
   RefreshCpuTextureForSave();
-  if (!SaveLmcFile(path, g_state, g_preview, g_state.save_texture)) {
-    return false;
+  const auto result = SaveLmcFile(path, g_state, g_preview, g_state.save_texture);
+  const auto fail = [](const char* message) {
+    ClearGuiWarning();
+    SetGuiWarning(message);
+    return SaveResult::kFailed;
+  };
+  switch (result.status) {
+    case ProjectSaveResult::kInvalidBindings:
+      return fail("Could not save. In Colors, replace deleted populations or remove the affected rules.");
+    case ProjectSaveResult::kInvalidColors:
+      return fail("Could not save. Check the color values and rules in Colors.");
+    case ProjectSaveResult::kSerialize:
+      return fail("Could not encode the project. Check the Log for details.");
+    case ProjectSaveResult::kIo:
+      return fail("Could not write the project. Check the file location, permissions and available space.");
+    case ProjectSaveResult::kSaved:
+      break;
   }
   g_state.current_file_path = path;
-  g_state.dirty = false;
-  g_state.saved_filter_choices = SavedFilterChoices::From(g_state);
-  GUI_LOG_INFO("[GUI] DoSave: {}", PathToU8(path));
-  return true;
+  g_state.RememberProject();
+  GUI_LOG_INFO("[GUI] Saved: {}", PathToU8(path));
+  return SaveResult::kSaved;
 }
 
-bool PerformSave() {
-  return g_state.current_file_path.empty() ? PerformSaveAs() : SaveProjectTo(g_state.current_file_path);
-}
-
-bool PerformSaveAs() {
-  return SaveProjectTo(ShowSaveDialog());
-}
-
-bool DoSave() {
-  // Gate on kModified: the last committed run does not reflect the current
-  // config, so the on-screen preview being about to serialize is a snapshot
-  // of a stale config. Rather than silently freeze it and clear Modified,
-  // prompt: Run first / Save anyway / Cancel.
+SaveResult DoSave(PendingSaveKind kind) {
   if (g_state.sim_state == GuiState::SimState::kModified) {
     g_show_save_modified_popup = true;
-    g_pending_save_kind = PendingSaveKind::kSave;
-    return false;
+    g_pending_save_kind = kind;
+    return SaveResult::kDeferred;
   }
-  return PerformSave();
-}
-
-void DoSaveAs() {
-  if (g_state.sim_state == GuiState::SimState::kModified) {
-    g_show_save_modified_popup = true;
-    g_pending_save_kind = PendingSaveKind::kSaveAs;
-    return;
-  }
-  PerformSaveAs();
+  return PerformSave(kind);
 }
 
 // Build PreviewParams for export: copy the publication the export renders through, but override
@@ -796,8 +783,9 @@ static void RebuildPreviewAfterContextOom() {
   switch (src.role) {
     case ResolvedPreviewSource::Role::kAcceptedLive:
     case ResolvedPreviewSource::Role::kPendingUndisplayed:
-      use_composite = src.payload != nullptr &&
-                      ShouldUseCompositeUpload(src.payload->is_composite, EffectiveShowCompositePreview());
+      use_composite =
+          src.payload != nullptr &&
+          ShouldUseCompositeUpload(src.payload->is_composite, g_state.EffectiveShowCompositePreview(g_state.renderer));
       break;
     case ResolvedPreviewSource::Role::kFileMirror:
       use_composite = g_file_source.mode == PreviewRenderer::TextureMode::kSrgbComposited;
@@ -1792,8 +1780,22 @@ void LoadBackgroundWithDegrade(GuiState& state) {
   }
 }
 
+// A new document or a new server can reuse the old numeric epoch. Do not let
+// carry-forward republish the old frame as the first upload of the new session.
+static void ResetPreviewBindings(bool keep_frame) {
+  // Even Revert can restore different lanes under the same server and epoch.
+  ResetColorClassSignalCache();
+  if (!keep_frame) {
+    // Quiesce even a completed run's heartbeat before dropping its publication.
+    // Invalidation alone cannot fence a tick still materializing the old scene.
+    g_server_poller.Stop();
+    g_server_poller.InvalidateStagedTexture();
+  }
+}
+
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
   ResetRenderDialogs();
+  ResetPreviewBindings(reason == FrontendResetReason::kRevert);
   ResetColorWindowView();
   views::ResetLampScene();
   // reason/payload consistency: baked payload is present iff and only if kOpenBaked.
@@ -1803,7 +1805,7 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   assert((reason == FrontendResetReason::kOpenBaked) == (baked != nullptr));
 
   if (reason != FrontendResetReason::kRevert) {
-    state.ResetDocument(reason == FrontendResetReason::kOpenBaked, state.dirty);
+    state.ResetDocument(baked ? &state : nullptr, state.dirty);
   }
 
   // The diagnostics recorder's document identity: every non-revert reason is
@@ -1878,8 +1880,6 @@ void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture*
   // would erase exactly what the switch just built. The poller-side fence and the payload
   // retention belong to the previous document's picture in every non-Revert reason.
   if (reason != FrontendResetReason::kRevert) {
-    state.saved_filter_choices = SavedFilterChoices::From(state);
-    g_server_poller.InvalidateStagedTexture();
     // A document switch re-authorizes the upload cycle (814): a latch recorded by the previous
     // document's failed upload belongs to that document's generation, not to this one. The retry
     // source belongs to the old document too, and the ladder's established tier restarts — one
@@ -2209,6 +2209,7 @@ void DoOpen(const std::filesystem::path& path) {
     // the deserialized alpha, not a hard-coded value. Runs after ResetFrontendState which
     // already ClearBackground()'d, so a missing bg_path leaves the preview blank (as before).
     LoadBackgroundWithDegrade(g_state);
+    g_state.RememberProject();
 
     // Notify: same downgrade, same sentence as the JSON-import branch above (kShapeDistDowngradeNotice).
     if (TakeShapeDistDowngradeCount() > 0) {
@@ -2270,6 +2271,7 @@ void DoNew() {
   SurfaceUserDefaultsDowngrades();
   ResetFrontendState(g_state, FrontendResetReason::kNewDocument);
   LoadBackgroundWithDegrade(g_state);
+  g_state.RememberProject();
   GUI_LOG_INFO("[GUI] DoNew");
 }
 
@@ -2512,6 +2514,7 @@ bool MaybeReconstructServerForConstructionProperties() {
   // display_epoch_floor (else the preview freezes on the previous backend's texture). See
   // GuiState::ResetDisplayGenerationForBackendSwap. The epoch is re-read from the new server by
   // DoRun's post-commit LUMICE_GetSimLifecycle.
+  ResetPreviewBindings(/*keep_frame=*/false);
   g_state.ResetDisplayGenerationForBackendSwap();
   // The fresh server restarts its epoch authority at 0: the recorder must open
   // a new server namespace now, or a pre-swap run's failure and a post-swap
@@ -2584,6 +2587,22 @@ ScenePtr BuildCommitSceneOrWarn(const GuiState& state, bool user_initiated) {
   return nullptr;
 }
 
+// The server supplies its own anchor. Only legacy isolated classes need the perceptual boost;
+// exclusive Colors and Full Spectrum use the same manual offset. Never add ev_auto here.
+bool PushCompositeExposure(GuiState& state, LUMICE_Server* server) {
+  auto& last = state.last_pushed_composite_ev;
+  const bool active = server && state.HasComposite();
+  if (!active)
+    last.reset();
+  constexpr float kLegacyBoost = 1.0f;
+  const float ev = state.renderer.exposure_offset + (state.exclusive_colors ? 0.0f : kLegacyBoost);
+  if (!ShouldPushCompositeExposure(active, last.has_value(), ev, last.value_or(0), 1e-4f) || CalibrationPending() ||
+      g_stop_inflight.load() || LUMICE_SetCompositeExposure(server, ev) != LUMICE_OK)
+    return false;
+  last = ev;
+  return true;
+}
+
 namespace {
 class RealEngineSession final : public IEngineSession {
  public:
@@ -2592,6 +2611,9 @@ class RealEngineSession final : public IEngineSession {
   EngineCommit Commit() override {
     int reused = 0;
     const auto error = LUMICE_CommitScene(server_, scene_, &reused);
+    // Prime a replacement server before the first poll, even if no slider moved.
+    if (error == LUMICE_OK)
+      PushCompositeExposure(state_, server_);
     return ReadCommit(error, reused != 0);
   }
   EngineCommit Continue(bool infinite, LUMICE_RayCount rays) override {
@@ -2689,9 +2711,9 @@ bool DoRun(bool user_initiated) {
   // what keeps this predicate a superset of the server's decision (see the mismatch check after
   // the commit) without a shadow flag of our own — `g_state.analysis.started` is an intent for
   // the panel, not a copy of the server's judgement, and must not be used for this.
-  bool expect_rebuild = backend_reconstructed || !g_state.last_committed_state.has_value() ||
-                        !g_state.last_committed_state->renderer_resim.Matches(g_state.renderer) ||
-                        lc0.session_kind == LUMICE_SESSION_ANALYSIS;
+  const auto* live = g_state.LiveCommitConfig();
+  const bool expect_rebuild = backend_reconstructed || !live || !live->renderer_resim.Matches(g_state.renderer) ||
+                              lc0.session_kind == LUMICE_SESSION_ANALYSIS;
 
   // Single handle commit path (327.4 / 399.5): all filter types — including multi-segment
   // raypath / multi-value EE (expanded to N simple + 1 complex) — go through LUMICE_Scene, so
@@ -2777,7 +2799,16 @@ bool DoRun(bool user_initiated) {
                  std::chrono::duration<double, std::milli>(run_end - run_start).count());
   } else {
     GUI_LOG_WARNING("[GUI] CommitConfig FAILED with error code {}", static_cast<int>(err));
-    if (g_state.use_lamp) {
+    if (g_state.exclusive_colors) {
+      if (user_initiated)
+        ClearGuiWarning();
+      SetGuiWarning("Scene rejected. Check the Log and any deleted populations in Colors. Exclusive Colors allows " +
+                    std::to_string(kExclusiveMaxClasses) + " classes, " + std::to_string(kExclusiveMaxConditions) +
+                    " distinct conditions including bases, " + std::to_string(kExclusiveMaxTerms) + " terms, " +
+                    std::to_string(kExclusiveMaxGroupsPerPopulation) + " symmetry groups per population, " +
+                    std::to_string(kExclusiveMaxPerGroup) + " conditions per group and " +
+                    std::to_string(kExclusiveMaxFaces) + " faces per path.");
+    } else if (g_state.use_lamp) {
       if (user_initiated)
         ClearGuiWarning();
       SetGuiWarning(
@@ -2872,6 +2903,11 @@ bool DoAnalyze() {
                     static_cast<int>(err), req.roi_mode);
     return false;
   }
+  // Retire display pushes before this frame's tail, without waiting for the
+  // poller to replace the last render observation.
+  LUMICE_SimLifecycleResult consumer{};
+  if (LUMICE_GetSimLifecycle(g_server, &consumer) == LUMICE_OK)
+    g_state.ObserveConsumer(consumer.epoch, consumer.session_kind);
   CaptureAnalysisScene(g_state, req);
   // The poller's snapshot still carries the previous result forward, and with the view just
   // cleared (held generation 0) the next SyncFromPoller would adopt it as new. Drop it there too.
@@ -3055,17 +3091,6 @@ static XyzUploadCycle RunXyzUploadCycle(const XyzSourceView& src, unsigned long 
   return out;
 }
 
-// The effective composite preference: the user's toggle MINUS the channel-B-R exclusion — the
-// diagnostic reads B-R off the NORMAL (full-spectrum) picture, so while it is on screen the
-// composite preference is read as off (the toggle itself is untouched and applies again the
-// moment the display mode changes back). ONE adjudication for SyncFromPoller's live upload,
-// Retry's target mode and both success commits: the r5 finding had Retry recompute the
-// preference without the exclusion, so a B-R-mode retry of a failed composite frame uploaded
-// the palette instead of the spectrum and recorded the display mode to match.
-static bool EffectiveShowCompositePreview() {
-  return g_state.show_composite_preview && !IsChannelBrDisplay(g_state.renderer);
-}
-
 // task-348.3 (⑦) — see app.hpp. Pure predicate: no globals, no GL. Kept trivial on purpose
 // so the "only fire on false→true transition" time-guard lives at the call site and is
 // obvious in the diff (RenderTopBar), while this function pins the decision boundary that
@@ -3216,16 +3241,12 @@ void SyncFromPoller() {
   }
 
   // The analysis run's display state, derived the same way and beside it: intent + observation,
-  // every frame, one writer. A render commit does not bump the lifecycle epoch for an analysis
-  // (server.cpp StartRaypathAnalysis: same scene, same epoch), so nothing above changes while one
-  // runs — the picture is still the render's, and sim_state says so.
+  // every frame, one writer. Analyze has its own server epoch and consumer;
+  // the retained picture and its sim_state still belong to the last render.
   {
     const bool prev_in_progress = g_state.analysis_run_in_progress;
     g_state.analysis_run_in_progress = presenter::AnalysisListInProgress(
         g_state.analysis.started, snap && snap->valid ? std::optional<int>{ snap->lifecycle } : std::nullopt);
-    if (snap && snap->valid) {
-      g_state.server_session_is_analysis = snap->session_kind == LUMICE_SESSION_ANALYSIS;
-    }
     if (prev_in_progress && !g_state.analysis_run_in_progress) {
       GUI_LOG_INFO("[GUI] Raypath analysis finished");
     }
@@ -3248,7 +3269,7 @@ void SyncFromPoller() {
   // CPU backend has no such caps and always reports zeros, so this never fires on
   // CPU. Runs before the snapshot-validity early-return below because the tally
   // comes from the C API, not the poller snapshot.
-  {
+  if (g_state.HasLiveCommit()) {
     LUMICE_ColorOverflowInfo co{};
     if (LUMICE_GetColorOverflowInfo(g_server, &co) == LUMICE_OK &&
         (co.symmetry_group_overflow_count > 0 || co.or_summand_overflow_count > 0 ||
@@ -3301,22 +3322,12 @@ void SyncFromPoller() {
     return;  // No observation yet (or a valid=false restart reset). State already reconciled.
   }
 
-  // Upload XYZ float texture (GL call — must be on main thread). Gate is the pure
-  // ShouldFireCompositeUpload predicate (epoch-keyed serial dedup OR mode-change OR-branch — see
-  // app.hpp comment). Single source of truth shared with the regression test so the exact production
-  // fire-decision is pinned headlessly. AC4 zero-regression is preserved by boolean algebra: no
-  // raypath_color ⇒ is_composite==false ⇒ effective_composite==false ⇒ mode_changed==false ⇒ path
-  // is bit-identical to pre-345.4.
+  // Upload on the GL thread. The session verifies payload ownership before
+  // accepting either a new serial or a mode change, including on the Retry path.
   const auto& payload = snap->payload;
-  // The channel-B-R diagnostic reads B - R off the NORMAL picture; a composite's hues are a
-  // per-class palette the user chose, whose B - R would measure the palette, not the light. So while
-  // the diagnostic is on screen the preference is read as "full spectrum" — the preference itself is
-  // untouched and applies again the moment the mode goes back to Normal. Done here, not by the
-  // server, because the GUI never commits display_mode (it is display-time, and the kSimCommit arm
-  // of BuildScene leaves it at normal), so the server keeps producing the composite regardless. The
-  // CLI's twin is DoSnapshot's composite skip. Fed into BOTH predicates below, which is what turns a
-  // mode flip into an immediate re-upload through their mode-change OR-branch.
-  const bool show_composite = EffectiveShowCompositePreview();
+  // Tone and display mode are not committed. Choose between the two buffers of
+  // the same frame here so a display change can re-upload without restarting.
+  const bool show_composite = g_state.EffectiveShowCompositePreview(g_state.renderer);
   const bool effective_composite =
       payload != nullptr && ShouldUseCompositeUpload(payload->is_composite, show_composite);
 
@@ -3538,9 +3549,10 @@ void RetryPreviewUpload() {
   // commit time re-forked the mode under the channel-B-R diagnostic — the retry uploads XYZ
   // while recording the display as composite, and the next sync's mode-change branch then
   // re-uploads the very frame the retry just accepted.
-  const bool use_composite = target_is_file ?
-                                 g_file_source.mode == PreviewRenderer::TextureMode::kSrgbComposited :
-                                 ShouldUseCompositeUpload(target->is_composite, EffectiveShowCompositePreview());
+  const bool use_composite =
+      target_is_file ?
+          g_file_source.mode == PreviewRenderer::TextureMode::kSrgbComposited :
+          ShouldUseCompositeUpload(target->is_composite, g_state.EffectiveShowCompositePreview(g_state.renderer));
   UploadResult upload_result;
   int tier = -1;
   // The retry's frozen context: the XYZ walks bracket each candidate with

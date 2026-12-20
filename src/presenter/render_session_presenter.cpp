@@ -2,7 +2,6 @@
 
 #include <cassert>
 #include <cmath>
-#include <nlohmann/json.hpp>
 #include <unordered_map>
 
 #include "include/lumice_render.h"
@@ -11,7 +10,7 @@
 namespace lumice::gui {
 
 #if defined(__APPLE__) && defined(__aarch64__)
-static_assert(sizeof(RenderSessionPresenter::ConfigSnapshot) == 312,
+static_assert(sizeof(RenderSessionPresenter::ConfigSnapshot) == 296,
               "ConfigSnapshot changed; audit symmetric capture and restore");
 #endif
 
@@ -81,14 +80,24 @@ RenderSessionPresenter::DisplayStateBaseline RenderSessionPresenter::SnapshotDis
     b.color_display.push_back(static_cast<const ColorClassDisplayState&>(cls));
   }
   b.raypath_color_mode = state.raypath_color_mode;
+  b.natural_visible = state.natural_visible;
   return b;
 }
 
 
 namespace {
+// A mode change can bypass serial deduplication, and a latched failure can retain
+// a frame without uploading. Neither path may adopt an unbound or carried old payload.
+bool CurrentRenderFrame(const RenderSessionPresenter& session, const PreviewSnapshot& snapshot) {
+  // A retained RGB/XYZ pair can still switch views without a render consumer.
+  return session.committed_epoch && snapshot.valid && snapshot.payload &&
+         snapshot.payload->payload_epoch == session.committed_epoch &&
+         (!session.server_session_is_analysis || snapshot.payload == session.retained.accepted);
+}
+
 bool DisplayStateEqualAtCurrentSize(const SceneDocument& state,
                                     const RenderSessionPresenter::DisplayStateBaseline& baseline) {
-  if (state.raypath_color_mode != baseline.raypath_color_mode) {
+  if (state.natural_visible != baseline.natural_visible || state.raypath_color_mode != baseline.raypath_color_mode) {
     return false;
   }
   for (size_t i = 0; i < state.raypath_color.size(); ++i) {
@@ -118,24 +127,10 @@ bool AnyEntryFilterPresenceChanged(const SceneDocument& state, const RenderSessi
 }
 // Compare by creation id, not Painter order. Appearance goes through the
 // display setters, never into the reset predicate.
-nlohmann::json AssignmentRules(const std::string& document) {
-  if (document.empty())
-    return nullptr;
-  auto colors = nlohmann::json::parse(document);
-  auto rules = nlohmann::json::object();
-  for (auto& rule : colors.at("classes")) {
-    for (auto key : { "color", "visible", "solo" })
-      rule.erase(key);
-    rules[rule.at("created").dump()] = rule;
-  }
-  return rules;
-}
-
 bool RaypathColorStructChanged(const SceneDocument& state, const RenderSessionPresenter::ConfigSnapshot& baseline) {
-  if (state.exclusive_colors != baseline.exclusive_colors &&
-      AssignmentRules(state.exclusive_colors) != AssignmentRules(baseline.exclusive_colors))
+  if (state.exclusive_colors != baseline.exclusive_colors)
     return true;
-  if (!state.exclusive_colors.empty()) {
+  if (state.exclusive_colors) {
     if (state.layers.size() != baseline.layers.size())
       return true;
     for (size_t i = 0; i < state.layers.size(); ++i) {
@@ -185,7 +180,8 @@ void DiffAgainstCommitBaseline(const SceneDocument& state, const RenderSessionPr
 }
 void DiffAgainstDisplayBaseline(const SceneDocument& state, const RenderSessionPresenter& session,
                                 GuiEffects& effects) {
-  if (state.raypath_color.empty()) {
+  const auto* live = session.LiveCommitConfig();
+  if (!live || !state.HasComposite() || (state.exclusive_colors && RaypathColorStructChanged(state, *live))) {
     return;  // nothing to push; leave baseline as-is
   }
   if (!session.last_pushed_display_state.has_value()) {
@@ -211,7 +207,7 @@ GuiEffects ReconcileGuiEffects(const SceneDocument& state, const RenderSessionPr
 }
 
 bool MatchesCommitExceptRayBudget(const SceneDocument& state, const RenderSessionPresenter& session) {
-  if (!session.last_committed_state.has_value()) {
+  if (!session.LiveCommitConfig()) {
     return false;
   }
   GuiEffects effects;
@@ -221,6 +217,7 @@ bool MatchesCommitExceptRayBudget(const SceneDocument& state, const RenderSessio
 
 void RenderSessionPresenter::ResetDisplayGenerationForBackendSwap() {
   committed_epoch = 0;
+  server_session_is_analysis = false;
   display_epoch_floor = 0;
   last_uploaded_texture_serial = 0;
   upload_latched = false;
@@ -229,12 +226,16 @@ void RenderSessionPresenter::ResetDisplayGenerationForBackendSwap() {
   snapshot_emitted_energy = 0;
   p99_raw_y = 0;
   last_uploaded_as_composite = false;
+  last_pushed_composite_ev.reset();
   InvalidateEffectsBaselines();
 }
 
-void RenderSessionPresenter::ResetDocument(bool has_baked_result, bool document_dirty) {
+void RenderSessionPresenter::ResetDocument(const SceneDocument* baked_document, bool document_dirty) {
   *this = RenderSessionPresenter{};
-  run_intent = has_baked_result ? RunIntent::kLoaded : RunIntent::kNone;
+  if (baked_document) {
+    run_intent = RunIntent::kLoaded;
+    last_committed_state = ConfigSnapshot::From(*baked_document);
+  }
   dirty = document_dirty;
 }
 
@@ -256,7 +257,7 @@ EngineCommit RenderSessionPresenter::Run(IEngineSession& engine, const SceneDocu
   }
   const auto result = engine.Commit();
   if (result.error != LUMICE_OK) {
-    if (expect_rebuild) {
+    if (expect_rebuild && HasLiveCommit()) {
       engine.WakeForRestart();
     }
     return result;
@@ -264,8 +265,10 @@ EngineCommit RenderSessionPresenter::Run(IEngineSession& engine, const SceneDocu
   retained.pending.reset();
   retained.pending_serial = 0;
   last_committed_state = ConfigSnapshot::From(document);
+  dirty = false;  // A user Run also consumes pending edits; do not auto-commit them again.
   InvalidateEffectsBaselines();
   committed_epoch = result.epoch;
+  server_session_is_analysis = false;
   run_intent = RunIntent::kRunning;
   stats_ray_seg_num = 0;
   stats_sim_ray_num = 0;
@@ -284,6 +287,8 @@ EngineCommit RenderSessionPresenter::Run(IEngineSession& engine, const SceneDocu
 }
 
 bool RenderSessionPresenter::Continue(IEngineSession& engine, const SceneDocument& document) {
+  if (!HasLiveCommit())
+    return false;
   const auto result = engine.Continue(document.sim.infinite, document.sim.infinite ? 0 : SimRayCount(document.sim));
   if (result.error != LUMICE_OK) {
     return false;
@@ -313,12 +318,28 @@ bool RenderSessionPresenter::Revert(SceneDocument& document) {
     return false;
   }
   last_committed_state->ApplyTo(document);
+  // Revert restores the submitted lane bindings in both color formats. Accept
+  // refreshes for that generation again, without admitting any older frame.
+  if (document.HasComposite() && HasLiveCommit())
+    display_epoch_floor = committed_epoch - 1;
   InvalidateEffectsBaselines();
   dirty = false;
   return true;
 }
 
+void RenderSessionPresenter::ObserveConsumer(uint64_t epoch, int session_kind) {
+  // Analyze replaces the consumer, even after it finishes or is stopped. Only a
+  // successful render commit restores it; a late poll must not undo either edge.
+  if (session_kind == LUMICE_SESSION_ANALYSIS && epoch > committed_epoch && !server_session_is_analysis) {
+    server_session_is_analysis = true;
+    InvalidateEffectsBaselines();
+    last_pushed_composite_ev.reset();
+  }
+}
+
 void RenderSessionPresenter::Observe(const PreviewSnapshot* snapshot, bool stop_inflight) {
+  if (committed_epoch && snapshot && snapshot->valid)
+    ObserveConsumer(snapshot->epoch, snapshot->session_kind);
   // Reconcile before advancing intent: a drained Stop paints its terminal state next frame.
   sim_state = ReconcileSimState(run_intent, committed_epoch, snapshot, dirty);
   if (run_intent == RunIntent::kStopping && !stop_inflight) {
@@ -337,13 +358,14 @@ void RenderSessionPresenter::Observe(const PreviewSnapshot* snapshot, bool stop_
 }
 
 bool RenderSessionPresenter::UploadRequested(const PreviewSnapshot& snapshot, bool show_composite) const {
-  return snapshot.valid && !ShouldBlockUploadForLatch(upload_latched, upload_latch_epoch, committed_epoch) &&
+  return CurrentRenderFrame(*this, snapshot) &&
+         !ShouldBlockUploadForLatch(upload_latched, upload_latch_epoch, committed_epoch) &&
          ShouldFireCompositeUpload(snapshot, last_uploaded_texture_serial, display_epoch_floor, show_composite,
                                    last_uploaded_as_composite);
 }
 
 void RenderSessionPresenter::RetainPending(const PreviewSnapshot& snapshot) {
-  if (snapshot.payload && snapshot.texture_serial != retained.pending_serial &&
+  if (CurrentRenderFrame(*this, snapshot) && snapshot.texture_serial != retained.pending_serial &&
       snapshot.texture_serial != last_uploaded_texture_serial) {
     retained.pending = snapshot.payload;
     retained.pending_serial = snapshot.texture_serial;
@@ -383,8 +405,10 @@ void RenderSessionPresenter::CompleteUpload(const PreviewSnapshot& snapshot, boo
   last_uploaded_texture_serial = snapshot.texture_serial;
   // Use the source texel's units, not the target lens's. Landed intensity stays real so
   // relative exposure cancels it; absolute exposure consumes emitted energy independently.
+  const bool legacy_composite =
+      payload.is_composite && !(last_committed_state && last_committed_state->exclusive_colors);
   AdoptExposure(payload.snapshot_intensity, payload.emitted_energy, payload.effective_pixels,
-                payload.is_composite ? payload.p99_y : payload.axis_solid_angle * payload.anchor_l99_sky);
+                legacy_composite ? payload.p99_y : payload.axis_solid_angle * payload.anchor_l99_sky);
 }
 
 void RenderSessionPresenter::ApplyEffects(const SceneDocument& document, IEngineSession* engine,
@@ -394,7 +418,7 @@ void RenderSessionPresenter::ApplyEffects(const SceneDocument& document, IEngine
   } else if (effects.need_resim) {
     MarkDirty();
   }
-  if (effects.need_display_push) {
+  if (effects.need_display_push && HasLiveCommit()) {
     assert(engine);
     if (engine->PushDisplay(document)) {
       last_pushed_display_state = SnapshotDisplayState(document);

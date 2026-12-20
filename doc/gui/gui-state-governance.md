@@ -27,8 +27,8 @@
 |---|---|---|---|
 | **T-struct·hard** | 拓扑变，抬 epoch floor 栅栏旧世代的迟到帧；**不清屏**，屏上画面保持到新世代替换（`gui-preview-lifecycle-architecture.md` §7.1） | `MarkStructHardDirty()`（`gui_state.hpp`；前名 `MarkFilterDirty`，被 S4 正名）= MarkDirty + display_epoch_floor=committed_epoch（2026-09-28 前还当场清零 snapshot_intensity / p99_raw_y，已去掉） | 编辑谓词/combine/增删类/增删 ref、filter 结构变、staged filter commit |
 | **T-struct·soft** | 配置脏但保留 carry-forward 纹理，旧世代迟到帧不设栅栏 | `MarkDirty()`（gui_state.hpp:693）只置 dirty | 晶体几何/朝向、光谱、layer/prob、sim_resolution |
-| **T-display** | 纯显示，即时下发 server，**不 dirty / 不 epoch** | `PushDisplayState`→`LUMICE_SetRaypathColors` | color rgb / visible / solo / z_order / composite mode |
-| **T-view** | 纯客户端显示或应用启动偏好 | 无 server 下发；启动输入仅播种一次 | lens / fov / view / exposure / background / `entry_edit_preview_style` |
+| **T-display** | 纯显示，即时下发 server，**不 dirty / 不 epoch** | `PushDisplayState`→`LUMICE_SetRaypathColors` | color rgb / visible / solo / z_order / natural_visible / composite mode |
+| **T-view** | 视图或应用启动偏好；持久化的 T-view 和 T-display 编辑计入文件未保存 | 不触发模拟；合成曝光同步至 server，启动输入仅播种一次 | lens / fov / view / exposure / background / `entry_edit_preview_style` |
 | **T-session** | 会话偏好，不持久、不 dirty、不进 ConfigSnapshot | 直接改字段 | show_composite_preview / color_window_open / trackball / look_at |
 
 **顶栏表达是几何派生，不是状态档位**：New/Open/Save/Colors/Summary/Settings 的图文/纯图标档位仅由实际窗宽、
@@ -140,7 +140,7 @@ marker/pick/direct-point 占用），地图区写入并读取清除，帧瞬态�
 ### 其它（已固化，供裁定，非本次主线）
 - **S2** `show_composite_preview` 双写路径（app.cpp:1021 vs app_panels.cpp:288）违背自声明单写者契约。
 - **S4** ~~`MarkFilterDirty` 名不副实~~ **已由 scrum-353.5 落地正名为 `MarkStructHardDirty`**（gui_state.hpp:782），与档位表 T-struct·hard 对齐。
-- **S5** ~~signal 缓存无 server/epoch 键控~~ **已由 scrum-353.5 落地**：`RefreshColorClassSignals`（color_window.cpp）在入口比较 `(server, committed_epoch)`，任一 mismatch 即清 `signal_flags` + `last_poll_time=-1000` 强制立即重 poll，后端切换/epoch 递增不再展示旧信号。
+- **S5：signal 缓存按 server/epoch 键控**。`RefreshColorClassSignals`（color_window.cpp）在入口比较 `(server, committed_epoch)`，任一 mismatch 即清 `signal_flags` + `last_poll_time=-1000` 强制立即重 poll，后端切换/epoch 递增不再展示旧信号。文档切换、服务器重建与 Revert 还通过 `ResetPreviewBindings` 清缓存：同一后端、同一世代也可能恢复不同的类槽，不能沿用首帧前的无信号结果。
 - **偏离 E（Save 裁定，已落地）**：owner 裁定 = kModified 态 Save 前弹提示（"Run first / Save anyway / Cancel"）——scrum-353.5 落地。Save anyway 保留"存所见"能力，但由用户显式确认；同时**不清 kModified**（保留视觉线索）。
 - **偏离 F（Revert 字段范围，已落地）**：~~Revert 恢复的 `renderer` 字段集宽于「什么才算改动」判定集——`ConfigSnapshot::From`/`ApplyTo` 整体拷贝 `RenderConfig`，于是改视角/换镜头/调 FOV 这些**从未点亮过 Revert 按钮**的操作会被 Revert 连带回滚（入不算改动、出算回滚）~~ **已修复**：这组字段的清单现在只声明在 `RenderConfigResimFields`（`gui_state.hpp`）一处，**「什么才算改动」与「Revert 恢复什么」读的是同一个真源**——该类型自己拥有三个方向：`From`（捕获）/ `Matches`（判定，`gui_state_reconcile.cpp::DiffAgainstCommitBaseline` 与 `app.cpp::DoRun` 的 `expect_rebuild` 都调它）/ `ApplyTo`（恢复）。`ConfigSnapshot` 的 Revert 基线字段随之从整份 `RenderConfig` 收窄为 `RenderConfigResimFields renderer_resim`，T-view 字段（lens_type / fov / elevation / azimuth / roll / visible / front）与 `exposure_offset` **结构性地不在基线里**（不是"捕获了但恢复时跳过"，那会让 `From`/`ApplyTo` 不对称），Revert 后保持用户当前实时值。
 
@@ -166,6 +166,10 @@ marker/pick/direct-point 占用），地图区写入并读取清除，帧瞬态�
 
 ### 文档重置 owner（as-built）
 `ResetFrontendState(reason)` 已是 New / Open(.lmc±baked) / Open(.json) / Revert 的单一前端重置 owner。它按 reason 重置预览纹理、poller staged、epoch/display 基线、trackball、分析/编辑器会话态等；Revert 只执行其有意的保留子集并通过 `InvalidateEffectsBaselines` 重推显示态。新增文档切换路径必须进入这个 owner，不能重新手写一份重置字段集。
+
+**服务器存在不代表当前文档已运行。** New / 成功 Open 先同步暂停旧 poller，再丢弃已发布的纹理。`committed_epoch != 0` 才表示当前文档在当前服务器上成功提交过渲染；文件自带的配置快照只提供 Revert 基线。首次成功提交前，旧版和互斥 Colors 都不向服务器推送显示设置、不读旧命中信号；提交失败也不恢复旧轮询。迟到的实时帧既不能上传，也不能作为 Retry / Save 的候选。当前渲染的 Stop、Revert 保留原有实时绑定，仍能刷新显示。
+
+**保留画面不等于还能重新合成。** Run Analyze 成功后，服务器推进世代并把渲染消费者替换为直方图消费者。`ObserveConsumer` 在命令返回时读取服务器世代与会话类型，并在轮询时核对；旧渲染观测不能复活绑定，旧分析观测也不能撤销更新的渲染。`LiveCommitConfig()` 只提供仍能推送的渲染配置。原图及其配置保留给切换 RGB / XYZ、曝光与 Revert；完成或停止分析都不会恢复配色推送。再次成功 Run 才能用编辑后的配置合成。
 
 **工作区模式是独立的会话意图**：New 与成功 Open（JSON、blank/baked LMC）在 `app.cpp::ReplaceDocumentState` 这一命令接受边界只将原 `workspace.mode` 带入新状态，然后照常执行上述 reset；不是保留整份 `workspace` 或 `analysis`。旧分析列表、选择、天空点、查询意图和执行器绑定仍随文档清理；分隔比例与分析窗口开合仍按原整体替换规则重置。Revert 不捕获/恢复 mode，保留已采纳分析状态和绑定，只撤回各面 outstanding 查询；没有快照时不执行恢复。未保存提示 Cancel、空路径和加载失败不接受新文档，因此不改模式或旧文档身份。解析器仍从工厂状态解码，不负责会话迁移；mode 不进文档、导出、用户默认值或 `ConfigSnapshot`，冷启动仍为 Render。
 
@@ -568,14 +572,24 @@ Lamp 下 Render 强制为当前工作区，Analyze 与 Inspector 不可用，切
 | `analysis_run_in_progress` | DERIVED（每帧从 `started` + poller 观测派生） | 不写主文档 | 文档切换清；其余由 reconcile 每帧重算 |
 | `analysis_freshness`（2026-11-14 失效统一，§10.1） | DERIVED（`kDerivedFieldsExcludeList` 登记；每帧 `RenderWorkspacePanels` 入口恰好派生一次，`ComputeAnalysisFreshness` 经 `AnalysisFreshnessFor`） | 不写主文档（派生只写该字段，I-display-inert） | 派生字段不缓存语义：文档切换 / Run / Revert 后下一帧重算即是当前真值，无需任何重同步路径；五个消费面（§10.1 展示行）只读 |
 
-**Colors 面板**（`ColorClassConfig` = `ColorClassStructState` + `ColorClassDisplayState`；`ColorClassRefConfig` 7 字段；
-`raypath_color_mode`；面板自身无 TU-local 编辑缓冲）：
+**Colors 面板**（`ColorClassConfig` = `ColorClassStructState` + `ColorClassDisplayState`）：
+
+`dirty` 是模拟状态，不是保存凭据。启动、新建、成功打开 `.lmc` 与成功保存记录项目写入器的配置投影
+`saved_project`，不含纹理和只供分配新 ID 的 `next_population`；JSON 导入没有保存基线。New / Open / Quit 通过 `HasUnsavedChanges()` 同步比较投影，其中包括绑定条目通过 `FilterForProject` 保存的候选行、停用、Solo 和恢复选择；不能编码也视作未保存。
+文件名星号只采样该比较结果，不参与丢弃裁决。Run / Revert 不重写文件基线，Save 不清模拟改动。
+例如收起右栏、平移背景图或调整 overlay 会改变工程文件，但不会要求重跑。
+复制条目再 Revert 不回收已分配的 ID。仅分配游标前移不构成未保存编辑，实际保存仍写入它；条目 ID 和配色绑定始终参与比较。
+带预览打开时，另用打开时的 `ConfigSnapshot` 比较物理编辑并支持 Revert；即使随后选择 Save anyway，这份基线也不随文件基线前移。
+`kLoaded` 没有已提交的引擎世代，不可 Continue、推送显示或读取分组；首次 Run 成功后才切换到实时结果。
+选择保存后，只有写入并关闭文件成功才继续排队的动作，取消或失败均丢弃队列动作。
 
 | 字段 | 档位 | 面板→主窗口 | 主窗口→面板 |
 |---|---|---|---|
-| `combine` / `match`（含每个 ref 的 `layer_idx` / `crystal_pool_id` / `match_all` / `predicate_text` / `sym_p/b/d`） | T-struct·hard | 面板直接改 `state.raypath_color` 本体，`RaypathColorStructChanged` 每帧 diff → `MarkStructHardDirty` | New：整体替换；Open：文档内容整体赋值；Revert：`ConfigSnapshot::raypath_color` 与 `crystals` / `layers` 在同一次 `ApplyTo` 里原子回滚——**ref 索引不失配**。**删层**（`NotifyLayerDeleted`，`src/gui/edit_modals.cpp`）现同时遍历每个 ref 做位置补偿，规则与编辑弹窗 `g_modal_layer_idx` 的补偿共用同一个纯函数 `CompensatePositionalIndexForDeletion`（同文件；§11 普查后它有了第三个消费者 `pick_link_source`，并因此从 `CompensateLayerIndexForDeletion` 改名——它从未依赖下标是层的）：`layer_idx == deleted` → `-1` 悬空（`ResolveColorRef` 走既有 `kLayerMissing` 分支，面板显示 " (deleted)"）；`layer_idx > deleted` → `--layer_idx`；小于 → 不动。这一遍历**不**挂在「模态是否开着」的门槛之后。之前的缺口：ref 保留旧下标而静默指向前移进来的那一层，且 `ResolveColorRef` 的两种检测（越界 / 新层不含该 crystal）都是副作用式的，当后一层恰好复用同一 `crystal_pool_id` 时零提示——`test/composition-correctness/gui/test_color_ref_layer_delete_chain.cpp` 钉住的正是「下标 + 物理层身份」这一对，而不是单独的 `kResolved` |
-| `color[3]` / `visible` / `solo` / `z_order` / `raypath_color_mode` | T-display | `DiffAgainstDisplayBaseline` 每帧 diff → `PushDisplayState` 直推 server，不经 dirty / epoch（有意双通道） | Revert 回滚字段后由 `InvalidateEffectsBaselines` 强制下一帧重推 |
-| 面板「选中 / 展开」态 | T-session（ImGui 折叠态，按 widget ID） | 不存在于 `GuiState` | 无可回滚之物——Colors 的编辑就是改本体，本体已随 Revert 回滚 |
+| `exclusive_colors` / `created` / `population` / `combine` / `match`（含每个 ref 的 `population` / `term`；旧格式使用 `layer_idx` / `crystal_pool_id` / `match_all` / `predicate_text` / `sym_p/b/d`） | T-struct·hard | 面板直接改 `state.raypath_color` 本体，`RaypathColorStructChanged` 每帧 diff → `MarkStructHardDirty` | New：整体替换；Open：文档内容整体赋值；Revert：`ConfigSnapshot::raypath_color` 与 `crystals` / `layers` 在同一次 `ApplyTo` 里原子回滚——**ref 索引不失配**。**删层**（`NotifyLayerDeleted`，`src/gui/edit_modals.cpp`）现同时遍历每个 ref 做位置补偿，规则与编辑弹窗 `g_modal_layer_idx` 的补偿共用同一个纯函数 `CompensatePositionalIndexForDeletion`（同文件；§11 普查后它有了第三个消费者 `pick_link_source`，并因此从 `CompensateLayerIndexForDeletion` 改名——它从未依赖下标是层的）：`layer_idx == deleted` → `-1` 悬空（`ResolveColorRef` 走既有 `kLayerMissing` 分支，面板显示 " (deleted)"）；`layer_idx > deleted` → `--layer_idx`；小于 → 不动。这一遍历**不**挂在「模态是否开着」的门槛之后。之前的缺口：ref 保留旧下标而静默指向前移进来的那一层，且 `ResolveColorRef` 的两种检测（越界 / 新层不含该 crystal）都是副作用式的，当后一层恰好复用同一 `crystal_pool_id` 时零提示——`test/composition-correctness/gui/test_color_ref_layer_delete_chain.cpp` 钉住的正是「下标 + 物理层身份」这一对，而不是单独的 `kResolved` |
+| `color[3]` / `visible` / `solo` / `z_order` / `natural_visible` / `raypath_color_mode` | T-display | `DiffAgainstDisplayBaseline` 每帧 diff → `PushDisplayState`，不经 dirty / epoch；互斥规则结构与提交快照不符或尚未提交时不推，以免错绑旧帧的通道 | 两种格式 Revert 都重新允许当前提交世代的帧通过上传栅栏，回滚字段后由 `InvalidateEffectsBaselines` 强制下一帧重推 |
+| 双栏选择、滚动、拾色草稿与命中缓存 | T-session（`colors_workspace.cpp` 的 `Workspace`） | 选择以 `created` / `EntryId` 寻址，卡片和 Edit Entry 设色也更新选择 | `ResetFrontendState` 经 `ResetColorWindowView` 复位，换文档或 Revert 不复用旧目标 |
+
+互斥着色只读已接纳预览帧的 `LUMICE_ColorAssignment`，按当前提交世代、类数和逐槽 `created` 校验，配置待运行时不借用旧帧。Stop 会清除服务器的 `has_valid_data`，却不撤销这一帧的归属；同世代显示刷新仍可读。重建服务器时数字世代可能重复，故清空轮询器的暂存帧并以新服务器的首次成功上传为界，保留画面不代表保留归属。冲突位随帧更新；运行中仅选中槽的信号扫描按 0.5 秒采样，结束或停止后新帧立即检查。
 
 `crystal_pool_id` 的重指向半支**结构性不适用**：crystal 池 append-only（全仓无 `crystals.erase`）。这是「当前不存在
 这个攻击面」，不是「验证过没问题」；若将来加入 crystal 删除 / 压缩，本行要重审。同理，`state.layers` 今天只有
@@ -638,7 +652,8 @@ representative path 的 computing/not requested/error/refused；健康路径不�
 `EntryId` / `LayerId` are document-local stable identities, not positions. Legacy files
 receive IDs on import. [Exclusive Colors](colors-design.md) projects require at least `.lmc` v9
 to persist addressable entry IDs, the allocator cursor and the rules. Disabled filter rows or
-Solo require v10 even when exclusive Colors is also present. Population bindings
+Solo require v10 even when exclusive Colors is also present. Persisting legacy multi-match classes
+under `legacy_colors` requires v11 because v10 readers ignore that key. Population bindings
 are checked before assigning missing local IDs on import and before opening a save target.
 A deleted entry cannot redirect its rules to a sibling sharing the same crystal.
 Crystal/filter pools allocate monotonic keys; erasure never shifts another live key.
@@ -665,9 +680,9 @@ effective filter presence; engine translation skips empty factors; project savin
 compiled rows. Raw draft-only changes therefore do not request a re-simulation or persist an
 invalid row. Removing a previously compiled predicate still changes the executable scene.
 
-`SavedFilterChoices` compares the reachable candidate rows against a **file** baseline, not
-`last_committed_state`. Successful writes and document switches replace it. Auto-commit and
-Revert never do. `FilterForProject` drops uncompiled rows for both this comparison and the codec.
+`HasUnsavedChanges` compares the project writer’s projection against the **file** baseline, not
+`last_committed_state`. The writer visits bound entries and applies `FilterForProject`, so
+inactive candidates count but orphaned pool slots and uncompiled rows do not.
 If the Solo target was dropped, surviving rows are off; `restore_enabled` on v10 object rows
 records the switches that **Restore selection** can bring back. A reader unaware of that key
 still sees `enabled: false`. Blank editor slots carry only keyboard identity, never switches.

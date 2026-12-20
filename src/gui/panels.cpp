@@ -12,6 +12,7 @@
 #include "IconsFontAwesome6.h"
 #include "gui/app.hpp"
 #include "gui/axis_presets.hpp"
+#include "gui/color_window.hpp"
 #include "gui/components/card_list.hpp"
 #include "gui/components/form_layout.hpp"
 #include "gui/components/text_navigation.hpp"
@@ -26,7 +27,6 @@
 #include "gui/gui_constants.hpp"
 #include "gui/gui_state.hpp"
 #include "gui/input_text_reload.hpp"
-#include "gui/raypath_segments.hpp"  // FormatSummandText (non-degenerate SoP summary)
 #include "gui/semantic_colors.hpp"
 #include "gui/shape_scalar_domain.hpp"
 #include "gui/slider_format_rules.hpp"
@@ -604,6 +604,20 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
   spec.thumbnail = [&](const components::Card& card, components::CanvasRect rect) {
     DrawCrystalCardThumbnail(state, card, rect);
   };
+  // CardList submits the inset before the body of each card. Reserve exactly
+  // the chip we drew, even when its popup removes the paint in this frame.
+  std::optional<float> chip_left;
+  spec.inset = [&](const components::Card& card, components::CanvasRect rect) {
+    const EntryId id{ card.id };
+    chip_left.reset();
+    if (!state.LinkSource() && PopulationPaint(state, id)) {
+      chip_left = rect.max.x - ImGui::GetFrameHeight();
+      const float row = (rect.max.y - rect.min.y) / 3;
+      ImGui::SetCursorScreenPos({ *chip_left, rect.min.y + (row - ImGui::GetFrameHeight()) * .5f });
+      const components::DisabledControls disabled(!editable);
+      DrawHaloColor(state, id, false);
+    }
+  };
   spec.body = [&](const components::Card& card, components::CanvasRect rect) {
     const auto* entry = state.Find(EntryId{ card.id });
     const auto& crystal = state.crystals[entry->crystal_id];
@@ -616,7 +630,12 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
       ImGui::SetCursorScreenPos({ rect.min.x, y });
       ImGui::TextUnformatted(labels[i]);
       ImGui::SetCursorScreenPos({ rect.min.x + UiPx(kLabelColWidth) + LabelColumnGapX(), y });
+      const bool chip = i == 0 && chip_left.has_value();
+      if (chip)
+        ImGui::GetWindowDrawList()->PushClipRect(rect.min, { *chip_left - UiPx(3), rect.max.y }, true);
       ImGui::TextUnformatted(values[i]);
+      if (chip)
+        ImGui::GetWindowDrawList()->PopClipRect();
       if (i == 1 && AxisLabelOutOfDomain(crystal.axis_preset, crystal.zenith, crystal.azimuth, crystal.roll)) {
         ImGui::SameLine(0, UiPx(4));
         ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION);
@@ -626,16 +645,8 @@ void RenderEntryCards(GuiState& state, int layer_idx) {
                                     .c_str());
       }
       if (i == 2 && entry->filter_id) {
-        const auto filter = CompiledFilter(state.filters[*entry->filter_id]);
-        std::string sop;
-        for (const auto& summand : filter.param) {
-          if (!sop.empty()) {
-            sop += " OR ";
-          }
-          const auto text = FormatSummandText(summand.factors);
-          sop += text.empty() ? "*" : text;
-        }
-        components::ItemTooltip(sop.empty() ? "No active filter" : sop.c_str());
+        const auto& filter = state.filters[*entry->filter_id];
+        components::ItemTooltip(FullFilterSummary(&filter).c_str());
       }
     }
   };

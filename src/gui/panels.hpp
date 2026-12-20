@@ -22,6 +22,7 @@ struct EditRequest {
   EditTarget target = EditTarget::kNone;
   int layer_idx = -1;
   int entry_idx = -1;
+  bool request_focus = false;
 };
 
 const EditRequest& GetEditRequest();

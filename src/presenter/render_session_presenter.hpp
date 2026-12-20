@@ -51,6 +51,11 @@ struct RenderSessionPresenter {
   RunIntent run_intent = RunIntent::kNone;
   bool dirty = false;
   uint64_t committed_epoch = 0;
+  // The last render's epoch still identifies its picture after Analyze replaces
+  // the consumer. Only the render consumer can recolor or continue it.
+  bool server_session_is_analysis = false;
+  void ObserveConsumer(uint64_t epoch, int session_kind);
+  bool HasLiveCommit() const { return committed_epoch != 0 && !server_session_is_analysis; }
   uint64_t display_epoch_floor = 0;
   unsigned long long last_uploaded_texture_serial = 0;
   bool upload_latched = false;
@@ -69,6 +74,11 @@ struct RenderSessionPresenter {
   float target_white = 135;
   bool show_composite_preview = true;
   bool last_uploaded_as_composite = false;
+  // Print needs linear Y and B-R measures the spectrum, not a chosen palette. Both
+  // temporarily override the toggle, including for a proposed screenshot mode.
+  bool EffectiveShowCompositePreview(const RenderConfig& target) const {
+    return show_composite_preview && !IsPrintTone(target) && !IsChannelBrDisplay(target);
+  }
   struct RetainedFrames {
     std::shared_ptr<const TexturePayload> accepted;
     std::shared_ptr<const TexturePayload> pending;
@@ -97,7 +107,9 @@ struct RenderSessionPresenter {
     float renderer_background[3];
     float renderer_paper[3];
     std::vector<ColorClassConfig> raypath_color;
-    std::string exclusive_colors;
+    int raypath_color_mode = kDocumentColorPainter;
+    bool exclusive_colors = false;
+    bool natural_visible = true;
     // Kept inline: engine-only snapshot tests use this value projection without the GUI object library.
     static ConfigSnapshot From(const SceneDocument& state) {
       // Capture and restore the same resimulation projection; view preferences stay live.
@@ -114,6 +126,8 @@ struct RenderSessionPresenter {
       std::copy(std::begin(state.renderer.paper), std::end(state.renderer.paper), s.renderer_paper);
       s.raypath_color = state.raypath_color;
       s.exclusive_colors = state.exclusive_colors;
+      s.raypath_color_mode = state.raypath_color_mode;
+      s.natural_visible = state.natural_visible;
       return s;
     }
     void ApplyTo(SceneDocument& state) const {
@@ -129,19 +143,29 @@ struct RenderSessionPresenter {
       std::copy(std::begin(renderer_paper), std::end(renderer_paper), state.renderer.paper);
       state.raypath_color = raypath_color;
       state.exclusive_colors = exclusive_colors;
+      state.raypath_color_mode = raypath_color_mode;
+      state.natural_visible = natural_visible;
     }
   };
+  // Revert and exposure interpret the retained picture, including a baked file.
+  // Server operations instead need the current render consumer's configuration.
   std::optional<ConfigSnapshot> last_committed_state;
+  const ConfigSnapshot* LiveCommitConfig() const {
+    return HasLiveCommit() && last_committed_state ? &*last_committed_state : nullptr;
+  }
   struct DisplayStateBaseline {
     std::vector<ColorClassDisplayState> color_display;
     int raypath_color_mode = 0;
+    bool natural_visible = true;
 
     friend bool operator==(const DisplayStateBaseline& a, const DisplayStateBaseline& b) {
-      return a.color_display == b.color_display && a.raypath_color_mode == b.raypath_color_mode;
+      return a.natural_visible == b.natural_visible && a.color_display == b.color_display &&
+             a.raypath_color_mode == b.raypath_color_mode;
     }
     friend bool operator!=(const DisplayStateBaseline& a, const DisplayStateBaseline& b) { return !(a == b); }
   };
   std::optional<DisplayStateBaseline> last_pushed_display_state;
+  std::optional<float> last_pushed_composite_ev;
 
   void MarkDirty() { dirty = true; }
   // A hard edit fences late old pixels, but MUST NOT clear the accepted picture or exposure.
@@ -151,8 +175,7 @@ struct RenderSessionPresenter {
   }
   void InvalidateEffectsBaselines() { last_pushed_display_state.reset(); }
   void ResetDisplayGenerationForBackendSwap();
-  // Result presence and unsaved document status are independent command inputs.
-  void ResetDocument(bool has_baked_result, bool document_dirty);
+  void ResetDocument(const SceneDocument* baked_document, bool document_dirty);
   EngineCommit Run(IEngineSession& engine, const SceneDocument& document, bool expect_rebuild);
   bool Continue(IEngineSession& engine, const SceneDocument& document);
   bool RequestStop(IEngineSession& engine);

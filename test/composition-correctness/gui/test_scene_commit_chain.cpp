@@ -119,6 +119,18 @@ TEST(SceneCommitChain, FilterSwitchesMatchIndependentlyAuthoredCommitAndCliScene
     }
     colors.ClearClasses();
   };
+  const auto check_copy = [&](const char* expected) {
+    ColorClassConfig copy;
+    const auto error = CopyFilterConditions(f, 41, copy);
+    if (!expected || f.action != 0) {
+      EXPECT_FALSE(error.empty());
+      EXPECT_TRUE(copy.match.empty());
+      return;
+    }
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_EQ(copy.match.size(), 1u);
+    EXPECT_EQ(copy.match.front().predicate_text, expected);
+  };
   for (int action : { 0, 1 }) {
     f = SopFilter({ "1-2", "3-5;4-6 & len:2", "entry:3" });
     f.action = action;
@@ -128,15 +140,24 @@ TEST(SceneCommitChain, FilterSwitchesMatchIndependentlyAuthoredCommitAndCliScene
     EXPECT_EQ(FilterSummary(f).find("3-5;4-6"), 0u);
     EXPECT_NE(FilterSummary(f).find("(+1 more)"), std::string::npos);
     check_import("entry:3", 1);
+    check_copy(nullptr);  // Active compound or Out.
+    f.param[1].participation.enabled = false;
+    EXPECT_EQ(FullFilterSummary(&f), action ? "entry:3 Out PBD" : "entry:3 In PBD");
+    check_copy("entry:3");
+    f.param[1].participation.enabled = true;
     f.param[0].participation.solo = true;
     compare({ "1-2" });
     EXPECT_EQ(FilterSummary(f).find("1-2"), 0u);
     check_import("1-2", 0);
+    EXPECT_EQ(FullFilterSummary(&f), action ? "1-2 Out PBD" : "1-2 In PBD");
+    check_copy("1-2");
     for (auto& row : f.param) {
       row.participation = { false, false };
     }
     compare({});
     EXPECT_EQ(FilterSummary(f), "No active filter");
+    EXPECT_EQ(FullFilterSummary(&f), "No active filter");
+    check_copy(nullptr);
     EXPECT_TRUE(CollectPlacementsWithFilter(g_state).empty());
     f.param[1].participation.enabled = true;
     compare({ "3-5;4-6 & len:2" });

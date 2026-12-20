@@ -72,6 +72,7 @@
 #include "presenter/scene_document.hpp"
 
 namespace lumice::gui {
+std::string FullFilterSummary(const FilterConfig* filter);
 std::string FilterSummary(const std::optional<FilterConfig>& filter);
 
 // One leaf of the settings walk: the serialized key path ("renderer.lens_type") and its raw value.

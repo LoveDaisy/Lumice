@@ -44,7 +44,7 @@ enum ShapeScalarSlot {
 };
 inline constexpr int kDocumentTonePrint = 1, kDocumentChannelBr = 1;
 inline constexpr int kDocumentColorDominant = 0, kDocumentColorAdditive = 1, kDocumentColorPainter = 2;
-inline constexpr int kDocumentCombineAny = 0, kDocumentCombineAll = 1;
+inline constexpr int kDocumentCombineAny = 0, kDocumentCombineAll = 1, kDocumentCombineDnf = 2;
 
 
 // IDs are document-local values, never positions. Exclusive Colors persists
@@ -301,17 +301,23 @@ struct EntryExitParams {
 
 using Factor = std::variant<RaypathParams, EntryExitParams>;
 
-inline std::string FormatEntryExitFactorText(const EntryExitParams& ep) {
-  std::string out = "entry:" + ep.entry_text;
-  if (!ep.exit_text.empty()) {
-    out += " & exit:" + ep.exit_text;
-  }
+inline std::string FormatEntryExitFactorText(const EntryExitParams& ep, bool omit_wildcard_entry = false) {
+  std::string out;
+  const auto append = [&](const std::string& part) {
+    if (!out.empty())
+      out += " & ";
+    out += part;
+  };
+  if (!omit_wildcard_entry || !ep.entry_text.empty())
+    append("entry:" + ep.entry_text);
+  if (!ep.exit_text.empty())
+    append("exit:" + ep.exit_text);
   if (ep.length_mode == 1) {
-    out += " & len:" + std::to_string(ep.min_len);
+    append("len:" + std::to_string(ep.min_len));
   } else if (ep.length_mode == 2) {
-    out += " & len:<=" + std::to_string(ep.max_len);
+    append("len:<=" + std::to_string(ep.max_len));
   } else if (ep.length_mode == 3) {
-    out += " & len:" + std::to_string(ep.min_len) + "-" + std::to_string(ep.max_len);
+    append("len:" + std::to_string(ep.min_len) + "-" + std::to_string(ep.max_len));
   }
   return out;
 }
@@ -790,8 +796,7 @@ inline bool IsPrintTone(const RenderConfig& renderer) {
 
 // Is the channel-B-R diagnostic on SCREEN? The one place the GUI spells this, for IsPrintTone's
 // reason. "On screen", not merely "selected": under print the field is kept but inert (print never
-// computes R and B separately), so every exclusion this mode imposes — the background photo, the
-// raypath-colour composite — is lifted again while print is on, exactly as the picture says.
+// computes R and B separately). Print independently excludes the photo and composite.
 inline bool IsChannelBrDisplay(const RenderConfig& renderer) {
   return renderer.display_mode == kDocumentChannelBr && !IsPrintTone(renderer);
 }
@@ -1141,8 +1146,12 @@ struct ColorClassRefConfig {
   bool sym_b = false;
   bool sym_d = false;
 
+  uint32_t population = 0;  // Exclusive: stable entry identity instead of layer + crystal.
+  uint32_t term = 0;
+
   friend bool operator==(const ColorClassRefConfig& a, const ColorClassRefConfig& b) {
-    return a.layer_idx == b.layer_idx && a.crystal_pool_id == b.crystal_pool_id && a.match_all == b.match_all &&
+    return a.population == b.population && a.term == b.term && a.layer_idx == b.layer_idx &&
+           a.crystal_pool_id == b.crystal_pool_id && a.match_all == b.match_all &&
            a.predicate_text == b.predicate_text && a.sym_p == b.sym_p && a.sym_b == b.sym_b && a.sym_d == b.sym_d;
   }
   friend bool operator!=(const ColorClassRefConfig& a, const ColorClassRefConfig& b) { return !(a == b); }
@@ -1156,11 +1165,17 @@ struct ColorClassRefConfig {
 // structurally cannot see display fields" guarantee (plan §3 D1). No aggregate initialisation
 // use, no sizeof-static_assert on this type — verified by grep before choosing inheritance.
 struct ColorClassStructState {
-  int combine = 0;  // 0 = LUMICE_COLOR_COMBINE_ANY, 1 = LUMICE_COLOR_COMBINE_ALL
+  // Any (0), All (1), or DNF (2): AND within each nonzero term, OR across terms.
+  int combine = kDocumentCombineAny;
   std::vector<ColorClassRefConfig> match;
+  uint32_t created = 0;
+  uint32_t population = 0;  // Nonzero for whole-population paint, never a custom condition.
+
+  bool IsDnf() const { return combine == kDocumentCombineDnf; }
+  bool IsPopulationBase() const { return population != 0; }
 
   friend bool operator==(const ColorClassStructState& a, const ColorClassStructState& b) {
-    return a.combine == b.combine && a.match == b.match;
+    return a.created == b.created && a.population == b.population && a.combine == b.combine && a.match == b.match;
   }
   friend bool operator!=(const ColorClassStructState& a, const ColorClassStructState& b) { return !(a == b); }
 };
@@ -1350,8 +1365,11 @@ struct SceneDocument {
   // rendered in z_order but this vector's order MUST stay stable across
   // reorder-drag operations (see doc/gui/gui-custom-spectrum-and-raypath-color.md §4.0).
   std::vector<ColorClassConfig> raypath_color;
-  // Opt-in engine document, not editable by the legacy Colors panel.
-  std::string exclusive_colors;
+  // Unconfigured documents need no extra accumulation planes until the first assignment.
+  bool exclusive_colors = false;
+  bool natural_visible = true;
+  bool LegacyColors() const { return !exclusive_colors && !raypath_color.empty(); }
+  bool HasComposite() const { return exclusive_colors || !raypath_color.empty(); }
   // Default = painter (mirrors core `kDefaultCompositeMode` per doc §4.8). GUI
   // cannot include config/raypath_color_config.hpp per AGENTS.md, so the enum
   // literal is duplicated here and kept in sync with the core default.
@@ -1530,12 +1548,6 @@ std::vector<Layer> CompiledLayers(const std::vector<Layer>& layers,
 FilterConfig CompiledFilter(const FilterConfig& filter);
 FilterConfig FilterForProject(const FilterConfig& filter);
 
-// File identity is independent of both the running scene and transient pool allocation keys.
-struct SavedFilterChoices {
-  std::vector<std::pair<EntryId, FilterConfig>> bindings;
-  static SavedFilterChoices From(const SceneDocument& document);
-  bool Matches(const SceneDocument& document) const;
-};
 bool CompiledFiltersEqual(const StableIdPool<FilterId, FilterConfig>& a, const StableIdPool<FilterId, FilterConfig>& b);
 
 inline const char* CrystalTypeName(CrystalType type) {

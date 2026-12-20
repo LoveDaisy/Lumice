@@ -16,6 +16,7 @@
 
 #include "presenter/axis_presets.hpp"
 #include "presenter/client_logger.hpp"
+#include "presenter/color_class_presenter.hpp"
 #include "presenter/document_json.hpp"
 #include "presenter/document_semantics.hpp"
 #include "presenter/engine_scene_bridge.hpp"
@@ -77,6 +78,79 @@ static std::string DecodeEEFaceFromJson(const json& jf, const char* key) {
   }
   const int v = jf.at(key).get<int>();
   return (v < 0) ? std::string{} : std::to_string(v);
+}
+
+static bool ReadColorPredicate(const json& jr, ColorClassRefConfig& ref) {
+  const auto sym = jr.value("symmetry", std::string{});
+  ref.sym_p = sym.find('P') != std::string::npos;
+  ref.sym_b = sym.find('B') != std::string::npos;
+  ref.sym_d = sym.find('D') != std::string::npos;
+  const auto type = jr.value("type", std::string("none"));
+  if (type == "raypath") {
+    for (const auto& face : jr.at("raypath")) {
+      if (!ref.predicate_text.empty())
+        ref.predicate_text += kRaypathSepStr;
+      ref.predicate_text += std::to_string(face.get<int>());
+    }
+  } else if (type == "entry_exit") {
+    EntryExitParams p;
+    p.entry_text = DecodeEEFaceFromJson(jr, "entry");
+    p.exit_text = DecodeEEFaceFromJson(jr, "exit");
+    DecodeEELengthFromJson(jr, p.length_mode, p.min_len, p.max_len);
+    ref.predicate_text = ColorFactorText(p);
+  } else if (type != "none") {
+    return false;
+  }
+  ref.match_all = ref.predicate_text.empty();
+  return true;
+}
+
+bool ReadExclusiveColors(SceneDocument& state, const json& colors) {
+  // Parse the wire vocabulary with the engine before projecting it to editable fields.
+  // This empty scene has no entries; RestoreColorBindings checks the actual document bindings.
+  const ScenePtr syntax(LUMICE_SceneCreate());
+  if (!syntax || LUMICE_SceneSetExclusiveColors(syntax.get(), colors.dump().c_str(), nullptr, 0) != LUMICE_OK)
+    return false;
+  state.exclusive_colors = true;
+  state.natural_visible = colors.value("natural", true);
+  const auto mode = colors.value("mode", std::string("painter"));
+  state.raypath_color_mode = mode == "dominant" ? kDocumentColorDominant :
+                             mode == "additive" ? kDocumentColorAdditive :
+                                                  kDocumentColorPainter;
+  state.raypath_color.clear();
+  std::set<uint32_t> ids;
+  for (const auto& item : colors.at("classes")) {
+    ColorClassConfig cls;
+    cls.created = item.at("created").get<uint32_t>();
+    if (!cls.created || !ids.insert(cls.created).second)
+      return false;
+    cls.population = item.value("population", uint32_t{});
+    cls.z_order = static_cast<int>(state.raypath_color.size());
+    cls.visible = item.value("visible", true);
+    cls.solo = item.value("solo", false);
+    for (int i = 0; i < 3; ++i)
+      cls.color[i] = item.at("color").at(i).get<float>();
+    if (!cls.IsPopulationBase()) {
+      const auto combine = item.value("combine", std::string("any"));
+      if (combine != "dnf" && combine != "all" && combine != "any")
+        return false;
+      cls.combine = combine == "dnf" ? kDocumentCombineDnf :
+                    combine == "all" ? kDocumentCombineAll :
+                                       kDocumentCombineAny;
+      for (const auto& atom : item.at("match")) {
+        auto ref = NewPopulationCondition(atom.at("population").get<uint32_t>(), {});
+        ref.term = atom.value("term", uint32_t{});
+        if (cls.IsDnf() != (ref.term != 0))
+          return false;
+        if (!ReadColorPredicate(atom, ref) || (ref.match_all && atom.value("type", std::string{}) == "raypath") ||
+            (!ref.match_all && !ValidateColorCondition(ref.predicate_text).empty()))
+          return false;
+        cls.match.push_back(std::move(ref));
+      }
+    }
+    state.raypath_color.push_back(std::move(cls));
+  }
+  return true;
 }
 
 // What core makes of a simple filter object's (`type`, `raypath`) pair.
@@ -734,60 +808,22 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
                 // Per-reference symmetry — decode per-ref symmetry ("PBD" subset; absent
                 // string means kSymNone). Mirrors the filter/complex-filter
                 // decode blocks above (file_io.cpp:1704-1707).
-                {
-                  const auto sym = jr.value("symmetry", std::string{});
-                  ref.sym_p = sym.find('P') != std::string::npos;
-                  ref.sym_b = sym.find('B') != std::string::npos;
-                  ref.sym_d = sym.find('D') != std::string::npos;
-                }
-                if (!jr.contains("type")) {
-                  ref.match_all = true;
-                } else {
-                  const auto type_str = jr["type"].get<std::string>();
-                  if (type_str == "raypath") {
-                    std::string text;
-                    if (jr.contains("raypath") && jr["raypath"].is_array()) {
-                      for (size_t k = 0; k < jr["raypath"].size(); k++) {
-                        if (k > 0) {
-                          text += kRaypathSepStr;
-                        }
-                        text += std::to_string(jr["raypath"][k].get<int>());
-                      }
-                    }
-                    if (text.empty()) {
-                      // Empty raypath == whole-crystal (mirrors FillColorPredicate).
-                      ref.match_all = true;
-                    } else {
-                      ref.match_all = false;
-                      ref.predicate_text = text;
-                    }
-                  } else if (type_str == "entry_exit") {
-                    // Reconstruct a GUI EntryExitParams and format back to canonical text so
-                    // ParseDocumentSummand re-parses to the same Factor on the return trip. Reuses
-                    // the shared DecodeEE* helpers so this branch reads identically to the
-                    // simple-filter EE decode branch above (no second source of truth).
-                    EntryExitParams p;
-                    p.entry_text = DecodeEEFaceFromJson(jr, "entry");
-                    p.exit_text = DecodeEEFaceFromJson(jr, "exit");
-                    DecodeEELengthFromJson(jr, p.length_mode, p.min_len, p.max_len);
-                    ref.match_all = false;
-                    ref.predicate_text = FormatEntryExitFactorText(p);
-                  } else {
-                    if (is_lamp) {
-                      AppendDocumentLoadNotice("Lamp import refused: color class " + std::to_string(ci) +
-                                               " has unsupported predicate " + type_str + ". Current scene unchanged.");
-                      return false;
-                    }
-                    // Unsupported types (crystal / direction / complex / none) are outside
-                    // the GUI editor's expressible set (plan §2 Out of scope); skip loudly
-                    // rather than degrade to match-all (which would silently WIDEN the class
-                    // to the whole crystal).
-                    GUI_LOG_WARNING(
-                        "[FileIO] DeserializeFromJson: raypath_color class {} ref type '{}' unsupported in GUI; "
-                        "ref skipped.",
-                        ci, type_str);
-                    continue;
+                if (!ReadColorPredicate(jr, ref)) {
+                  const auto type_str = jr.value("type", std::string{});
+                  if (is_lamp) {
+                    AppendDocumentLoadNotice("Lamp import refused: color class " + std::to_string(ci) +
+                                             " has unsupported predicate " + type_str + ". Current scene unchanged.");
+                    return false;
                   }
+                  // Unsupported types (crystal / direction / complex / none) are outside
+                  // the GUI editor's expressible set (plan §2 Out of scope); skip loudly
+                  // rather than degrade to match-all (which would silently WIDEN the class
+                  // to the whole crystal).
+                  GUI_LOG_WARNING(
+                      "[FileIO] DeserializeFromJson: raypath_color class {} ref type '{}' unsupported in GUI; "
+                      "ref skipped.",
+                      ci, type_str);
+                  continue;
                 }
                 cls.match.push_back(ref);
               }

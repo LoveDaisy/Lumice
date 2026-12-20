@@ -16,6 +16,7 @@
 #include "presenter/aspect_ratio_rules.hpp"
 #include "presenter/axis_presets.hpp"
 #include "presenter/client_logger.hpp"
+#include "presenter/color_class_presenter.hpp"
 #include "presenter/document_json.hpp"
 #include "presenter/document_semantics.hpp"
 #include "presenter/engine_scene_bridge.hpp"
@@ -446,7 +447,7 @@ bool BuildExportJsonOrWarn(const SceneDocument& state, std::string* out_json, st
     }
     return false;
   }
-  if (out_json || !state.exclusive_colors.empty()) {
+  if (out_json || state.exclusive_colors) {
     // LUMICE_SceneToJson emits compact JSON (root.dump()); the exported file is read and edited
     // by humans and fed to the CLI, so restore the 2-space indentation the GUI has always
     // written. Re-indenting here (rather than widening the C API with a pretty-print flag) keeps
@@ -465,8 +466,7 @@ bool BuildExportJsonOrWarn(const SceneDocument& state, std::string* out_json, st
     const auto root = json::parse(buf);
     // Export does not commit the scene. Apply the same wire binding gate as
     // project save before giving the caller anything it could write to disk.
-    if (!state.exclusive_colors.empty() &&
-        !ValidColorBindings(root.at("scene").at("scattering"), root.at("raypath_color"))) {
+    if (state.exclusive_colors && !ValidColorBindings(root.at("scene").at("scattering"), root.at("raypath_color"))) {
       GUI_LOG_WARNING("[FileIO] BuildExportJsonOrWarn: invalid exclusive Colors bindings");
       return false;
     }
@@ -743,6 +743,63 @@ static bool FillColorPredicate(LUMICE_ColorPredicate* dst, const ColorClassRefCo
   dst->ee_min_len = t.min_len;
   dst->ee_max_len = t.max_len;
   return true;
+}
+
+// Commit order binds live planes. Files instead store initial Painter order, never new creation IDs.
+json ExclusiveColorsJson(const SceneDocument& state, bool display_order) {
+  const char* modes[] = { "dominant", "additive", "painter" };
+  json colors = { { "assignment", "exclusive" },
+                  { "natural", state.natural_visible },
+                  { "mode", modes[std::clamp(state.raypath_color_mode, 0, 2)] },
+                  { "classes", json::array() } };
+  const auto order = ColorClassDisplayOrder(state);
+  for (size_t i = 0; i < order.size(); ++i) {
+    const auto& cls = state.raypath_color[display_order ? order[i] : i];
+    json rule = { { "created", cls.created },
+                  { "color", { cls.color[0], cls.color[1], cls.color[2] } },
+                  { "visible", cls.visible },
+                  { "solo", cls.solo } };
+    if (cls.IsPopulationBase()) {
+      rule["population"] = cls.population;
+    } else {
+      rule["combine"] = cls.IsDnf() ? "dnf" : cls.combine == kDocumentCombineAll ? "all" : "any";
+      rule["match"] = json::array();
+      for (const auto& ref : cls.match) {
+        json item = { { "population", ref.population } };
+        if (ref.term)
+          item["term"] = ref.term;
+        std::string symmetry;
+        if (ref.sym_p)
+          symmetry += 'P';
+        if (ref.sym_b)
+          symmetry += 'B';
+        if (ref.sym_d)
+          symmetry += 'D';
+        if (!symmetry.empty())
+          item["symmetry"] = symmetry;
+        LUMICE_ColorPredicate pred{};
+        if (!FillColorPredicate(&pred, ref))
+          return nullptr;
+        if (pred.type == LUMICE_FILTER_TYPE_RAYPATH) {
+          item["type"] = "raypath";
+          item["raypath"] = std::vector<int>(pred.raypath, pred.raypath + pred.raypath_count);
+        } else if (pred.type == LUMICE_FILTER_TYPE_ENTRY_EXIT) {
+          item["type"] = "entry_exit";
+          if (pred.ee_entry >= 0)
+            item["entry"] = pred.ee_entry;
+          if (pred.ee_exit >= 0)
+            item["exit"] = pred.ee_exit;
+          if (pred.ee_min_len > 1)
+            item["min_len"] = pred.ee_min_len;
+          if (pred.ee_max_len > 0)
+            item["max_len"] = pred.ee_max_len;
+        }
+        rule["match"].push_back(std::move(item));
+      }
+    }
+    colors["classes"].push_back(std::move(rule));
+  }
+  return colors;
 }
 
 // Walk state.raypath_color and add one LUMICE_ColorClass per class to
@@ -1423,13 +1480,14 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
   // ref.crystal_pool_id (GUI pool index) resolves to the same scene crystal id the scattering
   // entries reference. Orphan/invalid refs are skipped at ref level; class-cap / ref-cap
   // overflow returns nullptr with color_overflow populated.
-  if (!state.exclusive_colors.empty()) {
+  if (state.exclusive_colors) {
     std::vector<unsigned> ids;
     for (const auto& layer : state.layers)
       for (const auto& entry : layer.entries)
         ids.push_back(entry.PopulationId());
-    const auto err = LUMICE_SceneSetExclusiveColors(scene.get(), state.exclusive_colors.c_str(), ids.data(),
-                                                    static_cast<int>(ids.size()));
+    const auto err = LUMICE_SceneSetExclusiveColors(
+        scene.get(), ExclusiveColorsJson(state, intent == SceneIntent::kJsonExport).dump().c_str(), ids.data(),
+        static_cast<int>(ids.size()));
     if (err != LUMICE_OK) {
       GUI_LOG_WARNING("[FileIO] Cannot bind exclusive Colors to {} scattering entries (error {})", ids.size(),
                       static_cast<int>(err));

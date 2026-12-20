@@ -120,10 +120,7 @@ inline EligibilityVerdict ResolveDefaultEligibility(std::string_view field_name)
         // question that bit does not answer — that is the coupling this branch no longer has.
         return { DefaultEligibility::kEligible, IneligibleReason::kNone };
       case FieldTier::kDisplay:
-        // Currently only raypath_color_mode. Neither SerializeGuiStateJson nor
-        // DeserializeGuiStateJson touches it, so it is not in the persisted schema this
-        // override file reuses. Making it default-able would first require extending the .lmc
-        // format itself to persist it — an orthogonal, larger decision.
+        // Color display settings are nested in project collections, not standalone default keys.
         return { DefaultEligibility::kIneligible, IneligibleReason::kNotSerialized };
       case FieldTier::kView:
         if (!entry.app_preference_eligible && user_defaults_detail::Contains(kUnserializedViewFields, field_name)) {
@@ -811,8 +808,8 @@ struct DefaultDiffRow {
 // answered structurally by what SerializeGuiStateJson emits, and the answer for every OTHER root
 // key is "yes". Special cases:
 //   layers          — the entries of namespace 4. crystals / filters have no root key of their own
-//                     (they are serialized inline under layers[].entries[]), and raypath_color is
-//                     not serialized at all. Exclusive Colors and its ID allocator are also document-local.
+//                     (they are serialized inline under layers[].entries[]). Both legacy_colors and
+//                     exclusive_colors, and the population allocator, are document-local too.
 //                     A key path into it would carry a document-local index, which cannot be a
 //                     personal default.
 //   schema_version  — a format version constant, not a SceneDocument field at all. It is identical on
@@ -823,8 +820,8 @@ struct DefaultDiffRow {
 //                     differ between the two sides (a file saved by an older build), which is
 //                     exactly why it must be excluded: that difference is not a setting the user
 //                     could adopt.
-inline constexpr const char* kDiffEngineExcludedRootKeys[] = { "layers", "exclusive_colors", "next_population",
-                                                               "schema_version", "app_version" };
+inline constexpr const char* kDiffEngineExcludedRootKeys[] = { "layers",        "exclusive_colors", "next_population",
+                                                               "legacy_colors", "schema_version",   "app_version" };
 
 // The raw (un-merged) override document in the active user-config directory. Empty object when
 // personal defaults are disabled or unavailable, which is also what "nothing saved" looks like.

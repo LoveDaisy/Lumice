@@ -21,9 +21,27 @@
 
 namespace lumice::gui {
 
+const char* ColorsDisabledReason(const GuiState& state, bool no_visible_match) {
+  if (IsPrintTone(state.renderer))
+    return kColorsDisabledPrintModeTooltip;
+  if (IsChannelBrDisplay(state.renderer))
+    return kColorsDisabledChannelBrTooltip;
+  if (!state.HasComposite())
+    return "Assign a color first.";
+  if (no_visible_match)
+    return kColorsDisabledNoMatchTooltip;
+  const auto& frame = state.retained.accepted;
+  if (!frame || !frame->is_composite || frame->payload_epoch != state.committed_epoch ||
+      frame->payload_epoch <= state.display_epoch_floor)
+    return "Run to generate a colored preview before switching views.";
+  if (state.last_uploaded_as_composite != state.EffectiveShowCompositePreview(state.renderer))
+    return "Waiting for the selected preview.";
+  return nullptr;
+}
+
 // Publication and polling remain host orchestration, never widget side effects.
 bool PushDisplayState(const SceneDocument& state, LUMICE_Server* server) {
-  if (server == nullptr || state.raypath_color.empty()) {
+  if (server == nullptr || !state.HasComposite()) {
     return false;
   }
   if (CalibrationPending() || g_stop_inflight.load()) {
@@ -49,6 +67,8 @@ bool PushDisplayState(const SceneDocument& state, LUMICE_Server* server) {
                   static_cast<int>(ec), n);
     return false;
   }
+  if (state.exclusive_colors && LUMICE_SetNaturalVisible(server, state.natural_visible) != LUMICE_OK)
+    return false;
   g_server_poller.WakeForRefresh(server);
   return true;
 }
@@ -79,7 +99,6 @@ std::string BuildClassSummary(const GuiState& state, const ColorClassConfig& cls
   }
   return out;
 }
-constexpr float kSignalPollIntervalSec = 0.5f;
 
 struct WindowLocalState {
   std::vector<int> signal_flags;
@@ -121,7 +140,7 @@ std::string FormatColorRefCrystalLabel(const GuiState& state, const ColorClassRe
 void PollColorClassSignal(const GuiState& state, LUMICE_Server* server, std::vector<int>& out_flags) {
   const size_t n = state.raypath_color.size();
   out_flags.resize(n, 1);
-  if (server == nullptr || n == 0) {
+  if (!state.HasLiveCommit() || server == nullptr || n == 0) {
     return;
   }
   std::vector<int> tmp(n, 0);
@@ -132,6 +151,8 @@ void PollColorClassSignal(const GuiState& state, LUMICE_Server* server, std::vec
 }
 
 std::vector<int> RefreshColorClassSignals(const GuiState& state, LUMICE_Server* server) {
+  if (state.server_session_is_analysis)
+    return std::vector<int>(state.raypath_color.size(), 1);  // No render lanes to sample.
   auto& local = GetLocalState();
   // Throttle the expensive server query by elapsed time, independently of rendering/frame pacing.
   const float now = std::chrono::duration<float>(std::chrono::steady_clock::now() - local.clock_origin).count();
@@ -169,7 +190,8 @@ void GetColorClassSignalCacheKeysForTest(LUMICE_Server** server_out, uint64_t* e
   }
 }
 
-void ResetColorClassSignalCacheForTest() {
+void ResetColorClassSignalCache() {
+  ResetAssignmentSamples();
   auto& local = GetLocalState();
   local.signal_flags.clear();
   local.last_poll_time = -1000.0f;
@@ -178,6 +200,7 @@ void ResetColorClassSignalCacheForTest() {
 }
 
 void ResetColorWindowView() {
+  ResetColorsWorkspace();
   auto& local = GetLocalState();
   local.shell = {};
   local.cards = {};
@@ -220,7 +243,7 @@ void RenderImport(GuiState& state, ColorClassPresenter& presenter) {
                                              { choices.data(), choices.size() }, UiPx(200), !placements.empty(),
                                              "No entries with a filter in the scene.")) {
     int skipped = 0;
-    presenter.ImportFilter(placements[static_cast<size_t>(*choice)], skipped);
+    GetLocalState().selected = presenter.ImportFilter(placements[static_cast<size_t>(*choice)], skipped);
     if (skipped) {
       AppendLoadNotice(
           std::to_string(skipped) +
@@ -330,7 +353,10 @@ void RenderClassEditor(GuiState& state, ColorClassPresenter& presenter, size_t p
   ImGui::PopID();
 }
 
-void RenderBody(GuiState& state, LUMICE_Server* server) {
+void RenderLegacyBody(GuiState& state, LUMICE_Server* server) {
+  ImGui::TextDisabled("Legacy colors: multiple matches, no natural layer");
+  if (state.server_session_is_analysis)
+    ImGui::TextUnformatted(kColorsAfterAnalyze);
   ColorClassPresenter presenter(state);
   auto& local = GetLocalState();
   const auto signals = RefreshColorClassSignals(state, server);
@@ -357,11 +383,7 @@ void RenderBody(GuiState& state, LUMICE_Server* server) {
     }
   }
   const bool empty = NoVisibleMatchedColorClass(state, signals);
-  const bool print = IsPrintTone(state.renderer), channel = IsChannelBrDisplay(state.renderer);
-  const char* reason = print   ? kColorsDisabledPrintModeTooltip :
-                       channel ? kColorsDisabledChannelBrTooltip :
-                       empty   ? kColorsDisabledNoMatchTooltip :
-                                 nullptr;
+  const char* reason = ColorsDisabledReason(state, empty);
   const Command enable{
     "enable", "Enable colors", nullptr, !reason, reason, Command::Role::kToggle, state.last_uploaded_as_composite
   };
@@ -451,7 +473,12 @@ void RenderColorWindow(GuiState& state, LUMICE_Server* server) {
   spec.min_size = { 560, 260 };
   spec.flags = ImGuiWindowFlags_NoCollapse;
   components::DrawFloatingWindow(ICON_FA_PALETTE " Colors", ICON_FA_PALETTE " Colors", &state.color_window_open, spec,
-                                 GetLocalState().shell, [&] { RenderBody(state, server); });
+                                 GetLocalState().shell, [&] {
+                                   if (state.LegacyColors())
+                                     RenderLegacyBody(state, server);
+                                   else
+                                     RenderColorsWorkspace(state);
+                                 });
 }
 
 }  // namespace lumice::gui

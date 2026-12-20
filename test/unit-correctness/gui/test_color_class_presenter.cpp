@@ -250,6 +250,8 @@ TEST_F(ColorClassPresenter, TogglingWholeCrystalNeverDiscardsTheTypedExpression)
 TEST_F(ColorClassPresenter, ImportingAFilterKeepsTheRowsARefCanCarryAndCountsTheRest) {
   gui::FilterConfig f;
   f.name = "src_filter";
+  f.action = 1;  // Legacy Import takes positive rows even from an Exclude filter.
+  f.sym_b = f.sym_d = false;
   f.param.clear();
   f.param.push_back(
       gui::SummandText{ std::string{ "3-5" }, std::vector<gui::Factor>{ gui::Factor{ gui::RaypathParams{} } } });
@@ -526,6 +528,41 @@ TEST_F(ColorClassPresenter, RefCrudLayerRepairCombineAndWholeUseTheDocumentOnly)
   EXPECT_TRUE(presenter.DeleteRef(cls, 1));
   ASSERT_EQ(cls.match.size(), 1u);
   EXPECT_EQ(cls.match[0].predicate_text, "13-25");
+}
+
+TEST_F(ColorClassPresenter, CopiesOnlyFaithfulIncludesAndNeverPartOfAFilter) {
+  gui::EntryExitParams ee;
+  EXPECT_TRUE(gui::ColorFactorText(ee).empty());
+  ee.exit_text = "3";
+  EXPECT_EQ(gui::ColorFactorText(ee), "exit:3");
+  ee.length_mode = 1;
+  ee.min_len = 4;
+  EXPECT_EQ(gui::ColorFactorText(ee), "exit:3 & len:4");
+  EXPECT_EQ(gui::FormatEntryExitFactorText(ee), "entry: & exit:3 & len:4");
+  gui::FilterConfig filter;
+  filter.sym_b = false;
+  filter.SetRaypath({ "3-5" });
+  gui::ColorClassConfig copy;
+  ASSERT_TRUE(gui::CopyFilterConditions(filter, 42, copy).empty());
+  ASSERT_EQ(copy.match.size(), 1u);
+  EXPECT_FALSE(copy.match.front().sym_b);
+  EXPECT_EQ(copy.match.front().population, 42u);
+  auto fresh = gui::NewPopulationCondition(42);
+  EXPECT_EQ(fresh.layer_idx, -1);
+  EXPECT_EQ(fresh.crystal_pool_id, -1);
+  EXPECT_FALSE(fresh.match_all);
+  EXPECT_TRUE(fresh.sym_p && fresh.sym_b && fresh.sym_d);
+  EXPECT_EQ(fresh.predicate_text, "3-5");
+  fresh.sym_b = false;
+  EXPECT_EQ(copy.match.front(), fresh);
+  filter.action = 1;
+  EXPECT_FALSE(gui::CopyFilterConditions(filter, 42, copy).empty());
+  filter.action = 0;
+  filter.param.push_back({ "1-2;3-5", gui::ParseSummandText("1-2;3-5") });
+  EXPECT_FALSE(gui::CopyFilterConditions(filter, 42, copy).empty());
+  EXPECT_EQ(copy.match.size(), 1u);
+  EXPECT_FALSE(gui::ValidateColorCondition("1-2-3-4-5-6-7-8-1-2-3-4-5-6-7-8").empty());
+  EXPECT_FALSE(gui::ValidateColorCondition("entry:3 & len:65").empty());
 }
 
 TEST_F(ColorClassPresenter, ImportFindsOnlyLiveFilteredPlacementsAndAppendsAtLowestPriority) {

@@ -3,8 +3,18 @@
 #include "gui/app.hpp"
 #include "gui/gui_state.hpp"
 namespace lumice::gui {
-bool SaveLmcFile(const std::filesystem::path& path, const GuiState& state, const PreviewRenderer& preview,
-                 bool save_texture) {
+
+void GuiState::RememberProject() {
+  saved_project = ProjectBaseline(*this);
+  next_file_indicator_update = 0;
+}
+
+bool GuiState::HasUnsavedChanges() const {
+  return saved_project.empty() || saved_project != ProjectBaseline(*this);
+}
+
+ProjectSaveResult SaveLmcFile(const std::filesystem::path& path, const GuiState& state, const PreviewRenderer& preview,
+                              bool save_texture) {
   ProjectTextureView texture;
   if (save_texture && preview.HasCpuTexture()) {
     texture = { preview.GetCpuTextureWidth(),     preview.GetCpuTextureHeight(), preview.GetCpuTextureMode(),

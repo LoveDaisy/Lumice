@@ -70,6 +70,7 @@ GuiState MakeBaselineState() {
   s.filters.push_back(Rule());
   s.layers.emplace_back();
   s.raypath_color.emplace_back();
+  s.committed_epoch = 1;
   s.last_committed_state = GuiState::ConfigSnapshot::From(s);
   GuiState::DisplayStateBaseline display;
   for (const auto& cls : s.raypath_color) {
@@ -116,8 +117,7 @@ const Row kStructuralRows[] = {
   { "renderer.sim_resolution_index", "renderer", [](GuiState& s) { s.renderer.sim_resolution_index += 1; }, true, false,
     false },
   { "filters", "filters", [](GuiState& s) { s.filters.push_back(Rule()); }, true, true, false },
-  { "exclusive assignment", "exclusive_colors",
-    [](GuiState& s) { s.exclusive_colors = R"({"assignment":"exclusive","classes":[]})"; }, true, true, false },
+  { "exclusive assignment", "exclusive_colors", [](GuiState& s) { s.exclusive_colors = true; }, true, true, false },
   { "raypath_color cardinality", "raypath_color", [](GuiState& s) { s.raypath_color.emplace_back(); }, true, true,
     false },
   { "raypath_color combine rule", "raypath_color", [](GuiState& s) { s.raypath_color[0].combine = 1; }, true, true,

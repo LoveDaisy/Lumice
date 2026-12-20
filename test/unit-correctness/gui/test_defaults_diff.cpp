@@ -232,7 +232,7 @@ TEST_F(DefaultsDiff, ac3_collection_edits_produce_no_rows) {
     f.SetRaypath(gui::RaypathParams{ "3-5-1" });
     gui::SetFilter(state, state.layers[0].entries[0], f);
   }
-  // raypath_color: not serialized at all, but assert it rather than assume it.
+  // Legacy classes are serialized under legacy_colors, not offered as preferences.
   state.raypath_color.emplace_back();
 
   const std::string after = RowSetDigest(gui::BuildDefaultDiffRows(state));

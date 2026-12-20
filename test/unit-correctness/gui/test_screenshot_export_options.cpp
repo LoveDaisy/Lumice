@@ -266,6 +266,16 @@ TEST(ScreenshotExportOptions, AModeTheUploadedTextureCannotDrawIsNotExported) {
   gui::ApplyScreenshotExportSelectionToParams(sel, normal, kComposite, params);
   EXPECT_EQ(params.display_mode, 0);
 
+  // Print reads luminance from XYZ even if the user retained B-R or Colored.
+  auto print = normal;
+  print.renderer.tone = LUMICE_TONE_PRINT;
+  for (int mode : { 0, LUMICE_DISPLAY_MODE_CHANNEL_BR }) {
+    print.last_uploaded_as_composite = true;
+    EXPECT_FALSE(gui::ScreenshotDisplayModeRenderable(print, kComposite, mode));
+    print.last_uploaded_as_composite = false;
+    EXPECT_TRUE(gui::ScreenshotDisplayModeRenderable(print, kComposite, mode));
+  }
+
   // No composite in play — a mono payload, or the composite preview switched off — and both modes
   // draw from the one full-spectrum texture.
   gui::GuiState mono = normal;

@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
+#include "presenter/document_json.hpp"
 #include "presenter/field_schema.hpp"
 #include "presenter/project_codec.hpp"
 
@@ -179,7 +180,7 @@ TEST(ProjectCodec, ExclusiveColorsRequiresNewerReaderEvenWhenAllNatural) {
   Json colors = Json::parse(R"({"assignment":"exclusive","classes":[
       {"created":9,"population":41,"color":[1,0,0]}, {"created":3,"population":41,"color":[0,1,0]}]})");
   auto check_roundtrip = [&] {
-    state.exclusive_colors = colors.dump();
+    ASSERT_TRUE(ReadExclusiveColors(state, colors));
     ASSERT_TRUE(SaveLmcFile(file.path, state, {}));
     std::ifstream in(file.path, std::ios::binary);
     uint32_t header[2]{};
@@ -188,7 +189,8 @@ TEST(ProjectCodec, ExclusiveColorsRequiresNewerReaderEvenWhenAllNatural) {
     SceneDocument after;
     LmcTexture texture;
     ASSERT_TRUE(LoadLmcFile(file.path, after, texture));
-    EXPECT_EQ(after.exclusive_colors, state.exclusive_colors);
+    EXPECT_TRUE(after.exclusive_colors);
+    EXPECT_EQ(after.raypath_color, state.raypath_color);
     EXPECT_EQ(after.layers.at(0).entries.at(0).id.value, 41u);
     EXPECT_EQ(after.NewEntryId().value, 52u);
   };
@@ -315,7 +317,7 @@ TEST(ProjectCodec, CorruptionLeavesPreviousDocumentUntouched) {
   bad[0] = 0;
   expect_refused(bad);
   bad = good;
-  bad[4] = 11;  // First unknown container version.
+  bad[4] = 12;  // First unknown container version.
   expect_refused(bad);
   bad = good;
   bad[4] = 0;

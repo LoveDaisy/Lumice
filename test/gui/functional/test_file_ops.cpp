@@ -36,6 +36,8 @@
 #include "gui/gui_state.hpp"
 #include "gui/server_poller.hpp"
 #include "imgui_internal.h"
+#include "presenter/color_class_presenter.hpp"
+#include "presenter/entry_editor_presenter.hpp"
 #include "support/scoped_result_frame.hpp"
 #include "test_gui_shared.hpp"
 
@@ -264,13 +266,20 @@ struct ScopedStagedDocument {
     if (server == nullptr || !RunToIdleWithData(server, kColoredConfig)) {
       return;
     }
+    // The fixture commits through the C API instead of DoRun. Bind the GUI to
+    // that successful commit independently of what the poller publishes.
+    LUMICE_SimLifecycleResult live{};
+    if (LUMICE_GetSimLifecycle(server, &live) != LUMICE_OK || !live.epoch)
+      return;
+    gui::g_state.committed_epoch = live.epoch;
     // The global poller, not a local one: production SyncFromPoller reads only from g_server_poller,
     // so a composite has to be published there for the main thread to pick it up and upload it.
     gui::g_server_poller.ResetGenerationForTest();
     gui::g_server_poller.PollOnceForTest(server);
     YieldUntilTrue(ctx, kSettleYieldLimit, [] { return gui::g_preview.HasTexture(); });
     const auto snap = gui::g_server_poller.LoadSnapshot();
-    staged = gui::g_preview.HasTexture() && snap != nullptr && snap->payload != nullptr;
+    staged = gui::g_preview.HasTexture() && snap && snap->payload && gui::g_state.retained.accepted == snap->payload &&
+             gui::g_state.last_uploaded_texture_serial == snap->texture_serial;
   }
 
   ~ScopedStagedDocument() {
@@ -339,6 +348,74 @@ void DriveNewIntoTheModifiedPrompt(ImGuiTestContext* ctx) {
 }  // namespace
 
 void RegisterFileOpsTests(ImGuiTestEngine* engine) {
+  {
+    auto* t = IM_REGISTER_TEST(engine, "file_ops", "missing_population_stops_both_save_chains");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedPopups guard(ctx);
+      const ScopedDocumentFile file("missing_population.lmc");
+      auto& state = gui::g_state;
+      ctx->Yield(3);
+      IM_CHECK(!state.HasUnsavedChanges());
+      state.current_file_path = file.path;
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kSaved);
+      IM_CHECK(!state.HasUnsavedChanges());
+      const auto id = state.layers[0].entries[0].id;
+      gui::EntryEditorPresenter entries(state, state);
+      IM_CHECK(entries.DuplicateEntry(id).has_value());
+      gui::ColorClassPresenter paint(state);
+      gui::ColorClassConfig base, rule;
+      base.population = static_cast<uint32_t>(id.value);
+      rule.match.emplace_back().population = base.population;
+      paint.Assign(base, { 1, 0, 0 });
+      paint.Assign(rule, { 0, 1, 0 });
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kSaved);
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(entries.DeleteEntry(id));
+      IM_CHECK(state.HasUnsavedChanges());
+      const auto invalid = gui::SerializeGuiStateJson(state);
+      const auto expect_blocked = [&] {
+        ctx->Yield(3);
+        IM_CHECK_EQ(gui::g_pending_action, gui::PendingAction::kNone);
+        IM_CHECK_EQ(gui::g_pending_save_kind, gui::PendingSaveKind::kNone);
+        IM_CHECK(gui::PeekGuiWarning().find("Colors") != std::string::npos);
+        IM_CHECK(state.current_file_path == file.path);
+        IM_CHECK(state.HasUnsavedChanges());
+        IM_CHECK(gui::SerializeGuiStateJson(state) == invalid);
+        ctx->ItemClick("Warning/OK");
+        ctx->Yield(2);
+      };
+      ctx->ItemClick("##TopBar/###toolbar_new");
+      ctx->ItemClick("Unsaved Changes/Save");
+      expect_blocked();
+      if (ctx->IsError())
+        return;
+      state.run_intent = gui::RunIntent::kLoaded;
+      state.dirty = true;
+      ctx->Yield(2);
+      DriveNewIntoTheModifiedPrompt(ctx);
+      ctx->ItemClick("Save Modified Config/Save anyway");
+      expect_blocked();
+      if (ctx->IsError())
+        return;
+      // The failed save did not replace the file, and fixing the reference allows
+      // saving again without completing an old New or consuming pending simulation work.
+      gui::GuiState original;
+      gui::LmcTexture tex;
+      IM_CHECK(gui::LoadLmcFile(file.path, original, tex));
+      IM_CHECK_EQ(original.raypath_color.size(), size_t(2));
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+      state.raypath_color.front().match.front().population = static_cast<uint32_t>(state.layers[0].entries[0].id.value);
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kDeferred);
+      ctx->Yield(3);
+      ctx->ItemClick("Save Modified Config/Save anyway");
+      ctx->Yield(2);
+      IM_CHECK(!state.HasUnsavedChanges());
+      IM_CHECK(state.dirty);
+      IM_CHECK_EQ(state.raypath_color.size(), size_t(1));
+    };
+  }
+
   {
     ImGuiTest* t = IM_REGISTER_TEST(engine, "file_ops", "each_save_menu_item_is_gated_on_its_own_precondition");
     t->GuiFunc = [](ImGuiTestContext*) {
@@ -528,8 +605,22 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       gui::g_preview.UpdateCpuTextureData(baked.data(), kBakedW, kBakedH);
       const ScopedDocumentFile file("lumice_switch_baked.lmc");
       const auto& path = file.path;
-      gui::g_state.sun.altitude = 39.0f;
+      auto& state = gui::g_state;
+      state.sun.altitude = 39.0f;
+      auto& entry = state.layers[0].entries[0];
+      gui::FilterConfig filter;
+      filter.SetRaypath({ "3-1" });
+      gui::SetFilter(state, entry, filter);
+      gui::ColorClassConfig base;
+      base.population = static_cast<uint32_t>(entry.id.value);
+      gui::ColorClassPresenter(state).Assign(base, { 1, 0, 0 });
       IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, /*save_texture=*/true));
+      const auto file_bytes = [&] {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+      };
+      const auto original = file_bytes();
+      IM_CHECK(!original.empty());
       gui::g_state.sun.altitude = 12.0f;
 
       ScopedStagedDocument previous(ctx);
@@ -572,7 +663,46 @@ void RegisterFileOpsTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(static_cast<int>(g_gl_op.center_g), 0xFF);
       IM_CHECK_EQ(static_cast<int>(g_gl_op.center_b), 0xFF);
 
-      std::remove(path.c_str());
+      // A persisted view preference affects the file but does not stale the result.
+      IM_CHECK(!state.HasUnsavedChanges());
+      state.right_panel_collapsed = !state.right_panel_collapsed;
+      ctx->Yield(2);
+      IM_CHECK(state.HasUnsavedChanges() && !state.dirty);
+      state.right_panel_collapsed = !state.right_panel_collapsed;
+      IM_CHECK(!state.HasUnsavedChanges());
+
+      // Edit the physical filter through the painted population before running the loaded scene.
+      ctx->ItemClick("##TopBar/Render");
+      state.color_window_open = true;
+      ctx->Yield(3);
+      ctx->SetRef("//" ICON_FA_PALETTE " Colors");
+      ctx->ItemClick("**/Edit Entry");
+      ctx->Yield(3);
+      ctx->SetRef("Edit Entry");
+      ctx->ItemInput("**/##row_text_0");
+      ctx->KeyCharsReplace("3-5");
+      ctx->Yield(3);
+      ctx->ItemClick("//Edit Entry/#CLOSE");
+      ctx->SetRef("");
+      state.color_window_open = false;
+      ctx->Yield(3);
+      IM_CHECK_STR_EQ(state.filters[0].RaypathText().c_str(), "3-5");
+      IM_CHECK(state.HasUnsavedChanges());
+      IM_CHECK_EQ(gui::DoSave(), gui::SaveResult::kDeferred);
+      ctx->Yield(3);
+      ctx->ItemClick("Save Modified Config/Cancel");
+      ctx->Yield(2);
+      IM_CHECK(file_bytes() == original);
+      IM_CHECK_EQ(state.sim_state, gui::GuiState::SimState::kModified);
+      ctx->ItemClick("##TopBar/Revert");
+      ctx->Yield(3);
+      IM_CHECK_STR_EQ(state.filters[0].RaypathText().c_str(), "3-1");
+      IM_CHECK_EQ(state.sim_state, gui::GuiState::SimState::kDone);
+      IM_CHECK_EQ(state.committed_epoch, 0u);
+      IM_CHECK(!state.retained.accepted && !state.last_uploaded_texture_serial);
+      IM_CHECK(!state.HasUnsavedChanges());
+      SampleCenterPixel(ctx);
+      IM_CHECK(g_gl_op.export_ok && !g_gl_op.center_r && g_gl_op.center_g == 255 && g_gl_op.center_b == 255);
     };
   }
 }
