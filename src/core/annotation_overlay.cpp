@@ -653,48 +653,49 @@ Overlay ComputeOverlay(const Request& req, int thread_budget) {
 
   if (req.horizon) {
     out.horizon = mask_detail::LevelSetMaskFromField(alt_field, imaged, out.drawable, width, height, { 0.0f }, false,
-                                                     thread_budget);
+                                                     thread_budget, req.half_width_px);
   }
   if (!req.elevation_deg.empty()) {
     out.elevation = mask_detail::LevelSetMaskFromField(alt_field, imaged, out.drawable, width, height,
-                                                       req.elevation_deg, false, thread_budget);
+                                                       req.elevation_deg, false, thread_budget, req.half_width_px);
   }
   if (!req.longitude_deg.empty()) {
     // Circular: azimuth wraps at +/-180, and both the local gradient and the distance to a level
     // have to be measured on the circle or the seam draws a spurious full-height meridian.
     out.longitude = mask_detail::LevelSetMaskFromField(az_field, imaged, out.drawable, width, height, req.longitude_deg,
-                                                       true, thread_budget);
+                                                       true, thread_budget, req.half_width_px);
   }
   if (!req.angular_dist_deg.empty()) {
-    out.angular_dist = mask_detail::LevelSetMaskFromField(dist_field, imaged, out.drawable, width, height,
-                                                          req.angular_dist_deg, false, thread_budget);
+    out.angular_dist = mask_detail::LevelSetMaskFromField(
+        dist_field, imaged, out.drawable, width, height, req.angular_dist_deg, false, thread_budget, req.half_width_px);
   }
   if (need_view_dist) {
     out.view_dist = mask_detail::LevelSetMaskFromField(view_dist_field, imaged, out.drawable, width, height,
-                                                       req.view_dist_deg, false, thread_budget);
+                                                       req.view_dist_deg, false, thread_budget, req.half_width_px);
   }
 
   if (need_far) {
     Overlay::FarSideLines& fs = out.far_side;
     if (req.horizon) {
       fs.horizon = mask_detail::LevelSetMaskFromField(far_alt_field, far_imaged, far_drawable, width, height, { 0.0f },
-                                                      false, thread_budget);
+                                                      false, thread_budget, req.half_width_px);
     }
     if (!req.elevation_deg.empty()) {
       fs.elevation = mask_detail::LevelSetMaskFromField(far_alt_field, far_imaged, far_drawable, width, height,
-                                                        req.elevation_deg, false, thread_budget);
+                                                        req.elevation_deg, false, thread_budget, req.half_width_px);
     }
     if (!req.longitude_deg.empty()) {
       fs.longitude = mask_detail::LevelSetMaskFromField(far_az_field, far_imaged, far_drawable, width, height,
-                                                        req.longitude_deg, true, thread_budget);
+                                                        req.longitude_deg, true, thread_budget, req.half_width_px);
     }
     if (!req.angular_dist_deg.empty()) {
-      fs.angular_dist = mask_detail::LevelSetMaskFromField(far_dist_field, far_imaged, far_drawable, width, height,
-                                                           req.angular_dist_deg, false, thread_budget);
+      fs.angular_dist =
+          mask_detail::LevelSetMaskFromField(far_dist_field, far_imaged, far_drawable, width, height,
+                                             req.angular_dist_deg, false, thread_budget, req.half_width_px);
     }
     if (need_view_dist) {
       fs.view_dist = mask_detail::LevelSetMaskFromField(far_view_dist_field, far_imaged, far_drawable, width, height,
-                                                        req.view_dist_deg, false, thread_budget);
+                                                        req.view_dist_deg, false, thread_budget, req.half_width_px);
     }
   }
 

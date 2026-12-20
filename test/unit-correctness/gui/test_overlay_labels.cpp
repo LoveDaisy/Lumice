@@ -541,8 +541,8 @@ TEST(OverlayToggle, EitherHorizonSwitchPutsItInTheAnnotationRequest) {
 
   for (const ToggleCase& c : kCases) {
     gui::GuiState s;
-    s.show_horizon_line = s.show_grid_line = s.show_sun_circles_line = c.lines;
-    s.show_horizon_label = s.show_grid_label = s.show_sun_circles_label = c.labels;
+    s.show_horizon_line = s.show_grid_line = s.circles[lumice::gui::AngularDistFamily::kSun].line = c.lines;
+    s.show_horizon_label = s.show_grid_label = s.circles[lumice::gui::AngularDistFamily::kSun].label = c.labels;
     const auto in = gui::AnnotationViewInputFor(s, s.renderer);
     EXPECT_EQ(in.horizon, c.lines || c.labels) << c.name;
   }
@@ -558,11 +558,11 @@ TEST(OverlayToggle, TheAnnotationRequestCarriesOnlyTheFamiliesWhoseSwitchesAreOn
   s.renderer.fov = 90.0f;  // step 20 deg, so the lists are small but non-empty
 
   s.show_grid_line = s.show_grid_label = false;
-  s.show_sun_circles_line = s.show_sun_circles_label = false;
+  s.circles[lumice::gui::AngularDistFamily::kSun].line = s.circles[lumice::gui::AngularDistFamily::kSun].label = false;
   auto off = gui::AnnotationViewInputFor(s, s.renderer);
   EXPECT_TRUE(off.elevation_deg.empty());
   EXPECT_TRUE(off.longitude_deg.empty());
-  EXPECT_TRUE(off.angular_dist_deg.empty());
+  EXPECT_TRUE(off.angles[lumice::gui::AngularDistFamily::kSun].empty());
 
   // The LINE switch alone is enough: a user drawing curves and no numbers still needs the
   // definition the shader draws from.
@@ -570,7 +570,7 @@ TEST(OverlayToggle, TheAnnotationRequestCarriesOnlyTheFamiliesWhoseSwitchesAreOn
   auto lines_only = gui::AnnotationViewInputFor(s, s.renderer);
   EXPECT_FALSE(lines_only.elevation_deg.empty());
   EXPECT_FALSE(lines_only.longitude_deg.empty());
-  EXPECT_TRUE(lines_only.angular_dist_deg.empty()) << "the circles' switches are still off";
+  EXPECT_TRUE(lines_only.angles[lumice::gui::AngularDistFamily::kSun].empty()) << "the circles' switches are still off";
   // ...but not for the ANCHOR request: with no label to place, core must not be asked to walk the
   // grid's curves — at the narrowest field of view that walk is a thousand curves per frame.
   auto lines_only_anchors = gui::AnnotationAnchorRequestFor(s, s.renderer);

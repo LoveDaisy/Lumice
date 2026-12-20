@@ -317,6 +317,7 @@ void SettingsTable(GuiState& state) {
 }  // namespace
 
 void OpenDefaultsPanel(GuiState& state, DefaultsPanelSection initial_section) {
+  state.settings_circle_editors = {};
   wedge_edit.reset();
   model.Open(state, ReadActiveOverlayDoc());
   search[0] = 0;

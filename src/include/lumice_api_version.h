@@ -650,6 +650,8 @@
 // ADDED (v5.03): LUMICE_GetActiveScatteringLayerCount in lumice_scene.h exposes the solver's
 // leading active-layer count without changing stored topology. Existing symbols and layouts unchanged.
 // 504: exclusive Colors scene, display and result-frame accessors (additive).
-#define LUMICE_API_VERSION 504
+// 505: recompile scene clients: GridLine 24 -> 36, RenderParam 6460 -> 9560 (pixel strokes,
+// marker-relative circles and custom horizon style).
+#define LUMICE_API_VERSION 505
 
 #endif  // LUMICE_API_VERSION_H_

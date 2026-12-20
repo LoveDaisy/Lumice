@@ -34,6 +34,13 @@ struct GuiState : SceneDocument, EntryEditorSession, RenderSessionPresenter {
   // Named camera target and follow intent. Session-only: files persist the resulting pose, not the
   // instruction to keep rewriting it as scene inputs change.
   LookAtSession look_at;
+  struct CircleEditorSession {
+    bool open = false;
+    CircleResult feedback = CircleResult::kApplied;
+    char paste[512]{};
+  };
+  ByCenter<CircleEditorSession> circle_editors;
+  ByCenter<CircleEditorSession> settings_circle_editors;
 
 
   // Runtime-derived aspect clamp info — populated by ApplyAspectRatio when an

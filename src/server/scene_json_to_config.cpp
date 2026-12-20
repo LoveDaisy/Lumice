@@ -1009,6 +1009,9 @@ static LUMICE_ErrorCode JsonToGridLines(const nlohmann::json& arr_j, LUMICE_Grid
     }
     out[k].value = g.value_;
     out[k].width = g.width_;
+    out[k].width_px = g.width_px_;
+    out[k].center = g.center_;
+    out[k].draw = g.draw_;
     out[k].opacity = g.opacity_;
     out[k].color[0] = g.color_[0];
     out[k].color[1] = g.color_[1];
@@ -1252,6 +1255,9 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   r.view_dist_count = 0;
   r.elevation_grid_count = 0;
   r.longitude_grid_count = 0;
+  r.display_overlay = 0;
+  r.custom_horizon_style = 0;
+  r.horizon_width_px = 0;
   r.horizon = 0;  // core RenderConfig::horizon_ defaults to false
   // 1, NOT 0, and the only default in this block that is not zero-shaped: core's three
   // *_grid_line_ members default to TRUE, because a document written before those keys existed
@@ -1329,6 +1335,16 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
         return err;
       }
     }
+    if (gj.contains("horizon_style")) {
+      ns::HorizonStyle h;
+      const auto err = DecodeCoreField(gj.at("horizon_style"), h);
+      if (err != LUMICE_OK)
+        return err;
+      r.custom_horizon_style = 1;
+      r.horizon_width_px = h.width_px_;
+      r.horizon_opacity = h.opacity_;
+      std::copy_n(h.color_, 3, r.horizon_color);
+    }
     if (gj.contains("horizon")) {
       bool outline = true;
       const LUMICE_ErrorCode err = DecodeCoreField(gj.at("horizon"), outline);
@@ -1343,9 +1359,8 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
     // be split again the first time either group grows or loses a member.
     {
       const std::pair<const char*, int*> kLineKeys[] = {
-        { "elevation_line", &r.elevation_line },
-        { "longitude_line", &r.longitude_line },
-        { "angular_dist_line", &r.angular_dist_line },
+        { "display_overlay", &r.display_overlay }, { "elevation_line", &r.elevation_line },
+        { "longitude_line", &r.longitude_line },   { "angular_dist_line", &r.angular_dist_line },
         { "view_dist_line", &r.view_dist_line },
       };
       for (const auto& [key, field] : kLineKeys) {

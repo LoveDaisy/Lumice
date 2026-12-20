@@ -210,6 +210,44 @@ class UserDefaults : public ::testing::Test {
     return dir;
   }
 };
+TEST_F(UserDefaults, OverlayStylesRestartAndDocumentOverridesStaySeparate) {
+  json defaults = { { "overlay_grid_width_px", 2.f },
+                    { "overlay_grid_alpha", .45f },
+                    { "overlay_horizon_width_px", 6.f },
+                    { "overlay_horizon_alpha", .75f } };
+  for (const auto& spec : gui::kCircleSpecs) {
+    defaults[spec.Key("width_px")] = 1.f + static_cast<int>(spec.family);
+    defaults[spec.Key("alpha")] = .1f * (1 + static_cast<int>(spec.family));
+  }
+  const auto dir = DirWith("circle_styles", defaults);
+  auto state = gui::MakeNewDocumentState(dir);
+  EXPECT_FLOAT_EQ(state.grid_alpha, .45f);
+  EXPECT_FLOAT_EQ(state.grid_width_px, 2);
+  EXPECT_FLOAT_EQ(state.horizon_alpha, .75f);
+  EXPECT_FLOAT_EQ(state.horizon_width_px, 6);
+  for (const auto& spec : gui::kCircleSpecs) {
+    const auto& c = state.circles[spec.family];
+    EXPECT_EQ(c.width_px, defaults.at(spec.Key("width_px")).get<float>());
+    EXPECT_EQ(c.alpha, defaults.at(spec.Key("alpha")).get<float>());
+  }
+  auto& group = state.circles[gui::AngularDistFamily::kAnthelion];
+  group.line = true;
+  group.width_px = 8;
+  group.alpha = .8f;
+  group.angles = { 22.5f, 50 };
+  gui::GuiState loaded;
+  ASSERT_TRUE(gui::DeserializeGuiStateJson(gui::SerializeGuiStateJson(state), loaded));
+  const auto& saved = loaded.circles[gui::AngularDistFamily::kAnthelion];
+  EXPECT_EQ(saved.angles, group.angles);
+  EXPECT_TRUE(saved.line);
+  EXPECT_FALSE(saved.label);
+  EXPECT_EQ(saved.width_px, 8);
+  EXPECT_EQ(saved.alpha, .8f);
+  const auto fresh = gui::MakeNewDocumentState(dir);
+  EXPECT_EQ(fresh.circles[gui::AngularDistFamily::kAnthelion].width_px, 4);
+  EXPECT_FALSE(fresh.circles[gui::AngularDistFamily::kAnthelion].line);
+  EXPECT_EQ(loaded.circles[gui::AngularDistFamily::kAntisolar].width_px, 3);
+}
 
 // ================================================================================
 // AC2 — `kView \ serialized` recomputed against the real serializer
@@ -240,20 +278,13 @@ TEST_F(UserDefaults, ac2_kview_difference_set_recomputed) {
     { "show_horizon_label", "overlay_horizon_label" },
     { "show_grid_line", "overlay_grid_line" },
     { "show_grid_label", "overlay_grid_label" },
-    { "show_sun_circles_line", "overlay_sun_circles_line" },
-    { "show_sun_circles_label", "overlay_sun_circles_label" },
-    { "sun_circle_angles", "overlay_sun_circle_angles" },
+    { "circles", "overlay_sun_circle_angles" },
+    { "horizon_width_px", "overlay_horizon_width_px" },
+    { "grid_width_px", "overlay_grid_width_px" },
     { "horizon_color", "overlay_horizon_color" },
     { "grid_color", "overlay_grid_color" },
-    { "sun_circles_color", "overlay_sun_circles_color" },
     { "horizon_alpha", "overlay_horizon_alpha" },
     { "grid_alpha", "overlay_grid_alpha" },
-    { "sun_circles_alpha", "overlay_sun_circles_alpha" },
-    { "show_view_dist_line", "overlay_view_dist_line" },
-    { "show_view_dist_label", "overlay_view_dist_label" },
-    { "view_dist_angles", "overlay_view_dist_angles" },
-    { "view_dist_color", "overlay_view_dist_color" },
-    { "view_dist_alpha", "overlay_view_dist_alpha" },
     { "angular_dist_section_open", "overlay_angular_dist_section_open" },
     // `markers` is the one field whose mapping is not one-to-one: the array serializes as THREE
     // root keys PER MARKER (eighteen in all), and this table has a column for one. The named key is

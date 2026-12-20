@@ -27,7 +27,6 @@
     "src/gui/analyze_region_wheel.hpp",
     "src/gui/angular_dist_picker.cpp",
     "src/gui/angular_dist_picker.hpp",
-    "src/gui/angular_dist_rules.hpp",
     "src/gui/annotation_anchors.cpp",
     "src/gui/annotation_anchors.hpp",
     "src/gui/aspect_ratio_rules.hpp",

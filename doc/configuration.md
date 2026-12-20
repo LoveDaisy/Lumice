@@ -958,7 +958,7 @@ the parallels themselves.
 
 What they do NOT control is the label's OPACITY. A label is painted in its family's own colour and
 opacity — each `angular_dist` / `view_dist` / `elevation` / `longitude` entry's own `opacity` and `color`, and a
-fixed constant for the horizon — so a line at `"opacity": 0` is invisible together with its labels.
+`horizon_style` for the horizon — so a line at `"opacity": 0` is invisible together with its labels.
 This mirrors the GUI, where a label has always taken its family's appearance; a renderer that let a
 label outlive its line would show something the preview cannot.
 
@@ -983,11 +983,12 @@ change; see the BREAKING note at `LUMICE_API_VERSION` in `src/include/lumice_api
 
 **What the four line families draw, and what they ignore**
 
-`value`, `opacity` and `color` all take effect on every one of them: each line is drawn as its own
-curve, in its own colour, blended at its own opacity. `width` is read, validated and round-tripped
-but changes no pixel — a line's thickness comes from the local gradient of the field it is a level
-set of, which keeps a curve one line wide wherever it runs across a projection that stretches, and
-takes no width input. A config that sets `width` is not in error; it simply gets the same picture.
+Each entry has its own `value`, sRGB `color`, `opacity` and optional `width_px` (nominal full width 0.5–12 pixels; omitted = 3). The renderer scales half that width by the local angular gradient, including the back of a Globe. The original `width` key still round-trips without affecting pixels.
+
+`angular_dist` additionally accepts `center` (a marker name: `sun` by default, `antisolar`, `anthelion`, `subsun`, `zenith` or `nadir`) and `draw` (0 or absent inherits the family switches; 1 line, 2 label, 3 both). Example: `{"value":22.5,"center":"antisolar","draw":3,"width_px":5,"opacity":0.4}`. No marker need be enabled. `view_dist` always follows the camera axis.
+
+- `grid.horizon_style` accepts `color`, `opacity` and `width_px` (defaults `[0.8,0.2,0.2]`, 0.6 and 3). The `horizon` and `horizon_label` switches still control visibility.
+- `grid.display_overlay` defaults to false: legacy CLI files blend individual lines in linear light. GUI exports set it to true to blend on the displayed sRGB image and treat a uniformly styled coordinate grid as one layer. Circles blend individually in list order, then `view_dist`, then horizon. A repeated 50% stroke covers 75%; back-side fade multiplies each stroke's opacity before blending. GUI import of core JSON still ignores `grid`; save a project to retain editable overlays.
 
 **`longitude`, and why not `azimuth`**
 
@@ -998,7 +999,7 @@ persisted key `azimuth` would have given one concept two vocabularies for no gai
 **How the GUI fills `elevation` and `longitude` when it exports**
 
 The GUI has no per-line grid controls: it derives ONE step from the current field of view (30 deg
-at 120 and wider, down to 0.5 deg below 2) and one shared colour and opacity for the whole grid.
+at 120 and wider, down to 0.5 deg below 2) and one shared colour, width and opacity for the whole grid.
 Exporting expands that step into the explicit list this schema is built on — parallels every step
 over ±80 deg with 0 excluded (the horizon owns that curve and carries its own colour), meridians
 every step over the half-open (-180, 180] so the anti-meridian appears once — and repeats the

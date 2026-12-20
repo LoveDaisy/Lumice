@@ -22,7 +22,6 @@
 #include <string>
 #include <vector>
 
-#include "gui/angular_dist_rules.hpp"
 #include "gui/aspect_ratio_rules.hpp"
 #include "gui/composite_exposure_push.hpp"
 #include "gui/edit_modal_rules.hpp"
@@ -34,6 +33,7 @@
 #include "gui/slider_format_rules.hpp"
 #include "gui/slider_mapping.hpp"
 #include "gui/window_sizing.hpp"
+#include "presenter/circles.hpp"
 
 namespace lumice::gui {
 namespace {
@@ -380,6 +380,21 @@ TEST(AspectRatioRules, LabelsAndHighlightIgnoreStalePortraitBits) {
 
 // ---- Sun-circle (angular distance) overlay rules ----
 
+TEST(AngularDistRules, DirectEditsAndBatchesAreTransactional) {
+  std::vector<float> a{ 22, 46 };
+  EXPECT_EQ(EditCircles(a, "22.5", 0), CircleResult::kApplied);
+  EXPECT_EQ(EditCircles(a, "9,28; 28 46°"), CircleResult::kDuplicate);
+  EXPECT_EQ(a, (std::vector<float>{ 9, 22.5f, 28, 46 }));
+  const auto before = a;
+  EXPECT_EQ(EditCircles(a, "46", 0), CircleResult::kDuplicate);
+  for (const char* text : { "", "12 13x", "12 nan", "0", "180.1", "12 1e50" })
+    EXPECT_EQ(EditCircles(a, text), CircleResult::kInvalid);
+  EXPECT_EQ(EditCircles(a, "1 2 3 4 5 6 7 8 10 11 12 13 14"), CircleResult::kFull);
+  EXPECT_EQ(a, before);
+  EXPECT_EQ(ToggleCircle(a, 9), CircleResult::kApplied);
+  EXPECT_EQ(a.front(), 22.5f);
+  EXPECT_EQ(InsertCircle(a, 22.505f), CircleResult::kDuplicate);
+}
 TEST(AngularDistRules, DuplicateTestUsesTheHundredthDegreeBand) {
   const std::vector<float> angles = { 22.0f, 46.0f };
   EXPECT_TRUE(AngularDistCircleAlreadyPresent(angles, 22.0f));

@@ -46,7 +46,7 @@ Link against the `lumice` static library.
 ```c
 // lumice_api_version.h — a leaf header; include it explicitly where the macro is used
 // (lumice_base.h deliberately does not include it, see below)
-#define LUMICE_API_VERSION 504        // ABI version, encoded major*100 + minor (v5.04)
+#define LUMICE_API_VERSION 505        // ABI version, encoded major*100 + minor (v5.05)
 // v5.04 adds SceneSetExclusiveColors, SetNaturalVisible and FrameGetColorAssignment
 // with LUMICE_ColorAssignment; existing symbols and layouts are unchanged.
 // v5.03 adds GetActiveScatteringLayerCount; existing symbols and layouts are unchanged.
@@ -68,6 +68,8 @@ Link against the `lumice` static library.
 #define LUMICE_MAX_RENDER_RESULTS 16  // Maximum capacity of the render result array
 #define LUMICE_MAX_STATS_RESULTS 1    // Maximum capacity of the stats result array
 ```
+
+**ABI 505: recompile scene clients.** `LUMICE_GridLine` grows from 24 to 36 bytes and `LUMICE_RenderParam` from 6460 to 9560. `width_px` zero selects 3 pixels; `width` stays inert. For `angular_dist`, `center` zero means Sun, otherwise marker ID + 1; `draw` zero inherits switches, otherwise bit 0 means line and bit 1 label. The renderer adds `custom_horizon_style`, `horizon_color`, `horizon_opacity`, independent `horizon_width_px` and `display_overlay`. See [configuration](../configuration.md).
 
 `LUMICE_API_VERSION` lets a caller pin the ABI it was compiled against and fail loudly on a
 mismatch instead of hitting silent UB from a struct-layout drift, e.g.:

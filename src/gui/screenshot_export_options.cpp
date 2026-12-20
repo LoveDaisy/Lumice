@@ -12,10 +12,10 @@ ScreenshotExportSelection MakeScreenshotExportSelectionFromState(const GuiState&
   sel.horizon_label = state.show_horizon_label;
   sel.grid_line = state.show_grid_line;
   sel.grid_label = state.show_grid_label;
-  sel.sun_circles_line = state.show_sun_circles_line;
-  sel.sun_circles_label = state.show_sun_circles_label;
-  sel.view_dist_line = state.show_view_dist_line;
-  sel.view_dist_label = state.show_view_dist_label;
+  for (const auto& spec : kCircleSpecs) {
+    const auto f = spec.family;
+    sel.circles[f] = { state.circles[f].line, state.circles[f].label };
+  }
   sel.lens_border_line = state.show_lens_border_line;
   sel.markers_line = AnyMarkerShown(state);
   sel.markers_label = AnyMarkerLabelShown(state);
@@ -46,11 +46,10 @@ void ApplyScreenshotExportSelectionToParams(const ScreenshotExportSelection& sel
   if (!(sel.grid_line && state.show_grid_line)) {
     params.overlay.show_grid = false;
   }
-  if (!(sel.sun_circles_line && state.show_sun_circles_line)) {
-    params.overlay.show_sun_circles = false;
-  }
-  if (!(sel.view_dist_line && state.show_view_dist_line)) {
-    params.overlay.show_view_dist = false;
+  for (const auto& spec : kCircleSpecs) {
+    const auto f = spec.family;
+    if (!sel.circles[f].line || !state.circles[f].line)
+      params.overlay.circles[f].line = false;
   }
   if (!(sel.lens_border_line && state.show_lens_border_line)) {
     params.overlay.show_lens_border = false;
@@ -79,11 +78,10 @@ std::vector<CurveLabelSet> BuildScreenshotExportLabelSets(const AnnotationAnchor
   if (sel.horizon_label && state.show_horizon_label) {
     sets.push_back(BuildHorizonLabelSet(cache, state, vp_w, vp_h));
   }
-  if (sel.sun_circles_label && state.show_sun_circles_label) {
-    sets.push_back(BuildSunCirclesLabelSet(cache, state, vp_w, vp_h));
-  }
-  if (sel.view_dist_label && state.show_view_dist_label) {
-    sets.push_back(BuildViewDistLabelSet(cache, state, vp_w, vp_h));
+  for (const auto& spec : kCircleSpecs) {
+    const auto f = spec.family;
+    if (sel.circles[f].label && state.circles[f].label)
+      sets.push_back(BuildCircleLabelSet(f, cache, state, vp_w, vp_h));
   }
   if (sel.grid_label && state.show_grid_label) {
     sets.push_back(BuildGridLabelSet(cache, state, vp_w, vp_h));

@@ -1794,6 +1794,8 @@ static void ResetPreviewBindings(bool keep_frame) {
 }
 
 void ResetFrontendState(GuiState& state, FrontendResetReason reason, LmcTexture* baked) {
+  state.circle_editors = {};
+  state.settings_circle_editors = {};
   ResetRenderDialogs();
   ResetPreviewBindings(reason == FrontendResetReason::kRevert);
   ResetColorWindowView();

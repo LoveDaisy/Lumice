@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "presenter/armed_mode.hpp"
+#include "presenter/circles.hpp"
 #include "presenter/scene_constants.hpp"
 #include "util/contrast_headroom.hpp"
 
@@ -1313,9 +1314,6 @@ static_assert(sizeof(kMarkerSerialNames) / sizeof(kMarkerSerialNames[0]) == kDoc
 // Which of a marker row's three serialized leaves a key names.
 enum class MarkerKeyPart { kLine, kLabel, kColor };
 
-// The two families of iso-angular rings the Angular Distance section edits: about the sun
-// (GuiState::sun_circle_angles) and about the optical axis (GuiState::view_dist_angles).
-enum class AngularDistFamily { kSun, kView };
 
 // THE one place a per-marker serialization key is spelled. Every consumer — the writer and the
 // reader in file_io.cpp, the editor registry, the tests — calls this rather than writing
@@ -1400,56 +1398,18 @@ struct SceneDocument {
   // shader uniform path (see app_panels.cpp pp.overlay assignment), the label flags gate the
   // label anchors core computes (AnnotationViewInputFor -> AnnotationAnchors -> the
   // Build*LabelSet family) and, on the export side, the three grid.*_label keys the CLI reads.
-  //
-  // Tech-debt note: the flat fields below are 21 (5×color + 5×alpha + 9×bool + two angle
-  // lists), across five overlay classes: horizon / grid / sun_circles / view_dist / lens_border.
-  // The original note said "when a fourth overlay class is added, evaluate collapsing to a
-  // substruct (per-overlay { color, alpha, line, label })". The evaluation was done when the
-  // fifth class (view_dist) landed, and the verdict was NOT to collapse: the two ring families
-  // are the cheapest pair to fold, and even that pair's rename touches 8 source consumers plus 16
-  // test files that read these fields by name, for no functional gain to the family being added.
-  // The verdict, its numbers, and the condition under which it should be re-asked are recorded in
-  // the backlog entry that tracks this debt — this comment only states the outcome, so the two do
-  // not drift into two versions of the argument.
-  // What the count does not include is the marker family: it WAS four more flat fields
-  // (show_zenith_nadir_line + colour + alpha + radius) and is now the substruct the note asks for
-  // — MarkerAppearance{show,label,color} in an array indexed by the core marker id. Six reference
-  // points forced the question the fourth and fifth overlay classes only raised, because six sets
-  // of three flat fields is eighteen names to write out at every one of the five consumers.
   bool show_horizon_line = false;
   bool show_horizon_label = false;
   bool show_grid_line = false;
   bool show_grid_label = false;
-  bool show_sun_circles_line = false;
-  bool show_sun_circles_label = false;
-  std::vector<float> sun_circle_angles = { 22.0f, 46.0f };
+  CircleGroups circles = DefaultCircles();
+  float horizon_width_px = kDefaultStrokePx;
+  float grid_width_px = kDefaultStrokePx;
   float horizon_color[3] = { 0.8f, 0.2f, 0.2f };
   float grid_color[3] = { 1.0f, 1.0f, 1.0f };
-  float sun_circles_color[3] = { 1.0f, 0.9f, 0.3f };
   float horizon_alpha = 0.6f;
   float grid_alpha = 0.3f;
-  float sun_circles_alpha = 0.5f;
-
-  // Circles of constant angular distance from the camera's OPTICAL AXIS — the axis-referenced twin
-  // of the sun circles above (core: grid.view_dist, LUMICE_ANNOTATION_VIEW_DIST). Same shape field
-  // for field, deliberately: one geometry, two centres. There is NO reference-direction field on
-  // either side of the seam — the preview shader reads the axis off the view matrix it already
-  // uploads, and core derives it from the view's own azimuth/elevation/roll — so the angle list is
-  // the whole of what this family adds to the document. Defaults to {22, 46, 90}: toggling the
-  // `Line` checkbox on a new document must produce a visible change, not nothing; 22/46 double as
-  // common halo radii for framing against the lens centre, and 90 marks the front-hemisphere
-  // boundary (the camera's forward 180° of view). Known and accepted: under the default Linear 90°
-  // lens the 90° ring sits off-frame, and it coincides with the image-circle border (already drawn
-  // by Lens Border) at exactly 180° fisheye / dual-fisheye — it only reads as a distinct curve on a
-  // >180° fisheye or the rectangular projection.
-  bool show_view_dist_line = false;
-  bool show_view_dist_label = false;
-  std::vector<float> view_dist_angles = { 22.0f, 46.0f, 90.0f };
-  float view_dist_color[3] = { 0.4f, 0.9f, 1.0f };
-  float view_dist_alpha = 0.5f;
-  // Whether the panel's "Angular Distance" section — the one section holding BOTH families of
-  // iso-angular rings, sun-centred (`sun_circle_angles`) and axis-centred (`view_dist_angles`) —
-  // is unfolded. Serialized for the same reason markers_section_open below is.
+  // Document preference: keep the entire angular-distance section open.
   bool angular_dist_section_open = false;
 
   // The sky reference points: pixel-space ring markers at N named directions. Indexed BY THE CORE

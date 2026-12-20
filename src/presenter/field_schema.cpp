@@ -633,34 +633,31 @@ const std::unordered_map<std::string, FieldSchemaEntry>& Registry() {
     map.emplace("overlay_horizon_label", BoolField([](SceneDocument& s) { return &s.show_horizon_label; }));
     map.emplace("overlay_grid_line", BoolField([](SceneDocument& s) { return &s.show_grid_line; }));
     map.emplace("overlay_grid_label", BoolField([](SceneDocument& s) { return &s.show_grid_label; }));
-    map.emplace("overlay_sun_circles_line", BoolField([](SceneDocument& s) { return &s.show_sun_circles_line; }));
-    map.emplace("overlay_sun_circles_label", BoolField([](SceneDocument& s) { return &s.show_sun_circles_label; }));
     map.emplace("overlay_horizon_color",
                 ColorField([](SceneDocument& s) { return s.horizon_color; }, NotUnderPrintMode));
     map.emplace("overlay_grid_color", ColorField([](SceneDocument& s) { return s.grid_color; }, NotUnderPrintMode));
-    map.emplace("overlay_sun_circles_color",
-                ColorField([](SceneDocument& s) { return s.sun_circles_color; }, NotUnderPrintMode));
     map.emplace("overlay_horizon_alpha",
                 FloatField([](SceneDocument& s) { return &s.horizon_alpha; }, FixedDomain(0.0f, 1.0f), "%.2f"));
     map.emplace("overlay_grid_alpha",
                 FloatField([](SceneDocument& s) { return &s.grid_alpha; }, FixedDomain(0.0f, 1.0f), "%.2f"));
-    map.emplace("overlay_sun_circles_alpha",
-                FloatField([](SceneDocument& s) { return &s.sun_circles_alpha; }, FixedDomain(0.0f, 1.0f), "%.2f"));
-    // The sun circles' angle list — the editor is the overlay section's own (see
-    // CircleAngleListField above).
-    map.emplace("overlay_sun_circle_angles", Special(FieldControl::kSunAngles, FieldEditorKind::kListEditor));
-    // The axis-referenced ring family: the same four editors the sun circles get, under the same
-    // print gate on the colour (doc/rendering/print-mode-subtractive-ink.md §7 instance 4 is the annotation
-    // colour fields, and this is one). Its angle list is the third deliberately unregistered leaf
-    // (see the header); its section fold state is registered further down beside the markers'.
-    map.emplace("overlay_view_dist_line", BoolField([](SceneDocument& s) { return &s.show_view_dist_line; }));
-    map.emplace("overlay_view_dist_label", BoolField([](SceneDocument& s) { return &s.show_view_dist_label; }));
-    map.emplace("overlay_view_dist_color",
-                ColorField([](SceneDocument& s) { return s.view_dist_color; }, NotUnderPrintMode));
-    map.emplace("overlay_view_dist_alpha",
-                FloatField([](SceneDocument& s) { return &s.view_dist_alpha; }, FixedDomain(0.0f, 1.0f), "%.2f"));
-    // The axis-referenced ring family's angle list, behind the same editor as the sun circles'.
-    map.emplace("overlay_view_dist_angles", Special(FieldControl::kViewAngles, FieldEditorKind::kListEditor));
+    const auto width = [](SlotFn<float> slot) {
+      return FloatField(slot, FixedDomain(kMinStrokePx, kMaxStrokePx), "%.1f px");
+    };
+    map.emplace("overlay_horizon_width_px", width([](SceneDocument& s) { return &s.horizon_width_px; }));
+    map.emplace("overlay_grid_width_px", width([](SceneDocument& s) { return &s.grid_width_px; }));
+    for (const auto& spec : kCircleSpecs) {
+      const auto f = spec.family;
+      map.emplace(spec.Key("line"), BoolField([f](SceneDocument& s) { return &s.circles[f].line; }));
+      map.emplace(spec.Key("label"), BoolField([f](SceneDocument& s) { return &s.circles[f].label; }));
+      map.emplace(spec.Key("color"),
+                  ColorField([f](SceneDocument& s) { return s.circles[f].color; }, NotUnderPrintMode));
+      map.emplace(spec.Key("alpha"),
+                  FloatField([f](SceneDocument& s) { return &s.circles[f].alpha; }, FixedDomain(0.f, 1.f), "%.2f"));
+      map.emplace(spec.Key("width_px"), width([f](SceneDocument& s) { return &s.circles[f].width_px; }));
+      auto entry = Special(FieldControl::kCircleAngles, FieldEditorKind::kListEditor);
+      entry.family = f;
+      map.emplace(spec.AnglesKey(), std::move(entry));
+    }
     // The reference-point markers: three entries per marker, registered in a LOOP rather than
     // written out eighteen times. The accessors capture the marker's index and the key comes from
     // MarkerFieldKey — the same function file_io.cpp writes and reads the document with — so the

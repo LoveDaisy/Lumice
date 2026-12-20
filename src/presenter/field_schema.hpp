@@ -69,8 +69,7 @@ enum class FieldControl {
   kAspect,
   kSpectrum,
   kCustomSpectrum,
-  kSunAngles,
-  kViewAngles,
+  kCircleAngles,
   kBackground
 };
 struct FieldSchemaEntry {
@@ -87,6 +86,7 @@ struct FieldSchemaEntry {
   int choice_count = 0;
   bool unlock_look_at = false;
   FieldControl control = FieldControl::kPrimitive;
+  AngularDistFamily family = AngularDistFamily::kSun;
   std::function<float(const SceneDocument&)> read_float;
   std::function<bool(SceneDocument&, float)> edit_float;
   std::function<bool(SceneDocument&, bool)> edit_bool;

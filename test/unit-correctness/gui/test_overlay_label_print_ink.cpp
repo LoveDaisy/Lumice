@@ -50,7 +50,7 @@ gui::AnnotationAnchors ComputeFullSkyView() {
   vin.visible = gui::kVisibleFull;
   vin.overlap = gui::kDualFisheyeOverlap;
   vin.sun_altitude_deg = 20.0f;
-  vin.angular_dist_deg = { 22.0f, 46.0f };
+  vin.angles[lumice::gui::AngularDistFamily::kSun] = { 22.0f, 46.0f };
   vin.elevation_deg = gui::ComputeGridElevationAngles(30.0f);
   vin.longitude_deg = gui::ComputeGridLongitudeAngles(30.0f);
   vin.horizon = true;
@@ -90,9 +90,9 @@ TEST(OverlayLabelPrintInk, ScreenKeepsEachFamilysColourAndPlate) {
   const float w = static_cast<float>(kCanvasW);
   const float h = static_cast<float>(kCanvasH);
 
-  const gui::CurveLabelSet circles = gui::BuildSunCirclesLabelSet(cache, state, w, h);
+  const gui::CurveLabelSet circles = gui::BuildCircleLabelSet(lumice::gui::AngularDistFamily::kSun, cache, state, w, h);
   ASSERT_FALSE(circles.anchors.empty());
-  ExpectColour(circles, state.sun_circles_color, "sun circles");
+  ExpectColour(circles, state.circles[lumice::gui::AngularDistFamily::kSun].color, "sun circles");
   EXPECT_TRUE(circles.has_bg);
 
   const gui::CurveLabelSet horizon = gui::BuildHorizonLabelSet(cache, state, w, h);
@@ -124,7 +124,7 @@ TEST(OverlayLabelPrintInk, PrintMakesEveryFamilyBlackWithNoPlate) {
   const float w = static_cast<float>(kCanvasW);
   const float h = static_cast<float>(kCanvasH);
 
-  const gui::CurveLabelSet circles = gui::BuildSunCirclesLabelSet(cache, state, w, h);
+  const gui::CurveLabelSet circles = gui::BuildCircleLabelSet(lumice::gui::AngularDistFamily::kSun, cache, state, w, h);
   ASSERT_FALSE(circles.anchors.empty());
   ExpectColour(circles, kBlack, "sun circles");
   EXPECT_FALSE(circles.has_bg);

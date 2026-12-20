@@ -596,7 +596,8 @@ inline float WrapAngleDiffDeg(float diff) {
 // needs no separate width rule — only the distance term moves.
 inline std::vector<uint8_t> LevelSetMaskFromField(const std::vector<float>& field, const std::vector<uint8_t>& imaged,
                                                   const std::vector<uint8_t>& drawable, int width, int height,
-                                                  const std::vector<float>& levels, bool circular, int thread_budget) {
+                                                  const std::vector<float>& levels, bool circular, int thread_budget,
+                                                  float half_width_px = kAnnotationLineHalfWidthPx) {
   const size_t n = static_cast<size_t>(width) * static_cast<size_t>(height);
   std::vector<uint8_t> line(n, 0);
   if (field.size() != n || imaged.size() != n || drawable.size() != n || levels.empty()) {
@@ -633,7 +634,7 @@ inline std::vector<uint8_t> LevelSetMaskFromField(const std::vector<float>& fiel
           continue;
         }
         const float half_width =
-            std::clamp(fw, kAnnotationLineFwidthMinDeg, kAnnotationLineFwidthMaxDeg) * kAnnotationLineHalfWidthPx;
+            std::clamp(fw, kAnnotationLineFwidthMinDeg, kAnnotationLineFwidthMaxDeg) * half_width_px;
         for (float level : levels) {
           const float d = field[i] - level;
           if (std::fabs(circular ? WrapAngleDiffDeg(d) : d) < half_width) {

@@ -434,7 +434,9 @@ void RegisterThemeScanTests(ImGuiTestEngine* engine) {
       g_state.show_grid_line = true;
       ctx->Yield(3);
 
-      const ImGuiTestItemInfo drag = ctx->ItemInfo("//##RightPanel/**/##grid_alpha");
+      ctx->ItemClick("//##RightPanel/**/###grid_style");
+      ctx->Yield(3);
+      const ImGuiTestItemInfo drag = ctx->ItemInfo("**/##grid_alpha");
       IM_CHECK_NE(drag.ID, (ImGuiID)0);
 
       Settle(ctx);
@@ -445,7 +447,7 @@ void RegisterThemeScanTests(ImGuiTestEngine* engine) {
 
       // Hover, then drag. The two states push different frame-background tokens, and the point of
       // photographing them separately is that a literal in either one is invisible in the other.
-      ctx->MouseMove("//##RightPanel/**/##grid_alpha");
+      ctx->MouseMove("**/##grid_alpha");
       ctx->Yield(3);
       ExportRegion(ctx, "##RightPanel", "overlay_table_hover");
       if (ctx->IsError()) {

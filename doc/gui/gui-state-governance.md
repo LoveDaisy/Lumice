@@ -393,13 +393,14 @@ Lamp Scene 的 camera/grid/window/capture 是视图宿主的 T-session，不进�
 | `front` | 第二道裁剪：恒关 vs 用户的开关（与 `visible` 正交，见 §9.3） |
 | `globe_back_fade` | globe 背面渐隐范围：commit 臂恒 `0`（纹理是双等面积、本就忽略该字段；预览 shader 在显示期经 `u_globe_back_fade` 自己施加）vs export 臂写用户的值（CLI 的 globe 前向投影按同一权重 `lm_proj::GlobeBackFadeWeight` 叠加背面光）。与 `front` 同一形状：显示期参数，CLI 没有显示期阶段 |
 | `display_mode` | 通道计算显示模式（`normal` / `channel_br`）：commit 臂恒 `normal`（纹理只是线性 XYZ 源，预览 shader 在显示期自己算 B−R 灰度）vs export 臂写用户的值（CLI 在 `PostSnapshot` 对成品 sRGB 做同一公式 `src/util/channel_math.hpp`）。与 `tone` / `globe_back_fade` 同一形状：显示期参数，CLI 没有显示期阶段；机械权威是 `test_scene_commit_chain.cpp` 的 `kDivergingKeys` |
+| `grid.horizon_style` / `grid.display_overlay` | commit 保持旧外观与线性混合；export 写地平线样式并显式选择预览的显示空间混合。五组 `circles` 均为 kView，按圆心独立序列化，具名圆心及其开关随 `angular_dist` 逐条导出，光轴仍用 `view_dist`。输入草稿只属会话。 |
 | `grid.horizon` | 恒开 vs 用户的开关 |
 | `grid.angular_dist` / `grid.view_dist` / `grid.elevation` / `grid.longitude` | 角度表：commit 臂留空 vs export 臂写用户的表（理由见 §9.4）。`view_dist`（v4.39）是 `angular_dist` 的孪生：同一个分叉理由、同一份家族形状，圆心换成相机光轴而不是太阳 |
 | `grid.horizon_label` / `grid.label` / `grid.angular_dist_label` / `grid.view_dist_label` | 文字标注开关：commit 臂恒关 vs 用户的开关。文字烤进纹理会被重投影一起重采样，再被预览自己的 label 层画第二遍 |
 | `grid.elevation_line` / `grid.longitude_line` / `grid.angular_dist_line` / `grid.view_dist_line` | 四族各自的**线**开关：commit 臂恒 `true` vs 用户的开关 |
 | `grid.markers` / `grid.markers_opacity` / `grid.markers_radius_px` | 参考点标记：commit 臂留空表 vs export 臂写全六项 + 家族级外观 |
 
-⚠️ **`grid` 是按子键豁免的，不是整键。** 上表列出的是 `grid` 下**已分叉**的十六个子键；其余 grid
+⚠️ **`grid` 是按子键豁免的，不是整键。** 上表列出的是 `grid` 下**已分叉**的子键；其余 grid
 子字段（每条线的 colors / opacity…）在两条臂上应当相同，整键 erase 会连带停止检查它们是否意外漂移。
 
 ⚠️ 四个 `*_line` 子键有一处**只靠声明成立**的特殊性：commit 臂恒 `true`、export 臂写用户开关，

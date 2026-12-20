@@ -154,6 +154,10 @@ RenderConfig ParseRenderConfig(const nlohmann::json& j_render, const ConfigManag
     if (j_grid.contains("longitude")) {
       j_grid.at("longitude").get_to(render.longitude_grid_);
     }
+    if (j_grid.contains("display_overlay"))
+      j_grid.at("display_overlay").get_to(render.display_overlay_);
+    if (j_grid.contains("horizon_style"))
+      j_grid.at("horizon_style").get_to(render.horizon_style_);
     if (j_grid.contains("horizon")) {
       j_grid.at("horizon").get_to(render.horizon_);
     }

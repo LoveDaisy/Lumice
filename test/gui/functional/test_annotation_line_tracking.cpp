@@ -117,11 +117,12 @@ void InstallScene(gui::GuiState& s) {
   std::copy(kGridColor.begin(), kGridColor.end(), std::begin(s.grid_color));
   s.grid_alpha = 1.0f;
 
-  s.show_sun_circles_line = true;
-  s.show_sun_circles_label = false;
-  s.sun_circle_angles = { 22.0f, 46.0f };
-  std::copy(kCirclesColor.begin(), kCirclesColor.end(), std::begin(s.sun_circles_color));
-  s.sun_circles_alpha = 1.0f;
+  s.circles[lumice::gui::AngularDistFamily::kSun].line = true;
+  s.circles[lumice::gui::AngularDistFamily::kSun].label = false;
+  s.circles[lumice::gui::AngularDistFamily::kSun].angles = { 22.0f, 46.0f };
+  std::copy(kCirclesColor.begin(), kCirclesColor.end(),
+            std::begin(s.circles[lumice::gui::AngularDistFamily::kSun].color));
+  s.circles[lumice::gui::AngularDistFamily::kSun].alpha = 1.0f;
 
   for (gui::MarkerAppearance& m : s.markers) {
     m.show = false;

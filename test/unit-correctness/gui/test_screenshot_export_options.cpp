@@ -37,10 +37,10 @@ gui::GuiState AllOnState() {
   state.show_horizon_label = true;
   state.show_grid_line = true;
   state.show_grid_label = true;
-  state.show_sun_circles_line = true;
-  state.show_sun_circles_label = true;
-  state.show_view_dist_line = true;
-  state.show_view_dist_label = true;
+  state.circles[lumice::gui::AngularDistFamily::kSun].line = true;
+  state.circles[lumice::gui::AngularDistFamily::kSun].label = true;
+  state.circles[lumice::gui::AngularDistFamily::kView].line = true;
+  state.circles[lumice::gui::AngularDistFamily::kView].label = true;
   state.show_lens_border_line = true;
   for (gui::MarkerAppearance& m : state.markers) {
     m.show = true;
@@ -57,8 +57,10 @@ gui::PreviewParams ParamsFor(const gui::GuiState& state) {
   gui::PreviewParams params;
   params.overlay.show_horizon = state.show_horizon_line;
   params.overlay.show_grid = state.show_grid_line;
-  params.overlay.show_sun_circles = state.show_sun_circles_line;
-  params.overlay.show_view_dist = state.show_view_dist_line;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line =
+      state.circles[lumice::gui::AngularDistFamily::kSun].line;
+  params.overlay.circles[lumice::gui::AngularDistFamily::kView].line =
+      state.circles[lumice::gui::AngularDistFamily::kView].line;
   params.overlay.show_lens_border = state.show_lens_border_line;
   params.overlay.marker_screen_pos = gui::MakeAllSentinelMarkerPositions();
   for (int i = 0; i < LUMICE_ANNOTATION_MARKER_COUNT; ++i) {
@@ -76,8 +78,10 @@ gui::PreviewParams ParamsFor(const gui::GuiState& state) {
 void ExpectSameSelectableFields(const gui::PreviewParams& got, const gui::PreviewParams& want) {
   EXPECT_EQ(got.overlay.show_horizon, want.overlay.show_horizon);
   EXPECT_EQ(got.overlay.show_grid, want.overlay.show_grid);
-  EXPECT_EQ(got.overlay.show_sun_circles, want.overlay.show_sun_circles);
-  EXPECT_EQ(got.overlay.show_view_dist, want.overlay.show_view_dist);
+  EXPECT_EQ(got.overlay.circles[lumice::gui::AngularDistFamily::kSun].line,
+            want.overlay.circles[lumice::gui::AngularDistFamily::kSun].line);
+  EXPECT_EQ(got.overlay.circles[lumice::gui::AngularDistFamily::kView].line,
+            want.overlay.circles[lumice::gui::AngularDistFamily::kView].line);
   EXPECT_EQ(got.overlay.show_lens_border, want.overlay.show_lens_border);
   EXPECT_EQ(got.overlay.marker_screen_pos, want.overlay.marker_screen_pos);
   EXPECT_EQ(got.display_mode, want.display_mode);
@@ -98,10 +102,10 @@ TEST(ScreenshotExportOptions, PrefillReadsEveryPanelSwitch) {
     state.show_horizon_label = !a;
     state.show_grid_line = !a;
     state.show_grid_label = a;
-    state.show_sun_circles_line = a;
-    state.show_sun_circles_label = !a;
-    state.show_view_dist_line = !a;
-    state.show_view_dist_label = a;
+    state.circles[lumice::gui::AngularDistFamily::kSun].line = a;
+    state.circles[lumice::gui::AngularDistFamily::kSun].label = !a;
+    state.circles[lumice::gui::AngularDistFamily::kView].line = !a;
+    state.circles[lumice::gui::AngularDistFamily::kView].label = a;
     state.show_lens_border_line = a;
     for (gui::MarkerAppearance& m : state.markers) {
       m.show = false;
@@ -117,10 +121,10 @@ TEST(ScreenshotExportOptions, PrefillReadsEveryPanelSwitch) {
     EXPECT_EQ(sel.horizon_label, !a) << "pattern " << pattern;
     EXPECT_EQ(sel.grid_line, !a) << "pattern " << pattern;
     EXPECT_EQ(sel.grid_label, a) << "pattern " << pattern;
-    EXPECT_EQ(sel.sun_circles_line, a) << "pattern " << pattern;
-    EXPECT_EQ(sel.sun_circles_label, !a) << "pattern " << pattern;
-    EXPECT_EQ(sel.view_dist_line, !a) << "pattern " << pattern;
-    EXPECT_EQ(sel.view_dist_label, a) << "pattern " << pattern;
+    EXPECT_EQ(sel.circles[lumice::gui::AngularDistFamily::kSun].line, a) << "pattern " << pattern;
+    EXPECT_EQ(sel.circles[lumice::gui::AngularDistFamily::kSun].label, !a) << "pattern " << pattern;
+    EXPECT_EQ(sel.circles[lumice::gui::AngularDistFamily::kView].line, !a) << "pattern " << pattern;
+    EXPECT_EQ(sel.circles[lumice::gui::AngularDistFamily::kView].label, a) << "pattern " << pattern;
     EXPECT_EQ(sel.lens_border_line, a) << "pattern " << pattern;
     EXPECT_EQ(sel.markers_line, a) << "pattern " << pattern;
     EXPECT_EQ(sel.markers_label, !a) << "pattern " << pattern;
@@ -134,7 +138,7 @@ TEST(ScreenshotExportOptions, PrefilledSelectionLeavesTheParamsAsTheScreenHasThe
   gui::GuiState all_on = AllOnState();
   gui::GuiState mixed = AllOnState();
   mixed.show_grid_line = false;
-  mixed.show_sun_circles_label = false;
+  mixed.circles[lumice::gui::AngularDistFamily::kSun].label = false;
   mixed.markers[1].show = false;
   mixed.markers[3].label = false;
   mixed.renderer.display_mode = LUMICE_DISPLAY_MODE_CHANNEL_BR;
@@ -160,8 +164,6 @@ TEST(ScreenshotExportOptions, ClearingALineBitDropsOnlyThatFamily) {
   const Case cases[] = {
     { "horizon", &gui::ScreenshotExportSelection::horizon_line, &gui::OverlayDecoration::show_horizon },
     { "grid", &gui::ScreenshotExportSelection::grid_line, &gui::OverlayDecoration::show_grid },
-    { "sun circles", &gui::ScreenshotExportSelection::sun_circles_line, &gui::OverlayDecoration::show_sun_circles },
-    { "view circles", &gui::ScreenshotExportSelection::view_dist_line, &gui::OverlayDecoration::show_view_dist },
     { "lens border", &gui::ScreenshotExportSelection::lens_border_line, &gui::OverlayDecoration::show_lens_border },
   };
   for (const Case& c : cases) {
@@ -174,6 +176,18 @@ TEST(ScreenshotExportOptions, ClearingALineBitDropsOnlyThatFamily) {
     SCOPED_TRACE(c.name);
     ExpectSameSelectableFields(params, want);
   }
+  for (const auto& spec : gui::kCircleSpecs) {
+    auto enabled = state;
+    enabled.circles[spec.family].line = true;
+    auto sel = gui::MakeScreenshotExportSelectionFromState(enabled);
+    sel.circles[spec.family].line = false;
+    auto params = screen;
+    params.overlay.circles = enabled.circles;
+    gui::ApplyScreenshotExportSelectionToParams(sel, enabled, kPhotoNoComposite, params);
+    for (const auto& other : gui::kCircleSpecs)
+      EXPECT_EQ(params.overlay.circles[other.family].line,
+                other.family != spec.family && enabled.circles[other.family].line);
+  }
 }
 
 // The clamp is here, not in the popup: a selection bit set for a family the panel has off cannot
@@ -182,8 +196,8 @@ TEST(ScreenshotExportOptions, ASetBitCannotAddAFamilyThePanelHasOff) {
   gui::GuiState state;
   state.show_horizon_line = false;
   state.show_grid_line = false;
-  state.show_sun_circles_line = false;
-  state.show_view_dist_line = false;
+  state.circles[lumice::gui::AngularDistFamily::kSun].line = false;
+  state.circles[lumice::gui::AngularDistFamily::kView].line = false;
   state.show_lens_border_line = false;
   for (gui::MarkerAppearance& m : state.markers) {
     m.show = false;
@@ -192,8 +206,8 @@ TEST(ScreenshotExportOptions, ASetBitCannotAddAFamilyThePanelHasOff) {
   gui::ApplyScreenshotExportSelectionToParams(gui::ScreenshotExportSelection{}, state, kPhotoNoComposite, params);
   EXPECT_FALSE(params.overlay.show_horizon);
   EXPECT_FALSE(params.overlay.show_grid);
-  EXPECT_FALSE(params.overlay.show_sun_circles);
-  EXPECT_FALSE(params.overlay.show_view_dist);
+  EXPECT_FALSE(params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line);
+  EXPECT_FALSE(params.overlay.circles[lumice::gui::AngularDistFamily::kView].line);
   EXPECT_FALSE(params.overlay.show_lens_border);
   EXPECT_EQ(params.overlay.marker_screen_pos, gui::MakeAllSentinelMarkerPositions());
 }

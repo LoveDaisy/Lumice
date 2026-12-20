@@ -910,21 +910,22 @@ namespace {
 
 // Copy an angle list into one of LUMICE_RenderParam's fixed-capacity grid arrays, giving every
 // entry the same appearance. The GUI has one colour picker and one alpha slider per family, while
-// core's schema styles each line individually — the GUI is a restricted special case of it, and
-// repeating the shared values is how that restriction is expressed. `width` is left at core's
-// GridLineParam default: nothing reads it (the mask generator derives its own half-width), so
-// writing the GUI's line width there would export a number that changes no pixel.
-// Caller guarantees angles.size() <= LUMICE_MAX_CONFIG_GRID_LINES.
-void FillGridLines(const std::vector<float>& angles, const float color[3], float alpha, LUMICE_GridLine* out,
-                   int* out_count) {
-  const int n = std::min(static_cast<int>(angles.size()), LUMICE_MAX_CONFIG_GRID_LINES);
-  for (int k = 0; k < n; k++) {
-    out[k].value = angles[static_cast<size_t>(k)];
-    out[k].width = 1.0f;  // core GridLineParam::width_ default
-    out[k].opacity = alpha;
-    std::copy(color, color + 3, std::begin(out[k].color));
+// core's schema styles each line individually — the GUI is a restricted special case of it.
+// Keep the historical inert width at its wire default. Only width_px controls coverage.
+void FillGridLines(const std::vector<float>& angles, const float color[3], float alpha, float width_px,
+                   LUMICE_GridLine* out, int* out_count, int center = 0, int draw = 0) {
+  for (float angle : angles) {
+    if (*out_count >= LUMICE_MAX_CONFIG_GRID_LINES)
+      break;
+    auto& line = out[(*out_count)++];
+    line.value = angle;
+    line.width = 1;
+    line.width_px = width_px;
+    line.opacity = alpha;
+    line.center = center;
+    line.draw = draw;
+    std::copy_n(color, 3, line.color);
   }
-  *out_count = n;
 }
 
 }  // namespace
@@ -1224,49 +1225,29 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
       // had when the export wrote the inverse of its switch.
       dst.horizon_label = state.show_horizon_label ? 1 : 0;
       dst.grid_label = state.show_grid_label ? 1 : 0;
-      dst.angular_dist_label = state.show_sun_circles_label ? 1 : 0;
-      // Angular-distance circles, same story as the horizon and gated the same way: the switch is
-      // an overlay-group field, so an export that ignored it would draw circles the user turned
-      // off. What differs from the horizon is that these carry data, not just a flag — the angles
-      // are the user's own list.
-      //
-      // TWO SWITCHES, TWO FIELDS. The angle list is filled when EITHER switch is on, because the
-      // list is what both of them need — core draws a family's numbers off the same angles it draws
-      // its lines from — and `angular_dist_line` then says which of the two the user actually
-      // asked for. Reading only the line switch for the list is what this arm used to do, and it
-      // dropped the numbers of anyone who had turned the lines off and the labels on; filling the
-      // list unconditionally would instead draw lines they had switched off. Neither trade is
-      // needed any more: core grew a per-family line flag in v4.26, which is what makes "labels
-      // without lines" expressible at all.
-      //
-      // Every entry gets the SAME colour and opacity because the GUI has one colour picker and one
-      // alpha slider for the whole set; core's schema styles each line individually and the GUI is
-      // a restricted special case of it, not the other way round. The width field is left at its
-      // default: nothing reads it (the mask generator derives its own half-width), so writing the
-      // GUI's line width there would export a number that changes no pixel.
-      // No overflow check here, unlike the grid below: `state.sun_circle_angles` is not an expanded
-      // list, it is the user's own typed list, and it is capped at `kMaxAnnotationCircles` (16) the moment
-      // an angle is added (gui_constants.hpp / angular_dist_rules.hpp) — well under
-      // `LUMICE_MAX_CONFIG_GRID_LINES` (64). Widening this gate to `|| label` therefore does not
-      // open a reachable overflow path the way it does for the grid, whose list is FOV-derived and
-      // can genuinely exceed the ABI cap; there is nothing to refuse here.
-      dst.angular_dist_count = 0;
-      if (state.show_sun_circles_line || state.show_sun_circles_label) {
-        FillGridLines(state.sun_circle_angles, state.sun_circles_color, state.sun_circles_alpha, dst.angular_dist,
-                      &dst.angular_dist_count);
+      dst.display_overlay = 1;
+      dst.custom_horizon_style = 1;
+      dst.horizon_width_px = state.horizon_width_px;
+      dst.horizon_opacity = state.horizon_alpha;
+      std::copy_n(state.horizon_color, 3, dst.horizon_color);
+      // Preserve the legacy Sun and optical-axis switches. Other centres override the sun
+      // switches on their own lines, including when only their labels are requested.
+      static_assert((kCircleSpecs.size() - 1) * kMaxAnnotationCircles <= LUMICE_MAX_CONFIG_GRID_LINES);
+      dst.angular_dist_count = dst.view_dist_count = 0;
+      dst.angular_dist_line = state.circles[AngularDistFamily::kSun].line;
+      dst.angular_dist_label = state.circles[AngularDistFamily::kSun].label;
+      dst.view_dist_line = state.circles[AngularDistFamily::kView].line;
+      dst.view_dist_label = state.circles[AngularDistFamily::kView].label;
+      for (const auto& spec : kCircleSpecs) {
+        const auto& c = state.circles[spec.family];
+        if (!c.line && !c.label)
+          continue;
+        const bool axis = spec.family == AngularDistFamily::kView;
+        const bool named = !axis && spec.family != AngularDistFamily::kSun;
+        FillGridLines(c.angles, c.color, c.alpha, c.width_px, axis ? dst.view_dist : dst.angular_dist,
+                      axis ? &dst.view_dist_count : &dst.angular_dist_count, named ? spec.marker + 1 : 0,
+                      named ? (int(c.line) | (int(c.label) << 1)) : 0);
       }
-      dst.angular_dist_line = state.show_sun_circles_line ? 1 : 0;
-      // The view circles — the same family shape about the optical axis, filled by the same rule
-      // and with the same "no overflow check" argument: `state.view_dist_angles` is a typed list
-      // capped at kMaxAnnotationCircles the moment an angle is added. Nothing here names the axis:
-      // the CLI derives it from render.view, which this arm already writes.
-      dst.view_dist_label = state.show_view_dist_label ? 1 : 0;
-      dst.view_dist_count = 0;
-      if (state.show_view_dist_line || state.show_view_dist_label) {
-        FillGridLines(state.view_dist_angles, state.view_dist_color, state.view_dist_alpha, dst.view_dist,
-                      &dst.view_dist_count);
-      }
-      dst.view_dist_line = state.show_view_dist_line ? 1 : 0;
       // The coordinate grid — parallels and meridians. Same gating and same shared-appearance
       // story as the circles above, with one difference that matters: the angles are NOT a list
       // the user typed. The GUI derives them from ONE FOV-adaptive step (ComputeGridStep), and
@@ -1309,8 +1290,10 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
                           LUMICE_MAX_CONFIG_GRID_LINES);
           return nullptr;
         }
-        FillGridLines(elevation, state.grid_color, state.grid_alpha, dst.elevation_grid, &dst.elevation_grid_count);
-        FillGridLines(longitude, state.grid_color, state.grid_alpha, dst.longitude_grid, &dst.longitude_grid_count);
+        FillGridLines(elevation, state.grid_color, state.grid_alpha, state.grid_width_px, dst.elevation_grid,
+                      &dst.elevation_grid_count);
+        FillGridLines(longitude, state.grid_color, state.grid_alpha, state.grid_width_px, dst.longitude_grid,
+                      &dst.longitude_grid_count);
       }
       // The reference-point markers. Unlike the three line families they carry no angle list —
       // each id names a fixed direction — so the only data is which ids are on and what colour

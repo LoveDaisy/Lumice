@@ -19,6 +19,7 @@
 #include "core/scene_values.hpp"
 #include "include/lumice_scene.h"
 #include "server/c_api_scene_internal.hpp"
+#include "util/annotation_line_width.hpp"
 #include "util/logger.hpp"
 #include "util/path_utils.hpp"
 
@@ -203,6 +204,18 @@ LUMICE_ErrorCode LUMICE_SceneAddRenderer(LUMICE_Scene* scene, const LUMICE_Rende
       renderer->longitude_grid_count < 0 || renderer->longitude_grid_count > LUMICE_MAX_CONFIG_GRID_LINES) {
     return LUMICE_ERR_INVALID_CONFIG;
   }
+  const auto valid_lines = [](const LUMICE_GridLine* lines, int n) {
+    return std::all_of(lines, lines + n, [](const LUMICE_GridLine& l) {
+      return (!l.width_px || ns::ValidStrokePx(l.width_px)) && l.center >= 0 && l.center <= LUMICE_MAX_CONFIG_MARKERS &&
+             l.draw >= 0 && l.draw <= 3;
+    });
+  };
+  if ((renderer->horizon_width_px && !ns::ValidStrokePx(renderer->horizon_width_px)) ||
+      !valid_lines(renderer->angular_dist, renderer->angular_dist_count) ||
+      !valid_lines(renderer->view_dist, renderer->view_dist_count) ||
+      !valid_lines(renderer->elevation_grid, renderer->elevation_grid_count) ||
+      !valid_lines(renderer->longitude_grid, renderer->longitude_grid_count))
+    return LUMICE_ERR_INVALID_CONFIG;
   auto& arr = scene->root["render"];
   if (arr.size() >= LUMICE_MAX_CONFIG_RENDERERS) {
     return LUMICE_ERR_INVALID_CONFIG;

@@ -94,16 +94,15 @@ void AppendLabels(const std::vector<annotation::Label>& in, int line_index, std:
   }
 }
 
-// The horizon annotation's appearance. Fixed constants, not config: core has no per-annotation
-// appearance fields for it (unlike GridLineParam), and inventing config for one line is a wider
-// decision than drawing it. The value is the GUI overlay's own horizon default, sRGB {0.8, 0.2,
-// 0.2} at alpha 0.6 (gui_state.hpp horizon_color / horizon_alpha).
-//
-// File scope rather than local to PostSnapshot because the horizon's LINE and its LABELS have to
-// be the same colour, and they are painted by two different functions. Two copies of 0.6f would be
-// two things free to drift apart.
-constexpr float kOutlineAlpha = 0.6f;
-constexpr float kOutlineSrgb[3]{ 0.8f, 0.2f, 0.2f };
+void AnnotationColor(bool display, const float srgb[3], float rgb[3]) {
+  if (display)
+    std::copy_n(srgb, 3, rgb);
+  else
+    SrgbToLinearRgb(srgb, rgb);
+}
+float StrokeHalfWidth(float px) {
+  return px > 0 ? px * 0.5f : kAnnotationLineHalfWidthPx;
+}
 
 // One annotation layer composited over what is already there, in LINEAR RGB. Both renderer-side
 // callers of this rule live in this file (PostSnapshot's four layer blends and PaintLabels' text),
@@ -914,32 +913,26 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
   const int total_pix = config_.resolution_[0] * config_.resolution_[1];
   AnnotationLayers layers;
 
-  // The celestial-horizon annotation. Gated here rather than at build time — see the member's
-  // declaration. Its colour comes from the file-scope kOutlineSrgb / kOutlineAlpha, converted here
-  // because this blend happens in LINEAR RGB — same domain and same place in the chain as the
-  // background term in the pixel loop, which is the repo's standing rule for anything added to
-  // radiance before the transfer curve.
+  // The horizon shares one style between the outline and its labels.
   //
   // `config_.horizon_` alone, NOT ORed with horizon_label_: whether the LINE is painted is this
   // flag's own question. The label half is independent of it and is decided in PaintLabels().
   layers.paint_outline = config_.horizon_ && horizon_mask_.size() == static_cast<size_t>(total_pix);
-  SrgbToLinearRgb(kOutlineSrgb, layers.outline_rgb);
+  AnnotationColor(config_.display_overlay_, config_.horizon_style_.color_, layers.outline_rgb);
 
-  // The angular-distance circles and the coordinate grid (parallels + meridians). Unlike the
-  // horizon these carry their own appearance (GridLineParam::opacity_ / color_), so the pre-pass
-  // below converts each line's colour to linear once instead of per pixel. `width_` is read and
-  // round-tripped but has no effect: the mask generator derives its own half-width from the local
-  // gradient and takes no width input.
+  // Convert once to the selected blend space, not once per pixel.
   //
   // The colour is per line, so the masks are per line too, and a pixel on two circles is blended
   // twice — which is what the preview shader's loop already does, in this same order.
   //
   // Turn one family's (mask, GridLineParam) pairs into blend-ready layers: drop the degenerate and
-  // the fully transparent, convert each line's sRGB colour to linear once. Shared by all three
-  // families — they differ only in which list they read, never in how a line becomes a layer.
-  const auto collect_layers = [total_pix](const std::vector<std::vector<uint8_t>>& masks,
-                                          const std::vector<GridLineParam>& lines, std::vector<LineLayer>& out) {
+  // the fully transparent, and use the selected blend space for every family.
+  const auto collect_layers = [this, total_pix](const std::vector<std::vector<uint8_t>>& masks,
+                                                const std::vector<GridLineParam>& lines, std::vector<LineLayer>& out,
+                                                bool enabled = true, bool angular = false) {
     for (size_t k = 0; k < masks.size() && k < lines.size(); ++k) {
+      if (!(angular && lines[k].draw_ ? (lines[k].draw_ & 1) != 0 : enabled))
+        continue;
       if (masks[k].size() != static_cast<size_t>(total_pix)) {
         continue;  // degenerate view: ComputeOverlay returned an empty mask
       }
@@ -948,7 +941,7 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
         continue;
       }
       LineLayer layer{ masks[k].data(), { 0.0f, 0.0f, 0.0f }, alpha };
-      SrgbToLinearRgb(lines[k].color_, layer.rgb);
+      AnnotationColor(config_.display_overlay_, lines[k].color_, layer.rgb);
       out.push_back(layer);
     }
   };
@@ -971,10 +964,15 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
     collect_layers(longitude_masks_, config_.longitude_grid_, layers.grid);
   }
 
+  layers.union_grid =
+      config_.display_overlay_ && std::all_of(layers.grid.begin(), layers.grid.end(), [&](const LineLayer& layer) {
+        const auto& first = layers.grid.front();
+        return first.alpha == layer.alpha &&
+               std::equal(std::begin(first.rgb), std::end(first.rgb), std::begin(layer.rgb));
+      });
   layers.angular_dist.reserve(angular_dist_masks_.size());
-  if (config_.angular_dist_grid_line_) {
-    collect_layers(angular_dist_masks_, config_.angular_dist_grid_, layers.angular_dist);
-  }
+  collect_layers(angular_dist_masks_, config_.angular_dist_grid_, layers.angular_dist, config_.angular_dist_grid_line_,
+                 true);
   // The axis-referenced circles, a layer of their own so their place in the order is explicit:
   // above the sun circles, below the outline — see the blend loop.
   layers.view_dist.reserve(view_dist_masks_.size());
@@ -992,9 +990,8 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
     if (config_.longitude_grid_line_) {
       collect_layers(longitude_far_masks_, config_.longitude_grid_, layers.far_grid);
     }
-    if (config_.angular_dist_grid_line_) {
-      collect_layers(angular_dist_far_masks_, config_.angular_dist_grid_, layers.far_angular_dist);
-    }
+    collect_layers(angular_dist_far_masks_, config_.angular_dist_grid_, layers.far_angular_dist,
+                   config_.angular_dist_grid_line_, true);
     if (config_.view_dist_grid_line_) {
       collect_layers(view_dist_far_masks_, config_.view_dist_grid_, layers.far_view_dist);
     }
@@ -1027,7 +1024,7 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
         continue;
       }
       MarkerLayer layer{ marker_points_[static_cast<size_t>(m.id_)], { 0.0f, 0.0f, 0.0f } };
-      SrgbToLinearRgb(m.color_, layer.rgb);
+      AnnotationColor(config_.display_overlay_, m.color_, layer.rgb);
       layers.markers.push_back(layer);
     }
   } else if (config_.zenith_nadir_.enabled_) {
@@ -1040,7 +1037,7 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
     layers.marker_alpha = std::clamp(config_.zenith_nadir_.opacity_, 0.0f, 1.0f);
     layers.marker_radius_px = config_.zenith_nadir_.radius_px_;
     float rgb[3]{ 0.0f, 0.0f, 0.0f };
-    SrgbToLinearRgb(config_.zenith_nadir_.color_, rgb);
+    AnnotationColor(config_.display_overlay_, config_.zenith_nadir_.color_, rgb);
     layers.markers.push_back({ marker_points_[annotation::kMarkerZenith], { rgb[0], rgb[1], rgb[2] } });
     layers.markers.push_back({ marker_points_[annotation::kMarkerNadir], { rgb[0], rgb[1], rgb[2] } });
   }
@@ -1055,17 +1052,13 @@ RenderConsumer::AnnotationLayers RenderConsumer::BuildAnnotationLayers() const {
   return layers;
 }
 
-// The annotation composite for ONE pixel, over whatever `rgb` already holds in linear RGB. This is
+// The annotation composite for one pixel, in the space selected by FinishPixel. This is
 // the single implementation both frame paths call: the fused pixel loop hands it the pixel's
 // exposed colour with its background already added, the zero-scale exit hands it the tone's
 // zero-energy colour, and the layers, their order and their blend are the same object either way.
 // A second copy of this loop "kept in step" with the first is exactly what this method exists not
 // to have — test_render_consumer_intensity_independence.cpp holds the two paths to the same bytes.
-//
-// After the background (the line is drawn ON the sky, not under it), before the clamp, and in
-// linear — the same three constraints the background term satisfies.
-//
-// The layer order is the preview shader's own (grid -> sun circles -> horizon -> zenith/nadir,
+// The layer order is the preview shader's own (grid -> sky and lens circles -> horizon -> markers,
 // overlayAuxLines in preview_renderer.cpp); the two paths have to agree about which line wins
 // where they cross.
 //
@@ -1093,50 +1086,30 @@ void RenderConsumer::CompositeAnnotations(AnnotationLayers& layers, int i, bool 
           p.valid && std::fabs(std::hypot(px - p.px, py - p.py) - layers.marker_radius_px) < kMarkerHalfWidthPx);
     }
   }
-  // The globe's far side first, so every near-side layer below wins a pixel both touch — the
-  // preview shader's order (overlayAuxLines: far curves, then near curves, then markers). Each
-  // layer's alpha is scaled by the far side's fade weight at this pixel. All four lists are empty
-  // off the globe or at globe_back_fade_ 0, so this whole block is then a no-op and the bytes below
-  // are what they were before it existed.
+  // The preview grid is one layer. Circles always blend once per stroke, even
+  // for coincident radii. On a Globe apply the far weight to EACH stroke.
+  const auto composite = [&](const auto& grid, const auto& circles, const auto& view, bool outline, float weight) {
+    for (const auto* family : { &grid, &circles, &view }) {
+      for (const auto& layer : *family) {
+        if (!layer.mask[i])
+          continue;
+        for (int j = 0; j < 3; ++j)
+          rgb[j] = BlendAnnotation(rgb[j], layer.alpha * weight, layer.rgb[j], print_mode);
+        if (layers.union_grid && family == &grid)
+          break;
+      }
+    }
+    if (outline)
+      for (int j = 0; j < 3; ++j)
+        rgb[j] = BlendAnnotation(rgb[j], config_.horizon_style_.opacity_ * weight, layers.outline_rgb[j], print_mode);
+  };
   if (!layers.far_grid.empty() || !layers.far_angular_dist.empty() || !layers.far_view_dist.empty() ||
       layers.paint_far_outline) {
-    const float w = globe_far_weight_[static_cast<size_t>(i)];
-    const bool far_outline = layers.paint_far_outline && horizon_far_mask_[static_cast<size_t>(i)] != 0;
-    for (int j = 0; j < 3; j++) {
-      for (const auto* family : { &layers.far_grid, &layers.far_angular_dist, &layers.far_view_dist }) {
-        for (const auto& layer : *family) {
-          if (layer.mask[i] != 0) {
-            rgb[j] = BlendAnnotation(rgb[j], layer.alpha * w, layer.rgb[j], print_mode);
-          }
-        }
-      }
-      if (far_outline) {
-        rgb[j] = BlendAnnotation(rgb[j], kOutlineAlpha * w, layers.outline_rgb[j], print_mode);
-      }
-    }
+    composite(layers.far_grid, layers.far_angular_dist, layers.far_view_dist,
+              layers.paint_far_outline && horizon_far_mask_[i], globe_far_weight_[i]);
   }
-  for (int j = 0; j < 3; j++) {
-    for (const auto& layer : layers.grid) {
-      if (layer.mask[i] != 0) {
-        rgb[j] = BlendAnnotation(rgb[j], layer.alpha, layer.rgb[j], print_mode);
-      }
-    }
-    for (const auto& layer : layers.angular_dist) {
-      if (layer.mask[i] != 0) {
-        rgb[j] = BlendAnnotation(rgb[j], layer.alpha, layer.rgb[j], print_mode);
-      }
-    }
-    // The view circles sit directly above the sun circles they are the twin of and below the
-    // outline, so the horizon still wins over every ring family — the same relation the sun
-    // circles already had to it.
-    for (const auto& layer : layers.view_dist) {
-      if (layer.mask[i] != 0) {
-        rgb[j] = BlendAnnotation(rgb[j], layer.alpha, layer.rgb[j], print_mode);
-      }
-    }
-    if (paint_outline) {
-      rgb[j] = BlendAnnotation(rgb[j], kOutlineAlpha, layers.outline_rgb[j], print_mode);
-    }
+  composite(layers.grid, layers.angular_dist, layers.view_dist, paint_outline, 1.f);
+  for (int j = 0; j < 3; ++j) {
     // One independent blend per layer rather than one on the union, matching the shader: where
     // two rings overlap it composites both, and so does this. In list order, which for the
     // legacy pair is zenith then nadir — the order the two hardcoded ifs this replaced had.
@@ -1148,6 +1121,18 @@ void RenderConsumer::CompositeAnnotations(AnnotationLayers& layers, int i, bool 
       }
     }
   }
+}
+// Keep legacy linear-light composition. GUI exports explicitly request the
+// display-space operation used by the live shader and off-screen framebuffer.
+void RenderConsumer::FinishPixel(AnnotationLayers& layers, int i, bool print_mode, float rgb[3]) {
+  if (!config_.display_overlay_)
+    CompositeAnnotations(layers, i, print_mode, rgb);
+  for (int j = 0; j < 3; ++j)
+    rgb[j] = LinearToSrgb(std::clamp(rgb[j], 0.f, 1.f));
+  if (config_.display_overlay_)
+    CompositeAnnotations(layers, i, print_mode, rgb);
+  for (int j = 0; j < 3; ++j)
+    snapshot_image_buffer_[i * 3 + j] = static_cast<uint8_t>(std::clamp(rgb[j], 0.f, 1.f) * 255);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -1188,12 +1173,7 @@ void RenderConsumer::PostSnapshot() {
     ApplyDisplayMode(config_.display_mode_, print_mode, zero_energy);
     for (int i = 0; i < total_pix; i++) {
       float rgb[3]{ zero_energy[0], zero_energy[1], zero_energy[2] };
-      CompositeAnnotations(layers, i, print_mode, rgb);
-      for (int j = 0; j < 3; j++) {
-        rgb[j] = std::clamp(rgb[j], 0.0f, 1.0f);
-        rgb[j] = LinearToSrgb(rgb[j]);
-        snapshot_image_buffer_[i * 3 + j] = static_cast<uint8_t>(rgb[j] * 255);
-      }
+      FinishPixel(layers, i, print_mode, rgb);
     }
     PaintLabels();
     return;
@@ -1358,12 +1338,7 @@ void RenderConsumer::PostSnapshot() {
         // B-R reads the exposed, visibility-clipped halo without sky. Normal alone adds sky;
         // annotations are drawn ON either image in their own colours.
         ApplyDisplayMode(config_.display_mode_, print_mode, rgb);
-        CompositeAnnotations(band_layers, i, print_mode, rgb);
-        for (int j = 0; j < 3; j++) {
-          rgb[j] = std::clamp(rgb[j], 0.0f, 1.0f);
-          rgb[j] = LinearToSrgb(rgb[j]);
-          snapshot_image_buffer_[i * 3 + j] = static_cast<uint8_t>(rgb[j] * 255);
-        }
+        FinishPixel(band_layers, i, print_mode, rgb);
       }  // col
     }  // row
   });
@@ -1410,7 +1385,8 @@ void RenderConsumer::PaintLabels() {
   // its line being made transparent, because opacity is the appearance a label inherits. The two
   // look alike and are not: see render_config.hpp's *_label_ comment for why the second half is
   // deliberate rather than an omission.
-  const auto collect = [&draws](const std::vector<annotation::Label>& labels, const std::vector<GridLineParam>& lines) {
+  const auto collect = [this, &draws](const std::vector<annotation::Label>& labels,
+                                      const std::vector<GridLineParam>& lines) {
     for (const annotation::Label& label : labels) {
       const auto index = static_cast<size_t>(label.index);
       if (label.index < 0 || index >= lines.size()) {
@@ -1421,7 +1397,7 @@ void RenderConsumer::PaintLabels() {
         continue;
       }
       LabelDraw draw{ &label, { 0.0f, 0.0f, 0.0f }, alpha };
-      SrgbToLinearRgb(lines[index].color_, draw.rgb);
+      AnnotationColor(config_.display_overlay_, lines[index].color_, draw.rgb);
       draws.push_back(draw);
     }
   };
@@ -1429,13 +1405,13 @@ void RenderConsumer::PaintLabels() {
   collect(longitude_labels_, config_.longitude_grid_);
   collect(angular_dist_labels_, config_.angular_dist_grid_);
   collect(view_dist_labels_, config_.view_dist_grid_);
-  // The horizon's, in the line's own fixed colour — it has no GridLineParam to read, and no
-  // user-facing opacity knob either.
+  // Label-only horizons use the same style.
   {
     float horizon_rgb[3];
-    SrgbToLinearRgb(kOutlineSrgb, horizon_rgb);
+    AnnotationColor(config_.display_overlay_, config_.horizon_style_.color_, horizon_rgb);
     for (const annotation::Label& label : horizon_labels_) {
-      draws.push_back(LabelDraw{ &label, { horizon_rgb[0], horizon_rgb[1], horizon_rgb[2] }, kOutlineAlpha });
+      draws.push_back(
+          LabelDraw{ &label, { horizon_rgb[0], horizon_rgb[1], horizon_rgb[2] }, config_.horizon_style_.opacity_ });
     }
   }
   if (draws.empty()) {
@@ -1482,13 +1458,11 @@ void RenderConsumer::PaintLabels() {
         const float a = draw.alpha * static_cast<float>(coverage) * (1.0f / 255.0f);
         const size_t base = (static_cast<size_t>(y) * static_cast<size_t>(width_px) + static_cast<size_t>(x)) * 3u;
         for (int j = 0; j < 3; ++j) {
-          // Back to linear, blend, forward again. The main loop left these bytes sRGB-encoded, and
-          // compositing in that domain would darken or lighten the mix depending on the
-          // background — the same reason every other annotation layer blends before the transfer
-          // curve rather than after it.
-          const float dst = SrgbToLinear(static_cast<float>(snapshot_image_buffer_[base + j]) * (1.0f / 255.0f));
-          const float mixed = std::clamp(BlendAnnotation(dst, a, draw.rgb[j], print_mode), 0.0f, 1.0f);
-          snapshot_image_buffer_[base + j] = static_cast<uint8_t>(LinearToSrgb(mixed) * 255);
+          const float byte = static_cast<float>(snapshot_image_buffer_[base + j]) / 255.f;
+          const float dst = config_.display_overlay_ ? byte : SrgbToLinear(byte);
+          const float mixed = std::clamp(BlendAnnotation(dst, a, draw.rgb[j], print_mode), 0.f, 1.f);
+          snapshot_image_buffer_[base + j] =
+              static_cast<uint8_t>((config_.display_overlay_ ? mixed : LinearToSrgb(mixed)) * 255);
         }
       }
     }
@@ -1628,10 +1602,10 @@ void RenderConsumer::RebuildAngularDistMasks() {
   float sun_dir[3];
   annotation::SunWorldDir(sun_, sun_dir);
 
-  std::vector<float> angles;
-  angles.reserve(lines.size());
+  std::vector<StrokeKey> strokes;
   for (const auto& line : lines) {
-    angles.push_back(line.value_);
+    strokes.push_back({ line.value_, line.width_px_, line.center_,
+                        line.draw_ ? (line.draw_ & 2) != 0 : config_.angular_dist_label_ });
   }
 
   // The label switch joins the angle list and the sun in the change detector, because it is an
@@ -1639,19 +1613,18 @@ void RenderConsumer::RebuildAngularDistMasks() {
   // detector that watched only the geometry would keep the previous (empty) anchor list exactly
   // when the user has just asked for the text.
   const bool want_labels = config_.angular_dist_label_;
-  if (angular_dist_masks_built_ && angles == angular_dist_mask_angles_ &&
-      want_labels == angular_dist_labels_built_for_ &&
+  if (angular_dist_masks_built_ && strokes == angular_dist_strokes_ && want_labels == angular_dist_labels_built_for_ &&
       std::equal(std::begin(sun_dir), std::end(sun_dir), std::begin(angular_dist_mask_sun_))) {
     return;
   }
-  angular_dist_mask_angles_ = angles;
+  angular_dist_strokes_ = strokes;
   std::copy(std::begin(sun_dir), std::end(sun_dir), std::begin(angular_dist_mask_sun_));
   angular_dist_masks_built_ = true;
   angular_dist_labels_built_for_ = want_labels;
   angular_dist_masks_.clear();
   angular_dist_far_masks_.clear();
   angular_dist_labels_.clear();
-  if (angles.empty()) {
+  if (strokes.empty()) {
     return;
   }
 
@@ -1662,16 +1635,16 @@ void RenderConsumer::RebuildAngularDistMasks() {
   // buys a fast path for a shape nothing produces today. The cost is bounded and paid once per
   // config change, not per frame: at most LUMICE_MAX_CONFIG_GRID_LINES sweeps of W*H.
   annotation::Request req = MakeMaskRequest(config_);
-  std::copy(std::begin(sun_dir), std::end(sun_dir), std::begin(req.reference_dir));
 
-  // Anchors ride along on the SAME per-line call the mask already costs; the curve walk is the
-  // increment, not a second sweep. Off when this family's switch is off, so a caller that draws no
-  // circle text pays nothing for it.
-  req.labels = want_labels;
 
-  angular_dist_masks_.reserve(angles.size());
-  for (size_t k = 0; k < angles.size(); ++k) {
-    req.angular_dist_deg = { angles[k] };
+  angular_dist_masks_.reserve(strokes.size());
+  for (size_t k = 0; k < strokes.size(); ++k) {
+    const auto& stroke = strokes[k];
+    req.labels = stroke.label;
+    req.half_width_px = StrokeHalfWidth(stroke.width_px);
+    const auto center = stroke.center ? static_cast<annotation::MarkerId>(stroke.center - 1) : annotation::kMarkerSun;
+    annotation::ResolveMarkerDir(center, sun_dir, req.reference_dir);
+    req.angular_dist_deg = { stroke.angle };
     annotation::Overlay overlay = annotation::ComputeOverlay(req, thread_budget_);
     angular_dist_masks_.push_back(std::move(overlay.angular_dist));
     angular_dist_far_masks_.push_back(std::move(overlay.far_side.angular_dist));
@@ -1681,11 +1654,9 @@ void RenderConsumer::RebuildAngularDistMasks() {
 
 void RenderConsumer::RebuildViewDistMasks() {
   const auto& lines = config_.view_dist_grid_;
-  std::vector<float> angles;
-  angles.reserve(lines.size());
-  for (const auto& line : lines) {
-    angles.push_back(line.value_);
-  }
+  std::vector<StrokeKey> strokes;
+  for (const auto& line : lines)
+    strokes.push_back({ line.value_, line.width_px_, 0, false });
 
   // Angle list and label switch only — no sun term, and no direction term at all. The centre is
   // the camera forward, which core derives from the view fields MakeMaskRequest copies in, and the
@@ -1693,16 +1664,16 @@ void RenderConsumer::RebuildViewDistMasks() {
   // So unlike RebuildAngularDistMasks above there is nothing here that can move under ResetWith
   // except the two appearance inputs compared below.
   const bool want_labels = config_.view_dist_label_;
-  if (view_dist_masks_built_ && angles == view_dist_mask_angles_ && want_labels == view_dist_labels_built_for_) {
+  if (view_dist_masks_built_ && strokes == view_dist_strokes_ && want_labels == view_dist_labels_built_for_) {
     return;
   }
-  view_dist_mask_angles_ = angles;
+  view_dist_strokes_ = strokes;
   view_dist_masks_built_ = true;
   view_dist_labels_built_for_ = want_labels;
   view_dist_masks_.clear();
   view_dist_far_masks_.clear();
   view_dist_labels_.clear();
-  if (angles.empty()) {
+  if (strokes.empty()) {
     return;
   }
 
@@ -1710,9 +1681,10 @@ void RenderConsumer::RebuildViewDistMasks() {
   // entry has its own appearance, and a union mask cannot say which line lit a pixel.
   annotation::Request req = MakeMaskRequest(config_);
   req.labels = want_labels;
-  view_dist_masks_.reserve(angles.size());
-  for (size_t k = 0; k < angles.size(); ++k) {
-    req.view_dist_deg = { angles[k] };
+  view_dist_masks_.reserve(strokes.size());
+  for (size_t k = 0; k < strokes.size(); ++k) {
+    req.half_width_px = StrokeHalfWidth(strokes[k].width_px);
+    req.view_dist_deg = { strokes[k].angle };
     annotation::Overlay overlay = annotation::ComputeOverlay(req, thread_budget_);
     view_dist_masks_.push_back(std::move(overlay.view_dist));
     view_dist_far_masks_.push_back(std::move(overlay.far_side.view_dist));
@@ -1730,7 +1702,7 @@ void RenderConsumer::RebuildLineFamilyMasks(LineFamily family) {
   const auto& lines = is_elevation ? config_.elevation_grid_ : config_.longitude_grid_;
   auto& masks = is_elevation ? elevation_masks_ : longitude_masks_;
   auto& far_masks = is_elevation ? elevation_far_masks_ : longitude_far_masks_;
-  auto& built_from = is_elevation ? elevation_mask_angles_ : longitude_mask_angles_;
+  auto& built_from = is_elevation ? elevation_strokes_ : longitude_strokes_;
   bool& built = is_elevation ? elevation_masks_built_ : longitude_masks_built_;
   auto& labels = is_elevation ? elevation_labels_ : longitude_labels_;
   bool& labels_built_for = is_elevation ? elevation_labels_built_for_ : longitude_labels_built_for_;
@@ -1738,26 +1710,24 @@ void RenderConsumer::RebuildLineFamilyMasks(LineFamily family) {
   // follows it rather than inventing a distinction no consumer draws.
   const bool want_labels = config_.grid_label_;
 
-  std::vector<float> angles;
-  angles.reserve(lines.size());
-  for (const auto& line : lines) {
-    angles.push_back(line.value_);
-  }
+  std::vector<StrokeKey> strokes;
+  for (const auto& line : lines)
+    strokes.push_back({ line.value_, line.width_px_, 0, false });
 
   // No sun term in this comparison, unlike RebuildAngularDistMasks: a parallel sits at a fixed
   // altitude and a meridian at a fixed azimuth, so neither curve moves when the sun does.
   // Same reason the angular-distance detector carries its switch: *_label_ is an appearance field
   // and can change with the angle list untouched.
-  if (built && angles == built_from && want_labels == labels_built_for) {
+  if (built && strokes == built_from && want_labels == labels_built_for) {
     return;
   }
-  built_from = angles;
+  built_from = strokes;
   built = true;
   labels_built_for = want_labels;
   masks.clear();
   far_masks.clear();
   labels.clear();
-  if (angles.empty()) {
+  if (strokes.empty()) {
     return;
   }
 
@@ -1766,12 +1736,13 @@ void RenderConsumer::RebuildLineFamilyMasks(LineFamily family) {
   // line a lit pixel belongs to.
   annotation::Request req = MakeMaskRequest(config_);
   req.labels = want_labels;
-  masks.reserve(angles.size());
-  for (size_t k = 0; k < angles.size(); ++k) {
+  masks.reserve(strokes.size());
+  for (size_t k = 0; k < strokes.size(); ++k) {
+    req.half_width_px = StrokeHalfWidth(strokes[k].width_px);
     if (is_elevation) {
-      req.elevation_deg = { angles[k] };
+      req.elevation_deg = { strokes[k].angle };
     } else {
-      req.longitude_deg = { angles[k] };
+      req.longitude_deg = { strokes[k].angle };
     }
     annotation::Overlay overlay = annotation::ComputeOverlay(req, thread_budget_);
     masks.push_back(std::move(is_elevation ? overlay.elevation : overlay.longitude));
@@ -1791,13 +1762,16 @@ void RenderConsumer::RebuildLineFamilyMasks(LineFamily family) {
 // for the line). The LINE's own gate stays on config_.horizon_ alone, at the point of use in
 // PostSnapshot; the TEXT's on config_.horizon_label_, here.
 void RenderConsumer::RebuildHorizonAnnotation() {
-  if (horizon_mask_built_ && config_.horizon_label_ == horizon_labels_built_for_) {
+  if (horizon_mask_built_ && config_.horizon_style_.width_px_ == horizon_width_px_ &&
+      config_.horizon_label_ == horizon_labels_built_for_) {
     return;  // nothing this depends on has moved (the view is fixed for a consumer's whole life)
   }
   horizon_mask_built_ = true;
   horizon_labels_built_for_ = config_.horizon_label_;
   horizon_labels_.clear();
   annotation::Request req = MakeMaskRequest(config_);
+  horizon_width_px_ = config_.horizon_style_.width_px_;
+  req.half_width_px = StrokeHalfWidth(horizon_width_px_);
   req.horizon = true;
   // The curve walk is the only part the text switch can save, so it is the only part it gates.
   req.labels = config_.horizon_label_;

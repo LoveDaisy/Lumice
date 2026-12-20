@@ -388,6 +388,7 @@ struct ParityScene {
   // defaulted, unlike every field above, so the rows that predate it keep their initializers
   // byte-unchanged and read as normal without restating it.
   int display_mode = 0;
+  bool styled_circles = false;
 };
 
 // Both scenes share one document (test/e2e/configs/halo_22.json: prism crystals, sun at 20
@@ -1025,11 +1026,7 @@ constexpr int kSceneCount = sizeof(kScenes) / sizeof(kScenes[0]);
 // and the two masks are XORed; the XOR's pixel count and its largest 8-connected blob are the
 // reading (support/pixel_diff_metrics.hpp, the mask entry). Membership rather than colour, because
 // the two arms do not agree on the BYTES of a half-transparent line and are not asked to here: the
-// CLI composites the sun circles (alpha 0.5) and the horizon (0.6) in linear light before the
-// transfer curve, the preview shader after it, so a circle pixel reads (255,242,193) on one arm
-// and (255,242,166) on the other — the GRID OPACITY note above the field table. Whether the pixel
-// IS a circle pixel is what the two arms must agree on, and the masks read identical counts
-// (4061 / 4697 / 3132 circle pixels on the three scenes, arm for arm).
+// The geometry rows measure membership only. The style row also checks the actual blended bytes.
 //
 // THE CANVAS IS WHITE AND THE GRID IS BLACK, and that is the mechanism that makes the simulation
 // absent rather than merely faint. Both arms compute out = clamp(L * scale + background) and
@@ -1094,6 +1091,7 @@ struct LinesOnlyScene {
   // "view_dist_lines" row below sets this; the original three stay byte-for-byte the scenes their
   // thresholds were calibrated against.
   bool force_view_dist = false;
+  bool styled_circles = false;
 };
 
 //
@@ -1168,6 +1166,7 @@ const LinesOnlyScene kLinesOnlyScenes[] = {
   {"full_sky_dual_fisheye_lines", "full_sky_dual_fisheye", /*max_cc_threshold=*/4},
   {"single_lens_rectilinear_lines", "single_lens_rectilinear", /*max_cc_threshold=*/4},
   {"view_dist_lines", "full_sky_dual_fisheye", /*max_cc_threshold=*/4, /*force_view_dist=*/true},
+  {"styled_circles", "full_sky_dual_fisheye", 4, true, true},
 };
 // clang-format on
 constexpr int kLinesOnlySceneCount = sizeof(kLinesOnlyScenes) / sizeof(kLinesOnlyScenes[0]);
@@ -1202,6 +1201,7 @@ ParityScene MakeLinesOnlyScene(const LinesOnlyScene& lines, const ParityScene& b
   if (lines.force_view_dist) {
     s.show_view_dist = true;
   }
+  s.styled_circles = lines.styled_circles;
   s.exposure_offset = kLinesOnlyExposureOffset;
   std::copy(std::begin(kLinesOnlyCanvasSrgb), std::end(kLinesOnlyCanvasSrgb), std::begin(s.background_srgb));
   std::copy(std::begin(kLinesOnlyGridSrgb), std::end(kLinesOnlyGridSrgb), std::begin(s.grid_srgb));
@@ -1443,45 +1443,34 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
   gui::g_state.aspect_preset = scene.aspect_preset;
   gui::g_state.aspect_portrait = scene.aspect_portrait;
   gui::g_state.show_horizon_line = scene.show_horizon;
-  gui::g_state.show_sun_circles_line = scene.show_sun_circles;
-  gui::g_state.show_view_dist_line = scene.show_view_dist;
+  gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].line = scene.show_sun_circles;
+  gui::g_state.circles[lumice::gui::AngularDistFamily::kView].line = scene.show_view_dist;
   gui::g_state.show_grid_line = scene.show_grid;
   std::copy(std::begin(scene.grid_srgb), std::end(scene.grid_srgb), std::begin(gui::g_state.grid_color));
   for (gui::MarkerAppearance& m : gui::g_state.markers) {
     m.show = scene.show_markers;
   }
-  // FULL OPACITY, deliberately, and not the 0.3 a user gets. The two arms composite an overlay
-  // line in different colour spaces — the CLI blends it into radiance before the transfer curve
-  // (server/render.cpp PostSnapshot), the preview shader after it (overlayAuxLines runs on the
-  // already-gamma-encoded colour) — so a partially transparent line lands on different bytes on
-  // the two sides even when it covers the same pixels. Measured on this scene at alpha 0.3 over
-  // its background: 129 vs 160 per channel, 2.7 dB off the whole-frame PSNR. At alpha 1 the
-  // background term drops out of both formulas and they agree exactly, which is what lets this
-  // gate measure WHERE the curves land — the thing this task changed — instead of re-measuring
-  // a divergence it did not introduce and does not fix. See the exclusion note in the header.
+  // Preserve the opacity and level fixtures the geometry rows were calibrated on.
   gui::g_state.grid_alpha = 1.0f;
-  // The markers take the same override for the same reason, and they need it more than the
-  // lines do: a ring is a handful of pixels, so a per-pixel byte difference on every one of
-  // them is most of what the marker contributes to the frame at all.
   gui::g_state.markers_alpha = 1.0f;
-  // The horizon is the one line that CANNOT take that override, and the reason is a decision
-  // rather than an oversight: core has no per-annotation appearance fields for it (unlike
-  // GridLineParam) and paints it from a file-scope constant, kOutlineAlpha = 0.6 in
-  // server/render.cpp, chosen to equal this GUI default. Raising the GUI side to 1 would make
-  // the two arms disagree about the line's COLOUR, which is a larger error than the
-  // colour-space residual the shared 0.6 leaves. So the value is pinned rather than overridden
-  // — pinned, and not merely left at its default, so that a change to either constant fails
-  // here instead of quietly re-introducing the residual at a new size.
   gui::g_state.horizon_alpha = 0.6f;
-  // The default list, {22, 46}, is what a user gets; keeping it means this scene compares the
-  // circles anyone would actually draw.
-  gui::g_state.sun_circle_angles = { 22.0f, 46.0f };
-  // Same full-opacity override and the same reasoning as grid_alpha/markers_alpha above — the
-  // colour-space residual between the two composite orders only vanishes at alpha 1. A distinct
-  // level list from sun_circle_angles (30/60 rather than 22/46) so a scene with both families on
-  // reads two visually separate rings rather than one family's angles doubling as the other's.
-  gui::g_state.view_dist_alpha = 1.0f;
-  gui::g_state.view_dist_angles = { 30.0f, 60.0f };
+  gui::g_state.circles[gui::AngularDistFamily::kSun].angles = { 22, 46 };
+  gui::g_state.circles[gui::AngularDistFamily::kView].alpha = 1.0f;
+  gui::g_state.circles[gui::AngularDistFamily::kView].angles = { 30, 60 };
+  if (scene.styled_circles) {
+    gui::g_state.grid_alpha = .25f;
+    gui::g_state.grid_width_px = 2;
+    gui::g_state.horizon_width_px = 5;
+    for (const auto& spec : gui::kCircleSpecs) {
+      auto& group = gui::g_state.circles[spec.family];
+      group.line = true;
+      group.width_px = 6;
+      group.alpha = .5f;
+      group.angles = { 22, 22.5f };
+    }
+    // The old document path could supply duplicate radii. Exercise the renderer independently of input sanitization.
+    gui::g_state.circles[gui::AngularDistFamily::kSun].angles = { 22, 22 };
+  }
   gui::g_state.sim.infinite = false;
   gui::g_state.sim.ray_num_millions = scene.ray_num_millions;
 
@@ -1577,8 +1566,8 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
   // the number moves for a reason no one can attribute. Measured worth: this suite read 2.4 dB
   // lower under the full-suite invocation than under --filter, and it was these values that
   // said which of the two arms had drifted.
-  IM_CHECK_EQ(vp.params.overlay.show_sun_circles, scene.show_sun_circles);
-  IM_CHECK_EQ(vp.params.overlay.show_view_dist, scene.show_view_dist);
+  IM_CHECK_EQ(vp.params.overlay.circles[lumice::gui::AngularDistFamily::kSun].line, scene.show_sun_circles);
+  IM_CHECK_EQ(vp.params.overlay.circles[lumice::gui::AngularDistFamily::kView].line, scene.show_view_dist);
   IM_CHECK_EQ(vp.params.overlay.show_grid, scene.show_grid);
   // The preview arm's own reading of the same switch. There is no enable flag in this struct —
   // a marker that is off is written as the sentinel position — so the check is that every slot
@@ -1599,19 +1588,21 @@ void RenderBothArms(ImGuiTestContext* ctx, const ParityScene& scene, ScopedServe
     }
   }
   IM_CHECK_EQ(vp.params.overlay.show_horizon, scene.show_horizon);
-  IM_CHECK_EQ(vp.params.overlay.grid_alpha, 1.0f);
+  IM_CHECK_EQ(vp.params.overlay.grid_alpha, gui::g_state.grid_alpha);
   IM_CHECK_EQ(vp.params.overlay.markers_alpha, 1.0f);
-  IM_CHECK_EQ(vp.params.overlay.sun_circles_alpha, gui::g_state.sun_circles_alpha);
-  IM_CHECK_EQ(vp.params.overlay.view_dist_alpha, gui::g_state.view_dist_alpha);
+  IM_CHECK_EQ(vp.params.overlay.circles[lumice::gui::AngularDistFamily::kSun].alpha,
+              gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].alpha);
+  IM_CHECK_EQ(vp.params.overlay.circles[lumice::gui::AngularDistFamily::kView].alpha,
+              gui::g_state.circles[lumice::gui::AngularDistFamily::kView].alpha);
   // The curve DEFINITIONS the shader evaluates reached PreviewParams: the circle radii and the
   // grid's level lists. What this pins is the half the fixture can see from here; whether the
   // shader draws the same curve the CLI does from the same definition is what the PSNR below
   // is for.
   if (scene.show_sun_circles) {
-    IM_CHECK(!vp.params.overlay.angular_dist_deg.empty());
+    IM_CHECK(!vp.params.overlay.circles[lumice::gui::AngularDistFamily::kSun].angles.empty());
   }
   if (scene.show_view_dist) {
-    IM_CHECK(!vp.params.overlay.view_dist_deg.empty());
+    IM_CHECK(!vp.params.overlay.circles[lumice::gui::AngularDistFamily::kView].angles.empty());
   }
   if (scene.show_grid) {
     IM_CHECK(!vp.params.overlay.elevation_deg.empty());
@@ -1716,6 +1707,14 @@ void RegisterExportParityTests(ImGuiTestEngine* engine) {
         n_gui += gui_mask[p];
         n_cli += cli_mask[p];
         xor_mask[p] = gui_mask[p] ^ cli_mask[p];
+        // GL rounds and the CLI truncates; compare all three channels with one code of latitude.
+        if (lines.styled_circles) {
+          for (int j = 0; j < 3; ++j) {
+            const auto i = p * 3 + j;
+            if (std::abs(int(imgs.gui_rgb[i]) - int(imgs.cli_rgb[i])) > 1)
+              xor_mask[p] = 1;
+          }
+        }
       }
       const lumice::test::PixelDiffResult diff = lumice::test::ComputePixelDiffFromMask(xor_mask, imgs.w, imgs.h);
       // Same "n_diff=... maxcc=..." spelling CheckAgainstReference prints under the pixel ruler,

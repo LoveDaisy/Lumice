@@ -355,6 +355,7 @@ set(LUMICE_LAYER_presenter_FILES
   presenter/project_codec.cpp
   presenter/project_codec.hpp
   presenter/project_texture.hpp
+  presenter/circles.hpp
   presenter/scene_constants.hpp
   presenter/xyz_half_codec.hpp
   presenter/filter_text.hpp
