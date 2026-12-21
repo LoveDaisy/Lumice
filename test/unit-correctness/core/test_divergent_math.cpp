@@ -676,6 +676,38 @@ TEST(DivergentMath, SubUlpSphereAtFoldPreservesFinalRootMass) {
   RecordProperty("minimum_retained_root_fraction", std::to_string(minimum_retained_fraction));
 }
 
+TEST(DivergentMath, SignedDistancesKeepBothBoundedBackscatterBranches) {
+  const dv::Mat3 pose{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
+  // The vertical equation fixes b. At azimuth 0 or pi the horizontal
+  // displacement is +/-20, giving a = b +/- 20 for backscatter.
+  const auto check_slope = [&](float slope) {
+    SCOPED_TRACE(slope);
+    const dv::Lamp lamp{ { 20, 0, 30 * slope }, 0 };
+    const dv::Medium medium{ 60, 1, -1.6f, 0, 0, .001f };
+    const dv::Event backward{ { -1, 0, 0 }, { 1, 0, -slope }, 1 };
+    const auto roots = dv::ClosePose(lamp.center, backward, pose, 0, 0);
+    ASSERT_EQ(roots.count, 2);
+    EXPECT_LT(roots.roots[0].sky.x * roots.roots[1].sky.x, 0);
+    for (const auto& p : roots.roots) {
+      const double a = p.sky.x < 0 ? 50 : 10;
+      EXPECT_NEAR(p.a, a, 1e-5);
+      EXPECT_NEAR(p.b, 30, 1e-5);
+      const double expected = 2 * std::exp(-.001 * (a + 30)) / (20 * slope);
+      EXPECT_NEAR(dv::PoseWeight(lamp, {}, medium, p, 1 / (2 * kPi)), expected, expected * 1e-6);
+    }
+    // Forward propagation with the same b would require a negative a.
+    const dv::Event forward{ { -1, 0, 0 }, { -1, 0, -slope }, 1 };
+    EXPECT_EQ(dv::ClosePose(lamp.center, forward, pose, 0, 0).count, 0);
+    const auto short_leg = dv::ClosePose({ 20, 0, 15 * slope }, forward, pose, 0, 0);
+    ASSERT_EQ(short_leg.count, 1);
+    EXPECT_NEAR(short_leg.roots[0].a, 5, 1e-5);
+    EXPECT_NEAR(short_leg.roots[0].b, 15, 1e-5);
+  };
+  for (float slope : { 0x1p-17f, 0x1p-25f, 0x1p-36f }) {
+    check_slope(slope);
+  }
+}
+
 TEST(DivergentMath, GrazingPoseClosureRetainsLengthsAndSpatialSupport) {
   constexpr float k = 0x1.6a09e6p-1f;
   const dv::Mat3 pose{ { k, 0, k, 0, 1, 0, -k, 0, k } };

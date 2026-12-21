@@ -113,13 +113,13 @@ struct Wide {
 struct WideVec {
   Wide x, y, z;
 };
-LM_FN float FusedResidual(float a, float b, float product) {
+LM_FN float FusedDifference(float a, float b, float subtrahend) {
 #if defined(__METAL_VERSION__)
-  return metal::fma(a, b, -product);
+  return metal::fma(a, b, -subtrahend);
 #elif defined(__CUDACC__)
-  return fmaf(a, b, -product);
+  return fmaf(a, b, -subtrahend);
 #else
-  return std::fma(a, b, -product);
+  return std::fma(a, b, -subtrahend);
 #endif
 }
 LM_FN Wide WideSum(float a, float b) {
@@ -142,20 +142,22 @@ LM_FN Wide WideSub(Wide a, Wide b) {
 }
 LM_FN Wide WideMul(Wide a, Wide b) {
   const float p = a.hi * b.hi;
-  return WideSum(p, FusedResidual(a.hi, b.hi, p) + a.hi * b.lo + a.lo * b.hi + a.lo * b.lo);
+  return WideSum(p, FusedDifference(a.hi, b.hi, p) + a.hi * b.lo + a.lo * b.hi + a.lo * b.lo);
 }
 LM_FN Wide WideDiv(Wide a, Wide b) {
   const float q = a.hi / b.hi;
-  const Wide residual = WideSub(a, WideMul(b, { q, 0 }));
-  return WideSum(q, Value(residual) / b.hi);
+  // Only the correction needs the residual. Fuse the cancelling high
+  // product directly, then add the low words at the correction scale.
+  const float residual = FusedDifference(-q, b.hi, -a.hi) + FusedDifference(-q, b.lo, -a.lo);
+  return WideSum(q, residual / b.hi);
 }
 LM_FN Wide WideSqrt(Wide a) {
   const float root = LM_SQRT(LM_FMAX(0.0f, Value(a)));
   if (!(root > 0.0f)) {
     return { 0, 0 };
   }
-  const Wide residual = WideSub(a, WideMul({ root, 0 }, { root, 0 }));
-  return WideSum(root, Value(residual) / (2.0f * root));
+  const float residual = FusedDifference(-root, root, -a.hi) + a.lo;
+  return WideSum(root, residual / (2.0f * root));
 }
 LM_FN Wide WideAbs(Wide a) {
   return Value(a) < 0.0f ? Negate(a) : a;
@@ -192,7 +194,7 @@ LM_FN WideVec WideRotateZ(WideVec v, Wide c, Wide s) {
 LM_FN Vec3 Rounded(WideVec v) {
   return { Value(v.x), Value(v.y), Value(v.z) };
 }
-// The entire closure chain (transform -> normal -> rotate -> displacement ->
+// The entire closure chain (transform -> normal -> displacement ->
 // length) stays compensated until output rounding. Protecting only the fold
 // normal cannot recover residuals lost before a positive-root or clipping test.
 LM_FN WideVec PoseNormal(Event event, Mat3 pose) {
@@ -371,15 +373,11 @@ LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose,
   const WideVec s = WideApply(pose, event.u);
   const WideVec t = WideApply(pose, event.v);
   const WideVec normal = PoseNormal(event, pose);
-  const float normal_scale = LM_FMAX(LM_FABS(normal.x.hi), LM_FMAX(LM_FABS(normal.y.hi), LM_FABS(normal.z.hi)));
-  if (!(normal_scale > 0.0f)) {
+  const float scale = LM_FMAX(LM_FABS(normal.x.hi), LM_FABS(normal.y.hi));
+  if (!(scale > 0.0f)) {
     out.status = Status::kDegenerate;
     return out;
   }
-  // Scale rather than square a tiny sin(delta). The mixed determinant below
-  // stays O(sin(delta)), not O(sin(delta)^2), even for grazing events.
-  const WideVec n = { WideDiv(normal.x, { normal_scale, 0 }), WideDiv(normal.y, { normal_scale, 0 }),
-                      WideDiv(normal.z, { normal_scale, 0 }) };
   const Wide aa = WideAdd(WideMul(normal.x, dx), WideMul(normal.y, dy));
   const Wide bb = WideSub(WideMul(normal.x, dy), WideMul(normal.y, dx));
   const Wide cc = WideMul(normal.z, dz);
@@ -404,7 +402,25 @@ LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose,
       has_chord_phase && !(Value(gap) > 0.0f) ?
           Wide{ chord_transverse, 0 } :
           WideSqrt(WideMul(WideDiv(gap, amplitude), WideDiv(WideAdd(amplitude, WideAbs(cc)), amplitude)));
+  // For N = s x t and (nx, ny) = (N.x, N.y) / scale, project the
+  // unrotated displacement a*s + b*t onto z and (ny, -nx, 0).
+  // The second RHS is (aa*sin(phi) - bb*cos(phi)) / scale = +/-j.
+  // The determinant nx*N.x + ny*N.y stays positive without squaring
+  // a tiny deflection, so test both length numerators before rotating.
+  const Wide nx = WideDiv(normal.x, { scale, 0 });
+  const Wide ny = WideDiv(normal.y, { scale, 0 });
+  const Wide det = WideAdd(WideMul(nx, normal.x), WideMul(ny, normal.y));
+  const Wide j = WideDiv(WideMul(amplitude, transverse), { scale, 0 });
+  const Wide ac = WideMul(dz, WideSub(WideMul(t.x, ny), WideMul(t.y, nx)));
+  const Wide bc = WideMul(dz, WideSub(WideMul(s.y, nx), WideMul(s.x, ny)));
+  const Wide da = WideMul(t.z, j);
+  const Wide db = WideMul(s.z, j);
   for (int k = 0; k < 2; ++k) {
+    const Wide an = k == 0 ? WideSub(ac, da) : WideAdd(ac, da);
+    const Wide bn = k == 0 ? WideAdd(bc, db) : WideSub(bc, db);
+    if (!(Value(an) > 0.0f && Value(bn) > 0.0f)) {
+      continue;
+    }
     const Wide side = k == 0 ? transverse : Negate(transverse);
     Wide c = WideSub(WideMul(ca, target), WideMul(sa, side));
     Wide sn = WideAdd(WideMul(sa, target), WideMul(ca, side));
@@ -413,23 +429,11 @@ LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose,
     sn = WideDiv(sn, rotation_norm);
     const WideVec rs = WideRotateZ(s, c, sn);
     const WideVec rt = WideRotateZ(t, c, sn);
-    const WideVec rn = WideRotateZ(n, c, sn);
-    // Apply the rotation's cofactor too, including its residual c^2+s^2 in z;
-    // never re-cross nearly parallel world directions to recover this normal.
-    WideVec rotated_normal = WideRotateZ(normal, c, sn);
-    rotated_normal.z = WideMul(normal.z, WideAdd(WideMul(c, c), WideMul(sn, sn)));
-    const Wide determinant = WideDot(rotated_normal, rn);
-    if (!(Value(determinant) > 0.0f)) {
-      out.status = Status::kDegenerate;
-      continue;
-    }
-    const Wide a = WideDiv(WideDot(WideCross(displacement, rt), rn), determinant);
-    const Wide b = WideDiv(WideDot(WideCross(rs, displacement), rn), determinant);
+    const Wide a = WideDiv(an, det);
+    const Wide b = WideDiv(bn, det);
     if (!(Value(a) > 0.0f && Value(b) > 0.0f)) {
       continue;
     }
-    // Only finished lengths/directions round to the public float placement.
-    // No rounded direction or distance feeds back into length recovery.
     Placement p = {};
     p.sky = Scale(Rounded(rt), -1.0f);
     p.incident = Rounded(rs);
