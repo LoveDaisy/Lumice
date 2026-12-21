@@ -310,8 +310,15 @@ LM_FN void DualFisheyeToPixelXY(float x_norm, float y_norm, bool is_upper, int w
 // own miss contract is `count=0` (hits[0] left unwritten); the legacy CPU
 // convention of translating a miss to pixel {-1,-1} is applied one layer up,
 // by lens_proj.hpp's callers, not by ProjectExitToPixel itself.
+// Keep dynamic projection inline in both CUDA trace variants. An out-of-line
+// call here can dominate ordinary lamp tracing even with no register spills.
+#if defined(__CUDACC__)
+#define LM_PROJECT_FN __host__ __device__ __forceinline__
+#else
+#define LM_PROJECT_FN LM_FN
+#endif
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-LM_FN ProjResult ProjectExitToPixel(LM_THREAD const ProjParams& p, float wx, float wy, float wz) {
+LM_PROJECT_FN ProjResult ProjectExitToPixel(LM_THREAD const ProjParams& p, float wx, float wy, float wz) {
   ProjResult r;
   r.count = 0;
 
@@ -561,6 +568,8 @@ LM_FN ProjResult ProjectExitToPixel(LM_THREAD const ProjParams& p, float wx, flo
   // Anything unknown → miss.
   return r;
 }
+
+#undef LM_PROJECT_FN
 
 }  // namespace lm_proj
 
