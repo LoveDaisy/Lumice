@@ -737,6 +737,7 @@ struct MetalTraceBackend::Impl {
   struct RootDispatch {
     GenRootKernelParams params;
     divergent::LampPlan plan{};
+    uint32_t use_lamp_cdf = 0;
   };
   std::optional<RootDispatch> pending_gen_params_{};
   // Metadata for the last root buffer, never an input to a subsequent dispatch.
@@ -2567,7 +2568,8 @@ void MetalTraceBackend::Impl::EncodeGenRoot(id<MTLCommandBuffer> cb,
     [enc setBuffer:tri_to_poly_buf_ offset:0 atIndex:8];
     [enc setBytes:&gp length:sizeof(GenRootKernelParams) atIndex:9];
     [enc setBytes:&dispatch.plan length:sizeof(dispatch.plan) atIndex:17];
-    if (dispatch.plan.count != 0u) {
+    [enc setBytes:&dispatch.use_lamp_cdf length:sizeof(dispatch.use_lamp_cdf) atIndex:21];
+    if (dispatch.use_lamp_cdf) {
       static_assert(kWlPoolSizeMax <= lm_pcg::kUniformCount / 16);
       if (lamp_cdf_.empty()) {
         lamp_cdf_ = LampWavelengthCdf(wl_pool_host_, lm_pcg::kUniformCount);
@@ -3688,9 +3690,15 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
           if (impl_->spec.scene->light_source_.lamp_ && impl_->pending_gen_params_) {
             const auto* filters = static_cast<const DeviceFilterDesc*>([impl_->filter_desc_buf_ contents]);
             const auto slot = impl_->ms_idx * impl_->filter_desc_max_ci_ + ci;
+            auto& dispatch = *impl_->pending_gen_params_;
             const char* reason = MakeLampPlan(setting.crystal_.param_, impl_->current_crystal, filters[slot],
                                               impl_->wl_pool_host_, crystal_cnt, use_host,
-                                              impl_->pending_gen_params_->plan);
+                                              dispatch.plan);
+            // A missing plan can also mean a filtered fallback. Only unfiltered
+            // populations with a non-replicated spectrum join directed sampling
+            // for the wavelength draw. Incidence still depends on the plan alone.
+            dispatch.use_lamp_cdf = dispatch.plan.count != 0u ||
+                                    (impl_->illuminant_mode_ && filters[slot].type == kDeviceFilterTypeNone);
             if (reason && impl_->root_ray_count == ci_n) {
               ILOG_VERBOSE(EffectiveLogger(impl_->logger_), "Metal lamp ordinary tracing: {}", reason);
             }
@@ -4370,6 +4378,16 @@ size_t MetalTraceBackendTestHooks::ReadbackRootTf(std::vector<uint32_t>& out, si
   std::memcpy(out.data(), [impl.root_tf_buf contents], count * sizeof(uint32_t));
   if (impl.root_literal_count_) {
     for (auto& word : out) { word = divergent::LampEntryPolygon(word); }
+  }
+  return count;
+}
+
+size_t MetalTraceBackendTestHooks::ReadbackRootWlIdx(std::vector<uint32_t>& out, size_t count) {
+  const auto buffer = backend_.impl_->root_wl_idx_buf_;
+  count = std::min(count, static_cast<size_t>([buffer length]) / sizeof(uint32_t));
+  out.resize(count);
+  if (count) {
+    std::memcpy(out.data(), [buffer contents], count * sizeof(uint32_t));
   }
   return count;
 }

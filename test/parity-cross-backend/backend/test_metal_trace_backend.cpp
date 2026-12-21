@@ -25,6 +25,7 @@
 #include "core/trace_ops.hpp"
 #include "metal_test_helpers.hpp"
 #include "support/env_var.hpp"
+#include "support/incidence_sampling_oracle.hpp"
 
 namespace lumice {
 namespace {
@@ -35,6 +36,130 @@ using metal_test::MakeMetalSceneRandomH;
 using metal_test::MakeRectangularRender;
 using metal_test::RelErr;
 using metal_test::ShouldSkipMetalTests;
+
+TEST(MetalTraceBackend, OrdinaryLampWavelengthMassAndRootWeight) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP() << "LUMICE_SKIP_METAL_TESTS set";
+  }
+  auto scene = MakeMetalScene(2, 1);
+  LampParam lamp{};
+  lamp.altitude_ = 12;
+  lamp.distance_ = 20;
+  scene.light_source_.lamp_ = lamp;
+  auto& entries = scene.ms_[0].setting_;
+  auto& axis = entries.front().crystal_.axis_;
+  axis.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+  axis.roll_dist = axis.azimuth_dist;
+  axis.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+  auto render = MakeRectangularRender();
+  SessionSpec spec;
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.seed = 3719;
+  spec.wl = WlParam{ 555, 3 };
+  MetalTraceBackend backend;
+  MetalTraceBackendTestHooks hooks(backend);
+  const auto crystal = Crystal::CreatePrism(1);
+  const auto faces = test_support::BuildPresentFaceGeom(crystal.CfGeom());
+  const uint32_t size = backend.WlPoolSize();
+  constexpr uint32_t kTickets = 1u << 24;
+  uint32_t base = 0;
+  auto check = [&](bool guided) {
+    // Only the last population remains in the device root buffers.
+    const uint32_t count = 512 * size;
+    HostRayBatch host{};
+    host.count = count * entries.size();
+    backend.BeginSession(spec);
+    auto layer = backend.TraceLayer(RootRaySource::FromHost(host));
+    ASSERT_NE(layer, nullptr);
+    ASSERT_EQ(hooks.RootLiteralCount(), 0u);
+    std::vector<uint32_t> slots;
+    std::vector<float> weights, dirs;
+    ASSERT_EQ(hooks.ReadbackRootWlIdx(slots, count), count);
+    ASSERT_EQ(hooks.ReadbackRootW(weights, count), count);
+    ASSERT_EQ(hooks.ReadbackGenDirs(dirs, count), 3 * count);
+    EXPECT_EQ(backend.GetLastBatchEmittedRayEquivalent(host.count), host.count);
+    backend.EndSession();
+    base += host.count;
+
+    const auto* ill = std::get_if<IlluminantType>(&scene.light_source_.spectrum_);
+    std::vector<WlEntry> pool;
+    ComputeWlPool(crystal, ill != nullptr, ill ? *ill : IlluminantType::kE, spec.wl.wl_, spec.wl.weight_, size, pool);
+    const auto cdf = LampWavelengthCdf(pool, kTickets);
+    // Independently check the individual slot masses. Rounding two endpoints
+    // costs at most one ticket. Do not replay the production binary search.
+    std::vector<double> power;
+    double total = 0;
+    for (const auto& e : pool) {
+      const double x = double(e.spd_weight) * e.cmf_x;
+      const double y = double(e.spd_weight) * e.cmf_y;
+      const double z = double(e.spd_weight) * e.cmf_z;
+      power.push_back(std::sqrt(x * x + y * y + z * z));
+      total += power.back();
+    }
+    ASSERT_GT(total, 0);
+    for (uint32_t i = 0; i < size; ++i) {
+      EXPECT_GT(cdf[i + 1], cdf[i]);
+      EXPECT_NEAR(cdf[i + 1] - cdf[i], kTickets * (1.0 / size + 15 * power[i] / total) / 16, 1.0);
+    }
+    std::vector<bool> seen(size);
+    uint32_t invalid = 0;
+    double worst = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+      auto stream = lm_pcg::BuildWlStream(spec.seed, base - count + i);
+      const float u = lm_pcg::pcg_uniform(stream);
+      const uint32_t slot = slots[i];
+      if (slot >= size || !std::isfinite(weights[i])) {
+        ++invalid;
+        continue;
+      }
+      seen[slot] = true;
+      double mass_ratio = 1;
+      if (guided) {
+        const auto ticket = static_cast<uint32_t>(u * kTickets);
+        invalid += ticket < cdf[slot] || ticket >= cdf[slot + 1];
+        mass_ratio = double(cdf[slot + 1] - cdf[slot]) * size / kTickets;
+      } else {
+        invalid += slot != static_cast<uint32_t>(u * size);
+      }
+      // Undo the realized proposal. Every slot must recover its SPD times
+      // the independently integrated projected area and allocation factor.
+      const double d[] = { dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2] };
+      const double entry = test_support::ComputeEntryWeight(faces, d);
+      const double expected = pool[slot].spd_weight * entry * (entries.size() == 1 ? 1 : 1.5);
+      if (!(expected > 0)) {
+        ++invalid;
+        continue;
+      }
+      worst = std::max(worst, std::abs(weights[i] * mass_ratio / expected - 1));
+    }
+    EXPECT_EQ(invalid, 0u);
+    EXPECT_LT(worst, 1e-5);
+    EXPECT_EQ(std::count(seen.begin(), seen.end(), true), size);
+  };
+
+  // Reuse the backend and pool size across spectrum and route changes.
+  scene.light_source_.spectrum_ = IlluminantType::kD65;
+  check(true);
+  scene.light_source_.spectrum_ = IlluminantType::kA;
+  check(true);
+  scene.light_source_.spectrum_ = std::vector<WlParam>{ spec.wl };
+  check(false);
+  scene.light_source_.spectrum_ = IlluminantType::kE;
+  check(true);
+  // Equal ray counts for physical shares 1:3. Swap the basal filter across
+  // the two entries to check both directions of a within-batch transition.
+  scene.ray_allocation_ = SceneConfig::RayAllocationMode::kAdaptive;
+  RayAllocationSnapshot allocation;
+  allocation.q = { { .5f, .5f } };
+  spec.ray_alloc = &allocation;
+  entries.push_back(entries.front());
+  entries.back().crystal_proportion_ = 3;
+  entries.front().filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 1, 3 } } };
+  check(true);
+  std::swap(entries.front().filter_, entries.back().filter_);
+  check(false);
+}
 
 TEST(MetalTraceBackend, DirectedLampEntryAndMonochromaticFlux) {
   if (ShouldSkipMetalTests()) {

@@ -101,6 +101,8 @@ class MetalTraceBackendTestHooks {
   // rationale.
   size_t ReadbackRootTf(std::vector<uint32_t>& out, size_t count);
   uint32_t RootLiteralCount() const;
+  // Wavelength pool slot actually passed from generation to tracing.
+  size_t ReadbackRootWlIdx(std::vector<uint32_t>& out, size_t count);
   // Per-ray root weight (root_w_buf) the gen_root / transit_root kernel (or the
   // host-gen fallback) wrote for the layer just traced — the carried-in weight
   // times the allocation correction times the projected-area entry weight.
