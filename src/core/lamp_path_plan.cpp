@@ -1,6 +1,7 @@
 #include "core/lamp_path_plan.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 
 #include "core/backend/wl_pool.hpp"
@@ -68,6 +69,8 @@ bool UnfoldLampPath(const std::vector<IdType>& path, const Crystal& crystal, div
     if (out.sides % 2) {
       std::swap(lo, hi);
     }
+    // Of the i-1 interior hits so far, exactly out.sides were lateral.
+    out.basal_before[out.sides] = static_cast<uint32_t>(i - 1) - out.sides;
     auto& b = out.bounds[out.sides++];
     lower[out.sides] = lo;
     upper[out.sides] = hi;
@@ -100,6 +103,25 @@ bool UnfoldLampPath(const std::vector<IdType>& path, const Crystal& crystal, div
 }
 
 }  // namespace
+
+std::vector<uint32_t> LampWavelengthCdf(const std::vector<WlEntry>& pool, uint32_t ticket_count) {
+  // Importance is the length of the spectral XYZ vector. Reserve 1/16
+  // uniform mass so even a zero CMF has support after rounding.
+  assert(!pool.empty() && pool.size() <= ticket_count / 16);
+  std::vector<double> sum(pool.size() + 1);
+  for (size_t i = 0; i < pool.size(); ++i) {
+    const auto& e = pool[i];
+    sum[i + 1] = sum[i] + std::abs(double(e.spd_weight)) * std::hypot(double(e.cmf_x), e.cmf_y, e.cmf_z);
+  }
+  std::vector<uint32_t> cdf(pool.size() + 1);
+  for (size_t i = 1; i < pool.size(); ++i) {
+    const double u = double(i) / pool.size();
+    const double q = sum.back() > 0 ? (u + 15 * (sum[i] / sum.back())) / 16 : u;
+    cdf[i] = static_cast<uint32_t>(std::round(q * ticket_count));
+  }
+  cdf.back() = ticket_count;
+  return cdf;
+}
 
 const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, const DeviceFilterDesc& filter,
                          const std::vector<WlEntry>& pool, size_t populations, bool injected,

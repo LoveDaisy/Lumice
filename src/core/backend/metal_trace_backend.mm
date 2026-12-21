@@ -1170,6 +1170,7 @@ struct MetalTraceBackend::Impl {
   float            per_batch_wl_     = 0.0f;
   float            per_batch_weight_ = 1.0f;
   std::vector<WlEntry> wl_pool_host_;
+  std::vector<uint32_t> lamp_cdf_;  // Lazy, invalidated with each new session pool.
 
   // Per-layer hop state (scrum-258.3 + scrum-267 task-fused-emit-gate +
   // scrum-267 task-device-resident-continuation Task 3).
@@ -2566,6 +2567,15 @@ void MetalTraceBackend::Impl::EncodeGenRoot(id<MTLCommandBuffer> cb,
     [enc setBuffer:tri_to_poly_buf_ offset:0 atIndex:8];
     [enc setBytes:&gp length:sizeof(GenRootKernelParams) atIndex:9];
     [enc setBytes:&dispatch.plan length:sizeof(dispatch.plan) atIndex:17];
+    if (dispatch.plan.count != 0u) {
+      static_assert(kWlPoolSizeMax <= lm_pcg::kUniformCount / 16);
+      if (lamp_cdf_.empty()) {
+        lamp_cdf_ = LampWavelengthCdf(wl_pool_host_, lm_pcg::kUniformCount);
+      }
+      [enc setBytes:lamp_cdf_.data() length:lamp_cdf_.size() * sizeof(uint32_t) atIndex:18];
+    } else {
+      [enc setBuffer:wl_pool_buf_ offset:0 atIndex:18];  // Unused binding.
+    }
     // scrum-268.8 (DR-3): wavelength pool + per-ray wl_idx output buffer.
     [enc setBuffer:wl_pool_buf_     offset:0 atIndex:10];
     [enc setBuffer:root_wl_idx_buf_ offset:0 atIndex:11];
@@ -3350,6 +3360,7 @@ void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
     ComputeWlPool(proxy, impl_->illuminant_mode_, impl_->illuminant_,
                   impl_->per_batch_wl_, impl_->per_batch_weight_,
                   impl_->wl_pool_size_, impl_->wl_pool_host_);
+    impl_->lamp_cdf_.clear();
     std::memcpy([impl_->wl_pool_buf_ contents], impl_->wl_pool_host_.data(),
                 static_cast<size_t>(impl_->wl_pool_size_) * sizeof(WlEntry));
   }

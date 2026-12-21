@@ -1398,6 +1398,7 @@ kernel void gen_root_kernel(
     device const uint*      tri_to_poly   [[buffer(8)]],
     constant GenRootKernelParams& gp      [[buffer(9)]],
     constant lumice::divergent::LampPlan& plan               [[buffer(17)]],
+    constant uint*          lamp_cdf      [[buffer(18)]],
     // scrum-268.8 (DR-3): per-ray wavelength pool + per-ray wl_idx output.
     // Pool entries provide the spd_weight (replacing the deleted gp.ray_weight)
     // and feed the trace kernel's per-ray optics on the next stage.
@@ -1466,7 +1467,16 @@ kernel void gen_root_kernel(
   // the wl draw with an orientation draw. Seed-domain XOR is immune to slot
   // consumption regardless of how many slots the orientation loop burns.
   PcgStream wl_stream = BuildWlStream(mixed_seed, global_idx);
-  uint wl_idx = (uint)(pcg_uniform(wl_stream) * float(gp.wl_pool_size));
+  const float wl_u = pcg_uniform(wl_stream);
+  uint wl_idx = (uint)(wl_u * float(gp.wl_pool_size));
+  float lamp_correction = 1.0f;
+  if (plan.count != 0u) {
+    // pcg_uniform uses exactly the upper kUniformBits on a half-open grid.
+    const uint ticket = uint(wl_u * float(lm_pcg::kUniformCount));
+    const auto wl = lumice::divergent::SelectLampWavelength(lamp_cdf, gp.wl_pool_size, ticket);
+    wl_idx = wl.index;
+    lamp_correction = wl.correction;
+  }
   if (wl_idx >= gp.wl_pool_size) {
     wl_idx = gp.wl_pool_size - 1u;  // guard against pcg_uniform → 1.0f rounding
   }
@@ -1498,7 +1508,7 @@ kernel void gen_root_kernel(
   if (plan.count != 0u) {
     float dir[3] = {}, point[3] = {};
     uint literal = 0;
-    float factor = lumice::divergent::SampleLampPath(plan, wl_pool[wl_idx].n_idx, stream, dir, point, literal);
+    float factor = lumice::divergent::SampleLampPath(plan, wl_pool[wl_idx].n_idx, stream, dir, point, literal, true);
     root_pool_shape[tid] = pool_shape_table[0].xy;
     for (uint k = 0; k < 3; ++k) {
       root_d[tid*3+k] = dir[k];
@@ -1506,7 +1516,7 @@ kernel void gen_root_kernel(
     }
     for (uint k = 0; k < 9; ++k) { root_rot[tid*9+k] = k % 4 == 0 ? 1.0f : 0.0f; }
     root_tf[tid] = literal;
-    root_w[tid] = wl_pool[wl_idx].spd_weight * gp.alloc_correction * factor;
+    root_w[tid] = wl_pool[wl_idx].spd_weight * gp.alloc_correction * factor * lamp_correction;
     return;
   }
 

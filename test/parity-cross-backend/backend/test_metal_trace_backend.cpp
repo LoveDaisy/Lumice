@@ -18,6 +18,9 @@
 #include "core/backend/metal_trace_backend.hpp"
 #include "core/backend/metal_trace_backend_test_hooks.hpp"
 #include "core/backend/trace_backend.hpp"
+#include "core/backend/wl_pool.hpp"
+#include "core/device_filter_desc.hpp"
+#include "core/lamp_path_plan.hpp"
 #include "core/lens_proj_build.hpp"  // NeedsFarXyzShadow
 #include "core/trace_ops.hpp"
 #include "metal_test_helpers.hpp"
@@ -90,6 +93,44 @@ TEST(MetalTraceBackend, DirectedLampEntryAndMonochromaticFlux) {
   // 15% for this small GPU sample; losing a mirror or doubling it must fail.
   constexpr double kY = 3.2563e-10;
   EXPECT_NEAR(ChannelSum(xyz, 1) / host.count, kY, .15 * kY);
+
+  // Switch a live backend from the replicated monochromatic pool to a
+  // standard illuminant. Replay the shared proposal on the host to check
+  // the actual shader bindings, CDF refresh and weight before tracing.
+  scene.light_source_.spectrum_ = IlluminantType::kA;
+  backend.BeginSession(spec);
+  auto standard = backend.TraceLayer(RootRaySource::FromHost(host));
+  ASSERT_NE(standard, nullptr);
+  constexpr uint32_t kCheck = 4096;
+  std::vector<float> weights;
+  ASSERT_EQ(hooks.ReadbackRootW(weights, kCheck), kCheck);
+  const auto size = backend.WlPoolSize();
+  backend.EndSession();
+  std::vector<WlEntry> pool;
+  ComputeWlPool(crystal, true, IlluminantType::kA, 0, 0, size, pool);
+  const auto cdf = LampWavelengthCdf(pool, lm_pcg::kUniformCount);
+  const auto desc = detail::BuildDeviceFilterDesc(setting.filter_, crystal, setting.crystal_.axis_);
+  divergent::LampPlan plan{};
+  ASSERT_EQ(MakeLampPlan(setting.crystal_.param_, crystal, desc, pool, 1, false, plan), nullptr);
+  double error = 0, mass = 0;
+  for (uint32_t i = 0; i < kCheck; ++i) {
+    const auto index = static_cast<uint32_t>(host.count) + i;
+    lm_pcg::PcgStream stream{ static_cast<uint32_t>(spec.seed), index, 0 };
+    auto wl_stream = lm_pcg::BuildWlStream(stream.seed, index);
+    const auto ticket = static_cast<uint32_t>(lm_pcg::pcg_uniform(wl_stream) * lm_pcg::kUniformCount);
+    const auto draw = divergent::SelectLampWavelength(cdf.data(), size, ticket);
+    const auto& wl = pool[draw.index];
+    float d[3]{}, p[3]{};
+    uint32_t literal = 0;
+    const float factor = divergent::SampleLampPath(plan, wl.n_idx, stream, d, p, literal, true);
+    const float expected = wl.spd_weight * factor * draw.correction;
+    error += std::abs(weights[i] - expected);
+    mass += expected;
+  }
+  // Allow float contraction in the narrow Snell and entry bands.
+  EXPECT_GT(mass, 0);
+  EXPECT_LT(error, .005 * mass);
+  scene.light_source_.spectrum_ = std::vector<WlParam>{ spec.wl };
 
   // Reuse the same backend across both kinds of ordinary positive filter
   // and a return to directed sampling. Basal entries must survive readback.
