@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797826907375,
+  "lastUpdate": 1797826911646,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "6aab531871eb9cca2ccf37f584b70bc2b5f16ab9",
-          "message": "Merge pull request #720 from LoveDaisy/goal/redesign-inspector-profile-plot-with-unified-log\n\nUnify Inspector profile factors, log axes and Fiber diagnostics",
-          "timestamp": "2026-12-05T21:07:45+08:00",
-          "tree_id": "8c1d36671d138c9f5b4deb4d8f8b46966be63c40",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6aab531871eb9cca2ccf37f584b70bc2b5f16ab9"
-        },
-        "date": 1796476747916,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 845788,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1008818.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 845684.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 585732,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "6ef5e435b456a1858e5e1a5b817073722ace1257",
           "message": "Merge pull request #721 from LoveDaisy/goal/add-priority-queue-curve-refinement-engine-and-a\n\nRefine analytic arc curves worst-first and insert structural events",
           "timestamp": "2026-12-05T22:08:47+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 577995.7,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3e8f03561e06ebb0d39c1539448e5407c28bcb10",
+          "message": "Merge pull request #837 from LoveDaisy/goal/reduce-filtered-lamp-noise-on-cuda\n\nReduce CUDA noise for directed lamp paths with joint wavelength and height sampling",
+          "timestamp": "2026-12-21T12:18:34+08:00",
+          "tree_id": "b66a733e04c1d555f561f5b1ff93e390746fb9f3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/3e8f03561e06ebb0d39c1539448e5407c28bcb10"
+        },
+        "date": 1797826911312,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1020254.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1001717.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1026576.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 615519.4,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
