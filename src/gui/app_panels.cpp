@@ -8,6 +8,7 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "IconsFontAwesome6.h"
@@ -51,6 +52,7 @@
 // rule ImGui has; the public Separator() is horizontal-only. Same precedent as theme.cpp.
 #include "imgui_internal.h"
 #include "presenter/entry_editor_presenter.hpp"
+#include "util/annotation_angle.hpp"
 #include "util/color_space.hpp"
 #include "util/path_utils.hpp"  // PathToU8 — the pending export path is shown in the overwrite prompt
 
@@ -1752,54 +1754,86 @@ void RenderDisplayTimeControlsGroup(GuiState& state, bool host_bg_pick) {
   }
 }
 
+namespace {
+
+void DrawAngleChips(std::vector<float>& angles, GuiState::CircleEditorSession& draft) {
+  // Snapshot the list so a replacement that changes sort order cannot retarget another chip.
+  const auto shown = angles;
+  const auto& style = ImGui::GetStyle();
+  const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  const float remove_width = ImGui::CalcTextSize(ICON_FA_XMARK).x + 2 * style.FramePadding.x;
+  for (size_t i = 0; i < shown.size(); ++i) {
+    // The exact radius identifies a chip across insertions and is also the lossless edit text.
+    const auto radius = fmt::format("{}", shown[i]);
+    const auto label = FormatCircleAngle(shown[i]);
+    const bool editing = draft.editing == shown[i];
+    const float width = editing ? ImGui::CalcTextSize("180.00000").x : ImGui::CalcTextSize(label.c_str()).x;
+    const float chip_width = width + 2 * style.FramePadding.x + style.ItemInnerSpacing.x + remove_width;
+    if (i && components::InspectItem().max.x + style.ItemSpacing.x + chip_width <= right)
+      ImGui::SameLine();
+    const components::ControlGroup chip;
+    if (editing) {
+      components::ValidatedTextSpec spec;
+      spec.input_id = "##angle";
+      spec.preserve_paste_separators = true;
+      spec.width = (width + 2 * style.FramePadding.x) / CurrentUiScale();
+      const bool focus = std::exchange(draft.focus_edit, false);
+      if (focus)
+        components::FocusNextControl();
+      const auto edit = components::DrawValidatedText(radius.c_str(), draft.replacement, spec);
+      if (edit.edited || edit.cancelled)
+        draft.feedback = CircleResult::kApplied;
+      if (edit.entered) {
+        draft.feedback = EditCircles(angles, draft.replacement, static_cast<int>(i));
+        if (draft.feedback == CircleResult::kApplied)
+          draft.editing.reset();
+        else
+          draft.focus_edit = true;
+      } else if (edit.cancelled || (!focus && components::CanCollapseInlineEdit())) {
+        draft.editing.reset();
+      }
+    } else if (components::DrawInlineAction((label + "###circle_" + radius).c_str())) {
+      draft.editing = shown[i];
+      draft.replacement = radius;
+      draft.focus_edit = true;
+      draft.feedback = CircleResult::kApplied;
+    }
+    if (DrawChipRemove(("###del_" + radius).c_str())) {
+      draft.feedback = RemoveCircle(angles, i);
+      draft.editing.reset();
+    }
+  }
+}
+
+}  // namespace
+
 void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, CircleEditorSurface surface) {
   const bool sidebar = surface == CircleEditorSurface::kSidebar;
   auto& draft = (sidebar ? state.circle_editors : state.settings_circle_editors)[family];
   auto& angles = state.circles[family].angles;
-  const auto view = DescribeCircles(family, angles);
   ImGui::PushID(CircleInfo(family).id);
-  // Keep the displayed order stable until all cells have submitted this frame.
-  const auto shown = angles;
-  const int cols =
-      std::clamp(static_cast<int>(ImGui::GetContentRegionAvail().x /
-                                  (UiPx(62) + ImGui::CalcTextSize("x").x + 2 * ImGui::GetStyle().FramePadding.x +
-                                   ImGui::GetStyle().ItemSpacing.x)),
-                 1, 4);
-  for (size_t i = 0; i < shown.size(); ++i) {
-    if (i % cols)
-      ImGui::SameLine();
-    char formatted[32];
-    std::snprintf(formatted, sizeof(formatted), "%.6g", shown[i]);
-    std::string value(formatted);
-    const auto index = std::to_string(i);
-    components::ValidatedTextSpec spec;
-    spec.input_id = "##angle";
-    spec.preserve_paste_separators = true;
-    spec.width = 60;
-    // ImGui owns the active draft. Rebuild inactive cells from the sorted document each frame.
-    spec.draft_error = [](const char*) { return std::string{}; };
-    if (components::DrawValidatedText(index.c_str(), value, spec).entered)
-      draft.feedback = EditCircles(angles, value, static_cast<int>(i));
-    ImGui::SameLine(0, UiPx(2));
-    if (components::DrawInlineAction(("x##del_" + index).c_str()))
-      draft.feedback = RemoveCircle(angles, i);
-  }
+  DrawAngleChips(angles, draft);
+  const auto view = DescribeCircles(family, angles);
   for (size_t i = 0; i < view.count; ++i) {
     if (i)
       ImGui::SameLine();
-    char label[16];
-    std::snprintf(label, sizeof(label), "%.0f\xc2\xb0", view.presets[i]);
     bool selected = view.selected[i];
-    if (Checkbox(label, &selected))
+    if (Checkbox(FormatCircleAngle(view.presets[i]).c_str(), &selected))
       draft.feedback = ToggleCircle(angles, view.presets[i]);
   }
+  bool add = false;
   components::ValidatedTextSpec spec;
-  spec.hint = "Add: 9, 22.5, 46 + Enter";
+  spec.hint = "9, 22.5, 46";
   spec.input_id = "##add_angles";
   spec.preserve_paste_separators = true;
-  if (sidebar) {
-    spec.action_width = 50;
-    spec.trailing_action = [&] {
+  const auto& style = ImGui::GetStyle();
+  const auto button_width = [&](const char* text) { return ImGui::CalcTextSize(text).x + 2 * style.FramePadding.x; };
+  spec.action_width =
+      (button_width("Add") + (sidebar ? style.ItemSpacing.x + button_width("Pick") : 0)) / CurrentUiScale();
+  spec.trailing_action = [&] {
+    add = components::DrawAction("Add##add_circle");
+    if (sidebar) {
+      ImGui::SameLine();
       const components::DisabledControls disabled{ view.full || !PreviewShowsPicture() };
       if (components::DrawAction("Pick##pick_circle")) {
         ArmAngularDistPicker(state, family);
@@ -1809,14 +1843,15 @@ void RenderCircleAngleEditor(GuiState& state, AngularDistFamily family, CircleEd
         SetWrappedTooltip("%s", view.full              ? CircleFeedback(CircleResult::kFull) :
                                 !PreviewShowsPicture() ? "Needs a picture in the preview." :
                                                          "Click to add a ring. Esc or right-click cancels.");
-    };
-  }
+    }
+  };
   const auto edit = components::DrawValidatedText("paste", draft.paste, spec);
   if (edit.edited || edit.cancelled)
     draft.feedback = CircleResult::kApplied;
-  if (edit.entered) {
+  if (edit.entered || add) {
+    const size_t before = angles.size();
     draft.feedback = EditCircles(angles, draft.paste);
-    if (draft.feedback == CircleResult::kApplied || draft.feedback == CircleResult::kDuplicate)
+    if (angles.size() > before)
       draft.paste.clear();
   }
   if (draft.feedback != CircleResult::kApplied)
@@ -2389,7 +2424,8 @@ void ApplyAngularDistPickGesture(GuiState& state, PreviewParams& pp, const ImVec
       editor.feedback = InsertCircle(state.circles[family].angles, *angle);
       if (editor.feedback != CircleResult::kApplied)
         editor.open = true;
-      GUI_LOG_INFO("[Overlay] {}: {:.2f} deg {}", CircleInfo(family).name, *angle, CircleFeedback(editor.feedback));
+      GUI_LOG_INFO("[Overlay] {}: {} {}", CircleInfo(family).name, FormatCircleAngle(*angle),
+                   CircleFeedback(editor.feedback));
       mode.Disarm();
       // Every latch producer declares its owner: this spelling is the LEFT press's latch,
       // and the button-keyed cleanup at the top of the panel reads this field to decide

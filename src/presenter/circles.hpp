@@ -96,7 +96,7 @@ inline bool AngularDistCirclesAtLimit(size_t n) {
 inline float ClampAngularDistCircleAngle(float angle) {
   return std::clamp(angle, 0.1f, 180.f);
 }
-enum class CircleResult { kApplied, kDuplicate, kInvalid, kMultipleValues, kFull };
+enum class CircleResult { kApplied, kDuplicate, kInvalid, kMultipleValues, kPresetConflict, kFull };
 inline const char* CircleFeedback(CircleResult result) {
   switch (result) {
     case CircleResult::kDuplicate:
@@ -105,6 +105,8 @@ inline const char* CircleFeedback(CircleResult result) {
       return "Enter angles from 0.1 to 180 deg.";
     case CircleResult::kMultipleValues:
       return "Replace one angle at a time. Paste lists in Add.";
+    case CircleResult::kPresetConflict:
+      return "Preset too close to a custom angle (under 0.01 deg). Edit or remove that angle first.";
     case CircleResult::kFull: {
       static const auto message = std::to_string(kMaxAnnotationCircles) + " angles max. Remove one first.";
       return message.c_str();
@@ -130,10 +132,17 @@ inline CircleResult RemoveCircle(std::vector<float>& angles, size_t index) {
   angles.erase(angles.begin() + static_cast<std::ptrdiff_t>(index));
   return CircleResult::kApplied;
 }
+// Only the exact preset owns a checkmark. Its open duplicate band can contain
+// two mutually distinct custom angles, neither of which a toggle may remove.
+inline auto ExactPreset(const std::vector<float>& angles, float value) {
+  return std::find(angles.begin(), angles.end(), value);
+}
 inline CircleResult ToggleCircle(std::vector<float>& angles, float value) {
-  const auto it = MatchingCircle(angles, value);
-  return it == angles.end() ? InsertCircle(angles, value) :
-                              RemoveCircle(angles, static_cast<size_t>(it - angles.begin()));
+  const auto it = ExactPreset(angles, value);
+  if (it != angles.end())
+    return RemoveCircle(angles, static_cast<size_t>(it - angles.begin()));
+  const auto result = InsertCircle(angles, value);
+  return result == CircleResult::kDuplicate ? CircleResult::kPresetConflict : result;
 }
 // One transaction: invalid/overfull pastes never commit a prefix. Ignore repeats, reporting them.
 inline CircleResult EditCircles(std::vector<float>& angles, std::string text, int replace = -1) {
@@ -183,7 +192,7 @@ inline CircleEditorView DescribeCircles(AngularDistFamily f, const std::vector<f
     view.count = 3;
   }
   for (size_t i = 0; i < view.count; ++i)
-    view.selected[i] = AngularDistCircleAlreadyPresent(angles, view.presets[i]);
+    view.selected[i] = ExactPreset(angles, view.presets[i]) != angles.end();
   return view;
 }
 }  // namespace lumice::gui

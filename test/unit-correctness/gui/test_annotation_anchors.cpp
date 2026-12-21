@@ -60,6 +60,35 @@ TEST(AnnotationAnchors, CircleLabelsAndPickReadoutDistinguishHundredths) {
   }
 }
 
+TEST(AnnotationAnchors, AdjacentRingsInOneDegreeFieldHaveDistinctLabelsAndReadouts) {
+  auto input = MakeView();
+  const auto family = gui::AngularDistFamily::kSun;
+  input.lens_type = gui::kLensTypeLinear;
+  input.fov = 1;
+  input.elevation = 8;
+  input.angles[family] = { 21.995f, 22.005f };
+  const auto key = gui::MakeAnnotationViewKey(input, 1024, 512);
+  gui::AnnotationAnchors anchors;
+  anchors.Compute(key);
+  const auto& labels = anchors.CircleLabels(family);
+  ASSERT_EQ(labels.size(), 2u);
+  EXPECT_EQ(labels[0].text, "21.995°");
+  EXPECT_EQ(labels[1].text, "22.005°");
+  EXPECT_EQ(gui::FormatAngularDistPickReadout(22), "22°");
+  gui::ViewProjection projection{};
+  projection.lens_type = input.lens_type;
+  projection.fov = input.fov;
+  projection.elevation = input.elevation;
+  const auto view = gui::BuildAnnotationView(key);
+  // Pixel centres 2.5 px above/below the axis at ~512 px/degree.
+  for (const int y : { 253, 258 }) {
+    const auto measured = gui::AngularDistAtCanvasPixel(family, view, projection, 30, 512, y);
+    EXPECT_TRUE(measured.has_value());
+    if (measured)
+      EXPECT_EQ(gui::FormatAngularDistPickReadout(*measured), y == 253 ? "21.995°" : "22.005°");
+  }
+}
+
 TEST(AnnotationAnchors, NarrowFieldPickerResolvesBothEndsOfTheAngularRange) {
   auto input = MakeView();
   input.lens_type = gui::kLensTypeLinear;

@@ -1,5 +1,9 @@
 #include "gui/destructive_style.hpp"
 
+#include <string>
+
+#include "IconsFontAwesome6.h"
+#include "gui/components/controls.hpp"
 #include "imgui.h"
 
 namespace lumice::gui {
@@ -24,6 +28,15 @@ void PushDestructiveStyle() {
 
 void PopDestructiveStyle() {
   ImGui::PopStyleColor(3);
+}
+
+bool DrawChipRemove(const char* id) {
+  ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+  const std::string label = ICON_FA_XMARK + std::string(id);
+  PushDestructiveStyle();
+  const bool remove = components::DrawInlineAction(label.c_str());
+  PopDestructiveStyle();
+  return remove;
 }
 
 }  // namespace lumice::gui
