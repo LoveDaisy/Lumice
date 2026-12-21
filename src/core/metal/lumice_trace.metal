@@ -1399,6 +1399,7 @@ kernel void gen_root_kernel(
     constant GenRootKernelParams& gp      [[buffer(9)]],
     constant lumice::divergent::LampPlan& plan               [[buffer(17)]],
     constant uint*          lamp_cdf      [[buffer(18)]],
+    constant uint&          use_lamp_cdf  [[buffer(21)]],
     // scrum-268.8 (DR-3): per-ray wavelength pool + per-ray wl_idx output.
     // Pool entries provide the spd_weight (replacing the deleted gp.ray_weight)
     // and feed the trace kernel's per-ray optics on the next stage.
@@ -1470,7 +1471,7 @@ kernel void gen_root_kernel(
   const float wl_u = pcg_uniform(wl_stream);
   uint wl_idx = (uint)(wl_u * float(gp.wl_pool_size));
   float lamp_correction = 1.0f;
-  if (plan.count != 0u) {
+  if (use_lamp_cdf != 0u) {
     // pcg_uniform uses exactly the upper kUniformBits on a half-open grid.
     const uint ticket = uint(wl_u * float(lm_pcg::kUniformCount));
     const auto wl = lumice::divergent::SelectLampWavelength(lamp_cdf, gp.wl_pool_size, ticket);
@@ -1602,7 +1603,7 @@ kernel void gen_root_kernel(
   // × the projected-area entry weight A / (S/2) (entry_weight, pcg_shared.h
   // — the formula CPU InitRay_p_fid multiplies in). Every ray is traced; none is
   // dropped for its orientation, so no lane idles on a rejected ray.
-  float weight = wl_pool[wl_idx].spd_weight * gp.alloc_correction * entry_weight(proj_sum, s_total);
+  float weight = wl_pool[wl_idx].spd_weight * gp.alloc_correction * entry_weight(proj_sum, s_total) * lamp_correction;
   if (to_face == kInvalidId) {
     // Mirrors InitRay_p_fid fallback (simulator.cpp:92-94): zero weight when
     // a triangle has no polygon backing so downstream HitSurface can drop it.
