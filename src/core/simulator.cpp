@@ -384,7 +384,7 @@ static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam
       lm_pcg::PcgStream stream{ lm_pcg::pcg_seed_with_high(seed, static_cast<uint32_t>(root >> 32)),
                                 static_cast<uint32_t>(root), 0 };
       uint32_t literal = 0;
-      r.w_ *= divergent::SampleLampPath(*plan, index, stream, r.d_, r.p_, literal);
+      r.w_ *= divergent::SampleLampPath(*plan, index, stream, r.d_, r.p_, literal, true);
       if (!literal) {
         continue;  // Still charged in original_ray_num and emitted_ray_equivalent.
       }
@@ -1704,7 +1704,8 @@ void Simulator::Run() {
           // consumer renders black (loud) instead of silently collapsing onto a
           // flat spectrum (the bug fixed in a101c53e). Pool-less backends (CPU /
           // cpu_backend / legacy) keep one wl per physics batch + its SPD weight, the wl
-          // stratified across batches by wl_stratifier (uniform on [380, 780] per batch).
+          // stratified across batches. Directed CPU lamps remap the same unit draw
+          // after the physical filter and realized crystal qualify.
           // The emitted weight charged to the normalization denominator is the
           // BAND EXPECTATION of this illuminant, not the weight of whichever
           // wavelength this batch happens to draw. Both sub-branches below use it:
@@ -1722,7 +1723,8 @@ void Simulator::Run() {
             // branch since `backend` is now reset. Nothing more to do on either result.
             (void)run_with_backend(WlParam{}, emitted_weight);
           } else {
-            float wl = 380.0f + wl_stratifier.NextUnit(rng_) * 400.0f;  // [380, 780) nm
+            const float unit = wl_stratifier.NextUnit(rng_);
+            float wl = 380.0f + unit * 400.0f;  // [380, 780) nm
             float weight = GetIlluminantSpd(*illuminant, wl);
             WlParam wl_param{ wl, weight };
             if (use_backend) {
@@ -1730,7 +1732,7 @@ void Simulator::Run() {
             } else {
               SimulateOneWavelength(config, batch.raypath_color_.get(), wl_param, emitted_weight, sub_ray_num,
                                     crystal_cache, workspace, generation, ray_alloc_carry, ray_alloc, tally_out,
-                                    renders);
+                                    renders, unit);
               deliver_tally();
             }
           }
@@ -1775,15 +1777,11 @@ void Simulator::Run() {
 
 
 void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathColorConfig* raypath_color,
-                                      const WlParam& wl_param, float emitted_weight, size_t ray_num,
+                                      WlParam wl_param, float emitted_weight, size_t ray_num,
                                       CrystalCache& crystal_cache, SimWorkspace& workspace, uint64_t generation,
                                       std::vector<std::vector<double>>& ray_alloc_carry,
                                       const RayAllocationSnapshot* ray_alloc, RayAllocationTally* tally_out,
-                                      const std::vector<RenderConfig>& renders) {
-  ILOG_TRACE(logger_, "Run: get config: ray({}), wl({:.1f},{:.2f})",  //
-             ray_num, wl_param.wl_, wl_param.weight_);
-
-  float wl = wl_param.wl_;
+                                      const std::vector<RenderConfig>& renders, std::optional<float> illuminant_unit) {
   size_t original_ray_num = ray_num;  // ray_num is overwritten in the ms loop; keep original for normalization.
 
   // Design 2 (task-engine-redirect-design2 Step 4): the CPU emit gate now
@@ -1998,21 +1996,40 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                                                       chain_id_session_.symmetry);
           chain_ctx = &chain_ctx_storage;
         }
-        const float refractive_index = curr_crystal.GetRefractiveIndex(wl);
         if (divergent_mode && cn == 0) {
-          // Rebuild for each actual CPU wavelength. Only deterministic shapes
-          // can qualify, so the plan remains valid across geometry batches.
+          // Validate the actual proposed index. Only adopt the remapped
+          // wavelength if the whole orbit qualifies, so fallback keeps its
+          // original stratified draw. A plan implies a single population.
           const auto* simple = std::get_if<SimpleFilterParam>(&s.filter_.param_);
           const char* reason = "requires a simple raypath";
           if (simple && std::holds_alternative<RaypathFilterParam>(*simple)) {
+            auto candidate = wl_param;
+            if (illuminant_unit) {
+              // Reuse the batch coordinate without consuming another draw. Cache
+              // only the proposal, never the sampled optics or emitted weight.
+              const auto type = std::get<IlluminantType>(config.light_source_.spectrum_);
+              if (workspace.lamp_illuminant != type) {
+                std::vector<WlEntry> pool;
+                ComputeWlPool(curr_crystal, true, type, 0, 0, ResolveWlPoolSize(logger_), pool);
+                // Fixed-point breakpoints exactly representable in float. The
+                // CPU coordinate is continuous, not a device PCG ticket.
+                workspace.lamp_cdf = LampWavelengthCdf(pool, 1u << 24);
+                workspace.lamp_illuminant = type;
+              }
+              candidate = SampleLampIlluminant(workspace.lamp_cdf, type, *illuminant_unit);
+            }
             const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
-            reason =
-                MakeLampPlan(s.crystal_.param_, curr_crystal, desc, { { refractive_index, wl_param.weight_, 0, 0, 0 } },
-                             ms_crystal_cnt, false, lamp_plan.emplace());
+            const float index = curr_crystal.GetRefractiveIndex(candidate.wl_);
+            reason = MakeLampPlan(s.crystal_.param_, curr_crystal, desc, { { index, candidate.weight_, 0, 0, 0 } },
+                                  ms_crystal_cnt, false, lamp_plan.emplace());
+            if (!reason) {
+              wl_param = candidate;
+            }
           }
           if (reason) {
             lamp_plan.reset();
-          } else if (!workspace.lamp_root) {
+          }
+          if (lamp_plan && !workspace.lamp_root) {
             // Draw once from the Run's worker RNG. Even workers initialized
             // on the same clock tick have distinct session seeds.
             const auto high = static_cast<uint32_t>(rng_.GetUniformIndex(65536));
@@ -2028,6 +2045,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
             }
           }
         }
+        const float refractive_index = curr_crystal.GetRefractiveIndex(wl_param.wl_);
         // Reuse spec across cn batches when crystal is invariant (deterministic).
         // Random crystals: rebuild per cn batch since each batch may produce a new crystal.
         if (!spec || !deterministic) {
@@ -2167,7 +2185,8 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   }
 
   SimData sim_data;
-  sim_data.curr_wl_ = wl;
+  ILOG_TRACE(logger_, "Run: get config: ray({}), wl({:.1f},{:.2f})", original_ray_num, wl_param.wl_, wl_param.weight_);
+  sim_data.curr_wl_ = wl_param.wl_;
   sim_data.generation_ = generation;
   assert(all_crystals.size() == all_axis_dists.size());
   sim_data.crystals_ = std::move(all_crystals);

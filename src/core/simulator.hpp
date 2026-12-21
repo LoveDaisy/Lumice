@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "config/proj_config.hpp"
@@ -288,6 +289,8 @@ class Simulator {
     uint64_t lamp_root = 0;
     uint32_t lamp_seed = 0;
     uint32_t lamp_paths = kInvalidId;
+    std::optional<IlluminantType> lamp_illuminant;
+    std::vector<uint32_t> lamp_cdf;
   };
   // `emitted_weight` is the per-ray spectral weight to CHARGE THE NORMALIZATION
   // DENOMINATOR with, deliberately separate from `wl_param.weight_`, which is the
@@ -315,11 +318,12 @@ class Simulator {
   // the anchor plane (SimData::anchor_projected_pixel_/_y_) instead of leaving that to
   // RenderConsumer::Consume / AnchorConsumer::Consume — see sim_data.hpp's comment on
   // ProjectedRayList.
-  void SimulateOneWavelength(const SceneConfig& config, const RaypathColorConfig* raypath_color,
-                             const WlParam& wl_param, float emitted_weight, size_t ray_num, CrystalCache& crystal_cache,
-                             SimWorkspace& workspace, uint64_t generation,
-                             std::vector<std::vector<double>>& ray_alloc_carry, const RayAllocationSnapshot* ray_alloc,
-                             RayAllocationTally* tally_out, const std::vector<RenderConfig>& renders);
+  void SimulateOneWavelength(const SceneConfig& config, const RaypathColorConfig* raypath_color, WlParam wl_param,
+                             float emitted_weight, size_t ray_num, CrystalCache& crystal_cache, SimWorkspace& workspace,
+                             uint64_t generation, std::vector<std::vector<double>>& ray_alloc_carry,
+                             const RayAllocationSnapshot* ray_alloc, RayAllocationTally* tally_out,
+                             const std::vector<RenderConfig>& renders,
+                             std::optional<float> illuminant_unit = std::nullopt);
 
   // Backend-routed wavelength step (TraceBackend seam, scrum-258.1 exit-seam).
   // Drives backend.BeginSession -> (TraceLayer -> Recombine)+ -> ReadbackExitRays

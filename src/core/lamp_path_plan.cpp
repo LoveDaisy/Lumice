@@ -10,6 +10,7 @@
 #include "core/device_filter_desc.hpp"
 #include "core/geo3d_closedform.hpp"
 #include "core/trace_ops.hpp"
+#include "util/illuminant.hpp"
 
 namespace lumice {
 namespace {
@@ -121,6 +122,19 @@ std::vector<uint32_t> LampWavelengthCdf(const std::vector<WlEntry>& pool, uint32
   }
   cdf.back() = ticket_count;
   return cdf;
+}
+
+WlParam SampleLampIlluminant(const std::vector<uint32_t>& cdf, IlluminantType type, float unit) {
+  assert(unit >= 0 && unit < 1 && cdf.size() > 1);
+  const auto size = static_cast<uint32_t>(cdf.size() - 1);
+  const double position = double(unit) * cdf.back();
+  const auto draw = divergent::SelectLampWavelength(cdf.data(), size, static_cast<uint32_t>(position));
+  // Keep the residual within the selected interval. Its inverse slope
+  // relative to the original uniform band is exactly draw.correction.
+  const auto i = draw.index;
+  const double fraction = (position - cdf[i]) / (cdf[i + 1] - cdf[i]);
+  const float wl = static_cast<float>(380 + 400 * (i + fraction) / size);
+  return { wl, GetIlluminantSpd(type, wl) * draw.correction };
 }
 
 const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, const DeviceFilterDesc& filter,

@@ -12,10 +12,13 @@
 #include "config/light_config.hpp"
 #include "core/axis_pose_density.hpp"
 #include "core/backend/cpu_trace_backend.hpp"
+#include "core/backend/wl_pool.hpp"
 #include "core/def.hpp"
 #include "core/divergent_sampler.hpp"
+#include "core/lamp_path_plan.hpp"
 #include "core/simulator.hpp"
 #include "core/trace_ops.hpp"
+#include "core/wl_stratifier.hpp"
 #include "util/queue.hpp"
 
 namespace {
@@ -43,7 +46,7 @@ void CaptureHistory(void* ctx, const lumice::RayBuffer& history) {
     result.first_entry_heights.push_back(history[0].p_[2]);
   }
 }
-RunOutput RunLamp(const lumice::SceneConfig& scene, bool chain_ids = false) {
+RunOutput RunLamp(const lumice::SceneConfig& scene, bool chain_ids = false, size_t physics_rays = 0) {
   auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
   auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
   lumice::Simulator simulator(input, output, 9137);
@@ -52,6 +55,7 @@ RunOutput RunLamp(const lumice::SceneConfig& scene, bool chain_ids = false) {
   simulator.SetAllDataObserverForTest(CaptureHistory, &result);
   lumice::SimBatch batch;
   batch.ray_num_ = scene.ray_num_;
+  batch.physics_ray_num_ = physics_rays;
   batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
   input->Emplace(std::move(batch));
   input->Emplace(lumice::SimBatch{});
@@ -128,10 +132,13 @@ TEST(DivergentSimulator, DirectedLampUsesFreshRootsForEachSpectrumEntryAndCharge
   scene.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 450, 1 }, { 650, 2 } };
   const auto result = RunLamp(scene, true);
   ASSERT_EQ(result.batches.size(), 2u);
-  // Height uses the same full-face interval at both wavelengths. Resetting
-  // the proposal cursor between batches would replay this draw.
-  ASSERT_EQ(result.first_entry_heights.size(), 2u);
-  EXPECT_NE(result.first_entry_heights[0], result.first_entry_heights[1]);
+  // Hold the optical index fixed: different indices can yield different
+  // conditional heights even with an accidentally replayed proposal cursor.
+  auto repeated = scene;
+  repeated.light_source_.spectrum_ = std::vector<lumice::WlParam>{ { 450, 1 }, { 450, 1 } };
+  const auto same_color = RunLamp(repeated);
+  ASSERT_EQ(same_color.first_entry_heights.size(), 2u);
+  EXPECT_NE(same_color.first_entry_heights[0], same_color.first_entry_heights[1]);
   const auto& blue = result.batches.front();
   const auto& red = result.batches.back();
   EXPECT_EQ(blue.curr_wl_, 450);
@@ -165,6 +172,37 @@ TEST(DivergentSimulator, DirectedLampUsesFreshRootsForEachSpectrumEntryAndCharge
   EXPECT_GT(exits, 100u);
   EXPECT_LT(exits, scene.ray_num_);
   EXPECT_EQ(red.stochastic_orientation_sample_count_, exits * lumice::DivergentEventSampler::kReuse);
+}
+
+TEST(DivergentSimulator, OnlyDirectedIlluminantBatchesRemapTheStratifiedDraw) {
+  auto scene = MakeLampScene();
+  constexpr auto kType = lumice::IlluminantType::kA;
+  scene.light_source_.spectrum_ = kType;
+  scene.ray_num_ = 15 * 128 + 7;
+  auto& filter = scene.ms_[0].setting_[0].filter_;
+  filter.action_ = lumice::FilterConfig::kFilterIn;
+  filter.param_ = lumice::SimpleFilterParam{ lumice::RaypathFilterParam{ { 3, 5 } } };
+  const auto directed = RunLamp(scene, true, 128);
+  filter.action_ = lumice::FilterConfig::kFilterOut;
+  const auto ordinary = RunLamp(scene, true, 128);
+  ASSERT_EQ(directed.batches.size(), 16u);
+  ASSERT_EQ(ordinary.batches.size(), 16u);
+
+  lumice::Logger logger{ "Test" };
+  std::vector<lumice::WlEntry> pool;
+  lumice::ComputeWlPool(lumice::Crystal::CreatePrism(1), true, kType, 0, 0, lumice::ResolveWlPoolSize(logger), pool);
+  const auto cdf = lumice::LampWavelengthCdf(pool, 1u << 24);
+  lumice::RandomNumberGenerator rng(9137);
+  lumice::WavelengthStratifier sequence;
+  for (size_t i = 0; i < directed.batches.size(); ++i) {
+    const auto u = sequence.NextUnit(rng);
+    const auto& batch = directed.batches[i];
+    EXPECT_FLOAT_EQ(batch.curr_wl_, lumice::SampleLampIlluminant(cdf, kType, u).wl_);
+    EXPECT_FLOAT_EQ(ordinary.batches[i].curr_wl_, 380 + 400 * u);
+    const size_t roots = i == 15 ? 7 : 128;
+    EXPECT_EQ(batch.root_ray_count_, roots);
+    EXPECT_FLOAT_EQ(batch.emitted_energy_, roots * lumice::MeanIlluminantWeight(kType));
+  }
 }
 
 TEST(DivergentSimulator, SingleScatteringIgnoresContinuationProbabilityAndNeverTracesLayerTwo) {
