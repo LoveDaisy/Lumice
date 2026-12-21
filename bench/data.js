@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856622937,
+  "lastUpdate": 1797856625810,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "72642cfaa135bf386c7792388e1205a23ca02e81",
-          "message": "Merge pull request #726 from LoveDaisy/goal/fix-point-image-fold-noise-stitch-open-fiber-arc\n\nFix point-image profiles and open fiber continuity",
-          "timestamp": "2026-12-06T13:28:24+08:00",
-          "tree_id": "0c826b24dd89c6b8832a5ef2563ff6439d8c45d6",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/72642cfaa135bf386c7792388e1205a23ca02e81"
-        },
-        "date": 1796535773361,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 106,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "72691808ac6bc28f3ebd9cfd2559e6c9c0332f44",
           "message": "Merge pull request #727 from LoveDaisy/goal/purify-collapsed-tir-events-and-add-native-chira\n\nfix(analyze): purify collapsed TIR events and reuse native chiral mirrors",
           "timestamp": "2026-12-06T16:56:34+08:00",
@@ -13998,6 +13954,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Ubuntu x86_64",
             "value": 99.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "01f366b42f64b2eb3949e79216036d2e1d9b5b6b",
+          "message": "Merge pull request #843 from LoveDaisy/goal/cut-release-5-2-0\n\nchore(release): cut 5.2.0",
+          "timestamp": "2026-12-21T20:33:51+08:00",
+          "tree_id": "9e9bcdb5fae977525072cd0041fc1eef9cb6d8f1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/01f366b42f64b2eb3949e79216036d2e1d9b5b6b"
+        },
+        "date": 1797856625124,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 96.4,
             "unit": "%"
           },
           {
