@@ -192,7 +192,8 @@ def test_cuda_projection_no_fallback_detector():
         "'tail': list(r.log_lines)[-5:]}))\n"
     )
     env = dict(os.environ)
-    env["CUDA_VISIBLE_DEVICES"] = ""
+    # An empty value can leave the GPU visible on Windows. Start with an invalid device index.
+    env["CUDA_VISIBLE_DEVICES"] = "-1"
     proc = subprocess.run(
         [sys.executable, "-c", child], cwd=str(get_project_root()), env=env,
         capture_output=True, text=True, timeout=_TIMEOUT + 60, check=False,
@@ -204,7 +205,7 @@ def test_cuda_projection_no_fallback_detector():
     )
     verdict = json.loads(verdict_lines[0][len("VERDICT "):])
     assert verdict["routed"] == "legacy" and not verdict["fell_back"], (
-        "Expected the routing layer to refuse a CUDA request with CUDA_VISIBLE_DEVICES='' and "
+        "Expected the routing layer to refuse a CUDA request with CUDA_VISIBLE_DEVICES=-1 and "
         f"run legacy (not a fallback: the server was sized for the CPU route), but got "
         f"{verdict}. The no-fallback detector may be broken."
     )
