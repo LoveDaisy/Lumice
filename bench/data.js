@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856617761,
+  "lastUpdate": 1797856622937,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "72642cfaa135bf386c7792388e1205a23ca02e81",
-          "message": "Merge pull request #726 from LoveDaisy/goal/fix-point-image-fold-noise-stitch-open-fiber-arc\n\nFix point-image profiles and open fiber continuity",
-          "timestamp": "2026-12-06T13:28:24+08:00",
-          "tree_id": "0c826b24dd89c6b8832a5ef2563ff6439d8c45d6",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/72642cfaa135bf386c7792388e1205a23ca02e81"
-        },
-        "date": 1796535771191,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1073837.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1014224.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1037240.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 584306.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "72691808ac6bc28f3ebd9cfd2559e6c9c0332f44",
           "message": "Merge pull request #727 from LoveDaisy/goal/purify-collapsed-tir-events-and-add-native-chira\n\nfix(analyze): purify collapsed TIR events and reuse native chiral mirrors",
           "timestamp": "2026-12-06T16:56:34+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 577799.2,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "01f366b42f64b2eb3949e79216036d2e1d9b5b6b",
+          "message": "Merge pull request #843 from LoveDaisy/goal/cut-release-5-2-0\n\nchore(release): cut 5.2.0",
+          "timestamp": "2026-12-21T20:33:51+08:00",
+          "tree_id": "9e9bcdb5fae977525072cd0041fc1eef9cb6d8f1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/01f366b42f64b2eb3949e79216036d2e1d9b5b6b"
+        },
+        "date": 1797856622435,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 808771.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 994553.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 781314.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 927680.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
