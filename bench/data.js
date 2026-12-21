@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797819827689,
+  "lastUpdate": 1797819830156,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "5404d0c710fa59f078598c5b2f836df96042c891",
-          "message": "Merge pull request #717 from LoveDaisy/goal/optimize-collapsed-rank-1-fibration-and-lazy-fib\n\nOptimize collapsed rank-1 fibration and lazy fiber samples",
-          "timestamp": "2026-12-05T17:13:48+08:00",
-          "tree_id": "b5ba91e03a5778e78e476e0234af0256339b0a6d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/5404d0c710fa59f078598c5b2f836df96042c891"
-        },
-        "date": 1796462478848,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 98.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "b1594ebffc4cfab857e375949cc95e1995a7aa89",
           "message": "Merge pull request #719 from LoveDaisy/goal/add-1d-jacobian-collapsed-area-decomposition-and\n\nAdd 1D Jacobian, collapsed area decomposition, and fiber reachability diagnostics (ABI v475)",
           "timestamp": "2026-12-05T19:14:24+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0b916474b8781d5eb31102100ae4a2b0458c55a4",
+          "message": "Merge pull request #835 from LoveDaisy/goal/accelerate-ordinary-lamp-placement-across-backen\n\nSolve lamp distances before rotating positive roots on CPU, Metal and CUDA",
+          "timestamp": "2026-12-21T10:20:33+08:00",
+          "tree_id": "ae35720b364f51c0795dae82425650d397f43d27",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/0b916474b8781d5eb31102100ae4a2b0458c55a4"
+        },
+        "date": 1797819829520,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 102,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.3,
             "unit": "%"
           }
         ]
