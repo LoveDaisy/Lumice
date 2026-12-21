@@ -245,6 +245,26 @@ TEST(LampPathPlan, WavelengthTicketsRecoverUniformPool) {
   }
 }
 
+TEST(LampPathPlan, CpuIlluminantPreservesContinuousBandAndActualIntervalMass) {
+  // Nonuniform integer breakpoints, including a one-ticket interval.
+  const std::vector<uint32_t> cdf{ 0, 1, 5, 14, 16 };
+  double mass = 0, moment = 0;
+  for (unsigned k = 0; k < 32; ++k) {
+    const float u = (k + .5f) / 32;
+    const auto wl = SampleLampIlluminant(cdf, IlluminantType::kE, u);
+    const unsigned i = k < 2 ? 0 : k < 10 ? 1 : k < 28 ? 2 : 3;
+    const unsigned width = cdf[i + 1] - cdf[i];
+    EXPECT_NEAR(wl.wl_, 380 + 100 * (i + (16 * u - cdf[i]) / width), 1e-4);
+    EXPECT_FLOAT_EQ(wl.weight_, 4.f / width);
+    mass += wl.weight_;
+    moment += wl.weight_ * wl.wl_;
+  }
+  EXPECT_NEAR(mass / 32, 1, 1e-6);
+  EXPECT_NEAR(moment / 32, 580, 1e-4);
+  EXPECT_FLOAT_EQ(SampleLampIlluminant(cdf, IlluminantType::kE, 5.f / 16).wl_, 580);
+  EXPECT_FLOAT_EQ(SampleLampIlluminant({ 0, 16 }, IlluminantType::kE, .125f).wl_, 430);
+}
+
 TEST(LampPathPlan, HeightUsesMixtureDensityAndKeepsFullSupport) {
   // A vertical unfolded segment one unit inwards. With z/normal=3/4,
   // the band switches ends after a basal reflection.

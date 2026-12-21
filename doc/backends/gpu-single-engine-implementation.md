@@ -239,8 +239,10 @@
 legacy CPU（以及 pool-less 的 `CpuTraceBackend`）仍是**每个 physics batch 一个波长**（默认 128 光线，
 `server.cpp` `kDefaultRayNum`），但各 batch 的波长不再独立抽，而是取自随机平移的黄金比 Kronecker 序列
 （`WavelengthStratifier`，`src/core/wl_stratifier.hpp`；平移每 `Run()` 从 worker RNG 取一次，固定 seed 下
-每个 `Run()` 重放）。每个 batch 的波长单独看仍均匀分布于 [380, 780]，所以估计量对任意 batch 数无偏；
+每个 `Run()` 重放）。普通追迹每个 batch 的波长单独看仍均匀分布于 [380, 780]，所以估计量对任意 batch 数无偏；
 变的只是联合分布——任意一段连续 batch 均匀铺满波段。
+
+指定路径发散灯通过定向采样条件时，CPU 用同一个分层坐标反演分段线性波长 CDF，保留波段内的连续位置并按实际区间概率校正。详见[配置说明](../configuration_zh.md)。
 
 选型依据（三个 D65 场景 × 24 seed，1e6 光线，方差取对旧实现的比值；逐光线 C 与块内共享 B 的方差用
 `LUMICE_DISPATCH_RAY_NUM=1/32` 零代码模拟，冻结波长对照证明 dispatch 大小别无方差效应）：

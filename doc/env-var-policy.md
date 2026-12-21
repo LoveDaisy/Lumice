@@ -47,7 +47,7 @@ env 是标准做法，不在治理范围内。
 | `LUMICE_BATCH_RAY_NUM` | `env::CommitRayNum`（fallback） | 已废弃别名（deprecation WARN） | 由 `COMMIT_RAY_NUM` 取代 |
 | `LUMICE_DISABLE_DEVICE_GEN` | `env::DisableDeviceGen` ← `metal_trace_backend.mm` Impl ctor | 关 device-gen（实验/调试旋钮） | 无（启动 INFO 可观测） |
 | `LUMICE_DISABLE_METAL_SOURCE_COMPILE` | `env::DisableMetalSourceCompile` ← `metal_trace_backend.mm` `LoadMetalLibrary` | 关 metal 源码编译（也被回归 sentinel 当门禁用） | 无（启动 INFO 可观测） |
-| `LUMICE_WL_POOL_SIZE` | `env::WlPoolSize` ← `metal_trace_backend.mm` `EnsureWlPoolBuffer` | 波长池大小（实验旋钮） | 无（启动 INFO 可观测） |
+| `LUMICE_WL_POOL_SIZE` | `env::WlPoolSize` ← `ResolveWlPoolSize` | GPU 波长池大小及 CPU 定向灯光的连续波段数（实验旋钮） | 无（启动 INFO 可观测） |
 
 关于 `LUMICE_TRACE_BACKEND` 的处置（task-287 已落地）：
 
