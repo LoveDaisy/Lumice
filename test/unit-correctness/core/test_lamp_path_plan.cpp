@@ -176,12 +176,13 @@ void CheckSupport(const Scene& s, const dv::LampPath& path, float n) {
           if (std::abs(y) >= dv::kLampHalfWidth) {
             continue;
           }
+          const auto band = dv::LampHeightRange(path, 1, n, z, t, y);
           for (float h : { -.42f, -.16f, .08f, .29f, .47f }) {
             float dir[] = { float(u[0]), float(u[1]), z };
             float p[] = { float(dv::kLampApothem * nx - y * ny), float(dv::kLampApothem * ny + y * nx), h };
             if (Follows(s.crystal, path.polygons, n, dir, p)) {
               ++points;
-              if (!covered || !Contains(yr, y)) {
+              if (!covered || !Contains(yr, y) || !Contains(band, z < 0 ? -h : h)) {
                 ADD_FAILURE() << "lost point " << z << ' ' << t << ' ' << y << ' ' << h;
               }
             }
@@ -212,11 +213,85 @@ TEST(LampPathPlan, ProposalContainsIndependentCorridorAndCpuHits) {
   }
 }
 
+TEST(LampPathPlan, WavelengthTicketsRecoverUniformPool) {
+  // Deliberately coarse grid. Using ideal rather than rounded masses would
+  // fail to recover 1/M for each slot. Include both kinds of zero signal.
+  const std::vector<WlEntry> pool{
+    { 1.31f, 1, 3, 4, 0 }, { 1.31f, 0, 1, 1, 1 }, { 1.31f, 2, 0, 0, 5 }, { 1.31f, 1, 0, 0, 0 }
+  };
+  constexpr uint32_t kTickets = 101;
+  const auto cdf = LampWavelengthCdf(pool, kTickets);
+  // Norms 5,0,10,0 with 1/16 uniform mass.
+  ASSERT_EQ(cdf, (std::vector<uint32_t>{ 0, 33, 35, 99, 101 }));
+  double totals[4]{};
+  for (uint32_t ticket = 0; ticket < kTickets; ++ticket) {
+    const auto draw = dv::SelectLampWavelength(cdf.data(), 4, ticket);
+    if (draw.index >= 4) {
+      ADD_FAILURE() << ticket;
+      continue;
+    }
+    EXPECT_LE(cdf[draw.index], ticket);
+    EXPECT_GT(cdf[draw.index + 1], ticket);
+    totals[draw.index] += draw.correction;
+  }
+  for (double total : totals) {
+    EXPECT_NEAR(total / kTickets, .25, 1e-7);
+  }
+  const auto dark = LampWavelengthCdf(std::vector<WlEntry>(kWlPoolSizeMax), lm_pcg::kUniformCount);
+  EXPECT_EQ(dark.front(), 0u);
+  EXPECT_EQ(dark.back(), lm_pcg::kUniformCount);
+  for (size_t i = 1; i < dark.size(); ++i) {
+    EXPECT_GT(dark[i], dark[i - 1]);
+  }
+}
+
+TEST(LampPathPlan, HeightUsesMixtureDensityAndKeepsFullSupport) {
+  // A vertical unfolded segment one unit inwards. With z/normal=3/4,
+  // the band switches ends after a basal reflection.
+  dv::LampPath path{};
+  path.sides = 1;
+  path.bounds[0][0] = path.bounds[0][2] = -1;
+  path.bounds[0][1] = -.25f;
+  path.bounds[0][3] = .25f;
+  const auto band = dv::LampHeightRange(path, 1, 1.25f, -.75f, 0, 0);
+  EXPECT_FLOAT_EQ(band.lo, -.5f);
+  EXPECT_NEAR(band.hi, -.25f + dv::kLampGuard, 1e-6f);
+  path.basal_before[0] = 1;
+  const auto reflected = dv::LampHeightRange(path, 1, 1.25f, .75f, 0, 0);
+  EXPECT_NEAR(reflected.lo, -.25f - dv::kLampGuard, 1e-6f);
+  EXPECT_FLOAT_EQ(reflected.hi, .5f);
+
+  int outside = 0, full_inside = 0;
+  for (uint32_t i = 0; i < 4096; ++i) {
+    lm_pcg::PcgStream rng{ 51, i, 0 };
+    auto branch = rng;
+    float h;
+    const float weight = dv::DrawLampHeight(band, 1, rng, h);
+    EXPECT_LE(std::abs(h), .5f);
+    if (h > band.hi) {
+      ++outside;
+      EXPECT_FLOAT_EQ(weight, 32);
+    } else {
+      full_inside += lm_pcg::pcg_uniform(branch) < 1.f / 32;
+      EXPECT_NEAR(weight, 32 / (1 + 31 / (band.hi - band.lo)), 1e-6);
+    }
+  }
+  EXPECT_GT(outside, 0);
+  EXPECT_GT(full_inside, 0);
+  for (auto cut : { dv::LampRange{ .4f, -.1f }, dv::LampRange{ 0, .5f * dv::kLampGuard } }) {
+    lm_pcg::PcgStream rng{ 53, 1, 0 };
+    auto reference = rng;
+    float h;
+    EXPECT_FLOAT_EQ(dv::DrawLampHeight(cut, 2, rng, h), 2);
+    EXPECT_FLOAT_EQ(h, 2 * dv::OpenUniform(reference) - 1);
+  }
+}
+
 // End-to-end check of the shared draw, including the reciprocal proposal
 // density. Undo A_proj/(S/2) to recover the old uniform-sphere hit probability.
 // Reproduce the 32^3 midpoint count with test/support/lamp_31582_oracle.py.
 // This is a geometry count before Fresnel attenuation.
-TEST(LampPathPlan, DrawRecoversOrdinaryGeometricMeasure) {
+void CheckGeometricMeasure(bool guide_height) {
   Scene s({ 3, 1, 5, 8, 2 });
   ASSERT_EQ(s.Build(), nullptr);
   constexpr uint32_t kDraws = 131072;
@@ -226,7 +301,7 @@ TEST(LampPathPlan, DrawRecoversOrdinaryGeometricMeasure) {
     const float n = s.crystal.GetRefractiveIndex(380.f + (i % 64 + .5f) * 6.25f);
     float d[3]{}, p[3]{};
     uint32_t word = 0;
-    const float weight = dv::SampleLampPath(s.plan, n, rng, d, p, word);
+    const float weight = dv::SampleLampPath(s.plan, n, rng, d, p, word, guide_height);
     if (!word) {
       if (weight != 0) {
         ADD_FAILURE() << "miss has weight";
@@ -255,6 +330,11 @@ TEST(LampPathPlan, DrawRecoversOrdinaryGeometricMeasure) {
   // Roughly 16k hits; allow 6% for MC noise and the discretized wavelength pool.
   EXPECT_NEAR(sum * 2e8 / kDraws, 402.55, 24.);
   EXPECT_EQ(dv::LampEntryPolygon(0), 0xffffffffu);
+}
+
+TEST(LampPathPlan, DrawRecoversOrdinaryGeometricMeasure) {
+  CheckGeometricMeasure(false);
+  CheckGeometricMeasure(true);
 }
 
 TEST(LampPathPlan, UnsupportedDispatchClearsPreviousLiteralSet) {

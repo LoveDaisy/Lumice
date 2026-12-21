@@ -206,8 +206,10 @@ LM_FN uint32_t pcg_hash(uint32_t x) {
   return (x >> 22u) ^ x;
 }
 
+LM_CONSTANT uint32_t kUniformBits = 24u;
+LM_CONSTANT uint32_t kUniformCount = 1u << kUniformBits;
 LM_FN float u01_from_hash(uint32_t h) {
-  return static_cast<float>(h >> 8) * (1.0f / 16777216.0f);
+  return static_cast<float>(h >> (32u - kUniformBits)) * (1.0f / kUniformCount);
 }
 
 struct PcgStream {
