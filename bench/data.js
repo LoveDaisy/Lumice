@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797846783977,
+  "lastUpdate": 1797846788959,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "88d5e7093560a63980e3947cc7d4fb62d99f7ef1",
-          "message": "Merge pull request #724 from LoveDaisy/goal/fix-scanfiber-quadrature-error-gating-to-elimina\n\nBound collapsed-fiber spectral quadrature error and split TIR corners",
-          "timestamp": "2026-12-06T06:49:07+08:00",
-          "tree_id": "5a2bbe0c855cc18747b710e1b1721e6cb3bca0ce",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/88d5e7093560a63980e3947cc7d4fb62d99f7ef1"
-        },
-        "date": 1796511278904,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 987799.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1018674.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1103164.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 637313.2,
-            "unit": "rays/sec",
-            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "ee59296a4aca7229560c756d01e2896a4cf5a276",
           "message": "Merge pull request #723 from LoveDaisy/goal/unify-analyze-gui-controls-default-inspector-sky\n\nUnify Analyze controls and decouple TIR overlays",
           "timestamp": "2026-12-06T07:19:21+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 573165.9,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dbaecfca7970c15154b7bb99632524a03b62dd7e",
+          "message": "Merge pull request #841 from LoveDaisy/goal/fix-the-windows-cuda-routing-negative-control\n\nFix the Windows CUDA projection routing negative control",
+          "timestamp": "2026-12-21T17:50:03+08:00",
+          "tree_id": "66146280fd7375da238336161b1edadb93dbb99b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/dbaecfca7970c15154b7bb99632524a03b62dd7e"
+        },
+        "date": 1797846788545,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 876911,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1072440.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 711212.8,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 572925,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
