@@ -29,7 +29,7 @@ if(POLICY CMP0091)
   set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
 endif()
 
-project(Lumice VERSION 5.1.0)
+project(Lumice VERSION 5.2.0)
 
 set(CMAKE_VERBOSE_MAKEFILE OFF)
 
