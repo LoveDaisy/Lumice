@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797824249525,
+  "lastUpdate": 1797824251821,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "b1594ebffc4cfab857e375949cc95e1995a7aa89",
-          "message": "Merge pull request #719 from LoveDaisy/goal/add-1d-jacobian-collapsed-area-decomposition-and\n\nAdd 1D Jacobian, collapsed area decomposition, and fiber reachability diagnostics (ABI v475)",
-          "timestamp": "2026-12-05T19:14:24+08:00",
-          "tree_id": "95c56b221b32fe1d6a06a8af8a1c1ac5c58a7282",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/b1594ebffc4cfab857e375949cc95e1995a7aa89"
-        },
-        "date": 1796470126457,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 93.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.3,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "6aab531871eb9cca2ccf37f584b70bc2b5f16ab9",
           "message": "Merge pull request #720 from LoveDaisy/goal/redesign-inspector-profile-plot-with-unified-log\n\nUnify Inspector profile factors, log axes and Fiber diagnostics",
           "timestamp": "2026-12-05T21:07:45+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5d085e09fa8d9812bca9eb33c26e5ce84f0e07c8",
+          "message": "Merge pull request #836 from LoveDaisy/goal/reduce-filtered-lamp-noise-on-metal\n\nReduce filtered lamp noise on Metal",
+          "timestamp": "2026-12-21T11:34:31+08:00",
+          "tree_id": "ca481b8b81ac391f54547431afd3044c65939d17",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/5d085e09fa8d9812bca9eb33c26e5ce84f0e07c8"
+        },
+        "date": 1797824251238,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 103.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.8,
             "unit": "%"
           }
         ]
