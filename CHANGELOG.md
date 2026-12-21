@@ -162,6 +162,154 @@ it was thinking of and false of the C struct beside it.
 
 </details>
 
+## [5.2.0] - 2026-12-21
+
+### ⚠️ Breaking Changes
+
+- **Lumice 5.1.0 cannot open projects saved as v9–v11** (#823, #825, #828, #834).
+  5.1.0 wrote `.lmc` v8 and reads v1–v8. 5.2.0 reads v1–v11 and chooses the save format
+  from the contents, using the first matching rule below. **Keep the original and use Save As**
+  if you may need to go back. Even in v8, 5.1.0 ignores the new circle groups and stroke widths.
+  - **v11** preserves legacy multi-match color classes and their blend mode, even with filter
+    switches. Previously these classes were lost on project save.
+  - **v10** preserves disabled filter rows, Solo or a pending selection to restore, including
+    in projects that also use exclusive Colors.
+  - **v9** stores exclusive Colors and population IDs, even with an empty rule list.
+  - **v8** is still used for all other projects.
+
+- **Recompile engine clients that use renderer settings** (#834). Engine API 505 adds pixel
+  widths, circle centers and drawing options to `LUMICE_GridLine` (24 → 36 bytes). Its arrays
+  and new horizon and overlay settings grow `LUMICE_RenderParam` from 6,460 to 9,560 bytes.
+  Rebuild against the new headers and update any bindings that mirror these layouts before
+  passing either structure to the new library. Zero-initialize the new fields for legacy defaults.
+
+### GUI
+
+- **Added: color a crystal population and highlight individual paths within it** (#828, #829).
+  Choose **Halo color** beside Weight in Edit Entry, then open **Colors** and add a rule.
+  For example, give a population a red base and its `3-5` path a yellow highlight. The two
+  panes show the populations, rules and active P/B/D symmetries alongside the selected
+  item's controls. Use a preset or **Custom…**, or **Assign colors** to fill only missing
+  base colors. **Copy filter** makes an independent rule from supported active conditions.
+
+- **Added: compare color assignments against Full Spectrum** (#828). After **Run**, change
+  swatches, hide or solo colors, toggle unpainted rays or drag to change Painter stacking
+  without retracing. Hiding a color leaves its rays assigned. Run again after changing rules,
+  reopening a project or using Analyze to resume live recoloring. Existing multi-match
+  classes keep their own editor.
+
+- **Fixed: Run no longer clears the reminder to save filter and color edits** (#826, #828).
+  New, Open and Quit check against the saved project even after a run or a display-only
+  color edit. Cancelling a save or failing to write keeps the document open. If a color rule
+  refers to a deleted population, repair or remove the rule before saving.
+
+- **Fixed: switching projects or reverting edits no longer leaves stale colors in the
+  preview** (#828). Frames from the previous document can no longer replace the new picture.
+
+- **Added: switch filter rows on and off without deleting them** (#825). Toggle a row,
+  an equivalent-path cluster or **All**. Alt-click a checkbox to solo a row, then Alt-click
+  it again to restore the previous selection. With no active rule, both In and Out pass
+  all rays. CLI JSON exports only active rules. Save a project to keep inactive candidates.
+
+- **Fixed: blank filter rows no longer count toward All** (#826). A new row gets its
+  checkbox when you fill it in.
+
+- **Fixed: recover the previous filter selection after saving an incomplete Solo row**
+  (#826, #827). Lumice omits the draft and reopens with no active filter. **Restore selection**
+  brings back the previously checked valid rows, even after **Exclude** in Analyze.
+
+- **Added: pick angular distances from the preview** (#834, #840). Use **Pick** to add a
+  circle, paste a list of angles or click a chip to edit it. Sun, Lens Center, Antisolar,
+  Anthelion and Subsun each have independent lines and labels. Set opacity and stroke width
+  (1.5–12 pixels) for each group, the grid and the horizon, and save personal defaults in
+  Settings. Overlay edits leave the simulation running.
+
+- **Fixed: nearby circle angles stay distinguishable** (#840). Chips, labels and pick
+  readouts show up to three decimal places. A preset checks only an exact match and warns
+  if a custom angle less than 0.01° away would conflict.
+
+### Rendered output (GUI + CLI)
+
+- **Changed: point and spherical lamps trace faster on CPU, Metal and CUDA** (#830, #835).
+  Lumice reuses orientation calculations and does less work placing crystals along each
+  light path. With plate crystals and unfiltered lamps, all three backends processed
+  more incident rays per second once warmed up.
+
+- **Changed: rare filtered Lamp paths fill in faster on CPU, Metal and CUDA** (#831, #832,
+  #833). Press **Run** to refresh a saved preview. For paths such as `3-1-5-8-2`, Lumice
+  samples the requested path directly, producing more matching rays per second. A fixed
+  ray count can take longer. This requires one first-layer population, a fixed regular
+  hexagonal prism and one inclusive side-entry path of 2–7 hits. Exclusions, compound
+  filters, basal entry and other paths outside the
+  [sampling limits](https://github.com/LoveDaisy/Lumice/blob/v5.2.0/doc/configuration.md#finite-distance-lamp-type-lamp)
+  retain ordinary sampling.
+
+- **Changed: less grain in filtered Lamp arcs at comparable render times** (#836, #837,
+  #839). On all three backends, direct sampling now favors entry heights that can follow
+  the selected path and, for standard illuminants, wavelengths that contribute more light.
+  Tests with `3-1-5-8-2` and `3-5` showed less noise outside the lamp disc. Short previews
+  can still show color noise.
+
+- **Changed: faint arcs can also look cleaner with no Lamp filter on Metal** (#838).
+  With standard illuminants, wavelength sampling reduced noise in weak arcs in point and
+  spherical lamp tests. The lamp center can still be noisy.
+
+- **Changed: CUDA traces both Sun and Lamp scenes faster** (#842). In Windows tests on
+  an RTX 5090 D, the CUDA tracing update increased steady throughput by about 8% for Sun
+  and 6–12% for the tested ordinary and filtered lamps. These figures isolate that update
+  and exclude startup and file output.
+
+- **Fixed: artificial stripes and dark holes in halos** (#824). Sampling crystal tilts
+  now preserves the faint tails of Laplacian distributions and fills the near-pole gap
+  that could leave a dark center surrounded by a bright ring.
+
+- **Added: exclusive Colors gives each ray at most one color** (#823). Path rules take
+  precedence over population base colors. More specific matches win, with the newest rule
+  breaking remaining ties. Unassigned rays retain their natural spectrum by default.
+  The colored view shares the full-spectrum exposure.
+
+- **Fixed: Globe views retain color on the back hemisphere** (#823). A batch with only
+  back-side hits could lose those rays from the colored image.
+
+- **Fixed: thin and tightly zoomed circles remain continuous** (#834), including near
+  0° and 180°.
+
+- **Fixed: fully transparent horizon labels no longer leave marks in Print output** (#834).
+
+### CLI
+
+- **Fixed: `-o` creates missing output directories** (#816), including parent directories,
+  with both `Lumice -f` and `Lumice render -f`. An existing file at the requested path
+  gives an error before rendering.
+
+- **Added: opt into exclusive assignment in JSON** (#823). Set `raypath_color.assignment`
+  to `"exclusive"` and reference scattering entries by `population` ID. The
+  [example scene](https://github.com/LoveDaisy/Lumice/blob/v5.2.0/examples/colors_exclusive.json)
+  produces a `_components` image alongside the ordinary render. Omitting `assignment`
+  retains the previous overlapping rules.
+
+- **Added: reproduce GUI overlay styles from exported JSON** (#834). Grid lines accept
+  `width_px` (default 3), angular-distance circles accept `center` and `draw`, and
+  `grid.horizon_style` controls the horizon. The old `width` field still has no effect.
+  GUI exports set `grid.display_overlay` to blend in display space and show annotations
+  even when no rays reach the view. Existing CLI files retain linear-light blending.
+
+### Engine C API
+
+- **Added: exclusive Colors controls and frame data** (#823). The API 503 → 504 step
+  was additive. Call `LUMICE_SceneSetExclusiveColors` after adding scattering entries,
+  toggle natural light with `LUMICE_SetNaturalVisible` and use
+  `LUMICE_FrameGetColorAssignment` to inspect natural XYZ, per-class luminance and tie
+  results while the frame is held.
+
+### Release packages
+
+- **Fixed: Windows CPU startup no longer depends on loading `cudart64_12.dll`** (#822).
+  The 5.1.0 package could fail before backend selection on older systems. Both engines now
+  link the CUDA runtime statically. Extract the complete new ZIP into a fresh directory.
+  The Microsoft C++ runtime is still required, and Windows 7 CPU use remains unverified.
+  See the [system requirements](https://github.com/LoveDaisy/Lumice/blob/v5.2.0/doc/system-requirements.md).
+
 ## [5.1.0] - 2026-12-18
 
 ### ⚠️ Breaking Changes
