@@ -1048,7 +1048,7 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
         bool first_chip = true;
         for (size_t member : clusters[i]) {
           auto& chip = rows[member];
-          const std::string chip_label = ICON_FA_XMARK "###equiv_chip_" + std::to_string(chip.uid);
+          const std::string chip_label = "###equiv_chip_" + std::to_string(chip.uid);
           const float width = ImGui::GetFrameHeight() + item_spacing_x +
                               ImGui::CalcTextSize(descriptions[member].path.c_str()).x + del_btn_w +
                               ImGui::GetStyle().ItemInnerSpacing.x;
@@ -1070,12 +1070,9 @@ static void RenderSummandRowList(std::vector<SummandRowBuf>& rows) {
               ImGui::TextUnformatted(descriptions[member].path.c_str());
             }
 
-            ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-            PushDestructiveStyle();
-            if (components::DrawInlineAction(chip_label.c_str())) {
+            if (DrawChipRemove(chip_label.c_str())) {
               delete_idx = member;
             }
-            PopDestructiveStyle();
           }
           if (flashing) {
             ImGui::GetWindowDrawList()->AddRect(components::InspectItem().min, components::InspectItem().max,

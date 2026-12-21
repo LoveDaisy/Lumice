@@ -130,6 +130,10 @@ inline void PlaceControlY(float y) {
 inline void NextControlWidth(float width) {
   ImGui::SetNextItemWidth(width);
 }
+// Keep the current geometry until a click outside the editor reaches its release target.
+inline bool CanCollapseInlineEdit() {
+  return !ImGui::IsItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left);
+}
 inline void FocusNextControl() {
   ImGui::SetKeyboardFocusHere(0);
 }

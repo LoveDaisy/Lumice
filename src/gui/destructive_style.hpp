@@ -18,6 +18,9 @@ namespace lumice::gui {
 void PushDestructiveStyle();
 void PopDestructiveStyle();
 
+// The hidden id includes the ImGui ### prefix.
+bool DrawChipRemove(const char* id);
+
 }  // namespace lumice::gui
 
 #endif  // LUMICE_GUI_DESTRUCTIVE_STYLE_HPP

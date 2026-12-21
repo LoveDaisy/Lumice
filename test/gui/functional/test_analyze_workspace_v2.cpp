@@ -2454,6 +2454,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/###antisolar_dist_fold");
       ctx->Yield(2);
       const auto before_cancel = gui::g_state.circles[gui::AngularDistFamily::kAntisolar].angles;
+      ctx->ItemClick("**/antisolar_dist/paste/##add_angles");
+      ctx->KeyChars("35");
       ctx->ItemClick("**/antisolar_dist/paste/Pick##pick_circle");
       ctx->Yield(2);
       IM_CHECK(gui::g_state.armed_mode.Is<gui::AngularDistPick>());
@@ -2462,6 +2464,8 @@ void RegisterAnalyzeWorkspaceV2Tests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(!gui::g_state.armed_mode.Active());
       IM_CHECK(before_cancel == gui::g_state.circles[gui::AngularDistFamily::kAntisolar].angles);
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kAntisolar].paste == "35");
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].paste.empty());
       ctx->ItemClick("**/sun_circles/paste/Pick##pick_circle");
       ctx->Yield(2);
       IM_CHECK(gui::g_state.armed_mode.Is<gui::AngularDistPick>());

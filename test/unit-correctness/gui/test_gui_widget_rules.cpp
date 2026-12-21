@@ -395,6 +395,29 @@ TEST(AngularDistRules, DirectEditsAndBatchesAreTransactional) {
   EXPECT_EQ(a.front(), 22.5f);
   EXPECT_EQ(InsertCircle(a, 22.505f), CircleResult::kDuplicate);
 }
+TEST(AngularDistRules, PresetOwnsOnlyItsExactAngle) {
+  for (const auto& spec : kCircleSpecs) {
+    const size_t slot = spec.family == AngularDistFamily::kView ? 0 : 1;
+    std::vector<float> angles{ 21.994f, 22.006f };
+    const auto checked = [&] { return DescribeCircles(spec.family, angles).selected[slot]; };
+    for (int i = 0; i < 2; ++i) {
+      const auto before = angles;
+      EXPECT_FALSE(checked());
+      EXPECT_EQ(ToggleCircle(angles, 22), CircleResult::kPresetConflict);
+      EXPECT_EQ(angles, before);
+      EXPECT_FALSE(checked());
+      angles.pop_back();
+    }
+    angles = { 22.01f };
+    EXPECT_EQ(ToggleCircle(angles, 22), CircleResult::kApplied);
+    EXPECT_TRUE(checked());
+    EXPECT_EQ(angles, (std::vector<float>{ 22, 22.01f }));
+    EXPECT_EQ(ToggleCircle(angles, 22), CircleResult::kApplied);
+    EXPECT_FALSE(checked());
+    EXPECT_EQ(angles, (std::vector<float>{ 22.01f }));
+  }
+}
+
 TEST(AngularDistRules, DuplicateTestUsesTheHundredthDegreeBand) {
   const std::vector<float> angles = { 22.0f, 46.0f };
   EXPECT_TRUE(AngularDistCircleAlreadyPresent(angles, 22.0f));

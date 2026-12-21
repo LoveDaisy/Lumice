@@ -114,12 +114,16 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       ctx->Yield(3);
       ctx->ItemClick("**/###sun_circles_fold");
       ctx->Yield(2);
-      ctx->ItemInputValue("**/##angle", "22.5");
+      ctx->ItemClick("**/###circle_22");
+      ctx->Yield(3);
+      ctx->KeyCharsReplace("22.5");
+      ctx->KeyPress(ImGuiKey_Enter);
       ctx->Yield(2);
       auto& sun = gui::g_state.circles[gui::AngularDistFamily::kSun];
       IM_CHECK_EQ(sun.angles.front(), 22.5f);
       // Replacing one value with two cells must not turn them into one valid angle (122).
-      ctx->ItemClick("**/##angle");
+      ctx->ItemClick("**/###circle_22.5");
+      ctx->Yield(3);
       ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_A);
       ImGui::SetClipboardText("1\r22");
       ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
@@ -133,8 +137,9 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       ImGui::SetClipboardText("1\r\n22\t9, 28 46\n50");
       ctx->KeyPress(ImGuiMod_Shortcut | ImGuiKey_V);
       IM_CHECK_STR_EQ(ImGui::GetClipboardText(), "1\r\n22\t9, 28 46\n50");
-      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->ItemClick("**/Add##add_circle");
       ctx->Yield(2);
+      IM_CHECK(gui::g_state.circle_editors[gui::AngularDistFamily::kSun].paste.empty());
       IM_CHECK(sun.angles == std::vector<float>({ 1, 9, 22, 22.5f, 28, 46, 50 }));
       ctx->ItemClick("**/9\xc2\xb0");
       ctx->Yield(2);
@@ -156,6 +161,49 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(sun.width_px, 3.f);
       ctx->KeyPress(ImGuiKey_Escape);
       ctx->Yield(2);
+    };
+  }
+  {
+    ImGuiTest* t = IM_REGISTER_TEST(engine, "overlay_controls", "custom_angles_survive_preset_and_failed_add");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      const ScopedRef panel(ctx, "//##RightPanel");
+      const auto family = gui::AngularDistFamily::kSun;
+      auto& angles = gui::g_state.circles[family].angles;
+      auto& draft = gui::g_state.circle_editors[family];
+      gui::g_state.angular_dist_section_open = draft.open = true;
+      angles = { 21.994f, 22.006f };
+      ctx->Yield(3);
+      ctx->ItemClick("**/22°");
+      ctx->Yield(2);
+      IM_CHECK(!ctx->ItemIsChecked("**/22°"));
+      IM_CHECK(draft.feedback == gui::CircleResult::kPresetConflict);
+      IM_CHECK(angles == std::vector<float>({ 21.994f, 22.006f }));
+      ctx->ItemClick("**/##add_angles");
+      ctx->KeyChars("1 200");
+      ctx->ItemClick("**/Add##add_circle");
+      ctx->Yield(2);
+      IM_CHECK(draft.feedback == gui::CircleResult::kInvalid);
+      IM_CHECK(draft.paste == "1 200");
+      IM_CHECK_EQ(angles.size(), 2u);
+      ctx->ItemClick("**/##add_angles");
+      ctx->KeyCharsReplace("9");
+      ctx->ItemClick("**/Add##add_circle");
+      ctx->Yield(2);
+      IM_CHECK(draft.paste.empty() && draft.feedback == gui::CircleResult::kApplied);
+      IM_CHECK(angles == std::vector<float>({ 9, 21.994f, 22.006f }));
+      ctx->ItemClick("**/###del_21.994");
+      ctx->Yield(2);
+      IM_CHECK(angles == std::vector<float>({ 9, 22.006f }));
+      ctx->ItemInputValue("**/##add_angles", "9");
+      ctx->Yield(2);
+      IM_CHECK(draft.feedback == gui::CircleResult::kDuplicate && draft.paste == "9");
+      ctx->ItemClick("**/##add_angles");
+      ctx->KeyCharsReplace("1 2 3 4 5 6 7 8 10 11 12 13 14 15 16");
+      ctx->ItemClick("**/Add##add_circle");
+      ctx->Yield(2);
+      IM_CHECK(draft.feedback == gui::CircleResult::kFull && draft.paste == "1 2 3 4 5 6 7 8 10 11 12 13 14 15 16");
+      IM_CHECK(angles == std::vector<float>({ 9, 22.006f }));
     };
   }
   {
@@ -581,7 +629,7 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
 
       // The per-row delete removes THAT angle, not the last one — the rows are drawn in list order,
       // so removing row 0 must take the smallest.
-      ctx->ItemClick("**/x##del_0");
+      ctx->ItemClick("**/###del_9");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.size(), (size_t)3);
       IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.front(), 22.0f);
@@ -658,7 +706,7 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles.size(), view_before.size() + 1);
       IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles.front(), 15.0f);
       IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles == sun_before);
-      ctx->ItemClick("**/x##del_0");
+      ctx->ItemClick("**/###del_15");
       ctx->Yield(2);
       IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles == view_before);
       IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles == sun_before);
@@ -679,7 +727,7 @@ void RegisterOverlayControlTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.size(), sun_before.size() + 1);
       IM_CHECK_EQ(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles.front(), 9.0f);
       IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles == view_before);
-      ctx->ItemClick("**/x##del_0");
+      ctx->ItemClick("**/###del_9");
       ctx->Yield(2);
       IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kSun].angles == sun_before);
       IM_CHECK(gui::g_state.circles[lumice::gui::AngularDistFamily::kView].angles == view_before);

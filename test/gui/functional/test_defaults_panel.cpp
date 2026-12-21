@@ -55,6 +55,43 @@ class Panel {
 }  // namespace
 void RegisterDefaultsPanelTests(ImGuiTestEngine* engine) {
   {
+    auto* test = IM_REGISTER_TEST(engine, "defaults_panel", "circle_add_and_enter_share_an_isolated_draft");
+    test->TestFunc = [](ImGuiTestContext* ctx) {
+      Panel panel(ctx, "defaults_circle_edit");
+      const auto family = gui::AngularDistFamily::kSun;
+      auto& state = gui::g_state;
+      state.circle_editors[family].paste = "30";
+      panel.Open();
+      ctx->ItemInputValue("**/###search", "overlay_sun_circle_angles");
+      ctx->Yield(3);
+      ctx->ItemClick("**/Edit angles...");
+      ctx->Yield(3);
+      IM_CHECK(!ctx->ItemExists("**/Pick##pick_circle"));
+      auto& draft = state.settings_circle_editors[family];
+      auto& angles = state.circles[family].angles;
+      ctx->ItemClick("**/##add_angles");
+      ctx->KeyChars("9, 22 28");
+      ctx->ItemClick("**/Add##add_circle");
+      ctx->Yield(2);
+      IM_CHECK(angles == std::vector<float>({ 9, 22, 28, 46 }));
+      IM_CHECK(draft.paste.empty() && draft.feedback == gui::CircleResult::kDuplicate);
+      ctx->ItemInputValue("**/##add_angles", "35");
+      ctx->Yield(2);
+      IM_CHECK(angles == std::vector<float>({ 9, 22, 28, 35, 46 }));
+      IM_CHECK(draft.paste.empty() && draft.feedback == gui::CircleResult::kApplied);
+      ctx->ItemClick("**/###circle_22");
+      ctx->Yield(3);
+      ctx->KeyCharsReplace("22.5");
+      ctx->KeyPress(ImGuiKey_Enter);
+      ctx->Yield(2);
+      IM_CHECK_EQ(angles[1], 22.5f);
+      IM_CHECK(state.circle_editors[family].paste == "30");
+      ctx->KeyPress(ImGuiKey_Escape);
+      ctx->Yield(3);
+      panel.Click("defaults_close");
+    };
+  }
+  {
     auto* test = IM_REGISTER_TEST(engine, "defaults_panel", "circle_style_save_cancel_and_reset");
     test->TestFunc = [](ImGuiTestContext* ctx) {
       Panel panel(ctx, "defaults_circle_style");
