@@ -1712,6 +1712,14 @@ __global__ void transit_multi_ms_kernel(
   d_pool_shape_out[tid] = uint2{shape_poly_off, shape_poly_cnt};
 }
 
+// One per backend, uploaded only when a directed plan is refreshed.
+// Keep the CDF and the geometry validated against its pool together.
+struct CudaLampPlan {
+  divergent::LampPlan paths;
+  uint32_t cdf[kWlPoolSizeMax + 1];
+};
+static_assert(kWlPoolSizeMax <= lm_pcg::kUniformCount / 16);
+
 // --- gen_root_kernel -------------------------------------------------------
 //
 // Device-side first-layer root generation (296.6). Replaces the host
@@ -1750,7 +1758,7 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
                                 // its ray-effective d_poly_n / d_poly_d pointers.
                                 const uint4* __restrict__ d_pool_shape_table,
                                 uint2* __restrict__ d_pool_shape_out,
-                                const divergent::LampPlan* lamp_plan,
+                                const CudaLampPlan* lamp_plan,
                                 lm_pcg::GenRootKernelParams gp,
                                 uint32_t n_rays,
                                 // [TEST-ONLY] scrum-328.2 Step 1 RNG-probe / attempt-count observability
@@ -1790,9 +1798,20 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   // laplacian near-pole green-tint bug — task-gpu-wl-stream-decouple-green-tint;
   // seed-domain XOR is immune to slot consumption).
   lm_pcg::PcgStream wl_stream = lm_pcg::BuildWlStream(gen_mixed_seed, global_idx);
-  uint32_t wl_idx = static_cast<uint32_t>(lm_pcg::pcg_uniform(wl_stream) * static_cast<float>(gp.wl_pool_size));
-  if (wl_idx >= gp.wl_pool_size) {
-    wl_idx = gp.wl_pool_size - 1u;  // guard pcg_uniform → 1.0 rounding
+  const float u = lm_pcg::pcg_uniform(wl_stream);
+  uint32_t wl_idx;
+  float lamp_correction = 1.0f;
+  if constexpr (Directed) {
+    // pcg_uniform returns the high bits on an exact half-open power-of-two grid.
+    const auto ticket = static_cast<uint32_t>(u * lm_pcg::kUniformCount);
+    const auto draw = divergent::SelectLampWavelength(lamp_plan->cdf, gp.wl_pool_size, ticket);
+    wl_idx = draw.index;
+    lamp_correction = draw.correction;
+  } else {
+    wl_idx = static_cast<uint32_t>(u * static_cast<float>(gp.wl_pool_size));
+    if (wl_idx >= gp.wl_pool_size) {
+      wl_idx = gp.wl_pool_size - 1u;  // guard pcg_uniform → 1.0 rounding
+    }
   }
   d_root_wl_idx[tid] = wl_idx;
 
@@ -1836,13 +1855,13 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
     const auto& wl = d_wl_pool[wl_idx];
     uint32_t literal = 0;
     float dir[3] = {}, point[3] = {};
-    const float factor = divergent::SampleLampPath(*lamp_plan, wl.n_idx, stream, dir, point, literal);
+    const float factor = divergent::SampleLampPath(lamp_plan->paths, wl.n_idx, stream, dir, point, literal, true);
     for (uint32_t k = 0; k < 3; ++k) {
       d_root_d[3u * tid + k] = dir[k];
       d_root_p[3u * tid + k] = point[k];
     }
     d_root_from_poly[tid] = literal;
-    d_root_w[tid] = wl.spd_weight * gp.alloc_correction * factor;
+    d_root_w[tid] = wl.spd_weight * gp.alloc_correction * factor * lamp_correction;
     const uint4 shape = d_pool_shape_table[0];
     d_pool_shape_out[tid] = uint2{shape.x, shape.y};
     for (uint32_t k = 0; k < 9; ++k) {
@@ -2405,10 +2424,10 @@ struct CudaTraceBackend::Impl {
   IlluminantType illuminant_{};
   std::vector<WlEntry> wl_pool_host_;
   DeviceFilterDesc first_filter_{};
-  divergent::LampPlan* d_lamp_plan_ = nullptr;
+  CudaLampPlan* d_lamp_plan_ = nullptr;
   bool lamp_directed_ = false;
   bool packed_roots_ = false;  // Last dispatch only, for entry-point readback.
-  WlEntry* d_wl_pool_ = nullptr;  // wl_pool_size_ × WlEntry, uploaded once per BeginSession
+  WlEntry* d_wl_pool_ = nullptr;  // Capacity for any pool size across session refreshes.
 
   cudaEvent_t ev_start_h2d_{};
   cudaEvent_t ev_end_h2d_{};
@@ -4413,7 +4432,7 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
       ComputeWlPool(crystal_for_geom, impl_->illuminant_mode_, impl_->illuminant_, spec.wl.wl_, spec.wl.weight_,
                     impl_->wl_pool_size_, impl_->wl_pool_host_);
       if (impl_->d_wl_pool_ == nullptr) {
-        CheckCuda(cudaMalloc(&impl_->d_wl_pool_, impl_->wl_pool_size_ * sizeof(WlEntry)),
+        CheckCuda(cudaMalloc(&impl_->d_wl_pool_, kWlPoolSizeMax * sizeof(WlEntry)),
                   "BeginSession cudaMalloc d_wl_pool");
       }
       CheckCuda(cudaMemcpy(impl_->d_wl_pool_, impl_->wl_pool_host_.data(), impl_->wl_pool_size_ * sizeof(WlEntry),
@@ -4482,19 +4501,21 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
     if (refresh_plan) {
       impl_->lamp_directed_ = false;
       if (spec.scene->light_source_.lamp_) {
-        divergent::LampPlan plan{};
+        CudaLampPlan plan{};
         const char* reason = MakeLampPlan(ms_setting.crystal_.param_, crystal_for_geom, impl_->first_filter_,
-                                          impl_->wl_pool_host_, spec.scene->ms_[0].setting_.size(), false, plan);
+                                          impl_->wl_pool_host_, spec.scene->ms_[0].setting_.size(), false, plan.paths);
         if (reason) {
           ILOG_VERBOSE(wl_logger, "CUDA lamp ordinary tracing: {}", reason);
         } else {
+          const auto cdf = LampWavelengthCdf(impl_->wl_pool_host_, lm_pcg::kUniformCount);
+          std::copy(cdf.begin(), cdf.end(), plan.cdf);
           if (!impl_->d_lamp_plan_) {
             CheckCuda(cudaMalloc(&impl_->d_lamp_plan_, sizeof(plan)), "cudaMalloc lamp plan");
           }
           CheckCuda(cudaMemcpy(impl_->d_lamp_plan_, &plan, sizeof(plan), cudaMemcpyHostToDevice),
                     "cudaMemcpy lamp plan");
           impl_->lamp_directed_ = true;
-          ILOG_VERBOSE(wl_logger, "CUDA lamp paths={}", plan.count);
+          ILOG_VERBOSE(wl_logger, "CUDA lamp paths={}", plan.paths.count);
         }
       }
     }
