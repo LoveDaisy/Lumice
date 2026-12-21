@@ -42,8 +42,11 @@
 #include "core/backend/cuda_trace_backend.hpp"
 #include "core/backend/cuda_trace_backend_test_hooks.hpp"  // scrum-328.2 Step 3
 #include "core/backend/trace_backend.hpp"
+#include "core/backend/wl_pool.hpp"
 #include "core/crystal.hpp"
+#include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
+#include "core/lamp_path_plan.hpp"
 #include "core/raypath.hpp"
 #include "cuda_test_helpers.hpp"  // scrum-328.2 Step 5: shared scene / render fixtures
 #include "support/env_var.hpp"
@@ -132,6 +135,47 @@ TEST(CudaRichExit, DirectedLampEntryAndFlux) {
   basal.ms_[0].setting_[0] = setting;
   basal.ms_[0].setting_[0].filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 1, 3 } } };
   run(scene, true);
+
+  // Replay the next dispatch before tracing can hide an incorrect proposal.
+  // Switching pools also checks that the plan does not retain the mono CDF.
+  auto standard = MakePrismScene(8);
+  standard.light_source_.lamp_ = lamp;
+  standard.light_source_.spectrum_ = IlluminantType::kA;
+  standard.ms_[0].setting_[0] = setting;
+  spec.scene = &standard;
+  backend.BeginSession(spec);
+  backend.TraceLayer(RootRaySource::FromHost(host));
+  constexpr uint32_t kCheck = 4096;
+  std::vector<float> weights;
+  ASSERT_EQ(hooks.ReadbackRootW(weights, kCheck), kCheck);
+  const auto size = backend.WlPoolSize();
+  backend.EndSession();
+
+  std::vector<WlEntry> pool;
+  ComputeWlPool(crystal, true, IlluminantType::kA, 0, 0, size, pool);
+  const auto cdf = LampWavelengthCdf(pool, lm_pcg::kUniformCount);
+  const auto desc = detail::BuildDeviceFilterDesc(setting.filter_, crystal, setting.crystal_.axis_);
+  divergent::LampPlan plan{};
+  ASSERT_EQ(MakeLampPlan(setting.crystal_.param_, crystal, desc, pool, 1, false, plan), nullptr);
+  double error = 0, mass = 0;
+  for (uint32_t i = 0; i < kCheck; ++i) {
+    const auto index = static_cast<uint32_t>(host.count) + i;
+    constexpr uint32_t kGenNonce = 0x3C9A7F11u;
+    lm_pcg::PcgStream stream{ static_cast<uint32_t>(spec.seed) ^ kGenNonce, index, 0 };
+    auto wl_stream = lm_pcg::BuildWlStream(stream.seed, index);
+    const auto ticket = static_cast<uint32_t>(lm_pcg::pcg_uniform(wl_stream) * lm_pcg::kUniformCount);
+    const auto draw = divergent::SelectLampWavelength(cdf.data(), size, ticket);
+    const auto& wl = pool[draw.index];
+    float d[3]{}, p[3]{};
+    uint32_t literal = 0;
+    const float factor = divergent::SampleLampPath(plan, wl.n_idx, stream, d, p, literal, true);
+    const float expected = wl.spd_weight * factor * draw.correction;
+    error += std::abs(weights[i] - expected);
+    mass += expected;
+  }
+  EXPECT_GT(mass, 0);
+  EXPECT_LT(error, .005 * mass);  // Allow GPU float contraction near band boundaries.
+
   run(basal, false);
   run(scene, true);
 }

@@ -669,11 +669,11 @@ display grouping. An unfiltered search still samples ordinary incidence.
 
 Each root chooses one distinct member of the filter's symmetry orbit. The
 sampler restricts the incident direction and entry point using the unfolded
-side faces. CPU and CUDA draw uniformly over the full entry height. Metal
-uses the number of basal reflections before each side crossing to predict
-a height interval. It retains a 1/32 chance of drawing from the full height
-and uses the full height alone for empty or very narrow intervals. It also
-favors wavelengths with larger spectral power times the length of the XYZ
+side faces. The CPU draws uniformly over the full entry height. Metal and CUDA
+use the number of basal reflections before each side crossing to predict
+a height interval. They retain a 1/32 chance of drawing from the full height
+and use the full height alone for empty or very narrow intervals. They also
+favor wavelengths with larger spectral power times the length of the XYZ
 color matching vector, retaining a 1/16 uniform component. Weights account
 for the combined height density and the actual rounded wavelength probabilities.
 The physical trace must follow that exact member and pass the original filter.
