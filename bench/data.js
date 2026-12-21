@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797850676200,
+  "lastUpdate": 1797850680223,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2d4350db599031d7bc5a05f9ef369b3ce96ca50f",
-          "message": "Merge pull request #725 from LoveDaisy/goal/cross-and-stitch-nondegenerate-transverse-x-junc\n\nCross and stitch nondegenerate transverse X-junctions in 2D caustic continuation",
-          "timestamp": "2026-12-06T10:47:58+08:00",
-          "tree_id": "49e17bdd5ca1d0e50eeca3f1c11b9a145dd3ec70",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2d4350db599031d7bc5a05f9ef369b3ce96ca50f"
-        },
-        "date": 1796525685808,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1060865.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1013584.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1051546.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 920103.2,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "72642cfaa135bf386c7792388e1205a23ca02e81",
           "message": "Merge pull request #726 from LoveDaisy/goal/fix-point-image-fold-noise-stitch-open-fiber-arc\n\nFix point-image profiles and open fiber continuity",
           "timestamp": "2026-12-06T13:28:24+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 879366.8,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a5c52a719b26720e381183ca0e7681c2457580e6",
+          "message": "Merge pull request #842 from LoveDaisy/goal/accelerate-cuda-tracing-for-lamps-and-sunlight\n\nAccelerate CUDA tracing for lamps and sunlight",
+          "timestamp": "2026-12-21T18:55:09+08:00",
+          "tree_id": "e800c44ce735142f5913dec4689f902665e0fae1",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a5c52a719b26720e381183ca0e7681c2457580e6"
+        },
+        "date": 1797850679928,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 985732.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1000745.6,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 718180,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 577799.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
