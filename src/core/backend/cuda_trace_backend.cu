@@ -616,6 +616,7 @@ __device__ inline void EmitToDeviceXyz(float* __restrict__ d_xyz_buf,
 }
 
 // Placement is the only difference between lamp and solar accumulation.
+template <bool kLamp>
 __device__ inline void EmitPlacedToDeviceXyz(
     float* d_xyz_buf, float* landed_acc, const float exit_world[3],
     float cmf_x, float cmf_y, float cmf_z, float w_emit,
@@ -624,7 +625,7 @@ __device__ inline void EmitPlacedToDeviceXyz(
     float* d_anchor_buf, const lm_proj::ProjParams& anchor_proj,
     float& tally_w_acc, float& tally_w2_acc, divergent::DeviceParams params, divergent::Vec3 incident,
     lm_pcg::PcgStream& rng, const float* theta, const float* cdf, const float* flip_lut) {
-  if (params.enabled == 0u) {
+  if constexpr (!kLamp) {
     const float* direction = exit_world;
     const float weight = w_emit;
     EmitToDeviceXyz(d_xyz_buf, landed_acc, direction, cmf_x, cmf_y, cmf_z, weight,
@@ -735,6 +736,12 @@ __device__ inline void CaptureComponentExit(unsigned long long* d_exit_comp_mask
   }
 }
 
+// Lamp exits are always terminal. Use the same rule for host buffer bindings
+// and device emission so the lamp kernel can discard both continuation sites.
+__host__ __device__ constexpr uint8_t TraceMsMode(bool lamp, bool final_layer) {
+  return lamp || final_layer ? 0u : 1u;
+}
+
 // --- trace_single_ms_kernel -----------------------------------------------
 //
 // One thread per root ray. Per-bounce refraction splitting (mirrors legacy
@@ -746,26 +753,18 @@ __device__ inline void CaptureComponentExit(unsigned long long* d_exit_comp_mask
 // frame invariant 6: exit_dir is rotated crystal->world using the per-ray
 // d_rot_c2w[tid*9..tid*9+8] row-major matrix before being written.
 
-// scrum-cuda-backend-complete 296.4 (task-cuda-multi-ms) Step 3: kernel gains
-// ms_mode-aware emit gate.
-//
-// ms_mode == 0 (single MS or final-layer multi-MS): every refracted exit /
-//   entry-face external reflect writes an `ExitRayRecord` (existing path).
-// ms_mode == 1 (non-final multi-MS layer): each emit candidate draws an
-//   independent PCG prob (`pcg_uniform(gate_stream) < ms_prob`):
-//     pass → write continuation buffer (d_cont_*); the next-layer trace
-//            kernel reads these via transit_multi_ms_kernel.
-//     fail → mid-exit: write to the exit buffer tagged with this layer's
-//            `ms_layer_idx`. Mirrors Metal lumice_trace.metal:633-660 and
-//            simulator.cpp:472 (filter_pass + prob_fail → outgoing) so the
-//            cumulative XYZ image preserves energy across MS layers. (296.4
-//            ships without filter; 296.5 adds the filter gate that wraps
-//            this prob gate.)
+// Both modes filter on device and accumulate outgoing light directly into XYZ.
+// ms_mode == 0: lamp exits use placement. Final solar exits that would
+//   continue are dropped because there is no next layer.
+// ms_mode == 1: non-final solar exits draw a continuation probability.
+//   Passing rays enter d_cont_* for transit_multi_ms_kernel. The rest
+//   contribute to the image at this layer.
 //   The per-ray gate_stream is seeded once at kernel entry as
 //     {gate_seed, gate_ray_base + tid, 0}. Successive `pcg_uniform` calls
 //   inside the ray advance `slot` per draw, so multiple emit sites per ray
 //   (entry external-reflect + per-bounce refracted exit) consume disjoint
 //   prob streams — matches CPU's per-emit `rng.GetUniform()` cadence.
+template <bool kLamp>
 __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        // 3 × n_roots (crystal-local)
                                        const float* __restrict__ d_pos,         // 3 × n_roots (crystal-local)
                                        const float* __restrict__ d_ws,          // n_roots
@@ -790,9 +789,8 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        uint32_t* __restrict__ d_exit_count,
                                        uint16_t crystal_id,
                                        uint8_t ms_layer_idx,
-                                       // ms_mode==1 emit-gate inputs (296.4). Pass 0 / nullptr / 0
-                                       // for single-MS or final-layer dispatches.
-                                       uint8_t ms_mode,
+                                       // Continuation buffers are null for terminal dispatches.
+                                       bool is_final_layer,
                                        float ms_prob,
                                        float* __restrict__ d_cont_d,
                                        float* __restrict__ d_cont_w,
@@ -808,8 +806,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        // onto a wrapped PCG stream. hi==0 → mixing is identity
                                        // (in-range sessions bit-exact).
                                        uint32_t gate_ray_base_hi,
-                                       // 296.5 filter gate inputs. ms_mode==0 dispatches pass
-                                       // nullptr/0 — DeviceFilterCheck branches are never executed.
+                                       // Both modes check filters before emission.
                                        const DeviceFilterDesc* __restrict__ d_filter_desc,
                                        const uint8_t* __restrict__ d_poly_fn,
                                        const DeviceFilterDesc* __restrict__ d_complex_sub_desc,
@@ -821,12 +818,8 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        const uint8_t* __restrict__ d_and_term_counts,
                                        uint32_t filter_desc_max_ci,
                                        uint32_t crystal_config_id,
-                                       // S2 device-fused accumulation (ms_mode==0 final-layer emit).
-                                       // Every renderer's W*H*3 XYZ plane packed back-to-back in
-                                       // renderer order; d_renderers[r].xyz_off says where plane r
-                                       // starts. d_xyz_buf may be nullptr only when ms_mode==1 (the
-                                       // ms_mode==0 branches below dereference it; ms_mode==1
-                                       // branches don't).
+                                       // Terminal and mid-layer exits share the packed XYZ planes.
+                                       // d_renderers[r].xyz_off indexes the start of plane r.
                                        float* __restrict__ d_xyz_buf,
                                        // One float PER RENDERER (indexed by renderer position).
                                        // One warp partial per atomicAdd (epilogue), never per
@@ -840,7 +833,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        // a device buffer and not a by-value parameter.
                                        const RendererPlaneDesc* __restrict__ d_renderers,
                                        uint32_t num_renderers,
-                                       float last_ms_prob,
+                                       float final_ms_prob,
                                        uint32_t gate_seed_final,
                                        uint32_t gate_ray_base_final,
                                        // task-gpu-rng-ray-index-uint64: high 32 bits of the
@@ -907,6 +900,8 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        bool directed, divergent::DeviceParams divergent_params,
                                        const float* d_lat_lut_theta, const float* d_lat_lut_cdf,
                                        const float* d_lat_lut_flip) {
+  const uint8_t ms_mode = TraceMsMode(kLamp, is_final_layer);
+  const float last_ms_prob = kLamp ? 0.0f : final_ms_prob;
   const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
   if (tid >= n_roots) {
     return;
@@ -1137,7 +1132,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
             const float cmf_y = d_wl_pool[wl_idx].cmf_y;
             const float cmf_z = d_wl_pool[wl_idx].cmf_z;
             // Accumulate color on every projected hit, including unpainted rays.
-            EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
+            EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
                             cmf_x, cmf_y, cmf_z, w_refl_e,
                             d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
                             anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
@@ -1186,7 +1181,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                               d_color_bit_map, path_rec, rec_len, d_poly_fn,
                                               gate_slot_e, poly_off, exit_world, crystal_config_id);
             }
-            EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
+            EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
                             cmf_x, cmf_y, cmf_z, w_refl_e,
                             d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
                             anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
@@ -1368,7 +1363,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
               const float cmf_x = d_wl_pool[wl_idx].cmf_x;
               const float cmf_y = d_wl_pool[wl_idx].cmf_y;
               const float cmf_z = d_wl_pool[wl_idx].cmf_z;
-              EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
+              EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
                               cmf_x, cmf_y, cmf_z, w_refr,
                               d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
                               anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
@@ -1411,7 +1406,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                                 d_color_bit_map, path_rec, rec_len, d_poly_fn,
                                                 gate_slot_r, poly_off, exit_world, crystal_config_id);
               }
-              EmitPlacedToDeviceXyz(d_xyz_buf, landed_acc, exit_world,
+              EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
                               cmf_x, cmf_y, cmf_z, w_refr,
                               d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
                               anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
@@ -2487,19 +2482,15 @@ struct CudaTraceBackend::Impl {
 
   // --- MS layer tracking (296.4) -------------------------------------------
   // Populated by BeginSession from spec.scene->ms_.size() and advanced by
-  // TraceLayer / Recombine. ms_mode is derived as
-  //   ms_mode = (ms_layer_idx_ + 1 < n_ms_layers_) ? 1 : 0
-  // so the final layer writes exit records (ms_mode==0) and earlier layers
-  // write continuation records (ms_mode==1).
+  // TraceLayer / Recombine. TraceMsMode enables continuation only for
+  // non-final solar layers.
   uint8_t ms_layer_idx_ = 0u;
   uint8_t n_ms_layers_  = 0u;
 
   // --- Filter buffers (296.5) ----------------------------------------------
   // Mirrors Metal's filter_desc_buf_ / complex_sub_desc_buf_ pair
-  // (metal_trace_backend.mm:724-734). The CUDA kernel emit gate (ms_mode==1)
-  // consumes these via DeviceFilterCheck; the 1-byte dummy fallback covers
-  // no-filter sessions so the kernel pointers are always non-null even on the
-  // ms_mode==0 path (which doesn't read them). The per-instance GetFn table is
+  // (metal_trace_backend.mm:724-734). Both emit modes use DeviceFilterCheck.
+  // No-filter sessions bind dummy buffers. The per-instance GetFn table is
   // NOT here — it rides alongside the polygon-normal geometry as
   // d_poly_fn_ / d_pool_poly_fn_ and is indexed by the ray's own poly_off.
   DeviceFilterDesc* d_filter_desc_       = nullptr;  // n_slot DeviceFilterDescs (or 1B dummy)
@@ -4441,10 +4432,7 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
       impl_->wl_pool_uploaded_ = true;
     }
 
-    // MS layer count + initial layer index. Used by TraceLayer to derive
-    // ms_mode (continuation vs final exit) when Step 5 lands. n_ms_layers_
-    // is captured once per session (multi-CI is 296.6 work and does not
-    // change ms_.size()).
+    // Capture the layer count once per session for TraceMsMode.
     size_t n_ms = spec.scene->ms_.size();
     if (n_ms > 255u) {
       throw BackendUnavailableError("CudaTraceBackend::BeginSession: ms_.size() > 255 (uint8_t ms_layer_idx_)");
@@ -4491,9 +4479,7 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
       impl_->drain_seeded_ = true;
     }
 
-    // Upload per-(layer,ci) filter descriptors so the kernel's emit gate
-    // (ms_mode==1) can call DeviceFilterCheck, and the final-layer host filter
-    // info is captured for DrainExits. Idempotent across BeginSession calls.
+    // Both trace variants use per-(layer,ci) filter descriptors.
     impl_->EnsureFilterBuffers(spec);
 
     // The support test depends on every sampled index. Discrete wavelengths
@@ -4717,11 +4703,10 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   const size_t crystal_cnt = ms_layer.setting_.size();
   const bool first_ms = !roots.is_device;
 
-  // ms_mode = continuation iff this is NOT the final MS layer. Final layer
-  // (ms_mode==0) writes every exit candidate to d_exit_; non-final layer
-  // (ms_mode==1) routes each candidate through the per-emit PCG gate.
+  // Select the trace variant and its continuation buffers from the same source.
   const bool is_final_layer = (impl_->ms_layer_idx_ + 1u >= impl_->n_ms_layers_);
-  const uint8_t ms_mode = (is_final_layer || impl_->scene_->light_source_.lamp_) ? 0u : 1u;
+  const bool lamp = impl_->scene_->light_source_.lamp_.has_value();
+  const uint8_t ms_mode = TraceMsMode(lamp, is_final_layer);
   const float ms_prob = is_final_layer ? 0.0f : ms_layer.prob_;
 
   // Continuation ping-pong slots: this layer READS the previous layer's
@@ -4912,10 +4897,8 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
 
     // ── Generate / transit this ci's root rays into root buf [0, ci_n) ──────
     // Generation and tracing must agree on the entry buffer encoding.
-    // Keep one trace kernel: duplicating it changes CUDA projection inlining
-    // and degrades ordinary lamp throughput even with no active filter.
     const bool directed = first_ms && impl_->ms_layer_idx_ == 0 && impl_->lamp_directed_;
-    if (first_ms && (!impl_->disable_device_gen_ || impl_->scene_->light_source_.lamp_)) {
+    if (first_ms && (!impl_->disable_device_gen_ || lamp)) {
       // Device root-gen (296.6): samples orientation + sun-cone dir + entry point
       // + per-ray wl on device for THIS ci's crystal geometry. gen_ray_count_ is
       // monotone so each (layer,ci,batch) consumes a disjoint PCG range.
@@ -4923,7 +4906,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
           BuildGenGpParams(ms_setting.crystal_.axis_, geom_tri_cnt, cin,
                            impl_->scene_->light_source_.param_, impl_->wl_pool_size_);
       gp.gen_seed     = impl_->gen_seed_;
-      gp.divergent = impl_->scene_->light_source_.lamp_ ? 1u : 0u;
+      gp.divergent = lamp ? 1u : 0u;
       gp.alloc_correction = alloc.corrections[ci];
       // K-shape: tell the kernel how many pool shapes to draw from. The
       // shape-table pointer is passed separately below (constant per dispatch).
@@ -5171,14 +5154,17 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     // (code-review round 1 Minor: the assumption previously lived only in a
     // comment inside the kernel).
     divergent::DeviceParams divergent_params{};
-    if (impl_->scene_->light_source_.lamp_) {
+    if (lamp) {
       divergent_params = MakeDeviceDivergentParams(*impl_->scene_->light_source_.lamp_, ms_setting.crystal_.axis_,
                                                   BuildTransitGpParams(ms_setting.crystal_.axis_, geom_tri_cnt, cin));
     }
     constexpr int kTraceBlockSize = 256;
     static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
     impl_->packed_roots_ = directed;
-    trace_single_ms_kernel<<<grid, kTraceBlockSize, 0, impl_->stream_>>>(
+    // Separate placement from solar continuation without duplicating the
+    // projection logic or specializing the lamp kernel by path or lens.
+    const auto trace = lamp ? trace_single_ms_kernel<true> : trace_single_ms_kernel<false>;
+    trace<<<grid, kTraceBlockSize, 0, impl_->stream_>>>(
         impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
         cin, geom_poly_n, geom_poly_d,
         impl_->d_root_pool_shape_,
@@ -5186,7 +5172,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         max_hits, impl_->d_exit_,
         static_cast<uint32_t>(impl_->exit_cap_), impl_->d_exit_count_,
         /*crystal_id=*/static_cast<uint32_t>(ci), /*ms_layer_idx=*/impl_->ms_layer_idx_,
-        ms_mode, ms_prob,
+        is_final_layer, ms_prob,
         ms_mode == 1u ? impl_->d_cont_d_[out_slot]      : nullptr,
         ms_mode == 1u ? impl_->d_cont_w_[out_slot]      : nullptr,
         ms_mode == 1u ? impl_->d_cont_wl_idx_[out_slot] : nullptr,
@@ -5205,7 +5191,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         // slot per renderer, and the renderer descriptors the exit tails loop over.
         impl_->d_xyz_buf_, impl_->d_landed_weight_,
         impl_->d_renderers_, static_cast<uint32_t>(impl_->planes_.size()),
-        impl_->scene_->light_source_.lamp_ ? 0.0f : impl_->final_ms_prob_,
+        impl_->final_ms_prob_,
         impl_->gate_seed_,
         gate_split.lo,
         gate_split.hi,
