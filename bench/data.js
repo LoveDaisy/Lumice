@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797849000361,
+  "lastUpdate": 1797849006776,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "ee59296a4aca7229560c756d01e2896a4cf5a276",
-          "message": "Merge pull request #723 from LoveDaisy/goal/unify-analyze-gui-controls-default-inspector-sky\n\nUnify Analyze controls and decouple TIR overlays",
-          "timestamp": "2026-12-06T07:19:21+08:00",
-          "tree_id": "3b59c923722e4517c8dd5291b9a09db300bf3cbc",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/ee59296a4aca7229560c756d01e2896a4cf5a276"
-        },
-        "date": 1796513200733,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 794013,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1012111.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1043392.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 582301,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "2d4350db599031d7bc5a05f9ef369b3ce96ca50f",
           "message": "Merge pull request #725 from LoveDaisy/goal/cross-and-stitch-nondegenerate-transverse-x-junc\n\nCross and stitch nondegenerate transverse X-junctions in 2D caustic continuation",
           "timestamp": "2026-12-06T10:47:58+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 572925,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a3aa4d2bfe88e69978c99d2da859cf00b7428284",
+          "message": "Merge pull request #840 from LoveDaisy/goal/fix-circle-precision-and-presets-polish-chips-an\n\nFix angular-distance precision and preset conflicts, and simplify circle editing",
+          "timestamp": "2026-12-21T18:26:26+08:00",
+          "tree_id": "76fd1e1ece0915bf75a7766d5c0346ad75490eac",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/a3aa4d2bfe88e69978c99d2da859cf00b7428284"
+        },
+        "date": 1797849006249,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 911367.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 997504.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 828332,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 879366.8,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
