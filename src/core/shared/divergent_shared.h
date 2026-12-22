@@ -352,98 +352,140 @@ LM_FN Vec3 SampleLamp(Lamp lamp, float xi_radius, float xi_z, float xi_phi) {
   return Add(lamp.center, Scale({ h * LM_COS(phi), h * LM_SIN(phi), z }, radius));
 }
 
+// Only the compensated operations vary. In particular the sampled lamp offset,
+// phase trigonometry, output rounding and weight arithmetic stay float on every path.
+struct CompensatedPoseMath {
+  using Real = Wide;
+  using Vector = WideVec;
+  LM_FN static Real From(float x) { return { x, 0 }; }
+  LM_FN static Real Sum(float x, float y) { return WideSum(x, y); }
+  LM_FN static Real Add(Real x, Real y) { return WideAdd(x, y); }
+  LM_FN static Real Sub(Real x, Real y) { return WideSub(x, y); }
+  LM_FN static Real Mul(Real x, Real y) { return WideMul(x, y); }
+  LM_FN static Real Div(Real x, Real y) { return WideDiv(x, y); }
+  LM_FN static Real Min(Real x, Real y) { return WideMin(x, y); }
+  LM_FN static Real Max(Real x, Real y) { return WideMax(x, y); }
+  LM_FN static Real Abs(Real x) { return WideAbs(x); }
+  LM_FN static Real Neg(Real x) { return Negate(x); }
+  LM_FN static Real Sqrt(Real x) { return WideSqrt(x); }
+  LM_FN static Real Norm(Vector v) { return WideNorm(v); }
+  LM_FN static Real Horizontal(Real x, Real y) { return HorizontalNorm(x, y); }
+  LM_FN static float Round(Real x) { return Value(x); }
+  LM_FN static Vec3 Round(Vector v) { return Rounded(v); }
+  LM_FN static float ScaleOf(Vector v) { return LM_FMAX(LM_FABS(v.x.hi), LM_FABS(v.y.hi)); }
+  LM_FN static Vector Apply(Mat3 r, Vec3 v) { return WideApply(r, v); }
+  LM_FN static Vector Normal(Event event, Mat3 pose) { return PoseNormal(event, pose); }
+  LM_FN static Vector Rotate(Vector v, Real c, Real sn) { return WideRotateZ(v, c, sn); }
+
+  // Only speculative arithmetic can request a retry.
+  LM_FN static bool ResolveGap(Real, float) { return true; }
+  LM_FN static bool ResolveLengths(Real, Real, float) { return true; }
+  LM_FN static bool ResolveChord(Real, Real, Lamp, float) { return true; }
+};
+
 // Solve a Rz(phi)s0 + b Rz(phi)t0 = -light_point. Eliminating a,b gives
 // A*cos(phi)+B*sin(phi)=-C; intersect that line with the unit circle. Keep the
 // fold gap amplitude-|C| compensated until its square root, not 1-|C/amplitude|.
 // importance_factor: exactly 0 computes 2/|J|; positive finite values replace it
 // for an importance-sampled lamp chord. Negative/NaN/infinite factors are invalid.
-LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose, float proposal_azimuth,
-                                  float importance_factor, bool has_chord_phase, float chord_transverse) {
+template <class Math>
+LM_FN PoseRoots ClosePoseGeometryT(LampPoint light_point, Event event, Mat3 pose, float proposal_azimuth,
+                                   float importance_factor, bool has_chord_phase, float chord_transverse) {
+  using Real = typename Math::Real;
+  using Vector = typename Math::Vector;
   PoseRoots out = {};
   out.status = Status::kEmpty;
-  const Wide dx = Negate(WideSum(light_point.center.x, light_point.offset.x));
-  const Wide dy = Negate(WideSum(light_point.center.y, light_point.offset.y));
-  const Wide dz = Negate(WideSum(light_point.center.z, light_point.offset.z));
-  const WideVec displacement = { dx, dy, dz };
-  const float distance = Value(WideNorm(displacement));
+  const Real dx = Math::Neg(Math::Sum(light_point.center.x, light_point.offset.x));
+  const Real dy = Math::Neg(Math::Sum(light_point.center.y, light_point.offset.y));
+  const Real dz = Math::Neg(Math::Sum(light_point.center.z, light_point.offset.z));
+  const Vector displacement = { dx, dy, dz };
+  const float distance = Math::Round(Math::Norm(displacement));
   if (!(distance > 0.0f && importance_factor >= 0.0f && importance_factor <= 3.402823466e38f)) {
     out.status = Status::kInvalid;
     return out;
   }
-  const WideVec s = WideApply(pose, event.u);
-  const WideVec t = WideApply(pose, event.v);
-  const WideVec normal = PoseNormal(event, pose);
-  const float scale = LM_FMAX(LM_FABS(normal.x.hi), LM_FABS(normal.y.hi));
+  const Vector s = Math::Apply(pose, event.u);
+  const Vector t = Math::Apply(pose, event.v);
+  const Vector normal = Math::Normal(event, pose);
+  const float scale = Math::ScaleOf(normal);
   if (!(scale > 0.0f)) {
     out.status = Status::kDegenerate;
     return out;
   }
-  const Wide aa = WideAdd(WideMul(normal.x, dx), WideMul(normal.y, dy));
-  const Wide bb = WideSub(WideMul(normal.x, dy), WideMul(normal.y, dx));
-  const Wide cc = WideMul(normal.z, dz);
-  const Wide amplitude = HorizontalNorm(aa, bb);
-  if (!(Value(amplitude) > 0.0f)) {
+  const Real aa = Math::Add(Math::Mul(normal.x, dx), Math::Mul(normal.y, dy));
+  const Real bb = Math::Sub(Math::Mul(normal.x, dy), Math::Mul(normal.y, dx));
+  const Real cc = Math::Mul(normal.z, dz);
+  const Real amplitude = Math::Horizontal(aa, bb);
+  if (!(Math::Round(amplitude) > 0.0f)) {
     out.status = Status::kDegenerate;
     return out;
   }
-  const Wide gap = WideSub(amplitude, WideAbs(cc));
-  if (!has_chord_phase && !(Value(gap) > 0.0f)) {
-    out.status = Value(gap) == 0.0f ? Status::kDegenerate : Status::kEmpty;
+  const Real gap = Math::Sub(amplitude, Math::Abs(cc));
+  if (!Math::ResolveGap(gap, distance)) {
+    out.status = Status::kInvalid;
     return out;
   }
-  const Wide target = WideDiv(Negate(cc), amplitude);
-  const Wide ca = WideDiv(aa, amplitude);
-  const Wide sa = WideDiv(bb, amplitude);
+  if (!has_chord_phase && !(Math::Round(gap) > 0.0f)) {
+    out.status = Math::Round(gap) == 0.0f ? Status::kDegenerate : Status::kEmpty;
+    return out;
+  }
+  const Real target = Math::Div(Math::Neg(cc), amplitude);
+  const Real ca = Math::Div(aa, amplitude);
+  const Real sa = Math::Div(bb, amplitude);
   // Use the compensated displacement's phase whenever its gap is resolvable.
   // The retained chord phase only rescues a height rounded onto/outside a fold;
   // using that float phase in the interior would perturb grazing lengths by
   // O(epsilon_float/sin(delta)), despite fully compensated length arithmetic.
-  const Wide transverse =
-      has_chord_phase && !(Value(gap) > 0.0f) ?
-          Wide{ chord_transverse, 0 } :
-          WideSqrt(WideMul(WideDiv(gap, amplitude), WideDiv(WideAdd(amplitude, WideAbs(cc)), amplitude)));
+  const Real transverse =
+      has_chord_phase && !(Math::Round(gap) > 0.0f) ?
+          Math::From(chord_transverse) :
+          Math::Sqrt(Math::Mul(Math::Div(gap, amplitude), Math::Div(Math::Add(amplitude, Math::Abs(cc)), amplitude)));
   // For N = s x t and (nx, ny) = (N.x, N.y) / scale, project the
   // unrotated displacement a*s + b*t onto z and (ny, -nx, 0).
   // The second RHS is (aa*sin(phi) - bb*cos(phi)) / scale = +/-j.
   // The determinant nx*N.x + ny*N.y stays positive without squaring
   // a tiny deflection, so test both length numerators before rotating.
-  const Wide nx = WideDiv(normal.x, { scale, 0 });
-  const Wide ny = WideDiv(normal.y, { scale, 0 });
-  const Wide det = WideAdd(WideMul(nx, normal.x), WideMul(ny, normal.y));
-  const Wide j = WideDiv(WideMul(amplitude, transverse), { scale, 0 });
-  const Wide ac = WideMul(dz, WideSub(WideMul(t.x, ny), WideMul(t.y, nx)));
-  const Wide bc = WideMul(dz, WideSub(WideMul(s.y, nx), WideMul(s.x, ny)));
-  const Wide da = WideMul(t.z, j);
-  const Wide db = WideMul(s.z, j);
+  const Real nx = Math::Div(normal.x, Math::From(scale));
+  const Real ny = Math::Div(normal.y, Math::From(scale));
+  const Real det = Math::Add(Math::Mul(nx, normal.x), Math::Mul(ny, normal.y));
+  const Real j = Math::Div(Math::Mul(amplitude, transverse), Math::From(scale));
+  const Real ac = Math::Mul(dz, Math::Sub(Math::Mul(t.x, ny), Math::Mul(t.y, nx)));
+  const Real bc = Math::Mul(dz, Math::Sub(Math::Mul(s.y, nx), Math::Mul(s.x, ny)));
+  const Real da = Math::Mul(t.z, j);
+  const Real db = Math::Mul(s.z, j);
   for (int k = 0; k < 2; ++k) {
-    const Wide an = k == 0 ? WideSub(ac, da) : WideAdd(ac, da);
-    const Wide bn = k == 0 ? WideAdd(bc, db) : WideSub(bc, db);
-    if (!(Value(an) > 0.0f && Value(bn) > 0.0f)) {
+    const Real an = k == 0 ? Math::Sub(ac, da) : Math::Add(ac, da);
+    const Real bn = k == 0 ? Math::Add(bc, db) : Math::Sub(bc, db);
+    if (!Math::ResolveLengths(an, bn, distance)) {
+      out.status = Status::kInvalid;
+      return out;
+    }
+    if (!(Math::Round(an) > 0.0f && Math::Round(bn) > 0.0f)) {
       continue;
     }
-    const Wide side = k == 0 ? transverse : Negate(transverse);
-    Wide c = WideSub(WideMul(ca, target), WideMul(sa, side));
-    Wide sn = WideAdd(WideMul(sa, target), WideMul(ca, side));
-    const Wide rotation_norm = HorizontalNorm(c, sn);
-    c = WideDiv(c, rotation_norm);
-    sn = WideDiv(sn, rotation_norm);
-    const WideVec rs = WideRotateZ(s, c, sn);
-    const WideVec rt = WideRotateZ(t, c, sn);
-    const Wide a = WideDiv(an, det);
-    const Wide b = WideDiv(bn, det);
-    if (!(Value(a) > 0.0f && Value(b) > 0.0f)) {
+    const Real side = k == 0 ? transverse : Math::Neg(transverse);
+    Real c = Math::Sub(Math::Mul(ca, target), Math::Mul(sa, side));
+    Real sn = Math::Add(Math::Mul(sa, target), Math::Mul(ca, side));
+    const Real rotation_norm = Math::Horizontal(c, sn);
+    c = Math::Div(c, rotation_norm);
+    sn = Math::Div(sn, rotation_norm);
+    const Vector rs = Math::Rotate(s, c, sn);
+    const Vector rt = Math::Rotate(t, c, sn);
+    const Real a = Math::Div(an, det);
+    const Real b = Math::Div(bn, det);
+    if (!(Math::Round(a) > 0.0f && Math::Round(b) > 0.0f)) {
       continue;
     }
     Placement p = {};
-    p.sky = Scale(Rounded(rt), -1.0f);
-    p.incident = Rounded(rs);
-    p.pose = RotatePoseZ(pose, Value(c), Value(sn));
-    p.a = Value(a);
-    p.b = Value(b);
+    p.sky = Scale(Math::Round(rt), -1.0f);
+    p.incident = Math::Round(rs);
+    p.pose = RotatePoseZ(pose, Math::Round(c), Math::Round(sn));
+    p.a = Math::Round(a);
+    p.b = Math::Round(b);
     p.light_distance = distance;
-    p.weight =
-        event.weight * (importance_factor > 0.0f ? importance_factor : 2.0f / Value(WideMul(amplitude, transverse)));
-    out.azimuth[out.count] = proposal_azimuth + LM_ATAN2(Value(sn), Value(c));
+    p.weight = event.weight *
+               (importance_factor > 0.0f ? importance_factor : 2.0f / Math::Round(Math::Mul(amplitude, transverse)));
+    out.azimuth[out.count] = proposal_azimuth + LM_ATAN2(Math::Round(sn), Math::Round(c));
     out.roots[out.count++] = p;
   }
   if (out.count > 0) {
@@ -451,6 +493,13 @@ LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose,
   }
   return out;
 }
+
+LM_FN PoseRoots ClosePoseGeometry(LampPoint light_point, Event event, Mat3 pose, float proposal_azimuth,
+                                  float importance_factor, bool has_chord_phase, float chord_transverse) {
+  return ClosePoseGeometryT<CompensatedPoseMath>(light_point, event, pose, proposal_azimuth, importance_factor,
+                                                 has_chord_phase, chord_transverse);
+}
+
 // Point-lamp entry. A finite-sphere sample must instead pass the intact LampChord
 // to ClosePoseLamp, including its unrounded phase and importance factor.
 LM_FN PoseRoots ClosePose(Vec3 point, Event event, Mat3 pose, float proposal_azimuth, float importance_factor) {
@@ -475,7 +524,8 @@ struct LampChord {
 
 // A chord and its phase/factor belong to the SAME event and proposal pose. Keeping them
 // together prevents closure from reclassifying an interior sample as a rounded tangent.
-LM_FN PoseRoots ClosePoseLamp(LampChord chord, Event event, Mat3 pose, float proposal_azimuth) {
+template <class Math>
+LM_FN PoseRoots ClosePoseLampT(LampChord chord, Event event, Mat3 pose, float proposal_azimuth) {
   if (chord.status != Status::kOk) {
     PoseRoots out = {};
     out.status = chord.status;
@@ -487,61 +537,72 @@ LM_FN PoseRoots ClosePoseLamp(LampChord chord, Event event, Mat3 pose, float pro
     out.status = Status::kInvalid;
     return out;
   }
-  return ClosePoseGeometry(chord.point, event, pose, proposal_azimuth, chord.factor, true, chord.transverse);
+  return ClosePoseGeometryT<Math>(chord.point, event, pose, proposal_azimuth, chord.factor, true, chord.transverse);
+}
+
+LM_FN PoseRoots ClosePoseLamp(LampChord chord, Event event, Mat3 pose, float proposal_azimuth) {
+  return ClosePoseLampT<CompensatedPoseMath>(chord, event, pose, proposal_azimuth);
 }
 
 // Horizontal disk density proportional to chord length: cz=xi^(1/3).
 // Conditional height density is proportional to 1/|J|, integrated by an arcsine.
-LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk, float xi_phi, float xi_height) {
+template <class Math>
+LM_FN LampChord SamplePoseLampT(Lamp lamp, Event event, Mat3 pose, float xi_disk, float xi_phi, float xi_height) {
+  using Real = typename Math::Real;
+  using Vector = typename Math::Vector;
   LampChord out = {};
   out.status = Status::kEmpty;
-  const WideVec center = { { lamp.center.x, 0 }, { lamp.center.y, 0 }, { lamp.center.z, 0 } };
-  if (!(lamp.radius > 0.0f && Value(WideSub(WideNorm(center), { lamp.radius, 0 })) > 0.0f)) {
+  const Vector center = { Math::From(lamp.center.x), Math::From(lamp.center.y), Math::From(lamp.center.z) };
+  if (!(lamp.radius > 0.0f && Math::Round(Math::Sub(Math::Norm(center), Math::From(lamp.radius))) > 0.0f)) {
     out.status = Status::kInvalid;
     return out;
   }
-  const WideVec n = PoseNormal(event, pose);
-  if (!(Value(WideNorm(n)) > 0.0f)) {
+  const Vector n = Math::Normal(event, pose);
+  if (!(Math::Round(Math::Norm(n)) > 0.0f)) {
     out.status = Status::kDegenerate;
     return out;
   }
-  const Wide nz = WideAbs(n.z);
-  const Wide nh = HorizontalNorm(n.x, n.y);
+  const Real nz = Math::Abs(n.z);
+  const Real nh = Math::Horizontal(n.x, n.y);
   const float cz = LM_EXP(LM_LOG(xi_disk) / 3.0f);
   const float rr = lamp.radius * LM_SQRT(LM_FMAX(0.0f, (1.0f - cz) * (1.0f + cz)));
   const float phi = 2.0f * LM_PI_F * xi_phi;
   out.point = { lamp.center, { rr * LM_COS(phi), rr * LM_SIN(phi), 0.0f } };
   const float c = lamp.radius * cz;
-  const Wide horizontal =
-      HorizontalNorm(WideSum(lamp.center.x, out.point.offset.x), WideSum(lamp.center.y, out.point.offset.y));
-  const Wide denom = WideMul(horizontal, nh);  // Includes sin(delta), unlike normalized normals.
-  if (!(c > 0.0f && Value(denom) > 0.0f)) {
+  const Real horizontal =
+      Math::Horizontal(Math::Sum(lamp.center.x, out.point.offset.x), Math::Sum(lamp.center.y, out.point.offset.y));
+  const Real denom = Math::Mul(horizontal, nh);  // Includes sin(delta), unlike normalized normals.
+  if (!(c > 0.0f && Math::Round(denom) > 0.0f)) {
     out.status = Status::kDegenerate;
     return out;
   }
-  if (Value(nz) == 0.0f) {
+  if (!Math::ResolveChord(denom, nz, lamp, c)) {
+    out.status = Status::kInvalid;
+    return out;
+  }
+  if (Math::Round(nz) == 0.0f) {
     out.point.offset.z = c * (2.0f * xi_height - 1.0f);
-    out.factor = 2.0f / Value(denom);
+    out.factor = 2.0f / Math::Round(denom);
     out.transverse = 1.0f;
     out.status = Status::kOk;
     return out;
   }
-  const Wide limit = WideDiv(denom, nz);
-  const Wide low = WideMax(WideSum(lamp.center.z, -c), Negate(limit));
-  const Wide high = WideMin(WideSum(lamp.center.z, c), limit);
-  const Wide span = WideSub(high, low);
-  if (!(Value(span) > 0.0f)) {
+  const Real limit = Math::Div(denom, nz);
+  const Real low = Math::Max(Math::Sum(lamp.center.z, -c), Math::Neg(limit));
+  const Real high = Math::Min(Math::Sum(lamp.center.z, c), limit);
+  const Real span = Math::Sub(high, low);
+  if (!(Math::Round(span) > 0.0f)) {
     return out;
   }
   // Compute distance to each fold before dividing by limit. Forming center +/- c,
   // or 1 +/- height/limit, in a single float destroys a sub-ULP supported chord.
-  const float lo = Value(WideDiv(low, limit));
-  const float hi = Value(WideDiv(high, limit));
-  const float dx = Value(WideDiv(span, limit));
-  const float cl = LM_SQRT(LM_FMAX(0.0f, Value(WideDiv(WideAdd(limit, low), limit))) *
-                           LM_FMAX(0.0f, Value(WideDiv(WideSub(limit, low), limit))));
-  const float ch = LM_SQRT(LM_FMAX(0.0f, Value(WideDiv(WideAdd(limit, high), limit))) *
-                           LM_FMAX(0.0f, Value(WideDiv(WideSub(limit, high), limit))));
+  const float lo = Math::Round(Math::Div(low, limit));
+  const float hi = Math::Round(Math::Div(high, limit));
+  const float dx = Math::Round(Math::Div(span, limit));
+  const float cl = LM_SQRT(LM_FMAX(0.0f, Math::Round(Math::Div(Math::Add(limit, low), limit))) *
+                           LM_FMAX(0.0f, Math::Round(Math::Div(Math::Sub(limit, low), limit))));
+  const float ch = LM_SQRT(LM_FMAX(0.0f, Math::Round(Math::Div(Math::Add(limit, high), limit))) *
+                           LM_FMAX(0.0f, Math::Round(Math::Div(Math::Sub(limit, high), limit))));
   const float cs = cl + ch;
   const float cosine_span = cl * ch + lo * hi;
   // Large spans need no angle subtraction cancellation protection. Use their
@@ -556,10 +617,10 @@ LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk,
   const float sinc = step != 0.0f ? LM_SIN(step) / step : 1.0f;
   // z = low*cos(step) + limit*cl*sin(step), rewritten as low + dz. The
   // cos(step)-1 term is needed even when cos(step) itself rounds to exactly 1.
-  const Wide shift =
-      WideAdd(WideMul(low, { -2.0f * half_sine * half_sine, 0 }), WideMul(span, { cl * xi_height * ratio * sinc, 0 }));
-  out.point.offset.z = Value(WideAdd(WideSub(low, { lamp.center.z, 0 }), shift));
-  out.factor = (Value(span) / c) * ratio / Value(denom);
+  const Real shift = Math::Add(Math::Mul(low, Math::From(-2.0f * half_sine * half_sine)),
+                               Math::Mul(span, Math::From(cl * xi_height * ratio * sinc)));
+  out.point.offset.z = Math::Round(Math::Add(Math::Sub(low, Math::From(lamp.center.z)), shift));
+  out.factor = (Math::Round(span) / c) * ratio / Math::Round(denom);
   // Retain cos(theta) from the nearer endpoint, without 1-sin(theta)^2 or a
   // cancellation near the opposite endpoint. It remains positive arbitrarily
   // close to a fold, even if the full sampled height rounds to that fold.
@@ -569,6 +630,10 @@ LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk,
   out.transverse = LM_FMIN(1.0f, out.transverse);  // cos(theta) can overshoot 1 by float rounding only.
   out.status = Status::kOk;
   return out;
+}
+
+LM_FN LampChord SamplePoseLamp(Lamp lamp, Event event, Mat3 pose, float xi_disk, float xi_phi, float xi_height) {
+  return SamplePoseLampT<CompensatedPoseMath>(lamp, event, pose, xi_disk, xi_phi, xi_height);
 }
 
 // Policy, not a change to the target law. Narrow = <=15 degrees on either axis.

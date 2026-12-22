@@ -264,6 +264,7 @@ set(LUMICE_LAYER_sim_FILES
   core/backend/wl_pool.hpp
   core/device_filter_desc.cpp
   core/device_filter_desc.hpp
+  core/divergent_pose.hpp
   core/divergent_sampler.cpp
   core/divergent_sampler.hpp
   core/lamp_path_plan.cpp
