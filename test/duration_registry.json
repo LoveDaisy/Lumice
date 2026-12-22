@@ -116,6 +116,12 @@
       "reason": "Three real Metal benchmark invocations check that reported throughput cannot claim more traced work than the full wall clock permits; this guards estimator wiring, not branch reach. Hosted 30.38s at 9cf4d6406; the 52.5s warning line leaves 73% headroom."
     },
     {
+      "id": "test/e2e-correctness/test_lamp.py::test_metal_builds_single_exit_only_on_demand",
+      "job": "E2E Slow (macOS ARM64 rest)",
+      "ci_seconds": 35,
+      "reason": "Only this test isolates the process-wide Metal pipeline cache in three fresh CLI runs. The ordinary lamp must build the single-exit pipeline once across two batches, while filtered and Sun runs must each start cold and never build it. Reducing rays 256-fold retained all three Metal startups and cut local median CLI time only from 0.653s to 0.496s. The baseline uses the pre-reduction hosted 34.08s in run 51062414854."
+    },
+    {
       "id": "test/parity-cross-backend/backend/test_metal_exit_seam_parity.py::test_parity_multi_ms_bd_filter",
       "job": "E2E Slow (macOS ARM64 rest)",
       "ci_seconds": 30,

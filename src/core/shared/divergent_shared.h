@@ -42,6 +42,48 @@ struct Event {
   Vec3 u, v;  // Unit body-frame incident and outgoing propagation directions.
   float weight;
 };
+// One reservoir per root. Keep selection separate from both the placement
+// and wavelength slots, even when all three start at slot zero.
+struct LampExit {
+  Vec3 dir;
+  float mass;
+  float weight;
+};
+
+LM_FN lm_pcg::PcgStream ExitStream(uint32_t mixed_seed, uint32_t index) {
+  return { mixed_seed ^ 0xa3e127cdu, lm_pcg::pcg_hash(index), 0u };
+}
+
+// The PCG draw has exactly 2^24 equiprobable tickets. Give each branch
+// at least one ticket, including when the float mass rounds to the new score.
+LM_FN float ReplacementProbability(float score, float mass) {
+  const float grid = static_cast<float>(lm_pcg::kUniformCount);
+  return LM_CLAMP(LM_RINT(grid * score / mass), 1.0f, grid - 1.0f) / grid;
+}
+
+// Conditional on the exits, dividing the winner by its actual interval
+// width preserves each linear contribution by induction. This does not
+// preserve second moments, so adaptive allocation must keep all exits.
+LM_FN void OfferExit(LM_THREAD LampExit& slot, Vec3 dir, float w, LM_THREAD lm_pcg::PcgStream& stream) {
+  if (!(w > 0)) {
+    return;
+  }
+  const float root = LM_SQRT(w);
+  const float score = root * LM_SQRT(root);  // w^(3/4)
+  const bool occupied = slot.mass > 0;
+  slot.mass += score;
+  if (occupied) {
+    const float p = ReplacementProbability(score, slot.mass);
+    if (lm_pcg::pcg_uniform(stream) >= p) {
+      slot.weight /= 1.0f - p;
+      return;
+    }
+    w /= p;
+  }
+  slot.dir = dir;
+  slot.weight = w;
+}
+
 struct Placement {
   Vec3 sky;
   Vec3 incident;

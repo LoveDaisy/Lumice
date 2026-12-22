@@ -37,6 +37,65 @@ using metal_test::MakeRectangularRender;
 using metal_test::RelErr;
 using metal_test::ShouldSkipMetalTests;
 
+TEST(MetalTraceBackend, SingleExitAndFullPlacementRoutes) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP() << "LUMICE_SKIP_METAL_TESTS set";
+  }
+  auto scene = MakeMetalScene(8, 1);
+  LampParam lamp{};
+  lamp.altitude_ = 12;
+  lamp.distance_ = 20;
+  lamp.radius_ = .15f;
+  lamp.z_min_ = -1.6f;
+  scene.light_source_.lamp_ = lamp;
+  scene.light_source_.spectrum_ = IlluminantType::kD65;
+  auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  axis.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+  axis.roll_dist = axis.azimuth_dist;
+  axis.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+  auto render = MakeRectangularRender();
+  SessionSpec spec{};
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.seed = 8231;
+  HostRayBatch roots{};
+  roots.count = 65536;
+  MetalTraceBackend backend;
+  auto placements = [&]() {
+    backend.BeginSession(spec);
+    auto layer = backend.TraceLayer(RootRaySource::FromHost(roots));
+    const auto stats = layer->GetLayerStats();
+    EXPECT_GT(stats.exit_w_sum, 0);
+    EXPECT_EQ(backend.GetLastBatchEmittedRayEquivalent(roots.count), roots.count);
+    const auto tally = backend.GetLastBatchRayAllocationTally();
+    if (spec.ray_alloc && !tally.empty() && !tally.front().empty()) {
+      EXPECT_GT(tally[0][0].sum_w2, 0);
+      EXPECT_NEAR(tally[0][0].sum_w, stats.exit_w_sum, 1e-4 * stats.exit_w_sum);
+    }
+    EXPECT_EQ(tally.empty(), !spec.ray_alloc);
+    backend.EndSession();
+    return stats.exit_count;
+  };
+  // Count actual pre-projection placements. Reusing one backend exercises
+  // dispatch transitions in both directions, including a capture override.
+  for (float zenith : { 0.f, 90.f }) {
+    axis.latitude_dist.center = zenith;
+    const auto sampled = placements();
+    EXPECT_GT(sampled, 0u);
+    EXPECT_LE(sampled, 8 * roots.count);
+    backend.SetCaptureRayMask(true);
+    EXPECT_GT(placements(), 2 * sampled);
+    backend.SetCaptureRayMask(false);
+    scene.ray_allocation_ = SceneConfig::RayAllocationMode::kAdaptive;
+    RayAllocationSnapshot allocation;
+    allocation.q = { { 1 } };
+    spec.ray_alloc = &allocation;
+    EXPECT_GT(placements(), 2 * sampled);
+    scene.ray_allocation_ = SceneConfig::RayAllocationMode::kProportional;
+    spec.ray_alloc = nullptr;
+  }
+}
+
 TEST(MetalTraceBackend, OrdinaryLampWavelengthMassAndRootWeight) {
   if (ShouldSkipMetalTests()) {
     GTEST_SKIP() << "LUMICE_SKIP_METAL_TESTS set";

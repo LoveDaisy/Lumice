@@ -262,6 +262,7 @@ set(LUMICE_LAYER_sim_FILES
   core/backend/metal_trace_backend_test_hooks.hpp
   core/backend/rng_probe_stream.hpp
   core/backend/trace_backend.hpp
+  core/backend/lamp_sampling.hpp
   core/backend/wl_pool.hpp
   core/device_filter_desc.cpp
   core/device_filter_desc.hpp

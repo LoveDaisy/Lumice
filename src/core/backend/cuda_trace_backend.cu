@@ -42,6 +42,7 @@
 //      上传一次（poly 级 AoS：n 三连续、d 单值）。
 
 #include "core/backend/cuda_trace_backend.hpp"
+#include "core/backend/lamp_sampling.hpp"
 #include "core/backend/cuda_trace_backend_test_hooks.hpp"  // scrum-328.2 Step 3
 #include "core/backend/rng_probe_stream.hpp"  // scrum-328.2 Step 1 (used by Impl state)
 #include "core/backend/wl_pool.hpp"  // WlEntry / ComputeWlPool / ResolveWlPoolSize (296.6 per-ray wl, DR-3)
@@ -764,7 +765,7 @@ __host__ __device__ constexpr uint8_t TraceMsMode(bool lamp, bool final_layer) {
 //   inside the ray advance `slot` per draw, so multiple emit sites per ray
 //   (entry external-reflect + per-bounce refracted exit) consume disjoint
 //   prob streams — matches CPU's per-emit `rng.GetUniform()` cadence.
-template <bool kLamp>
+template <bool kLamp, bool kSingleExit = false>
 __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        // 3 × n_roots (crystal-local)
                                        const float* __restrict__ d_pos,         // 3 × n_roots (crystal-local)
                                        const float* __restrict__ d_ws,          // n_roots
@@ -996,6 +997,9 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
       lm_pcg::pcg_advance_hi(gate_ray_base_final, gate_ray_base_final_hi, tid);
   const uint32_t gate_final_mixed_seed =
       lm_pcg::pcg_seed_with_high(gate_seed_final, gate_final_hi_epoch);
+  static_assert(!kSingleExit || kLamp);
+  divergent::LampExit selected{};
+  auto selection = divergent::ExitStream(gate_final_mixed_seed, gate_ray_base_final + tid);
   lm_pcg::PcgStream placement_stream = { gate_final_mixed_seed ^ 0x76a65b49u, gate_ray_base_final + tid, 0u };
   const divergent::Vec3 incident = { d_dirs[tid * 3u], d_dirs[tid * 3u + 1u], d_dirs[tid * 3u + 2u] };
   lm_pcg::PcgStream gate_stream;
@@ -1181,11 +1185,15 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                               d_color_bit_map, path_rec, rec_len, d_poly_fn,
                                               gate_slot_e, poly_off, exit_world, crystal_config_id);
             }
-            EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
-                            cmf_x, cmf_y, cmf_z, w_refl_e,
-                            d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                            anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
-                            d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
+            if constexpr (kSingleExit) {
+              divergent::OfferExit(selected, { exit_world[0], exit_world[1], exit_world[2] }, w_refl_e, selection);
+            } else {
+              EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
+                              cmf_x, cmf_y, cmf_z, w_refl_e,
+                              d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
+                              anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                              d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
+            }
             // task-358.3 (renamed from capture_component): final-layer capture
             // (mirror of the ms_mode==1 branch).
             if (capture_ray_mask != 0u) {
@@ -1406,11 +1414,15 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                                 d_color_bit_map, path_rec, rec_len, d_poly_fn,
                                                 gate_slot_r, poly_off, exit_world, crystal_config_id);
               }
-              EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
-                              cmf_x, cmf_y, cmf_z, w_refr,
-                              d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                              anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
-                            d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
+              if constexpr (kSingleExit) {
+                divergent::OfferExit(selected, { exit_world[0], exit_world[1], exit_world[2] }, w_refr, selection);
+              } else {
+                EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
+                                cmf_x, cmf_y, cmf_z, w_refr,
+                                d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
+                                anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                                d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
+              }
               // task-358.3 (renamed from capture_component): final-layer capture
               // on the per-bounce refracted exit (gated by capture_ray_mask).
               if (capture_ray_mask != 0u) {
@@ -1428,6 +1440,20 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
     dir[2] = dir[2] - 2.0f * cos_theta * nrm[2];
     w = w_refl;
     from_poly = hit_poly;
+  }
+
+  if constexpr (kSingleExit) {
+    if (d_rng_probe != nullptr) {
+      d_rng_probe[tid + probe_ci_start] = selected.weight;
+    }
+    if (selected.mass > 0) {
+      const auto wl = d_wl_pool[wl_idx];
+      const float dir[] = { selected.dir.x, selected.dir.y, selected.dir.z };
+      EmitPlacedToDeviceXyz<true>(d_xyz_buf, landed_acc, dir, wl.cmf_x, wl.cmf_y, wl.cmf_z, selected.weight,
+                                  d_renderers, num_renderers, d_class_lane_buf, color_params, 0, d_anchor_buf,
+                                  anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                                  d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
+    }
   }
 
   // Warp-reduction epilogue for the three per-ray register sums (ray-allocation
@@ -5123,16 +5149,10 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     // device-fused emit gate also calls DeviceFilterCheck. Previously these
     // were short-circuited to nullptr on ms_mode==0 dispatches — keeping that
     // shortcut would make the new ms_mode==0 emit gate deref nullptr.
-    // scrum-328.2 Step 1: route the RNG probe to trace_single_ms_kernel only
-    // when the requested stream targets an emit-gate stream. Today only
-    // kGateMs1 has a kernel-side probe write (the existing ms_mode==1 gate
-    // path); kGateFinal is enum-reserved for a future ms_mode==0 probe hook
-    // (no consumer today — GateStreamWireUp uses ReadbackXyzAccum instead).
-    float* trace_probe_arg = (impl_->d_rng_probe_ != nullptr &&
-                              (impl_->probe_stream_ == RngProbeStream::kGateMs1 ||
-                               impl_->probe_stream_ == RngProbeStream::kGateFinal))
-                                 ? impl_->d_rng_probe_
-                                 : nullptr;
+    // Bind independently of the specialization under test. Only the
+    // single-exit kernel writes a selected weight on terminal dispatches.
+    const auto probe = ms_mode == 1u ? RngProbeStream::kGateMs1 : RngProbeStream::kLampExitWeight;
+    float* trace_probe_arg = impl_->probe_stream_ == probe ? impl_->d_rng_probe_ : nullptr;
     // task-358.2 (cuda-color-parity): pack Design-2 color-gate hot-path knobs
     // into the ColorGateParams POD. has_color_groups==0 → kernel single branch
     // skip (AC4 zero-cost). Per-class Y-lane fields (color_class_count /
@@ -5176,9 +5196,17 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     constexpr int kTraceBlockSize = 256;
     static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
     impl_->packed_roots_ = directed;
-    // Separate placement from solar continuation without duplicating the
-    // projection logic or specializing the lamp kernel by path or lens.
-    const auto trace = lamp ? trace_single_ms_kernel<true> : trace_single_ms_kernel<false>;
+    const bool single_exit = lamp && first_ms && !directed && !alloc.adaptive && !impl_->capture_ray_mask_ &&
+                             impl_->planes_.size() == 1 && !color_params.has_color_groups &&
+                             !color_params.color_class_count && !color_params.assignment.enabled &&
+                             impl_->first_filter_.type == kDeviceFilterTypeNone &&
+                             SupportsSingleExit(*impl_->scene_, divergent_params);
+    if (single_exit) {
+      Logger& logger = impl_->logger != nullptr ? *impl_->logger : GetGlobalLogger();
+      ILOG_VERBOSE(logger, "CUDA lamp single exit");
+    }
+    const auto trace = single_exit ? trace_single_ms_kernel<true, true>
+                                   : (lamp ? trace_single_ms_kernel<true> : trace_single_ms_kernel<false>);
     trace<<<grid, kTraceBlockSize, 0, impl_->stream_>>>(
         impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
         cin, geom_poly_n, geom_poly_d,
