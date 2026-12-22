@@ -663,8 +663,10 @@ factors. A ball averages over its volume. Medium limits clip the segment
 where crystals can occur. Extinction applies over the entire distance.
 This adds no direct view of the bare source.
 
-This applies to one layer, one fixed regular hexagonal prism within the
-height and refractive-index limits below, free azimuth and roll, fixed,
+Use one layer and one fixed regular hexagonal prism with six unit face
+distances and no synchronized scalars. Any finite nonzero absolute height
+that produces eight faces qualifies. All sampled refractive indices must
+lie strictly between 1.2 and 1.4. Use free azimuth and roll, fixed,
 `gauss` or `gauss_legacy` zenith, 2–8 hits, proportional allocation and
 one view. Use an omnidirectional point or ball with radius at most 10%
 of the distance. The limit is inclusive. It compares the shortest decimal
@@ -682,9 +684,9 @@ can miss parallel transmission or produce large weights.
 
 **Level point lamps and horizontal columns.** These reflections apply at
 any finite, nonzero height that yields a regular prism with eight faces.
-The 0.05–5 height window still applies to two-face transmission and direct
-path sampling. Keep the other prism, layer, allocation and view restrictions
-above. Set the omnidirectional lamp altitude
+Only direct path sampling below requires an absolute height of 0.05–5.
+Keep the other prism, layer, allocation and view restrictions above.
+Set the omnidirectional lamp altitude
 and radius to zero, zenith to exactly 90° with no spread, and both azimuth
 and roll to uniform full turns. The three backends integrate external
 basal reflections 1 and 2 from the first hit. With at least three hits,

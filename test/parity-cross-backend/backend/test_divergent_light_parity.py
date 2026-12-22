@@ -200,6 +200,27 @@ def _level_column(n):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("height, expected, tolerance", [(.04, 34.300, .12), (5.1, 12680.072, .02)])
+def test_straight_column_height(backend, tmp_path, height, expected, tolerance):
+    """36 PD still contributes when directed side-entry sampling is unavailable."""
+    n = 262147
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = height
+    doc["filter"][0]["raypath"] = [3, 6]
+    result = _run(doc, tmp_path / "straight.json", backend, 617)
+    assert result.emitted_energy == n
+    assert any("lamp transmission mask=252" in line for line in result.log_lines)
+    # Integrate the projected overlap of translated rectangles over axis
+    # azimuth and roll. Only a narrow azimuth band survives at height .04.
+    y = result.flt_buf[:, :, 1]
+    assert y[180, 360] * 2e6 / n == pytest.approx(expected, rel=tolerance)
+    assert np.count_nonzero(y) == 1
+    assert result.snapshot_intensity * .08 * y.size == pytest.approx(y.sum(), rel=1e-4)
+    assert result.anchor_l99_sky == pytest.approx(y.sum() * 2048, rel=1e-4)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
 def test_equatorial_column_aperture(backend, tmp_path):
     """Independent axis-azimuth quadrature, scaled to two million incident rays."""
     n = 262147
@@ -228,7 +249,7 @@ def test_equatorial_column_aperture(backend, tmp_path):
 @pytest.mark.parametrize("backend", _BACKENDS)
 @pytest.mark.parametrize("height, basal, side", [(.04, 1700.070, 34.267), (5.1, 145.338, 516.571)])
 def test_equatorial_column_height(backend, tmp_path, height, basal, side):
-    """Independent aperture integrals on both sides of the straight-pair height window."""
+    """Independent aperture integrals on both sides of the directed sampling window."""
     n = 65536
     doc = _level_column(n)
     doc["crystal"][0]["shape"]["height"] = height

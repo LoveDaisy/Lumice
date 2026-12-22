@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "core/filter_spec.hpp"
 #include "core/lamp_path_plan.hpp"
 #include "core/lamp_transmission.hpp"
+#include "core/math.hpp"
 #include "core/optics.hpp"
 #include "core/shared/filter_shared.h"
 
@@ -135,7 +137,7 @@ TEST(LampTransmission, EquatorialExitPartition) {
   EXPECT_EQ(mask(), 0u);
 }
 
-TEST(LampTransmission, OnlyStraightAndAimedPathsRequireModerateHeight) {
+TEST(LampTransmission, OnlyDirectedIncidenceRequiresModerateHeight) {
   Scene s({ 3, 6 });
   s.axis.latitude_dist = { DistributionType::kNoRandom, 0, 0 };
   SceneConfig scene{};
@@ -146,18 +148,27 @@ TEST(LampTransmission, OnlyStraightAndAimedPathsRequireModerateHeight) {
   scene.light_source_.lamp_.emplace().distance_ = 20;
   FilterConfig all{};
   all.param_ = SimpleFilterParam{ NoneFilterParam{} };
-  for (float h : { .04f, .05f, 5.f, 5.1f }) {
+  for (const float h : { math::kFloatEps, std::nextafter(math::kFloatEps, 1.f), -.04f, .04f, std::nextafter(.05f, 0.f),
+                         .05f, std::nextafter(.05f, 1.f), std::nextafter(5.f, 0.f), 5.f, std::nextafter(5.f, 6.f), 5.1f,
+                         -5.1f, std::numeric_limits<float>::max() }) {
     SCOPED_TRACE(h);
     s.prism.h_ = { DistributionType::kNoRandom, h, 0 };
     crystal.param_ = s.prism;
-    s.crystal = Crystal::CreatePrism(h);
-    const bool within = h == .05f || h == 5.f;
-    EXPECT_EQ(s.Build() == nullptr, within);
+    s.crystal = Crystal::CreatePrism(std::abs(h));
+    const bool valid = std::abs(h) > math::kFloatEps;
+    EXPECT_EQ(s.crystal.PolygonFaceCount(), valid ? 8u : 0u);
+    const bool aimed = std::abs(h) >= .05f && std::abs(h) <= 5.f;
+    EXPECT_EQ(s.Build() == nullptr, aimed);
+    EXPECT_EQ(s.plan.count != 0, aimed);
     const auto desc = detail::BuildDeviceFilterDesc(all, s.crystal, s.axis);
     const auto plan = PlanTransmission(scene, s.crystal, desc, s.pool, 65);
-    EXPECT_EQ(plan.mask, within ? 0xffffffu : 0xffff00u);
-    EXPECT_EQ(plan.attempts > 0, within);
-    EXPECT_GT(plan.equator_attempts, 0u);
+    EXPECT_EQ(plan.mask, valid ? 0xffffffu : 0u);
+    EXPECT_EQ(plan.attempts, valid ? 1u : 0u);
+    EXPECT_EQ(plan.equator_attempts, valid ? 1u : 0u);
+    const auto selected = PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65);
+    EXPECT_EQ(selected.mask, valid ? 252u : 0u);
+    EXPECT_EQ(selected.attempts, valid ? 9u : 0u);
+    EXPECT_EQ(selected.equator_attempts, 0u);
   }
 }
 

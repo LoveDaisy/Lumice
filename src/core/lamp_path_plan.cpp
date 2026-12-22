@@ -183,7 +183,8 @@ const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, cons
   if (const auto* reason = CheckLampPrism(param, crystal, pool, height)) {
     return reason;
   }
-  if (!WithinLampPathHeight(height)) {
+  // This window bounds the directed incidence proposal only.
+  if (height < 0.05f || height > 5.0f) {
     return "height outside [0.05,5]";
   }
   const std::vector<IdType> rp(filter.canonical_bytes, filter.canonical_bytes + filter.canonical_len);

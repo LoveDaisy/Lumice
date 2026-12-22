@@ -24,11 +24,6 @@ WlParam SampleLampIlluminant(const std::vector<uint32_t>& cdf, IlluminantType ty
 const char* CheckLampPrism(const CrystalParam& param, const Crystal& crystal, const std::vector<WlEntry>& pool,
                            float& height);
 
-// Only aimed roots and straight pairs require this validation window.
-constexpr bool WithinLampPathHeight(float height) {
-  return height >= 0.05f && height <= 5.0f;
-}
-
 // First-layer lamp dispatch only. Success returns nullptr; otherwise returns
 // a static diagnostic and sets count to zero (ordinary tracing of the whole orbit).
 const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, const DeviceFilterDesc& filter,
