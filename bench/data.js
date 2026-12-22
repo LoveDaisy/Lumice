@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797947551919,
+  "lastUpdate": 1797947554757,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2a45f7e2dc517f18e70eea315ea6141131e76675",
-          "message": "Merge pull request #733 from LoveDaisy/goal/add-live-raypath-list-filtering-and-polish-analy\n\nfeat(gui): live-filter raypaths and clarify Analyze interactions",
-          "timestamp": "2026-12-07T22:17:46+08:00",
-          "tree_id": "3c58295411409aac27d1aeddcd598f54976696c4",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2a45f7e2dc517f18e70eea315ea6141131e76675"
-        },
-        "date": 1796653584232,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 80.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "2d2d03b4c1ec4e8b2670ff053e09e92378fc026c",
           "message": "Merge pull request #734 from LoveDaisy/goal/promote-analyze-v2-mathematical-theory-and-roadm\n\nPromote Analyze v2 mathematical theory and roadmap to formal docs",
           "timestamp": "2026-12-07T23:16:42+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 90.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ffdc2c9056b8eace6cc70156ddaff5de009b2922",
+          "message": "Merge pull request #851 from LoveDaisy/docs/clarify-ray-color-and-project-notices\n\ndocs(gui): clarify fixed tint and reopen notices",
+          "timestamp": "2026-12-22T21:44:31+08:00",
+          "tree_id": "2a70c84b3e35be0c44e155b37a717539d8ab428e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/ffdc2c9056b8eace6cc70156ddaff5de009b2922"
+        },
+        "date": 1797947554049,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 93.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.4,
             "unit": "%"
           }
         ]
