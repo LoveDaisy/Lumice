@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797910898449,
+  "lastUpdate": 1797910900878,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "1912866b3d5c97ac9ee57b8f2a63abc5b8f404ae",
-          "message": "Merge pull request #728 from LoveDaisy/goal/add-density-aware-curve-refinement-across-all-cu\n\nAdd density-aware curve refinement across all curve kinds and fit Q^2 fiber x-axis",
-          "timestamp": "2026-12-06T18:18:38+08:00",
-          "tree_id": "b0886f1bb1db04315f9d5a361e95aa1c3e84601a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1912866b3d5c97ac9ee57b8f2a63abc5b8f404ae"
-        },
-        "date": 1796553034899,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 101,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 97.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "a21c1911893558c27d4e3002f71821fd85b12bfd",
           "message": "Merge pull request #729 from LoveDaisy/goal/lumice-tasuke-goal\n\nLumice 发版文档改述为 Tasuke Goal",
           "timestamp": "2026-12-07T17:57:42+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6a29ba077e7ada90fd5e8bf3b3310663a487f6ed",
+          "message": "Merge pull request #845 from LoveDaisy/goal/ship-guarded-cpu-lamp-acceleration-with-compensa\n\nShip guarded CPU lamp acceleration with compensated fallback",
+          "timestamp": "2026-12-22T11:38:40+08:00",
+          "tree_id": "dee78a1098e7d08034e05df2c0bb71a70b483a5e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6a29ba077e7ada90fd5e8bf3b3310663a487f6ed"
+        },
+        "date": 1797910900425,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 94.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.4,
             "unit": "%"
           }
         ]
