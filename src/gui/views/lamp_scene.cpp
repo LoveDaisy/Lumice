@@ -178,6 +178,7 @@ void Parameters(GuiState& state) {
     }
   };
   comp::DrawSectionHeading("Lamp & observer", "lamp_coordinates", kLampCoordinatesHelp);
+  DrawLampPositionChoice(LampEditor::kScene);
   if (LampSceneCoordinates() == LampCoordinateMode::kGround) {
     scalar("lamp.ground_distance", ls::Object::kLampX);
     scalar("lamp.height", ls::Object::kLampHeight);
@@ -510,6 +511,38 @@ void Paint(const ls::Scene& scene, bool following) {
   ink->PopClipRect();
 }
 }  // namespace
+
+void DrawLampPositionChoice(LampEditor editor) {
+  using Role = comp::Command::Role;
+  const bool main = editor == LampEditor::kMainPanel;
+  const auto mode = main ? LampMainCoordinates() : LampSceneCoordinates();
+  const comp::Command choices[]{ { "ground", "Ground", nullptr, true, nullptr, Role::kChoice,
+                                   mode == LampCoordinateMode::kGround, kLampCoordinateModeNames[0] },
+                                 { "eye", "Eye", nullptr, true, nullptr, Role::kChoice,
+                                   mode == LampCoordinateMode::kEye, kLampCoordinateModeNames[1] } };
+  constexpr const char* kLabel = "Position";
+  if (main) {
+    // The preceding source group is the last item. Keep the label and both segments together.
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float width = ImGui::CalcTextSize(kLabel).x + spacing + ToolbarGroupButtonWidth({ choices[0].caption }) +
+                        ToolbarGroupButtonWidth({ choices[1].caption });
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float gap = right - width - comp::InspectItem().max.x;
+    if (gap >= 2 * spacing)
+      ImGui::SameLine(0, gap);
+  }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(kLabel);
+  ImGui::SameLine();
+  if (auto edit = comp::DrawCommands(main ? "main_position" : "scene_position", { choices, 2 })) {
+    const auto selected = *edit == "ground" ? LampCoordinateMode::kGround : LampCoordinateMode::kEye;
+    if (main)
+      SetLampMainCoordinates(selected);
+    else
+      SetLampSceneCoordinates(selected);
+  }
+}
+
 LampSceneView& LampSceneSession() {
   return session;
 }

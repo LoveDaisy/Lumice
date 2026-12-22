@@ -24,6 +24,9 @@ struct LampSceneView {
   lamp_scene::Object field_hover = lamp_scene::Object::kNone;
   components::CanvasRect canvas{};  // Current screen-coordinate canvas, including detached viewport origin.
 };
+enum class LampEditor { kMainPanel, kScene };
+void DrawLampPositionChoice(LampEditor editor);
+
 LampSceneView& LampSceneSession();
 void OpenLampScene();
 void ResetLampScene();  // Document replacement/Revert drops rollback without writing into the new document.

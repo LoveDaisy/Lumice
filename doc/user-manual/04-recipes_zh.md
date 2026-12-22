@@ -216,7 +216,7 @@ GUI 也能用 **+ Layer** 搭出同一场景；下方 JSON 是便于复现的 CL
 
 图像写到 `/tmp/lamp-halo/img_01.jpg`。GUI 中 **Open** 同一个 JSON 后按 **Run**；新场景可用 **Light Source → Lamp** 选择灯光。**Lamp Scene (3D)...** 编辑灯、眼睛、光束和晶层几何。GUI 高度相对地面，JSON 高度相对眼睛。
 
-**先试什么**：给散射条目加一个 3–5 光路过滤器，隔离折射光（接受的光线会更少）。修改灯的仰角或距离，有限模拟结束后再次 Run；GUI 中通过 Settings → **Lamp main panel coordinates** → `Eye distance & altitude` 显示这两个量。若窄向下光束让图像变黑，先用 Omni。22° 叠加圈只是测量参考，不保证路灯晕就在该位置。
+**先试什么**：给散射条目加一个 3–5 光路过滤器，隔离折射光（接受的光线会更少）。修改灯的仰角或距离，有限模拟结束后再次 Run；在主窗 Light Source 或 Lamp Scene 中选 **Position → Eye** 即可编辑这两个量。若窄向下光束让图像变黑，先用 Omni。22° 叠加圈只是测量参考，不保证路灯晕就在该位置。
 
 字段详解：[有限距离灯光](../configuration_zh.md#有限距离灯光type-lamp)、[光路过滤器](../configuration_zh.md#filter过滤器配置)、[GUI Scene 与当前限制](../gui/gui-guide_zh.md#scene场景)；另见 [FAQ](05-faq_zh.md#3-gui-与-json-能力差异) 的灯光行。
 

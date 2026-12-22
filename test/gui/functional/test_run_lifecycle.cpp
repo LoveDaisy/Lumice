@@ -17,6 +17,7 @@
 #include "gui/gui_constants.hpp"  // kIdleHeartbeatIntervalMs — the completed run's slow poll interval
 #include "gui/gui_logger.hpp"
 #include "gui/log_sink.hpp"
+#include "gui/panels.hpp"
 #include "gui/server_poller.hpp"
 #include "gui/theme.hpp"
 #include "gui/user_defaults.hpp"
@@ -820,6 +821,34 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
     };
   }
   {
+    auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "position_wraps_as_one_group_in_a_narrow_panel");
+    // The normal shell fixes the panel at 300 design units. Constrain the real panel renderer here.
+    t->GuiFunc = [](ImGuiTestContext*) {
+      ImGui::SetNextWindowPos({ 460, 100 });
+      ImGui::SetNextWindowSize({ gui::UiPx(220), gui::UiPx(370) });
+      if (ImGui::Begin("Narrow light source", nullptr, ImGuiWindowFlags_NoSavedSettings))
+        gui::RenderSunControls(gui::g_state);
+      ImGui::End();
+    };
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+      ResetTestState();
+      gui::g_state.use_lamp = true;
+      ctx->Yield(4);
+      ctx->SetRef("Narrow light source");
+      const auto lamp = ctx->ItemInfo("light_source/lamp/###command").RectFull;
+      const auto ground = ctx->ItemInfo("main_position/ground/###command");
+      const auto eye = ctx->ItemInfo("main_position/eye/###command").RectFull;
+      IM_CHECK(ground.Window);
+      IM_CHECK_GT(ground.RectFull.Min.y, lamp.Max.y);
+      IM_CHECK_EQ(ground.RectFull.Min.y, eye.Min.y);
+      IM_CHECK_EQ(ground.RectFull.Max.x, eye.Min.x);
+      IM_CHECK(ground.Window->InnerClipRect.Contains(eye));
+      const ImRect label(ground.Window->InnerClipRect.Min.x, ground.RectFull.Min.y, ground.RectFull.Min.x, eye.Max.y);
+      IM_CHECK_EQ(lumice::test::DrawnAscii(*ground.Window->DrawList, label), "Position");
+      IM_CHECK(CaptureLampFrame(ctx, "position_narrow.png"));
+    };
+  }
+  {
     auto* t = IM_REGISTER_TEST(engine, "lamp_scene", "registered_forms_precision_layout_and_hover");
     t->TestFunc = [](ImGuiTestContext* ctx) {
       const auto dir = lumice::test_user_defaults::FreshOverlayDir("lamp_controls_d1");
@@ -830,6 +859,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       } restore;
       ctx->Yield(2);
       IM_CHECK(CaptureLampFrame(ctx, "d1_sun.png"));
+      IM_CHECK(!ctx->ItemExists("**/main_position/ground/###command"));
       ctx->ItemClick("**/light_source/lamp/###command");
       ctx->Yield(2);
       const auto main = ctx->ItemInfo("**/lamp.radius/###scalar_input").Window;
@@ -864,6 +894,28 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
         }
         return count == 1 && found && (!capture || CaptureLampFrame(ctx, capture, true));
       };
+      const auto position_fits = [&](ImGuiWindow* host, bool beside_source) {
+        const auto ground =
+            ctx->ItemInfo(beside_source ? "**/main_position/ground/###command" : "**/scene_position/ground/###command")
+                .RectFull;
+        const auto eye =
+            ctx->ItemInfo(beside_source ? "**/main_position/eye/###command" : "**/scene_position/eye/###command")
+                .RectFull;
+        float left = host->InnerClipRect.Min.x;
+        if (beside_source) {
+          const auto lamp = ctx->ItemInfo("**/light_source/lamp/###command").RectFull;
+          if (lamp.Min.y != ground.Min.y)
+            return false;
+          left = lamp.Max.x + ImGui::GetStyle().ItemSpacing.x;
+        }
+        const ImRect label(left, ground.Min.y, ground.Min.x, ground.Max.y);
+        return ground.Min.y == eye.Min.y && ground.Max.x == eye.Min.x && host->InnerClipRect.Contains(ground) &&
+               host->InnerClipRect.Contains(eye) && lumice::test::DrawnAscii(*host->DrawList, label) == "Position";
+      };
+      IM_CHECK(position_fits(main, true));
+      IM_CHECK(hover(ctx->ItemInfo("**/main_position/ground/###command").ID, "Grounddistance&height",
+                     "main_ground_selected.png"));
+      IM_CHECK(hover(ctx->ItemInfo("**/main_position/eye/###command").ID, "Eyedistance&altitude", "main_eye.png"));
       IM_CHECK(row_fits(main, "lamp.ground_distance"));
       IM_CHECK(row_fits(main, "lamp.height"));
       IM_CHECK(row_fits(main, "lamp.radius"));
@@ -889,8 +941,10 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(std::abs(gui::g_state.lamp.radius - 0.25f) < 0.02f);
       ctx->ItemInputValue(radius, 0.001f);
       IM_CHECK(CaptureLampFrame(ctx, "d1_lamp_main.png"));
-      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kEye);
+      ctx->ItemClick("**/main_position/eye/###command");
       ctx->Yield(2);
+      IM_CHECK(
+          hover(ctx->ItemInfo("**/main_position/eye/###command").ID, "Eyedistance&altitude", "main_eye_selected.png"));
       IM_CHECK(row_fits(main, "lamp.distance"));
       IM_CHECK(row_fits(main, "lamp.altitude"));
       IM_CHECK(hover(field_id(main, "lamp.distance", "###scalar_label"), "keepaltitudefixed", "d1_main_eye_hover.png"));
@@ -899,9 +953,9 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(gui::g_state.lamp.distance, 2000);
       const auto before = gui::SerializeGuiStateJson(gui::g_state);
       const auto epoch = gui::g_state.committed_epoch;
-      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
+      ctx->ItemClick("**/main_position/ground/###command");
       ctx->Yield(2);
-      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kEye);
+      ctx->ItemClick("**/main_position/eye/###command");
       ctx->Yield(2);
       IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), before);
       IM_CHECK_EQ(gui::g_state.committed_epoch, epoch);
@@ -942,8 +996,13 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
           hover(ctx->ItemInfo("**/scene_view/fit/###command").ID, "withoutchangingphysicalvalues", "d1_fit_hover.png"));
       ctx->ItemClick("**/beam_presets/spot/###command");
       ctx->ItemClick("**/lamp.aim_at_observer/###boolean");
-      gui::SetLampSceneCoordinates(gui::LampCoordinateMode::kEye);
+      ctx->ItemClick("**/scene_position/eye/###command");
       ctx->Yield(2);
+      IM_CHECK(position_fits(form, false));
+      IM_CHECK(hover(ctx->ItemInfo("**/scene_position/eye/###command").ID, "Eyedistance&altitude",
+                     "scene_eye_selected.png"));
+      IM_CHECK(
+          hover(ctx->ItemInfo("**/scene_position/ground/###command").ID, "Grounddistance&height", "scene_ground.png"));
       IM_CHECK(row_fits(form, "lamp.distance"));
       IM_CHECK(row_fits(form, "lamp.altitude"));
       ctx->ItemInputValue(field_id(form, "lamp.altitude", "###scalar_input"), 30.0f);
@@ -984,6 +1043,11 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemInputValue(sub_radius, "0.001234567");
       IM_CHECK_EQ(gui::g_state.lamp.radius, 0.001234567f);
       IM_CHECK(CaptureLampFrame(ctx, "d1_precision_scaled.png"));
+      IM_CHECK(position_fits(form, false));
+      gui::views::LampSceneSession().open = false;
+      ctx->Yield(2);
+      IM_CHECK(position_fits(main, true));
+      IM_CHECK(CaptureLampFrame(ctx, "position_scaled.png"));
     };
   }
   {
@@ -1089,6 +1153,9 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/defaults_save/###command");
       ctx->ItemClick("**/defaults_close/###command");
       ctx->Yield(2);
+      IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kGround);
+      IM_CHECK(gui::ReadLampSceneCoordinatesFromDoc(gui::ReadActiveOverlayDoc()) == gui::LampCoordinateMode::kEye);
+      ctx->ItemClick("**/scene_position/eye/###command");
       IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kEye);
       IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
       ctx->ItemInputValue("**/lamp.altitude/###scalar_input", 30.0f);
@@ -1159,6 +1226,22 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       IM_CHECK(drag_handle(lumice::lamp_scene::Object::kRange));
       ctx->ScrollToTop(parameters->ID);
+      ctx->Yield(2);
+      // Invert both saved defaults, then save an unrelated preference with both overrides live.
+      ctx->ItemClick("**/scene_position/ground/###command");
+      ctx->ItemClick("**/main_position/eye/###command");
+      const auto overrides_active = [] {
+        return gui::LampMainCoordinates() == gui::LampCoordinateMode::kEye &&
+               gui::LampSceneCoordinates() == gui::LampCoordinateMode::kGround;
+      };
+      IM_CHECK(overrides_active());
+      gui::OpenDefaultsPanel(gui::g_state, gui::DefaultsPanelSection::kSettings);
+      ctx->Yield(3);
+      ctx->ItemClick("**/defaults_app_use_gpu/###command");
+      ctx->ItemClick("**/defaults_save/###command");
+      ctx->ItemClick("**/defaults_close/###command");
+      ctx->Yield(2);
+      IM_CHECK(overrides_active());
       // Close/reopen retains edits and camera, but never retains a press.
       const auto saved_camera = tool.camera;
       const auto saved_lamp = gui::g_state.lamp;
@@ -1166,6 +1249,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->Yield(2);
       ctx->ItemClick("**/Lamp Scene (3D)...");
       ctx->Yield(2);
+      IM_CHECK(overrides_active());
       IM_CHECK_EQ(tool.camera.vertical_span, saved_camera.vertical_span);
       IM_CHECK_EQ(gui::g_state.lamp, saved_lamp);
       ImGui::SetWindowSize("Lamp Scene (3D)###lamp_scene", { 760, 440 });
@@ -1177,6 +1261,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/light_source/lamp/###command");
       ctx->ItemClick("**/Lamp Scene (3D)...");
       ctx->Yield(2);
+      IM_CHECK(overrides_active());
       gui::g_state.last_committed_state = gui::GuiState::ConfigSnapshot::From(gui::g_state);
       const float baseline_altitude = gui::g_state.lamp.altitude;
       ctx->ItemInputValue("**/lamp.altitude/###scalar_input", 40.0f);
@@ -1184,6 +1269,7 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       gui::DoRevert();
       ctx->Yield(2);
       IM_CHECK_EQ(gui::g_state.lamp.altitude, baseline_altitude);
+      IM_CHECK(overrides_active());
       IM_CHECK(!tool.open);
       ctx->ItemClick("**/Lamp Scene (3D)...");
       ctx->Yield(2);
@@ -1208,6 +1294,11 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       // not the factory Sun default, and ensure no captured edit is restored into it.
       IM_CHECK_EQ(gui::g_state.use_lamp, replacement.use_lamp);
       IM_CHECK_EQ(gui::g_state.lamp, replacement.lamp);
+      IM_CHECK(overrides_active());
+      gui::LoadLampMainCoordinatesAtStartup(dir);
+      gui::LoadLampSceneCoordinatesAtStartup(dir);
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
+      IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kEye);
     };
   }
   {
@@ -1290,15 +1381,24 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemClick("**/Eye distance & altitude/###choice");
       ctx->ItemClick("**/defaults_save/###command");
       ctx->Yield(3);
-      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kEye);
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
+      IM_CHECK(gui::ReadLampMainCoordinatesFromDoc(gui::ReadActiveOverlayDoc()) == gui::LampCoordinateMode::kEye);
       IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kGround);
       IM_CHECK(archive("lamp_coordinate_settings.png"));
       ctx->ItemClick("**/defaults_close/###command");
       ctx->Yield(3);
+      ctx->ItemClick("**/main_position/eye/###command");
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kEye);
       IM_CHECK_EQ(gui::SerializeGuiStateJson(gui::g_state), physical_before);
       IM_CHECK_EQ(gui::g_state.committed_epoch, first_epoch);
       IM_CHECK_EQ(gui::g_state.dirty, dirty_before);
-      IM_CHECK(archive("lamp_eye_coordinates.png"));
+      IM_CHECK(CaptureLampFrame(ctx, "lamp_eye_coordinates.png"));
+      const auto readout = [&](const char* path) {
+        const auto item = ctx->ItemInfo(path);
+        return lumice::test::DrawnAscii(*item.Window->DrawList, item.RectFull);
+      };
+      IM_CHECK_EQ(readout("**/lamp.distance/###scalar_input"), "20.48");
+      IM_CHECK_EQ(readout("**/lamp.altitude/###scalar_input"), "12.41");
       IM_CHECK(drag_main("lamp.distance"));
       IM_CHECK(drag_main("lamp.altitude"));
       IM_CHECK(drag_main("lamp.radius"));
@@ -1306,10 +1406,10 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemInputValue("**/lamp.distance/###scalar_input", 2000.0f);
       ctx->Yield(4);
       IM_CHECK_EQ(gui::g_state.lamp.distance, 2000.0f);
-      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
+      ctx->ItemClick("**/main_position/ground/###command");
       ctx->Yield(3);
       IM_CHECK_EQ(gui::g_state.lamp.distance, 2000.0f);
-      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kEye);
+      ctx->ItemClick("**/main_position/eye/###command");
       ctx->Yield(3);
       IM_CHECK_EQ(gui::g_state.lamp.distance, 2000.0f);
       IM_CHECK(archive("lamp_beyond_slider.png"));
@@ -1328,11 +1428,14 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       IM_CHECK(archive("lamp_edited.png"));
       const auto path = GuiTestTempPath("lamp_roundtrip.lmc");
       IM_CHECK(gui::SaveLmcFile(path, gui::g_state, gui::g_preview, false));
+      ctx->ItemClick("**/main_position/ground/###command");
       gui::DoOpen(path);
       ctx->Yield(3);
       IM_CHECK(gui::g_state.use_lamp);
       IM_CHECK_EQ(gui::g_state.lamp.altitude, 25.0f);
       IM_CHECK_EQ(gui::g_state.lamp.radius, 0.15f);
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
+      ctx->ItemClick("**/main_position/eye/###command");
       // Enable the harness's existing production-main-loop mirror, not a test-only commit path.
       struct RestoreCommitMode {
         bool previous = g_enable_main_loop_commit;
@@ -1352,6 +1455,31 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
           DriveUntil(ctx, [] { return gui::g_state.sim_state == SimState::kSimulating && !gui::g_state.dirty; }, 20));
       const auto running_epoch = gui::g_state.committed_epoch;
       const auto running_physical = gui::SerializeGuiStateJson(gui::g_state);
+      const auto lamp = gui::g_state.lamp;
+      const auto overlay = gui::ReadActiveOverlayDoc();
+      LUMICE_RayCount initial = 0;
+      IM_CHECK_EQ(LUMICE_GetSimRayCount(gui::g_server, &initial), LUMICE_OK);
+      ctx->ItemClick("**/scene_position/eye/###command");
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kEye);
+      ctx->ItemClick("**/main_position/ground/###command");
+      IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kEye);
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kGround);
+      IM_CHECK(CaptureLampFrame(ctx, "position_independent.png"));
+      ctx->ItemClick("**/scene_position/ground/###command");
+      ctx->ItemClick("**/main_position/eye/###command");
+      IM_CHECK(gui::LampSceneCoordinates() == gui::LampCoordinateMode::kGround);
+      IM_CHECK(gui::LampMainCoordinates() == gui::LampCoordinateMode::kEye);
+      IM_CHECK_EQ(gui::g_state.lamp, lamp);
+      IM_CHECK(!gui::g_state.dirty);
+      IM_CHECK(gui::ReadActiveOverlayDoc() == overlay);
+      IM_CHECK(DriveUntil(
+          ctx,
+          [&] {
+            LUMICE_RayCount current = 0;
+            return LUMICE_GetSimRayCount(gui::g_server, &current) == LUMICE_OK && current > initial;
+          },
+          10));
+      IM_CHECK(gui::g_state.sim_state == SimState::kSimulating);
       ctx->ItemClick("**/scene_view/top/###command");
       ctx->ItemClick("**/scene_view/fit/###command");
       ctx->Yield(2);
@@ -1360,6 +1488,8 @@ void RegisterRunLifecycleTests(ImGuiTestEngine* engine) {
       ctx->ItemInputValue("**/lamp.eye_height/###scalar_input", 2.0f);
       IM_CHECK(DriveUntil(ctx, [&] { return gui::g_state.committed_epoch > running_epoch; }, 20));
       IM_CHECK_EQ(gui::g_state.last_committed_state->lamp.eye_height, 2.0f);
+      // Raising the eye in the tool by 0.4 m shortens the main panel's 20.478281 m slant at 25 degrees.
+      IM_CHECK_EQ(readout("**/lamp.distance/###scalar_input"), "20.31");
       IM_CHECK_EQ(gui::g_state.last_committed_state->lamp.radius, 0.0f);
       IM_CHECK(!gui::g_state.last_committed_state->lamp.has_z_min);
       IM_CHECK(!gui::g_state.last_committed_state->lamp.has_z_max);

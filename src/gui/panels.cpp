@@ -993,6 +993,7 @@ void RenderSunControls(GuiState& state) {
         schema->EditFloat(state, *edit);
       }
     };
+    views::DrawLampPositionChoice(views::LampEditor::kMainPanel);
     if (LampMainCoordinates() == LampCoordinateMode::kGround) {
       scalar("lamp.ground_distance");
       scalar("lamp.height");

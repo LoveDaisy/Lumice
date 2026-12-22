@@ -453,7 +453,7 @@ TEST_F(UserDefaults, ac3_ineligible_keys_cannot_be_smuggled_in) {
 // is a DIFFERENT place in the file from the top-level key of the same name. The pair of assertions
 // about those two locations is the point of the case: an implementation that wrote the top-level
 // key would pass a naive round-trip through its own reader and fail here.
-TEST_F(UserDefaults, LampCoordinatePreferencePublishesOnSaveAndRestartsWithoutDocumentEffects) {
+TEST_F(UserDefaults, LampCoordinatePreferenceAppliesAtStartupWithoutDocumentEffects) {
   const auto dir = FreshOverlayDir("lamp_coordinates");
   ScopedUserConfigSource source(gui::UserConfigSource::kExplicitDir, dir);
   struct Restore {
@@ -474,7 +474,7 @@ TEST_F(UserDefaults, LampCoordinatePreferencePublishesOnSaveAndRestartsWithoutDo
   EXPECT_EQ(gui::ReadLampMainCoordinatesFromDoc(settings.Working()), gui::LampCoordinateMode::kGround);
   gui::WriteLampMainCoordinatesToDoc(settings.Working(), gui::LampCoordinateMode::kEye);
   ASSERT_TRUE(settings.Commit(scene));
-  EXPECT_EQ(gui::LampMainCoordinates(), gui::LampCoordinateMode::kEye);
+  EXPECT_EQ(gui::LampMainCoordinates(), gui::LampCoordinateMode::kGround);
   EXPECT_EQ(ReadOverlayDoc(dir)["app"]["lamp_main_coordinates"], "eye");
   gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
   gui::LoadLampMainCoordinatesAtStartup(dir);
@@ -508,8 +508,17 @@ TEST_F(UserDefaults, LampWindowPreferencesRemainIndependentAcrossSaveAndStartupL
       gui::WriteLampMainCoordinatesToDoc(settings.Working(), main_mode);
       gui::WriteLampSceneCoordinatesToDoc(settings.Working(), tool_mode);
       EXPECT_TRUE(settings.Commit(scene));
-      gui::SetLampMainCoordinates(gui::LampCoordinateMode::kGround);
-      gui::SetLampSceneCoordinates(gui::LampCoordinateMode::kGround);
+      const auto opposite = [](gui::LampCoordinateMode mode) {
+        return mode == gui::LampCoordinateMode::kGround ? gui::LampCoordinateMode::kEye :
+                                                          gui::LampCoordinateMode::kGround;
+      };
+      gui::SetLampMainCoordinates(opposite(main_mode));
+      gui::SetLampSceneCoordinates(opposite(tool_mode));
+      settings.Open(scene, gui::ReadActiveOverlayDoc());
+      gui::WriteWorkerCountToDoc(settings.Working(), 3);
+      EXPECT_TRUE(settings.Commit(scene));
+      EXPECT_EQ(gui::LampMainCoordinates(), opposite(main_mode));
+      EXPECT_EQ(gui::LampSceneCoordinates(), opposite(tool_mode));
       gui::LoadLampMainCoordinatesAtStartup(dir);
       gui::LoadLampSceneCoordinatesAtStartup(dir);
       EXPECT_EQ(gui::LampMainCoordinates(), main_mode);

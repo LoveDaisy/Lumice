@@ -91,12 +91,12 @@ void AppPreferences(const GuiState& state) {
     WriteUiScaleMultiplierToDoc(doc, kAllowedUiScaleMultipliers[*edit]);
     SetUiScaleMultiplierImmediate(kAllowedUiScaleMultipliers[*edit]);
   }
-  ImGui::TextUnformatted("Lamp main panel coordinates");
+  ImGui::TextUnformatted("Lamp main panel startup coordinates");
   if (auto edit = Select("defaults_app_lamp_coordinates", static_cast<int>(ReadLampMainCoordinatesFromDoc(doc)),
                          kLampCoordinateModeNames, 2)) {
     WriteLampMainCoordinatesToDoc(doc, static_cast<LampCoordinateMode>(*edit));
   }
-  ImGui::TextUnformatted("Lamp Scene coordinates");
+  ImGui::TextUnformatted("Lamp Scene startup coordinates");
   if (auto edit = Select("defaults_app_lamp_scene_coordinates", static_cast<int>(ReadLampSceneCoordinatesFromDoc(doc)),
                          kLampCoordinateModeNames, 2)) {
     WriteLampSceneCoordinatesToDoc(doc, static_cast<LampCoordinateMode>(*edit));

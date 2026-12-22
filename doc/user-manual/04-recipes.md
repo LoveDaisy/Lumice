@@ -216,7 +216,7 @@ Run from the repository root (the output directory is created if missing):
 
 The image is `/tmp/lamp-halo/img_01.jpg`. In the GUI, **Open** the same JSON and press **Run**; **Light Source → Lamp** selects this source in a new scene. **Lamp Scene (3D)...** edits lamp, eye, beam and crystal-layer geometry. GUI heights are above ground; JSON heights are eye-relative.
 
-**Try first**: add a 3–5 raypath filter to the scattering entry to isolate refracted light (fewer rays will be accepted). Change lamp altitude or distance and Run again after a finite run; in the GUI, Settings → **Lamp main panel coordinates** → `Eye distance & altitude` exposes those two quantities. Start with Omni if a narrow downward beam makes the image black. The 22° overlay is a measuring reference, not a promised lamp-halo position.
+**Try first**: add a 3–5 raypath filter to the scattering entry to isolate refracted light (fewer rays will be accepted). Change lamp altitude or distance and Run again after a finite run; in the GUI, choose **Position → Eye** under Light Source or in Lamp Scene to edit both quantities. Start with Omni if a narrow downward beam makes the image black. The 22° overlay is a measuring reference, not a promised lamp-halo position.
 
 Field details: [finite-distance lamp](../configuration.md#finite-distance-lamp-type-lamp), [raypath filters](../configuration.md#filter-filter-configuration), and [GUI Scene / current limits](../gui/gui-guide.md#scene); see also the lamp row in [FAQ](05-faq.md#3-gui-vs-json-capabilities).
 

@@ -1749,8 +1749,7 @@ bool DefaultsPresenter::Commit(const SceneDocument& current) {
   for (const auto& entry : kAxisPresets)
     AdoptAxisPresetFacesInMemory(entry.id, ReadAxisPresetOverridesFromDoc(next, entry.id));
   AdoptWedgePresetOverridesInMemory(ReadWedgePresetsFromDoc(next));
-  SetLampMainCoordinates(ReadLampMainCoordinatesFromDoc(next));
-  SetLampSceneCoordinates(ReadLampSceneCoordinatesFromDoc(next));
+  // Lamp coordinate defaults are read only at startup. Preserve both live editor choices.
   working_ = next;
   snapshot_ = std::move(next);
   Anchor(current);
