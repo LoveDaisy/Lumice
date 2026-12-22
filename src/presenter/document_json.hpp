@@ -67,30 +67,6 @@ inline bool RestoreColorBindings(SceneDocument& state, const nlohmann::json& lay
 }
 
 inline constexpr int kEELenAbsoluteMax = 64;
-// Lens type JSON names (shared by Core config and GuiState JSON), indexed by the GUI
-// RenderConfig::lens_type value and mirroring core's own wire vocabulary verbatim (see
-// config/render_config.hpp's NLOHMANN_JSON_SERIALIZE_ENUM for LensParam::LensType) — one word means
-// one lens on both sides of the boundary, so a document this file writes is a document the CLI
-// reads.
-//
-// The static_assert is the load-bearing part, not decoration: this table is indexed by an enum
-// value whose range is kLensTypeCount, so a table shorter than that count is an out-of-bounds read
-// on the writer's hottest path (every .lmc save, every Settings panel open, every personal-defaults
-// save), not a missing feature. It once was, and the three lens types added last reached the combo
-// without reaching this array.
-inline const char* kLensTypeJsonNames[] = { "linear",
-                                            "fisheye_equal_area",
-                                            "fisheye_equidistant",
-                                            "fisheye_stereographic",
-                                            "dual_fisheye_equal_area",
-                                            "dual_fisheye_equidistant",
-                                            "dual_fisheye_stereographic",
-                                            "rectangular",
-                                            "fisheye_orthographic",
-                                            "dual_fisheye_orthographic",
-                                            "globe" };
-static_assert(sizeof(kLensTypeJsonNames) / sizeof(kLensTypeJsonNames[0]) == kLensTypeCount,
-              "kLensTypeJsonNames must match kLensTypeCount");
 
 inline const char* kVisibleJsonNames[] = { "upper", "lower", "full" };
 static_assert(sizeof(kVisibleJsonNames) / sizeof(kVisibleJsonNames[0]) == kVisibleCount,

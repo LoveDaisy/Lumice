@@ -530,6 +530,26 @@ LUMICE_ErrorCode LUMICE_SceneAddColorClass(LUMICE_Scene*, const LUMICE_ColorClas
 - `LUMICE_ERR_NULL_ARG`: `scene`、输入指针或 `out_id` 为 `NULL`
 - `LUMICE_ERR_INVALID_CONFIG`: 条目非法（枚举错误、计数越界），或该类条目已达对应的 `LUMICE_MAX_CONFIG_*` 容量上限
 
+#### 镜头编号与视图校验
+
+`LUMICE_RenderParam.lens_type` 与 `LUMICE_AnnotationView.lens_type` 使用[镜头表](../configuration_zh.md#lens镜头配置)的稳定编号。
+将 JSON 名称大写后加上 `LUMICE_LENS_TYPE_` 就得到整数宏，场景头与渲染头都通过 `lumice_base.h` 提供它。
+`LUMICE_MaxFov` 接收同编号的 `LUMICE_LensType` 枚举。例如 `fisheye_orthographic` 对应
+`LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC` 和 `LUMICE_LENS_FISHEYE_ORTHOGRAPHIC`，值均为 8。
+界面展示顺序与编号独立。
+
+- `SceneAddRenderer` 遇到未知编号返回 `LUMICE_ERR_INVALID_CONFIG`。`SceneGetRenderer` 读回编号与换算后的角度。
+- `SceneFromJson` 与文件入口对已给出的 `lens` 要求 `type`，缺失返回 `LUMICE_ERR_MISSING_FIELD`。
+  未知名称、非字符串或镜头角度越界返回 `LUMICE_ERR_INVALID_VALUE`。
+- `ComputeAnnotationAnchors`、`ProjectDirection` 和 `UnprojectPixel` 对未知镜头或可见范围均返回
+  `LUMICE_ERR_INVALID_VALUE`。宽或高非正且其他参数有效时，标注成功返回空结果，仍须释放。
+  正反投影和帧内分析视图要求宽高均为正。
+
+新增镜头时在 `lumice_base.h` 追加编号，在 `lumice_render.h` 声明同值别名。
+`src/util/lens_types.hpp` 一行指定 C++ 名称、JSON 名称和焦距公式族，供两套枚举、读写和校验共用。
+编译检查编号连续性、名称唯一性、渲染别名、投影常量及菜单排列。投影实现、FOV 上限和界面策略需单独审查。
+`SceneRoundTrip` 和 `JsonImportContractChain` 用独立的编号、字符串和角度预期检查映射。
+
 #### 场景设置：`LUMICE_SceneSet*`
 
 ```c

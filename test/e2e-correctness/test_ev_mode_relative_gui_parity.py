@@ -164,7 +164,8 @@ class _RenderDomainMask(ctypes.Structure):
 
 # Each product declaration is read from the capability header that declares it.
 _RENDER_HEADER = get_project_root() / "src" / "include" / "lumice_render.h"  # LUMICE_AnnotationView
-_SCENE_HEADER = get_project_root() / "src" / "include" / "lumice_scene.h"  # LUMICE_LENS_TYPE_* / LUMICE_VISIBLE_*
+_BASE_HEADER = get_project_root() / "src" / "include" / "lumice_base.h"
+_SCENE_HEADER = get_project_root() / "src" / "include" / "lumice_scene.h"
 _TEST_API_HEADER = get_project_root() / "test" / "support" / "lumice_test_api.h"
 
 
@@ -206,18 +207,18 @@ def _assert_mirrors_match_header() -> None:
 _assert_mirrors_match_header()
 
 
-def _header_enum_map(prefix: str) -> dict[str, int]:
+def _header_enum_map(header: Path, prefix: str) -> dict[str, int]:
     """`#define <prefix><NAME> <n>` -> {"<name>": n}, lowercased.
 
     The config spells a lens type and a visible range exactly as the lowercase of these suffixes
-    (render_config.hpp's NLOHMANN_JSON_SERIALIZE_ENUM tables), so reading the header is what keeps
+    (lens_types.hpp and render_config.hpp), so reading the header is what keeps
     this file from carrying a hand-written second copy of either enum.
 
     Unlike `_header_struct_fields`, this has no "source tree absent" no-op: its caller needs the
     actual enum values to compute the mask, not just a drift check to skip, so there is nothing
     correct to return in that case -- this parity test requires the source tree to run.
     """
-    text = _SCENE_HEADER.read_text(encoding="utf-8")
+    text = header.read_text(encoding="utf-8")
     return {
         name.lower(): int(value)
         for name, value in re.findall(rf"^#define {prefix}(\w+)\s+(\d+)$", text, re.MULTILINE)
@@ -236,14 +237,14 @@ def _render_domain_mask(doc: dict) -> np.ndarray:
     view = _AnnotationView(
         width=width,
         height=height,
-        lens_type=_header_enum_map("LUMICE_LENS_TYPE_")[render["lens"]["type"]],
+        lens_type=_header_enum_map(_BASE_HEADER, "LUMICE_LENS_TYPE_")[render["lens"]["type"]],
         lens_fov=float(render["lens"]["fov"]),
         lens_shift=(ctypes.c_int * 2)(*(int(v) for v in render.get("lens_shift", (0, 0)))),
         overlap=float(render.get("overlap", 0.0)),
         view_azimuth=float(render["view"]["azimuth"]),
         view_elevation=float(render["view"]["elevation"]),
         view_roll=float(render["view"]["roll"]),
-        visible=_header_enum_map("LUMICE_VISIBLE_")[render.get("visible", "full")],
+        visible=_header_enum_map(_SCENE_HEADER, "LUMICE_VISIBLE_")[render.get("visible", "full")],
         front=1 if render.get("front", False) else 0,
     )
     mask = _RenderDomainMask()

@@ -26,6 +26,7 @@
 #include "include/lumice_scene.h"
 #include "server/c_api_scene_internal.hpp"
 #include "util/color_space.hpp"
+#include "util/lens_types.hpp"
 #include "util/logger.hpp"
 
 namespace ns = lumice;
@@ -122,37 +123,6 @@ static void ReadSyncGroupJson(const nlohmann::json& shape_j, int sync_group[LUMI
     }
   }
 }
-
-// Inverse of MapLensTypeFromCApi. Total over the core enumeration (no default arm) so adding a
-// projection to core breaks the build here instead of decoding to a wrong C API constant.
-static int MapLensTypeToCApi(ns::LensParam::LensType type) {
-  switch (type) {
-    case ns::LensParam::kLinear:
-      return LUMICE_LENS_TYPE_LINEAR;
-    case ns::LensParam::kFisheyeEqualArea:
-      return LUMICE_LENS_TYPE_FISHEYE_EQUAL_AREA;
-    case ns::LensParam::kFisheyeEquidistant:
-      return LUMICE_LENS_TYPE_FISHEYE_EQUIDISTANT;
-    case ns::LensParam::kFisheyeStereographic:
-      return LUMICE_LENS_TYPE_FISHEYE_STEREOGRAPHIC;
-    case ns::LensParam::kDualFisheyeEqualArea:
-      return LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA;
-    case ns::LensParam::kDualFisheyeEquidistant:
-      return LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUIDISTANT;
-    case ns::LensParam::kDualFisheyeStereographic:
-      return LUMICE_LENS_TYPE_DUAL_FISHEYE_STEREOGRAPHIC;
-    case ns::LensParam::kRectangular:
-      return LUMICE_LENS_TYPE_RECTANGULAR;
-    case ns::LensParam::kFisheyeOrthographic:
-      return LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC;
-    case ns::LensParam::kDualFisheyeOrthographic:
-      return LUMICE_LENS_TYPE_DUAL_FISHEYE_ORTHOGRAPHIC;
-    case ns::LensParam::kGlobe:
-      return LUMICE_LENS_TYPE_GLOBE;
-  }
-  throw std::invalid_argument("unmapped core LensType: " + std::to_string(static_cast<int>(type)));
-}
-
 
 // =============== Configuration Parsing (JSON -> ConfigScratch) ===============
 // Symmetric inverse of ConfigToJson. Decomposed into per-section helpers.
@@ -887,8 +857,7 @@ static LUMICE_ErrorCode JsonToSceneParams(const nlohmann::json& scene, ConfigScr
 }
 
 // Inverse of MapVisibleFromCApi. Total over the core enumeration (no default arm) so adding a
-// visibility range to core breaks the build here instead of decoding to a wrong C API constant —
-// same fail-loud contract as MapLensTypeToCApi.
+// visibility range to core breaks the build here instead of decoding to a wrong C API constant.
 static int MapVisibleToCApi(ns::RenderConfig::VisibleRange visible) {
   switch (visible) {
     case ns::RenderConfig::kUpper:
@@ -902,7 +871,7 @@ static int MapVisibleToCApi(ns::RenderConfig::VisibleRange visible) {
 }
 
 // Inverse of MapEvModeFromCApi. Total over the core enumeration (no default arm), same fail-loud
-// contract as MapLensTypeToCApi / MapVisibleToCApi.
+// contract as MapVisibleToCApi.
 static int MapEvModeToCApi(ns::RenderConfig::EvMode ev_mode) {
   switch (ev_mode) {
     case ns::RenderConfig::kRelative:
@@ -935,16 +904,7 @@ static int MapDisplayModeToCApi(ns::RenderConfig::DisplayMode display_mode) {
   throw std::invalid_argument("unmapped core DisplayMode: " + std::to_string(static_cast<int>(display_mode)));
 }
 
-// The two enum-valued renderer fields need a string pre-check: NLOHMANN_JSON_SERIALIZE_ENUM maps
-// an unrecognized value to the FIRST table entry ("linear" / "upper"), so a typo'd projection
-// would be silently misread rather than reported. Same deliberate exception to "align with core"
-// already taken for the distribution / crystal type strings above.
-static bool IsKnownLensTypeString(const std::string& s) {
-  return s == "linear" || s == "fisheye_equal_area" || s == "fisheye_equidistant" || s == "fisheye_stereographic" ||
-         s == "dual_fisheye_equal_area" || s == "dual_fisheye_equidistant" || s == "dual_fisheye_stereographic" ||
-         s == "rectangular" || s == "fisheye_orthographic" || s == "dual_fisheye_orthographic" || s == "globe";
-}
-
+// Reject unknown visibility before the core enum codec can silently substitute upper.
 static bool IsKnownVisibleString(const std::string& s) {
   return s == "upper" || s == "lower" || s == "full";
 }
@@ -1148,7 +1108,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
     if (!lens_j.contains("type")) {
       return LUMICE_ERR_MISSING_FIELD;
     }
-    if (!lens_j.at("type").is_string() || !IsKnownLensTypeString(lens_j.at("type").get<std::string>())) {
+    if (!lens_j.at("type").is_string() || !ns::FindLensId(lens_j.at("type").get_ref<const std::string&>())) {
       return LUMICE_ERR_INVALID_VALUE;
     }
     const LUMICE_ErrorCode err = DecodeCoreField(lens_j, lens);
@@ -1156,7 +1116,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
       return err;
     }
   }
-  r.lens_type = MapLensTypeToCApi(lens.type_);
+  r.lens_type = lens.type_;
   r.lens_fov = lens.fov_;
 
   r.lens_shift[0] = 0;

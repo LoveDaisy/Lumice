@@ -18,6 +18,7 @@
 #include "include/lumice_scene.h"
 #include "server/c_api_scene_internal.hpp"
 #include "util/color_space.hpp"
+#include "util/lens_types.hpp"
 #include "util/logger.hpp"
 
 namespace ns = lumice;
@@ -347,38 +348,6 @@ nlohmann::json CompositionArrayToJson(const LUMICE_ComplexComposition& comp) {
   return composition;
 }
 
-// Map LUMICE_LENS_TYPE_* to its core enumerator. Explicit switch (not a numeric cast) so a future
-// reorder of either enumeration surfaces as a compile/throw rather than a silently aliased
-// projection. Throws std::invalid_argument on an unknown value.
-static ns::LensParam::LensType MapLensTypeFromCApi(int lens_type) {
-  switch (lens_type) {
-    case LUMICE_LENS_TYPE_LINEAR:
-      return ns::LensParam::kLinear;
-    case LUMICE_LENS_TYPE_FISHEYE_EQUAL_AREA:
-      return ns::LensParam::kFisheyeEqualArea;
-    case LUMICE_LENS_TYPE_FISHEYE_EQUIDISTANT:
-      return ns::LensParam::kFisheyeEquidistant;
-    case LUMICE_LENS_TYPE_FISHEYE_STEREOGRAPHIC:
-      return ns::LensParam::kFisheyeStereographic;
-    case LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA:
-      return ns::LensParam::kDualFisheyeEqualArea;
-    case LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUIDISTANT:
-      return ns::LensParam::kDualFisheyeEquidistant;
-    case LUMICE_LENS_TYPE_DUAL_FISHEYE_STEREOGRAPHIC:
-      return ns::LensParam::kDualFisheyeStereographic;
-    case LUMICE_LENS_TYPE_RECTANGULAR:
-      return ns::LensParam::kRectangular;
-    case LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC:
-      return ns::LensParam::kFisheyeOrthographic;
-    case LUMICE_LENS_TYPE_DUAL_FISHEYE_ORTHOGRAPHIC:
-      return ns::LensParam::kDualFisheyeOrthographic;
-    case LUMICE_LENS_TYPE_GLOBE:
-      return ns::LensParam::kGlobe;
-    default:
-      throw std::invalid_argument("LUMICE_RenderParam.lens_type is invalid: " + std::to_string(lens_type));
-  }
-}
-
 // Map LUMICE_VISIBLE_* to its core enumerator. Throws std::invalid_argument on an unknown value.
 static ns::RenderConfig::VisibleRange MapVisibleFromCApi(int visible) {
   switch (visible) {
@@ -511,7 +480,10 @@ nlohmann::json RendererToJson(const LUMICE_RenderParam& r, int id) {
   }
   nlohmann::json jr;
   jr["id"] = id;
-  jr["lens"] = ns::LensParam{ MapLensTypeFromCApi(r.lens_type), r.lens_fov };
+  if (!ns::IsLensId(r.lens_type)) {
+    throw std::invalid_argument("LUMICE_RenderParam.lens_type is invalid: " + std::to_string(r.lens_type));
+  }
+  jr["lens"] = ns::LensParam{ static_cast<ns::LensParam::LensType>(r.lens_type), r.lens_fov };
   jr["lens_shift"] = { r.lens_shift[0], r.lens_shift[1] };
   jr["resolution"] = { r.resolution_w, r.resolution_h };
   jr["view"] = ns::ViewParam{ r.view_azimuth, r.view_elevation, r.view_roll };

@@ -46,7 +46,7 @@
       "id": 1,
       "lens": {
         "type": "fisheye_orthographic",
-        "fov": 180
+        "f": 12
       },
       "resolution": [
         1024,

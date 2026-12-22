@@ -153,10 +153,7 @@ LUMICE_ErrorCode LUMICE_ComputeAnnotationAnchors(const LUMICE_AnnotationRequest*
     return LUMICE_ERR_NULL_ARG;
   }
   const LUMICE_AnnotationView& v = request->view;
-  if (v.lens_type < 0 || v.lens_type > LUMICE_LENS_TYPE_GLOBE) {
-    return LUMICE_ERR_INVALID_VALUE;
-  }
-  if (v.visible != LUMICE_VISIBLE_UPPER && v.visible != LUMICE_VISIBLE_LOWER && v.visible != LUMICE_VISIBLE_FULL) {
+  if (!ns::capi::AnnotationViewEnumsValid(v)) {
     return LUMICE_ERR_INVALID_VALUE;
   }
 
@@ -342,6 +339,13 @@ LUMICE_ErrorCode LUMICE_ProjectDirection(const LUMICE_AnnotationView* view, cons
 
 
 // =============== Lens Type ===============
+// This bridge sees both the typed public aliases and the device-compatible projection IDs.
+#define LUMICE_CHECK_LENS(id, core, presenter, name, formula) \
+  static_assert(LUMICE_LENS_##id == LUMICE_LENS_TYPE_##id);   \
+  static_assert(lm_proj::kProj##core == LUMICE_LENS_TYPE_##id);
+LUMICE_FOR_EACH_LENS(LUMICE_CHECK_LENS)
+#undef LUMICE_CHECK_LENS
+
 float LUMICE_MaxFov(LUMICE_LensType type) {
   return ns::MaxFov(static_cast<ns::LensParam::LensType>(type));
 }

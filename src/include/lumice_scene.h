@@ -444,21 +444,6 @@ typedef struct LUMICE_ColorClass_ {
 #define LUMICE_RAY_ALLOCATION_PROPORTIONAL 0
 #define LUMICE_RAY_ALLOCATION_ADAPTIVE 1
 
-// Lens projection kinds. Values mirror the declaration order of core LensParam::LensType, but the
-// C API<->core mapping is an explicit switch, so a future reorder on either side cannot silently
-// alias one projection onto another.
-#define LUMICE_LENS_TYPE_LINEAR 0
-#define LUMICE_LENS_TYPE_FISHEYE_EQUAL_AREA 1
-#define LUMICE_LENS_TYPE_FISHEYE_EQUIDISTANT 2
-#define LUMICE_LENS_TYPE_FISHEYE_STEREOGRAPHIC 3
-#define LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA 4
-#define LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUIDISTANT 5
-#define LUMICE_LENS_TYPE_DUAL_FISHEYE_STEREOGRAPHIC 6
-#define LUMICE_LENS_TYPE_RECTANGULAR 7
-#define LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC 8
-#define LUMICE_LENS_TYPE_DUAL_FISHEYE_ORTHOGRAPHIC 9
-#define LUMICE_LENS_TYPE_GLOBE 10
-
 // Which anchor the exposure scale is measured against (mirrors core RenderConfig::EvMode).
 //   RELATIVE — anchor to the frame's own P99. The image keeps its look as ray_num grows, but the
 //              config alone does not determine output brightness (ray_num co-determines it).
@@ -546,12 +531,9 @@ typedef struct LUMICE_MarkerStyle_ {
 // nothing. Removed rather than implemented: the renderer composites into a single image with no
 // layer to be transparent against. Callers must recompile.
 //
-// WARNING: a zero-initialized `LUMICE_RenderParam{}` is NOT a committable state — lens_fov = 0 is
-// rejected as an invalid FOV for every lens type. Callers must set at least lens_type/lens_fov
-// explicitly (same "zero-init requires explicit follow-up" discipline as LUMICE_ColorClass's
-// visible field and LUMICE_FILTER_TYPE_UNSET). No implicit non-zero default is baked in on
-// purpose: an implicit default silently substituted for the caller's intent is exactly the defect
-// this version fixes.
+// Zero initialization selects linear with an invalid FOV of zero. Set the stable lens ID
+// (LUMICE_LENS_TYPE_* from lumice_base.h) and the full short-edge angle in degrees.
+// Only rectangular skips the FOV range check, even though dual fisheyes also show the full sky.
 typedef struct LUMICE_RenderParam_ {
   int id;
   int resolution_w;

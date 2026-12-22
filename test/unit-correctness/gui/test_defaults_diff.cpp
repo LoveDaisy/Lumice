@@ -390,7 +390,7 @@ TEST_F(DefaultsDiff, ac5_effective_default_layers_the_saved_override_over_an_unm
   ASSERT_TRUE(untouched != nullptr);
   EXPECT_TRUE(!untouched->has_saved_override);
 
-  // Enum readability, one row per name table (kLensTypeJsonNames / kVisibleJsonNames /
+  // Enum readability, one row per name table (kLensDefinitions / kVisibleJsonNames /
   // kAspectPresetJsonNames): the panel must show "fisheye_equal_area", never "1".
   for (const char* key : { "renderer.lens_type", "renderer.visible", "aspect_ratio" }) {
     const gui::DefaultDiffRow* row = FindRow(rows, key);
@@ -959,12 +959,7 @@ TEST_F(DefaultsDiff, row_tint_predicate_over_four_states) {
 //   Front  disabled  <=>  full_sky || (!full_sky && is_globe)  ==  full_sky || is_globe
 // which is what the two EXPECT_EQ lines below assert of the registry, cell for cell.
 //
-// What makes `< kLensTypeCount` quantify over the whole enum rather than a prefix of it is not
-// asserted here, because it is already asserted where it belongs: gui_state.hpp pins
-// kLensTypeGlobe == kLensTypeCount - 1 with a static_assert, alongside the two that pin
-// kLensTypeNames and kLensTypePresentationOrder against the same count. That header is included
-// above, so the guarantee this loop rests on is enforced at compile time in this very TU — a
-// runtime case restating it would be strictly weaker than the check already running.
+// lens_types.hpp checks dense IDs. scene_document.hpp checks the label count and menu permutation.
 TEST(VisibilityEnablement, inline_ac2_registry_gate_matches_semantics_for_every_lens) {
   for (int lens = 0; lens < lumice::gui::kLensTypeCount; ++lens) {
     lumice::gui::GuiState state;

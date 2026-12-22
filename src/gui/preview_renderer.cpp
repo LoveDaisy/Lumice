@@ -697,8 +697,7 @@ vec4 inverseWorldDir(vec2 pos, float half_fov, out float ri, out vec2 pos_ovl) {
     result = globeInverse(pos, half_fov, ri);
     needs_view_transform = false;  // globeInverse already returned world-space dir
   }
-  // else: unknown u_lens_type → result.w = 0 (black). static_assert in gui_state.hpp
-  // pins kLensTypeCount so any out-of-range value is a compile-time catchable mismatch.
+  // Unknown stable lens ID leaves result.w = 0 (black).
   if (result.w >= 0.5 && needs_view_transform) {
     result.xyz = u_view_matrix * result.xyz;
   }

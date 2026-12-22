@@ -107,6 +107,7 @@ set(LUMICE_LAYER_foundation_FILES
   util/label_viewport_clamp.hpp
   util/lens_focal.hpp
   util/lens_fov_default.hpp
+  util/lens_types.hpp
   util/logger.hpp
   util/path_utils.hpp
   util/perspective.hpp

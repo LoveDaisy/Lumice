@@ -742,7 +742,7 @@ Two deliberate exceptions:
   unrecognized `type` / `action` / `spectrum` string onto a plausible-looking fallback, the C API
   returns `LUMICE_ERR_INVALID_VALUE` instead — a typo should surface, not quietly change the
   simulation.
-- **Value-range checks fire at commit, not at parse.** Bounds such as `max_hits ∈ [1, 64]` stay
+- **Some ranges are checked at commit.** Bounds such as `max_hits ∈ [1, 64]` stay
   single-source in the core and are reported by `LUMICE_CommitScene`, so a parse that succeeds is
   not by itself a promise that the commit will. End to end the document is still rejected; only
   the reporting point differs.
@@ -841,6 +841,31 @@ incrementally and on one loaded through `SceneFromJson` / `SceneFromJsonFile`.
   loop terminator.
 - `LUMICE_ERR_INVALID_CONFIG`: the stored entry could not be decoded (not reachable through this
   API's own writers).
+
+#### Lens IDs and view validation
+
+`LUMICE_RenderParam.lens_type` and `LUMICE_AnnotationView.lens_type` use the stable IDs in the
+[lens table](../configuration.md#lens-lens-configuration). Uppercase the JSON name and prepend
+`LUMICE_LENS_TYPE_` to get the integer macro available through both scene and render headers via
+`lumice_base.h`. For `LUMICE_MaxFov`, use the matching `LUMICE_LensType` enumerator.
+For example, `fisheye_orthographic` maps to `LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC` and
+`LUMICE_LENS_FISHEYE_ORTHOGRAPHIC`, both 8. GUI ordering is independent.
+
+- `SceneAddRenderer` returns `LUMICE_ERR_INVALID_CONFIG` for an unknown ID.
+  `SceneGetRenderer` reads back the ID and the converted angle.
+- `SceneFromJson` and its file variant return `LUMICE_ERR_MISSING_FIELD` for a supplied `lens`
+  without `type`. Unknown names, non-string types and out-of-range lens angles return
+  `LUMICE_ERR_INVALID_VALUE` during decoding.
+- `ComputeAnnotationAnchors`, `ProjectDirection` and `UnprojectPixel` return `LUMICE_ERR_INVALID_VALUE`
+  for unknown lens or visibility values. With otherwise valid inputs, nonpositive width or height
+  gives a successful empty anchor result that still needs releasing. Both projections and in-frame
+  analysis views require positive dimensions.
+
+To add a lens, append its ID in `lumice_base.h` and declare the typed alias in `lumice_render.h`.
+One row in `src/util/lens_types.hpp` supplies C++ spellings, JSON name and focal family for both
+enums, codecs and validation. Compilation checks dense IDs, unique names, render aliases, projection
+constants and the menu permutation. Review projection code, FOV limits and UI policy separately.
+`SceneRoundTrip` and `JsonImportContractChain` check independent ID, string and angle expectations.
 
 #### Scene settings: `LUMICE_SceneSet*`
 

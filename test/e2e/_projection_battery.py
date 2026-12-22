@@ -37,9 +37,8 @@ from typing import Dict, List, Optional
 
 from test.e2e.runner import get_project_root
 
-# The 11 LensParam::LensType string tokens, in the enum order declared in
-# src/config/render_config.hpp (NLOHMANN_JSON_SERIALIZE_ENUM). Keep this list
-# exhaustive: a new projection type MUST be added here so the battery covers it.
+# Cover the wire names in src/util/lens_types.hpp. This list groups siblings for
+# readability and must never be indexed by stable lens ID.
 PROJECTION_TYPES: List[str] = [
     "linear",
     "fisheye_equal_area",

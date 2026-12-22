@@ -939,25 +939,29 @@ TEST(ParseConfigApi, FullConfigWithPyramidAndFilter) {
 }
 
 
-// K-class: NLOHMANN_JSON_SERIALIZE_ENUM maps an unrecognized string to the FIRST table entry, so
-// the JSON string parse path pre-checks lens.type / visible against a hand-written known-value
-// list before decoding (IsKnownLensTypeString / IsKnownVisibleString in scene_json_to_config.cpp) rather than
-// letting a typo silently become "linear" / "upper". LUMICE_SceneAddRenderer's struct entry point
-// is covered separately by SceneNegative.RendererInvalidEnumOrGridCountRejected (int, not string);
-// this pair covers the string-typed JSON path those tests don't reach.
+// Scene parsing rejects unknown strings before core can substitute linear or upper.
 TEST(ParseConfigApi, RendererLensTypeUnknownStringRejected) {
   auto root = nlohmann::json::parse(MakeFullConfigJson());
   root["render"][0]["lens"]["type"] = "not_a_real_lens";
-  // NLOHMANN_JSON_SERIALIZE_ENUM's silent-fallback value is kLinear (the first table entry,
-  // core/render_config.hpp), whose MaxFov is 179°. Use a fov that is valid for kLinear (60°,
-  // well under both 179° and every other lens type's cap) so a pre-check bypass would silently
-  // succeed via the fallback instead of incidentally being caught by the unrelated fov-range
-  // check that MakeFullConfigJson's fov=180 would trip for kLinear regardless of this guard.
+  // Use a valid linear FOV so the range check cannot mask a lost membership check.
   root["render"][0]["lens"]["fov"] = 60.0f;
 
   ConfigScratch config{};
   ConfigScratchGuard config_guard(config);
   EXPECT_EQ(ParseConfigString(root.dump().c_str(), &config), LUMICE_ERR_INVALID_VALUE);
+}
+
+
+TEST(ParseConfigApi, SuppliedLensRequiresStringType) {
+  auto root = nlohmann::json::parse(MakeFullConfigJson());
+  auto& lens = root["render"][0]["lens"];
+  lens = { { "fov", 60 } };
+  LUMICE_Scene* scene = nullptr;
+  EXPECT_EQ(LUMICE_SceneFromJson(root.dump().c_str(), &scene), LUMICE_ERR_MISSING_FIELD);
+  LUMICE_SceneDestroy(scene);
+  lens["type"] = LUMICE_LENS_TYPE_LINEAR;
+  EXPECT_EQ(LUMICE_SceneFromJson(root.dump().c_str(), &scene), LUMICE_ERR_INVALID_VALUE);
+  LUMICE_SceneDestroy(scene);
 }
 
 
@@ -5359,17 +5363,44 @@ TEST(AnnotationAnchorsApi, RejectsNullArguments) {
   EXPECT_EQ(LUMICE_ComputeAnnotationAnchors(&req, &out), LUMICE_ERR_NULL_ARG);
 }
 
-TEST(AnnotationAnchorsApi, RejectsOutOfRangeEnumsAndCounts) {
+TEST(AnnotationAnchorsApi, ViewAcceptanceAcrossAnchorsAndProjections) {
+  auto check = [](int lens, int visible, int w, int h, LUMICE_ErrorCode anchors, LUMICE_ErrorCode projections) {
+    SCOPED_TRACE(::testing::Message() << lens << "/" << visible << " " << w << "x" << h);
+    auto req = MakeAnnotationRequest(w, h);
+    req.view.lens_type = lens;
+    req.view.lens_fov = 60;
+    req.view.visible = visible;
+    LUMICE_AnnotationAnchors out{};
+    const auto err = LUMICE_ComputeAnnotationAnchors(&req, &out);
+    EXPECT_EQ(err, anchors);
+    if (err == LUMICE_OK) {
+      LUMICE_ReleaseAnnotationAnchors(&out);
+    }
+    int valid = 0;
+    float dir[3]{}, x = 0, y = 0;
+    EXPECT_EQ(LUMICE_UnprojectPixel(&req.view, 16, 8, dir, &valid), projections);
+    EXPECT_EQ(LUMICE_ProjectDirection(&req.view, req.reference_dir, &x, &y, &valid), projections);
+  };
+  for (int id = 0; id < lumice::kLensCount; ++id) {
+    for (int visible : { LUMICE_VISIBLE_UPPER, LUMICE_VISIBLE_LOWER, LUMICE_VISIBLE_FULL }) {
+      check(id, visible, 32, 16, LUMICE_OK, LUMICE_OK);
+    }
+  }
+  for (int id : { -1, lumice::kLensCount }) {
+    check(id, LUMICE_VISIBLE_FULL, 32, 16, LUMICE_ERR_INVALID_VALUE, LUMICE_ERR_INVALID_VALUE);
+  }
+  for (int visible : { -1, 3 }) {
+    check(LUMICE_LENS_LINEAR, visible, 32, 16, LUMICE_ERR_INVALID_VALUE, LUMICE_ERR_INVALID_VALUE);
+  }
+  for (int size : { 0, -1 }) {
+    check(LUMICE_LENS_LINEAR, LUMICE_VISIBLE_FULL, size, 16, LUMICE_OK, LUMICE_ERR_INVALID_VALUE);
+    check(LUMICE_LENS_LINEAR, LUMICE_VISIBLE_FULL, 32, size, LUMICE_OK, LUMICE_ERR_INVALID_VALUE);
+  }
+}
+
+TEST(AnnotationAnchorsApi, RejectsOutOfRangeCounts) {
   const float angles[] = { 10.0f, 20.0f };
   LUMICE_AnnotationAnchors out{};
-
-  LUMICE_AnnotationRequest bad_lens = MakeAnnotationRequest(64, 32);
-  bad_lens.view.lens_type = LUMICE_LENS_TYPE_GLOBE + 1;
-  EXPECT_EQ(LUMICE_ComputeAnnotationAnchors(&bad_lens, &out), LUMICE_ERR_INVALID_VALUE);
-
-  LUMICE_AnnotationRequest bad_visible = MakeAnnotationRequest(64, 32);
-  bad_visible.view.visible = 7;
-  EXPECT_EQ(LUMICE_ComputeAnnotationAnchors(&bad_visible, &out), LUMICE_ERR_INVALID_VALUE);
 
   LUMICE_AnnotationRequest negative = MakeAnnotationRequest(64, 32);
   negative.elevation_deg = angles;

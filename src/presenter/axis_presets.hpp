@@ -153,7 +153,7 @@ struct AxisPresetEntry {
   AxisDist azimuth;
   AxisDist roll;
   // Key this preset occupies in the override file under presets.axis.<name>. Lowercase, matching
-  // the other enum name tables (kLensTypeJsonNames et al.). nullptr for the presets that store
+  // the other enum name tables (kLensDefinitions et al.). nullptr for the presets that store
   // nothing — Custom ("none of the above" has no definition of its own) — and, since this task
   // opened every face of the library to the user, for nothing else: Random stores its three
   // uniform-360 axes like any other preset (old override files predating its key resolve to the

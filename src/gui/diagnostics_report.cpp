@@ -22,7 +22,7 @@ constexpr int kSchemaVersion = 1;
 // state the report should crash on) degrades to a named unknown instead of
 // a bare number.
 std::string LensTypeNameOrUnknown(int lens_type) {
-  if (lens_type >= 0 && lens_type < kLensTypeCount) {
+  if (IsLensId(lens_type)) {
     return kLensTypeNames[lens_type];
   }
   return "unknown(" + std::to_string(lens_type) + ")";

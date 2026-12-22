@@ -6,6 +6,7 @@
 
 #include "core/def.hpp"
 #include "include/lumice_scene.h"
+#include "util/lens_types.hpp"
 
 namespace lumice {
 
@@ -108,38 +109,17 @@ bool HasDuplicateMarkerId(const std::vector<MarkerStyleParam>& markers, MarkerRe
 
 struct LensParam {
   enum LensType {
-    kLinear,
-    kFisheyeEqualArea,
-    kFisheyeEquidistant,
-    kFisheyeStereographic,
-    kDualFisheyeEqualArea,
-    kDualFisheyeEquidistant,
-    kDualFisheyeStereographic,
-    kRectangular,
-    kFisheyeOrthographic,
-    kDualFisheyeOrthographic,
-    kGlobe,
+#define LUMICE_CORE_LENS(id, core, presenter, name, formula) k##core = LUMICE_LENS_TYPE_##id,
+    LUMICE_FOR_EACH_LENS(LUMICE_CORE_LENS)
+#undef LUMICE_CORE_LENS
   };
 
   LensType type_;
   float fov_;
 };
 
-NLOHMANN_JSON_SERIALIZE_ENUM(  // declare
-    LensParam::LensType,       // type
-    {
-        { LensParam::kLinear, "linear" },
-        { LensParam::kFisheyeEqualArea, "fisheye_equal_area" },
-        { LensParam::kFisheyeEquidistant, "fisheye_equidistant" },
-        { LensParam::kFisheyeStereographic, "fisheye_stereographic" },
-        { LensParam::kDualFisheyeEqualArea, "dual_fisheye_equal_area" },
-        { LensParam::kDualFisheyeEquidistant, "dual_fisheye_equidistant" },
-        { LensParam::kDualFisheyeStereographic, "dual_fisheye_stereographic" },
-        { LensParam::kRectangular, "rectangular" },
-        { LensParam::kFisheyeOrthographic, "fisheye_orthographic" },
-        { LensParam::kDualFisheyeOrthographic, "dual_fisheye_orthographic" },
-        { LensParam::kGlobe, "globe" },
-    })
+void to_json(nlohmann::json& j, LensParam::LensType type);
+void from_json(const nlohmann::json& j, LensParam::LensType& type);
 
 void to_json(nlohmann::json& j, const LensParam& l);
 void from_json(const nlohmann::json& j, LensParam& l);

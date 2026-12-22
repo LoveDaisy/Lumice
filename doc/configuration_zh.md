@@ -777,15 +777,34 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
 
 #### lens（镜头配置）
 
+[正交鱼眼示例](../examples/lens_orthographic.json)在焦距下限取到 180°。
+
 ```json
-{
-  "type": "linear" | "fisheye_equal_area" | "fisheye_equidistant" | "fisheye_stereographic" | "dual_fisheye_equal_area" | "dual_fisheye_equidistant" | "dual_fisheye_stereographic" | "rectangular" | "fisheye_orthographic" | "dual_fisheye_orthographic" | "globe",
-  "fov": <角度>  // 或 "f": <焦距>
-}
+{ "type": "fisheye_orthographic", "f": 12 }
 ```
 
-**默认值**：
-- `type`: "linear"
+配置的 `lens.type` 和旧版及当前 `.lmc` 的 `renderer.lens_type` 都保存下表的字符串。
+[C API](interfaces/c_api_zh.md#镜头编号与视图校验) 使用稳定编号。界面将两种正交镜头分别放到对应的鱼眼组内，
+所以菜单第五项是编号 8，菜单位置不能写入配置。
+
+| 编号 | JSON 名称 | 焦距换算 | FOV 上限 |
+|---:|---|---|---:|
+| 0 | `linear` | Linear | 179° |
+| 1 | `fisheye_equal_area` | Equal area | 360° |
+| 2 | `fisheye_equidistant` | Equidistant | 360° |
+| 3 | `fisheye_stereographic` | Stereographic | 359° |
+| 4 | `dual_fisheye_equal_area` | Equal area | 360° |
+| 5 | `dual_fisheye_equidistant` | Equidistant | 360° |
+| 6 | `dual_fisheye_stereographic` | Stereographic | 360° |
+| 7 | `rectangular` | Rectangular | — |
+| 8 | `fisheye_orthographic` | Orthographic | 180° |
+| 9 | `dual_fisheye_orthographic` | Orthographic | 180° |
+| 10 | `globe` | Linear | 90° |
+
+省略整个 `lens` 时，场景使用 `linear` 和 90°。写了 `lens` 就必须指定 `type`。
+CLI 和场景 API 拒绝缺失或未知的类型。GUI 导入这两种情况时采用 `linear` 并告警。
+双鱼眼即使按全天显示，场景仍校验角度。除 `rectangular` 外，角度须大于零且不超过表中上限。
+
 - `fov`: 90.0（度）；`globe` 默认 30.0。默认值只在 lens 对象**既没写 `fov` 也没写 `f`** 时生效；此时文档按该默认值渲染，并记录一行 WARNING 说明采用了哪个角度（`lens: neither "fov" nor "f" given; using the default fov=...`），让没写角度的作者能看到自己实际得到的值。GUI 导入路径套用同一默认值，并在导入告警里报告。
 
 **注意**：
@@ -793,13 +812,15 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
 - `fisheye_orthographic` 和 `dual_fisheye_orthographic` 的 FOV 上限为 **180°**（投影公式 `r = f·sin(θ)` 在 θ > 90° 时回折），超出值会被拒绝。
 - `dual_fisheye_orthographic` 不支持 `overlap` 参数（会被静默忽略）。
 - 可以使用 `f`（焦距，mm，基于 35mm 胶片）代替 `fov`。下列公式里的 `d = 12mm` 是 35mm 胶片等效画幅**短边**的半长（35mm 胶片短边为 24mm）——与 `fov` 本身的短边口径一致。程序会根据投影模型使用正确公式换算。GUI 导入路径同样读 `f`，走的是同一份换算实现（`src/util/lens_focal.hpp`，两个读取方都调它），因此用 `f` 写的 config 在 GUI 里打开得到的 `fov` 与 CLI 渲染用的相同；GUI 自己导出时只写 `fov`。两侧都是 `fov` 存在时以 `fov` 为准、忽略 `f`。
-  - Linear: `fov = 2·atan(d/f)`
-  - Equal area: `fov = 4·arcsin(d/(2f))`
-  - Equidistant: `fov = 2d/f`（弧度 → 度）
-  - Stereographic: `fov = 4·arctan(d/(2f))`
-  - Orthographic: `fov = 2·arcsin(d/f)`（`f ≥ 12mm` 时 fov=180）
-  - Rectangular: `f` 被忽略（始终全天投影）
-  - Globe: 与 Linear 相同公式（`fov = 2·atan(d/f)`）——globe 的像面尺度就是 linear 模型的，见 `ComputeLensScale`
+  - Linear — `2·atan(d/f)`
+  - Equal area — `4·asin(d/(2f))` (`f ≥ 6 mm`)
+  - Equidistant — `2d/f`
+  - Stereographic — `4·atan(d/(2f))`
+  - Orthographic — `2·asin(d/f)` (`f ≥ 12 mm`)
+  - Rectangular — 忽略焦距，换算结果为 0。
+
+上述角度从弧度换算为度。等面积和正交鱼眼在下限分别得到 360° 和 180°。
+正焦距低于对应下限时，场景拒绝该值，GUI 导入告警并采用 90°。
 
 **`globe` 镜头（外部观察天球的透视视角）**：
 - 投影模型：相机位于距单位球心 `D = 4.0`（单位球半径为单位）处，朝球心方向看；shader 对单位球做光线—球面求交，命中点对应的样本被着色。
@@ -1081,7 +1102,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 - `scene.light_source.type` 必须是 "sun" 或 "lamp"；Lamp 另需上述物理字段和取向支持校验
 - `filter[].type` 必须是 "none"、"raypath"、"entry_exit"、"direction"、"crystal" 或 "complex"
 - `render[].visible` 必须是 "upper"、"lower" 或 "full"
-- `render[].lens.type` 必须是 "linear"、"fisheye_equal_area"、"fisheye_equidistant"、"fisheye_stereographic"、"dual_fisheye_equal_area"、"dual_fisheye_equidistant"、"dual_fisheye_stereographic"、"rectangular"、"fisheye_orthographic"、"dual_fisheye_orthographic" 或 "globe"
+- `render[].lens.type` 必须使用[镜头表](#lens镜头配置)中的名称。
 - `scene.ray_num` 必须是正整数或字符串 `"infinite"`
 
 ## 常见配置错误
@@ -1625,7 +1646,7 @@ GUI 的日志文件原先无条件写在 `$HOME` 下，现改为与此目录同�
 
 ```json
 {
-  "renderer": { "lens_type": "..." },
+  "renderer": { "lens_type": "fisheye_orthographic" },
   "presets": {
     "axis": {
       "column": { "zenith_std": 0.3, "zenith_type": "laplacian" }

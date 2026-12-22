@@ -854,7 +854,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
         // so it loads at a default — but a default the author is told about, exactly as here.
         r.lens_type = RenderConfig{}.lens_type;
         const std::string msg = std::string("render[0].lens states no \"type\"; loaded as ") +
-                                kLensTypeJsonNames[RenderConfig{}.lens_type] +
+                                kLensDefinitions[RenderConfig{}.lens_type].name +
                                 " (core rejects this document outright, since it requires it).";
         GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
         AppendDocumentLoadNotice(msg + " Choose the intended lens in the GUI or correct the source config.");
@@ -862,45 +862,13 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
       if (jlens.contains("fov")) {
         r.fov = jlens.at("fov").get<float>();
       } else if (jlens.contains("f")) {
-        // `f` (focal length, mm) is the author's other way of stating the angle, and core reads it
-        // in this same position — after `fov`, before the default. The formulas live in
-        // util/lens_focal.hpp, the one function core's LensParam::from_json also calls; this switch
-        // only names which of its six families each GUI LensType belongs to, and mirrors the switch
-        // core keeps over its own enum in src/config/render_config.cpp — a new LensType must be
-        // added to both, and neither writes a `default:` so the compiler points at the one missed.
-        //
         // A converted `f` is silent, like a stated `fov`: the author wrote how wide the lens is.
         // Only the two families with a domain edge (equal-area below 6mm, orthographic below 12mm)
         // have nothing to convert to; core rejects such a document, and the GUI's import contract
         // is to keep what it can and say what it could not, so that case warns and lands on the
         // same default the no-`fov`-no-`f` branch below uses.
         const float f = jlens.at("f").get<float>();
-        LensFocalFormula formula = LensFocalFormula::kLinear;
-        switch (r.lens_type) {
-          case kLensTypeLinear:
-          case kLensTypeGlobe:
-            formula = LensFocalFormula::kLinear;
-            break;
-          case kLensTypeFisheyeEqualArea:
-          case kLensTypeDualFisheyeEqualArea:
-            formula = LensFocalFormula::kFisheyeEqualArea;
-            break;
-          case kLensTypeFisheyeEquidist:
-          case kLensTypeDualFisheyeEquidist:
-            formula = LensFocalFormula::kFisheyeEquidistant;
-            break;
-          case kLensTypeFisheyeStereographic:
-          case kLensTypeDualFisheyeStereographic:
-            formula = LensFocalFormula::kFisheyeStereographic;
-            break;
-          case kLensTypeFisheyeOrthographic:
-          case kLensTypeDualFisheyeOrthographic:
-            formula = LensFocalFormula::kFisheyeOrthographic;
-            break;
-          case kLensTypeRectangular:
-            formula = LensFocalFormula::kRectangular;
-            break;
-        }
+        const auto formula = kLensDefinitions[r.lens_type].formula;
         const std::optional<float> fov = LensFocalLengthToFovDegrees(formula, f);
         if (fov.has_value()) {
           r.fov = *fov;
