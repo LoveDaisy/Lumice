@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797937992604,
+  "lastUpdate": 1797937995138,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "ff36c8bee359cfb60cb25ef851bcb0a6793295af",
-          "message": "Merge pull request #732 from LoveDaisy/goal/fix-lowitz-2pi-zenith-1d-boundary-poles-and-graz\n\nfix(analyze): complete Lowitz torus and remove grazing singularities",
-          "timestamp": "2026-12-07T20:09:17+08:00",
-          "tree_id": "8b28ced94e2b2c920c338e2f814d0a9a3439a6c4",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/ff36c8bee359cfb60cb25ef851bcb0a6793295af"
-        },
-        "date": 1796645857181,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4cff413e9e0cea9811cbf7c5a147a691edfc820c",
           "message": "Merge pull request #731 from LoveDaisy/goal/polish-inspector-profile-axis-poles-loop-centeri\n\nfix(inspector): adaptive profile axes, pole rendering and centered loops",
           "timestamp": "2026-12-07T20:39:35+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 90.1,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "656ca45deab0050a738723c339cb83a5775924e9",
+          "message": "Merge pull request #848 from LoveDaisy/goal/align-solar-defaults-and-gui-tint-import-behavio\n\nAlign solar defaults and GUI tint import behavior",
+          "timestamp": "2026-12-22T19:10:10+08:00",
+          "tree_id": "3a924225c26b28bd1b53d6a22d4a3a87e9816e9d",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/656ca45deab0050a738723c339cb83a5775924e9"
+        },
+        "date": 1797937994526,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.2,
             "unit": "%"
           }
         ]
