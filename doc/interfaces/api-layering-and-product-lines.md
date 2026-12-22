@@ -233,8 +233,8 @@ as-built，见 `analytic-api.md`；本节写作时的「已立项、尚未推进
 
 - **代码怎么切**：按层与能力切。层次的单一声明是 `cmake/lumice_layers.cmake`（foundation →
   analytic → scene → view → sim → render → engine → capi → presenter 九层，由低到高），
-  `scripts/check_policies.py` 的 `layer-inversion` 规则拒绝任何指向更高层的 `#include`、
-  清单不认识的 `src/` 文件、以及指向不存在文件的清单项；存量逆层边只剩
+  `scripts/check_policies.py` 的 `layer-inversion` 规则拒绝直接指向更高层的字面量 `#include`、
+  未归层的受检源码文件、以及指向不存在文件的清单项；存量逆层边只剩
   `cmake/lumice_layer_allowlist.txt` 里的记录，该文件只减不增。
 - **打包成哪些二进制**：由外部约束决定，不由能力划分决定。当前两条：① 对外分发——LI 需要
   `liblumice_analytic` 作 shared lib；② 运行时 ISA 分派——linux-x64 / windows-x64 发布版引擎
@@ -257,8 +257,9 @@ includer 只包含自己用到的能力头。这个头集合不对外发布，�
 | `lumice_analyze.h` | v2 字面光路数学、密度、原生曲线、Fiber 与 BandSum | 解析能力的引擎面，不承担旧类级路由 |
 
 依赖只有一个方向：`base` ← `scene` ← `render` ← `engine`，`editor` 与 `analyze` 各自向下。
-每个头都有「单独编译、C 与 C++ 各一次」的自含性测试。`src/gui/` 只许包含这些引擎能力头
-（`gui-api-boundary` 规则），白名单由 `cmake/export_surfaces.cmake` 推导，不另写一份。
+每个头都有「单独编译、C 与 C++ 各一次」的自含性测试。`src/gui/` 和 `src/presenter/`
+访问引擎时均只许包含这些能力头。`gui-api-boundary` 从 `cmake/export_surfaces.cmake`
+推导允许的路径，检查范围见[架构 §2](../architecture_zh.md#2-受门禁约束的源码分层)。
 
 L0 引擎（几何、求交、折射、采样）仍然**没有**独立的 C 出口：它现在以 `foundation` 层的
 形式存在于代码里（`liblumice_analytic` 只链它加解析核），对外则经 `lumice_analytic_core.h`

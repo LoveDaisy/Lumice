@@ -89,6 +89,15 @@ def test_layered_file_including_the_shell_is_flagged(tree: Path) -> None:
     assert "higher layer `shell`" in msgs[0]
 
 
+@pytest.mark.parametrize("target", ['"../gui/app.hpp"', '<gui/app.hpp>'])
+def test_presenter_must_not_depend_on_gui(tree: Path, target: str) -> None:
+    _prepend(tree / "src/presenter/core_json_importer.cpp", f"#include {target}")
+    msgs = _messages(tree)
+    assert len(msgs) == 1
+    assert msgs[0].startswith("src/presenter/core_json_importer.cpp:1: ")
+    assert "layer `presenter` includes the higher layer `shell`" in msgs[0]
+
+
 def test_scene_bridge_reaching_for_the_server_is_flagged(tree: Path) -> None:
     """The C API bridges are registered at the layer of the header they implement, so this rule is
     what holds each one to its layer: the scene bridge may not touch the engine."""

@@ -11,13 +11,13 @@ Lumice 在同一引擎之上提供两个应用壳：
 - `Lumice`：命令行应用；
 - `LumiceGUI`：交互式 GUI。
 
-两者都只经 `src/include/` 下的公开 C 能力头使用引擎。GUI 不直接包含引擎的 `core/` 或 `config/` 头。场景提交到 server 后，渲染或分析 session 产生 batch，consumer 把 batch 约化为结果，调用方再获取一帧不可变发布结果。
+两者都经 `src/include/` 下的公开 C 能力头使用引擎。GUI 和不依赖界面框架的 Presenter 共同遵守 §2 的客户端边界。场景提交到 server 后，渲染或分析 session 产生 batch，consumer 把 batch 约化为结果，调用方再获取一帧不可变发布结果。
 
 ```text
 JSON / GUI 文档
         │
         ▼
-公开 C 能力（`lumice_*.h`）
+引擎 C 能力
         │
         ▼
 场景提交 ──► session 编排 ──► CPU worker 或单个 GPU engine
@@ -54,15 +54,14 @@ JSON / GUI 文档
 | `render` | consumer、曝光、合成、结果类型 |
 | `engine` | server 编排与 engine 能力 |
 | `capi` | 其余公开 C bridge 与打包 surface |
-| `presenter` | Analyze v2 的身份、结果解释与选择模型 |
+| `presenter` | Render 文档、编辑与会话决策、导入、持久化和场景投影，以及 Analyze v2 的身份、结果解释与选择 |
 
-源码只能 include 本层或更低层。存量例外列在只减不增的 `cmake/lumice_layer_allowlist.txt`。
+`scripts/check_policies.py` 用两条规则检查不同的依赖关系。
 
-应用壳有意不进入该 manifest：
+- **层次方向**（`layer-inversion`）。清单中的文件只能包含本层或更低层的头。GUI、Windows 加载器（`src/launcher/`）和 CLI 入口（`src/main.cpp`）位于清单各层之上。允许 GUI → Presenter，禁止 Presenter → GUI 和引擎 → Presenter。存量例外列在只减不增的 `cmake/lumice_layer_allowlist.txt`。
+- **引擎访问**（`gui-api-boundary`）。`src/gui/` 和 `src/presenter/` 都是客户端。即使方向向下，Presenter 直接包含 `core/`、`config/`、`server/` 或 `analytic/` 的内部头也会绕过 API。允许的能力头路径由 `cmake/export_surfaces.cmake` 中 ENGINE 导出面减去 ANALYTIC 得出。解析库头、独立的 API 版本头和测试钩子均不在其中。此规则不扫描 CLI 和加载器。
 
-- `src/gui/` 只用引擎的 `lumice_*.h` 能力头，以及 `src/util/` 的纯无状态 helper；
-- `src/launcher/` 是 Windows 引擎加载前的壳；
-- `src/main.cpp` 是 CLI 壳。
+两条规则在 `LAYER_SCAN_SUFFIXES` 覆盖的源码中检查单行、字面量形式的直接 include。引号形式先查当前文件所在目录，随后引号和尖括号形式都按构建目标的顺序查找 `src/` 与 `src/include/`。检查器也识别显式 `src/...` 路径并统一反斜杠。它不展开宏、不求值条件编译、不模拟全部编译器搜索路径，也不追踪传递依赖。路径检查放行 `src/util/` 共享头，评审仍须确认共享工具无状态且不暴露引擎内部实现。
 
 ## 3. 运行时 session
 
@@ -148,18 +147,15 @@ shared 构建产生三个不同库：
 
 每个包的导出列表由自身头文件生成，并与实际二进制导出表对账。引擎与 analytic 库各自独立版本。见 `interfaces/api-layering-and-product-lines.md` 与 `interfaces/analytic-api.md`。
 
-## 6. GUI 边界
+## 6. GUI 与 Presenter
 
-`src/gui/` 是应用壳，不是第二份引擎实现。它负责：
+`src/gui/` 承载控件和运行时适配器，经 C API 提交场景、轮询生命周期与结果排空状态、获取结果帧并重投影全天预览。`GuiState` 将显示状态与 `src/presenter/` 的三个类型组合起来。
 
-- 交互式文档态与显示态；
-- 经公开 C API 构建和提交 scene；
-- 轮询 lifecycle、drain 与获取的结果帧；
-- 把引擎的全天预览纹理重投影到交互式镜头；
-- 将 `.lmc` 持久化为含 JSON 状态与可选预览 payload 的二进制容器；
-- 通过另一份 GUI 状态投影导出 CLI-compatible config JSON。
+- `SceneDocument` 保存可编辑的 Render 文档，`EntryEditorSession` 保存编辑过程中的临时状态，`RenderSessionPresenter` 跟踪运行意图，判断变更需要重算、重置还是更新显示。
+- `core_json_importer` 将 CLI JSON 导入文档。`project_codec` 读写包含 JSON 状态和可选预览的 `.lmc` 容器。GUI 负责提供或上传预览像素。
+- `engine_scene_bridge` 将文档投影为仿真提交所用的场景，或导出为兼容 CLI 的 JSON。两种投影在显示语义有要求时会有差异。
 
-仿真 commit 投影与 JSON export 投影在 GUI 显示语义要求处有意分叉。见 `gui/gui-state-governance.md` 与 `gui/gui-preview-lifecycle-architecture.md`。
+Analyze 见 §4，运行时约定见 [GUI 状态治理](gui/gui-state-governance.md) 和[预览生命周期](gui/gui-preview-lifecycle-architecture.md)。
 
 ## 7. 构建与验证边界
 

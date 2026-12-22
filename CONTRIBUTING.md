@@ -87,7 +87,7 @@ Use lowercase with hyphens. Keep branch names short and descriptive.
 2. **Make changes** — keep commits focused and atomic
 3. **Run tests locally** — at minimum `./scripts/test.sh quick`
 4. **Format code** — run `./scripts/format.sh` before committing
-5. **Pass policy checks** — `python3 scripts/check_policies.py` (env-knob centralization, GUI API boundary, using-namespace); installing the hook in step above runs this automatically
+5. **Pass policy checks** — `python3 scripts/check_policies.py` (env-knob centralization, GUI/Presenter API boundary, layer order, using-namespace); installing the hook in step above runs this automatically
 6. **Open a pull request** — fill in the PR template (summary, test plan, checklist)
 7. **CI checks** — ensure all checks pass (policy, format-check, build, tests)
 8. **Merge** — squash or rebase merge to keep history clean
