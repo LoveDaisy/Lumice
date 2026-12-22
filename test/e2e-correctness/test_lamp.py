@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import platform
 
 import numpy as np
@@ -53,6 +54,40 @@ def test_lamp_inactive_layer_and_probability_do_not_change_first_layer_output(tm
     result = run_lumice(["-f", str(config), "-o", str(tmp_path), "--backend", "cpu"])
     assert result.returncode != 0
     assert "Layer 1, Entry 1" in result.stdout + result.stderr
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(platform.system() != "Darwin" or os.environ.get("LUMICE_SKIP_METAL_TESTS") == "1",
+                    reason="requires Metal")
+def test_metal_builds_single_exit_only_on_demand(tmp_path):
+    # Fresh CLI processes isolate the process-wide cache. A basal entry
+    # exercises ordinary filtered tracing without a directed path plan.
+    doc = lamp_scene("plate", ray_num=262144)
+    doc["scene"]["light_source"]["spectrum"] = "D65"
+    config = tmp_path / "lamp.json"
+
+    def trace():
+        config.write_text(json.dumps(doc))
+        result = run_lumice(["-f", str(config), "-o", str(tmp_path), "--backend", "metal", "-v"])
+        log = result.stdout + result.stderr
+        assert result.returncode == 0 and "backend=metal, fell_back=false" in log, log
+        return log
+
+    build = "MetalTraceBackend: building single-exit pipeline"
+    dispatch = "Metal lamp single exit"
+    ordinary = trace()
+    assert ordinary.count(build) == 1 and ordinary.count(dispatch) > 1, ordinary
+    doc["filter"] = [{"id": 1, "type": "raypath", "raypath": [1, 3],
+                      "symmetry": "PBD", "action": "filter_in"}]
+    doc["scene"]["scattering"][0]["entries"][0]["filter"] = 1
+    filtered = trace()
+    assert build not in filtered and dispatch not in filtered, filtered
+
+    doc = lamp_scene("plate", ray_num=262144)
+    doc["scene"]["light_source"] = {"type": "sun", "altitude": 20, "azimuth": 0,
+                                    "diameter": 0.5, "spectrum": "D65"}
+    sun = trace()
+    assert build not in sun and dispatch not in sun, sun
 
 
 @pytest.mark.slow

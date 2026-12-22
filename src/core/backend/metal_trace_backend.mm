@@ -525,12 +525,53 @@ struct MetalDeviceCache {
   id<MTLDevice>               device = nil;
   id<MTLCommandQueue>         queue = nil;
   id<MTLComputePipelineState> pso = nil;               // trace_layer_kernel
-  id<MTLComputePipelineState> single_exit_pso = nil;
+  id<MTLLibrary>             library = nil;           // Also used by the optional lamp specialization.
   id<MTLComputePipelineState> divergent_pso = nil;     // trace_layer_kernel, lamp specialization
   id<MTLComputePipelineState> gen_root_pso = nil;      // gen_root_kernel
   id<MTLComputePipelineState> transit_root_pso = nil;  // transit_root_kernel
   id<MTLComputePipelineState> shuffle_pso = nil;       // shuffle_cont_kernel
 };
+
+id<MTLComputePipelineState> BuildPso(const MetalDeviceCache& c, Logger* logger, const char* name,
+                                     int divergent = -1, bool single_exit = false) {
+  if (single_exit) {
+    ILOG_VERBOSE(EffectiveLogger(logger), "MetalTraceBackend: building single-exit pipeline");
+  }
+  id<MTLLibrary> lib = c.library;
+  NSError* err = nil;
+  id<MTLFunction> fn;
+  if (divergent >= 0) {
+    MTLFunctionConstantValues* values = [[MTLFunctionConstantValues alloc] init];
+    const bool enabled = divergent != 0;
+    [values setConstantValue:&enabled type:MTLDataTypeBool atIndex:0];
+    [values setConstantValue:&single_exit type:MTLDataTypeBool atIndex:1];
+    fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name] constantValues:values error:&err];
+  } else {
+    fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name]];
+  }
+  if (fn == nil) {
+    NSArray<NSString*>* names = lib.functionNames;
+    NSString* joined = [names componentsJoinedByString:@", "];
+    const char* names_cstr = joined.UTF8String;
+    ILOG_ERROR(EffectiveLogger(logger),
+               "MetalTraceBackend: kernel entry point '{}' missing — library functionNames=[{}]",
+               name,
+               names_cstr ? names_cstr : "");
+    throw BackendUnavailableError("MetalTraceBackend: kernel entry point missing");
+  }
+  NSError* pso_err = nil;
+  id<MTLComputePipelineState> pso = [c.device newComputePipelineStateWithFunction:fn
+                                                                            error:&pso_err];
+  if (pso == nil) {
+    const char* desc = pso_err.localizedDescription.UTF8String;
+    ILOG_ERROR(EffectiveLogger(logger),
+               "MetalTraceBackend: pipeline state creation failed for '{}': {}",
+               name,
+               desc ? desc : "(no error)");
+    throw BackendUnavailableError("MetalTraceBackend: pipeline state creation failed");
+  }
+  return pso;
+}
 
 MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
   MetalDeviceCache c;
@@ -553,59 +594,19 @@ MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
     throw BackendUnavailableError("MetalTraceBackend: newCommandQueue failed");
   }
   NSError* err = nil;
-  id<MTLLibrary> lib = LoadMetalLibrary(c.device, logger, &err);
-  if (lib == nil) {
+  c.library = LoadMetalLibrary(c.device, logger, &err);
+  if (c.library == nil) {
     const char* desc = err.localizedDescription.UTF8String;
     ILOG_ERROR(EffectiveLogger(logger),
                "MetalTraceBackend: kernel library load failed: {}",
                desc ? desc : "(no error)");
     throw BackendUnavailableError("MetalTraceBackend: kernel library load failed");
   }
-  // Diagnostic helper matches EnsurePso's original message shape so downstream
-  // repros / tests observe unchanged log text on failure.
-  auto LogMissingFunction = [&](const char* name) {
-    NSArray<NSString*>* names = lib.functionNames;
-    NSString* joined = [names componentsJoinedByString:@", "];
-    const char* names_cstr = joined.UTF8String;
-    ILOG_ERROR(EffectiveLogger(logger),
-               "MetalTraceBackend: kernel entry point '{}' missing — library functionNames=[{}]",
-               name,
-               names_cstr ? names_cstr : "");
-  };
-  auto BuildPso = [&](const char* name, int divergent = -1, bool single_exit = false) -> id<MTLComputePipelineState> {
-    id<MTLFunction> fn;
-    if (divergent >= 0) {
-      MTLFunctionConstantValues* values = [[MTLFunctionConstantValues alloc] init];
-      const bool enabled = divergent != 0;
-      [values setConstantValue:&enabled type:MTLDataTypeBool atIndex:0];
-      [values setConstantValue:&single_exit type:MTLDataTypeBool atIndex:1];
-      fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name] constantValues:values error:&err];
-    } else {
-      fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name]];
-    }
-    if (fn == nil) {
-      LogMissingFunction(name);
-      throw BackendUnavailableError("MetalTraceBackend: kernel entry point missing");
-    }
-    NSError* pso_err = nil;
-    id<MTLComputePipelineState> pso = [c.device newComputePipelineStateWithFunction:fn
-                                                                              error:&pso_err];
-    if (pso == nil) {
-      const char* desc = pso_err.localizedDescription.UTF8String;
-      ILOG_ERROR(EffectiveLogger(logger),
-                 "MetalTraceBackend: pipeline state creation failed for '{}': {}",
-                 name,
-                 desc ? desc : "(no error)");
-      throw BackendUnavailableError("MetalTraceBackend: pipeline state creation failed");
-    }
-    return pso;
-  };
-  c.pso              = BuildPso("trace_layer_kernel", 0);
-  c.single_exit_pso  = BuildPso("trace_layer_kernel", 1, true);
-  c.divergent_pso    = BuildPso("trace_layer_kernel", 1);
-  c.gen_root_pso     = BuildPso("gen_root_kernel");
-  c.transit_root_pso = BuildPso("transit_root_kernel");
-  c.shuffle_pso      = BuildPso("shuffle_cont_kernel");
+  c.pso              = BuildPso(c, logger, "trace_layer_kernel", 0);
+  c.divergent_pso    = BuildPso(c, logger, "trace_layer_kernel", 1);
+  c.gen_root_pso     = BuildPso(c, logger, "gen_root_kernel");
+  c.transit_root_pso = BuildPso(c, logger, "transit_root_kernel");
+  c.shuffle_pso      = BuildPso(c, logger, "shuffle_cont_kernel");
   return c;
 }
 
@@ -616,6 +617,23 @@ MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
 const MetalDeviceCache& GetOrBuildMetalDeviceCache(Logger* logger) {
   static MetalDeviceCache cache = BuildMetalDeviceCache(logger);
   return cache;
+}
+
+// Resolve only after the dispatch guards pass. Catch inside the initializer
+// so concurrent and later sessions share the same result, including nil.
+id<MTLComputePipelineState> SingleExitPso(Logger* logger) {
+  const auto& cache = GetOrBuildMetalDeviceCache(logger);
+  static const auto single_exit_pso = [&]() -> id<MTLComputePipelineState> {
+    try {
+      return BuildPso(cache, logger, "trace_layer_kernel", 1, true);
+    } catch (const BackendUnavailableError& e) {
+      ILOG_WARN(EffectiveLogger(logger),
+                "MetalTraceBackend: single-exit pipeline unavailable ({}), using full-exit Metal for this process",
+                e.what());
+      return nil;
+    }
+  }();
+  return single_exit_pso;
 }
 
 }  // namespace
@@ -2970,14 +2988,18 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
     if (spec.scene->light_source_.lamp_ && !params.directed_literal_count && !params.alloc_tally &&
         !params.capture_ray_mask && params.num_renderers == 1 && !params.has_color_groups &&
         !params.color_class_count && !params.assignment.enabled && SupportsSingleExit(*spec.scene, params.divergent)) {
-      // Use the generation start, including the high word. root_ray_count
-      // already points past this batch by the time trace is encoded.
-      auto& proposal = params.divergent.proposal;
-      proposal.gen_seed = pending_gen_params_->params.gen_seed;
-      proposal.gen_ray_base = pending_gen_params_->params.gen_ray_base;
-      proposal.gen_ray_base_hi = pending_gen_params_->params.gen_ray_base_hi;
-      trace_pso = GetOrBuildMetalDeviceCache(logger_).single_exit_pso;
-      ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp single exit");
+      // Keep the session's full-exit PSO unless the entire dispatch can
+      // use single exit. Only this specialization reads gen_* during trace.
+      if (auto sampled = SingleExitPso(logger_)) {
+        // Use the generation start, including the high word. root_ray_count
+        // already points past this batch by the time trace is encoded.
+        auto& proposal = params.divergent.proposal;
+        proposal.gen_seed = pending_gen_params_->params.gen_seed;
+        proposal.gen_ray_base = pending_gen_params_->params.gen_ray_base;
+        proposal.gen_ray_base_hi = pending_gen_params_->params.gen_ray_base_hi;
+        trace_pso = sampled;
+        ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp single exit");
+      }
     }
     EncodeGenRoot(cb, *pending_gen_params_);
     pending_gen_params_.reset();
