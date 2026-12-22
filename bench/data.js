@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797921398755,
+  "lastUpdate": 1797921401705,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a21c1911893558c27d4e3002f71821fd85b12bfd",
-          "message": "Merge pull request #729 from LoveDaisy/goal/lumice-tasuke-goal\n\nLumice 发版文档改述为 Tasuke Goal",
-          "timestamp": "2026-12-07T17:57:42+08:00",
-          "tree_id": "09009db4a5c723cef831cfc6c80e105721164c71",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a21c1911893558c27d4e3002f71821fd85b12bfd"
-        },
-        "date": 1796637928866,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 77,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 96.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "c81fefa77ac32c272ace891e52658781cc2c9fe1",
           "message": "Merge pull request #730 from LoveDaisy/goal/use-destructive-stop-button-tone-across-analyze\n\nfix(gui): unify Analyze Stop actions with destructive tone",
           "timestamp": "2026-12-07T19:06:36+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7cb0f5ce7493ceaad7df226e4a322d372fd0fca6",
+          "message": "Merge pull request #846 from LoveDaisy/goal/improve-ordinary-cpu-d65-lamp-quality-through-sp\n\nImprove ordinary CPU D65 lamp quality through spectral sampling",
+          "timestamp": "2026-12-22T14:33:00+08:00",
+          "tree_id": "44e5442debf4ec9c117f62288efb3482602baa75",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/7cb0f5ce7493ceaad7df226e4a322d372fd0fca6"
+        },
+        "date": 1797921400863,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 83.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.1,
             "unit": "%"
           }
         ]
