@@ -271,6 +271,8 @@ set(LUMICE_LAYER_sim_FILES
   core/divergent_sampler.hpp
   core/lamp_path_plan.cpp
   core/lamp_path_plan.hpp
+  core/lamp_transmission.cpp
+  core/lamp_transmission.hpp
   core/ev_anchor.hpp
   core/filter_spec.cpp
   core/filter_spec.hpp

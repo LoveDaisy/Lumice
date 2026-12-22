@@ -84,3 +84,48 @@ def test_divergent_multilayer_is_exactly_single_scattering(tmp_path):
     np.testing.assert_allclose(multiple.flt_buf, single.flt_buf, rtol=3e-5, atol=1e-9)
     assert multiple.emitted_energy == single.emitted_energy
     assert multiple.crystal_num == single.crystal_num
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", ["legacy", pytest.param(_GPU, marks=pytest.mark.skipif(
+    not _AVAILABLE, reason="requires Metal or CUDA"))])
+def test_parallel_face_transmission(backend, tmp_path):
+    """A pure two-hit selection must light both planes even with no residual exits."""
+    n = 262147  # Includes a short final dispatch.
+    doc = lamp_scene("plate", ray_num=n)
+    doc["crystal"][0]["axis"]["zenith"] = 0
+    doc["crystal"][0]["shape"]["height"] = .35
+    doc["scene"]["max_hits"] = 4
+    light = doc["scene"]["light_source"]
+    light.update(altitude=15, azimuth=0, distance=20, radius=.15,
+                 range=60, z_min=-1.6, extinction=.001)
+    doc["filter"] = [dict(id=1, type="raypath", raypath=[3, 6], symmetry="PD")]
+    doc["scene"]["scattering"][0]["entries"][0]["filter"] = 1
+    render = doc["render"][0]
+    render["resolution"] = [720, 360]
+    render["view"]["elevation"] = 0
+    result = _run(doc, tmp_path / "ball.json", backend, 1847)
+    y = result.flt_buf[:, :, 1].astype(float) * (2e6 / n)
+    # Integrating the uniform-volume sphere along eye rays gives a
+    # chord-length density. The two rows differ in projected overlap.
+    assert result.emitted_energy == n
+    # At 555 nm the full-view primary landed sum equals Y. The C API
+    # exposes this scalar divided by the fixed scale and pixel count.
+    assert result.snapshot_intensity * .08 * y.size == pytest.approx(y.sum() * n / 2e6, rel=1e-4)
+    assert y.sum() == pytest.approx(4529.09, rel=.003)
+    assert np.count_nonzero(y) == 4
+    np.testing.assert_allclose(y[149:151, 359:361], [[1118.455] * 2, [1146.09] * 2], rtol=.06)
+    assert result.anchor_l99_sky / n == pytest.approx(1.778, rel=.06)
+
+    light.update(radius=0)
+    point = _run(doc, tmp_path / "point.json", backend, 1847)
+    assert np.count_nonzero(point.flt_buf[:, :, 1]) == 1
+    assert point.flt_buf[150, 360, 1] * 2e6 / n == pytest.approx(4529.063, rel=.003)
+    assert point.anchor_l99_sky / n == pytest.approx(4.638, rel=.003)
+
+    # Even at the sphere's lower rim the vertical displacement inside
+    # the crystal exceeds its height. An unconditional lamp disc fails.
+    light.update(altitude=30, radius=.15)
+    dark = _run(doc, tmp_path / "dark.json", backend, 1847)
+    assert dark.emitted_energy == n
+    assert not dark.flt_buf.any() and dark.anchor_l99_sky == 0

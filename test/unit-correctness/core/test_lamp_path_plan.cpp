@@ -2,13 +2,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <set>
 #include <vector>
 
 #include "analytic/entry_measure.hpp"
+#include "config/proj_config.hpp"
+#include "core/anchor_buffer.hpp"
 #include "core/backend/wl_pool.hpp"
+#include "core/camera_rotation.hpp"
 #include "core/filter_spec.hpp"
 #include "core/lamp_path_plan.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/optics.hpp"
 #include "core/shared/filter_shared.h"
 
@@ -39,6 +44,89 @@ struct Scene {
   DeviceFilterDesc Descriptor() const { return detail::BuildDeviceFilterDesc(filter, crystal, axis); }
   const char* Build() { return MakeLampPlan(prism, crystal, Descriptor(), pool, 1, false, plan); }
 };
+
+TEST(LampTransmission, DirectedOwnershipUsesTheWholeFilter) {
+  Scene s({ 3, 6 });
+  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 252u);
+  s.filter.symmetry_ = sym::kSymNone;
+  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 4u);
+  s.filter.action_ = FilterConfig::kFilterOut;
+  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 0u);
+  s.filter.action_ = FilterConfig::kFilterIn;
+  s.filter.param_ = SimpleFilterParam{ EntryExitFilterParam{ 3, 6, 2, 8 } };
+  EXPECT_EQ(TransmissionMask(s.crystal, s.Descriptor()), 0u);
+  s.filter.param_ = SimpleFilterParam{ NoneFilterParam{} };
+  const auto all = TransmissionMask(s.crystal, s.Descriptor());
+  EXPECT_EQ(all, 255u);
+  for (const auto& path : std::vector<std::vector<IdType>>{
+           { 3, 5 }, { 3, 1, 6 }, { 1, 2, 1 }, { 2, 1, 2 }, { 3, 6, 3, 6 }, { 3, 1, 5, 8, 2 } }) {
+    Scene other(path);
+    EXPECT_EQ(TransmissionMask(other.crystal, other.Descriptor()), 0u);
+    EXPECT_FALSE(dv::OwnsTransmission(all, path.size(), path.front(), path.back()));
+  }
+  Scene bases({ 1, 2 });
+  EXPECT_EQ(TransmissionMask(bases.crystal, bases.Descriptor()), 3u);
+  EXPECT_TRUE(dv::OwnsTransmission(2, 2, 2, 1));
+  EXPECT_FALSE(dv::OwnsTransmission(2, 2, 1, 2));
+}
+
+TEST(LampTransmission, ClippedVolumeAndDestructivePlaneDrains) {
+  Scene s({ 3, 6 });
+  s.crystal = Crystal::CreatePrism(.35f);
+  s.prism.h_ = { DistributionType::kNoRandom, .35f, 0 };
+  s.axis.latitude_dist = { DistributionType::kNoRandom, 90, 0 };
+  SceneConfig scene{};
+  scene.max_hits_ = 4;
+  scene.ms_.resize(1);
+  auto& setting = scene.ms_[0].setting_.emplace_back();
+  setting.crystal_.param_ = s.prism;
+  setting.crystal_.axis_ = s.axis;
+  auto& light = scene.light_source_.lamp_.emplace();
+  light.distance_ = 20;
+  light.radius_ = .15f;
+  light.altitude_ = 15;
+  light.range_ = 11;
+  light.z_min_ = 1;
+  light.z_max_ = 3;
+  light.extinction_ = .08f;
+  RenderConfig render{};
+  render.lens_.type_ = LensParam::kRectangular;
+  render.lens_.fov_ = 180;
+  render.resolution_[0] = 720;
+  render.resolution_[1] = 360;
+  const auto proj = BuildProjParams(render, MakeCameraRotation(render), 360);
+  s.pool = { { s.crystal.GetRefractiveIndex(555), 1, 2, 1, 3 } };
+  TransmissionWindow window;
+  for (const size_t roots : { 120001u, 79997u, 2u }) {
+    const auto plan = PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, roots);
+    EXPECT_EQ(plan.mask, 252u);
+    EXPECT_GT(plan.attempts, 0u);
+    const auto stats = window.Accumulate(scene, plan, s.pool, 43, proj, false);
+    EXPECT_NEAR(stats.weight, stats.landed, 1e-6);
+  }
+  std::vector<float> xyz(720 * 360 * 3);
+  std::vector<float> anchor(kAnchorWidth * kAnchorHeight);
+  float landed = 0;
+  window.DrainImage(xyz.data(), landed);
+  window.DrainAnchor(anchor);
+  // Independent chord quadrature, scaled from two million incident rays.
+  EXPECT_NEAR(landed, 33.2818, .1);
+  EXPECT_NEAR(std::accumulate(anchor.begin(), anchor.end(), 0.), landed, 1e-4);
+  for (int j = 0; j < 3; ++j) {
+    double total = 0;
+    for (size_t i = j; i < xyz.size(); i += 3)
+      total += xyz[i];
+    EXPECT_NEAR(total, landed * (j == 0 ? 2 : j == 1 ? 1 : 3), 1e-4);
+  }
+  std::fill(xyz.begin(), xyz.end(), 0);
+  std::fill(anchor.begin(), anchor.end(), 0);
+  landed = 0;
+  window.DrainImage(xyz.data(), landed);
+  window.DrainAnchor(anchor);
+  EXPECT_EQ(landed, 0);
+  EXPECT_EQ(std::accumulate(anchor.begin(), anchor.end(), 0.), 0);
+  EXPECT_EQ(std::accumulate(xyz.begin(), xyz.end(), 0.), 0);
+}
 
 // Enumerate actual polygon strings, not group actions. In particular D may be
 // inactive, rotate the mirror axis, or stabilize a word already reached by P.

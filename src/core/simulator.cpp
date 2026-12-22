@@ -33,6 +33,7 @@
 #include "core/divergent_sampler.hpp"
 #include "core/filter_spec.hpp"
 #include "core/lamp_path_plan.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/lat_lut.hpp"
 #include "core/math.hpp"
 #include "core/optics.hpp"
@@ -1686,8 +1687,20 @@ void Simulator::Run() {
             // closing it (batches already queued keep their size).
             backend_active_.store(false, std::memory_order_release);
             active_backend_.store(BackendKind::kCpu, std::memory_order_release);
-            SimulateOneWavelength(config, batch.raypath_color_.get(), wl_param, emitted_weight, sub_ray_num,
-                                  crystal_cache, workspace, generation, ray_alloc_carry, ray_alloc, tally_out, renders);
+            auto fallback = wl_param;
+            std::optional<float> unit;
+            if (config.light_source_.lamp_ && wl_param.wl_ == 0 &&
+                std::holds_alternative<IlluminantType>(config.light_source_.spectrum_)) {
+              // A failed device pool has no host wavelength. Sample the
+              // replacement batch once, including its continuous residual.
+              unit = wl_stratifier.NextUnit(rng_);
+              fallback.wl_ = 380.f + *unit * 400.f;
+              fallback.weight_ =
+                  GetIlluminantSpd(std::get<IlluminantType>(config.light_source_.spectrum_), fallback.wl_);
+            }
+            SimulateOneWavelength(config, batch.raypath_color_.get(), fallback, emitted_weight, sub_ray_num,
+                                  crystal_cache, workspace, generation, ray_alloc_carry, ray_alloc, tally_out, renders,
+                                  unit);
             deliver_tally();
             return false;
           }
@@ -1715,12 +1728,7 @@ void Simulator::Run() {
           float emitted_weight = MeanIlluminantWeight(*illuminant);
           bool backend_per_ray_wl = use_backend && backend->WlPoolSize() > 0u;
           if (backend_per_ray_wl) {
-            // The BackendUnavailableError fallback samples a host wl (matches the no-backend branch)
-            // if the backend drops mid-call; otherwise the per-ray pool drives wl.
-            // The fallback already ran the CPU path here using a zero-wl WlParam
-            // (consistent with pool-driven semantics: no per-batch host wl when the
-            // backend owns the pool); subsequent batches take the use_backend == false
-            // branch since `backend` is now reset. Nothing more to do on either result.
+            // The device owns the pool. A lamp fallback draws its host wavelength in the catch above.
             (void)run_with_backend(WlParam{}, emitted_weight);
           } else {
             const float unit = wl_stratifier.NextUnit(rng_);
@@ -1889,6 +1897,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       const auto& s = m.setting_[ci];
       std::optional<DivergentEventSampler> divergent_sampler;
       std::optional<divergent::LampPlan> lamp_plan;
+      uint32_t transmission_mask = 0;
       if (divergent_mode) {
         divergent_sampler.emplace(*config.light_source_.lamp_, s.crystal_.axis_);
       }
@@ -2055,6 +2064,27 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           }
         }
         const float refractive_index = curr_crystal.GetRefractiveIndex(wl_param.wl_);
+        if (divergent_mode && cn == 0 && renders.size() == 1 && !chain_ids_on && !alloc.adaptive &&
+            color_cfg.classes_.empty() && ms_crystal_cnt == 1 &&
+            std::holds_alternative<SimpleFilterParam>(s.filter_.param_)) {
+          const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
+          const bool initial = !workspace.transmission_stream;
+          const std::vector<WlEntry> pool{ { refractive_index, wl_param.weight_, 0, 0, 0 } };
+          const auto direct = PlanTransmission(config, curr_crystal, desc, pool, crystal_ray_num[ci]);
+          transmission_mask = direct.mask;
+          if (transmission_mask) {
+            if (initial) {
+              ILOG_VERBOSE(logger_, "CPU lamp transmission mask={}", transmission_mask);
+            }
+            stochastic_orientation_sample_count += direct.attempts;
+            for (const auto& sample :
+                 SampleTransmission(config, direct, pool, session_seed_, workspace.transmission_stream)) {
+              outgoing_d.insert(outgoing_d.end(), { sample.x, sample.y, sample.z });
+              outgoing_w.push_back(sample.weight);
+              outgoing_component.push_back(0);
+            }
+          }
+        }
         // Reuse spec across cn batches when crystal is invariant (deterministic).
         // Random crystals: rebuild per cn batch since each batch may produce a new crystal.
         if (!spec || !deterministic) {
@@ -2150,6 +2180,13 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                 }
               };
               if (divergent_sampler) {
+                if (transmission_mask && i == 1 && j % 2 == 1) {
+                  const auto* path = buffer_data[1].RecorderDataPtr(j);
+                  if (divergent::OwnsTransmission(transmission_mask, buffer_data[1].RecorderAt(j).size_, path[0],
+                                                  path[1])) {
+                    continue;
+                  }
+                }
                 const auto u = divergent_incident.directions.at(r.root_ray_idx_ - divergent_root_base);
                 const divergent::Event event{ u, { r.d_[0], r.d_[1], r.d_[2] }, r.w_ };
                 const auto samples = divergent_sampler->Sample(event, rng_);

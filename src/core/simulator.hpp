@@ -287,6 +287,7 @@ class Simulator {
     RayBuffer all_data{};
     // Private to one worker Run, spanning all wavelength and geometry batches.
     uint64_t lamp_root = 0;
+    std::optional<RandomNumberGenerator> transmission_stream;
     uint32_t lamp_seed = 0;
     uint32_t lamp_paths = kInvalidId;
     std::optional<IlluminantType> lamp_illuminant;

@@ -608,6 +608,7 @@ set(lumice_core_src
   "${PROJ_SRC_DIR}/core/device_filter_desc.cpp"
   "${PROJ_SRC_DIR}/core/divergent_sampler.cpp"
   "${PROJ_SRC_DIR}/core/lamp_path_plan.cpp"
+  "${PROJ_SRC_DIR}/core/lamp_transmission.cpp"
   "${PROJ_SRC_DIR}/core/filter_spec.cpp"
   "${PROJ_SRC_DIR}/core/geo3d.cpp"
   "${PROJ_SRC_DIR}/core/geo3d_closedform.cpp"

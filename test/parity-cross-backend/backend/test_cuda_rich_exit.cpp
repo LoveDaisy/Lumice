@@ -117,7 +117,20 @@ TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
   // Capture one ray at a time so the append order is the physical exit order.
   // The reference kernel retains *all* exits. Replay tickets on the host and
   // evaluate the final inclusion probability in double.
-  size_t swaps = 0, keeps = 0;
+  // Tag the two-face orbits on the full capture arm. Color matching
+  // retains the ordinary wavelength proposal and all later reflections.
+  auto colors = std::make_shared<RaypathColorConfig>();
+  ColorClassConfig direct;
+  for (const auto& pair : { RaypathFilterParam{ { 1, 2 } }, RaypathFilterParam{ { 3, 6 } } }) {
+    RaypathColorRef ref;
+    ref.crystal_ = scene.ms_[0].setting_[0].crystal_.id_;
+    ref.predicate_ = pair;
+    ref.symmetry_ = sym::kSymP | sym::kSymB | sym::kSymD;
+    direct.match_.push_back(ref);
+  }
+  colors->classes_.push_back(direct);
+  spec.raypath_color = colors;
+  size_t swaps = 0, keeps = 0, removed = 0, later = 0;
   host.count = 1;
   for (size_t i = 0; i < kCount; ++i) {
     reference.BeginSession(spec);
@@ -131,7 +144,19 @@ TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
                            lm_pcg::pcg_hash(static_cast<uint32_t>(index)), 0 };
     constexpr double kGrid = 1u << 24;
     double mass = 0, probability = 1, chosen = 0;
-    for (float w : exits) {
+    if (exits.size() != masks.size()) {
+      ADD_FAILURE() << "Missing exit labels for root " << i;
+      continue;
+    }
+    bool skipped = false;
+    for (size_t j = 0; j < exits.size(); ++j) {
+      if (masks[j]) {
+        ++removed;
+        skipped = true;
+        continue;
+      }
+      later += skipped;
+      const float w = exits[j];
       const double score = std::pow(double(w), .75);
       mass += score;
       if (chosen == 0) {
@@ -150,6 +175,8 @@ TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
     }
     EXPECT_NEAR(observed[i] * probability, chosen, 1e-5 * chosen) << i;
   }
+  EXPECT_GT(removed, 0u);
+  EXPECT_GT(later, 0u);
   EXPECT_GT(swaps, 0u);
   EXPECT_GT(keeps, 0u);
 }

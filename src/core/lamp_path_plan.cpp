@@ -137,17 +137,8 @@ WlParam SampleLampIlluminant(const std::vector<uint32_t>& cdf, IlluminantType ty
   return { wl, GetIlluminantSpd(type, wl) * draw.correction };
 }
 
-const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, const DeviceFilterDesc& filter,
-                         const std::vector<WlEntry>& pool, size_t populations, bool injected,
-                         divergent::LampPlan& plan) {
-  plan.count = 0;
-  if (injected || populations != 1) {
-    return "requires one generated population";
-  }
-  if (filter.type != kDeviceFilterTypeRaypath || filter.action != FilterConfig::kFilterIn || filter.canonical_len < 2 ||
-      filter.canonical_len > divergent::kLampMaxHits || filter.canonical_bytes[0] < 3) {
-    return "requires positive side-entry raypath of 2-7 hits";
-  }
+const char* CheckLampPrism(const CrystalParam& param, const Crystal& crystal, const std::vector<WlEntry>& pool,
+                           float& height) {
   const auto* prism = std::get_if<PrismCrystalParam>(&param);
   if (!prism || !IsDeterministic(param) || crystal.PolygonFaceCount() != 8) {
     return "requires deterministic prism with eight faces";
@@ -172,9 +163,27 @@ const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, cons
     return "index outside (1.2,1.4)";
   }
   constexpr float kHeightMin = 0.05f, kHeightMax = 5.0f;
-  const float height = std::abs(prism->h_.Value());
+  height = std::abs(prism->h_.Value());
   if (!(height >= kHeightMin && height <= kHeightMax)) {
     return "height outside [0.05,5]";
+  }
+  return nullptr;
+}
+
+const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, const DeviceFilterDesc& filter,
+                         const std::vector<WlEntry>& pool, size_t populations, bool injected,
+                         divergent::LampPlan& plan) {
+  plan.count = 0;
+  if (injected || populations != 1) {
+    return "requires one generated population";
+  }
+  if (filter.type != kDeviceFilterTypeRaypath || filter.action != FilterConfig::kFilterIn || filter.canonical_len < 2 ||
+      filter.canonical_len > divergent::kLampMaxHits || filter.canonical_bytes[0] < 3) {
+    return "requires positive side-entry raypath of 2-7 hits";
+  }
+  float height;
+  if (const auto* reason = CheckLampPrism(param, crystal, pool, height)) {
+    return reason;
   }
   const std::vector<IdType> rp(filter.canonical_bytes, filter.canonical_bytes + filter.canonical_len);
   if (*std::min_element(rp.begin(), rp.end()) < 1 || *std::max_element(rp.begin(), rp.end()) > 8 ||

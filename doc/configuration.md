@@ -655,6 +655,30 @@ wavelength probabilities and weight correction are described below.
 Incidence, entry sampling, ray budget and exposure stay unchanged. Short
 previews can still show more noise in very dark areas or near the lamp center.
 
+**Two-face transmission on CPU, CUDA and Metal.** Light transmitted twice
+through opposite parallel faces travels in the original direction. The
+simulator integrates it along the segment from each emitting point to the
+eye, including the overlap of the two apertures and both transmission
+factors. A ball averages over its volume. Medium limits clip the segment
+where crystals can occur. Extinction applies over the entire distance.
+This adds no direct view of the bare source.
+
+This applies to one layer, one fixed regular hexagonal prism within the
+height and refractive-index limits below, free azimuth and roll, fixed,
+`gauss` or `gauss_legacy` zenith, 2–8 hits, proportional allocation and
+one view. Use an omnidirectional point or ball with radius at most 10%
+of the distance. Leave the filter empty or include a complete two-face
+`raypath`. Symmetry selects distinct directed paths among 12, 21, 36,
+47, 58, 63, 74 and 85. The integral is independent of side-entry sampling
+and joins the image and exposure anchor once per batch. Other exits,
+including later internal reflections, keep their own contributions.
+
+Grouping, capture, analysis, exclusions, compound filters, `entry_exit`
+and other unsupported combinations retain the previous estimator, which
+can miss parallel transmission or produce large weights. Other degenerate
+paths such as 316 for a level point lamp and horizontal columns remain
+outside this correction.
+
 **Ordinary GPU lamps.** CUDA and Metal automatically sample one exit per
 incident ray for eligible D65 point and ball lamps. This lets a running preview
 cover more incident rays in the same time. Faint arcs on plates and columns
@@ -665,10 +689,10 @@ tiles receive light. Bright spikes near the lamp can still dominate total flux.
 
 This applies to a single configured layer, one unfiltered fixed prism, one
 renderer, proportional allocation, at most eight hits and no beam. The pose
-sampler must be active with free azimuth and roll and nonzero Gaussian zenith
-spread. Other cases, including path filters, colour groups, capture and adaptive
-allocation, retain their previous sampling. Each positive exit, including
-straight transmission, competes with score `weight^(3/4)`. Each replacement
+sampler must be active with free azimuth and roll and nonzero `gauss` zenith
+spread. A nonzero `gauss_legacy` spread keeps all exits. Other cases, including path filters, colour groups, capture and adaptive
+allocation, retain their previous sampling. Each positive exit left after any
+separate two-face integration competes with score `weight^(3/4)`. Each replacement
 and survival has at least one of 2²⁴ tickets. The winner is weighted by the
 inverse of its actual selection probability before the usual four placement
 attempts. The incident count and exposure formulas are unchanged.
@@ -682,7 +706,7 @@ The first layer must have one population, a deterministic regular hexagonal
 prism (six unit face distances, no synchronized scalars, absolute height
 0.05–5 in units of circumdiameter), and one inclusive 2–7 hit raypath
 starting on a side face. All sampled indices of refraction must lie strictly
-between 1.2 and 1.4. All three use ordinary sampling for other cases, including
+between 1.2 and 1.4. Other cases keep ordinary incidence sampling, including
 basal entry, exclusions, compound filters and orbits that cannot be unfolded in
 full. Verbose logs report the reason or the number of directed literals.
 
