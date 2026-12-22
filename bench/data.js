@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797964125706,
+  "lastUpdate": 1797964128188,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "299b1b4c2e4539f8287ef9990bc5be5ee7d1f381",
-          "message": "Merge pull request #736 from LoveDaisy/goal/redesign-edit-entry-crystal-preview-with-3d-eule\n\nRedesign Edit Entry crystal preview with 3D Euler generator portrait",
-          "timestamp": "2026-12-08T01:51:33+08:00",
-          "tree_id": "75ef0a67fa9cfd082d3b7f114a3dd93ceca6983c",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/299b1b4c2e4539f8287ef9990bc5be5ee7d1f381"
-        },
-        "date": 1796666768177,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "77bb8593baa3124957af7866105fa30f9e582215",
           "message": "Merge pull request #737 from LoveDaisy/goal/add-o-3-equivalent-raypath-theory-doc-core-engin\n\nAdd O(3) equivalent-raypath theory doc, core engine, and C API v478",
           "timestamp": "2026-12-08T02:23:15+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "63a23ad38c160455e579416ae67995b9698483ae",
+          "message": "Merge pull request #853 from LoveDaisy/goal/restore-exact-two-face-lamp-transmission-across\n\nRestore exact two-face lamp transmission across CPU CUDA and Metal",
+          "timestamp": "2026-12-23T02:25:59+08:00",
+          "tree_id": "b06bdbe1793b0eca34acaf82492186987e8bac31",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/63a23ad38c160455e579416ae67995b9698483ae"
+        },
+        "date": 1797964127673,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.8,
             "unit": "%"
           }
         ]
