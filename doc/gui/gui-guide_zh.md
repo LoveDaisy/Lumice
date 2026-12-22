@@ -58,7 +58,8 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
     对应的画布形状；手动 EV 会烘焙进 `intensity_factor`（CLI 没有显示期曝光）。
     网格线与标注按当前 Overlay 设置导出。Free 与 Match Background 采用 2:1 画幅。
     独立字段 `front` 写入当前镜头实际采用的 **Front** 裁剪状态。全景镜头和 Globe 下即使保存了开启选项也写关闭。
-    导入显式指定固定染色的 `render[0].ray_color` 时，GUI 会提示并在工程中保留原值。
+    导入 Config JSON 时，如果 `render[0].ray_color` 指定了固定染色，GUI 会提示并在工程中保留原值。
+    重新打开保存的 `.lmc` 工程时，GUI 不会重复这条提示。
     两种色调下预览和 Config JSON 导出均不应用该染色，切回 Screen 也一样。导出写入 `[-1, -1, -1]`。
     如需染色，请将原配置中该渲染器的 `tone` 设为 `"screen"`，运行 `Lumice -f original.json`。
   - `Export Diagnostics...` —— 导出硬件与故障现场诊断报告（见「文件操作」的「诊断报告」一节）。

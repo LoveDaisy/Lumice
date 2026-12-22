@@ -64,7 +64,8 @@ From left to right, the Top Bar exposes:
     Grid lines and labels are exported from the current overlay settings. Free and Match Background
     use a 2:1 canvas. The separate `front` flag follows the effective **Front** clip, which is off
     for full-sky lenses and Globe even if the stored choice is on.
-    Importing a fixed `render[0].ray_color` tint triggers a notice. The project keeps the value,
+    Importing a fixed `render[0].ray_color` tint from Config JSON triggers a notice.
+    Reopening the saved `.lmc` does not repeat this notice. The project keeps the value,
     but preview and Config JSON export ignore it under both tones, including after switching back
     to Screen. Export writes `[-1, -1, -1]`. For the tint, run the original configuration with
     `Lumice -f original.json` and set that renderer's `tone` to `"screen"`.
