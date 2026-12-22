@@ -678,9 +678,26 @@ including later internal reflections, keep their own contributions.
 
 Grouping, capture, analysis, exclusions, compound filters, `entry_exit`
 and other unsupported combinations retain the previous estimator, which
-can miss parallel transmission or produce large weights. Other degenerate
-paths such as 316 for a level point lamp and horizontal columns remain
-outside this correction.
+can miss parallel transmission or produce large weights.
+
+**Level point lamps and horizontal columns.** For the same fixed prism,
+allocation and view restrictions, set the omnidirectional lamp altitude
+and radius to zero, zenith to exactly 90° with no spread, and both azimuth
+and roll to uniform full turns. The three backends integrate external
+basal reflections 1 and 2 from the first hit. With at least three hits,
+they also integrate 121, 212 and all twelve directed paths from a side
+via either base to the opposite side (e.g. 316). A complete positive
+`raypath` selects only the requested symmetry members. With no filter,
+these exits and eligible straight pairs contribute once alongside the
+remaining ordinary exits.
+
+These reflections preserve the world vertical component. Both legs
+must therefore be horizontal. Their full length determines extinction,
+and the eye leg determines range clipping. A positive lamp radius,
+nonzero altitude or tilt spread, fixed roll, or a mixed predicate such
+as `entry_exit` keeps the ordinary treatment of these reflections.
+Higher orders such as 3126 and 3636 still use the original estimator
+and may be missing or noisy.
 
 **Ordinary GPU lamps.** CUDA and Metal automatically sample one exit per
 incident ray for eligible D65 point and ball lamps. This lets a running preview

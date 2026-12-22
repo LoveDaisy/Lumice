@@ -187,3 +187,97 @@ def test_parallel_face_transmission(backend, tmp_path):
     dark = _run(doc, tmp_path / "dark.json", backend, 1847)
     assert dark.emitted_energy == n
     assert not dark.flt_buf.any() and dark.anchor_l99_sky == 0
+
+
+def _level_column(n):
+    doc = _horizontal_plate(n)
+    doc["crystal"][0]["axis"]["zenith"] = 90
+    doc["crystal"][0]["shape"]["height"] = 1
+    doc["scene"]["light_source"].update(altitude=0, radius=0, range=0, extinction=0)
+    doc["filter"][0]["raypath"] = [3, 1, 6]
+    return doc
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_equatorial_column_aperture(backend, tmp_path):
+    """Independent axis-azimuth quadrature, scaled to two million incident rays."""
+    n = 262147
+    doc = _level_column(n)
+    result = _run(doc, tmp_path / "column.json", backend, 567)
+    assert result.emitted_energy == n
+    y = result.flt_buf[:, :, 1] * (2e6 / n)
+    assert y.sum() == pytest.approx(1994.484, rel=.015)
+    assert result.snapshot_intensity * .08 * y.size == pytest.approx(y.sum() * n / 2e6, rel=1e-4)
+    assert y[180].sum() == pytest.approx(y.sum())
+    # Separate the two sides of the lamp. A spike with the right total
+    # or a wrong Snell radical above the critical angle fails these bins.
+    sectors = y[180].reshape(12, 60).sum(axis=1)
+    half = np.array([875.339, 566.860, 369.555, 161.930, 18.907, 1.893]) / 2
+    np.testing.assert_allclose(sectors, np.r_[half[::-1], half], rtol=.17, atol=.4)
+    assert np.count_nonzero(y[180]) >= 700
+    assert result.anchor_l99_sky > 0
+
+    doc["scene"]["light_source"].update(range=8, extinction=.02, z_min=-1, z_max=1)
+    clipped = _run(doc, tmp_path / "finite.json", backend, 8191)
+    assert clipped.emitted_energy == n
+    assert clipped.flt_buf[:, :, 1].sum() * 2e6 / n == pytest.approx(368.322, rel=.05)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_equatorial_column_hit_budget(backend, tmp_path):
+    n = 131075
+    doc = _level_column(n)
+    for hits, path, expected in ((1, [1], 561.164), (2, [3, 1, 6], 0),
+                                 (3, [1, 2, 1], 119.612), (4, [2, 1, 2], 119.612)):
+        doc["scene"]["max_hits"] = hits
+        doc["filter"][0].update(raypath=path, symmetry="")
+        result = _run(doc, tmp_path / "hits.json", backend, 9137)
+        assert result.emitted_energy == n
+        assert result.flt_buf[:, :, 1].sum() * 2e6 / n == pytest.approx(expected, rel=.035)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_equatorial_column_anchor(backend, tmp_path):
+    """Rebuild the published anchor from an independent full-size view."""
+    doc = _level_column(262147)
+    doc["scene"]["light_source"]["spectrum"] = "D65"
+    doc["filter"][0]["symmetry"] = "PBD"
+    render = doc["render"][0]
+    render.update(resolution=[2048, 1024], ev_mode="relative", overlap=0)
+    render["lens"]["type"] = "dual_fisheye_equal_area"
+    result = _run(doc, tmp_path / "anchor.json", backend, 93563)
+    xyz = result.flt_buf
+    np.testing.assert_allclose(xyz.sum(axis=(0, 1)) * 2e6 / result.emitted_energy,
+                               [1130, 1190, 1330], rtol=.09)
+    coarse = xyz[:, :, 1].reshape(128, 8, 256, 8).sum(axis=(1, 3))
+    positive = np.sort(coarse[coarse > 0])
+    expected = positive[int(.99 * positive.size)] / 64 * (512**2 / 2)
+    assert result.anchor_l99_sky == pytest.approx(expected, rel=2e-4)
+    assert result.rgb_buf.any()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_equatorial_column_residual(backend, tmp_path):
+    """Straight, equatorial and ordinary contributions coexist in one committed batch."""
+    n = 262147
+    doc = _level_column(n)
+    doc["filter"] = []
+    del doc["scene"]["scattering"][0]["entries"][0]["filter"]
+    result = _run(doc, tmp_path / "unfiltered.json", backend, 73531)
+    assert result.emitted_energy == n
+    assert any("lamp transmission mask=16777215" in line for line in result.log_lines)
+    y = result.flt_buf[:, :, 1] * (2e6 / n)
+    assert y[180, 360] > 4000  # straight
+    assert np.count_nonzero(y[180]) > 400  # equatorial
+    assert y[:179].sum() + y[181:].sum() > 1000  # ordinary
+    assert result.snapshot_intensity * .08 * y.size == pytest.approx(y.sum() * n / 2e6, rel=.002)
+
+    doc["filter"] = [dict(id=1, type="entry_exit", entry=3, exit=6, min_len=2, max_len=4)]
+    doc["scene"]["scattering"][0]["entries"][0]["filter"] = 1
+    mixed = _run(doc, tmp_path / "mixed.json", backend, 73531)
+    assert mixed.emitted_energy == n
+    assert not any("lamp transmission mask=" in line for line in mixed.log_lines)

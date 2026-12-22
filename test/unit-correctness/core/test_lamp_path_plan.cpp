@@ -70,6 +70,71 @@ TEST(LampTransmission, DirectedOwnershipUsesTheWholeFilter) {
   EXPECT_FALSE(dv::OwnsTransmission(2, 2, 1, 2));
 }
 
+TEST(LampTransmission, EquatorialExitPartition) {
+  Scene s({ 3, 1, 6 });
+  s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };
+  s.axis.latitude_dist = { DistributionType::kNoRandom, 0, 0 };
+  SceneConfig scene{};
+  scene.ms_.resize(1);
+  auto& crystal = scene.ms_[0].setting_.emplace_back().crystal_;
+  crystal.param_ = s.prism;
+  crystal.axis_ = s.axis;
+  auto& lamp = scene.light_source_.lamp_.emplace();
+  lamp.distance_ = 20;
+  auto mask = [&](size_t hits = 4) {
+    scene.max_hits_ = hits;
+    return PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 65).mask;
+  };
+  EXPECT_EQ(mask(2), 0u);
+  EXPECT_EQ(mask(3), 0xfff000u);
+  s.filter.symmetry_ = sym::kSymP | sym::kSymD;
+  EXPECT_EQ(mask(), 0x555000u);
+  s.filter.symmetry_ = sym::kSymNone;
+  uint32_t seen = 0;
+  for (IdType first = 1; first <= 8; ++first) {
+    for (IdType middle = 1; middle <= 8; ++middle) {
+      for (IdType last = 1; last <= 8; ++last) {
+        const auto bit = dv::LampExitBit(3, first, middle, last);
+        const bool axial = first <= 2 && middle == 3 - first && last == first;
+        const bool side = first >= 3 && middle <= 2 && last >= 3 && std::abs(int(first) - int(last)) == 3;
+        EXPECT_EQ(bit != 0, axial || side);
+        if (bit) {
+          EXPECT_EQ(seen & bit, 0u);
+          seen |= bit;
+          s.filter.param_ = SimpleFilterParam{ RaypathFilterParam{ { first, middle, last } } };
+          EXPECT_EQ(mask(), bit);
+        }
+      }
+    }
+  }
+  EXPECT_EQ(seen, 0xfffc00u);
+  EXPECT_EQ(dv::LampExitBit(1, 3, 0, 0), 0u);
+  EXPECT_EQ(dv::LampExitBit(2, 3, 5, 0), 0u);
+  EXPECT_EQ(dv::LampExitBit(4, 3, 1, 2), 0u);
+  EXPECT_EQ(dv::LampExitBit(4, 3, 6, 3), 0u);
+  s.filter.param_ = SimpleFilterParam{ EntryExitFilterParam{ 3, 6, 2, 4 } };
+  EXPECT_EQ(mask(), 0u);
+  s.filter.param_ = SimpleFilterParam{ NoneFilterParam{} };
+  EXPECT_EQ(mask(1), 0x300u);
+  EXPECT_EQ(mask(2), 0x3ffu);
+  EXPECT_EQ(mask(), 0xffffffu);
+  EXPECT_EQ(mask(9), 0xffff00u);
+  lamp.altitude_ = 1e-8f;
+  EXPECT_EQ(mask(), 255u);
+  lamp.altitude_ = 0;
+  lamp.radius_ = 1e-8f;
+  EXPECT_EQ(mask(), 255u);
+  lamp.radius_ = 0;
+  auto& axis = crystal.axis_;
+  axis.latitude_dist = { DistributionType::kGaussian, 0, 1e-8f };
+  EXPECT_EQ(mask(), 255u);
+  axis.latitude_dist = { DistributionType::kNoRandom, -1e-8f, 0 };
+  EXPECT_EQ(mask(), 255u);
+  axis.latitude_dist = s.axis.latitude_dist;
+  axis.roll_dist = { DistributionType::kNoRandom, 0, 0 };
+  EXPECT_EQ(mask(), 0u);
+}
+
 TEST(LampTransmission, DecimalRadiusLimitSeparatesAdjacentFloats) {
   Scene s({ 3, 6 });
   s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };

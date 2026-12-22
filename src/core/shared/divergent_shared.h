@@ -801,6 +801,24 @@ LM_FN bool OwnsTransmission(uint32_t mask, uint32_t length, uint32_t entry, uint
   return last == (entry <= 2 ? 3 - entry : (entry <= 5 ? entry + 3 : entry - 3));
 }
 
+// Full directed exit in face numbers. For length one the exit is an
+// external reflection. At later hits only transmission leaves the prism.
+// Low byte: straight pairs. Next two pairs of bits: 1/2 and 121/212.
+// Bits 12..23: two basal choices per side, followed by the opposite side.
+LM_FN uint32_t LampExitBit(uint32_t length, uint32_t first, uint32_t second, uint32_t third) {
+  if (first < 1 || first > 8)
+    return 0;
+  if (length == 1 && first <= 2)
+    return 1u << (7 + first);
+  if (length == 2 && OwnsTransmission(255u, length, first, second))
+    return 1u << (first - 1);
+  if (length != 3 || second < 1 || second > 2)
+    return 0;
+  if (first <= 2)
+    return second == 3 - first && third == first ? 1u << (9 + first) : 0u;
+  return OwnsTransmission(255u, 2, first, third) ? 1u << (12 + 2 * (first - 3) + second - 1) : 0u;
+}
+
 struct DeviceParams {
   uint32_t transmission_mask;
   Lamp lamp;

@@ -43,13 +43,36 @@ bool WithinTransmissionRadius(const LampParam& light) {
   return decimal_key(light.radius_, 0) <= decimal_key(light.distance_, -1);
 }
 
-double ProjectedTransmission(double mu, double n) {
+double Reflection(double mu, double n) {
   if (mu == 0) {
-    return 0;
+    return 1;
   }
   const double rr = 1 / n;
-  const double t = 1 - lm_optics::GetReflectRatioT((1 - rr * rr) / (mu * mu) + rr * rr, rr);
+  return lm_optics::GetReflectRatioT((1 - rr * rr) / (mu * mu) + rr * rr, rr);
+}
+
+double ProjectedTransmission(double mu, double n) {
+  const double t = 1 - Reflection(mu, n);
   return mu * t * t;
+}
+
+double HexOverlap(std::array<double, 3> strips) {
+  std::sort(strips.begin(), strips.end());
+  const auto [u, v, w] = strips;
+  // The widest strip cuts two equal corners off the parallelogram.
+  const double cut = std::max(0., u + v - w);
+  return (4 * u * v - cut * cut) * 2 / kRoot3;
+}
+
+// Unfold a side-to-opposite-side ray. Its translated exit rectangle
+// must intersect the original height interval (straight) or exactly
+// the first reflected copy [h,2h] (one basal reflection).
+double SideAperture(double axial, double mu, double tangent, double height, double n, bool reflected) {
+  const double scale = 2 * kApothem / std::sqrt(n * n - 1 + mu * mu);
+  const double width = std::max(0., .5 - scale * tangent);
+  const double shift = scale * axial;
+  const double overlap = reflected ? std::min(shift, 2 * height - shift) : height - shift;
+  return width * std::max(0., overlap) * ProjectedTransmission(mu, n);
 }
 
 // q points from eye to emitter. z is its projection on the crystal axis.
@@ -68,21 +91,59 @@ double Aperture(double z, double phase, double height, double n, uint32_t mask, 
     // pair of edges gives a strip narrowed by the projected shift.
     strips[j] = std::max(0., kApothem - .5 * axial_scale * mu);
     if (side_fraction > 0) {
-      const double scale = 2 * kApothem / std::sqrt(n * n - 1 + mu * mu);
-      const double width = std::max(0., .5 - scale * rho * std::abs(std::sin(angle)));
-      const double overlap = width * std::max(0., height - scale * std::abs(z));
-      sides += overlap * ProjectedTransmission(mu, n);
+      sides += SideAperture(std::abs(z), mu, rho * std::abs(std::sin(angle)), height, n, false);
     }
   }
   double area = sides * side_fraction;
   if (mask & (z > 0 ? 1u : 2u)) {
-    std::sort(strips.begin(), strips.end());
-    const auto [u, v, w] = strips;
-    // The widest strip cuts two equal corners off the parallelogram.
-    const double cut = std::max(0., u + v - w);
-    area += ProjectedTransmission(std::abs(z), n) * (4 * u * v - cut * cut) * 2 / kRoot3;
+    area += ProjectedTransmission(std::abs(z), n) * HexOverlap(strips);
   }
   return area / (1.5 * (kApothem + height));
+}
+
+// Fold both signs of the horizontal axial component and all six cyclic
+// choices of entry. Each selected directed path has the same roll-averaged
+// aperture within its family. The outgoing angle is independent of roll.
+struct EquatorFractions {
+  double external, internal, side;
+};
+
+EquatorFractions Fractions(uint32_t mask) {
+  const auto count = [mask](unsigned start, unsigned n) {
+    unsigned total = 0;
+    for (unsigned j = start; j < start + n; ++j)
+      total += (mask >> j) & 1u;
+    return double(total) / n;
+  };
+  return { count(8, 2), count(10, 2), count(12, 12) };
+}
+
+double EquatorAperture(double c, double p, double phase, double h, double n, EquatorFractions f) {
+  const double r = Reflection(c, n);
+  double area = f.external * c * r * (1.5 * kApothem);
+  // Unfold 121/212 into two prism heights. Parallel entry and exit
+  // have reciprocal transmittance, with a single reflection in between.
+  const double shift = 2 * h * p / std::sqrt(n * n - p * p);
+  std::array<double, 3> strips{};
+  double sides = 0;
+  for (int j = 0; j < 3; ++j) {
+    const double angle = phase + j * math::kPiD / 3;
+    const double cosine = std::abs(std::cos(angle));
+    strips[j] = std::max(0., kApothem - .5 * shift * cosine);
+    if (f.side > 0) {
+      sides += SideAperture(c, p * cosine, p * std::abs(std::sin(angle)), h, n, true);
+    }
+  }
+  if (f.internal > 0)
+    area += f.internal * c * r * (1 - r) * (1 - r) * HexOverlap(strips);
+  if (sides > 0) {
+    // Internal axial wave vector is c. Keep total internal reflection
+    // on the entire subcritical side of the outgoing Snell radical.
+    const double radical = c * c - (n * n - 1);
+    const double bounce = radical <= 0 ? 1 : lm_optics::GetReflectRatioT(n * n * radical / (c * c), n);
+    area += f.side * sides * bounce;
+  }
+  return area / (1.5 * (kApothem + h));
 }
 
 // Along the closed ray the scattering point is b*q. Clipping affects
@@ -113,10 +174,10 @@ double Segment(double d, double z, const dv::Medium& medium) {
 }
 }  // namespace
 
-uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter) {
+uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter, uint32_t eligible) {
   const bool all = filter.type == kDeviceFilterTypeNone;
   if (filter.action != FilterConfig::kFilterIn || crystal.PolygonFaceCount() != 8 ||
-      (!all && (filter.type != kDeviceFilterTypeRaypath || filter.canonical_len != 2))) {
+      (!all && (filter.type != kDeviceFilterTypeRaypath || filter.canonical_len < 1 || filter.canonical_len > 3))) {
     return 0;
   }
   uint8_t labels[8];
@@ -128,16 +189,24 @@ uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter
     labels[i] = static_cast<uint8_t>(label);
     seen |= 1u << (label - 1);
   }
+  if (all)
+    return eligible;
+  const auto length = filter.canonical_len;
+  if ((length == 2 && !(eligible & 255u)) || (length != 2 && !(eligible >> 8)))
+    return 0;
   uint32_t mask = 0;
   for (uint8_t i = 0; i < 8; ++i) {
-    for (uint8_t j = 0; j < 8; ++j) {
-      const uint8_t pair[] = { i, j };
-      if (!all && !lm_filter::DeviceFilterMatchRaypath(filter, pair, 2, labels, 0))
-        continue;
-      if (dv::OwnsTransmission(seen, 2, labels[i], labels[j])) {
-        mask |= 1u << (labels[i] - 1);
-      } else if (!all) {
-        return 0;  // Never split a mixed filter orbit.
+    for (uint8_t j = 0; j < (length >= 2 ? 8 : 1); ++j) {
+      for (uint8_t k = 0; k < (length == 3 ? 8 : 1); ++k) {
+        // Prism rotations, mirrors and basal swaps all preserve these
+        // families. A complete positive raypath cannot span families.
+        const auto bit = dv::LampExitBit(length, labels[i], labels[j], labels[k]);
+        if (!(eligible & bit))
+          continue;
+        const uint8_t path[] = { i, j, k };
+        if (!lm_filter::DeviceFilterMatchRaypath(filter, path, length, labels, 0))
+          continue;
+        mask |= bit;
       }
     }
   }
@@ -146,9 +215,8 @@ uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter
 
 TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& crystal, const DeviceFilterDesc& filter,
                                   const std::vector<WlEntry>& pool, size_t roots) {
-  if (!roots || scene.ms_.size() != 1 || scene.ms_[0].setting_.size() != 1 || scene.max_hits_ < 2 ||
-      scene.max_hits_ > 8 || scene.ray_allocation_ != SceneConfig::RayAllocationMode::kProportional ||
-      !scene.light_source_.lamp_)
+  if (!roots || scene.ms_.size() != 1 || scene.ms_[0].setting_.size() != 1 || scene.max_hits_ == 0 ||
+      scene.ray_allocation_ != SceneConfig::RayAllocationMode::kProportional || !scene.light_source_.lamp_)
     return {};
   const auto& light = *scene.light_source_.lamp_;
   const auto& cfg = scene.ms_[0].setting_[0].crystal_;
@@ -162,13 +230,22 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
   if (light.beam_ || !WithinTransmissionRadius(light) || !axis.IsAzRotationallySymmetric() ||
       !axis.IsRollRotationallySymmetric() || CheckLampPrism(cfg.param_, crystal, pool, height))
     return {};
-  const auto mask = TransmissionMask(crystal, filter);
+  uint32_t eligible = scene.max_hits_ >= 2 && scene.max_hits_ <= 8 ? 255u : 0u;
+  const auto& tilt = axis.latitude_dist;
+  if (light.radius_ == 0 && light.altitude_ == 0 && tilt.center == 0 &&
+      (tilt.type == DistributionType::kNoRandom || tilt.spread == 0) && axis.azimuth_dist.spread == 360 &&
+      axis.roll_dist.spread == 360) {
+    eligible |= scene.max_hits_ >= 3 ? 0xffff00u : 0x300u;
+  }
+  const auto mask = TransmissionMask(crystal, filter, eligible);
   if (!mask)
     return {};
   // Use more samples when this is the entire requested signal. The
   // denominator counts every draw, including empty overlaps and clips.
-  const size_t stride = filter.type == kDeviceFilterTypeNone ? 512 : 8;
-  return { mask, height, roots, 1 + (roots - 1) / stride };
+  const bool all = filter.type == kDeviceFilterTypeNone;
+  const size_t straight = mask & 255u ? 1 + (roots - 1) / (all ? 512 : 8) : 0;
+  const size_t equator = mask >> 8 ? 1 + (roots - 1) / (all ? 128 : 8) : 0;
+  return { mask, height, roots, straight, equator };
 }
 
 std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, const TransmissionPlan& plan,
@@ -191,6 +268,46 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
   };
   const auto lamp = MakeDivergentLamp(light);
   const auto medium = MakeDivergentMedium(light);
+  samples.reserve(plan.TotalAttempts());
+  if (plan.equator_attempts) {
+    const auto fractions = Fractions(plan.mask);
+    const double scale = double(plan.roots) / plan.equator_attempts;
+    const double az = std::remainder(double(light.azimuth_), 360.) * math::kDegreeToRadD;
+    const double x = std::cos(az), y = std::sin(az);
+    for (size_t i = 0; i < plan.equator_attempts; ++i) {
+      // World-horizontal incidence, folded to a quadrant. Compute p
+      // independently even when c rounds to one near the crystal axis.
+      const double angle = (i + double(uniform())) / plan.equator_attempts * (math::kPiD / 2);
+      const double c = std::sin(angle), p = std::cos(angle);
+      // H = (1-lambda)s + lambda*t, t = s - 2(s.e)e. The distance
+      // Jacobian 1/(D |H|) becomes U/(D c) for u uniform in (-U,U)
+      // with (2 lambda - 1)c = p sinh(u). L is the entire optical path.
+      const double limit = std::asinh(c / p);
+      const double u = (2 * double(uniform()) - 1) * limit;
+      const double sh = std::sinh(u), ch = std::cosh(u);
+      const double length = light.distance_ / (p * ch);
+      const double b = length * .5 * (1 + p * sh / c);
+      const double phase = uniform() * (math::kPiD / 6);
+      const double sign = uniform() < .5f ? -1 : 1;
+      const size_t index = pool.size() == 1 ? 0 : rng.GetUniformIndex(pool.size());
+      if ((medium.range > 0 && b > medium.range) || (medium.has_z_min && medium.z_min > 0) ||
+          (medium.has_z_max && medium.z_max < 0))
+        continue;
+      const auto& wl = pool[index];
+      const double weight = scale * wl.spd_weight * limit / (light.distance_ * c) *
+                            std::exp(-medium.extinction * length) *
+                            EquatorAperture(c, p, phase, plan.height, wl.n_idx, fractions);
+      if (weight > 0) {
+        // Rotate H onto the lamp-to-eye vector and apply that same
+        // rotation to t. Its world vertical component is exactly zero.
+        const double cs = (p + c * sh) / ch, sn = sign * (c - p * sh) / ch;
+        samples.push_back({ static_cast<float>(y * sn - x * cs), static_cast<float>(-x * sn - y * cs), 0,
+                            static_cast<float>(weight), index });
+      }
+    }
+  }
+  if (!plan.attempts)
+    return samples;
   // A fixed pole has no horizontal component. Taking cos of a float
   // half-pi would give grazing light an arbitrary azimuth-dependent sign.
   const auto& latitude = axis.latitude_dist;
@@ -203,7 +320,6 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
   int sides = 0;
   for (int j = 2; j < 8; ++j)
     sides += (plan.mask >> j) & 1u;
-  samples.reserve(plan.attempts);
   const double scale = double(plan.roots) / plan.attempts;
   for (size_t i = 0; i < plan.attempts; ++i) {
     const float radius = uniform();
