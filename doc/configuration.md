@@ -647,11 +647,13 @@ overhead/underfoot lamp, zenith and roll must also be continuous. Wide/random la
 overhead lamps use toroid sampling; narrow/frozen zenith or roll use pose closure,
 including smooth nonuniform azimuth. Lamp scenes run on the CPU backend and on the Metal and CUDA backends; a backend without lamp support falls back to CPU.
 
-For standard illuminants, Metal and CUDA also favor high-contribution
-wavelengths for each unfiltered lamp population, even in a mixture with
-filtered populations. They use the same wavelength probabilities and weight
-correction described below. Incidence and entry sampling stay unchanged.
-Noise can still increase near the lamp center.
+For an unfiltered D65 lamp with exactly one configured layer and one
+scattering entry, the CPU favors wavelengths that contribute more to XYZ.
+Metal and CUDA do this for each unfiltered lamp population under any
+standard illuminant, even in a mixture with filtered populations. The
+wavelength probabilities and weight correction are described below.
+Incidence, entry sampling, ray budget and exposure stay unchanged. Short
+previews can still show more noise in very dark areas or near the lamp center.
 
 **Direct path sampling on CPU, Metal and CUDA.** Rerun the project to
 resample a rare positive raypath such as PBD 3–1–5–8–2. Opening a saved
@@ -712,7 +714,7 @@ Supported standard illuminants: `"D50"`, `"D55"`, `"D65"`, `"D75"`, `"A"`, `"E"`
 
 - Wavelength determines the refractive index; data is sourced from [Refractive Index of Crystals](https://refractiveindex.info/?shelf=3d&book=crystals&page=ice)
 - `azimuth` and `diameter` are optional; default values are used when not specified
-- In standard illuminant mode, the simulator uniformly samples wavelengths from the [380, 780] nm range, weighted by SPD
+- In standard illuminant mode, the simulator samples the [380, 780] nm range with SPD weights. Sampling is uniform except for the lamp cases described above
 
 ##### Light Source Examples
 
