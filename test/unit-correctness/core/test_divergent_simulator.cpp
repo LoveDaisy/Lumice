@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
+#include <initializer_list>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <numeric>
@@ -20,6 +22,7 @@
 #include "core/simulator.hpp"
 #include "core/trace_ops.hpp"
 #include "core/wl_stratifier.hpp"
+#include "util/illuminant.hpp"
 #include "util/queue.hpp"
 
 namespace {
@@ -47,18 +50,20 @@ void CaptureHistory(void* ctx, const lumice::RayBuffer& history) {
     result.first_entry_heights.push_back(history[0].p_[2]);
   }
 }
-RunOutput RunLamp(const lumice::SceneConfig& scene, bool chain_ids = false, size_t physics_rays = 0) {
+RunOutput RunScenes(std::initializer_list<lumice::SceneConfig> scenes, bool chain_ids, size_t physics_rays) {
   auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
   auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
   lumice::Simulator simulator(input, output, 9137);
   simulator.SetAnalysisChainId(chain_ids, lumice::FilterConfig::kSymNone);
   RunOutput result;
   simulator.SetAllDataObserverForTest(CaptureHistory, &result);
-  lumice::SimBatch batch;
-  batch.ray_num_ = scene.ray_num_;
-  batch.physics_ray_num_ = physics_rays;
-  batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
-  input->Emplace(std::move(batch));
+  for (const auto& scene : scenes) {
+    lumice::SimBatch batch;
+    batch.ray_num_ = scene.ray_num_;
+    batch.physics_ray_num_ = physics_rays;
+    batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+    input->Emplace(std::move(batch));
+  }
   input->Emplace(lumice::SimBatch{});
   std::thread worker([&] { simulator.Run(); });
   worker.join();
@@ -66,6 +71,10 @@ RunOutput RunLamp(const lumice::SceneConfig& scene, bool chain_ids = false, size
     result.batches.push_back(output->Get());
   }
   return result;
+}
+
+RunOutput RunLamp(const lumice::SceneConfig& scene, bool chain_ids = false, size_t physics_rays = 0) {
+  return RunScenes({ scene }, chain_ids, physics_rays);
 }
 
 double Mass(const lumice::SimData& data) {
@@ -175,7 +184,7 @@ TEST(DivergentSimulator, DirectedLampUsesFreshRootsForEachSpectrumEntryAndCharge
   EXPECT_EQ(red.stochastic_orientation_sample_count_, exits * lumice::DivergentEventSampler::kReuse);
 }
 
-TEST(DivergentSimulator, OnlyDirectedIlluminantBatchesRemapTheStratifiedDraw) {
+TEST(DivergentSimulator, DirectedIlluminantRemapsButExclusionKeepsTheStratifiedDraw) {
   auto scene = MakeLampScene();
   constexpr auto kType = lumice::IlluminantType::kA;
   scene.light_source_.spectrum_ = kType;
@@ -204,6 +213,116 @@ TEST(DivergentSimulator, OnlyDirectedIlluminantBatchesRemapTheStratifiedDraw) {
     EXPECT_EQ(batch.root_ray_count_, roots);
     EXPECT_FLOAT_EQ(batch.emitted_energy_, roots * lumice::MeanIlluminantWeight(kType));
   }
+}
+
+TEST(DivergentSimulator, OrdinaryD65KeepsFullSupportAndCorrectsActualRootWeights) {
+  constexpr auto kType = lumice::IlluminantType::kD65;
+  constexpr unsigned kTickets = 1u << 24;
+  lumice::Logger logger{ "Test" };
+  const auto bins = lumice::ResolveWlPoolSize(logger);
+  std::vector<lumice::WlEntry> pool;
+  lumice::ComputeWlPool(lumice::Crystal::CreatePrism(1), true, kType, 0, 0, bins, pool);
+  const auto cdf = lumice::LampWavelengthCdf(pool, kTickets);
+  ASSERT_EQ(cdf.size(), bins + 1);
+  ASSERT_EQ(cdf.front(), 0u);
+  ASSERT_EQ(cdf.back(), kTickets);
+  ASSERT_EQ(std::adjacent_find(cdf.begin(), cdf.end(), std::greater_equal<>()), cdf.end());
+  for (size_t j = 0; j < bins; ++j) {
+    const double width = cdf[j + 1] - cdf[j];
+    const float u = static_cast<float>((cdf[j] + width * .5) / kTickets);
+    const auto sample = lumice::SampleLampIlluminant(cdf, kType, u);
+    EXPECT_NEAR(sample.wl_, 380 + 400 * (j + .5) / bins, .001);
+    EXPECT_NEAR(sample.weight_ * width / kTickets * bins, lumice::GetIlluminantSpd(kType, sample.wl_), 3e-5);
+  }
+
+  // Root history includes projected area. A unit-SPD control at the same
+  // seed has identical incidence and thus the same geometric factor.
+  auto scene = MakeLampScene();
+  scene.ray_num_ = 1;
+  scene.light_source_.spectrum_ = lumice::IlluminantType::kE;
+  const auto unit = RunLamp(scene);
+  scene.light_source_.spectrum_ = kType;
+  const auto sampled = RunLamp(scene);
+  ASSERT_GE(unit.history.size_, scene.ray_num_);
+  ASSERT_GE(sampled.history.size_, scene.ray_num_);
+  ASSERT_EQ(sampled.batches.size(), 1u);
+  lumice::RandomNumberGenerator rng(9137);
+  const double position = rng.GetUniform() * double(kTickets);
+  const auto right = std::upper_bound(cdf.begin(), cdf.end(), position);
+  const double width = *right - right[-1];
+  const double bin = (right - cdf.begin() - 1) + (position - right[-1]) / width;
+  const float wl = static_cast<float>(380 + 400 * bin / bins);
+  EXPECT_FLOAT_EQ(sampled.batches.front().curr_wl_, wl);
+  const float spd = lumice::GetIlluminantSpd(kType, wl);
+  EXPECT_GT(unit.history[0].w_, 0);
+  EXPECT_NEAR(sampled.history[0].w_ * width / kTickets * bins, unit.history[0].w_ * spd, 3e-5);
+}
+
+TEST(DivergentSimulator, OrdinaryD65SwitchesProposalWithDirectedLampsInOneRun) {
+  using Type = lumice::IlluminantType;
+  auto ordinary = MakeLampScene();
+  ordinary.light_source_.spectrum_ = Type::kD65;
+  ordinary.light_source_.lamp_->radius_ = .15f;
+  ordinary.ray_num_ = 128 * 8 + 7;
+  auto directed = ordinary;
+  directed.light_source_.spectrum_ = Type::kA;
+  directed.ms_[0].setting_[0].filter_.param_ = lumice::SimpleFilterParam{ lumice::RaypathFilterParam{ { 3, 5 } } };
+
+  const auto result = RunScenes({ ordinary, directed, ordinary }, false, 128);
+  ASSERT_EQ(result.batches.size(), 27u);
+  lumice::RandomNumberGenerator rng(9137);
+  lumice::WavelengthStratifier sequence;
+  lumice::Logger logger{ "Test" };
+  size_t index = 0;
+  for (auto type : { Type::kD65, Type::kA, Type::kD65 }) {
+    std::vector<lumice::WlEntry> pool;
+    lumice::ComputeWlPool(lumice::Crystal::CreatePrism(1), true, type, 0, 0, lumice::ResolveWlPoolSize(logger), pool);
+    const auto cdf = lumice::LampWavelengthCdf(pool, 1u << 24);
+    for (size_t j = 0; j < 9; ++j, ++index) {
+      SCOPED_TRACE(index);
+      const auto& batch = result.batches[index];
+      EXPECT_FLOAT_EQ(batch.curr_wl_, lumice::SampleLampIlluminant(cdf, type, sequence.NextUnit(rng)).wl_);
+      const auto roots = j == 8 ? 7u : 128u;
+      EXPECT_EQ(batch.root_ray_count_, roots);
+      EXPECT_FLOAT_EQ(batch.emitted_energy_, roots * lumice::MeanIlluminantWeight(type));
+    }
+  }
+}
+
+TEST(DivergentSimulator, OrdinaryProposalLeavesOtherScenesUniform) {
+  using Type = lumice::IlluminantType;
+  auto scene = MakeLampScene();
+  auto check_uniform = [](const lumice::SceneConfig& config) {
+    const auto result = RunLamp(config);
+    ASSERT_EQ(result.batches.size(), 1u);
+    lumice::RandomNumberGenerator rng(9137);
+    const float wl = 380 + 400 * rng.GetUniform();
+    EXPECT_FLOAT_EQ(result.batches.front().curr_wl_, wl);
+  };
+  for (auto type : { Type::kA, Type::kE, Type::kD50, Type::kD55, Type::kD75 }) {
+    scene.light_source_.spectrum_ = type;
+    check_uniform(scene);
+  }
+  scene.light_source_.spectrum_ = Type::kD65;
+  auto sun = scene;
+  sun.light_source_.lamp_.reset();
+  check_uniform(sun);
+  auto layers = scene;
+  layers.ms_.push_back(scene.ms_.front());
+  check_uniform(layers);
+  auto mixture = scene;
+  mixture.ms_[0].setting_.push_back(scene.ms_[0].setting_.front());
+  check_uniform(mixture);
+  auto& filter = scene.ms_[0].setting_[0].filter_;
+  filter.action_ = lumice::FilterConfig::kFilterOut;
+  check_uniform(scene);
+  filter.param_ = lumice::SimpleFilterParam{ lumice::RaypathFilterParam{ { 3, 5 } } };
+  check_uniform(scene);
+  filter.action_ = lumice::FilterConfig::kFilterIn;
+  filter.param_ = lumice::SimpleFilterParam{ lumice::RaypathFilterParam{ { 1, 3 } } };
+  check_uniform(scene);  // Rejected basal entry must discard the candidate.
+  filter.param_ = lumice::SimpleFilterParam{ lumice::EntryExitFilterParam{} };
+  check_uniform(scene);
 }
 
 TEST(DivergentSimulator, SingleScatteringIgnoresContinuationProbabilityAndNeverTracesLayerTwo) {

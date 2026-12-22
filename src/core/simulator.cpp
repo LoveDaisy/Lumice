@@ -1704,8 +1704,8 @@ void Simulator::Run() {
           // consumer renders black (loud) instead of silently collapsing onto a
           // flat spectrum (the bug fixed in a101c53e). Pool-less backends (CPU /
           // cpu_backend / legacy) keep one wl per physics batch + its SPD weight, the wl
-          // stratified across batches. Directed CPU lamps remap the same unit draw
-          // after the physical filter and realized crystal qualify.
+          // stratified across batches. Eligible CPU lamps remap that same unit draw
+          // without changing the emitted weight.
           // The emitted weight charged to the normalization denominator is the
           // BAND EXPECTATION of this illuminant, not the weight of whichever
           // wavelength this batch happens to draw. Both sub-branches below use it:
@@ -1997,27 +1997,36 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           chain_ctx = &chain_ctx_storage;
         }
         if (divergent_mode && cn == 0) {
-          // Validate the actual proposed index. Only adopt the remapped
-          // wavelength if the whole orbit qualifies, so fallback keeps its
-          // original stratified draw. A plan implies a single population.
           const auto* simple = std::get_if<SimpleFilterParam>(&s.filter_.param_);
-          const char* reason = "requires a simple raypath";
-          if (simple && std::holds_alternative<RaypathFilterParam>(*simple)) {
-            auto candidate = wl_param;
-            if (illuminant_unit) {
-              // Reuse the batch coordinate without consuming another draw. Cache
-              // only the proposal, never the sampled optics or emitted weight.
-              const auto type = std::get<IlluminantType>(config.light_source_.spectrum_);
-              if (workspace.lamp_illuminant != type) {
-                std::vector<WlEntry> pool;
-                ComputeWlPool(curr_crystal, true, type, 0, 0, ResolveWlPoolSize(logger_), pool);
-                // Fixed-point breakpoints exactly representable in float. The
-                // CPU coordinate is continuous, not a device PCG ticket.
-                workspace.lamp_cdf = LampWavelengthCdf(pool, 1u << 24);
-                workspace.lamp_illuminant = type;
-              }
-              candidate = SampleLampIlluminant(workspace.lamp_cdf, type, *illuminant_unit);
+          const bool raypath = simple && std::holds_alternative<RaypathFilterParam>(*simple);
+          // A lamp traces only layer zero, but even dormant layers put the
+          // configured scene outside the single-population D65 optimization.
+          const bool ordinary_d65 = simple && std::holds_alternative<NoneFilterParam>(*simple) &&
+                                    s.filter_.action_ == FilterConfig::kFilterIn && config.ms_.size() == 1 &&
+                                    ms_crystal_cnt == 1 && illuminant_unit &&
+                                    std::get<IlluminantType>(config.light_source_.spectrum_) == IlluminantType::kD65;
+
+          auto candidate = wl_param;
+          if (illuminant_unit && (raypath || ordinary_d65)) {
+            // Only SPD and XYZ enter the proposal. Neither crystal optics nor
+            // the sampled wavelength are cached across physics batches.
+            const auto type = std::get<IlluminantType>(config.light_source_.spectrum_);
+            if (workspace.lamp_illuminant != type) {
+              std::vector<WlEntry> pool;
+              ComputeWlPool(curr_crystal, true, type, 0, 0, ResolveWlPoolSize(logger_), pool);
+              // Fixed-point breakpoints exactly representable in float.
+              workspace.lamp_cdf = LampWavelengthCdf(pool, 1u << 24);
+              workspace.lamp_illuminant = type;
             }
+            candidate = SampleLampIlluminant(workspace.lamp_cdf, type, *illuminant_unit);
+          }
+
+          const char* reason = "requires a simple raypath";
+          if (ordinary_d65) {
+            wl_param = candidate;
+          } else if (raypath) {
+            // Validate the proposed index before adopting it. A rejected
+            // orbit keeps the original stratified wavelength and weight.
             const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
             const float index = curr_crystal.GetRefractiveIndex(candidate.wl_);
             reason = MakeLampPlan(s.crystal_.param_, curr_crystal, desc, { { index, candidate.weight_, 0, 0, 0 } },
