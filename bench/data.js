@@ -1,56 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797905383269,
+  "lastUpdate": 1797910894318,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "1912866b3d5c97ac9ee57b8f2a63abc5b8f404ae",
-          "message": "Merge pull request #728 from LoveDaisy/goal/add-density-aware-curve-refinement-across-all-cu\n\nAdd density-aware curve refinement across all curve kinds and fit Q^2 fiber x-axis",
-          "timestamp": "2026-12-06T18:18:38+08:00",
-          "tree_id": "b0886f1bb1db04315f9d5a361e95aa1c3e84601a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1912866b3d5c97ac9ee57b8f2a63abc5b8f404ae"
-        },
-        "date": 1796553026647,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 328719.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 505481.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 527834.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 456662.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4800,6 +4752,54 @@ window.BENCHMARK_DATA = {
             "value": 332159.4,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6a29ba077e7ada90fd5e8bf3b3310663a487f6ed",
+          "message": "Merge pull request #845 from LoveDaisy/goal/ship-guarded-cpu-lamp-acceleration-with-compensa\n\nShip guarded CPU lamp acceleration with compensated fallback",
+          "timestamp": "2026-12-22T11:38:40+08:00",
+          "tree_id": "dee78a1098e7d08034e05df2c0bb71a70b483a5e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6a29ba077e7ada90fd5e8bf3b3310663a487f6ed"
+        },
+        "date": 1797910892133,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 336322.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 495327.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 536602,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 311858.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
