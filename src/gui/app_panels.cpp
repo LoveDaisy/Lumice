@@ -1264,7 +1264,7 @@ void RenderViewControlsGroup(GuiState& state) {
   {
     const components::ControlWidth control_width{ -(UiPx(kLabelColWidth) + LabelColumnGapX()) };
     components::DrawSectionHeading("Lens");
-    // Use BeginCombo + Selectable to honour kLensTypePresentationOrder (gui_state.hpp).
+    // Use BeginCombo + Selectable to honour kLensTypePresentationOrder (scene_document.hpp).
     // The enum value (r.lens_type) is preserved unchanged; only the display order differs.
     // Every label in this group and the Display group below is the registry's (PanelLabel), the
     // same word the Summary window prints for the field — see panels.cpp's Sun block for why.

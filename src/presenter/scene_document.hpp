@@ -611,7 +611,7 @@ inline bool RayAllocationFromJsonName(const std::string& spelled) {
   return spelled == "adaptive";
 }
 
-// Lens type names (order must match Core's LensParam::LensType enum)
+// Display labels indexed by stable lens ID.
 inline const char* const kLensTypeNames[] = {
   "Linear",
   "Fisheye Equal Area",
@@ -625,20 +625,10 @@ inline const char* const kLensTypeNames[] = {
   "Dual Fisheye Orthographic",
   "Globe",
 };
-constexpr int kLensTypeCount = 11;
 static_assert(sizeof(kLensTypeNames) / sizeof(*kLensTypeNames) == kLensTypeCount,
               "kLensTypeNames length must match kLensTypeCount");
-static_assert(kLensTypeGlobe == kLensTypeCount - 1, "LensType enum terminal value must match kLensTypeCount - 1");
 
-// Display order for the Lens Type combo. Decoupled from enum values so that
-// orthographic variants group with their fisheye / dual-fisheye siblings
-// without breaking shader and JSON serialization (which use the enum value
-// directly as the wire index). The static_assert below pins the array length
-// to kLensTypeCount so every new LensType is forced to declare a slot here.
-// Note: the size assert does NOT check for duplicates — a value listed twice
-// while another is omitted has the same length but silently hides the
-// omitted lens from the combo. When adding/renaming entries, manually
-// verify that every LensType appears here exactly once.
+// Group orthographic variants with their siblings. Shaders use IDs, documents use names.
 inline constexpr int kLensTypePresentationOrder[] = {
   kLensTypeLinear,
   kLensTypeFisheyeEqualArea,
@@ -652,8 +642,18 @@ inline constexpr int kLensTypePresentationOrder[] = {
   kLensTypeRectangular,
   kLensTypeGlobe,
 };
-static_assert(sizeof(kLensTypePresentationOrder) / sizeof(*kLensTypePresentationOrder) == kLensTypeCount,
-              "kLensTypePresentationOrder must list every LensType exactly once");
+static_assert(
+    [] {
+      bool seen[kLensTypeCount]{};
+      for (int id : kLensTypePresentationOrder) {
+        if (!IsLensId(id) || seen[id]) {
+          return false;
+        }
+        seen[id] = true;
+      }
+      return sizeof(kLensTypePresentationOrder) / sizeof(*kLensTypePresentationOrder) == kLensTypeCount;
+    }(),
+    "kLensTypePresentationOrder must list every LensType exactly once");
 
 // Dual fisheye overlap: max |sky.z| for the overlap zone.
 // = sin(5°) ≈ 0.0872. Each hemisphere extends 5° past the equator.
@@ -713,7 +713,7 @@ static_assert(sizeof(kSimResolutionLabels) / sizeof(*kSimResolutionLabels) == kS
               "kSimResolutionLabels must cover kSimResolutions");
 
 struct RenderConfig {
-  int lens_type = 0;  // Index into kLensTypeNames
+  int lens_type = kLensTypeLinear;  // Stable ID, also the index into kLensTypeNames
   float fov = 90.0f;
   float elevation = 0.0f;
   float azimuth = 0.0f;
@@ -1048,10 +1048,7 @@ struct ViewDefaults {
 };
 
 // Default view parameters per lens type, used by the View `Reset` button.
-// Uses explicit lens-type sets (kFov180LensTypes / explicit orthographic /
-// kLensTypeGlobe) instead of range comparisons, so adding a new LensType
-// fails the kFov180LensTypeCount static_assert rather than silently picking
-// a default.
+// Review the 180-degree subset and globe exception when adding a lens.
 inline ViewDefaults DefaultViewParamsFor(int lens_type) {
   float fov = 90.0f;  // linear / rectangular / orthographic family / fallback
   float azimuth = 0.0f;

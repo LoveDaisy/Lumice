@@ -864,15 +864,36 @@ it, even after switching from Print to Screen. Export writes `[-1, -1, -1]`.
 
 #### lens (Lens Configuration)
 
+The [orthographic example](../examples/lens_orthographic.json) reaches 180° at the minimum focal length.
+
 ```json
-{
-  "type": "linear" | "fisheye_equal_area" | "fisheye_equidistant" | "fisheye_stereographic" | "dual_fisheye_equal_area" | "dual_fisheye_equidistant" | "dual_fisheye_stereographic" | "rectangular" | "fisheye_orthographic" | "dual_fisheye_orthographic" | "globe",
-  "fov": <angle>  // or "f": <focal length>
-}
+{ "type": "fisheye_orthographic", "f": 12 }
 ```
 
-**Defaults**:
-- `type`: "linear"
+Use these strings in `lens.type` and in `renderer.lens_type` in both old and current `.lmc` files.
+The [C API](interfaces/c_api.md#lens-ids-and-view-validation) uses stable IDs. The GUI groups
+each orthographic lens with its fisheye siblings, so the fifth menu item has ID 8.
+Menu positions have no meaning in a file.
+
+| ID | JSON name | Focal formula | Maximum FOV |
+|---:|---|---|---:|
+| 0 | `linear` | Linear | 179° |
+| 1 | `fisheye_equal_area` | Equal area | 360° |
+| 2 | `fisheye_equidistant` | Equidistant | 360° |
+| 3 | `fisheye_stereographic` | Stereographic | 359° |
+| 4 | `dual_fisheye_equal_area` | Equal area | 360° |
+| 5 | `dual_fisheye_equidistant` | Equidistant | 360° |
+| 6 | `dual_fisheye_stereographic` | Stereographic | 360° |
+| 7 | `rectangular` | Rectangular | — |
+| 8 | `fisheye_orthographic` | Orthographic | 180° |
+| 9 | `dual_fisheye_orthographic` | Orthographic | 180° |
+| 10 | `globe` | Linear | 90° |
+
+Omitting the entire `lens` selects `linear` at 90°. A supplied object requires `type`.
+The CLI and scene API reject missing or unknown types. GUI import warns and uses `linear` in either case.
+Scene parsing checks angles even for full-sky dual fisheyes. Except for `rectangular`, the angle
+must be positive and at most the listed maximum.
+
 - `fov`: 90.0 (degrees); `globe` defaults to 30.0. The default applies only when the lens object states **neither** `fov` nor `f`; when it does, the document renders at that default and one WARNING line is logged naming the angle that was chosen (`lens: neither "fov" nor "f" given; using the default fov=...`), so an author who never wrote the angle can see which one they got. The GUI's import path applies the same default and reports it in its import warning.
 
 **Note**:
@@ -880,13 +901,16 @@ it, even after switching from Print to Screen. Export writes `[-1, -1, -1]`.
 - `fisheye_orthographic` and `dual_fisheye_orthographic` are capped at **180°** (the projection formula `r = f·sin(θ)` aliases past θ=90°); values above 180 are rejected.
 - `dual_fisheye_orthographic` does not support the `overlap` parameter (silently ignored).
 - You can use `f` (focal length in mm, based on 35mm film) instead of `fov`. In the formulas below, `d = 12mm` is half the short edge of the 35mm-film-equivalent frame (35mm film's short edge is 24mm) — the same short-edge convention `fov` itself uses. The program converts `f` to `fov` using the correct formula for each projection model. The GUI's import path reads `f` too, through the same conversion (`src/util/lens_focal.hpp`, the one implementation both readers call), so a config written with `f` opens in the GUI at the same `fov` the CLI renders it at; the GUI's own export writes `fov` only. When `fov` is present it wins and `f` is ignored, on both sides.
-  - Linear: `fov = 2·atan(d/f)`
-  - Equal area: `fov = 4·arcsin(d/(2f))`
-  - Equidistant: `fov = 2d/f` (radians → degrees)
-  - Stereographic: `fov = 4·arctan(d/(2f))`
-  - Orthographic: `fov = 2·arcsin(d/f)` (requires `f ≥ 12mm` for fov=180)
-  - Rectangular: `f` is ignored (always full-sky)
-  - Globe: same formula as Linear (`fov = 2·atan(d/f)`) — the globe's on-image scale is the linear model's, see `ComputeLensScale`
+  - Linear — `2·atan(d/f)`
+  - Equal area — `4·asin(d/(2f))` (`f ≥ 6 mm`)
+  - Equidistant — `2d/f`
+  - Stereographic — `4·atan(d/(2f))`
+  - Orthographic — `2·asin(d/f)` (`f ≥ 12 mm`)
+  - Rectangular — ignores focal length and returns 0.
+
+Convert the angular results from radians to degrees. At their lower limits equal area and
+orthographic give 360° and 180° respectively. For positive focal lengths below those limits,
+scene parsing rejects the value and GUI import warns and uses 90°.
 
 **`globe` lens (outside-in perspective view of the celestial sphere)**:
 - Projection model: a pinhole perspective camera placed at distance `D = 4.0` (in unit-sphere radii) from the unit sphere centered at the world origin, looking toward the sphere center. The shader ray-traces against the unit sphere and shades the sample pointed to by the hit point.
@@ -1208,7 +1232,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
 - `scene.light_source.type` must be "sun" or "lamp"; lamps require the physical fields and support checks described above
 - `filter[].type` must be "none", "raypath", "entry_exit", "direction", "crystal", or "complex"
 - `render[].visible` must be "upper", "lower", or "full"
-- `render[].lens.type` must be "linear", "fisheye_equal_area", "fisheye_equidistant", "fisheye_stereographic", "dual_fisheye_equal_area", "dual_fisheye_equidistant", "dual_fisheye_stereographic", "rectangular", "fisheye_orthographic", "dual_fisheye_orthographic", or "globe"
+- `render[].lens.type` must use a name from the [lens table](#lens-lens-configuration).
 
 ## Common Configuration Errors
 
@@ -1717,7 +1741,7 @@ Alongside that, a `presets` subtree carries per-preset overrides for the built-i
 
 ```json
 {
-  "renderer": { "lens_type": "..." },
+  "renderer": { "lens_type": "fisheye_orthographic" },
   "presets": {
     "axis": {
       "column": { "zenith_std": 0.3, "zenith_type": "laplacian" }

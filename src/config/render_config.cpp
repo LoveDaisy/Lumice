@@ -201,6 +201,16 @@ bool HasDuplicateMarkerId(const std::vector<MarkerStyleParam>& markers, MarkerRe
 
 
 // ========== LensParam ==========
+// Preserve the original enum codec's linear fallback. Scene decoding checks membership first.
+void to_json(nlohmann::json& j, LensParam::LensType type) {
+  j = kLensDefinitions[IsLensId(type) ? type : LensParam::kLinear].name;
+}
+
+void from_json(const nlohmann::json& j, LensParam::LensType& type) {
+  const auto id = j.is_string() ? FindLensId(j.get_ref<const std::string&>()) : std::nullopt;
+  type = static_cast<LensParam::LensType>(id.value_or(LensParam::kLinear));
+}
+
 void to_json(nlohmann::json& j, const LensParam& l) {
   j["type"] = l.type_;
   j["fov"] = l.fov_;
@@ -211,37 +221,8 @@ void from_json(const nlohmann::json& j, LensParam& l) {
   if (j.contains("fov")) {
     j.at("fov").get_to(l.fov_);
   } else if (j.contains("f")) {
-    // The formulas live in util/lens_focal.hpp, the one function the GUI's import path also calls;
-    // this switch only names which of its six families each lens type belongs to. The GUI keeps the
-    // same map over its own LensType in src/gui/file_io.cpp — a new enumerator here must be added
-    // there too, and neither switch writes a `default:` so the compiler points at the one missed.
     const float f = j.at("f").get<float>();
-    LensFocalFormula formula = LensFocalFormula::kLinear;
-    switch (l.type_) {
-      case LensParam::kLinear:
-      case LensParam::kGlobe:
-        formula = LensFocalFormula::kLinear;
-        break;
-      case LensParam::kFisheyeEqualArea:
-      case LensParam::kDualFisheyeEqualArea:
-        formula = LensFocalFormula::kFisheyeEqualArea;
-        break;
-      case LensParam::kFisheyeEquidistant:
-      case LensParam::kDualFisheyeEquidistant:
-        formula = LensFocalFormula::kFisheyeEquidistant;
-        break;
-      case LensParam::kFisheyeStereographic:
-      case LensParam::kDualFisheyeStereographic:
-        formula = LensFocalFormula::kFisheyeStereographic;
-        break;
-      case LensParam::kFisheyeOrthographic:
-      case LensParam::kDualFisheyeOrthographic:
-        formula = LensFocalFormula::kFisheyeOrthographic;
-        break;
-      case LensParam::kRectangular:
-        formula = LensFocalFormula::kRectangular;
-        break;
-    }
+    const auto formula = kLensDefinitions[l.type_].formula;
     const std::optional<float> fov = LensFocalLengthToFovDegrees(formula, f);
     if (!fov.has_value()) {
       // The two families with a domain edge, each rejected with the message it has always had.

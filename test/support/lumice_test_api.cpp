@@ -8,7 +8,7 @@
 #include <memory>
 
 #include "core/annotation_overlay.hpp"
-#include "server/c_api_internal.hpp"  // ToAnnotationViewSnapshot (a56: single translation owner)
+#include "server/c_api_render_internal.hpp"  // ToAnnotationViewSnapshot (a56: single translation owner)
 #include "thread_budget.hpp"
 
 namespace {
@@ -27,16 +27,12 @@ LUMICE_ErrorCode LUMICE_TEST_ComputeRenderDomainMask(const LUMICE_AnnotationView
   if (!view || !out) {
     return LUMICE_ERR_NULL_ARG;
   }
-  if (view->lens_type < 0 || view->lens_type > LUMICE_LENS_TYPE_GLOBE) {
-    return LUMICE_ERR_INVALID_VALUE;
-  }
-  if (view->visible != LUMICE_VISIBLE_UPPER && view->visible != LUMICE_VISIBLE_LOWER &&
-      view->visible != LUMICE_VISIBLE_FULL) {
+  if (!lumice::capi::AnnotationViewEnumsValid(*view)) {
     return LUMICE_ERR_INVALID_VALUE;
   }
 
   // Same view translation LUMICE_ComputeAnnotationAnchors performs (ToAnnotationViewSnapshot,
-  // server/c_api_internal.hpp — a56: single owner), feeding the core sweep the CLI renderer
+  // server/c_api_render_internal.hpp), feeding the core sweep the CLI renderer
   // composites against. No line list, no markers, and no label walk: every other Request field
   // keeps its default (empty lists, zenith_nadir = false), and `labels` is switched off explicitly
   // because its default is on. The drawable sweep is independent of all of them — the parity test

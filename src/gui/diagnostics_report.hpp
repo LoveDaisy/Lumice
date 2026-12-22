@@ -108,7 +108,7 @@ enum class DisplayCommit {
 // field here to hide in.
 struct FrozenViewSettings {
   int resolution_tier = 0;  // kSimResolutions value (512/1024/2048/4096)
-  int lens_type = 0;        // LensType enum value (gui_constants.hpp)
+  int lens_type = 0;        // Stable lens ID (scene_constants.hpp)
   float fov = 0.0f;         // degrees
   float ray_num_millions = 0.0f;
   int max_hits = 0;

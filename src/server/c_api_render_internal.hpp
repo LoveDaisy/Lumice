@@ -7,6 +7,8 @@
 
 #include "core/annotation_overlay.hpp"
 #include "include/lumice_render.h"
+#include "include/lumice_scene.h"
+#include "util/lens_types.hpp"
 
 // Translate the public LUMICE_AnnotationView into core's internal
 // lumice::annotation::ViewSnapshot. This is the single implementation of that field mapping
@@ -21,7 +23,7 @@ namespace lumice::capi {
 // LUMICE_AnnotationView (the IN_FRAME analysis request, LUMICE_UnprojectPixel and
 // LUMICE_ProjectDirection).
 inline bool AnnotationViewEnumsValid(const LUMICE_AnnotationView& v) {
-  if (v.lens_type < 0 || v.lens_type > LUMICE_LENS_TYPE_GLOBE) {
+  if (!IsLensId(v.lens_type)) {
     return false;
   }
   return v.visible == LUMICE_VISIBLE_UPPER || v.visible == LUMICE_VISIBLE_LOWER || v.visible == LUMICE_VISIBLE_FULL;

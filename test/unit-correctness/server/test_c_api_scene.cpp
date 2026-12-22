@@ -12,6 +12,7 @@
 #include "include/lumice_scene.h"
 #include "server/c_api_internal.hpp"  // ConfigScratch(+Guard) + ConfigToJson + SceneRoot (internal)
 #include "util/color_space.hpp"       // LinearToSrgb (the struct-is-linear / key-is-sRGB split)
+#include "util/lens_types.hpp"
 
 // White-box tests for the LUMICE_Scene opaque handle (type + lifecycle + Add*/Set* build API).
 //
@@ -838,31 +839,42 @@ TEST(SceneRoundTrip, RendererAndScatterLayer) {
   ExpectLosslessRoundTrip(g.get());
 }
 
-// Every lens projection must survive Scene -> JSON -> Scene. The C API <-> core lens mapping is a
-// hand-written switch on both sides, so a single transposed arm would silently render a config
-// through the wrong projection; a whole-corpus test cannot catch that for the projections the
-// corpus happens not to use. The FOVs stay inside each type's MaxFov (core rejects the rest).
+// Pin both public spellings against published ID order and literal JSON. A round trip alone
+// cannot detect a permutation that affects both directions.
 TEST(SceneRoundTrip, EveryLensTypeAndVisibleRange) {
   struct LensCase {
     int type;
+    LUMICE_LensType render_type;
+    const char* name;
     float fov;
   };
   const LensCase lenses[] = {
-    { LUMICE_LENS_TYPE_LINEAR, 120.0f },
-    { LUMICE_LENS_TYPE_FISHEYE_EQUAL_AREA, 200.0f },
-    { LUMICE_LENS_TYPE_FISHEYE_EQUIDISTANT, 240.0f },
-    { LUMICE_LENS_TYPE_FISHEYE_STEREOGRAPHIC, 300.0f },
-    { LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA, 180.0f },
-    { LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUIDISTANT, 190.0f },
-    { LUMICE_LENS_TYPE_DUAL_FISHEYE_STEREOGRAPHIC, 210.0f },
-    { LUMICE_LENS_TYPE_RECTANGULAR, 0.0f },  // full-sky by definition; core ignores fov
-    { LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC, 180.0f },
-    { LUMICE_LENS_TYPE_DUAL_FISHEYE_ORTHOGRAPHIC, 150.0f },
-    { LUMICE_LENS_TYPE_GLOBE, 90.0f },
+    { LUMICE_LENS_TYPE_LINEAR, LUMICE_LENS_LINEAR, "linear", 120.0f },
+    { LUMICE_LENS_TYPE_FISHEYE_EQUAL_AREA, LUMICE_LENS_FISHEYE_EQUAL_AREA, "fisheye_equal_area", 200.0f },
+    { LUMICE_LENS_TYPE_FISHEYE_EQUIDISTANT, LUMICE_LENS_FISHEYE_EQUIDISTANT, "fisheye_equidistant", 240.0f },
+    { LUMICE_LENS_TYPE_FISHEYE_STEREOGRAPHIC, LUMICE_LENS_FISHEYE_STEREOGRAPHIC, "fisheye_stereographic", 300.0f },
+    { LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA, LUMICE_LENS_DUAL_FISHEYE_EQUAL_AREA, "dual_fisheye_equal_area",
+      180.0f },
+    { LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUIDISTANT, LUMICE_LENS_DUAL_FISHEYE_EQUIDISTANT, "dual_fisheye_equidistant",
+      190.0f },
+    { LUMICE_LENS_TYPE_DUAL_FISHEYE_STEREOGRAPHIC, LUMICE_LENS_DUAL_FISHEYE_STEREOGRAPHIC, "dual_fisheye_stereographic",
+      210.0f },
+    { LUMICE_LENS_TYPE_RECTANGULAR, LUMICE_LENS_RECTANGULAR, "rectangular",
+      0.0f },  // full-sky by definition; core ignores fov
+    { LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC, LUMICE_LENS_FISHEYE_ORTHOGRAPHIC, "fisheye_orthographic", 180.0f },
+    { LUMICE_LENS_TYPE_DUAL_FISHEYE_ORTHOGRAPHIC, LUMICE_LENS_DUAL_FISHEYE_ORTHOGRAPHIC, "dual_fisheye_orthographic",
+      150.0f },
+    { LUMICE_LENS_TYPE_GLOBE, LUMICE_LENS_GLOBE, "globe", 90.0f },
   };
+  static_assert(sizeof(lenses) / sizeof(*lenses) == lumice::kLensCount);
   const int visibles[] = { LUMICE_VISIBLE_UPPER, LUMICE_VISIBLE_LOWER, LUMICE_VISIBLE_FULL };
 
+  int expected_id = 0;
   for (const auto& lens : lenses) {
+    SCOPED_TRACE(lens.name);
+    EXPECT_EQ(lens.type, expected_id);
+    EXPECT_EQ(lens.render_type, expected_id);
+    ++expected_id;
     for (int visible : visibles) {
       SceneGuard g;
       int id = -1;
@@ -875,10 +887,15 @@ TEST(SceneRoundTrip, EveryLensTypeAndVisibleRange) {
       r.visible = visible;
       r.ray_color[0] = r.ray_color[1] = r.ray_color[2] = -1.0f;
       r.horizon = 1;
-      ASSERT_EQ(LUMICE_SceneAddRenderer(g.get(), &r, &id), LUMICE_OK)
-          << "lens_type=" << lens.type << " visible=" << visible;
-      // The round trip re-parses through core, so a mis-mapped enum surfaces either as a rejection
-      // or as a root mismatch here.
+      if (LUMICE_SceneAddRenderer(g.get(), &r, &id) != LUMICE_OK) {
+        ADD_FAILURE() << "visible=" << visible;
+        continue;
+      }
+      EXPECT_EQ(SceneRoot(g.get()).at("render").at(0).at("lens").at("type"), lens.name);
+      LUMICE_RenderParam decoded{};
+      EXPECT_EQ(LUMICE_SceneGetRenderer(g.get(), 0, &decoded), LUMICE_OK);
+      EXPECT_EQ(decoded.lens_type, lens.type);
+      EXPECT_EQ(decoded.visible, visible);
       ExpectLosslessRoundTrip(g.get());
     }
   }

@@ -2,7 +2,7 @@
 #define LUMICE_BASE_H_
 
 // The foundation every other capability header builds on: symbol visibility (LUMICE_API), the
-// opaque handle types, error codes, the ray-count type, logging and the product version. Every
+// opaque handle types, error codes, the ray-count type, shared lens IDs, logging and the product version. Every
 // other lumice_*.h includes it; it includes none of them.
 
 #include <stddef.h>
@@ -10,6 +10,20 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// Stable projection IDs shared by scene and render. Keep these integer macros usable in #if.
+// Append new IDs without renumbering existing views. GUI display positions are independent.
+#define LUMICE_LENS_TYPE_LINEAR 0
+#define LUMICE_LENS_TYPE_FISHEYE_EQUAL_AREA 1
+#define LUMICE_LENS_TYPE_FISHEYE_EQUIDISTANT 2
+#define LUMICE_LENS_TYPE_FISHEYE_STEREOGRAPHIC 3
+#define LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUAL_AREA 4
+#define LUMICE_LENS_TYPE_DUAL_FISHEYE_EQUIDISTANT 5
+#define LUMICE_LENS_TYPE_DUAL_FISHEYE_STEREOGRAPHIC 6
+#define LUMICE_LENS_TYPE_RECTANGULAR 7
+#define LUMICE_LENS_TYPE_FISHEYE_ORTHOGRAPHIC 8
+#define LUMICE_LENS_TYPE_DUAL_FISHEYE_ORTHOGRAPHIC 9
+#define LUMICE_LENS_TYPE_GLOBE 10
 
 // Symbol visibility. Which functions a shared library exports is decided at link time by that
 // library's export list, generated from its surface headers by scripts/gen_export_list.py (root

@@ -1,5 +1,8 @@
 #pragma once
 #include <cstddef>
+
+#include "util/lens_types.hpp"
+
 namespace lumice::gui {
 // How many characters of a filter's raypath body the entry card's summary keeps before it cuts to
 // "...". A named constant rather than a literal at each of its two sites, so that the number and
@@ -29,35 +32,20 @@ constexpr int kMaxAnnotationCircles = 16;
 // horizon and markers included, not just the circles) instead of just dropping the excess circles.
 
 
-// Lens projection types. Order must match kLensTypeNames in gui_state.hpp
-// and Core's LensParam::LensType enum. Static asserts in gui_state.hpp guard
-// the array length; ordering itself must be kept in sync manually.
+// Stored IDs, independent of the combo positions in scene_document.hpp.
 enum LensType : int {
-  kLensTypeLinear = 0,
-  kLensTypeFisheyeEqualArea = 1,
-  kLensTypeFisheyeEquidist = 2,
-  kLensTypeFisheyeStereographic = 3,
-  kLensTypeDualFisheyeEqualArea = 4,
-  kLensTypeDualFisheyeEquidist = 5,
-  kLensTypeDualFisheyeStereographic = 6,
-  kLensTypeRectangular = 7,
-  kLensTypeFisheyeOrthographic = 8,
-  kLensTypeDualFisheyeOrthographic = 9,
-  kLensTypeGlobe = 10,
+#define LUMICE_PRESENTER_LENS(id, core, presenter, name, formula) kLensType##presenter = LUMICE_LENS_TYPE_##id,
+  LUMICE_FOR_EACH_LENS(LUMICE_PRESENTER_LENS)
+#undef LUMICE_PRESENTER_LENS
 };
+inline constexpr int kLensTypeCount = kLensCount;
 
 // Lenses whose shader path skips the view matrix (full-sphere mapping):
 // dual fisheye (4-6), rectangular (7), dual orthographic (9). For these,
 // elevation/azimuth/roll/FOV slider have no visual effect and are disabled in UI.
 // SINGLE SOURCE OF TRUTH for the "full-sky" set.
 //
-// Two-layer guarding:
-//   * kLensTypePresentationOrder's static_assert(== kLensTypeCount) in
-//     gui_state.hpp forces a developer to ACK every new LensType — that's
-//     where the "did you classify this lens?" prompt fires.
-//   * The static_assert below only guards kFullSkyLensTypes itself: it
-//     catches accidental edits to this array (size drift) and reminds the
-//     reviewer to update the literal alongside any policy change here.
+// The combo checks completeness separately. Review this subset when adding a projection.
 inline constexpr int kFullSkyLensTypes[] = {
   kLensTypeDualFisheyeEqualArea, kLensTypeDualFisheyeEquidist,     kLensTypeDualFisheyeStereographic,
   kLensTypeRectangular,          kLensTypeDualFisheyeOrthographic,
@@ -103,8 +91,7 @@ inline constexpr bool LensIsFullSky(int lens_type) {
 // the distinction is invisible at this call site and worth stating: a per-pixel domain
 // test may exclude no lens at all, globe least of all. Do not reuse this array as one.
 //
-// The static_assert below guards array size; ordering is enforced by
-// kLensTypePresentationOrder in gui_state.hpp.
+// This subset is unordered. Its size check only guards against accidental additions or removals.
 inline constexpr int kLensBorderLensTypes[] = {
   kLensTypeFisheyeEqualArea,        kLensTypeFisheyeEquidist,     kLensTypeFisheyeOrthographic,
   kLensTypeDualFisheyeEqualArea,    kLensTypeDualFisheyeEquidist, kLensTypeDualFisheyeStereographic,
@@ -130,8 +117,7 @@ inline constexpr bool LensHasBorder(int lens_type) {
 // two sets overlap but are not equal: e.g. kLensTypeRectangular is full-sky
 // but its default FOV is 90, not 180.
 //
-// The static_assert below guards array size; ordering is enforced by
-// kLensTypePresentationOrder in gui_state.hpp.
+// This subset is unordered. Its size check only guards against accidental additions or removals.
 inline constexpr int kFov180LensTypes[] = {
   kLensTypeFisheyeEqualArea,     kLensTypeFisheyeEquidist,     kLensTypeFisheyeStereographic,
   kLensTypeDualFisheyeEqualArea, kLensTypeDualFisheyeEquidist, kLensTypeDualFisheyeStereographic,
@@ -156,7 +142,7 @@ inline constexpr bool LensIsFov180(int lens_type) {
 // shader string).
 inline constexpr float kGlobeCameraD = 4.0f;
 
-// Visible region selector (base hemisphere). Order must match kVisibleNames in gui_state.hpp.
+// Visible region selector (base hemisphere). Order must match kVisibleNames in scene_document.hpp.
 // Front-hemisphere clipping is an independent flag (RenderConfig::front), not an enum value.
 enum Visible : int {
   kVisibleUpper = 0,

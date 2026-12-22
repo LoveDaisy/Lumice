@@ -1498,6 +1498,14 @@ TEST(DocumentRoundtripChain, RayAllocationIsSpelledOnDiskTheWayCoreSpellsIt) {
   }
 }
 
+TEST(DocumentRoundtripChain, LensMenuGroupsSiblingsIndependentlyOfStoredIds) {
+  constexpr int expected[] = { 0, 1, 2, 3, 8, 4, 5, 6, 9, 7, 10 };
+  static_assert(sizeof(expected) / sizeof(*expected) == kLensTypeCount);
+  for (int i = 0; i < kLensTypeCount; ++i) {
+    EXPECT_EQ(kLensTypePresentationOrder[i], expected[i]) << i;
+  }
+}
+
 // Every lens type must be spelled on disk the way core spells it, and read back to the same value.
 //
 // All eleven, not just the three that were once missing from the writer's name table: the table is
@@ -1505,8 +1513,7 @@ TEST(DocumentRoundtripChain, RayAllocationIsSpelledOnDiskTheWayCoreSpellsIt) {
 // case that only probed the newest entries would read that as green. The spellings are asserted as
 // literals rather than read out of the writer's own constant — a case that reads the table it is
 // checking cannot see the table being wrong, only being inconsistent with itself. They are core's
-// wire vocabulary (config/render_config.hpp's NLOHMANN_JSON_SERIALIZE_ENUM for LensParam::LensType),
-// which is the same word list the CLI writes and reads, so the two layers cannot drift apart.
+// wire vocabulary, shared with the CLI through util/lens_types.hpp.
 TEST(DocumentRoundtripChain, LensTypeIsSpelledOnDiskTheWayCoreSpellsIt) {
   struct Row {
     int value;

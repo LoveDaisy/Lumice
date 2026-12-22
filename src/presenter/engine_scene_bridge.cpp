@@ -23,8 +23,6 @@
 #include "presenter/filter_text.hpp"
 #include "presenter/project_codec.hpp"
 #include "util/color_space.hpp"
-#include "util/lens_focal.hpp"
-#include "util/lens_fov_default.hpp"
 #include "util/path_utils.hpp"
 namespace lumice::gui {
 using json = nlohmann::json;
@@ -1168,10 +1166,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
     //   kJsonExport — "what would the CLI have to be told to draw the picture on screen?"
     //                 Export the effective view, including the lens-dependent front clip.
     if (for_export) {
-      // Both index the same enumeration by construction: kLensTypeNames is declared "order must
-      // match Core's LensParam::LensType enum" (gui_state.hpp) and LUMICE_LENS_TYPE_* is that enum
-      // (lumice_scene.h), so the GUI's combo index IS the C API constant. Same for kVisibleNames
-      // {Upper,Lower,Full} vs LUMICE_VISIBLE_{UPPER,LOWER,FULL} = {0,1,2}.
+      // The document stores the stable C lens ID. The combo position is presentation-only.
       dst.lens_type = r.lens_type;
       dst.lens_fov = r.fov;
       dst.visible = r.visible;

@@ -23,8 +23,7 @@
 #include "presenter/document_json.hpp"
 #include "presenter/document_semantics.hpp"
 #include "presenter/xyz_half_codec.hpp"
-#include "util/lens_focal.hpp"
-#include "util/lens_fov_default.hpp"
+#include "util/lens_types.hpp"
 #include "util/path_utils.hpp"
 extern "C" unsigned char* stbi_zlib_compress(unsigned char*, int, int*, int);
 namespace lumice::gui {
@@ -716,27 +715,19 @@ void ParseCrystalIntoMap(const json& jc, std::map<int, CrystalConfig>& crystal_m
   }
 }
 
-// kLensTypeCount is the loop bound rather than sizeof(kLensTypeJsonNames)/sizeof(...) on purpose:
-// the static_assert beside that table makes the two the same number at compile time, and spelling
-// the external count keeps this reader in the shape its two sibling tables already use
-// (kVisibleJsonNames / kAspectPresetJsonNames). The count was never the defect — the table was
-// short, and a self-referential bound would have hidden that by silently walking eight entries
-// while the writer walked eleven.
-//
 // Unknown text falls back to linear, which is also the missing-key answer, and says so out loud.
 // The notice is the point: a document written by a build where the short table read out of bounds
 // carries whatever bytes happened to sit past the array, and that string is unpredictable by
 // construction, so no key-driven migration can recognise it. What CAN be done is refuse to lose the
 // setting silently — the fallback stays, the silence does not.
 int LensTypeFromString(const std::string& s) {
-  for (int i = 0; i < kLensTypeCount; i++) {
-    if (s == kLensTypeJsonNames[i])
-      return i;
+  if (const auto id = FindLensId(s)) {
+    return *id;
   }
   GUI_LOG_WARNING("[FileIO] Unrecognized renderer.lens_type \"{}\"; loading as linear.", s);
   AppendDocumentLoadNotice("renderer.lens_type states an unrecognized value \"" + s +
                            "\"; loaded as linear. Choose the intended lens in the GUI or correct the source config.");
-  return 0;  // default: linear
+  return kLensTypeLinear;
 }
 
 // Unknown text falls back to relative, which is also the missing-key answer — the same rule core's
@@ -827,7 +818,7 @@ int SimResolutionIndexFromValue(int value) {
 
 json SerializeRendererForGui(const RenderConfig& r) {
   json jr;
-  jr["lens_type"] = kLensTypeJsonNames[r.lens_type];
+  jr["lens_type"] = kLensDefinitions[r.lens_type].name;
   jr["fov"] = r.fov;
   jr["elevation"] = r.elevation;
   jr["azimuth"] = r.azimuth;
@@ -860,7 +851,7 @@ RenderConfig ParseRendererFromGuiJson(const json& jr) {
   // The three string/index-mapped fields below route their fallback through the SAME name/value
   // table the serializer writes with, so the absent-key default is RenderConfig's default rather
   // than a spelling of it that has to be kept in step by hand.
-  r.lens_type = LensTypeFromString(jr.value("lens_type", kLensTypeJsonNames[RenderConfig{}.lens_type]));
+  r.lens_type = LensTypeFromString(jr.value("lens_type", kLensDefinitions[RenderConfig{}.lens_type].name));
   r.fov = jr.value("fov", RenderConfig{}.fov);
   r.elevation = jr.value("elevation", RenderConfig{}.elevation);
   r.azimuth = jr.value("azimuth", RenderConfig{}.azimuth);

@@ -36,8 +36,7 @@
 #include <string>
 #include <system_error>
 
-// Core's own lens decoder is the oracle for D-6c: the composition target links lumice_obj for
-// exactly this kind of cross-check (test/CMakeLists.txt names the exemption).
+// Cross-check both production readers against independent expected angles.
 #include "config/render_config.hpp"
 #include "gui/app.hpp"
 #include "gui/file_io.hpp"
@@ -591,102 +590,91 @@ TEST(JsonImportContractChain, AJsonRenderLensWithStatedFovIsSilent) {
   EXPECT_TRUE(PeekLoadNotice().empty()) << PeekLoadNotice();
 }
 
-// D-6c: a lens that states `f` (focal length) instead of `fov`. Core converts it per projection in
-// LensParam::from_json; the GUI's import path used to have no `f` branch at all, so such a document
-// fell into D-6b's "no fov" default and rendered at 90 in the preview while the CLI rendered it at
-// whatever `f` meant. The oracle here is core's own decoder, not a literal and not the shared
-// util/lens_focal.hpp function: both sides are driven through their real production entry points
-// on the same `{type, f}` object, so a wrong formula-family mapping on EITHER side goes red, which
-// "each side calls the util and the results happen to agree" could not show. The literal angles
-// themselves are pinned in test_lens_focal.cpp.
-//
-// Five rows, one per formula family that has a solution (the dual fisheyes and `globe` share their
-// sibling's family, and rectangular ignores `f` by convention — see the header for the collapse).
-struct StatedFRow {
-  const char* type;
-  float f;
-};
-
-constexpr StatedFRow kStatedFRows[] = {
-  { "linear", 24.0f },
-  { "fisheye_equal_area", 12.0f },
-  { "fisheye_equidistant", 12.0f },
-  { "fisheye_stereographic", 6.0f },
-  { "fisheye_orthographic", 24.0f },
-};
-
+// Each ID selects a family independently. Pin the angles too, since both readers now
+// share the selection and would agree with each other even on a transposed family.
 TEST(JsonImportContractChain, AJsonRenderLensWithStatedFLoadsAtCoresFov) {
-  for (const StatedFRow& row : kStatedFRows) {
-    const nlohmann::json lens = { { "type", row.type }, { "f", row.f } };
-    const nlohmann::json render =
-        nlohmann::json::array({ { { "id", 1 }, { "lens", lens }, { "resolution", { 64, 64 } } } });
-    const std::string doc = DocWithParts(kWellFormedLightSource, render.dump().c_str(), "");
-
+  struct Row {
+    const char* name;
+    float f;
+    float degrees;
+  };
+  constexpr Row rows[] = {
+    { "linear", 24, 53.130102f },
+    { "fisheye_equal_area", 12, 120 },
+    { "fisheye_equidistant", 12, 114.59156f },
+    { "fisheye_stereographic", 6, 180 },
+    { "dual_fisheye_equal_area", 12, 120 },
+    { "dual_fisheye_equidistant", 12, 114.59156f },
+    { "dual_fisheye_stereographic", 6, 180 },
+    { "rectangular", 12, 0 },
+    { "fisheye_orthographic", 24, 60 },
+    { "dual_fisheye_orthographic", 24, 60 },
+    { "globe", 24, 53.130102f },
+  };
+  static_assert(sizeof(rows) / sizeof(*rows) == kLensTypeCount);
+  int id = 0;
+  for (const auto& row : rows) {
+    SCOPED_TRACE(row.name);
+    const nlohmann::json lens = { { "type", row.name }, { "f", row.f } };
+    const auto core = lens.get<lumice::LensParam>();
+    EXPECT_EQ(core.type_, id);
+    EXPECT_NEAR(core.fov_, row.degrees, 0.0001f);
+    const auto render = nlohmann::json::array({ { { "id", 1 }, { "lens", lens }, { "resolution", { 64, 64 } } } });
     ClearLoadNotice();
     GuiState scratch;
-    EXPECT_TRUE(DeserializeFromJson(doc, scratch)) << row.type;
-
-    const lumice::LensParam core_lens = lens.get<lumice::LensParam>();
-    EXPECT_FLOAT_EQ(scratch.renderer.fov, core_lens.fov_) << row.type << " f=" << row.f;
-    EXPECT_NE(scratch.renderer.fov, lumice::LensDefaultFovDegrees(false))
-        << row.type << ": control — the row must not coincide with the no-fov default, or it proves nothing";
-    EXPECT_TRUE(PeekLoadNotice().empty())
-        << row.type << ": the author wrote how wide the lens is; got: " << PeekLoadNotice();
+    EXPECT_TRUE(DeserializeFromJson(DocWithParts(kWellFormedLightSource, render.dump().c_str(), ""), scratch));
+    EXPECT_EQ(scratch.renderer.lens_type, id);
+    EXPECT_FLOAT_EQ(scratch.renderer.fov, core.fov_);
+    EXPECT_TRUE(PeekLoadNotice().empty()) << PeekLoadNotice();
+    ++id;
   }
   ClearLoadNotice();
 }
 
-// The GUI's own LensType → formula-family map is a second copy of core's (the enums are different
-// types, so neither can be shared); this row exercises the members that share a family with one of
-// the five above — the dual fisheyes and `globe` — so a map that pairs one of them with the wrong
-// family is caught here and nowhere else.
-constexpr StatedFRow kSharedFamilyRows[] = {
-  { "globe", 12.0f },
-  { "dual_fisheye_equal_area", 12.0f },
-  { "dual_fisheye_equidistant", 12.0f },
-  { "dual_fisheye_stereographic", 6.0f },
-  { "dual_fisheye_orthographic", 24.0f },
-};
-
-TEST(JsonImportContractChain, AJsonRenderLensWithStatedFOnASharedFamilyMemberMatchesCore) {
-  for (const StatedFRow& row : kSharedFamilyRows) {
-    const nlohmann::json lens = { { "type", row.type }, { "f", row.f } };
-    const nlohmann::json render =
-        nlohmann::json::array({ { { "id", 1 }, { "lens", lens }, { "resolution", { 64, 64 } } } });
-    const std::string doc = DocWithParts(kWellFormedLightSource, render.dump().c_str(), "");
-
-    ClearLoadNotice();
-    GuiState scratch;
-    EXPECT_TRUE(DeserializeFromJson(doc, scratch)) << row.type;
-
-    const lumice::LensParam core_lens = lens.get<lumice::LensParam>();
-    EXPECT_FLOAT_EQ(scratch.renderer.fov, core_lens.fov_) << row.type << " f=" << row.f;
+TEST(JsonImportContractChain, LensFocalLimitsAndExplicitFovPriority) {
+  for (const char* name :
+       { "fisheye_equal_area", "dual_fisheye_equal_area", "fisheye_orthographic", "dual_fisheye_orthographic" }) {
+    SCOPED_TRACE(name);
+    const bool ortho = std::string(name).find("orthographic") != std::string::npos;
+    const float limit = ortho ? 12 : 6;
+    nlohmann::json lens = { { "type", name }, { "f", limit } };
+    auto load = [&] {
+      const auto render = nlohmann::json::array({ { { "id", 1 }, { "lens", lens }, { "resolution", { 64, 64 } } } });
+      GuiState scratch;
+      ClearLoadNotice();
+      EXPECT_TRUE(DeserializeFromJson(DocWithParts(kWellFormedLightSource, render.dump().c_str(), ""), scratch));
+      EXPECT_EQ(scratch.renderer.lens_type, lens.at("type").get<lumice::LensParam::LensType>());
+      return scratch.renderer.fov;
+    };
+    EXPECT_FLOAT_EQ(lens.get<lumice::LensParam>().fov_, ortho ? 180 : 360);
+    EXPECT_FLOAT_EQ(load(), ortho ? 180 : 360);
+    EXPECT_TRUE(PeekLoadNotice().empty());
+    lens["f"] = limit - 0.01f;
+    EXPECT_THROW(lens.get<lumice::LensParam>(), nlohmann::json::out_of_range);
+    EXPECT_FLOAT_EQ(load(), 90);
+    const auto warning = PeekLoadNotice();
+    EXPECT_NE(warning.find("\"f\""), std::string::npos);
+    EXPECT_NE(warning.find("too short"), std::string::npos);
+    EXPECT_NE(warning.find("90"), std::string::npos);
+    lens["fov"] = 60;
+    EXPECT_FLOAT_EQ(lens.get<lumice::LensParam>().fov_, 60);
+    EXPECT_FLOAT_EQ(load(), 60);
+    EXPECT_TRUE(PeekLoadNotice().empty());
   }
   ClearLoadNotice();
 }
 
-// The domain edge: an `f` too short for its projection to reach the frame edge at all. Core rejects
-// the document (test_json.cpp, LensConfigOrthographic.FCalcTooShortThrows); the GUI's contract is
-// to keep what it can and say what it could not, so it warns and lands on the shared default —
-// the same angle the no-`fov`-no-`f` branch takes, and one the author is told about.
-TEST(JsonImportContractChain, AJsonRenderLensWithATooShortFWarnsAndDefaults) {
-  const std::string doc =
-      DocWithParts(kWellFormedLightSource,
-                   R"([{"id": 1, "lens": {"type": "fisheye_equal_area", "f": 4}, "resolution": [64, 64]}])", "");
-
-  ClearLoadNotice();
+TEST(JsonImportContractChain, UnknownLensKeepsLinearAndWarnsOnImport) {
+  const nlohmann::json lens = { { "type", "unknown_lens" }, { "f", 24 } };
+  const auto core = lens.get<lumice::LensParam>();
+  EXPECT_EQ(core.type_, lumice::LensParam::kLinear);
+  const auto render = nlohmann::json::array({ { { "id", 1 }, { "lens", lens }, { "resolution", { 64, 64 } } } });
   GuiState scratch;
-  ASSERT_TRUE(DeserializeFromJson(doc, scratch));
-
-  EXPECT_EQ(scratch.renderer.lens_type, kLensTypeFisheyeEqualArea) << "premise: the lens object was read at all";
-  EXPECT_FLOAT_EQ(scratch.renderer.fov, lumice::LensDefaultFovDegrees(false));
-
-  const std::string warning = PeekLoadNotice();
-  EXPECT_FALSE(warning.empty()) << "an angle was chosen for the user and never mentioned";
-  EXPECT_NE(warning.find("\"f\""), std::string::npos) << "must name the field it could not use, got: " << warning;
-  EXPECT_NE(warning.find("too short"), std::string::npos)
-      << "must say WHY it could not use it — the no-fov-no-f wording also names \"f\", got: " << warning;
-  EXPECT_NE(warning.find("90"), std::string::npos) << "must name the angle it chose, got: " << warning;
+  ClearLoadNotice();
+  EXPECT_TRUE(DeserializeFromJson(DocWithParts(kWellFormedLightSource, render.dump().c_str(), ""), scratch));
+  EXPECT_EQ(scratch.renderer.lens_type, kLensTypeLinear);
+  EXPECT_FLOAT_EQ(scratch.renderer.fov, core.fov_);
+  EXPECT_NE(PeekLoadNotice().find("unknown_lens"), std::string::npos);
   ClearLoadNotice();
 }
 
