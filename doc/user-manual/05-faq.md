@@ -15,7 +15,7 @@ Lumice's JSON schema requires only a handful of fields; the rest fall back to de
 | `scene.light_source.type` | yes | — | Explicit `"sun"` or `"lamp"`; no parser default. Lamp-only geometry / medium fields: [finite-distance lamp](../configuration.md#finite-distance-lamp-type-lamp). |
 | `scene.light_source.altitude` | yes | — | Sun altitude above horizon (degrees) |
 | `scene.light_source.azimuth` | no | `0.0` | Sun azimuth (degrees) |
-| `scene.light_source.diameter` | no | `0.5` | Sun angular diameter (degrees); `0.5` ≈ real Sun |
+| `scene.light_source.diameter` | no | `0` | Point source. Set `0.5` explicitly for the disc used by new GUI scenes at factory settings. |
 | `scene.light_source.spectrum` | yes | — | Either a CIE illuminant name (`"D65"`, …) or a `[{wavelength, weight}, …]` array |
 | `crystal[].axis` | no | `{zenith: 90, azimuth: 0, roll: 0}` | "Horizontal" (column) orientation |
 | `render[].lens.type` | no | `"linear"` | Other choices include the `fisheye_*` and `dual_fisheye_*` projections |

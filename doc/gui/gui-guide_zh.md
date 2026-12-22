@@ -55,11 +55,12 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
   - `Dual Fisheye Equal Area...` / `Equirectangular...` —— 服务端离屏渲染导出；一次渲染会话存在后即可使用，包括仍在累计时
   - `Config JSON...` —— 把配置导出为 JSON，供 CLI 重新渲染。导出的 renderer 描述的是 Render
     Preview 当前显示的那张图：显示投影与 FOV、视角、可见半球、背景色、地平线开关，以及画幅预设
-    对应的画布形状；手动 EV 会烘焙进 `intensity_factor`（CLI 没有显示期曝光）。三处有意的缺口：
-    地平线以外的辅助层不导出（GUI 的屏幕空间网格、标注、太阳圆圈在 config schema 里没有对应
-    表达）；`Free` 与 `Match Background` 两个画幅预设退回仿真纹理自身的 2:1，因为两者都不给出
-    一个换台机器仍能复现的比例；开启 **Front** 半球裁剪时导出会被拒绝并给出提示，而不是导出——
-    config 格式无法表达这个裁剪，否则 CLI 会渲出未裁剪的画面。
+    对应的画布形状；手动 EV 会烘焙进 `intensity_factor`（CLI 没有显示期曝光）。
+    网格线与标注按当前 Overlay 设置导出。Free 与 Match Background 采用 2:1 画幅。
+    独立字段 `front` 写入当前镜头实际采用的 **Front** 裁剪状态。全景镜头和 Globe 下即使保存了开启选项也写关闭。
+    导入显式指定固定染色的 `render[0].ray_color` 时，GUI 会提示并在工程中保留原值。
+    两种色调下预览和 Config JSON 导出均不应用该染色，切回 Screen 也一样。导出写入 `[-1, -1, -1]`。
+    如需染色，请将原配置中该渲染器的 `tone` 设为 `"screen"`，运行 `Lumice -f original.json`。
   - `Export Diagnostics...` —— 导出硬件与故障现场诊断报告（见「文件操作」的「诊断报告」一节）。
     任何状态下都可用，模拟进行中也可以导：导出是纯读操作。
   - `Include Texture in .lmc` —— 控制下次保存的 toggle。Screenshot 的线与文字由上面所述的一次性选项窗口控制，不会改写 Overlay 面板；两个服务端全景导出不携带预览的文字 label 层。
@@ -92,9 +93,8 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
   条件满足时采用。当前模式完全用不到的控件则置灰并在悬停说明原因：Infinite rays 开启时的
   `Rays(M)`、Globe 下的 `Roll`、full-sky lens 与 Globe 下的 `Front`、Print 下的 `Show As`、
   Print / Channel B-R / 无图 / Show 关闭时的背景各行、Print 下的 overlay 与 marker 色板——主界面
-  按同一规则同步置灰，控件不会许诺画面给不出的效果。另有两类行有意保持只读并在悬停说明原因：
-  `renderer.ray_color`（GUI 构建始终使用材质自身光谱色，该值由 CLI 或 config JSON 设置），以及
-  full-sky lens 下的四个视角角（帧循环会在任何保存生效前把它们归零）。`Presets` 区可调每个可存储预设（Column / Plate / Parry / Lowitz 与 Random；旧
+  按同一规则同步置灰，控件不会许诺画面给不出的效果。工程中保存的 `renderer.ray_color`（GUI 无固定染色控件）
+  和全景镜头下的四个视角参数保持只读。`Presets` 区可调每个可存储预设（Column / Plate / Parry / Lowitz 与 Random；旧
   文件缺 Random 覆盖时回退其内置定义）每根轴的每个面——分布类型、均值、离散度；每条已存 wedge
   预设的 Miller 指数可就地编辑（角度随之重算）。
 - **⚠ Revert**：位于顶栏右端、右面板折叠按钮左侧。仅当模拟结束后又改了参数（状态 `Modified`）时出现；用于把配置还原到产生上次结果时的状态。隐藏时它的位置仍被保留，所以它出现时栏上其他按钮都不会移动。
@@ -182,6 +182,7 @@ GUI 需要 display server 和支持 OpenGL 3.2 Core Profile 的 GPU。
 ### Scene（场景）
 
 - **Light Source — Sun / Lamp**：现有光源区直接切换。Sun 保留 `Altitude`（-90° ~ 90°）、`Diameter`（视角直径 0° ~ 5°，0 为点源）和光谱；Lamp 默认仰角 12°、眼距 20 m、球半径 0.15 m、全向。两种光源各自保留切换前的数值及光谱。
+  - 按出厂设置新建场景时，太阳直径为 0.5°。导入 Sun JSON 时与 CLI 一致，省略 `diameter` 得到点光源（0°）。需要日盘时显式写 `"diameter": 0.5`。
   - 上手：Open [`examples/street_lamp_halo.json`](../../examples/street_lamp_halo.json) 后 Run；也可在新场景选择 Lamp，再编辑片晶。主窗默认常驻水平距离、离地灯高、半径和光谱。Settings 的 **Lamp main panel coordinates** 可选 `Ground distance & height`（默认）或 `Eye distance & altitude`，**Save as my defaults** 后立即生效并跨重启保留；Close/Esc 放弃未存偏好，缺失或非法偏好回默认。切换显示不改物理配置、不弄脏工程、不重启采样。
   - **Lamp Scene (3D)...** 非模态工具窗提供眼高（默认 1.6 m）、定向光束、晶层上下界、范围和消光。长度按米，灯高和晶层界面均显示离地高度，消光界面为 /km、JSON 为 /m。无个人覆盖的新建 GUI 场景默认 **1 km⁻¹**，导出为 **0.001 m⁻¹**；已有用户默认值优先。旧工程缺项、显式 0 和物理 JSON 缺省消光仍为无衰减，切换光源不会重置。半径 0 仍是点灯，范围 0 为无限。单改水平距离保持灯高，单改灯高保持水平距；移动眼睛保持世界灯位及晶层离地高度，停用的备选边界也不移动。眼距/仰角模式单改一量固定另一量。天顶、天底和负高度可直接输入，不受滑杆可见域限制。灯的眼距必须大于半径，逆序高度界需要手动纠正，不会自动改场景。
   - 按钮打开或聚焦唯一工具窗，可双向调整尺寸并拖到另一显示器。左图右侧滚动参数与主窗共享同一工程。Settings 的 **Lamp Scene coordinates** 独立于主窗偏好，两者默认地面坐标、显式 Save 才发布；另一套坐标和视直径只读。两窗统一为 Render 的「滑杆、输入框、短标签」同排，复选框在文字前。`Dist. (m)` 是地面水平距，`Eye d. (m)` 是斜距；Settings/Summary 和悬停仍保留全称。Radius 常态与拖轨读数为三位有效数字、去尾零，例如 0、0.00123、0.0123、0.0567、0.15、0.153；其他常用读数仍为两位小数，极小非零值保留有效位。悬停/激活输入显示完整浮点精度，显示舍入不写回模型，精确输入和保存不量化。派生坐标、视直径、光束/介质摘要与静态手势提示使用次级文字色；几何错误单独突出，不混入摘要。半径沿用平方根滑轨，0–1 m 轨道中点约为 0.25 m；0.001 m、点源精确 0、2000 m 超轨距离均可精确输入和保存，切换或重绘不截断。

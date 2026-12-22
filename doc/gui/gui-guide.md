@@ -60,13 +60,14 @@ From left to right, the Top Bar exposes:
     exported renderer describes what the Render Preview is currently showing: the display
     projection and FOV, the view angles, the visible hemisphere, the background colour, the horizon
     line switch and the aspect preset's canvas shape, with the manual EV baked into
-    `intensity_factor` (the CLI has no display-time exposure). Three deliberate gaps: overlay
-    annotations other than the horizon line are not exported (the GUI's screen-space grid, labels
-    and sun circles have no equivalent in the config schema); the `Free` and `Match Background`
-    aspect presets fall back to the simulation texture's own 2:1 shape, because neither names a
-    ratio that a saved config could reproduce on another machine; and a view with the **Front**
-    hemisphere clip enabled is refused with a warning rather than exported, since the config format
-    has no way to express that clip and the CLI would otherwise render the un-clipped view.
+    `intensity_factor` (the CLI has no display-time exposure).
+    Grid lines and labels are exported from the current overlay settings. Free and Match Background
+    use a 2:1 canvas. The separate `front` flag follows the effective **Front** clip, which is off
+    for full-sky lenses and Globe even if the stored choice is on.
+    Importing a fixed `render[0].ray_color` tint triggers a notice. The project keeps the value,
+    but preview and Config JSON export ignore it under both tones, including after switching back
+    to Screen. Export writes `[-1, -1, -1]`. For the tint, run the original configuration with
+    `Lumice -f original.json` and set that renderer's `tone` to `"screen"`.
   - `Export Diagnostics...` — write a JSON report of this machine, the current document and this
     session's texture-upload attempts to a file you choose (see "Diagnostics Report" under File
     Operations). Always available, even mid-run: the export is a read.
@@ -119,10 +120,9 @@ From left to right, the Top Bar exposes:
   under Infinite rays, `Roll` under Globe, `Front` under full-sky lenses and Globe, `Show As` under
   Print, the background rows under Print / Channel B-R / with no image loaded or hidden, and the
   overlay and marker colours under Print — greyed in the main panels by the same rule, so a
-  control never promises an effect the frame cannot show. Two further kinds of row stay read-only
-  on purpose and say why on hover: `renderer.ray_color` (the GUI build always uses the material's
-  own spectral colour; the value is set from the CLI or a config JSON), and the four view angles
-  under a full-sky lens (whose frame loop zeroes them before any save could keep them). The `Presets` section tunes every face — type, mean, spread —
+  control never promises an effect the frame cannot show. Two settings remain read-only, the stored
+  `renderer.ray_color` (no GUI tint control) and the four view angles under a full-sky lens.
+  The `Presets` section tunes every face — type, mean, spread —
   of every axis of every storable preset (Column / Plate / Parry / Lowitz and Random; old files
   without a retuned Random resolve to its built-in definition), and each saved wedge preset's
   Miller indices are editable in place (the angle follows).
@@ -211,6 +211,9 @@ The right panel groups every parameter that influences how the simulated rays ar
 ### Scene
 
 - **Light Source — Sun / Lamp**: switch in the existing Scene group. Sun keeps `Altitude` (-90° to 90°), apparent `Diameter` (0° to 5°, 0 = point), and `Spectrum`. Lamp starts at altitude 12°, eye distance 20 m, sphere radius 0.15 m, omnidirectional, with a lower crystal bound at ground (−1.6 m relative to the 1.6 m eye). Each source keeps its own geometry and spectrum when switching; presets and Custom probes are available for either.
+
+  New scenes use a 0.5° Sun at factory settings. Importing Sun JSON without `diameter`
+  gives a point source (0°), just as in the CLI. Write `"diameter": 0.5` for a disc.
 
   **Try a street-lamp halo:** Open [`examples/street_lamp_halo.json`](../../examples/street_lamp_halo.json), then Run. It contains near-horizontal plates and a short 0.5-million-ray unfiltered preview. You can add a 3–5 raypath filter to isolate refracted light, at the cost of fewer accepted rays. Alternatively choose Lamp in a new scene and edit the crystal as usual. Change altitude or distance, then Run again after a finite run (edits during an active run follow the ordinary live-edit cadence). Save as `.lmc` to retain both source buffers; Open restores them. Export Config JSON writes only the active physical source.
 

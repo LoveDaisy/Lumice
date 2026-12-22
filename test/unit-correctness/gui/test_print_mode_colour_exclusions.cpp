@@ -6,7 +6,7 @@
 // four have a control to grey out, and this file owns the gate that greys them: whether
 // ConstraintFor reports the field as inapplicable, and whether the reason it gives names Print. The
 // fourth (renderer.ray_color) has no control anywhere in the GUI, so its visible half is an import
-// notice instead, and that is asserted here too.
+// notice under both tones. DocumentDefaultsChain checks the actual commit and exported JSON.
 //
 // Deliberately NOT here, and not restated: whether the greyed state actually reaches the widget on
 // screen is test/gui/functional/test_color_window.cpp (the two composite mirrors) and
@@ -14,7 +14,7 @@
 // Whether the CLI honours the same rule is
 // test/unit-correctness/server/test_print_mode_colour_exclusions.cpp.
 //
-// Every case carries its tone=screen arm. The gate is one `if` on a field that is 0 in every other
+// Every control case carries its tone=screen arm. The gate is one `if` on a field that is 0 in every other
 // test in this binary, so "it did not fire" is the easy half to get right by accident; what has to
 // be shown is that it fires for print AND ONLY for print.
 
@@ -173,22 +173,18 @@ std::string ImportAndPeekNotice(const std::string& doc) {
 
 }  // namespace
 
-// Instance 3. Four arms, because three different documents must all stay silent and only one must
-// speak — the notice keys on "the document stated a tint AND the tone is print", and each of the
-// three silent arms breaks exactly one conjunct.
-TEST(PrintModeColourExclusionsGui, ARayColorTintImportedUnderPrintIsAnnounced) {
-  const std::string spoke = ImportAndPeekNotice(CoreConfigDoc(R"(, "ray_color": [1.0, 0.0, 0.0])", "print"));
-  EXPECT_NE(spoke.find("ray_color"), std::string::npos) << "the notice must name the field, got: " << spoke;
-
-  EXPECT_TRUE(ImportAndPeekNotice(CoreConfigDoc(R"(, "ray_color": [1.0, 0.0, 0.0])", "screen")).empty())
-      << "tone=screen reads the tint; there is nothing to announce";
-
-  // The field's GUI default is {1,1,1}, NOT core's {-1,-1,-1} sentinel, so a decoder that judged
-  // the loaded VALUE instead of the document would warn on every print import ever made.
-  EXPECT_TRUE(ImportAndPeekNotice(CoreConfigDoc("", "print")).empty())
-      << "a document that never mentioned ray_color asked for nothing";
-
-  // The sentinel IS a stated value, and it states "no tint" — nothing is being dropped.
-  EXPECT_TRUE(ImportAndPeekNotice(CoreConfigDoc(R"(, "ray_color": [-1.0, -1.0, -1.0])", "print")).empty())
-      << "the {-1,-1,-1} sentinel is 'use the natural spectral colour', not a dropped tint";
+TEST(PrintModeColourExclusionsGui, ImportedTintIsUnsupportedEvenOnScreen) {
+  for (const char* tone : { "screen", "print" }) {
+    SCOPED_TRACE(tone);
+    for (const char* tint : { "[1,0,0]", "[1,1,1]", "[0,0,0]" }) {
+      const auto notice = ImportAndPeekNotice(CoreConfigDoc(std::string(R"(, "ray_color": )") + tint, tone));
+      for (const char* term : { "ray_color", "preview", "export", "CLI", "original", "tone=screen" }) {
+        EXPECT_NE(notice.find(term), std::string::npos) << notice;
+      }
+    }
+    // Omission leaves the same document value as explicit white. Only the latter requests a tint.
+    EXPECT_TRUE(ImportAndPeekNotice(CoreConfigDoc("", tone)).empty());
+    EXPECT_TRUE(ImportAndPeekNotice(CoreConfigDoc(R"(, "ray_color": [-1,-1,-1])", tone)).empty());
+    EXPECT_TRUE(ImportAndPeekNotice(CoreConfigDoc(R"(, "ray_color": [-0.5,0,1])", tone)).empty());
+  }
 }

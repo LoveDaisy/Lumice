@@ -28,6 +28,7 @@
 #if defined(LUMICE_CUDA_ENABLED)
 #include "core/backend/cuda_trace_backend.hpp"  // CudaDeviceAvailable() for ResolveGpuRoute
 #endif
+#include "include/lumice_scene.h"
 #include "server/anchor_consumer.hpp"
 #include "server/component_compositor.hpp"
 #include "server/consumer.hpp"
@@ -1038,7 +1039,6 @@ bool HasNonDefaultAnnotationColour(const RenderConfig& rc) {
 // the same set rather than two sets that happen to agree today.
 void WarnPrintModeIgnoresColourFields(Logger& logger, const std::map<IdType, RenderConfig>& renderers,
                                       const ColorClassTable& class_table) {
-  const RenderConfig kDefaults{};
   for (const auto& [id, rc] : renderers) {
     if (rc.tone_ != RenderConfig::kPrint) {
       continue;
@@ -1050,7 +1050,7 @@ void WarnPrintModeIgnoresColourFields(Logger& logger, const std::map<IdType, Ren
                 "The colour classes are kept and take effect again under tone=screen.",
                 id);
     }
-    if (ColorDiffers(rc.ray_color_, kDefaults.ray_color_)) {
+    if (!LUMICE_RAY_COLOR_IS_NATURAL(rc.ray_color_)) {
       ILOG_WARN(logger,
                 "CommitConfig: render[{}] sets ray_color, which tone=print does not read — the ink is "
                 "neutral by construction. The value is kept and takes effect again under tone=screen.",
@@ -1074,7 +1074,6 @@ void WarnPrintModeIgnoresColourFields(Logger& logger, const std::map<IdType, Ren
 // the overlays on top in their own colours, so nothing about them is lost.
 void WarnChannelMathIgnoredFields(Logger& logger, const std::map<IdType, RenderConfig>& renderers,
                                   const ColorClassTable& class_table) {
-  const RenderConfig kDefaults{};
   for (const auto& [id, rc] : renderers) {
     if (rc.display_mode_ != RenderConfig::kDisplayChannelBr) {
       continue;
@@ -1096,7 +1095,7 @@ void WarnChannelMathIgnoredFields(Logger& logger, const std::map<IdType, RenderC
                 "light. The colour classes are kept and take effect again under display_mode=normal.",
                 id);
     }
-    if (ColorDiffers(rc.ray_color_, kDefaults.ray_color_)) {
+    if (!LUMICE_RAY_COLOR_IS_NATURAL(rc.ray_color_)) {
       ILOG_WARN(logger,
                 "CommitConfig: render[{}] sets ray_color under display_mode=channel_br. The tint "
                 "replaces the light's own colour with one fixed hue, so B - R shows that hue's constant "

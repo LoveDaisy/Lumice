@@ -518,7 +518,7 @@ struct LightSpectrum {
 
 struct SunConfig : LightSpectrum {
   float altitude = 20.0f;
-  float diameter = 0.5f;
+  float diameter = 0.5f;  // Factory and legacy project default. Physical JSON has its own default.
   SunConfig() = default;
   SunConfig(float alt, float dia, int spectrum) : altitude(alt), diameter(dia) { spectrum_index = spectrum; }
   friend bool operator==(const SunConfig& a, const SunConfig& b) {
@@ -730,8 +730,7 @@ struct RenderConfig {
   // renders an all-black page, so reusing `background` would put that state one tick-box away. See
   // doc/rendering/print-mode-subtractive-ink.md decision D5.
   float paper[3] = { 1.0f, 1.0f, 1.0f };
-  // Serialized only (file_io.cpp) — no editor registers it (field_editor_registry.cpp), so
-  // nothing in the running GUI can change it. See the RenderConfigResimFields comment below.
+  // Preserve imported tints in .lmc only. Neither the preview nor Config JSON export applies them.
   float ray_color[3] = { 1.0f, 1.0f, 1.0f };
   float exposure_offset = 0.0f;  // EV: intensity_factor = 2^exposure_offset
   // Which anchor the SERVER measures its exposure scale against, mirroring core
@@ -909,7 +908,7 @@ inline void ApplyHeadroomFix(RenderConfig& renderer) {
 //                                                Formerly INCLUDED here specifically to keep an
 //                                                edit reaching Run — that reasoning is gone along
 //                                                with the control it existed for. Still serialized
-//                                                (file_io.cpp) so a document saved before the
+//                                                (project_codec.cpp) so a document saved before the
 //                                                control's removal keeps round-tripping its stored
 //                                                value byte-for-byte. BuildScene hard-codes the
 //                                                "use the material's own spectral colour" sentinel

@@ -1,12 +1,10 @@
 // Composition chain: what a document does NOT say.
 //
-// Units in the chain: file_io × gui_state.
+// Units in the chain: project and physical codecs, GUI state and the engine scene bridge.
 //
 // What the collaboration produces that is observable: the value a field takes when its key is
-// absent from the document. Every deserialization fallback in file_io.cpp encodes one rule — an
-// absent key leaves the owning struct's documented default in place — and the rule is only
-// checkable across the two units together: file_io owns the fallback literal, gui_state owns the
-// default it is supposed to equal, and nothing in either unit forces them to agree.
+// absent from the document. Project files inherit the GUI defaults. Physical JSON follows the
+// engine where wire defaults differ, including the angular diameter of the Sun.
 //
 // When they stop agreeing nothing errors. A file written by an older build, or by hand, simply
 // opens with a field set to a value its author never chose — a horizon line that is not the
@@ -35,6 +33,8 @@
 #include "gui/app.hpp"
 #include "gui/file_io.hpp"
 #include "gui/gui_state.hpp"
+#include "gui/user_defaults.hpp"
+#include "lumice_scene.h"
 
 namespace lumice::gui {
 namespace {
@@ -237,7 +237,7 @@ constexpr const char* kCoreColor =
 const MissingKeyCase kCoreJsonCases[] = {
   LUMICE_MISSING_KEY_ROW(R"({"scene":{}})", s.sim.max_hits, SimConfig{}.max_hits),
   LUMICE_MISSING_KEY_ROW(R"({"scene":{"light_source":{}}})", s.sun.altitude, SunConfig{}.altitude),
-  LUMICE_MISSING_KEY_ROW(R"({"scene":{"light_source":{}}})", s.sun.diameter, SunConfig{}.diameter),
+  LUMICE_MISSING_KEY_ROW(R"({"scene":{"light_source":{}}})", s.sun.diameter, 0.0f),
   LUMICE_MISSING_KEY_ROW(R"({"render":[{"lens":{}}]})", s.renderer.lens_type, RenderConfig{}.lens_type),
   LUMICE_MISSING_KEY_ROW(R"({"render":[{"lens":{}}]})", s.renderer.fov, RenderConfig{}.fov),
   LUMICE_MISSING_KEY_ROW(R"({"render":[{"view":{}}]})", s.renderer.elevation, RenderConfig{}.elevation),
@@ -324,6 +324,91 @@ TEST(DocumentDefaultsChain, CoreJsonAbsentKeyTakesTheOwningStructDefault) {
     }
     c.check(loaded);
   }
+}
+
+ScenePtr ParsePhysicalScene(const std::string& json) {
+  LUMICE_Scene* scene = nullptr;
+  EXPECT_EQ(LUMICE_SceneFromJson(json.c_str(), &scene), LUMICE_OK);
+  return ScenePtr(scene);
+}
+
+void CheckSunAndRenderer(const LUMICE_Scene* scene, float diameter, int tone, bool tinted) {
+  ASSERT_NE(scene, nullptr);
+  LUMICE_LightGeometry light{};
+  ASSERT_EQ(LUMICE_SceneGetLightGeometry(scene, &light), LUMICE_OK);
+  ASSERT_EQ(light.type, LUMICE_LIGHT_SUN);
+  EXPECT_FLOAT_EQ(light.u.sun.diameter, diameter);
+  LUMICE_RenderParam renderer{};
+  ASSERT_EQ(LUMICE_SceneGetRenderer(scene, 0, &renderer), LUMICE_OK);
+  EXPECT_EQ(renderer.tone, tone);
+  EXPECT_EQ(renderer.ray_color[0], tinted ? 1 : -1);
+  EXPECT_EQ(renderer.ray_color[1], tinted ? 0 : -1);
+  EXPECT_EQ(renderer.ray_color[2], tinted ? 0 : -1);
+}
+
+void CheckGuiOutputs(const GuiState& state, float diameter, int tone) {
+  // The preview consumes a tone-independent texture. Export carries the display tone.
+  SCOPED_TRACE("GUI outputs for tone " + std::to_string(tone));
+  CheckSunAndRenderer(BuildScene(state, SceneIntent::kSimCommit).get(), diameter, LUMICE_TONE_SCREEN, false);
+  std::string json;
+  std::string warning;
+  ASSERT_TRUE(BuildExportJsonOrWarn(state, &json, &warning)) << warning;
+  const auto renderer = nlohmann::json::parse(json).at("render").at(0);
+  EXPECT_EQ(renderer.at("ray_color"), nlohmann::json::array({ -1, -1, -1 }));
+  CheckSunAndRenderer(ParsePhysicalScene(json).get(), diameter, tone, false);
+}
+
+void CheckPhysicalImport(const nlohmann::json& input, float diameter, int tone) {
+  const auto json = input.dump();
+  SCOPED_TRACE(json);
+  CheckSunAndRenderer(ParsePhysicalScene(json).get(), diameter, tone, true);
+  ClearLoadNotice();
+  GuiState state;
+  ASSERT_TRUE(DeserializeFromJson(json, state));
+  EXPECT_EQ(state.renderer.tone, tone);
+  EXPECT_NE(PeekLoadNotice().find("ray_color"), std::string::npos);
+  ClearLoadNotice();
+  CheckGuiOutputs(state, diameter, tone);
+  if (tone == LUMICE_TONE_PRINT) {
+    state.renderer.tone = LUMICE_TONE_SCREEN;
+    CheckGuiOutputs(state, diameter, LUMICE_TONE_SCREEN);
+  }
+
+  GuiState reopened;
+  ASSERT_TRUE(DeserializeGuiStateJson(SerializeGuiStateJson(state), reopened));
+  EXPECT_FLOAT_EQ(reopened.sun.diameter, diameter);
+  EXPECT_EQ(reopened.renderer.ray_color[0], 1);
+  EXPECT_EQ(reopened.renderer.ray_color[1], 0);
+  EXPECT_EQ(reopened.renderer.ray_color[2], 0);
+}
+
+TEST(DocumentDefaultsChain, PhysicalSunAndTintThroughCommitAndExport) {
+  auto input = nlohmann::json::parse(R"({
+    "crystal":[{"id":1,"type":"prism","shape":{"height":1}}],
+    "filter":[],
+    "scene":{"light_source":{"type":"sun","altitude":20,"spectrum":"D65"},
+             "ray_num":1000,"max_hits":4,"scattering":[{"prob":0,"entries":[{"crystal":1,"proportion":1}]}]},
+    "render":[{"id":1,"lens":{"type":"linear","fov":60},"resolution":[64,64],"ray_color":[1,0,0]}]
+  })");
+  for (int tone : { LUMICE_TONE_SCREEN, LUMICE_TONE_PRINT }) {
+    input["render"][0]["tone"] = tone == LUMICE_TONE_PRINT ? "print" : "screen";
+    auto& sun = input["scene"]["light_source"];
+    sun.erase("diameter");
+    CheckPhysicalImport(input, 0.0f, tone);
+    for (float diameter : { 0.0f, 0.5f, 0.37f }) {
+      sun["diameter"] = diameter;
+      CheckPhysicalImport(input, diameter, tone);
+    }
+  }
+}
+
+TEST(DocumentDefaultsChain, NewSceneAndLegacyProjectKeepTheSolarDisc) {
+  const auto fresh = MakeNewDocumentState();
+  EXPECT_FLOAT_EQ(fresh.sun.diameter, 0.5f);
+  CheckGuiOutputs(fresh, 0.5f, LUMICE_TONE_SCREEN);
+  GuiState legacy;
+  ASSERT_TRUE(DeserializeGuiStateJson(kSun, legacy));
+  EXPECT_FLOAT_EQ(legacy.sun.diameter, 0.5f);
 }
 
 // The tables above quantify over "absent key -> struct default". Three fields do NOT obey it, and

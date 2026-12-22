@@ -388,9 +388,10 @@ Lamp Scene 的 camera/grid/window/capture 是视图宿主的 T-session，不进�
 | `view` | 相机角：全零 vs 用户的 |
 | `visible` | 半球裁剪：恒 `full` vs 用户的 |
 | `background` | 显示期合成 vs CLI 烤进图里 |
+| `tone` / `paper` | commit 请求纹理，保持 screen 和零值纸色。export 写用户选择的色调和纸色。 |
 | `resolution` | 2:1 纹理 vs 用户的画幅 |
 | `overlap` | 双鱼眼重叠带：commit 臂写 `kDualFisheyeOverlap`（预览 shader 靠它在源**纹理**的两半球拼缝上混合）vs export 臂写 `0`（屏幕上那张画的双鱼眼目标投影 `dualFisheyeInverse` 每盘恰好一个半球，根本没有重叠带；带着它导出会让 CLI 把每个盘画大 4%，地平线缩进盘沿十几像素——用户从没看过那张画）。加入理由见 §9.4 |
-| `front` | 第二道裁剪：恒关 vs 用户的开关（与 `visible` 正交，见 §9.3） |
+| `front` | 独立于 `visible` 的前半球裁剪。commit 请求完整纹理，恒关。预览和 export 都取 `EffectiveFrontForLens`，全景镜头和 Globe 下关闭，其他镜头取保存的开关。启用时仍可导出。 |
 | `globe_back_fade` | globe 背面渐隐范围：commit 臂恒 `0`（纹理是双等面积、本就忽略该字段；预览 shader 在显示期经 `u_globe_back_fade` 自己施加）vs export 臂写用户的值（CLI 的 globe 前向投影按同一权重 `lm_proj::GlobeBackFadeWeight` 叠加背面光）。与 `front` 同一形状：显示期参数，CLI 没有显示期阶段 |
 | `display_mode` | 通道计算显示模式（`normal` / `channel_br`）：commit 臂恒 `normal`（纹理只是线性 XYZ 源，预览 shader 在显示期自己算 B−R 灰度）vs export 臂写用户的值（CLI 在 `PostSnapshot` 对成品 sRGB 做同一公式 `src/util/channel_math.hpp`）。与 `tone` / `globe_back_fade` 同一形状：显示期参数，CLI 没有显示期阶段；机械权威是 `test_scene_commit_chain.cpp` 的 `kDivergingKeys` |
 | `grid.horizon_style` / `grid.display_overlay` | commit 保持旧外观与线性混合；export 写地平线样式并显式选择预览的显示空间混合。五组 `circles` 均为 kView，按圆心独立序列化，具名圆心及其开关随 `angular_dist` 逐条导出，光轴仍用 `view_dist`。输入草稿只属会话。 |
@@ -414,21 +415,17 @@ GUI 的网格由 overlay 状态 + FOV 派生，核心文档的逐行角度表在
 正是这棵子树），缺的是这条导入路径的接线，「no control for」不成立（owner 裁定，2026-10-20：只做
 告知；完全对称导入 / 无损子集导入未立项）。
 
-### 9.3 四处具名例外（有意不分叉，且都不是遗漏）
+### 9.3 提交和导出保持一致的字段
 
-- **`ray_color`**：两条臂都写 core 的「用真实光谱色」哨兵 `{-1,-1,-1}`。GUI 侧没有 tint 概念
-  （全树只有 `src/server/render.cpp` 的烤图路读它），哨兵**就是** GUI 显示的样子。
+- **Sun 的 `diameter`**：物理 JSON 省略直径时，引擎与 GUI 导入共用 `LUMICE_DEFAULT_SUN_DIAMETER_DEG`
+  （0°，点光源）。新建场景的出厂值和旧 `.lmc` 缺键回退沿用 `SunConfig` 的 0.5°。
+  显式值原样保留，提交和导出均读取文档直径。
+- **`ray_color`**：GUI 导入首个渲染器时保存原值，随 `.lmc` 往返。只有显式指定染色才提示，
+  省略或首分量为负（自然光谱色）时不提示。两条臂都写 `[-1,-1,-1]`，预览和配置导出
+  都不应用固定染色，从 Print 切回 Screen 也一样。要应用染色，需用原配置在 CLI 下以 `tone=screen` 渲染。
 - **`lens_shift`**：两条臂都保持零。GUI 全无对应控件 ⇒ 没有可供 export 臂「诚实描述」的用户值。
   哪天加了控件，这条注释就该停止是注释。
-- **`front`（前半球裁剪）**：core 侧**无此概念**（`VisibleRange` 只有 upper/lower/full）。
-  当前处置是 `BuildExportJsonOrWarn` 在 `front == true` 时**拒绝导出并告警**，复用它对
-  ABI 超限的既有 `false + *out_warning` 契约。
-  ⛔ **绝不可编码成 `"visible": "front"`**：`NLOHMANN_JSON_SERIALIZE_ENUM` 把任何未登记字符串
-  映射到表中**第一项**，而 `kUpper` 正是第一项（`src/config/render_config.hpp` 那段注释为
-  `EvMode` 写过同一条理由）⇒ 那样写出来的 config **CLI 渲上半球、GUI 渲全天+前半球裁剪，且不报错**。
-
-- **`sun_azimuth`（太阳方位角）**：两条臂都写 `0.0f`（`src/gui/file_io.cpp` 的
-  `LUMICE_SceneSetLightSource` 调用）。⚠️ **与上面 `lens_shift` 那条性质不同，不要照抄它的措辞。**
+- **`sun_azimuth`（太阳方位角）**：两条臂都写 `0.0f`（`engine_scene_bridge.cpp` 构造的 Sun 几何）。⚠️ **与上面 `lens_shift` 那条性质不同，不要照抄它的措辞。**
   `lens_shift` 是**权宜**——"GUI 没有控件 ⇒ 没有可供 export 臂诚实描述的用户值，哪天加了控件这条
   注释就该停止是注释"。方位角是**主动固定**：GUI 的世界里太阳恒在方位角 0，用户转的是相机而不是
   太阳，这是同一张画面少一个自由度；CLI 保留手写非零值的自由度，因为手写 config 没有相机可转。
@@ -478,8 +475,7 @@ Lamp 下 Render 强制为当前工作区，Analyze 与 Inspector 不可用，切
   （`ComputeGridElevationAngles` / `ComputeGridLongitudeAngles`，与实时预览的标注请求共用同一份
   展开函数，所以屏幕上和导出的是同一批线），共用外观按角距圈的老办法逐条重复写上。
   ⭐ 由此多出一个角距圈没有的失败模式：展开后的条数是 FOV 的函数，窄 FOV 会超过
-  `LUMICE_MAX_CONFIG_GRID_LINES`（20° FOV 就是 72 条经度线 > 64）。处置**与 `front` 同构**——
-  拒绝导出 + 告警，不静默截断。
+  `LUMICE_MAX_CONFIG_GRID_LINES`（20° FOV 就是 72 条经度线 > 64）。此时拒绝导出并告警，避免静默截断。
   （附带一条仍然成立的观察：commit 臂的 `horizon` 值是**惰性**的——GUI 消费
   `LUMICE_FrameGetRawXyz`，而 horizon 画在 `PostSnapshot` 的 mono 烤图里，GUI 从来不读它；
   `angular_dist` 在 commit 臂留空是同一个理由的另一面。）

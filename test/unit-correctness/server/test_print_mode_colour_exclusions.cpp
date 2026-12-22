@@ -144,6 +144,9 @@ TEST(PrintModeColourExclusions, ARayColorUnderPrintSaysItIsNotRead) {
       << "tone=screen reads ray_color; there is nothing to warn about";
   EXPECT_FALSE(Mentions(CommitAndCaptureLog(WithTone(MakeBaseConfig(), "print")), kRayColorNotice))
       << "the {-1,-1,-1} sentinel is 'no tint', not a dropped tint";
+  auto natural = WithTone(MakeBaseConfig(), "print");
+  natural["render"][0]["ray_color"] = { -0.5f, 0, 1 };
+  EXPECT_FALSE(Mentions(CommitAndCaptureLog(natural), kRayColorNotice));
 }
 
 // Instance 4. Same three arms, on the annotation colour family.

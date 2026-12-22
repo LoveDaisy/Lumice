@@ -600,7 +600,7 @@ and optional azimuth defaults describe `sun`; `lamp` has its own physical fields
 | `type` | string | yes | - | Light source type: "sun" or "lamp" (lamp fields below) |
 | `altitude` | float | yes | - | Altitude above the horizon (degrees) |
 | `azimuth` | float | no | 0.0 | Azimuth angle (degrees) |
-| `diameter` | float | no | 0.5 | Diameter (degrees), typically 0.5 for the real Sun |
+| `diameter` | float | no | 0 | Sun angular diameter in degrees. Omission gives a point source. Set 0.5 for a solar disc. |
 | `spectrum` | string or object array | yes | - | Spectrum configuration, see below |
 
 ##### Finite-distance lamp (`type: "lamp"`)
@@ -713,7 +713,10 @@ Supported standard illuminants: `"D50"`, `"D55"`, `"D65"`, `"D75"`, `"A"`, `"E"`
 ##### Light Source Notes
 
 - Wavelength determines the refractive index; data is sourced from [Refractive Index of Crystals](https://refractiveindex.info/?shelf=3d&book=crystals&page=ice)
-- `azimuth` and `diameter` are optional; default values are used when not specified
+- For the Sun, omitted `azimuth` and `diameter` each mean 0°. Both CLI and GUI import
+  `{"type":"sun","altitude":20,"spectrum":"D65"}` as a point source, just like explicit
+  `"diameter": 0`. A new GUI scene starts at 0.5° with factory settings. The examples below
+  specify that disc explicitly.
 - In standard illuminant mode, the simulator samples the [380, 780] nm range with SPD weights. Sampling is uniform except for the lamp cases described above
 
 ##### Light Source Examples
@@ -823,6 +826,7 @@ The render configuration defines the renderer parameters.
   "visible": "upper" | "lower" | "full",
   "front": <bool>,
   "background": [<r>, <g>, <b>],
+  "tone": "screen" | "print",
   "ray_color": [<r>, <g>, <b>],
   "intensity_factor": <float>,
   "ev_mode": "relative" | "absolute",
@@ -845,11 +849,18 @@ The render configuration defines the renderer parameters.
 | `globe_back_fade` | float | no | 0.0 | `globe` lens only (every other lens ignores it): the fog length of its **far side**, seen through the near side and fading like fog with distance from the camera: the far side's weight is `exp(−depth / globe_back_fade)`, so a larger value fades more slowly and nothing ever fades to exactly 0. In the globe's own units (unit sphere, camera `D = 4` away), so the far side's deepest point — straight behind the centre — sits `(D+1) − √(D²−1) ≈ 1.127` behind the silhouette; the GUI slider runs 0–2, where 0.3–0.6 reads as a light haze and 2 already shows the deepest point at ~0.57. `0` shows the camera-facing hemisphere only, which is the look before this key existed. Negative values are clamped to 0. See the `globe` lens section below. |
 | `display_mode` | string | no | `"normal"` | How the screen signal is **displayed**. `"normal"`: the image itself. `"channel_br"`: the "bluer or redder here" diagnostic — each pixel becomes grey `clamp(0.5 + 2·(B − R), 0, 1)` of the halo-only sRGB channels at the same exposure and view, **before adding sky colour** (after gamma, the same subtraction an image editor's channel calculator does): mid grey = no difference, lighter = bluer, darker = redder. The value moves with exposure and flattens where R or B clips, so compare places at the same EV. Inert under `"tone": "print"`; while it is on, a colour-classed scene produces no raypath composite, and a non-default `ray_color` makes the diagnostic meaningless (it shows the tint's constant offset); each is logged as a warning at commit. Sky colour is excluded, not added back after the diagnostic; empty sky is mid grey. Background photos are excluded in the GUI. Overlays are drawn on top unchanged. An unknown value falls back to `"normal"` with a warning. Formula: `src/util/channel_math.hpp`. |
 | `background` | float array | no | [0, 0, 0] | Background color RGB, in **sRGB** (the numbers a color picker shows) |
-| `ray_color` | float array | no | [-1, -1, -1] | Ray color RGB; -1 means use true color |
+| `tone` | string | no | `"screen"` | Screen adds light to the background. Print uses neutral ink on paper and ignores `ray_color`. |
+| `ray_color` | float array | no | [-1, -1, -1] | Fixed linear RGB tint for CLI screen rendering. A negative first component selects natural spectral color. |
 | `intensity_factor` | float | no | 1.0 | Intensity factor (`2^EV`). Scales the ray energy only: `0` renders a frame with no light at all but with every annotation (`grid`, `horizon`, markers, labels) still drawn, which is how to get a bare grid to draw over. |
 | `ev_mode` | string | no | "relative" | Exposure anchor: `"relative"` anchors to the **scene's** sky brightness — a P99 radiance measured on a fixed full-sky buffer, so the lens, FOV, camera pose, `visible` and output resolution no longer move the exposure, and the same document renders at the same brightness however you look at it (the image also keeps its look as `ray_num` grows, so `ray_num` still co-determines brightness — that is what `"absolute"` is for). `"absolute"` anchors to the light source's emitted energy, so two renders at the same `intensity_factor` are directly comparable across configs (only within one lens/FOV/resolution — see [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §7). A missing key or an unrecognized string both mean `"relative"`. ⚠️ `"relative"` output brightness **moved** when that anchor changed — every config, by −2.02…+2.55 stop across the measured corpus, in a direction that depends on the scene; the migration law and the table are in [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §2.8, and `intensity_factor` cancels the shift exactly if a specific render needs its old look. See [`doc/rendering/adaptive-brightness.md`](rendering/adaptive-brightness.md) §3. |
 | `grid` | object | no | see below | Grid configuration |
 | `filter` | integer array | no | [] | Multi-scattering filter ID array |
+
+For a red tint, set `"tone": "screen", "ray_color": [1, 0, 0]` in the original renderer
+and run `Lumice -f original.json`. Even `[1, 1, 1]` requests a tint (neutral gray).
+Omit the field or use `[-1, -1, -1]` for natural color. On importing a tint the GUI
+warns and keeps the value in the project. Neither preview nor Config JSON export applies
+it, even after switching from Print to Screen. Export writes `[-1, -1, -1]`.
 
 #### lens (Lens Configuration)
 
@@ -1112,7 +1123,7 @@ latter). A raypath-analysis session is not a fallback: it runs on the CPU path b
   values fold to their absolute value before use, and any value `>= 1.0` reaches the
   same full-apex result as exactly `1.0` — it is not an error. See [Pyramid Shape
   Legality](#pyramid-shape-legality) below for what each range actually produces.
-- `render[].background` and `ray_color` color values should be between 0.0 and 1.0
+- Use 0.0 to 1.0 for `render[].background` and for explicit `ray_color` tints.
 - `render[].background` is **sRGB**: on a pixel with no halo energy, the rendered color is exactly
   the triple written here. It is converted to linear when the config is read, because the
   background is added to the halo's radiance and that addition only means anything in linear

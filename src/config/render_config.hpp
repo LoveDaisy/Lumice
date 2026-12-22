@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/def.hpp"
+#include "include/lumice_scene.h"
 
 namespace lumice {
 
@@ -215,7 +216,7 @@ struct RenderConfig {
   // APPEARANCE, like background_: it changes what the finished image is composited onto, never the
   // buffer that is accumulated into, so it takes no consumer rebuild.
   float paper_[3]{ 1.0f, 1.0f, 1.0f };
-  float ray_color_[3]{ -1.0f, -1.0f, -1.0f };  // r, g, b
+  float ray_color_[3]{ LUMICE_RAY_COLOR_NATURAL, LUMICE_RAY_COLOR_NATURAL, LUMICE_RAY_COLOR_NATURAL };
   // Brightness scaling for CLI output (PostSnapshot). GUI uses exposure_offset (EV stops) in
   // gui_state.hpp directly; the two are related by intensity_factor = 2^exposure_offset but serve
   // different paths and may differ at runtime (GUI updates EV without re-committing config).

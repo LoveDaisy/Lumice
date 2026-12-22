@@ -525,7 +525,7 @@ habit（而不仅是均值对称）的唯一方式——最典型的场景是三
 | `type` | 字符串 | 是 | - | 光源类型，支持 "sun" 或 "lamp"（灯光字段见下文） |
 | `altitude` | 浮点数 | 是 | - | 地平高度（度） |
 | `azimuth` | 浮点数 | 否 | 0.0 | 方位角（度） |
-| `diameter` | 浮点数 | 否 | 0.5 | 直径（度），真实太阳通常为0.5 |
+| `diameter` | 浮点数 | 否 | 0 | 太阳角直径（度）。省略时为点光源，需要日盘时可写 0.5。 |
 | `spectrum` | 字符串或对象数组 | 是 | - | 光谱配置，见下方说明 |
 
 ##### 有限距离灯光（`type: "lamp"`）
@@ -607,7 +607,9 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
 ##### 光源注意事项
 
 - 波长决定折射率，数据来自 [Refractive Index of Crystals](https://refractiveindex.info/?shelf=3d&book=crystals&page=ice)
-- `azimuth` 和 `diameter` 是可选的，如果不指定会使用默认值
+- Sun 的 `azimuth` 和 `diameter` 省略时各取 0°。CLI 和 GUI 都会把
+  `{"type":"sun","altitude":20,"spectrum":"D65"}` 读作点光源，与显式写 `"diameter": 0` 一致。
+  GUI 按出厂设置新建场景时取 0.5°，下方示例均显式指定这一日盘直径。
 - 标准光源模式下，模拟器从 [380, 780] nm 范围内采样波长，按 SPD 加权。除上文所述的灯光情形外，均匀采样波长
 
 ##### 光源示例
@@ -738,6 +740,7 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
   "visible": "upper" | "lower" | "full",
   "front": <bool>,
   "background": [<r>, <g>, <b>],
+  "tone": "screen" | "print",
   "ray_color": [<r>, <g>, <b>],
   "intensity_factor": <浮点数>,
   "ev_mode": "relative" | "absolute",
@@ -760,11 +763,17 @@ CPU 用波长池中点分配各等宽波段的概率，在选中的波段内连�
 | `globe_back_fade` | 浮点数 | 否 | 0.0 | 仅 `globe` 镜头（其余镜头忽略）：球的**背面**的雾化特征长度——背面透过正面看到、随离相机的距离像雾一样渐隐，权重为 `exp(−depth / globe_back_fade)`：值越大衰减越慢，且永远不会精确降到 0。单位与 globe 自身一致（单位球，相机距离 `D = 4`），背面最深处（球心正后方）比轮廓远 `(D+1) − √(D²−1) ≈ 1.127`；GUI 滑杆范围 0–2，0.3–0.6 是一层淡雾，取 2 时最深处已有约 0.57 的权重。`0` 只显示朝向相机的半球，即本键出现之前的画面。负值按 0 处理。详见下方 `globe` 镜头一节。 |
 | `display_mode` | 字符串 | 否 | `"normal"` | 屏幕信号**以什么形式显示**。`"normal"`：图像本身。`"channel_br"`：「这里偏蓝还是偏红」诊断图——每个像素变为同一曝光和视角下、**未叠加天空底色的晕图** sRGB 通道（gamma 之后，即图像软件「通道计算」做的减法）的灰度 `clamp(0.5 + 2·(B − R), 0, 1)`：中灰 = 无差异，更亮 = 偏蓝，更暗 = 偏红。该值随曝光变化，且 R 或 B 触顶处被压平，比较不同位置须在同一 EV 下。`"tone": "print"` 下不生效；开启时染色场景不产出光路合成图，非默认 `ray_color` 会让诊断失去意义（显示的是染色的固定偏移）；二者均在 commit 时记警告。天空底色不参与计算，也不在诊断之后加回；空天空显示中灰，GUI 的背景照片也排除。叠加层照常画在其上。未知取值按 `"normal"` 处理并警告。公式：`src/util/channel_math.hpp`。 |
 | `background` | 浮点数组 | 否 | [0, 0, 0] | 背景颜色 RGB，**sRGB** 空间（即取色器上显示的那组数） |
-| `ray_color` | 浮点数组 | 否 | [-1, -1, -1] | 光线颜色 RGB，-1表示使用真实颜色 |
+| `tone` | 字符串 | 否 | `"screen"` | Screen 在背景上叠加光。Print 在纸上使用中性墨色，忽略 `ray_color`。 |
+| `ray_color` | 浮点数组 | 否 | [-1, -1, -1] | CLI 在 Screen 下使用的固定线性 RGB 染色。首分量为负时采用自然光谱色。 |
 | `intensity_factor` | 浮点数 | 否 | 1.0 | 强度因子（`2^EV`）。只缩放光线能量：取 `0` 时画面里没有任何光，但所有注解（`grid`、`horizon`、marker、标签）照常绘制——要一张纯网格底图就这么做。 |
 | `ev_mode` | 字符串 | 否 | "relative" | 曝光锚点：`"relative"` 锚到**场景**的天空亮度——在一块固定全天缓冲上量到的 P99 辐亮度，因此 lens / FOV / 相机朝向 / `visible` / 输出分辨率都不再改变曝光，同一份 config 无论怎么看都渲染出同样的亮度（画面外观同样随 `ray_num` 增长保持稳定，即 `ray_num` 仍与亮度相关——那正是 `"absolute"` 存在的理由）；`"absolute"` 锚到光源发射的能量，使不同 config 在同一 `intensity_factor` 下直接可比（仅限同一 lens/FOV/分辨率——见 [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §7）。缺该键或值无法识别都视为 `"relative"`。⚠️ 换锚时 `"relative"` 的输出亮度**发生了位移**：所有 config 都会动，实测语料上为 −2.02…+2.55 stop，方向取决于场景；迁移律与实测表见 [`doc/rendering/ev-pipeline-architecture.md`](rendering/ev-pipeline-architecture.md) §2.8，若某张图需要恢复旧观感，`intensity_factor` 可精确抵消。另见 [`doc/rendering/adaptive-brightness.zh.md`](rendering/adaptive-brightness.zh.md) §3。 |
 | `grid` | 对象 | 否 | 见下方 | 网格配置 |
 | `filter` | 整数数组 | 否 | [] | 多散射过滤器ID数组 |
+
+要渲染红色，请在原配置的渲染器里设置 `"tone": "screen", "ray_color": [1, 0, 0]`，
+再运行 `Lumice -f original.json`。即使是 `[1, 1, 1]` 也表示染色（中性灰）。
+省略该字段或写 `[-1, -1, -1]` 可保留自然光谱色。GUI 导入染色时会提示并将原值保存在工程中。
+预览和 Config JSON 导出均不应用该染色，从 Print 切回 Screen 也一样。导出写入 `[-1, -1, -1]`。
 
 #### lens（镜头配置）
 
@@ -1007,7 +1016,7 @@ GPU 路仍可能拒绝一份 config 而整批改走 CPU 路（不做逐渲染器
 - `crystal[].shape.upper_h` 和 `lower_h` 并不被钳制在 `[0.0, 1.0]`：负值会先取绝对值
   再参与构造，任何 `>= 1.0` 的值都得到与恰好 `1.0` 相同的满顶结果——这不是错误。
   各区间实际产出的形状见下方 [pyramid 形状合法性](#pyramid-形状合法性)。
-- `render[].background` 和 `ray_color` 颜色值应在 0.0 到 1.0 之间
+- `render[].background` 和显式指定的 `ray_color` 染色分量取值为 0.0 到 1.0。
 - `render[].background` 是 **sRGB**：在没有晕能量的像素上，渲染出来的颜色就精确等于这里写的三元组。
   读取配置时会转换为线性空间，因为背景是加到晕的辐亮度上的，这个加法只在线性空间里才有意义；
   写出配置时再转换回 sRGB。（`ray_color` 则是线性的——它是施加在辐亮度上的着色，不是观察者直接看到的颜色。
