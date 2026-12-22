@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797945649888,
+  "lastUpdate": 1797945652022,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "4cff413e9e0cea9811cbf7c5a147a691edfc820c",
-          "message": "Merge pull request #731 from LoveDaisy/goal/polish-inspector-profile-axis-poles-loop-centeri\n\nfix(inspector): adaptive profile axes, pole rendering and centered loops",
-          "timestamp": "2026-12-07T20:39:35+08:00",
-          "tree_id": "4c0332a45cee3aa68883933b24ab809212a45408",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/4cff413e9e0cea9811cbf7c5a147a691edfc820c"
-        },
-        "date": 1796648083668,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "2a45f7e2dc517f18e70eea315ea6141131e76675",
           "message": "Merge pull request #733 from LoveDaisy/goal/add-live-raypath-list-filtering-and-polish-analy\n\nfeat(gui): live-filter raypaths and clarify Analyze interactions",
           "timestamp": "2026-12-07T22:17:46+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "acac8089eca8d0311a53b6a9f79c3b772c612b28",
+          "message": "Merge pull request #850 from LoveDaisy/goal/unify-lens-mappings-and-view-enum-validation\n\nUnify lens mappings and view enum validation",
+          "timestamp": "2026-12-22T21:08:49+08:00",
+          "tree_id": "a36ab52ef437c8ed8c2654a9dedb5d4d0a5895bc",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/acac8089eca8d0311a53b6a9f79c3b772c612b28"
+        },
+        "date": 1797945651663,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 92.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 90.6,
             "unit": "%"
           }
         ]
