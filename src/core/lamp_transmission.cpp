@@ -1,7 +1,11 @@
 #include "core/lamp_transmission.hpp"
 
+#include <spdlog/fmt/fmt.h>
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <utility>
 
 #include "config/proj_config.hpp"
 #include "core/anchor_buffer.hpp"
@@ -17,6 +21,27 @@ namespace {
 namespace dv = divergent;
 constexpr double kRoot3 = 1.7320508075688772935;
 constexpr double kApothem = kRoot3 / 4;
+
+// Scene import and the C API round distance and radius to float independently.
+// Compare their shortest round-trip decimals: 3.3 / 10 must admit .33, but
+// 1.2 / 10 must exclude the float just above .12. Shift the decimal exponent
+// instead of rounding a binary quotient or widening the boundary.
+bool WithinTransmissionRadius(const LampParam& light) {
+  if (light.radius_ == 0)
+    return true;
+  const auto decimal_key = [](float value, int shift) {
+    // The bundled fmt provides Dragonbox on all targets, including macOS
+    // 13.0 without floating-point to_chars. Pad to nine digits for ordering.
+    static_assert(std::numeric_limits<float>::max_digits10 == 9);
+    auto decimal = fmt::detail::dragonbox::to_decimal(value);
+    while (decimal.significand != 0 && decimal.significand < 100'000'000u) {
+      decimal.significand *= 10;
+      --decimal.exponent;
+    }
+    return std::pair{ decimal.exponent + shift, decimal.significand };
+  };
+  return decimal_key(light.radius_, 0) <= decimal_key(light.distance_, -1);
+}
 
 double ProjectedTransmission(double mu, double n) {
   if (mu == 0) {
@@ -134,8 +159,7 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
     return {};
   }
   float height;
-  // Round the inclusive limit to the same precision as the parsed radius.
-  if (light.beam_ || light.radius_ > light.distance_ / 10.f || !axis.IsAzRotationallySymmetric() ||
+  if (light.beam_ || !WithinTransmissionRadius(light) || !axis.IsAzRotationallySymmetric() ||
       !axis.IsRollRotationallySymmetric() || CheckLampPrism(cfg.param_, crystal, pool, height))
     return {};
   const auto mask = TransmissionMask(crystal, filter);

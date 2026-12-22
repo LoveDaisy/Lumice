@@ -70,6 +70,32 @@ TEST(LampTransmission, DirectedOwnershipUsesTheWholeFilter) {
   EXPECT_FALSE(dv::OwnsTransmission(2, 2, 1, 2));
 }
 
+TEST(LampTransmission, DecimalRadiusLimitSeparatesAdjacentFloats) {
+  Scene s({ 3, 6 });
+  s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };
+  SceneConfig scene{};
+  scene.max_hits_ = 4;
+  scene.ms_.resize(1);
+  auto& setting = scene.ms_[0].setting_.emplace_back();
+  setting.crystal_.param_ = s.prism;
+  setting.crystal_.axis_ = s.axis;
+  auto& light = scene.light_source_.lamp_.emplace();
+  const auto filter = s.Descriptor();
+  auto mask = [&](float radius) {
+    light.radius_ = radius;
+    return PlanTransmission(scene, s.crystal, filter, s.pool, 64).mask;
+  };
+  // Round each decimal independently, as the scene codec does. Sweep
+  // both sides of the inclusive limit across decimal and binary powers.
+  for (int i = 1; i <= 1000; ++i) {
+    light.distance_ = static_cast<float>(i / 10.);
+    const float limit = static_cast<float>(i / 100.);
+    EXPECT_EQ(mask(std::nextafter(limit, 0.f)), 252u) << i;
+    EXPECT_EQ(mask(limit), 252u) << i;
+    EXPECT_EQ(mask(std::nextafter(limit, light.distance_)), 0u) << i;
+  }
+}
+
 TEST(LampTransmission, OnlyFixedPolesLoseAllGrazingSupport) {
   Scene s({ 1, 2 });
   SceneConfig scene{};

@@ -667,7 +667,10 @@ This applies to one layer, one fixed regular hexagonal prism within the
 height and refractive-index limits below, free azimuth and roll, fixed,
 `gauss` or `gauss_legacy` zenith, 2–8 hits, proportional allocation and
 one view. Use an omnidirectional point or ball with radius at most 10%
-of the distance. Leave the filter empty or include a complete two-face
+of the distance. The limit is inclusive. It compares the shortest decimal
+representations that round back to the stored single-precision values,
+so a radius of 0.33 at a distance of 3.3 qualifies.
+Leave the filter empty or include a complete two-face
 `raypath`. Symmetry selects distinct directed paths among 12, 21, 36,
 47, 58, 63, 74 and 85. The integral is independent of side-entry sampling
 and joins the image and exposure anchor once per batch. Other exits,

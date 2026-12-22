@@ -137,20 +137,22 @@ def test_ball_transmission_radius_limit(backend, tmp_path):
     n = 65536
     doc = _horizontal_plate(n)
     light = doc["scene"]["light_source"]
-    for distance in (1, 3, 10, 20):
-        light.update(distance=distance, radius=distance / 10, z_min=-60, extinction=0)
+    # Independent binary32 rounding puts distance / 10 below the intended
+    # boundary for 3.3 and 19.8, and above it for 1.2.
+    for distance, radius in ((3.3, .33), (19.8, 1.98), (1.2, .12), (1, .1), (3, .3), (10, 1), (20, 2)):
+        light.update(distance=distance, radius=radius, z_min=-60, extinction=0)
         result = _run(doc, tmp_path / "boundary.json", backend, 1847)
-        assert any("lamp transmission mask=252" in line for line in result.log_lines)
+        assert any("lamp transmission mask=252" in line for line in result.log_lines), light
         assert result.emitted_energy == n and result.anchor_l99_sky > 0
         # The unclipped segment scales with distance, the geometric
         # attenuation with its inverse square. The solid angle is fixed.
         y = result.flt_buf[:, :, 1].sum(dtype=float)
         assert y * distance / n == pytest.approx(.0462, rel=.02)
 
-        light["radius"] = float(np.nextafter(np.float32(distance / 10), np.float32(np.inf)))
+        light["radius"] = float(np.nextafter(np.float32(radius), np.float32(np.inf)))
         outside = _run(doc, tmp_path / "outside.json", backend, 1847)
         assert outside.emitted_energy == n
-        assert not any("lamp transmission mask=" in line for line in outside.log_lines)
+        assert not any("lamp transmission mask=" in line for line in outside.log_lines), light
 
 
 @pytest.mark.slow
