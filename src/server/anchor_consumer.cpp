@@ -5,6 +5,7 @@
 
 #include "core/anchor_buffer.hpp"
 #include "core/color_util.hpp"
+#include "core/lamp_transmission.hpp"
 #include "util/logger.hpp"
 
 namespace lumice {
@@ -28,6 +29,11 @@ void AnchorConsumer::Consume(const SimData& data) {
   if (!data.xyz_pixel_data_.empty()) {
     AccumulateDevicePlane(data);
     return;
+  }
+  // The single-view lamp integral can be the only signal in this batch.
+  if (!data.projected_.empty() && data.projected_.front().transmission_) {
+    for (const auto& [pixel, y] : data.projected_.front().transmission_->anchor_y)
+      anchor_y_[pixel] += y;
   }
   // Legacy-CPU worker-side projection: the worker already projected every outgoing ray of
   // this batch into anchor-plane pixel space (Simulator::SimulateOneWavelength, the flat

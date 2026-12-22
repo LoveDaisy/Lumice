@@ -15,6 +15,8 @@
 
 namespace lumice {
 
+struct TransmissionPlanes;
+
 struct RayBuffer {
   RayBuffer();
   explicit RayBuffer(size_t capacity);
@@ -286,6 +288,9 @@ struct SimData {
   // route has no per-ray wavelength); kept so the consumer's per_ray_wl branch keeps
   // its shape if that ever changes.
   struct ProjectedRayList {
+    // The lamp integral requires one renderer. Its image and exposure
+    // anchor share the same immutable projection, separate from traced exits.
+    std::shared_ptr<const TransmissionPlanes> transmission_;
     std::vector<int> main_pixel_;  // linear py*w+px, main (bump_landed) hits
     std::vector<float> main_w_;
     std::vector<float> main_wl_;

@@ -35,7 +35,8 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
                                   const std::vector<WlEntry>& pool, size_t roots);
 
 struct TransmissionSample {
-  float x, y, z, weight;
+  float x, y, z;
+  double weight;
   size_t wavelength;
 };
 
@@ -50,8 +51,25 @@ struct TransmissionStats {
   double landed = 0;
 };
 
-// GPU companion to the persistent device planes. Sparse doubles avoid
-// contended fp32 atomics at a point light. Each plane drains independently.
+// Shared sparse projection. A CPU worker publishes one immutable batch to
+// both consumers. GPU backends retain a window until each device plane drains.
+struct TransmissionPlanes {
+  using Plane = std::unordered_map<int, std::array<double, 3>>;
+  Plane image, far_image;
+  std::unordered_map<int, double> anchor_y;
+  double landed = 0;
+
+  TransmissionStats Project(const std::vector<TransmissionSample>& samples, const std::vector<WlEntry>& pool,
+                            const lm_proj::ProjParams& view, bool far_shadow);
+  template <typename T>
+  static void AddTo(const Plane& plane, T* xyz) {
+    for (const auto& [pixel, value] : plane) {
+      for (int j = 0; j < 3; ++j)
+        xyz[3 * pixel + j] += static_cast<T>(value[j]);
+    }
+  }
+};
+
 class TransmissionWindow {
  public:
   TransmissionStats Accumulate(const SceneConfig& scene, const TransmissionPlan& plan, const std::vector<WlEntry>& pool,
@@ -61,11 +79,7 @@ class TransmissionWindow {
   void DrainAnchor(std::vector<float>& anchor);
 
  private:
-  using Plane = std::unordered_map<int, std::array<double, 3>>;
-  static void Drain(Plane& plane, float* xyz);
-  Plane image_, far_image_;
-  std::unordered_map<int, double> anchor_;
-  double landed_ = 0;
+  TransmissionPlanes planes_;
   std::optional<RandomNumberGenerator> stream_;
 };
 }  // namespace lumice

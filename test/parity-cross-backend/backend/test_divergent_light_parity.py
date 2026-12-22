@@ -222,6 +222,81 @@ def test_tall_column_basal_transmission(backend, tmp_path, path):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("altitude", [90, -90])
+def test_tall_column_polar_sides(backend, tmp_path, altitude):
+    """The polar cap integral must leave ordinary side transmission intact."""
+    doc = _level_column(65536)
+    doc["scene"]["max_hits"] = 2
+    doc["scene"]["light_source"].pop("z_min")
+    doc["scene"]["light_source"]["altitude"] = altitude
+    doc["crystal"][0]["axis"]["zenith"] = dict(type="gauss", mean=90, std=1)
+    doc["crystal"][0]["shape"]["height"] = 1e14
+    doc["filter"][0]["raypath"] = [3, 6]
+    sides = _run(doc, tmp_path / "sides.json", backend, 617)
+    doc["filter"] = []
+    doc["scene"]["scattering"][0]["entries"][0].pop("filter")
+    ordinary = _run(doc, tmp_path / "ordinary.json", backend, 617)
+    assert sides.emitted_energy == ordinary.emitted_energy == 65536
+    assert any("lamp transmission mask=255" in line for line in ordinary.log_lines)
+    peak = sides.flt_buf[:, :, 1].max()
+    assert peak == pytest.approx(706, rel=.02)
+    assert ordinary.flt_buf[:, :, 1].max() == pytest.approx(peak, rel=.04)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("law, expected", [("gauss_legacy", 3.156e-24), ("gauss", 7.978e-37)])
+def test_tall_column_polar_base(backend, tmp_path, law, expected):
+    """Both folded sheets reach the pole. Only the area law has a radial Jacobian."""
+    doc = _level_column(65536)
+    doc["scene"]["light_source"].pop("z_min")
+    doc["crystal"][0]["axis"]["zenith"] = dict(type=law, mean=0, std=1)
+    doc["crystal"][0]["shape"]["height"] = 1e14
+    # Legacy multiplies the horizontal integral by sqrt(2*pi)/sigma.
+    # For area weighting, use the squared base area times (n_ice/h)^2
+    # and the pole density 1/(2*pi*sigma^2) to leading order.
+    for altitude, path in ((90, [1, 2]), (-90, [2, 1])):
+        doc["scene"]["light_source"]["altitude"] = altitude
+        doc["filter"][0].update(raypath=path, symmetry="")
+        result = _run(doc, tmp_path / "pole.json", backend, 617)
+        assert result.emitted_energy == 65536
+        assert any(f"lamp transmission mask={path[0]}" in line for line in result.log_lines)
+        assert result.flt_buf[:, :, 1].sum(dtype=float) == pytest.approx(expected, rel=.06, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_tall_column_subnormal_batch(backend, tmp_path):
+    """At 20 m even the largest single attempt rounds to float zero."""
+    doc = _level_column(65536)
+    doc["crystal"][0]["shape"]["height"] = 1.1e22
+    doc["filter"][0].update(raypath=[1, 2], symmetry="")
+    values = []
+    for distance in (.002, 20):
+        doc["scene"]["light_source"]["distance"] = distance
+        result = _run(doc, tmp_path / "distance.json", backend, 617)
+        assert result.emitted_energy == 65536
+        assert any("lamp transmission mask=1" in line for line in result.log_lines)
+        values.append(result.flt_buf[:, :, 1].sum(dtype=float))
+    # No clipping or extinction. The line integral scales as 1/d.
+    assert values[0] == pytest.approx(1.816e-38, rel=.05, abs=0)
+    assert values[1] == pytest.approx(values[0] * 1e-4, rel=.002, abs=0)
+    # The published anchor rounds the 8x8 mean to float before dividing
+    # by the pixel solid angle. At this scale the mean is about 20 ulps.
+    assert result.anchor_l99_sky == float(np.float32(values[1] / 64)) * 131072
+
+    # Distinct directions from a ball can also share a pixel. Integrate
+    # the chord marginal as in the latitude test, with h^-3 scaling.
+    doc["scene"]["light_source"]["radius"] = .15
+    doc["crystal"][0]["shape"]["height"] = 3e15
+    ball = _run(doc, tmp_path / "faint_ball.json", backend, 617)
+    assert ball.emitted_energy == 65536
+    y = ball.flt_buf[:, :, 1].sum(dtype=float)
+    assert y * 2e6 / 65536 == pytest.approx(7.416e-19 * (1e8 / 3e15)**3, rel=.08, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
 def test_tall_column_basal_latitude(backend, tmp_path):
     """A narrow latitude band can also fall between absolute angle samples."""
     n = 65536

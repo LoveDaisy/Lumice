@@ -16,6 +16,7 @@
 #include "core/color_util.hpp"
 #include "core/def.hpp"
 #include "core/ev_anchor.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/lens_proj_build.hpp"
 #include "core/math.hpp"
 #include "core/parallel_rows.hpp"  // row-parallel dispatch for the fused pixel loop in PostSnapshot()
@@ -548,6 +549,13 @@ void RenderConsumer::Consume(const SimData& data) {
       // so consume_count_ and LogConsumeProfile's per-batch averages keep their meaning.
       auto t0 = std::chrono::steady_clock::now();
       const auto& pr = data.projected_[renderer_index_];
+      if (pr.transmission_) {
+        const auto& planes = *pr.transmission_;
+        TransmissionPlanes::AddTo(planes.image, internal_xyz_.get());
+        if (internal_far_xyz_)
+          TransmissionPlanes::AddTo(planes.far_image, internal_far_xyz_.get());
+        total_intensity_ += planes.landed;
+      }
       // A globe batch can land exclusively on the back. Each hit list owns
       // its sidecars; an empty main list says nothing about the overlap.
       auto accumulate = [&](const auto& pixels, const auto& weights, const auto& wavelengths, const auto& components,

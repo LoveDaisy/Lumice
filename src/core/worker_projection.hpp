@@ -5,6 +5,7 @@
 
 #include "config/render_config.hpp"
 #include "config/sim_data.hpp"
+#include "core/lamp_transmission.hpp"
 
 namespace lumice {
 
@@ -20,6 +21,9 @@ namespace lumice {
 //     Built with the batch wavelength (sim_data.curr_wl_), which is what AnchorConsumer's own
 //     loop falls back to on this route (the legacy CPU path never sets outgoing_wl_).
 //
+// The optional lamp integral requires one view and one batch wavelength.
+// Its sparse double planes accompany the traced exits in that view.
+//
 // A no-op when `renders` is empty — an analysis session's batches carry no renderer — which
 // leaves both sidecars empty and both consumers on their own loops. Requires the batch's
 // outgoing_d_ / outgoing_w_ to be the lock-step parallel arrays the simulator's collection
@@ -30,7 +34,8 @@ namespace lumice {
 // Called by Simulator::SimulateOneWavelength on the worker thread right after the outgoing
 // arrays are published into the batch; a free function so a test can hand it a hand-built
 // batch and compare the consumers' short-circuit output against their own loops directly.
-void BuildWorkerProjectionSidecars(SimData& sim_data, const std::vector<RenderConfig>& renders);
+void BuildWorkerProjectionSidecars(SimData& sim_data, const std::vector<RenderConfig>& renders,
+                                   const std::vector<TransmissionSample>& transmission = {});
 
 }  // namespace lumice
 

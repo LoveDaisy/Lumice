@@ -88,6 +88,12 @@ double BasalArea(double axial, double transverse, double phase, double height, d
   return ProjectedTransmission(axial, n) * HexOverlap(strips);
 }
 
+// Subtract the origin from the pole before applying a possibly much
+// smaller offset. This also gives exactly zero at either pole.
+double LatitudeCosine(double origin, double offset = 0) {
+  return std::sin((math::kHalfPi - std::abs(origin)) - (origin < 0 ? -offset : offset));
+}
+
 // Squared half-chord on the unit sphere.
 // The offset is kept relative even when adding it to a latitude or
 // subtracting the squared axial projection from one would erase it.
@@ -139,10 +145,9 @@ struct BasalCone {
     const double hi = std::min(angle, math::kHalfPi - elevation);
     const double offset = lo + (hi - lo) * unit_lat;
     const double phi = sign * (elevation + offset);
-    const double c = std::cos(phi);
-    const double mass =
-        .5 * (hi - lo) * c * (density.LatitudeFactor(phi).value + density.LatitudeFactor(phi, true).value);
-    return mass * Area(offset, c * std::cos(elevation));
+    const double c = LatitudeCosine(elevation, offset);
+    const double mass = (hi - lo) * density.GaussianLatitudeMarginal(phi, c);
+    return mass * Area(offset, c * LatitudeCosine(elevation));
   }
 };
 
@@ -169,8 +174,8 @@ BasalPoint SampleBasalBall(const LampParam& light, double lat, double cone, doub
     return {};
   const double offset = lo + (hi - lo) * u;
   const double elevation = origin + offset;
-  const double c = std::cos(elevation);
-  const AzimuthArc arc{ Haversine((origin - center) + offset), c * std::cos(center) };
+  const double c = LatitudeCosine(origin, offset);
+  const AzimuthArc arc{ Haversine((origin - center) + offset), c * LatitudeCosine(center) };
   const double width = arc.HalfWidth(radius);
   const double az = width * (2 * v - 1);
   const double t = arc.Separation(az);
@@ -389,8 +394,8 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
         // Rotate H onto the lamp-to-eye vector and apply that same
         // rotation to t. Its world vertical component is exactly zero.
         const double cs = (p + c * sh) / ch, sn = sign * (c - p * sh) / ch;
-        samples.push_back({ static_cast<float>(y * sn - x * cs), static_cast<float>(-x * sn - y * cs), 0,
-                            static_cast<float>(weight), index });
+        samples.push_back(
+            { static_cast<float>(y * sn - x * cs), static_cast<float>(-x * sn - y * cs), 0, weight, index });
       }
     }
   }
@@ -415,6 +420,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
   tilt.azimuth_dist = tilt.roll_dist = { DistributionType::kNoRandom, 0, 0 };
   std::optional<AxisPoseDensity> density;
   const double height = plan.height;
+  // EquatorAperture includes this same surface normalization internally.
   const double scale = double(plan.roots) / plan.attempts / (1.5 * (kApothem + height));
   for (size_t i = 0; i < plan.attempts; ++i) {
     const float radius = uniform();
@@ -426,10 +432,11 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
     float angles[3];
     bool flip;
     RandomSampler::SampleSphericalPointsSph(tilt, angles, 1, lut, &flip, rng);
-    const float unit_lat = rng.GetUniform();
-    const float unit_az = rng.GetUniform();
+    // The original azimuth and roll slots double as cone latitude and azimuth.
+    const float azimuth_draw = rng.GetUniform();
+    const float roll_draw = rng.GetUniform();
     const double lat = fixed ? degrees * math::kDegreeToRadD : angles[1];
-    const float azimuth = TransformDistribution(axis.azimuth_dist, { unit_lat });
+    const float azimuth = TransformDistribution(axis.azimuth_dist, { azimuth_draw });
     const double az = ComposeAxisAngles({ angles[1], flip }, azimuth, 0)[0];
     const double z =
         pole ? (degrees > 0 ? point.z : -point.z) / d :
@@ -443,7 +450,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
     auto emit = [&](dv::Vec3 direction, double d_eye, double vertical, double area) {
       const double weight = scale * wl.spd_weight * Segment(d_eye, vertical, medium) * area;
       if (weight > 0)
-        samples.push_back({ -direction.x, -direction.y, -direction.z, static_cast<float>(weight), index });
+        samples.push_back({ -direction.x, -direction.y, -direction.z, weight, index });
     };
 
     // Free roll gives each directed side one sixth of the cyclic sum.
@@ -461,7 +468,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
       if (plan.mask & (z > 0 ? 1u : 2u))
         area += BasalArea(std::abs(z), std::sqrt(std::max(0., 1 - z * z)), phase, height, n);
     } else if (plan.mask & 3u) {
-      const BasalCone cone{ height, n, phase, unit_az };
+      const BasalCone cone{ height, n, phase, roll_draw };
       const bool guide_lat = !fixed && cone.angle < latitude.spread * math::kDegreeToRadD;
       if (guide_lat && !density)
         density.emplace(PreparedLampDensity(axis));
@@ -481,9 +488,9 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
             emit(q.sky, q.distance, std::sin(q.elevation),
                  q.mass * cone.Area(q.latitude_offset, horizontal * std::cos(q.elevation)));
         } else if (guide_lat) {
-          area += cone.SpreadArea(*density, sign, elevation, unit_lat);
+          area += cone.SpreadArea(*density, sign, elevation, azimuth_draw);
         } else {
-          area += cone.Area(elevation - phi, horizontal * std::cos(elevation));
+          area += cone.Area(elevation - phi, horizontal * LatitudeCosine(elevation));
         }
       }
     }
@@ -496,51 +503,51 @@ TransmissionStats TransmissionWindow::Accumulate(const SceneConfig& scene, const
                                                  const std::vector<WlEntry>& pool, uint32_t seed,
                                                  const lm_proj::ProjParams& view, bool far_shadow) {
   const auto samples = SampleTransmission(scene, plan, pool, seed, stream_);
+  return planes_.Project(samples, pool, view, far_shadow);
+}
+
+TransmissionStats TransmissionPlanes::Project(const std::vector<TransmissionSample>& samples,
+                                              const std::vector<WlEntry>& pool, const lm_proj::ProjParams& view,
+                                              bool far_shadow) {
   TransmissionStats stats{ samples.size() };
   const auto anchor = BuildAnchorProjParams();
   for (const auto& s : samples) {
-    const auto& wl = pool[s.wavelength];
+    const auto& wl = pool.at(s.wavelength);
     stats.weight += s.weight;
     ProjectAndClassifyRay(view, view.img_w, view.img_h, s.x, s.y, s.z, [&](int pixel, bool primary, float factor) {
-      const double weight = double(s.weight) * factor;
+      const double weight = s.weight * factor;
       auto add = [&](Plane& plane) {
         auto& xyz = plane[pixel];
         xyz[0] += weight * wl.cmf_x;
         xyz[1] += weight * wl.cmf_y;
         xyz[2] += weight * wl.cmf_z;
       };
-      add(image_);
+      add(image);
       if (primary)
         stats.landed += weight;
       else if (far_shadow)
-        add(far_image_);
+        add(far_image);
     });
-    ProjectAndClassifyRay(anchor, anchor.img_w, anchor.img_h, s.x, s.y, s.z, [&](int pixel, bool, float factor) {
-      anchor_[pixel] += double(s.weight) * wl.cmf_y * factor;
-    });
+    ProjectAndClassifyRay(anchor, anchor.img_w, anchor.img_h, s.x, s.y, s.z,
+                          [&](int pixel, bool, float factor) { anchor_y[pixel] += s.weight * wl.cmf_y * factor; });
   }
-  landed_ += stats.landed;
+  landed += stats.landed;
   return stats;
 }
 
-void TransmissionWindow::Drain(Plane& plane, float* xyz) {
-  for (const auto& [pixel, value] : plane) {
-    for (int j = 0; j < 3; ++j)
-      xyz[3 * pixel + j] += static_cast<float>(value[j]);
-  }
-  plane.clear();
-}
 void TransmissionWindow::DrainImage(float* xyz, float& landed) {
-  Drain(image_, xyz);
-  landed += static_cast<float>(landed_);
-  landed_ = 0;
+  TransmissionPlanes::AddTo(planes_.image, xyz);
+  planes_.image.clear();
+  landed += static_cast<float>(planes_.landed);
+  planes_.landed = 0;
 }
 void TransmissionWindow::DrainFar(float* xyz) {
-  Drain(far_image_, xyz);
+  TransmissionPlanes::AddTo(planes_.far_image, xyz);
+  planes_.far_image.clear();
 }
 void TransmissionWindow::DrainAnchor(std::vector<float>& anchor) {
-  for (const auto& [pixel, y] : anchor_)
+  for (const auto& [pixel, y] : planes_.anchor_y)
     anchor[pixel] += static_cast<float>(y);
-  anchor_.clear();
+  planes_.anchor_y.clear();
 }
 }  // namespace lumice

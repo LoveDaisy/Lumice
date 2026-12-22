@@ -1822,6 +1822,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   // unless this Run() was entered in analysis mode.
   const bool chain_ids_on = chain_id_session_.enabled;
   all_data.Reset(ComputeAllDataCapacity(config, ray_num), chain_ids_on);
+  std::vector<TransmissionSample> transmission;
   std::vector<float> outgoing_d;
   std::vector<float> outgoing_w;
   // task-331.1: per-outgoing-ray component mask parallel to outgoing_d_/w_.
@@ -2077,12 +2078,9 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
               ILOG_VERBOSE(logger_, "CPU lamp transmission mask={}", transmission_mask);
             }
             stochastic_orientation_sample_count += direct.TotalAttempts();
-            for (const auto& sample :
-                 SampleTransmission(config, direct, pool, session_seed_, workspace.transmission_stream)) {
-              outgoing_d.insert(outgoing_d.end(), { sample.x, sample.y, sample.z });
-              outgoing_w.push_back(sample.weight);
-              outgoing_component.push_back(0);
-            }
+            // Keep the integral out of the per-ray float payload. Even a
+            // whole physics batch can weigh less than half a float ulp at zero.
+            transmission = SampleTransmission(config, direct, pool, session_seed_, workspace.transmission_stream);
           }
         }
         // Reuse spec across cn batches when crystal is invariant (deterministic).
@@ -2257,7 +2255,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   // and the consumer is a single thread, while the workers are already parallel. `renders`
   // is empty on any batch with no renderer (an analysis session's batches carry a null
   // renders_), which leaves both sidecars empty — the "consumer projects itself" path.
-  BuildWorkerProjectionSidecars(sim_data, renders);
+  BuildWorkerProjectionSidecars(sim_data, renders, transmission);
 
   if (chain_ids_on) {
     sim_data.outgoing_chain_id_ = std::move(outgoing_chain_id);

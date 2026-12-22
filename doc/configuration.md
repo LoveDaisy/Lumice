@@ -681,6 +681,11 @@ For columns taller than one circumdiameter, transmission between the
 bases samples the relative azimuth over the arc where the shifted bases
 can overlap. The integral includes the arc's share of the full turn and
 the probability weight of any restricted latitude or lamp volume.
+At either pole, the latitude integral uses the angular probability of
+both folded branches. The area-weighted law includes the sine of the
+distance from the pole. The legacy Gaussian uses the angular density
+directly. All three backends sum the projected contributions in double
+precision before writing the float planes.
 
 Grouping, capture, analysis, exclusions, compound filters, `entry_exit`
 and other unsupported combinations retain the previous estimator, which

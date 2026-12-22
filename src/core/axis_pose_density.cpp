@@ -593,6 +593,17 @@ AxisDensityValue AxisPoseDensity::AngularLogFactor(const Distribution& d, double
   return result;
 }
 
+double AxisPoseDensity::GaussianLatitudeMarginal(double phi, double cosine) const {
+  const auto& d = distribution_.latitude_dist;
+  if (d.type != DistributionType::kGaussian && d.type != DistributionType::kGaussianLegacy)
+    throw std::invalid_argument("Gaussian latitude marginal requires a continuous Gaussian law");
+  // In the angular measure the legacy inverse cosine cancels analytically.
+  // Neither leaf needs a pose chart or a division by a vanishing Jacobian.
+  const double folded =
+      std::exp(ChartImages(d, phi, true, false).value) + std::exp(ChartImages(d, phi, true, true).value);
+  return d.type == DistributionType::kGaussianLegacy ? folded : folded * cosine / normalization_;
+}
+
 AxisDensityValue AxisPoseDensity::LatitudeLogFactor(double phi, bool flipped) const {
   if (!std::isfinite(phi) || std::abs(phi) > kHalfPi) {
     return Invalid(AxisDensityFlag::kInvalidPose);

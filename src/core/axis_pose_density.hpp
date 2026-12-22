@@ -134,6 +134,9 @@ class AxisPoseDensity {
   AxisDensityValue LogDensityAngles(double azimuth, double latitude, double roll) const;
   AxisDensityValue EvaluateAngles(double azimuth, double latitude, double roll) const;
 
+  // Folded Gaussian probability per radian, including both leaves at the poles.
+  // Pass cos(latitude) separately to retain a sub-ulp distance from a pole.
+  double GaussianLatitudeMarginal(double latitude, double cosine) const;
   AxisDensityValue LatitudeLogFactor(double latitude, bool flipped = false) const;
   AxisDensityValue AzimuthLogFactor(double azimuth, bool flipped = false) const;
   AxisDensityValue RollLogFactor(double roll, bool flipped = false) const;
