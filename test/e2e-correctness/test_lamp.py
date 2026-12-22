@@ -59,10 +59,13 @@ def test_lamp_inactive_layer_and_probability_do_not_change_first_layer_output(tm
 @pytest.mark.slow
 @pytest.mark.skipif(platform.system() != "Darwin" or os.environ.get("LUMICE_SKIP_METAL_TESTS") == "1",
                     reason="requires Metal")
-def test_metal_builds_single_exit_only_on_demand(tmp_path):
+def test_metal_builds_single_exit_only_on_demand(tmp_path, monkeypatch):
     # Fresh CLI processes isolate the process-wide cache. A basal entry
     # exercises ordinary filtered tracing without a directed path plan.
-    doc = lamp_scene("plate", ray_num=262144)
+    # Two small batches exercise cache reuse regardless of the host's dispatch cap.
+    batch_size = 512
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", str(batch_size))
+    doc = lamp_scene("plate", ray_num=2 * batch_size)
     doc["scene"]["light_source"]["spectrum"] = "D65"
     config = tmp_path / "lamp.json"
 
@@ -83,7 +86,7 @@ def test_metal_builds_single_exit_only_on_demand(tmp_path):
     filtered = trace()
     assert build not in filtered and dispatch not in filtered, filtered
 
-    doc = lamp_scene("plate", ray_num=262144)
+    doc = lamp_scene("plate", ray_num=2 * batch_size)
     doc["scene"]["light_source"] = {"type": "sun", "altitude": 20, "azimuth": 0,
                                     "diameter": 0.5, "spectrum": "D65"}
     sun = trace()
