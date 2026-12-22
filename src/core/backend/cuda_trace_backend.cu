@@ -1707,7 +1707,7 @@ __global__ void transit_multi_ms_kernel(
   d_pool_shape_out[tid] = uint2{shape_poly_off, shape_poly_cnt};
 }
 
-// One per backend, uploaded only when a directed plan is refreshed.
+// One per backend, shared by populations using wavelength importance sampling.
 // Keep the CDF and the geometry validated against its pool together.
 struct CudaLampPlan {
   divergent::LampPlan paths;
@@ -1796,7 +1796,7 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   const float u = lm_pcg::pcg_uniform(wl_stream);
   uint32_t wl_idx;
   float lamp_correction = 1.0f;
-  if constexpr (Directed) {
+  if (Directed || lamp_plan != nullptr) {
     // pcg_uniform returns the high bits on an exact half-open power-of-two grid.
     const auto ticket = static_cast<uint32_t>(u * lm_pcg::kUniformCount);
     const auto draw = divergent::SelectLampWavelength(lamp_plan->cdf, gp.wl_pool_size, ticket);
@@ -1949,8 +1949,9 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   // (host-computed; 1.0f under proportional allocation, an exact multiply)
   // × the projected-area entry weight A / (S/2) (lm_pcg::entry_weight —
   // the formula CPU InitRay_p_fid and the Metal kernels multiply in). Every ray
-  // is traced; none is dropped for its orientation, so no lane idles.
-  float weight = d_wl_pool[wl_idx].spd_weight * gp.alloc_correction * lm_pcg::entry_weight(proj_sum, s_total);
+  // is traced; the wavelength correction restores uniform pool mass.
+  float weight = d_wl_pool[wl_idx].spd_weight * gp.alloc_correction * lm_pcg::entry_weight(proj_sum, s_total)
+                 * lamp_correction;
   uint32_t to_face_u32;
   if (to_face_u16 == kInvalidIdU16) {
     weight = 0.0f;
@@ -2419,6 +2420,7 @@ struct CudaTraceBackend::Impl {
   IlluminantType illuminant_{};
   std::vector<WlEntry> wl_pool_host_;
   DeviceFilterDesc first_filter_{};
+  std::vector<uint8_t> use_ordinary_cdf_;  // Per first-layer population, cached with the filter descriptors.
   CudaLampPlan* d_lamp_plan_ = nullptr;
   bool lamp_directed_ = false;
   bool packed_roots_ = false;  // Last dispatch only, for entry-point readback.
@@ -3919,6 +3921,14 @@ void CudaTraceBackend::Impl::EnsureFilterBuffers(const SessionSpec& spec) {
 
   // Upload descriptors.
   first_filter_ = descs.front();
+  // A filtered fallback still uses the uniform draw, even when another
+  // population in this dispatch uses the CDF. Discrete pools replicate one wavelength.
+  use_ordinary_cdf_.clear();
+  if (spec.scene->light_source_.lamp_ && illuminant_mode_) {
+    for (size_t ci = 0; ci < spec.scene->ms_.front().setting_.size(); ++ci) {
+      use_ordinary_cdf_.push_back(descs[ci].type == kDeviceFilterTypeNone);
+    }
+  }
   size_t descs_bytes = n_slot * sizeof(DeviceFilterDesc);
   ck(cudaMalloc(&d_filter_desc_, descs_bytes), "cudaMalloc d_filter_desc");
   ck(cudaMemcpy(d_filter_desc_, descs.data(), descs_bytes, cudaMemcpyHostToDevice), "cudaMemcpy d_filter_desc");
@@ -4493,6 +4503,11 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
         if (reason) {
           ILOG_VERBOSE(wl_logger, "CUDA lamp ordinary tracing: {}", reason);
         } else {
+          impl_->lamp_directed_ = true;
+          ILOG_VERBOSE(wl_logger, "CUDA lamp paths={}", plan.paths.count);
+        }
+        const auto& ordinary = impl_->use_ordinary_cdf_;
+        if (impl_->lamp_directed_ || std::find(ordinary.begin(), ordinary.end(), 1) != ordinary.end()) {
           const auto cdf = LampWavelengthCdf(impl_->wl_pool_host_, lm_pcg::kUniformCount);
           std::copy(cdf.begin(), cdf.end(), plan.cdf);
           if (!impl_->d_lamp_plan_) {
@@ -4500,8 +4515,6 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
           }
           CheckCuda(cudaMemcpy(impl_->d_lamp_plan_, &plan, sizeof(plan), cudaMemcpyHostToDevice),
                     "cudaMemcpy lamp plan");
-          impl_->lamp_directed_ = true;
-          ILOG_VERBOSE(wl_logger, "CUDA lamp paths={}", plan.paths.count);
         }
       }
     }
@@ -4931,6 +4944,8 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
                               impl_->probe_stream_ == RngProbeStream::kGen)
                                  ? impl_->d_rng_probe_
                                  : nullptr;
+      // A cached device allocation may outlive the scene that needed it.
+      const bool use_cdf = directed || (!impl_->use_ordinary_cdf_.empty() && impl_->use_ordinary_cdf_[ci]);
       const auto generate = directed ? gen_root_kernel<true> : gen_root_kernel<false>;
       generate<<<grid, 256, 0, impl_->stream_>>>(impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
                                      impl_->d_rot_c2w_, impl_->d_root_wl_idx_, geom_tri_vtx,
@@ -4943,7 +4958,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
                                      // the next transit/trace can read it in the [0, cin) window.
                                      ci_pool_shape_table,
                                      impl_->d_root_pool_shape_,
-                                     impl_->d_lamp_plan_, gp, cin,
+                                     use_cdf ? impl_->d_lamp_plan_ : nullptr, gp, cin,
                                      gen_probe_arg,
                                      static_cast<uint32_t>(impl_->probe_ci_start_ + probe_win_off),
                                      impl_->d_lat_attempts_,
@@ -6230,6 +6245,18 @@ size_t CudaTraceBackendTestHooks::ReadbackRootEntryPoint(std::vector<float>& p_o
     for (auto& face : face_out) {
       face = divergent::LampEntryPolygon(face);
     }
+  }
+  return count;
+}
+
+size_t CudaTraceBackendTestHooks::ReadbackRootWlIdx(std::vector<uint32_t>& out, size_t count) {
+  auto& impl = *backend_.impl_;
+  count = impl.d_root_wl_idx_ ? std::min(count, impl.root_cap_) : 0u;
+  out.resize(count);
+  if (count) {
+    CheckCuda(cudaStreamSynchronize(impl.stream_), "ReadbackRootWlIdx sync");
+    CheckCuda(cudaMemcpy(out.data(), impl.d_root_wl_idx_, count * sizeof(uint32_t), cudaMemcpyDeviceToHost),
+              "ReadbackRootWlIdx D2H");
   }
   return count;
 }
