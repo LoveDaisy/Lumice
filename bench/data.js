@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797951521026,
+  "lastUpdate": 1797951523972,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "2d2d03b4c1ec4e8b2670ff053e09e92378fc026c",
-          "message": "Merge pull request #734 from LoveDaisy/goal/promote-analyze-v2-mathematical-theory-and-roadm\n\nPromote Analyze v2 mathematical theory and roadmap to formal docs",
-          "timestamp": "2026-12-07T23:16:42+08:00",
-          "tree_id": "24488bb360bcb525c99905de128cfb74db06b990",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/2d2d03b4c1ec4e8b2670ff053e09e92378fc026c"
-        },
-        "date": 1796657110134,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 91.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "26eaae9d171a79965ac46f54a894d1dac7e2b7c1",
           "message": "Merge pull request #735 from LoveDaisy/goal/gate-preview-right-drag-roll-on-globe-and-backfi\n\nGate preview right-drag roll on Globe and backfill 4.7.8 CHANGELOG",
           "timestamp": "2026-12-08T01:23:49+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.4,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4264d31204656d9bcf1789d90154231db3540017",
+          "message": "Merge pull request #849 from LoveDaisy/goal/ship-single-exit-sampling-for-ordinary-gpu-lamps\n\nShip single-exit sampling for ordinary GPU lamps",
+          "timestamp": "2026-12-22T22:49:07+08:00",
+          "tree_id": "e6b8aa02642f7894b306bae72b68ca7b730152ab",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/4264d31204656d9bcf1789d90154231db3540017"
+        },
+        "date": 1797951523280,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 88.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.5,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 96.5,
             "unit": "%"
           }
         ]
