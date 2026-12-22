@@ -1010,6 +1010,14 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
       if (!crystal_added[static_cast<size_t>(entry.crystal_id)]) {
         LUMICE_CrystalParam param{};
         FillCrystalParam(state.crystals[entry.crystal_id], &param);
+        if (state.use_lamp) {
+          // ParseAxisDist represents a bare fixed angle as Gauss with zero
+          // spread. Lamp pose validation requires an explicit point mass.
+          for (auto* axis : { &param.zenith, &param.azimuth, &param.roll }) {
+            if (axis->type == LUMICE_DIST_GAUSS && axis->spread == 0)
+              axis->type = LUMICE_DIST_NO_RANDOM;
+          }
+        }
         int scene_cid = -1;
         if (LUMICE_SceneAddCrystal(scene.get(), &param, &scene_cid) != LUMICE_OK) {
           GUI_LOG_WARNING("[FileIO] BuildScene: LUMICE_SceneAddCrystal rejected crystal pool {}", entry.crystal_id);

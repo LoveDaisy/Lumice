@@ -47,6 +47,27 @@ TEST(EngineSceneBridge, CommitIsNeutralTextureAndExportBakesTheViewEv) {
   EXPECT_EQ(c["view"]["azimuth"], 0);
   EXPECT_EQ(e["view"]["azimuth"], 23);
 }
+TEST(EngineSceneBridge, FixedLampAxesSurviveCommitAndExport) {
+  auto state = Document();
+  state.use_lamp = true;
+  auto& crystal = state.crystals[0];
+  crystal.zenith = { AxisDistType::kGauss, 90, 0 };
+  crystal.roll = { AxisDistType::kGauss, 12, 0 };
+  for (auto intent : { SceneIntent::kSimCommit, SceneIntent::kJsonExport }) {
+    const auto json = SceneJson(BuildScene(state, intent));
+    const auto& axis = json.at("crystal").at(0).at("axis");
+    EXPECT_EQ(axis.at("zenith"), 90);
+    EXPECT_EQ(axis.at("roll"), 12);
+    EXPECT_EQ(axis.at("azimuth").at("std"), 360);
+  }
+  crystal.zenith.std = .001f;
+  const auto spread = SceneJson(BuildScene(state, SceneIntent::kSimCommit));
+  EXPECT_FLOAT_EQ(spread.at("crystal").at(0).at("axis").at("zenith").at("std").get<float>(), .001f);
+  state.use_lamp = false;
+  const auto sun = SceneJson(BuildScene(state, SceneIntent::kSimCommit));
+  EXPECT_EQ(sun.at("crystal").at(0).at("axis").at("roll").at("type"), "gauss");
+}
+
 TEST(EngineSceneBridge, DraftOnlyFilterDoesNotExportAnExecutablePredicate) {
   auto state = Document();
   state.filters.emplace_back();
