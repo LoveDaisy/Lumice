@@ -145,9 +145,7 @@ void RandomSampler::SampleSphericalPointsSph(float* data, size_t num, size_t ste
 
 
 void RandomSampler::SampleSphericalPointsSph(const AxisDistribution& axis_dist, float* data, size_t num,
-                                             const LatLut* lat_lut, bool* latitude_flips) {
-  auto& rng = RandomNumberGenerator::GetInstance();
-
+                                             const LatLut* lat_lut, bool* latitude_flips, RandomNumberGenerator& rng) {
   // Latitude sampling with the spherical-area Jacobian p(phi) ∝ proposal(phi) × cos(phi),
   // where cos(phi) = sin(colatitude) is the area element. Since 330.3 every non-degenerate
   // distribution routes to the unified inverse-CDF area-measure LUT (kLutInverseCdf); the

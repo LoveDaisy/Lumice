@@ -1242,7 +1242,10 @@ kernel void trace_layer_kernel(
           // constant). Each pcg_uniform bumps slot so consecutive final-layer
           // exits on the same ray draw disjoint values.
           bool prob_drop_f = (pcg_uniform(gate_stream) < prm.ms_prob);
-          if (filter_pass_f && !prob_drop_f) {
+          const bool owned = kDivergent && prm.divergent.transmission_mask && ch == 1u && gate_len_f == 2u &&
+              lumice::divergent::OwnsTransmission(prm.divergent.transmission_mask, gate_len_f,
+                  gate_poly_fn[shape_poly_off + path_local_f[0]], gate_poly_fn[shape_poly_off + path_local_f[1]]);
+          if (filter_pass_f && !prob_drop_f && !owned) {
             // task-358.3: Fork-C physical-bits produce branch removed (see
             // ms_mode==1 mirror above). `this_mask_f` starts from the carried
             // mask; only the Design-2 color pass below accumulates into it.

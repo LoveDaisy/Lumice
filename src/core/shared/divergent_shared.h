@@ -792,8 +792,17 @@ LM_FN float DensityAtPose(PoseDensity density, Mat3 pose) {
   return DensityAngles(density, LM_ATAN2(pose.m[5], pose.m[2]), latitude, LM_ATAN2(-pose.m[7], pose.m[6]));
 }
 
+// Face numbers, never polygon indices. Only call on a transmitted exit.
+// A convex prism can reach its second face only by transmitting at entry.
+LM_FN bool OwnsTransmission(uint32_t mask, uint32_t length, uint32_t entry, uint32_t last) {
+  if (length != 2 || entry < 1 || entry > 8 || !(mask & (1u << (entry - 1)))) {
+    return false;
+  }
+  return last == (entry <= 2 ? 3 - entry : (entry <= 5 ? entry + 3 : entry - 3));
+}
+
 struct DeviceParams {
-  uint32_t enabled;
+  uint32_t transmission_mask;
   Lamp lamp;
   Beam beam;
   Medium medium;

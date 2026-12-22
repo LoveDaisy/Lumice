@@ -121,7 +121,8 @@ class RandomSampler {
   // latitude_flips, when non-null, receives one fold-sheet flag per point. This lets
   // conditional azimuth densities retain the pole-fold correlation without reimplementing sampling.
   static void SampleSphericalPointsSph(const AxisDistribution& axis_dist, float* data, size_t num = 1,
-                                       const LatLut* lat_lut = nullptr, bool* latitude_flips = nullptr);
+                                       const LatLut* lat_lut = nullptr, bool* latitude_flips = nullptr,
+                                       RandomNumberGenerator& rng = RandomNumberGenerator::GetInstance());
 
   RandomSampler() = delete;
 };

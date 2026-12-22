@@ -81,6 +81,46 @@ SceneConfig OrdinaryLampScene() {
   return scene;
 }
 
+TEST(CudaRichExit, TransmissionStatsPrecedeProjection) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device";
+  }
+  auto scene = OrdinaryLampScene();
+  auto& setting = scene.ms_[0].setting_[0];
+  setting.crystal_.axis_.latitude_dist = { DistributionType::kNoRandom, 90, 0 };
+  setting.filter_.symmetry_ = sym::kSymP | sym::kSymD;
+  setting.filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 3, 6 } } };
+  auto trace = [&](const RenderConfig& render, bool in_view) {
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.seed = 1847;
+    HostRayBatch host{};
+    host.count = 16384;
+    CudaTraceBackend backend;
+    backend.BeginSession(spec);
+    const auto stats = backend.TraceLayer(RootRaySource::FromHost(host))->GetLayerStats();
+    std::vector<ExitRayRecord> exits;
+    backend.DrainExits(exits);
+    EXPECT_TRUE(exits.empty());
+    std::vector<float> xyz(render.resolution_[0] * render.resolution_[1] * 3);
+    std::vector<XyzImageData> images{ { xyz.data(), render.resolution_[0], render.resolution_[1] } };
+    std::vector<float> landed;
+    backend.ReadbackXyzAccum(images, landed);
+    backend.EndSession();
+    EXPECT_GT(stats.exit_count, 0u);
+    EXPECT_GT(stats.exit_w_sum, 0);
+    EXPECT_FLOAT_EQ(landed.at(0), in_view ? stats.exit_w_sum : 0.f);
+    return stats;
+  };
+  const auto full = trace(MakeFullViewRender(), true);
+  auto zenith = MakeRenderConfig();
+  zenith.lens_.fov_ = 30;
+  const auto clipped = trace(zenith, false);
+  EXPECT_EQ(full.exit_count, clipped.exit_count);
+  EXPECT_FLOAT_EQ(full.exit_w_sum, clipped.exit_w_sum);
+}
+
 TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
   if (!CudaDeviceAvailable()) {
     GTEST_SKIP() << "No CUDA device";
@@ -117,7 +157,20 @@ TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
   // Capture one ray at a time so the append order is the physical exit order.
   // The reference kernel retains *all* exits. Replay tickets on the host and
   // evaluate the final inclusion probability in double.
-  size_t swaps = 0, keeps = 0;
+  // Tag the two-face orbits on the full capture arm. Color matching
+  // retains the ordinary wavelength proposal and all later reflections.
+  auto colors = std::make_shared<RaypathColorConfig>();
+  ColorClassConfig direct;
+  for (const auto& pair : { RaypathFilterParam{ { 1, 2 } }, RaypathFilterParam{ { 3, 6 } } }) {
+    RaypathColorRef ref;
+    ref.crystal_ = scene.ms_[0].setting_[0].crystal_.id_;
+    ref.predicate_ = pair;
+    ref.symmetry_ = sym::kSymP | sym::kSymB | sym::kSymD;
+    direct.match_.push_back(ref);
+  }
+  colors->classes_.push_back(direct);
+  spec.raypath_color = colors;
+  size_t swaps = 0, keeps = 0, removed = 0, later = 0;
   host.count = 1;
   for (size_t i = 0; i < kCount; ++i) {
     reference.BeginSession(spec);
@@ -131,7 +184,19 @@ TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
                            lm_pcg::pcg_hash(static_cast<uint32_t>(index)), 0 };
     constexpr double kGrid = 1u << 24;
     double mass = 0, probability = 1, chosen = 0;
-    for (float w : exits) {
+    if (exits.size() != masks.size()) {
+      ADD_FAILURE() << "Missing exit labels for root " << i;
+      continue;
+    }
+    bool skipped = false;
+    for (size_t j = 0; j < exits.size(); ++j) {
+      if (masks[j]) {
+        ++removed;
+        skipped = true;
+        continue;
+      }
+      later += skipped;
+      const float w = exits[j];
       const double score = std::pow(double(w), .75);
       mass += score;
       if (chosen == 0) {
@@ -150,6 +215,8 @@ TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
     }
     EXPECT_NEAR(observed[i] * probability, chosen, 1e-5 * chosen) << i;
   }
+  EXPECT_GT(removed, 0u);
+  EXPECT_GT(later, 0u);
   EXPECT_GT(swaps, 0u);
   EXPECT_GT(keeps, 0u);
 }

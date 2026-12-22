@@ -323,6 +323,8 @@ struct RootRaySource {
 //     continuation buffer; in accumulate (final) mode, equals the number of
 //     rays that contributed to the XYZ image (before projection clipping).
 //   - exit_w_sum : sum of `w_` over those same rays.
+//   - In the final layer, each positive two-face integral sample counts
+//     once with its pre-projection weight, independently of DrainExits.
 //
 // Backends MUST track these for every TraceLayer call. Float accumulation
 // is acceptable (Metal MSL has no double atomic); the CPU oracle's

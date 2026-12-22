@@ -77,6 +77,7 @@
 #include "core/crystal.hpp"
 #include "core/divergent_sampler.hpp"
 #include "core/lamp_path_plan.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
 #include "core/filter_spec.hpp"
@@ -1394,7 +1395,10 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
           const bool filter_pass_r = lm_filter::DeviceFilterCheck(
               d_filter_desc[gate_slot_r], d_complex_sub_desc, d_and_term_counts, path_rec, rec_len, d_poly_fn,
               poly_off, exit_world, crystal_config_id);
-          if (filter_pass_r) {
+          const bool owned = kLamp && divergent_params.transmission_mask && rec_len == 2u &&
+              divergent::OwnsTransmission(divergent_params.transmission_mask, rec_len,
+                  d_poly_fn[poly_off + path_rec[0]], d_poly_fn[poly_off + path_rec[1]]);
+          if (filter_pass_r && !owned) {
             lm_pcg::PcgStream gate_f;
             gate_f.seed       = gate_final_mixed_seed;
             gate_f.global_idx = gate_ray_base_final + tid;
@@ -2445,6 +2449,7 @@ struct CudaTraceBackend::Impl {
   bool illuminant_mode_ = false;
   IlluminantType illuminant_{};
   std::vector<WlEntry> wl_pool_host_;
+  TransmissionWindow transmission_;
   DeviceFilterDesc first_filter_{};
   std::vector<uint8_t> use_ordinary_cdf_;  // Per first-layer population, cached with the filter descriptors.
   CudaLampPlan* d_lamp_plan_ = nullptr;
@@ -3710,6 +3715,7 @@ void CudaTraceBackend::Impl::EnsureXyzBuf(const std::vector<std::pair<uint32_t, 
   // NOT clear these — they persist across batches; the drain's post-read reset
   // is the per-window reset.
   if (dims != alloc_dims_ || far_flags != alloc_far_) {
+    transmission_ = {};
     // landed_weight MUST already be allocated for dims.size() slots (BeginSession
     // calls EnsureLandedWeightBuf first) — throw loudly rather than silently
     // best-effort, so a future caller that forgets the ordering can't silently
@@ -4793,6 +4799,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   // Zero the layer's accumulators ONCE before the ci-loop: each ci's trace
   // dispatch APPENDS to d_exit_ / cont[out_slot] via atomic counters.
   cudaEventRecord(impl_->ev_start_h2d_, impl_->stream_);
+  LayerStats layer_stats{};
   ck_reset(cudaMemset(impl_->d_exit_count_, 0, sizeof(uint32_t)), "cudaMemset d_exit_count");
   ck_reset(cudaMemset(impl_->d_cont_count_[out_slot], 0, sizeof(uint32_t)),
            "cudaMemset d_cont_count_[out_slot]");
@@ -5188,6 +5195,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     // epilogue fails to compile instead of silently miscomputing warp/lane
     // (code-review round 1 Minor: the assumption previously lived only in a
     // comment inside the kernel).
+    TransmissionPlan transmission{};
     divergent::DeviceParams divergent_params{};
     if (lamp) {
       divergent_params = MakeDeviceDivergentParams(*impl_->scene_->light_source_.lamp_, ms_setting.crystal_.axis_,
@@ -5196,6 +5204,16 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     constexpr int kTraceBlockSize = 256;
     static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
     impl_->packed_roots_ = directed;
+    if (lamp && first_ms && !alloc.adaptive && !impl_->capture_ray_mask_ && impl_->planes_.size() == 1 &&
+        !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled) {
+      const auto& crystal = ci_crystal_fb ? *ci_crystal_fb : impl_->pool_crystals_.front();
+      transmission = PlanTransmission(*impl_->scene_, crystal, impl_->first_filter_, impl_->wl_pool_host_, ci_n);
+      divergent_params.transmission_mask = transmission.mask;
+      if (divergent_params.transmission_mask) {
+        Logger& logger = impl_->logger != nullptr ? *impl_->logger : GetGlobalLogger();
+        ILOG_VERBOSE(logger,"CUDA lamp transmission mask={} roots={}",divergent_params.transmission_mask,ci_n);
+      }
+    }
     const bool single_exit = lamp && first_ms && !directed && !alloc.adaptive && !impl_->capture_ray_mask_ &&
                              impl_->planes_.size() == 1 && !color_params.has_color_groups &&
                              !color_params.color_class_count && !color_params.assignment.enabled &&
@@ -5276,6 +5294,15 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     // are recorded — the flag's meaning is "the pair is recorded", not "the loop
     // body was entered".
     any_ci_dispatched = true;
+    // Integrate while the device traces the complementary exits.
+    if (transmission.mask) {
+      const auto& view = impl_->planes_[0].desc;
+      const auto samples = impl_->transmission_.Accumulate(*impl_->scene_, transmission, impl_->wl_pool_host_,
+                                                          impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane);
+      layer_stats.exit_count += samples.count;
+      layer_stats.exit_w_sum += static_cast<float>(samples.weight);
+      impl_->orientation_count_this_batch_ += transmission.attempts;
+    }
     // S2: gate_ray_count_ is advanced for BOTH ms_modes now — the ms_mode==0
     // path also draws prob via the gate stream so every dispatch (final or
     // not) must consume a disjoint global_idx range to avoid stream collision
@@ -5449,12 +5476,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     impl_->h_cont_count_ = 0u;
   }
 
-  // Read this layer's landed weights off `d_landed_weight_` (device-fused XYZ
-  // path, one slot per renderer) so LayerStats::exit_w_sum reflects per-layer
-  // weight — mirrors Metal's ExitStats.w_sum. Without this, callers relying on
-  // `GetLayerStats().exit_w_sum` (parity harness / K-shape filter parity
-  // battery) see a hardcoded 0 and treat every dispatch as inert. The stat
-  // reports renderer 0's slot, the same quantity it has always carried (the
+  // Preserve the fused device path's existing renderer-0 statistic (the
   // primary renderer's in-bounds landed weight; summing the N slots would count
   // a ray imaged by several renderers several times). The device slots are then
   // zeroed and the layer folded into the host doubles (see
@@ -5462,7 +5484,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   // hands out the doubles. The synchronous cudaMemcpy on the NULL stream orders
   // after the kernels on `stream_` (created blocking), and the memset that
   // follows it orders before the next layer's launch the same way.
-  float layer_lw = 0.0f;
+  layer_stats.exit_count += impl_->h_exit_count_;
   if (impl_->d_landed_weight_ != nullptr) {
     const size_t n_slots = impl_->planes_.size();
     std::vector<float> layer_lws(n_slots, 0.0f);
@@ -5474,10 +5496,11 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     for (size_t r = 0; r < n_slots; ++r) {
       impl_->window_landed_weight_[r] += static_cast<double>(layer_lws[r]);
     }
-    layer_lw = n_slots > 0 ? layer_lws[0] : 0.0f;
+    layer_stats.exit_w_sum += n_slots > 0 ? layer_lws[0] : 0.0f;
   }
-  return std::make_unique<CudaLayerHandle>(cont_count_for_handle,
-                                           LayerStats{impl_->h_exit_count_, layer_lw});
+  // Direct samples count before projection, as on Metal. They never
+  // occupy d_exit_ records or alter the device count used by DrainExits.
+  return std::make_unique<CudaLayerHandle>(cont_count_for_handle, layer_stats);
 }
 
 RootRaySource CudaTraceBackend::Recombine(LayerHandlePtr handle, const RecombineSpec& spec) {
@@ -5821,6 +5844,7 @@ void CudaTraceBackend::ReadbackAnchorBuffer(std::vector<float>& anchor_y) {
   anchor_y.resize(elems);
   CheckCuda(cudaMemcpy(anchor_y.data(), impl_->d_anchor_buf_, elems * sizeof(float), cudaMemcpyDeviceToHost),
             "ReadbackAnchorBuffer D2H d_anchor_buf");
+  impl_->transmission_.DrainAnchor(anchor_y);
   CheckCuda(cudaMemset(impl_->d_anchor_buf_, 0, elems * sizeof(float)),
             "ReadbackAnchorBuffer cudaMemset d_anchor_buf");
 }
@@ -5939,6 +5963,7 @@ void CudaTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, s
     landed_weight[i] += static_cast<float>(impl_->window_landed_weight_[i] + static_cast<double>(lws[i]));
     pix_prefix += pix;
   }
+  if (xyz_planes.size() == 1) impl_->transmission_.DrainImage(xyz_planes[0].data, landed_weight[0]);
   // Reset the accumulators so the NEXT drain window starts from zero (third clock:
   // this is now the per-window reset — BeginSession no longer zeroes; a second
   // drain with no intervening accumulation returns zeros). The fp32 plane holds
@@ -5975,6 +6000,7 @@ void CudaTraceBackend::ReadbackFarXyzAccum(std::vector<std::vector<float>>& far_
     CheckCuda(cudaMemcpy(far_planes[i].data(), impl_->d_xyz_buf_ + far_prefix * 3u, pix * 3u * sizeof(float),
                          cudaMemcpyDeviceToHost),
               "ReadbackFarXyzAccum D2H far plane");
+    if (far_planes.size() == 1) impl_->transmission_.DrainFar(far_planes[i].data());
     far_prefix += pix;
   }
   CheckCuda(cudaMemset(impl_->d_xyz_buf_ + impl_->xyz_pix_capacity_ * 3u, 0,

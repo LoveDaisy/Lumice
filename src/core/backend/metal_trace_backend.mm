@@ -41,6 +41,7 @@
 #include "core/filter_spec.hpp"
 #include "core/geo3d.hpp"
 #include "core/lamp_path_plan.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/lat_lut.hpp"          // BuildLatLut / LatLut (330.2 unified LUT sampler)
 #include "core/anchor_buffer.hpp"    // BuildAnchorProjParams / kAnchorWidth (exposure anchor)
 #include "core/lens_proj_build.hpp"  // BuildProjParams / ProjParams (315.3 unified render projection)
@@ -1193,6 +1194,7 @@ struct MetalTraceBackend::Impl {
   float            per_batch_wl_     = 0.0f;
   float            per_batch_weight_ = 1.0f;
   std::vector<WlEntry> wl_pool_host_;
+  TransmissionWindow transmission_;
   std::vector<uint32_t> lamp_cdf_;  // Lazy, invalidated with each new session pool.
 
   // Per-layer hop state (scrum-258.3 + scrum-267 task-fused-emit-gate +
@@ -1468,6 +1470,7 @@ void MetalTraceBackend::Impl::EnsureImage(const std::vector<std::pair<int, int>>
   // Steady state: BeginSession does NOT clear these — they persist across
   // batches; the drain's post-read reset is the per-window reset.
   if (dims != alloc_dims_ || far_flags != alloc_far_) {
+    transmission_ = {};
     // Reset BOTH twin accumulators together. landed_weight_buf_ MUST already be
     // allocated for dims.size() slots (BeginSession calls EnsureLandedWeightBuf
     // before EnsureImage) — assert the invariant loudly rather than silently
@@ -2981,10 +2984,20 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // without an explicit memoryBarrierWithScope (verified by parity at corr
   // 0.946 in explore-263). Mutually exclusive with `existing_cb != nil`:
   // gen_root only stashes on the FIRST MS layer (transit-root is non-first).
+  TransmissionPlan transmission{};
   auto trace_pso = pso;
   if (pending_gen_params_.has_value()) {
     assert(existing_cb == nil && "gen_root stash + existing_cb both set");
     params.directed_literal_count = pending_gen_params_->plan.count;
+    if (spec.scene->light_source_.lamp_ && !params.alloc_tally && !params.capture_ray_mask &&
+        params.num_renderers == 1 && !params.has_color_groups && !params.color_class_count && !params.assignment.enabled) {
+      const auto* filters = static_cast<const DeviceFilterDesc*>([filter_desc_buf_ contents]);
+      transmission = PlanTransmission(*spec.scene, current_crystal, filters[0], wl_pool_host_, num_rays);
+      params.divergent.transmission_mask = transmission.mask;
+      if (params.divergent.transmission_mask) {
+        ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp transmission mask={} roots={}", params.divergent.transmission_mask,num_rays);
+      }
+    }
     if (spec.scene->light_source_.lamp_ && !params.directed_literal_count && !params.alloc_tally &&
         !params.capture_ray_mask && params.num_renderers == 1 && !params.has_color_groups &&
         !params.color_class_count && !params.assignment.enabled && SupportsSingleExit(*spec.scene, params.divergent)) {
@@ -3077,6 +3090,15 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   pending_cb_ = cb;
   pending_out_slot_ = out_slot;
   root_literal_count_ = params.directed_literal_count;
+  // Integrate while the device traces the complementary exits.
+  if (transmission.mask) {
+    const auto& view = planes_[0].desc;
+    const auto direct = transmission_.Accumulate(*spec.scene, transmission, wl_pool_host_, gen_seed_,
+                                                 view.proj, view.far_off != kNoFarPlane);
+    orientation_count_this_batch_ += transmission.attempts;
+    last_stats.exit_count += direct.count;
+    last_stats.exit_w_sum += static_cast<float>(direct.weight);
+  }
 }
 
 void MetalTraceBackend::Impl::WaitAndReadbackLayer() {
@@ -4040,6 +4062,7 @@ void MetalTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, 
     landed_weight[i] += landed_base[i];
     pix_prefix += pix;
   }
+  if (xyz_planes.size() == 1) impl_->transmission_.DrainImage(xyz_planes[0].data, landed_weight[0]);
   // Reset the accumulators so the next drain window starts from zero (BeginSession
   // no longer clears them). Unified memory → a plain host memset suffices. The XYZ
   // planes only: the far-side planes past them are ReadbackFarXyzAccum's to read and
@@ -4070,6 +4093,7 @@ void MetalTraceBackend::ReadbackFarXyzAccum(std::vector<std::vector<float>>& far
     const size_t pix =
         static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
     far_planes[i].assign(base + far_prefix * 3u, base + (far_prefix + pix) * 3u);
+    if (far_planes.size() == 1) impl_->transmission_.DrainFar(far_planes[i].data());
     far_prefix += pix;
   }
   std::memset(base + impl_->xyz_pix_capacity * 3u, 0, impl_->far_pix_capacity * 3 * sizeof(float));
@@ -4134,6 +4158,7 @@ void MetalTraceBackend::ReadbackAnchorBuffer(std::vector<float>& anchor_y) {
   const size_t elems = static_cast<size_t>(kAnchorWidth) * static_cast<size_t>(kAnchorHeight);
   anchor_y.resize(elems);
   std::memcpy(anchor_y.data(), [impl_->anchor_buf_ contents], elems * sizeof(float));
+  impl_->transmission_.DrainAnchor(anchor_y);
   std::memset([impl_->anchor_buf_ contents], 0, elems * sizeof(float));
 }
 

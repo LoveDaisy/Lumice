@@ -122,7 +122,7 @@ divergent::DeviceParams MakeDeviceDivergentParams(const LampParam& lamp, const A
              static_cast<float>(spread - spread_hi) };
   };
   const auto density = PreparedDensity(axis);
-  return { 1u,
+  return { 0u,
            MakeDivergentLamp(lamp),
            MakeDivergentBeam(lamp),
            MakeDivergentMedium(lamp),
