@@ -81,6 +81,46 @@ SceneConfig OrdinaryLampScene() {
   return scene;
 }
 
+TEST(CudaRichExit, TransmissionStatsPrecedeProjection) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device";
+  }
+  auto scene = OrdinaryLampScene();
+  auto& setting = scene.ms_[0].setting_[0];
+  setting.crystal_.axis_.latitude_dist = { DistributionType::kNoRandom, 90, 0 };
+  setting.filter_.symmetry_ = sym::kSymP | sym::kSymD;
+  setting.filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 3, 6 } } };
+  auto trace = [&](const RenderConfig& render, bool in_view) {
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.seed = 1847;
+    HostRayBatch host{};
+    host.count = 16384;
+    CudaTraceBackend backend;
+    backend.BeginSession(spec);
+    const auto stats = backend.TraceLayer(RootRaySource::FromHost(host))->GetLayerStats();
+    std::vector<ExitRayRecord> exits;
+    backend.DrainExits(exits);
+    EXPECT_TRUE(exits.empty());
+    std::vector<float> xyz(render.resolution_[0] * render.resolution_[1] * 3);
+    std::vector<XyzImageData> images{ { xyz.data(), render.resolution_[0], render.resolution_[1] } };
+    std::vector<float> landed;
+    backend.ReadbackXyzAccum(images, landed);
+    backend.EndSession();
+    EXPECT_GT(stats.exit_count, 0u);
+    EXPECT_GT(stats.exit_w_sum, 0);
+    EXPECT_FLOAT_EQ(landed.at(0), in_view ? stats.exit_w_sum : 0.f);
+    return stats;
+  };
+  const auto full = trace(MakeFullViewRender(), true);
+  auto zenith = MakeRenderConfig();
+  zenith.lens_.fov_ = 30;
+  const auto clipped = trace(zenith, false);
+  EXPECT_EQ(full.exit_count, clipped.exit_count);
+  EXPECT_FLOAT_EQ(full.exit_w_sum, clipped.exit_w_sum);
+}
+
 TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
   if (!CudaDeviceAvailable()) {
     GTEST_SKIP() << "No CUDA device";

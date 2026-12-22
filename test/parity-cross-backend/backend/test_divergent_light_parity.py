@@ -86,12 +86,11 @@ def test_divergent_multilayer_is_exactly_single_scattering(tmp_path):
     assert multiple.crystal_num == single.crystal_num
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("backend", ["legacy", pytest.param(_GPU, marks=pytest.mark.skipif(
-    not _AVAILABLE, reason="requires Metal or CUDA"))])
-def test_parallel_face_transmission(backend, tmp_path):
-    """A pure two-hit selection must light both planes even with no residual exits."""
-    n = 262147  # Includes a short final dispatch.
+_BACKENDS = ["legacy", pytest.param(_GPU, marks=pytest.mark.skipif(
+    not _AVAILABLE, reason="requires Metal or CUDA"))]
+
+
+def _horizontal_plate(n):
     doc = lamp_scene("plate", ray_num=n)
     doc["crystal"][0]["axis"]["zenith"] = 0
     doc["crystal"][0]["shape"]["height"] = .35
@@ -104,6 +103,63 @@ def test_parallel_face_transmission(backend, tmp_path):
     render = doc["render"][0]
     render["resolution"] = [720, 360]
     render["view"]["elevation"] = 0
+    return doc
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_basal_transmission_at_horizon(backend, tmp_path):
+    n = 65536
+    doc = _horizontal_plate(n)
+    doc["render"][0]["ev_mode"] = "relative"
+    light = doc["scene"]["light_source"]
+    light["radius"] = 0
+    for entry in (1, 2):
+        doc["filter"][0].update(raypath=[entry, 3 - entry], symmetry="")
+        for altitude in (0, 1e-6, -1e-6):
+            light["altitude"] = altitude
+            result = _run(doc, tmp_path / "point.json", backend, 1847)
+            assert result.emitted_energy == n
+            # A spurious grazing contribution is tiny in XYZ but visible
+            # at full brightness when the same light sets the sky anchor.
+            visible = altitude > 0 if entry == 1 else altitude < 0
+            if visible:
+                assert (result.flt_buf.sum(axis=(0, 1)) > 0).all()
+                assert result.anchor_l99_sky > 0 and result.rgb_buf.any()
+            else:
+                assert not result.flt_buf.any() and result.anchor_l99_sky == 0
+                assert not result.rgb_buf.any()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_ball_transmission_radius_limit(backend, tmp_path):
+    n = 65536
+    doc = _horizontal_plate(n)
+    light = doc["scene"]["light_source"]
+    for distance in (1, 3, 10, 20):
+        light.update(distance=distance, radius=distance / 10, z_min=-60, extinction=0)
+        result = _run(doc, tmp_path / "boundary.json", backend, 1847)
+        assert any("lamp transmission mask=252" in line for line in result.log_lines)
+        assert result.emitted_energy == n and result.anchor_l99_sky > 0
+        # The unclipped segment scales with distance, the geometric
+        # attenuation with its inverse square. The solid angle is fixed.
+        y = result.flt_buf[:, :, 1].sum(dtype=float)
+        assert y * distance / n == pytest.approx(.0462, rel=.02)
+
+        light["radius"] = float(np.nextafter(np.float32(distance / 10), np.float32(np.inf)))
+        outside = _run(doc, tmp_path / "outside.json", backend, 1847)
+        assert outside.emitted_energy == n
+        assert not any("lamp transmission mask=" in line for line in outside.log_lines)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_parallel_face_transmission(backend, tmp_path):
+    """A pure two-hit selection must light both planes even with no residual exits."""
+    n = 262147  # Includes a short final dispatch.
+    doc = _horizontal_plate(n)
+    light = doc["scene"]["light_source"]
     result = _run(doc, tmp_path / "ball.json", backend, 1847)
     y = result.flt_buf[:, :, 1].astype(float) * (2e6 / n)
     # Integrating the uniform-volume sphere along eye rays gives a

@@ -2180,6 +2180,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                 }
               };
               if (divergent_sampler) {
+                // TraceRayBasicInfo emits reflection at 2*k and refraction at 2*k+1 (GPU child 1).
                 if (transmission_mask && i == 1 && j % 2 == 1) {
                   const auto* path = buffer_data[1].RecorderDataPtr(j);
                   if (divergent::OwnsTransmission(transmission_mask, buffer_data[1].RecorderAt(j).size_, path[0],

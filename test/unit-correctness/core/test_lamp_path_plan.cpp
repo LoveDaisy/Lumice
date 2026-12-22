@@ -70,6 +70,33 @@ TEST(LampTransmission, DirectedOwnershipUsesTheWholeFilter) {
   EXPECT_FALSE(dv::OwnsTransmission(2, 2, 1, 2));
 }
 
+TEST(LampTransmission, OnlyFixedPolesLoseAllGrazingSupport) {
+  Scene s({ 1, 2 });
+  SceneConfig scene{};
+  scene.ms_.resize(1);
+  auto& axis = scene.ms_[0].setting_.emplace_back().crystal_.axis_;
+  axis = s.axis;
+  auto& light = scene.light_source_.lamp_.emplace();
+  light.distance_ = 20;
+  light.radius_ = 0;
+  auto emits = [&](uint32_t mask, float altitude) {
+    light.altitude_ = altitude;
+    std::optional<RandomNumberGenerator> rng;
+    return !SampleTransmission(scene, { mask, .35f, 512, 64 }, s.pool, 43, rng).empty();
+  };
+  for (const auto type :
+       { DistributionType::kNoRandom, DistributionType::kGaussian, DistributionType::kGaussianLegacy }) {
+    axis.latitude_dist = { type, -90, 0 };
+    EXPECT_FALSE(emits(3, 0));
+    EXPECT_FALSE(emits(1, 1e-6f));
+    EXPECT_TRUE(emits(2, 1e-6f));
+  }
+  axis.latitude_dist = { DistributionType::kNoRandom, std::nextafter(90.f, 0.f), 0 };
+  EXPECT_TRUE(emits(3, 0));
+  axis.latitude_dist = { DistributionType::kGaussian, 90, .1f };
+  EXPECT_TRUE(emits(3, 0));
+}
+
 TEST(LampTransmission, ClippedVolumeAndDestructivePlaneDrains) {
   Scene s({ 3, 6 });
   s.crystal = Crystal::CreatePrism(.35f);

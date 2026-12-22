@@ -134,7 +134,8 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
     return {};
   }
   float height;
-  if (light.beam_ || light.radius_ > light.distance_ * .1 || !axis.IsAzRotationallySymmetric() ||
+  // Round the inclusive limit to the same precision as the parsed radius.
+  if (light.beam_ || light.radius_ > light.distance_ / 10.f || !axis.IsAzRotationallySymmetric() ||
       !axis.IsRollRotationallySymmetric() || CheckLampPrism(cfg.param_, crystal, pool, height))
     return {};
   const auto mask = TransmissionMask(crystal, filter);
@@ -166,6 +167,12 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
   };
   const auto lamp = MakeDivergentLamp(light);
   const auto medium = MakeDivergentMedium(light);
+  // A fixed pole has no horizontal component. Taking cos of a float
+  // half-pi would give grazing light an arbitrary azimuth-dependent sign.
+  const auto& latitude = axis.latitude_dist;
+  const bool fixed = latitude.type == DistributionType::kNoRandom || latitude.spread == 0;
+  const double degrees = std::remainder(double(latitude.center), 360.);
+  const bool pole = fixed && std::abs(degrees) == 90;
   const auto* lut = lat_path::SelectLatPath(axis).kind == lat_path::LatPathKind::kLutInverseCdf ?
                         GetSharedLatLut(axis.latitude_dist) :
                         nullptr;
@@ -182,8 +189,11 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
     const double d = std::sqrt(double(point.x) * point.x + double(point.y) * point.y + double(point.z) * point.z);
     float angles[3];
     RandomSampler::SampleSphericalPointsSph(axis, angles, 1, lut, nullptr, rng);
-    const double lat = angles[1], az = angles[0];
-    const double z = (point.z * std::sin(lat) + std::cos(lat) * (point.x * std::cos(az) + point.y * std::sin(az))) / d;
+    const double lat = fixed ? degrees * math::kDegreeToRadD : angles[1];
+    const double az = angles[0];
+    const double z =
+        pole ? (degrees > 0 ? point.z : -point.z) / d :
+               (point.z * std::sin(lat) + std::cos(lat) * (point.x * std::cos(az) + point.y * std::sin(az))) / d;
     // Reflection symmetry halves the 60-degree sector. Jitter each
     // stratum anew, independent of the light, axis and spectrum.
     const double phase = (i + double(uniform())) / plan.attempts * (math::kPiD / 6);

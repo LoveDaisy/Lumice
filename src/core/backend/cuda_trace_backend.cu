@@ -4799,7 +4799,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   // Zero the layer's accumulators ONCE before the ci-loop: each ci's trace
   // dispatch APPENDS to d_exit_ / cont[out_slot] via atomic counters.
   cudaEventRecord(impl_->ev_start_h2d_, impl_->stream_);
-  TransmissionStats direct{};
+  LayerStats layer_stats{};
   ck_reset(cudaMemset(impl_->d_exit_count_, 0, sizeof(uint32_t)), "cudaMemset d_exit_count");
   ck_reset(cudaMemset(impl_->d_cont_count_[out_slot], 0, sizeof(uint32_t)),
            "cudaMemset d_cont_count_[out_slot]");
@@ -5297,8 +5297,10 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     // Integrate while the device traces the complementary exits.
     if (transmission.mask) {
       const auto& view = impl_->planes_[0].desc;
-      direct = impl_->transmission_.Accumulate(*impl_->scene_, transmission, impl_->wl_pool_host_,
-                                               impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane);
+      const auto samples = impl_->transmission_.Accumulate(*impl_->scene_, transmission, impl_->wl_pool_host_,
+                                                          impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane);
+      layer_stats.exit_count += samples.count;
+      layer_stats.exit_w_sum += static_cast<float>(samples.weight);
       impl_->orientation_count_this_batch_ += transmission.attempts;
     }
     // S2: gate_ray_count_ is advanced for BOTH ms_modes now — the ms_mode==0
@@ -5474,12 +5476,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     impl_->h_cont_count_ = 0u;
   }
 
-  // Read this layer's landed weights off `d_landed_weight_` (device-fused XYZ
-  // path, one slot per renderer) so LayerStats::exit_w_sum reflects per-layer
-  // weight — mirrors Metal's ExitStats.w_sum. Without this, callers relying on
-  // `GetLayerStats().exit_w_sum` (parity harness / K-shape filter parity
-  // battery) see a hardcoded 0 and treat every dispatch as inert. The stat
-  // reports renderer 0's slot, the same quantity it has always carried (the
+  // Preserve the fused device path's existing renderer-0 statistic (the
   // primary renderer's in-bounds landed weight; summing the N slots would count
   // a ray imaged by several renderers several times). The device slots are then
   // zeroed and the layer folded into the host doubles (see
@@ -5487,7 +5484,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   // hands out the doubles. The synchronous cudaMemcpy on the NULL stream orders
   // after the kernels on `stream_` (created blocking), and the memset that
   // follows it orders before the next layer's launch the same way.
-  float layer_lw = static_cast<float>(direct.landed);
+  layer_stats.exit_count += impl_->h_exit_count_;
   if (impl_->d_landed_weight_ != nullptr) {
     const size_t n_slots = impl_->planes_.size();
     std::vector<float> layer_lws(n_slots, 0.0f);
@@ -5499,10 +5496,11 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     for (size_t r = 0; r < n_slots; ++r) {
       impl_->window_landed_weight_[r] += static_cast<double>(layer_lws[r]);
     }
-    layer_lw += n_slots > 0 ? layer_lws[0] : 0.0f;
+    layer_stats.exit_w_sum += n_slots > 0 ? layer_lws[0] : 0.0f;
   }
-  return std::make_unique<CudaLayerHandle>(cont_count_for_handle,
-                                           LayerStats{impl_->h_exit_count_, layer_lw});
+  // Direct samples count before projection, as on Metal. They never
+  // occupy d_exit_ records or alter the device count used by DrainExits.
+  return std::make_unique<CudaLayerHandle>(cont_count_for_handle, layer_stats);
 }
 
 RootRaySource CudaTraceBackend::Recombine(LayerHandlePtr handle, const RecombineSpec& spec) {
