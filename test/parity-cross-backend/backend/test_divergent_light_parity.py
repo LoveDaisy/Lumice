@@ -200,6 +200,52 @@ def _level_column(n):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("path", [[1, 2], [2, 1]])
+def test_tall_column_basal_transmission(backend, tmp_path, path):
+    """A sub-float azimuth interval must carry its mass at any lamp bearing."""
+    n = 65536
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = 1e8
+    doc["filter"][0].update(raypath=path, symmetry="")
+    for azimuth in (90, 0):
+        doc["scene"]["light_source"]["azimuth"] = azimuth
+        result = _run(doc, tmp_path / "tall.json", backend, 617)
+        assert result.emitted_energy == n
+        assert any(f"lamp transmission mask={path[0]}" in line for line in result.log_lines)
+        # Quadrature of the translated hexagon intersection over relative
+        # azimuth and roll, for one directed base and two million roots.
+        y = result.flt_buf[:, :, 1].sum()
+        assert y * 2e6 / n == pytest.approx(6.706e-13, rel=.05, abs=0)
+        assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=1e-4, abs=0)
+        assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=1e-4, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_tall_column_basal_latitude(backend, tmp_path):
+    """A narrow latitude band can also fall between absolute angle samples."""
+    n = 65536
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = 1e8
+    doc["filter"][0].update(raypath=[1, 2], symmetry="")
+    # In the narrow limit, the integral of overlap over all translations
+    # is the squared hexagon area. Multiply by (n_ice/h)^2 and the angular
+    # density at alignment, including the sphere chord for a volume lamp.
+    for zenith, radius, expected in (
+        (90, .15, 7.416e-19),
+        (dict(type="gauss", mean=90, std=1), 0, 1.695e-19),
+        (dict(type="gauss_legacy", mean=90, std=1), 0, 1.695e-19),
+    ):
+        doc["crystal"][0]["axis"]["zenith"] = zenith
+        doc["scene"]["light_source"]["radius"] = radius
+        result = _run(doc, tmp_path / "latitude.json", backend, 617)
+        assert result.emitted_energy == n
+        y = result.flt_buf[:, :, 1].sum(dtype=float)
+        assert y * 2e6 / n == pytest.approx(expected, rel=.08, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
 @pytest.mark.parametrize("height, expected, tolerance", [(.04, 34.300, .12), (5.1, 12680.072, .02)])
 def test_straight_column_height(backend, tmp_path, height, expected, tolerance):
     """36 PD still contributes when directed side-entry sampling is unavailable."""

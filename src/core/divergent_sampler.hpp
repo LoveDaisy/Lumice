@@ -11,6 +11,9 @@
 
 namespace lumice {
 
+// Shared per-worker cache for ordinary and straight lamp integration.
+AxisPoseDensity PreparedLampDensity(const AxisDistribution& axis);
+
 // Space 2 only. Space 1's tracer hands over a body-frame event, never a segment-history index.
 // Reuses each event a small fixed number of times without exposing numerical knobs in the scene.
 class DivergentEventSampler {

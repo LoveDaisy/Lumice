@@ -677,6 +677,10 @@ Leave the filter empty or include a complete two-face
 47, 58, 63, 74 and 85. The integral is independent of side-entry sampling
 and joins the image and exposure anchor once per batch. Other exits,
 including later internal reflections, keep their own contributions.
+For columns taller than one circumdiameter, transmission between the
+bases samples the relative azimuth over the arc where the shifted bases
+can overlap. The integral includes the arc's share of the full turn and
+the probability weight of any restricted latitude or lamp volume.
 
 Grouping, capture, analysis, exclusions, compound filters, `entry_exit`
 and other unsupported combinations retain the previous estimator, which

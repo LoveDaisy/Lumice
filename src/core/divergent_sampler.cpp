@@ -15,11 +15,10 @@
 #include "core/simulator.hpp"
 
 namespace lumice {
-namespace {
 // Batches revisit the same crystal laws on a worker. Keep a full rotation (a smaller FIFO
 // can miss on every visit), keyed by value across scene changes. Return a copy so eviction
 // cannot change a live sampler. Only the density is invariant, not the proposal or RNG.
-AxisPoseDensity PreparedDensity(const AxisDistribution& axis) {
+AxisPoseDensity PreparedLampDensity(const AxisDistribution& axis) {
   struct Entry {
     AxisDistribution axis;
     AxisPoseDensity density;
@@ -37,6 +36,7 @@ AxisPoseDensity PreparedDensity(const AxisDistribution& axis) {
   return density;
 }
 
+namespace {
 float OpenUniform(RandomNumberGenerator& rng) {
   float u;
   do {
@@ -49,7 +49,7 @@ float OpenUniform(RandomNumberGenerator& rng) {
 DivergentEventSampler::DivergentEventSampler(const LampParam& lamp, const AxisDistribution& axis)
     : lamp_(MakeDivergentLamp(lamp)), beam_(MakeDivergentBeam(lamp)), medium_(MakeDivergentMedium(lamp)),
       kind_(divergent::SelectSampler(lamp_, DivergentOrientationSupport(axis))), proposal_axis_(axis),
-      density_(PreparedDensity(axis)) {
+      density_(PreparedLampDensity(axis)) {
   ValidateLamp(lamp);
   if (kind_ == divergent::Sampler::kUnsupported) {
     throw std::invalid_argument("unsupported divergent orientation law");
@@ -121,7 +121,7 @@ divergent::DeviceParams MakeDeviceDivergentParams(const LampParam& lamp, const A
     return { static_cast<uint32_t>(d.type), center_hi, spread_hi, static_cast<float>(center - center_hi),
              static_cast<float>(spread - spread_hi) };
   };
-  const auto density = PreparedDensity(axis);
+  const auto density = PreparedLampDensity(axis);
   return { 0u,
            MakeDivergentLamp(lamp),
            MakeDivergentBeam(lamp),
