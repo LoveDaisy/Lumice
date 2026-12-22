@@ -1161,7 +1161,10 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
         const bool filter_pass_e = lm_filter::DeviceFilterCheck(
             d_filter_desc[gate_slot_e], d_complex_sub_desc, d_and_term_counts, path_rec, rec_len, d_poly_fn,
             poly_off, exit_world, crystal_config_id);
-        if (filter_pass_e) {
+        const bool owned = kLamp && divergent_params.transmission_mask &&
+            (divergent_params.transmission_mask &
+             divergent::LampExitBit(rec_len, d_poly_fn[poly_off + path_rec[0]], 0, 0));
+        if (filter_pass_e && !owned) {
           lm_pcg::PcgStream gate_f;
           gate_f.seed       = gate_final_mixed_seed;
           gate_f.global_idx = gate_ray_base_final + tid;
@@ -1395,9 +1398,10 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
           const bool filter_pass_r = lm_filter::DeviceFilterCheck(
               d_filter_desc[gate_slot_r], d_complex_sub_desc, d_and_term_counts, path_rec, rec_len, d_poly_fn,
               poly_off, exit_world, crystal_config_id);
-          const bool owned = kLamp && divergent_params.transmission_mask && rec_len == 2u &&
-              divergent::OwnsTransmission(divergent_params.transmission_mask, rec_len,
-                  d_poly_fn[poly_off + path_rec[0]], d_poly_fn[poly_off + path_rec[1]]);
+          const bool owned = kLamp && divergent_params.transmission_mask && rec_len >= 2u && rec_len <= 3u &&
+              (divergent_params.transmission_mask & divergent::LampExitBit(rec_len,
+                  d_poly_fn[poly_off + path_rec[0]], d_poly_fn[poly_off + path_rec[1]],
+                  rec_len == 3u ? d_poly_fn[poly_off + path_rec[2]] : 0u));
           if (filter_pass_r && !owned) {
             lm_pcg::PcgStream gate_f;
             gate_f.seed       = gate_final_mixed_seed;
@@ -5301,7 +5305,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
                                                           impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane);
       layer_stats.exit_count += samples.count;
       layer_stats.exit_w_sum += static_cast<float>(samples.weight);
-      impl_->orientation_count_this_batch_ += transmission.attempts;
+      impl_->orientation_count_this_batch_ += transmission.TotalAttempts();
     }
     // S2: gate_ray_count_ is advanced for BOTH ms_modes now — the ms_mode==0
     // path also draws prob via the gate stream so every dispatch (final or

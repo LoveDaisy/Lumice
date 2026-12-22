@@ -3095,7 +3095,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
     const auto& view = planes_[0].desc;
     const auto direct = transmission_.Accumulate(*spec.scene, transmission, wl_pool_host_, gen_seed_,
                                                  view.proj, view.far_off != kNoFarPlane);
-    orientation_count_this_batch_ += transmission.attempts;
+    orientation_count_this_batch_ += transmission.TotalAttempts();
     last_stats.exit_count += direct.count;
     last_stats.exit_w_sum += static_cast<float>(direct.weight);
   }

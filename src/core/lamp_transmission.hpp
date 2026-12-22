@@ -18,15 +18,17 @@ struct SceneConfig;
 struct DeviceFilterDesc;
 struct WlEntry;
 
-// Bits 0..7 own the directed pairs starting on labels 1..8. Zero leaves
-// the entire estimator (including the exit reservoir) on the old route.
-uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter);
+// Select complete directed exits among the eligible LampExitBit families.
+// The default tests only the eight straight pairs.
+uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter, uint32_t eligible = 255u);
 
 struct TransmissionPlan {
   uint32_t mask = 0;
   float height = 0;
   size_t roots = 0;
   size_t attempts = 0;
+  size_t equator_attempts = 0;
+  size_t TotalAttempts() const { return attempts + equator_attempts; }
 };
 
 TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& crystal, const DeviceFilterDesc& filter,
