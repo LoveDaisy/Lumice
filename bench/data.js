@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797910894318,
+  "lastUpdate": 1797910898449,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "1912866b3d5c97ac9ee57b8f2a63abc5b8f404ae",
-          "message": "Merge pull request #728 from LoveDaisy/goal/add-density-aware-curve-refinement-across-all-cu\n\nAdd density-aware curve refinement across all curve kinds and fit Q^2 fiber x-axis",
-          "timestamp": "2026-12-06T18:18:38+08:00",
-          "tree_id": "b0886f1bb1db04315f9d5a361e95aa1c3e84601a",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1912866b3d5c97ac9ee57b8f2a63abc5b8f404ae"
-        },
-        "date": 1796553032704,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 995954.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1013166.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1042404.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 888113.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "a21c1911893558c27d4e3002f71821fd85b12bfd",
           "message": "Merge pull request #729 from LoveDaisy/goal/lumice-tasuke-goal\n\nLumice 发版文档改述为 Tasuke Goal",
           "timestamp": "2026-12-07T17:57:42+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 612660.5,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6a29ba077e7ada90fd5e8bf3b3310663a487f6ed",
+          "message": "Merge pull request #845 from LoveDaisy/goal/ship-guarded-cpu-lamp-acceleration-with-compensa\n\nShip guarded CPU lamp acceleration with compensated fallback",
+          "timestamp": "2026-12-22T11:38:40+08:00",
+          "tree_id": "dee78a1098e7d08034e05df2c0bb71a70b483a5e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/6a29ba077e7ada90fd5e8bf3b3310663a487f6ed"
+        },
+        "date": 1797910898088,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 950651.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 990073.1,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1063321.7,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 582810.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
