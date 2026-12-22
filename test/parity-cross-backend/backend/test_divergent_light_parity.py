@@ -226,6 +226,9 @@ def test_tall_column_basal_transmission(backend, tmp_path, path):
 def test_tall_column_polar_sides(backend, tmp_path, altitude):
     """The polar cap integral must leave ordinary side transmission intact."""
     doc = _level_column(65536)
+    # Keep the pole inside the map. With a level rectangular camera,
+    # the nadir can project to the exclusive lower image boundary.
+    doc["render"][0]["view"]["elevation"] = altitude / 3
     doc["scene"]["max_hits"] = 2
     doc["scene"]["light_source"].pop("z_min")
     doc["scene"]["light_source"]["altitude"] = altitude
@@ -256,12 +259,15 @@ def test_tall_column_polar_base(backend, tmp_path, law, expected):
     # For area weighting, use the squared base area times (n_ice/h)^2
     # and the pole density 1/(2*pi*sigma^2) to leading order.
     for altitude, path in ((90, [1, 2]), (-90, [2, 1])):
+        doc["render"][0]["view"]["elevation"] = altitude / 3
         doc["scene"]["light_source"]["altitude"] = altitude
         doc["filter"][0].update(raypath=path, symmetry="")
         result = _run(doc, tmp_path / "pole.json", backend, 617)
         assert result.emitted_energy == 65536
         assert any(f"lamp transmission mask={path[0]}" in line for line in result.log_lines)
-        assert result.flt_buf[:, :, 1].sum(dtype=float) == pytest.approx(expected, rel=.06, abs=0)
+        y = result.flt_buf[:, :, 1].sum(dtype=float)
+        assert y == pytest.approx(expected, rel=.06, abs=0)
+        assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=1e-4, abs=0)
 
 
 @pytest.mark.slow
