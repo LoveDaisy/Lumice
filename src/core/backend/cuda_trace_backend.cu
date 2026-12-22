@@ -1398,7 +1398,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
           const bool filter_pass_r = lm_filter::DeviceFilterCheck(
               d_filter_desc[gate_slot_r], d_complex_sub_desc, d_and_term_counts, path_rec, rec_len, d_poly_fn,
               poly_off, exit_world, crystal_config_id);
-          const bool owned = kLamp && divergent_params.transmission_mask && rec_len <= 3u &&
+          const bool owned = kLamp && divergent_params.transmission_mask && rec_len >= 2u && rec_len <= 3u &&
               (divergent_params.transmission_mask & divergent::LampExitBit(rec_len,
                   d_poly_fn[poly_off + path_rec[0]], d_poly_fn[poly_off + path_rec[1]],
                   rec_len == 3u ? d_poly_fn[poly_off + path_rec[2]] : 0u));

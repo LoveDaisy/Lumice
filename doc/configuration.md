@@ -680,8 +680,11 @@ Grouping, capture, analysis, exclusions, compound filters, `entry_exit`
 and other unsupported combinations retain the previous estimator, which
 can miss parallel transmission or produce large weights.
 
-**Level point lamps and horizontal columns.** For the same fixed prism,
-allocation and view restrictions, set the omnidirectional lamp altitude
+**Level point lamps and horizontal columns.** These reflections apply at
+any finite, nonzero height that yields a regular prism with eight faces.
+The 0.05–5 height window still applies to two-face transmission and direct
+path sampling. Keep the other prism, layer, allocation and view restrictions
+above. Set the omnidirectional lamp altitude
 and radius to zero, zenith to exactly 90° with no spread, and both azimuth
 and roll to uniform full turns. The three backends integrate external
 basal reflections 1 and 2 from the first hit. With at least three hits,

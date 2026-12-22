@@ -135,6 +135,32 @@ TEST(LampTransmission, EquatorialExitPartition) {
   EXPECT_EQ(mask(), 0u);
 }
 
+TEST(LampTransmission, OnlyStraightAndAimedPathsRequireModerateHeight) {
+  Scene s({ 3, 6 });
+  s.axis.latitude_dist = { DistributionType::kNoRandom, 0, 0 };
+  SceneConfig scene{};
+  scene.max_hits_ = 4;
+  scene.ms_.resize(1);
+  auto& crystal = scene.ms_[0].setting_.emplace_back().crystal_;
+  crystal.axis_ = s.axis;
+  scene.light_source_.lamp_.emplace().distance_ = 20;
+  FilterConfig all{};
+  all.param_ = SimpleFilterParam{ NoneFilterParam{} };
+  for (float h : { .04f, .05f, 5.f, 5.1f }) {
+    SCOPED_TRACE(h);
+    s.prism.h_ = { DistributionType::kNoRandom, h, 0 };
+    crystal.param_ = s.prism;
+    s.crystal = Crystal::CreatePrism(h);
+    const bool within = h == .05f || h == 5.f;
+    EXPECT_EQ(s.Build() == nullptr, within);
+    const auto desc = detail::BuildDeviceFilterDesc(all, s.crystal, s.axis);
+    const auto plan = PlanTransmission(scene, s.crystal, desc, s.pool, 65);
+    EXPECT_EQ(plan.mask, within ? 0xffffffu : 0xffff00u);
+    EXPECT_EQ(plan.attempts > 0, within);
+    EXPECT_GT(plan.equator_attempts, 0u);
+  }
+}
+
 TEST(LampTransmission, DecimalRadiusLimitSeparatesAdjacentFloats) {
   Scene s({ 3, 6 });
   s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };

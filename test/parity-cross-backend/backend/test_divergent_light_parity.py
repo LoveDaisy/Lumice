@@ -226,6 +226,23 @@ def test_equatorial_column_aperture(backend, tmp_path):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("height, basal, side", [(.04, 1700.070, 34.267), (5.1, 145.338, 516.571)])
+def test_equatorial_column_height(backend, tmp_path, height, basal, side):
+    """Independent aperture integrals on both sides of the straight-pair height window."""
+    n = 65536
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = height
+    for path, symmetry, expected in (([1], "", basal), ([3, 1, 6], "PD", side)):
+        doc["filter"][0].update(raypath=path, symmetry=symmetry)
+        result = _run(doc, tmp_path / "height.json", backend, 617)
+        assert result.emitted_energy == n
+        y = result.flt_buf[:, :, 1] * (2e6 / n)
+        assert y.sum() == pytest.approx(expected, rel=.05)
+        assert y[180].sum() == pytest.approx(y.sum())
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
 def test_equatorial_column_hit_budget(backend, tmp_path):
     n = 131075
     doc = _level_column(n)

@@ -154,18 +154,16 @@ const char* CheckLampPrism(const CrystalParam& param, const Crystal& crystal, co
       return "non-unit face distance";
     }
   }
-  // Conservative validation window: keep the Snell radicals away from n=1
-  // and the unfolded unit-diameter calculations on moderate aspect ratios.
+  // Keep the Snell radicals away from n=1.
   constexpr float kIndexMin = 1.2f, kIndexMax = 1.4f;
   if (pool.empty() || !std::all_of(pool.begin(), pool.end(), [kIndexMin, kIndexMax](const WlEntry& wl) {
         return wl.n_idx > kIndexMin && wl.n_idx < kIndexMax;
       })) {
     return "index outside (1.2,1.4)";
   }
-  constexpr float kHeightMin = 0.05f, kHeightMax = 5.0f;
   height = std::abs(prism->h_.Value());
-  if (!(height >= kHeightMin && height <= kHeightMax)) {
-    return "height outside [0.05,5]";
+  if (!std::isfinite(height) || height == 0) {
+    return "requires finite nonzero prism height";
   }
   return nullptr;
 }
@@ -184,6 +182,9 @@ const char* MakeLampPlan(const CrystalParam& param, const Crystal& crystal, cons
   float height;
   if (const auto* reason = CheckLampPrism(param, crystal, pool, height)) {
     return reason;
+  }
+  if (!WithinLampPathHeight(height)) {
+    return "height outside [0.05,5]";
   }
   const std::vector<IdType> rp(filter.canonical_bytes, filter.canonical_bytes + filter.canonical_len);
   if (*std::min_element(rp.begin(), rp.end()) < 1 || *std::max_element(rp.begin(), rp.end()) > 8 ||

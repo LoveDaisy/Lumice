@@ -20,9 +20,14 @@ std::vector<uint32_t> LampWavelengthCdf(const std::vector<WlEntry>& pool, uint32
 // in [0,1). Pool midpoints guide the draw, but the spectrum stays continuous.
 WlParam SampleLampIlluminant(const std::vector<uint32_t>& cdf, IlluminantType type, float unit);
 
-// Common geometry and optical limits for the two prism integrators.
+// Common geometry and optical limits for all prism integrators.
 const char* CheckLampPrism(const CrystalParam& param, const Crystal& crystal, const std::vector<WlEntry>& pool,
                            float& height);
+
+// Only aimed roots and straight pairs require this validation window.
+constexpr bool WithinLampPathHeight(float height) {
+  return height >= 0.05f && height <= 5.0f;
+}
 
 // First-layer lamp dispatch only. Success returns nullptr; otherwise returns
 // a static diagnostic and sets count to zero (ordinary tracing of the whole orbit).

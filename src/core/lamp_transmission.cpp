@@ -230,8 +230,10 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
   if (light.beam_ || !WithinTransmissionRadius(light) || !axis.IsAzRotationallySymmetric() ||
       !axis.IsRollRotationallySymmetric() || CheckLampPrism(cfg.param_, crystal, pool, height))
     return {};
-  uint32_t eligible = scene.max_hits_ >= 2 && scene.max_hits_ <= 8 ? 255u : 0u;
+  uint32_t eligible = scene.max_hits_ >= 2 && scene.max_hits_ <= 8 && WithinLampPathHeight(height) ? 255u : 0u;
   const auto& tilt = axis.latitude_dist;
+  // Folding equivalent faces requires exact full turns, even when the
+  // rotational symmetry checks above tolerate a small range error.
   if (light.radius_ == 0 && light.altitude_ == 0 && tilt.center == 0 &&
       (tilt.type == DistributionType::kNoRandom || tilt.spread == 0) && axis.azimuth_dist.spread == 360 &&
       axis.roll_dist.spread == 360) {
