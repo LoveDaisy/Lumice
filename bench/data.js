@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797937986576,
+  "lastUpdate": 1797937992604,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "ff36c8bee359cfb60cb25ef851bcb0a6793295af",
-          "message": "Merge pull request #732 from LoveDaisy/goal/fix-lowitz-2pi-zenith-1d-boundary-poles-and-graz\n\nfix(analyze): complete Lowitz torus and remove grazing singularities",
-          "timestamp": "2026-12-07T20:09:17+08:00",
-          "tree_id": "8b28ced94e2b2c920c338e2f814d0a9a3439a6c4",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/ff36c8bee359cfb60cb25ef851bcb0a6793295af"
-        },
-        "date": 1796645853891,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1169002.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1012766.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1035747,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 538980.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4cff413e9e0cea9811cbf7c5a147a691edfc820c",
           "message": "Merge pull request #731 from LoveDaisy/goal/polish-inspector-profile-axis-poles-loop-centeri\n\nfix(inspector): adaptive profile axes, pole rendering and centered loops",
           "timestamp": "2026-12-07T20:39:35+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 636187.9,
             "unit": "rays/sec",
             "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "656ca45deab0050a738723c339cb83a5775924e9",
+          "message": "Merge pull request #848 from LoveDaisy/goal/align-solar-defaults-and-gui-tint-import-behavio\n\nAlign solar defaults and GUI tint import behavior",
+          "timestamp": "2026-12-22T19:10:10+08:00",
+          "tree_id": "3a924225c26b28bd1b53d6a22d4a3a87e9816e9d",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/656ca45deab0050a738723c339cb83a5775924e9"
+        },
+        "date": 1797937992039,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1042465.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 994891.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1034135,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 571366.3,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
