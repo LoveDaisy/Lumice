@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797956913757,
+  "lastUpdate": 1797956916130,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "26eaae9d171a79965ac46f54a894d1dac7e2b7c1",
-          "message": "Merge pull request #735 from LoveDaisy/goal/gate-preview-right-drag-roll-on-globe-and-backfi\n\nGate preview right-drag roll on Globe and backfill 4.7.8 CHANGELOG",
-          "timestamp": "2026-12-08T01:23:49+08:00",
-          "tree_id": "c3304570d56e7aca67c089601e121814cacbb9a9",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/26eaae9d171a79965ac46f54a894d1dac7e2b7c1"
-        },
-        "date": 1796664714925,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 92.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 97.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "299b1b4c2e4539f8287ef9990bc5be5ee7d1f381",
           "message": "Merge pull request #736 from LoveDaisy/goal/redesign-edit-entry-crystal-preview-with-3d-eule\n\nRedesign Edit Entry crystal preview with 3D Euler generator portrait",
           "timestamp": "2026-12-08T01:51:33+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 96.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cfc840fe383a37bc9a43925df18573d8e6da986a",
+          "message": "Merge pull request #852 from LoveDaisy/goal/switch-lamp-coordinates-inline-in-both-editors\n\nSwitch lamp coordinates inline in both editors",
+          "timestamp": "2026-12-23T00:25:50+08:00",
+          "tree_id": "66e4edb1170e44060f313334cc83ade5687f5346",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/cfc840fe383a37bc9a43925df18573d8e6da986a"
+        },
+        "date": 1797956915587,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 96.6,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.2,
             "unit": "%"
           }
         ]
