@@ -647,6 +647,12 @@ overhead/underfoot lamp, zenith and roll must also be continuous. Wide/random la
 overhead lamps use toroid sampling; narrow/frozen zenith or roll use pose closure,
 including smooth nonuniform azimuth. Lamp scenes run on the CPU backend and on the Metal and CUDA backends; a backend without lamp support falls back to CPU.
 
+For standard illuminants, Metal and CUDA also favor high-contribution
+wavelengths for each unfiltered lamp population, even in a mixture with
+filtered populations. They use the same wavelength probabilities and weight
+correction described below. Incidence and entry sampling stay unchanged.
+Noise can still increase near the lamp center.
+
 **Direct path sampling on CPU, Metal and CUDA.** Rerun the project to
 resample a rare positive raypath such as PBD 3–1–5–8–2. Opening a saved
 preview alone does not recompute it. The gain is more qualifying rays per

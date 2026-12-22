@@ -59,9 +59,11 @@ class CudaTraceBackendTestHooks {
   // that checks each captured (p, to_face) is geometrically consistent with the
   // captured direction (ReadbackGenDirs) and the crystal geometry.
   size_t ReadbackRootEntryPoint(std::vector<float>& p_out, std::vector<uint32_t>& face_out, size_t count);
+  // Pool slot actually consumed by tracing for each generated root.
+  size_t ReadbackRootWlIdx(std::vector<uint32_t>& out, size_t count);
   // Per-ray root weight (d_ws_) the gen_root / transit kernel (or the host-roots
   // fallback) wrote for the layer just traced — the carried-in weight times the
-  // allocation correction times the projected-area entry weight. Clamped to
+  // allocation, entry and wavelength corrections. Clamped to
   // root_cap_, like ReadbackRootEntryPoint.
   size_t ReadbackRootW(std::vector<float>& out, size_t count);
   // Continuation weights held in d_cont_w_[slot]: the carried-in weights a
