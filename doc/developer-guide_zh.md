@@ -64,7 +64,7 @@ foundation → analytic → scene → view → sim → render → engine → cap
 | `src/config/` | JSON 解析与 scene/config 数据 |
 | `src/core/` | 几何、光学、simulator、buffer、投影与 backend |
 | `src/server/` | session 编排、consumer、结果与 C bridge |
-| `src/presenter/` | Analyze v2 身份、结果解释与选择 |
+| `src/presenter/` | Render 文档、编辑、会话、导入与持久化，以及 Analyze v2 身份、结果解释与选择 |
 | `src/analytic/` | 对外 analytic 能力 |
 | `src/include/` | 公开 C 能力头 |
 | `src/gui/` | 交互式应用壳 |
@@ -73,16 +73,16 @@ foundation → analytic → scene → view → sim → render → engine → cap
 
 ### 公开 API 边界
 
-项目没有 umbrella header。按使用的能力分别 include：
+GUI 和 Presenter 都是引擎客户端。按使用的操作包含声明它的能力头。例如，GUI 可以使用 Presenter 的文档，两个客户端都可以通过引擎的 Analyze API 查询字面光路。
 
-```text
-lumice_base.h  lumice_scene.h  lumice_render.h
-lumice_editor.h  lumice_engine.h  lumice_analyze.h
+```cpp
+#include "presenter/scene_document.hpp"
+#include "include/lumice_analyze.h"
 ```
 
-GUI 可以 include 这些引擎能力头，但不得 include `core/`、`config/` 或 analytic family 的公开头。只有纯、无状态且不携带仿真/配置语义的共用 helper 才放进 `src/util/`。
+运行 `python3 scripts/check_policies.py` 检查直接 include。`gui-api-boundary` 拒绝 `server/server.hpp` 等内部头，也拒绝 `lumice_analytic_core.h` 等不属于引擎能力头的公开头。`layer-inversion` 另行阻止 Presenter → GUI。通过 `src/util/` 共享的工具必须纯、无状态且不携带仿真或配置语义。导出面规则与检查局限见[架构 §2](architecture_zh.md#2-受门禁约束的源码分层)。
 
-Analyze v2 通过 `lumice_analyze.h` 查询字面光路；GUI 不直接包含解析核内部头。旧 raypath 模块与 `raypath` CLI 已退役，MC `analyze`、过滤与染色保留。
+旧 raypath 模块与 `raypath` CLI 已退役，MC `analyze`、过滤与染色保留。
 
 ## 4. 风格与诊断
 

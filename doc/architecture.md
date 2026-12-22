@@ -11,13 +11,13 @@ Lumice has two application shells over one engine:
 - `Lumice`, the command-line application;
 - `LumiceGUI`, the interactive GUI.
 
-Both use the public C capability headers under `src/include/`. The GUI does not include the engine's `core/` or `config/` headers directly. A committed scene enters the server, a render or analysis session produces batches, consumers reduce those batches into results, and callers acquire an immutable published frame.
+Both use the public C capability headers under `src/include/`. The GUI and its framework-independent Presenter share the client boundary described in §2. A committed scene enters the server, a render or analysis session produces batches, consumers reduce those batches into results, and callers acquire an immutable published frame.
 
 ```text
 JSON / GUI document
         │
         ▼
-public C capabilities (`lumice_*.h`)
+engine C capabilities
         │
         ▼
 scene commit ──► session orchestration ──► CPU workers or one GPU engine
@@ -54,15 +54,14 @@ From lowest to highest:
 | `render` | consumers, exposure, composition, result types |
 | `engine` | server orchestration and engine capability |
 | `capi` | remaining public C bridges and package surface |
-| `presenter` | Analyze v2 identity, result interpretation and selection models |
+| `presenter` | Render document, editing and session decisions, import, persistence and scene projection, plus Analyze v2 identity, interpretation and selection |
 
-A source may include its own layer or a lower layer. Existing exceptions are enumerated in `cmake/lumice_layer_allowlist.txt`, which only shrinks.
+Two checks in `scripts/check_policies.py` apply to different edges.
 
-The application shell is outside this manifest by design:
+- **Layer order** (`layer-inversion`). A layered file may include its own layer or a lower one. The GUI, Windows loader (`src/launcher/`) and CLI entry point (`src/main.cpp`) sit above the manifest. GUI → Presenter is allowed. Presenter → GUI and engine → Presenter are upward edges. Existing exceptions live in `cmake/lumice_layer_allowlist.txt`, which only shrinks.
+- **Engine access** (`gui-api-boundary`). Both `src/gui/` and `src/presenter/` are clients. Even a downward include from Presenter into `core/`, `config/`, `server/` or `analytic/` bypasses the API. The allowed capability paths are the ENGINE surface minus ANALYTIC in `cmake/export_surfaces.cmake`. This excludes the analytic headers, the standalone API version header and test hooks. The CLI and loader are outside this client check.
 
-- `src/gui/` uses only the engine's `lumice_*.h` capability headers plus stateless helpers from `src/util/`;
-- `src/launcher/` contains the Windows pre-engine loader;
-- `src/main.cpp` is the CLI shell.
+Both checks scan direct, single-line literal includes in the source files covered by `LAYER_SCAN_SUFFIXES`. Quoted paths search locally first. Both quote and angle forms then search `src/` and `src/include/` in target order. The checker also recognizes explicit `src/...` paths and normalizes backslashes. It does not expand macros, evaluate conditional compilation, reproduce all compiler search paths or trace transitive includes. Shared `src/util/` headers pass the path check. Reviewers must verify that shared helpers are stateless and expose no engine internals.
 
 ## 3. Runtime sessions
 
@@ -148,18 +147,15 @@ Shared builds produce three distinct libraries:
 
 Export lists are generated from each package's headers and verified against built binaries. API versions for the engine and analytic library are independent. See `interfaces/api-layering-and-product-lines.md` and `interfaces/analytic-api.md`.
 
-## 6. GUI boundary
+## 6. GUI and Presenter
 
-`src/gui/` is an application shell, not a second engine implementation. It:
+`src/gui/` hosts the widgets and runtime adapters. It commits scenes through the C API, polls lifecycle and result drainage, acquires frames and reprojects the full-sky preview. Its `GuiState` combines three types from `src/presenter/` with display state.
 
-- owns interactive document and display state;
-- builds/commits scenes through the public C API;
-- polls lifecycle, drain, and acquired result frames;
-- reprojects the engine's full-sky preview texture for interactive lenses;
-- persists `.lmc` documents as a binary container with JSON state and an optional preview payload;
-- exports CLI-compatible configuration JSON through a separate projection of GUI state.
+- `SceneDocument` holds the editable Render document. `EntryEditorSession` holds transient edits. `RenderSessionPresenter` tracks run intent and decides when changes require a rerun, a reset or a display update.
+- `core_json_importer` imports CLI JSON into a document. `project_codec` reads and writes the `.lmc` container with JSON state and an optional preview. The GUI supplies or uploads the preview pixels.
+- `engine_scene_bridge` projects the document into a scene for simulation or CLI-compatible JSON for export. The projections differ where display semantics require it.
 
-The simulation-commit projection and JSON-export projection intentionally differ where GUI display semantics require it. See `gui/gui-state-governance.md` and `gui/gui-preview-lifecycle-architecture.md`.
+See §4 for Analyze and the [state governance](gui/gui-state-governance.md) and [preview lifecycle](gui/gui-preview-lifecycle-architecture.md) documents for the runtime contracts.
 
 ## 7. Build and verification boundaries
 

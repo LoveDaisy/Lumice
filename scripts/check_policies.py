@@ -12,11 +12,10 @@ Checks:
      (doc/env-var-policy.md).
   2. env-knob-registration — every LUMICE_* name read in env_knobs.cpp must be
      documented in doc/env-var-policy.md, so the knob is discoverable.
-  3. gui-api-boundary — src/gui/** must not #include "core/..." or "config/...",
-     and of the public headers under src/include/ it may include only the
-     engine's capability headers (lumice_base/scene/render/editor/engine/analyze.h:
-     the engine export surface of cmake/export_surfaces.cmake minus the analytic
-     family). The GUI talks to core only through the C API.
+  3. gui-api-boundary — src/gui/ and src/presenter/ may reach the engine
+     only through capability headers (ENGINE minus ANALYTIC in
+     cmake/export_surfaces.cmake). Shared util/ headers remain accessible.
+     The layer rule below separately forbids Presenter from including GUI.
   4. reconciler-widget-include — gui_state_reconcile.cpp must not #include a
      second widget domain (only RECONCILE_ALLOWED_GUI_INCLUDES is permitted).
      The reconciler is the single owner of effects; a reverse dependency on a
@@ -155,10 +154,10 @@ Checks:
      consumer of the published header never compiles against the engine's
      (doc/interfaces/analytic-api.md section 7). Code is not restricted: the engine
      libraries export the analytic capability (lumice_analytic_core.h), so
-     shells and bridges may call it. Each library's export list is generated
-     from the headers export_surfaces.cmake gives it, so (a) is also what keeps
+     engine bridges may call it. Client includes are checked separately.
+     Each library's export list comes from export_surfaces.cmake, so (a) keeps
      a second copy of an analytic declaration out of liblumice's exports.
-  19. layer-inversion — every `#include "..."` under src/ points at the same
+  19. layer-inversion — literal quoted and angled includes in layered files point at the same
      or a lower layer. The layers and the files each one owns are declared in
      ONE place, cmake/lumice_layers.cmake, which CMake also reads (the
      foundation list is lumice_foundation_obj's source set, so what the gate
@@ -170,9 +169,9 @@ Checks:
      are listed in cmake/lumice_layer_allowlist.txt, which only shrinks: an
      entry whose edge no longer exists is itself a violation (STALE), so a fix
      cannot leave its exemption behind for the next inversion to reuse. The
-     shell (src/gui/, src/launcher/, src/main.cpp) is not layered here — the
-     gui-api-boundary rule owns it — but it counts as above every layer, so a
-     layered file including a shell file is an inversion too.
+     shell (src/gui/, src/launcher/, src/main.cpp) is outside the manifest
+     but counts as above every layer. A layered file including a shell file
+     is an inversion too.
 
 Add a new check as a function returning a list of Violation and append it to
 CHECKS, and add a numbered entry above. Keep each check deterministic and
@@ -180,6 +179,7 @@ artifact-inspecting.
 """
 from __future__ import annotations
 
+import posixpath
 import re
 import sys
 from dataclasses import dataclass
@@ -340,9 +340,6 @@ def code_lines(path: Path):
 
 
 GETENV_LUMICE = re.compile(r'getenv\s*\(\s*"(LUMICE_[A-Z0-9_]+)"')
-# Catches "core/..", <core/..>, and relative "../core/.." forms. The \b before
-# (core|config) keeps it from matching substrings like "score/" or "mycore/".
-GUI_FORBIDDEN_INCLUDE = re.compile(r'#\s*include\s*[<"][^">]*\b(core|config)/')
 USING_NAMESPACE = re.compile(r"\busing\s+namespace\b")
 # `\w*` after the family root absorbs all known length suffixes (`ll`, `l`,
 # `s`, `g`) without enumerating each. Only the popcount/ctz/clz families are
@@ -420,13 +417,29 @@ def check_env_knob_registration() -> list[Violation]:
     return out
 
 
-GUI_INCLUDE_TARGET = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]')
+ENGINE_CLIENTS = ("gui", "presenter")
+_LITERAL_INCLUDE = re.compile(r'^\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)')
+
+
+def _layer_sources(root: Path):
+    for path in sorted(root.rglob("*")):
+        if path.suffix in LAYER_SCAN_SUFFIXES and path.is_file():
+            yield path
+
+
+def _direct_includes(path: Path):
+    """Literal directives only. Keep the source line and spelling for diagnostics."""
+    rel = path.relative_to(SRC).as_posix()
+    for lineno, _orig, code in code_lines(path):
+        match = _LITERAL_INCLUDE.match(code)
+        if match:
+            quoted, angled = match.groups()
+            target = (quoted or angled).replace("\\", "/")
+            yield lineno, target, _resolve_include(rel, target, angled=angled is not None)
 
 
 def _gui_capability_headers() -> set[str] | Violation:
-    """File names under src/include/ that src/gui/ may include: the engine export surface minus
-    the analytic family, both read from cmake/export_surfaces.cmake (the same partition
-    analytic-symbol-scope reads), so a new capability header needs no edit here."""
+    """Compare full paths, so a namesake in another directory grants no access."""
     decl = REPO_ROOT / EXPORT_SURFACES_REL
     try:
         surfaces = parse_export_surfaces(decl.read_text(encoding="utf-8"))
@@ -434,62 +447,39 @@ def _gui_capability_headers() -> set[str] | Violation:
         return Violation(decl, 1, "gui-api-boundary", "export-surface declaration missing")
     except RestrictedCMakeError as e:
         return Violation(decl, e.line, "gui-api-boundary", f"unreadable export-surface declaration: {e}")
-    analytic = set(surfaces.get("ANALYTIC", []))
-    return {Path(rel).name for rel in surfaces.get("ENGINE", []) if rel not in analytic}
-
-
-def _public_header_name(path: Path, target: str) -> str | None:
-    """The src/include/ file name an include resolves to, or None when it resolves elsewhere.
-
-    Search order is the include path's: the including file's directory, then src/, then
-    src/include/. A spelling through `include/` names the public directory even when no such
-    file exists, so a header that was deleted cannot come back through the GUI unnoticed."""
-    public = (SRC / PUBLIC_INCLUDE_REL).resolve()
-    for base in (path.parent, SRC, SRC / PUBLIC_INCLUDE_REL):
-        candidate = (base / target).resolve()
-        if candidate.is_file():
-            return candidate.name if candidate.parent == public else None
-    parts = Path(target).parts
-    if len(parts) >= 2 and parts[-2] == PUBLIC_INCLUDE_REL.name:
-        return parts[-1]
-    return None
+    for key in ("ENGINE", "ANALYTIC"):
+        if key not in surfaces:
+            return Violation(decl, 1, "gui-api-boundary", f"missing {key} export surface")
+    return set(surfaces["ENGINE"]) - set(surfaces["ANALYTIC"])
 
 
 def check_gui_api_boundary() -> list[Violation]:
-    out: list[Violation] = []
-    gui = SRC / "gui"
-    if not gui.exists():
-        return out
+    """Both clients include Presenter and utilities. Layer inversion owns the reverse GUI edge."""
     allowed = _gui_capability_headers()
     if isinstance(allowed, Violation):
         return [allowed]
-    listed = ", ".join(sorted(allowed))
-    for path in cxx_sources(gui):
-        for lineno, _orig, code in code_lines(path):
-            m = GUI_FORBIDDEN_INCLUDE.search(code)
-            if m:
+    out: list[Violation] = []
+    for client in ENGINE_CLIENTS:
+        for path in _layer_sources(SRC / client):
+            for lineno, spelling, target in _direct_includes(path):
+                if target is None:
+                    # Retain the guard on explicit internal/public paths even for deleted
+                    # headers. A third-party path like vendor/core/x.h is not such a path.
+                    target = re.sub(r"^(?:\.\./)*(?:src/)?", "", posixpath.normpath(spelling))
+                    if not target.startswith(("core/", "config/", "server/", "analytic/", "include/")):
+                        continue
+                    target = f"src/{target}"
+                # The GUI also includes the Windows loader. Layer inversion rejects
+                # every Presenter -> shell edge, including that same loader.
+                if _is_layer_shell(target.removeprefix("src/")):
+                    continue
+                if target.startswith(("src/presenter/", "src/util/")) or target in allowed:
+                    continue
                 out.append(
                     Violation(
-                        path,
-                        lineno,
-                        "gui-api-boundary",
-                        f'src/gui/ must not #include "{m.group(1)}/..."; use the C '
-                        "API headers (src/include/lumice_*.h) instead.",
-                    )
-                )
-                continue
-            inc = GUI_INCLUDE_TARGET.match(code)
-            if not inc:
-                continue
-            name = _public_header_name(path, inc.group(1))
-            if name is not None and name not in allowed:
-                out.append(
-                    Violation(
-                        path,
-                        lineno,
-                        "gui-api-boundary",
-                        f"src/gui/ may include only the engine's capability headers from "
-                        f"src/include/ ({listed}); `{name}` is not one of them.",
+                        path, lineno, "gui-api-boundary",
+                        f"src/{client}/ cannot include `{target}`. Use the engine capability header "
+                        "declaring the operation (ENGINE minus ANALYTIC in cmake/export_surfaces.cmake).",
                     )
                 )
     return out
@@ -2167,9 +2157,9 @@ def parse_export_surfaces(text: str) -> dict[str, list[str]]:
 # second definition of what lumice_analytic_core.h already defines, and an
 # analytic header naming a LUMICE_* identifier would drag a consumer of the
 # published header into the engine's. Code is not a family: the engine libraries
-# export the capability (export_surfaces.cmake), so the shells, the bridges and
-# the engine may call LUMICE_ANALYTIC_* functions. Paths are derived from
-# REPO_ROOT / SRC at call time so a test can point both at a scratch tree.
+# export the capability (export_surfaces.cmake), so the engine and its bridges
+# may call LUMICE_ANALYTIC_* functions. Client includes are checked separately.
+# Paths are derived from REPO_ROOT / SRC at call time for isolated tests.
 ANALYTIC_SYMBOL_PREFIX = re.compile(r"\bLUMICE_ANALYTIC_")
 # Any LUMICE_ identifier that is not an analytic one — LUMICE_TEST_ included.
 NON_ANALYTIC_LUMICE_IDENT = re.compile(r"\bLUMICE_(?!ANALYTIC_)[A-Za-z0-9_]*")
@@ -2247,14 +2237,13 @@ def check_analytic_symbol_scope() -> list[Violation]:
 # at call time so a test can point both at a scratch tree.
 LAYER_MANIFEST_REL = Path("cmake") / "lumice_layers.cmake"
 LAYER_ALLOWLIST_REL = Path("cmake") / "lumice_layer_allowlist.txt"
-LAYER_SCAN_SUFFIXES = {".cpp", ".hpp", ".h", ".mm", ".cu", ".cuh", ".metal", ".inl"}
+LAYER_SCAN_SUFFIXES = CXX_SUFFIXES | {".cu", ".cuh", ".metal"}
 # What lumice_foundation_obj may compile: the CMake side filters its sources by
 # suffix, so an .mm or .cu entry would be dropped there without a word.
 FOUNDATION_SUFFIXES = {".cpp", ".hpp", ".h"}
 LAYER_SHELL_DIRS = ("gui", "launcher")
 LAYER_SHELL_FILES = ("main.cpp",)
 _MANIFEST_SET_OPEN = re.compile(r"^set\((LUMICE_LAYER_ORDER|LUMICE_LAYER_([a-z][a-z0-9_]*)_FILES)$")
-_QUOTED_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
 
 
 class LayerManifestError(Exception):
@@ -2319,31 +2308,29 @@ def _is_layer_shell(rel: str) -> bool:
 
 
 def _resolve_include(rel_from: str, target: str, *, angled: bool = False) -> str | None:
-    """The src-relative path an in-tree include names in the compiler's search order.
-
-    Quoted includes search the includer's directory first. Both forms then search
-    src/include/ and src/; angle brackets never search the includer's directory.
-    Returns None for a header outside src/ (a dependency's, or a generated one).
-    """
+    """Return a repo-relative source or test path, also recognizing explicit repo-root spellings."""
     candidates = [] if angled else [(SRC / rel_from).parent / target]
-    candidates.extend((SRC / "include" / target, SRC / target))
+    # lumice_gui_obj (including Presenter) lists src/ first. The engine lists src/include/ first.
+    public = SRC / PUBLIC_INCLUDE_REL
+    roots = (SRC, public) if rel_from.partition("/")[0] in ENGINE_CLIENTS else (public, SRC)
+    candidates.extend(root / target for root in roots)
+    if posixpath.normpath(target).startswith(("src/", "test/")):
+        candidates.append(REPO_ROOT / target)
     for c in candidates:
         if c.is_file():
             try:
-                return c.resolve().relative_to(SRC.resolve()).as_posix()
+                rel = c.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
             except ValueError:
                 return None
+            return rel if rel.startswith(("src/", "test/")) else None
     return None
 
 
 def check_layer_inversion() -> list[Violation]:
     """No #include under src/ points at a higher layer than its includer's.
 
-    Reads code_lines(), so an #include inside a comment is not an edge. Only the
-    quote form is read: every in-tree include is written that way, and an
-    angle-bracket include of an in-tree header would be a style violation that
-    clang-format's include grouping already surfaces. Known limitation: an
-    include hidden behind a macro (`#include MACRO`) is not an edge here.
+    Both quote and angle forms go through the same comment stripping and
+    resolution as gui-api-boundary. Macro includes are outside this scan.
     """
     manifest = REPO_ROOT / LAYER_MANIFEST_REL
     allow_path = REPO_ROOT / LAYER_ALLOWLIST_REL
@@ -2380,9 +2367,7 @@ def check_layer_inversion() -> list[Violation]:
                 Violation(manifest, manifest_lines.get(rel, 1), rule, f"`{rel}` is listed but does not exist under src/")
             )
 
-    for path in sorted(SRC.rglob("*")):
-        if path.suffix not in LAYER_SCAN_SUFFIXES or not path.is_file():
-            continue
+    for path in _layer_sources(SRC):
         rel = path.relative_to(SRC).as_posix()
         if _is_layer_shell(rel):
             continue
@@ -2398,13 +2383,10 @@ def check_layer_inversion() -> list[Violation]:
             )
             continue
         my_rank = rank[owner[rel]]
-        for lineno, _orig, code in code_lines(path):
-            m = _QUOTED_INCLUDE.match(code)
-            if not m:
+        for lineno, _spelling, target in _direct_includes(path):
+            if target is None or not target.startswith("src/"):
                 continue
-            tgt = _resolve_include(rel, m.group(1))
-            if tgt is None:
-                continue
+            tgt = target.removeprefix("src/")
             if _is_layer_shell(tgt):
                 tgt_layer, tgt_rank = "shell", shell_rank
             elif tgt in owner:
@@ -2479,7 +2461,7 @@ def main() -> int:
         )
         return 1
     print(
-        "Policy check passed (env centralization, knob registration, GUI API boundary, "
+        "Policy check passed (env centralization, knob registration, GUI/Presenter API boundary, "
         "reconciler-widget-include, using-namespace, struct-layout parity, no-config-by-value-copy, "
         "gui-state-field-tier-registration, no-msvc-unsafe-builtin (builtins and math macros), "
         "no-default-constructed-crystal-slots, gui-test-suite-args-sync, no-bare-print, "

@@ -33,7 +33,7 @@ pytest -v -m slow                         # slow e2e only (needs shared lib: ./s
 ./scripts/format.sh
 ./scripts/format.sh --check          # read-only: exit 1 if anything needs formatting (used by the pre-commit hook; CI runs the format-check job)
 
-# Engineering-policy gate (env knobs, GUI API boundary, using-namespace, layer inversion)
+# Engineering-policy gate (env knobs, GUI/Presenter API boundary, using-namespace, layer inversion)
 python3 scripts/check_policies.py    # whole-tree: what state is the repo in?
 python3 scripts/check_new_refs.py --staged        # diff-scoped: what did you just write?
 python3 scripts/check_new_refs.py --range A..B    # same, over a commit range (what CI runs)
@@ -67,7 +67,7 @@ into it).
 
 - `src/config/`: configuration parsing and simulation config data
 - `src/core/`: math, optics, simulator, filters, buffers, ray paths
-- `src/presenter/`: framework-free Analyze v2 identity, interpretation and selection models
+- `src/presenter/`: framework-independent Render document, editor and session models, scene projection, import and persistence, plus Analyze v2 identity, interpretation and selection
 - `src/gui/`: GUI app, panels, preview, file IO, poller
 - `src/server/`: server-side render, consumer, stats, C API bridge
 - `src/util/`: logger, threading, queue, arguments, color data
@@ -86,7 +86,7 @@ Layers: `cmake/lumice_layers.cmake` assigns every file under `src/` (the shell �
 render, engine, capi, presenter. It is the single statement of the layering, read by both sides: CMake
 builds `lumice_foundation_obj` from its foundation list (`liblumice_analytic` links foundation and
 the analytic kernel only, `doc/interfaces/analytic-api.md` §2.1), and `scripts/check_policies.py`'s
-`layer-inversion` rule rejects any `#include` that points at a higher layer, any `src/` file the
+`layer-inversion` rule rejects direct literal includes of higher layers, any scanned file the
 manifest does not own, and any manifest entry naming no file — so a new source file goes into the
 manifest in the same change. The existing inversions are listed in `cmake/lumice_layer_allowlist.txt`,
 which only shrinks — fixing an inversion means deleting its line, and an entry whose edge is gone
@@ -123,22 +123,18 @@ fails the check.
   are their own harness with no app logger to bypass, and some of their output is a parsed contract
   (the regen driver reads gui_test's `PSNR=` line). Device-side `printf` in a CUDA kernel stays a
   legitimate debugging tool — the gate stops it landing, not being added while working.
-- Public API boundary: `src/gui/` code must only access core/config functionality
-  through the C API. Direct `#include` of `core/` or `config/` headers from `src/gui/` is
-  prohibited, and of the public headers under `src/include/` it may include only the engine's
-  capability headers, `src/include/lumice_*.h` (the engine export surface of
-  `cmake/export_surfaces.cmake` minus the analytic family — so not `lumice_analytic*.h`). Each file
-  includes the capability headers declaring what it uses, not a gathered set. Enforced by the
-  `gui-api-boundary` rule in `scripts/check_policies.py`.
-  `src/util/` is deliberately outside that prohibition, and the exemption has a shape:
-  what may live there and be included from both sides is a **pure, stateless helper that
-  carries no simulation or configuration semantics** — `bit_utils.hpp`, `color_space.hpp`,
-  `label_viewport_clamp.hpp`, `annotation_line_width.hpp`. The gate exists so the GUI cannot reach
-  into the engine's data model and pin its layout by including it; forcing an exempt helper through
-  the C API would write the rule twice, once per side — the divergence the boundary is there to
-  prevent. So: a rule BOTH renderers must obey, expressible without a core or config type, belongs
-  in `src/util/`. Anything that needs to see a `RenderConfig`, a `SimData` or a crystal does not,
-  and still goes through the C API.
+- **Public API boundary**. Both `src/gui/` and `src/presenter/` access the engine through
+  the capability headers that declare the operations they use. `gui-api-boundary` in
+  `scripts/check_policies.py` derives them from ENGINE minus ANALYTIC in
+  `cmake/export_surfaces.cmake`. Neither client may include engine internals
+  (`core/`, `config/`, `server/`, `analytic/`) or other public headers.
+  GUI may include Presenter. The reverse is blocked by `layer-inversion`.
+  See [architecture §2](doc/architecture.md#2-enforced-source-layers) for scan limits.
+  The path check permits `src/util/`. Review helpers shared with either client for purity,
+  lack of state and independence from simulation and configuration semantics. For example,
+  `color_space.hpp` and `annotation_line_width.hpp` share rendering rules without exposing
+  engine types. Operations that need an internal `RenderConfig`, `SimData` or crystal
+  belong behind the C API.
 - Environment variables: before adding any new `std::getenv`, apply the decision gate in
   `doc/env-var-policy.md`. User-facing behavior switches must go through CLI/config/API,
   not env vars (env causes silent per-machine drift). Env is fine for dev/experiment knobs

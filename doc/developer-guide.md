@@ -64,7 +64,7 @@ Major directories:
 | `src/config/` | JSON parsing and scene/config data |
 | `src/core/` | geometry, optics, simulator, buffers, projection, backends |
 | `src/server/` | session orchestration, consumers, results, C bridges |
-| `src/presenter/` | Analyze v2 identity, result interpretation and selection |
+| `src/presenter/` | Render documents, editing, sessions, import and persistence, plus Analyze v2 identity, interpretation and selection |
 | `src/analytic/` | the published analytic capability |
 | `src/include/` | public C capability headers |
 | `src/gui/` | interactive application shell |
@@ -73,16 +73,16 @@ Major directories:
 
 ### Public API boundary
 
-There is no umbrella header. Include the capability that declares what you use:
+GUI and Presenter are both engine clients. Include the capability that declares the operation. For example, a GUI file may use the Presenter document, and either client may query literal paths via the engine's Analyze API.
 
-```text
-lumice_base.h  lumice_scene.h  lumice_render.h
-lumice_editor.h  lumice_engine.h  lumice_analyze.h
+```cpp
+#include "presenter/scene_document.hpp"
+#include "include/lumice_analyze.h"
 ```
 
-The GUI may include these engine capability headers, but it may not include `core/`, `config/`, or the analytic-family public headers. A helper shared by GUI and engine belongs in `src/util/` only when it is pure, stateless, and carries no simulation/configuration semantics.
+Run `python3 scripts/check_policies.py` to check direct includes. `gui-api-boundary` rejects internal headers such as `server/server.hpp` and public headers outside the engine capabilities, including `lumice_analytic_core.h`. `layer-inversion` separately rejects Presenter → GUI. Only share pure, stateless helpers without simulation or configuration semantics through `src/util/`. See [architecture §2](architecture.md#2-enforced-source-layers) for the export rule and scan limits.
 
-Analyze v2 queries literal paths through `lumice_analyze.h`; GUI code does not include analytic internals. The old raypath module and `raypath` CLI are retired; MC `analyze`, filtering and coloring remain.
+The old raypath module and `raypath` CLI are retired. MC `analyze`, filtering and coloring remain.
 
 ## 4. Style and diagnostics
 
