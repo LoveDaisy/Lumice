@@ -1243,7 +1243,7 @@ LUMICE_ErrorCode JsonToRenderer(const nlohmann::json& rj, LUMICE_RenderParam* ou
   }
 
   // Core's default is the {-1,-1,-1} "use the natural spectral color" sentinel, NOT black.
-  r.ray_color[0] = r.ray_color[1] = r.ray_color[2] = -1.0f;
+  std::fill_n(r.ray_color, 3, LUMICE_RAY_COLOR_NATURAL);
   if (rj.contains("ray_color")) {
     const LUMICE_ErrorCode err = DecodeCoreField(rj.at("ray_color"), r.ray_color);
     if (err != LUMICE_OK) {

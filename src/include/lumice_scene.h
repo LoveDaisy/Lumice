@@ -291,6 +291,9 @@ typedef enum LUMICE_LightSourceType_ { LUMICE_LIGHT_SUN = 0, LUMICE_LIGHT_LAMP =
 // An unknown light type returns 0. This pure capability query needs no scene or server.
 LUMICE_API size_t LUMICE_GetActiveScatteringLayerCount(LUMICE_LightSourceType type, size_t configured_count);
 
+// Physical JSON without a Sun diameter describes a point source.
+#define LUMICE_DEFAULT_SUN_DIAMETER_DEG 0.0f
+
 typedef struct LUMICE_SunGeometry_ {
   float altitude;  // Degrees
   float azimuth;
@@ -474,6 +477,11 @@ typedef struct LUMICE_ColorClass_ {
 // has always used, which is also what a config with no "tone" key means.
 #define LUMICE_TONE_SCREEN 0
 #define LUMICE_TONE_PRINT 1
+
+// Write the canonical sentinel in all three channels. Historically only the first
+// channel selects natural spectral color, including for noncanonical input.
+#define LUMICE_RAY_COLOR_NATURAL (-1.0f)
+#define LUMICE_RAY_COLOR_IS_NATURAL(rgb) ((rgb)[0] < 0.0f)
 
 // How to display the screen signal (mirrors core RenderConfig::DisplayMode).
 //   NORMAL     — the image itself.

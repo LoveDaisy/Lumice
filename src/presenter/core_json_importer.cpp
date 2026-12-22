@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "include/lumice_scene.h"
 #include "presenter/axis_presets.hpp"
 #include "presenter/client_logger.hpp"
 #include "presenter/color_class_presenter.hpp"
@@ -564,7 +565,7 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
         }
       } else {
         state.sun.altitude = jl.value("altitude", SunConfig{}.altitude);
-        state.sun.diameter = jl.value("diameter", SunConfig{}.diameter);
+        state.sun.diameter = jl.value("diameter", LUMICE_DEFAULT_SUN_DIAMETER_DEG);
       }
       // Exact comparison, no epsilon: an absent key and a written `0` both parse to exactly 0.0f,
       // and any other literal the user typed is a value they meant. There is no rounding here to
@@ -1010,15 +1011,18 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
       for (int i = 0; i < 3; i++)
         r.paper[i] = jr["paper"][i].get<float>();
     }
-    // Whether the DOCUMENT stated this field, kept because the fallback cannot be recognised from
-    // the value afterwards: SceneDocument::RenderConfig::ray_color defaults to {1,1,1}, not to core's
-    // {-1,-1,-1} sentinel, so "absent" and "explicitly white" leave the struct in the same state.
-    // The print notice below has to distinguish them — a document that never mentioned the field
-    // asked for nothing and must not be told anything was dropped.
-    const bool ray_color_stated = jr.contains("ray_color") && jr["ray_color"].is_array() && jr["ray_color"].size() == 3;
-    if (ray_color_stated) {
+    // An omitted key leaves the project default white. Explicit white requests a tint.
+    if (jr.contains("ray_color") && jr["ray_color"].is_array() && jr["ray_color"].size() == 3) {
       for (int i = 0; i < 3; i++)
         r.ray_color[i] = jr["ray_color"][i].get<float>();
+      if (!LUMICE_RAY_COLOR_IS_NATURAL(r.ray_color)) {
+        const std::string msg =
+            "GUI preview and Config JSON export ignore the render[0].ray_color tint in both Screen and Print. "
+            "The project keeps the value. To apply it, set tone=screen in the original config and run it "
+            "with the CLI.";
+        GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
+        AppendDocumentLoadNotice(msg);
+      }
     }
     // The wire carries a linear intensity factor, the struct an EV offset; the fallback is
     // therefore the struct default pushed through the same 2^x the reader inverts below.
@@ -1035,35 +1039,6 @@ bool DeserializeFromJson(const std::string& json_str, SceneDocument& out_state) 
     // Same shape and same reason as tone just above.
     r.display_mode =
         DisplayModeFromString(jr.value("display_mode", kDisplayModeJsonNames[RenderConfig{}.display_mode]));
-
-    // doc/rendering/print-mode-subtractive-ink.md §7 instance 3. This is the ONLY route by which the
-    // combination can reach the GUI at all: no editor registers renderer.ray_color, and both
-    // BuildScene arms pin it to core's {-1,-1,-1} "natural spectral colour" sentinel, so a GUI
-    // session can READ this pairing out of a hand-written core config but can never produce one.
-    // A greyed control is therefore not available as the visible half of the notice — there is no
-    // control — and the import notice takes its place.
-    //
-    // NOT routed through WarnUnsupportedByDesign, and the difference is worth one line: that
-    // function's subject is a value the GUI has NOWHERE TO PUT (its own comment says so at
-    // length), whereas ray_color has a home in SceneDocument and is faithfully kept here. What is
-    // missing is an effect under this tone, not a slot.
-    // The {-1,-1,-1} sentinel is core's "use the natural spectral colour", i.e. a document stating
-    // it has chosen NO tint — nothing is being dropped, so it is silent like an absent key.
-    const bool ray_color_is_a_tint =
-        ray_color_stated && (r.ray_color[0] != -1.0f || r.ray_color[1] != -1.0f || r.ray_color[2] != -1.0f);
-    if (IsPrintTone(r) && ray_color_is_a_tint) {
-      // Two decimals, not std::to_string: that gives "1.000000", and this string is read by a user
-      // in a notification, next to panel text that states colours to two places.
-      char rgb_text[64];
-      std::snprintf(rgb_text, sizeof(rgb_text), "%.2f, %.2f, %.2f", static_cast<double>(r.ray_color[0]),
-                    static_cast<double>(r.ray_color[1]), static_cast<double>(r.ray_color[2]));
-      const std::string msg = "render.ray_color is set to (" + std::string(rgb_text) +
-                              "), which has no effect while render.tone is print -- print lays one neutral ink and "
-                              "does not read this field. The value was kept; it takes effect again under "
-                              "tone=screen.";
-      GUI_LOG_WARNING("[FileIO] DeserializeFromJson: {}", msg);
-      AppendDocumentLoadNotice(msg);
-    }
 
     state.renderer = r;
   } else {

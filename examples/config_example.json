@@ -248,6 +248,7 @@
       },
       "resolution": [1920, 1080],
       "lens_shift": [0, 200],
+      "ray_color": [-1, -1, -1],
       "view": {
         "azimuth": -10,
         "elevation": 20,
@@ -279,6 +280,7 @@
       },
       "visible": "upper",
       "background": [0, 0, 0],
+      "tone": "screen",
       "ray_color": [1, 1, 1],
       "grid": {
         "horizon": true,

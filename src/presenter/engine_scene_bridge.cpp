@@ -1166,11 +1166,7 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
     //                 (app.cpp RefreshPreviewParams -> preview_renderer.cpp), so pushing them into
     //                 the simulation would crop and reproject the sky twice.
     //   kJsonExport — "what would the CLI have to be told to draw the picture on screen?"
-    //                 Invariant: every field below reflects SceneDocument, because the CLI has no
-    //                 display-time reprojection stage at all — whatever is not in the config is
-    //                 not in the image. The one documented exception left is lens_shift (no GUI
-    //                 control); the front-hemisphere clip used to be a second one and is not any
-    //                 more — it has a core field now and is written below like every other.
+    //                 Export the effective view, including the lens-dependent front clip.
     if (for_export) {
       // Both index the same enumeration by construction: kLensTypeNames is declared "order must
       // match Core's LensParam::LensType enum" (gui_state.hpp) and LUMICE_LENS_TYPE_* is that enum
@@ -1355,13 +1351,8 @@ ScenePtr BuildScene(const SceneDocument& state, SceneIntent intent, FilterOverfl
       // view / background keep their zero-initialized values, matching both the pre-v4.11
       // hardcoded encoding and core's defaults.
     }
-    // Intent-independent. Never encoded pre-v4.11, so there is no prior hardcoded value to
-    // reproduce: take core's authoritative defaults instead. {-1,-1,-1} is
-    // RenderConfig::ray_color_'s "use the natural spectral color" sentinel — a zero-initialized
-    // {0,0,0} would tint every ray black. It does NOT split by intent because the sentinel already
-    // IS what the GUI displays: the preview draws the natural spectral colour, and the GUI's own
-    // tint control does not reach the renderer at all.
-    dst.ray_color[0] = dst.ray_color[1] = dst.ray_color[2] = -1.0f;
+    // Fixed tints survive project saves only. Both intents match the untinted preview.
+    std::fill_n(dst.ray_color, 3, LUMICE_RAY_COLOR_NATURAL);
     // lens_shift stays zero on BOTH arms — deliberately asymmetric with everything above, and the
     // asymmetry is that there is nothing to be asymmetric about: the GUI exposes no lens-shift
     // control anywhere, so there is no user-visible value for the export arm to be honest about.

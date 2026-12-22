@@ -15,7 +15,7 @@ Lumice 的 JSON schema 只要求少量字段，其他字段都有默认值。下
 | `scene.light_source.type` | 是 | — | 显式指定 `"sun"` 或 `"lamp"`，解析器没有默认值。灯光专用的几何 / 介质字段见[有限距离灯光](../configuration_zh.md#有限距离灯光type-lamp)。 |
 | `scene.light_source.altitude` | 是 | — | 太阳高度角（度） |
 | `scene.light_source.azimuth` | 否 | `0.0` | 太阳方位角（度） |
-| `scene.light_source.diameter` | 否 | `0.5` | 太阳角直径（度），`0.5` ≈ 真实太阳 |
+| `scene.light_source.diameter` | 否 | `0` | 点光源。显式写 `0.5` 可得到 GUI 按出厂设置新建场景时的 0.5° 日盘。 |
 | `scene.light_source.spectrum` | 是 | — | 取 CIE 标准光源名（`"D65"` 等）或 `[{wavelength, weight}, …]` 数组 |
 | `crystal[].axis` | 否 | `{zenith: 90, azimuth: 0, roll: 0}` | 默认"水平柱状"取向 |
 | `render[].lens.type` | 否 | `"linear"` | 其他选项：`fisheye_*`、`dual_fisheye_*` 系列投影 |

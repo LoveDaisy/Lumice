@@ -46,7 +46,7 @@ static nlohmann::json MakeEmptySceneRoot() {
   scene["light_source"]["type"] = "sun";
   scene["light_source"]["altitude"] = 0.0f;
   scene["light_source"]["azimuth"] = 0.0f;
-  scene["light_source"]["diameter"] = 0.0f;
+  scene["light_source"]["diameter"] = LUMICE_DEFAULT_SUN_DIAMETER_DEG;
   scene["light_source"]["spectrum"] = "D65";
   scene["ray_num"] = static_cast<LUMICE_RayCount>(0);
   scene["max_hits"] = 0;

@@ -187,11 +187,8 @@ std::string FormatColorOverflowLocator(const ColorClassOverflowInfo& overflow);
 //   kJsonExport's invariant — the renderer DESCRIBES THE SCREEN: lens/fov/view/visible/background/
 //     horizon/canvas all come from SceneDocument, and intensity_factor bakes 2^exposure_offset, because
 //     the CLI has no display-time stage at all. Whatever is not in the config is not in the image.
-//     Two documented exceptions, each with a reason and none of them silent:
-//       - lens_shift: no GUI control exists, so there is no user-visible value to be honest about;
-//       - overlay annotations other than the horizon line: a model mismatch, not an omission.
-//     The front-hemisphere clip was a third until it gained a core field (RenderConfig::front_ /
-//     LUMICE_RenderParam::front, JSON key "front"); it is now written like any other field.
+//     Export uses the effective front clip and the current overlay settings. Both intents
+//     leave lens_shift at zero and request natural spectral color regardless of stored tint.
 //
 //   resolution is the one field where both arms may print the same numbers, and it is a
 //   coincidence of the fallback rather than a coupling: kSimCommit's 2:1 is required, while

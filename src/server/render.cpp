@@ -22,6 +22,7 @@
 #include "core/raypath.hpp"
 #include "core/scatter_accum.hpp"  // MakeCameraRotation (single source of the camera rotation chain)
 #include "core/shared/projection_shared.h"
+#include "include/lumice_scene.h"
 #include "util/channel_math.hpp"
 #include "util/color_data.hpp"
 #include "util/color_space.hpp"
@@ -1187,7 +1188,7 @@ void RenderConsumer::PostSnapshot() {
     return;
   }
 
-  bool use_real_color = config_.ray_color_[0] < 0;
+  const bool use_real_color = LUMICE_RAY_COLOR_IS_NATURAL(config_.ray_color_);
   // Defensive: a degenerate resolution leaves the mask empty (BuildVisibleMask's contract).
   // total_pix > 0 is already guaranteed above, so this only differs from `true` if the two
   // ever disagree about the pixel count.

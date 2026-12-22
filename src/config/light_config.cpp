@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/math.hpp"
+#include "include/lumice_scene.h"
 #include "util/logger.hpp"
 
 namespace lumice {
@@ -95,9 +96,7 @@ void from_json(const nlohmann::json& j, LightSourceConfig& l) {
     if (j.contains("azimuth")) {
       j.at("azimuth").get_to(p.azimuth_);
     }
-    if (j.contains("diameter")) {
-      j.at("diameter").get_to(p.diameter_);
-    }
+    p.diameter_ = j.value("diameter", LUMICE_DEFAULT_SUN_DIAMETER_DEG);
     l.param_ = p;
     l.lamp_.reset();
   } else if (j_type == "lamp") {
