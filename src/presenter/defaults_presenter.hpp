@@ -711,7 +711,8 @@ std::optional<int> ReadWorkerCountFromDoc(const nlohmann::json& doc);
 void WriteWorkerCountToDoc(nlohmann::json& doc, int value);
 void EraseWorkerCountFromDoc(nlohmann::json& doc);
 
-// Application-only display choice. Not document state: New/Open/Revert cannot reach its holder.
+// Startup defaults live in the overlay. Each editor keeps its own process-local selection
+// through Settings saves and document replacement.
 enum class LampCoordinateMode { kGround, kEye };
 inline constexpr const char* kLampCoordinateModeNames[]{ "Ground distance & height", "Eye distance & altitude" };
 LampCoordinateMode ReadLampMainCoordinatesFromDoc(const nlohmann::json& doc);
