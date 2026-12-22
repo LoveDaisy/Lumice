@@ -36,10 +36,11 @@ namespace lumice {
 // the file-level comment above); any renumbering must keep that cast site in
 // sync with this enum.
 enum class RngProbeStream : uint32_t {
-  kGen = 0u,        // gen_root_kernel  — first-layer root sampler
-  kGateMs1 = 1u,    // trace_single_ms_kernel (ms_mode==1) — per-bounce emit gate
-  kGateFinal = 2u,  // trace_single_ms_kernel (ms_mode==0) — final-layer emit gate
-  kTransit = 3u,    // transit_multi_ms_kernel / transit_root_kernel — MS-layer transit
+  kGen = 0u,             // gen_root_kernel  — first-layer root sampler
+  kGateMs1 = 1u,         // trace_single_ms_kernel (ms_mode==1) — per-bounce emit gate
+  kGateFinal = 2u,       // trace_single_ms_kernel (ms_mode==0) — final-layer emit gate
+  kTransit = 3u,         // transit_multi_ms_kernel / transit_root_kernel — MS-layer transit
+  kLampExitWeight = 4u,  // CUDA only, corrected weight selected by the exit stream
 };
 
 constexpr uint32_t ToWireValue(RngProbeStream s) {

@@ -12,6 +12,54 @@
 
 namespace {
 namespace dv = lumice::divergent;
+TEST(DivergentMath, ExitTicketsKeepBothTailsAndCorrectTheRealizedBranch) {
+  constexpr float kGrid = 16777216.f;
+  constexpr float kTiny = 0x1p-48f;
+  // First and last tickets on the actual stream, including the equality
+  // case at p = (grid - 1) / grid. Each rare outcome has mass 1 / grid.
+  for (bool replace : { true, false }) {
+    lm_pcg::PcgStream rng{ replace ? 12469586u : 21396801u, 0, 0 };
+    auto copy = rng;
+    EXPECT_EQ(lm_pcg::pcg_uniform(copy) * kGrid, replace ? 0 : kGrid - 1);
+    dv::LampExit slot{};
+    dv::OfferExit(slot, {}, 0, rng);
+    dv::OfferExit(slot, { 1, 0, 0 }, replace ? 1 : kTiny, rng);
+    EXPECT_EQ(rng.slot, 0u);
+    dv::OfferExit(slot, { 0, 1, 0 }, replace ? kTiny : 1, rng);
+    EXPECT_EQ(rng.slot, 1u);
+    EXPECT_EQ(slot.dir.y, replace ? 1 : 0);
+    EXPECT_EQ(slot.weight, kTiny * kGrid);
+  }
+}
+
+TEST(DivergentMath, ExitSelectionAndInclusionProbability) {
+  // Fourth powers make the proposal scores exact integer cubes. Independently
+  // reconstruct each final inclusion probability from integer ticket counts.
+  constexpr double kGrid = 16777216;
+  const double second = std::round(kGrid * 8 / 9) / kGrid;
+  const double third = 27. / 36;
+  const double inclusion[] = { (1 - second) * (1 - third), second * (1 - third), third };
+  const float weights[] = { 1, 16, 81 };
+  constexpr unsigned kTrials = 65536;
+  unsigned counts[3]{};
+  double worst = 0;
+  for (unsigned i = 0; i < kTrials; ++i) {
+    auto stream = dv::ExitStream(541, i);
+    dv::LampExit slot{};
+    for (int j = 0; j < 3; ++j) {
+      dv::OfferExit(slot, { float(j), 0, 0 }, weights[j], stream);
+    }
+    const auto id = static_cast<unsigned>(slot.dir.x);
+    ++counts[id];
+    worst = std::max(worst, std::abs(slot.weight * inclusion[id] / weights[id] - 1));
+  }
+  EXPECT_LT(worst, 2e-7);
+  for (int j = 0; j < 3; ++j) {
+    const double p = inclusion[j];
+    EXPECT_NEAR(counts[j], kTrials * p, 6 * std::sqrt(kTrials * p * (1 - p)));
+  }
+}
+
 constexpr double kPi = 3.14159265358979323846;
 using V = std::array<double, 3>;
 using M = std::array<double, 9>;

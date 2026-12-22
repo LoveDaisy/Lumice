@@ -736,7 +736,29 @@ inline void AccumRendererPlanes(constant KernelParams& prm,
   }
 }
 
+inline void EmitLamp(constant KernelParams& prm, lumice::divergent::Event event,
+                     thread PcgStream& placement_stream, device float* rec_sink, WlEntry wl,
+                     device atomic_float* anchor_buf, device atomic_float* image, thread float* landed_acc,
+                     device atomic_float* class_lane_buf, ulong mask, device ExitStats* exit_stats,
+                     thread float& exit_weight_acc, thread float& tally_w_acc, thread float& tally_w2_acc) {
+  lm_proj::ProjParams anchor_proj_local = prm.anchor_proj;
+  const auto samples = lumice::divergent::SampleEvent(prm.divergent, event, placement_stream,
+      rec_sink, rec_sink + prm.divergent.proposal.lat_lut_n,
+      rec_sink + 2u * prm.divergent.proposal.lat_lut_n);
+  for (int i = 0; i < samples.count; ++i) {
+    const auto p = samples.placements[i];
+    AccumAnchorY(anchor_buf, anchor_proj_local, -p.sky.x, -p.sky.y, -p.sky.z, wl.cmf_y * p.weight);
+    AccumRendererPlanes(prm, image, landed_acc, class_lane_buf, mask,
+                        -p.sky.x, -p.sky.y, -p.sky.z, wl.cmf_x, wl.cmf_y, wl.cmf_z, p.weight);
+    atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
+    exit_weight_acc += p.weight;
+    tally_w_acc += p.weight;
+    tally_w2_acc += p.weight * p.weight;
+  }
+}
+
 constant bool kDivergent [[function_constant(0)]];
+constant bool kSingleExit [[function_constant(1)]];
 
 kernel void trace_layer_kernel(
     device const float*    root_d   [[buffer(0)]],
@@ -905,6 +927,13 @@ kernel void trace_layer_kernel(
   placement_stream.seed = prm.gate_seed ^ 0x76a65b49u;
   placement_stream.global_idx = tid;
   placement_stream.slot = 0u;
+  lumice::divergent::LampExit selected = {};
+  PcgStream selection;
+  if (kSingleExit) {
+    constant auto& gp = prm.divergent.proposal;
+    const uint hi = lm_pcg::pcg_advance_hi(gp.gen_ray_base, gp.gen_ray_base_hi, tid);
+    selection = lumice::divergent::ExitStream(lm_pcg::pcg_seed_with_high(gp.gen_seed, hi), gp.gen_ray_base + tid);
+  }
   PcgStream gate_stream;
   gate_stream.seed       = prm.gate_seed;
   gate_stream.global_idx = tid;
@@ -1264,19 +1293,12 @@ kernel void trace_layer_kernel(
             // Exposure anchor — same call, same reason, as the mid-exit tail above.
             if (kDivergent) {
               ++lamp_exit_acc;
-              const lumice::divergent::Event event = { incident, { cdx, cdy, cdz }, cw };
-              const auto samples = lumice::divergent::SampleEvent(prm.divergent, event, placement_stream,
-                  rec_sink, rec_sink + prm.divergent.proposal.lat_lut_n,
-                  rec_sink + 2u * prm.divergent.proposal.lat_lut_n);
-              for (int i = 0; i < samples.count; ++i) {
-                const auto p = samples.placements[i];
-                AccumAnchorY(anchor_buf, anchor_proj_local, -p.sky.x, -p.sky.y, -p.sky.z, cmf_y * p.weight);
-                AccumRendererPlanes(prm, image, landed_acc, class_lane_buf, this_mask_f,
-                                    -p.sky.x, -p.sky.y, -p.sky.z, cmf_x, cmf_y, cmf_z, p.weight);
-                atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
-                exit_weight_acc += p.weight;
-                tally_w_acc += p.weight;
-                tally_w2_acc += p.weight * p.weight;
+              if (kSingleExit) {
+                lumice::divergent::OfferExit(selected, { cdx, cdy, cdz }, cw, selection);
+              } else {
+                const lumice::divergent::Event event = { incident, { cdx, cdy, cdz }, cw };
+                EmitLamp(prm, event, placement_stream, rec_sink, wle, anchor_buf, image, landed_acc,
+                         class_lane_buf, this_mask_f, exit_stats, exit_weight_acc, tally_w_acc, tally_w2_acc);
               }
             } else {
               AccumAnchorY(anchor_buf, anchor_proj_local, wx, wy, wz, cmf_y * cw);
@@ -1301,6 +1323,12 @@ kernel void trace_layer_kernel(
       w = c_w;
       to_face = cont_face;
     }
+  }
+
+  if (kSingleExit && selected.mass > 0.f) {
+    const lumice::divergent::Event event = { incident, selected.dir, selected.weight };
+    EmitLamp(prm, event, placement_stream, rec_sink, wle, anchor_buf, image, landed_acc,
+             class_lane_buf, 0ul, exit_stats, exit_weight_acc, tally_w_acc, tally_w2_acc);
   }
 
   float rec_csum = 0.0f;

@@ -40,6 +40,7 @@
 #define LM_FMAX(x, y) metal::max((x), (y))
 #define LM_FMIN(x, y) metal::min((x), (y))
 #define LM_CLAMP(x, a, b) metal::clamp((x), (a), (b))
+#define LM_RINT(x) metal::rint(x)
 #define LM_FLOOR(x) metal::floor(x)
 // Integer min — LM_FMIN is float-only; callers use this for pixel-index math.
 #define LM_MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -71,6 +72,7 @@
 #define LM_FMAX(x, y) fmaxf((x), (y))
 #define LM_FMIN(x, y) fminf((x), (y))
 #define LM_CLAMP(x, a, b) fminf(fmaxf((x), (a)), (b))
+#define LM_RINT(x) rintf(x)
 #define LM_FLOOR(x) floorf(x)
 #define LM_MIN(a, b) ((a) < (b) ? (a) : (b))
 #define LM_MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -100,6 +102,7 @@
 #define LM_FMAX(x, y) std::fmax((x), (y))
 #define LM_FMIN(x, y) std::fmin((x), (y))
 #define LM_CLAMP(x, a, b) std::clamp((x), (a), (b))
+#define LM_RINT(x) std::rint(x)
 #define LM_FLOOR(x) std::floor(x)
 #define LM_MIN(a, b) ((a) < (b) ? (a) : (b))
 #define LM_MAX(a, b) ((a) > (b) ? (a) : (b))

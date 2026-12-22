@@ -631,8 +631,8 @@ relative to the lamp/observer plane (0 towards the observer, +90 to their right)
 Angles are degrees. `spectrum` uses the same presets/custom arrays as Sun. A lamp
 has no `diameter` or solver `points` field; these keys are rejected.
 
-Only single scattering is supported: layer 0 is traced with all accepted exits emitted,
-irrespective of its continuation `prob`; later layers are not traced. All layers, probabilities,
+Only layer 0 scatters. All accepted exits contribute in expectation regardless of its
+continuation `prob`. Later layers are not traced. All layers, probabilities,
 crystal/filter definitions and references remain in the same data model, project and exported JSON.
 Structural validation still covers the whole document. Lamp-specific orientation and `direction`
 filter compatibility is checked only on the active first layer (including complex-filter terms);
@@ -654,6 +654,24 @@ standard illuminant, even in a mixture with filtered populations. The
 wavelength probabilities and weight correction are described below.
 Incidence, entry sampling, ray budget and exposure stay unchanged. Short
 previews can still show more noise in very dark areas or near the lamp center.
+
+**Ordinary GPU lamps.** CUDA and Metal automatically sample one exit per
+incident ray for eligible D65 point and ball lamps. This lets a running preview
+cover more incident rays in the same time. Faint arcs on plates and columns
+usually look smoother. An existing fixed ray budget finishes sooner but can
+leave more grain, especially in dark areas. Increase the ray count to spend
+the saved time on quality. Relative exposure can shift slightly as more sky
+tiles receive light. Bright spikes near the lamp can still dominate total flux.
+
+This applies to a single configured layer, one unfiltered fixed prism, one
+renderer, proportional allocation, at most eight hits and no beam. The pose
+sampler must be active with free azimuth and roll and nonzero Gaussian zenith
+spread. Other cases, including path filters, colour groups, capture and adaptive
+allocation, retain their previous sampling. Each positive exit, including
+straight transmission, competes with score `weight^(3/4)`. Each replacement
+and survival has at least one of 2²⁴ tickets. The winner is weighted by the
+inverse of its actual selection probability before the usual four placement
+attempts. The incident count and exposure formulas are unchanged.
 
 **Direct path sampling on CPU, Metal and CUDA.** Rerun the project to
 resample a rare positive raypath such as PBD 3–1–5–8–2. Opening a saved

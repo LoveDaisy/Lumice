@@ -34,6 +34,7 @@
 #include "config/sim_data.hpp"
 #include "core/color_util.hpp"
 #include "core/crystal.hpp"
+#include "core/backend/lamp_sampling.hpp"
 #include "core/divergent_sampler.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
@@ -524,6 +525,7 @@ struct MetalDeviceCache {
   id<MTLDevice>               device = nil;
   id<MTLCommandQueue>         queue = nil;
   id<MTLComputePipelineState> pso = nil;               // trace_layer_kernel
+  id<MTLComputePipelineState> single_exit_pso = nil;
   id<MTLComputePipelineState> divergent_pso = nil;     // trace_layer_kernel, lamp specialization
   id<MTLComputePipelineState> gen_root_pso = nil;      // gen_root_kernel
   id<MTLComputePipelineState> transit_root_pso = nil;  // transit_root_kernel
@@ -570,12 +572,13 @@ MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
                name,
                names_cstr ? names_cstr : "");
   };
-  auto BuildPso = [&](const char* name, int divergent = -1) -> id<MTLComputePipelineState> {
+  auto BuildPso = [&](const char* name, int divergent = -1, bool single_exit = false) -> id<MTLComputePipelineState> {
     id<MTLFunction> fn;
     if (divergent >= 0) {
       MTLFunctionConstantValues* values = [[MTLFunctionConstantValues alloc] init];
       const bool enabled = divergent != 0;
       [values setConstantValue:&enabled type:MTLDataTypeBool atIndex:0];
+      [values setConstantValue:&single_exit type:MTLDataTypeBool atIndex:1];
       fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name] constantValues:values error:&err];
     } else {
       fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name]];
@@ -598,6 +601,7 @@ MetalDeviceCache BuildMetalDeviceCache(Logger* logger) {
     return pso;
   };
   c.pso              = BuildPso("trace_layer_kernel", 0);
+  c.single_exit_pso  = BuildPso("trace_layer_kernel", 1, true);
   c.divergent_pso    = BuildPso("trace_layer_kernel", 1);
   c.gen_root_pso     = BuildPso("gen_root_kernel");
   c.transit_root_pso = BuildPso("transit_root_kernel");
@@ -2959,14 +2963,27 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // without an explicit memoryBarrierWithScope (verified by parity at corr
   // 0.946 in explore-263). Mutually exclusive with `existing_cb != nil`:
   // gen_root only stashes on the FIRST MS layer (transit-root is non-first).
+  auto trace_pso = pso;
   if (pending_gen_params_.has_value()) {
     assert(existing_cb == nil && "gen_root stash + existing_cb both set");
     params.directed_literal_count = pending_gen_params_->plan.count;
+    if (spec.scene->light_source_.lamp_ && !params.directed_literal_count && !params.alloc_tally &&
+        !params.capture_ray_mask && params.num_renderers == 1 && !params.has_color_groups &&
+        !params.color_class_count && !params.assignment.enabled && SupportsSingleExit(*spec.scene, params.divergent)) {
+      // Use the generation start, including the high word. root_ray_count
+      // already points past this batch by the time trace is encoded.
+      auto& proposal = params.divergent.proposal;
+      proposal.gen_seed = pending_gen_params_->params.gen_seed;
+      proposal.gen_ray_base = pending_gen_params_->params.gen_ray_base;
+      proposal.gen_ray_base_hi = pending_gen_params_->params.gen_ray_base_hi;
+      trace_pso = GetOrBuildMetalDeviceCache(logger_).single_exit_pso;
+      ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp single exit");
+    }
     EncodeGenRoot(cb, *pending_gen_params_);
     pending_gen_params_.reset();
   }
   id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-  [enc setComputePipelineState:pso];
+  [enc setComputePipelineState:trace_pso];
   [enc setBuffer:r_d            offset:0 atIndex:0];
   [enc setBuffer:r_p            offset:0 atIndex:1];
   [enc setBuffer:r_w            offset:0 atIndex:2];
@@ -3027,7 +3044,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   [enc setBuffer:class_lane_buf_           offset:0 atIndex:29];
   [enc setBuffer:anchor_buf_               offset:0 atIndex:24];
 
-  NSUInteger tg = std::min<NSUInteger>(256, pso.maxTotalThreadsPerThreadgroup);
+  NSUInteger tg = std::min<NSUInteger>(256, trace_pso.maxTotalThreadsPerThreadgroup);
   [enc dispatchThreads:MTLSizeMake(num_rays, 1, 1)
    threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
   [enc endEncoding];

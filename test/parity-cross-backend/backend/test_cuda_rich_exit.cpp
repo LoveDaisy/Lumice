@@ -30,6 +30,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <numeric>
 #include <set>
 #include <utility>
 #include <vector>
@@ -38,6 +40,7 @@
 #include "config/filter_config.hpp"
 #include "config/light_config.hpp"
 #include "config/proj_config.hpp"
+#include "config/raypath_color_config.hpp"
 #include "config/render_config.hpp"
 #include "core/backend/cuda_trace_backend.hpp"
 #include "core/backend/cuda_trace_backend_test_hooks.hpp"  // scrum-328.2 Step 3
@@ -60,6 +63,201 @@ using cuda_test::MakePrismScene;
 using cuda_test::MakeRandomAxisScene;
 using cuda_test::MakeRenderConfig;
 using cuda_test::MakeTwoLayerScene;
+
+SceneConfig OrdinaryLampScene() {
+  auto scene = MakePrismScene(8);
+  LampParam lamp{};
+  lamp.altitude_ = 12;
+  lamp.distance_ = 20;
+  lamp.radius_ = .15f;
+  lamp.z_min_ = -1.6f;
+  lamp.extinction_ = .001f;
+  scene.light_source_.lamp_ = lamp;
+  scene.light_source_.spectrum_ = IlluminantType::kD65;
+  auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  axis.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+  axis.roll_dist = axis.azimuth_dist;
+  axis.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+  return scene;
+}
+
+TEST(CudaRichExit, OrdinaryLampSingleExitReplay) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device";
+  }
+  auto scene = OrdinaryLampScene();
+  auto render = MakeFullViewRender();
+  SessionSpec spec{};
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.seed = 7193;
+  CudaTraceBackend sampled, reference;
+  CudaTraceBackendTestHooks hooks(sampled);
+  reference.SetCaptureRayMask(true);
+  HostRayBatch host{};
+  constexpr size_t kCount = 32;
+  constexpr size_t kBase = (size_t{ 1 } << 32) - 11;
+  std::vector<float> observed;
+  // Cross the low-word wrap within a dispatch and a session boundary after it.
+  for (int batch = 0; batch < 2; ++batch) {
+    host.count = kCount / 2;
+    sampled.BeginSession(spec);
+    if (batch == 0) {
+      hooks.SetInitialRayBase(0, 0, kBase);
+    }
+    hooks.EnableRngProbe(RngProbeStream::kLampExitWeight, host.count);
+    sampled.TraceLayer(RootRaySource::FromHost(host));
+    std::vector<float> weights;
+    hooks.ReadbackRngProbe(weights, host.count);
+    observed.insert(observed.end(), weights.begin(), weights.end());
+    sampled.EndSession();
+  }
+  ASSERT_EQ(observed.size(), kCount);
+
+  // Capture one ray at a time so the append order is the physical exit order.
+  // The reference kernel retains *all* exits. Replay tickets on the host and
+  // evaluate the final inclusion probability in double.
+  size_t swaps = 0, keeps = 0;
+  host.count = 1;
+  for (size_t i = 0; i < kCount; ++i) {
+    reference.BeginSession(spec);
+    reference.TraceLayer(RootRaySource::FromHost(host));
+    std::vector<uint64_t> masks;
+    std::vector<float> exits;
+    reference.ReadbackRayMask(masks, exits);
+    reference.EndSession();
+    const auto index = kBase + i;
+    lm_pcg::PcgStream rng{ lm_pcg::pcg_seed_with_high(spec.seed ^ 0x5a5a5a5au, index >> 32) ^ 0xa3e127cdu,
+                           lm_pcg::pcg_hash(static_cast<uint32_t>(index)), 0 };
+    constexpr double kGrid = 1u << 24;
+    double mass = 0, probability = 1, chosen = 0;
+    for (float w : exits) {
+      const double score = std::pow(double(w), .75);
+      mass += score;
+      if (chosen == 0) {
+        chosen = w;
+        continue;
+      }
+      const double p = std::clamp(std::nearbyint(kGrid * score / mass), 1., kGrid - 1) / kGrid;
+      if (lm_pcg::pcg_uniform(rng) < p) {
+        chosen = w;
+        probability = p;
+        ++swaps;
+      } else {
+        probability *= 1 - p;
+        ++keeps;
+      }
+    }
+    EXPECT_NEAR(observed[i] * probability, chosen, 1e-5 * chosen) << i;
+  }
+  EXPECT_GT(swaps, 0u);
+  EXPECT_GT(keeps, 0u);
+}
+
+TEST(CudaRichExit, OrdinaryLampSingleExitGuards) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "No CUDA device";
+  }
+  auto scene = OrdinaryLampScene();
+  auto render = MakeFullViewRender();
+  SessionSpec spec{};
+  spec.renders = { &render };
+  spec.seed = 3951;
+  HostRayBatch host{};
+  host.count = 16384;
+  CudaTraceBackend backend;
+  CudaTraceBackendTestHooks hooks(backend);
+  auto check = [&](const SceneConfig& config, bool single) {
+    spec.scene = &config;
+    backend.BeginSession(spec);
+    hooks.EnableRngProbe(RngProbeStream::kLampExitWeight, host.count);
+    backend.TraceLayer(RootRaySource::FromHost(host));
+    std::vector<float> weights;
+    const auto count = hooks.ReadbackRngProbe(weights, host.count);
+    std::vector<float> xyz(render.resolution_[0] * render.resolution_[1] * 3);
+    std::vector<XyzImageData> images{ { xyz.data(), render.resolution_[0], render.resolution_[1] } };
+    std::vector<float> anchor, landed;
+    backend.ReadbackXyzAccum(images, landed);
+    backend.ReadbackAnchorBuffer(anchor);
+    const auto tally = backend.GetLastBatchRayAllocationTally();
+    EXPECT_EQ(backend.GetLastBatchEmittedRayEquivalent(host.count), host.count);
+    backend.EndSession();
+    ASSERT_EQ(count, host.count);
+    EXPECT_EQ(std::count_if(weights.begin(), weights.end(), [](float w) { return w > 0 && std::isfinite(w); }),
+              single ? host.count : 0u);
+    if (single) {
+      double y = 0;
+      for (size_t i = 1; i < xyz.size(); i += 3) {
+        y += xyz[i];
+      }
+      EXPECT_GT(y, 0);
+      EXPECT_NEAR(std::accumulate(anchor.begin(), anchor.end(), 0.), y, y * 1e-4);
+      ASSERT_EQ(landed.size(), 1u);
+      EXPECT_GT(landed.front(), 0);
+      EXPECT_TRUE(tally.empty());
+    }
+    if (spec.ray_alloc) {
+      ASSERT_EQ(tally.size(), 1u);
+      ASSERT_EQ(tally[0].size(), 1u);
+      EXPECT_EQ(tally[0][0].rays, host.count);
+      EXPECT_GT(tally[0][0].sum_w2, 0);
+      ASSERT_EQ(landed.size(), 1u);
+      EXPECT_NEAR(tally[0][0].sum_w, landed.front(), landed.front() * 1e-4);
+    }
+  };
+  check(scene, true);
+  backend.SetCaptureRayMask(true);
+  check(scene, false);
+  backend.SetCaptureRayMask(false);
+  auto adaptive = scene;
+  adaptive.ray_allocation_ = SceneConfig::RayAllocationMode::kAdaptive;
+  RayAllocationSnapshot allocation;
+  allocation.q = { { 1 } };
+  spec.ray_alloc = &allocation;
+  check(adaptive, false);
+  spec.ray_alloc = nullptr;
+  auto filtered = scene;
+  auto& filter = filtered.ms_[0].setting_[0].filter_;
+  filter.symmetry_ = sym::kSymP | sym::kSymB | sym::kSymD;
+  filter.param_ = SimpleFilterParam{ RaypathFilterParam{ { 3, 1, 5, 8, 2 } } };
+  check(filtered, false);
+  auto short_path = filtered;
+  short_path.ms_[0].setting_[0].filter_.param_ = SimpleFilterParam{ RaypathFilterParam{ { 3, 5 } } };
+  check(short_path, false);
+  auto excluded = short_path;
+  excluded.ms_[0].setting_[0].filter_.action_ = FilterConfig::kFilterOut;
+  check(excluded, false);
+  auto sun = scene;
+  sun.light_source_.lamp_.reset();
+  check(sun, false);
+  auto layered = scene;
+  layered.ms_.push_back(scene.ms_[0]);
+  check(layered, false);
+  auto mixed = scene;
+  mixed.ms_[0].setting_.push_back(scene.ms_[0].setting_[0]);
+  check(mixed, false);
+  auto grouped = scene;
+  auto colors = std::make_shared<RaypathColorConfig>();
+  ColorClassConfig cls;
+  RaypathColorRef ref;
+  ref.crystal_ = grouped.ms_[0].setting_[0].crystal_.id_;
+  ref.predicate_ = RaypathFilterParam{ { 3, 5 } };
+  cls.match_.push_back(ref);
+  colors->classes_.push_back(cls);
+  spec.raypath_color = colors;
+  check(grouped, false);
+  spec.raypath_color.reset();
+  auto discrete = scene;
+  discrete.light_source_.spectrum_ = std::vector<WlParam>{ { 555, 1 } };
+  spec.wl = WlParam{ 555, 1 };
+  check(discrete, false);
+  auto wide = scene;
+  wide.ms_[0].setting_[0].crystal_.axis_.latitude_dist = { DistributionType::kUniform, 90, 180 };
+  check(wide, false);
+  auto point = scene;
+  point.light_source_.lamp_->radius_ = 0;
+  check(point, true);
+}
 
 TEST(CudaRichExit, OrdinaryLampWavelengthMassAndRootWeight) {
   if (!CudaDeviceAvailable()) {
