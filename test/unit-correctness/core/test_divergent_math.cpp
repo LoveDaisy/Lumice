@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "core/divergent_pose.hpp"
 #include "core/shared/divergent_shared.h"
 
 namespace {
@@ -795,6 +796,104 @@ TEST(DivergentMath, GrazingSphereClosureKeepsInteriorChordGeometry) {
         EXPECT_LT(roots.roots[j].b, .6);
         EXPECT_GT(dv::PoseWeight(lamp, {}, { .6f, 0, 0, 0, 0, 0 }, roots.roots[j], 1 / (2 * kPi)), 0);
       }
+    }
+  }
+}
+
+TEST(DivergentMath, CpuPoseInteriorClosesBothPathsBeforeSpatialClipping) {
+  constexpr dv::Mat3 id{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
+  const float x = std::sqrt(.75f);
+  const dv::Event event{ { x, 0, .5f }, { 0, x, .5f }, 1 };
+  for (float radius : { 0.f, .01f }) {
+    const dv::Lamp lamp{ { 1, 0, -.8f }, radius };
+    const auto chord = radius > 0 ? dv::SamplePoseLamp(lamp, event, id, .5f, .25f, .5f) : dv::LampChord{};
+    const auto point = Plus(Double(lamp.center), Double(chord.point.offset));
+    const auto reference =
+        radius > 0 ? dv::ClosePoseLamp(chord, event, id, 0) : dv::ClosePose(lamp.center, event, id, 0, 0);
+    const auto roots = dv::PlaceCpuPose(lamp, event, id, 0, {}, true, .5f, .25f, .5f);
+    EXPECT_EQ(reference.count, 2);
+    EXPECT_EQ(roots.count, 2);
+    EXPECT_TRUE(dv::ResolvedPose(roots, {}));
+    EXPECT_LT(roots.roots[0].a, roots.roots[1].a);
+    for (int i = 0; i < 2; ++i) {
+      const auto& p = roots.roots[i];
+      // Vertical displacement fixes the sum. Orthogonal horizontal projections fix the sum of squares.
+      EXPECT_NEAR(p.a + p.b, -2 * point[2], 1e-6);
+      EXPECT_NEAR(x * x * (p.a * p.a + p.b * p.b), point[0] * point[0] + point[1] * point[1], 1e-6);
+      EXPECT_NEAR(p.weight, reference.roots[i].weight, 1e-6 * p.weight);
+      const float z = p.b * p.sky.z;
+      for (dv::Medium medium : { dv::Medium{ p.b, 0, 0, 0, 0, 0 }, { 0, 1, z, 0, 0, 0 }, { 0, 0, 0, 1, z, 0 } }) {
+        EXPECT_FALSE(dv::ResolvedPose(roots, medium));
+        const auto retry = dv::PlaceCpuPose(lamp, event, id, 0, medium, true, .5f, .25f, .5f);
+        EXPECT_EQ(retry.count, 2);
+        EXPECT_EQ(retry.roots[i].b, reference.roots[i].b);
+        EXPECT_EQ(retry.roots[i].weight, reference.roots[i].weight);
+      }
+    }
+  }
+}
+
+TEST(DivergentMath, CpuPoseKeepsCompensatedSupportAtClippedQuarterAndNeighbors) {
+  constexpr dv::Mat3 id{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
+  constexpr dv::Lamp lamp{ { 1, 0, 0 }, .9f };
+  const float disk = std::nextafter(1.f, 0.f);
+  const float x = std::sqrt(.75f);
+  for (float z : { .5f, -.5f }) {
+    const dv::Event event{ { x, 0, z }, { 0, x, z }, 1 };
+    // At the quarter, a+b=H/x and a^2+b^2=(H/x)^2, so ab=0. On the
+    // supported side the short leg is positive and carries full weight.
+    const float edge = z > 0 ? .25f : .75f;
+    for (float h : { edge - 1e-5f, std::nextafter(edge, 0.f), edge, std::nextafter(edge, 1.f), edge + 1e-5f }) {
+      const auto chord = dv::SamplePoseLamp(lamp, event, id, disk, .25f, h);
+      const auto reference = dv::ClosePoseLamp(chord, event, id, 0);
+      const auto actual = dv::PlaceCpuPose(lamp, event, id, 0, {}, true, disk, .25f, h);
+      EXPECT_EQ(actual.count, reference.count);
+      // Within float trig rounding of the edge the contract is the original
+      // solver on this platform. Check the analytic signs outside that band.
+      if (std::abs(edge - h) > 1e-6f) {
+        EXPECT_EQ(actual.count, (edge - h) * z > 0 ? 2 : 0);
+      }
+      for (int i = 0; i < actual.count; ++i) {
+        EXPECT_EQ(actual.roots[i].a, reference.roots[i].a);
+        EXPECT_EQ(actual.roots[i].b, reference.roots[i].b);
+        EXPECT_EQ(actual.roots[i].weight, reference.roots[i].weight);
+      }
+    }
+  }
+}
+
+TEST(DivergentMath, CpuPosePreservesShortPositiveLegOnEitherBranch) {
+  constexpr dv::Mat3 id{ { 1, 0, 0, 0, 1, 0, 0, 0, 1 } };
+  const float x = std::sqrt(.75f);
+  const dv::Event event{ { x, 0, .5f }, { 0, x, .5f }, 1 };
+  // a+b=1, so 2ab=1-(h/x)^2. The two solutions exchange a and b.
+  for (float h : { std::nextafter(x, 0.f), std::nextafter(x, 1.f) }) {
+    const dv::Lamp lamp{ { h, 0, -.5f }, 0 };
+    const auto actual = dv::PlaceCpuPose(lamp, event, id, 0, {}, true);
+    EXPECT_EQ(actual.count, h < x ? 2 : 0);
+    for (int i = 0; i < actual.count; ++i) {
+      const auto& p = actual.roots[i];
+      EXPECT_GT(std::min(p.a, p.b), 0);
+      EXPECT_LT(std::min(p.a, p.b), 1e-6f);
+      EXPECT_GT(p.weight, 0);
+    }
+  }
+}
+
+TEST(DivergentMath, CpuPoseRetriesCancellationBeforeRejectingEitherLength) {
+  const float k = std::sqrt(.5f);
+  const dv::Event event{ { .5f, k, -.5f }, { -.5f, k, .5f }, 1 };
+  for (float r : { 1e-11f, 1e-12f, 1e-17f }) {
+    const float g = -k * r;
+    const dv::Mat3 pose{ { k, g, -k, r, 1, 0, k, g, k } };
+    const dv::Lamp lamp{ { 10, 0, r < 1e-15f ? 6.f * r : 5.f * r }, 0 };
+    const auto reference = dv::ClosePose(lamp.center, event, pose, 0, 0);
+    const auto actual = dv::PlaceCpuPose(lamp, event, pose, 0, {}, true);
+    EXPECT_EQ(actual.status, reference.status);
+    EXPECT_EQ(actual.count, reference.count);
+    for (int i = 0; i < actual.count; ++i) {
+      EXPECT_EQ(actual.roots[i].b, reference.roots[i].b);
+      EXPECT_EQ(actual.roots[i].weight, reference.roots[i].weight);
     }
   }
 }

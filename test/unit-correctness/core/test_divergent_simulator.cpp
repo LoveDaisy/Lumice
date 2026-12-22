@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -292,6 +293,42 @@ TEST(DivergentSampler, DeviceNormalizersFollowFullCrystalRotationsAndReconfigure
   worker.join();
 }
 
+TEST(DivergentSampler, BeamAndNonuniformAzimuthIndependentlyDisableNativePose) {
+  // Opposite vertical components give a = b = 20 / (2 * .8) = 12.5.
+  // The tiny transverse component makes the two arithmetic paths observable
+  // in sky.y without relying on a particular rounding or FMA convention.
+  constexpr dv::Event event{ { -.8f, 1e-10f, .6f }, { -.8f, 0, -.6f }, 1 };
+  const auto sample = [&](float range, bool beam, bool gaussian) {
+    lumice::LampParam lamp{};
+    lamp.distance_ = 20;
+    lamp.range_ = range;
+    if (beam) {
+      lamp.beam_ = lumice::LampBeam{ 170, 90, 0 };
+    }
+    lumice::AxisDistribution axis;
+    axis.azimuth_dist = gaussian ? lumice::Distribution{ lumice::DistributionType::kGaussian, 0, 60 } :
+                                   lumice::Distribution{ lumice::DistributionType::kUniform, 0, 360 };
+    const lumice::DivergentEventSampler sampler(lamp, axis);
+    EXPECT_EQ(sampler.Kind(), dv::Sampler::kPose);
+    lumice::RandomNumberGenerator rng(123);
+    lumice::RandomNumberGenerator::GetInstance().SetSeed(987);
+    const auto result = sampler.Sample(event, rng);
+    EXPECT_EQ(result.count, sampler.kReuse);
+    std::array<float, lumice::DivergentEventSampler::kReuse> y{};
+    for (int i = 0; i < sampler.kReuse; ++i) {
+      y[i] = result.placements[i].sky.y;
+    }
+    return y;
+  };
+
+  // A range just beyond b independently forces compensated replay without
+  // removing any placements. Verify the unguarded control can distinguish it.
+  const auto compensated = sample(12.5005f, false, false);
+  EXPECT_NE(sample(0, false, false), compensated);
+  EXPECT_EQ(sample(0, true, false), compensated);
+  EXPECT_EQ(sample(0, false, true), compensated);
+}
+
 TEST(DivergentSampler, ClosedAzimuthDensityIncludesTwoPiAndTheLatitudeFoldSheet) {
   for (bool flipped : { false, true }) {
     for (float radius : { 0.0f, 0.15f }) {
@@ -311,6 +348,9 @@ TEST(DivergentSampler, ClosedAzimuthDensityIncludesTwoPiAndTheLatitudeFoldSheet)
       const auto a = uniform.Sample(event, rng_a);
       lumice::RandomNumberGenerator::GetInstance().SetSeed(987);
       const auto b = gaussian.Sample(event, rng_b);
+      // The Gaussian azimuth law forces compensated closure. Retrying a sphere
+      // must reuse the same three variates and leave the next draw untouched.
+      EXPECT_EQ(rng_a.GetUniform(), rng_b.GetUniform());
       EXPECT_GT(a.count, 0);
       EXPECT_EQ(a.count, b.count);
       const double sigma = 50 * lumice::math::kDegreeToRadD;

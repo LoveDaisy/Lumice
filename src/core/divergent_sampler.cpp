@@ -9,6 +9,7 @@
 #include "config/config_compare.hpp"
 #include "config/light_config.hpp"
 #include "core/def.hpp"
+#include "core/divergent_pose.hpp"
 #include "core/math.hpp"
 #include "core/shared/lat_path_selection.hpp"
 #include "core/simulator.hpp"
@@ -64,6 +65,8 @@ DivergentEventSampler::DivergentEventSampler(const LampParam& lamp, const AxisDi
 
 DivergentEventSampler::Samples DivergentEventSampler::Sample(divergent::Event event, RandomNumberGenerator& rng) const {
   Samples result;
+  // Keep angular support boundaries on the compensated path.
+  const bool allow_native = !beam_.enabled && !density_.ReadsAzimuth();
   event.weight /= kReuse;
   for (int reuse = 0; reuse < kReuse; ++reuse) {
     if (kind_ == divergent::Sampler::kToroid) {
@@ -89,11 +92,11 @@ DivergentEventSampler::Samples DivergentEventSampler::Sample(divergent::Event ev
       const auto rotation = BuildCrystalRotation(angles[0], angles[1], angles[2]);
       divergent::Mat3 pose{};
       std::copy_n(rotation.GetMat(), 9, pose.m);
+      // Preserve the three draws in the same argument positions, even on retry.
       const auto roots = lamp_.radius > 0 ?
-                             divergent::ClosePoseLamp(divergent::SamplePoseLamp(lamp_, event, pose, OpenUniform(rng),
-                                                                                OpenUniform(rng), OpenUniform(rng)),
-                                                      event, pose, angles[0]) :
-                             divergent::ClosePose(lamp_.center, event, pose, angles[0], 0);
+                             divergent::PlaceCpuPose(lamp_, event, pose, angles[0], medium_, allow_native,
+                                                     OpenUniform(rng), OpenUniform(rng), OpenUniform(rng)) :
+                             divergent::PlaceCpuPose(lamp_, event, pose, angles[0], medium_, allow_native);
       for (int i = 0; i < roots.count; ++i) {
         auto p = roots.roots[i];
         const float az_density =
