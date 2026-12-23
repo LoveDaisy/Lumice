@@ -108,20 +108,21 @@ function attachScrubInteraction(container, { xPositions, activeIndex, onSelect, 
     sig
   );
 
-  // Touch scrubbing: discriminate horizontal scrub vs vertical scroll.
-  let touchStartX = 0;
-  let touchStartY = 0;
-  let touchScrubbing = false;
+  // Touch scrubbing: discriminate horizontal scrub vs vertical scroll. Selecting a point
+  // redraws the chart synchronously and re-attaches these handlers, so the gesture state
+  // lives on the (persistent) container, not in this call's closure. Chart descendants are
+  // pointer-events:none (see dashboard.css), so touch events keep targeting the container
+  // even though the SVG under the finger is replaced on every redraw.
+  const gesture = container._lumiceGesture || (container._lumiceGesture = { x: 0, y: 0, scrubbing: false });
 
   container.addEventListener(
     "touchstart",
     (ev) => {
       if (ev.touches.length !== 1) return;
-      touchStartX = ev.touches[0].clientX;
-      touchStartY = ev.touches[0].clientY;
-      touchScrubbing = false;
-      const idx = findNearestIndex(touchStartX);
-      onSelect(idx);
+      gesture.x = ev.touches[0].clientX;
+      gesture.y = ev.touches[0].clientY;
+      gesture.scrubbing = false;
+      onSelect(findNearestIndex(gesture.x));
     },
     { passive: true, signal: ac.signal }
   );
@@ -130,19 +131,25 @@ function attachScrubInteraction(container, { xPositions, activeIndex, onSelect, 
     "touchmove",
     (ev) => {
       if (ev.touches.length !== 1) return;
-      const dx = Math.abs(ev.touches[0].clientX - touchStartX);
-      const dy = Math.abs(ev.touches[0].clientY - touchStartY);
-      if (!touchScrubbing && dx > 8 && dx > dy * 1.2) {
-        touchScrubbing = true;
+      const dx = Math.abs(ev.touches[0].clientX - gesture.x);
+      const dy = Math.abs(ev.touches[0].clientY - gesture.y);
+      if (!gesture.scrubbing && dx > 8 && dx > dy * 1.2) {
+        gesture.scrubbing = true;
       }
-      if (touchScrubbing) {
-        ev.preventDefault();
+      if (gesture.scrubbing) {
+        if (ev.cancelable) ev.preventDefault();
         const idx = findNearestIndex(ev.touches[0].clientX);
-        onSelect(idx);
+        if (idx !== activeIndex) onSelect(idx);
       }
     },
     { passive: false, signal: ac.signal }
   );
+
+  const endGesture = () => {
+    gesture.scrubbing = false;
+  };
+  container.addEventListener("touchend", endGesture, { passive: true, signal: ac.signal });
+  container.addEventListener("touchcancel", endGesture, { passive: true, signal: ac.signal });
 
   container.addEventListener(
     "keydown",
@@ -164,6 +171,37 @@ function attachScrubInteraction(container, { xPositions, activeIndex, onSelect, 
     },
     sig
   );
+}
+
+function identSelector(el) {
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  for (const attr of el.attributes) {
+    if (attr.name.startsWith("data-")) return `[${attr.name}="${CSS.escape(attr.value)}"]`;
+  }
+  return null;
+}
+
+/**
+ * Remember which control inside `root` has keyboard focus, identified by id or its first
+ * data-* attribute (plus the enclosing inspector wrapper, if any), so it can be refocused
+ * after the dashboard replaces that markup.
+ */
+export function captureFocus(root) {
+  const el = document.activeElement;
+  if (!root || !el || el === document.body || !root.contains(el)) return null;
+  const sel = identSelector(el);
+  if (!sel) return null;
+  const scopeEl = el.parentElement ? el.parentElement.closest("[data-insp-wrap]") : null;
+  return { sel, scope: scopeEl ? identSelector(scopeEl) : null };
+}
+
+export function restoreFocus(root, token) {
+  if (!root || !token) return;
+  const base = token.scope ? root.querySelector(token.scope) : root;
+  const el = base ? base.querySelector(token.sel) : null;
+  if (el && !el.disabled && typeof el.focus === "function") {
+    el.focus({ preventScroll: true });
+  }
 }
 
 /**

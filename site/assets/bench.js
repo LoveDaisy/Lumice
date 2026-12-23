@@ -3,7 +3,7 @@
    Directly reads external adjacent bench/data.js (window.BENCHMARK_DATA).
    ========================================================================== */
 
-import { readCssVar, renderLineChart } from "./chart_kit.js";
+import { captureFocus, readCssVar, renderLineChart, restoreFocus } from "./chart_kit.js";
 import {
   REPO_URL,
   formatMetricValue,
@@ -488,6 +488,8 @@ let resizeObserver = null;
 
 function renderChartsAndInspectors() {
   const lang = getLang();
+  const rootEl = document.getElementById("bench-root");
+  const focusToken = captureFocus(rootEl);
   const visibleMetrics =
     ui.metricView === "all"
       ? model.metricKeys
@@ -564,12 +566,14 @@ function renderChartsAndInspectors() {
       tr.style.background = i === activeIdx ? "var(--accent-soft)" : "";
     });
   }
+  restoreFocus(rootEl, focusToken);
 }
 
 function renderDashboard() {
   const root = document.getElementById("bench-root");
   if (!root) return;
   const lang = getLang();
+  const focusToken = captureFocus(root);
   renderProvenance();
 
   if (!model) {
@@ -841,6 +845,7 @@ function renderDashboard() {
   });
 
   renderChartsAndInspectors();
+  restoreFocus(root, focusToken);
 
   if (resizeObserver) resizeObserver.disconnect();
   if (typeof ResizeObserver === "function") {

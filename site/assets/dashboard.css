@@ -290,6 +290,11 @@
   -webkit-user-select: none;
 }
 
+.chart-viewport > * {
+  /* Keep the container the stable target of pointer/touch gestures across redraws. */
+  pointer-events: none;
+}
+
 .chart-svg {
   display: block;
   width: 100%;

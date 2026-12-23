@@ -3,7 +3,7 @@
    Consumes generated loc/data/loc_history.json (schema_version == 1).
    ========================================================================== */
 
-import { readCssVar, renderStepChart } from "./chart_kit.js";
+import { captureFocus, readCssVar, renderStepChart, restoreFocus } from "./chart_kit.js";
 import {
   DOC_BLOB_BASE,
   REPO_URL,
@@ -591,6 +591,8 @@ function renderChartAndInspector() {
   const chartEl = document.getElementById("loc-chart-viewport");
   const inspEl = document.getElementById("loc-inspector-wrap");
   if (!chartEl || !inspEl) return;
+  const focusRoot = document.getElementById("loc-root");
+  const focusToken = captureFocus(focusRoot);
 
   const slice = buildActiveSlice();
   if (!slice || !slice.points.length) {
@@ -639,12 +641,14 @@ function renderChartAndInspector() {
       setActiveIndex(idx + delta, slice.points.length);
     });
   });
+  restoreFocus(focusRoot, focusToken);
 }
 
 function renderDashboard() {
   const root = document.getElementById("loc-root");
   if (!root) return;
   const lang = getLang();
+  const focusToken = captureFocus(root);
   renderProvenance();
   renderScopeSection();
 
@@ -836,6 +840,7 @@ function renderDashboard() {
   }
 
   renderChartAndInspector();
+  restoreFocus(root, focusToken);
 
   if (resizeObserver) resizeObserver.disconnect();
   if (typeof ResizeObserver === "function") {
