@@ -655,6 +655,10 @@ wavelength probabilities and weight correction are described below.
 Incidence, entry sampling, ray budget and exposure stay unchanged. Short
 previews can still show more noise in very dark areas or near the lamp center.
 
+**CPU horizontal-column sampling.** For an ordinary D65 lamp with one positive entry, one layer and one view, the CPU can select one residual exit per incident root after excluding independently integrated straight transmission. This applies to deterministic regular prisms of height 0.5–2, horizontal Gaussian axes with 0.5–2° spread, and exactly full-turn free azimuth and roll, with at most eight hits. Filters, analysis capture and grouped output retain the full-exit route. The independent transmission eligibility must also hold. Both allocation modes render with corrected placement weights. Only `adaptive` records their first and second moments, including independent samples, with empty roots included in the root denominator.
+
+Selection favors cleaner lower wings and arcs for the same waiting time. At the same incident count it can increase noise and leave more dark pixels. The incident count, exposure normalization and configured budget retain their meanings; preview, Continue and screenshot export share the same accumulation. CPU plates retain full exits.
+
 **Two-face transmission on CPU, CUDA and Metal.** Light transmitted twice
 through opposite parallel faces travels in the original direction. The
 simulator integrates it along the segment from each emitting point to the
@@ -664,7 +668,7 @@ where crystals can occur. Extinction applies over the entire distance.
 This adds no direct view of the bare source.
 
 Both `adaptive` (the GUI default) and `proportional` support straight
-transmission, the equal-height paths and GPU exit sampling described below.
+transmission, the equal-height paths and exit sampling described below.
 Use exactly one layer with one positive entry. Even a second entry with
 zero proportion disables these paths. The sole entry receives every root
 and its weight correction is one. This setting controls allocation across
@@ -672,7 +676,7 @@ entries, independently of how incident directions are sampled.
 
 Adaptive logs count roots dealt and tally each actual placement or
 independent integral sample before projection, including those outside the
-view. The squared sum measures these individual weights after any GPU
+view. The squared sum measures these individual weights after any
 selection correction. It can differ from the all-exit sum. Neither
 extra placements nor integration attempts add roots. A camera edit can
 reuse the tally. Changing entries or proportions starts a new tally.

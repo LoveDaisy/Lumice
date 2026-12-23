@@ -1,6 +1,7 @@
 #ifndef LUMICE_CORE_BACKEND_LAMP_SAMPLING_HPP_
 #define LUMICE_CORE_BACKEND_LAMP_SAMPLING_HPP_
 
+#include <cmath>
 #include <variant>
 
 #include "config/proj_config.hpp"
@@ -29,6 +30,20 @@ inline bool SupportsSingleExit(const SceneConfig& scene, const divergent::Device
   return std::holds_alternative<PrismCrystalParam>(crystal.param_) && IsDeterministic(crystal.param_) &&
          axis.IsAzRotationallySymmetric() && axis.IsRollRotationallySymmetric() &&
          axis.latitude_dist.type == DistributionType::kGaussian && axis.latitude_dist.Std() > 0;
+}
+
+// CPU placement is expensive enough to trade exit coverage for more roots per
+// second only for horizontal columns. Independent transmission additionally
+// validates the realized regular prism and medium before the caller enables it.
+inline bool SupportsCpuSingleExit(const SceneConfig& scene, const divergent::DeviceParams& params) {
+  if (!SupportsSingleExit(scene, params)) {
+    return false;
+  }
+  const auto& crystal = scene.ms_.front().setting_.front().crystal_;
+  const auto& tilt = crystal.axis_.latitude_dist;
+  const float height = std::abs(std::get<PrismCrystalParam>(crystal.param_).h_.Value());
+  return crystal.axis_.azimuth_dist.spread == 360 && crystal.axis_.roll_dist.spread == 360 && tilt.center == 0 &&
+         tilt.Std() >= 0.5f && tilt.Std() <= 2.0f && height >= 0.5f && height <= 2.0f;
 }
 
 }  // namespace lumice

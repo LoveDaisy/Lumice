@@ -15,6 +15,7 @@
 #include "config/light_config.hpp"
 #include "core/axis_pose_density.hpp"
 #include "core/backend/cpu_trace_backend.hpp"
+#include "core/backend/lamp_sampling.hpp"
 #include "core/backend/wl_pool.hpp"
 #include "core/def.hpp"
 #include "core/divergent_sampler.hpp"
@@ -41,6 +42,7 @@ lumice::SceneConfig MakeLampScene() {
 struct RunOutput {
   std::vector<lumice::SimData> batches;
   lumice::RayBuffer history;
+  std::vector<lumice::RayAllocationTally> tallies;
   std::vector<float> first_entry_heights;
 };
 void CaptureHistory(void* ctx, const lumice::RayBuffer& history) {
@@ -50,23 +52,43 @@ void CaptureHistory(void* ctx, const lumice::RayBuffer& history) {
     result.first_entry_heights.push_back(history[0].p_[2]);
   }
 }
-RunOutput RunScenes(std::initializer_list<lumice::SceneConfig> scenes, bool chain_ids, size_t physics_rays) {
+RunOutput RunScenes(std::initializer_list<lumice::SceneConfig> scenes, bool chain_ids, size_t physics_rays,
+                    bool render = false, bool exclusive = false) {
   auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
   auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
   lumice::Simulator simulator(input, output, 9137);
   simulator.SetAnalysisChainId(chain_ids, lumice::FilterConfig::kSymNone);
   RunOutput result;
   simulator.SetAllDataObserverForTest(CaptureHistory, &result);
+  std::vector<std::shared_ptr<lumice::RayAllocationOnline>> online;
   for (const auto& scene : scenes) {
     lumice::SimBatch batch;
     batch.ray_num_ = scene.ray_num_;
     batch.physics_ray_num_ = physics_rays;
+    if (render) {
+      auto views = std::make_shared<std::vector<lumice::RenderConfig>>(1);
+      views->front().resolution_[0] = 64;
+      views->front().resolution_[1] = 32;
+      batch.renders_ = views;
+    }
+    if (exclusive) {
+      auto color = std::make_shared<lumice::RaypathColorConfig>();
+      color->exclusive_ = true;
+      batch.raypath_color_ = color;
+    }
     batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
+    if (scene.ray_allocation_ == lumice::SceneConfig::RayAllocationMode::kAdaptive) {
+      batch.ray_alloc_online_ = std::make_shared<lumice::RayAllocationOnline>(scene);
+      online.push_back(batch.ray_alloc_online_);
+    }
     input->Emplace(std::move(batch));
   }
   input->Emplace(lumice::SimBatch{});
   std::thread worker([&] { simulator.Run(); });
   worker.join();
+  for (const auto& tally : online) {
+    result.tallies.push_back(tally->Cumulative());
+  }
   while (!output->Empty()) {
     result.batches.push_back(output->Get());
   }
@@ -572,4 +594,113 @@ TEST(DivergentSampler, SpatialClippingConicalBeamAndExtinctionUseClosedPhysicalP
   EXPECT_EQ(empty.Sample(event, rng).count, 0);
   lumice::CpuTraceBackend backend;
   EXPECT_FALSE(backend.SupportsDivergent());
+}
+
+TEST(DivergentSimulator, CpuColumnResidualSelectionPreservesRootsAcrossTailBatches) {
+  auto scene = MakeLampScene();
+  scene.ray_num_ = 8195;
+  scene.light_source_.spectrum_ = lumice::IlluminantType::kD65;
+  auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+  axis.latitude_dist = { lumice::DistributionType::kGaussian, 0, 1 };
+  axis.azimuth_dist = { lumice::DistributionType::kUniform, 0, 360 };
+  axis.roll_dist = axis.azimuth_dist;
+  scene.ray_allocation_ = lumice::SceneConfig::RayAllocationMode::kAdaptive;
+  const auto selected = RunScenes({ scene, scene }, false, 128, true);
+  const auto analysis = RunScenes({ scene }, true, 128, true);
+  size_t roots = 0, orientations = 0, full_orientations = 0;
+  double energy = 0;
+  double residual_mass = 0;
+  for (const auto& batch : selected.batches) {
+    roots += batch.root_ray_count_;
+    residual_mass += Mass(batch);
+    energy += batch.emitted_energy_;
+    orientations += batch.stochastic_orientation_sample_count_;
+    EXPECT_LE(batch.stochastic_orientation_sample_count_, 4 * batch.root_ray_count_ + 1);
+    EXPECT_EQ(batch.outgoing_d_.size(), 3 * batch.outgoing_w_.size());
+    EXPECT_EQ(batch.outgoing_component_.size(), batch.outgoing_w_.size());
+    EXPECT_TRUE(std::all_of(batch.outgoing_component_.begin(), batch.outgoing_component_.end(),
+                            [](auto component) { return component == 0; }));
+  }
+  for (const auto& batch : analysis.batches) {
+    full_orientations += batch.stochastic_orientation_sample_count_;
+  }
+  EXPECT_EQ(roots, 2 * scene.ray_num_);
+  EXPECT_EQ(selected.tallies.size(), 2u);
+  for (const auto& tally : selected.tallies) {
+    EXPECT_EQ(tally[0][0].rays, scene.ray_num_);
+    EXPECT_GT(tally[0][0].sum_w, 0);
+    EXPECT_GT(tally[0][0].sum_w2, 0);
+  }
+  EXPECT_GT(energy, 0);
+  EXPECT_GT(residual_mass, 0);
+  EXPECT_LT(orientations, 2 * full_orientations);
+  EXPECT_EQ(selected.batches.back().root_ray_count_, 3u);
+}
+
+TEST(DivergentSimulator, CpuSingleExitPositivelyIdentifiesHorizontalColumnDomain) {
+  auto scene = MakeLampScene();
+  scene.light_source_.spectrum_ = lumice::IlluminantType::kD65;
+  auto& crystal = scene.ms_[0].setting_[0].crystal_;
+  crystal.axis_.latitude_dist = { lumice::DistributionType::kGaussian, 0, 1 };
+  crystal.axis_.azimuth_dist = { lumice::DistributionType::kUniform, 0, 360 };
+  crystal.axis_.roll_dist = crystal.axis_.azimuth_dist;
+  const auto eligible = [](const auto& cfg) {
+    const auto params =
+        lumice::MakeDeviceDivergentParams(*cfg.light_source_.lamp_, cfg.ms_[0].setting_[0].crystal_.axis_, {});
+    return lumice::SupportsCpuSingleExit(cfg, params);
+  };
+  EXPECT_TRUE(eligible(scene));
+  crystal.axis_.latitude_dist.center = 90;
+  EXPECT_FALSE(eligible(scene));
+  crystal.axis_.latitude_dist.center = 0;
+  crystal.axis_.latitude_dist = { lumice::DistributionType::kNoRandom, 0, 0 };
+  EXPECT_FALSE(eligible(scene));
+  crystal.axis_.latitude_dist = { lumice::DistributionType::kGaussian, 0, .49f };
+  EXPECT_FALSE(eligible(scene));
+  crystal.axis_.latitude_dist.spread = 2.01f;
+  EXPECT_FALSE(eligible(scene));
+  crystal.axis_.latitude_dist.spread = 1;
+  crystal.axis_.roll_dist.spread = std::nextafter(360.f, 0.f);
+  EXPECT_FALSE(eligible(scene));
+  crystal.axis_.roll_dist.spread = 360;
+  auto extra = scene.ms_[0].setting_[0];
+  extra.crystal_proportion_ = 0;
+  scene.ms_[0].setting_.push_back(extra);
+  EXPECT_FALSE(eligible(scene));
+}
+
+TEST(DivergentSimulator, CpuEmptyExclusiveGroupsKeepAllExitsInBothAllocations) {
+  for (const auto allocation :
+       { lumice::SceneConfig::RayAllocationMode::kProportional, lumice::SceneConfig::RayAllocationMode::kAdaptive }) {
+    SCOPED_TRACE(static_cast<int>(allocation));
+    auto scene = MakeLampScene();
+    scene.ray_num_ = 8195;
+    scene.ray_allocation_ = allocation;
+    scene.light_source_.spectrum_ = lumice::IlluminantType::kD65;
+    auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+    axis.latitude_dist = { lumice::DistributionType::kGaussian, 0, 1 };
+    axis.azimuth_dist = { lumice::DistributionType::kUniform, 0, 360 };
+    axis.roll_dist = axis.azimuth_dist;
+    const auto selected = RunScenes({ scene }, false, 128, true);
+    const auto grouped = RunScenes({ scene }, false, 128, true, true);
+    const auto orientations = [](const auto& result) {
+      size_t count = 0;
+      for (const auto& batch : result.batches) {
+        count += batch.stochastic_orientation_sample_count_;
+      }
+      return count;
+    };
+    // One residual placement attempt per root is the single-exit upper bound.
+    // Empty exclusive groups must still take the original all-exit route.
+    EXPECT_LE(orientations(selected), 4 * scene.ray_num_ + selected.batches.size());
+    EXPECT_GT(orientations(grouped), 4 * scene.ray_num_ + grouped.batches.size());
+    size_t roots = 0;
+    double residual_mass = 0;
+    for (const auto& batch : grouped.batches) {
+      roots += batch.root_ray_count_;
+      residual_mass += Mass(batch);
+    }
+    EXPECT_EQ(roots, scene.ray_num_);
+    EXPECT_GT(residual_mass, 0);
+  }
 }
