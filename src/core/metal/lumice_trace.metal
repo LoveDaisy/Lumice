@@ -871,7 +871,7 @@ kernel void trace_layer_kernel(
   // and double count overlaps between their proposal domains.
   const bool directed = kDivergent && prm.directed_literal_count != 0;
   uint expected = directed ? to_face : 0u;
-  if (directed) { to_face = lumice::divergent::LampEntryPolygon(expected); }
+  if (directed) { to_face = lumice::prism::EntryPolygon(expected); }
 
   // Per-ray crystal->world rotation (row-major; world = m*v, mirroring
   // Rotation::Apply on the CPU). Applied to the exit direction before
@@ -1430,7 +1430,7 @@ kernel void gen_root_kernel(
     device const float*     tri_area      [[buffer(7)]],
     device const uint*      tri_to_poly   [[buffer(8)]],
     constant GenRootKernelParams& gp      [[buffer(9)]],
-    constant lumice::divergent::LampPlan& plan               [[buffer(17)]],
+    constant lumice::prism::PathSet& plan               [[buffer(17)]],
     constant uint*          lamp_cdf      [[buffer(18)]],
     constant uint&          use_lamp_cdf  [[buffer(21)]],
     // scrum-268.8 (DR-3): per-ray wavelength pool + per-ray wl_idx output.

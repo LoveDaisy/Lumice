@@ -451,3 +451,21 @@ owner 于 2026-09-20 在 §10.2–§10.4 的数据上裁定取 E，原话：「�
 `AccumAnchorY` 与 `FanColorClassLanes`）。今天没有任何一手红态数据（没有测试读这两块平面的两账本），
 按「举证责任在增加一方」不在本次交付内改；若将来证实可观测，修法就是本节 E 的同形——给那块平面配一块
 double fold 平面、挂到同一个 `LaunchXyzFold` 节拍上——不需要新的机制。
+
+### Regular-prism path geometry
+
+`core/shared/prism_path_shared.h` supplies packed literal paths, entry polygon
+unpacking and deterministic Z/T/Y/height proposal bounds to host, CUDA and Metal.
+The 152-byte path and 3656-byte path-set layouts and Metal constant/thread
+address spaces are preserved. `core/prism_path_geometry.*` supplies host prism
+recognition and literal unfolding; `MakeLampPlan` alone owns directed Lamp
+eligibility and the complete symmetry orbit. Transmission calls the common
+recognition directly and retains its separate aspect-ratio domain.
+
+`shared/lamp_path_shared.h` composes those bounds with finite-source angular
+measure, PCG sampling and reciprocal density. CPU simulator, CUDA and Metal
+keep their existing guided/ordinary dispatch and actual hit tests. No Sun
+eligibility is introduced. The Metal offline compile and embedded-source
+fallback both depend on the geometry header through `LUMICE_METAL_SHARED_HDRS`;
+the embed generator recursively resolves its include. Native CUDA compilation
+uses the same header through the Lamp sampler include.

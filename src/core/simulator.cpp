@@ -36,6 +36,7 @@
 #include "core/lamp_transmission.hpp"
 #include "core/math.hpp"
 #include "core/ray_allocation.hpp"
+#include "core/shared/lamp_path_shared.h"
 #include "core/shared/pcg_shared.h"
 #include "core/spectral_sampling.hpp"
 #include "core/trace_ops.hpp"
@@ -66,8 +67,8 @@ struct LampIncidence {
 
 static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam& wavelength, size_t count,
                                        const Crystal& crystal, size_t crystal_id, RayBuffer buffer[2],
-                                       RayBuffer& all_data, float correction, const divergent::LampPlan* plan,
-                                       float index, uint32_t seed, uint64_t& cursor) {
+                                       RayBuffer& all_data, float correction, const prism::PathSet* plan, float index,
+                                       uint32_t seed, uint64_t& cursor) {
   LampIncidence incident;
   incident.directions.reserve(count);
   if (plan) {
@@ -89,7 +90,7 @@ static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam
       }
       incident.literals.push_back(literal);
       r.from_face_ = kInvalidId;
-      r.to_face_ = divergent::LampEntryPolygon(literal);
+      r.to_face_ = prism::EntryPolygon(literal);
     } else {
       const float z = 2 * rng.GetUniform() - 1;
       const float phi = 2 * math::kPi * rng.GetUniform();
@@ -129,7 +130,7 @@ static void SelectLampChildren(RayBuffer& children, const std::vector<uint32_t>&
       continue;
     }
     const bool transmit = hit == 0 || remaining == 0;
-    const bool matches = remaining ? r.to_face_ == divergent::LampEntryPolygon(remaining) : r.to_face_ == kInvalidId;
+    const bool matches = remaining ? r.to_face_ == prism::EntryPolygon(remaining) : r.to_face_ == kInvalidId;
     if ((j % 2 != 0) != transmit || !matches) {
       r.w_ = -1;
       r.to_face_ = kInvalidId;
@@ -849,7 +850,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
     for (size_t ci = 0; ci < ms_crystal_cnt && !stop_; ci++) {
       const auto& s = m.setting_[ci];
       std::optional<DivergentEventSampler> divergent_sampler;
-      std::optional<divergent::LampPlan> lamp_plan;
+      std::optional<prism::PathSet> lamp_plan;
       uint32_t transmission_mask = 0;
       struct RootExit {
         divergent::LampExit exit{};

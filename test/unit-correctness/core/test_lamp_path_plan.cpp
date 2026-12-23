@@ -1,3 +1,9 @@
+#include "core/prism_path_geometry.hpp"
+
+#if defined(LUMICE_DIVERGENT_SHARED_H_) || defined(LM_PCG_SHARED_H_)
+#error "Prism geometry must not depend on finite-source sampling or RNG"
+#endif
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -20,6 +26,7 @@
 #include "core/optics.hpp"
 #include "core/ray_allocation.hpp"
 #include "core/shared/filter_shared.h"
+#include "core/shared/lamp_path_shared.h"
 #include "core/simulator.hpp"
 #include "core/spectral_sampling.hpp"
 
@@ -34,7 +41,7 @@ struct Scene {
   AxisDistribution axis{};
   FilterConfig filter{};
   std::vector<WlEntry> pool{ WlEntry{ 1.31f, 1, 1, 1, 1 } };
-  dv::LampPlan plan{};
+  prism::PathSet plan{};
 
   explicit Scene(std::vector<IdType> path) {
     for (auto& d : prism.d_) {
@@ -410,10 +417,10 @@ void CheckOrbit(Scene& s) {
   }
   ASSERT_EQ(actual.size(), s.plan.count);
   const auto len = std::get<RaypathFilterParam>(std::get<SimpleFilterParam>(s.filter.param_)).raypath_.size();
-  ASSERT_LE(len, dv::kLampMaxHits);
+  ASSERT_LE(len, prism::kMaxHits);
   for (uint32_t word = 0; word < (1u << (3 * len)); ++word) {
     uint32_t packed = 0;
-    uint8_t poly[dv::kLampMaxHits]{};
+    uint8_t poly[prism::kMaxHits]{};
     RaypathRecorder rec;
     rec.Clear();
     for (size_t i = 0; i < len; ++i) {
@@ -481,11 +488,11 @@ bool Follows(const Crystal& crystal, uint32_t word, float n, float* dir, float* 
   return false;
 }
 
-bool Contains(dv::LampRange range, float x) {
+bool Contains(prism::Range range, float x) {
   return x >= range.lo && x <= range.hi;
 }
 
-void CheckSupport(const Scene& s, const dv::LampPath& path, float n) {
+void CheckSupport(const Scene& s, const prism::Path& path, float n) {
   analytic::CrystalShape shape;
   shape.height = 1;
   std::fill_n(shape.face_distance, 6, 1.0);
@@ -496,7 +503,7 @@ void CheckSupport(const Scene& s, const dv::LampPath& path, float n) {
   for (auto word = path.polygons; word; word >>= 4) {
     faces.push_back(s.crystal.GetFn((word & 15u) - 1));
   }
-  int slots[dv::kLampMaxHits];
+  int slots[prism::kMaxHits];
   const int len = static_cast<int>(faces.size());
   ASSERT_EQ(analytic::ResolveFaceSequence(normals, faces.data(), len, slots), analytic::Status::kOk);
   analytic::Corridor corridor(normals, polygons, slots, len);
@@ -519,24 +526,24 @@ void CheckSupport(const Scene& s, const dv::LampPath& path, float n) {
         const double x = -std::sqrt(x2);
         const double u[] = { x * nx - t * ny, x * ny + t * nx, z };
         const bool covered =
-            Contains(dv::LampZRange(path, n), path.z_sign < 0 ? -z : z) && Contains(dv::LampTRange(path, n, z), t);
+            Contains(prism::ZRange(path, n), path.z_sign < 0 ? -z : z) && Contains(prism::TRange(path, n, z), t);
         if (corridor.OverlapMargin(u, n) > 0) {
           ++directions;
           if (!covered) {
             ADD_FAILURE() << "lost direction z=" << z << " t=" << t;
           }
         }
-        const auto yr = dv::LampYRange(path, n, z, t);
+        const auto yr = prism::YRange(path, n, z, t);
         // Probe outside each proposed edge as well as across the full face.
         for (float y :
              { -.245f, -.225f, -.145f, -.041f, .041f, .145f, .225f, .245f, yr.lo - .00005f, yr.hi + .00005f }) {
-          if (std::abs(y) >= dv::kLampHalfWidth) {
+          if (std::abs(y) >= prism::kHalfWidth) {
             continue;
           }
-          const auto band = dv::LampHeightRange(path, 1, n, z, t, y);
+          const auto band = prism::HeightRange(path, 1, n, z, t, y);
           for (float h : { -.42f, -.16f, .08f, .29f, .47f }) {
             float dir[] = { float(u[0]), float(u[1]), z };
-            float p[] = { float(dv::kLampApothem * nx - y * ny), float(dv::kLampApothem * ny + y * nx), h };
+            float p[] = { float(prism::kApothem * nx - y * ny), float(prism::kApothem * ny + y * nx), h };
             if (Follows(s.crystal, path.polygons, n, dir, p)) {
               ++points;
               if (!covered || !Contains(yr, y) || !Contains(band, z < 0 ? -h : h)) {
@@ -573,17 +580,17 @@ TEST(LampPathPlan, ProposalContainsIndependentCorridorAndCpuHits) {
 TEST(LampPathPlan, HeightUsesMixtureDensityAndKeepsFullSupport) {
   // A vertical unfolded segment one unit inwards. With z/normal=3/4,
   // the band switches ends after a basal reflection.
-  dv::LampPath path{};
+  prism::Path path{};
   path.sides = 1;
   path.bounds[0][0] = path.bounds[0][2] = -1;
   path.bounds[0][1] = -.25f;
   path.bounds[0][3] = .25f;
-  const auto band = dv::LampHeightRange(path, 1, 1.25f, -.75f, 0, 0);
+  const auto band = prism::HeightRange(path, 1, 1.25f, -.75f, 0, 0);
   EXPECT_FLOAT_EQ(band.lo, -.5f);
-  EXPECT_NEAR(band.hi, -.25f + dv::kLampGuard, 1e-6f);
+  EXPECT_NEAR(band.hi, -.25f + prism::kGuard, 1e-6f);
   path.basal_before[0] = 1;
-  const auto reflected = dv::LampHeightRange(path, 1, 1.25f, .75f, 0, 0);
-  EXPECT_NEAR(reflected.lo, -.25f - dv::kLampGuard, 1e-6f);
+  const auto reflected = prism::HeightRange(path, 1, 1.25f, .75f, 0, 0);
+  EXPECT_NEAR(reflected.lo, -.25f - prism::kGuard, 1e-6f);
   EXPECT_FLOAT_EQ(reflected.hi, .5f);
 
   int outside = 0, full_inside = 0;
@@ -603,7 +610,7 @@ TEST(LampPathPlan, HeightUsesMixtureDensityAndKeepsFullSupport) {
   }
   EXPECT_GT(outside, 0);
   EXPECT_GT(full_inside, 0);
-  for (auto cut : { dv::LampRange{ .4f, -.1f }, dv::LampRange{ 0, .5f * dv::kLampGuard } }) {
+  for (auto cut : { prism::Range{ .4f, -.1f }, prism::Range{ 0, .5f * prism::kGuard } }) {
     lm_pcg::PcgStream rng{ 53, 1, 0 };
     auto reference = rng;
     float h;
@@ -633,33 +640,80 @@ void CheckGeometricMeasure(bool guide_height) {
       }
       continue;
     }
-    const auto polygon = dv::LampEntryPolygon(word);
+    const auto polygon = prism::EntryPolygon(word);
     if (polygon >= 8 || weight <= 0) {
       ADD_FAILURE() << "invalid directed root";
       continue;
     }
     const float* normal = s.crystal.GetPolygonFaceNormal() + 3 * polygon;
     const float radial = normal[0] * p[0] + normal[1] * p[1];
-    if (std::abs(radial - dv::kLampApothem) > 1e-6f || std::abs(p[2]) > .5f) {
+    if (std::abs(radial - prism::kApothem) > 1e-6f || std::abs(p[2]) > .5f) {
       ADD_FAILURE() << "off entry face";
       continue;
     }
-    double projected = 1.5 * dv::kLampApothem * std::abs(d[2]);
+    double projected = 1.5 * prism::kApothem * std::abs(d[2]);
     for (int j = 0; j < 6; ++j) {
       projected += .5 * std::max(0., -kHexFaceCos[j] * d[0] - kHexFaceSin[j] * d[1]);
     }
     if (Follows(s.crystal, word, n, d, p)) {
-      sum += weight * 1.5 * (1 + dv::kLampApothem) / projected;
+      sum += weight * 1.5 * (1 + prism::kApothem) / projected;
     }
   }
   // Roughly 16k hits; allow 6% for MC noise and the discretized wavelength pool.
   EXPECT_NEAR(sum * 2e8 / kDraws, 402.55, 24.);
-  EXPECT_EQ(dv::LampEntryPolygon(0), 0xffffffffu);
+  EXPECT_EQ(prism::EntryPolygon(0), 0xffffffffu);
 }
 
 TEST(LampPathPlan, DrawRecoversOrdinaryGeometricMeasure) {
   CheckGeometricMeasure(false);
   CheckGeometricMeasure(true);
+}
+
+TEST(PrismPathGeometry, PhysicalPreconditionsDoNotImposeCallerAspectRatios) {
+  Scene s({ 3, 5 });
+  const auto check_height = [&](float h) {
+    s.prism.h_ = { DistributionType::kNoRandom, h, 0 };
+    float height = -7;
+    ASSERT_EQ(CheckRegularPrism(s.prism, s.crystal, s.pool, height), nullptr);
+    EXPECT_EQ(height, std::abs(h));
+    if (std::abs(h) < .05f || std::abs(h) > 5.f) {
+      EXPECT_STREQ(s.Build(), "height outside [0.05,5]");
+      EXPECT_EQ(s.plan.count, 0u);
+    } else {
+      ASSERT_EQ(s.Build(), nullptr);
+    }
+  };
+  for (float h : { .04f, .05f, 5.f, 5.1f, -1.f }) {
+    check_height(h);
+  }
+  for (float h : { 0.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+    s.prism.h_.center = h;
+    float height;
+    EXPECT_STREQ(CheckRegularPrism(s.prism, s.crystal, s.pool, height), "requires finite nonzero prism height");
+  }
+}
+
+TEST(PrismPathGeometry, LiteralUnfoldingMatchesDispatchWithoutASampler) {
+  const auto check_literal = [](const std::vector<IdType>& labels) {
+    Scene s(labels);
+    s.filter.symmetry_ = sym::kSymNone;
+    ASSERT_EQ(s.Build(), nullptr);
+    ASSERT_EQ(s.plan.count, 1u);
+    prism::Path literal{};
+    ASSERT_TRUE(UnfoldPrismPath(labels, s.crystal, literal));
+    EXPECT_EQ(literal.polygons, s.plan.paths[0].polygons);
+    EXPECT_EQ(literal.sides, s.plan.paths[0].sides);
+    EXPECT_EQ(literal.sin_lo, s.plan.paths[0].sin_lo);
+    EXPECT_EQ(literal.sin_hi, s.plan.paths[0].sin_hi);
+    EXPECT_EQ(literal.z_sign, s.plan.paths[0].z_sign);
+    EXPECT_EQ(literal.basal_exit, s.plan.paths[0].basal_exit);
+  };
+  for (const auto& labels : std::vector<std::vector<IdType>>{ { 3, 5 }, { 3, 1, 6 }, { 3, 1, 5, 8, 2 } }) {
+    check_literal(labels);
+  }
+  EXPECT_EQ(sizeof(prism::Path), 152u);
+  EXPECT_EQ(sizeof(prism::PathSet), 3656u);
+  EXPECT_EQ(prism::EntryPolygon(0), 0xffffffffu);
 }
 
 TEST(LampPathPlan, UnsupportedDispatchClearsPreviousLiteralSet) {
