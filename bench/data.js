@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798024748765,
+  "lastUpdate": 1798024751918,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "222ba8591dd089359cf6aa6a29039fb3c28ee912",
-          "message": "Merge pull request #752 from LoveDaisy/goal/add-divergent-light-core-math-header-and-bandsum\n\nAdd divergent light core math header and BandSum oracle",
-          "timestamp": "2026-12-09T00:41:58+08:00",
-          "tree_id": "5cc205c1db8fe80798b61ab0a3b9f6eea087c865",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/222ba8591dd089359cf6aa6a29039fb3c28ee912"
-        },
-        "date": 1796748625591,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 93.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5627e1ced497301bab75658f1854a8845a8b3f1e",
           "message": "Merge pull request #753 from LoveDaisy/goal/retire-staged-mode-unify-renderappframe-and-add\n\nRetire Staged mode, unify RenderAppFrame, and add gui_unit_test to quick",
           "timestamp": "2026-12-09T03:31:04+08:00",
@@ -13991,6 +13947,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 90,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d8ae853c7b87595842b3c78d41e5884b01a61f80",
+          "message": "Merge pull request #865 from LoveDaisy/goal/publish-lumice-pages-and-incremental-history-fro\n\nPublish Lumice Pages and incremental history from main CI",
+          "timestamp": "2026-12-23T19:16:54+08:00",
+          "tree_id": "d4632ba73bf1928f012e605a25fb89926b629667",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d8ae853c7b87595842b3c78d41e5884b01a61f80"
+        },
+        "date": 1798024751030,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.1,
             "unit": "%"
           }
         ]
