@@ -5208,7 +5208,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     constexpr int kTraceBlockSize = 256;
     static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
     impl_->packed_roots_ = directed;
-    if (lamp && first_ms && !alloc.adaptive && !impl_->capture_ray_mask_ && impl_->planes_.size() == 1 &&
+    if (lamp && first_ms && !impl_->capture_ray_mask_ && impl_->planes_.size() == 1 &&
         !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled) {
       const auto& crystal = ci_crystal_fb ? *ci_crystal_fb : impl_->pool_crystals_.front();
       transmission = PlanTransmission(*impl_->scene_, crystal, impl_->first_filter_, impl_->wl_pool_host_, ci_n);
@@ -5218,7 +5218,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         ILOG_VERBOSE(logger,"CUDA lamp transmission mask={} roots={}",divergent_params.transmission_mask,ci_n);
       }
     }
-    const bool single_exit = lamp && first_ms && !directed && !alloc.adaptive && !impl_->capture_ray_mask_ &&
+    const bool single_exit = lamp && first_ms && !directed && !impl_->capture_ray_mask_ &&
                              impl_->planes_.size() == 1 && !color_params.has_color_groups &&
                              !color_params.color_class_count && !color_params.assignment.enabled &&
                              impl_->first_filter_.type == kDeviceFilterTypeNone &&
@@ -5302,7 +5302,8 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     if (transmission.mask) {
       const auto& view = impl_->planes_[0].desc;
       const auto samples = impl_->transmission_.Accumulate(*impl_->scene_, transmission, impl_->wl_pool_host_,
-                                                          impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane);
+                                                          impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane,
+                                                          alloc.adaptive ? &impl_->ray_alloc_tally_[0][0] : nullptr);
       layer_stats.exit_count += samples.count;
       layer_stats.exit_w_sum += static_cast<float>(samples.weight);
       impl_->orientation_count_this_batch_ += transmission.TotalAttempts();

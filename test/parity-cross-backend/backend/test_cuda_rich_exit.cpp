@@ -261,8 +261,8 @@ TEST(CudaRichExit, OrdinaryLampSingleExitGuards) {
       EXPECT_NEAR(std::accumulate(anchor.begin(), anchor.end(), 0.), y, y * 1e-4);
       ASSERT_EQ(landed.size(), 1u);
       EXPECT_GT(landed.front(), 0);
-      EXPECT_TRUE(tally.empty());
     }
+    EXPECT_EQ(tally.empty(), !spec.ray_alloc);
     if (spec.ray_alloc) {
       ASSERT_EQ(tally.size(), 1u);
       ASSERT_EQ(tally[0].size(), 1u);
@@ -281,7 +281,11 @@ TEST(CudaRichExit, OrdinaryLampSingleExitGuards) {
   RayAllocationSnapshot allocation;
   allocation.q = { { 1 } };
   spec.ray_alloc = &allocation;
+  adaptive.ms_[0].setting_[0].crystal_proportion_ = 7.25f;
+  check(adaptive, true);
+  backend.SetCaptureRayMask(true);
   check(adaptive, false);
+  backend.SetCaptureRayMask(false);
   spec.ray_alloc = nullptr;
   auto filtered = scene;
   auto& filter = filtered.ms_[0].setting_[0].filter_;

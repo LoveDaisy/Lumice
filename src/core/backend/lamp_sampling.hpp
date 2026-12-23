@@ -4,19 +4,18 @@
 #include <variant>
 
 #include "config/proj_config.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/shared/divergent_shared.h"
 #include "core/trace_ops.hpp"
 
 namespace lumice {
 
 // Limit the variance trade to the tested pose family. The caller also
-// excludes capture, adaptive second moments and grouped outputs.
+// excludes capture and grouped outputs.
 inline bool SupportsSingleExit(const SceneConfig& scene, const divergent::DeviceParams& params) {
   const auto* spectrum = std::get_if<IlluminantType>(&scene.light_source_.spectrum_);
-  if (!spectrum || *spectrum != IlluminantType::kD65 || scene.ms_.size() != 1 ||
-      scene.ms_.front().setting_.size() != 1 || scene.max_hits_ > 8 ||
-      scene.ray_allocation_ != SceneConfig::RayAllocationMode::kProportional || params.beam.enabled ||
-      divergent::SelectSampler(params.lamp, params.support) != divergent::Sampler::kPose) {
+  if (!spectrum || *spectrum != IlluminantType::kD65 || !HasSingleLampEntry(scene) || scene.max_hits_ > 8 ||
+      params.beam.enabled || divergent::SelectSampler(params.lamp, params.support) != divergent::Sampler::kPose) {
     return false;
   }
   const auto& setting = scene.ms_.front().setting_.front();

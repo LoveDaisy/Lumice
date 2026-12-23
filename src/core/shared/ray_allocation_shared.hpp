@@ -36,7 +36,11 @@ namespace lumice {
 // is NOT counted here: its energy lands later, under the entry it is re-dealt to.
 // A filter-fail ray is not counted either (it lands nothing). A true exit the
 // user's lens does not image still counts: the statistic is a property of the
-// scene, not of the frame.
+// scene, not of the frame. For a lamp, count each actual spatial placement
+// (after any exit selection correction) and each separate transmission
+// sample once. Their squared weights describe the estimator that ran. Only
+// a sole entry can switch to single-exit sampling, so that statistic never
+// competes with another entry's all-exit moment.
 //
 // `w` is the weight the exit was accumulated at and `c` is THIS (layer, entry)'s
 // own correction — ComputeRayAllocationCorrection's (p_i/ΣP)/(q_i/ΣQ) for the

@@ -2989,7 +2989,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   if (pending_gen_params_.has_value()) {
     assert(existing_cb == nil && "gen_root stash + existing_cb both set");
     params.directed_literal_count = pending_gen_params_->plan.count;
-    if (spec.scene->light_source_.lamp_ && !params.alloc_tally && !params.capture_ray_mask &&
+    if (spec.scene->light_source_.lamp_ && !params.capture_ray_mask &&
         params.num_renderers == 1 && !params.has_color_groups && !params.color_class_count && !params.assignment.enabled) {
       const auto* filters = static_cast<const DeviceFilterDesc*>([filter_desc_buf_ contents]);
       transmission = PlanTransmission(*spec.scene, current_crystal, filters[0], wl_pool_host_, num_rays);
@@ -2998,7 +2998,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
         ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp transmission mask={} roots={}", params.divergent.transmission_mask,num_rays);
       }
     }
-    if (spec.scene->light_source_.lamp_ && !params.directed_literal_count && !params.alloc_tally &&
+    if (spec.scene->light_source_.lamp_ && !params.directed_literal_count &&
         !params.capture_ray_mask && params.num_renderers == 1 && !params.has_color_groups &&
         !params.color_class_count && !params.assignment.enabled && SupportsSingleExit(*spec.scene, params.divergent)) {
       // Keep the session's full-exit PSO unless the entire dispatch can
@@ -3094,7 +3094,8 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   if (transmission.mask) {
     const auto& view = planes_[0].desc;
     const auto direct = transmission_.Accumulate(*spec.scene, transmission, wl_pool_host_, gen_seed_,
-                                                 view.proj, view.far_off != kNoFarPlane);
+                                                 view.proj, view.far_off != kNoFarPlane,
+                                                 alloc_tally_on_ ? &ray_alloc_tally_[0][0] : nullptr);
     orientation_count_this_batch_ += transmission.TotalAttempts();
     last_stats.exit_count += direct.count;
     last_stats.exit_w_sum += static_cast<float>(direct.weight);

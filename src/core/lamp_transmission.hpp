@@ -18,6 +18,11 @@ class Crystal;
 struct SceneConfig;
 struct DeviceFilterDesc;
 struct WlEntry;
+struct RayAllocationEntryTally;
+
+// Exactly one configured entry, including when counting zero-share entries.
+// Its normalized p and q are both one, even on the cold adaptive deal.
+bool HasSingleLampEntry(const SceneConfig& scene);
 
 // Select complete directed exits among the eligible LampExitBit families.
 // The default tests only the eight straight pairs.
@@ -44,7 +49,8 @@ struct TransmissionSample {
 // Independent stream per worker Run, advanced even on a fully clipped batch.
 std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, const TransmissionPlan& plan,
                                                    const std::vector<WlEntry>& pool, uint32_t seed,
-                                                   std::optional<RandomNumberGenerator>& stream);
+                                                   std::optional<RandomNumberGenerator>& stream,
+                                                   RayAllocationEntryTally* tally = nullptr);
 
 struct TransmissionStats {
   size_t count = 0;
@@ -74,7 +80,8 @@ struct TransmissionPlanes {
 class TransmissionWindow {
  public:
   TransmissionStats Accumulate(const SceneConfig& scene, const TransmissionPlan& plan, const std::vector<WlEntry>& pool,
-                               uint32_t seed, const lm_proj::ProjParams& view, bool far_shadow);
+                               uint32_t seed, const lm_proj::ProjParams& view, bool far_shadow,
+                               RayAllocationEntryTally* tally = nullptr);
   void DrainImage(float* xyz, float& landed, std::shared_ptr<const TransmissionPlanes>* transmission = nullptr);
   void DrainFar(float* xyz);
   void DrainAnchor(std::vector<float>& anchor);

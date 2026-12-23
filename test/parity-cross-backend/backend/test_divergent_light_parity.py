@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import platform
+import re
 
 import numpy as np
 import pytest
@@ -153,6 +154,33 @@ def test_ball_transmission_radius_limit(backend, tmp_path):
         outside = _run(doc, tmp_path / "outside.json", backend, 1847)
         assert outside.emitted_energy == n
         assert not any("lamp transmission mask=" in line for line in outside.log_lines), light
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_single_entry_adaptive_lamp_tally(backend, tmp_path):
+    # At most eight roots give one independent transmission draw. Its
+    # 555 nm full-view Y is the entire pre-projection weight, even if
+    # the lamp straddles a pixel boundary. No residual exit can pass.
+    doc = _horizontal_plate(8)
+    doc["scene"]["ray_allocation"] = "adaptive"
+    entries = doc["scene"]["scattering"][0]["entries"]
+    entries[0]["proportion"] = 7.25
+    result = _run(doc, tmp_path / "one.json", backend, 1847)
+    assert result.emitted_energy == 8
+    assert any("lamp transmission mask=252" in line for line in result.log_lines)
+    weight = result.flt_buf[:, :, 1].sum(dtype=float)
+    assert weight > 0
+    final = next(line for line in result.log_lines if "RayAllocationOnline(final)" in line)
+    assert "p=7.25 q=1 rays=8 " in final
+    moments = re.search(r"sum_w=(\S+) sum_w2=(\S+)", final)
+    assert moments
+    # The public log prints four significant digits.
+    np.testing.assert_allclose(list(map(float, moments.groups())), [weight, weight**2], rtol=5.1e-4)
+
+    entries.append(dict(entries[0], proportion=0))
+    protected = _run(doc, tmp_path / "two.json", backend, 1847)
+    assert not any("lamp transmission mask=" in line for line in protected.log_lines)
 
 
 @pytest.mark.slow
