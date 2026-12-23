@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798000199863,
+  "lastUpdate": 1798000202175,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "6f03efe823bd83bcfd11eb13eaff2cbfb44dfab5",
-          "message": "Merge pull request #746 from LoveDaisy/goal/harden-macos-notarization-against-polling-timeou\n\nfix(release): retry transient notarization wait failures",
-          "timestamp": "2026-12-08T18:22:52+08:00",
-          "tree_id": "f07c909c955e184f31941507313c6dae622e23c8",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6f03efe823bd83bcfd11eb13eaff2cbfb44dfab5"
-        },
-        "date": 1796725846422,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 83.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "00fd6be736e0efaf8ab208e9f62fb56891aee678",
           "message": "Merge pull request #747 from LoveDaisy/goal/keep-dependencies-out-of-the-install-tree\n\nfix(cmake): keep dependency files out of install prefix",
           "timestamp": "2026-12-08T19:18:58+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1244df05fef6d9380d491d112aac0fd9908edf03",
+          "message": "Merge pull request #859 from LoveDaisy/goal/deliver-lamp-path-fixes-and-gpu-sampling-in-sing\n\nDeliver lamp path fixes and GPU sampling in single-entry adaptive renders",
+          "timestamp": "2026-12-23T12:27:00+08:00",
+          "tree_id": "4ac0f3a896111a5f9ef5b6cd340b66055379f15b",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1244df05fef6d9380d491d112aac0fd9908edf03"
+        },
+        "date": 1798000201772,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 86.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.3,
             "unit": "%"
           }
         ]
