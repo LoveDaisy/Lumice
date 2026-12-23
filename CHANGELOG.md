@@ -162,6 +162,110 @@ it was thinking of and false of the C struct beside it.
 
 </details>
 
+## [5.2.1] - 2026-12-23
+
+### GUI
+
+- **Added: switch Lamp position coordinates inline in both editors** (#852). Use the new
+  **Position** (**Ground** / **Eye**) control beside **Sun / Lamp** in the main panel and
+  under **Lamp & observer** in **Lamp Scene (3D)** to edit either horizontal distance and
+  lamp height or slant distance and altitude on the same lamp. Switching changes only that
+  editor's fields without editing the project or interrupting live sampling, and each editor
+  remembers its choice independently for the session. **Settings** now labels the preferences
+  **Lamp main panel startup coordinates** and **Lamp Scene startup coordinates**; saving
+  Settings updates defaults for the next launch without overriding the live editors.
+
+- **Fixed: fixed crystal angles in Lamp scenes now run and export from the GUI** (#854).
+  Previously, numeric crystal angles with zero spread were sent as zero-spread Gaussians
+  and rejected by Lamp pose validation, blocking strictly horizontal columns and other
+  fixed-angle lamps after import or edit. The GUI now commits and exports them as exact
+  point masses (`no_random`).
+
+- **Fixed: importing a Sun Config JSON without `diameter` matches the CLI point source**
+  (#848). Omitting `light_source.diameter` in a physical Config JSON now imports into the
+  GUI as `0°` (a point source), matching the CLI instead of filling in `0.5°`. New GUI
+  scenes and older `.lmc` projects without a diameter still default to `0.5°`; set
+  `"diameter": 0.5` in JSON when you want a solar disc.
+
+- **Fixed: importing a Config JSON with a fixed `ray_color` tint now warns under both
+  Screen and Print** (#848). Previously, the notice appeared only under Print and stated
+  that switching to Screen would apply the tint. Importing any fixed `render[0].ray_color`
+  tint (first component ≥ 0) now reports that both GUI preview and Config JSON export
+  ignore it (export writes `[-1, -1, -1]`) while the `.lmc` project preserves the stored
+  value, and directs users to run the original JSON in the CLI with `tone="screen"`.
+
+### Rendered output (GUI + CLI)
+
+- **Changed: ordinary Lamp scenes trace faster on CPU** (#845). Un-beamed, uniform-azimuth
+  Lamp scenes now use guarded native double-precision pose arithmetic with automatic fallback
+  to the compensated solver near sensitive boundaries. In Mac arm64 plate tests at equal ray
+  counts, point and spherical lamps ran about 1.8× faster with matching results.
+
+- **Changed: faint arcs look cleaner with no Lamp filter on CUDA and CPU** (#844, #846).
+  Expanding on Metal's 5.2.0 update, CUDA now samples wavelengths by realized XYZ spectral
+  mass for each unfiltered lamp population under any standard illuminant (including mixtures
+  with filtered populations), and CPU does the same for single-layer, single-entry unfiltered
+  D65 lamps. Tests on RTX 5090 D (CUDA) and Mac arm64 (CPU) showed less noise outside the
+  lamp disc and in faint arcs at comparable render times; short previews can still show noise
+  in very dark areas or near the lamp center.
+
+- **Changed: smoother ordinary D65 Lamp previews at equal render times on Metal, CUDA and
+  CPU** (#849, #859, #860). For eligible unfiltered single-layer, single-entry D65
+  regular-prism lamps (under both `adaptive` — the GUI default — and `proportional`
+  allocation), Lumice now samples one weighted exit per incident ray instead of placing all
+  exits. This traces more incident rays in the same time, smoothing faint arcs and lower
+  wings on Metal and CUDA (plates and columns, with Metal compiling the optional pipeline
+  lazily on first use) and on CPU (horizontal columns of height 0.5–2 with 0.5–2° Gaussian
+  tilt and full-turn free azimuth and roll; CPU plates keep full exits). A fixed ray budget
+  finishes sooner but can show more grain and dark pixels; increase the ray count to spend
+  the saved time on quality. Filters, color grouping, capture and analysis keep full exits;
+  see the
+  [lamp configuration reference](https://github.com/LoveDaisy/Lumice/blob/v5.2.1/doc/configuration.md#finite-distance-lamp-type-lamp).
+
+- **Fixed: exact two-face parallel transmission in Lamp scenes across CPU, CUDA and Metal**
+  (#853, #855, #859). Straight-through paths between opposite parallel faces (`12`, `21`,
+  `36`, `47`, `58`, `63`, `74`, `85`) could previously be missed or carry extreme weights.
+  For eligible single-layer, single-entry regular hexagonal prisms at any finite nonzero
+  height (under both `adaptive` and `proportional` allocation, omnidirectional point or
+  spherical lamps with radius up to 10% of distance evaluated on round-trip decimal
+  boundaries, with exact horizon handling), all three backends now integrate two-face
+  transmission directly along the emitter-to-eye segment — handling tall-prism basal overlap
+  cones and folded polar latitude — and accumulate direct projections in double precision
+  across batches and GPU readbacks, including batches that produce no traced ray segments.
+
+- **Fixed: equal-height point lamps through strictly horizontal columns across CPU, CUDA
+  and Metal** (#854, #859). Resolves the equal-height point-lamp sampling degeneracy for
+  strictly horizontal regular hexagonal columns (zenith 90° with zero spread, uniform
+  full-turn azimuth and roll, omnidirectional point lamp at altitude 0° and radius 0, under
+  both `adaptive` and `proportional` allocation) at any valid prism height. All three
+  backends now integrate external basal reflections (`1`, `2`) from 1+ hits and `121`, `212`,
+  and all twelve side-base-opposite-side reflections (such as `316`) from 3+ hits.
+  Higher-order paths still use the ordinary estimator.
+
+- **Fixed: GPU adaptive allocation tallying for extreme Lamp placement weights** (#859).
+  Metal and CUDA now accumulate single-entry adaptive placement moments in power-of-two
+  bands and clear CUDA lamp slots across dispatches, preventing extreme weights from
+  underflowing, overflowing, or causing subsequent batches to drop out.
+
+### CLI
+
+- **Fixed: spurious `ray_color` tint warnings for noncanonical natural-color triples**
+  (#848). Commit-time warnings for `tone="print"` and `display_mode="channel_br"` now use
+  the same first-channel negative test as the renderer (`ray_color[0] < 0`), so triples
+  such as `[-0.5, 0, 1]` no longer trigger false fixed-tint warnings.
+
+### Engine C API
+
+- **Added: shared lens ID macros in `lumice_base.h` and Sun/tint defaults in
+  `lumice_scene.h`** (#848, #850). `LUMICE_LENS_TYPE_*` moved from `lumice_scene.h` to
+  `lumice_base.h` with unchanged values (`0`–`10`) so `lumice_render.h` and `lumice_base.h`
+  consumers can reference stable lens IDs without including `lumice_scene.h`, and
+  `LUMICE_LensType` enumerators alias those macros; see
+  [Lens IDs and view validation](https://github.com/LoveDaisy/Lumice/blob/v5.2.1/doc/interfaces/c_api.md#lens-ids-and-view-validation).
+  `lumice_scene.h` adds `LUMICE_DEFAULT_SUN_DIAMETER_DEG`, `LUMICE_RAY_COLOR_NATURAL` and
+  `LUMICE_RAY_COLOR_IS_NATURAL`. `LUMICE_API_VERSION` remains 505 and
+  `LUMICE_ANALYTIC_API_VERSION` remains 8, with no ABI or signature changes.
+
 ## [5.2.0] - 2026-12-21
 
 ### ⚠️ Breaking Changes
@@ -3580,6 +3684,7 @@ it was thinking of and false of the C struct beside it.
 - Basic ice crystal halo simulation
 - Support for common crystal types (hexagonal prism, plate, column)
 
+[5.2.1]: https://github.com/LoveDaisy/Lumice/compare/v5.2.0...v5.2.1
 [5.2.0]: https://github.com/LoveDaisy/Lumice/compare/v5.1.0...v5.2.0
 [5.1.0]: https://github.com/LoveDaisy/Lumice/compare/v5.0.1...v5.1.0
 [5.0.1]: https://github.com/LoveDaisy/Lumice/compare/v5.0.0...v5.0.1
