@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797998927608,
+  "lastUpdate": 1797998932130,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "3de7d0f33644b30e0144e05a4c4870901d5eb96a",
-          "message": "Merge pull request #745 from LoveDaisy/goal/unblock-the-windows-release-import-check\n\nfix(release): recognize MSVC satellite runtime imports",
-          "timestamp": "2026-12-08T17:12:12+08:00",
-          "tree_id": "8fedffe8d7ef2fd371c0958311475064ce6249b6",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/3de7d0f33644b30e0144e05a4c4870901d5eb96a"
-        },
-        "date": 1796721723704,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 838520.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1019259.6,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 724487.5,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 693592.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "6f03efe823bd83bcfd11eb13eaff2cbfb44dfab5",
           "message": "Merge pull request #746 from LoveDaisy/goal/harden-macos-notarization-against-polling-timeou\n\nfix(release): retry transient notarization wait failures",
           "timestamp": "2026-12-08T18:22:52+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 685698.3,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d0577141180fb940ad7b6c4d26be6fabf5b86105",
+          "message": "Merge pull request #858 from LoveDaisy/goal/reduce-lines-only-ray-budget-in-export-parity-gu\n\nReduce lines-only ray budget in export_parity GUI tests",
+          "timestamp": "2026-12-23T12:06:05+08:00",
+          "tree_id": "047c287ba3e4cb6e1746b4712ba828c712bce24c",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d0577141180fb940ad7b6c4d26be6fabf5b86105"
+        },
+        "date": 1797998931827,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 897915.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 993309.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1026594.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 627287.1,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
           }
         ]
       }
