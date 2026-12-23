@@ -9,21 +9,21 @@
 
 #include "config/proj_config.hpp"
 #include "core/anchor_buffer.hpp"
+#include "core/axis_density_cache.hpp"
 #include "core/backend/wl_pool.hpp"
-#include "core/divergent_sampler.hpp"
 #include "core/lat_lut.hpp"
 #include "core/prism_path_geometry.hpp"
+#include "core/prism_transmission.hpp"
 #include "core/sample_transform.hpp"
+#include "core/shared/divergent_shared.h"
 #include "core/shared/filter_shared.h"
 #include "core/shared/lat_path_selection.hpp"
-#include "core/shared/optics_shared.h"
 #include "core/shared/ray_allocation_shared.hpp"
+#include "core/trace_ops.hpp"
 
 namespace lumice {
 namespace {
 namespace dv = divergent;
-constexpr double kRoot3 = 1.7320508075688772935;
-constexpr double kApothem = kRoot3 / 4;
 
 // Scene import and the C API round distance and radius to float independently.
 // Compare their shortest round-trip decimals: 3.3 / 10 must admit .33, but
@@ -45,112 +45,6 @@ bool WithinTransmissionRadius(const LampParam& light) {
   };
   return decimal_key(light.radius_, 0) <= decimal_key(light.distance_, -1);
 }
-
-double Reflection(double mu, double n) {
-  if (mu == 0) {
-    return 1;
-  }
-  const double rr = 1 / n;
-  return lm_optics::GetReflectRatioT((1 - rr * rr) / (mu * mu) + rr * rr, rr);
-}
-
-double ProjectedTransmission(double mu, double n) {
-  const double t = 1 - Reflection(mu, n);
-  return mu * t * t;
-}
-
-double HexOverlap(std::array<double, 3> strips) {
-  std::sort(strips.begin(), strips.end());
-  const auto [u, v, w] = strips;
-  // The widest strip cuts two equal corners off the parallelogram.
-  const double cut = std::max(0., u + v - w);
-  return (4 * u * v - cut * cut) * 2 / kRoot3;
-}
-
-// Unfold a side-to-opposite-side ray. Its translated exit rectangle
-// must intersect the original height interval (straight) or exactly
-// the first reflected copy [h,2h] (one basal reflection).
-double SideAperture(double axial, double mu, double tangent, double height, double n, bool reflected) {
-  const double scale = 2 * kApothem / std::sqrt(n * n - 1 + mu * mu);
-  const double width = std::max(0., .5 - scale * tangent);
-  const double shift = scale * axial;
-  const double overlap = reflected ? std::min(shift, 2 * height - shift) : height - shift;
-  return width * std::max(0., overlap) * ProjectedTransmission(mu, n);
-}
-
-double BasalArea(double axial, double transverse, double phase, double height, double n) {
-  const double shift = height * transverse / std::sqrt(n * n - 1 + axial * axial);
-  std::array<double, 3> strips{};
-  // Center the overlap of the translated hexagons. Each opposite
-  // pair of edges gives a strip narrowed by the projected shift.
-  for (int j = 0; j < 3; ++j) {
-    strips[j] = std::max(0., kApothem - .5 * shift * std::abs(std::cos(phase + j * math::kPiD / 3)));
-  }
-  return ProjectedTransmission(axial, n) * HexOverlap(strips);
-}
-
-// Subtract the origin from the pole before applying a possibly much
-// smaller offset. This also gives exactly zero at either pole.
-double LatitudeCosine(double origin, double offset = 0) {
-  return std::sin((math::kHalfPi - std::abs(origin)) - (origin < 0 ? -offset : offset));
-}
-
-// Squared half-chord on the unit sphere.
-// The offset is kept relative even when adding it to a latitude or
-// subtracting the squared axial projection from one would erase it.
-double Haversine(double angle) {
-  const double s = std::sin(.5 * angle);
-  return s * s;
-}
-
-// At fixed latitudes the haversine of the separation is
-// hav(delta_lat) + cos(lat1) cos(lat2) hav(delta_az).
-struct AzimuthArc {
-  double minimum;
-  double scale;
-
-  double HalfWidth(double cap) const {
-    const double room = Haversine(cap) - minimum;
-    if (room <= 0)
-      return 0;
-    return room >= scale ? math::kPiD : 2 * std::asin(std::sqrt(room / scale));
-  }
-
-  double Separation(double az) const { return minimum + scale * Haversine(az); }
-};
-
-// The basal displacement must be shorter than one circumdiameter:
-// h sin(gamma) / sqrt(n^2 - sin^2(gamma)) < 1. For h > 1 and n < 1.4
-// the cones about the two signed axes are disjoint.
-struct BasalCone {
-  double height;
-  double n;
-  double phase;
-  double unit_az;
-  double angle = std::asin(n / std::sqrt(1 + height * height));
-
-  double Area(double latitude_offset, double cosine_product) const {
-    const AzimuthArc arc{ Haversine(latitude_offset), cosine_product };
-    const double width = arc.HalfWidth(angle);
-    if (width == 0)
-      return 0;
-    // Both signs give the same separation. Restore the fraction of the
-    // full turn and retain sin(gamma) even when cos(gamma) rounds to one.
-    const double t = arc.Separation(unit_az * width);
-    return width / math::kPiD * BasalArea(1 - 2 * t, 2 * std::sqrt(t * (1 - t)), phase, height, n);
-  }
-
-  double SpreadArea(const AxisPoseDensity& density, int sign, double elevation, double unit_lat) const {
-    // Integrate the narrower latitude interval under both fold sheets.
-    const double lo = std::max(-angle, -math::kHalfPi - elevation);
-    const double hi = std::min(angle, math::kHalfPi - elevation);
-    const double offset = lo + (hi - lo) * unit_lat;
-    const double phi = sign * (elevation + offset);
-    const double c = LatitudeCosine(elevation, offset);
-    const double mass = (hi - lo) * density.GaussianLatitudeMarginal(phi, c);
-    return mass * Area(offset, c * LatitudeCosine(elevation));
-  }
-};
 
 // Draw sky directions in the intersection of the emitter and the
 // allowed latitude band, then distance uniformly along the sphere chord.
@@ -175,8 +69,9 @@ BasalPoint SampleBasalBall(const LampParam& light, double lat, double cone, doub
     return {};
   const double offset = lo + (hi - lo) * u;
   const double elevation = origin + offset;
-  const double c = LatitudeCosine(origin, offset);
-  const AzimuthArc arc{ Haversine((origin - center) + offset), c * LatitudeCosine(center) };
+  const double c = prism_transmission::LatitudeCosine(origin, offset);
+  const prism_transmission::AzimuthArc arc{ prism_transmission::Haversine((origin - center) + offset),
+                                            c * prism_transmission::LatitudeCosine(center) };
   const double width = arc.HalfWidth(radius);
   const double az = width * (2 * v - 1);
   const double t = arc.Separation(az);
@@ -191,51 +86,6 @@ BasalPoint SampleBasalBall(const LampParam& light, double lat, double cone, doub
            elevation,
            (origin - lat) + offset,
            mass };
-}
-
-// Fold both signs of the horizontal axial component and all six cyclic
-// choices of entry. Each selected directed path has the same roll-averaged
-// aperture within its family. The outgoing angle is independent of roll.
-struct EquatorFractions {
-  double external, internal, side;
-};
-
-EquatorFractions Fractions(uint32_t mask) {
-  const auto count = [mask](unsigned start, unsigned n) {
-    unsigned total = 0;
-    for (unsigned j = start; j < start + n; ++j)
-      total += (mask >> j) & 1u;
-    return double(total) / n;
-  };
-  return { count(8, 2), count(10, 2), count(12, 12) };
-}
-
-double EquatorAperture(double c, double p, double phase, double h, double n, EquatorFractions f) {
-  const double r = Reflection(c, n);
-  double area = f.external * c * r * (1.5 * kApothem);
-  // Unfold 121/212 into two prism heights. Parallel entry and exit
-  // have reciprocal transmittance, with a single reflection in between.
-  const double shift = 2 * h * p / std::sqrt(n * n - p * p);
-  std::array<double, 3> strips{};
-  double sides = 0;
-  for (int j = 0; j < 3; ++j) {
-    const double angle = phase + j * math::kPiD / 3;
-    const double cosine = std::abs(std::cos(angle));
-    strips[j] = std::max(0., kApothem - .5 * shift * cosine);
-    if (f.side > 0) {
-      sides += SideAperture(c, p * cosine, p * std::abs(std::sin(angle)), h, n, true);
-    }
-  }
-  if (f.internal > 0)
-    area += f.internal * c * r * (1 - r) * (1 - r) * HexOverlap(strips);
-  if (sides > 0) {
-    // Internal axial wave vector is c. Keep total internal reflection
-    // on the entire subcritical side of the outgoing Snell radical.
-    const double radical = c * c - (n * n - 1);
-    const double bounce = radical <= 0 ? 1 : lm_optics::GetReflectRatioT(n * n * radical / (c * c), n);
-    area += f.side * sides * bounce;
-  }
-  return area / (1.5 * (kApothem + h));
 }
 
 // Along the closed ray the scattering point is b*q. Clipping affects
@@ -378,7 +228,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
     }
   };
   if (plan.equator_attempts) {
-    const auto fractions = Fractions(plan.mask);
+    const auto fractions = prism_transmission::Fractions(plan.mask);
     const double scale = double(plan.roots) / plan.equator_attempts;
     const double az = std::remainder(double(light.azimuth_), 360.) * math::kDegreeToRadD;
     const double x = std::cos(az), y = std::sin(az);
@@ -404,7 +254,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
       const auto& wl = pool[index];
       const double weight = scale * wl.spd_weight * limit / (light.distance_ * c) *
                             std::exp(-medium.extinction * length) *
-                            EquatorAperture(c, p, phase, plan.height, wl.n_idx, fractions);
+                            prism_transmission::EquatorAperture(c, p, phase, plan.height, wl.n_idx, fractions);
       if (weight > 0) {
         // Rotate H onto the lamp-to-eye vector and apply that same
         // rotation to t. Its world vertical component is exactly zero.
@@ -435,7 +285,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
   std::optional<AxisPoseDensity> density;
   const double height = plan.height;
   // EquatorAperture includes this same surface normalization internally.
-  const double scale = double(plan.roots) / plan.attempts / (1.5 * (kApothem + height));
+  const double scale = double(plan.roots) / plan.attempts / (1.5 * (prism_transmission::kApothem + height));
   for (size_t i = 0; i < plan.attempts; ++i) {
     const float radius = uniform();
     const float polar = uniform();
@@ -473,8 +323,8 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
       const double rho = std::sqrt(std::max(0., 1 - z * z));
       for (int j = 0; j < 3; ++j) {
         const double angle = phase + j * math::kPiD / 3;
-        area += SideAperture(std::abs(z), rho * std::abs(std::cos(angle)), rho * std::abs(std::sin(angle)), height, n,
-                             false);
+        area += prism_transmission::SideAperture(std::abs(z), rho * std::abs(std::cos(angle)),
+                                                 rho * std::abs(std::sin(angle)), height, n, false);
       }
       area *= sides / 6.;
     }
@@ -483,12 +333,12 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
     // Sample their shrinking arcs directly to reduce variance.
     if (height <= 1) {
       if (plan.mask & (z > 0 ? 1u : 2u))
-        area += BasalArea(std::abs(z), std::sqrt(std::max(0., 1 - z * z)), phase, height, n);
+        area += prism_transmission::BasalArea(std::abs(z), std::sqrt(std::max(0., 1 - z * z)), phase, height, n);
     } else if (plan.mask & 3u) {
-      const BasalCone cone{ height, n, phase, roll_draw };
+      const prism_transmission::BasalCone cone{ height, n, phase, roll_draw };
       const bool guide_lat = !fixed && cone.angle < latitude.spread * math::kDegreeToRadD;
       if (guide_lat && !density)
-        density.emplace(PreparedLampDensity(axis));
+        density.emplace(PreparedAxisDensity(axis));
       const double elevation = light.radius_ == 0 ?
                                    light.altitude_ * math::kDegreeToRadD :
                                    std::atan2(double(point.z), std::hypot(double(point.x), double(point.y)));
@@ -507,7 +357,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
         } else if (guide_lat) {
           area += cone.SpreadArea(*density, sign, elevation, azimuth_draw);
         } else {
-          area += cone.Area(elevation - phi, horizontal * LatitudeCosine(elevation));
+          area += cone.Area(elevation - phi, horizontal * prism_transmission::LatitudeCosine(elevation));
         }
       }
     }

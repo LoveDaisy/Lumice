@@ -469,3 +469,18 @@ eligibility is introduced. The Metal offline compile and embedded-source
 fallback both depend on the geometry header through `LUMICE_METAL_SHARED_HDRS`;
 the embed generator recursively resolves its include. Native CUDA compilation
 uses the same header through the Lamp sampler include.
+
+### Host transmission optics and density preparation
+
+Native Metal/CUDA transmission preparation still uses the host
+`lamp_transmission.*` placement and sparse-drain path. Its prism optical response
+is in `core/prism_transmission.hpp`, with double angular support and aperture
+arithmetic; emitter draws, observer distances, medium clipping, whole-path
+extinction and corrected weights remain together at placement. Device kernels,
+parameter layouts and float corridor bounds retain their existing roles.
+`core/axis_density_cache.*` supplies the same value-keyed per-worker density
+copies to transmission, ordinary `DivergentEventSampler` and
+`MakeDeviceDivergentParams`; device packing preserves the high/low angular
+components and latitude normalizer. No event sampler is constructed for
+transmission. The default CPU worker supports finite-source placement;
+explicit CpuTraceBackend still refuses that capability via the existing route.

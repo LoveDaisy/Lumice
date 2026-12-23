@@ -207,6 +207,22 @@ sorted/deduplicated symmetry-orbit ownership; the Lamp shared sampler retains
 angular measure, PCG draws, proposal density and the full-support height mixture.
 The actual trace remains the acceptance authority. Sun routing is unchanged. See [backend sampling](backends/gpu-single-engine-implementation.md#81-cpu-侧为何不跟进逐光线波长as-built2026-09-25).
 
+`core/prism_transmission.hpp` owns host double-precision Fresnel, side/basal
+and equatorial apertures and basal-cone angular support, in unit circumdiameters.
+It takes prism geometry, refractive index and axis density without a source,
+medium, random stream or accumulator. `lamp_transmission.*` retains eligibility,
+attempt budgets, point/sphere draws, physical distances and outgoing direction,
+segment clipping and whole-path extinction, corrected contributions, tallies,
+sparse projection and drains. The physical distance, direction and corrected
+weight meet at the local placement/emit boundary before projection; no extra
+per-ray spatial payload is stored. Float host/device corridor bounds keep their
+existing precision and domain separately from these double integrals.
+`axis_density_cache.*` prepares axis laws for ordinary event placement,
+transmission and device packing. One thread-local full-crystal rotation is keyed
+by distribution value across scene changes and returns copies that survive
+eviction; proposals and RNG state remain caller-owned. Transmission has no
+ordinary event sampler dependency.
+
 ### Host layer allocation and feedback
 
 `core/ray_allocation.{hpp,cpp}` owns integer partitioning, adaptive probability
