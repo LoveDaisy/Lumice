@@ -4,8 +4,9 @@
 #
 #   quick : build + install + gui_unit_test + parallel gui_test correctness pool (+ opt-in Windows)
 #   gui   : standalone parallel GUI correctness evidence, no build/install
-#   full  : build + install + ctest + fast e2e + both serial gui_test pools
-#   pr    : full + shared-lib freshness + slow e2e (the CI e2e-slow shape)
+#   slow  : shared-lib freshness (all required libs) + slow e2e only, no GUI/CTest/fast-e2e
+#   full  : build + install + ctest + fast e2e + parallel GUI correctness + serial real-timing GUI
+#   pr    : full + shared-lib freshness + slow e2e (accepts --skip-gui)
 #   inner : iteration-time fast path — derives the layers from the current diff
 #
 # Two contracts this script owes its caller, both learned from how the scopes
@@ -351,17 +352,22 @@ QUICK_PYTHON
 
 usage() {
   echo "Usage:"
-  echo "  ./scripts/test.sh <quick|gui|full|pr|inner>"
+  echo "  ./scripts/test.sh <quick|gui|slow|full|pr|inner>"
   echo "  ./scripts/test.sh quick [--evidence-dir <absolute-directory>]"
+  echo "  ./scripts/test.sh pr [--skip-gui]"
   echo ""
   echo "SCOPES:"
   echo "  quick:  build + install + gui_unit_test + parallel gui_test correctness pool (--fixed-dt)"
   echo "          + optional native Windows build/ctest leg, in parallel (quick only)"
   echo "  gui:    standalone parallel correctness pool; requires an already built gui_test"
-  echo "  full:   build + install + ctest + fast e2e + serial correctness/real-timing GUI"
-  echo "  pr:     full + shared-lib freshness check + slow e2e"
+  echo "  slow:   shared-lib freshness check (liblumice, liblumice_testapi, and non-CUDA"
+  echo "          liblumice_analytic) + slow e2e (parallel correctness + serial performance);"
+  echo "          no static build, GUI, CTest, or fast e2e — pairs with quick without overlap"
+  echo "  full:   build + install + ctest + fast e2e + parallel GUI correctness + serial real-timing GUI"
+  echo "  pr:     full + shared-lib freshness check + slow e2e (accepts --skip-gui to skip"
+  echo "          both GUI layers and avoid duplicating a prior quick run)"
   echo "  inner:  iteration-time fast path — reads the current diff (merge-base..worktree),"
-  echo "          derives the affected test layers, and runs only those plus the four"
+  echo "          derives the affected test layers, and runs only those plus the five"
   echo "          diff-scoped checkers and format --check. Coarse by design: quick remains"
   echo "          the closing gate. Accepts --files <paths> to derive from an explicit"
   echo "          list instead of the diff."
@@ -373,12 +379,13 @@ usage() {
   echo "  LUMICE_WIN_QUICK_TIMEOUT:    remote build/test deadline in seconds (default 3600)."
   echo "  LUMICE_SKIP_GUI_TESTS / CI:  skip the gui_test layers (still build tests)."
   echo "  LUMICE_LIB:                  absolute path to liblumice_testapi; when set, the"
-  echo "                               pr scope trusts it and never rebuilds."
+  echo "                               slow and pr scopes trust it and never rebuild."
   echo ""
   echo "quick/full/pr configure and incrementally build static test targets before running."
   echo "Cold trees default to Release; existing static trees retain their build type."
   echo "inner builds when its derived layers need binaries; docs-only remains build-free."
-  echo "pr also ensures the shared flavor is fresh for slow e2e."
+  echo "slow/pr ensure all required shared-flavor libraries are fresh for slow e2e."
+  echo "Never stack quick and pr back-to-back on the same commit; pair quick + slow (or pr --skip-gui)."
   echo "Real-timing on a busy developer machine is best-effort, not a timing calibration."
   echo ""
   echo "QUICK SAFETY NET (full/pr/inner unchanged):"
@@ -671,9 +678,12 @@ ${roots}"
 # These two invocation literals below own the pool selections. The policy gate
 # checks the reference-regeneration and throughput copies against them.
 GUI_TEST_BIN=""
+SKIP_GUI_FLAG=0
 
 gui_skip_reason() {
-  if [[ -n ${LUMICE_SKIP_GUI_TESTS:-} ]]; then
+  if [[ ${SKIP_GUI_FLAG} -ne 0 ]]; then
+    echo "--skip-gui passed"
+  elif [[ -n ${LUMICE_SKIP_GUI_TESTS:-} ]]; then
     echo "LUMICE_SKIP_GUI_TESTS set"
   elif [[ -n ${CI:-} ]]; then
     echo "CI environment detected"
@@ -694,10 +704,12 @@ run_gui_layer() { # name fixed|real
     return 1
   fi
   local gui_command=()
-  if [[ ${SCOPE} == quick || ${SCOPE} == gui ]]; then
-    gui_command=(python3 scripts/gui_parallel.py --output-root "${QUICK_RUN}")
-  fi
   if [[ ${pool} == fixed ]]; then
+    if [[ ${SCOPE} == quick || ${SCOPE} == gui ]]; then
+      gui_command=(python3 scripts/gui_parallel.py --output-root "${QUICK_RUN}")
+    elif [[ ${SCOPE} == full || ${SCOPE} == pr ]]; then
+      gui_command=(python3 scripts/gui_parallel.py --output-root "${ROOT_DIR}/build/gui-parallel-runs")
+    fi
     run_layer "${name}" ${gui_command[@]+"${gui_command[@]}"} "$GUI_TEST_BIN" --fixed-dt --filter "-perf_test,-revert_repushes_server_display_state,-zorder_priority_persists_across_rerun" --no-user-config
   else
     run_layer "${name}" "$GUI_TEST_BIN" --filter "perf_test,revert_repushes_server_display_state,zorder_priority_persists_across_rerun" --no-user-config
@@ -946,7 +958,7 @@ layer_slow_e2e_cmd() {
 }
 
 # ---------------------------------------------------------------------------
-# Shared library (pr scope only)
+# Shared library (slow and pr scopes)
 # ---------------------------------------------------------------------------
 
 # Read — not copied — out of test/e2e/capi_runner.py, because that is the code
@@ -957,6 +969,7 @@ layer_slow_e2e_cmd() {
 # how its static tree was configured, while lib_candidates() defaults to
 # Release — see the non-Release warning in ensure_shared_lib.
 SHARED_LIB_CANDIDATES=""
+REQUIRED_SHARED_LIBS=()
 
 read_shared_lib_candidates() {
   local out bad
@@ -967,7 +980,7 @@ sys.path.insert(0, ".")
 from test.e2e.capi_runner import lib_candidates
 for p in lib_candidates(Path("."), sys.argv[1]):
     print(p)
-' "${BUILD_TYPE}") || die "shared-lib candidates: could not read test/e2e/capi_runner.py::lib_candidates via python3 — the pr scope cannot tell which library the slow e2e layer would load"
+' "${BUILD_TYPE}") || die "shared-lib candidates: could not read test/e2e/capi_runner.py::lib_candidates via python3 — the ${SCOPE} scope cannot tell which library the slow e2e layer would load"
   [[ -n ${out} ]] || die "shared-lib candidates: capi_runner.py::lib_candidates returned nothing"
   # Shape check, in the same fail-loud spirit as the policy gate's filter
   # extraction: it cannot prove the list is right (nothing here can — that is the
@@ -982,7 +995,7 @@ ${bad}"
 
 # Reads what preflight resolved rather than resolving on demand, so the python3
 # call happens once per run and before any layer. Unset means a caller reached
-# here without the preflight the pr scope does — an empty candidate list would
+# here without the preflight the slow/pr scopes do — an empty candidate list would
 # otherwise read as "library not found", which is a wrong answer that looks like
 # a normal one.
 shared_lib_candidates() {
@@ -1004,6 +1017,57 @@ EOF
   return 1
 }
 
+# Match scripts/check_export_surface.py::cuda_configured: a CUDA shared
+# configure does not build liblumice_analytic (doc/interfaces/analytic-api.md §2.3).
+shared_cuda_configured() {
+  local cache
+  for cache in "build/CMakeCache.txt" "build/cmake_build/shared/CMakeCache.txt"; do
+    if [[ -f ${cache} ]] \
+        && grep -qiE '^BUILD_SHARED_LIBS:[^=]+=(ON|YES|TRUE|1)[[:space:]]*$' "${cache}" \
+        && grep -qiE '^LUMICE_CUDA_ENABLED:[^=]+=(ON|YES|TRUE|1)[[:space:]]*$' "${cache}"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Given the resolved liblumice_testapi.<ext> path, populate REQUIRED_SHARED_LIBS
+# with every shared library slow-e2e expects in that directory: liblumice_testapi,
+# liblumice, and (for non-CUDA builds) liblumice_analytic. A partial target build
+# can leave liblumice_testapi present and fresh while its sibling libraries are
+# absent or stale.
+resolve_required_shared_libs() { # testapi_lib
+  local testapi=$1 dir ext
+  dir=$(dirname "${testapi}")
+  ext=${testapi##*.}
+  REQUIRED_SHARED_LIBS=("${testapi}" "${dir}/liblumice.${ext}")
+  if ! shared_cuda_configured; then
+    REQUIRED_SHARED_LIBS+=("${dir}/liblumice_analytic.${ext}")
+  fi
+}
+
+missing_shared_libs() { # prints comma-separated missing paths, or empty
+  local p missing=""
+  for p in ${REQUIRED_SHARED_LIBS[@]+"${REQUIRED_SHARED_LIBS[@]}"}; do
+    if [[ ! -f ${p} ]]; then
+      if [[ -n ${missing} ]]; then missing="${missing}, "; fi
+      missing="${missing}${p}"
+    fi
+  done
+  printf '%s' "${missing}"
+}
+
+find_shared_cli() {
+  local c
+  for c in "build/cmake_install/shared/Lumice" "build/${BUILD_TYPE}/shared/bin/Lumice"; do
+    if [[ -f ${c} && -x ${c} ]]; then
+      printf '%s/%s' "${ROOT_DIR}" "${c}"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Written after a successful shared build. The library's own mtime is not a
 # sufficient reference point: a source change that the shared flavor does not
 # compile (src/gui/, which this flavor does not build) leaves ninja with nothing
@@ -1019,16 +1083,21 @@ SHARED_STAMP="build/cmake_build/shared/.lumice_test_sh_build_stamp"
 # regressions. Consequence worth knowing: right after a fresh clone or a branch
 # switch, every source file is newer than any pre-existing library, so this
 # reports stale and rebuilds. That is the safe direction, not a defect.
-shared_lib_stale_reason() { # lib
-  local ref=$1 newer
+# Evaluates against the oldest required library so a partial rebuild of only
+# liblumice_testapi cannot hide a stale sibling.
+shared_lib_stale_reason() { # libs...
+  local ref="" p newer
+  for p in "$@"; do
+    if [[ -z ${ref} || ${p} -ot ${ref} ]]; then ref=${p}; fi
+  done
   # The stamp only ever moves the reference point forward, never back.
   if [[ -f ${SHARED_STAMP} && ${SHARED_STAMP} -nt ${ref} ]]; then ref=${SHARED_STAMP}; fi
   newer=$(find src CMakeLists.txt cmake/CPM.cmake -newer "${ref}" -print 2>/dev/null | head -1)
-  [[ -n ${newer} ]] && printf 'stale (%s is newer)' "${newer}"
+  if [[ -n ${newer} ]]; then printf 'stale (%s is newer)' "${newer}"; fi
 }
 
 ensure_shared_lib() {
-  local lib reason
+  local lib reason missing
   if [[ -n ${LUMICE_LIB:-} ]]; then
     if [[ -f ${LUMICE_LIB} ]]; then
       skip_layer shared-lib "LUMICE_LIB=${LUMICE_LIB} — caller-supplied, not rebuilt"
@@ -1049,10 +1118,16 @@ ensure_shared_lib() {
   if [[ -z ${lib} ]]; then
     reason="missing"
   else
-    reason=$(shared_lib_stale_reason "${lib}")
-    if [[ -z ${reason} ]]; then
-      skip_layer shared-lib "${lib} is present and fresh"
-      return 0
+    resolve_required_shared_libs "${lib}"
+    missing=$(missing_shared_libs)
+    if [[ -n ${missing} ]]; then
+      reason="missing (${missing})"
+    else
+      reason=$(shared_lib_stale_reason "${REQUIRED_SHARED_LIBS[@]}")
+      if [[ -z ${reason} ]]; then
+        skip_layer shared-lib "${lib} (+ required siblings) present and fresh"
+        return 0
+      fi
     fi
   fi
 
@@ -1062,14 +1137,23 @@ ensure_shared_lib() {
   local rc=$?
   annotate_last_layer "${reason}"
   if [[ ${rc} -eq 0 ]]; then
-    # Only after the build succeeded, and only if it produced something to vouch
-    # for: a build that leaves no library behind must not be recorded as fresh.
-    if find_shared_lib > /dev/null; then
-      : > "${SHARED_STAMP}" || printf 'test.sh: warning: could not write %s\n' "${SHARED_STAMP}" >&2
-    else
+    # Only after the build succeeded, and only if every required library was
+    # produced: a partial build must not be recorded as fresh.
+    lib=$(find_shared_lib) || lib=""
+    if [[ -z ${lib} ]]; then
       annotate_last_layer "build succeeded but no liblumice_testapi found in any candidate path"
       rc=1
       LAYER_STATUS[$(( ${#LAYER_STATUS[@]} - 1 ))]=FAIL
+    else
+      resolve_required_shared_libs "${lib}"
+      missing=$(missing_shared_libs)
+      if [[ -n ${missing} ]]; then
+        annotate_last_layer "build succeeded but required shared library missing: ${missing}"
+        rc=1
+        LAYER_STATUS[$(( ${#LAYER_STATUS[@]} - 1 ))]=FAIL
+      else
+        : > "${SHARED_STAMP}" || printf 'test.sh: warning: could not write %s\n' "${SHARED_STAMP}" >&2
+      fi
     fi
   fi
   return ${rc}
@@ -1087,7 +1171,7 @@ fi
 SCOPE=$1
 INNER_FILES=()
 case "${SCOPE}" in
-  quick|gui|full|pr) ;;
+  quick|gui|slow|full|pr) ;;
   inner)
     shift
     if [[ $# -gt 0 ]]; then
@@ -1128,6 +1212,15 @@ if [[ ${SCOPE} == quick || ${SCOPE} == gui ]]; then
     shift 2
   done
   quick_init
+elif [[ ${SCOPE} == pr ]]; then
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --skip-gui) SKIP_GUI_FLAG=1 ;;
+      *) die "pr: unknown option: $1 (only --skip-gui is accepted)" ;;
+    esac
+    shift
+  done
 fi
 
 if [[ $# -gt 1 ]]; then
@@ -1143,12 +1236,29 @@ if [[ ${SCOPE} == gui ]]; then
   print_summary gui
   exit $?
 fi
-if [[ ${SCOPE} != quick ]]; then check_pytest_addopts; fi
-# Resolve before any layer runs, so a
-# read failure costs nothing already spent. Only the pr scope consults it.
-if [[ ${SCOPE} == pr ]]; then
+if [[ ${SCOPE} == full || ${SCOPE} == pr ]]; then check_pytest_addopts; fi
+# Resolve before any layer runs, so a read failure costs nothing already spent.
+if [[ ${SCOPE} == pr || ${SCOPE} == slow ]]; then
   preflight_pytest_slow_pools
   SHARED_LIB_CANDIDATES=$(read_shared_lib_candidates) || exit $?
+fi
+
+if [[ ${SCOPE} == slow ]]; then
+  printf 'test.sh: scope=%s  build_type=%s  flavor=shared\n' "${SCOPE}" "${BUILD_TYPE}"
+  if ensure_shared_lib; then
+    SHARED_CLI=""
+    if [[ -z ${LUMICE_BIN:-} ]]; then
+      SHARED_CLI=$(find_shared_cli) || SHARED_CLI=""
+    fi
+    if [[ -n ${SHARED_CLI} ]]; then
+      export LUMICE_BIN="${SHARED_CLI}"
+    fi
+    run_layer slow-e2e layer_slow_e2e_cmd
+  else
+    skip_layer slow-e2e "skipped because the shared library could not be provided"
+  fi
+  print_summary slow
+  exit $?
 fi
 
 printf 'test.sh: scope=%s  build_type=%s  flavor=static\n' "${SCOPE}" "${BUILD_TYPE}"
