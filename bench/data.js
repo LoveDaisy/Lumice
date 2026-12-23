@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798021348902,
+  "lastUpdate": 1798021351463,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "a1032e9d25c9afd96aab2b93eba10dea6fe56c8a",
-          "message": "Merge pull request #749 from LoveDaisy/goal/remove-the-unused-tl-expected-dependency\n\nRemove the unused tl-expected dependency",
-          "timestamp": "2026-12-09T00:14:13+08:00",
-          "tree_id": "ece8e22150cd8b3b0f9af010c1eceefcdbc04905",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/a1032e9d25c9afd96aab2b93eba10dea6fe56c8a"
-        },
-        "date": 1796747033187,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 101.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "222ba8591dd089359cf6aa6a29039fb3c28ee912",
           "message": "Merge pull request #752 from LoveDaisy/goal/add-divergent-light-core-math-header-and-bandsum\n\nAdd divergent light core math header and BandSum oracle",
           "timestamp": "2026-12-09T00:41:58+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.7,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5ed405359c5cafba2844c310fb13e030db0ff9b2",
+          "message": "Merge pull request #864 from LoveDaisy/goal/build-bilingual-lumice-homepage-and-interactive\n\nBuild bilingual Lumice homepage and interactive engineering dashboards",
+          "timestamp": "2026-12-23T18:19:37+08:00",
+          "tree_id": "d6231e0ee0a2dcf21abd6d2ff5cf690848f1cf59",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/5ed405359c5cafba2844c310fb13e030db0ff9b2"
+        },
+        "date": 1798021350940,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 95.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 90,
             "unit": "%"
           }
         ]
