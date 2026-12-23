@@ -31,7 +31,7 @@
 #include "core/filter_spec.hpp"
 #include "core/math.hpp"
 #include "core/raypath.hpp"
-#include "core/simulator.hpp"
+#include "core/trace_ops.hpp"
 
 namespace lumice {
 namespace {

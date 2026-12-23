@@ -6,7 +6,7 @@
 #include <cstring>
 #include <initializer_list>
 
-#include "core/simulator.hpp"
+#include "core/trace_ops.hpp"
 #include "gui/axis_presets.hpp"
 
 namespace {

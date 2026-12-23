@@ -99,7 +99,6 @@
 #include "core/shared/traversal_shared.h"
 #include "core/trace_ops.hpp"
 #include "core/ray_allocation.hpp"
-#include "core/simulator.hpp"
 #include "util/logger.hpp"
 
 namespace lumice {

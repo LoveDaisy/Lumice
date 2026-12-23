@@ -287,6 +287,7 @@ set(LUMICE_LAYER_sim_FILES
   core/ray_allocation.hpp
   core/simulator.cpp
   core/simulator.hpp
+  core/trace_ops.cpp
   core/trace_ops.hpp
   core/wl_stratifier.hpp
   core/worker_projection.cpp

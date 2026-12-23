@@ -63,7 +63,6 @@
 #include "core/raypath.hpp"
 #include "core/scatter_accum.hpp"
 #include "core/ray_allocation.hpp"
-#include "core/simulator.hpp"  // detail::CountEntrySubTris / BuildEntrySubTris
 #include "core/trace_ops.hpp"
 #include "util/color_data.hpp"
 #include "util/env_knobs.hpp"

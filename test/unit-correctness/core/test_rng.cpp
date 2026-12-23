@@ -10,7 +10,7 @@
 #include "core/math.hpp"
 #include "core/shared/lat_path_selection.hpp"
 #include "core/shared/pcg_shared.h"
-#include "core/simulator.hpp"
+#include "core/trace_ops.hpp"
 #include "util/threading_pool.hpp"
 
 namespace {

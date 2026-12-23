@@ -104,6 +104,21 @@ Simulation lifecycle and result drainage are separate facts:
 
 A final result requires both production completion and drain completion. The detailed C contract is in `interfaces/c_api.md` and `interfaces/capi-lifecycle-architecture.md`.
 
+### CPU crystal tracing
+
+`core/trace_ops.hpp` / `.cpp` own the stateless CPU ray primitives: entry geometry,
+parallel-source and continuation initialization, surface interaction, propagation,
+path recording, filtering, color masks and continuation classification. Backends
+include this boundary directly rather than the worker's `simulator.hpp`.
+
+Both the default CPU worker and `CpuTraceBackend` use `TraceCrystalHit` to order
+propagation, optional child selection, recording and collection. Its inputs name
+one crystal and one hit's physical collection rules; it owns no session state.
+Directed finite-source sampling selects children before recording. The worker
+retains finite-source incidence and placement, chain interning and projection;
+the backend retains host injection and exit-record packing. The two routes keep
+their existing geometry cadence, recording modes, batch sizes and layer budgets.
+
 ## 4. Geometry, rendering, and analysis
 
 ### Geometry and simulation

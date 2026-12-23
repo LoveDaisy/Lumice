@@ -1,4 +1,4 @@
-// Tests for src/core/simulator.cpp::CollectData multi-group overload —
+// Tests for src/core/trace_ops.cpp::CollectData multi-group overload —
 // scrum-color-predicate-symmetry Step 5.
 //
 // Covers:
@@ -25,7 +25,7 @@
 #include "core/filter_spec.hpp"
 #include "core/math.hpp"
 #include "core/raypath.hpp"
-#include "core/simulator.hpp"
+#include "core/trace_ops.hpp"
 
 namespace lumice {
 namespace {

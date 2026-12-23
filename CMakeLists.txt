@@ -624,6 +624,7 @@ set(lumice_core_src
   "${PROJ_SRC_DIR}/core/raypath.cpp"
   "${PROJ_SRC_DIR}/core/ray_allocation.cpp"
   "${PROJ_SRC_DIR}/core/simulator.cpp"
+  "${PROJ_SRC_DIR}/core/trace_ops.cpp"
   "${PROJ_SRC_DIR}/core/worker_projection.cpp")
 
 # Metal backend (Apple only). task-metal-build-time-metallib (#283): the GPU

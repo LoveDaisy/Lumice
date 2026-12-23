@@ -12,7 +12,7 @@
 #include "core/divergent_pose.hpp"
 #include "core/math.hpp"
 #include "core/shared/lat_path_selection.hpp"
-#include "core/simulator.hpp"
+#include "core/trace_ops.hpp"
 
 namespace lumice {
 // Batches revisit the same crystal laws on a worker. Keep a full rotation (a smaller FIFO
