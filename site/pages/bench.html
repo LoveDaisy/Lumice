@@ -78,7 +78,7 @@
       <section class="scope-grid" aria-label="Benchmark scope">
         <div class="scope-card">
           <h3 data-i18n="bench.scope.card1.title">What the CI benchmark measures</h3>
-          <p data-i18n="bench.scope.card1.body">Each push to main runs Lumice benchmark -f examples/bench_config.json across four GitHub-hosted runners. Single-worker and Multi-worker measure 1 thread and PhysicalCoreCount() threads respectively; Parallel Efficiency reports multi / (single × cores) as a percentage. Up to 100 recent runs are retained in bench/data.js.</p>
+          <p data-i18n="bench.scope.card1.body">Each push to main runs Lumice benchmark -f examples/bench_config.json on four GitHub-hosted runners. CPU single uses 1 worker and overrides the ray count to 2M; CPU multi uses PhysicalCoreCount() workers and the configured 10M rays. Both report rays/s. CI computes efficiency as multi / (single × actual multi-pass workers) × 100%. Up to 100 recent runs are retained in bench/data.js.</p>
         </div>
         <div class="scope-card">
           <h3 data-i18n="bench.scope.card2.title">Reading cloud runner noise &amp; gaps</h3>

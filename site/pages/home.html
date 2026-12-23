@@ -63,20 +63,7 @@
     <!-- Hero: Lead with the Optical Phenomenon -->
     <section class="hero-section">
       <div class="container">
-        <figure class="hero-plate">
-          <button type="button" class="plate-trigger hero-plate-frame" data-lightbox-src="{{ASSET_PREFIX}}/figs/example_img_01.jpg" data-lightbox-id="home.hero.figId" data-lightbox-cap="home.hero.figCaption">
-            <img src="{{ASSET_PREFIX}}/figs/example_img_01.jpg" alt="Simulated ice halo display: upper tangent arc, parhelic circle, supralateral and Parry arcs from horizontal hexagonal columns at 20 degree solar altitude" width="1920" height="1080" fetchpriority="high">
-          </button>
-          <figcaption class="plate-caption">
-            <div>
-              <span class="plate-fig-id" data-i18n="home.hero.figId">Fig. 1</span>
-              <span data-i18n="home.hero.figCaption">Horizontal hexagonal columns at 20° solar altitude: upper tangent arc, parhelic circle, supralateral and Parry arcs traced across 9 spectral bands (450–770 nm).</span>
-            </div>
-            <span class="plate-meta" data-i18n="home.hero.figMeta">examples/config_example.json · Linear f=14 mm · 450M rays</span>
-          </figcaption>
-        </figure>
-
-        <div class="hero-body">
+        <div class="hero-top">
           <div>
             <p class="eyebrow" data-i18n="home.eyebrow">C++17 · Native Desktop GUI &amp; CLI · Open Source</p>
             <h1 class="hero-title">Lumice</h1>
@@ -94,6 +81,20 @@
             </div>
           </div>
 
+        <figure class="hero-plate">
+          <button type="button" class="plate-trigger hero-plate-frame" data-lightbox-src="{{ASSET_PREFIX}}/figs/example_img_01.jpg" data-lightbox-id="home.hero.figId" data-lightbox-cap="home.hero.figCaption">
+            <img src="{{ASSET_PREFIX}}/figs/example_img_01.jpg" data-i18n-alt="home.hero.figCaption" alt="Horizontal hexagonal columns with uniform roll at 20° solar altitude, rendered across 9 wavelengths (450–770 nm)." width="1920" height="1080" fetchpriority="high">
+          </button>
+          <figcaption class="plate-caption">
+            <div>
+              <span class="plate-fig-id" data-i18n="home.hero.figId">Fig. 1</span>
+              <span data-i18n="home.hero.figCaption">Horizontal hexagonal columns with uniform roll at 20° solar altitude, rendered across 9 wavelengths (450–770 nm).</span>
+            </div>
+            <span class="plate-meta" data-i18n="home.hero.figMeta">examples/config_example.json · Linear f=14 mm · 450M rays</span>
+          </figcaption>
+        </figure>
+
+        </div>
           <ul class="spec-list">
             <li>
               <span class="spec-label" data-i18n="home.spec.speed.label">High-Throughput Ray Tracing</span>
@@ -112,7 +113,7 @@
               <span class="spec-desc" data-i18n="home.spec.analyze.desc">Discover which optical ray paths contribute to a scene or sky cone, then inspect sky curves, crystal poses, u-Sphere support, and 1D contribution profiles in linked views.</span>
             </li>
           </ul>
-        </div>
+
       </div>
     </section>
 
@@ -129,54 +130,54 @@
         <div class="plates-grid">
           <figure class="plate-card is-square">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/sim05E_50M.jpg" data-lightbox-id="home.plate.1.id" data-lightbox-cap="home.plate.1.desc">
-              <img src="{{ASSET_PREFIX}}/figs/sim05E_50M.jpg" alt="Full-sky fisheye composite halo render with 22 degree halo, parhelia, tangent arcs, parhelic circle, and supralateral arcs" width="800" height="800" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/sim05E_50M.jpg" data-i18n-alt="home.plate.1.desc" alt="Full-sky composite rendered with 50M rays in a fisheye projection." width="800" height="800" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.1.id">Fig. 2</span>
               <strong data-i18n="home.plate.1.title">Full-sky fisheye composite.</strong>
-              <span data-i18n="home.plate.1.desc">22° circular halo, parhelia (sun dogs), upper and lower tangent arcs, parhelic circle, and supralateral / circumzenithal arcs traced with 50M rays.</span>
+              <span data-i18n="home.plate.1.desc">Full-sky composite rendered with 50M rays in a fisheye projection.</span>
             </figcaption>
           </figure>
 
           <figure class="plate-card is-companion">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/example_img_02.jpg" data-lightbox-id="home.plate.2.id" data-lightbox-cap="home.plate.2.desc">
-              <img src="{{ASSET_PREFIX}}/figs/example_img_02.jpg" alt="Dual equal-area fisheye render showing upper sky and lower sky hemispheres simultaneously" width="2048" height="1024" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/example_img_02.jpg" data-i18n-alt="home.plate.2.desc" alt="Dual equal-area fisheye views from examples/config_example.json with a 120° field of view." width="2048" height="1024" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.2.id">Fig. 3</span>
-              <strong data-i18n="home.plate.2.title">Dual equal-area fisheye (upper and lower sky).</strong>
-              <span data-i18n="home.plate.2.desc">Simultaneous 120° upper and lower hemisphere projections from examples/config_example.json showing upper tangent arc, parhelic circle, subsun, and subhelic arcs.</span>
+              <strong data-i18n="home.plate.2.title">Dual equal-area fisheye views.</strong>
+              <span data-i18n="home.plate.2.desc">Dual equal-area fisheye views from examples/config_example.json with a 120° field of view.</span>
             </figcaption>
           </figure>
 
           <figure class="plate-card">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/44-degree-parhelia.jpg" data-lightbox-id="home.plate.3.id" data-lightbox-cap="home.plate.3.desc">
-              <img src="{{ASSET_PREFIX}}/figs/44-degree-parhelia.jpg" alt="Two-layer multi-scattering simulation showing 44 degree parhelia, 22 degree parhelia, and sun pillar" width="800" height="456" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/44-degree-parhelia.jpg" data-i18n-alt="home.plate.3.desc" alt="Two-layer multi-scattering example: compare the secondary 44° parhelia with the inner 22° parhelia." width="800" height="456" loading="lazy">
             </button>
             <figcaption>
               <span class="plate-fig-id" data-i18n="home.plate.3.id">Fig. 4</span>
               <strong data-i18n="home.plate.3.title">44° parhelia via two-layer multi-scattering.</strong>
-              <span data-i18n="home.plate.3.desc">Oriented plate crystals layered over randomly oriented columns reproduce secondary 44° parhelia alongside 22° parhelia and sun pillar.</span>
+              <span data-i18n="home.plate.3.desc">Two-layer multi-scattering example: compare the secondary 44° parhelia with the inner 22° parhelia.</span>
             </figcaption>
           </figure>
 
           <figure class="plate-card">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/gui_scattering_combined.jpg" data-lightbox-id="home.plate.5.id" data-lightbox-cap="home.plate.5.desc">
-              <img src="{{ASSET_PREFIX}}/figs/gui_scattering_combined.jpg" alt="Comparison of single scattering and two-layer multi-scattering in oriented plate crystals" width="3616" height="1228" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/gui_scattering_combined.jpg" data-i18n-alt="home.plate.5.desc" alt="Side-by-side GUI views comparing single scattering with two-layer multi-scattering." width="3616" height="1228" loading="lazy">
             </button>
             <figcaption>
-              <span class="plate-fig-id" data-i18n="home.plate.5.id">Fig. 6</span>
+              <span class="plate-fig-id" data-i18n="home.plate.5.id">Fig. 5</span>
               <strong data-i18n="home.plate.5.title">Single scattering vs. two-layer multi-scattering.</strong>
-              <span data-i18n="home.plate.5.desc">Direct side-by-side comparison in oriented plate ice showing secondary arcs emerging when rays interact with a second crystal layer.</span>
+              <span data-i18n="home.plate.5.desc">Side-by-side GUI views comparing single scattering with two-layer multi-scattering.</span>
             </figcaption>
           </figure>
 
           <figure class="plate-card is-wide">
             <button type="button" class="plate-trigger" data-lightbox-src="{{ASSET_PREFIX}}/figs/gui_lens_projections_combined.jpg" data-lightbox-id="home.plate.4.id" data-lightbox-cap="home.plate.4.desc">
-              <img src="{{ASSET_PREFIX}}/figs/gui_lens_projections_combined.jpg" alt="Five real-time lens projections side by side: Linear, Equidistant, Equal Area, Stereographic, and Orthographic" width="3219" height="668" loading="lazy">
+              <img src="{{ASSET_PREFIX}}/figs/gui_lens_projections_combined.jpg" data-i18n-alt="home.plate.4.desc" alt="Linear, Equidistant, Equal Area, Stereographic, and Orthographic projections re-projected interactively from the same accumulated sky." width="3219" height="668" loading="lazy">
             </button>
             <figcaption>
-              <span class="plate-fig-id" data-i18n="home.plate.4.id">Fig. 5</span>
+              <span class="plate-fig-id" data-i18n="home.plate.4.id">Fig. 6</span>
               <strong data-i18n="home.plate.4.title">Five real-time lens projections.</strong>
               <span data-i18n="home.plate.4.desc">Linear, Equidistant, Equal Area, Stereographic, and Orthographic projections re-projected interactively from the same accumulated sky.</span>
             </figcaption>
@@ -246,25 +247,41 @@
 
         <div class="quickstart-panel" data-start-panel="release">
           <div class="quickstart-grid">
-            <ol class="steps-list">
-              <li data-i18n="home.start.rel.s1">Download the archive matching your platform from GitHub Releases and extract the entire archive to a new directory.</li>
-              <li data-i18n="home.start.rel.s2">Keep all bundled shared libraries alongside the binaries (both engine DLLs on Windows; the lib/ directory on Linux x64).</li>
-              <li data-i18n="home.start.rel.s3">Launch LumiceGUI for interactive editing and preview, or run the Lumice CLI on a JSON config file.</li>
-              <li data-i18n="home.start.rel.s4">Optional GPU acceleration: pass --backend cuda (Windows) or --backend metal (macOS) on the CLI, or enable Use GPU in the GUI when a compatible device is detected.</li>
+            <div><ol class="steps-list">
+              <li data-i18n="home.start.rel.s1">Download and fully extract the package for your platform. Check System Requirements below first.</li>
+              <li data-i18n="home.start.rel.s2">Keep all bundled libraries: on Windows, keep both engine DLLs beside both executables; on Linux x64, keep the lib/ tree intact. Open a terminal in the extracted directory containing Lumice.</li>
+              <li data-i18n="home.start.rel.s3">Save the linked bench_config.json beside the executable, using that exact filename (not .json.txt). It is a 10M-ray prism scene with one output view.</li>
+              <li data-i18n="home.start.rel.s4">Run the CPU command for your platform. Images are written to out/ in this directory. For the GUI, open LumiceGUI.exe (Windows), LumiceGUI.app (macOS), or LumiceGUI (Linux x64). Linux ARM64 has CLI only.</li>
             </ol>
-            <div class="code-block">
-              <div class="code-block-head">
-                <span data-i18n="home.start.rel.codeLabel">CLI first run &amp; optional GPU check</span>
-                <button type="button" class="copy-btn" data-copy-target="code-release" data-i18n="copy.idle">Copy</button>
+              <p><a href="https://raw.githubusercontent.com/LoveDaisy/Lumice/main/examples/bench_config.json" data-i18n="home.start.example">Save CPU example: bench_config.json</a></p>
+              <p><a href="https://raw.githubusercontent.com/LoveDaisy/Lumice/main/examples/config_example.json" data-i18n="home.start.heroExample">Hero scene: config_example.json (450M rays)</a></p>
+              <p><a href="#requirements" data-i18n="home.sys.fullGuide">Read Full System Requirements</a></p>
+            </div>
+            <div class="release-commands">
+              <div class="code-block">
+                <div class="code-block-head">
+                  <span>Windows · PowerShell</span>
+                  <button type="button" class="copy-btn" data-copy-target="code-windows" data-i18n="copy.idle">Copy</button>
+                </div>
+                <pre><code id="code-windows">.\Lumice.exe -f .\bench_config.json -o .\out --backend cpu</code></pre>
               </div>
-              <pre><code id="code-release">./Lumice --version
-./Lumice -f config_example.json -o ./out
-
-# Optional GPU benchmark check (macOS Metal / Windows CUDA)
-./Lumice benchmark -f bench_config.json --backend metal
-Lumice.exe benchmark -f bench_config.json --backend cuda</code></pre>
+              <div class="code-block">
+                <div class="code-block-head">
+                  <span>macOS · Terminal</span>
+                  <button type="button" class="copy-btn" data-copy-target="code-mac" data-i18n="copy.idle">Copy</button>
+                </div>
+                <pre><code id="code-mac">./Lumice -f ./bench_config.json -o ./out --backend cpu</code></pre>
+              </div>
+              <div class="code-block">
+                <div class="code-block-head">
+                  <span>Linux · Terminal</span>
+                  <button type="button" class="copy-btn" data-copy-target="code-linux" data-i18n="copy.idle">Copy</button>
+                </div>
+                <pre><code id="code-linux">./Lumice -f ./bench_config.json -o ./out --backend cpu</code></pre>
+              </div>
             </div>
           </div>
+          <details class="gpu-note"><summary data-i18n="home.start.gpu">Optional GPU tracing</summary><p data-i18n="home.start.gpuNote">After the CPU run succeeds, replace --backend cpu with --backend cuda on Windows or with --backend metal on Apple silicon macOS 13+. Check the reported backend for CPU fallback.</p></details>
         </div>
 
         <div class="quickstart-panel" data-start-panel="source" hidden>
@@ -287,7 +304,7 @@ Lumice.exe benchmark -f bench_config.json --backend cuda</code></pre>
 ./build/cmake_install/static/LumiceGUI</code></pre>
             </div>
             <div class="note-box">
-              <p style="margin:0" data-i18n="home.start.src.note">Runtime note: examples/config_example.json traces 9 wavelengths × 50M = 450M total rays (~2 minutes on a modern multi-core CPU) and writes four rendered images. Set "ray_num": 100000 for a quick smoke test.</p>
+              <p style="margin:0" data-i18n="home.start.src.note">examples/config_example.json requests 450M total rays across 9 wavelengths and contains four output views. For a smaller first run, use examples/bench_config.json (10M rays), or reduce scene.ray_num in a saved copy.</p>
             </div>
           </div>
         </div>

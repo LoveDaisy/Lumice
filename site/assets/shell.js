@@ -108,6 +108,10 @@ export function applyTranslations(root = document) {
     el.textContent = t(lang, key);
   });
 
+  root.querySelectorAll("[data-i18n-alt]").forEach((el) => {
+    el.setAttribute("alt", t(lang, el.getAttribute("data-i18n-alt")));
+  });
+
   root.querySelectorAll("[data-i18n-aria]").forEach((el) => {
     const key = el.getAttribute("data-i18n-aria");
     el.setAttribute("aria-label", t(lang, key));
