@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798008128642,
+  "lastUpdate": 1798008131142,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "00fd6be736e0efaf8ab208e9f62fb56891aee678",
-          "message": "Merge pull request #747 from LoveDaisy/goal/keep-dependencies-out-of-the-install-tree\n\nfix(cmake): keep dependency files out of install prefix",
-          "timestamp": "2026-12-08T19:18:58+08:00",
-          "tree_id": "4f69445e3d909d75c74dd42f33cfcc5cfe08abf1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/00fd6be736e0efaf8ab208e9f62fb56891aee678"
-        },
-        "date": 1796729199606,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 94.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 93.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "200a0430b25f1d1a2c13430a11eeb8d5bd282857",
           "message": "Merge pull request #748 from LoveDaisy/goal/sync-path-inspector-doc-with-independent-main-pi\n\nSync path-inspector doc with independent main-picture layers",
           "timestamp": "2026-12-08T20:28:35+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8263832d8d64903a0ddb7ab14049b90692211bea",
+          "message": "Merge pull request #860 from LoveDaisy/goal/ship-time-efficient-cpu-single-exit-sampling-for\n\nShip time-efficient CPU single-exit sampling for ordinary horizontal-column lamps",
+          "timestamp": "2026-12-23T14:37:25+08:00",
+          "tree_id": "0428823f7972cfb95f97e1c7efba6c3a6d26be9e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/8263832d8d64903a0ddb7ab14049b90692211bea"
+        },
+        "date": 1798008130612,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 84.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.8,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94,
             "unit": "%"
           }
         ]
