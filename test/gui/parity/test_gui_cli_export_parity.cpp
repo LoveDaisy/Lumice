@@ -1195,12 +1195,12 @@ constexpr int kLinesOnlySceneCount = sizeof(kLinesOnlyScenes) / sizeof(kLinesOnl
 // The four overrides a lines-only scene applies to its base row — see the note above for why
 // each is what it is. The exposure is the EV slider's domain floor, not a smaller number.
 constexpr float kLinesOnlyExposureOffset = -8.0f;
-// Default lines-only budget (narrow rings keep 1M so rays still land inside their 1 deg FOV),
-// pinned rather than inherited from the base row: the white canvas (`{1, 1, 1}`) saturates every
-// visible pixel before display-space annotation compositing (`display_overlay: true` in
+// Default lines-only budget (the narrow-ring fixtures retain their existing 1M budget), pinned
+// rather than inherited from the base row: the white canvas (`{1, 1, 1}`) saturates every visible
+// pixel before display-space annotation compositing (`display_overlay: true` in
 // `RenderConsumer::FinishPixel`, matching the preview shader), so simulated radiance leaves no
 // trace on either arm and a larger ray budget buys only wall-clock. 0.125M (125,000 rays) is the
-// smallest dyadic fraction above the Rays(M) slider's 0.1M domain floor (`kRayNumMinMillions`),
+// smallest power of two above the Rays(M) slider's 0.1M domain floor (`kRayNumMinMillions`),
 // keeping `ExpectedSimRayNum()` exact in float. Verified across N=20 runs of all 7 non-narrow
 // scenes: identical `n_diff / maxcc` to the former 16M budget, zero `CLI > GUI` channels on
 // `styled_circles`, exact pixel match on single-sided horizon/circle drop breaks, and ~31x faster
