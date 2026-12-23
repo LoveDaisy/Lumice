@@ -89,7 +89,7 @@ struct AllocationProbe {
 };
 
 template <class Backend>
-AllocationProbe RunAllocationProbe(float distance) {
+AllocationProbe RunAllocationProbe(float distance, bool ordinary_d65) {
   SceneConfig scene{};
   scene.max_hits_ = 5;
   scene.ray_allocation_ = SceneConfig::RayAllocationMode::kAdaptive;
@@ -107,7 +107,11 @@ AllocationProbe RunAllocationProbe(float distance) {
   setting.crystal_.param_ = prism;
   setting.crystal_.axis_.latitude_dist = setting.crystal_.axis_.azimuth_dist =
       setting.crystal_.axis_.roll_dist = { DistributionType::kUniform, 0.0f, 360.0f };
-  setting.crystal_proportion_ = 1.0f;
+  if (ordinary_d65) {
+    scene.light_source_.spectrum_ = IlluminantType::kD65;
+    setting.crystal_.axis_.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+  }
+  setting.crystal_proportion_ = 7.25f;
   MsInfo ms;
   ms.prob_ = 0.0f;
   ms.setting_.push_back(setting);
@@ -141,9 +145,9 @@ AllocationProbe RunAllocationProbe(float distance) {
 }
 
 template <class Backend>
-void CheckAllocationDistanceLaw() {
-  const auto a = RunAllocationProbe<Backend>(10.0f);
-  const auto b = RunAllocationProbe<Backend>(20.0f);
+void CheckAllocationDistanceLaw(bool ordinary_d65) {
+  const auto a = RunAllocationProbe<Backend>(10.0f, ordinary_d65);
+  const auto b = RunAllocationProbe<Backend>(20.0f, ordinary_d65);
   ASSERT_EQ(a.tally.rays, 8192u);
   ASSERT_EQ(b.tally.rays, a.tally.rays);
   ASSERT_GT(a.tally.sum_w, 0.0);
@@ -164,7 +168,8 @@ TEST(DivergentAllocation, MetalDeviceMomentsObeyDistanceScalingAndImageLedger) {
   if (metal_test::ShouldSkipMetalTests()) {
     GTEST_SKIP() << "Metal disabled";
   }
-  CheckAllocationDistanceLaw<MetalTraceBackend>();
+  CheckAllocationDistanceLaw<MetalTraceBackend>(false);
+  CheckAllocationDistanceLaw<MetalTraceBackend>(true);
 }
 #endif
 #if defined(LUMICE_CUDA_ENABLED)
@@ -172,7 +177,8 @@ TEST(DivergentAllocation, CudaDeviceMomentsObeyDistanceScalingAndImageLedger) {
   if (!CudaDeviceAvailable()) {
     GTEST_SKIP() << "CUDA unavailable";
   }
-  CheckAllocationDistanceLaw<CudaTraceBackend>();
+  CheckAllocationDistanceLaw<CudaTraceBackend>(false);
+  CheckAllocationDistanceLaw<CudaTraceBackend>(true);
 }
 #endif
 

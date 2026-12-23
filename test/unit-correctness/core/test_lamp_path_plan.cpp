@@ -19,6 +19,7 @@
 #include "core/math.hpp"
 #include "core/optics.hpp"
 #include "core/shared/filter_shared.h"
+#include "core/simulator.hpp"
 
 namespace lumice {
 namespace {
@@ -79,7 +80,9 @@ TEST(LampTransmission, EquatorialExitPartition) {
   s.axis.latitude_dist = { DistributionType::kNoRandom, 0, 0 };
   SceneConfig scene{};
   scene.ms_.resize(1);
-  auto& crystal = scene.ms_[0].setting_.emplace_back().crystal_;
+  auto& setting = scene.ms_[0].setting_.emplace_back();
+  setting.crystal_proportion_ = 7.25f;
+  auto& crystal = setting.crystal_;
   crystal.param_ = s.prism;
   crystal.axis_ = s.axis;
   auto& lamp = scene.light_source_.lamp_.emplace();
@@ -138,13 +141,102 @@ TEST(LampTransmission, EquatorialExitPartition) {
   EXPECT_EQ(mask(), 0u);
 }
 
+TEST(LampTransmission, DeviceMomentBandsSpanFinitePlacementWeights) {
+  for (float weight : { std::numeric_limits<float>::min(), std::nextafter(0x1p-62f, 0.0f), 0x1p-62f, 1.0f,
+                        std::nextafter(0x1p34f, 0.0f), 0x1p34f, std::numeric_limits<float>::max() }) {
+    dv::PlacementMoments sums{};
+    dv::TallyPlacement(sums, weight);
+    double sum = 0, squares = 0;
+    for (uint32_t b = 0; b < dv::kMomentBands; ++b) {
+      const double scale = dv::MomentScale(b);
+      sum += sums.w[b] / scale;
+      squares += sums.w2[b] / (scale * scale);
+    }
+    EXPECT_EQ(sum, weight);
+    const double expected = static_cast<double>(weight) * weight;
+    EXPECT_NEAR(squares, expected, expected * std::numeric_limits<float>::epsilon());
+  }
+}
+
+TEST(LampTransmission, SingleEntryShareIsIndependentOfMomentRange) {
+  RayAllocationEntryTally stats{};
+  stats.rays = 32768;
+  for (double square : { 0.0, std::numeric_limits<double>::max(), std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::quiet_NaN() }) {
+    stats.sum_w2 = square;
+    EXPECT_EQ(ComputeAdaptiveRayAllocationWeights({ 7.25f }, { stats }).at(0), 1);
+    EXPECT_EQ(ComputeAdaptiveRayAllocationWeights({ 0 }, { stats }).at(0), 0);
+  }
+}
+
+TEST(LampTransmission, AdaptiveSingleEntryCountsActualSamplesAndOnlyDealtRoots) {
+  Scene s({ 3, 6 });
+  s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };
+  s.axis.latitude_dist = { DistributionType::kNoRandom, 0, 0 };
+  s.filter.param_ = SimpleFilterParam{ NoneFilterParam{} };
+  SceneConfig scene{};
+  scene.max_hits_ = 8;
+  scene.ray_allocation_ = SceneConfig::RayAllocationMode::kAdaptive;
+  scene.light_source_.lamp_.emplace().distance_ = 20;
+  auto& layer = scene.ms_.emplace_back();
+  auto& setting = layer.setting_.emplace_back();
+  setting.crystal_proportion_ = 7.25f;
+  setting.crystal_.param_ = s.prism;
+  setting.crystal_.axis_ = s.axis;
+  RayAllocationOnline online(scene);
+  std::optional<RandomNumberGenerator> stream;
+  std::vector<double> carry(1);
+  size_t total = 0;
+  double sum = 0, squares = 0;
+  for (size_t n : { 65536u, 3u }) {
+    const auto snapshot = online.Load();
+    const auto alloc = ResolveLayerRayAllocation(scene.ray_allocation_, layer, &snapshot->q[0]);
+    EXPECT_TRUE(alloc.adaptive);
+    EXPECT_EQ(alloc.corrections.at(0), 1);
+    const auto dealt = PartitionCrystalRayNum(alloc.partition_weights, n, carry);
+    EXPECT_EQ(dealt[0], n);
+    const auto plan = PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, n);
+    EXPECT_EQ(plan.mask, 0xffffffu);
+    RayAllocationEntryTally delta{};
+    delta.rays = dealt[0];
+    const auto samples = SampleTransmission(scene, plan, s.pool, 42, stream, &delta);
+    for (const auto& sample : samples) {
+      sum += sample.weight;
+      squares += sample.weight * sample.weight;
+    }
+    total += n;
+    online.Accumulate({ { delta } });
+    const auto actual = online.Cumulative().at(0).at(0);
+    EXPECT_EQ(actual.rays, total);
+    EXPECT_GT(actual.sum_w, 0);
+    EXPECT_DOUBLE_EQ(actual.sum_w, sum);
+    EXPECT_DOUBLE_EQ(actual.sum_w2, squares);
+    EXPECT_EQ(online.Load()->q.at(0).at(0), 1);
+  }
+  setting.crystal_proportion_ = 0;
+  EXPECT_FALSE(HasSingleLampEntry(scene));
+  setting.crystal_proportion_ = 7.25f;
+  auto changed = scene;
+  changed.ms_[0].setting_[0].crystal_proportion_ = 1;
+  EXPECT_TRUE(RayAllocationInputsChanged(scene, changed));
+  changed = scene;
+  changed.ms_.emplace_back();
+  EXPECT_FALSE(HasSingleLampEntry(changed));
+  changed = scene;
+  changed.ms_[0].setting_.emplace_back();
+  EXPECT_FALSE(HasSingleLampEntry(changed));
+  EXPECT_TRUE(RayAllocationInputsChanged(scene, changed));
+}
+
 TEST(LampTransmission, OnlyDirectedIncidenceRequiresModerateHeight) {
   Scene s({ 3, 6 });
   s.axis.latitude_dist = { DistributionType::kNoRandom, 0, 0 };
   SceneConfig scene{};
   scene.max_hits_ = 4;
   scene.ms_.resize(1);
-  auto& crystal = scene.ms_[0].setting_.emplace_back().crystal_;
+  auto& setting = scene.ms_[0].setting_.emplace_back();
+  setting.crystal_proportion_ = 7.25f;
+  auto& crystal = setting.crystal_;
   crystal.axis_ = s.axis;
   scene.light_source_.lamp_.emplace().distance_ = 20;
   FilterConfig all{};
@@ -180,6 +272,7 @@ TEST(LampTransmission, DecimalRadiusLimitSeparatesAdjacentFloats) {
   scene.max_hits_ = 4;
   scene.ms_.resize(1);
   auto& setting = scene.ms_[0].setting_.emplace_back();
+  setting.crystal_proportion_ = 7.25f;
   setting.crystal_.param_ = s.prism;
   setting.crystal_.axis_ = s.axis;
   auto& light = scene.light_source_.lamp_.emplace();
@@ -235,6 +328,7 @@ TEST(LampTransmission, ClippedVolumeAndDestructivePlaneDrains) {
   scene.max_hits_ = 4;
   scene.ms_.resize(1);
   auto& setting = scene.ms_[0].setting_.emplace_back();
+  setting.crystal_proportion_ = 7.25f;
   setting.crystal_.param_ = s.prism;
   setting.crystal_.axis_ = s.axis;
   auto& light = scene.light_source_.lamp_.emplace();

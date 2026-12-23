@@ -663,11 +663,25 @@ factors. A ball averages over its volume. Medium limits clip the segment
 where crystals can occur. Extinction applies over the entire distance.
 This adds no direct view of the bare source.
 
+Both `adaptive` (the GUI default) and `proportional` support straight
+transmission, the equal-height paths and GPU exit sampling described below.
+Use exactly one layer with one positive entry. Even a second entry with
+zero proportion disables these paths. The sole entry receives every root
+and its weight correction is one. This setting controls allocation across
+entries, independently of how incident directions are sampled.
+
+Adaptive logs count roots dealt and tally each actual placement or
+independent integral sample before projection, including those outside the
+view. The squared sum measures these individual weights after any GPU
+selection correction. It can differ from the all-exit sum. Neither
+extra placements nor integration attempts add roots. A camera edit can
+reuse the tally. Changing entries or proportions starts a new tally.
+
 Use one layer and one fixed regular hexagonal prism with six unit face
 distances and no synchronized scalars. Any finite nonzero absolute height
 that produces eight faces qualifies. All sampled refractive indices must
 lie strictly between 1.2 and 1.4. Use free azimuth and roll, fixed,
-`gauss` or `gauss_legacy` zenith, 2–8 hits, proportional allocation and
+`gauss` or `gauss_legacy` zenith, 2–8 hits and
 one view. Use an omnidirectional point or ball with radius at most 10%
 of the distance. The limit is inclusive. It compares the shortest decimal
 representations that round back to the stored single-precision values,
@@ -724,10 +738,9 @@ the saved time on quality. Relative exposure can shift slightly as more sky
 tiles receive light. Bright spikes near the lamp can still dominate total flux.
 
 This applies to a single configured layer, one unfiltered fixed prism, one
-renderer, proportional allocation, at most eight hits and no beam. The pose
+renderer, at most eight hits and no beam. The pose
 sampler must be active with free azimuth and roll and nonzero `gauss` zenith
-spread. A nonzero `gauss_legacy` spread keeps all exits. Other cases, including path filters, colour groups, capture and adaptive
-allocation, retain their previous sampling. Each positive exit left after any
+spread. A nonzero `gauss_legacy` spread keeps all exits. Other cases, including path filters, colour groups, capture and analysis, retain their previous sampling. Each positive exit left after any
 separate two-face integration competes with score `weight^(3/4)`. Each replacement
 and survival has at least one of 2²⁴ tickets. The winner is weighted by the
 inverse of its actual selection probability before the usual four placement

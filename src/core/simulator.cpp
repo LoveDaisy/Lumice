@@ -737,6 +737,12 @@ std::vector<float> ComputeAdaptiveRayAllocationWeights(const std::vector<float>&
   if (live == 0) {
     return q;  // nothing is dealt on this layer under p either
   }
+  // With no competing entry the normalized share is known even if a
+  // diagnostic moment is out of range. Never divide that moment by itself.
+  if (n == 1) {
+    q[0] = 1.0f;
+    return q;
+  }
   // raw_i = p_i · √(E[e²]_i), E[e²]_i estimated per DEALT ray (silent rays count
   // as e = 0, which is what Σw² / rays already says).
   std::vector<double> raw(n, 0.0);
@@ -777,7 +783,7 @@ RayAllocationOnline::RayAllocationOnline(const SceneConfig& scene) {
       p_[mi].push_back(s.crystal_proportion_);
     }
     cumulative_[mi].assign(layer.size(), RayAllocationEntryTally{});
-    // Cold start: with nothing measured every raw_i is 0 and the live entries
+    // Cold start: with nothing measured every raw_i is 0 and competing entries
     // land on the floor together — a uniform deal, from the one formula.
     snapshot->q[mi] = ComputeAdaptiveRayAllocationWeights(p_[mi], cumulative_[mi]);
   }
@@ -2065,8 +2071,8 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           }
         }
         const float refractive_index = curr_crystal.GetRefractiveIndex(wl_param.wl_);
-        if (divergent_mode && cn == 0 && renders.size() == 1 && !chain_ids_on && !alloc.adaptive &&
-            color_cfg.classes_.empty() && ms_crystal_cnt == 1 &&
+        if (divergent_mode && cn == 0 && renders.size() == 1 && !chain_ids_on &&
+            (!alloc.adaptive || !color_cfg.exclusive_) && color_cfg.classes_.empty() && ms_crystal_cnt == 1 &&
             std::holds_alternative<SimpleFilterParam>(s.filter_.param_)) {
           const auto desc = detail::BuildDeviceFilterDesc(s.filter_, curr_crystal, s.crystal_.axis_);
           const bool initial = !workspace.transmission_stream;
@@ -2080,7 +2086,8 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
             stochastic_orientation_sample_count += direct.TotalAttempts();
             // Keep the integral out of the per-ray float payload. Even a
             // whole physics batch can weigh less than half a float ulp at zero.
-            transmission = SampleTransmission(config, direct, pool, session_seed_, workspace.transmission_stream);
+            transmission =
+                SampleTransmission(config, direct, pool, session_seed_, workspace.transmission_stream, tally_entry);
           }
         }
         // Reuse spec across cn batches when crystal is invariant (deterministic).

@@ -462,7 +462,7 @@ struct WlEntry {
 // (`r_pool_shape`) that the K-shape geometry pool feeds in.
 // Field order MUST match the host mirror `struct ExitStats` in
 // metal_trace_backend.mm (see the static_assert there). All fields sit at
-// natural 4-byte alignment; total sizeof == 20.
+// natural 4-byte alignment. Lamp moments use the shared power-of-two bands.
 //   count / w_sum     : diagnostic tally of EVERY filter-pass polygon exit —
 //                       continuation writes included (parity harness). count is
 //                       atomic per exit; w_sum is accumulated per ray and added
@@ -480,8 +480,8 @@ struct WlEntry {
 struct ExitStats {
   atomic_uint  count;
   atomic_float w_sum;
-  atomic_float tally_w;
-  atomic_float tally_w2;
+  atomic_float tally_w[lumice::divergent::kMomentBands];
+  atomic_float tally_w2[lumice::divergent::kMomentBands];
   atomic_uint lamp_exits;  // Positive path/complex filters only, before K spatial attempts.
 };
 
@@ -740,7 +740,7 @@ inline void EmitLamp(constant KernelParams& prm, lumice::divergent::Event event,
                      thread PcgStream& placement_stream, device float* rec_sink, WlEntry wl,
                      device atomic_float* anchor_buf, device atomic_float* image, thread float* landed_acc,
                      device atomic_float* class_lane_buf, ulong mask, device ExitStats* exit_stats,
-                     thread float& exit_weight_acc, thread float& tally_w_acc, thread float& tally_w2_acc) {
+                     thread float& exit_weight_acc, thread lumice::divergent::PlacementMoments& tally) {
   lm_proj::ProjParams anchor_proj_local = prm.anchor_proj;
   const auto samples = lumice::divergent::SampleEvent(prm.divergent, event, placement_stream,
       rec_sink, rec_sink + prm.divergent.proposal.lat_lut_n,
@@ -752,8 +752,7 @@ inline void EmitLamp(constant KernelParams& prm, lumice::divergent::Event event,
                         -p.sky.x, -p.sky.y, -p.sky.z, wl.cmf_x, wl.cmf_y, wl.cmf_z, p.weight);
     atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
     exit_weight_acc += p.weight;
-    tally_w_acc += p.weight;
-    tally_w2_acc += p.weight * p.weight;
+    lumice::divergent::TallyPlacement(tally, p.weight);
   }
 }
 
@@ -946,8 +945,7 @@ kernel void trace_layer_kernel(
   // writes, while the allocation tallies include only image-bound exits.
   float exit_weight_acc = 0.0f;
   uint lamp_exit_acc = 0;
-  float tally_w_acc  = 0.0f;
-  float tally_w2_acc = 0.0f;
+  lumice::divergent::PlacementMoments tally{};
   // Per-renderer landed weight, accumulated in registers along the ray's path
   // and folded into landed_weight[r] once per SIMD-group in the epilogue — see
   // AccumRendererPlanes for why this is a register and not a per-hit atomic.
@@ -1204,8 +1202,7 @@ kernel void trace_layer_kernel(
               atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
               exit_weight_acc += cw;
               // Online ray-allocation tally: this ray reached the image.
-              tally_w_acc  += cw;
-              tally_w2_acc += cw * cw;
+              lumice::divergent::TallyBand<0>(tally, cw);
             }
           }
           // filter_fail: implicit drop (no buffer write, no atomic counter
@@ -1303,7 +1300,7 @@ kernel void trace_layer_kernel(
               } else {
                 const lumice::divergent::Event event = { incident, { cdx, cdy, cdz }, cw };
                 EmitLamp(prm, event, placement_stream, rec_sink, wle, anchor_buf, image, landed_acc,
-                         class_lane_buf, this_mask_f, exit_stats, exit_weight_acc, tally_w_acc, tally_w2_acc);
+                         class_lane_buf, this_mask_f, exit_stats, exit_weight_acc, tally);
               }
             } else {
               AccumAnchorY(anchor_buf, anchor_proj_local, wx, wy, wz, cmf_y * cw);
@@ -1311,8 +1308,7 @@ kernel void trace_layer_kernel(
                                   wx, wy, wz, cmf_x, cmf_y, cmf_z, cw);
               atomic_fetch_add_explicit(&exit_stats->count, 1u, memory_order_relaxed);
               exit_weight_acc += cw;
-              tally_w_acc += cw;
-              tally_w2_acc += cw * cw;
+              lumice::divergent::TallyBand<0>(tally, cw);
             }
           }
           // filter_fail: implicit drop — no pixel write, no diagnostic counter bump.
@@ -1333,7 +1329,7 @@ kernel void trace_layer_kernel(
   if (kSingleExit && selected.mass > 0.f) {
     const lumice::divergent::Event event = { incident, selected.dir, selected.weight };
     EmitLamp(prm, event, placement_stream, rec_sink, wle, anchor_buf, image, landed_acc,
-             class_lane_buf, 0ul, exit_stats, exit_weight_acc, tally_w_acc, tally_w2_acc);
+             class_lane_buf, 0ul, exit_stats, exit_weight_acc, tally);
   }
 
   float rec_csum = 0.0f;
@@ -1350,18 +1346,21 @@ kernel void trace_layer_kernel(
     atomic_fetch_add_explicit(&exit_stats->w_sum, exit_weight_sum, memory_order_relaxed);
   }
 
-  // Online ray-allocation tally epilogue: one SIMD-group reduction and one
-  // atomic per SIMD-group instead of two atomics per exit. Every lane that
+  // Online ray-allocation tally epilogue: a SIMD-group reduction and an
+  // atomic per occupied band and moment instead of two atomics per exit. Every lane that
   // passed the `tid < num_rays` guard reaches this point (the hit loop only
   // breaks, never returns), so the group's active lanes are exactly the rays
   // this dispatch traced; simd_sum reduces over the active lanes. Gated on
   // alloc_tally so a proportional dispatch pays nothing here either.
   if (prm.alloc_tally != 0u) {
-    float group_w  = simd_sum(tally_w_acc);
-    float group_w2 = simd_sum(tally_w2_acc);
-    if (simd_is_first()) {
-      atomic_fetch_add_explicit(&exit_stats->tally_w, group_w, memory_order_relaxed);
-      atomic_fetch_add_explicit(&exit_stats->tally_w2, group_w2, memory_order_relaxed);
+    const uint bands = kDivergent ? lumice::divergent::kMomentBands : 1u;
+    for (uint b = 0; b < bands; ++b) {
+      float group_w = simd_sum(tally.w[b]);
+      float group_w2 = simd_sum(tally.w2[b]);
+      if (simd_is_first() && group_w != 0.0f) {
+        atomic_fetch_add_explicit(&exit_stats->tally_w[b], group_w, memory_order_relaxed);
+        atomic_fetch_add_explicit(&exit_stats->tally_w2[b], group_w2, memory_order_relaxed);
+      }
     }
   }
   // Count before spatial reuse, including equivalent ordinary positive

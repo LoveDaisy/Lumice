@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import platform
+import re
 
 import numpy as np
 import pytest
@@ -153,6 +154,81 @@ def test_ball_transmission_radius_limit(backend, tmp_path):
         outside = _run(doc, tmp_path / "outside.json", backend, 1847)
         assert outside.emitted_energy == n
         assert not any("lamp transmission mask=" in line for line in outside.log_lines), light
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not _AVAILABLE, reason="requires a real Metal or enabled CUDA host")
+def test_single_entry_lamp_moments_across_dispatches(tmp_path, monkeypatch):
+    # Unbounded point source. Scaling distance by d divides each placement
+    # weight by d, so the unit-distance run checks BOTH logged moments even
+    # when a single squared winner exceeds the device float range.
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "32768")
+    doc = lamp_scene("plate", ray_num=65539)
+    doc["crystal"][0]["axis"]["zenith"]["std"] = 1
+    doc["crystal"][0]["shape"]["height"] = .3
+    scene = doc["scene"]
+    scene["max_hits"] = 8
+    scene["scattering"][0]["entries"][0]["proportion"] = 7.25
+    light = scene["light_source"]
+    light.update(altitude=12, azimuth=0, spectrum="D65")
+    doc["render"][0]["view"]["elevation"] = 0
+
+    def trace(distance, mode):
+        light["distance"] = distance
+        scene["ray_allocation"] = mode
+        result = _run(doc, tmp_path / "lamp.json", _GPU, 2)
+        batches = [int(line.split("roots=")[1]) for line in result.log_lines
+                   if "lamp transmission mask=255 roots=" in line]
+        assert batches == [32768, 32768, 3]
+        assert sum("lamp single exit" in line for line in result.log_lines) == 3
+        return result
+
+    def moments(result):
+        final = next(line for line in result.log_lines if "RayAllocationOnline(final)" in line)
+        assert "p=7.25 q=1 rays=65539 " in final
+        match = re.search(r"sum_w=(\S+) sum_w2=(\S+)", final)
+        assert match
+        values = np.array(match.groups(), dtype=float)
+        assert np.all(np.isfinite(values) & (values > 0))
+        return values
+
+    unit = moments(trace(1, "adaptive"))
+    for distance in (2.0**-46, 2.0**-60, 2.0**80):
+        adaptive = trace(distance, "adaptive")
+        proportional = trace(distance, "proportional")
+        # Each log rounds independently to four significant digits.
+        np.testing.assert_allclose(moments(adaptive) * [distance, distance**2], unit, rtol=.0011)
+        assert adaptive.emitted_energy == proportional.emitted_energy > 0
+        xyz = proportional.flt_buf.astype(float) / proportional.emitted_energy
+        error = np.abs(adaptive.flt_buf.astype(float) / adaptive.emitted_energy - xyz)
+        assert error.sum() < 1e-5 * xyz.sum()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_single_entry_adaptive_lamp_tally(backend, tmp_path):
+    # At most eight roots give one independent transmission draw. Its
+    # 555 nm full-view Y is the entire pre-projection weight, even if
+    # the lamp straddles a pixel boundary. No residual exit can pass.
+    doc = _horizontal_plate(8)
+    doc["scene"]["ray_allocation"] = "adaptive"
+    entries = doc["scene"]["scattering"][0]["entries"]
+    entries[0]["proportion"] = 7.25
+    result = _run(doc, tmp_path / "one.json", backend, 1847)
+    assert result.emitted_energy == 8
+    assert any("lamp transmission mask=252" in line for line in result.log_lines)
+    weight = result.flt_buf[:, :, 1].sum(dtype=float)
+    assert weight > 0
+    final = next(line for line in result.log_lines if "RayAllocationOnline(final)" in line)
+    assert "p=7.25 q=1 rays=8 " in final
+    moments = re.search(r"sum_w=(\S+) sum_w2=(\S+)", final)
+    assert moments
+    # The public log prints four significant digits.
+    np.testing.assert_allclose(list(map(float, moments.groups())), [weight, weight**2], rtol=5.1e-4)
+
+    entries.append(dict(entries[0], proportion=0))
+    protected = _run(doc, tmp_path / "two.json", backend, 1847)
+    assert not any("lamp transmission mask=" in line for line in protected.log_lines)
 
 
 @pytest.mark.slow

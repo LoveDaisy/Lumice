@@ -17,6 +17,7 @@
 #include "core/shared/filter_shared.h"
 #include "core/shared/lat_path_selection.hpp"
 #include "core/shared/optics_shared.h"
+#include "core/shared/ray_allocation_shared.hpp"
 
 namespace lumice {
 namespace {
@@ -304,10 +305,14 @@ uint32_t TransmissionMask(const Crystal& crystal, const DeviceFilterDesc& filter
   return mask;
 }
 
+bool HasSingleLampEntry(const SceneConfig& scene) {
+  return scene.light_source_.lamp_ && scene.ms_.size() == 1 && scene.ms_[0].setting_.size() == 1 &&
+         scene.ms_[0].setting_[0].crystal_proportion_ > 0;
+}
+
 TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& crystal, const DeviceFilterDesc& filter,
                                   const std::vector<WlEntry>& pool, size_t roots) {
-  if (!roots || scene.ms_.size() != 1 || scene.ms_[0].setting_.size() != 1 || scene.max_hits_ == 0 ||
-      scene.ray_allocation_ != SceneConfig::RayAllocationMode::kProportional || !scene.light_source_.lamp_)
+  if (!roots || scene.max_hits_ == 0 || !HasSingleLampEntry(scene))
     return {};
   const auto& light = *scene.light_source_.lamp_;
   const auto& cfg = scene.ms_[0].setting_[0].crystal_;
@@ -343,7 +348,8 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
 
 std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, const TransmissionPlan& plan,
                                                    const std::vector<WlEntry>& pool, uint32_t seed,
-                                                   std::optional<RandomNumberGenerator>& stream) {
+                                                   std::optional<RandomNumberGenerator>& stream,
+                                                   RayAllocationEntryTally* tally) {
   std::vector<TransmissionSample> samples;
   if (!plan.mask)
     return samples;
@@ -362,6 +368,15 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
   const auto lamp = MakeDivergentLamp(light);
   const auto medium = MakeDivergentMedium(light);
   samples.reserve(plan.TotalAttempts());
+  // Count each submitted weight once, before any camera or anchor projection.
+  // Only the partition counts roots. The sole entry's correction is exactly one.
+  auto submit = [&](const TransmissionSample& sample) {
+    samples.push_back(sample);
+    if (tally) {
+      tally->sum_w += sample.weight;
+      tally->sum_w2 += sample.weight * sample.weight;
+    }
+  };
   if (plan.equator_attempts) {
     const auto fractions = Fractions(plan.mask);
     const double scale = double(plan.roots) / plan.equator_attempts;
@@ -394,8 +409,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
         // Rotate H onto the lamp-to-eye vector and apply that same
         // rotation to t. Its world vertical component is exactly zero.
         const double cs = (p + c * sh) / ch, sn = sign * (c - p * sh) / ch;
-        samples.push_back(
-            { static_cast<float>(y * sn - x * cs), static_cast<float>(-x * sn - y * cs), 0, weight, index });
+        submit({ static_cast<float>(y * sn - x * cs), static_cast<float>(-x * sn - y * cs), 0, weight, index });
       }
     }
   }
@@ -450,7 +464,7 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
     auto emit = [&](dv::Vec3 direction, double d_eye, double vertical, double area) {
       const double weight = scale * wl.spd_weight * Segment(d_eye, vertical, medium) * area;
       if (weight > 0)
-        samples.push_back({ -direction.x, -direction.y, -direction.z, weight, index });
+        submit({ -direction.x, -direction.y, -direction.z, weight, index });
     };
 
     // Free roll gives each directed side one sixth of the cyclic sum.
@@ -504,8 +518,9 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
 
 TransmissionStats TransmissionWindow::Accumulate(const SceneConfig& scene, const TransmissionPlan& plan,
                                                  const std::vector<WlEntry>& pool, uint32_t seed,
-                                                 const lm_proj::ProjParams& view, bool far_shadow) {
-  const auto samples = SampleTransmission(scene, plan, pool, seed, stream_);
+                                                 const lm_proj::ProjParams& view, bool far_shadow,
+                                                 RayAllocationEntryTally* tally) {
+  const auto samples = SampleTransmission(scene, plan, pool, seed, stream_, tally);
   return planes_.Project(samples, pool, view, far_shadow);
 }
 

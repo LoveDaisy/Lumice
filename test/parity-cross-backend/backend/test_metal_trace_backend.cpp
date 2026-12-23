@@ -49,6 +49,7 @@ TEST(MetalTraceBackend, SingleExitAndFullPlacementRoutes) {
   lamp.z_min_ = -1.6f;
   scene.light_source_.lamp_ = lamp;
   scene.light_source_.spectrum_ = IlluminantType::kD65;
+  scene.ms_[0].setting_[0].crystal_proportion_ = 7.25f;
   auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
   axis.azimuth_dist = { DistributionType::kUniform, 0, 360 };
   axis.roll_dist = axis.azimuth_dist;
@@ -68,7 +69,8 @@ TEST(MetalTraceBackend, SingleExitAndFullPlacementRoutes) {
     EXPECT_GT(stats.exit_w_sum, 0);
     EXPECT_EQ(backend.GetLastBatchEmittedRayEquivalent(roots.count), roots.count);
     const auto tally = backend.GetLastBatchRayAllocationTally();
-    if (spec.ray_alloc && !tally.empty() && !tally.front().empty()) {
+    if (spec.ray_alloc) {
+      EXPECT_EQ(tally.at(0).at(0).rays, roots.count);
       EXPECT_GT(tally[0][0].sum_w2, 0);
       EXPECT_NEAR(tally[0][0].sum_w, stats.exit_w_sum, 1e-4 * stats.exit_w_sum);
     }
@@ -90,7 +92,12 @@ TEST(MetalTraceBackend, SingleExitAndFullPlacementRoutes) {
     RayAllocationSnapshot allocation;
     allocation.q = { { 1 } };
     spec.ray_alloc = &allocation;
+    // The adaptive draw uses the same one-winner budget, with a fresh RNG range.
+    const auto adaptive = placements();
+    EXPECT_NEAR(adaptive, sampled, .1 * sampled);
+    backend.SetCaptureRayMask(true);
     EXPECT_GT(placements(), 2 * sampled);
+    backend.SetCaptureRayMask(false);
     scene.ray_allocation_ = SceneConfig::RayAllocationMode::kProportional;
     spec.ray_alloc = nullptr;
   }

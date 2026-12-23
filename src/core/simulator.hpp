@@ -592,6 +592,7 @@ inline constexpr double kRayAllocationRelativeFloorRatio = 2.0;
 // the cumulative tally of the same layer (`stats.size() == p.size()`). Neyman
 // allocation with two floors:
 //   q_i = 0                                              if p_i <= 0   (a switched-off entry stays off)
+//   q_i = 1                                              if the only entry is positive
 //   q_i = 0.01 / K                                       if Σraw == 0  (cold start: uniform)
 //   q_i = max(raw_i / Σraw, p_norm_i / R, 0.01 / K)      otherwise
 // with raw_i = p_i · √(Σw²_i / rays_i), p_norm_i = p_i / Σ_{p_j > 0} p_j, R =

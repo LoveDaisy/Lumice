@@ -24,6 +24,7 @@
 #include "config/render_config.hpp"
 #include "config/sim_data.hpp"
 #include "core/def.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/simulator.hpp"
 #if defined(LUMICE_CUDA_ENABLED)
 #include "core/backend/cuda_trace_backend.hpp"  // CudaDeviceAvailable() for ResolveGpuRoute
@@ -497,7 +498,7 @@ class ServerImpl {
   // Load q from it and Accumulate into it themselves, so no server thread reads or
   // writes the tally while a run is live. The two publishers differ only in what they
   // start from: CommitConfig KEEPS the object across a recommit whose
-  // RayAllocationInputsChanged is false (a view, a lens, the ray budget), so a slider
+  // allocation inputs and lamp estimator agree (a view, a lens, the ray budget), so a slider
   // drag does not throw the accumulated statistic away, and builds a fresh one — a
   // cold start — otherwise; StartRaypathAnalysis always starts cold (its bind site
   // says why).
@@ -1296,8 +1297,13 @@ Error ServerImpl::CommitConfig(const nlohmann::json& config_json, bool* out_reus
   // condition is one line, and the carry-forward half is the part that differs.
   std::shared_ptr<RayAllocationOnline> next_ray_alloc;
   if (new_config.scene_.ray_allocation_ == SceneConfig::RayAllocationMode::kAdaptive) {
-    const bool carry =
-        active_ray_alloc_ != nullptr && !RayAllocationInputsChanged(config_manager_.scene_, new_config.scene_);
+    // A single lamp entry may use different exit estimators in a plain render.
+    // Keep view edits warm, but isolate its moments from analysis and grouped output.
+    const bool plain = new_config.renderers_.size() == 1 && class_table.LaneCount() == 0;
+    const bool was_plain = config_manager_.renderers_.size() == 1 && active_class_table_.LaneCount() == 0;
+    const bool changed_estimator = HasSingleLampEntry(new_config.scene_) && (was_analysis || plain != was_plain);
+    const bool carry = active_ray_alloc_ != nullptr && !changed_estimator &&
+                       !RayAllocationInputsChanged(config_manager_.scene_, new_config.scene_);
     if (carry) {
       next_ray_alloc = active_ray_alloc_;
       ILOG_INFO(logger_, "CommitConfig: ray-allocation inputs unchanged; keeping the online tally");

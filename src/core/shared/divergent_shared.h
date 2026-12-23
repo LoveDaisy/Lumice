@@ -63,7 +63,7 @@ LM_FN float ReplacementProbability(float score, float mass) {
 
 // Conditional on the exits, dividing the winner by its actual interval
 // width preserves each linear contribution by induction. This does not
-// preserve second moments, so adaptive allocation must keep all exits.
+// preserve second moments, so entries competing for roots keep all exits.
 LM_FN void OfferExit(LM_THREAD LampExit& slot, Vec3 dir, float w, LM_THREAD lm_pcg::PcgStream& stream) {
   if (!(w > 0)) {
     return;
@@ -82,6 +82,39 @@ LM_FN void OfferExit(LM_THREAD LampExit& slot, Vec3 dir, float w, LM_THREAD lm_p
   }
   slot.dir = dir;
   slot.weight = w;
+}
+
+// A finite lamp placement can overflow float when squared. Scale only
+// the allocation statistics, before multiplication. Each band maps into
+// [2^-62, 2^34), so squares stay normal and even 2^32 roots x 64 hits x
+// four placements leave ample reduction headroom. Band zero also serves
+// ordinary solar exits. Undo the scaling in double on the host.
+LM_CONSTANT uint32_t kMomentBands = 3;
+struct PlacementMoments {
+  float w[kMomentBands];
+  float w2[kMomentBands];
+};
+
+LM_FN float MomentScale(uint32_t band) {
+  return band == 0 ? 1.0f : (band == 1 ? 0x1p-96f : 0x1p96f);
+}
+
+// Constant indices let the GPU keep all three pairs in registers.
+template <uint32_t Band>
+LM_FN void TallyBand(LM_THREAD PlacementMoments& sums, float weight) {
+  const float scaled = weight * MomentScale(Band);
+  sums.w[Band] += scaled;
+  sums.w2[Band] += scaled * scaled;
+}
+
+LM_FN void TallyPlacement(LM_THREAD PlacementMoments& sums, float weight) {
+  if (weight >= 0x1p34f) {
+    TallyBand<1>(sums, weight);
+  } else if (weight < 0x1p-62f) {
+    TallyBand<2>(sums, weight);
+  } else {
+    TallyBand<0>(sums, weight);
+  }
 }
 
 struct Placement {

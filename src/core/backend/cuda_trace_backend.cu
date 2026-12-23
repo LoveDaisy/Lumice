@@ -504,9 +504,10 @@ __device__ inline void FanColorClassLanes(float* d_class_lane_buf,
 // landed_weight. Only legacy zero-class sessions skip all color writes.
 // Online ray-allocation tally: how many addresses the per-warp partial sums of one
 // (layer, ci) dispatch are spread over (a power of two; the epilogue masks with
-// it). Device layout per ci: [w × kAllocTallySlots][w² × kAllocTallySlots].
+// it). Device layout per ci and moment band: [w × kAllocTallySlots][w² × kAllocTallySlots].
 constexpr uint32_t kAllocTallySlots = 64u;
 
+template <bool kLamp>
 __device__ inline void EmitToDeviceXyz(float* __restrict__ d_xyz_buf,
                                        // Per-renderer register accumulators
                                        // (kMaxRenderersDeviceCuda entries); entry r
@@ -541,10 +542,12 @@ __device__ inline void EmitToDeviceXyz(float* __restrict__ d_xyz_buf,
                                        // accumulators the kernel epilogue reduces per warp: two
                                        // single-address atomics here measured −45% on the single-crystal
                                        // bench scene, where nearly every ray is an image-bound exit.
-                                       float& tally_w_acc,
-                                       float& tally_w2_acc) {
-  tally_w_acc += w_emit;
-  tally_w2_acc += w_emit * w_emit;
+                                       divergent::PlacementMoments& tally) {
+  if constexpr (kLamp) {
+    divergent::TallyPlacement(tally, w_emit);
+  } else {
+    divergent::TallyBand<0>(tally, w_emit);
+  }
   // 315.3: single-source projection via lm_proj::ProjectExitToPixel (shared
   // with host CPU scatter_accum.hpp + Metal). Pass the WORLD exit dir — the
   // function negates internally to the sky direction, matching
@@ -625,14 +628,14 @@ __device__ inline void EmitPlacedToDeviceXyz(
     const RendererPlaneDesc* d_renderers, uint32_t num_renderers,
     float* d_class_lane_buf, const ColorGateParams& color_params, unsigned long long this_mask,
     float* d_anchor_buf, const lm_proj::ProjParams& anchor_proj,
-    float& tally_w_acc, float& tally_w2_acc, divergent::DeviceParams params, divergent::Vec3 incident,
+    divergent::PlacementMoments& tally, divergent::DeviceParams params, divergent::Vec3 incident,
     lm_pcg::PcgStream& rng, const float* theta, const float* cdf, const float* flip_lut) {
   if constexpr (!kLamp) {
     const float* direction = exit_world;
     const float weight = w_emit;
-    EmitToDeviceXyz(d_xyz_buf, landed_acc, direction, cmf_x, cmf_y, cmf_z, weight,
+    EmitToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, direction, cmf_x, cmf_y, cmf_z, weight,
                       d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask,
-                      d_anchor_buf, anchor_proj, tally_w_acc, tally_w2_acc);
+                      d_anchor_buf, anchor_proj, tally);
     return;
   }
   const divergent::Event event = { incident, { exit_world[0], exit_world[1], exit_world[2] }, w_emit };
@@ -641,9 +644,9 @@ __device__ inline void EmitPlacedToDeviceXyz(
     const auto p = samples.placements[i];
     const float direction[3] = { -p.sky.x, -p.sky.y, -p.sky.z };
     const float weight = p.weight;
-    EmitToDeviceXyz(d_xyz_buf, landed_acc, direction, cmf_x, cmf_y, cmf_z, weight,
+    EmitToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, direction, cmf_x, cmf_y, cmf_z, weight,
                       d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask,
-                      d_anchor_buf, anchor_proj, tally_w_acc, tally_w2_acc);
+                      d_anchor_buf, anchor_proj, tally);
   }
 }
 
@@ -894,7 +897,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                                        float* __restrict__ d_anchor_buf,
                                        lm_proj::ProjParams anchor_proj,
                                        // Online ray-allocation tally slots of this (layer, ci)
-                                       // dispatch — kAllocTallySlots floats each, host pre-offsets
+                                       // dispatch — kAllocTallySlots floats per band, host pre-offsets
                                        // both by ci; nullptr on a proportional dispatch. See the
                                        // epilogue at the end of this kernel.
                                        float* __restrict__ d_tally_w,
@@ -911,10 +914,8 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
   // Online ray-allocation tally (core/shared/ray_allocation_shared.hpp),
   // accumulated in registers along the ray's path by EmitToDeviceXyz and folded
   // into d_tally_w / d_tally_w2 once per warp in the epilogue at the end of this
-  // kernel. Always accumulated (two FMAs per exit); only the epilogue's atomic
-  // is gated on the pointers, so a proportional dispatch pays no atomic.
-  float tally_w_acc = 0.0f;
-  float tally_w2_acc = 0.0f;
+  // kernel. A proportional dispatch skips the reduction and atomics.
+  divergent::PlacementMoments tally{};
   // In-bounds landed weight of this ray, ONE SLOT PER RENDERER, same
   // register-then-warp-reduce shape (see EmitToDeviceXyz for why it must not be
   // a per-exit atomic). Bounded by the compile-time cap, not num_renderers, so
@@ -1140,7 +1141,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
             EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
                             cmf_x, cmf_y, cmf_z, w_refl_e,
                             d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                            anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                            anchor_proj, tally, divergent_params, incident, placement_stream,
                             d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
             // task-358.3 (renamed from capture_component): capture the mid-exit
             // ray's (this_mask, weight) for the CPU parity harness.
@@ -1195,7 +1196,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
               EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
                               cmf_x, cmf_y, cmf_z, w_refl_e,
                               d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                              anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                              anchor_proj, tally, divergent_params, incident, placement_stream,
                               d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
             }
             // task-358.3 (renamed from capture_component): final-layer capture
@@ -1378,7 +1379,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
               EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
                               cmf_x, cmf_y, cmf_z, w_refr,
                               d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                              anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                              anchor_proj, tally, divergent_params, incident, placement_stream,
                             d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
               // task-358.3 (renamed from capture_component): per-bounce mid-
               // exit capture.
@@ -1428,7 +1429,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
                 EmitPlacedToDeviceXyz<kLamp>(d_xyz_buf, landed_acc, exit_world,
                                 cmf_x, cmf_y, cmf_z, w_refr,
                                 d_renderers, num_renderers, d_class_lane_buf, color_params, this_mask, d_anchor_buf,
-                                anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                                anchor_proj, tally, divergent_params, incident, placement_stream,
                                 d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
               }
               // task-358.3 (renamed from capture_component): final-layer capture
@@ -1459,7 +1460,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
       const float dir[] = { selected.dir.x, selected.dir.y, selected.dir.z };
       EmitPlacedToDeviceXyz<true>(d_xyz_buf, landed_acc, dir, wl.cmf_x, wl.cmf_y, wl.cmf_z, selected.weight,
                                   d_renderers, num_renderers, d_class_lane_buf, color_params, 0, d_anchor_buf,
-                                  anchor_proj, tally_w_acc, tally_w2_acc, divergent_params, incident, placement_stream,
+                                  anchor_proj, tally, divergent_params, incident, placement_stream,
                                   d_lat_lut_theta, d_lat_lut_cdf, d_lat_lut_flip);
     }
   }
@@ -1481,14 +1482,27 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
     const uint32_t warp_base = tid - lane;
     const uint32_t n_active = min(32u, n_roots - warp_base);
     const unsigned mask = (n_active >= 32u) ? 0xffffffffu : ((1u << n_active) - 1u);
-    float sw = tally_w_acc;
-    float sw2 = tally_w2_acc;
-    for (uint32_t off = 16u; off > 0u; off >>= 1u) {
-      const float ow = __shfl_down_sync(mask, sw, off);
-      const float ow2 = __shfl_down_sync(mask, sw2, off);
-      if (lane + off < n_active) {
-        sw += ow;
-        sw2 += ow2;
+    if (d_tally_w != nullptr) {
+      // Spread per-warp atomics over 64 addresses per moment and band.
+      // All active lanes participate, including a partial final warp.
+      constexpr uint32_t bands = kLamp ? divergent::kMomentBands : 1u;
+#pragma unroll
+      for (uint32_t b = 0; b < bands; ++b) {
+        float sw = tally.w[b];
+        float sw2 = tally.w2[b];
+        for (uint32_t off = 16u; off > 0u; off >>= 1u) {
+          const float ow = __shfl_down_sync(mask, sw, off);
+          const float ow2 = __shfl_down_sync(mask, sw2, off);
+          if (lane + off < n_active) {
+            sw += ow;
+            sw2 += ow2;
+          }
+        }
+        if (lane == 0u && sw != 0.0f) {
+          const uint32_t slot = 2 * b * kAllocTallySlots + ((warp_base >> 5u) & (kAllocTallySlots - 1u));
+          atomicAdd(d_tally_w + slot, sw);
+          atomicAdd(d_tally_w2 + slot, sw2);
+        }
       }
     }
     // The landed-weight ledger rides the same reduction shape, ONE FULL
@@ -1511,19 +1525,6 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
       }
       if (lane == 0u && d_landed_weight != nullptr) {
         atomicAdd(d_landed_weight + r, sl);
-      }
-    }
-    if (lane == 0u) {
-      // Spread the per-warp tally atomics over kAllocTallySlots addresses (host
-      // sums them): one address for every warp of a 262144-ray dispatch still
-      // serialised 8192 atomics on it and measured −3.5%; 64 slots cut that to
-      // ~128 per address, under the noise floor. The landed slots above keep
-      // one address per renderer: one atomic per warp is already 30-60× fewer
-      // than the per-exit form it replaced, and the drain reads one float each.
-      if (d_tally_w != nullptr) {
-        const uint32_t slot = (warp_base >> 5u) & (kAllocTallySlots - 1u);
-        atomicAdd(d_tally_w + slot, sw);
-        atomicAdd(d_tally_w2 + slot, sw2);
       }
     }
   }
@@ -2233,17 +2234,18 @@ struct CudaTraceBackend::Impl {
   double emitted_ray_equivalent_delta_this_batch_ = 0.0;
   // Online ray-allocation tally of this session (GetLastBatchRayAllocationTally),
   // [mi][ci]; sized at BeginSession only when spec.ray_alloc is non-null. The
-  // device side is `d_alloc_tally_`: per entry ci a [Σw × kAllocTallySlots] block
+  // device side is `d_alloc_tally_`: per entry ci and band a [Σw × kAllocTallySlots] block
   // followed by a [Σw² × kAllocTallySlots] block (the kernel epilogue spreads its
   // per-warp atomics over the slots; the host sums them), K = alloc_tally_cap_ ≥
-  // the largest per-layer entry count, zeroed ONCE per layer before the ci loop
+  // the largest per-layer entry count times the number of bands,
   // and read back at the layer's existing D2H sync — no per-ci synchronisation
   // is added for it (unlike Metal, whose per-ci wait already exists). Grown on
   // demand like the cont buffers.
   RayAllocationTally ray_alloc_tally_;
   float*  d_alloc_tally_   = nullptr;
   size_t  alloc_tally_cap_ = 0;
-  // The device slots are CUMULATIVE across layers and batches — a per-layer
+  uint32_t alloc_tally_bands_ = 0;
+  // Solar slots are CUMULATIVE across layers and batches — a per-layer
   // memset measured ~80µs of stream time on a 2.3ms layer (−4%). Instead the
   // host keeps the last readback (`h_alloc_tally_prev_`, pinned so the copy is
   // an async D2H that rides the layer's existing sync) and takes the delta; the
@@ -2748,8 +2750,8 @@ struct CudaTraceBackend::Impl {
   // Allocate the exposure-anchor plane once and zero it. Idempotent, and takes no
   // dimensions: the plane's shape is a build constant, not a function of the render config.
   void EnsureAnchorBuf();
-  // Online ray-allocation tally slots: 2 × `entries` floats, grown only.
-  void EnsureAllocTallyBuffer(size_t entries);
+  // Reserve one pair of slot arrays per entry and band.
+  void EnsureAllocTallyBuffer(size_t entries, uint32_t bands);
 
   // Per-CI geometry (multi-CI, mirrors Metal UploadCrystal/Ensure*Buffers).
   // EnsureGeomCapacity grows d_poly_*/d_tri_* (grow-only) to hold a crystal of
@@ -3802,8 +3804,9 @@ void CudaTraceBackend::Impl::EnsureAnchorBuf() {
   ck(cudaMemset(d_anchor_buf_, 0, elems * sizeof(float)), "cudaMemset d_anchor_buf");
 }
 
-void CudaTraceBackend::Impl::EnsureAllocTallyBuffer(size_t entries) {
-  if (entries <= alloc_tally_cap_ && d_alloc_tally_ != nullptr) {
+void CudaTraceBackend::Impl::EnsureAllocTallyBuffer(size_t entries, uint32_t bands) {
+  entries *= bands;
+  if (bands == alloc_tally_bands_ && entries <= alloc_tally_cap_ && d_alloc_tally_ != nullptr) {
     return;
   }
   auto ck = [this](cudaError_t e, const char* ctx) {
@@ -3824,6 +3827,7 @@ void CudaTraceBackend::Impl::EnsureAllocTallyBuffer(size_t entries) {
   ck(cudaHostAlloc(&h_alloc_tally_, floats * sizeof(float), cudaHostAllocDefault), "cudaHostAlloc h_alloc_tally");
   h_alloc_tally_prev_.assign(floats, 0.0f);
   alloc_tally_cap_ = entries;
+  alloc_tally_bands_ = bands;
 }
 
 // EnsureFilterBuffers — mirror of Metal `EnsureFilterBuffers`
@@ -4312,7 +4316,8 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
         impl_->ray_alloc_tally_[mi].assign(entries, RayAllocationEntryTally{});
         max_entries = std::max(max_entries, entries);
       }
-      impl_->EnsureAllocTallyBuffer(std::max<size_t>(max_entries, 1));
+      impl_->EnsureAllocTallyBuffer(std::max<size_t>(max_entries, 1),
+                                    spec.scene->light_source_.lamp_ ? divergent::kMomentBands : 1u);
     }
 
     // A scene change invalidates every scene-keyed cache (7399c28a)
@@ -4807,9 +4812,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   ck_reset(cudaMemset(impl_->d_exit_count_, 0, sizeof(uint32_t)), "cudaMemset d_exit_count");
   ck_reset(cudaMemset(impl_->d_cont_count_[out_slot], 0, sizeof(uint32_t)),
            "cudaMemset d_cont_count_[out_slot]");
-  // Online ray-allocation tally slots: NOT zeroed here — cumulative on the
-  // device, delta'd on the host at this layer's D2H sync below (see
-  // h_alloc_tally_prev_ for why).
+  // Tally resets are stream-ordered after readback (see h_alloc_tally_prev_).
 
   // Layer-0 root rays must start with an all-zero carried color-class mask.
   // d_root_component_ is reused across per-batch BeginSession cycles and the
@@ -5208,7 +5211,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     constexpr int kTraceBlockSize = 256;
     static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
     impl_->packed_roots_ = directed;
-    if (lamp && first_ms && !alloc.adaptive && !impl_->capture_ray_mask_ && impl_->planes_.size() == 1 &&
+    if (lamp && first_ms && !impl_->capture_ray_mask_ && impl_->planes_.size() == 1 &&
         !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled) {
       const auto& crystal = ci_crystal_fb ? *ci_crystal_fb : impl_->pool_crystals_.front();
       transmission = PlanTransmission(*impl_->scene_, crystal, impl_->first_filter_, impl_->wl_pool_host_, ci_n);
@@ -5218,7 +5221,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         ILOG_VERBOSE(logger,"CUDA lamp transmission mask={} roots={}",divergent_params.transmission_mask,ci_n);
       }
     }
-    const bool single_exit = lamp && first_ms && !directed && !alloc.adaptive && !impl_->capture_ray_mask_ &&
+    const bool single_exit = lamp && first_ms && !directed && !impl_->capture_ray_mask_ &&
                              impl_->planes_.size() == 1 && !color_params.has_color_groups &&
                              !color_params.color_class_count && !color_params.assignment.enabled &&
                              impl_->first_filter_.type == kDeviceFilterTypeNone &&
@@ -5285,8 +5288,8 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         impl_->anchor_proj_params_,
         // Online ray-allocation tally: this ci's (Σw, Σw²) slots, or nullptr on a
         // proportional layer (the kernel then skips the two atomics).
-        alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci) * kAllocTallySlots : nullptr,
-        alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci + 1) * kAllocTallySlots : nullptr,
+        alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci * impl_->alloc_tally_bands_) * kAllocTallySlots : nullptr,
+        alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci * impl_->alloc_tally_bands_ + 1) * kAllocTallySlots : nullptr,
         directed, divergent_params, impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_);
     ck_reset(cudaGetLastError(), "kernel launch");
     // S2: ev_end_kernel_ recorded inside the loop captures real kernel time.
@@ -5301,8 +5304,10 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     // Integrate while the device traces the complementary exits.
     if (transmission.mask) {
       const auto& view = impl_->planes_[0].desc;
+      assert(!alloc.adaptive || (impl_->ray_alloc_tally_.size() == 1 && impl_->ray_alloc_tally_[0].size() == 1));
       const auto samples = impl_->transmission_.Accumulate(*impl_->scene_, transmission, impl_->wl_pool_host_,
-                                                          impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane);
+                                                          impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane,
+                                                          alloc.adaptive ? &impl_->ray_alloc_tally_[0][0] : nullptr);
       layer_stats.exit_count += samples.count;
       layer_stats.exit_w_sum += static_cast<float>(samples.weight);
       impl_->orientation_count_this_batch_ += transmission.TotalAttempts();
@@ -5355,28 +5360,31 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   // Online ray-allocation tally: each ci's dealt count from the partition and
   // its (Σw, Σw²) as the delta of the cumulative device slots since the last
   // readback, with this entry's own correction divided out
-  // (core/shared/ray_allocation_shared.hpp). The slots are reset once any of
-  // them passes kAllocTallyResetAt — see h_alloc_tally_prev_.
+  // (core/shared/ray_allocation_shared.hpp). Reset each lamp dispatch so
+  // the next batch (even a tiny tail) never subtracts a bright winner.
   if (alloc.adaptive) {
     auto& layer_tally = impl_->ray_alloc_tally_[impl_->ms_layer_idx_];
-    bool reset_slots = false;
+    bool reset_slots = lamp;
     for (size_t ci = 0; ci < crystal_cnt; ci++) {
       auto& entry = layer_tally[ci];
       entry.rays += crystal_ray_num[ci];
       const double inv_c = alloc.corrections[ci] > 0.0f ? 1.0 / static_cast<double>(alloc.corrections[ci]) : 0.0;
-      double sum_w = 0.0;
-      double sum_w2 = 0.0;
-      for (uint32_t slot = 0; slot < kAllocTallySlots; slot++) {
-        const size_t iw = (2 * ci) * kAllocTallySlots + slot;
-        const size_t iw2 = (2 * ci + 1) * kAllocTallySlots + slot;
-        sum_w += static_cast<double>(impl_->h_alloc_tally_[iw]) - static_cast<double>(impl_->h_alloc_tally_prev_[iw]);
-        sum_w2 +=
-            static_cast<double>(impl_->h_alloc_tally_[iw2]) - static_cast<double>(impl_->h_alloc_tally_prev_[iw2]);
-        reset_slots = reset_slots || impl_->h_alloc_tally_[iw] > Impl::kAllocTallyResetAt ||
-                      impl_->h_alloc_tally_[iw2] > Impl::kAllocTallyResetAt;
+      for (uint32_t b = 0; b < impl_->alloc_tally_bands_; ++b) {
+        double sum_w = 0.0;
+        double sum_w2 = 0.0;
+        const size_t base = 2 * (ci * impl_->alloc_tally_bands_ + b) * kAllocTallySlots;
+        for (uint32_t slot = 0; slot < kAllocTallySlots; slot++) {
+          const size_t iw = base + slot;
+          const size_t iw2 = iw + kAllocTallySlots;
+          sum_w += static_cast<double>(impl_->h_alloc_tally_[iw]) - impl_->h_alloc_tally_prev_[iw];
+          sum_w2 += static_cast<double>(impl_->h_alloc_tally_[iw2]) - impl_->h_alloc_tally_prev_[iw2];
+          reset_slots = reset_slots || impl_->h_alloc_tally_[iw] > Impl::kAllocTallyResetAt ||
+                        impl_->h_alloc_tally_[iw2] > Impl::kAllocTallyResetAt;
+        }
+        const double factor = inv_c / divergent::MomentScale(b);
+        entry.sum_w += std::max(0.0, sum_w) * factor;
+        entry.sum_w2 += std::max(0.0, sum_w2) * factor * factor;
       }
-      entry.sum_w += std::max(0.0, sum_w) * inv_c;
-      entry.sum_w2 += std::max(0.0, sum_w2) * inv_c * inv_c;
     }
     if (reset_slots) {
       // Stream-ordered before the next dispatch's kernel, so nothing is lost:
