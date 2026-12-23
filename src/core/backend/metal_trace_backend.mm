@@ -4004,7 +4004,8 @@ size_t MetalTraceBackend::ReadbackExitRays(std::vector<ExitRayRecord>& out) {
 // display cadence (a whole window of batches), possibly BETWEEN sessions — so
 // this must not depend on in_session/width/height (Reset clears those), and must
 // itself guarantee GPU completion rather than rely on the caller having waited.
-void MetalTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, std::vector<float>& landed_weight) {
+void MetalTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, std::vector<float>& landed_weight,
+                                         std::shared_ptr<const TransmissionPlanes>* transmission) {
   // Release-safe gates (mirror the CUDA backend; asserts are no-ops under NDEBUG,
   // review-Minor: every precondition throws, not asserts).
   if (impl_->xyz_image == nil || impl_->landed_weight_buf_ == nil) {
@@ -4062,7 +4063,7 @@ void MetalTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, 
     landed_weight[i] += landed_base[i];
     pix_prefix += pix;
   }
-  if (xyz_planes.size() == 1) impl_->transmission_.DrainImage(xyz_planes[0].data, landed_weight[0]);
+  if (xyz_planes.size() == 1) impl_->transmission_.DrainImage(xyz_planes[0].data, landed_weight[0], transmission);
   // Reset the accumulators so the next drain window starts from zero (BeginSession
   // no longer clears them). Unified memory → a plain host memset suffices. The XYZ
   // planes only: the far-side planes past them are ReadbackFarXyzAccum's to read and

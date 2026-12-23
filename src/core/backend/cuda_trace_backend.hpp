@@ -116,7 +116,8 @@ class CudaTraceBackend : public TraceBackend {
   // renderer i's resolution) receives its plane, `landed_weight[i]` its
   // in-bounds landed weight; both are sliced by the dims the persistent device
   // buffers were actually allocated for, so a between-session drain is valid.
-  void ReadbackXyzAccum(std::vector<XyzImageData>& xyz, std::vector<float>& landed_weight) override;
+  void ReadbackXyzAccum(std::vector<XyzImageData>& xyz, std::vector<float>& landed_weight,
+                        std::shared_ptr<const TransmissionPlanes>* transmission = nullptr) override;
   void ReadbackFarXyzAccum(std::vector<std::vector<float>>& far_planes) override;
   // Periodic precision fold of the fp32 XYZ plane into the persistent device
   // double plane, on the simulator's kXyzFoldEveryBatches cadence (see

@@ -15,12 +15,14 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
 #include "config/sim_data.hpp"
 #include "core/def.hpp"
 #include "core/exit_seam.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/raypath.hpp"
 
 namespace {
@@ -82,7 +84,8 @@ static_assert(sizeof(void*) == 8, "SimData layout assumes 64-bit pointers");
 // 24B regardless of element type): 432 → 456; and anchor_projected_pixel_ /
 // anchor_projected_y_ (two more 24B vectors): 456 → 504.
 // The globe far side's own clip adds xyz_pixel_data_far_ (24B): 504 → 528.
-static_assert(sizeof(SimData) == 528,
+// Shared single-view transmission projection (16B): 528 → 544.
+static_assert(sizeof(SimData) == 544,
               "SimData layout changed — update test_sim_data.cpp DeepCopy/Move assertions "
               "and sim_data.cpp's static_assert.");
 #endif
@@ -188,6 +191,7 @@ SimData MakePopulatedSimData() {
   // Worker-side projection sidecar (projected_) deep-copy / move coverage. One entry per
   // renderer, mirroring xyz_pixel_data_/lane_pixel_data_ above; distinct values in main_
   // vs overlap_ so a copy/move that crossed the two rings cannot pass by coincidence.
+  s.transmission_ = std::make_shared<const lumice::TransmissionPlanes>();
   s.projected_.resize(2);
   s.projected_[0].main_pixel_ = { 10, 20 };
   s.projected_[0].main_w_ = { 0.3f, 0.4f };
@@ -1063,6 +1067,7 @@ TEST(SimDataTest, CopyConstructDeepCopy) {
   EXPECT_EQ(copy.color_degrade_counts_.or_summand_overflow, 6u) << "color_degrade or_summand not copied";
   EXPECT_EQ(copy.color_degrade_counts_.color_class_overflow, 7u) << "color_degrade color_class not copied";
   // Worker-side projection sidecar propagation.
+  EXPECT_EQ(copy.transmission_, original.transmission_);
   ASSERT_EQ(copy.projected_.size(), 2u) << "projected_ not copied";
   EXPECT_EQ(copy.projected_[0].main_pixel_, original.projected_[0].main_pixel_);
   EXPECT_EQ(copy.projected_[0].overlap_pixel_, original.projected_[0].overlap_pixel_);
@@ -1154,6 +1159,7 @@ TEST(SimDataTest, CopyAssignmentDeepCopy) {
   EXPECT_EQ(target.color_degrade_counts_.or_summand_overflow, 6u) << "color_degrade or_summand not assigned";
   EXPECT_EQ(target.color_degrade_counts_.color_class_overflow, 7u) << "color_degrade color_class not assigned";
   // Worker-side projection sidecar propagation.
+  EXPECT_EQ(target.transmission_, original.transmission_);
   ASSERT_EQ(target.projected_.size(), 2u) << "projected_ not assigned";
   EXPECT_EQ(target.projected_[0].main_pixel_, original.projected_[0].main_pixel_);
   EXPECT_EQ(target.anchor_projected_pixel_, original.anchor_projected_pixel_) << "anchor_projected_pixel_ not assigned";
@@ -1229,6 +1235,8 @@ TEST(SimDataTest, MoveConstructTransfersOwnership) {
   EXPECT_EQ(moved.color_degrade_counts_.or_summand_overflow, 6u) << "color_degrade or_summand not moved";
   EXPECT_EQ(moved.color_degrade_counts_.color_class_overflow, 7u) << "color_degrade color_class not moved";
   // Worker-side projection sidecar propagation.
+  EXPECT_TRUE(moved.transmission_);
+  EXPECT_FALSE(original.transmission_);
   ASSERT_EQ(moved.projected_.size(), 2u) << "projected_ not moved";
   EXPECT_EQ(moved.projected_[0].main_pixel_.size(), 2u);
   EXPECT_FLOAT_EQ(moved.projected_[1].main_w_[0], 0.9f);
@@ -1320,6 +1328,8 @@ TEST(SimDataTest, MoveAssignAndSelfMove) {
   EXPECT_FLOAT_EQ(dst.anchor_y_pixel_data_[0], 1.5f);
   // The worker-side projection sidecars ride the same move-assign path — the failure mode
   // this whole test guards against.
+  EXPECT_TRUE(dst.transmission_);
+  EXPECT_FALSE(src.transmission_);
   ASSERT_EQ(dst.projected_.size(), 2u) << "projected_ not move-assigned";
   EXPECT_EQ(dst.projected_[0].overlap_component_[0], 0x03ull);
   ASSERT_EQ(dst.anchor_projected_pixel_.size(), 3u) << "anchor_projected_pixel_ not move-assigned";

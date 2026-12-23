@@ -16,6 +16,7 @@
 #include "core/color_util.hpp"
 #include "core/def.hpp"
 #include "core/ev_anchor.hpp"
+#include "core/lamp_transmission.hpp"
 #include "core/lens_proj_build.hpp"
 #include "core/math.hpp"
 #include "core/parallel_rows.hpp"  // row-parallel dispatch for the fused pixel loop in PostSnapshot()
@@ -415,6 +416,7 @@ void RenderConsumer::ConsumeDeviceFused(const SimData& data) {
     consume_count_++;
     return;
   }
+  AccumulateTransmission(data);
   // The plane is one drain window's worth of fp32 atomics, bounded by the window; the
   // chain that grows with the run is this fold, and it lands in a double.
   const std::vector<float>& plane = data.xyz_pixel_data_[renderer_index_];
@@ -495,6 +497,18 @@ void RenderConsumer::ConsumeDeviceFused(const SimData& data) {
 }
 
 
+void RenderConsumer::AccumulateTransmission(const SimData& data) {
+  // The single-view integral accompanies either route, including batches
+  // where it is the only light. Sum it in double across drain windows.
+  if (data.transmission_ && renderer_index_ == 0) {
+    const auto& planes = *data.transmission_;
+    TransmissionPlanes::AddTo(planes.image, internal_xyz_.get());
+    if (internal_far_xyz_)
+      TransmissionPlanes::AddTo(planes.far_image, internal_far_xyz_.get());
+    total_intensity_ += planes.landed;
+  }
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void RenderConsumer::Consume(const SimData& data) {
   // The OUTER per-renderer container being non-empty is the "device-fused batch" signal —
@@ -547,6 +561,7 @@ void RenderConsumer::Consume(const SimData& data) {
       // proj=0: the worker did the projection. accum is still timed, as in ConsumeDeviceFused,
       // so consume_count_ and LogConsumeProfile's per-batch averages keep their meaning.
       auto t0 = std::chrono::steady_clock::now();
+      AccumulateTransmission(data);
       const auto& pr = data.projected_[renderer_index_];
       // A globe batch can land exclusively on the back. Each hit list owns
       // its sidecars; an empty main list says nothing about the overlap.

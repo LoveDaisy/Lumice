@@ -15,6 +15,8 @@
 
 namespace lumice {
 
+struct TransmissionPlanes;
+
 struct RayBuffer {
   RayBuffer();
   explicit RayBuffer(size_t capacity);
@@ -267,6 +269,10 @@ struct SimData {
   // symmetry fold). 258.2 only POPULATES these; outgoing_d_/w_ stay as the
   // consumer's projection input until 258.3 unifies the two.
   std::vector<ExitRayRecord> exit_records_;
+
+  // The single-view lamp integral is independent of traced exits. CPU workers
+  // and GPU drains publish all its double-precision planes together.
+  std::shared_ptr<const TransmissionPlanes> transmission_;
 
   // Legacy-CPU worker-side projection sidecar. When the OUTER vector is non-empty, the
   // legacy-CPU worker (Simulator::SimulateOneWavelength) has already run every

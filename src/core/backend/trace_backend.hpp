@@ -17,6 +17,7 @@
 #include "core/shared/ray_allocation_shared.hpp"
 
 namespace lumice {
+struct TransmissionPlanes;
 
 // =============================================================================
 // TraceBackend — session-scoped backend abstraction for the ray-tracing pipeline.
@@ -507,7 +508,13 @@ class TraceBackend {
   // device work to complete before returning. Called once per wavelength
   // batch AFTER the layer loop (or once per third-clock window). No-op (xyz
   // untouched, landed_weight cleared) unless SupportsDeviceXyzAccum() is true.
-  virtual void ReadbackXyzAccum(std::vector<XyzImageData>& xyz, std::vector<float>& landed_weight) {
+  // With a transmission destination, transfer the single-view lamp integral
+  // (image, far share, landed weight and anchor) separately in double. Other
+  // callers receive it folded into the corresponding float readbacks.
+  virtual void ReadbackXyzAccum(std::vector<XyzImageData>& xyz, std::vector<float>& landed_weight,
+                                std::shared_ptr<const TransmissionPlanes>* transmission = nullptr) {
+    if (transmission)
+      transmission->reset();
     (void)xyz;
     landed_weight.clear();
   }

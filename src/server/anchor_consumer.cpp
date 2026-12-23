@@ -5,6 +5,7 @@
 
 #include "core/anchor_buffer.hpp"
 #include "core/color_util.hpp"
+#include "core/lamp_transmission.hpp"
 #include "util/logger.hpp"
 
 namespace lumice {
@@ -19,6 +20,11 @@ AnchorConsumer::AnchorConsumer()
 }
 
 void AnchorConsumer::Consume(const SimData& data) {
+  // The single-view lamp integral can be the only signal in this batch.
+  if (data.transmission_) {
+    for (const auto& [pixel, y] : data.transmission_->anchor_y)
+      anchor_y_[pixel] += y;
+  }
   // Mirrors RenderConsumer::Consume's own opening branch, and for the same reason: a
   // device-fused batch carries no host-side ray directions to project, only the plane the
   // device already accumulated. The two payload forms are mutually exclusive. The OUTER

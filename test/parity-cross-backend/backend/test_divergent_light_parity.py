@@ -199,6 +199,199 @@ def _level_column(n):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("prefix, seed, expected", [(0, 3245, .001205746), (128, 54843, .00537124)])
+def test_segmentless_lamp_batch(tmp_path, monkeypatch, prefix, seed, expected):
+    """The last aimed root has no literal trace, but owns its direct projection."""
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "128")
+
+    def measure(n):
+        doc = _level_column(n)
+        doc["filter"][0]["raypath"] = [3, 6]
+        result = _run(doc, tmp_path / "segmentless.json", "legacy", seed)
+        assert result.emitted_energy == n
+        assert any("CPU lamp paths=6" in line for line in result.log_lines)
+        assert any("lamp transmission mask=252" in line for line in result.log_lines)
+        if n == 1:
+            assert any("first batch consumed (0 ray segments)" in line for line in result.log_lines)
+        return np.array([result.flt_buf[:, :, 1].sum(dtype=float),
+                         result.snapshot_intensity * .08 * 720 * 360, result.anchor_l99_sky / 2048])
+
+    # Fixed-seed increments from the original float exit stream at 555 nm.
+    before = measure(prefix) if prefix else 0
+    np.testing.assert_allclose(measure(prefix + 1) - before, expected, rtol=1e-4)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not _AVAILABLE, reason="requires Metal or CUDA")
+def test_faint_lamp_drain_windows(tmp_path, monkeypatch):
+    """A single device drain can be below float range in every pixel."""
+    n = 1 << 20
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = 6e15
+    doc["scene"]["light_source"]["radius"] = 2
+    doc["filter"][0].update(raypath=[1, 2], symmetry="")
+    images = []
+    for batches in (64, 1):
+        monkeypatch.setenv("LUMICE_XYZ_DRAIN_BATCHES", str(batches))
+        result = _run(doc, tmp_path / "weak.json", _GPU, 617)
+        assert result.emitted_energy == n
+        assert any("lamp transmission mask=1" in line for line in result.log_lines)
+        images.append(result.flt_buf[:, :, 1].copy())
+    # The chord marginal below scales as 1/(radius * height^3).
+    expected = 7.416e-19 * (1e8 / 6e15)**3 * (.15 / 2) * n / 2e6
+    assert images[0].sum(dtype=float) == pytest.approx(expected, rel=.15, abs=0)
+    np.testing.assert_array_equal(*images)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("path", [[1, 2], [2, 1]])
+def test_tall_column_basal_transmission(backend, tmp_path, path):
+    """A sub-float azimuth interval must carry its mass at any lamp bearing."""
+    n = 65536
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = 1e8
+    doc["filter"][0].update(raypath=path, symmetry="")
+    for azimuth in (90, 0):
+        doc["scene"]["light_source"]["azimuth"] = azimuth
+        result = _run(doc, tmp_path / "tall.json", backend, 617)
+        assert result.emitted_energy == n
+        assert any(f"lamp transmission mask={path[0]}" in line for line in result.log_lines)
+        # Quadrature of the translated hexagon intersection over relative
+        # azimuth and roll, for one directed base and two million roots.
+        y = result.flt_buf[:, :, 1].sum()
+        assert y * 2e6 / n == pytest.approx(6.706e-13, rel=.05, abs=0)
+        assert result.snapshot_intensity * .08 * 720 * 360 == pytest.approx(y, rel=1e-4, abs=0)
+        assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=1e-4, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("altitude", [90, -90])
+def test_tall_column_polar_sides(backend, tmp_path, altitude):
+    """The polar cap integral must leave ordinary side transmission intact."""
+    doc = _level_column(65536)
+    # Keep the pole inside the map. With a level rectangular camera,
+    # the nadir can project to the exclusive lower image boundary.
+    doc["render"][0]["view"]["elevation"] = altitude / 3
+    doc["scene"]["max_hits"] = 2
+    doc["scene"]["light_source"].pop("z_min")
+    doc["scene"]["light_source"]["altitude"] = altitude
+    doc["crystal"][0]["axis"]["zenith"] = dict(type="gauss", mean=90, std=1)
+    doc["crystal"][0]["shape"]["height"] = 1e14
+    doc["filter"][0]["raypath"] = [3, 6]
+    sides = _run(doc, tmp_path / "sides.json", backend, 617)
+    doc["filter"] = []
+    doc["scene"]["scattering"][0]["entries"][0].pop("filter")
+    ordinary = _run(doc, tmp_path / "ordinary.json", backend, 617)
+    assert sides.emitted_energy == ordinary.emitted_energy == 65536
+    assert any("lamp transmission mask=255" in line for line in ordinary.log_lines)
+    peak = sides.flt_buf[:, :, 1].max()
+    assert peak == pytest.approx(706, rel=.02)
+    assert ordinary.flt_buf[:, :, 1].max() == pytest.approx(peak, rel=.04)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("law, expected", [("gauss_legacy", 3.156e-24), ("gauss", 7.978e-37)])
+def test_tall_column_polar_base(backend, tmp_path, law, expected):
+    """Both folded sheets reach the pole. Only the area law has a radial Jacobian."""
+    doc = _level_column(65536)
+    doc["scene"]["light_source"].pop("z_min")
+    doc["crystal"][0]["axis"]["zenith"] = dict(type=law, mean=0, std=1)
+    doc["crystal"][0]["shape"]["height"] = 1e14
+    # Legacy multiplies the horizontal integral by sqrt(2*pi)/sigma.
+    # For area weighting, use the squared base area times (n_ice/h)^2
+    # and the pole density 1/(2*pi*sigma^2) to leading order.
+    for altitude, path in ((90, [1, 2]), (-90, [2, 1])):
+        doc["render"][0]["view"]["elevation"] = altitude / 3
+        doc["scene"]["light_source"]["altitude"] = altitude
+        doc["filter"][0].update(raypath=path, symmetry="")
+        result = _run(doc, tmp_path / "pole.json", backend, 617)
+        assert result.emitted_energy == 65536
+        assert any(f"lamp transmission mask={path[0]}" in line for line in result.log_lines)
+        y = result.flt_buf[:, :, 1].sum(dtype=float)
+        assert y == pytest.approx(expected, rel=.06, abs=0)
+        assert result.anchor_l99_sky == pytest.approx(y * 2048, rel=1e-4, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_tall_column_subnormal_batch(backend, tmp_path):
+    """At 20 m even the largest single attempt rounds to float zero."""
+    doc = _level_column(65536)
+    doc["crystal"][0]["shape"]["height"] = 1.1e22
+    doc["filter"][0].update(raypath=[1, 2], symmetry="")
+    values = []
+    for distance in (.002, 20):
+        doc["scene"]["light_source"]["distance"] = distance
+        result = _run(doc, tmp_path / "distance.json", backend, 617)
+        assert result.emitted_energy == 65536
+        assert any("lamp transmission mask=1" in line for line in result.log_lines)
+        values.append(result.flt_buf[:, :, 1].sum(dtype=float))
+    # No clipping or extinction. The line integral scales as 1/d.
+    assert values[0] == pytest.approx(1.816e-38, rel=.05, abs=0)
+    assert values[1] == pytest.approx(values[0] * 1e-4, rel=.002, abs=0)
+    # The published anchor rounds the 8x8 mean to float before dividing
+    # by the pixel solid angle. At this scale the mean is about 20 ulps.
+    assert result.anchor_l99_sky == float(np.float32(values[1] / 64)) * 131072
+
+    # Distinct directions from a ball can also share a pixel. Integrate
+    # the chord marginal as in the latitude test, with h^-3 scaling.
+    doc["scene"]["light_source"]["radius"] = .15
+    doc["crystal"][0]["shape"]["height"] = 3e15
+    ball = _run(doc, tmp_path / "faint_ball.json", backend, 617)
+    assert ball.emitted_energy == 65536
+    y = ball.flt_buf[:, :, 1].sum(dtype=float)
+    assert y * 2e6 / 65536 == pytest.approx(7.416e-19 * (1e8 / 3e15)**3, rel=.08, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_tall_column_basal_latitude(backend, tmp_path):
+    """A narrow latitude band can also fall between absolute angle samples."""
+    n = 65536
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = 1e8
+    doc["filter"][0].update(raypath=[1, 2], symmetry="")
+    # In the narrow limit, the integral of overlap over all translations
+    # is the squared hexagon area. Multiply by (n_ice/h)^2 and the angular
+    # density at alignment, including the sphere chord for a volume lamp.
+    for zenith, radius, expected in (
+        (90, .15, 7.416e-19),
+        (dict(type="gauss", mean=90, std=1), 0, 1.695e-19),
+        (dict(type="gauss_legacy", mean=90, std=1), 0, 1.695e-19),
+    ):
+        doc["crystal"][0]["axis"]["zenith"] = zenith
+        doc["scene"]["light_source"]["radius"] = radius
+        result = _run(doc, tmp_path / "latitude.json", backend, 617)
+        assert result.emitted_energy == n
+        y = result.flt_buf[:, :, 1].sum(dtype=float)
+        assert y * 2e6 / n == pytest.approx(expected, rel=.08, abs=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("height, expected, tolerance", [(.04, 34.300, .12), (5.1, 12680.072, .02)])
+def test_straight_column_height(backend, tmp_path, height, expected, tolerance):
+    """36 PD still contributes when directed side-entry sampling is unavailable."""
+    n = 262147
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = height
+    doc["filter"][0]["raypath"] = [3, 6]
+    result = _run(doc, tmp_path / "straight.json", backend, 617)
+    assert result.emitted_energy == n
+    assert any("lamp transmission mask=252" in line for line in result.log_lines)
+    # Integrate the projected overlap of translated rectangles over axis
+    # azimuth and roll. Only a narrow azimuth band survives at height .04.
+    y = result.flt_buf[:, :, 1]
+    assert y[180, 360] * 2e6 / n == pytest.approx(expected, rel=tolerance)
+    assert np.count_nonzero(y) == 1
+    assert result.snapshot_intensity * .08 * y.size == pytest.approx(y.sum(), rel=1e-4)
+    assert result.anchor_l99_sky == pytest.approx(y.sum() * 2048, rel=1e-4)
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
 def test_equatorial_column_aperture(backend, tmp_path):
     """Independent axis-azimuth quadrature, scaled to two million incident rays."""
@@ -228,7 +421,7 @@ def test_equatorial_column_aperture(backend, tmp_path):
 @pytest.mark.parametrize("backend", _BACKENDS)
 @pytest.mark.parametrize("height, basal, side", [(.04, 1700.070, 34.267), (5.1, 145.338, 516.571)])
 def test_equatorial_column_height(backend, tmp_path, height, basal, side):
-    """Independent aperture integrals on both sides of the straight-pair height window."""
+    """Independent aperture integrals on both sides of the directed sampling window."""
     n = 65536
     doc = _level_column(n)
     doc["crystal"][0]["shape"]["height"] = height

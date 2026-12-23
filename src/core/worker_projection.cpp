@@ -4,8 +4,11 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <utility>
 
 #include "core/anchor_buffer.hpp"
+#include "core/backend/wl_pool.hpp"
 #include "core/color_util.hpp"
 #include "core/lens_proj_build.hpp"
 #include "core/scatter_accum.hpp"
@@ -13,7 +16,8 @@
 
 namespace lumice {
 
-void BuildWorkerProjectionSidecars(SimData& sim_data, const std::vector<RenderConfig>& renders) {
+void BuildWorkerProjectionSidecars(SimData& sim_data, const std::vector<RenderConfig>& renders,
+                                   const std::vector<TransmissionSample>& transmission) {
   if (renders.empty()) {
     return;
   }
@@ -40,6 +44,14 @@ void BuildWorkerProjectionSidecars(SimData& sim_data, const std::vector<RenderCo
     const int w_res = cfg.resolution_[0];
     const int h_res = cfg.resolution_[1];
     auto& out = sim_data.projected_[ri];
+    if (!transmission.empty()) {
+      assert(renders.size() == 1);
+      WlEntry wl{};
+      ComputeCmf(sim_data.curr_wl_, wl.cmf_x, wl.cmf_y, wl.cmf_z);
+      auto planes = std::make_shared<TransmissionPlanes>();
+      planes->Project(transmission, { wl }, proj_params, NeedsFarXyzShadow(cfg));
+      sim_data.transmission_ = std::move(planes);
+    }
     out.main_pixel_.reserve(n);
     out.main_w_.reserve(n);
     if (has_component) {
