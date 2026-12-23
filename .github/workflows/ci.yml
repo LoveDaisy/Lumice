@@ -43,8 +43,8 @@ concurrency:
   cancel-in-progress: true
 
 # Default GITHUB_TOKEN permissions for every job in this workflow, minimized to what
-# the common case needs (checkout). The one job that needs more (benchmark-summary,
-# which pushes to gh-pages and reads Actions run status) declares its own job-level
+# the common case needs (checkout). Jobs that publish gh-pages (benchmark-summary
+# and pages-publish) declare their own job-level
 # `permissions:`, which overrides this top-level block for that job only.
 permissions:
   contents: read
@@ -2304,6 +2304,39 @@ jobs:
           comment-on-alert: true
           summary-always: true
           max-items-in-chart: 100
+
+  # Run even if benchmark artifacts or their writer failed. The publisher fetches
+  # gh-pages only after that writer has settled and retries on competing appends.
+  pages-publish:
+    if: always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [benchmark-summary]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Verify and publish Lumice Pages
+        run: python3 scripts/publish_site.py --rev "$GITHUB_SHA" --publish
+
+  pages-verify:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify Pages without publishing
+        run: python3 scripts/publish_site.py --out "$RUNNER_TEMP/lumice-site"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lumice-site-preview
+          path: ${{ runner.temp }}/lumice-site
+          include-hidden-files: true
 
   # No job-level `if:` — see the note on the `build` job: the workflow-level
   # trigger pair already gives one run per PR and one per push to main.

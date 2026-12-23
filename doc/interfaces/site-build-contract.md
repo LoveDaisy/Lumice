@@ -111,3 +111,74 @@ Both dashboards fail honestly with zero fabricated fallback data:
   the page renders a bilingual unavailable/incompatible notice rather than
   synthetic history. Null optional fields (`baselines.end_of_2025`,
   `timelines.recent_day.anchor`) are handled explicitly without NaN or broken layouts.
+
+## 6. Main CI publication and recovery
+
+`pages-publish` in `.github/workflows/ci.yml` runs only on pushes to `main`,
+with job-scoped `contents: write`. It waits for `benchmark-summary` to finish
+(including failure or missing artifacts); the three benchmark-action writes keep
+owning `bench/data.js`. Release pushes and PRs cannot publish. `pages-verify`
+runs the same generation and independent LOC verification on PRs with
+`contents: read`, no persisted checkout credential, and uploads a preview.
+
+The publication wrapper `scripts/publish_site.py` fetches the current `gh-pages`
+tip into a disposable linked worktree. LOC state lives at
+`loc/data/loc_history_state.json` on that branch: it is published atomically in
+the same commit as web data, templates, assets and `pages-deployment.json`.
+Missed pushes are covered by first-parent incremental continuation. A cold run
+rebuilds the full chain; the checkout uses `fetch-depth: 0`. Corrupt/incompatible
+state is rebuilt by the LOC tool rather than silently truncating history.
+
+The wrapper builds and independently verifies LOC before applying owned files.
+It deletes obsolete paths listed by the previous validated site manifest and
+removes the retired `headroom/` tree. Other branch content is preserved, including
+byte-identical `bench/data.js`. The low-level builder still preserves headroom;
+retirement is the publication wrapper's responsibility. The manifest describes
+site output; the wrapper additionally owns the state and deployment marker.
+
+Before generating and again before pushing, the wrapper checks the remote main
+SHA against the run's target. A superseded run exits without publishing. Published
+source markers and LOC provenance must lie on the target's first-parent chain,
+preventing a stale or divergent source from rolling back a newer published site.
+Every push is a normal fast-forward push. On rejection, the wrapper discards its
+candidate, fetches fresh Pages content, regenerates using that content's state,
+and retries up to four times. It never rebases a generated commit, force pushes,
+or resets the branch. A main push arriving after the final freshness check may
+briefly leave the preceding source visible; that candidate cannot overwrite an
+already published newer source because it must fast-forward the fetched Pages
+tip. The next successful main run catches up. Continued benchmark appends are
+preserved on retry even if they occur between generation and push.
+
+Reproduce without publishing (requires Git, Python 3.10+, full source history,
+and read access to the existing `gh-pages` branch):
+
+```bash
+python3 scripts/publish_site.py --out /tmp/lumice-verified-preview
+python3 scripts/build_site.py preview --dir /tmp/lumice-verified-preview
+python3 -m pytest -q test/unit-correctness/scripts/test_publish_site.py -m ''
+```
+
+`--out` must name a new directory. The verification command prints LOC build
+telemetry (`rebuild`, `incremental`, or `up_to_date`, with processed commit/blob
+counts) and an independent verification report. It does not commit or push.
+For offline publication experiments, clone the source and real `gh-pages`
+contents into a disposable local bare remote and pass its path via `--remote`;
+use `--publish` only against that fixture. Workers must not publish to the live
+branch. Only the main CI job uses `--publish` for the hosted repository.
+
+After merge, inspect the main push's Actions run: `pages-publish` must succeed,
+and its log must show the expected source SHA, LOC telemetry, and passing
+verification. Inspect `gh-pages:pages-deployment.json` and
+`gh-pages:loc/data/loc_history.json` (`provenance.tip_commit`); both should match
+the latest successful main source. Inspect the subsequent legacy Pages build
+and open `https://lovedaisy.github.io/Lumice/`, `/Lumice/bench/`, and `/Lumice/loc/`.
+Fetch the public `pages-deployment.json` with a cache-busting query to distinguish
+browser caching from branch/deployment lag. Confirm the benchmark chart still
+shows its three series and LOC reports the expected latest commit.
+
+If a run is cancelled, fails generation, or exhausts push retries, the prior
+published commit remains intact. Rerun the latest main workflow (an older run
+will skip if superseded), or let the next main push catch up. A failure reporting
+divergent published history needs investigation of the source and deployment
+markers; do not delete state or reset `gh-pages` to bypass it. Missing benchmark
+data produces the existing unavailable notice and does not block publication.
