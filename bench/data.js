@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797996430018,
+  "lastUpdate": 1797996436193,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "cad737923a140302851c1096e99edfad492b675f",
-          "message": "Merge pull request #743 from LoveDaisy/goal/polish-3d-crystal-generator-preview-and-filter-e\n\nPolish 3D crystal generator preview and Filter equivalent-path copy",
-          "timestamp": "2026-12-08T09:47:13+08:00",
-          "tree_id": "3ed140981d1d007220b683efc5cb1af05a4645e1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/cad737923a140302851c1096e99edfad492b675f"
-        },
-        "date": 1796695315518,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 865901.2,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1089308.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1109877.2,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 922401.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "1854de1c36a22efa5d8439c3704033d569fc4b9f",
           "message": "Merge pull request #744 from LoveDaisy/goal/cut-release-5-0-0\n\nCut release 5.0.0",
           "timestamp": "2026-12-08T12:42:40+08:00",
@@ -9602,6 +9554,54 @@ window.BENCHMARK_DATA = {
             "value": 627263.3,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fe381501bb6dcf0e032b6dcabae707aeaa3a91c6",
+          "message": "Merge pull request #856 from LoveDaisy/goal/shard-gui-parallel-py-by-case-duration-with-lpt\n\nShard gui_parallel.py by case duration with LPT balancing",
+          "timestamp": "2026-12-23T11:23:36+08:00",
+          "tree_id": "b2cbff24a9791d1b64d98d45f74ba5e9d49fec68",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/fe381501bb6dcf0e032b6dcabae707aeaa3a91c6"
+        },
+        "date": 1797996435720,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 898871.9,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1074975.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 826184.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 692941.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
         ]
       }
