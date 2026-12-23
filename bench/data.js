@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798038517155,
+  "lastUpdate": 1798038520354,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e1e1a2b13e7f8d7c6f9cc6fd4f8132764c065396",
-          "message": "Merge pull request #756 from LoveDaisy/goal/add-stable-entryid-stableidpool-entryeditorprese\n\nAdd stable EntryId/StableIdPool, EntryEditorPresenter, ActiveEntry Duplicate, and slim entry tests",
-          "timestamp": "2026-12-09T09:13:55+08:00",
-          "tree_id": "6070fd129821163c518d9432ad550913aae5b263",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e1e1a2b13e7f8d7c6f9cc6fd4f8132764c065396"
-        },
-        "date": 1796779891416,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 94.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 92.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "0427ad4058d4a56f3978467c68ffdab7d5df08dd",
           "message": "Merge pull request #757 from LoveDaisy/goal/split-oversized-path-inspector-test-to-fit-60s-w\n\nSplit oversized path_inspector test to fit 60s watchdog",
           "timestamp": "2026-12-09T09:58:41+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b85f8f6e73b5d6b5d7573c97658264086de91047",
+          "message": "Merge pull request #868 from LoveDaisy/goal/separate-cpu-crystal-tracing-from-worker-and-bac\n\nSeparate CPU crystal tracing from worker orchestration",
+          "timestamp": "2026-12-23T23:05:06+08:00",
+          "tree_id": "c722629eb240727d91a403415349ff7b73fbc72a",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b85f8f6e73b5d6b5d7573c97658264086de91047"
+        },
+        "date": 1798038519762,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.3,
             "unit": "%"
           }
         ]
