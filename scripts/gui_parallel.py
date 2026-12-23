@@ -10,15 +10,26 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 import json
+import math
 import os
 from pathlib import Path
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+
+
+DEFAULT_CASE_DURATION = 1.0
+COLD_START_NAMESPACE_WEIGHTS = {
+    "export_parity": 60.0,
+    "harness_contract": 10.0,
+}
+HISTORY_WINDOW = 5
+MAX_HISTORY_CANDIDATES = 20
 
 
 class Incomplete(Exception):
@@ -29,7 +40,20 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def partition(names, jobs):
+def default_duration(name):
+    namespace = name.split("/", 1)[0]
+    return COLD_START_NAMESPACE_WEIGHTS.get(namespace, DEFAULT_CASE_DURATION)
+
+
+def estimate_duration(name, durations=None):
+    if durations is not None and name in durations:
+        value = durations[name]
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0.0:
+            return float(value)
+    return default_duration(name)
+
+
+def partition(names, jobs, durations=None):
     groups = []
     clock_contract = []
     for name in names:
@@ -39,13 +63,25 @@ def partition(names, jobs):
             groups.append([name])
     if clock_contract:
         groups.append(clock_contract)
-    shards = [[] for _ in range(min(jobs, len(groups)))]
+    if not groups:
+        return []
+    order = {name: i for i, name in enumerate(names)}
     # Only the clock-contract namespace has intentional inter-case state: its
     # reset leg must follow the warning leg in the same process. Ordinary cases
-    # balance individually; a namespace can contain most of the suite's work.
-    for group in groups:
-        min(shards, key=len).extend(group)
-    order = {name: i for i, name in enumerate(names)}
+    # balance individually via LPT (longest processing time first) using
+    # historical durations with deterministic cold-start fallbacks.
+    weighted = [
+        (sum(estimate_duration(name, durations) for name in group), min(order[name] for name in group), group)
+        for group in groups
+    ]
+    weighted.sort(key=lambda item: (-item[0], item[1]))
+    shard_count = min(jobs, len(groups))
+    shards = [[] for _ in range(shard_count)]
+    loads = [0.0] * shard_count
+    for weight, _, group in weighted:
+        target = min(range(shard_count), key=lambda idx: (loads[idx], len(shards[idx]), idx))
+        shards[target].extend(group)
+        loads[target] += weight
     return [sorted(shard, key=order.__getitem__) for shard in shards]
 
 
@@ -57,11 +93,12 @@ def read_names(path):
     return names
 
 
-def read_results(path, expected):
+def _parse_junit_report(path, expected):
     root = ET.parse(path).getroot()
     if root.tag != "testsuites":
         raise ValueError(f"{path}: expected native testsuites report")
     results = {}
+    raw_times = {}
     seen = set()
     for case in root.iter("testcase"):
         identity = f"{case.get('classname', '')}/{case.get('name', '')}"
@@ -76,10 +113,156 @@ def read_results(path, expected):
         if status == "Success" and case.find("failure") is not None:
             raise ValueError(f"{path}: contradictory success/failure {identity}")
         results[identity] = status
+        raw_times[identity] = case.get("time")
     if set(results) != set(expected):
         raise Incomplete(f"{path}: selection mismatch: missing={sorted(set(expected) - results.keys())}; "
                          f"unexpected={sorted(results.keys() - set(expected))}")
+    return results, raw_times
+
+
+def read_results(path, expected):
+    results, _ = _parse_junit_report(path, expected)
     return results
+
+
+def read_run_durations(run_dir):
+    run_dir = Path(run_dir)
+    try:
+        if (run_dir / "incomplete.json").exists():
+            return None
+        report_path = run_dir / "results.json"
+        if not report_path.is_file():
+            return None
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("incomplete") or data.get("failed_reports"):
+        return None
+    selected = data.get("selected")
+    results = data.get("results")
+    shards = data.get("shards")
+    if (not isinstance(selected, list) or not selected
+            or not all(isinstance(name, str) for name in selected)
+            or len(set(selected)) != len(selected)
+            or not isinstance(results, dict)
+            or set(results) != set(selected)
+            or not isinstance(shards, list) or not shards):
+        return None
+    durations = {}
+    for entry in shards:
+        if not isinstance(entry, dict):
+            return None
+        shard_index = entry.get("shard")
+        assigned = entry.get("assigned")
+        if (not isinstance(shard_index, int) or isinstance(shard_index, bool)
+                or shard_index < 0
+                or not isinstance(assigned, list) or not assigned
+                or not all(isinstance(name, str) for name in assigned)):
+            return None
+        xml_path = run_dir / f"shard-{shard_index}" / "results.xml"
+        try:
+            _, raw_times = _parse_junit_report(xml_path, assigned)
+        except (OSError, ET.ParseError, LookupError, ValueError, Incomplete):
+            return None
+        for identity, raw_time in raw_times.items():
+            if identity in durations or raw_time is None:
+                return None
+            try:
+                seconds = float(raw_time)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(seconds) or seconds < 0.0:
+                return None
+            durations[identity] = seconds
+    if set(durations) != set(selected):
+        return None
+    return durations
+
+
+def _candidate_run_dirs(output_root, current_dir=None):
+    root = Path(output_root).resolve()
+    current = Path(current_dir).resolve() if current_dir is not None else None
+    search_roots = [root]
+    parent = root.parent
+    if parent != root and parent.name == "runs":
+        try:
+            for sibling in parent.iterdir():
+                try:
+                    if sibling.is_symlink() or not sibling.is_dir():
+                        continue
+                    if sibling.resolve() == root:
+                        continue
+                    search_roots.append(sibling)
+                except OSError:
+                    continue
+        except OSError:
+            pass
+    candidates = []
+    for base in search_roots:
+        try:
+            entries = list(base.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.name.startswith("gui-"):
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                resolved = entry.resolve()
+                if current is not None and resolved == current:
+                    continue
+                if (resolved / "incomplete.json").exists():
+                    continue
+                report = resolved / "results.json"
+                if not report.is_file():
+                    continue
+                mtime_ns = max(resolved.stat().st_mtime_ns, report.stat().st_mtime_ns)
+            except OSError:
+                continue
+            candidates.append((mtime_ns, str(resolved), resolved))
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in candidates]
+
+
+def _aggregate_durations(samples):
+    by_case = {}
+    for durations in samples:
+        for name, seconds in durations.items():
+            by_case.setdefault(name, []).append(seconds)
+    return {name: float(statistics.median(values)) for name, values in by_case.items()}
+
+
+def load_historical_durations(output_root, names=None, current_dir=None, window=HISTORY_WINDOW):
+    expected = set(names) if names is not None else None
+    if expected is not None and not expected:
+        return {}, []
+    matched_runs = []
+    partial_runs = []
+    for candidate in _candidate_run_dirs(output_root, current_dir=current_dir)[:MAX_HISTORY_CANDIDATES]:
+        durations = read_run_durations(candidate)
+        if not durations:
+            continue
+        if expected is None:
+            matched_runs.append((durations, candidate))
+            if len(matched_runs) >= window:
+                break
+            continue
+        overlap = len(expected.intersection(durations))
+        if overlap == 0:
+            continue
+        if overlap * 2 >= len(expected):
+            matched_runs.append((durations, candidate))
+            if len(matched_runs) >= window:
+                break
+        elif len(partial_runs) < window:
+            partial_runs.append((durations, candidate))
+    chosen = matched_runs if matched_runs else partial_runs
+    if not chosen:
+        return {}, []
+    return _aggregate_durations([durations for durations, _ in chosen]), [path for _, path in chosen]
 
 
 class Children:
@@ -165,7 +348,16 @@ def execute(args, native_args, directory, children):
         print(f"GUI discovery failed exit={rc}; see {discovery}", flush=True)
         return 1
     names = read_names(manifest)
-    shards = partition(names, args.jobs)
+    durations, history_sources = load_historical_durations(args.output_root, names=names, current_dir=directory)
+    shards = partition(names, args.jobs, durations=durations)
+    estimated_loads = [sum(estimate_duration(name, durations) for name in shard) for shard in shards]
+    matched = sum(name in durations for name in names)
+    source_label = str(history_sources[0]) if history_sources else "cold-start"
+    source_detail = (f"{source_label} (median of {len(history_sources)} runs)"
+                     if len(history_sources) > 1 else source_label)
+    est_summary = ", ".join(f"s{i}={load:.1f}s" for i, load in enumerate(estimated_loads))
+    print(f"GUI schedule: source={source_detail}, matched={matched}/{len(names)}, estimated=[{est_summary}]",
+          flush=True)
     results = {}
     metadata = []
     with ExitStack() as stack:
@@ -190,7 +382,8 @@ def execute(args, native_args, directory, children):
             child.gui_observer.join()
             seconds = child.gui_seconds
             entry = {"shard": index, "argv": argv, "pid": child.pid, "rc": rc,
-                     "seconds": seconds, "assigned": assigned}
+                     "seconds": seconds, "estimated_seconds": round(estimated_loads[index], 3),
+                     "assigned": assigned}
             metadata.append(entry)
             save(shard / "command.json", entry)
             print(f"GUI shard {index}: exit={rc}, cases={len(assigned)}, observed={seconds:.2f}s; {shard}", flush=True)
@@ -210,7 +403,15 @@ def execute(args, native_args, directory, children):
                     failed_reports.append(f"shard {index}: exit={rc}; {error}")
                 else:
                     incomplete.append(str(error))
+        scheduling = {
+            "source": source_label,
+            "sources": [str(path) for path in history_sources],
+            "matched": matched,
+            "total": len(names),
+            "estimated_seconds": [round(load, 3) for load in estimated_loads],
+        }
         save(directory / "results.json", {"selected": names, "results": results, "shards": metadata,
+                                           "scheduling": scheduling,
                                            "seconds": time.monotonic() - start,
                                            "incomplete": incomplete, "failed_reports": failed_reports})
         if incomplete:
