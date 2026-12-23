@@ -53,7 +53,7 @@ void CaptureHistory(void* ctx, const lumice::RayBuffer& history) {
   }
 }
 RunOutput RunScenes(std::initializer_list<lumice::SceneConfig> scenes, bool chain_ids, size_t physics_rays,
-                    bool render = false) {
+                    bool render = false, bool exclusive = false) {
   auto input = std::make_shared<lumice::Queue<lumice::SimBatch>>();
   auto output = std::make_shared<lumice::Queue<lumice::SimData>>();
   lumice::Simulator simulator(input, output, 9137);
@@ -70,6 +70,11 @@ RunOutput RunScenes(std::initializer_list<lumice::SceneConfig> scenes, bool chai
       views->front().resolution_[0] = 64;
       views->front().resolution_[1] = 32;
       batch.renders_ = views;
+    }
+    if (exclusive) {
+      auto color = std::make_shared<lumice::RaypathColorConfig>();
+      color->exclusive_ = true;
+      batch.raypath_color_ = color;
     }
     batch.scene_ = std::make_shared<const lumice::SceneConfig>(scene);
     if (scene.ray_allocation_ == lumice::SceneConfig::RayAllocationMode::kAdaptive) {
@@ -604,8 +609,10 @@ TEST(DivergentSimulator, CpuColumnResidualSelectionPreservesRootsAcrossTailBatch
   const auto analysis = RunScenes({ scene }, true, 128, true);
   size_t roots = 0, orientations = 0, full_orientations = 0;
   double energy = 0;
+  double residual_mass = 0;
   for (const auto& batch : selected.batches) {
     roots += batch.root_ray_count_;
+    residual_mass += Mass(batch);
     energy += batch.emitted_energy_;
     orientations += batch.stochastic_orientation_sample_count_;
     EXPECT_LE(batch.stochastic_orientation_sample_count_, 4 * batch.root_ray_count_ + 1);
@@ -625,6 +632,7 @@ TEST(DivergentSimulator, CpuColumnResidualSelectionPreservesRootsAcrossTailBatch
     EXPECT_GT(tally[0][0].sum_w2, 0);
   }
   EXPECT_GT(energy, 0);
+  EXPECT_GT(residual_mass, 0);
   EXPECT_LT(orientations, 2 * full_orientations);
   EXPECT_EQ(selected.batches.back().root_ray_count_, 3u);
 }
@@ -659,4 +667,40 @@ TEST(DivergentSimulator, CpuSingleExitPositivelyIdentifiesHorizontalColumnDomain
   extra.crystal_proportion_ = 0;
   scene.ms_[0].setting_.push_back(extra);
   EXPECT_FALSE(eligible(scene));
+}
+
+TEST(DivergentSimulator, CpuEmptyExclusiveGroupsKeepAllExitsInBothAllocations) {
+  for (const auto allocation :
+       { lumice::SceneConfig::RayAllocationMode::kProportional, lumice::SceneConfig::RayAllocationMode::kAdaptive }) {
+    SCOPED_TRACE(static_cast<int>(allocation));
+    auto scene = MakeLampScene();
+    scene.ray_num_ = 8195;
+    scene.ray_allocation_ = allocation;
+    scene.light_source_.spectrum_ = lumice::IlluminantType::kD65;
+    auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+    axis.latitude_dist = { lumice::DistributionType::kGaussian, 0, 1 };
+    axis.azimuth_dist = { lumice::DistributionType::kUniform, 0, 360 };
+    axis.roll_dist = axis.azimuth_dist;
+    const auto selected = RunScenes({ scene }, false, 128, true);
+    const auto grouped = RunScenes({ scene }, false, 128, true, true);
+    const auto orientations = [](const auto& result) {
+      size_t count = 0;
+      for (const auto& batch : result.batches) {
+        count += batch.stochastic_orientation_sample_count_;
+      }
+      return count;
+    };
+    // One residual placement attempt per root is the single-exit upper bound.
+    // Empty exclusive groups must still take the original all-exit route.
+    EXPECT_LE(orientations(selected), 4 * scene.ray_num_ + selected.batches.size());
+    EXPECT_GT(orientations(grouped), 4 * scene.ray_num_ + grouped.batches.size());
+    size_t roots = 0;
+    double residual_mass = 0;
+    for (const auto& batch : grouped.batches) {
+      roots += batch.root_ray_count_;
+      residual_mass += Mass(batch);
+    }
+    EXPECT_EQ(roots, scene.ray_num_);
+    EXPECT_GT(residual_mass, 0);
+  }
 }
