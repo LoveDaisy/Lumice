@@ -1,12 +1,16 @@
 """Exercise test.sh's slow scope, shared-lib completeness check, and full/pr parallel GUI.
 
 Covers:
-  1. `./scripts/test.sh slow` runs shared-lib freshness + slow-e2e only (no static
-     build, GUI, CTest, fast-e2e, or Windows leg), resolves shared CLI LUMICE_BIN
-     when unset, and enforces slow-pool preflight.
-  2. `ensure_shared_lib` checks liblumice_testapi, liblumice, and (for non-CUDA
-     configures) liblumice_analytic for both presence and freshness, failing the
-     layer if a build exits 0 without producing every required library.
+  1. `./scripts/test.sh slow` runs Release shared-build freshness + slow-e2e only
+     (no static build, GUI, CTest, fast-e2e, or Windows leg), checks and binds
+     `build/Release/shared/bin/Lumice` when `LUMICE_BIN` is unset, and enforces
+     slow-pool preflight.
+  2. `ensure_shared_lib` pins slow/pr to the Release output tree (`build/Release/shared`)
+     independently of static `CMAKE_BUILD_TYPE`, refuses to let install-tree copies mask
+     missing Release libraries, verifies liblumice_testapi, liblumice, and (for non-CUDA
+     configures) liblumice_analytic — plus `build/Release/shared/bin/Lumice` in `slow`
+     when `LUMICE_BIN` is unset — for both presence and freshness, and fails early if a
+     build exits 0 without producing every required artifact.
   3. `full` and `pr` execute gui-correctness via scripts/gui_parallel.py while
      keeping gui-real-timing serial; `pr --skip-gui` skips both GUI layers cleanly.
 """
@@ -66,12 +70,25 @@ def sandbox(tmp_path: Path):
            "CMAKE_BUILD_TYPE:STRING=Release\nBUILD_TEST:BOOL=ON\nBUILD_GUI:BOOL=ON\n")
     _write(tmp_path / "test/__init__.py", "")
     _write(tmp_path / "test/e2e/__init__.py", "")
+    # Mirror real test/e2e/capi_runner.py::lib_candidates search order, including
+    # install-tree and build-tree fallbacks, so tests exercise real candidate filtering.
     _write(
         tmp_path / "test/e2e/capi_runner.py",
-        'def lib_candidates(root, build_type):\n'
-        '    return [root / "build" / build_type / "shared" / "lib" / "liblumice_testapi.so"]\n',
+        'def lib_candidates(root, build_type="Release"):\n'
+        '    return [\n'
+        '        root / "build" / build_type / "shared" / "lib" / "liblumice_testapi.dylib",\n'
+        '        root / "build" / build_type / "shared" / "lib" / "liblumice_testapi.so",\n'
+        '        root / "build" / "cmake_install" / "shared" / "liblumice_testapi.dylib",\n'
+        '        root / "build" / "cmake_install" / "shared" / "liblumice_testapi.so",\n'
+        '        root / "build" / "cmake_install" / "shared" / "lib" / "liblumice_testapi.dylib",\n'
+        '        root / "build" / "cmake_install" / "shared" / "lib" / "liblumice_testapi.so",\n'
+        '        root / "build" / "cmake_build" / "shared" / "liblumice_testapi.dylib",\n'
+        '        root / "build" / "cmake_build" / "shared" / "liblumice_testapi.so",\n'
+        '    ]\n',
     )
-    # Default build.sh stub creates all three shared libraries and the shared CLI.
+    # Default build.sh stub mirrors `./scripts/build.sh -sj <build_type>`:
+    # writes all three shared libraries and the build-tree CLI into
+    # build/<BuildType>/shared/{lib,bin} (plus install copy for Release).
     _write(
         tmp_path / "scripts/build.sh",
         python_script('''import json
@@ -88,16 +105,26 @@ rc = mode.get("rc", 0)
 if rc != 0:
     sys.exit(rc)
 
-lib_dir = Path("build/Release/shared/lib")
+build_arg = sys.argv[-1].lower() if len(sys.argv) > 1 else "release"
+build_type = {"debug": "Debug", "release": "Release", "minsizerel": "MinSizeRel"}.get(
+    build_arg, "Release"
+)
+
+lib_dir = Path("build") / build_type / "shared" / "lib"
 lib_dir.mkdir(parents=True, exist_ok=True)
 Path("build/cmake_build/shared").mkdir(parents=True, exist_ok=True)
 for name in mode.get("libs", ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"]):
     (lib_dir / name).write_text("stub", encoding="utf-8")
 if mode.get("create_cli", True):
-    cli = Path("build/cmake_install/shared/Lumice")
-    cli.parent.mkdir(parents=True, exist_ok=True)
-    cli.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
-    cli.chmod(0o755)
+    build_cli = Path("build") / build_type / "shared" / "bin" / "Lumice"
+    build_cli.parent.mkdir(parents=True, exist_ok=True)
+    build_cli.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+    build_cli.chmod(0o755)
+    if build_type != "Debug":
+        install_cli = Path("build/cmake_install/shared/Lumice")
+        install_cli.parent.mkdir(parents=True, exist_ok=True)
+        install_cli.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        install_cli.chmod(0o755)
 '''),
         executable=True,
     )
@@ -117,22 +144,23 @@ if argv[:1] == ["--output-root"]:
 raise SystemExit(subprocess.call(argv))
 '''),
     )
-    _write(
-        tmp_path / "build/Release/static/bin/gui_test",
-        python_script('''import json
+    for bt in ("Release", "Debug"):
+        _write(
+            tmp_path / f"build/{bt}/static/bin/gui_test",
+            python_script('''import json
 from pathlib import Path
 import sys
 
 with Path("gui-test-calls.jsonl").open("a", encoding="utf-8") as out:
     out.write(json.dumps(sys.argv[1:]) + "\\n")
 '''),
-        executable=True,
-    )
-    _write(
-        tmp_path / "build/Release/static/bin/gui_unit_test",
-        "#!/bin/sh\nprintf 'ran\\n' >> gui-unit-calls\nexit 0\n",
-        executable=True,
-    )
+            executable=True,
+        )
+        _write(
+            tmp_path / f"build/{bt}/static/bin/gui_unit_test",
+            "#!/bin/sh\nprintf 'ran\\n' >> gui-unit-calls\nexit 0\n",
+            executable=True,
+        )
 
     bin_dir = tmp_path / "bin"
     _write(bin_dir / "cmake", '#!/bin/sh\nprintf "%s\\n" "$*" >> cmake-calls\nexit 0\n', executable=True)
@@ -205,14 +233,37 @@ def _run(sandbox, *args: str, extra_env: dict[str, str] | None = None):
     )
 
 
-def _populate_shared_libs(root: Path, names: list[str], mtime: float | None = None) -> Path:
-    lib_dir = root / "build/Release/shared/lib"
+def _populate_shared_libs(
+    root: Path,
+    names: list[str],
+    *,
+    build_type: str = "Release",
+    mtime: float | None = None,
+) -> Path:
+    lib_dir = root / "build" / build_type / "shared" / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
     for name in names:
         p = _write(lib_dir / name, "stub")
         if mtime is not None:
             _touch_mtime(p, mtime)
     return lib_dir
+
+
+def _populate_shared_cli(
+    root: Path,
+    *,
+    build_type: str = "Release",
+    mtime: float | None = None,
+    executable: bool = True,
+) -> Path:
+    cli = _write(
+        root / "build" / build_type / "shared" / "bin" / "Lumice",
+        "#!/bin/sh\nexit 0\n",
+        executable=executable,
+    )
+    if mtime is not None:
+        _touch_mtime(cli, mtime)
+    return cli
 
 
 # ---------------------------------------------------------------------------
@@ -227,6 +278,7 @@ def test_help_documents_slow_and_updated_full_pr_semantics(sandbox):
     assert "./scripts/test.sh pr [--skip-gui]" in result.stdout
     assert "slow:" in result.stdout
     assert "liblumice_analytic" in result.stdout
+    assert "build/Release/shared/bin/Lumice" in result.stdout
     assert "parallel GUI correctness + serial real-timing GUI" in result.stdout
     assert "Never stack quick and pr" in result.stdout
 
@@ -239,7 +291,7 @@ def test_help_documents_slow_and_updated_full_pr_semantics(sandbox):
 def test_slow_scope_runs_only_shared_lib_and_slow_e2e(sandbox):
     root, _ = sandbox
     _populate_shared_libs(root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"])
-    _write(root / "build/cmake_install/shared/Lumice", "#!/bin/sh\nexit 0\n", executable=True)
+    build_cli = _populate_shared_cli(root)
     # Remove static cache completely to prove slow needs no static tree.
     (root / "build/cmake_build/static/CMakeCache.txt").unlink()
     # Even without addopts, slow explicitly passes -m slow and does not depend on addopts.
@@ -247,7 +299,7 @@ def test_slow_scope_runs_only_shared_lib_and_slow_e2e(sandbox):
 
     result = _run(sandbox, "slow", extra_env={"LUMICE_WIN_QUICK_LEG": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "scope=slow" in result.stdout and "flavor=shared" in result.stdout
+    assert "scope=slow" in result.stdout and "build_type=Release" in result.stdout and "flavor=shared" in result.stdout
     assert "RESULT: PASS" in result.stdout
     assert "[SKIP] shared-lib" in result.stdout
     assert "[PASS] slow-e2e" in result.stdout
@@ -264,27 +316,25 @@ def test_slow_scope_runs_only_shared_lib_and_slow_e2e(sandbox):
     assert len(calls) == 2, calls
     assert calls[0]["argv"] == [ROOTS[0], ROOTS[2], "-n", "3", "-m", "slow"]
     assert calls[1]["argv"] == ["test/performance", "-m", "slow"]
-    expected_cli = str((root / "build/cmake_install/shared/Lumice").resolve())
+    expected_cli = str(build_cli.resolve())
     assert calls[0]["lumice_bin"] == expected_cli
     assert calls[1]["lumice_bin"] == expected_cli
 
 
-def test_slow_scope_preserves_caller_lumice_bin_and_falls_back_to_build_tree_cli(sandbox):
+def test_slow_scope_preserves_caller_lumice_bin_without_requiring_shared_cli(sandbox):
     root, _ = sandbox
+    # Only the three shared libs exist; build/Release/shared/bin/Lumice is absent.
     _populate_shared_libs(root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"])
-    build_cli = _write(root / "build/Release/shared/bin/Lumice", "#!/bin/sh\nexit 0\n", executable=True)
-
-    result = _run(sandbox, "slow")
-    assert result.returncode == 0, result.stdout + result.stderr
-    calls = _read_jsonl(root / "pytest-calls.jsonl")
-    assert calls[0]["lumice_bin"] == str(build_cli.resolve())
-
-    (root / "pytest-calls.jsonl").unlink()
     caller_cli = str(root / "custom-lumice")
+
     result = _run(sandbox, "slow", extra_env={"LUMICE_BIN": caller_cli})
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "[SKIP] shared-lib" in result.stdout
+    assert not (root / "build-sh-calls.jsonl").exists()
     calls = _read_jsonl(root / "pytest-calls.jsonl")
+    assert len(calls) == 2, calls
     assert calls[0]["lumice_bin"] == caller_cli
+    assert calls[1]["lumice_bin"] == caller_cli
 
 
 def test_slow_scope_rejects_extra_arguments(sandbox):
@@ -304,7 +354,7 @@ def test_slow_scope_preflights_testpaths_before_shared_build(sandbox):
 
 
 # ---------------------------------------------------------------------------
-# ensure_shared_lib completeness
+# ensure_shared_lib Release pinning & completeness (libraries + shared CLI)
 # ---------------------------------------------------------------------------
 
 
@@ -323,10 +373,163 @@ def test_ensure_shared_lib_rebuilds_when_required_sibling_missing_non_cuda(
     result = _run(sandbox, scope, extra_env=extra)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "RESULT: PASS" in result.stdout
-    assert f"[PASS] shared-lib" in result.stdout
+    assert "[PASS] shared-lib" in result.stdout
     assert expected_missing in result.stdout
     assert _read_jsonl(root / "build-sh-calls.jsonl") == [["-sj", "release"]]
     assert (root / "build/cmake_build/shared/.lumice_test_sh_build_stamp").exists()
+
+
+@pytest.mark.parametrize("scope", ["slow", "pr"])
+@pytest.mark.parametrize("release_present", [["liblumice_testapi.so"], []])
+def test_shared_check_pins_release_even_when_static_is_debug_and_debug_shared_is_complete(
+    sandbox, scope, release_present
+):
+    """Static Debug tree + complete Debug shared tree must never hide missing Release shared libs."""
+    root, _ = sandbox
+    _write(
+        root / "build/cmake_build/static/CMakeCache.txt",
+        "CMAKE_BUILD_TYPE:STRING=Debug\nBUILD_TEST:BOOL=ON\nBUILD_GUI:BOOL=ON\n",
+    )
+    _populate_shared_libs(
+        root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"], build_type="Debug"
+    )
+    _populate_shared_cli(root, build_type="Debug")
+    if release_present:
+        _populate_shared_libs(root, release_present, build_type="Release")
+
+    extra = {"CI": "1"} if scope == "pr" else {}
+    result = _run(sandbox, scope, extra_env=extra)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RESULT: PASS" in result.stdout
+    assert "[PASS] shared-lib" in result.stdout
+    assert _read_jsonl(root / "build-sh-calls.jsonl") == [["-sj", "release"]]
+    if scope == "slow":
+        assert "build_type=Release" in result.stdout
+        calls = _read_jsonl(root / "pytest-calls.jsonl")
+        expected_cli = str((root / "build/Release/shared/bin/Lumice").resolve())
+        assert [c["lumice_bin"] for c in calls] == [expected_cli, expected_cli]
+
+
+@pytest.mark.parametrize("scope", ["slow", "pr"])
+@pytest.mark.parametrize("release_has_siblings", [False, True])
+def test_install_tree_shared_libs_never_mask_missing_release_testapi(
+    sandbox, scope, release_has_siblings
+):
+    """Complete build/cmake_install/shared copies must not mask missing build/Release/shared testapi."""
+    root, _ = sandbox
+    for install_dir in (root / "build/cmake_install/shared", root / "build/cmake_install/shared/lib"):
+        for name in ("liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"):
+            _write(install_dir / name, "install-copy")
+    _write(root / "build/cmake_install/shared/Lumice", "#!/bin/sh\nexit 0\n", executable=True)
+    if release_has_siblings:
+        _populate_shared_libs(root, ["liblumice.so", "liblumice_analytic.so"], build_type="Release")
+        _populate_shared_cli(root, build_type="Release")
+
+    extra = {"CI": "1"} if scope == "pr" else {}
+    result = _run(sandbox, scope, extra_env=extra)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RESULT: PASS" in result.stdout
+    assert "[PASS] shared-lib" in result.stdout
+    assert _read_jsonl(root / "build-sh-calls.jsonl") == [["-sj", "release"]]
+
+
+def test_slow_rebuilds_when_libs_only_build_is_missing_shared_cli(sandbox):
+    """Three fresh Release libs without build/Release/shared/bin/Lumice must rebuild and bind LUMICE_BIN."""
+    root, _ = sandbox
+    _populate_shared_libs(root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"])
+
+    result = _run(sandbox, "slow")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "RESULT: PASS" in result.stdout
+    assert "[PASS] shared-lib" in result.stdout
+    assert "build/Release/shared/bin/Lumice" in result.stdout
+    assert _read_jsonl(root / "build-sh-calls.jsonl") == [["-sj", "release"]]
+    calls = _read_jsonl(root / "pytest-calls.jsonl")
+    assert len(calls) == 2, calls
+    expected_cli = str((root / "build/Release/shared/bin/Lumice").resolve())
+    assert calls[0]["lumice_bin"] == expected_cli
+    assert calls[1]["lumice_bin"] == expected_cli
+
+
+def test_slow_fails_early_if_rebuild_succeeds_without_shared_cli(sandbox):
+    """If build.sh exits 0 without producing build/Release/shared/bin/Lumice, slow must fail before pytest."""
+    root, _ = sandbox
+    _populate_shared_libs(root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"])
+    _write(root / "build-sh-mode.json", json.dumps({"create_cli": False}))
+
+    result = _run(sandbox, "slow")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "RESULT: FAIL" in result.stdout
+    assert "[FAIL] shared-lib" in result.stdout
+    assert "build/Release/shared/bin/Lumice" in result.stdout
+    assert "[SKIP] slow-e2e" in result.stdout
+    assert not (root / "build/cmake_build/shared/.lumice_test_sh_build_stamp").exists()
+    assert not (root / "pytest-calls.jsonl").exists()
+
+
+def test_slow_rebuilds_when_shared_cli_is_stale_even_when_all_libs_are_fresh(sandbox):
+    """Stale build/Release/shared/bin/Lumice must trigger rebuild even if all 3 shared libs are newer."""
+    root, _ = sandbox
+    _populate_shared_libs(
+        root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"], mtime=3000.0
+    )
+    _populate_shared_cli(root, mtime=1000.0)
+    src = _write(root / "src/main.cpp", "// modified\n")
+    _touch_mtime(root / "src", 500.0)
+    _touch_mtime(src, 2000.0)
+
+    result = _run(sandbox, "slow")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[PASS] shared-lib" in result.stdout
+    assert "stale (src/main.cpp is newer)" in result.stdout
+    assert _read_jsonl(root / "build-sh-calls.jsonl") == [["-sj", "release"]]
+
+
+def test_old_install_cli_never_masks_missing_or_newer_build_tree_cli(sandbox):
+    """build/cmake_install/shared/Lumice must neither satisfy missing build CLI nor shadow newer build CLI."""
+    root, _ = sandbox
+    _populate_shared_libs(
+        root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"], mtime=3000.0
+    )
+    old_install_cli = _write(
+        root / "build/cmake_install/shared/Lumice", "#!/bin/sh\nexit 0\n", executable=True
+    )
+    _touch_mtime(old_install_cli, 1000.0)
+
+    # Case 1: build/Release/shared/bin/Lumice is absent while install CLI exists -> must rebuild.
+    result = _run(sandbox, "slow")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[PASS] shared-lib" in result.stdout
+    assert _read_jsonl(root / "build-sh-calls.jsonl") == [["-sj", "release"]]
+    expected_cli = str((root / "build/Release/shared/bin/Lumice").resolve())
+    calls = _read_jsonl(root / "pytest-calls.jsonl")
+    assert [c["lumice_bin"] for c in calls] == [expected_cli, expected_cli]
+
+    # Case 2: both old install CLI and fresh build-tree CLI exist -> skip rebuild, bind build-tree CLI.
+    (root / "build-sh-calls.jsonl").unlink()
+    (root / "pytest-calls.jsonl").unlink()
+    _touch_mtime(old_install_cli, 1000.0)
+    _populate_shared_cli(root, mtime=4000.0)
+    result = _run(sandbox, "slow")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[SKIP] shared-lib" in result.stdout
+    assert not (root / "build-sh-calls.jsonl").exists()
+    calls = _read_jsonl(root / "pytest-calls.jsonl")
+    assert [c["lumice_bin"] for c in calls] == [expected_cli, expected_cli]
+
+
+def test_slow_fails_early_when_caller_lumice_lib_set_without_lumice_bin_or_shared_cli(sandbox):
+    """Caller-supplied LUMICE_LIB skips rebuild, so missing shared CLI with unset LUMICE_BIN fails early."""
+    root, _ = sandbox
+    lib_dir = _populate_shared_libs(root, ["liblumice_testapi.so"])
+
+    result = _run(sandbox, "slow", extra_env={"LUMICE_LIB": str(lib_dir / "liblumice_testapi.so")})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "[FAIL] shared-lib" in result.stdout
+    assert "build/Release/shared/bin/Lumice" in result.stdout
+    assert "[SKIP] slow-e2e" in result.stdout
+    assert not (root / "build-sh-calls.jsonl").exists()
+    assert not (root / "pytest-calls.jsonl").exists()
 
 
 @pytest.mark.parametrize("cache_type", ["BOOL", "UNINITIALIZED"])
@@ -337,6 +540,7 @@ def test_ensure_shared_lib_skips_analytic_requirement_on_cuda_configure(sandbox,
         f"BUILD_SHARED_LIBS:{cache_type}=ON\nLUMICE_CUDA_ENABLED:BOOL=ON\n",
     )
     _populate_shared_libs(root, ["liblumice_testapi.so", "liblumice.so"])
+    _populate_shared_cli(root)
 
     result = _run(sandbox, "slow")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -368,11 +572,12 @@ def test_ensure_shared_lib_detects_stale_sibling_even_when_testapi_is_fresh(sand
     lib_dir = _populate_shared_libs(
         root, ["liblumice_testapi.so", "liblumice.so", "liblumice_analytic.so"], mtime=1000.0
     )
+    _populate_shared_cli(root, mtime=3000.0)
     src = _write(root / "src/core/foo.cpp", "// modified\n")
     _touch_mtime(root / "src", 500.0)
     _touch_mtime(root / "src/core", 500.0)
     _touch_mtime(src, 2000.0)
-    # Partial rebuild touched only liblumice_testapi, leaving liblumice stale.
+    # Partial rebuild touched only liblumice_testapi and CLI, leaving liblumice stale.
     _touch_mtime(lib_dir / "liblumice_testapi.so", 3000.0)
 
     result = _run(sandbox, "slow")

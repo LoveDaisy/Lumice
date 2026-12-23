@@ -360,8 +360,9 @@ usage() {
   echo "  quick:  build + install + gui_unit_test + parallel gui_test correctness pool (--fixed-dt)"
   echo "          + optional native Windows build/ctest leg, in parallel (quick only)"
   echo "  gui:    standalone parallel correctness pool; requires an already built gui_test"
-  echo "  slow:   shared-lib freshness check (liblumice, liblumice_testapi, and non-CUDA"
-  echo "          liblumice_analytic) + slow e2e (parallel correctness + serial performance);"
+  echo "  slow:   Release shared-build freshness check (liblumice, liblumice_testapi,"
+  echo "          non-CUDA liblumice_analytic, and build/Release/shared/bin/Lumice when"
+  echo "          LUMICE_BIN is unset) + slow e2e (parallel correctness + serial performance);"
   echo "          no static build, GUI, CTest, or fast e2e — pairs with quick without overlap"
   echo "  full:   build + install + ctest + fast e2e + parallel GUI correctness + serial real-timing GUI"
   echo "  pr:     full + shared-lib freshness check + slow e2e (accepts --skip-gui to skip"
@@ -380,11 +381,13 @@ usage() {
   echo "  LUMICE_SKIP_GUI_TESTS / CI:  skip the gui_test layers (still build tests)."
   echo "  LUMICE_LIB:                  absolute path to liblumice_testapi; when set, the"
   echo "                               slow and pr scopes trust it and never rebuild."
+  echo "  LUMICE_BIN:                  explicit CLI override; when unset, slow checks and"
+  echo "                               binds build/Release/shared/bin/Lumice."
   echo ""
   echo "quick/full/pr configure and incrementally build static test targets before running."
   echo "Cold trees default to Release; existing static trees retain their build type."
   echo "inner builds when its derived layers need binaries; docs-only remains build-free."
-  echo "slow/pr ensure all required shared-flavor libraries are fresh for slow e2e."
+  echo "slow/pr always check and rebuild the Release shared output tree (build/Release/shared)."
   echo "Never stack quick and pr back-to-back on the same commit; pair quick + slow (or pr --skip-gui)."
   echo "Real-timing on a busy developer machine is best-effort, not a timing calibration."
   echo ""
@@ -961,16 +964,28 @@ layer_slow_e2e_cmd() {
 # Shared library (slow and pr scopes)
 # ---------------------------------------------------------------------------
 
-# Read — not copied — out of test/e2e/capi_runner.py, because that is the code
-# which actually loads the library: a copy is a second source of truth that goes stale
-# silently. A stale copy fails in the worst direction, deciding "missing" or
-# "fresh" by looking somewhere the slow e2e layer never loads from, and
-# reporting success either way. BUILD_TYPE is ours to supply: the shell knows
-# how its static tree was configured, while lib_candidates() defaults to
-# Release — see the non-Release warning in ensure_shared_lib.
+# Shared-library consumers in slow-e2e always target the Release output tree:
+#   - test/e2e/capi_runner.py::_find_lib() calls lib_candidates() with its
+#     Release default (anchored on build/Release/shared/lib).
+#   - test/e2e-correctness/test_export_symbol_scope.py inspects
+#     build/Release/shared directly (fails on missing libs when the directory
+#     exists, skips when absent).
+#   - Shared CLI output lives at build/Release/shared/bin/Lumice (rpath ->
+#     build/Release/shared/lib), matching CI's e2e-slow job.
+# Pin slow/pr's shared build and checks to Release independently of the static
+# tree's CMAKE_BUILD_TYPE, and never let install-tree copies mask missing
+# build/Release/shared artifacts.
+SHARED_BUILD_TYPE="Release"
+SHARED_BUILD_TYPE_LOWER="release"
+SHARED_OUT_DIR="build/${SHARED_BUILD_TYPE}/shared"
+SHARED_CLI_BIN="${SHARED_OUT_DIR}/bin/Lumice"
 SHARED_LIB_CANDIDATES=""
 REQUIRED_SHARED_LIBS=()
 
+# Read — not copied — out of test/e2e/capi_runner.py, because that is the code
+# which actually loads the library: a copy is a second source of truth that goes
+# stale silently. Always query its Release candidate list so static Debug trees
+# never divert shared-library checks to build/Debug/shared.
 read_shared_lib_candidates() {
   local out bad
   out=$(python3 -c '
@@ -980,7 +995,7 @@ sys.path.insert(0, ".")
 from test.e2e.capi_runner import lib_candidates
 for p in lib_candidates(Path("."), sys.argv[1]):
     print(p)
-' "${BUILD_TYPE}") || die "shared-lib candidates: could not read test/e2e/capi_runner.py::lib_candidates via python3 — the ${SCOPE} scope cannot tell which library the slow e2e layer would load"
+' "${SHARED_BUILD_TYPE}") || die "shared-lib candidates: could not read test/e2e/capi_runner.py::lib_candidates via python3 — the ${SCOPE} scope cannot tell which library the slow e2e layer would load"
   [[ -n ${out} ]] || die "shared-lib candidates: capi_runner.py::lib_candidates returned nothing"
   # Shape check, in the same fail-loud spirit as the policy gate's filter
   # extraction: it cannot prove the list is right (nothing here can — that is the
@@ -1004,13 +1019,20 @@ shared_lib_candidates() {
   printf '%s\n' "${SHARED_LIB_CANDIDATES}"
 }
 
+# Only accept candidates inside the Release output tree (build/Release/shared/).
+# capi_runner.py::lib_candidates() also lists install/build fallbacks, which must
+# not mask missing build/Release/shared libraries needed by export-surface tests.
 find_shared_lib() {
   local c
   while IFS= read -r c; do
-    if [[ -f ${c} ]]; then
-      printf '%s' "${c}"
-      return 0
-    fi
+    case "${c}" in
+      "${SHARED_OUT_DIR}"/*|"./${SHARED_OUT_DIR}"/*)
+        if [[ -f ${c} ]]; then
+          printf '%s' "${c}"
+          return 0
+        fi
+        ;;
+    esac
   done <<EOF
 $(shared_lib_candidates)
 EOF
@@ -1046,7 +1068,26 @@ resolve_required_shared_libs() { # testapi_lib
   fi
 }
 
-missing_shared_libs() { # prints comma-separated missing paths, or empty
+# The slow scope has no static build, so when LUMICE_BIN is unset it relies on
+# the Release shared CLI (build/Release/shared/bin/Lumice) and includes it in
+# completeness and freshness checks.
+need_shared_cli() {
+  [[ ${SCOPE} == slow && -z ${LUMICE_BIN:-} ]]
+}
+
+# Resolve only the Release shared build-tree CLI (build/Release/shared/bin/Lumice).
+# Never prefer build/cmake_install/shared/Lumice: an older install copy (whose
+# rpath loads build/cmake_install/shared/lib) could silently mask a missing or
+# newer build-tree CLI. Callers wanting another binary can pass LUMICE_BIN.
+find_shared_cli() {
+  if [[ -f ${SHARED_CLI_BIN} && -x ${SHARED_CLI_BIN} ]]; then
+    printf '%s/%s' "${ROOT_DIR}" "${SHARED_CLI_BIN}"
+    return 0
+  fi
+  return 1
+}
+
+missing_shared_artifacts() { # prints comma-separated missing paths, or empty
   local p missing=""
   for p in ${REQUIRED_SHARED_LIBS[@]+"${REQUIRED_SHARED_LIBS[@]}"}; do
     if [[ ! -f ${p} ]]; then
@@ -1054,18 +1095,11 @@ missing_shared_libs() { # prints comma-separated missing paths, or empty
       missing="${missing}${p}"
     fi
   done
+  if need_shared_cli && [[ ! -f ${SHARED_CLI_BIN} || ! -x ${SHARED_CLI_BIN} ]]; then
+    if [[ -n ${missing} ]]; then missing="${missing}, "; fi
+    missing="${missing}${SHARED_CLI_BIN}"
+  fi
   printf '%s' "${missing}"
-}
-
-find_shared_cli() {
-  local c
-  for c in "build/cmake_install/shared/Lumice" "build/${BUILD_TYPE}/shared/bin/Lumice"; do
-    if [[ -f ${c} && -x ${c} ]]; then
-      printf '%s/%s' "${ROOT_DIR}" "${c}"
-      return 0
-    fi
-  done
-  return 1
 }
 
 # Written after a successful shared build. The library's own mtime is not a
@@ -1083,9 +1117,9 @@ SHARED_STAMP="build/cmake_build/shared/.lumice_test_sh_build_stamp"
 # regressions. Consequence worth knowing: right after a fresh clone or a branch
 # switch, every source file is newer than any pre-existing library, so this
 # reports stale and rebuilds. That is the safe direction, not a defect.
-# Evaluates against the oldest required library so a partial rebuild of only
-# liblumice_testapi cannot hide a stale sibling.
-shared_lib_stale_reason() { # libs...
+# Evaluates against the oldest required artifact so a partial rebuild of only
+# liblumice_testapi cannot hide a stale sibling or shared CLI.
+shared_lib_stale_reason() { # artifacts...
   local ref="" p newer
   for p in "$@"; do
     if [[ -z ${ref} || ${p} -ot ${ref} ]]; then ref=${p}; fi
@@ -1098,57 +1132,63 @@ shared_lib_stale_reason() { # libs...
 
 ensure_shared_lib() {
   local lib reason missing
+  local check_artifacts=()
   if [[ -n ${LUMICE_LIB:-} ]]; then
-    if [[ -f ${LUMICE_LIB} ]]; then
-      skip_layer shared-lib "LUMICE_LIB=${LUMICE_LIB} — caller-supplied, not rebuilt"
-      return 0
+    if [[ ! -f ${LUMICE_LIB} ]]; then
+      record_layer shared-lib FAIL 0 "LUMICE_LIB=${LUMICE_LIB} does not exist"
+      return 1
     fi
-    record_layer shared-lib FAIL 0 "LUMICE_LIB=${LUMICE_LIB} does not exist"
-    return 1
-  fi
-
-  if [[ ${BUILD_TYPE} != Release ]]; then
-    printf 'test.sh: warning: BUILD_TYPE is %s, but capi_runner.py::_find_lib() calls\n' "${BUILD_TYPE}" >&2
-    printf '         lib_candidates() with its Release default, anchoring its first candidate on\n' >&2
-    printf '         build/Release/shared/lib — a non-Release shared build may not be the library\n' >&2
-    printf '         the slow e2e layer actually loads.\n' >&2
+    if need_shared_cli && ! find_shared_cli >/dev/null; then
+      record_layer shared-lib FAIL 0 "LUMICE_LIB=${LUMICE_LIB} set (not rebuilt), but ${SHARED_CLI_BIN} is missing and LUMICE_BIN is unset"
+      return 1
+    fi
+    skip_layer shared-lib "LUMICE_LIB=${LUMICE_LIB} — caller-supplied, not rebuilt"
+    return 0
   fi
 
   lib=$(find_shared_lib) || lib=""
   if [[ -z ${lib} ]]; then
-    reason="missing"
+    reason="missing (${SHARED_OUT_DIR}/lib/liblumice_testapi)"
   else
     resolve_required_shared_libs "${lib}"
-    missing=$(missing_shared_libs)
+    missing=$(missing_shared_artifacts)
     if [[ -n ${missing} ]]; then
       reason="missing (${missing})"
     else
-      reason=$(shared_lib_stale_reason "${REQUIRED_SHARED_LIBS[@]}")
+      check_artifacts=("${REQUIRED_SHARED_LIBS[@]}")
+      if need_shared_cli; then
+        check_artifacts+=("${SHARED_CLI_BIN}")
+      fi
+      reason=$(shared_lib_stale_reason "${check_artifacts[@]}")
       if [[ -z ${reason} ]]; then
-        skip_layer shared-lib "${lib} (+ required siblings) present and fresh"
+        if need_shared_cli; then
+          skip_layer shared-lib "${lib} (+ required siblings & ${SHARED_CLI_BIN}) present and fresh"
+        else
+          skip_layer shared-lib "${lib} (+ required siblings) present and fresh"
+        fi
         return 0
       fi
     fi
   fi
 
-  printf '\ntest.sh: shared library %s — rebuilding with ./scripts/build.sh -sj %s\n' \
-    "${reason}" "${BUILD_TYPE_LOWER}"
-  run_layer shared-lib ./scripts/build.sh -sj "${BUILD_TYPE_LOWER}"
+  printf '\ntest.sh: shared build (%s) %s — rebuilding with ./scripts/build.sh -sj %s\n' \
+    "${SHARED_OUT_DIR}" "${reason}" "${SHARED_BUILD_TYPE_LOWER}"
+  run_layer shared-lib ./scripts/build.sh -sj "${SHARED_BUILD_TYPE_LOWER}"
   local rc=$?
   annotate_last_layer "${reason}"
   if [[ ${rc} -eq 0 ]]; then
-    # Only after the build succeeded, and only if every required library was
-    # produced: a partial build must not be recorded as fresh.
+    # Only after the build succeeded, and only if every required Release output
+    # artifact was produced: a partial build must not be recorded as fresh.
     lib=$(find_shared_lib) || lib=""
     if [[ -z ${lib} ]]; then
-      annotate_last_layer "build succeeded but no liblumice_testapi found in any candidate path"
+      annotate_last_layer "build succeeded but no liblumice_testapi found under ${SHARED_OUT_DIR}"
       rc=1
       LAYER_STATUS[$(( ${#LAYER_STATUS[@]} - 1 ))]=FAIL
     else
       resolve_required_shared_libs "${lib}"
-      missing=$(missing_shared_libs)
+      missing=$(missing_shared_artifacts)
       if [[ -n ${missing} ]]; then
-        annotate_last_layer "build succeeded but required shared library missing: ${missing}"
+        annotate_last_layer "build succeeded but required shared artifact missing: ${missing}"
         rc=1
         LAYER_STATUS[$(( ${#LAYER_STATUS[@]} - 1 ))]=FAIL
       else
@@ -1230,7 +1270,9 @@ if [[ $# -gt 1 ]]; then
   exit "${EXIT_USAGE}"
 fi
 
-detect_build_type
+if [[ ${SCOPE} != slow ]]; then
+  detect_build_type
+fi
 if [[ ${SCOPE} == gui ]]; then
   run_gui_layer gui-correctness fixed
   print_summary gui
@@ -1244,18 +1286,22 @@ if [[ ${SCOPE} == pr || ${SCOPE} == slow ]]; then
 fi
 
 if [[ ${SCOPE} == slow ]]; then
-  printf 'test.sh: scope=%s  build_type=%s  flavor=shared\n' "${SCOPE}" "${BUILD_TYPE}"
+  printf 'test.sh: scope=%s  build_type=%s  flavor=shared\n' "${SCOPE}" "${SHARED_BUILD_TYPE}"
   if ensure_shared_lib; then
     SHARED_CLI=""
     if [[ -z ${LUMICE_BIN:-} ]]; then
       SHARED_CLI=$(find_shared_cli) || SHARED_CLI=""
-    fi
-    if [[ -n ${SHARED_CLI} ]]; then
+      if [[ -z ${SHARED_CLI} ]]; then
+        record_layer slow-e2e FAIL 0 "${SHARED_CLI_BIN} not found and LUMICE_BIN is unset — refused before pytest"
+        printf '\n========== [FAIL] slow-e2e: %s not found ==========\n' "${SHARED_CLI_BIN}"
+        print_summary slow
+        exit $?
+      fi
       export LUMICE_BIN="${SHARED_CLI}"
     fi
     run_layer slow-e2e layer_slow_e2e_cmd
   else
-    skip_layer slow-e2e "skipped because the shared library could not be provided"
+    skip_layer slow-e2e "skipped because the shared build could not be provided"
   fi
   print_summary slow
   exit $?
