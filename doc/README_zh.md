@@ -107,6 +107,8 @@ Host/device seam 与已验证的 GPU 执行架构：
 - [C API 生命周期架构](interfaces/capi-lifecycle-architecture.md)
 - [Analytic API](interfaces/analytic-api.md)
 - [API 分层与产品线](interfaces/api-layering-and-product-lines.md)
+- [LOC 历史工具与 Web 数据接口](interfaces/loc-history-web-data.md)（英文）
+- [静态站点构建与发布契约](interfaces/site-build-contract.md)（英文）
 
 ## 其他文档集合
 

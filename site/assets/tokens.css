@@ -1,0 +1,136 @@
+/* ==========================================================================
+   Lumice Site Design Tokens — Scientific Optics Publication
+   Light ("Paper & Ink") and Dark ("Observatory Slate") palettes.
+   ========================================================================== */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --surface-subtle: #f3f1eb;
+  --surface-hover: #eae7de;
+  --plate-bg: #07090d;
+
+  /* Ink */
+  --ink: #16181d;
+  --ink-secondary: #434957;
+  --ink-muted: #5d6474;
+
+  /* Borders & Rules */
+  --border: #e2dfd7;
+  --border-strong: #c8c3b8;
+  --grid-line: rgba(22, 24, 29, 0.09);
+  --axis-line: rgba(22, 24, 29, 0.24);
+
+  /* Accent */
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-soft: rgba(29, 78, 216, 0.09);
+  --accent-ink: #ffffff;
+
+  /* Semantic states */
+  --positive: #15803d;
+  --negative: #b91c1c;
+  --warning-bg: #fef9c3;
+  --warning-border: #eab308;
+  --warning-ink: #713f12;
+  --danger-bg: #fef2f2;
+  --danger-border: #ef4444;
+  --danger-ink: #991b1b;
+
+  /* Optical dispersion hairline motif */
+  --spectrum-rule: linear-gradient(
+    90deg,
+    #2563eb 0%,
+    #0891b2 28%,
+    #16a34a 54%,
+    #ca8a04 78%,
+    #dc2626 100%
+  );
+
+  /* Colorblind-safe scientific chart palette (Light) */
+  --series-0: #2563eb; /* sapphire */
+  --series-1: #0d9488; /* teal */
+  --series-2: #d97706; /* amber */
+  --series-3: #dc2626; /* crimson */
+  --series-4: #7c3aed; /* violet */
+  --series-5: #0284c7; /* cerulean */
+  --series-6: #65a30d; /* olive */
+  --series-muted: #64748b;
+  --series-retired: #9333ea;
+  --series-vendored: #78716c;
+
+  /* Shadow — deliberately restrained */
+  --shadow-sm: 0 1px 2px rgba(22, 24, 29, 0.05);
+  --shadow-modal: 0 24px 64px rgba(10, 13, 20, 0.36);
+
+  /* Typography */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
+    sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular,
+    Menlo, Monaco, Consolas, monospace;
+
+  /* Layout */
+  --max-w: 1180px;
+  --header-h: 58px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg: #0e1117;
+  --surface: #151a23;
+  --surface-subtle: #1b2230;
+  --surface-hover: #232c3d;
+  --plate-bg: #05070a;
+
+  /* Ink */
+  --ink: #eef1f6;
+  --ink-secondary: #b4bece;
+  --ink-muted: #8b96aa;
+
+  /* Borders & Rules */
+  --border: #262f40;
+  --border-strong: #39465e;
+  --grid-line: rgba(238, 241, 246, 0.09);
+  --axis-line: rgba(238, 241, 246, 0.28);
+
+  /* Accent */
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.14);
+  --accent-ink: #0b1120;
+
+  /* Semantic states */
+  --positive: #4ade80;
+  --negative: #f87171;
+  --warning-bg: rgba(234, 179, 8, 0.12);
+  --warning-border: rgba(234, 179, 8, 0.45);
+  --warning-ink: #fde047;
+  --danger-bg: rgba(239, 68, 68, 0.12);
+  --danger-border: rgba(248, 113, 113, 0.45);
+  --danger-ink: #fca5a5;
+
+  /* Colorblind-safe scientific chart palette (Dark) */
+  --series-0: #60a5fa; /* sapphire */
+  --series-1: #2dd4bf; /* teal */
+  --series-2: #fbbf24; /* amber */
+  --series-3: #f87171; /* coral */
+  --series-4: #a78bfa; /* violet */
+  --series-5: #38bdf8; /* sky */
+  --series-6: #a3e635; /* lime */
+  --series-muted: #94a3b8;
+  --series-retired: #c084fc;
+  --series-vendored: #a8a29e;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.72);
+}

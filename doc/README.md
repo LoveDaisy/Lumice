@@ -109,6 +109,7 @@ Published C surfaces, lifecycle rules, package boundaries, web-data contracts, a
 - [Analytic API](interfaces/analytic-api.md)
 - [API layering and product lines](interfaces/api-layering-and-product-lines.md)
 - [LOC history tooling and web-data interface](interfaces/loc-history-web-data.md)
+- [Static site build and staging contract](interfaces/site-build-contract.md)
 
 ## Other Collections
 

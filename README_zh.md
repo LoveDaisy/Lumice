@@ -9,7 +9,7 @@ C++17 编写的冰晕光线追踪模拟器：通过追踪光线在冰晶中的�
 灵感来自 [HaloPoint 2.0](https://www.ursa.fi/blogi/ice-crystal-halos/author/moriikon/) 与
 [HaloSim 3.0](https://www.atoptics.co.uk/halo/halfeat.htm)。
 
-[下载 Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [系统要求与 GPU 加速](doc/system-requirements.md#中文速览)
+[项目主页](https://lovedaisy.github.io/Lumice/) · [下载 Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [系统要求与 GPU 加速](doc/system-requirements.md#中文速览) · [CI 性能基准](https://lovedaisy.github.io/Lumice/bench/) · [代码规模历史](https://lovedaisy.github.io/Lumice/loc/)
 
 <img src="doc/figs/sim05E_50M.jpg" width="600">
 

@@ -38,6 +38,7 @@ def plan(*files: str) -> dict:
     ("CMakeLists.txt", "build-system", "ctest"),
     ("cmake/export_surfaces.cmake", "build-system", "ctest"),
     ("scripts/test_inner.py", "scripts", ""),
+    ("site/pages/home.html", "site", "script-unit-pytest"),
     ("test/gui/test_gui_main.cpp", "test:test/gui/**", "ctest gui-correctness"),
     ("test/unit-correctness/gui/test_config_summary_rows.cpp", "test:test/unit-correctness/gui/**", "ctest"),
     ("test/unit-correctness/scripts/test_inner_coverage.py", "test:test/unit-correctness/scripts/**", "script-unit-pytest"),

@@ -1,0 +1,543 @@
+/* ==========================================================================
+   Lumice Homepage — Optical Monograph Layout
+   ========================================================================== */
+
+.page-section {
+  padding-block: clamp(2.4rem, 5vw, 4rem);
+}
+
+.page-section + .page-section {
+  border-top: 1px solid var(--border);
+}
+
+/* Hero */
+.hero-section {
+  padding-block: clamp(1.75rem, 3.8vw, 3rem) clamp(2.25rem, 4.5vw, 3.4rem);
+}
+
+.hero-plate {
+  margin: 0 0 clamp(1.5rem, 3vw, 2.25rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.hero-plate-frame {
+  position: relative;
+  background: var(--plate-bg);
+  cursor: zoom-in;
+}
+
+.hero-plate-frame img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  display: block;
+}
+
+.plate-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 1.2rem;
+  padding: 0.72rem 1.05rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}
+
+.plate-fig-id {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--ink);
+  margin-right: 0.45rem;
+}
+
+.plate-meta {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.hero-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: clamp(1.4rem, 3.5vw, 2.75rem);
+  align-items: start;
+}
+
+.hero-title {
+  margin: 0;
+  font-size: clamp(2rem, 4.2vw, 2.95rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  color: var(--ink);
+}
+
+.hero-lead {
+  margin: 0.85rem 0 1.4rem;
+  font-size: clamp(1.02rem, 1.4vw, 1.15rem);
+  line-height: 1.6;
+  color: var(--ink-secondary);
+  max-width: 60ch;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.hero-sublinks {
+  margin-top: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.hero-sublinks a {
+  font-weight: 500;
+}
+
+/* Factual Capabilities List (Typographic, not marketing boxes) */
+.spec-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.spec-list li {
+  padding-block: 0.78rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.spec-label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--ink);
+  margin-bottom: 0.18rem;
+}
+
+.spec-desc {
+  display: block;
+  font-size: 0.87rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+/* Gallery Plates */
+.plates-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.plate-card {
+  margin: 0;
+  grid-column: span 6;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.plate-card.is-wide {
+  grid-column: span 12;
+}
+
+.plate-card.is-square {
+  grid-column: span 5;
+}
+
+.plate-card.is-companion {
+  grid-column: span 7;
+}
+
+.plate-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--plate-bg);
+  cursor: zoom-in;
+  text-align: left;
+  flex: 1 1 auto;
+}
+
+.plate-trigger img {
+  width: 100%;
+  height: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.plate-card.is-square .plate-trigger img {
+  max-height: 430px;
+  margin-inline: auto;
+}
+
+.plate-card.is-companion .plate-trigger img {
+  max-height: 430px;
+  margin-inline: auto;
+}
+
+.plate-card figcaption {
+  padding: 0.8rem 1rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.plate-card figcaption strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* GUI Showcase Tabs */
+.tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1.15rem;
+}
+
+.tab-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
+  font-weight: 550;
+  padding: 0.45rem 0.85rem;
+  min-height: 38px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.tab-btn:hover {
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+.tab-btn[aria-selected="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.gui-stage {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+  margin-bottom: 1.25rem;
+}
+
+.gui-stage-frame {
+  background: var(--plate-bg);
+  cursor: zoom-in;
+}
+
+.gui-stage-frame img {
+  width: 100%;
+  max-height: 620px;
+  object-fit: contain;
+  margin-inline: auto;
+}
+
+.gui-notes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.15rem;
+}
+
+.gui-note-item {
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+}
+
+.gui-note-item h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.94rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.gui-note-item p {
+  margin: 0;
+  font-size: 0.87rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+/* Quickstart Section */
+.quickstart-panel[hidden] {
+  display: none;
+}
+
+.quickstart-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.steps-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--ink-secondary);
+  font-size: 0.92rem;
+}
+
+.steps-list li + li {
+  margin-top: 0.65rem;
+}
+
+.steps-list strong {
+  color: var(--ink);
+}
+
+/* System Requirements & Release Banner */
+.release-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  padding: 1.1rem 1.25rem;
+  margin-bottom: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.release-strip p {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  color: var(--ink-secondary);
+  max-width: 62ch;
+}
+
+.release-strip h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  color: var(--ink);
+}
+
+.req-notes {
+  margin-top: 1rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+/* Docs & Engineering Dashboards Directory */
+.dir-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+.dir-col h3 {
+  margin: 0 0 0.7rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--ink);
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.dir-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dir-list li {
+  padding-block: 0.42rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.dir-list li:last-child {
+  border-bottom: 0;
+}
+
+.dir-list a {
+  display: inline-block;
+  font-size: 0.9rem;
+  font-weight: 550;
+}
+
+.dir-list span {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.dash-links-grid {
+  margin-top: 1.85rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.15rem;
+}
+
+.dash-link-card {
+  display: block;
+  padding: 1.15rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.dash-link-card:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+  background: var(--surface);
+}
+
+.dash-link-card .eyebrow {
+  margin-bottom: 0.35rem;
+  color: var(--accent);
+}
+
+.dash-link-card h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1.05rem;
+  color: var(--ink);
+}
+
+.dash-link-card p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+/* Lightbox Dialog */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(0.75rem, 3vw, 2rem);
+  background: rgba(8, 10, 15, 0.86);
+  backdrop-filter: blur(4px);
+}
+
+.lightbox[hidden] {
+  display: none;
+}
+
+.lightbox-dialog {
+  width: min(1160px, 100%);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-md);
+  background: #0b0e14;
+  color: #edf0f5;
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+.lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.86rem;
+}
+
+.lightbox-close {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: transparent;
+  color: #edf0f5;
+  border-radius: var(--radius-sm);
+  padding: 0.3rem 0.7rem;
+  min-height: 34px;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.lightbox-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.lightbox-media {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #040609;
+  padding: 0.5rem;
+}
+
+.lightbox-media img {
+  max-width: 100%;
+  max-height: 74vh;
+  object-fit: contain;
+}
+
+.lightbox-caption {
+  padding: 0.75rem 1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.86rem;
+  color: #c2cad8;
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 900px) {
+  .hero-body,
+  .quickstart-grid,
+  .req-notes,
+  .dash-links-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .gui-notes-grid,
+  .dir-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .plate-card,
+  .plate-card.is-square,
+  .plate-card.is-companion {
+    grid-column: span 12;
+  }
+}
+
+@media (max-width: 600px) {
+  .gui-notes-grid,
+  .dir-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .plate-caption {
+    padding: 0.65rem 0.8rem;
+  }
+}
