@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798024742638,
+  "lastUpdate": 1798024748765,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "222ba8591dd089359cf6aa6a29039fb3c28ee912",
-          "message": "Merge pull request #752 from LoveDaisy/goal/add-divergent-light-core-math-header-and-bandsum\n\nAdd divergent light core math header and BandSum oracle",
-          "timestamp": "2026-12-09T00:41:58+08:00",
-          "tree_id": "5cc205c1db8fe80798b61ab0a3b9f6eea087c865",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/222ba8591dd089359cf6aa6a29039fb3c28ee912"
-        },
-        "date": 1796748623045,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 745784.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1019097.3,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 727133.9,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 694273.5,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "5627e1ced497301bab75658f1854a8845a8b3f1e",
           "message": "Merge pull request #753 from LoveDaisy/goal/retire-staged-mode-unify-renderappframe-and-add\n\nRetire Staged mode, unify RenderAppFrame, and add gui_unit_test to quick",
           "timestamp": "2026-12-09T03:31:04+08:00",
@@ -9596,6 +9548,48 @@ window.BENCHMARK_DATA = {
             "value": 593800,
             "unit": "rays/sec",
             "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d8ae853c7b87595842b3c78d41e5884b01a61f80",
+          "message": "Merge pull request #865 from LoveDaisy/goal/publish-lumice-pages-and-incremental-history-fro\n\nPublish Lumice Pages and incremental history from main CI",
+          "timestamp": "2026-12-23T19:16:54+08:00",
+          "tree_id": "d4632ba73bf1928f012e605a25fb89926b629667",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/d8ae853c7b87595842b3c78d41e5884b01a61f80"
+        },
+        "date": 1798024748030,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "Ubuntu ARM64",
+            "value": 997150.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1033392.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 900237.4,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
           }
         ]
       }
