@@ -17,6 +17,25 @@
 
 ---
 
+## CPU implementation boundary
+
+The default CPU worker and the explicit `CpuTraceBackend` seam share the
+`core/trace_ops` implementation and `TraceCrystalHit` execution sequence.
+Surface interaction and propagation produce crystal-local children; directed
+path selection, when present, precedes face recording. Collection then applies
+the physical filter, color predicates and continuation roll, rotating terminal
+segments into world coordinates. Callers still see the full buffered positions,
+paths, weights and component masks after this step.
+
+These are shared physical operations, not shared source eligibility. The default
+worker's finite-source incidence, transmission events and spatial placement stay
+separate from parallel-source roots and the backend's crystal-local host ingest.
+`CpuTraceBackend` still lacks finite-distance-light capability: the worker logs
+that incompatibility and uses its existing default CPU route for Lamp requests.
+Session setup, allocation, crystal resampling and the two exit consumers remain
+with their existing owners. GPU host entry-triangle builders use the same geometry
+primitives without depending on the CPU worker class; GPU kernels are independent.
+
 ## 1. 缘起
 
 explore-256 定位到：GUI 开 Metal 后比 legacy 慢 9-57×，根因不是 GPU/Metal，而是 **TraceBackend seam 的架构税**——backend 每个 128 光线的小 batch 都做一次 O(W×H) 的整幅图 `ReadbackImage`+Y-sum；legacy 每 batch 只发 O(光线) 原始光线、把投影/累加留给 consumer 增量做。

@@ -17,7 +17,6 @@
 #include "core/math.hpp"
 #include "core/ray_allocation.hpp"
 #include "core/scatter_accum.hpp"
-#include "core/simulator.hpp"  // CollectData
 #include "core/trace_ops.hpp"
 
 namespace lumice {
@@ -120,8 +119,7 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
     // heap-buffer-overflow (scrum-258.x SIGABRT, diagnosed by ASan).
     // Reset() only re-allocates when capacity grows; subsequent small batches
     // reuse storage. (Sizing *2 for workspace[0] was the scrum-253.4 fix.)
-    workspace[0].Reset(batch.layer_ray_num * 2);
-    workspace[1].Reset(batch.layer_ray_num * 4);
+    ResetHitLoopBuffers(workspace, batch.layer_ray_num);
 
     if (batch.first_ms && batch.host != nullptr) {
       // Host-ray injection bypass: rays are pre-sampled in crystal-local
@@ -162,15 +160,12 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
       // AND refills workspace[0] with IsNormal() rays for the next hit.
       // The workspace[0] refill is the side-effect that drives this loop
       // past depth 0: without it, curr_batch_size at i >= 1 is always 0.
-      size_t curr_batch_size = workspace[0].size_;
-      TraceRayBasicInfo(crystal_spec.crystal, crystal_spec.refractive_index, curr_batch_size, workspace);
-      FillRayOtherInfo(crystal_spec.crystal, workspace);
-
-      // CollectData writes continuation rays via init_for_collect[1].EmplaceBack.
-      // We thread cont_collect through that slot via a temporary swap.
       RayBuffer init_for_collect[2]{};
       std::swap(init_for_collect[1], buffers.cont_collect);
-      CollectData(rng, batch.ms_info, batch.filter_spec, workspace, init_for_collect, batch.color_groups);
+      TraceCrystalHit(
+          rng,
+          { crystal_spec.crystal, crystal_spec.refractive_index, batch.ms_info, batch.filter_spec, batch.color_groups },
+          workspace, init_for_collect, [](RayBuffer&) {});
       std::swap(init_for_collect[1], buffers.cont_collect);
 
       // Copy traced rays to all_data + collect outgoing.

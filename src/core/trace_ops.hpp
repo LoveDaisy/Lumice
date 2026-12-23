@@ -21,7 +21,7 @@ class FilterSpec;
 // not included from simulator.hpp — backends that need these primitives
 // include it directly to keep simulator.hpp's TU set unpolluted.
 //
-// All free-function bodies live in simulator.cpp. This header is stateless by
+// Free-function bodies live in trace_ops.cpp. This header is stateless by
 // design — anything with real per-session machinery belongs on a backend.
 
 // Sample crystal origin (p, from_face_, to_face_). Direction d MUST already
@@ -31,7 +31,7 @@ void InitRay_p_fid(const Crystal& curr_crystal, RayBuffer* ray_buf_ptr);
 // Set initial direction d (sampled from light source), weight w, and
 // prev_ray_idx for `ray_num` rays. `weight_correction` is the ray-allocation
 // correction of the entry these rays are born into (see
-// ComputeRayAllocationCorrection in core/simulator.hpp); 1.0f — the default,
+// ResolveLayerRayAllocation in core/ray_allocation.hpp); 1.0f — the default,
 // and the value every proportional layer resolves to — is an IEEE identity.
 void InitRay_d_w_previdx(const SunParam& light_param, const WlParam& wl_param, size_t ray_num, RayBuffer* ray_buf_ptr,
                          float weight_correction = 1.0f);
@@ -139,9 +139,7 @@ Crystal MakeCrystal(RandomNumberGenerator& rng, const CrystalParam& param);
 // of prism `h_`/`d_[6]` or pyramid `h_prs_`/`h_pyr_u_`/`h_pyr_l_`/`d_[6]`)?
 // Deterministic params never consume the RNG in MakeCrystal, so callers use
 // this to decide whether a cached Crystal/geometry upload may be reused across
-// draws. Definition lives in simulator.cpp (single source, already exported at
-// namespace scope — this header only adds the declaration so backends can see
-// it without duplicating the visitor logic).
+// draws. Definition lives in trace_ops.cpp (single source shared by the worker and backends).
 bool IsDeterministic(const CrystalParam& param);
 
 // How many (layer, ci) slots of `config` carry deterministic shape params —
@@ -162,6 +160,127 @@ size_t DeterministicCrystalCount(const SceneConfig& config);
 // shape and axis are independent, and the commonest halo setup is
 // deterministic on one and stochastic on the other.
 size_t DeterministicOrientationCount(const SceneConfig& config);
+
+// Single owner of the hit-loop buffer-pair capacity contract. The pair is a
+// producer/consumer ping-pong (buffer_data[0] holds a hit's input rays,
+// buffer_data[1] receives their two-child fan-out), so their sizes are NOT
+// independent: buffer_data[1] must absorb twice whatever buffer_data[0] can
+// hold. Sizing the two separately is what let a fan-out write past the end of
+// buffer_data[1] — see the definition in trace_ops.cpp for the full mechanism.
+//
+// `chain_id_enabled` is forwarded to both RayBuffer::Reset calls — the
+// per-ray chain-id column exists on both halves of the pair or on neither.
+//
+// Internal: exposed for unit testing; not part of the public C API.
+void ResetHitLoopBuffers(RayBuffer buffer_data[2], size_t ray_num, bool chain_id_enabled = false);
+
+// Per-batch ray dispatcher: classifies each ray via derived predicates
+// (IsNormal() / IsOutgoing() / IsContinue() / IsTir()) and routes
+// IsContinue() rays into the next ms init buffer. Design A filter semantics:
+// filter-fail = ray terminates (w_ set negative); filter-pass + prob-pass =
+// continue; filter-pass + prob-fail = emit outgoing.
+//
+// Internal: exposed for unit testing; not part of the public C API.
+//
+// Design 2 (2026-07-08, doc/gui/gui-custom-spectrum-and-raypath-color.md §4.0):
+// the emit gate has two decoupled predicates, evaluated on the same ray:
+//   - `spec` (physical filter) — decides whether the ray survives.
+//   - `color_spec` (color predicate, non-destructive pass) — decides which
+//     color component bits get OR'd into the ray's carried mask.
+// Both come from `FilterSpec::Create` with `action_=kFilterIn`; the ONLY
+// difference is which JSON they were built from (physical `filter` vs the
+// synthetic ComplexFilterParam we assemble from `raypath_color[].match[]`).
+// A null `color_spec` (default) leaves the mask untouched — zero cost when
+// no `raypath_color` is configured (AC3/AC4 anchors). `color_bits[k]` is the
+// global component bit for OR-summand k of the color spec (or
+// ComponentTable::kNoBit for budget-overflowed predicates).
+void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const FilterSpec* spec,  // input
+                 RayBuffer* buffer_data, RayBuffer* init_data,                               // output
+                 const FilterSpec* color_spec = nullptr,                                     // input
+                 const std::vector<uint8_t>* color_bits = nullptr);                          // input
+
+// Non-owning view of one per-symmetry color spec group produced by
+// `BuildColorSpecGroups`. Referenced by the multi-group `CollectData` overload
+// so the CPU emit gate can evaluate several symmetry-scoped color passes on
+// each surviving ray, with physical-filter check + prob roll still done once.
+struct ColorSpecGroup {
+  const FilterSpec* spec;
+  const std::vector<uint8_t>* bits;
+};
+
+// Multi-group overload of `CollectData` — same contract as the two-parameter
+// overload above, except the non-destructive color pass runs `color_groups`
+// (one per symmetry value produced by `BuildColorSpecGroups`) instead of a
+// single `color_spec`/`color_bits` pair. Each group contributes its matched
+// summand bits into the ray's carried component mask via OR.
+//
+// The physical filter check (`spec->Check`) and the MS `prob_` roll
+// (`rng.GetUniform() < ms_info.prob_`) still execute exactly once per ray —
+// they must not depend on `color_groups`, otherwise the RNG stream (and hence
+// continue/emit routing) would drift with the color config.
+//
+// A null `color_groups` behaves identically to a null `color_spec` in the
+// two-parameter overload (AC3 zero-cost path when no color predicates apply).
+void CollectData(RandomNumberGenerator& rng, const MsInfo& ms_info, const FilterSpec* spec,  // input
+                 RayBuffer* buffer_data, RayBuffer* init_data,                               // output
+                 const std::vector<ColorSpecGroup>* color_groups);                           // input
+
+// Build the local-to-world rotation matrix for a crystal sample.
+// Implements the chain  R = Rz(az - pi) * Ry(-zenith) * Rz(roll),
+// where zenith = pi/2 - latitude. Inputs are in radians and follow the convention
+// produced by RandomSampler::SampleSphericalPointsSph: azimuth around +z,
+// latitude = asin(u) ∈ [-pi/2, +pi/2]. See doc/geometry/coordinate-convention.md.
+//
+// Internal: exposed for unit testing; not part of the public C API.
+Rotation BuildCrystalRotation(float azimuth_rad, float latitude_rad, float roll_rad);
+
+namespace detail {
+// One fan sub-triangle of a present polygon face, built once per entry-sampler
+// setup (CPU InitRay_p_fid per call, or a GPU backend's per-crystal host upload)
+// from cf_geom_ corners. Carries its geometry (for the per-ray projected weight
+// + point sampling) and the compact present-face id it belongs to (== the
+// RaySeg::to_face_ value, matching PopulateFromCfGeom's numbering). Also exposed
+// for unit-test access (constructing a synthetic CrystalGeom with a degenerate
+// fan sub-triangle); not part of the public C API.
+struct EntrySubTri {
+  float v[9];      // 3 corners (fanned from corner 0)
+  float n[3];      // unit winding normal Cross3(v1-v0, v2-v0), normalized (zero if area == 0)
+  float area;      // 0.5 * |Cross3(v1-v0, v2-v0)|
+  IdType face_id;  // compact present-face id (0..PolygonFaceCount()-1)
+};
+
+// Count the fan sub-triangles the present faces expand into (Σ max(vtx-2, 0)).
+size_t CountEntrySubTris(const CrystalGeom& cf);
+
+// Expand present faces into a flat fan sub-triangle table. Fan (0, k, k+1) for
+// k = 1..vtx_cnt-2, matching BuildMeshFromCfGeom and the T1 analytic oracle
+// (test/support/incidence_sampling_oracle.hpp). A sub-triangle whose corners
+// are degenerate (collapsed/collinear, area == 0) gets a zero normal instead
+// of a NaN one — its area already zeroes its selection weight downstream.
+void BuildEntrySubTris(const CrystalGeom& cf, EntrySubTri* out);
+}  // namespace detail
+
+
+// One crystal-local hit followed by world-frame classification and continuation
+// routing. Selection runs after propagation and before recording; an empty
+// operation is used for unrestricted transport. Exit observation and chain
+// folding remain with the caller, with full geometry, paths and weights alive.
+struct CrystalHitSpec {
+  const Crystal& crystal;
+  float refractive_index;
+  const MsInfo& ms;
+  const FilterSpec* filter;
+  const std::vector<ColorSpecGroup>* colors;
+};
+
+template <class SelectChildren>
+void TraceCrystalHit(RandomNumberGenerator& rng, const CrystalHitSpec& spec, RayBuffer buffers[2],
+                     RayBuffer init_data[2], SelectChildren&& select_children) {
+  TraceRayBasicInfo(spec.crystal, spec.refractive_index, buffers[0].size_, buffers);
+  select_children(buffers[1]);
+  FillRayOtherInfo(spec.crystal, buffers);
+  CollectData(rng, spec.ms, spec.filter, buffers, init_data, spec.colors);
+}
 
 }  // namespace lumice
 

@@ -42,7 +42,7 @@
 #include "core/geo3d.hpp"
 #include "core/math.hpp"
 #include "core/shared/pcg_shared.h"
-#include "core/simulator.hpp"
+#include "core/trace_ops.hpp"
 #include "support/incidence_sampling_oracle.hpp"
 
 namespace lumice {
