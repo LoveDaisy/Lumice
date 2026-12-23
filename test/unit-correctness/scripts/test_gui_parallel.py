@@ -355,8 +355,10 @@ def test_partition_handles_only_contract_cases_and_invalid_duration_values():
     "failed_reports",
     "missing_results_json",
     "corrupt_results_json",
+    "invalid_utf8_results_json",
     "empty_xml",
     "malformed_xml",
+    "unknown_xml_encoding",
     "missing_xml",
     "wrong_root",
     "unfinished_status",
@@ -385,6 +387,8 @@ def test_corrupt_or_incomplete_history_safely_falls_back(tmp_path, defect):
             xml_path.write_text("", encoding="utf-8")
         elif defect == "malformed_xml":
             xml_path.write_text("<testsuites><broken", encoding="utf-8")
+        elif defect == "unknown_xml_encoding":
+            xml_path.write_bytes(b'<?xml version="1.0" encoding="bogus"?><testsuites/>')
         elif defect == "missing_xml":
             return
         elif defect == "wrong_root":
@@ -429,6 +433,8 @@ def test_corrupt_or_incomplete_history_safely_falls_back(tmp_path, defect):
         (newer / "results.json").unlink()
     elif defect == "corrupt_results_json":
         (newer / "results.json").write_text("{not json", encoding="utf-8")
+    elif defect == "invalid_utf8_results_json":
+        (newer / "results.json").write_bytes(b"\xff\xfe{truncated")
 
     # Make sure newer has a strictly newer mtime than older.
     now = time.time()
@@ -601,3 +607,33 @@ sys.exit(0)
     assert [n for n in owner if n in contract] == contract
     for shard in report2["shards"]:
         assert shard["assigned"] == sorted(shard["assigned"], key=order.__getitem__)
+
+
+@pytest.mark.parametrize("corrupt_kind", ["invalid_utf8_json", "unknown_xml_encoding"])
+def test_end_to_end_falls_back_to_cold_start_when_only_corrupt_encoding_history_exists(
+        native, tmp_path, corrupt_kind):
+    output = tmp_path / f"corrupt-only-{corrupt_kind}"
+    bad_run = output / "gui-corrupt"
+    if corrupt_kind == "invalid_utf8_json":
+        bad_run.mkdir(parents=True)
+        (bad_run / "results.json").write_bytes(b"\xff\xfe{")
+    else:
+        names = ["namespace0/case0"]
+        _write_historical_run(
+            bad_run,
+            names,
+            [names],
+            {"namespace0/case0": 1.0},
+            xml_mutator=lambda _i, p, _r: p.write_bytes(b'<?xml version="1.0" encoding="bogus"?><testsuites/>'),
+        )
+
+    result = subprocess.run([sys.executable, str(SCRIPT), "--jobs", "4",
+                             "--output-root", str(output), str(native)],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+    current_dirs = [p for p in output.iterdir() if p.is_dir() and p != bad_run]
+    assert len(current_dirs) == 1
+    report = json.loads((current_dirs[0] / "results.json").read_text(encoding="utf-8"))
+    assert report["scheduling"]["source"] == "cold-start"
+    assert report["scheduling"]["matched"] == 0
+    assert len(report["results"]) == 24

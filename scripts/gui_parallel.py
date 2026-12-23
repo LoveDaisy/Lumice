@@ -134,7 +134,7 @@ def read_run_durations(run_dir):
         if not report_path.is_file():
             return None
         data = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
     if not isinstance(data, dict):
         return None
@@ -164,7 +164,7 @@ def read_run_durations(run_dir):
         xml_path = run_dir / f"shard-{shard_index}" / "results.xml"
         try:
             _, raw_times = _parse_junit_report(xml_path, assigned)
-        except (OSError, ET.ParseError, ValueError, Incomplete):
+        except (OSError, ET.ParseError, LookupError, ValueError, Incomplete):
             return None
         for identity, raw_time in raw_times.items():
             if identity in durations or raw_time is None:
