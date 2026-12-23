@@ -176,3 +176,9 @@ Use `scripts/build.sh` and `scripts/test.sh` rather than reconstructing target c
 - [Accumulator–consumer architecture](rendering/accumulator-consumer-architecture.md)
 - [GUI state governance](gui/gui-state-governance.md)
 - [Testing architecture](testing/testing-architecture.md)
+
+Spectral proposal math lives in `core/spectral_sampling.hpp` (host CDF and continuous inverse)
+and `core/shared/spectral_sampling_shared.h` (host/Metal/CUDA integer selection and mass correction).
+It reads spectral weights and CMFs without geometry or path plans. Execution callers retain proposal
+eligibility, pool construction, cache lifetime, RNG draws and SPD evaluation; lamp geometry stays
+in `lamp_path_plan.*` and `shared/lamp_path_shared.h`. See [backend sampling](backends/gpu-single-engine-implementation.md#81-cpu-侧为何不跟进逐光线波长as-built2026-09-25).

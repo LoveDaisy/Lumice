@@ -112,26 +112,6 @@ LM_FN float DrawLampHeight(LampRange band, float height, LM_THREAD lm_pcg::PcgSt
   return 1 / (kFull / height + in_band);
 }
 
-struct LampWavelength {
-  uint32_t index;
-  float correction;
-};
-
-// Correct from the realized integer mass to the original uniform pool.
-LM_FN LampWavelength SelectLampWavelength(LM_CONSTANT_REF const uint32_t* cdf, uint32_t size, uint32_t ticket) {
-  uint32_t first = 0, last = size;
-  while (last - first > 1u) {
-    const uint32_t mid = (first + last) / 2;
-    if (cdf[mid] <= ticket) {
-      first = mid;
-    } else {
-      last = mid;
-    }
-  }
-  const uint32_t width = cdf[first + 1] - cdf[first];
-  return { first, float(cdf[size]) / (float(size) * width) };
-}
-
 // Nonempty plan and validated ice index required. A miss consumes this root.
 LM_FN float SampleLampPath(LM_CONSTANT_REF const LampPlan& plan, float n, LM_THREAD lm_pcg::PcgStream& stream,
                            LM_THREAD float* d, LM_THREAD float* p, LM_THREAD uint32_t& literal,

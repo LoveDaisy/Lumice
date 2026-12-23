@@ -1,3 +1,4 @@
+#include "core/spectral_sampling.hpp"
 // Metal backend tests. Compiled into unit_test on all platforms (the body is
 // `#if defined(__APPLE__)`-guarded); on non-Apple the tests are absent. On
 // Apple the tests may be skipped at runtime via LUMICE_SKIP_METAL_TESTS=1
@@ -151,7 +152,7 @@ TEST(MetalTraceBackend, OrdinaryLampWavelengthMassAndRootWeight) {
     const auto* ill = std::get_if<IlluminantType>(&scene.light_source_.spectrum_);
     std::vector<WlEntry> pool;
     ComputeWlPool(crystal, ill != nullptr, ill ? *ill : IlluminantType::kE, spec.wl.wl_, spec.wl.weight_, size, pool);
-    const auto cdf = LampWavelengthCdf(pool, kTickets);
+    const auto cdf = spectral::WavelengthCdf(pool, kTickets);
     // Independently check the individual slot masses. Rounding two endpoints
     // costs at most one ticket. Do not replay the production binary search.
     std::vector<double> power;
@@ -299,7 +300,7 @@ TEST(MetalTraceBackend, DirectedLampEntryAndMonochromaticFlux) {
   backend.EndSession();
   std::vector<WlEntry> pool;
   ComputeWlPool(crystal, true, IlluminantType::kA, 0, 0, size, pool);
-  const auto cdf = LampWavelengthCdf(pool, lm_pcg::kUniformCount);
+  const auto cdf = spectral::WavelengthCdf(pool, lm_pcg::kUniformCount);
   const auto desc = detail::BuildDeviceFilterDesc(setting.filter_, crystal, setting.crystal_.axis_);
   divergent::LampPlan plan{};
   ASSERT_EQ(MakeLampPlan(setting.crystal_.param_, crystal, desc, pool, 1, false, plan), nullptr);
@@ -309,7 +310,7 @@ TEST(MetalTraceBackend, DirectedLampEntryAndMonochromaticFlux) {
     lm_pcg::PcgStream stream{ static_cast<uint32_t>(spec.seed), index, 0 };
     auto wl_stream = lm_pcg::BuildWlStream(stream.seed, index);
     const auto ticket = static_cast<uint32_t>(lm_pcg::pcg_uniform(wl_stream) * lm_pcg::kUniformCount);
-    const auto draw = divergent::SelectLampWavelength(cdf.data(), size, ticket);
+    const auto draw = spectral::SelectWavelength(cdf.data(), size, ticket);
     const auto& wl = pool[draw.index];
     float d[3]{}, p[3]{};
     uint32_t literal = 0;

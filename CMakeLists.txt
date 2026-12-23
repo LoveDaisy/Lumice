@@ -670,6 +670,7 @@ if(APPLE)
       "${PROJ_SRC_DIR}/core/shared/traversal_shared.h"
       "${PROJ_SRC_DIR}/core/shared/pcg_shared.h"
       "${PROJ_SRC_DIR}/core/shared/divergent_shared.h"
+      "${PROJ_SRC_DIR}/core/shared/spectral_sampling_shared.h"
       "${PROJ_SRC_DIR}/core/shared/lamp_path_shared.h"
       "${PROJ_SRC_DIR}/core/shared/accum_shared.h")
 

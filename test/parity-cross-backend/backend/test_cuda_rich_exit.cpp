@@ -1,3 +1,4 @@
+#include "core/spectral_sampling.hpp"
 // CUDA rich-exit content tests (task-cuda-rich-exit / scrum-296.3).
 //
 // Verifies that `CudaTraceBackend::DrainExits` populates `ExitRayRecord.path`
@@ -377,7 +378,7 @@ TEST(CudaRichExit, OrdinaryLampWavelengthMassAndRootWeight) {
     const auto* ill = std::get_if<IlluminantType>(&config.light_source_.spectrum_);
     std::vector<WlEntry> pool;
     ComputeWlPool(crystal, ill != nullptr, ill ? *ill : IlluminantType::kE, spec.wl.wl_, spec.wl.weight_, size, pool);
-    const auto cdf = LampWavelengthCdf(pool, kTickets);
+    const auto cdf = spectral::WavelengthCdf(pool, kTickets);
     ASSERT_EQ(cdf.back(), kTickets);
     for (uint32_t i = 0; i < size; ++i) {
       EXPECT_GT(cdf[i + 1], cdf[i]);
@@ -542,7 +543,7 @@ TEST(CudaRichExit, DirectedLampEntryAndFlux) {
 
   std::vector<WlEntry> pool;
   ComputeWlPool(crystal, true, IlluminantType::kA, 0, 0, size, pool);
-  const auto cdf = LampWavelengthCdf(pool, lm_pcg::kUniformCount);
+  const auto cdf = spectral::WavelengthCdf(pool, lm_pcg::kUniformCount);
   const auto desc = detail::BuildDeviceFilterDesc(setting.filter_, crystal, setting.crystal_.axis_);
   divergent::LampPlan plan{};
   ASSERT_EQ(MakeLampPlan(setting.crystal_.param_, crystal, desc, pool, 1, false, plan), nullptr);
@@ -553,7 +554,7 @@ TEST(CudaRichExit, DirectedLampEntryAndFlux) {
     lm_pcg::PcgStream stream{ static_cast<uint32_t>(spec.seed) ^ kGenNonce, index, 0 };
     auto wl_stream = lm_pcg::BuildWlStream(stream.seed, index);
     const auto ticket = static_cast<uint32_t>(lm_pcg::pcg_uniform(wl_stream) * lm_pcg::kUniformCount);
-    const auto draw = divergent::SelectLampWavelength(cdf.data(), size, ticket);
+    const auto draw = spectral::SelectWavelength(cdf.data(), size, ticket);
     const auto& wl = pool[draw.index];
     float d[3]{}, p[3]{};
     uint32_t literal = 0;

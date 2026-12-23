@@ -242,7 +242,12 @@ legacy CPU（以及 pool-less 的 `CpuTraceBackend`）仍是**每个 physics bat
 每个 `Run()` 重放）。普通追迹每个 batch 的波长单独看仍均匀分布于 [380, 780]，所以估计量对任意 batch 数无偏；
 变的只是联合分布——任意一段连续 batch 均匀铺满波段。
 
-指定路径发散灯通过定向采样条件时，CPU 用同一个分层坐标反演分段线性波长 CDF，保留波段内的连续位置并按实际区间概率校正。详见[配置说明](../configuration_zh.md)。
+光谱提案数学由 `core/spectral_sampling.hpp` 和 `shared/spectral_sampling_shared.h` 独立拥有，
+只读取 SPD、CMF、票数与抽样坐标，不依赖光源、放置、折射率或路径规划。主机 CDF 接受提供光谱字段的
+条目容器；CPU 连续反演返回波长和实际整票宽校正，调用端再求 SPD。Metal/CUDA 逐根选择共享同一个
+整数查找与校正函数，仍使用各自原有中点池、缓存及资源绑定。提案资格由各执行调用端保留：普通 D65
+Lamp 与可用的指定路径采用原有提案；Sun、离散光谱和不满足条件的路径继续原有抽样。
+CPU 用同一个分层坐标反演分段线性波长 CDF，保留波段内的连续位置并按实际区间概率校正。详见[配置说明](../configuration_zh.md)。
 
 选型依据（三个 D65 场景 × 24 seed，1e6 光线，方差取对旧实现的比值；逐光线 C 与块内共享 B 的方差用
 `LUMICE_DISPATCH_RAY_NUM=1/32` 零代码模拟，冻结波长对照证明 dispatch 大小别无方差效应）：

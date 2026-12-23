@@ -1,3 +1,4 @@
+#include "core/spectral_sampling.hpp"
 // Metal backend for TraceBackend (Apple platforms). Pimpl over Objective-C
 // Metal types so the public header stays pure C++. The kernel source of truth
 // is `src/core/metal/lumice_trace.metal`, which CMake precompiles to a
@@ -2596,7 +2597,7 @@ void MetalTraceBackend::Impl::EncodeGenRoot(id<MTLCommandBuffer> cb,
     if (dispatch.use_lamp_cdf) {
       static_assert(kWlPoolSizeMax <= lm_pcg::kUniformCount / 16);
       if (lamp_cdf_.empty()) {
-        lamp_cdf_ = LampWavelengthCdf(wl_pool_host_, lm_pcg::kUniformCount);
+        lamp_cdf_ = spectral::WavelengthCdf(wl_pool_host_, lm_pcg::kUniformCount);
       }
       [enc setBytes:lamp_cdf_.data() length:lamp_cdf_.size() * sizeof(uint32_t) atIndex:18];
     } else {

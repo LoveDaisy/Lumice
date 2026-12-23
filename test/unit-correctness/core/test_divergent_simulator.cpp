@@ -21,6 +21,7 @@
 #include "core/divergent_sampler.hpp"
 #include "core/lamp_path_plan.hpp"
 #include "core/simulator.hpp"
+#include "core/spectral_sampling.hpp"
 #include "core/trace_ops.hpp"
 #include "core/wl_stratifier.hpp"
 #include "util/illuminant.hpp"
@@ -223,13 +224,13 @@ TEST(DivergentSimulator, DirectedIlluminantRemapsButExclusionKeepsTheStratifiedD
   lumice::Logger logger{ "Test" };
   std::vector<lumice::WlEntry> pool;
   lumice::ComputeWlPool(lumice::Crystal::CreatePrism(1), true, kType, 0, 0, lumice::ResolveWlPoolSize(logger), pool);
-  const auto cdf = lumice::LampWavelengthCdf(pool, 1u << 24);
+  const auto cdf = lumice::spectral::WavelengthCdf(pool, 1u << 24);
   lumice::RandomNumberGenerator rng(9137);
   lumice::WavelengthStratifier sequence;
   for (size_t i = 0; i < directed.batches.size(); ++i) {
     const auto u = sequence.NextUnit(rng);
     const auto& batch = directed.batches[i];
-    EXPECT_FLOAT_EQ(batch.curr_wl_, lumice::SampleLampIlluminant(cdf, kType, u).wl_);
+    EXPECT_FLOAT_EQ(batch.curr_wl_, lumice::spectral::SampleContinuousWavelength(cdf, u).wavelength);
     EXPECT_FLOAT_EQ(ordinary.batches[i].curr_wl_, 380 + 400 * u);
     const size_t roots = i == 15 ? 7 : 128;
     EXPECT_EQ(batch.root_ray_count_, roots);
@@ -244,7 +245,7 @@ TEST(DivergentSimulator, OrdinaryD65KeepsFullSupportAndCorrectsActualRootWeights
   const auto bins = lumice::ResolveWlPoolSize(logger);
   std::vector<lumice::WlEntry> pool;
   lumice::ComputeWlPool(lumice::Crystal::CreatePrism(1), true, kType, 0, 0, bins, pool);
-  const auto cdf = lumice::LampWavelengthCdf(pool, kTickets);
+  const auto cdf = lumice::spectral::WavelengthCdf(pool, kTickets);
   ASSERT_EQ(cdf.size(), bins + 1);
   ASSERT_EQ(cdf.front(), 0u);
   ASSERT_EQ(cdf.back(), kTickets);
@@ -252,9 +253,10 @@ TEST(DivergentSimulator, OrdinaryD65KeepsFullSupportAndCorrectsActualRootWeights
   for (size_t j = 0; j < bins; ++j) {
     const double width = cdf[j + 1] - cdf[j];
     const float u = static_cast<float>((cdf[j] + width * .5) / kTickets);
-    const auto sample = lumice::SampleLampIlluminant(cdf, kType, u);
-    EXPECT_NEAR(sample.wl_, 380 + 400 * (j + .5) / bins, .001);
-    EXPECT_NEAR(sample.weight_ * width / kTickets * bins, lumice::GetIlluminantSpd(kType, sample.wl_), 3e-5);
+    const auto sample = lumice::spectral::SampleContinuousWavelength(cdf, u);
+    EXPECT_NEAR(sample.wavelength, 380 + 400 * (j + .5) / bins, .001);
+    EXPECT_NEAR(lumice::GetIlluminantSpd(kType, sample.wavelength) * sample.correction * width / kTickets * bins,
+                lumice::GetIlluminantSpd(kType, sample.wavelength), 3e-5);
   }
 
   // Root history includes projected area. A unit-SPD control at the same
@@ -299,11 +301,12 @@ TEST(DivergentSimulator, OrdinaryD65SwitchesProposalWithDirectedLampsInOneRun) {
   for (auto type : { Type::kD65, Type::kA, Type::kD65 }) {
     std::vector<lumice::WlEntry> pool;
     lumice::ComputeWlPool(lumice::Crystal::CreatePrism(1), true, type, 0, 0, lumice::ResolveWlPoolSize(logger), pool);
-    const auto cdf = lumice::LampWavelengthCdf(pool, 1u << 24);
+    const auto cdf = lumice::spectral::WavelengthCdf(pool, 1u << 24);
     for (size_t j = 0; j < 9; ++j, ++index) {
       SCOPED_TRACE(index);
       const auto& batch = result.batches[index];
-      EXPECT_FLOAT_EQ(batch.curr_wl_, lumice::SampleLampIlluminant(cdf, type, sequence.NextUnit(rng)).wl_);
+      EXPECT_FLOAT_EQ(batch.curr_wl_,
+                      lumice::spectral::SampleContinuousWavelength(cdf, sequence.NextUnit(rng)).wavelength);
       const auto roots = j == 8 ? 7u : 128u;
       EXPECT_EQ(batch.root_ray_count_, roots);
       EXPECT_FLOAT_EQ(batch.emitted_energy_, roots * lumice::MeanIlluminantWeight(type));
