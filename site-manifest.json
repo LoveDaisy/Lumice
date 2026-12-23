@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "base_path": "/Lumice/",
+  "loc_data_staged": true,
+  "protected_preserved": [],
+  "files": [
+    {
+      "path": ".nojekyll",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "assets/bench.js",
+      "bytes": 31107,
+      "sha256": "10409b5a954c73f15c3281b24868d9cd115e97b9103d55b8e3f707775295a387"
+    },
+    {
+      "path": "assets/chart_kit.js",
+      "bytes": 24021,
+      "sha256": "0f8cda8cfb7e7b5acf06fbd70541e8e2a440cc711605107381a9fd7e7c249834"
+    },
+    {
+      "path": "assets/dashboard.css",
+      "bytes": 10944,
+      "sha256": "f0df299b9ea9e0b8a844956eb2f9d9fabe451682e7eb0c1019a0884a0061791a"
+    },
+    {
+      "path": "assets/figs/44-degree-parhelia.jpg",
+      "bytes": 283103,
+      "sha256": "c2610178429dd84f479c874af9db97cec87ed2b9568867fbd5b1448d909be594"
+    },
+    {
+      "path": "assets/figs/example_img_01.jpg",
+      "bytes": 2035677,
+      "sha256": "3823d7cfc084cb0b19ae5e8f5e7a6f022717240a9d8022157f048c4b77204e5a"
+    },
+    {
+      "path": "assets/figs/example_img_02.jpg",
+      "bytes": 1674691,
+      "sha256": "97d162a7ba0da3188cc95ce1d10703ff5747402e794c1cecc46e375bf1f6136f"
+    },
+    {
+      "path": "assets/figs/gui_crystal_styles_combined.jpg",
+      "bytes": 82078,
+      "sha256": "8598d61e3cd0217186cac0845c499c20348580f8944596e9b57bf0b0d9f353a5"
+    },
+    {
+      "path": "assets/figs/gui_edit_modal_combined.jpg",
+      "bytes": 93584,
+      "sha256": "8e6636955a812c63eb841280a74c0cf087ef253fea7bf3b54fb9dc214b41ab8d"
+    },
+    {
+      "path": "assets/figs/gui_lens_projections_combined.jpg",
+      "bytes": 412108,
+      "sha256": "e0abb398f19ca05418426d66cb9be307a65bb2d420c96460d8e1f98800914f3a"
+    },
+    {
+      "path": "assets/figs/gui_scattering_combined.jpg",
+      "bytes": 223574,
+      "sha256": "00da3002a7caff3cf146ba0aa3275caeeac3764552ec7631230b1985e87c73f0"
+    },
+    {
+      "path": "assets/figs/gui_screenshot_example_01.jpg",
+      "bytes": 775786,
+      "sha256": "48dc71bb5b473f469cb7a8a685d3f1b1f8cc07d03d1a454ea73f3524479f3927"
+    },
+    {
+      "path": "assets/figs/gui_screenshot_example_06.jpg",
+      "bytes": 1415677,
+      "sha256": "426dfe016641da9a211599d1a7a5d778bd3db987af0c2cddc2695832b4f8b582"
+    },
+    {
+      "path": "assets/figs/gui_screenshot_example_07.jpg",
+      "bytes": 1388901,
+      "sha256": "ea18bb4e7e3591cf62f6e205a219b352e256fdf08661a8b95030dff83a7673ad"
+    },
+    {
+      "path": "assets/figs/sim05E_50M.jpg",
+      "bytes": 134266,
+      "sha256": "eadc0dfb1e0f218681135bac271779e448129b715e52c3c1bcfd0cf60168ade0"
+    },
+    {
+      "path": "assets/home.css",
+      "bytes": 9815,
+      "sha256": "39fa923ded821748a04c2168ce5acf27cb1d9a220225e68ba01423c6b3514aa9"
+    },
+    {
+      "path": "assets/home.js",
+      "bytes": 5852,
+      "sha256": "44ff86da68e679c641eaaba1dc08b03050ff28fc863722003f8a55b8161d49b2"
+    },
+    {
+      "path": "assets/i18n.js",
+      "bytes": 53260,
+      "sha256": "b711a55eda7d67e90401ffa9051c9db8ca61c34adc204f578271464ec632ed90"
+    },
+    {
+      "path": "assets/loc.js",
+      "bytes": 32524,
+      "sha256": "b93cd98802aa237ca213ef72505a34cf2af5a327b4d937aaed284c48c6134dbf"
+    },
+    {
+      "path": "assets/lumice_icon.png",
+      "bytes": 131,
+      "sha256": "1724e92c1671a9541fbcff91c754669f61b23cafb9a7dc0e80614e604c5c6abb"
+    },
+    {
+      "path": "assets/shared.css",
+      "bytes": 11191,
+      "sha256": "201f55417e23b3f79411ca2168c9e01b40ea1852075b1bc5ed2a4c95e56d99ca"
+    },
+    {
+      "path": "assets/shell.js",
+      "bytes": 6903,
+      "sha256": "d78752a4483ba70fedac120bae43f3577f457903ffd5da1bf01798435e80e136"
+    },
+    {
+      "path": "assets/tokens.css",
+      "bytes": 3550,
+      "sha256": "ccbf79e636563268a8df542f8ee51315f2b4f6a9d192a6cb002dc917594c2238"
+    },
+    {
+      "path": "bench/index.html",
+      "bytes": 6702,
+      "sha256": "c78ec8f1a19c597810a44a4a066c38e574ca4b41a63098b54986893724c4342e"
+    },
+    {
+      "path": "index.html",
+      "bytes": 36434,
+      "sha256": "1ab58f70036ec1a67b4d3566293b96985a1bde8821dfdff24d56dd512341863a"
+    },
+    {
+      "path": "loc/data/loc_history.json",
+      "bytes": 244917,
+      "sha256": "09820fc69885423f6da783f1b29ee4cbf7adb6eb33c2f963c75eff33f3a094f9"
+    },
+    {
+      "path": "loc/index.html",
+      "bytes": 5330,
+      "sha256": "6f6065f6a9971e0da8e900d5b06f5e8062d26092bfc3e24b8b5a17769a15ba5b"
+    }
+  ]
+}

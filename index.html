@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="lumice-base" content="/Lumice/">
+  <meta name="description" content="Lumice — C++17 ice halo ray-tracing simulator with spectral color rendering, multi-scattering, native desktop GUI, and CLI.">
+  <title>Lumice — C++17 Ice Halo Ray-Tracing Simulator</title>
+  <link rel="icon" type="image/png" href="./assets/lumice_icon.png">
+  <script>
+    (function () {
+      try {
+        var p = new URLSearchParams(location.search);
+        var t = p.get("theme") || localStorage.getItem("lumice-site-theme");
+        if (t !== "dark" && t !== "light") {
+          t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./assets/tokens.css">
+  <link rel="stylesheet" href="./assets/shared.css">
+  <link rel="stylesheet" href="./assets/home.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content" data-i18n="skip.main">Skip to main content</a>
+  <div class="spectrum-bar" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./">
+        <img class="brand-icon" src="./assets/lumice_icon.png" alt="" width="26" height="26">
+        <span>Lumice</span>
+      </a>
+
+      <nav class="primary-nav" data-i18n-aria="nav.aria" aria-label="Primary navigation">
+        <a class="nav-link" href="./" aria-current="page" data-i18n="nav.overview">Overview</a>
+        <a class="nav-link" href="./bench/" data-i18n="nav.bench">Benchmarks</a>
+        <a class="nav-link" href="./loc/" data-i18n="nav.loc">Codebase LOC</a>
+      </nav>
+
+      <div class="header-tools">
+        <a class="github-link" href="https://github.com/LoveDaisy/Lumice" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          <span data-i18n="nav.github">GitHub</span>
+        </a>
+
+        <div class="segmented" role="group" data-i18n-aria="lang.aria" aria-label="Language selector">
+          <button type="button" data-lang-btn="en" aria-pressed="true">EN</button>
+          <button type="button" data-lang-btn="zh" aria-pressed="false">中文</button>
+        </div>
+
+        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Switch to dark theme" aria-pressed="false">
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero: Lead with the Optical Phenomenon -->
+    <section class="hero-section">
+      <div class="container">
+        <figure class="hero-plate">
+          <button type="button" class="plate-trigger hero-plate-frame" data-lightbox-src="./assets/figs/example_img_01.jpg" data-lightbox-id="home.hero.figId" data-lightbox-cap="home.hero.figCaption">
+            <img src="./assets/figs/example_img_01.jpg" alt="Simulated ice halo display: upper tangent arc, parhelic circle, supralateral and Parry arcs from horizontal hexagonal columns at 20 degree solar altitude" width="1920" height="1080" fetchpriority="high">
+          </button>
+          <figcaption class="plate-caption">
+            <div>
+              <span class="plate-fig-id" data-i18n="home.hero.figId">Fig. 1</span>
+              <span data-i18n="home.hero.figCaption">Horizontal hexagonal columns at 20° solar altitude: upper tangent arc, parhelic circle, supralateral and Parry arcs traced across 9 spectral bands (450–770 nm).</span>
+            </div>
+            <span class="plate-meta" data-i18n="home.hero.figMeta">examples/config_example.json · Linear f=14 mm · 450M rays</span>
+          </figcaption>
+        </figure>
+
+        <div class="hero-body">
+          <div>
+            <p class="eyebrow" data-i18n="home.eyebrow">C++17 · Native Desktop GUI &amp; CLI · Open Source</p>
+            <h1 class="hero-title">Lumice</h1>
+            <p class="hero-lead" data-i18n="home.hero.lead">
+              A physically based ice halo ray-tracing simulator. Lumice traces spectral light through atmospheric ice crystals to reproduce natural halos and arbitrary multi-scattering scenes, with an interactive desktop GUI and batch CLI sharing one engine.
+            </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="https://github.com/LoveDaisy/Lumice/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="home.hero.download">Download Latest Release</a>
+              <a class="btn" data-doc-en="doc/user-manual/00-overview.md" data-doc-zh="doc/user-manual/00-overview_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/00-overview.md" target="_blank" rel="noopener noreferrer" data-i18n="home.hero.manual">User Manual</a>
+              <a class="btn" href="https://github.com/LoveDaisy/Lumice" target="_blank" rel="noopener noreferrer" data-i18n="home.hero.source">View Source on GitHub</a>
+            </div>
+            <div class="hero-sublinks">
+              <a href="./bench/" data-i18n="home.hero.dashBench">CI Benchmarks →</a>
+              <a href="./loc/" data-i18n="home.hero.dashLoc">Codebase LOC History →</a>
+            </div>
+          </div>
+
+          <ul class="spec-list">
+            <li>
+              <span class="spec-label" data-i18n="home.spec.speed.label">High-Throughput Ray Tracing</span>
+              <span class="spec-desc" data-i18n="home.spec.speed.desc">Approximately 3–4M rays/s on typical single-scattering scenes and 400k–600k rays/s under two-layer full multi-scattering (prob = 1.0) on modern multi-core CPUs, with optional NVIDIA CUDA and Apple Metal backends.</span>
+            </li>
+            <li>
+              <span class="spec-label" data-i18n="home.spec.color.label">Natural Spectral Color</span>
+              <span class="spec-desc" data-i18n="home.spec.color.desc">Wavelength-aware dispersion and spectral rendering via Spectrum Renderer (D65 or custom wavelength tables), plus Channel B−R chromatic diagnostics.</span>
+            </li>
+            <li>
+              <span class="spec-label" data-i18n="home.spec.ms.label">First-Class Multi-Scattering</span>
+              <span class="spec-desc" data-i18n="home.spec.ms.desc">Stack arbitrary scattering layers with independent crystal populations, orientation laws, and ray-path filters — such as oriented plates over random columns for 44° parhelia.</span>
+            </li>
+            <li>
+              <span class="spec-label" data-i18n="home.spec.analyze.label">Raypath Analysis &amp; Path Inspector</span>
+              <span class="spec-desc" data-i18n="home.spec.analyze.desc">Discover which optical ray paths contribute to a scene or sky cone, then inspect sky curves, crystal poses, u-Sphere support, and 1D contribution profiles in linked views.</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Optical Render Plates -->
+    <section class="page-section" id="examples">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title" data-i18n="home.plates.title">Simulated Optical Phenomena</h2>
+            <p class="section-subtitle" data-i18n="home.plates.subtitle">Unretouched outputs rendered directly by Lumice. Select any plate to inspect it at full scale.</p>
+          </div>
+        </div>
+
+        <div class="plates-grid">
+          <figure class="plate-card is-square">
+            <button type="button" class="plate-trigger" data-lightbox-src="./assets/figs/sim05E_50M.jpg" data-lightbox-id="home.plate.1.id" data-lightbox-cap="home.plate.1.desc">
+              <img src="./assets/figs/sim05E_50M.jpg" alt="Full-sky fisheye composite halo render with 22 degree halo, parhelia, tangent arcs, parhelic circle, and supralateral arcs" width="800" height="800" loading="lazy">
+            </button>
+            <figcaption>
+              <span class="plate-fig-id" data-i18n="home.plate.1.id">Fig. 2</span>
+              <strong data-i18n="home.plate.1.title">Full-sky fisheye composite.</strong>
+              <span data-i18n="home.plate.1.desc">22° circular halo, parhelia (sun dogs), upper and lower tangent arcs, parhelic circle, and supralateral / circumzenithal arcs traced with 50M rays.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="plate-card is-companion">
+            <button type="button" class="plate-trigger" data-lightbox-src="./assets/figs/example_img_02.jpg" data-lightbox-id="home.plate.2.id" data-lightbox-cap="home.plate.2.desc">
+              <img src="./assets/figs/example_img_02.jpg" alt="Dual equal-area fisheye render showing upper sky and lower sky hemispheres simultaneously" width="2048" height="1024" loading="lazy">
+            </button>
+            <figcaption>
+              <span class="plate-fig-id" data-i18n="home.plate.2.id">Fig. 3</span>
+              <strong data-i18n="home.plate.2.title">Dual equal-area fisheye (upper and lower sky).</strong>
+              <span data-i18n="home.plate.2.desc">Simultaneous 120° upper and lower hemisphere projections from examples/config_example.json showing upper tangent arc, parhelic circle, subsun, and subhelic arcs.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="plate-card">
+            <button type="button" class="plate-trigger" data-lightbox-src="./assets/figs/44-degree-parhelia.jpg" data-lightbox-id="home.plate.3.id" data-lightbox-cap="home.plate.3.desc">
+              <img src="./assets/figs/44-degree-parhelia.jpg" alt="Two-layer multi-scattering simulation showing 44 degree parhelia, 22 degree parhelia, and sun pillar" width="800" height="456" loading="lazy">
+            </button>
+            <figcaption>
+              <span class="plate-fig-id" data-i18n="home.plate.3.id">Fig. 4</span>
+              <strong data-i18n="home.plate.3.title">44° parhelia via two-layer multi-scattering.</strong>
+              <span data-i18n="home.plate.3.desc">Oriented plate crystals layered over randomly oriented columns reproduce secondary 44° parhelia alongside 22° parhelia and sun pillar.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="plate-card">
+            <button type="button" class="plate-trigger" data-lightbox-src="./assets/figs/gui_scattering_combined.jpg" data-lightbox-id="home.plate.5.id" data-lightbox-cap="home.plate.5.desc">
+              <img src="./assets/figs/gui_scattering_combined.jpg" alt="Comparison of single scattering and two-layer multi-scattering in oriented plate crystals" width="3616" height="1228" loading="lazy">
+            </button>
+            <figcaption>
+              <span class="plate-fig-id" data-i18n="home.plate.5.id">Fig. 6</span>
+              <strong data-i18n="home.plate.5.title">Single scattering vs. two-layer multi-scattering.</strong>
+              <span data-i18n="home.plate.5.desc">Direct side-by-side comparison in oriented plate ice showing secondary arcs emerging when rays interact with a second crystal layer.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="plate-card is-wide">
+            <button type="button" class="plate-trigger" data-lightbox-src="./assets/figs/gui_lens_projections_combined.jpg" data-lightbox-id="home.plate.4.id" data-lightbox-cap="home.plate.4.desc">
+              <img src="./assets/figs/gui_lens_projections_combined.jpg" alt="Five real-time lens projections side by side: Linear, Equidistant, Equal Area, Stereographic, and Orthographic" width="3219" height="668" loading="lazy">
+            </button>
+            <figcaption>
+              <span class="plate-fig-id" data-i18n="home.plate.4.id">Fig. 5</span>
+              <strong data-i18n="home.plate.4.title">Five real-time lens projections.</strong>
+              <span data-i18n="home.plate.4.desc">Linear, Equidistant, Equal Area, Stereographic, and Orthographic projections re-projected interactively from the same accumulated sky.</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Native Desktop GUI Detail -->
+    <section class="page-section" id="gui">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title" data-i18n="home.gui.title">Native Desktop GUI &amp; Analysis Workspace</h2>
+            <p class="section-subtitle" data-i18n="home.gui.subtitle">Built with C++17, Dear ImGui, GLFW, and OpenGL 3.3 Core. Edit crystal geometry, orientation distributions, filters, and views with live ray accumulation and zero manual JSON editing.</p>
+          </div>
+        </div>
+
+        <div class="tab-bar" role="tablist" aria-label="GUI views" data-tablist="gui">
+          <button type="button" class="tab-btn" role="tab" aria-selected="true" data-gui-tab="annotated" data-i18n="home.gui.tab.annotated">Annotated Layout</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-gui-tab="live" data-i18n="home.gui.tab.live">Live Preview</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-gui-tab="editor" data-i18n="home.gui.tab.editor">Crystal, Axis &amp; Filter Editor</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-gui-tab="styles" data-i18n="home.gui.tab.styles">3D Crystal Inspection</button>
+        </div>
+
+        <figure class="gui-stage" data-asset-prefix="./assets">
+          <button type="button" class="plate-trigger gui-stage-frame" id="gui-stage-trigger">
+            <img id="gui-stage-img" src="./assets/figs/gui_screenshot_example_06.jpg" alt="LumiceGUI annotated main window layout" width="3278" height="2028" loading="lazy">
+          </button>
+          <figcaption class="plate-caption">
+            <span id="gui-stage-caption" data-i18n="home.gui.cap.annotated">Main window layout: Top Bar (Run / Stop / Continue / Revert, Render | Analyze switch), Left Panel (scattering layers &amp; crystal cards), Render Preview, Right Panel (Scene / View / Display / Overlay), and Status Bar.</span>
+          </figcaption>
+        </figure>
+
+        <div class="gui-notes-grid">
+          <div class="gui-note-item">
+            <h3 data-i18n="home.gui.note1.title">Non-destructive live workflow</h3>
+            <p data-i18n="home.gui.note1.desc">Switch lens projections, exposure (EV), Channel B−R diagnostics, and angular-distance overlays without restarting tracing. Press Continue to add rays to an existing accumulation, or save reusable .lmc project files.</p>
+          </div>
+          <div class="gui-note-item">
+            <h3 data-i18n="home.gui.note2.title">Sun and finite-distance Lamp scenes</h3>
+            <p data-i18n="home.gui.note2.desc">Model solar halos at arbitrary elevation and angular diameter, or switch Light Source to Lamp (such as examples/street_lamp_halo.json) for finite-distance diamond-dust scenes in meters.</p>
+          </div>
+          <div class="gui-note-item">
+            <h3 data-i18n="home.gui.note3.title">Analyze workspace &amp; Path Inspector</h3>
+            <p data-i18n="home.gui.note3.desc">Switch from Render to Analyze to discover contributing paths across the whole sky or a picked cone, then open the linked Sky Map, u-Sphere, 3D ray trace, and 1D contribution curve.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Useful First Run -->
+    <section class="page-section" id="first-run">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title" data-i18n="home.start.title">First Run</h2>
+            <p class="section-subtitle" data-i18n="home.start.subtitle">Run a prebuilt native package from GitHub Releases or compile the CLI and GUI from source.</p>
+          </div>
+        </div>
+
+        <div class="tab-bar" role="tablist" aria-label="First run options" data-tablist="start">
+          <button type="button" class="tab-btn" role="tab" aria-selected="true" data-start-tab="release" data-i18n="home.start.tab.release">Prebuilt Release</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-start-tab="source" data-i18n="home.start.tab.source">Build from Source</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-start-tab="config" data-i18n="home.start.tab.config">Config Structure</button>
+        </div>
+
+        <div class="quickstart-panel" data-start-panel="release">
+          <div class="quickstart-grid">
+            <ol class="steps-list">
+              <li data-i18n="home.start.rel.s1">Download the archive matching your platform from GitHub Releases and extract the entire archive to a new directory.</li>
+              <li data-i18n="home.start.rel.s2">Keep all bundled shared libraries alongside the binaries (both engine DLLs on Windows; the lib/ directory on Linux x64).</li>
+              <li data-i18n="home.start.rel.s3">Launch LumiceGUI for interactive editing and preview, or run the Lumice CLI on a JSON config file.</li>
+              <li data-i18n="home.start.rel.s4">Optional GPU acceleration: pass --backend cuda (Windows) or --backend metal (macOS) on the CLI, or enable Use GPU in the GUI when a compatible device is detected.</li>
+            </ol>
+            <div class="code-block">
+              <div class="code-block-head">
+                <span data-i18n="home.start.rel.codeLabel">CLI first run &amp; optional GPU check</span>
+                <button type="button" class="copy-btn" data-copy-target="code-release" data-i18n="copy.idle">Copy</button>
+              </div>
+              <pre><code id="code-release">./Lumice --version
+./Lumice -f config_example.json -o ./out
+
+# Optional GPU benchmark check (macOS Metal / Windows CUDA)
+./Lumice benchmark -f bench_config.json --backend metal
+Lumice.exe benchmark -f bench_config.json --backend cuda</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="quickstart-panel" data-start-panel="source" hidden>
+          <div class="quickstart-grid">
+            <div class="code-block">
+              <div class="code-block-head">
+                <span data-i18n="home.start.src.codeLabel">Build CLI &amp; GUI (CMake + Ninja + C++17)</span>
+                <button type="button" class="copy-btn" data-copy-target="code-source" data-i18n="copy.idle">Copy</button>
+              </div>
+              <pre><code id="code-source"># 1. Build CLI (installs into build/cmake_install/static/)
+./scripts/build.sh -j release
+
+# Or build CLI + native GUI
+./scripts/build.sh -gj release
+
+# 2. Run the bundled example simulation
+./build/cmake_install/static/Lumice -f examples/config_example.json
+
+# 3. Launch the interactive GUI
+./build/cmake_install/static/LumiceGUI</code></pre>
+            </div>
+            <div class="note-box">
+              <p style="margin:0" data-i18n="home.start.src.note">Runtime note: examples/config_example.json traces 9 wavelengths × 50M = 450M total rays (~2 minutes on a modern multi-core CPU) and writes four rendered images. Set "ray_num": 100000 for a quick smoke test.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="quickstart-panel" data-start-panel="config" hidden>
+          <div class="quickstart-grid">
+            <div class="code-block">
+              <div class="code-block-head">
+                <span data-i18n="home.start.cfg.codeLabel">Four-section JSON configuration skeleton</span>
+                <button type="button" class="copy-btn" data-copy-target="code-config" data-i18n="copy.idle">Copy</button>
+              </div>
+              <pre><code id="code-config">{
+  "crystal": [ /* prism / pyramid shapes &amp; axis distributions */ ],
+  "filter":  [ /* optional raypath, entry/exit, direction filters */ ],
+  "scene":   {
+    "light_source": { "type": "sun", "altitude": 20.0, "spectrum": "D65" },
+    "ray_num": 50000000,
+    "scattering": [ /* single or multi-scattering layers */ ]
+  },
+  "render":  [
+    { "lens": { "type": "fisheye_equal_area", "fov": 180 }, "resolution": [1920, 1080] }
+  ]
+}</code></pre>
+            </div>
+            <div class="note-box">
+              <p style="margin:0" data-i18n="home.start.cfg.note">Every scene is defined by crystal, filter, scene, and render sections. See examples/config_example.json and the full Configuration Guide for every lens projection and distribution option.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Releases & System Requirements -->
+    <section class="page-section" id="requirements">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title" data-i18n="home.sys.title">Releases &amp; System Requirements</h2>
+            <p class="section-subtitle" data-i18n="home.sys.subtitle">Native C++17 desktop and CLI binaries — no browser runtime required. Grounded directly in doc/system-requirements.md.</p>
+          </div>
+        </div>
+
+        <div class="release-strip">
+          <div>
+            <h3 data-i18n="home.sys.bannerTitle">Official prebuilt packages on GitHub Releases</h3>
+            <p data-i18n="home.sys.bannerDesc">The CLI runs headless on CPU with no graphics session. The GUI requires a desktop session and an OpenGL 3.3 Core driver even when tracing on CPU.</p>
+          </div>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/LoveDaisy/Lumice/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="home.hero.download">Download Latest Release</a>
+            <a class="btn" data-doc-en="doc/system-requirements.md" data-doc-zh="doc/system-requirements.md#中文速览" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/system-requirements.md" target="_blank" rel="noopener noreferrer" data-i18n="home.sys.fullGuide">Read Full System Requirements</a>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="home.sys.th.pkg">Package</th>
+                <th data-i18n="home.sys.th.sys">Processor &amp; Operating System</th>
+                <th data-i18n="home.sys.th.feat">Included Programs &amp; Acceleration</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code class="inline-code">windows-x64</code></td>
+                <td data-i18n="home.sys.win.sys">64-bit x86 Windows (Windows 11 reference). Install Microsoft Visual C++ v14 x64 Redistributable. Automatically selects baseline or x86-64-v3 CPU engine; AVX2 is optional.</td>
+                <td data-i18n="home.sys.win.feat">CLI + GUI · CPU default · Optional NVIDIA CUDA (compute capability ≥ 6.1, CUDA 12.9-compatible driver; no Toolkit needed).</td>
+              </tr>
+              <tr>
+                <td><code class="inline-code">macos-arm64</code></td>
+                <td data-i18n="home.sys.mac.sys">Apple silicon, macOS 13 or later.</td>
+                <td data-i18n="home.sys.mac.feat">CLI + GUI · CPU default · Optional Apple Metal GPU tracing.</td>
+              </tr>
+              <tr>
+                <td><code class="inline-code">linux-x64</code></td>
+                <td data-i18n="home.sys.lin64.sys">x86-64 Linux with glibc and libstdc++ compatible with Ubuntu 24.04. GUI requires X11, GTK 3, and libOpenGL. Keep lib/ intact for automatic x86-64-v4 selection.</td>
+                <td data-i18n="home.sys.lin64.feat">CLI + GUI · CPU multi-core tracing.</td>
+              </tr>
+              <tr>
+                <td><code class="inline-code">linux-arm64</code></td>
+                <td data-i18n="home.sys.linarm.sys">64-bit ARM Linux with compatible glibc and libstdc++ runtimes.</td>
+                <td data-i18n="home.sys.linarm.feat">CLI only · CPU multi-core tracing.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="req-notes">
+          <div class="note-box">
+            <p style="margin:0" data-i18n="home.sys.note1">Extract the entire archive to a fresh directory. CLI defaults to CPU (including --backend auto) and gracefully falls back to CPU with a warning if a requested GPU backend or scene feature is unavailable.</p>
+          </div>
+          <div class="note-box">
+            <p style="margin:0" data-i18n="home.sys.note2">Windows packaging note: recent builds statically link the CUDA runtime into each engine DLL, whereas the earlier v5.1.0 ZIP required its bundled cudart64_12.dll at startup. Windows 7 SP1 x64 CPU use is best-effort and unverified.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Documentation & Engineering Dashboards -->
+    <section class="page-section" id="docs">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title" data-i18n="home.docs.title">Documentation, Source &amp; Engineering Dashboards</h2>
+            <p class="section-subtitle" data-i18n="home.docs.subtitle">Bilingual manuals and technical references maintained in the repository, alongside live engineering telemetry.</p>
+          </div>
+        </div>
+
+        <div class="dir-grid">
+          <div class="dir-col">
+            <h3 data-i18n="home.docs.col1">User Manual</h3>
+            <ul class="dir-list">
+              <li>
+                <a data-doc-en="doc/user-manual/00-overview.md" data-doc-zh="doc/user-manual/00-overview_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/00-overview.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.overview">Manual Overview</a>
+                <span data-i18n="home.docs.overview.d">User journeys for GUI and CLI workflows</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/user-manual/01-install.md" data-doc-zh="doc/user-manual/01-install_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/01-install.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.install">Install &amp; Build</a>
+                <span data-i18n="home.docs.install.d">Prerequisites, build.sh flavors, smoke test</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/user-manual/02-gui-quickstart.md" data-doc-zh="doc/user-manual/02-gui-quickstart_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/02-gui-quickstart.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.guiQuick">GUI Quickstart</a>
+                <span data-i18n="home.docs.guiQuick.d">Panels, live preview, Channel B−R, Continue</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/user-manual/03-cli-quickstart.md" data-doc-zh="doc/user-manual/03-cli-quickstart_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/03-cli-quickstart.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.cliQuick">CLI Quickstart</a>
+                <span data-i18n="home.docs.cliQuick.d">render, benchmark, and analyze subcommands</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/user-manual/06-raypath-analysis.md" data-doc-zh="doc/user-manual/06-raypath-analysis_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/06-raypath-analysis.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.raypath">Raypath Analysis &amp; Path Inspector</a>
+                <span data-i18n="home.docs.raypath.d">MC discovery, Sky Map, u-Sphere, 1D curves</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="dir-col">
+            <h3 data-i18n="home.docs.col2">Technical References</h3>
+            <ul class="dir-list">
+              <li>
+                <a data-doc-en="doc/configuration.md" data-doc-zh="doc/configuration_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/configuration.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.config">Configuration Reference</a>
+                <span data-i18n="home.docs.config.d">All JSON fields, lenses, scattering layers</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/gui/gui-guide.md" data-doc-zh="doc/gui/gui-guide_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/gui/gui-guide.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.guiGuide">GUI Guide</a>
+                <span data-i18n="home.docs.guiGuide.d">Complete panel-by-panel reference</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/geometry/coordinate-convention.md" data-doc-zh="doc/geometry/coordinate-convention_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/geometry/coordinate-convention.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.coord">Coordinate Convention</a>
+                <span data-i18n="home.docs.coord.d">Rotation chain, axis signs, v3 notes</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/rendering/adaptive-brightness.md" data-doc-zh="doc/rendering/adaptive-brightness.zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/rendering/adaptive-brightness.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.ev">Adaptive Brightness</a>
+                <span data-i18n="home.docs.ev.d">Relative/absolute EV anchors &amp; XYZ additivity</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/raypath/raypath-symmetry.md" data-doc-zh="doc/raypath/raypath-symmetry.zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/raypath/raypath-symmetry.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.sym">Raypath Symmetry</a>
+                <span data-i18n="home.docs.sym.d">P, B, D filter toggles and equivalence semantics</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="dir-col">
+            <h3 data-i18n="home.docs.col3">Developers &amp; Integration</h3>
+            <ul class="dir-list">
+              <li>
+                <a data-doc-en="doc/architecture.md" data-doc-zh="doc/architecture_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/architecture.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.arch">System Architecture</a>
+                <span data-i18n="home.docs.arch.d">Enforced layers, data flow, threading model</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/developer-guide.md" data-doc-zh="doc/developer-guide_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/developer-guide.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.dev">Developer Guide</a>
+                <span data-i18n="home.docs.dev.d">Build/test commands, style, policy gates</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/interfaces/c_api.md" data-doc-zh="doc/interfaces/c_api_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/interfaces/c_api.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.capi">C API Reference</a>
+                <span data-i18n="home.docs.capi.d">Embedding Lumice via capability headers</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/interfaces/loc-history-web-data.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/interfaces/loc-history-web-data.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.locSpec">LOC History Web-Data Contract</a>
+                <span data-i18n="home.docs.locSpec.d">First-parent counting ruler &amp; JSON schema v1</span>
+              </li>
+              <li>
+                <a data-doc-en="doc/interfaces/site-build-contract.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/interfaces/site-build-contract.md" target="_blank" rel="noopener noreferrer" data-i18n="home.docs.siteSpec">Site Build Contract</a>
+                <span data-i18n="home.docs.siteSpec.d">Static build, base-path &amp; bench/data.js safety</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="dash-links-grid">
+          <a class="dash-link-card" href="./bench/">
+            <p class="eyebrow" data-i18n="home.dash.bench.eyebrow">Engineering Telemetry · /bench/</p>
+            <h3 data-i18n="home.dash.bench.title">Continuous CI Benchmarks</h3>
+            <p data-i18n="home.dash.bench.desc">Track Single-worker Throughput, Multi-worker Throughput, and Parallel Efficiency across macOS ARM64, Ubuntu ARM64, Ubuntu x86_64, and Windows MSVC x86_64 directly from gh-pages bench/data.js.</p>
+          </a>
+          <a class="dash-link-card" href="./loc/">
+            <p class="eyebrow" data-i18n="home.dash.loc.eyebrow">Repository History · /loc/</p>
+            <h3 data-i18n="home.dash.loc.title">Codebase LOC History (2018–Present)</h3>
+            <p data-i18n="home.dash.loc.desc">Explore first-parent SLOC and physical lines across areas, languages, and src/ subdivisions including src/presenter, with monthly, weekly, and rolling 180-day daily views.</p>
+          </a>
+        </div>
+
+        <p style="margin-top:1.5rem;font-size:0.86rem;color:var(--ink-muted)" data-i18n="home.ack">
+          Inspired by HaloPoint 2.0 and HaloSim 3.0. Spectral color rendering powered by Spectrum Renderer.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span data-i18n="footer.note">Lumice — C++17 ice halo ray-tracing simulator. Native desktop GUI &amp; CLI.</span>
+      <div class="footer-links">
+        <a href="https://github.com/LoveDaisy/Lumice/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">Releases</a>
+        <a data-doc-en="doc/system-requirements.md" data-doc-zh="doc/system-requirements.md#中文速览" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/system-requirements.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.sysreq">System Requirements</a>
+        <a data-doc-en="doc/user-manual/00-overview.md" data-doc-zh="doc/user-manual/00-overview_zh.md" href="https://github.com/LoveDaisy/Lumice/blob/main/doc/user-manual/00-overview.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.manual">User Manual</a>
+        <a href="./bench/" data-i18n="nav.bench">Benchmarks</a>
+        <a href="./loc/" data-i18n="nav.loc">Codebase LOC</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-scale Scientific Plate Lightbox -->
+  <div class="lightbox" id="plate-lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" hidden>
+    <div class="lightbox-dialog">
+      <div class="lightbox-bar">
+        <strong id="lightbox-title">Fig. 1</strong>
+        <button type="button" class="lightbox-close" id="lightbox-close" data-i18n="lightbox.close">Close (Esc)</button>
+      </div>
+      <div class="lightbox-media">
+        <img id="lightbox-img" alt="">
+      </div>
+      <div class="lightbox-caption" id="lightbox-caption"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./assets/home.js"></script>
+</body>
+</html>
