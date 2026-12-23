@@ -42,6 +42,7 @@
 #include "core/shape_sample.hpp"
 #include "core/shared/lat_path_selection.hpp"
 #include "core/shared/pcg_shared.h"
+#include "core/spectral_sampling.hpp"
 #include "core/trace_ops.hpp"
 #include "core/wl_stratifier.hpp"
 #include "core/worker_projection.hpp"
@@ -2038,10 +2039,11 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
               std::vector<WlEntry> pool;
               ComputeWlPool(curr_crystal, true, type, 0, 0, ResolveWlPoolSize(logger_), pool);
               // Fixed-point breakpoints exactly representable in float.
-              workspace.lamp_cdf = LampWavelengthCdf(pool, 1u << 24);
+              workspace.lamp_cdf = spectral::WavelengthCdf(pool, 1u << 24);
               workspace.lamp_illuminant = type;
             }
-            candidate = SampleLampIlluminant(workspace.lamp_cdf, type, *illuminant_unit);
+            const auto sample = spectral::SampleContinuousWavelength(workspace.lamp_cdf, *illuminant_unit);
+            candidate = { sample.wavelength, GetIlluminantSpd(type, sample.wavelength) * sample.correction };
           }
 
           const char* reason = "requires a simple raypath";

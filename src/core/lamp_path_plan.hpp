@@ -12,14 +12,6 @@ class Crystal;
 struct DeviceFilterDesc;
 struct WlEntry;
 
-// Integer boundaries for a uniform ticket in [0, ticket_count). The caller
-// supplies its RNG resolution, with at least 16 tickets per pool entry.
-std::vector<uint32_t> LampWavelengthCdf(const std::vector<WlEntry>& pool, uint32_t ticket_count);
-
-// Invert the piecewise-linear CDF at a CPU batch's stratified coordinate
-// in [0,1). Pool midpoints guide the draw, but the spectrum stays continuous.
-WlParam SampleLampIlluminant(const std::vector<uint32_t>& cdf, IlluminantType type, float unit);
-
 // Common geometry and optical limits for all prism integrators.
 const char* CheckLampPrism(const CrystalParam& param, const Crystal& crystal, const std::vector<WlEntry>& pool,
                            float& height);

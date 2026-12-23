@@ -1,3 +1,4 @@
+#include "core/spectral_sampling.hpp"
 // CUDA backend for TraceBackend (NVIDIA GPUs).
 //
 // As-built scope:
@@ -1834,7 +1835,7 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   if (Directed || lamp_plan != nullptr) {
     // pcg_uniform returns the high bits on an exact half-open power-of-two grid.
     const auto ticket = static_cast<uint32_t>(u * lm_pcg::kUniformCount);
-    const auto draw = divergent::SelectLampWavelength(lamp_plan->cdf, gp.wl_pool_size, ticket);
+    const auto draw = spectral::SelectWavelength(lamp_plan->cdf, gp.wl_pool_size, ticket);
     wl_idx = draw.index;
     lamp_correction = draw.correction;
   } else {
@@ -4549,7 +4550,7 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
         }
         const auto& ordinary = impl_->use_ordinary_cdf_;
         if (impl_->lamp_directed_ || std::find(ordinary.begin(), ordinary.end(), 1) != ordinary.end()) {
-          const auto cdf = LampWavelengthCdf(impl_->wl_pool_host_, lm_pcg::kUniformCount);
+          const auto cdf = spectral::WavelengthCdf(impl_->wl_pool_host_, lm_pcg::kUniformCount);
           std::copy(cdf.begin(), cdf.end(), plan.cdf);
           if (!impl_->d_lamp_plan_) {
             CheckCuda(cudaMalloc(&impl_->d_lamp_plan_, sizeof(plan)), "cudaMalloc lamp plan");

@@ -69,6 +69,8 @@ set(LUMICE_LAYER_foundation_FILES
   core/raypath.cpp
   core/raypath.hpp
   core/shared/divergent_shared.h
+  core/spectral_sampling.hpp
+  core/shared/spectral_sampling_shared.h
   core/shared/lamp_path_shared.h
   core/shared/accum_shared.h
   core/shared/color_assignment.h

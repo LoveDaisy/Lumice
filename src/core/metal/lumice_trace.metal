@@ -15,6 +15,7 @@ using namespace metal;
 #include "../shared/pcg_shared.h"
 #include "../shared/divergent_shared.h"
 #include "../shared/lamp_path_shared.h"
+#include "../shared/spectral_sampling_shared.h"
 // task-metal-device-fused-consumer (S1): host/MSL/CUDA XYZ accumulation
 // primitive. AccumXyzToPixel is the only call site for atomic adds into
 // xyz_image and landed_weight; cross-batch host-side Neumaier sits in
@@ -1506,7 +1507,7 @@ kernel void gen_root_kernel(
   if (use_lamp_cdf != 0u) {
     // pcg_uniform uses exactly the upper kUniformBits on a half-open grid.
     const uint ticket = uint(wl_u * float(lm_pcg::kUniformCount));
-    const auto wl = lumice::divergent::SelectLampWavelength(lamp_cdf, gp.wl_pool_size, ticket);
+    const auto wl = lumice::spectral::SelectWavelength(lamp_cdf, gp.wl_pool_size, ticket);
     wl_idx = wl.index;
     lamp_correction = wl.correction;
   }

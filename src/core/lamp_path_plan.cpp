@@ -105,38 +105,6 @@ bool UnfoldLampPath(const std::vector<IdType>& path, const Crystal& crystal, div
 
 }  // namespace
 
-std::vector<uint32_t> LampWavelengthCdf(const std::vector<WlEntry>& pool, uint32_t ticket_count) {
-  // Importance is the length of the spectral XYZ vector. Reserve 1/16
-  // uniform mass so even a zero CMF has support after rounding.
-  assert(!pool.empty() && pool.size() <= ticket_count / 16);
-  std::vector<double> sum(pool.size() + 1);
-  for (size_t i = 0; i < pool.size(); ++i) {
-    const auto& e = pool[i];
-    sum[i + 1] = sum[i] + std::abs(double(e.spd_weight)) * std::hypot(double(e.cmf_x), e.cmf_y, e.cmf_z);
-  }
-  std::vector<uint32_t> cdf(pool.size() + 1);
-  for (size_t i = 1; i < pool.size(); ++i) {
-    const double u = double(i) / pool.size();
-    const double q = sum.back() > 0 ? (u + 15 * (sum[i] / sum.back())) / 16 : u;
-    cdf[i] = static_cast<uint32_t>(std::round(q * ticket_count));
-  }
-  cdf.back() = ticket_count;
-  return cdf;
-}
-
-WlParam SampleLampIlluminant(const std::vector<uint32_t>& cdf, IlluminantType type, float unit) {
-  assert(unit >= 0 && unit < 1 && cdf.size() > 1);
-  const auto size = static_cast<uint32_t>(cdf.size() - 1);
-  const double position = double(unit) * cdf.back();
-  const auto draw = divergent::SelectLampWavelength(cdf.data(), size, static_cast<uint32_t>(position));
-  // Keep the residual within the selected interval. Its inverse slope
-  // relative to the original uniform band is exactly draw.correction.
-  const auto i = draw.index;
-  const double fraction = (position - cdf[i]) / (cdf[i + 1] - cdf[i]);
-  const float wl = static_cast<float>(380 + 400 * (i + fraction) / size);
-  return { wl, GetIlluminantSpd(type, wl) * draw.correction };
-}
-
 const char* CheckLampPrism(const CrystalParam& param, const Crystal& crystal, const std::vector<WlEntry>& pool,
                            float& height) {
   const auto* prism = std::get_if<PrismCrystalParam>(&param);
