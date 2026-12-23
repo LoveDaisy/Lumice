@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798020534239,
+  "lastUpdate": 1798020538211,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d91932a4b9ed64db188f63947f6767781978cdd6",
-          "message": "Merge pull request #751 from LoveDaisy/goal/teach-the-build-ruler-about-slow-cache-hits\n\nTeach the build ruler about slow cache hits",
-          "timestamp": "2026-12-08T23:56:40+08:00",
-          "tree_id": "6a016fddbd3952e612283f17800952b33a6be16b",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d91932a4b9ed64db188f63947f6767781978cdd6"
-        },
-        "date": 1796746505885,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 988196,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1019390.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1043088.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 910909.3,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "a1032e9d25c9afd96aab2b93eba10dea6fe56c8a",
           "message": "Merge pull request #749 from LoveDaisy/goal/remove-the-unused-tl-expected-dependency\n\nRemove the unused tl-expected dependency",
           "timestamp": "2026-12-09T00:14:13+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 693009.5,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "281d440c0ca2a40dc709e0e2a767ed7d3121d038",
+          "message": "Merge pull request #863 from LoveDaisy/goal/separate-spectral-sampling-from-lamp-path-geomet\n\nSeparate spectral sampling from lamp path geometry",
+          "timestamp": "2026-12-23T18:03:37+08:00",
+          "tree_id": "b17e4ee8ae9131585d990db79468a133d2a5f5a9",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/281d440c0ca2a40dc709e0e2a767ed7d3121d038"
+        },
+        "date": 1798020537892,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 872960.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1079032,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 1017325.7,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 690642.9,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
