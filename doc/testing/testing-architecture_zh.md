@@ -1042,6 +1042,31 @@ parity 相关（次）。
 > **legacy CPU 红线**：legacy CPU 是 parity ground truth（§1.4、§4.2）与 perf 分母（§1.6、§4.1）。
 > 它及其测试在任何层都**绝不**是清理目标。
 
+## §7.0.2 分档本地验证策略与 `slow` 档
+
+完整规范以英文版 [`§7.0.2`](testing-architecture.md#702-tiered-local-verification-policy)
+与 [`§7.1`](testing-architecture.md#71-what-each-scope-costs) 为唯一权威，这里保留执行要点：
+
+- **禁止在同一提交上叠加运行 `test.sh quick` 与 `test.sh pr`。** `pr` 已包含 `gui-correctness`（且
+  `full`/`pr` 现均经 `scripts/gui_parallel.py` 四进程并行跑 `gui-correctness`，同时保持
+  `gui-real-timing` 串行）。当核心/后端/C API 改动需要本地验证 slow E2E 时，使用无重叠组合
+  **`./scripts/test.sh quick` + `./scripts/test.sh slow`**；若在已过 `quick` 后仍需本地跑 CTest +
+  fast E2E + slow E2E，使用 `./scripts/test.sh pr --skip-gui`。
+- **`slow` 档与共享库完整性核验。** `./scripts/test.sh slow` 只跑共享库新鲜度/完整性核验与
+  `slow-e2e`（并行 correctness + 串行 performance），不触发静态构建、GUI、CTest 或 fast E2E。
+  `ensure_shared_lib` 同时核验 `liblumice_testapi`、`liblumice` 以及非 CUDA 构建下的
+  `liblumice_analytic`（缺任一库或任一库陈旧均触发完整重建）。
+- **三档本地验证边界：**
+  1. **手动研究 / 基准任务（`delivery_policy: manual`，不提 PR）**：豁免 `quick`/`pr`，只跑目标实验与
+     `./scripts/test.sh inner`。
+  2. **纯测试 / 纯文档 / 仅修改 `test/duration_registry.json` 的修订（生产源码与构建配置未变）**：只跑受影响
+     测试与 `./scripts/test.sh inner`，不重跑 `quick`/`pr`。
+  3. **产品 PR（含非 GUI 核心/后端 PR）**：评审中间迭代跑 `./scripts/test.sh inner` + 目标
+     C++/pytest/CUDA 回归（涉及共享库/slow E2E 路径时按需跑 `slow`）；**最终定稿提交（仅一次）** 跑本地收口闸——
+     **1 次 `./scripts/test.sh quick`**（owner 约束性裁决：所有产品 PR 含非 GUI 核心/后端 PR 均保留最终定稿
+     1 次 `quick` 作为本地 GUI 安全网），核心/后端/filter/C API 路径配 `./scripts/test.sh slow`，再以 PR CI
+     全绿收口。
+
 ## §7.6 撞线预算红了：该做什么、不该做什么
 
 > 英文版 `testing-architecture.md` 已有完整的 §7（测试范围契约：quick/full/pr 三档各自的实测成本、

@@ -1656,7 +1656,7 @@ saying so.
 | `main` only | the push to `main` of a merge (`ci.yml` jobs guarded to `push`) | `bench-ipo`: the `Lumice benchmark` run, from an IPO build on the four platforms, feeding `benchmark-summary`'s gh-pages history | a red `main` run; the benchmark curve |
 | Local schedule | daily, on the reference machines (`doc/testing/performance-testing.md`, "Precise throughput gate (local schedule)") | the throughput gate's `precise` profile (threshold 0.85; Metal uses 21 ratio-of-median reps, CUDA uses a 63-rep winsorized paired-ratio mean), Metal on the Metal reference machine and CUDA on a CUDA reference machine when it is reachable; a leg the idle check finds busy is skipped and recorded | a `[throughput-gate] <leg> fail` GitHub issue, and a staleness alert when a leg has not really run for too long |
 | Release | a `v*` tag (`release.yml`) | every release artifact, built with IPO; the export-surface check on each packaged engine file | no release |
-| Developer machine | `./scripts/test.sh {quick,full,pr}` and, during iteration, `inner` (§7.10) | the 36 `gui_test` categories CI never runs, the `parity` tag (§7.5) and the real-timing pool | whatever the developer does next |
+| Developer machine | `./scripts/test.sh {quick,gui,slow,full,pr}` and, during iteration, `inner` (§7.10) | the 36 `gui_test` categories CI never runs, the `parity` tag (§7.5) and the real-timing pool | whatever the developer does next |
 
 **There is no nightly tier.** No workflow in this repository has a `schedule:` trigger, and none
 is needed for what the PR layer gave up: the tests that made the PR run long were made **cheaper
@@ -1704,8 +1704,13 @@ CI / `LUMICE_SKIP_GUI_TESTS` explicitly skips the real-GL pool. It uses the same
 logs, complete-layer retry and failure propagation as the GUI pool. Broad CTest and fast E2E
 are not local quick layers: CI already covers them, alongside the platform compilation,
 slow E2E, policy and format checks. Removing their duplicate local execution does not
-remove tests or alter CI. `full` retains build/install, CTest, fast E2E and both serial
-GUI pools; `pr` and diff-derived `inner` also keep their existing semantics.
+remove tests or alter CI. `slow` runs only shared-library freshness verification
+(`liblumice`, `liblumice_testapi`, and non-CUDA `liblumice_analytic`) plus slow E2E, with
+no static build, GUI, CTest, or fast E2E. `full` retains build/install, CTest, fast E2E,
+and both GUI pools — running `gui-correctness` in parallel via `scripts/gui_parallel.py`
+while keeping `gui-real-timing` serial; `pr` adds shared-library freshness and slow E2E
+(and accepts `--skip-gui` to omit both GUI layers). Diff-derived `inner` keeps its
+existing semantics.
 Load never skips a layer, reduces a pool, relaxes a threshold or changes a verdict.
 
 **Fixed-dt warning versus hang backstop.** The UI frame clock stays at `1/60` per frame;
@@ -1824,6 +1829,36 @@ belong to CI and remain untouched). Its 180s GUI / 300s hot-closing figures are 
 targets recorded with evidence, not new correctness vetoes; cold builds are reported
 separately. No local duration-check invocation turns an exceeded target into PASS or FAIL.
 
+### §7.0.2 Tiered local verification policy
+
+Local verification cost is governed by **execution tier**, not by running the largest scope
+on every commit. Repeatedly stacking `quick` and `pr` on the same revision — or running
+either on revisions that cannot affect product binaries — repeats the GUI correctness pool
+and duplicates CI's CTest and fast-E2E coverage without adding independent evidence.
+
+**No `quick` + `pr` stacking.** Never run `./scripts/test.sh quick` and `./scripts/test.sh pr`
+back-to-back on the same commit. `pr` already runs `gui-correctness` alongside CTest and
+fast E2E. When a change needs both local GUI closure and local slow-E2E coverage, run the
+non-overlapping pair **`./scripts/test.sh quick` + `./scripts/test.sh slow`**. If local CTest
+and fast E2E are explicitly desired alongside slow E2E after `quick` has already passed on
+that revision, run `./scripts/test.sh pr --skip-gui` instead of re-executing the GUI pools.
+
+**Three tiers:**
+
+| Tier | Applies to | Local verification requirement |
+|---|---|---|
+| **Tier 1 — Manual research / benchmark** | Work under `delivery_policy: manual` (research probes, benchmarks, studies that do not open a product PR) | Exempt from `quick` and `pr`. Run the targeted experiments/benchmarks plus `./scripts/test.sh inner` only. |
+| **Tier 2 — Non-production revisions** | Test-only, docs-only, or `test/duration_registry.json`-only revisions where production `src/` and build configuration are unchanged | Run the directly affected tests plus `./scripts/test.sh inner` only. Do not rerun `quick` or `pr`. |
+| **Tier 3 — Product PRs** | Any PR modifying production code or build/runtime behavior (including non-GUI core and backend PRs) | **Intermediate review iterations:** run `./scripts/test.sh inner` plus targeted C++/pytest/CUDA regressions (and `./scripts/test.sh slow` only when shared-library / slow-E2E paths changed). **Final ready-to-ship revision (once, at final freeze):** run **1× `./scripts/test.sh quick`** (plus `./scripts/test.sh slow` for core/backend/query-filter/C API changes) and complete PR CI. |
+
+**Binding owner decision — retain 1× final-freeze `quick` for all product PRs.** Every
+product PR, including non-GUI core and backend PRs, runs `./scripts/test.sh quick` once on
+its final ready-to-ship revision as the local GUI safety net. Because CI executes only 2 of
+`gui_test`'s 38 categories (§7.2), removing final-freeze `quick` from non-GUI PRs would leave
+cross-layer GUI regressions undetected until after merge; keeping it as a single final-freeze
+pass (never repeated on intermediate review iterations and never stacked with `pr`) bounds
+local wall time while preserving full local GUI closure.
+
 ### §7.1 What each scope costs
 
 **Build/test boundary (2026-11-29).** `build.sh` builds products only (`-g` for the GUI,
@@ -1853,28 +1888,41 @@ placement table and the reference-machine throughput gate remain the execution a
 Pool failure investigation is separate from the script-ownership migration; no case, filter,
 threshold or timing budget changes with it.
 
-**Local slow-pool contract.** Before any layer runs, `scripts/test.sh pr` reads
-`pyproject.toml`'s `testpaths` as TOML, requires exactly one `test/performance` root and
-at least one other root, then passes those other roots as separate positional arguments
-with `-n 3 -m slow`. Phase 2 runs `pytest test/performance -m slow` without xdist. Thus a
-new configured correctness root joins phase 1 automatically; no second root list needs
-updating. A root named positively in `testpaths` is not excluded by `--ignore` — that option
-only excludes discovered children. CI already filters its positive matrix roots for the
-same reason; its file-level ignores and duration reports remain separate concerns.
+**Local slow-pool contract.** Before any layer runs, `scripts/test.sh slow` and
+`scripts/test.sh pr` read `pyproject.toml`'s `testpaths` as TOML, require exactly one
+`test/performance` root and at least one other root, then pass those other roots as separate
+positional arguments with `-n 3 -m slow`. Phase 2 runs `pytest test/performance -m slow`
+without xdist. Thus a new configured correctness root joins phase 1 automatically; no second
+root list needs updating. A root named positively in `testpaths` is not excluded by `--ignore`
+— that option only excludes discovered children. CI already filters its positive matrix roots
+for the same reason; its file-level ignores and duration reports remain separate concerns.
 The two slow node-id sets must be disjoint and their union must equal bare
 `pytest --collect-only -m slow`. The script prints each pool's exit code and elapsed time,
 runs phase 2 even after a phase-1 failure, and retains the first failing pool's code in the
 layer summary. `quick`/`full` do not depend on the performance-root precondition.
 
-**Current local scope (2026-12-09).** The measurement table that follows is historical,
+**Shared-library completeness check (`ensure_shared_lib`).** Both `slow` and `pr` verify all
+required shared libraries in the resolved `liblumice_testapi` directory — `liblumice_testapi`,
+`liblumice`, and (when CUDA is not configured in `build/CMakeCache.txt` or
+`build/cmake_build/shared/CMakeCache.txt`) `liblumice_analytic` — rather than checking
+`liblumice_testapi` alone. A partial target build that leaves `liblumice` or
+`liblumice_analytic` missing or older than modified sources triggers a full
+`./scripts/build.sh -sj <build_type>` rebuild, and post-build verification refuses to record
+the shared build stamp if any required library is still absent. In `slow` scope, when
+`LUMICE_BIN` is unset, the script also resolves the shared-flavor CLI (`build/cmake_install/shared/Lumice`,
+falling back to `build/<BUILD_TYPE>/shared/bin/Lumice`) so CLI-driven `@pytest.mark.slow`
+tests execute against the fresh shared build without requiring a static build.
+
+**Current local scope (2026-12-23).** The measurement table that follows is historical,
 not current quick membership.
 
 | Scope | Current requested layers | GUI execution |
 |---|---|---|
-| `quick` | build + install + headless gui-unit + whole GUI correctness; opt-in Windows leg unchanged | four isolated processes |
-| `gui` | whole GUI correctness only, requires current binaries | four isolated processes |
-| `full` | build + install + CTest + fast E2E + GUI correctness + real-timing | original serial pools |
-| `pr` | full + shared freshness + slow correctness/performance | original serial pools |
+| `quick` | build + install + headless gui-unit + whole GUI correctness; opt-in Windows leg unchanged | four isolated processes (`gui_parallel.py`) |
+| `gui` | whole GUI correctness only, requires current binaries | four isolated processes (`gui_parallel.py`) |
+| `slow` | shared-lib freshness (`liblumice`, `liblumice_testapi`, non-CUDA `liblumice_analytic`) + slow correctness/performance | none |
+| `full` | build + install + CTest + fast E2E + GUI correctness + real-timing | correctness in four isolated processes (`gui_parallel.py`); real-timing serial |
+| `pr` | full + shared freshness + slow correctness/performance (`--skip-gui` skips both GUI layers) | correctness in four isolated processes (`gui_parallel.py`); real-timing serial |
 | `inner` | diff-derived layers, checkers and format | unchanged derived behavior |
 
 Hot quick targets ≤300s, GUI target ≈180s; actual samples must report build/install,
@@ -2263,8 +2311,11 @@ figure does not hinge on which granularity is chosen.
 ### §7.2 What each scope catches that the one below it cannot
 
 `full` adds CTest, fast E2E and real-timing GUI coverage to quick's local GUI evidence;
-`pr` adds shared-library and slow E2E coverage. Execution is no longer a literal nesting
-(quick shards GUI, full/pr retain serial GUI). Each answer below concerns
+`slow` isolates the shared-library and `@pytest.mark.slow` increment with zero overlap with
+`quick`; `pr` combines `full` and `slow` (and accepts `--skip-gui` to omit both GUI pools).
+All local scopes that execute `gui-correctness` (`quick`, `gui`, `full`, `pr`) run it in
+parallel via `scripts/gui_parallel.py`, while `gui-real-timing` remains serial in `full`
+and `pr`. Each answer below concerns
 the increment. The answers are mechanisms, not directory lists — the point of each scope is a class
 of defect the cheaper scope is *structurally* unable to report, not merely a set of files it skips.
 
@@ -2273,30 +2324,33 @@ fast E2E add local native/CLI evidence already supplied independently by PR CI; 
 are no longer duplicated by quick. Quick's GUI layer uses `--fixed-dt`, injecting a
 1/60s frame delta. The excluded real-timing cases need real scheduling intervals for
 worker progress, GPU accumulation or deadline-driven behavior. The two unchanged filter
-literals in `scripts/test.sh` are authoritative; full/pr continue to run both pools
-serially. Fixed-dt would starve those cases, not supply valid evidence about them. The
+literals in `scripts/test.sh` are authoritative; `full` and `pr` run `gui-correctness` via
+`scripts/gui_parallel.py` and keep `gui-real-timing` serial. Fixed-dt would starve those cases,
+not supply valid evidence about them. The
 dated 11s real-timing sample in §7.1 is historical, not the current total full increment.
 
-**`full` → `pr`: the shared-library route, and the `slow` set.** Two distinct additions.
+**`quick` + `slow` (and `full` → `pr`): the shared-library route, and the `slow` set.** Two distinct additions.
 *(a)* Everything marked `@pytest.mark.slow` is excluded from `full` structurally by
 `pyproject.toml`'s `addopts = ["-m", "not slow"]`; quick has no pytest layer at all. The
 cross-backend parity batteries, the
 throughput gates, and the issue-repro sentinels (§6's "do not touch" list) are all in there. *(b)*
-More importantly, `pr` is the **only** local scope in which the library is loaded as a library:
+More importantly, `slow` and `pr` are the **only** local scopes in which the library is loaded as a library:
 those tests drive the library through `ctypes` (`test/e2e/capi_runner.py`), so the export surface,
 the dynamic-symbol resolution, the rpath and the C API's cross-boundary object lifetimes are
-exercised here and nowhere else. The file loaded is `liblumice_testapi`, not `liblumice`: the shared
-build produces both, from the same `lumice_obj` objects, and the test library is the product one
+exercised here and nowhere else. The file loaded by `capi_runner.py` is `liblumice_testapi`, not `liblumice`: the shared
+build produces `liblumice`, `liblumice_testapi`, and (on non-CUDA configures) `liblumice_analytic`,
+and export-surface / analytic slow tests exercise all three. `liblumice_testapi` is the product engine
 plus the `LUMICE_TEST_*` hooks of `test/support/lumice_test_api.h` — test-only entry points (the
 lens imaging-domain mask, today) that the engine's capability headers carry no product reason to export. Because
 `-fvisibility=hidden` gives a side library nothing to link to, the hooks ship with their own copy
 of the engine, and a test process loads exactly one of the two; every product `LUMICE_*` call
 behaves identically in either, which is what makes the stand-in honest. `lib_candidates()` is the
-one authority on which file that is, and `scripts/check_policies.py`'s `no-test-symbol-in-src`
+one authority on which file `capi_runner.py` loads, and `scripts/check_policies.py`'s `no-test-symbol-in-src`
 rule keeps the prefix out of `src/`. `quick` and `full` link the same sources into a test binary, which
-cannot see a defect in how the code is *packaged*. The scope carries a freshness layer for exactly
-this reason: a stale `.dylib` silently tests old code and reports green, so `pr` refuses to trust a
-library it cannot prove is newer than its sources.
+cannot see a defect in how the code is *packaged*. `slow` and `pr` carry a completeness-and-freshness
+layer (`ensure_shared_lib`) for exactly this reason: a missing sibling or stale `.dylib` silently
+breaks or masks regressions, so both scopes verify all required shared libraries against their sources
+before running `slow-e2e`.
 
 **`pr` → CI: the platform matrix, and only that.** CI adds MSVC, x86_64 and ARM64 Linux, and a
 software rasterizer (Xvfb + Mesa llvmpipe) that renders GUI reference scenes without a GPU. None of
