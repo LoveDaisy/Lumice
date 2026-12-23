@@ -25,6 +25,7 @@
 #include "config/render_config.hpp"
 #include "config/sim_data.hpp"
 #include "core/backend/cpu_trace_backend.hpp"
+#include "core/backend/lamp_sampling.hpp"
 #include "core/backend/trace_backend.hpp"
 #include "core/backend/wl_pool.hpp"
 #include "core/buffer.hpp"
@@ -1905,6 +1906,12 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
       std::optional<DivergentEventSampler> divergent_sampler;
       std::optional<divergent::LampPlan> lamp_plan;
       uint32_t transmission_mask = 0;
+      struct RootExit {
+        divergent::LampExit exit{};
+        lm_pcg::PcgStream stream{};
+      };
+      bool single = false;
+      std::vector<RootExit> slots;
       if (divergent_mode) {
         divergent_sampler.emplace(*config.light_source_.lamp_, s.crystal_.axis_);
       }
@@ -2040,6 +2047,10 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           const char* reason = "requires a simple raypath";
           if (ordinary_d65) {
             wl_param = candidate;
+            const auto params = MakeDeviceDivergentParams(*config.light_source_.lamp_, s.crystal_.axis_, {});
+            single = SupportsCpuSingleExit(config, params) && renders.size() == 1 && !chain_ids_on &&
+                     (!alloc.adaptive || !color_cfg.exclusive_) && color_cfg.classes_.empty() &&
+                     color_gate_table.entries_.empty();
           } else if (raypath) {
             // Validate the proposed index before adopting it. A rejected
             // orbit keeps the original stratified wavelength and weight.
@@ -2090,6 +2101,16 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                 SampleTransmission(config, direct, pool, session_seed_, workspace.transmission_stream, tally_entry);
           }
         }
+        // The independent integral must own all straight paths before the
+        // residual reservoir sees any exit. Eligibility is checked separately.
+        if (cn == 0) {
+          single = single && transmission_mask == 255u;
+          if (single && !workspace.lamp_root) {
+            const auto high = static_cast<uint32_t>(rng_.GetUniformIndex(65536));
+            workspace.lamp_seed = session_seed_ ^ (high << 16) ^ static_cast<uint32_t>(rng_.GetUniformIndex(65536));
+            ILOG_VERBOSE(logger_, "CPU lamp single exit seed={}", workspace.lamp_seed);
+          }
+        }
         // Reuse spec across cn batches when crystal is invariant (deterministic).
         // Random crystals: rebuild per cn batch since each batch may produce a new crystal.
         if (!spec || !deterministic) {
@@ -2126,6 +2147,44 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                          buffer_data, all_data, init_ray_offset,           // output
                          corrections[ci]);                                 // input
         }
+
+        if (single) {
+          slots.assign(curr_ray_num, RootExit{});
+          for (auto& slot : slots) {
+            const uint64_t id = workspace.lamp_root++;
+            const auto seed = lm_pcg::pcg_seed_with_high(workspace.lamp_seed, static_cast<uint32_t>(id >> 32));
+            slot.stream = divergent::ExitStream(seed, static_cast<uint32_t>(id));
+          }
+        }
+        // Deferred placements have no live buffer index. Their sole component is
+        // zero and the transmission gate excludes chain interning.
+        const auto emit = [&](size_t j, float x, float y, float z, float weight, uint32_t& chain_id) {
+          outgoing_d.insert(outgoing_d.end(), { x, y, z });
+          outgoing_w.push_back(weight);
+          if (tally_entry != nullptr) {
+            const double w = static_cast<double>(weight) * tally_inv_c;
+            tally_entry->sum_w += w;
+            tally_entry->sum_w2 += w * w;
+          }
+          outgoing_component.push_back(j == kInfSize ? 0 : buffer_data[1].ComponentAt(j));
+          if (chain_ctx != nullptr) {
+            // Spatially rejected events must not consume analysis-table capacity.
+            if (chain_id == ChainIdInterningTable::kRootChainId) {
+              chain_id = InternRayChainId(*chain_ctx, buffer_data[1], j);
+            }
+            outgoing_chain_id.push_back(chain_id);
+          }
+        };
+
+        const auto place = [&](const divergent::Event& event, size_t j) {
+          uint32_t chain_id = ChainIdInterningTable::kRootChainId;
+          const auto samples = divergent_sampler->Sample(event, rng_);
+          stochastic_orientation_sample_count += DivergentEventSampler::kReuse;
+          for (int sample = 0; sample < samples.count; ++sample) {
+            const auto& p = samples.placements[sample];
+            emit(j, -p.sky.x, -p.sky.y, -p.sky.z, p.weight, chain_id);
+          }
+        };
 
         // 2. Start tracing
         for (size_t i = 0; i < config.max_hits_ && !stop_; i++) {
@@ -2166,24 +2225,6 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           for (size_t j = 0; j < buffer_data[1].size_; j++) {
             const auto& r = buffer_data[1][j];
             if (r.IsOutgoing()) {
-              uint32_t chain_id = ChainIdInterningTable::kRootChainId;
-              const auto emit = [&](float x, float y, float z, float weight) {
-                outgoing_d.insert(outgoing_d.end(), { x, y, z });
-                outgoing_w.push_back(weight);
-                if (tally_entry != nullptr) {
-                  const double w = static_cast<double>(weight) * tally_inv_c;
-                  tally_entry->sum_w += w;
-                  tally_entry->sum_w2 += w * w;
-                }
-                outgoing_component.push_back(buffer_data[1].ComponentAt(j));
-                if (chain_ctx != nullptr) {
-                  // Spatially rejected events must not consume analysis-table capacity.
-                  if (chain_id == ChainIdInterningTable::kRootChainId) {
-                    chain_id = InternRayChainId(*chain_ctx, buffer_data[1], j);
-                  }
-                  outgoing_chain_id.push_back(chain_id);
-                }
-              };
               if (divergent_sampler) {
                 if (transmission_mask && i < 3) {
                   const auto* path = buffer_data[1].RecorderDataPtr(j);
@@ -2193,20 +2234,27 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
                     continue;
                   }
                 }
+                if (single) {
+                  auto& slot = slots.at(r.root_ray_idx_ - divergent_root_base);
+                  divergent::OfferExit(slot.exit, { r.d_[0], r.d_[1], r.d_[2] }, r.w_, slot.stream);
+                  continue;
+                }
                 const auto u = divergent_incident.directions.at(r.root_ray_idx_ - divergent_root_base);
                 const divergent::Event event{ u, { r.d_[0], r.d_[1], r.d_[2] }, r.w_ };
-                const auto samples = divergent_sampler->Sample(event, rng_);
-                stochastic_orientation_sample_count += DivergentEventSampler::kReuse;
-                for (int sample = 0; sample < samples.count; ++sample) {
-                  const auto& p = samples.placements[sample];
-                  emit(-p.sky.x, -p.sky.y, -p.sky.z, p.weight);
-                }
+                place(event, j);
               } else {
-                emit(r.d_[0], r.d_[1], r.d_[2], r.w_);
+                uint32_t chain_id = ChainIdInterningTable::kRootChainId;
+                emit(j, r.d_[0], r.d_[1], r.d_[2], r.w_, chain_id);
               }
             }
           }
         }  // hit loop
+        for (size_t j = 0; j < slots.size() && !stop_; ++j) {
+          const auto& winner = slots[j].exit;
+          if (winner.mass > 0) {
+            place({ divergent_incident.directions.at(j), winner.dir, winner.weight }, kInfSize);
+          }
+        }
       }  // small batch loop
     }  // crystal loop
 
