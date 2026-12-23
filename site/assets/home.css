@@ -64,13 +64,6 @@
   color: var(--ink-muted);
 }
 
-.hero-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: clamp(1.4rem, 3.5vw, 2.75rem);
-  align-items: start;
-}
-
 .hero-title {
   margin: 0;
   font-size: clamp(2rem, 4.2vw, 2.95rem);
@@ -512,7 +505,6 @@
 
 /* Responsive Breakpoints */
 @media (max-width: 900px) {
-  .hero-body,
   .quickstart-grid,
   .req-notes,
   .dash-links-grid {
@@ -540,4 +532,25 @@
   .plate-caption {
     padding: 0.65rem 0.8rem;
   }
+}
+
+/* Keep the complete halo beside the project introduction on desktop. */
+.hero-top {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: 2rem;
+  margin-bottom: 2rem;
+}
+.hero-top .hero-plate { margin: 0; }
+.hero-top .hero-lead { font-size: 1.02rem; }
+.release-commands { min-width: 0; display: grid; gap: 1rem; }
+.gpu-note { margin-top: 1.5rem; }
+.gpu-note summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 900px) {
+  .hero-top { grid-template-columns: 1fr; }
+}
+.release-commands pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

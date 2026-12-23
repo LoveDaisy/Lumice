@@ -167,6 +167,10 @@ if (lightbox) {
 }
 
 document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Tab" && lightbox && !lightbox.hidden) {
+    ev.preventDefault();
+    if (lbClose) lbClose.focus();
+  }
   if (ev.key === "Escape" && lightbox && !lightbox.hidden) {
     ev.preventDefault();
     closeLightbox();

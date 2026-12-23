@@ -8,6 +8,17 @@ export const DOC_BLOB_BASE = `${REPO_URL}/blob/main`;
 
 export const STRINGS = {
   en: {
+    "home.start.example": "Save CPU example: bench_config.json",
+    "home.start.heroExample": "Hero scene: config_example.json (450M rays)",
+    "home.start.gpu": "Optional GPU tracing",
+    "home.start.gpuNote": "After the CPU run succeeds, replace --backend cpu with --backend cuda on Windows (NVIDIA compute capability ≥ 6.1, CUDA 12.9-compatible driver), or with --backend metal on Apple silicon macOS 13+. No GPU flag is needed on Linux. Check the reported backend: unavailable devices or unsupported scene features can fall back to CPU.",
+    "loc.period.day.one": "{n} day",
+    "loc.period.week.one": "{n} week",
+    "loc.period.month.one": "{n} month",
+    "loc.period.day": "{n} days",
+    "loc.period.week": "{n} weeks",
+    "loc.period.month": "{n} months",
+
     // Shared Shell
     "skip.main": "Skip to main content",
     "nav.overview": "Overview",
@@ -44,7 +55,7 @@ export const STRINGS = {
     "home.hero.dashLoc": "Codebase LOC History →",
     "home.hero.figId": "Fig. 1",
     "home.hero.figCaption":
-      "Horizontal hexagonal columns at 20° solar altitude: upper tangent arc, parhelic circle, supralateral and Parry arcs traced across 9 spectral bands (450–770 nm).",
+      "Horizontal hexagonal columns with uniform roll at 20° solar altitude, rendered across 9 wavelengths (450–770 nm).",
     "home.hero.figMeta": "examples/config_example.json · Linear f=14 mm · 450M rays",
 
     // Homepage — Grounded Specs
@@ -68,23 +79,23 @@ export const STRINGS = {
     "home.plate.1.id": "Fig. 2",
     "home.plate.1.title": "Full-sky fisheye composite.",
     "home.plate.1.desc":
-      "22° circular halo, parhelia (sun dogs), upper and lower tangent arcs, parhelic circle, and supralateral / circumzenithal arcs traced with 50M rays.",
+      "Full-sky composite rendered with 50M rays in a fisheye projection.",
     "home.plate.2.id": "Fig. 3",
-    "home.plate.2.title": "Dual equal-area fisheye (upper and lower sky).",
+    "home.plate.2.title": "Dual equal-area fisheye views.",
     "home.plate.2.desc":
-      "Simultaneous 120° upper and lower hemisphere projections from examples/config_example.json showing upper tangent arc, parhelic circle, subsun, and subhelic arcs.",
+      "Dual equal-area fisheye views from examples/config_example.json with a 120° field of view.",
     "home.plate.3.id": "Fig. 4",
     "home.plate.3.title": "44° parhelia via two-layer multi-scattering.",
     "home.plate.3.desc":
-      "Oriented plate crystals layered over randomly oriented columns reproduce secondary 44° parhelia alongside 22° parhelia and sun pillar.",
-    "home.plate.4.id": "Fig. 5",
+      "Two-layer multi-scattering example: compare the secondary 44° parhelia with the inner 22° parhelia.",
+    "home.plate.4.id": "Fig. 6",
     "home.plate.4.title": "Five real-time lens projections.",
     "home.plate.4.desc":
       "Linear, Equidistant, Equal Area, Stereographic, and Orthographic projections re-projected interactively from the same accumulated sky.",
-    "home.plate.5.id": "Fig. 6",
+    "home.plate.5.id": "Fig. 5",
     "home.plate.5.title": "Single scattering vs. two-layer multi-scattering.",
     "home.plate.5.desc":
-      "Direct side-by-side comparison in oriented plate ice showing secondary arcs emerging when rays interact with a second crystal layer.",
+      "Side-by-side GUI views comparing single scattering with two-layer multi-scattering.",
 
     // Homepage — GUI Showcase
     "home.gui.title": "Native Desktop GUI & Analysis Workspace",
@@ -119,14 +130,14 @@ export const STRINGS = {
     "home.start.tab.release": "Prebuilt Release",
     "home.start.tab.source": "Build from Source",
     "home.start.tab.config": "Config Structure",
-    "home.start.rel.s1": "Download the archive matching your platform from GitHub Releases and extract the entire archive to a new directory.",
-    "home.start.rel.s2": "Keep all bundled shared libraries alongside the binaries (both engine DLLs on Windows; the lib/ directory on Linux x64).",
-    "home.start.rel.s3": "Launch LumiceGUI for interactive editing and preview, or run the Lumice CLI on a JSON config file.",
-    "home.start.rel.s4": "Optional GPU acceleration: pass --backend cuda (Windows) or --backend metal (macOS) on the CLI, or enable Use GPU in the GUI when a compatible device is detected.",
-    "home.start.rel.codeLabel": "CLI first run & optional GPU check",
+    "home.start.rel.s1": "Download and fully extract the package for your platform. Check System Requirements below first.",
+    "home.start.rel.s2": "Keep all bundled libraries (Windows DLLs and the Linux lib/ tree). Open a terminal in the extracted directory containing Lumice.",
+    "home.start.rel.s3": "Save the linked bench_config.json beside the executable, using that exact filename (not .json.txt). It is a 10M-ray prism scene with one output view.",
+    "home.start.rel.s4": "Run the CPU command for your platform. Images are written to out/ in this directory. For the GUI, open LumiceGUI.exe (Windows), LumiceGUI.app (macOS), or LumiceGUI (Linux x64). Linux ARM64 has CLI only.",
+    "home.start.rel.codeLabel": "CPU first run",
     "home.start.src.codeLabel": "Build CLI & GUI (CMake + Ninja + C++17)",
     "home.start.src.note":
-      "Runtime note: examples/config_example.json traces 9 wavelengths × 50M = 450M total rays (~2 minutes on a modern multi-core CPU) and writes four rendered images. Set \"ray_num\": 100000 for a quick smoke test.",
+      "examples/config_example.json requests 450M total rays across 9 wavelengths and contains four output views. For a smaller first run, use examples/bench_config.json (10M rays), or reduce scene.ray_num in a saved copy.",
     "home.start.cfg.codeLabel": "Four-section JSON configuration skeleton",
     "home.start.cfg.note":
       "Every scene is defined by crystal, filter, scene, and render sections. See examples/config_example.json and the full Configuration Guide for every lens projection and distribution option.",
@@ -244,11 +255,11 @@ export const STRINGS = {
     "bench.metric.Multi-worker Throughput": "Multi-worker Throughput",
     "bench.metric.Parallel Efficiency": "Parallel Efficiency",
     "bench.metricDesc.Single-worker Throughput":
-      "1-thread ray-tracing throughput on examples/bench_config.json (10M rays, prism crystal).",
+      "CPU throughput with 1 worker; the benchmark overrides scene.ray_num to 2M rays in examples/bench_config.json.",
     "bench.metricDesc.Multi-worker Throughput":
-      "Physical-core multi-worker throughput on examples/bench_config.json (benchmark denominator).",
+      "CPU throughput with PhysicalCoreCount() workers and the configured 10M rays in examples/bench_config.json.",
     "bench.metricDesc.Parallel Efficiency":
-      "Multi-worker speedup divided by physical core count (100% = ideal linear scaling).",
+      "Multi-worker throughput / (single-worker throughput × actual multi-pass workers) × 100%.",
     "bench.unit.rays/sec": "rays/s",
     "bench.unit.%": "%",
     "bench.hint":
@@ -269,7 +280,7 @@ export const STRINGS = {
     "bench.scope.title": "Measurement Scope & Interpretation",
     "bench.scope.card1.title": "What the CI benchmark measures",
     "bench.scope.card1.body":
-      "Each push to main runs Lumice benchmark -f examples/bench_config.json across four GitHub-hosted runners. Single-worker and Multi-worker measure 1 thread and PhysicalCoreCount() threads respectively; Parallel Efficiency reports multi / (single × cores) as a percentage. Up to 100 recent runs are retained in bench/data.js.",
+      "Each push to main runs Lumice benchmark -f examples/bench_config.json on four GitHub-hosted runners. CPU single uses 1 worker and overrides the ray count to 2M; CPU multi uses PhysicalCoreCount() workers and the configured 10M rays. Both report rays/s. CI computes efficiency as multi / (single × actual multi-pass workers) × 100%. Up to 100 recent runs are retained in bench/data.js.",
     "bench.scope.card2.title": "Reading cloud runner noise & gaps",
     "bench.scope.card2.body":
       "GitHub-hosted x86_64 and ARM64 runners rotate across underlying CPU models (e.g. AMD EPYC 7763 vs 9V45, Intel Xeon 8370C vs 6975P-C, Neoverse-N2 vs V3). Inspect each point's CPU metadata before attributing a jump to code changes. Missing platform points break line segments explicitly rather than interpolating.",
@@ -361,7 +372,7 @@ export const STRINGS = {
     "loc.scope.c2.title": "Line Measures & Exclusions",
     "loc.scope.c2.items": [
       "SLOC counts non-blank lines with code outside language-aware comments (C/C++/CUDA/Metal, Python docstrings, Shell/PowerShell/Batch, CMake/Config, MATLAB).",
-      "Physical lines cover the exact same program-source files (code + comment + blank).",
+      "Physical lines cover the exact same program-source files (code + comment + blank). Site JavaScript, CSS and HTML are excluded from both measures by the existing ruler, as are documentation and JSON data; this is not a count of every repository file.",
       "Pre-2026-02 cpp/ paths are normalized into top-level areas; vendored thirdparty/ is kept separate from own totals; src/presenter is tracked explicitly and retired src/raypath remains visible historically."
     ],
     "loc.scope.specLink": "Read full LOC web-data specification →",
@@ -397,6 +408,17 @@ export const STRINGS = {
   },
 
   zh: {
+    "home.start.example": "保存 CPU 示例：bench_config.json",
+    "home.start.heroExample": "首图场景：config_example.json（4.5 亿条光线）",
+    "home.start.gpu": "可选 GPU 追踪",
+    "home.start.gpuNote": "CPU 运行成功后，Windows 可将 --backend cpu 替换为 --backend cuda（NVIDIA 计算能力 ≥ 6.1、兼容 CUDA 12.9 的驱动），Apple 芯片 macOS 13+ 可替换为 --backend metal。Linux 无需 GPU 参数。检查输出的 backend：设备不可用或场景特性不支持时可能回退 CPU。",
+    "loc.period.day.one": "{n} 天",
+    "loc.period.week.one": "{n} 周",
+    "loc.period.month.one": "{n} 个月",
+    "loc.period.day": "{n} 天",
+    "loc.period.week": "{n} 周",
+    "loc.period.month": "{n} 个月",
+
     // Shared Shell
     "skip.main": "跳至正文内容",
     "nav.overview": "概览",
@@ -433,7 +455,7 @@ export const STRINGS = {
     "home.hero.dashLoc": "代码规模历史 →",
     "home.hero.figId": "图 1",
     "home.hero.figCaption":
-      "太阳高度 20° 下的水平六棱柱晶：9 段光谱（450–770 nm）追踪得到的上切弧、幻日环、超侧弧与帕里弧。",
+      "太阳高度 20° 下、滚转角均匀分布的水平六棱柱晶，以 9 个波长（450–770 nm）渲染。",
     "home.hero.figMeta": "examples/config_example.json · 线性镜头 f=14 mm · 4.5 亿条光线",
 
     // Homepage — Grounded Specs
@@ -457,23 +479,23 @@ export const STRINGS = {
     "home.plate.1.id": "图 2",
     "home.plate.1.title": "全天鱼眼复合冰晕。",
     "home.plate.1.desc":
-      "5000 万条光线追踪的 22° 晕、幻日、上下切弧、幻日环及超侧弧 / 环天顶弧。",
+      "以 5000 万条光线渲染的全天鱼眼合成图。",
     "home.plate.2.id": "图 3",
-    "home.plate.2.title": "等面积双鱼眼（上天与下天半球）。",
+    "home.plate.2.title": "等面积双鱼眼视图。",
     "home.plate.2.desc":
-      "来自 examples/config_example.json 的 120° 上下双半球同步投影，呈现上切弧、幻日环、映日及映日弧。",
+      "来自 examples/config_example.json、视场角为 120° 的等面积双鱼眼视图。",
     "home.plate.3.id": "图 4",
     "home.plate.3.title": "两层多重散射生成 44° 幻日。",
     "home.plate.3.desc":
-      "水平板晶叠置于随机柱晶之上，在 22° 幻日与日柱外侧重现清晰的 44° 幻日。",
-    "home.plate.4.id": "图 5",
+      "两层多重散射示例：对照外侧的 44° 幻日与内侧的 22° 幻日。",
+    "home.plate.4.id": "图 6",
     "home.plate.4.title": "五种实时镜头投影。",
     "home.plate.4.desc":
       "线性、等距、等面积、球极与正交五种投影，可基于同一次已累积的天球数据即时切换而无需重算。",
-    "home.plate.5.id": "图 6",
+    "home.plate.5.id": "图 5",
     "home.plate.5.title": "单次散射与两层多重散射对比。",
     "home.plate.5.desc":
-      "水平板晶在单层与双层散射下的并排对比，展示光线经二次晶体交互后浮现的次级弧结构。",
+      "GUI 中单次散射与两层多重散射的并排视图。",
 
     // Homepage — GUI Showcase
     "home.gui.title": "原生桌面 GUI 与分析工作区",
@@ -508,14 +530,14 @@ export const STRINGS = {
     "home.start.tab.release": "预编译发行包",
     "home.start.tab.source": "从源码构建",
     "home.start.tab.config": "配置文件结构",
-    "home.start.rel.s1": "在 GitHub Releases 页面按操作系统与处理器架构下载对应压缩包，并完整解压至新目录。",
-    "home.start.rel.s2": "保留同目录下的全部动态库文件（Windows 保留两份引擎 DLL；Linux x64 保留 lib/ 目录）。",
-    "home.start.rel.s3": "启动 LumiceGUI 进行交互式编辑与实时预览，或在终端调用 Lumice CLI 批处理 JSON 配置。",
-    "home.start.rel.s4": "可选 GPU 加速：CLI 可显式传入 --backend cuda（Windows）或 --backend metal（macOS）；GUI 检测到可用设备时显示 Use GPU 选项。",
-    "home.start.rel.codeLabel": "CLI 首次运行与可选 GPU 验证",
+    "home.start.rel.s1": "按平台下载并完整解压发行包；先核对下方系统要求。",
+    "home.start.rel.s2": "保留全部随包动态库（Windows DLL 和 Linux 的 lib/ 目录）。在含 Lumice 的解压目录打开终端。",
+    "home.start.rel.s3": "将下方链接的 bench_config.json 保存到可执行文件旁，文件名须完全一致（不要加 .txt）。该场景为 1000 万条光线的六棱柱示例，含一个输出视图。",
+    "home.start.rel.s4": "运行对应平台的 CPU 命令，图像写入当前目录的 out/。GUI 启动文件为 LumiceGUI.exe（Windows）、LumiceGUI.app（macOS）或 LumiceGUI（Linux x64）；Linux ARM64 仅含 CLI。",
+    "home.start.rel.codeLabel": "CPU 首次运行",
     "home.start.src.codeLabel": "编译 CLI 与 GUI（CMake + Ninja + C++17）",
     "home.start.src.note":
-      "运行时长提示：examples/config_example.json 追踪 9 段光谱 × 5000 万 = 4.5 亿条光线（现代多核 CPU 约 2 分钟）并输出 4 张渲染图。若仅做快速冒烟测试，可将 \"ray_num\" 改为 100000。",
+      "examples/config_example.json 设置 9 个波长共 4.5 亿条光线，含四个输出视图。首次运行可用 examples/bench_config.json（1000 万条），或在副本中减小 scene.ray_num。",
     "home.start.cfg.codeLabel": "四区段 JSON 配置骨架",
     "home.start.cfg.note":
       "单份 JSON 配置文件涵盖 crystal、filter、scene 与 render 四个区段。完整字段、镜头类型与分布说明见 examples/config_example.json 与中文配置指南。",
@@ -633,11 +655,11 @@ export const STRINGS = {
     "bench.metric.Multi-worker Throughput": "多线程吞吐量",
     "bench.metric.Parallel Efficiency": "并行效率",
     "bench.metricDesc.Single-worker Throughput":
-      "单工作线程运行 examples/bench_config.json（1000 万条光线、六棱柱）的吞吐速率。",
+      "CPU 单工作线程吞吐率；benchmark 将 examples/bench_config.json 的 scene.ray_num 覆盖为 200 万条。",
     "bench.metricDesc.Multi-worker Throughput":
-      "按物理核心数（PhysicalCoreCount）运行 examples/bench_config.json 的多线程吞吐速率。",
+      "CPU 使用 PhysicalCoreCount() 个工作线程，沿用 examples/bench_config.json 中的 1000 万条光线。",
     "bench.metricDesc.Parallel Efficiency":
-      "多线程加速比除以物理核心数（100% 表示理想线性扩展）。",
+      "多线程吞吐率 /（单线程吞吐率 × 多线程轮次的实际 worker 数）× 100%。",
     "bench.unit.rays/sec": "条/秒",
     "bench.unit.%": "%",
     "bench.hint":
@@ -658,7 +680,7 @@ export const STRINGS = {
     "bench.scope.title": "测量口径与解读说明",
     "bench.scope.card1.title": "CI 基准测试测量内容",
     "bench.scope.card1.body":
-      "每次推送至 main 后，四套 GitHub 托管运行器执行 Lumice benchmark -f examples/bench_config.json。单线程与多线程分别对应 1 线程与全部物理核；并行效率为 multi / (single × 核数) 的百分比。bench/data.js 保留最近最多 100 次运行。",
+      "每次推送至 main 后，四套 GitHub 托管运行器执行 Lumice benchmark -f examples/bench_config.json。CPU single 使用 1 个 worker 并将光线数覆盖为 200 万；CPU multi 使用 PhysicalCoreCount() 个 worker，沿用配置的 1000 万条。两者均报告条/秒。CI 按 multi /（single × multi 轮次的实际 worker 数）× 100% 计算效率。bench/data.js 保留最近最多 100 次运行。",
     "bench.scope.card2.title": "云端硬件波动与数据间隔",
     "bench.scope.card2.body":
       "GitHub 托管的 x86_64 与 ARM64 节点会分配到不同代际 CPU（如 AMD EPYC 7763 与 9V45、Intel Xeon 8370C 与 6975P-C、Neoverse-N2 与 V3）。判断回归前请先核对检视器中的 CPU 型号。单次运行缺失的平台会在折线中显式断线，不做虚假插值。",
@@ -749,7 +771,7 @@ export const STRINGS = {
     "loc.scope.c2.title": "行度量与排除规则",
     "loc.scope.c2.items": [
       "SLOC 统计剔除空行与按语言规则剥离注释后的代码行（覆盖 C/C++/CUDA/Metal、Python docstring、Shell/PS1/Batch、CMake/配置与 MATLAB）。",
-      "物理行数覆盖完全相同的程序源码文件集合（代码 + 注释 + 空行）。",
+      "物理行数覆盖完全相同的程序源码文件集合（代码 + 注释 + 空行）。现有口径将站点 JavaScript、CSS、HTML 以及文档、JSON 数据排除在这两种度量之外，并非统计仓库中的所有文件。",
       "2026-02 前的 cpp/ 路径已归一化至顶层区域；thirdparty/ 与自有统计分离；src/presenter 独立成列，已退役的 src/raypath 保留历史轨迹。"
     ],
     "loc.scope.specLink": "阅读完整 LOC 数据接口规范 →",
