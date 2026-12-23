@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798064186207,
+  "lastUpdate": 1798064188887,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "0427ad4058d4a56f3978467c68ffdab7d5df08dd",
-          "message": "Merge pull request #757 from LoveDaisy/goal/split-oversized-path-inspector-test-to-fit-60s-w\n\nSplit oversized path_inspector test to fit 60s watchdog",
-          "timestamp": "2026-12-09T09:58:41+08:00",
-          "tree_id": "69e4b8f8d2d553afba12dcab5824f7e6232c2555",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/0427ad4058d4a56f3978467c68ffdab7d5df08dd"
-        },
-        "date": 1796782055178,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 85.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.4,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "4203943b4d18efa398d82d2aef0ca415e0b48865",
           "message": "Merge pull request #759 from LoveDaisy/goal/temporarily-raise-macos-e2e-slow-performance-bud\n\nTemporarily raise macOS e2e-slow-performance budget for slow runners",
           "timestamp": "2026-12-09T12:11:48+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dc760b2de4f97f424e41e3ef91a561cf38ed184e",
+          "message": "Merge pull request #870 from LoveDaisy/goal/separate-regular-prism-path-geometry-from-direct\n\nSeparate regular prism geometry from directed Lamp sampling",
+          "timestamp": "2026-12-24T06:13:42+08:00",
+          "tree_id": "51ff904fa44ec8035a2bcece6b0e6ad7cf220db3",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/dc760b2de4f97f424e41e3ef91a561cf38ed184e"
+        },
+        "date": 1798064188179,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 95.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.6,
             "unit": "%"
           }
         ]
