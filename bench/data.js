@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797996436193,
+  "lastUpdate": 1797996438873,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "cad737923a140302851c1096e99edfad492b675f",
-          "message": "Merge pull request #743 from LoveDaisy/goal/polish-3d-crystal-generator-preview-and-filter-e\n\nPolish 3D crystal generator preview and Filter equivalent-path copy",
-          "timestamp": "2026-12-08T09:47:13+08:00",
-          "tree_id": "3ed140981d1d007220b683efc5cb1af05a4645e1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/cad737923a140302851c1096e99edfad492b675f"
-        },
-        "date": 1796695317499,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "1854de1c36a22efa5d8439c3704033d569fc4b9f",
           "message": "Merge pull request #744 from LoveDaisy/goal/cut-release-5-0-0\n\nCut release 5.0.0",
           "timestamp": "2026-12-08T12:42:40+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fe381501bb6dcf0e032b6dcabae707aeaa3a91c6",
+          "message": "Merge pull request #856 from LoveDaisy/goal/shard-gui-parallel-py-by-case-duration-with-lpt\n\nShard gui_parallel.py by case duration with LPT balancing",
+          "timestamp": "2026-12-23T11:23:36+08:00",
+          "tree_id": "b2cbff24a9791d1b64d98d45f74ba5e9d49fec68",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/fe381501bb6dcf0e032b6dcabae707aeaa3a91c6"
+        },
+        "date": 1797996438339,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 88.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.8,
             "unit": "%"
           }
         ]
