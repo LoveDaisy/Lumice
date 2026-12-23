@@ -21,6 +21,14 @@ downstream static Pages visualizations.
 - **Tree entry scope**: only regular file blobs (`100644`, `100755`, etc.) are
   counted. Submodule links (`160000`) and symbolic links (`120000`) are
   excluded.
+- **Monotonic committer-timestamp policy**: calendar bucketing (`month`,
+  `week`, `recent_day`), rolling window bounds, and `git rev-list --before`
+  verification require non-decreasing committer timestamps along the
+  first-parent ancestry (`parent.ct <= child.ct`; equal timestamps are
+  allowed). If a backdated/clock-skewed first-parent commit violates
+  `parent.ct <= child.ct`, `build` raises `NonMonotonicTimestampError` (exit
+  code `1`) before writing state, web-data, or CSV outputs rather than silently
+  distorting bucket order or tip/window invariants.
 
 ### 1.2 Line metrics
 
@@ -229,21 +237,40 @@ active period):
   no commit precedes the window. Frontends can use `anchor` as the initial
   left-edge value at `window_start` for step-area charts.
 
-### 3.3 Guaranteed invariants
+### 3.3 Guaranteed invariants and independent verification
 
-`scripts/loc_history.py verify` checks these invariants on every timeline point
-`j`:
+`scripts/loc_history.py verify` checks both algebraic invariants and direct
+Git-tree ground truth:
 
-- `sum(views[v].sloc[k][j] for k where own) == views[v].own_sloc[j]` (and same
-  for `lines` / `own_lines`).
-- `views.area.own_sloc[j] == views.lang.own_sloc[j]` and
-  `views.area.own_lines[j] == views.lang.own_lines[j]`.
-- `views.area.sloc.thirdparty[j] == views.lang.sloc.thirdparty[j]`.
-- `views.srcdir.own_sloc[j] == views.area.sloc.src[j]` and
-  `views.srcdir.own_lines[j] == views.area.lines.src[j]`.
-- `peak_own_sloc[j] >= own_sloc[j]`, `peak_own_lines[j] >= own_lines[j]`, and
-  `lines[k][j] >= sloc[k][j]`.
-- Every timeline ends at `provenance.tip_commit` with values matching `latest`.
+- Algebraic invariants on every timeline point `j`:
+  - `sum(views[v].sloc[k][j] for k where own) == views[v].own_sloc[j]` (and same
+    for `lines` / `own_lines`).
+  - `views.area.own_sloc[j] == views.lang.own_sloc[j]` and
+    `views.area.own_lines[j] == views.lang.own_lines[j]`.
+  - `views.area.sloc.thirdparty[j] == views.lang.sloc.thirdparty[j]` and
+    `views.area.lines.thirdparty[j] == views.lang.lines.thirdparty[j]`.
+  - `views.srcdir.own_sloc[j] == views.area.sloc.src[j]` and
+    `views.srcdir.own_lines[j] == views.area.lines.src[j]`.
+  - `peak_own_sloc[j] >= own_sloc[j]`, `peak_own_lines[j] >= own_lines[j]`,
+    `lines[k][j] >= sloc[k][j]`, and `commit_at[j]` / `peak_own_*_at[j]` fall
+    inside `bucket_start[j]`.
+  - `recent_day` buckets lie within `[window_start, window_end]` with
+    `window_end == provenance.last_date` and (when present)
+    `anchor.date < window_start`.
+  - Every timeline ends at `provenance.tip_commit` with per-series and total
+    values matching `latest` (`own`, `vendored`, `by_area`, `by_lang`,
+    `by_srcdir`, and `by_src_bucket`).
+- Direct independent tree and state cross-checks:
+  - Sampled commits across `week`, `month`, and `recent_day`, their declared
+    peak commits, `recent_day.anchor`, `baselines.end_of_2025`, and `latest`
+    are independently re-counted from raw Git trees (`git ls-tree` +
+    `git cat-file`) and compared per-series against the published web-data
+    (and cell-for-cell against `--state` when supplied).
+  - Sampled `week` commits are cross-checked against
+    `git rev-list --first-parent --max-count=1 --before=<week_end>`.
+  - When both `--state` and `--web-data` are provided, the full web-data
+    payload is also verified for exact equality against the projection rebuilt
+    from the verified state records.
 
 ## 4. CLI Usage
 

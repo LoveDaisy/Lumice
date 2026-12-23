@@ -216,6 +216,21 @@ class ShallowHistoryError(LocHistoryError):
     """Raised when a shallow clone prevents safe bootstrap or rebuild."""
 
 
+class NonMonotonicTimestampError(LocHistoryError):
+    """Raised when first-parent committer timestamps decrease along the chain."""
+
+
+def _validate_monotonic_pairs(pairs: list[tuple[str, int]]) -> None:
+    """Require non-decreasing committer timestamps along first-parent ancestry."""
+    for (prev_sha, prev_ct), (curr_sha, curr_ct) in zip(pairs, pairs[1:]):
+        if curr_ct < prev_ct:
+            raise NonMonotonicTimestampError(
+                f"non-monotonic first-parent committer timestamp: "
+                f"commit {curr_sha[:12]} ({_utc_iso(curr_ct)}, ct={curr_ct}) "
+                f"precedes parent {prev_sha[:12]} ({_utc_iso(prev_ct)}, ct={prev_ct})"
+            )
+
+
 def lang_of(path: str) -> str:
     """Classify a repository-relative POSIX path into a language key."""
     name = path.rsplit("/", 1)[-1]
@@ -1069,6 +1084,7 @@ def decode_and_validate_state(raw_obj: Any) -> tuple[list[dict[str, Any]] | None
 
     n_keys = len(cell_keys)
     records: list[dict[str, Any]] = []
+    prev_ct: int | None = None
     for c in commits_raw:
         if not isinstance(c, dict):
             return None, "corrupt state: commit entry is not an object"
@@ -1087,6 +1103,9 @@ def decode_and_validate_state(raw_obj: Any) -> tuple[list[dict[str, Any]] | None
             or not isinstance(cells, list)
         ):
             return None, "corrupt state: malformed commit fields"
+        if prev_ct is not None and ct < prev_ct:
+            return None, "corrupt state: non-monotonic committer timestamps"
+        prev_ct = ct
         agg: dict[CellKey, list[int]] = {}
         for row in cells:
             if not (isinstance(row, list) and len(row) == 7):
@@ -1393,6 +1412,7 @@ def build_web_data(
         raise LocHistoryError("cannot build web data from empty history")
     if recent_window_days < 1:
         raise LocHistoryError("recent_window_days must be >= 1")
+    _validate_monotonic_pairs([(r["sha"], r["ct"]) for r in commit_records])
 
     projections = [_project_commit_views(rec["agg"]) for rec in commit_records]
     all_indices = list(range(len(commit_records)))
@@ -1690,6 +1710,10 @@ def build_or_update(
             mode = "up_to_date"
             commit_records = saved_records
         else:
+            _validate_monotonic_pairs(
+                [(saved_records[-1]["sha"], saved_records[-1]["ct"])]
+                + [(c.sha, c.ct) for c in new_commits]
+            )
             mode = "incremental"
             commits_scanned = len(new_commits)
             try:
@@ -1719,6 +1743,7 @@ def build_or_update(
                 f"Refusing to bootstrap: oldest visible first-parent commit {chain[0].sha[:12]} "
                 "still declares parent commit(s) (grafted or truncated history)."
             )
+        _validate_monotonic_pairs([(c.sha, c.ct) for c in chain])
         had_prior_state = state_path is not None and state_path.exists()
         mode = "rebuild" if had_prior_state else "bootstrap"
         commits_scanned = len(chain)
@@ -1934,6 +1959,37 @@ def independent_tree_agg(repo: Path, commit_sha: str) -> dict[CellKey, list[int]
     return agg
 
 
+def _date_in_bucket(iso_ts: str, bkey: str, granularity: str) -> bool:
+    """Return True if ISO-8601 UTC timestamp `iso_ts` lies within calendar bucket `bkey`."""
+    if not isinstance(iso_ts, str) or not isinstance(bkey, str) or len(iso_ts) < 10:
+        return False
+    try:
+        d = dt.date.fromisoformat(iso_ts[:10])
+        b = dt.date.fromisoformat(bkey)
+    except ValueError:
+        return False
+    if granularity == "month":
+        return d.year == b.year and d.month == b.month and b.day == 1
+    if granularity == "week":
+        return b.weekday() == 0 and b <= d <= b + dt.timedelta(days=6)
+    if granularity == "day":
+        return d == b
+    return False
+
+
+def _sample_indices(n: int, count: int) -> list[int]:
+    """Return up to `count` evenly spaced indices in `[0, n)`, including both endpoints."""
+    if n <= 0:
+        return []
+    k = max(1, count)
+    if n <= k:
+        return list(range(n))
+    if k == 1:
+        return [n - 1]
+    step = (n - 1) / (k - 1)
+    return sorted({round(i * step) for i in range(k)} | {0, n - 1})
+
+
 def validate_web_data_invariants(web_data: dict[str, Any]) -> list[str]:
     """Check algebraic and structural invariants across all timelines and views."""
     errors: list[str] = []
@@ -1944,18 +2000,71 @@ def validate_web_data_invariants(web_data: dict[str, Any]) -> list[str]:
     latest = web_data.get("latest", {})
     if latest.get("commit") != tip_commit:
         errors.append("latest.commit != provenance.tip_commit")
+    if latest.get("date") != prov.get("last_date"):
+        errors.append("latest.date != provenance.last_date")
+    if latest.get("commit_at") != prov.get("last_commit_at"):
+        errors.append("latest.commit_at != provenance.last_commit_at")
+
+    for section in ("own", "vendored"):
+        sec = latest.get(section, {})
+        if all(k in sec for k in ("lines", "blank", "comment", "sloc")):
+            if sec["lines"] != sec["blank"] + sec["comment"] + sec["sloc"]:
+                errors.append(f"latest.{section}.lines != blank + comment + sloc")
+
+    by_src_bucket = latest.get("by_src_bucket", {})
+    by_area_src = latest.get("by_area", {}).get("src", {})
+    if isinstance(by_src_bucket, dict) and isinstance(by_area_src, dict):
+        for metric in ("files", "lines", "sloc"):
+            if metric in by_area_src:
+                b_sum = sum(v.get(metric, 0) for v in by_src_bucket.values())
+                if b_sum != by_area_src[metric]:
+                    errors.append(
+                        f"latest.by_src_bucket sum({metric}) {b_sum} != latest.by_area.src.{metric} {by_area_src[metric]}"
+                    )
 
     for tl_name in ("month", "week", "recent_day"):
         tl = web_data.get("timelines", {}).get(tl_name)
         if not isinstance(tl, dict):
             errors.append(f"missing timeline {tl_name}")
             continue
-        n = len(tl.get("bucket_start", []))
+        bkeys = tl.get("bucket_start", [])
+        n = len(bkeys)
         if n == 0:
             errors.append(f"empty timeline {tl_name}")
             continue
+        gran = tl.get("granularity")
+        for field in ("commit", "commit_short", "commit_at", "commit_count"):
+            arr = tl.get(field)
+            if not isinstance(arr, list) or len(arr) != n:
+                errors.append(f"{tl_name}.{field} length mismatch (expected {n})")
+        if len(tl.get("commit", [])) != n or len(tl.get("commit_at", [])) != n or len(tl.get("commit_count", [])) != n:
+            continue
+        for j in range(n):
+            if j > 0 and bkeys[j] <= bkeys[j - 1]:
+                errors.append(f"{tl_name}.bucket_start not strictly increasing at {j}: {bkeys[j - 1]} >= {bkeys[j]}")
+            if tl["commit_count"][j] < 1:
+                errors.append(f"{tl_name}.commit_count[{j}] < 1")
+            if not _date_in_bucket(tl["commit_at"][j], bkeys[j], gran):
+                errors.append(f"{tl_name}.commit_at[{j}] ({tl['commit_at'][j]}) outside bucket {bkeys[j]}")
         if tl["commit"][-1] != tip_commit:
             errors.append(f"{tl_name}.commit[-1] != provenance.tip_commit")
+        if tl["commit_at"][-1] != prov.get("last_commit_at"):
+            errors.append(f"{tl_name}.commit_at[-1] != provenance.last_commit_at")
+
+        if tl_name == "recent_day":
+            w_start = tl.get("window_start")
+            w_end = tl.get("window_end")
+            if w_end != prov.get("last_date"):
+                errors.append(f"recent_day.window_end ({w_end}) != provenance.last_date ({prov.get('last_date')})")
+            if isinstance(w_start, str) and isinstance(w_end, str):
+                if bkeys[0] < w_start or bkeys[-1] > w_end:
+                    errors.append(
+                        f"recent_day buckets [{bkeys[0]}..{bkeys[-1]}] outside [{w_start}..{w_end}]"
+                    )
+                anchor = tl.get("anchor")
+                if anchor is not None and anchor.get("date", "") >= w_start:
+                    errors.append(f"recent_day.anchor.date ({anchor.get('date')}) >= window_start ({w_start})")
+
         views = tl["views"]
         for v_name in ("area", "lang", "srcdir"):
             v = views[v_name]
@@ -1971,6 +2080,10 @@ def validate_web_data_invariants(web_data: dict[str, Any]) -> list[str]:
                     errors.append(f"{tl_name}.{v_name}[{j}]: peak_own_sloc < own_sloc")
                 if v["peak_own_lines"][j] < v["own_lines"][j]:
                     errors.append(f"{tl_name}.{v_name}[{j}]: peak_own_lines < own_lines")
+                if not _date_in_bucket(v["peak_own_sloc_at"][j], bkeys[j], gran):
+                    errors.append(f"{tl_name}.{v_name}.peak_own_sloc_at[{j}] outside bucket {bkeys[j]}")
+                if not _date_in_bucket(v["peak_own_lines_at"][j], bkeys[j], gran):
+                    errors.append(f"{tl_name}.{v_name}.peak_own_lines_at[{j}] outside bucket {bkeys[j]}")
                 for s in SERIES_SPEC[v_name]:
                     k = s["key"]
                     if v["lines"][k][j] < v["sloc"][k][j]:
@@ -1982,6 +2095,8 @@ def validate_web_data_invariants(web_data: dict[str, Any]) -> list[str]:
                 errors.append(f"{tl_name}[{j}]: area.own_lines != lang.own_lines")
             if views["area"]["sloc"]["thirdparty"][j] != views["lang"]["sloc"]["thirdparty"][j]:
                 errors.append(f"{tl_name}[{j}]: area.thirdparty.sloc != lang.thirdparty.sloc")
+            if views["area"]["lines"]["thirdparty"][j] != views["lang"]["lines"]["thirdparty"][j]:
+                errors.append(f"{tl_name}[{j}]: area.thirdparty.lines != lang.thirdparty.lines")
             if views["srcdir"]["own_sloc"][j] != views["area"]["sloc"]["src"][j]:
                 errors.append(f"{tl_name}[{j}]: srcdir.own_sloc != area.src.sloc")
             if views["srcdir"]["own_lines"][j] != views["area"]["lines"]["src"][j]:
@@ -1993,6 +2108,106 @@ def validate_web_data_invariants(web_data: dict[str, Any]) -> list[str]:
             errors.append(f"{tl_name}.area.own_lines[-1] != latest.own.lines")
         if views["area"]["sloc"]["thirdparty"][-1] != latest["vendored"]["sloc"]:
             errors.append(f"{tl_name}.area.thirdparty.sloc[-1] != latest.vendored.sloc")
+        if views["area"]["lines"]["thirdparty"][-1] != latest["vendored"]["lines"]:
+            errors.append(f"{tl_name}.area.thirdparty.lines[-1] != latest.vendored.lines")
+        for v_name, latest_key in (("area", "by_area"), ("lang", "by_lang"), ("srcdir", "by_srcdir")):
+            latest_map = latest.get(latest_key, {})
+            for s in SERIES_SPEC[v_name]:
+                k = s["key"]
+                entry = latest_map.get(k, {})
+                if views[v_name]["sloc"][k][-1] != entry.get("sloc"):
+                    errors.append(f"{tl_name}.{v_name}.sloc.{k}[-1] != latest.{latest_key}.{k}.sloc")
+                if views[v_name]["lines"][k][-1] != entry.get("lines"):
+                    errors.append(f"{tl_name}.{v_name}.lines.{k}[-1] != latest.{latest_key}.{k}.lines")
+    return errors
+
+
+def _diff_web_data_against_expected(
+    actual: dict[str, Any],
+    expected: dict[str, Any],
+    *,
+    max_errors: int = 50,
+) -> list[str]:
+    """Compare published web-data against the exact projection rebuilt from state."""
+    errors: list[str] = []
+
+    def add(msg: str) -> None:
+        if len(errors) < max_errors:
+            errors.append(msg)
+
+    if actual.get("schema_version") != expected["schema_version"]:
+        add(f"state_web mismatch at schema_version: got {actual.get('schema_version')!r}, expected {expected['schema_version']!r}")
+
+    for section in ("provenance", "timeline_config", "baselines", "latest"):
+        act_sec = actual.get(section)
+        exp_sec = expected[section]
+        if not isinstance(act_sec, dict):
+            add(f"state_web mismatch at {section}: not an object")
+            continue
+        for k in sorted(set(act_sec.keys()) | set(exp_sec.keys())):
+            if act_sec.get(k) != exp_sec.get(k):
+                add(f"state_web mismatch at {section}.{k}")
+
+    if actual.get("series") != expected["series"]:
+        add("state_web mismatch at series")
+
+    act_tls = actual.get("timelines", {})
+    for tl_name in ("month", "week", "recent_day"):
+        act_tl = act_tls.get(tl_name)
+        exp_tl = expected["timelines"][tl_name]
+        if not isinstance(act_tl, dict):
+            add(f"state_web mismatch at timelines.{tl_name}: missing or not an object")
+            continue
+        meta_keys = ["granularity", "bucket_start", "commit", "commit_short", "commit_at", "commit_count"]
+        if tl_name == "recent_day":
+            meta_keys.extend(["window_days", "window_start", "window_end", "anchor"])
+        for k in meta_keys:
+            if act_tl.get(k) != exp_tl.get(k):
+                add(f"state_web mismatch at timelines.{tl_name}.{k}")
+        act_views = act_tl.get("views", {})
+        for v_name in ("area", "lang", "srcdir"):
+            act_v = act_views.get(v_name)
+            exp_v = exp_tl["views"][v_name]
+            if not isinstance(act_v, dict):
+                add(f"state_web mismatch at timelines.{tl_name}.views.{v_name}: missing")
+                continue
+            for arr_key in (
+                "own_sloc",
+                "own_lines",
+                "peak_own_sloc",
+                "peak_own_sloc_at",
+                "peak_own_sloc_commit",
+                "peak_own_lines",
+                "peak_own_lines_at",
+                "peak_own_lines_commit",
+            ):
+                act_arr = act_v.get(arr_key)
+                exp_arr = exp_v[arr_key]
+                if act_arr != exp_arr:
+                    if isinstance(act_arr, list) and len(act_arr) == len(exp_arr):
+                        j = next(i for i, (a, b) in enumerate(zip(act_arr, exp_arr)) if a != b)
+                        add(
+                            f"state_web mismatch at timelines.{tl_name}.views.{v_name}.{arr_key}[{j}]: "
+                            f"got {act_arr[j]!r}, expected {exp_arr[j]!r}"
+                        )
+                    else:
+                        add(f"state_web mismatch at timelines.{tl_name}.views.{v_name}.{arr_key}")
+            for metric in ("sloc", "lines"):
+                act_m = act_v.get(metric, {})
+                exp_m = exp_v[metric]
+                for s in SERIES_SPEC[v_name]:
+                    k = s["key"]
+                    act_arr = act_m.get(k)
+                    exp_arr = exp_m[k]
+                    if act_arr != exp_arr:
+                        if isinstance(act_arr, list) and len(act_arr) == len(exp_arr):
+                            j = next(i for i, (a, b) in enumerate(zip(act_arr, exp_arr)) if a != b)
+                            add(
+                                f"state_web mismatch at timelines.{tl_name}.views.{v_name}.{metric}.{k}[{j}]: "
+                                f"got {act_arr[j]!r}, expected {exp_arr[j]!r}"
+                            )
+                        else:
+                            add(f"state_web mismatch at timelines.{tl_name}.views.{v_name}.{metric}.{k}")
     return errors
 
 
@@ -2003,8 +2218,24 @@ def verify_state_and_web_data(
     web_data_path: Path | None,
     sample_weeks: int = 8,
 ) -> dict[str, Any]:
-    """Cross-check state and web-data against independent `ls-tree` + `git rev-list` chains."""
-    report: dict[str, Any] = {"ok": True, "tree_checks": [], "week_checks": [], "invariant_errors": []}
+    """Cross-check state and web-data against independent `ls-tree` + `git rev-list` chains.
+
+    For every sampled tree, compares both state aggregates (when `--state` is
+    provided) and published web-data per-series projections, peak metadata,
+    `latest` breakdowns, `recent_day.anchor`, and `baselines.end_of_2025`
+    directly against independently counted Git trees (`git ls-tree` +
+    `git cat-file`). When both state and web-data are supplied, also checks
+    that the full web-data payload matches the exact projection rebuilt from
+    the verified state records.
+    """
+    report: dict[str, Any] = {
+        "ok": True,
+        "tree_checks": [],
+        "week_checks": [],
+        "web_checks": [],
+        "invariant_errors": [],
+        "web_data_errors": [],
+    }
     records: list[dict[str, Any]] | None = None
     web_data: dict[str, Any] | None = None
 
@@ -2016,24 +2247,181 @@ def verify_state_and_web_data(
             return report
 
     if web_data_path is not None:
-        web_data = json.loads(web_data_path.read_text(encoding="utf-8"))
+        try:
+            web_data = json.loads(web_data_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            report["ok"] = False
+            report["web_data_errors"].append(f"failed to load web_data: {exc}")
+            return report
         inv_errors = validate_web_data_invariants(web_data)
         report["invariant_errors"] = inv_errors
         if inv_errors:
             report["ok"] = False
 
-    if records is not None:
-        by_sha = {r["sha"]: r for r in records}
-        tip_sha = records[-1]["sha"]
-        # Pick evenly spaced commits across the history (or sampled weeks if web_data present).
-        if web_data is not None:
+    by_sha: dict[str, dict[str, Any]] | None = (
+        {r["sha"]: r for r in records} if records is not None else None
+    )
+    tree_cache: dict[str, dict[CellKey, list[int]]] = {}
+    proj_cache: dict[str, dict[str, dict[str, dict[str, int]]]] = {}
+    meta_cache: dict[str, tuple[int, str]] = {}
+    tree_check_records: dict[str, dict[str, Any]] = {}
+
+    def _get_tree(sha: str) -> tuple[dict[CellKey, list[int]], dict[str, dict[str, dict[str, int]]]]:
+        agg = tree_cache.get(sha)
+        if agg is None:
+            agg = independent_tree_agg(repo, sha)
+            proj = _project_commit_views(agg)
+            tree_cache[sha] = agg
+            proj_cache[sha] = proj
+            state_match: bool | None = None
+            if by_sha is not None:
+                rec = by_sha.get(sha)
+                if rec is None:
+                    state_match = False
+                    report["web_data_errors"].append(f"commit {sha} referenced in web_data is missing from state")
+                else:
+                    state_match = rec["agg"] == agg
+                if not state_match:
+                    report["ok"] = False
+            tree_check_records[sha] = {
+                "commit": sha,
+                "cells": len(agg),
+                "state_match": state_match,
+                "web_match": None,
+                "match": state_match is not False,
+            }
+        return agg, proj_cache[sha]
+
+    def _record_web_tree_match(sha: str, matched: bool) -> None:
+        entry = tree_check_records.get(sha)
+        if entry is not None:
+            if entry["web_match"] is None:
+                entry["web_match"] = matched
+            else:
+                entry["web_match"] = entry["web_match"] and matched
+            entry["match"] = (entry["state_match"] is not False) and (entry["web_match"] is not False)
+        if not matched:
+            report["ok"] = False
+
+    def _get_commit_meta(sha: str) -> tuple[int, str]:
+        meta = meta_cache.get(sha)
+        if meta is None:
+            raw = run_git(repo, "show", "-s", "--format=%ct%x01%s", sha)
+            parts = raw.rstrip(b"\r\n").split(b"\x01", 1)
+            ct = int(parts[0].decode("ascii"))
+            subject = parts[1].decode("utf-8", "replace") if len(parts) > 1 else ""
+            meta = (ct, subject)
+            meta_cache[sha] = meta
+        return meta
+
+    def _check_bucket_against_tree(tl_name: str, tl: dict[str, Any], idx: int) -> None:
+        sha = tl["commit"][idx]
+        bkey = tl["bucket_start"][idx]
+        gran = tl["granularity"]
+        bucket_errs: list[str] = []
+        try:
+            _agg, actual_proj = _get_tree(sha)
+            ct, _subj = _get_commit_meta(sha)
+        except LocHistoryError as exc:
+            err_msg = f"{tl_name}[{idx}] ({sha}): failed independent Git lookup: {exc}"
+            report["web_data_errors"].append(err_msg)
+            report["web_checks"].append({"target": f"{tl_name}[{idx}]", "bucket_start": bkey, "commit": sha, "match": False})
+            report["ok"] = False
+            return
+
+        if tl["commit_short"][idx] != sha[:9]:
+            bucket_errs.append(f"{tl_name}[{idx}].commit_short mismatch: got {tl['commit_short'][idx]!r}, expected {sha[:9]!r}")
+        expected_at = _utc_iso(ct)
+        if tl["commit_at"][idx] != expected_at:
+            bucket_errs.append(f"{tl_name}[{idx}].commit_at mismatch: got {tl['commit_at'][idx]!r}, expected {expected_at!r}")
+
+        views = tl["views"]
+        for v_name in ("area", "lang", "srcdir"):
+            view = views[v_name]
+            exp_view = actual_proj[v_name]
+            exp_totals = _view_totals(exp_view, v_name)
+            for metric in ("sloc", "lines"):
+                for s in SERIES_SPEC[v_name]:
+                    k = s["key"]
+                    got_val = view[metric][k][idx]
+                    exp_val = exp_view[metric][k]
+                    if got_val != exp_val:
+                        bucket_errs.append(
+                            f"{tl_name}[{idx}].{v_name}.{metric}.{k} ({sha[:9]}): got {got_val}, expected {exp_val}"
+                        )
+            if view["own_sloc"][idx] != exp_totals["own_sloc"]:
+                bucket_errs.append(
+                    f"{tl_name}[{idx}].{v_name}.own_sloc ({sha[:9]}): got {view['own_sloc'][idx]}, expected {exp_totals['own_sloc']}"
+                )
+            if view["own_lines"][idx] != exp_totals["own_lines"]:
+                bucket_errs.append(
+                    f"{tl_name}[{idx}].{v_name}.own_lines ({sha[:9]}): got {view['own_lines'][idx]}, expected {exp_totals['own_lines']}"
+                )
+
+        _record_web_tree_match(sha, len(bucket_errs) == 0)
+
+        # Independently verify peak metadata for this bucket against its declared peak commit tree.
+        peak_errs: list[str] = []
+        for v_name in ("area", "lang", "srcdir"):
+            view = views[v_name]
+            for metric, at_field, commit_field, total_key in (
+                ("peak_own_sloc", "peak_own_sloc_at", "peak_own_sloc_commit", "own_sloc"),
+                ("peak_own_lines", "peak_own_lines_at", "peak_own_lines_commit", "own_lines"),
+            ):
+                p_sha = view[commit_field][idx]
+                p_at = view[at_field][idx]
+                p_val = view[metric][idx]
+                try:
+                    _p_agg, p_proj = _get_tree(p_sha)
+                    p_ct, _p_subj = _get_commit_meta(p_sha)
+                except LocHistoryError as exc:
+                    peak_errs.append(f"{tl_name}[{idx}].{v_name}.{commit_field} ({p_sha}): Git lookup failed: {exc}")
+                    continue
+                exp_p_val = _view_totals(p_proj[v_name], v_name)[total_key]
+                exp_p_at = _utc_iso(p_ct)
+                this_peak_ok = True
+                if p_val != exp_p_val:
+                    peak_errs.append(
+                        f"{tl_name}[{idx}].{v_name}.{metric} ({p_sha[:9]}): got {p_val}, expected {exp_p_val}"
+                    )
+                    this_peak_ok = False
+                if p_at != exp_p_at:
+                    peak_errs.append(
+                        f"{tl_name}[{idx}].{v_name}.{at_field} ({p_sha[:9]}): got {p_at!r}, expected {exp_p_at!r}"
+                    )
+                    this_peak_ok = False
+                if not _date_in_bucket(exp_p_at, bkey, gran):
+                    peak_errs.append(
+                        f"{tl_name}[{idx}].{v_name}.{commit_field} ({p_sha[:9]}, {exp_p_at}) outside bucket {bkey}"
+                    )
+                    this_peak_ok = False
+                _record_web_tree_match(p_sha, this_peak_ok)
+
+        all_errs = bucket_errs + peak_errs
+        report["web_checks"].append({
+            "target": f"{tl_name}[{idx}]",
+            "bucket_start": bkey,
+            "commit": sha,
+            "match": len(all_errs) == 0,
+        })
+        if all_errs:
+            report["web_data_errors"].extend(all_errs)
+            report["ok"] = False
+
+    if web_data is not None:
+        try:
+            prov = web_data["provenance"]
+            tip_sha = prov["tip_commit"]
+            if records is not None and tip_sha != records[-1]["sha"]:
+                report["web_data_errors"].append(
+                    f"provenance.tip_commit ({tip_sha}) != state tip_commit ({records[-1]['sha']})"
+                )
+                report["ok"] = False
+
+            # 1. Sampled week timeline: independent rev-list + independent tree & per-series checks.
             week_tl = web_data["timelines"]["week"]
             n_w = len(week_tl["bucket_start"])
-            stride = max(1, n_w // max(1, sample_weeks))
-            idxs = list(range(0, n_w, stride))[:sample_weeks]
-            if (n_w - 1) not in idxs:
-                idxs.append(n_w - 1)
-            for idx in idxs:
+            for idx in _sample_indices(n_w, sample_weeks):
                 sha = week_tl["commit"][idx]
                 monday = dt.date.fromisoformat(week_tl["bucket_start"][idx])
                 week_end_ts = (
@@ -2058,35 +2446,115 @@ def verify_state_and_web_data(
                 })
                 if not week_ok:
                     report["ok"] = False
+                _check_bucket_against_tree("week", week_tl, idx)
 
-                expected_agg = by_sha[sha]["agg"]
-                actual_agg = independent_tree_agg(repo, sha)
-                tree_ok = expected_agg == actual_agg
-                report["tree_checks"].append({
-                    "commit": sha,
-                    "cells": len(actual_agg),
-                    "match": tree_ok,
-                })
-                if not tree_ok:
-                    report["ok"] = False
-        else:
-            n_c = len(records)
-            stride = max(1, n_c // max(1, sample_weeks))
-            idxs = list(range(0, n_c, stride))[:sample_weeks]
-            if (n_c - 1) not in idxs:
-                idxs.append(n_c - 1)
-            for idx in idxs:
-                rec = records[idx]
-                actual_agg = independent_tree_agg(repo, rec["sha"])
-                tree_ok = rec["agg"] == actual_agg
-                report["tree_checks"].append({
-                    "commit": rec["sha"],
-                    "cells": len(actual_agg),
-                    "match": tree_ok,
-                })
-                if not tree_ok:
+            # 2. Sampled month & recent_day timelines against independent Git trees.
+            sub_samples = max(3, sample_weeks // 2)
+            for tl_name in ("month", "recent_day"):
+                tl = web_data["timelines"][tl_name]
+                for idx in _sample_indices(len(tl["bucket_start"]), sub_samples):
+                    _check_bucket_against_tree(tl_name, tl, idx)
+
+            # 3. Validate recent_day.anchor against its independent Git tree.
+            anchor = web_data["timelines"]["recent_day"].get("anchor")
+            if anchor is not None:
+                a_sha = anchor["commit"]
+                _a_agg, a_proj = _get_tree(a_sha)
+                a_ct, _a_subj = _get_commit_meta(a_sha)
+                a_errs: list[str] = []
+                if anchor.get("commit_short") != a_sha[:9]:
+                    a_errs.append("recent_day.anchor.commit_short mismatch")
+                if anchor.get("commit_at") != _utc_iso(a_ct):
+                    a_errs.append("recent_day.anchor.commit_at mismatch")
+                if anchor.get("date") != _utc_date(a_ct).isoformat():
+                    a_errs.append("recent_day.anchor.date mismatch")
+                for v_name in ("area", "lang", "srcdir"):
+                    exp_av = {
+                        "sloc": dict(a_proj[v_name]["sloc"]),
+                        "lines": dict(a_proj[v_name]["lines"]),
+                        **_view_totals(a_proj[v_name], v_name),
+                    }
+                    if anchor.get("views", {}).get(v_name) != exp_av:
+                        a_errs.append(f"recent_day.anchor.views.{v_name} mismatch against independent tree {a_sha[:9]}")
+                _record_web_tree_match(a_sha, len(a_errs) == 0)
+                report["web_checks"].append({"target": "recent_day.anchor", "commit": a_sha, "match": len(a_errs) == 0})
+                if a_errs:
+                    report["web_data_errors"].extend(a_errs)
                     report["ok"] = False
 
+            # 4. Validate baselines.end_of_2025 against its independent Git tree.
+            b25 = web_data.get("baselines", {}).get("end_of_2025")
+            if b25 is not None:
+                b_sha = b25["commit"]
+                _b_agg, b_proj = _get_tree(b_sha)
+                b_ct, _b_subj = _get_commit_meta(b_sha)
+                b_errs: list[str] = []
+                if b25.get("commit_short") != b_sha[:9]:
+                    b_errs.append("baselines.end_of_2025.commit_short mismatch")
+                if b25.get("commit_at") != _utc_iso(b_ct):
+                    b_errs.append("baselines.end_of_2025.commit_at mismatch")
+                if b25.get("date") != _utc_date(b_ct).isoformat():
+                    b_errs.append("baselines.end_of_2025.date mismatch")
+                for v_name in ("area", "lang", "srcdir"):
+                    exp_bv = _view_totals(b_proj[v_name], v_name)
+                    if b25.get("views", {}).get(v_name) != exp_bv:
+                        b_errs.append(f"baselines.end_of_2025.views.{v_name} mismatch against independent tree {b_sha[:9]}")
+                _record_web_tree_match(b_sha, len(b_errs) == 0)
+                report["web_checks"].append({"target": "baselines.end_of_2025", "commit": b_sha, "match": len(b_errs) == 0})
+                if b_errs:
+                    report["web_data_errors"].extend(b_errs)
+                    report["ok"] = False
+
+            # 5. Validate latest breakdown directly against independent tip tree.
+            tip_agg, _tip_proj = _get_tree(tip_sha)
+            tip_ct, tip_subj = _get_commit_meta(tip_sha)
+            tip_unclassified = inspect_tip_unclassified(repo, tip_sha)
+            expected_latest = _build_latest_breakdown(
+                {"sha": tip_sha, "ct": tip_ct, "subject": tip_subj, "agg": tip_agg},
+                tip_unclassified,
+            )
+            latest_errs: list[str] = []
+            act_latest = web_data.get("latest", {})
+            for k in sorted(set(act_latest.keys()) | set(expected_latest.keys())):
+                if act_latest.get(k) != expected_latest.get(k):
+                    latest_errs.append(f"latest.{k} mismatch against independent tip tree {tip_sha[:9]}")
+            _record_web_tree_match(tip_sha, len(latest_errs) == 0)
+            report["web_checks"].append({"target": "latest", "commit": tip_sha, "match": len(latest_errs) == 0})
+            if latest_errs:
+                report["web_data_errors"].extend(latest_errs)
+                report["ok"] = False
+
+            # 6. When state is also supplied, verify exact end-to-end projection consistency
+            # across every point of every timeline, peak, baseline, anchor, and latest breakdown.
+            if records is not None:
+                tl_cfg = web_data.get("timeline_config", {})
+                era_split = tl_cfg.get("era_split_date", DEFAULT_ERA_SPLIT_DATE)
+                recent_days = tl_cfg.get("recent_window_days", DEFAULT_RECENT_WINDOW_DAYS)
+                ref_label = prov.get("ref", "")
+                if not isinstance(recent_days, int) or isinstance(recent_days, bool) or recent_days < 1:
+                    diff_errs = [f"invalid timeline_config.recent_window_days: {recent_days!r}"]
+                else:
+                    expected_web = build_web_data(
+                        records,
+                        ref_label=ref_label if isinstance(ref_label, str) else "",
+                        unclassified_files=tip_unclassified,
+                        era_split_date=era_split if isinstance(era_split, str) else DEFAULT_ERA_SPLIT_DATE,
+                        recent_window_days=recent_days,
+                    )
+                    diff_errs = _diff_web_data_against_expected(web_data, expected_web)
+                report["web_checks"].append({"target": "state_web_exact", "match": len(diff_errs) == 0})
+                if diff_errs:
+                    report["web_data_errors"].extend(diff_errs)
+                    report["ok"] = False
+        except (KeyError, TypeError, ValueError, IndexError, LocHistoryError) as exc:
+            report["web_data_errors"].append(f"web_data verification error: {exc}")
+            report["ok"] = False
+    elif records is not None:
+        n_c = len(records)
+        for idx in _sample_indices(n_c, sample_weeks):
+            _get_tree(records[idx]["sha"])
+
+    report["tree_checks"] = list(tree_check_records.values())
     return report
 
 
@@ -2168,11 +2636,15 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"[verify:chains] ok={chain_res['ok']} "
             f"trees={len(chain_res['tree_checks'])} "
             f"weeks={len(chain_res['week_checks'])} "
-            f"invariant_errors={len(chain_res['invariant_errors'])}",
+            f"web_checks={len(chain_res['web_checks'])} "
+            f"invariant_errors={len(chain_res['invariant_errors'])} "
+            f"web_data_errors={len(chain_res['web_data_errors'])}",
             file=sys.stderr,
         )
         for err in chain_res["invariant_errors"][:10]:
             print(f"  INVARIANT ERROR: {err}", file=sys.stderr)
+        for err in chain_res["web_data_errors"][:10]:
+            print(f"  WEB DATA ERROR: {err}", file=sys.stderr)
 
     if args.json_out:
         _atomic_write_json(Path(args.json_out).resolve(), summary, compact=False)

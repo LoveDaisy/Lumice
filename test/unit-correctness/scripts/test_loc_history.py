@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import os
@@ -605,6 +606,165 @@ def test_verify_reconcile_and_independent_chains(
     tampered_p.write_text(json.dumps(tampered), encoding="utf-8")
     bad_chain = LH.verify_state_and_web_data(repo, state_path=tampered_p, web_data_path=web_p, sample_weeks=10)
     assert bad_chain["ok"] is False
+
+
+def test_verify_catches_algebraically_consistent_web_data_corruption(
+    synthetic_repo: tuple[Path, dict[str, str]],
+    tmp_path: Path,
+):
+    repo, _shas = synthetic_repo
+    state_p = tmp_path / "state.json"
+    web_p = tmp_path / "web.json"
+    LH.build_or_update(repo, rev="HEAD", ref_label="main", state_path=state_p, out_path=web_p, recent_window_days=30)
+    orig_web = json.loads(web_p.read_text(encoding="utf-8"))
+
+    # 1. Zero every non-final sloc/lines series and own_sloc/own_lines across all timelines
+    # while leaving state, commit IDs, peaks, and final tip values untouched.
+    # This corruption remains algebraically self-consistent under validate_web_data_invariants.
+    zeroed = copy.deepcopy(orig_web)
+    for tl_name in ("month", "week", "recent_day"):
+        tl = zeroed["timelines"][tl_name]
+        n = len(tl["bucket_start"])
+        for v_name in ("area", "lang", "srcdir"):
+            v = tl["views"][v_name]
+            for j in range(n - 1):
+                v["own_sloc"][j] = 0
+                v["own_lines"][j] = 0
+                for s in LH.SERIES_SPEC[v_name]:
+                    k = s["key"]
+                    v["sloc"][k][j] = 0
+                    v["lines"][k][j] = 0
+    assert LH.validate_web_data_invariants(zeroed) == []
+    zeroed_p = tmp_path / "zeroed_web.json"
+    zeroed_p.write_text(json.dumps(zeroed), encoding="utf-8")
+
+    # Caught with both state + web_data AND with web_data alone (direct Git tree check).
+    res_both = LH.verify_state_and_web_data(repo, state_path=state_p, web_data_path=zeroed_p, sample_weeks=10)
+    assert res_both["ok"] is False
+    assert any(t["web_match"] is False for t in res_both["tree_checks"])
+    assert res_both["web_data_errors"]
+
+    res_web_only = LH.verify_state_and_web_data(repo, state_path=None, web_data_path=zeroed_p, sample_weeks=10)
+    assert res_web_only["ok"] is False
+    assert any(t["web_match"] is False for t in res_web_only["tree_checks"])
+    assert res_web_only["web_data_errors"]
+
+    assert LH.main(["verify", "--repo", str(repo), "--web-data", str(zeroed_p)]) == 1
+
+    # 2. Suppress intra-week peak metadata in 2026-06-08 week to end-of-week commit (algebraically valid).
+    suppressed_peak = copy.deepcopy(orig_web)
+    wk = suppressed_peak["timelines"]["week"]
+    idx_june = wk["bucket_start"].index("2026-06-08")
+    for v_name in ("area", "lang", "srcdir"):
+        v = wk["views"][v_name]
+        v["peak_own_sloc"][idx_june] = v["own_sloc"][idx_june]
+        v["peak_own_sloc_at"][idx_june] = wk["commit_at"][idx_june]
+        v["peak_own_sloc_commit"][idx_june] = wk["commit"][idx_june]
+    assert LH.validate_web_data_invariants(suppressed_peak) == []
+    suppressed_p = tmp_path / "suppressed_peak.json"
+    suppressed_p.write_text(json.dumps(suppressed_peak), encoding="utf-8")
+    res_sup = LH.verify_state_and_web_data(repo, state_path=state_p, web_data_path=suppressed_p, sample_weeks=10)
+    assert res_sup["ok"] is False
+    assert any("peak_own_sloc" in e for e in res_sup["web_data_errors"])
+
+    # 3. Inflate peak_own_sloc without changing peak_own_sloc_commit (caught even without state).
+    inflated_peak = copy.deepcopy(orig_web)
+    inflated_peak["timelines"]["week"]["views"]["area"]["peak_own_sloc"][idx_june] += 5
+    assert LH.validate_web_data_invariants(inflated_peak) == []
+    inflated_p = tmp_path / "inflated_peak.json"
+    inflated_p.write_text(json.dumps(inflated_peak), encoding="utf-8")
+    res_inf = LH.verify_state_and_web_data(repo, state_path=None, web_data_path=inflated_p, sample_weeks=10)
+    assert res_inf["ok"] is False
+    assert any("peak_own_sloc" in e for e in res_inf["web_data_errors"])
+
+    # 4. Corrupt latest.own.bytes, recent_day.anchor, and baselines.end_of_2025 (caught without state).
+    bad_latest = copy.deepcopy(orig_web)
+    bad_latest["latest"]["own"]["bytes"] += 1
+    assert LH.validate_web_data_invariants(bad_latest) == []
+    bad_latest_p = tmp_path / "bad_latest.json"
+    bad_latest_p.write_text(json.dumps(bad_latest), encoding="utf-8")
+    res_latest = LH.verify_state_and_web_data(repo, state_path=None, web_data_path=bad_latest_p, sample_weeks=10)
+    assert res_latest["ok"] is False
+    assert any("latest.own" in e for e in res_latest["web_data_errors"])
+
+    bad_anchor = copy.deepcopy(orig_web)
+    bad_anchor["timelines"]["recent_day"]["anchor"]["views"]["area"]["own_sloc"] = 0
+    bad_anchor_p = tmp_path / "bad_anchor.json"
+    bad_anchor_p.write_text(json.dumps(bad_anchor), encoding="utf-8")
+    res_anchor = LH.verify_state_and_web_data(repo, state_path=None, web_data_path=bad_anchor_p, sample_weeks=10)
+    assert res_anchor["ok"] is False
+    assert any("recent_day.anchor" in e for e in res_anchor["web_data_errors"])
+
+    bad_b25 = copy.deepcopy(orig_web)
+    bad_b25["baselines"]["end_of_2025"]["views"]["area"]["own_sloc"] = 0
+    bad_b25_p = tmp_path / "bad_b25.json"
+    bad_b25_p.write_text(json.dumps(bad_b25), encoding="utf-8")
+    res_b25 = LH.verify_state_and_web_data(repo, state_path=None, web_data_path=bad_b25_p, sample_weeks=10)
+    assert res_b25["ok"] is False
+    assert any("baselines.end_of_2025" in e for e in res_b25["web_data_errors"])
+
+
+def test_nonmonotonic_committer_timestamps_rejected_before_writing_outputs(tmp_path: Path):
+    repo = tmp_path / "skew_repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+
+    # Parent dated 2026-12-02, child dated 2026-12-02 (equal timestamp: allowed).
+    _commit(
+        repo,
+        files={"src/core/a.cpp": "int a = 1;\n"},
+        timestamp="2026-12-02T10:00:00Z",
+        message="parent on Dec 2",
+    )
+    _commit(
+        repo,
+        files={"src/core/b.cpp": "int b = 2;\n"},
+        timestamp="2026-12-02T10:00:00Z",
+        message="same-second child on Dec 2",
+    )
+    state_p = tmp_path / "state.json"
+    web_p = tmp_path / "web.json"
+    _, web_eq, rep_eq = LH.build_or_update(repo, rev="HEAD", ref_label="main", state_path=state_p, out_path=web_p)
+    assert rep_eq["commits_total"] == 2
+    assert LH.validate_web_data_invariants(web_eq) == []
+    assert LH.verify_state_and_web_data(repo, state_path=state_p, web_data_path=web_p)["ok"] is True
+    orig_state_bytes = state_p.read_bytes()
+    orig_web_bytes = web_p.read_bytes()
+
+    # Backdated child/tip commit on 2026-12-01 MUST be rejected on both bootstrap and incremental resume
+    # before writing or overwriting any output files.
+    _commit(
+        repo,
+        files={"src/core/c.cpp": "int c = 3;\n"},
+        timestamp="2026-12-01T10:00:00Z",
+        message="backdated tip on Dec 1",
+    )
+    boot_state = tmp_path / "boot_state.json"
+    boot_web = tmp_path / "boot_web.json"
+    boot_csv = tmp_path / "boot_csv"
+    with pytest.raises(LH.NonMonotonicTimestampError):
+        LH.build_or_update(repo, rev="HEAD", state_path=boot_state, out_path=boot_web, csv_dir=boot_csv)
+    assert not boot_state.exists()
+    assert not boot_web.exists()
+    assert not boot_csv.exists()
+
+    # Incremental update from monotonic state must also refuse and preserve prior files untouched.
+    with pytest.raises(LH.NonMonotonicTimestampError):
+        LH.build_or_update(repo, rev="HEAD", ref_label="main", state_path=state_p, out_path=web_p)
+    assert state_p.read_bytes() == orig_state_bytes
+    assert web_p.read_bytes() == orig_web_bytes
+
+    # CLI returns non-zero exit code without writing outputs.
+    rc = LH.main([
+        "build",
+        "--repo", str(repo),
+        "--rev", "HEAD",
+        "--state", str(boot_state),
+        "--out", str(boot_web),
+    ])
+    assert rc == 1
+    assert not boot_state.exists()
+    assert not boot_web.exists()
 
 
 def test_cli_build_verify_and_shallow_nonzero_exit(
