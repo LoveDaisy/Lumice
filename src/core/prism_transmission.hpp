@@ -13,10 +13,13 @@
 // Host double-precision prism apertures. Unit circumdiameter, independent of
 // emitter position, propagation medium, random streams and accumulation.
 namespace lumice::prism_transmission {
+namespace {
+// Keep the original TU-local, non-inline declarations. GCC can contract
+// operations differently when these helpers are declared inline.
 constexpr double kRoot3 = 1.7320508075688772935;
 constexpr double kApothem = kRoot3 / 4;
 
-inline double Reflection(double mu, double n) {
+[[maybe_unused]] double Reflection(double mu, double n) {
   if (mu == 0) {
     return 1;
   }
@@ -24,12 +27,12 @@ inline double Reflection(double mu, double n) {
   return lm_optics::GetReflectRatioT((1 - rr * rr) / (mu * mu) + rr * rr, rr);
 }
 
-inline double ProjectedTransmission(double mu, double n) {
+[[maybe_unused]] double ProjectedTransmission(double mu, double n) {
   const double t = 1 - Reflection(mu, n);
   return mu * t * t;
 }
 
-inline double HexOverlap(std::array<double, 3> strips) {
+[[maybe_unused]] double HexOverlap(std::array<double, 3> strips) {
   std::sort(strips.begin(), strips.end());
   const auto [u, v, w] = strips;
   // The widest strip cuts two equal corners off the parallelogram.
@@ -40,7 +43,7 @@ inline double HexOverlap(std::array<double, 3> strips) {
 // Unfold a side-to-opposite-side ray. Its translated exit rectangle
 // must intersect the original height interval (straight) or exactly
 // the first reflected copy [h,2h] (one basal reflection).
-inline double SideAperture(double axial, double mu, double tangent, double height, double n, bool reflected) {
+[[maybe_unused]] double SideAperture(double axial, double mu, double tangent, double height, double n, bool reflected) {
   const double scale = 2 * kApothem / std::sqrt(n * n - 1 + mu * mu);
   const double width = std::max(0., .5 - scale * tangent);
   const double shift = scale * axial;
@@ -48,7 +51,7 @@ inline double SideAperture(double axial, double mu, double tangent, double heigh
   return width * std::max(0., overlap) * ProjectedTransmission(mu, n);
 }
 
-inline double BasalArea(double axial, double transverse, double phase, double height, double n) {
+[[maybe_unused]] double BasalArea(double axial, double transverse, double phase, double height, double n) {
   const double shift = height * transverse / std::sqrt(n * n - 1 + axial * axial);
   std::array<double, 3> strips{};
   // Center the overlap of the translated hexagons. Each opposite
@@ -61,14 +64,14 @@ inline double BasalArea(double axial, double transverse, double phase, double he
 
 // Subtract the origin from the pole before applying a possibly much
 // smaller offset. This also gives exactly zero at either pole.
-inline double LatitudeCosine(double origin, double offset = 0) {
+[[maybe_unused]] double LatitudeCosine(double origin, double offset = 0) {
   return std::sin((math::kHalfPi - std::abs(origin)) - (origin < 0 ? -offset : offset));
 }
 
 // Squared half-chord on the unit sphere.
 // The offset is kept relative even when adding it to a latitude or
 // subtracting the squared axial projection from one would erase it.
-inline double Haversine(double angle) {
+[[maybe_unused]] double Haversine(double angle) {
   const double s = std::sin(.5 * angle);
   return s * s;
 }
@@ -129,7 +132,7 @@ struct EquatorFractions {
   double external, internal, side;
 };
 
-inline EquatorFractions Fractions(uint32_t mask) {
+[[maybe_unused]] EquatorFractions Fractions(uint32_t mask) {
   const auto count = [mask](unsigned start, unsigned n) {
     unsigned total = 0;
     for (unsigned j = start; j < start + n; ++j)
@@ -139,7 +142,7 @@ inline EquatorFractions Fractions(uint32_t mask) {
   return { count(8, 2), count(10, 2), count(12, 12) };
 }
 
-inline double EquatorAperture(double c, double p, double phase, double h, double n, EquatorFractions f) {
+[[maybe_unused]] double EquatorAperture(double c, double p, double phase, double h, double n, EquatorFractions f) {
   const double r = Reflection(c, n);
   double area = f.external * c * r * (1.5 * kApothem);
   // Unfold 121/212 into two prism heights. Parallel entry and exit
@@ -167,5 +170,6 @@ inline double EquatorAperture(double c, double p, double phase, double h, double
   return area / (1.5 * (kApothem + h));
 }
 
+}  // namespace
 }  // namespace lumice::prism_transmission
 #endif  // LUMICE_CORE_PRISM_TRANSMISSION_HPP_

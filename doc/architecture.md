@@ -209,7 +209,9 @@ The actual trace remains the acceptance authority. Sun routing is unchanged. See
 
 `core/prism_transmission.hpp` owns host double-precision Fresnel, side/basal
 and equatorial apertures and basal-cone angular support, in unit circumdiameters.
-It takes prism geometry, refractive index and axis density without a source,
+Its helpers retain their original translation-unit-local, non-inline declarations
+to preserve floating-point evaluation under GCC. It takes prism geometry,
+refractive index and axis density without a source,
 medium, random stream or accumulator. `lamp_transmission.*` retains eligibility,
 attempt budgets, point/sphere draws, physical distances and outgoing direction,
 segment clipping and whole-path extinction, corrected contributions, tallies,
