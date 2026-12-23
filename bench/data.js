@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797987947965,
+  "lastUpdate": 1797987950288,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d05aee88564ddaaced3fa984b5a9d76f8ea3b168",
-          "message": "Merge pull request #742 from LoveDaisy/goal/add-filter-equivalent-path-chip-clusters-reverse\n\nAdd Filter equivalent-path Chip clusters, reverse shortcut, and v7 .lmc read compat",
-          "timestamp": "2026-12-08T03:50:04+08:00",
-          "tree_id": "aa858cfacf6ed743d0d2fa4aa0e2070ccde96bec",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d05aee88564ddaaced3fa984b5a9d76f8ea3b168"
-        },
-        "date": 1796673439566,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 104.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.4,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.7,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "cad737923a140302851c1096e99edfad492b675f",
           "message": "Merge pull request #743 from LoveDaisy/goal/polish-3d-crystal-generator-preview-and-filter-e\n\nPolish 3D crystal generator preview and Filter equivalent-path copy",
           "timestamp": "2026-12-08T09:47:13+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aba866e4aba46e0dd98dd3265f6f4be7e2626cd1",
+          "message": "Merge pull request #855 from LoveDaisy/goal/recover-two-face-lamp-transmission-outside-the-d\n\nRecover two-face lamp transmission outside the directed prism height window",
+          "timestamp": "2026-12-23T09:03:02+08:00",
+          "tree_id": "5532aefda8b15b412a84e6a6473246d77c6dc9c6",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/aba866e4aba46e0dd98dd3265f6f4be7e2626cd1"
+        },
+        "date": 1797987949751,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 92.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.6,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.3,
             "unit": "%"
           }
         ]
