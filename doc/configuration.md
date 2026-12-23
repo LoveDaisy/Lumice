@@ -685,7 +685,9 @@ At either pole, the latitude integral uses the angular probability of
 both folded branches. The area-weighted law includes the sine of the
 distance from the pole. The legacy Gaussian uses the angular density
 directly. All three backends sum the projected contributions in double
-precision before writing the float planes.
+precision across batches and GPU readbacks before writing the float
+planes. A batch still contributes to the image and exposure anchor
+when none of its roots generate a traced ray segment.
 
 Grouping, capture, analysis, exclusions, compound filters, `entry_exit`
 and other unsupported combinations retain the previous estimator, which

@@ -2403,7 +2403,7 @@ void Simulator::ReadbackDevicePlanes(TraceBackend& backend, const std::vector<st
     xyz_out[i].width = dims[i].first;
     xyz_out[i].height = dims[i].second;
   }
-  backend.ReadbackXyzAccum(xyz_out, sim_data.xyz_landed_weight_);
+  backend.ReadbackXyzAccum(xyz_out, sim_data.xyz_landed_weight_, &sim_data.transmission_);
   backend.ReadbackFarXyzAccum(sim_data.xyz_pixel_data_far_);
 }
 

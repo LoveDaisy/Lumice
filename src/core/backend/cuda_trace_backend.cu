@@ -5893,7 +5893,8 @@ void CudaTraceBackend::FoldDeviceXyzBatch() { LaunchXyzFold(/*finalize=*/false);
 // simulator calls this on display cadence (a whole window of batches), not per
 // batch, and possibly BETWEEN sessions. Draining twice with no accumulation in
 // between returns zeros on the second call (buffers cleared after the first read).
-void CudaTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, std::vector<float>& landed_weight) {
+void CudaTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, std::vector<float>& landed_weight,
+                                        std::shared_ptr<const TransmissionPlanes>* transmission) {
   // scrum-312 (third-clock drain): the XYZ accumulator is persistent and drained
   // on display cadence, which the simulator triggers BETWEEN per-batch sessions
   // (generation-change / producer-pause / run-exit flush). Gate on the buffer
@@ -5967,7 +5968,7 @@ void CudaTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, s
     landed_weight[i] += static_cast<float>(impl_->window_landed_weight_[i] + static_cast<double>(lws[i]));
     pix_prefix += pix;
   }
-  if (xyz_planes.size() == 1) impl_->transmission_.DrainImage(xyz_planes[0].data, landed_weight[0]);
+  if (xyz_planes.size() == 1) impl_->transmission_.DrainImage(xyz_planes[0].data, landed_weight[0], transmission);
   // Reset the accumulators so the NEXT drain window starts from zero (third clock:
   // this is now the per-window reset — BeginSession no longer zeroes; a second
   // drain with no intervening accumulation returns zeros). The fp32 plane holds

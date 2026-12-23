@@ -335,6 +335,8 @@ class RenderConsumer : public IConsume {
   float CompositeAnchorScale(float participating_p99_y) const;
 
  private:
+  void AccumulateTransmission(const SimData& data);
+
   // task-339.3: per-class lane accumulation, split out of Consume() to keep its
   // cognitive complexity bounded. For each ray it evaluates the class predicate
   // (any / all) against the ray's component mask and adds the ray's Y into that

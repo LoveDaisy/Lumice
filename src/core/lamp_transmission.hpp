@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -52,7 +53,7 @@ struct TransmissionStats {
 };
 
 // Shared sparse projection. A CPU worker publishes one immutable batch to
-// both consumers. GPU backends retain a window until each device plane drains.
+// both consumers. GPU backends publish one per drain window.
 struct TransmissionPlanes {
   using Plane = std::unordered_map<int, std::array<double, 3>>;
   Plane image, far_image;
@@ -74,7 +75,7 @@ class TransmissionWindow {
  public:
   TransmissionStats Accumulate(const SceneConfig& scene, const TransmissionPlan& plan, const std::vector<WlEntry>& pool,
                                uint32_t seed, const lm_proj::ProjParams& view, bool far_shadow);
-  void DrainImage(float* xyz, float& landed);
+  void DrainImage(float* xyz, float& landed, std::shared_ptr<const TransmissionPlanes>* transmission = nullptr);
   void DrainFar(float* xyz);
   void DrainAnchor(std::vector<float>& anchor);
 

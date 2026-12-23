@@ -2322,7 +2322,7 @@ void ServerImpl::ConsumeData() {
     // a default-constructed SimData (queue shutdown / simulator early exit)
     // has ray_seg_count_ == 0 AND root_ray_count_ == 0. Discriminating on
     // root_ray_count_ correctly distinguishes the sentinel from:
-    //   - legacy CPU path: ray_seg_count_ non-zero;
+    //   - legacy CPU path: positive roots, even if no literal trace was generated;
     //   - backend exit-seam path: ray_seg_count_ zero + outgoing_d_/w_ populated
     //     (or empty for a zero-exit batch) but root_ray_count_ = ray_num > 0.
     // The earlier is_backend_path_ key falsely flagged exit-seam batches as
@@ -2363,22 +2363,12 @@ void ServerImpl::ConsumeData() {
       last_color_or_summand_overflow_.store(sim_data.color_degrade_counts_.or_summand_overflow,
                                             std::memory_order_release);
       last_color_class_overflow_.store(sim_data.color_degrade_counts_.color_class_overflow, std::memory_order_release);
-      // 0-exit-batch guard: backend exit-seam path may emplace a SimData with
-      // outgoing_d_ empty and ray_seg_count_ zero when all rays were filtered/absorbed
-      // (e.g. selective BD filter). Skip consumer projection so we don't
-      // dirty snapshot_dirty_/has_ever_consumed_ on a black contribution, but
-      // STILL fall through to sim_scene_cnt_-- below — that decrement is the
-      // counter invariant paired with GenerateScene's ++ (see simulator.cpp
-      // exit-seam: empty Emplace must reach the consumer's --). Do not move
-      // the -- inside this branch.
-      // S1 device-fused route: the backend accumulates XYZ on-device and
-      // emplaces a SimData carrying xyz_pixel_data_ with outgoing_d_ empty AND
-      // ray_seg_count_ zero. That payload IS renderable — without this clause it would
-      // be misclassified as a 0-exit black batch and the consumer skipped,
-      // dropping the entire device-fused image (zero output, parity corr=0).
-      bool has_renderable =
-          !sim_data.outgoing_d_.empty() || sim_data.ray_seg_count_ != 0 || !sim_data.xyz_pixel_data_.empty();
-      if (has_renderable) {
+      // An aimed CPU batch can have a direct lamp projection even if every
+      // root skipped literal tracing. Deliver batch projections intact to
+      // both consumers. Only the backend's plain exit list can be sliced.
+      const bool deliver_whole =
+          sim_data.ray_seg_count_ != 0 || sim_data.transmission_ || !sim_data.xyz_pixel_data_.empty();
+      if (deliver_whole || !sim_data.outgoing_d_.empty()) {
         auto t_lock0 = std::chrono::steady_clock::now();
         std::lock_guard<TicketMutex> lock(consumer_mutex_);
         auto t_lock1 = std::chrono::steady_clock::now();
@@ -2397,13 +2387,7 @@ void ServerImpl::ConsumeData() {
         // StatsConsumer accumulates both, so spreading them across chunks
         // would N×-count and break the stats invariant. (The deterministic
         // crystal count is the opposite case; see the chunk fill below.)
-        // Legacy CPU SimData (ray_seg_count_ non-zero) are
-        // delivered whole because their consumers project via per-ray
-        // indices into that batch, which has no clean sub-batch slice.
-        // NOLINTNEXTLINE(readability-identifier-naming) — local const flag, snake_case is project style for
-        // variables.
-        const bool is_exit_seam_path = sim_data.ray_seg_count_ == 0 && !sim_data.outgoing_d_.empty();
-        if (!is_exit_seam_path) {
+        if (deliver_whole) {
           for (auto& c : consumers_) {
             c->Consume(sim_data);
           }
@@ -2485,20 +2469,8 @@ void ServerImpl::ConsumeData() {
           first_consume_logged = true;
         }
       } else {
-        // 0-exit batch on the exit-seam path (all rays filtered/absorbed →
-        // outgoing_d_ empty AND ray_seg_count_ zero). A batch that ran to completion
-        // with a legitimately all-black result is still *valid data*: the
-        // simulation converged, the answer is just zero intensity. We flip
-        // has_ever_consumed_ so the frame's xyz results report
-        // has_valid_data=true, and dirty the snapshot so PrepareSnapshot
-        // produces a clean zero frame (without this, an all-black simulation
-        // — e.g. an impossible raypath filter — never sets has_valid_data, so
-        // the buffered poller waits for "valid data" forever and times out at
-        // 600s). The legacy CPU path never hit this because its ray_seg_count_
-        // is always non-zero, so has_renderable stayed true; the exit-seam path
-        // is the first to surface it. See doc/interfaces/capi-lifecycle-architecture.md
-        // ("zero-output completion").
-        //
+        // Even an entirely filtered batch must mark the frame valid and
+        // dirty the snapshot so polling can finish with a black image.
         // The batch contributes no pixels, but it did emit rays, and the
         // renderer's normalization divides by emitted energy — so it must be
         // consumed for its bookkeeping even though it has no image to add.

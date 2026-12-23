@@ -20,6 +20,11 @@ AnchorConsumer::AnchorConsumer()
 }
 
 void AnchorConsumer::Consume(const SimData& data) {
+  // The single-view lamp integral can be the only signal in this batch.
+  if (data.transmission_) {
+    for (const auto& [pixel, y] : data.transmission_->anchor_y)
+      anchor_y_[pixel] += y;
+  }
   // Mirrors RenderConsumer::Consume's own opening branch, and for the same reason: a
   // device-fused batch carries no host-side ray directions to project, only the plane the
   // device already accumulated. The two payload forms are mutually exclusive. The OUTER
@@ -29,11 +34,6 @@ void AnchorConsumer::Consume(const SimData& data) {
   if (!data.xyz_pixel_data_.empty()) {
     AccumulateDevicePlane(data);
     return;
-  }
-  // The single-view lamp integral can be the only signal in this batch.
-  if (!data.projected_.empty() && data.projected_.front().transmission_) {
-    for (const auto& [pixel, y] : data.projected_.front().transmission_->anchor_y)
-      anchor_y_[pixel] += y;
   }
   // Legacy-CPU worker-side projection: the worker already projected every outgoing ray of
   // this batch into anchor-plane pixel space (Simulator::SimulateOneWavelength, the flat

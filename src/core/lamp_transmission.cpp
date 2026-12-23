@@ -464,6 +464,9 @@ std::vector<TransmissionSample> SampleTransmission(const SceneConfig& scene, con
       }
       area *= sides / 6.;
     }
+    // One circumdiameter bounds the transverse shift for base overlap.
+    // Above this height the two refracted cones are disjoint for ice.
+    // Sample their shrinking arcs directly to reduce variance.
     if (height <= 1) {
       if (plan.mask & (z > 0 ? 1u : 2u))
         area += BasalArea(std::abs(z), std::sqrt(std::max(0., 1 - z * z)), phase, height, n);
@@ -535,7 +538,16 @@ TransmissionStats TransmissionPlanes::Project(const std::vector<TransmissionSamp
   return stats;
 }
 
-void TransmissionWindow::DrainImage(float* xyz, float& landed) {
+void TransmissionWindow::DrainImage(float* xyz, float& landed,
+                                    std::shared_ptr<const TransmissionPlanes>* transmission) {
+  if (transmission) {
+    transmission->reset();
+    // Far hits are also in image. The independent sky anchor can be the
+    // only nonempty plane when the lamp is outside the camera view.
+    if (!planes_.image.empty() || !planes_.anchor_y.empty())
+      *transmission = std::make_shared<const TransmissionPlanes>(std::exchange(planes_, TransmissionPlanes{}));
+    return;
+  }
   TransmissionPlanes::AddTo(planes_.image, xyz);
   planes_.image.clear();
   landed += static_cast<float>(planes_.landed);

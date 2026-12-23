@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <set>
 #include <vector>
@@ -276,6 +277,23 @@ TEST(LampTransmission, ClippedVolumeAndDestructivePlaneDrains) {
   std::fill(xyz.begin(), xyz.end(), 0);
   std::fill(anchor.begin(), anchor.end(), 0);
   landed = 0;
+  // A simulator drain takes the whole projection in double. The subsequent
+  // float readbacks must have no lamp contribution left to deliver.
+  const auto plan = PlanTransmission(scene, s.crystal, s.Descriptor(), s.pool, 4096);
+  const auto stats = window.Accumulate(scene, plan, s.pool, 43, proj, false);
+  std::shared_ptr<const TransmissionPlanes> projection;
+  window.DrainImage(xyz.data(), landed, &projection);
+  ASSERT_TRUE(projection);
+  EXPECT_GT(stats.landed, 0);
+  EXPECT_EQ(projection->landed, stats.landed);
+  double image_y = 0;
+  for (const auto& entry : projection->image)
+    image_y += entry.second[1];
+  double anchor_y = 0;
+  for (const auto& entry : projection->anchor_y)
+    anchor_y += entry.second;
+  EXPECT_NEAR(image_y, stats.landed, 1e-12);
+  EXPECT_NEAR(anchor_y, stats.landed, 1e-12);
   window.DrainImage(xyz.data(), landed);
   window.DrainAnchor(anchor);
   EXPECT_EQ(landed, 0);

@@ -50,7 +50,7 @@ void BuildWorkerProjectionSidecars(SimData& sim_data, const std::vector<RenderCo
       ComputeCmf(sim_data.curr_wl_, wl.cmf_x, wl.cmf_y, wl.cmf_z);
       auto planes = std::make_shared<TransmissionPlanes>();
       planes->Project(transmission, { wl }, proj_params, NeedsFarXyzShadow(cfg));
-      out.transmission_ = std::move(planes);
+      sim_data.transmission_ = std::move(planes);
     }
     out.main_pixel_.reserve(n);
     out.main_w_.reserve(n);

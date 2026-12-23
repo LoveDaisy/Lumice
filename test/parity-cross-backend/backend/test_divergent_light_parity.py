@@ -199,6 +199,51 @@ def _level_column(n):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("prefix, seed, expected", [(0, 3245, .001205746), (128, 54843, .00537124)])
+def test_segmentless_lamp_batch(tmp_path, monkeypatch, prefix, seed, expected):
+    """The last aimed root has no literal trace, but owns its direct projection."""
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "128")
+
+    def measure(n):
+        doc = _level_column(n)
+        doc["filter"][0]["raypath"] = [3, 6]
+        result = _run(doc, tmp_path / "segmentless.json", "legacy", seed)
+        assert result.emitted_energy == n
+        assert any("CPU lamp paths=6" in line for line in result.log_lines)
+        assert any("lamp transmission mask=252" in line for line in result.log_lines)
+        if n == 1:
+            assert any("first batch consumed (0 ray segments)" in line for line in result.log_lines)
+        return np.array([result.flt_buf[:, :, 1].sum(dtype=float),
+                         result.snapshot_intensity * .08 * 720 * 360, result.anchor_l99_sky / 2048])
+
+    # Fixed-seed increments from the original float exit stream at 555 nm.
+    before = measure(prefix) if prefix else 0
+    np.testing.assert_allclose(measure(prefix + 1) - before, expected, rtol=1e-4)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not _AVAILABLE, reason="requires Metal or CUDA")
+def test_faint_lamp_drain_windows(tmp_path, monkeypatch):
+    """A single device drain can be below float range in every pixel."""
+    n = 1 << 20
+    doc = _level_column(n)
+    doc["crystal"][0]["shape"]["height"] = 6e15
+    doc["scene"]["light_source"]["radius"] = 2
+    doc["filter"][0].update(raypath=[1, 2], symmetry="")
+    images = []
+    for batches in (64, 1):
+        monkeypatch.setenv("LUMICE_XYZ_DRAIN_BATCHES", str(batches))
+        result = _run(doc, tmp_path / "weak.json", _GPU, 617)
+        assert result.emitted_energy == n
+        assert any("lamp transmission mask=1" in line for line in result.log_lines)
+        images.append(result.flt_buf[:, :, 1].copy())
+    # The chord marginal below scales as 1/(radius * height^3).
+    expected = 7.416e-19 * (1e8 / 6e15)**3 * (.15 / 2) * n / 2e6
+    assert images[0].sum(dtype=float) == pytest.approx(expected, rel=.15, abs=0)
+    np.testing.assert_array_equal(*images)
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
 @pytest.mark.parametrize("path", [[1, 2], [2, 1]])
 def test_tall_column_basal_transmission(backend, tmp_path, path):
