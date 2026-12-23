@@ -54,8 +54,10 @@ function firstLine(msg) {
 
 function parseExtra(extra) {
   if (!extra) return "";
+  // The published runner metadata stores line breaks as a literal backslash-n pair
+  // (double-escaped upstream); treat both forms as separators for display only.
   return String(extra)
-    .split(/\r?\n/)
+    .split(/\r?\n|\\n/)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .join(" · ");
