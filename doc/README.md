@@ -102,12 +102,13 @@ Test organization, performance measurement, reference machines, and remote verif
 
 ### Interfaces
 
-Published C surfaces, lifecycle rules, package boundaries, and product-line decisions:
+Published C surfaces, lifecycle rules, package boundaries, web-data contracts, and product-line decisions:
 
 - [C API reference](interfaces/c_api.md) ([中文](interfaces/c_api_zh.md))
 - [C API lifecycle architecture](interfaces/capi-lifecycle-architecture.md)
 - [Analytic API](interfaces/analytic-api.md)
 - [API layering and product lines](interfaces/api-layering-and-product-lines.md)
+- [LOC history tooling and web-data interface](interfaces/loc-history-web-data.md)
 
 ## Other Collections
 
