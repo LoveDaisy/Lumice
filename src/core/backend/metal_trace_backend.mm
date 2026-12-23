@@ -165,17 +165,16 @@ constexpr uint32_t kInvalidIdU32 = 0xffffffffu;
 struct ExitStats {
   uint32_t count;
   float    w_sum;
-  float    tally_w;
-  float    tally_w2;
+  divergent::PlacementMoments tally;
   uint32_t lamp_exits;
 };
-static_assert(sizeof(ExitStats) == 20u,
+static_assert(sizeof(ExitStats) == 36u,
               "ExitStats size mismatch — must match MSL struct in lumice_trace.metal");
 static_assert(offsetof(ExitStats, count) == 0u, "ExitStats::count offset drift");
 static_assert(offsetof(ExitStats, w_sum) == 4u, "ExitStats::w_sum offset drift");
-static_assert(offsetof(ExitStats, tally_w) == 8u, "ExitStats::tally_w offset drift");
-static_assert(offsetof(ExitStats, lamp_exits) == 16u, "ExitStats::lamp_exits offset drift");
-static_assert(offsetof(ExitStats, tally_w2) == 12u, "ExitStats::tally_w2 offset drift");
+static_assert(offsetof(ExitStats, tally) == 8u, "ExitStats::tally_w offset drift");
+static_assert(offsetof(ExitStats, lamp_exits) == 32u, "ExitStats::lamp_exits offset drift");
+static_assert(offsetof(ExitStats, tally) + offsetof(divergent::PlacementMoments, w2) == 20u, "ExitStats::tally_w2 offset drift");
 
 // Mirror of the Metal-side KernelParams (host layout MUST match the .metal
 // struct field-for-field — all 4-byte scalars, natural alignment).
@@ -2965,11 +2964,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   }
   {
     auto* es = static_cast<ExitStats*>([exit_stats_buf_ contents]);
-    es->lamp_exits = 0u;
-    es->count = 0u;
-    es->w_sum = 0.0f;
-    es->tally_w = 0.0f;
-    es->tally_w2 = 0.0f;
+    *es = ExitStats{};
   }
 
   // task-268.7: caller may supply `existing_cb` so transit_root + trace share
@@ -3093,6 +3088,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   // Integrate while the device traces the complementary exits.
   if (transmission.mask) {
     const auto& view = planes_[0].desc;
+    assert(!alloc_tally_on_ || (ray_alloc_tally_.size() == 1 && ray_alloc_tally_[0].size() == 1));
     const auto direct = transmission_.Accumulate(*spec.scene, transmission, wl_pool_host_, gen_seed_,
                                                  view.proj, view.far_off != kNoFarPlane,
                                                  alloc_tally_on_ ? &ray_alloc_tally_[0][0] : nullptr);
@@ -3648,8 +3644,12 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
       auto& entry = impl_->ray_alloc_tally_[impl_->ms_idx][ci];
       entry.rays += ci_n;
       const double inv_c = alloc.corrections[ci] > 0.0f ? 1.0 / static_cast<double>(alloc.corrections[ci]) : 0.0;
-      entry.sum_w += static_cast<double>(impl_->last_dispatch_stats_.tally_w) * inv_c;
-      entry.sum_w2 += static_cast<double>(impl_->last_dispatch_stats_.tally_w2) * inv_c * inv_c;
+      const auto& tally = impl_->last_dispatch_stats_.tally;
+      for (uint32_t b = 0; b < divergent::kMomentBands; ++b) {
+        const double factor = inv_c / divergent::MomentScale(b);
+        entry.sum_w += tally.w[b] * factor;
+        entry.sum_w2 += tally.w2[b] * factor * factor;
+      }
     };
     for (size_t ci = 0; ci < crystal_cnt; ci++) {
       size_t ci_n = crystal_ray_num[ci];

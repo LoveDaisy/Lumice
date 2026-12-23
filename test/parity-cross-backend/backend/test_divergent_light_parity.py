@@ -157,6 +157,54 @@ def test_ball_transmission_radius_limit(backend, tmp_path):
 
 
 @pytest.mark.slow
+@pytest.mark.skipif(not _AVAILABLE, reason="requires a real Metal or enabled CUDA host")
+def test_single_entry_lamp_moments_across_dispatches(tmp_path, monkeypatch):
+    # Unbounded point source. Scaling distance by d divides each placement
+    # weight by d, so the unit-distance run checks BOTH logged moments even
+    # when a single squared winner exceeds the device float range.
+    monkeypatch.setenv("LUMICE_DISPATCH_RAY_NUM", "32768")
+    doc = lamp_scene("plate", ray_num=65539)
+    doc["crystal"][0]["axis"]["zenith"]["std"] = 1
+    doc["crystal"][0]["shape"]["height"] = .3
+    scene = doc["scene"]
+    scene["max_hits"] = 8
+    scene["scattering"][0]["entries"][0]["proportion"] = 7.25
+    light = scene["light_source"]
+    light.update(altitude=12, azimuth=0, spectrum="D65")
+    doc["render"][0]["view"]["elevation"] = 0
+
+    def trace(distance, mode):
+        light["distance"] = distance
+        scene["ray_allocation"] = mode
+        result = _run(doc, tmp_path / "lamp.json", _GPU, 2)
+        batches = [int(line.split("roots=")[1]) for line in result.log_lines
+                   if "lamp transmission mask=255 roots=" in line]
+        assert batches == [32768, 32768, 3]
+        assert sum("lamp single exit" in line for line in result.log_lines) == 3
+        return result
+
+    def moments(result):
+        final = next(line for line in result.log_lines if "RayAllocationOnline(final)" in line)
+        assert "p=7.25 q=1 rays=65539 " in final
+        match = re.search(r"sum_w=(\S+) sum_w2=(\S+)", final)
+        assert match
+        values = np.array(match.groups(), dtype=float)
+        assert np.all(np.isfinite(values) & (values > 0))
+        return values
+
+    unit = moments(trace(1, "adaptive"))
+    for distance in (2.0**-46, 2.0**-60, 2.0**80):
+        adaptive = trace(distance, "adaptive")
+        proportional = trace(distance, "proportional")
+        # Each log rounds independently to four significant digits.
+        np.testing.assert_allclose(moments(adaptive) * [distance, distance**2], unit, rtol=.0011)
+        assert adaptive.emitted_energy == proportional.emitted_energy > 0
+        xyz = proportional.flt_buf.astype(float) / proportional.emitted_energy
+        error = np.abs(adaptive.flt_buf.astype(float) / adaptive.emitted_energy - xyz)
+        assert error.sum() < 1e-5 * xyz.sum()
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("backend", _BACKENDS)
 def test_single_entry_adaptive_lamp_tally(backend, tmp_path):
     # At most eight roots give one independent transmission draw. Its

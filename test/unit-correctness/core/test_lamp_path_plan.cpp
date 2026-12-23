@@ -141,6 +141,34 @@ TEST(LampTransmission, EquatorialExitPartition) {
   EXPECT_EQ(mask(), 0u);
 }
 
+TEST(LampTransmission, DeviceMomentBandsSpanFinitePlacementWeights) {
+  for (float weight : { std::numeric_limits<float>::min(), std::nextafter(0x1p-62f, 0.0f), 0x1p-62f, 1.0f,
+                        std::nextafter(0x1p34f, 0.0f), 0x1p34f, std::numeric_limits<float>::max() }) {
+    dv::PlacementMoments sums{};
+    dv::TallyPlacement(sums, weight);
+    double sum = 0, squares = 0;
+    for (uint32_t b = 0; b < dv::kMomentBands; ++b) {
+      const double scale = dv::MomentScale(b);
+      sum += sums.w[b] / scale;
+      squares += sums.w2[b] / (scale * scale);
+    }
+    EXPECT_EQ(sum, weight);
+    const double expected = static_cast<double>(weight) * weight;
+    EXPECT_NEAR(squares, expected, expected * std::numeric_limits<float>::epsilon());
+  }
+}
+
+TEST(LampTransmission, SingleEntryShareIsIndependentOfMomentRange) {
+  RayAllocationEntryTally stats{};
+  stats.rays = 32768;
+  for (double square : { 0.0, std::numeric_limits<double>::max(), std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::quiet_NaN() }) {
+    stats.sum_w2 = square;
+    EXPECT_EQ(ComputeAdaptiveRayAllocationWeights({ 7.25f }, { stats }).at(0), 1);
+    EXPECT_EQ(ComputeAdaptiveRayAllocationWeights({ 0 }, { stats }).at(0), 0);
+  }
+}
+
 TEST(LampTransmission, AdaptiveSingleEntryCountsActualSamplesAndOnlyDealtRoots) {
   Scene s({ 3, 6 });
   s.prism.h_ = { DistributionType::kNoRandom, 1, 0 };

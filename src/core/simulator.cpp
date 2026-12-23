@@ -737,6 +737,12 @@ std::vector<float> ComputeAdaptiveRayAllocationWeights(const std::vector<float>&
   if (live == 0) {
     return q;  // nothing is dealt on this layer under p either
   }
+  // With no competing entry the normalized share is known even if a
+  // diagnostic moment is out of range. Never divide that moment by itself.
+  if (n == 1) {
+    q[0] = 1.0f;
+    return q;
+  }
   // raw_i = p_i · √(E[e²]_i), E[e²]_i estimated per DEALT ray (silent rays count
   // as e = 0, which is what Σw² / rays already says).
   std::vector<double> raw(n, 0.0);
@@ -777,7 +783,7 @@ RayAllocationOnline::RayAllocationOnline(const SceneConfig& scene) {
       p_[mi].push_back(s.crystal_proportion_);
     }
     cumulative_[mi].assign(layer.size(), RayAllocationEntryTally{});
-    // Cold start: with nothing measured every raw_i is 0 and the live entries
+    // Cold start: with nothing measured every raw_i is 0 and competing entries
     // land on the floor together — a uniform deal, from the one formula.
     snapshot->q[mi] = ComputeAdaptiveRayAllocationWeights(p_[mi], cumulative_[mi]);
   }
