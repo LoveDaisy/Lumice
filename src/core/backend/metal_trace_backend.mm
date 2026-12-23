@@ -62,7 +62,8 @@
 #include "core/projection.hpp"
 #include "core/raypath.hpp"
 #include "core/scatter_accum.hpp"
-#include "core/simulator.hpp"  // PartitionCrystalRayNum
+#include "core/ray_allocation.hpp"
+#include "core/simulator.hpp"  // detail::CountEntrySubTris / BuildEntrySubTris
 #include "core/trace_ops.hpp"
 #include "util/color_data.hpp"
 #include "util/env_knobs.hpp"
@@ -3560,16 +3561,14 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
     // corrections come from the one resolver; the corrections travel to the
     // gen / transit kernels as a per-dispatch scalar (both are per-ci dispatches).
     size_t crystal_cnt = ms_info.setting_.size();
-    const LayerRayAllocation alloc = ResolveLayerRayAllocation(
-        impl_->spec.scene->ray_allocation_, ms_info,
-        impl_->spec.ray_alloc != nullptr ? &impl_->spec.ray_alloc->q[impl_->ms_idx] : nullptr);
-    impl_->alloc_tally_on_ = alloc.adaptive;
     std::vector<double> carry(crystal_cnt, 0.0);
-    auto crystal_ray_num = PartitionCrystalRayNum(alloc.partition_weights, total_ray_num, carry);
-    if (first_ms) {
-      impl_->emitted_ray_equivalent_delta_this_batch_ +=
-          AccumulateFirstLayerEmittedRayEquivalentDelta(crystal_ray_num.get(), alloc.corrections, crystal_cnt);
-    }
+    const auto deal = DealLayerRays(impl_->spec.scene->ray_allocation_, ms_info,
+                                    impl_->spec.ray_alloc != nullptr ? &impl_->spec.ray_alloc->q[impl_->ms_idx] : nullptr,
+                                    total_ray_num, carry, first_ms);
+    const auto& alloc = deal.allocation;
+    const auto& crystal_ray_num = deal.counts;
+    impl_->emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;
+    impl_->alloc_tally_on_ = alloc.adaptive;
 
     // Pre-allocate root_*_buf to the full per-layer total. Each per-ci
     // dispatch only uses crystal_ray_num[ci] of it; sizing for the upper

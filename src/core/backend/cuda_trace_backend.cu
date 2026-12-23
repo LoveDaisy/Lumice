@@ -98,7 +98,8 @@
 #include "core/shared/projection_shared.h"  // RectangularForward / FisheyeEqualAreaForward
 #include "core/shared/traversal_shared.h"
 #include "core/trace_ops.hpp"
-#include "core/simulator.hpp"  // PartitionCrystalRayNum (multi-CI per-layer partition)
+#include "core/ray_allocation.hpp"
+#include "core/simulator.hpp"
 #include "util/logger.hpp"
 
 namespace lumice {
@@ -4790,9 +4791,6 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   // the host-roots fallback applies the same multiply on the host. carry is
   // per-(layer) persistent across batches (largest-remainder), mirroring the
   // legacy simulator's ray_alloc_carry[mi].
-  const LayerRayAllocation alloc = ResolveLayerRayAllocation(
-      impl_->scene_->ray_allocation_, ms_layer,
-      impl_->ray_alloc_ != nullptr ? &impl_->ray_alloc_->q[impl_->ms_layer_idx_] : nullptr);
   if (impl_->ray_alloc_carry_.size() < impl_->n_ms_layers_) {
     impl_->ray_alloc_carry_.resize(impl_->n_ms_layers_);
   }
@@ -4800,11 +4798,12 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   if (carry.size() != crystal_cnt) {
     carry.assign(crystal_cnt, 0.0);
   }
-  auto crystal_ray_num = PartitionCrystalRayNum(alloc.partition_weights, n, carry);
-  if (first_ms) {
-    impl_->emitted_ray_equivalent_delta_this_batch_ +=
-        AccumulateFirstLayerEmittedRayEquivalentDelta(crystal_ray_num.get(), alloc.corrections, crystal_cnt);
-  }
+  const auto deal = DealLayerRays(impl_->scene_->ray_allocation_, ms_layer,
+                                  impl_->ray_alloc_ != nullptr ? &impl_->ray_alloc_->q[impl_->ms_layer_idx_] : nullptr,
+                                  n, carry, first_ms);
+  const auto& alloc = deal.allocation;
+  const auto& crystal_ray_num = deal.counts;
+  impl_->emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;
 
   // Zero the layer's accumulators ONCE before the ci-loop: each ci's trace
   // dispatch APPENDS to d_exit_ / cont[out_slot] via atomic counters.

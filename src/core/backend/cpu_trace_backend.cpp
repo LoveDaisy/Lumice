@@ -15,8 +15,9 @@
 #include "core/crystal.hpp"
 #include "core/filter_spec.hpp"
 #include "core/math.hpp"
+#include "core/ray_allocation.hpp"
 #include "core/scatter_accum.hpp"
-#include "core/simulator.hpp"  // CollectData, PartitionCrystalRayNum
+#include "core/simulator.hpp"  // CollectData
 #include "core/trace_ops.hpp"
 
 namespace lumice {
@@ -312,14 +313,13 @@ LayerHandlePtr CpuTraceBackend::TraceLayer(const RootRaySource& roots) {
   // resolver, with a zeros carry (one session = one wavelength here, no
   // cross-wavelength accumulation).
   size_t crystal_cnt = ms_info.setting_.size();
-  const LayerRayAllocation alloc = ResolveLayerRayAllocation(
-      spec_.scene->ray_allocation_, ms_info, spec_.ray_alloc != nullptr ? &spec_.ray_alloc->q[ms_idx_] : nullptr);
   std::vector<double> carry(crystal_cnt, 0.0);
-  auto crystal_ray_num = PartitionCrystalRayNum(alloc.partition_weights, total_ray_num, carry);
-  if (first_ms) {
-    emitted_ray_equivalent_delta_this_batch_ +=
-        AccumulateFirstLayerEmittedRayEquivalentDelta(crystal_ray_num.get(), alloc.corrections, crystal_cnt);
-  }
+  const auto deal = DealLayerRays(spec_.scene->ray_allocation_, ms_info,
+                                  spec_.ray_alloc != nullptr ? &spec_.ray_alloc->q[ms_idx_] : nullptr, total_ray_num,
+                                  carry, first_ms);
+  const auto& alloc = deal.allocation;
+  const auto& crystal_ray_num = deal.counts;
+  emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;
 
   // Prepare bookkeeping buffer + the input init_data for InitRayOtherMs.
   RayBuffer all_data = AllocateAllData(*spec_.scene, total_ray_num);

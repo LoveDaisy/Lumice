@@ -25,6 +25,7 @@
 #include "config/sim_data.hpp"
 #include "core/def.hpp"
 #include "core/lamp_transmission.hpp"
+#include "core/ray_allocation.hpp"
 #include "core/simulator.hpp"
 #if defined(LUMICE_CUDA_ENABLED)
 #include "core/backend/cuda_trace_backend.hpp"  // CudaDeviceAvailable() for ResolveGpuRoute

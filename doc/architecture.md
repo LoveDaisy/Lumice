@@ -182,3 +182,20 @@ and `core/shared/spectral_sampling_shared.h` (host/Metal/CUDA integer selection 
 It reads spectral weights and CMFs without geometry or path plans. Execution callers retain proposal
 eligibility, pool construction, cache lifetime, RNG draws and SPD evaluation; lamp geometry stays
 in `lamp_path_plan.*` and `shared/lamp_path_shared.h`. See [backend sampling](backends/gpu-single-engine-implementation.md#81-cpu-侧为何不跟进逐光线波长as-built2026-09-25).
+
+### Host layer allocation and feedback
+
+`core/ray_allocation.{hpp,cpp}` owns integer partitioning, adaptive probability
+correction, first-layer emitted-equivalent deltas, cumulative feedback snapshots,
+and scene-change invalidation. `DealLayerRays` combines resolving a layer's shares,
+partitioning and its emission charge; it does not inspect light labels or trace rays.
+`core/shared/ray_allocation_shared.hpp` defines the tally and snapshot contract.
+Tracing reports true exits, including finite-source placements and separate
+transmission samples; allocation removes only the current entry's correction.
+
+Carry and scheduling remain caller-owned. The default CPU retains per-layer carry
+in each worker across wavelength and geometry batches, clearing it on generation changes. CpuTraceBackend and Metal start
+with zero carry at each layer call. CUDA retains per-layer carry across batches and
+clears it at session start. Workers still load feedback at execution time and
+publish after tracing; render recommits and analysis submissions retain their
+existing reset rules. Extraction does not synchronize these distinct clocks.

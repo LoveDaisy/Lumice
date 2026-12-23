@@ -5,10 +5,8 @@
 // the three trace backends (CpuTraceBackend, MetalTraceBackend, CudaTraceBackend)
 // and the legacy Simulator all WRITE the tally and must agree, to the letter, on
 // what each field means. They include this header and nothing else of the
-// simulator's; the formulas that CONSUME the tally
-// (ComputeAdaptiveRayAllocationWeights, ComputeRayAllocationCorrection) stay in
-// core/simulator.hpp, where the one host-side owner of the loop
-// (RayAllocationOnline) reads it.
+// simulator's; the host formulas and online feedback owner live in
+// core/ray_allocation.hpp.
 #ifndef CORE_SHARED_RAY_ALLOCATION_SHARED_H_
 #define CORE_SHARED_RAY_ALLOCATION_SHARED_H_
 
