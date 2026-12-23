@@ -86,6 +86,7 @@ FACE_LAYERS: dict[str, list[str]] = {
     "shell": ["fast-e2e", "ctest-unit-correctness"],
     "build-system": ["ctest"],
     "scripts": [],
+    "site": ["script-unit-pytest"],
     "github": [],
     "docs": [],
     "test-unit-tu": ["unit-gtest"],
@@ -345,6 +346,8 @@ class Faces:
             return "build-system", "root CMakeLists.txt, cmake/**", FACE_LAYERS["build-system"]
         if rel.startswith("scripts/"):
             return "scripts", "scripts/**", FACE_LAYERS["scripts"]
+        if rel.startswith("site/"):
+            return "site", "site/**", FACE_LAYERS["site"]
         if rel.startswith(".github/"):
             return "github", ".github/**", FACE_LAYERS["github"]
         raise DerivationError(

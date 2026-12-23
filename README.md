@@ -9,7 +9,7 @@ arbitrary multi-scattering scenes. CLI and GUI front-ends share the same simulat
 Inspired by [HaloPoint 2.0](https://www.ursa.fi/blogi/ice-crystal-halos/author/moriikon/) and
 [HaloSim 3.0](https://www.atoptics.co.uk/halo/halfeat.htm).
 
-[Download Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [System requirements and GPU options](doc/system-requirements.md)
+[Project site](https://lovedaisy.github.io/Lumice/) · [Download Lumice](https://github.com/LoveDaisy/Lumice/releases/latest) · [System requirements and GPU options](doc/system-requirements.md) · [CI Benchmarks](https://lovedaisy.github.io/Lumice/bench/) · [LOC History](https://lovedaisy.github.io/Lumice/loc/)
 
 <img src="doc/figs/sim05E_50M.jpg" width="600">
 
