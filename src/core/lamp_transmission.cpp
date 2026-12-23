@@ -11,8 +11,8 @@
 #include "core/anchor_buffer.hpp"
 #include "core/backend/wl_pool.hpp"
 #include "core/divergent_sampler.hpp"
-#include "core/lamp_path_plan.hpp"
 #include "core/lat_lut.hpp"
+#include "core/prism_path_geometry.hpp"
 #include "core/sample_transform.hpp"
 #include "core/shared/filter_shared.h"
 #include "core/shared/lat_path_selection.hpp"
@@ -324,7 +324,7 @@ TransmissionPlan PlanTransmission(const SceneConfig& scene, const Crystal& cryst
   }
   float height;
   if (light.beam_ || !WithinTransmissionRadius(light) || !axis.IsAzRotationallySymmetric() ||
-      !axis.IsRollRotationallySymmetric() || CheckLampPrism(cfg.param_, crystal, pool, height))
+      !axis.IsRollRotationallySymmetric() || CheckRegularPrism(cfg.param_, crystal, pool, height))
     return {};
   uint32_t eligible = scene.max_hits_ >= 2 && scene.max_hits_ <= 8 ? 255u : 0u;
   const auto& tilt = axis.latitude_dist;

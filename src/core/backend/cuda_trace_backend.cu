@@ -78,6 +78,7 @@
 #include "core/crystal.hpp"
 #include "core/divergent_sampler.hpp"
 #include "core/lamp_path_plan.hpp"
+#include "core/shared/lamp_path_shared.h"
 #include "core/lamp_transmission.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
@@ -1019,7 +1020,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
   // interaction below consumes its low nibble. Empty proposals have zero
   // weight and decode to the invalid polygon sentinel.
   const uint32_t entry = d_from_poly[tid];
-  uint32_t from_poly = directed ? divergent::LampEntryPolygon(entry) : entry;
+  uint32_t from_poly = directed ? prism::EntryPolygon(entry) : entry;
   uint32_t remaining = entry >> 4;
 
   // Per-ray crystal->world rotation (row-major). frame invariant 6.
@@ -1284,7 +1285,7 @@ __global__ void trace_single_ms_kernel(const float* __restrict__ d_dirs,        
     // The orbit filter alone would credit a different member reached
     // from an overlapping proposal. Require the chosen literal as well.
     if (directed) {
-      if (hit_poly != divergent::LampEntryPolygon(remaining)) {
+      if (hit_poly != prism::EntryPolygon(remaining)) {
         break;
       }
       remaining >>= 4;
@@ -1746,7 +1747,7 @@ __global__ void transit_multi_ms_kernel(
 // One per backend, shared by populations using wavelength importance sampling.
 // Keep the CDF and the geometry validated against its pool together.
 struct CudaLampPlan {
-  divergent::LampPlan paths;
+  prism::PathSet paths;
   uint32_t cdf[kWlPoolSizeMax + 1];
 };
 static_assert(kWlPoolSizeMax <= lm_pcg::kUniformCount / 16);
@@ -6309,7 +6310,7 @@ size_t CudaTraceBackendTestHooks::ReadbackRootEntryPoint(std::vector<float>& p_o
             "ReadbackRootEntryPoint D2H d_from_poly_");
   if (impl.packed_roots_) {
     for (auto& face : face_out) {
-      face = divergent::LampEntryPolygon(face);
+      face = prism::EntryPolygon(face);
     }
   }
   return count;

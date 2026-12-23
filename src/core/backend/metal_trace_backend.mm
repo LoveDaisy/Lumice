@@ -42,6 +42,7 @@
 #include "core/filter_spec.hpp"
 #include "core/geo3d.hpp"
 #include "core/lamp_path_plan.hpp"
+#include "core/shared/lamp_path_shared.h"
 #include "core/lamp_transmission.hpp"
 #include "core/lat_lut.hpp"          // BuildLatLut / LatLut (330.2 unified LUT sampler)
 #include "core/anchor_buffer.hpp"    // BuildAnchorProjParams / kAnchorWidth (exposure anchor)
@@ -759,7 +760,7 @@ struct MetalTraceBackend::Impl {
   // Reset() as a defensive session-boundary cleanup.
   struct RootDispatch {
     GenRootKernelParams params;
-    divergent::LampPlan plan{};
+    prism::PathSet plan{};
     uint32_t use_lamp_cdf = 0;
   };
   std::optional<RootDispatch> pending_gen_params_{};
@@ -4442,7 +4443,7 @@ size_t MetalTraceBackendTestHooks::ReadbackRootTf(std::vector<uint32_t>& out, si
   out.assign(count, 0u);
   std::memcpy(out.data(), [impl.root_tf_buf contents], count * sizeof(uint32_t));
   if (impl.root_literal_count_) {
-    for (auto& word : out) { word = divergent::LampEntryPolygon(word); }
+    for (auto& word : out) { word = prism::EntryPolygon(word); }
   }
   return count;
 }

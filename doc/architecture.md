@@ -195,8 +195,17 @@ Use `scripts/build.sh` and `scripts/test.sh` rather than reconstructing target c
 Spectral proposal math lives in `core/spectral_sampling.hpp` (host CDF and continuous inverse)
 and `core/shared/spectral_sampling_shared.h` (host/Metal/CUDA integer selection and mass correction).
 It reads spectral weights and CMFs without geometry or path plans. Execution callers retain proposal
-eligibility, pool construction, cache lifetime, RNG draws and SPD evaluation; lamp geometry stays
-in `lamp_path_plan.*` and `shared/lamp_path_shared.h`. See [backend sampling](backends/gpu-single-engine-implementation.md#81-cpu-侧为何不跟进逐光线波长as-built2026-09-25).
+eligibility, pool construction, cache lifetime, RNG draws and SPD evaluation.
+Lamp dispatch and sampling live in `lamp_path_plan.*` and `shared/lamp_path_shared.h`.
+`prism_path_geometry.*` owns deterministic regular-prism recognition, its common
+optical preconditions, and literal side-entry unfolding. Both Lamp dispatch and
+parallel-face transmission use the same recognition; only corridor dispatch
+restricts height to [0.05,5]. `shared/prism_path_shared.h` owns packed paths and
+padded deterministic proposal bounds, using only the host/device shims. It has
+no finite-source or RNG dependency. Lamp callers retain eligibility and full
+sorted/deduplicated symmetry-orbit ownership; the Lamp shared sampler retains
+angular measure, PCG draws, proposal density and the full-support height mixture.
+The actual trace remains the acceptance authority. Sun routing is unchanged. See [backend sampling](backends/gpu-single-engine-implementation.md#81-cpu-侧为何不跟进逐光线波长as-built2026-09-25).
 
 ### Host layer allocation and feedback
 

@@ -52,6 +52,7 @@
 #include "core/exit_seam.hpp"
 #include "core/lamp_path_plan.hpp"
 #include "core/raypath.hpp"
+#include "core/shared/lamp_path_shared.h"
 #include "cuda_test_helpers.hpp"  // scrum-328.2 Step 5: shared scene / render fixtures
 #include "support/env_var.hpp"
 #include "support/incidence_sampling_oracle.hpp"
@@ -545,7 +546,7 @@ TEST(CudaRichExit, DirectedLampEntryAndFlux) {
   ComputeWlPool(crystal, true, IlluminantType::kA, 0, 0, size, pool);
   const auto cdf = spectral::WavelengthCdf(pool, lm_pcg::kUniformCount);
   const auto desc = detail::BuildDeviceFilterDesc(setting.filter_, crystal, setting.crystal_.axis_);
-  divergent::LampPlan plan{};
+  prism::PathSet plan{};
   ASSERT_EQ(MakeLampPlan(setting.crystal_.param_, crystal, desc, pool, 1, false, plan), nullptr);
   double error = 0, mass = 0;
   for (uint32_t i = 0; i < kCheck; ++i) {
