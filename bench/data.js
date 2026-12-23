@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798011222029,
+  "lastUpdate": 1798011227951,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4818,54 +4818,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "200a0430b25f1d1a2c13430a11eeb8d5bd282857",
-          "message": "Merge pull request #748 from LoveDaisy/goal/sync-path-inspector-doc-with-independent-main-pi\n\nSync path-inspector doc with independent main-picture layers",
-          "timestamp": "2026-12-08T20:28:35+08:00",
-          "tree_id": "95f93308fb3799022c023bbc0fef41dca2194332",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/200a0430b25f1d1a2c13430a11eeb8d5bd282857"
-        },
-        "date": 1796733372136,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1058397.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1021209.4,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1043097.5,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 970152.1,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V45 96-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "9e094ee462c6f0bcda73ac71611ba71ab25f30b5",
           "message": "Merge pull request #750 from LoveDaisy/goal/refactor-2d-caustic-x-junctions-with-two-stage-h\n\nRefactor 2D caustic X-junctions with two-stage Hessian pairing",
           "timestamp": "2026-12-08T22:05:03+08:00",
@@ -9600,6 +9552,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 582614.9,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b2ad7f05215efd8adbd149c1ca61141f7ea8127",
+          "message": "Merge pull request #861 from LoveDaisy/goal/cut-release-5-2-1\n\nCut release 5.2.1",
+          "timestamp": "2026-12-23T15:30:31+08:00",
+          "tree_id": "f848ab7fbd3e30413aa4fea7d6ff70ebbdaac335",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/7b2ad7f05215efd8adbd149c1ca61141f7ea8127"
+        },
+        "date": 1798011227454,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1001144.2,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1002463.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 840002,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 553990.1,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
