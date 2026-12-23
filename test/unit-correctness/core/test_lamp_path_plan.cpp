@@ -18,6 +18,7 @@
 #include "core/lamp_transmission.hpp"
 #include "core/math.hpp"
 #include "core/optics.hpp"
+#include "core/ray_allocation.hpp"
 #include "core/shared/filter_shared.h"
 #include "core/simulator.hpp"
 #include "core/spectral_sampling.hpp"

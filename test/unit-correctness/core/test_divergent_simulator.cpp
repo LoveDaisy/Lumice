@@ -20,6 +20,7 @@
 #include "core/def.hpp"
 #include "core/divergent_sampler.hpp"
 #include "core/lamp_path_plan.hpp"
+#include "core/ray_allocation.hpp"
 #include "core/simulator.hpp"
 #include "core/spectral_sampling.hpp"
 #include "core/trace_ops.hpp"

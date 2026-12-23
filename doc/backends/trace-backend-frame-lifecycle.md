@@ -199,3 +199,13 @@ let a photon change refraction index mid-path.
 `WlPoolSize()` exposes it for tests). A static analysis bug that would have
 produced a flat spectrum (weight=0) on the `cpu_backend` was caught by the
 anti-silent-regression hard gate deployed in §2's `IsOutgoing` path.
+
+## Host layer deals
+
+All live trace callers use `core/ray_allocation.hpp`'s `DealLayerRays` for
+partition counts, per-entry correction and the first-layer emission delta.
+Backends own carry storage and resets: CpuTraceBackend and Metal use fresh zero
+carry per layer call; CUDA retains per-layer carry until BeginSession. Device
+storage, continuation scheduling and true-exit tally collection stay local.
+The host allocation module neither changes the session's feedback snapshot nor
+publishes feedback during a layer trace.

@@ -40,8 +40,9 @@
 #include "core/def.hpp"
 #include "core/geo3d.hpp"
 #include "core/math.hpp"
+#include "core/ray_allocation.hpp"
 #include "core/scatter_accum.hpp"
-#include "core/simulator.hpp"  // PartitionCrystalRayNum
+#include "core/simulator.hpp"
 #include "core/trace_ops.hpp"
 #include "metal_test_helpers.hpp"
 #include "util/color_data.hpp"

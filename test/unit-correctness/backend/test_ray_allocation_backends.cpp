@@ -62,6 +62,7 @@
 #include "core/backend/trace_backend.hpp"
 #include "core/def.hpp"
 #include "core/exit_seam.hpp"
+#include "core/ray_allocation.hpp"
 #include "core/simulator.hpp"
 
 #if defined(__APPLE__)

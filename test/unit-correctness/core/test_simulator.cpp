@@ -23,6 +23,7 @@
 #include "core/filter_spec.hpp"
 #include "core/geo3d.hpp"
 #include "core/math.hpp"
+#include "core/ray_allocation.hpp"
 #include "core/raypath.hpp"
 #include "core/shared/lat_path_selection.hpp"
 #include "core/simulator.hpp"
@@ -2670,3 +2671,38 @@ TEST(RayAllocationInputsChanged, IndifferentFieldsDoNotRestartTheTallyAndTheOthe
 }
 
 }  // namespace lumice
+
+TEST(LayerRayDeal, CarryClocksAndFirstLayerCharge) {
+  lumice::MsInfo layer;
+  layer.setting_.resize(3);
+  layer.setting_[0].crystal_proportion_ = 1.0f;
+  layer.setting_[1].crystal_proportion_ = 3.0f;
+  layer.setting_[2].crystal_proportion_ = 0.0f;
+  const std::vector<float> q{ 3.0f, 1.0f, 0.0f };
+  std::vector<double> carry(3, 0.0);
+  size_t totals[3]{};
+  double charge = 0.0;
+  for (int batch = 0; batch < 4; ++batch) {
+    const auto deal = DealLayerRays(lumice::SceneConfig::RayAllocationMode::kAdaptive, layer, &q, 1, carry, true);
+    EXPECT_TRUE(deal.allocation.adaptive);
+    EXPECT_EQ(deal.counts[0] + deal.counts[1] + deal.counts[2], 1u);
+    EXPECT_EQ(deal.counts[2], 0u);
+    for (size_t ci = 0; ci < 3; ++ci) {
+      totals[ci] += deal.counts[ci];
+    }
+    charge += 1.0 + deal.emitted_equivalent_delta;
+  }
+  EXPECT_EQ(totals[0], 3u);
+  EXPECT_EQ(totals[1], 1u);
+  EXPECT_DOUBLE_EQ(charge, 3.0 * static_cast<double>(1.0f / 3.0f) + 3.0);
+  EXPECT_EQ(carry, (std::vector<double>{ 0.0, 0.0, 0.0 }));
+  for (size_t budget : { 0u, 1u, 7u, 19u }) {
+    std::vector<double> fresh(3, 0.0);
+    const auto deal =
+        DealLayerRays(lumice::SceneConfig::RayAllocationMode::kProportional, layer, &q, budget, fresh, false);
+    EXPECT_FALSE(deal.allocation.adaptive);
+    EXPECT_EQ(deal.counts[0] + deal.counts[1] + deal.counts[2], budget);
+    EXPECT_DOUBLE_EQ(deal.emitted_equivalent_delta, 0.0);
+    EXPECT_EQ(deal.allocation.corrections, (std::vector<float>{ 1.0f, 1.0f, 1.0f }));
+  }
+}

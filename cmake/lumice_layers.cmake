@@ -283,6 +283,8 @@ set(LUMICE_LAYER_sim_FILES
   core/metal_filter_match_src.mm
   core/scatter_accum.hpp
   core/shared/filter_shared.h
+  core/ray_allocation.cpp
+  core/ray_allocation.hpp
   core/simulator.cpp
   core/simulator.hpp
   core/trace_ops.hpp
