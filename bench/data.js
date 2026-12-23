@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797997532912,
+  "lastUpdate": 1797997535406,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9620,50 +9620,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "1854de1c36a22efa5d8439c3704033d569fc4b9f",
-          "message": "Merge pull request #744 from LoveDaisy/goal/cut-release-5-0-0\n\nCut release 5.0.0",
-          "timestamp": "2026-12-08T12:42:40+08:00",
-          "tree_id": "d953b4c5532107fb444f3574d6fa35ab9b793f00",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/1854de1c36a22efa5d8439c3704033d569fc4b9f"
-        },
-        "date": 1796705445423,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "3de7d0f33644b30e0144e05a4c4870901d5eb96a",
           "message": "Merge pull request #745 from LoveDaisy/goal/unblock-the-windows-release-import-check\n\nfix(release): recognize MSVC satellite runtime imports",
           "timestamp": "2026-12-08T17:12:12+08:00",
@@ -14003,6 +13959,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4ff2ac61d5b2da56d80ace3b0f422816d255e3a9",
+          "message": "Merge pull request #857 from LoveDaisy/goal/add-test-sh-slow-scope-and-tiered-local-verifica\n\nAdd test.sh slow scope and tiered local verification policy",
+          "timestamp": "2026-12-23T11:42:44+08:00",
+          "tree_id": "a9f9f245639bcf1d47ecf89fea23bc73e59f6abd",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/4ff2ac61d5b2da56d80ace3b0f422816d255e3a9"
+        },
+        "date": 1797997534917,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 93.5,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.3,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.9,
             "unit": "%"
           }
         ]
