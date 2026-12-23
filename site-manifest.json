@@ -81,23 +81,23 @@
     },
     {
       "path": "assets/home.css",
-      "bytes": 9815,
-      "sha256": "39fa923ded821748a04c2168ce5acf27cb1d9a220225e68ba01423c6b3514aa9"
+      "bytes": 10261,
+      "sha256": "4351b88cd4abbd1d18623f26bb4249bab1b4fa43108dee6911c44d4929b7fd5d"
     },
     {
       "path": "assets/home.js",
-      "bytes": 5852,
-      "sha256": "44ff86da68e679c641eaaba1dc08b03050ff28fc863722003f8a55b8161d49b2"
+      "bytes": 5973,
+      "sha256": "06886931bf3c58bc764558f1e00897f437fa796faae3b7972efcf073faf685c1"
     },
     {
       "path": "assets/i18n.js",
-      "bytes": 53260,
-      "sha256": "b711a55eda7d67e90401ffa9051c9db8ca61c34adc204f578271464ec632ed90"
+      "bytes": 55109,
+      "sha256": "9abacc01f857529e23d2e85511bc374846099439cdd8dd85dd18a63be1e30664"
     },
     {
       "path": "assets/loc.js",
-      "bytes": 32524,
-      "sha256": "b93cd98802aa237ca213ef72505a34cf2af5a327b4d937aaed284c48c6134dbf"
+      "bytes": 32591,
+      "sha256": "64c6cea8a9415eb6bbea7233b8af73f921afbb18186f3335cff4afbd485263a9"
     },
     {
       "path": "assets/lumice_icon.png",
@@ -111,8 +111,8 @@
     },
     {
       "path": "assets/shell.js",
-      "bytes": 6903,
-      "sha256": "d78752a4483ba70fedac120bae43f3577f457903ffd5da1bf01798435e80e136"
+      "bytes": 7042,
+      "sha256": "ddd78c0b9297ebff94f19bb0e0c48e1e5db82f9d22a8197047525450cf454f0c"
     },
     {
       "path": "assets/tokens.css",
@@ -121,18 +121,18 @@
     },
     {
       "path": "bench/index.html",
-      "bytes": 6702,
-      "sha256": "c78ec8f1a19c597810a44a4a066c38e574ca4b41a63098b54986893724c4342e"
+      "bytes": 6766,
+      "sha256": "9a42eba1e641dfcbed8fde65ea2275494659f366930f35d2ecef8b60e180e13d"
     },
     {
       "path": "index.html",
-      "bytes": 36434,
-      "sha256": "1ab58f70036ec1a67b4d3566293b96985a1bde8821dfdff24d56dd512341863a"
+      "bytes": 37931,
+      "sha256": "f170a097a34b7ef8b52dc3a64a0f5e2b7d5d617c6cff0720c465563c67939007"
     },
     {
       "path": "loc/data/loc_history.json",
-      "bytes": 244917,
-      "sha256": "9c9dbcff81a5a146c019d10638b115b9f4a27debcb552aeffc7d21f7ac473498"
+      "bytes": 244920,
+      "sha256": "841ecf2941119325f1b6899f130ad975ab7ef089add5a4971483ea8bc12f758f"
     },
     {
       "path": "loc/index.html",

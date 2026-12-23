@@ -762,7 +762,7 @@ function renderDashboard() {
     <section class="chart-card">
       <div class="chart-card-head">
         <h2 class="chart-card-title">${escapeHtml(viewTitle)} · ${escapeHtml(measureTitle)}</h2>
-        <span class="chart-card-meta">${slice ? `${slice.points.length} ${slice.tl.granularity}` : ""}</span>
+        <span class="chart-card-meta">${slice ? t(lang, `loc.period.${slice.tl.granularity}${slice.points.length === 1 ? ".one" : ""}`, { n: slice.points.length }) : ""}</span>
       </div>
       <div class="chart-viewport" id="loc-chart-viewport" tabindex="0"></div>
       <div class="chart-hint">
