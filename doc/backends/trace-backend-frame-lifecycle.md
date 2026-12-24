@@ -225,3 +225,33 @@ transforms. CUDA host generation reads initial records from its materialized
 history. Metal host generation consumes the active workspace instead; its
 existing history storage remains outside the scope of this CPU optimization.
 Metal and CUDA storage and device generation are unchanged.
+
+## Metal preparation and retention
+
+`MetalTraceBackend::BeginSession` performs batch borrowing, renderer descriptor preparation,
+seed activation, native resource preparation, wavelength/transport preparation and exit binding
+in that order. The seed gate runs once per backend; subsequent batches keep host RNG state and
+root/transit indices. Seed zero keeps Sun on host generation; Lamp obtains a native seed from
+the existing host RNG draw. Resource ownership remains local to Objective-C++ and ARC.
+
+The entire preparation sequence, including session copying, host container growth and
+color/filter construction, shares one C++ exception boundary. The session becomes open only
+on successful return. On failure, `Reset` waits for any pending command buffer, clears
+transient dispatch parameters, renderer descriptors, filter bindings and the borrowed
+`SessionSpec`, and rethrows the original exception; stale test captures are discarded.
+Renderer-count refusal still precedes acquisition. This is cleanup, not transactional rollback
+of already acquired resources, seed activation or shape-change resets.
+
+Device/queue/PSOs, grow-only native work buffers and RNG advancement belong to the backend.
+Packed layout, color-class drain metadata, image/far/class/landed planes, transmission
+contributions and the independent full-sky anchor belong to their drain windows and remain
+available after `EndSession`. Reset does not clear these accumulators. Shape/allocation changes
+retain their native reset rules. During same-shape preparation the committed class mapping
+stays readable; the next class table and lane mapping are published together after throwing
+color/filter preparation succeeds. A failed open can therefore drain the previous window
+immediately, without a successful reopen.
+Destructive drains retain their native reset rules; anchor and color windows can drain
+independently. The shared native regression compares two nonempty Sun/Lamp batches against
+separate drains from an equivalently initialized peer, including eligible far planes, landed
+weights, class lanes and anchors; unequal batches expose both loss and duplication while
+allowing native reduction order and CUDA fold precision.

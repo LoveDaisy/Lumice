@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "config/raypath_color_config.hpp"
+#include "core/anchor_buffer.hpp"
 #include "core/backend/trace_backend.hpp"
 #if defined(__APPLE__)
 #include "core/backend/metal_trace_backend.hpp"
@@ -146,6 +147,15 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
   const auto expected = drain(oracle, true);
   backend.BeginSession(spec);
   backend.EndSession();
+#if defined(__APPLE__)
+  auto invalid_colors = std::make_shared<RaypathColorConfig>(*colors);
+  invalid_colors->classes_[0].match_[0].layer_ = static_cast<IdType>(scene.ms_.size());
+  spec.raypath_color = invalid_colors;
+  // A failed same-shape preparation must retain the previous window's lane
+  // metadata as well as its native buffer, without requiring a successful reopen.
+  EXPECT_THROW(backend.BeginSession(spec), std::invalid_argument);
+  spec.raypath_color = colors;
+#endif
   const auto retained = drain(backend, true);
   auto compare = [](const auto& left, const auto& right) {
     EXPECT_EQ(left.size(), right.size());
@@ -163,6 +173,10 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
   for (size_t i = 0; i < std::get<2>(expected).size(); ++i) {
     EXPECT_NEAR(std::get<2>(expected)[i], std::get<2>(retained)[i], 1e-4f * std::get<2>(expected)[i]);
   }
+  drain(backend, false);
+  backend.BeginSession(spec);
+  backend.EndSession();
+  // A successful empty reopen must not reveal stale lanes missed by that drain.
   drain(backend, false);
   auto lamp_scene = scene;
   lamp_scene.light_source_.spectrum_ = IlluminantType::kD65;
@@ -182,15 +196,86 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
       lamp_scene.light_source_.lamp_ = param;
       spec.scene = &lamp_scene;
     }
-    for (int batch = 0; batch < 2; ++batch) {
-      backend.BeginSession(spec);
-      auto layer = backend.TraceLayer(RootRaySource::FromHost(roots));
+    // Fresh peers consume the same two consecutive RNG ranges. Draining the oracle
+    // between batches changes only the reduction window, never the sampling stream.
+    Backend combined;
+    Backend separate;
+    auto trace = [&](Backend& device, size_t count) {
+      device.BeginSession(spec);
+      auto batch_roots = roots;
+      batch_roots.count = count;
+      auto layer = device.TraceLayer(RootRaySource::FromHost(batch_roots));
       EXPECT_NE(layer, nullptr);
-      backend.EndSession();
+      device.EndSession();
+    };
+    trace(combined, roots.count);
+    trace(separate, roots.count);
+    const auto first = drain(separate, true);
+    std::vector<float> first_anchor;
+    separate.ReadbackAnchorBuffer(first_anchor);
+    // Unequal batch sizes make last-only and first-only losses distinguishable.
+    trace(combined, roots.count / 2);
+    trace(separate, roots.count / 2);
+    const auto second = drain(separate, true);
+    const auto together = drain(combined, true);
+    std::vector<float> second_anchor;
+    std::vector<float> combined_anchor;
+    separate.ReadbackAnchorBuffer(second_anchor);
+    combined.ReadbackAnchorBuffer(combined_anchor);
+    const size_t anchor_size = static_cast<size_t>(kAnchorWidth) * kAnchorHeight;
+    EXPECT_EQ(first_anchor.size(), anchor_size);
+    EXPECT_EQ(second_anchor.size(), anchor_size);
+    EXPECT_EQ(combined_anchor.size(), anchor_size);
+    auto check_sum = [](const auto& one, const auto& two, const auto& total) {
+      EXPECT_EQ(one.size(), two.size());
+      EXPECT_EQ(one.size(), total.size());
+      if (one.size() != two.size() || one.size() != total.size() || one.empty()) {
+        return;
+      }
+      const double sum_one = std::accumulate(one.begin(), one.end(), 0.0);
+      const double sum_two = std::accumulate(two.begin(), two.end(), 0.0);
+      const double sum_total = std::accumulate(total.begin(), total.end(), 0.0);
+      EXPECT_GT(sum_one, 0);
+      EXPECT_GT(sum_two, 0);
+      // Native fp32 atomics and CUDA's float-to-double window fold can change
+      // reduction order. Bound both local values and the independent energy sum.
+      const double tolerance = 3e-4;
+      EXPECT_NEAR(sum_total, sum_one + sum_two, tolerance * (sum_one + sum_two));
+      const double peak = *std::max_element(total.begin(), total.end());
+      for (size_t i = 0; i < one.size(); ++i) {
+        EXPECT_NEAR(total[i], static_cast<double>(one[i]) + two[i], tolerance * peak);
+      }
+      // The acceptance interval must reject either missing batch and either
+      // duplicated batch, rather than merely accepting any positive frame.
+      EXPECT_GT(sum_one, 100 * tolerance * (sum_one + sum_two));
+      EXPECT_GT(sum_two, 100 * tolerance * (sum_one + sum_two));
+    };
+    auto check_planes = [&](const auto& one, const auto& two, const auto& total) {
+      EXPECT_EQ(one.size(), two.size());
+      EXPECT_EQ(one.size(), total.size());
+      for (size_t r = 0; r < std::min({ one.size(), two.size(), total.size() }); ++r) {
+        SCOPED_TRACE(r);
+        check_sum(one[r], two[r], total[r]);
+      }
+    };
+    check_planes(std::get<0>(first), std::get<0>(second), std::get<0>(together));
+    check_planes(std::get<1>(first), std::get<1>(second), std::get<1>(together));
+    check_planes(std::get<3>(first), std::get<3>(second), std::get<3>(together));
+    check_sum(std::get<2>(first), std::get<2>(second), std::get<2>(together));
+    check_sum(first_anchor, second_anchor, combined_anchor);
+    for (int empty = 0; empty < 2; ++empty) {
+      drain(combined, false);
+      drain(separate, false);
+      // Anchor drains are independent of XYZ, far, class and landed windows.
+      for (Backend* device : { &combined, &separate }) {
+        std::vector<float> anchor;
+        device->ReadbackAnchorBuffer(anchor);
+        EXPECT_EQ(anchor.size(), anchor_size);
+        EXPECT_EQ(std::accumulate(anchor.begin(), anchor.end(), 0.0), 0);
+      }
     }
-    drain(backend, true);
-    drain(backend, false);
   }
+
   auto accumulate = [&]() {
     backend.BeginSession(spec);
     auto layer = backend.TraceLayer(RootRaySource::FromHost(roots));
