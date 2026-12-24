@@ -672,6 +672,42 @@ LM_FN uint32_t categorical_sample(LM_THREAD const float* weights, uint32_t n, fl
   return n - 1u;
 }
 
+// Conditional entry for a known local incidence and selected shape. CUDA passes
+// sliced geometry with tri_off=0; Metal passes pool geometry and an absolute
+// offset. The categorical draw is consumed even for an empty shape; only a
+// nonempty shape consumes the two point draws. Empty slices never read geometry.
+// Polygon lookup/sentinel conversion and source/carried weights belong to callers.
+LM_FN uint32_t sample_projected_entry(LM_THREAD PcgStream& stream, LM_THREAD const float* d_crystal,
+                                      LM_DEVICE const float* tri_norm, LM_DEVICE const float* tri_area,
+                                      LM_DEVICE const float* tri_vtx, uint32_t tri_off, uint32_t tri_cnt,
+                                      LM_THREAD float* p, LM_THREAD float& proj_sum, LM_THREAD float& s_total) {
+  float proj_prob[kMaxTriPerKernel];
+  uint32_t n_tri = tri_cnt;
+  if (n_tri > kMaxTriPerKernel) {
+    n_tri = kMaxTriPerKernel;
+  }
+  proj_sum = 0.0f;
+  s_total = 0.0f;
+  for (uint32_t t = 0u; t < n_tri; ++t) {
+    uint32_t g = tri_off + t;
+    float dot = d_crystal[0] * tri_norm[g * 3u + 0u] + d_crystal[1] * tri_norm[g * 3u + 1u] +
+                d_crystal[2] * tri_norm[g * 3u + 2u];
+    proj_prob[t] = LM_FMAX(-dot * tri_area[g], 0.0f);
+    proj_sum += proj_prob[t];
+    s_total += tri_area[g];
+  }
+  float u_cat = pcg_uniform(stream);
+  uint32_t tri_id = tri_off + categorical_sample(proj_prob, n_tri, u_cat);
+  if (tri_cnt == 0u) {
+    p[0] = 0.0f;
+    p[1] = 0.0f;
+    p[2] = 0.0f;
+  } else {
+    sample_triangle(stream, tri_vtx + tri_id * 9u, p);
+  }
+  return tri_id;
+}
+
 }  // namespace lm_pcg
 // NOLINTEND(readability-identifier-naming)
 

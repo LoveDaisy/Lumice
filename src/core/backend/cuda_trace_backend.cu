@@ -1625,50 +1625,13 @@ __global__ void transit_multi_ms_kernel(
   // 3. Triangle area × facing weighted pick. kMaxTriPerKernel-sized stack
   //    array; every pool shape's tri_cnt is BeginSession-validated to fit
   //    (BuildGeomPool throws BackendUnavailableError on any shape > kMaxTriPerKernel).
-  float proj_prob[lm_pcg::kMaxTriPerKernel];
-  uint32_t n_tri = shape_tri_cnt;   // per-ray shape's triangle count (was gp.tri_count)
-  if (n_tri > lm_pcg::kMaxTriPerKernel) {
-    n_tri = lm_pcg::kMaxTriPerKernel;  // defensive; host should have already throw'd
-  }
-  // proj_sum (= A along d) and s_total (= S) of THIS ray's pool shape ride the
-  // same walk — per ray, since rays of one dispatch draw different shapes.
-  float proj_sum = 0.0f;
-  float s_total = 0.0f;
-  for (uint32_t t = 0u; t < n_tri; ++t) {
-    float dot = d_crystal[0] * d_tri_norm_ray[t * 3u + 0u]
-              + d_crystal[1] * d_tri_norm_ray[t * 3u + 1u]
-              + d_crystal[2] * d_tri_norm_ray[t * 3u + 2u];
-    // -dot * area: negate so triangles whose outward normal opposes the ray
-    // (i.e. the ray enters that face) get positive weight; clamp the rest to
-    // zero (mirrors Metal lumice_trace.metal:1265).
-    proj_prob[t] = fmaxf(-dot * d_tri_area_ray[t], 0.0f);
-    proj_sum += proj_prob[t];
-    s_total += d_tri_area_ray[t];
-  }
-  float u_cat = lm_pcg::pcg_uniform(stream);
-  uint32_t tri_id = lm_pcg::categorical_sample(proj_prob, n_tri, u_cat);
-
-  // 4. Uniform sample inside the chosen triangle → entry point p.
   float p[3];
+  float proj_sum;
+  float s_total;
+  uint32_t tri_id = lm_pcg::sample_projected_entry(stream, d_crystal, d_tri_norm_ray, d_tri_area_ray,
+                                                 d_tri_vtx_ray, 0u, shape_tri_cnt, p, proj_sum, s_total);
+  uint16_t to_face_u16 = shape_tri_cnt == 0u ? kInvalidIdU16 : d_tri_to_poly_ray[tri_id];
 
-  // 5. tri_to_poly. kInvalidId (uint16_t 0xffff) signals "triangle has no
-  //    polygon backing under the coplanar-floor predicate" — mirror Metal's
-  //    InitRay_p_fid zero-weight fallback so downstream trace dispatches see
-  //    a benign drop (w=0 short-circuits the entry-face emit and main loop).
-  //    K-shape degenerate-slot guard (mirrors gen_root_kernel): shape_tri_cnt
-  //    == 0 → shape_tri_off aliases the next slot's triangles / pool tail, so
-  //    skip both reads and route into the kInvalidId zero-weight drop.
-  //    Non-degenerate rays are unaffected (AC2 bit-exact path unchanged).
-  uint16_t to_face_u16;
-  if (shape_tri_cnt == 0u) {
-    p[0] = 0.0f;
-    p[1] = 0.0f;
-    p[2] = 0.0f;
-    to_face_u16 = kInvalidIdU16;
-  } else {
-    lm_pcg::sample_triangle(stream, d_tri_vtx_ray + tri_id * 9u, p);
-    to_face_u16 = d_tri_to_poly_ray[tri_id];
-  }
   // Carried weight × this (layer, ci)'s ray-allocation correction: the
   // continuation layer re-deals its rays, so it owes its own host-computed
   // factor (1.0f under proportional allocation, an exact multiply) — times the
@@ -1907,45 +1870,13 @@ __global__ void gen_root_kernel(float* __restrict__ d_root_d,           // 3 × 
   const uint16_t* d_tri_to_poly_ray = d_tri_to_poly +    shape_tri_off;
 
   // 3. Triangle area × facing weighted pick → uniform point on the chosen tri.
-  float proj_prob[lm_pcg::kMaxTriPerKernel];
-  uint32_t n_tri = shape_tri_cnt;   // per-ray shape's triangle count (was gp.tri_count)
-  if (n_tri > lm_pcg::kMaxTriPerKernel) {
-    n_tri = lm_pcg::kMaxTriPerKernel;  // defensive; host already throw'd otherwise
-  }
-  //    proj_sum (= A along d) and s_total (= S) of THIS ray's pool shape ride
-  //    the same walk — per ray, since rays of one dispatch draw different shapes.
-  float proj_sum = 0.0f;
-  float s_total = 0.0f;
-  for (uint32_t t = 0u; t < n_tri; ++t) {
-    float dot = d_crystal[0] * d_tri_norm_ray[t * 3u + 0u] + d_crystal[1] * d_tri_norm_ray[t * 3u + 1u] +
-                d_crystal[2] * d_tri_norm_ray[t * 3u + 2u];
-    proj_prob[t] = fmaxf(-dot * d_tri_area_ray[t], 0.0f);
-    proj_sum += proj_prob[t];
-    s_total += d_tri_area_ray[t];
-  }
-  float u_cat = lm_pcg::pcg_uniform(stream);
-  uint32_t tri_id = lm_pcg::categorical_sample(proj_prob, n_tri, u_cat);
   float p[3];
+  float proj_sum;
+  float s_total;
+  uint32_t tri_id = lm_pcg::sample_projected_entry(stream, d_crystal, d_tri_norm_ray, d_tri_area_ray,
+                                                 d_tri_vtx_ray, 0u, shape_tri_cnt, p, proj_sum, s_total);
+  uint16_t to_face_u16 = shape_tri_cnt == 0u ? kInvalidIdU16 : d_tri_to_poly_ray[tri_id];
 
-  // 4. tri_to_poly. kInvalidId → zero-weight drop (InitRay_p_fid fallback).
-  //    K-shape degenerate-slot guard: when shape_tri_cnt == 0 (ring0-legal
-  //    zero-triangle Crystal that "contributes nothing"), shape_tri_off aliases
-  //    the NEXT pool slot's packed triangles (or runs past the pool tail on the
-  //    last slot), so sampling tri_id 0 here would silently read a neighbor
-  //    shape's vtx / tri_to_poly. Skip both reads and route into the existing
-  //    kInvalidId zero-weight drop below — same sentinel, no new mechanism.
-  //    Non-degenerate rays never take this branch, so the K==0 / AC2 bit-exact
-  //    path is numerically unchanged.
-  uint16_t to_face_u16;
-  if (shape_tri_cnt == 0u) {
-    p[0] = 0.0f;
-    p[1] = 0.0f;
-    p[2] = 0.0f;
-    to_face_u16 = kInvalidIdU16;
-  } else {
-    lm_pcg::sample_triangle(stream, d_tri_vtx_ray + tri_id * 9u, p);
-    to_face_u16 = d_tri_to_poly_ray[tri_id];
-  }
   // Per-ray spd weight × this dispatch's ray-allocation correction
   // (host-computed; 1.0f under proportional allocation, an exact multiply)
   // × the projected-area entry weight A / (S/2) (lm_pcg::entry_weight —
