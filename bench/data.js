@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798087058979,
+  "lastUpdate": 1798087061142,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "9e53cc1a889d11f87ac593acf51fdcdbce501aa2",
-          "message": "Merge pull request #762 from LoveDaisy/goal/polish-crystal-cards-edit-entry-analyze-list-and\n\nPolish crystal cards, Edit Entry, Analyze list, and Link cues",
-          "timestamp": "2026-12-09T18:52:34+08:00",
-          "tree_id": "2453c772df752340f091216937c7e4adde40ad15",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/9e53cc1a889d11f87ac593acf51fdcdbce501aa2"
-        },
-        "date": 1796814193162,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 96.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.1,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 96.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "29b1b8469240207ff2e8dc506cef2ec76a7b03b9",
           "message": "Merge pull request #761 from LoveDaisy/goal/soften-ci-duration-gate-slim-slow-tests-harden-l\n\nSoften CI duration gate, slim slow tests, harden Linux apt",
           "timestamp": "2026-12-09T19:07:23+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 95.2,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "35475ecc74400a6251c1c80d9417880277723676",
+          "message": "Merge pull request #874 from LoveDaisy/goal/share-gpu-orientation-and-root-parameter-packing\n\nShare GPU orientation and root parameter packing across CUDA and Metal",
+          "timestamp": "2026-12-24T12:34:44+08:00",
+          "tree_id": "72c68f18905b5d4de044b630e68b684c0d9d00f8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/35475ecc74400a6251c1c80d9417880277723676"
+        },
+        "date": 1798087060716,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 101.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.8,
             "unit": "%"
           }
         ]
