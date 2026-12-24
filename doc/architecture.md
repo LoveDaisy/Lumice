@@ -250,3 +250,5 @@ with zero carry at each layer call. CUDA retains per-layer carry across batches 
 clears it at session start. Workers still load feedback at execution time and
 publish after tracing; render recommits and analysis submissions retain their
 existing reset rules. Extraction does not synchronize these distinct clocks.
+
+GPU root parameter preparation uses the host-only `core/backend/gpu_root_params.hpp` for physical orientation, representative triangle count and incident cone conversion. Both GPU backends use `lm_pcg::GenRootKernelParams` directly; its 104-byte layout, alignment and every offset are compiler asserted in `pcg_shared.h`. Seeds, ray bases, allocation overrides, pool counts and dispatch resources remain backend owned. CUDA transit retains its unused zero incident cone and unit wavelength pool; Metal transit retains generation defaults. Finite-placement proposal uses the same canonical value. Density high/low packing remains independent in `MakeDeviceDivergentParams`.

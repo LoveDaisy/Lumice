@@ -36,6 +36,7 @@
 // math functions LM_*  macros expand to. No extra includes required because
 // `lumice_trace.metal` already pulls in <metal_stdlib>.
 #else
+#include <cstddef>
 #include <cstdint>
 #endif
 
@@ -197,6 +198,44 @@ struct GenRootKernelParams {
   float alloc_correction;
   uint32_t divergent;  // Uniform body-frame incidence instead of a distant solar cap.
 };
+
+// Enforced by native C++, CUDA and MSL compilers at the wire authority.
+#if defined(__METAL_VERSION__)
+#define LM_PCG_OFFSET_OF(type, member) __builtin_offsetof(type, member)
+#else
+#define LM_PCG_OFFSET_OF(type, member) offsetof(type, member)
+#endif
+static_assert(sizeof(GenRootKernelParams) == 104, "root parameter size");
+static_assert(alignof(GenRootKernelParams) == 4, "root parameter alignment");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, gen_seed) == 0, "root parameter gen_seed offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, gen_ray_base) == 4, "root parameter gen_ray_base offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, gen_ray_base_hi) == 8, "root parameter gen_ray_base_hi offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, num_rays) == 12, "root parameter num_rays offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, tri_count) == 16, "root parameter tri_count offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, sun_lon) == 20, "root parameter sun_lon offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, sun_lat) == 24, "root parameter sun_lat offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, sun_half_angle) == 28, "root parameter sun_half_angle offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, wl_pool_size) == 32, "root parameter wl_pool_size offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, lat_path) == 36, "root parameter lat_path offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, lat_dist_type) == 40, "root parameter lat_dist_type offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, lat_mean_rad) == 44, "root parameter lat_mean_rad offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, lat_std_rad) == 48, "root parameter lat_std_rad offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, lat_rejection_m) == 52, "root parameter lat_rejection_m offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, lat_lut_n) == 56, "root parameter lat_lut_n offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, az_type) == 60, "root parameter az_type offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, az_mean_rad) == 64, "root parameter az_mean_rad offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, az_std_rad) == 68, "root parameter az_std_rad offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, az_pad) == 72, "root parameter az_pad offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, roll_type) == 76, "root parameter roll_type offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, roll_mean_rad) == 80, "root parameter roll_mean_rad offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, roll_std_rad) == 84, "root parameter roll_std_rad offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, roll_pad) == 88, "root parameter roll_pad offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, pool_shape_count) == 92, "root parameter pool_shape_count offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, alloc_correction) == 96, "root parameter alloc_correction offset");
+static_assert(LM_PCG_OFFSET_OF(GenRootKernelParams, divergent) == 100, "root parameter divergent offset");
+
+
+#undef LM_PCG_OFFSET_OF
 
 // --- PCG hash + stream ----------------------------------------------------
 
