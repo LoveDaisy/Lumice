@@ -94,7 +94,7 @@ UploadFacts MakeCompletedFacts() {
   facts.actual_queried = true;
   facts.actual_width = 1024;
   facts.actual_height = 512;
-  facts.actual_internal_format = 0x88B1;  // GL_RGB16F
+  facts.actual_internal_format = 0x881A;  // GL_RGBA16F
   return facts;
 }
 
@@ -293,7 +293,7 @@ TEST(DiagnosticsEventTaxonomy, CompletedXyzEventCarriesEveryFactsGroup) {
   ASSERT_TRUE(ev["actual_texture"].is_object());
   EXPECT_EQ(ev["actual_texture"]["state"], "queried");
   EXPECT_EQ(ev["actual_texture"]["width"], 1024);
-  EXPECT_EQ(ev["actual_texture"]["internal_format_hex"], "0x88B1");
+  EXPECT_EQ(ev["actual_texture"]["internal_format_hex"], "0x881A");
   EXPECT_EQ(ev["view_settings_at_upload"]["resolution_tier"], 4096);
   // Fields the witness context did not carry read as explicit nulls, never as
   // fabricated zeros; the generation counts from the first server instance.

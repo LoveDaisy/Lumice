@@ -1162,8 +1162,9 @@ TEST(XyzStripPlan, BudgetOverrideAndTailAreAllRowGranular) {
   // The production cut of the archive size: the budget buys whole rows, the count is the ceil,
   // and the two slots together stay inside the ~4 MiB staging budget.
   const g::XyzStripPlan big = g::ComputeXyzStripPlan(8192, 4096, 0);
-  EXPECT_EQ(big.row_bytes, static_cast<size_t>(8192) * 3 * sizeof(uint16_t));
-  EXPECT_GT(big.rows_per_strip, 0);
+  EXPECT_EQ(big.row_bytes, static_cast<size_t>(8192) * 4 * sizeof(uint16_t));
+  EXPECT_EQ(big.rows_per_strip, 32);
+  EXPECT_EQ(big.row_bytes, 65536u);
   EXPECT_EQ(big.slot_bytes, static_cast<size_t>(big.rows_per_strip) * big.row_bytes);
   EXPECT_EQ(big.strip_count, (4096 + big.rows_per_strip - 1) / big.rows_per_strip);
   EXPECT_LE(2 * big.slot_bytes, 2 * g::kXyzStagingSlotTargetBytes);
@@ -1174,7 +1175,7 @@ TEST(XyzStripPlan, BudgetOverrideAndTailAreAllRowGranular) {
   const g::XyzStripPlan small = g::ComputeXyzStripPlan(16, 10, 0);
   EXPECT_EQ(small.rows_per_strip, 10);
   EXPECT_EQ(small.strip_count, 1);
-  EXPECT_EQ(small.slot_bytes, static_cast<size_t>(16) * 10 * 3 * sizeof(uint16_t));
+  EXPECT_EQ(small.slot_bytes, static_cast<size_t>(16) * 10 * 4 * sizeof(uint16_t));
 
   // The override only shrinks: 2-row strips of a 9-row frame are 2,2,2,2,1 — four full strips
   // and a one-row tail, the cut the multi-strip witnesses ride.
@@ -1186,9 +1187,9 @@ TEST(XyzStripPlan, BudgetOverrideAndTailAreAllRowGranular) {
   const g::XyzStripPlan uncapped = g::ComputeXyzStripPlan(8192, 4096, 100000);
   EXPECT_EQ(uncapped.rows_per_strip, big.rows_per_strip);
 
-  // Odd width: a row is still one unit (width*6 bytes, even, alignment 2), never split.
+  // Odd width: a row is still one unit (width*8 bytes, even, alignment 2), never split.
   const g::XyzStripPlan odd = g::ComputeXyzStripPlan(15, 9, 2);
-  EXPECT_EQ(odd.row_bytes, static_cast<size_t>(15) * 3 * sizeof(uint16_t));
+  EXPECT_EQ(odd.row_bytes, static_cast<size_t>(15) * 4 * sizeof(uint16_t));
   EXPECT_EQ(odd.strip_count, 5);
 
   // Degenerate sizes stay sane: a one-row frame is one one-row strip; a width so wide the

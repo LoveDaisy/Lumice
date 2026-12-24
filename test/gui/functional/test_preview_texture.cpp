@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "gui/export_fbo_renderer.hpp"
+#include "gui/gl_common.h"
 #include "gui/gui_state.hpp"
 #include "gui/preview_downgrade.hpp"
 #include "support/gui_readiness.hpp"
@@ -61,6 +62,7 @@ struct FaultUploadRequest {
   std::atomic<bool> strip_rows_requested{ false };
   std::atomic<bool> strip_rows_done{ false };
   int strip_rows_value = 0;
+  bool dirty_unpack = false;
   gui::UploadResult uploadhalf_result;
   gui::UploadResult uploadhalfnstaging_result;
   const std::vector<uint16_t>* half = nullptr;
@@ -122,6 +124,7 @@ struct FaultUploadRequest {
     hook_cleared = false;
     upload8_requested = false;
     upload8_done = false;
+    dirty_unpack = false;
     uploadxyz_requested = false;
     uploadxyz_done = false;
     uploadnstaging_requested = false;
@@ -263,20 +266,48 @@ void FaultUploadGuiFunc(ImGuiTestContext* /*ctx*/) {
     g_fault.upload8_done = true;
   }
   if (g_fault.uploadxyz_requested && !g_fault.uploadxyz_done) {
+    if (g_fault.dirty_unpack) {
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, g_fault.width + 3);
+      glPixelStorei(GL_UNPACK_SKIP_ROWS, 1);
+      glPixelStorei(GL_UNPACK_SKIP_PIXELS, 2);
+      glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_TRUE);
+    }
     g_fault.uploadxyz_result = gui::g_preview.UploadXyzTexture(g_fault.xyz->data(), g_fault.width, g_fault.height);
     g_fault.uploadxyz_done = true;
   }
   if (g_fault.uploadnstaging_requested && !g_fault.uploadnstaging_done) {
+    if (g_fault.dirty_unpack) {
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, g_fault.width + 3);
+      glPixelStorei(GL_UNPACK_SKIP_ROWS, 1);
+      glPixelStorei(GL_UNPACK_SKIP_PIXELS, 2);
+      glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_TRUE);
+    }
     g_fault.uploadxyz_result =
         gui::g_preview.UploadXyzTextureNoStaging(g_fault.xyz->data(), g_fault.width, g_fault.height);
     g_fault.uploadnstaging_done = true;
   }
   if (g_fault.uploadhalf_requested && !g_fault.uploadhalf_done) {
+    if (g_fault.dirty_unpack) {
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, g_fault.width + 3);
+      glPixelStorei(GL_UNPACK_SKIP_ROWS, 1);
+      glPixelStorei(GL_UNPACK_SKIP_PIXELS, 2);
+      glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_TRUE);
+    }
     g_fault.uploadhalf_result =
         gui::g_preview.UploadXyzHalfTexture(g_fault.half->data(), g_fault.width, g_fault.height, g_fault.half_scale);
     g_fault.uploadhalf_done = true;
   }
   if (g_fault.uploadhalfnstaging_requested && !g_fault.uploadhalfnstaging_done) {
+    if (g_fault.dirty_unpack) {
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, g_fault.width + 3);
+      glPixelStorei(GL_UNPACK_SKIP_ROWS, 1);
+      glPixelStorei(GL_UNPACK_SKIP_PIXELS, 2);
+      glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_TRUE);
+    }
     g_fault.uploadhalfnstaging_result = gui::g_preview.UploadXyzHalfTextureNoStaging(
         g_fault.half->data(), g_fault.width, g_fault.height, g_fault.half_scale);
     g_fault.uploadhalfnstaging_done = true;
@@ -647,9 +678,10 @@ CenterPixel CapturePreviewCenterPixel(ImGuiTestContext* ctx) {
   return out;
 }
 
-void UploadXyzAndWait(ImGuiTestContext* ctx, const std::vector<float>& xyz, int w, int h) {
+void UploadXyzAndWait(ImGuiTestContext* ctx, const std::vector<float>& xyz, int w, int h, bool dirty_unpack = false) {
   g_fault.Reset();
   g_fault.xyz = &xyz;
+  g_fault.dirty_unpack = dirty_unpack;
   g_fault.width = w;
   g_fault.height = h;
   g_fault.uploadxyz_requested = true;
@@ -659,8 +691,10 @@ void UploadXyzAndWait(ImGuiTestContext* ctx, const std::vector<float>& xyz, int 
 
 // The half-bits twin of UploadXyzAndWait: drives UploadXyzHalfTexture (staged) on the main
 // thread through the shared request channel.
-void UploadXyzHalfAndWait(ImGuiTestContext* ctx, const std::vector<uint16_t>& bits, float scale, int w, int h) {
+void UploadXyzHalfAndWait(ImGuiTestContext* ctx, const std::vector<uint16_t>& bits, float scale, int w, int h,
+                          bool dirty_unpack = false) {
   g_fault.Reset();
+  g_fault.dirty_unpack = dirty_unpack;
   g_fault.half = &bits;
   g_fault.half_scale = scale;
   g_fault.width = w;
@@ -671,9 +705,10 @@ void UploadXyzHalfAndWait(ImGuiTestContext* ctx, const std::vector<uint16_t>& bi
 }
 
 // Same channel, for the client-memory half entry (recovery tier 1's representation).
-void UploadXyzHalfNoStagingAndWait(ImGuiTestContext* ctx, const std::vector<uint16_t>& bits, float scale, int w,
-                                   int h) {
+void UploadXyzHalfNoStagingAndWait(ImGuiTestContext* ctx, const std::vector<uint16_t>& bits, float scale, int w, int h,
+                                   bool dirty_unpack = false) {
   g_fault.Reset();
+  g_fault.dirty_unpack = dirty_unpack;
   g_fault.half = &bits;
   g_fault.half_scale = scale;
   g_fault.width = w;
@@ -1611,8 +1646,8 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       ResetTestState();
       SetFaultAndWait(ctx, -1, 0);
       SetStripRowsAndWait(ctx, 2);  // every arm multi-strip: the representation, not the cut, is under test
-      constexpr int kW = 12;
-      constexpr int kH = 8;
+      constexpr int kW = 13;
+      constexpr int kH = 9;
       const std::vector<float> frame = XyzCoordinatePattern(kW, kH, /*seed=*/53);
       const size_t components = frame.size();
       const float scale = gui::ComputeXyzHalfScale(frame.data(), components);
@@ -1623,9 +1658,25 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       ExpectVisibleExposurePremise(ctx, frame, kW, kH);
       const std::vector<unsigned char> float_frame = CapturePreviewFullFrame(ctx);
       IM_CHECK(!float_frame.empty());
+      // Contaminated unpack state must not alter either definitions or same-size updates.
+      UploadXyzAndWait(ctx, frame, kW, kH, true);
+      IM_CHECK(g_fault.uploadxyz_result.ok);
+      IM_CHECK_EQ(g_fault.uploadxyz_result.actual_internal_format, static_cast<unsigned int>(GL_RGBA16F));
+      IM_CHECK(CapturePreviewFullFrame(ctx) == float_frame);
+      g_fault.Reset();
+      g_fault.xyz = &frame;
+      g_fault.width = kW;
+      g_fault.height = kH;
+      g_fault.dirty_unpack = true;
+      g_fault.uploadnstaging_requested = true;
+      ctx->Yield(2);
+      IM_CHECK(g_fault.uploadnstaging_done);
+      IM_CHECK(g_fault.uploadxyz_result.ok);
+      IM_CHECK_EQ(g_fault.uploadxyz_result.actual_internal_format, static_cast<unsigned int>(GL_RGBA16F));
+      IM_CHECK(CapturePreviewFullFrame(ctx) == float_frame);
       gui::g_preview.ClearTexture();
       ctx->Yield(2);
-      UploadXyzHalfAndWait(ctx, bits, scale, kW, kH);
+      UploadXyzHalfAndWait(ctx, bits, scale, kW, kH, true);
       IM_CHECK(g_fault.uploadhalf_result.ok);
       if (!((gui::g_preview.GetXyzTextureScale()) == (scale))) {
         IM_ERRORF("%s", "the held scale is the display scale, unchanged");
@@ -1637,7 +1688,7 @@ void RegisterPreviewTextureTests(ImGuiTestEngine* engine) {
       }
       gui::g_preview.ClearTexture();
       ctx->Yield(2);
-      UploadXyzHalfNoStagingAndWait(ctx, bits, scale, kW, kH);
+      UploadXyzHalfNoStagingAndWait(ctx, bits, scale, kW, kH, true);
       IM_CHECK(g_fault.uploadhalfnstaging_result.ok);
       const std::vector<unsigned char> half_client_frame = CapturePreviewFullFrame(ctx);
       IM_CHECK_EQ(half_client_frame.size(), float_frame.size());
