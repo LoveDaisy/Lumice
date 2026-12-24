@@ -209,3 +209,19 @@ carry per layer call; CUDA retains per-layer carry until BeginSession. Device
 storage, continuation scheduling and true-exit tally collection stay local.
 The host allocation module neither changes the session's feedback snapshot nor
 publishes feedback during a layer trace.
+
+## CPU segment history
+
+`SegmentHistory` borrows either a full `RayBuffer` or a length and capacity.
+Batch appends saturate at capacity, including the final slot, so root offsets
+and divergent incident-direction lookup retain the same indices after saturation.
+The default CPU worker retains its capacity high-water across changing batch sizes.
+Only its synchronous full-buffer test observer enables record storage; observer
+selection occurs before appends and preserves ray, recorder, component and optional
+chain columns. `CpuTraceBackend` has no such observer and starts a fresh count for
+each layer call. Filter matching reads recorders in the active workspace, never
+history. Continuation and per-exit records keep their existing ownership and frame
+transforms. CUDA host generation reads initial records from its materialized
+history. Metal host generation consumes the active workspace instead; its
+existing history storage remains outside the scope of this CPU optimization.
+Metal and CUDA storage and device generation are unchanged.

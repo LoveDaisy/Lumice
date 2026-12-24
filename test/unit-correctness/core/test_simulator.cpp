@@ -1963,16 +1963,20 @@ void SnapshotAllDataForAlloc(void* ctx, const RayBuffer& all_data) {
 // `online` null = the batch binds no RayAllocationOnline (a proportional scene, or
 // an analysis session's shape under an adaptive one).
 AllocRunOutput RunLegacy(const SceneConfig& scene, size_t ray_num, size_t batches, uint32_t seed,
-                         std::shared_ptr<RayAllocationOnline> online = nullptr) {
+                         std::shared_ptr<RayAllocationOnline> online = nullptr, bool observe = true,
+                         bool analysis = false, const std::vector<size_t>& schedule = {}) {
   auto config_queue = std::make_shared<Queue<SimBatch>>();
   auto data_queue = std::make_shared<Queue<SimData>>();
   Simulator sim(config_queue, data_queue, seed);
   AllocRunOutput out;
-  sim.SetAllDataObserverForTest(&SnapshotAllDataForAlloc, &out.all_data);
+  sim.SetAnalysisChainId(analysis, FilterConfig::kSymP | FilterConfig::kSymB | FilterConfig::kSymD);
+  if (observe) {
+    sim.SetAllDataObserverForTest(&SnapshotAllDataForAlloc, &out.all_data);
+  }
   auto shared_scene = std::make_shared<const SceneConfig>(scene);
   for (size_t b = 0; b < batches; ++b) {
     SimBatch batch;
-    batch.ray_num_ = ray_num;
+    batch.ray_num_ = schedule.empty() ? ray_num : schedule.at(b);
     batch.scene_ = shared_scene;
     batch.generation_ = 1;
     batch.ray_alloc_online_ = online;
@@ -2706,3 +2710,208 @@ TEST(LayerRayDeal, CarryClocksAndFirstLayerCharge) {
     EXPECT_EQ(deal.allocation.corrections, (std::vector<float>{ 1.0f, 1.0f, 1.0f }));
   }
 }
+
+namespace lumice {
+TEST(SegmentHistory, SaturationIncludesFinalSlotAndDoesNotReadRecords) {
+  RayBuffer source;
+  source.Reset(33, true);
+  source.size_ = 33;
+  for (size_t i = 0; i < source.size_; ++i) {
+    source[i].root_ray_idx_ = i;
+    source.SetComponent(i, i + 10);
+    source.SetChainId(i, static_cast<uint32_t>(i + 20));
+    for (size_t j = 0; j < 40; ++j) {
+      source.RecorderAppend(i, static_cast<uint8_t>(j));
+    }
+  }
+  for (size_t capacity : { 0u, 1u, 31u, 32u, 33u, 34u, 65u }) {
+    RayBuffer records;
+    records.Reset(capacity, true);
+    size_t length = 0;
+    SegmentHistory counted(length, capacity);
+    SegmentHistory observed(records);
+    for (size_t batch = 0; batch < 4; ++batch) {
+      counted.EmplaceBack(source);
+      observed.EmplaceBack(source);
+      EXPECT_EQ(counted.Size(), records.size_);
+      EXPECT_EQ(length, std::min(capacity, (batch + 1) * source.size_));
+    }
+    for (size_t i = 0; i < records.size_; ++i) {
+      EXPECT_EQ(records[i].root_ray_idx_, i % 33);
+      EXPECT_EQ(records.ComponentAt(i), i % 33 + 10);
+      EXPECT_EQ(records.ChainIdAt(i), i % 33 + 20);
+      EXPECT_EQ(records.RecorderAt(i).size_, 40u);
+      for (size_t j = 0; j < 40; ++j) {
+        EXPECT_EQ(records.RecorderDataPtr(i)[j], j);
+      }
+    }
+  }
+}
+
+TEST(SegmentHistory, ObserverDoesNotChangeMultipleLayersOrFollowingBatches) {
+  for (size_t roots : { 1u, 31u, 32u, 33u, 103u }) {
+    auto scene = MakeTwoEntryScene(SceneConfig::RayAllocationMode::kProportional);
+    scene.ms_[0].prob_ = 0.4f;
+    scene.ms_.push_back(scene.ms_[0]);
+    scene.ms_[1].prob_ = 0;
+    auto observed = RunLegacy(scene, roots, 3, 137, nullptr, true, true, { roots, 1, roots * 2 });
+    auto counted = RunLegacy(scene, roots, 3, 137, nullptr, false, true, { roots, 1, roots * 2 });
+    if (observed.batches.size() != counted.batches.size() || observed.batches.size() != 3u) {
+      ADD_FAILURE() << "incomplete paired batches";
+      continue;
+    }
+    for (size_t i = 0; i < observed.batches.size(); ++i) {
+      const auto& a = observed.batches[i];
+      const auto& b = counted.batches[i];
+      EXPECT_EQ(a.root_ray_count_, b.root_ray_count_);
+      EXPECT_EQ(a.ray_seg_count_, b.ray_seg_count_);
+      EXPECT_EQ(a.ray_seg_count_, observed.all_data[i].size_);
+      EXPECT_EQ(a.outgoing_d_, b.outgoing_d_);
+      EXPECT_EQ(a.outgoing_w_, b.outgoing_w_);
+      EXPECT_EQ(a.outgoing_component_, b.outgoing_component_);
+      EXPECT_EQ(a.outgoing_chain_id_, b.outgoing_chain_id_);
+      EXPECT_EQ(a.chain_id_overflow_count_, b.chain_id_overflow_count_);
+      EXPECT_EQ(a.emitted_energy_, b.emitted_energy_);
+    }
+  }
+}
+
+TEST(SegmentHistory, SaturatedRootOffsetsAndNextRandomValuesAreExact) {
+  const auto crystal = Crystal::CreatePrism(1.0f);
+  const SunParam sun{ 30.0f, 0.0f, 0.5f };
+  const WlParam wl{ 550.0f, 1.0f };
+  const AxisDistribution axis{};
+  std::vector<size_t> offsets[2];
+  std::vector<float> next[2];
+  for (int mode = 0; mode < 2; ++mode) {
+    RandomNumberGenerator rng(137);
+    RandomNumberGenerator::GetInstance().SetSeed(137);
+    RayBuffer records(35);
+    size_t length = 0;
+    SegmentHistory history = mode == 0 ? SegmentHistory(records) : SegmentHistory(length, 35);
+    RayBuffer workspace[2];
+    ResetHitLoopBuffers(workspace, 33);
+    for (size_t count : { 31u, 1u, 33u, 3u }) {
+      const auto base = history.Size();
+      InitRayFirstMs(rng, sun, wl, count, crystal, 0, axis, workspace, history);
+      for (size_t i = 0; i < count; ++i) {
+        EXPECT_EQ(workspace[0][i].root_ray_idx_, base + i);
+        offsets[mode].push_back(workspace[0][i].root_ray_idx_);
+      }
+      next[mode].push_back(rng.GetUniform());
+      next[mode].push_back(RandomNumberGenerator::GetInstance().GetUniform());
+    }
+    EXPECT_EQ(history.Size(), 35u);
+    if (mode == 1) {
+      EXPECT_EQ(records.size_, 0u);
+    }
+  }
+  size_t full_length = std::numeric_limits<size_t>::max() - 1;
+  SegmentHistory full(full_length, std::numeric_limits<size_t>::max());
+  RayBuffer last_two(2);
+  last_two.size_ = 2;
+  full.EmplaceBack(last_two);
+  EXPECT_EQ(full_length, std::numeric_limits<size_t>::max());
+  full.EmplaceBack(last_two);
+  EXPECT_EQ(full_length, std::numeric_limits<size_t>::max());
+  EXPECT_EQ(offsets[0], offsets[1]);
+  EXPECT_EQ(next[0], next[1]);
+}
+}  // namespace lumice
+
+namespace lumice {
+TEST(SegmentHistory, CountOnlyAppendNeedsNoPopulatedSourceStorage) {
+  RayBuffer source;
+  size_t length = 0;
+  SegmentHistory history(length, 34);
+  history.EmplaceBack(source);
+  EXPECT_EQ(length, 0u);
+  source.size_ = 33;
+  history.EmplaceBack(source);
+  EXPECT_EQ(length, 33u);
+  history.EmplaceBack(source);
+  EXPECT_EQ(length, 34u);
+  history.EmplaceBack(source);
+  EXPECT_EQ(length, 34u);
+  EXPECT_EQ(source.rays(), nullptr);
+}
+}  // namespace lumice
+
+namespace lumice {
+TEST(SegmentHistory, DisablingObserverKeepsWorkerHighWaterAndOutputs) {
+  auto scene = MakeTwoEntryScene(SceneConfig::RayAllocationMode::kProportional);
+  scene.ms_[0].prob_ = 0.4f;
+  scene.ms_.push_back(scene.ms_[0]);
+  scene.ms_[1].prob_ = 0;
+  const std::vector<size_t> schedule{ 103, 1, 33, 207 };
+  const auto reference = RunLegacy(scene, 103, schedule.size(), 137, nullptr, true, true, schedule);
+  auto configs = std::make_shared<Queue<SimBatch>>();
+  auto data = std::make_shared<Queue<SimData>>();
+  Simulator sim(configs, data, 137);
+  sim.SetAnalysisChainId(true, FilterConfig::kSymP | FilterConfig::kSymB | FilterConfig::kSymD);
+  struct Context {
+    Simulator* sim;
+    std::vector<RayBuffer> records;
+  } ctx{ &sim, {} };
+  sim.SetAllDataObserverForTest(
+      [](void* opaque, const RayBuffer& records) {
+        auto& c = *static_cast<Context*>(opaque);
+        c.records.emplace_back(records);
+        c.sim->SetAllDataObserverForTest(nullptr, nullptr);
+      },
+      &ctx);
+  for (size_t count : schedule) {
+    SimBatch batch;
+    batch.ray_num_ = count;
+    batch.scene_ = std::make_shared<const SceneConfig>(scene);
+    batch.generation_ = 1;
+    configs->Emplace(std::move(batch));
+  }
+  configs->Emplace(SimBatch{});
+  sim.Run();
+  EXPECT_EQ(ctx.records.size(), 1u);
+  size_t index = 0;
+  while (!data->Empty()) {
+    const auto actual = data->Get();
+    if (index >= reference.batches.size()) {
+      ADD_FAILURE() << "unexpected batch";
+      break;
+    }
+    const auto& expected = reference.batches[index++];
+    EXPECT_EQ(actual.ray_seg_count_, expected.ray_seg_count_);
+    EXPECT_EQ(actual.root_ray_count_, expected.root_ray_count_);
+    EXPECT_EQ(actual.emitted_energy_, expected.emitted_energy_);
+    EXPECT_EQ(actual.outgoing_d_, expected.outgoing_d_);
+    EXPECT_EQ(actual.outgoing_w_, expected.outgoing_w_);
+    EXPECT_EQ(actual.outgoing_chain_id_, expected.outgoing_chain_id_);
+    EXPECT_EQ(actual.outgoing_component_, expected.outgoing_component_);
+  }
+  EXPECT_EQ(index, reference.batches.size());
+}
+
+TEST(SegmentHistory, EnablingRecordsAfterUnobservedGrowthStartsWithEmptyFullBuffer) {
+  RayBuffer records;
+  RayBuffer source(33);
+  source.size_ = 33;
+  for (size_t i = 0; i < source.size_; ++i) {
+    source[i].root_ray_idx_ = i + 17;
+  }
+  size_t capacity = 0;
+  for (bool observed : { false, true, false, true }) {
+    capacity += 17;
+    size_t length = 0;
+    if (observed) {
+      records.Reset(capacity);
+    }
+    SegmentHistory history = observed ? SegmentHistory(records) : SegmentHistory(length, capacity);
+    EXPECT_EQ(history.Size(), 0u);
+    history.EmplaceBack(source);
+    EXPECT_EQ(history.Size(), std::min(capacity, source.size_));
+    if (observed) {
+      for (size_t i = 0; i < records.size_; ++i) {
+        EXPECT_EQ(records[i].root_ray_idx_, i + 17);
+      }
+    }
+  }
+}
+}  // namespace lumice
