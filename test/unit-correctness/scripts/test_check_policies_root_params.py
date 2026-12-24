@@ -28,11 +28,14 @@ def test_invalid_canonical(tree, mutation):
     text = path.read_text()
     if mutation == "missing":
         path.unlink()
+    elif mutation == "order":
+        text = text.replace("uint32_t gen_seed;", "uint32_t swap_field;")
+        text = text.replace("uint32_t gen_ray_base;", "uint32_t gen_seed;")
+        path.write_text(text.replace("uint32_t swap_field;", "uint32_t gen_ray_base;"))
     else:
         replacements = {
             "rename": ("struct GenRootKernelParams {", "struct Removed {"),
             "type": ("uint32_t gen_seed;", "float gen_seed;"),
-            "order": ("uint32_t gen_seed;", "uint32_t gen_seed_bad;"),
         }
         path.write_text(text.replace(*replacements[mutation]))
     assert check_policies.check_struct_layout_parity()
