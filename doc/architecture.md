@@ -292,6 +292,16 @@ seeding and root/transit indices also survive session reset. Packed layout, colo
 XYZ/far/class/landed accumulators and the independent anchor survive until their respective
 drains (or the existing shape/allocation reset), independent of borrowed renderer pointers.
 
+Metal layer execution keeps accounting and transport preparation below the same native
+boundary. `TraceLayer` deals the layer and selects its probability mode;
+`ResetLayerAccounting` initializes per-layer state, and `PrepareCrystalRoots` resolves
+each pool and prepares its host, generated or continuation roots. Ready crystals share
+one dispatch/wait tail, preserving fused generation/transit and cumulative continuation
+append offsets. Allocation-moment conversion runs after readback in
+`RecordAllocationTally` and does not schedule device work. Empty and unsupported inputs
+retain their existing skips and diagnostics. This ownership is local to Objective-C++;
+the CUDA execution path retains its own scheduling.
+
 CUDA session preparation stays in its CUDA implementation. `BeginSession` binds the selected
 native device, then orders batch borrowing/counters, scene geometry, wavelength refresh,
 random streams, exit bindings, renderer windows and submission resources before marking the
