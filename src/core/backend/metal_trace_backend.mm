@@ -3204,6 +3204,9 @@ void MetalTraceBackend::Impl::PrepareRenderers(std::vector<std::pair<int, int>>&
     }
   }
   layout_.Build(dims, far_flags);
+  // Keep the committed class window readable while color/filter preparation can
+  // still throw. Same-shape opens retain both its native storage and lane mapping.
+  layout_.PrepareLanes(class_table_, class_count_);
   for (size_t r = 0; r < planes_.size(); ++r) {
     planes_[r].desc.xyz_off = static_cast<uint32_t>(layout_.slices[r].xyz_off);
     planes_[r].desc.far_off = static_cast<uint32_t>(layout_.slices[r].far_off);
@@ -3261,12 +3264,14 @@ void MetalTraceBackend::Impl::PrepareTransport() {
 }
 
 void MetalTraceBackend::Impl::PrepareExitBindings() {
+  ColorClassTable class_table;
+  size_t class_count = 0;
   {
     RaypathColorConfig empty_color;
     const RaypathColorConfig& color_cfg = spec.raypath_color ? *spec.raypath_color : empty_color;
     color_gate_table_ = BuildColorGateTable(color_cfg, *spec.scene);
-    class_table_ = color_cfg.compiled_ ? *color_cfg.compiled_ : BuildColorClassTable(color_cfg, *spec.scene, color_gate_table_);
-    const size_t class_count_raw = class_table_.classes_.size();
+    class_table = color_cfg.compiled_ ? *color_cfg.compiled_ : BuildColorClassTable(color_cfg, *spec.scene, color_gate_table_);
+    const size_t class_count_raw = class_table.classes_.size();
     if (class_count_raw > kMaxColorClassesDevice) {
       ILOG_ERROR(EffectiveLogger(logger_),
                  "MetalTraceBackend::BeginSession: raypath_color configured {} color classes, exceeding "
@@ -3276,16 +3281,19 @@ void MetalTraceBackend::Impl::PrepareExitBindings() {
                  class_count_raw, kMaxColorClassesDevice, class_count_raw - kMaxColorClassesDevice);
       last_color_degrade_.color_class_overflow += class_count_raw - kMaxColorClassesDevice;
     }
-    class_count_ = std::min(class_count_raw, kMaxColorClassesDevice);
-    assert(class_count_ <= kMaxColorClassesDevice &&
+    class_count = std::min(class_count_raw, kMaxColorClassesDevice);
+    assert(class_count <= kMaxColorClassesDevice &&
            "raypath_color class count exceeds kMaxColorClassesDevice; raise both host + MSL "
            "sibling and audit KernelParams padding.");
   }
 
   EnsureFilterBuffers(spec);
 
-  layout_.PrepareLanes(class_table_, class_count_);
+  // Publish matching lane metadata only after throwing host preparation succeeds.
+  layout_.PrepareLanes(class_table, class_count);
   EnsureClassLaneBuf();
+  class_table_ = std::move(class_table);
+  class_count_ = class_count;
   for (size_t r = 0; r < planes_.size(); ++r) {
     planes_[r].desc.lane_off = static_cast<uint32_t>(layout_.slices[r].lane_off);
   }

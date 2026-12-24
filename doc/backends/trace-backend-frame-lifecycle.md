@@ -246,7 +246,11 @@ Device/queue/PSOs, grow-only native work buffers and RNG advancement belong to t
 Packed layout, color-class drain metadata, image/far/class/landed planes, transmission
 contributions and the independent full-sky anchor belong to their drain windows and remain
 available after `EndSession`. Reset does not clear these accumulators. Shape/allocation changes
-and destructive drains retain their native reset rules; anchor and color windows can drain
+retain their native reset rules. During same-shape preparation the committed class mapping
+stays readable; the next class table and lane mapping are published together after throwing
+color/filter preparation succeeds. A failed open can therefore drain the previous window
+immediately, without a successful reopen.
+Destructive drains retain their native reset rules; anchor and color windows can drain
 independently. The shared native regression compares two nonempty Sun/Lamp batches against
 separate drains from an equivalently initialized peer, including eligible far planes, landed
 weights, class lanes and anchors; unequal batches expose both loss and duplication while

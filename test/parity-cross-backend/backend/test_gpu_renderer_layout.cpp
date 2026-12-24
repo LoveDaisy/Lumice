@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "config/raypath_color_config.hpp"
+#include "core/anchor_buffer.hpp"
 #include "core/backend/trace_backend.hpp"
 #if defined(__APPLE__)
 #include "core/backend/metal_trace_backend.hpp"
@@ -146,6 +147,15 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
   const auto expected = drain(oracle, true);
   backend.BeginSession(spec);
   backend.EndSession();
+#if defined(__APPLE__)
+  auto invalid_colors = std::make_shared<RaypathColorConfig>(*colors);
+  invalid_colors->classes_[0].match_[0].layer_ = static_cast<IdType>(scene.ms_.size());
+  spec.raypath_color = invalid_colors;
+  // A failed same-shape preparation must retain the previous window's lane
+  // metadata as well as its native buffer, without requiring a successful reopen.
+  EXPECT_THROW(backend.BeginSession(spec), std::invalid_argument);
+  spec.raypath_color = colors;
+#endif
   const auto retained = drain(backend, true);
   auto compare = [](const auto& left, const auto& right) {
     EXPECT_EQ(left.size(), right.size());
@@ -163,6 +173,10 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
   for (size_t i = 0; i < std::get<2>(expected).size(); ++i) {
     EXPECT_NEAR(std::get<2>(expected)[i], std::get<2>(retained)[i], 1e-4f * std::get<2>(expected)[i]);
   }
+  drain(backend, false);
+  backend.BeginSession(spec);
+  backend.EndSession();
+  // A successful empty reopen must not reveal stale lanes missed by that drain.
   drain(backend, false);
   auto lamp_scene = scene;
   lamp_scene.light_source_.spectrum_ = IlluminantType::kD65;
@@ -208,6 +222,10 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
     std::vector<float> combined_anchor;
     separate.ReadbackAnchorBuffer(second_anchor);
     combined.ReadbackAnchorBuffer(combined_anchor);
+    const size_t anchor_size = static_cast<size_t>(kAnchorWidth) * kAnchorHeight;
+    EXPECT_EQ(first_anchor.size(), anchor_size);
+    EXPECT_EQ(second_anchor.size(), anchor_size);
+    EXPECT_EQ(combined_anchor.size(), anchor_size);
     auto check_sum = [](const auto& one, const auto& two, const auto& total) {
       EXPECT_EQ(one.size(), two.size());
       EXPECT_EQ(one.size(), total.size());
@@ -252,6 +270,7 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
       for (Backend* device : { &combined, &separate }) {
         std::vector<float> anchor;
         device->ReadbackAnchorBuffer(anchor);
+        EXPECT_EQ(anchor.size(), anchor_size);
         EXPECT_EQ(std::accumulate(anchor.begin(), anchor.end(), 0.0), 0);
       }
     }
