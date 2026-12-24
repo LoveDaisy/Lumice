@@ -269,3 +269,15 @@ support. GPU density and incident-proposal packing lives in `backend/divergent_p
 The default CPU decision reuses its prepared sampler without constructing a device payload
 or preparing density again. Placement still returns direction, pose, distances and weight
 before projection, leaving spatial queries possible at that boundary.
+
+GPU renderer host layout is shared by Metal and CUDA in `core/backend/gpu_renderer_layout.hpp`.
+Projection preparation delegates to `MakeCameraRotation` and `BuildProjParams`; far-plane
+eligibility delegates to `NeedsFarXyzShadow`. `GpuRendererLayout` packs the renderer XYZ
+planes first, then eligible far planes, with offsets in scalar floats. Lane preparation runs
+after the backend prepares its color-class table and uses `ColorClassTable::DeviceOffset`
+for each renderer region, including exclusive natural XYZ planes and tie slots.
+The same slices size allocations, populate native descriptors and serve readback after
+`EndSession`; they retain no render configuration pointers. Native descriptors, limits,
+shape-change resets, allocations and synchronization remain in each backend. CUDA retains
+its double fold and Metal its shared storage. Landed weight and the independent fixed-sky
+exposure anchor retain their separate accounting and drain paths.

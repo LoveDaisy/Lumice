@@ -1,3 +1,4 @@
+#include "core/backend/gpu_renderer_layout.hpp"
 #include "core/spectral_sampling.hpp"
 // CUDA backend for TraceBackend (NVIDIA GPUs).
 //
@@ -385,6 +386,7 @@ struct RendererPlaneDesc {
 static_assert(sizeof(RendererPlaneDesc) == 84u, "RendererPlaneDesc layout drift — check ProjParams (72) + 3 u32");
 // RendererPlaneDesc::far_off for a renderer that keeps no far-side share.
 constexpr uint32_t kNoFarPlane = 0xFFFFFFFFu;
+static_assert(kNoFarPlane == GpuRendererLayout::kNoFar, "host and native far sentinels must agree");
 
 // Pairwise static_assert: LatPathKind wire values must match lm_pcg::kLatPath*
 // (device sink). Guards against silent enum-value drift.
@@ -2567,6 +2569,7 @@ struct CudaTraceBackend::Impl {
     RendererPlaneDesc desc{};
   };
   std::vector<RendererPlane> planes_;
+  GpuRendererLayout layout_;  // Persistent shape; Reset clears only transient descriptors.
   // Device copy of planes_[*].desc, kMaxRenderersDeviceCuda entries, allocated
   // once (its capacity is a compile-time constant) and re-uploaded by every
   // BeginSession. The trace kernel reads it as `d_renderers` (see
@@ -2639,7 +2642,7 @@ struct CudaTraceBackend::Impl {
   // `far[i]`: renderer i keeps a far-side plane (packed after the XYZ planes).
   void EnsureXyzBuf(const std::vector<std::pair<uint32_t, uint32_t>>& dims, const std::vector<bool>& far_flags);
   // Grow-only allocation, zeroed on alloc and regrow.
-  void EnsureClassLaneBuf(const std::vector<std::pair<uint32_t, uint32_t>>& dims);
+  void EnsureClassLaneBuf();
   // Allocate the device descriptor array once (kMaxRenderersDeviceCuda entries)
   // and upload planes_[*].desc into it. Called by BeginSession after every
   // offset is final.
@@ -3581,15 +3584,10 @@ void CudaTraceBackend::Impl::EnsureLandedWeightBuf(size_t n) {
 // window via this alloc-zero, later windows via the previous drain's memset.
 void CudaTraceBackend::Impl::EnsureXyzBuf(const std::vector<std::pair<uint32_t, uint32_t>>& dims,
                                           const std::vector<bool>& far_flags) {
-  const size_t pix = TotalPixels(dims);
-  size_t far_pix = 0;
-  for (size_t i = 0; i < dims.size() && i < far_flags.size(); ++i) {
-    if (far_flags[i]) {
-      far_pix += static_cast<size_t>(dims[i].first) * static_cast<size_t>(dims[i].second);
-    }
-  }
+  const size_t pix = layout_.pixels;
+  const size_t far_pix = layout_.far_pixels;
   // The XYZ planes, then the far-side planes (RendererPlaneDesc::far_off).
-  const size_t xyz_floats = (pix + far_pix) * 3u;
+  const size_t xyz_floats = layout_.XyzSize();
   // Grow/shrink the byte allocation only when the packed pixel COUNT changes.
   if (d_xyz_buf_ == nullptr || d_xyz_buf_fold_ == nullptr || pix != xyz_pix_capacity_ ||
       far_pix != far_pix_capacity_) {
@@ -3656,7 +3654,7 @@ void CudaTraceBackend::Impl::UploadRendererDescs() {
 }
 
 // Allocate packed renderer regions, or one bindable float when no lanes are needed.
-void CudaTraceBackend::Impl::EnsureClassLaneBuf(const std::vector<std::pair<uint32_t, uint32_t>>& dims) {
+void CudaTraceBackend::Impl::EnsureClassLaneBuf() {
   auto ck = [this](cudaError_t e, const char* ctx) {
     if (e != cudaSuccess) {
       Reset();
@@ -3664,8 +3662,7 @@ void CudaTraceBackend::Impl::EnsureClassLaneBuf(const std::vector<std::pair<uint
                                     cudaGetErrorString(e));
     }
   };
-  const size_t pix = TotalPixels(dims);
-  const size_t needed_elems = std::max<size_t>(1, class_table_.DeviceOffset(pix,dims.size(),class_count_));
+  const size_t needed_elems = std::max<size_t>(1, layout_.lane_size);
   // explore-359 FIX (mirror Metal metal_trace_backend.mm EnsureClassLaneBuf):
   // zero ONLY on (re)allocation, NOT every BeginSession. d_class_lane_buf_ is a
   // scrum-312 third-clock PERSISTENT accumulator (twin of d_xyz_buf_): it
@@ -4488,9 +4485,8 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
     // resolution, so nothing here can be shared across them. Mirrors Metal
     // BeginSession. trace_single_ms_kernel reads planes_[r].desc through
     // d_renderers_ via lm_proj::ProjectExitToPixel, identical to the CPU parity
-    // oracle ScatterOutgoingToXyz. The camera rotation is inlined here (mirrors
-    // MakeCameraRotation in camera_rotation.hpp) to keep the .cu host-include
-    // surface narrow. The plane / lane-region offsets are prefix sums over the
+    // oracle ScatterOutgoingToXyz. Host camera and packing arithmetic live in
+    // gpu_renderer_layout.hpp. The plane / lane-region offsets are prefix sums over the
     // renderers before it — the packing the shared accumulation buffers use
     // (see EnsureXyzBuf / EnsureClassLaneBuf).
     impl_->planes_.clear();
@@ -4500,7 +4496,6 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
     std::vector<bool> far_flags;
     far_flags.reserve(spec.renders.size());
     {
-      size_t pix_prefix = 0;
       for (size_t r = 0; r < spec.renders.size(); ++r) {
         const RenderConfig* render = spec.renders[r];
         if (render == nullptr) {
@@ -4514,36 +4509,16 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
           throw BackendUnavailableError("CudaTraceBackend::BeginSession: renders[" + std::to_string(r) +
                                         "].resolution_ has a zero dimension");
         }
-        Rotation camera_rot;
-        float ax_z_chain[3]{ 0.0f, 0.0f, 1.0f };
-        float ax_y_chain[3]{ 0.0f, 1.0f, 0.0f };
-        camera_rot
-            .Chain({ ax_z_chain, (-90.0f + render->view_.ro_) * math::kDegreeToRad })
-            .Chain({ ax_y_chain, (90.0f - render->view_.el_) * math::kDegreeToRad })
-            .Chain({ ax_z_chain, render->view_.az_ * math::kDegreeToRad });
-        const float short_pix =
-            static_cast<float>(std::min(render->resolution_[0], render->resolution_[1]));
-        plane.desc.proj = BuildProjParams(*render, camera_rot, short_pix);
-        plane.desc.xyz_off = static_cast<uint32_t>(pix_prefix * 3u);
-        // lane_off needs class_count_, which EnsureFilterBuffers above has
-        // already fixed for this session — filled in below once the lane buffer
-        // is sized.
-        plane.desc.lane_off = 0u;
-        plane.desc.far_off = kNoFarPlane;  // assigned below, once the XYZ planes' total is known
+        plane.desc.proj = BuildGpuRendererProjection(*render);
         dims.emplace_back(plane.w, plane.h);
         far_flags.push_back(NeedsFarXyzShadow(*render));
-        pix_prefix += static_cast<size_t>(plane.w) * static_cast<size_t>(plane.h);
         impl_->planes_.push_back(plane);
       }
-      // The far-side planes follow every XYZ plane, in renderer order, only for the renderers that
-      // keep one — the layout EnsureXyzBuf allocates and ReadbackFarXyzAccum walks.
-      size_t far_prefix = pix_prefix;
-      for (size_t r = 0; r < impl_->planes_.size(); ++r) {
-        if (far_flags[r]) {
-          impl_->planes_[r].desc.far_off = static_cast<uint32_t>(far_prefix * 3u);
-          far_prefix += static_cast<size_t>(impl_->planes_[r].w) * static_cast<size_t>(impl_->planes_[r].h);
-        }
-      }
+    }
+    impl_->layout_.Build(dims, far_flags);
+    for (size_t r = 0; r < impl_->planes_.size(); ++r) {
+      impl_->planes_[r].desc.xyz_off = static_cast<uint32_t>(impl_->layout_.slices[r].xyz_off);
+      impl_->planes_[r].desc.far_off = static_cast<uint32_t>(impl_->layout_.slices[r].far_off);
     }
     // Third clock: grow-only persistent accumulators. The landed slots are sized
     // BEFORE EnsureXyzBuf so the latter resets BOTH twin accumulators atomically
@@ -4552,16 +4527,12 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
     impl_->EnsureLandedWeightBuf(dims.size());
     impl_->EnsureXyzBuf(dims, far_flags);
 
-    // Offsets include preceding renderers’ tie matrices, not just their pixel planes.
-    impl_->EnsureClassLaneBuf(dims);
-    {
-      size_t pix_prefix = 0;
-      size_t renderer = 0;
-      for (auto& plane : impl_->planes_) {
-        plane.desc.lane_off = static_cast<uint32_t>(impl_->class_table_.DeviceOffset(pix_prefix,renderer++,impl_->class_count_));
-        pix_prefix += static_cast<size_t>(plane.w) * static_cast<size_t>(plane.h);
-      }
+    impl_->layout_.PrepareLanes(impl_->class_table_, impl_->class_count_);
+    impl_->EnsureClassLaneBuf();
+    for (size_t r = 0; r < impl_->planes_.size(); ++r) {
+      impl_->planes_[r].desc.lane_off = static_cast<uint32_t>(impl_->layout_.slices[r].lane_off);
     }
+
     impl_->UploadRendererDescs();
     // The exposure anchor: one fixed full-sky plane per backend, geometry from
     // core/anchor_buffer.hpp and NOT from `spec`. Both are idempotent.
@@ -5697,8 +5668,8 @@ void CudaTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane_
   // Same wait discipline as Metal / ReadbackXyzAccum — the trace kernel's
   // atomicAdd writes into d_class_lane_buf_ must finalize before the D2H copy.
   cudaDeviceSynchronize();
-  const size_t pix = Impl::TotalPixels(impl_->alloc_dims_);
-  const size_t total = impl_->class_table_.DeviceOffset(pix,impl_->alloc_dims_.size(),class_count);
+  const size_t pix = impl_->layout_.pixels;
+  const size_t total = impl_->layout_.lane_size;
   // Under-allocation guard (release-safe, mirrors ReadbackXyzAccum's Bug-1
   // fix): d_class_lane_buf_ sizing is driven by EnsureClassLaneBuf(dims) at
   // BeginSession, but if a caller resizes render dims mid-window without a
@@ -5716,21 +5687,14 @@ void CudaTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane_
     class_count = 0;
     return;
   }
-  // Region i is class_count × (this renderer's pixels) floats, starting at
-  // class_count × (Σ pixels of the renderers before it) — the packing
-  // BeginSession wrote into planes_[i].desc.lane_off, derived here from
-  // alloc_dims_ so a between-session drain (planes_ cleared by Reset) reads the
-  // right slice.
+  // Persistent slices include exclusive natural planes and tie slots.
   lane_planes.resize(impl_->alloc_dims_.size());
-  size_t pix_prefix = 0;
   for (size_t i = 0; i < impl_->alloc_dims_.size(); ++i) {
-    const size_t pix_i = static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
-    const size_t region = impl_->class_table_.DeviceOffset(pix_i,1,class_count);
+    const size_t region = impl_->layout_.slices[i].lane_size;
     lane_planes[i].resize(region);
-    CheckCuda(cudaMemcpy(lane_planes[i].data(), impl_->d_class_lane_buf_ + impl_->class_table_.DeviceOffset(pix_prefix,i,class_count),
+    CheckCuda(cudaMemcpy(lane_planes[i].data(), impl_->d_class_lane_buf_ + impl_->layout_.slices[i].lane_off,
                          region * sizeof(float), cudaMemcpyDeviceToHost),
               "ReadbackClassLanes D2H d_class_lane_buf");
-    pix_prefix += pix_i;
   }
   // Zero for the next window (mirror Metal std::memset — CUDA uses cudaMemset).
   CheckCuda(cudaMemset(impl_->d_class_lane_buf_, 0, total * sizeof(float)),
@@ -5859,18 +5823,14 @@ void CudaTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, s
   std::vector<float> lws(n_slots, 0.0f);
   CheckCuda(cudaMemcpy(lws.data(), impl_->d_landed_weight_, n_slots * sizeof(float), cudaMemcpyDeviceToHost),
             "ReadbackXyzAccum D2H d_landed_weight");
-  // Plane i lives at the float offset 3 × (Σ pixels of the planes before it) —
-  // the same prefix-sum packing BeginSession wrote into planes_[i].desc.xyz_off,
-  // derived here from alloc_dims_ so a between-session drain reads the right slice.
+  // Use the same persistent slices as the native session descriptors.
   landed_weight.assign(xyz_planes.size(), 0.0f);
-  size_t pix_prefix = 0;
   for (size_t i = 0; i < xyz_planes.size(); ++i) {
-    const size_t pix = static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
-    CheckCuda(cudaMemcpy(xyz_planes[i].data, impl_->d_xyz_buf_ + pix_prefix * 3u, pix * 3u * sizeof(float),
+    const size_t pix = impl_->layout_.slices[i].pixels;
+    CheckCuda(cudaMemcpy(xyz_planes[i].data, impl_->d_xyz_buf_ + impl_->layout_.slices[i].xyz_off, pix * 3u * sizeof(float),
                          cudaMemcpyDeviceToHost),
               "ReadbackXyzAccum D2H d_xyz_buf");
     landed_weight[i] += static_cast<float>(impl_->window_landed_weight_[i] + static_cast<double>(lws[i]));
-    pix_prefix += pix;
   }
   if (xyz_planes.size() == 1) impl_->transmission_.DrainImage(xyz_planes[0].data, landed_weight[0], transmission);
   // Reset the accumulators so the NEXT drain window starts from zero (third clock:
@@ -5898,19 +5858,16 @@ void CudaTraceBackend::ReadbackFarXyzAccum(std::vector<std::vector<float>>& far_
   }
   cudaDeviceSynchronize();
   far_planes.resize(impl_->alloc_dims_.size());
-  size_t far_prefix = impl_->xyz_pix_capacity_;
   for (size_t i = 0; i < impl_->alloc_dims_.size(); ++i) {
-    if (i >= impl_->alloc_far_.size() || !impl_->alloc_far_[i]) {
+    if (impl_->layout_.slices[i].far_off == GpuRendererLayout::kNoFar) {
       continue;
     }
-    const size_t pix =
-        static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
+    const size_t pix = impl_->layout_.slices[i].pixels;
     far_planes[i].resize(pix * 3u);
-    CheckCuda(cudaMemcpy(far_planes[i].data(), impl_->d_xyz_buf_ + far_prefix * 3u, pix * 3u * sizeof(float),
+    CheckCuda(cudaMemcpy(far_planes[i].data(), impl_->d_xyz_buf_ + impl_->layout_.slices[i].far_off, pix * 3u * sizeof(float),
                          cudaMemcpyDeviceToHost),
               "ReadbackFarXyzAccum D2H far plane");
     if (far_planes.size() == 1) impl_->transmission_.DrainFar(far_planes[i].data());
-    far_prefix += pix;
   }
   CheckCuda(cudaMemset(impl_->d_xyz_buf_ + impl_->xyz_pix_capacity_ * 3u, 0,
                        impl_->far_pix_capacity_ * 3u * sizeof(float)),

@@ -247,6 +247,7 @@ add_executable(unit_correctness_test
   # on the same input. Header-only and GL-free, so it belongs here rather than in gui_test.
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_pixel_diff_ruler.cpp"
   "${PROJ_TEST_DIR}/unit-correctness/gui/test_block_mean_psnr.cpp"
+  "${PROJ_TEST_DIR}/unit-correctness/backend/test_gpu_renderer_layout.cpp"
   # backend/: CUDA-only white-box tests for the geometry-pool rebuild gate.
   # Body is `#if LUMICE_CUDA_ENABLED`, so on non-CUDA hosts the TU is empty
   # (zero contributed symbols).
@@ -389,6 +390,7 @@ add_executable(parity_test
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_divergent_density.cpp"
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_metal_trace_parity.cpp"
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_metal_root_gen.cpp"
+  "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_gpu_renderer_layout.cpp"
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_metal_trace_backend.cpp"
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_cpu_trace_backend.cpp"
   "${PROJ_TEST_DIR}/parity-cross-backend/backend/test_cuda_rich_exit.cpp"
