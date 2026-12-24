@@ -256,7 +256,7 @@ separate drains from an equivalently initialized peer, including eligible far pl
 weights, class lanes and anchors; unequal batches expose both loss and duplication while
 allowing native reduction order and CUDA fold precision.
 
-## 6. CUDA session ownership
+## CUDA preparation and retention
 
 `CudaTraceBackend::BeginSession` keeps the native acquisition order visible through internal
 operations in `cuda_trace_backend.cu`:

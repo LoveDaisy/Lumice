@@ -300,4 +300,4 @@ synchronizes before that cleanup. `ReleaseRetainedResources` owns device/pinned 
 scene validity and stream/event destruction. Failure and destruction compose both cleanups
 through `Reset`. Normal closure retains buffers and undrained windows. All cleanup paths
 preserve first-use seed gates and monotone RNG counters. The detailed ownership and refresh
-rules are in [the backend lifecycle](backends/trace-backend-frame-lifecycle.md#6-cuda-session-ownership).
+rules are in [the backend lifecycle](backends/trace-backend-frame-lifecycle.md#cuda-preparation-and-retention).
