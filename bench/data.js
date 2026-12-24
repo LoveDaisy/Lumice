@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798109446332,
+  "lastUpdate": 1798109448832,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "36929305fa380fb0a7078329937bbe2c5bcad93a",
-          "message": "Merge pull request #764 from LoveDaisy/goal/extract-colorclasspresenter-migrate-colors-to-dr\n\nExtract ColorClassPresenter, migrate Colors to DrawCardList, slim tests",
-          "timestamp": "2026-12-09T21:12:30+08:00",
-          "tree_id": "5c8fd989764425bf6e4d015819a87c98cb19c4f9",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/36929305fa380fb0a7078329937bbe2c5bcad93a"
-        },
-        "date": 1796822140484,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 90.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.4,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 96.1,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "842b71b8f1ad20fe394c25a85daeff09e1c416fd",
           "message": "Merge pull request #765 from LoveDaisy/goal/migrate-fieldschema-defaults-summary-and-redesig\n\nMigrate FieldSchema/Defaults/Summary and redesign Spectrum non-modal",
           "timestamp": "2026-12-10T00:28:09+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08d9d7d27dd8ff41093ed41611ef1b20befb0792",
+          "message": "Merge pull request #877 from LoveDaisy/goal/share-gpu-renderer-plane-layout-across-session-s\n\nShare GPU renderer plane layout across session setup and readback",
+          "timestamp": "2026-12-24T18:46:47+08:00",
+          "tree_id": "72fd78ef891a6ec5058a5b49a0db7aaf14720e2c",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/08d9d7d27dd8ff41093ed41611ef1b20befb0792"
+        },
+        "date": 1798109448310,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.8,
             "unit": "%"
           }
         ]
