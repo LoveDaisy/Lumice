@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798105132589,
+  "lastUpdate": 1798105134920,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "e3a4cff246876b30b8d45baed881894a4c3f3bba",
-          "message": "Merge pull request #763 from LoveDaisy/goal/split-file-io-into-headless-presenter-codecs-and\n\nSplit file_io into headless presenter codecs and slim file GUI tests",
-          "timestamp": "2026-12-09T19:39:11+08:00",
-          "tree_id": "52054819f08eee62e5737d8a249025cb2732372d",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/e3a4cff246876b30b8d45baed881894a4c3f3bba"
-        },
-        "date": 1796816532060,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 84.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.8,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.9,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "36929305fa380fb0a7078329937bbe2c5bcad93a",
           "message": "Merge pull request #764 from LoveDaisy/goal/extract-colorclasspresenter-migrate-colors-to-dr\n\nExtract ColorClassPresenter, migrate Colors to DrawCardList, slim tests",
           "timestamp": "2026-12-09T21:12:30+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b5031e07779fdf0d4c9eb337743a0d75fcf96050",
+          "message": "Merge pull request #876 from LoveDaisy/goal/separate-finite-distance-sampling-eligibility-fr\n\nSeparate finite-distance sampling eligibility from GPU parameter packing",
+          "timestamp": "2026-12-24T17:35:52+08:00",
+          "tree_id": "b6680cbd0327eb2a64e9e8dcc2ae8d09803d03b0",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/b5031e07779fdf0d4c9eb337743a0d75fcf96050"
+        },
+        "date": 1798105134431,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 93.6,
             "unit": "%"
           }
         ]
