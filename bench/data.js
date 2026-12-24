@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798126642606,
+  "lastUpdate": 1798126645014,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "f493f32953e83c1c0ef0b5fec4cd5126ba644a1d",
-          "message": "Merge pull request #767 from LoveDaisy/goal/unify-armedmode-and-escape-router-promote-render\n\nUnify ArmedMode and Escape router, promote Render views to strict",
-          "timestamp": "2026-12-10T03:43:30+08:00",
-          "tree_id": "e9b0a9179778557f91fdcbd2e0ddf10eab75f7e2",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/f493f32953e83c1c0ef0b5fec4cd5126ba644a1d"
-        },
-        "date": 1796845617473,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 86.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 99.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f0a9eb80947383ec476f90a3dde0a98099fcb073",
           "message": "Merge pull request #768 from LoveDaisy/goal/style-native-main-window-titlebar-dark-on-macos\n\nStyle native main-window titlebar dark on macOS and Windows",
           "timestamp": "2026-12-10T09:29:46+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.3,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e3357b5717c087cb8ecb528d71640a47ab03aa11",
+          "message": "Merge pull request #880 from LoveDaisy/goal/unify-metal-crystal-dispatch-completion-across-g\n\nUnify Metal crystal dispatch completion across generated and continuation roots",
+          "timestamp": "2026-12-24T23:34:18+08:00",
+          "tree_id": "6a0d780105bdfaafa5fc5a901c80af09df36c4d5",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/e3357b5717c087cb8ecb528d71640a47ab03aa11"
+        },
+        "date": 1798126644472,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 83.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 99.2,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 96.8,
             "unit": "%"
           }
         ]
