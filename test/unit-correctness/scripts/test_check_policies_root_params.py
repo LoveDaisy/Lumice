@@ -37,7 +37,7 @@ def test_invalid_canonical(tree, mutation):
         path.write_text(text.replace(*replacements[mutation]))
     assert check_policies.check_struct_layout_parity()
 
-@pytest.mark.parametrize("mutation", ["shadow", "wrong", "missing", "marker"])
+@pytest.mark.parametrize("mutation", ["shadow", "wrong", "missing", "marker", "disconnected"])
 def test_invalid_consumer(tree, mutation):
     path = tree / "core/backend/metal_trace_backend.mm"
     text = path.read_text()
@@ -47,6 +47,9 @@ def test_invalid_consumer(tree, mutation):
         text = text.replace("lm_pcg::GenRootKernelParams", "wrong::GenRootKernelParams")
     elif mutation == "missing":
         text = text.replace("lm_pcg::GenRootKernelParams", "OtherParams")
+    elif mutation == "disconnected":
+        text = text.replace("lm_pcg::GenRootKernelParams params;", "OtherParams params;")
+        text += "\nstruct Marker { lm_pcg::GenRootKernelParams params; };\n"
     else:
         text = "using lm_pcg::GenRootKernelParams;"
     path.write_text(text)

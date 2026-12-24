@@ -647,9 +647,11 @@ def check_struct_layout_parity() -> list[Violation]:
     required = (
         r"lm_pcg::GenRootKernelParams\s+MetalTraceBackend::Impl::BuildGenRootParams\s*\(",
         r"lm_pcg::GenRootKernelParams\s+MetalTraceBackend::Impl::BuildTransitRootParams\s*\(",
-        r"lm_pcg::GenRootKernelParams\s+params\s*;",
-        r"const\s+lm_pcg::GenRootKernelParams\s*&\s*gp\b",
+        r"void\s+MetalTraceBackend::Impl::EncodeTransitRoot\s*\([^)]*const\s+lm_pcg::GenRootKernelParams\s*&\s*gp\b",
     )
+    dispatch_fields, _ = _extract_struct_fields(client, "RootDispatch")
+    if ("lm_pcg::GenRootKernelParams", "params") not in dispatch_fields:
+        reject(client, "RootDispatch.params must store the canonical wire type")
     for pattern in required:
         if not re.search(pattern, text):
             reject(client, "missing canonical root builder, dispatch storage or encoder parameter type: " + pattern)
