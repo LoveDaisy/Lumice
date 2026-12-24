@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798121749650,
+  "lastUpdate": 1798121752335,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d2b6347f0475d5d6e5c80889f345d66c23078d36",
-          "message": "Merge pull request #766 from LoveDaisy/goal/extract-rendersessionpresenter-and-fakeengineses\n\nExtract RenderSessionPresenter and FakeEngineSession, slim lifecycle tests",
-          "timestamp": "2026-12-10T01:56:47+08:00",
-          "tree_id": "ee422c94a9fb8e49aad3447810ab4b3bf028ac4b",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d2b6347f0475d5d6e5c80889f345d66c23078d36"
-        },
-        "date": 1796839184199,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 97.3,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.7,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f493f32953e83c1c0ef0b5fec4cd5126ba644a1d",
           "message": "Merge pull request #767 from LoveDaisy/goal/unify-armedmode-and-escape-router-promote-render\n\nUnify ArmedMode and Escape router, promote Render views to strict",
           "timestamp": "2026-12-10T03:43:30+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 90.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "880fee53c8393639ff2f0f8165ab730bd293dbc8",
+          "message": "Merge pull request #879 from LoveDaisy/goal/separate-cuda-session-setup-retained-buffers-and\n\nSeparate CUDA session setup, retained buffers and teardown responsibilities",
+          "timestamp": "2026-12-24T22:12:23+08:00",
+          "tree_id": "2390f6ac2ffd685859cbb3ad863433794c13512f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/880fee53c8393639ff2f0f8165ab730bd293dbc8"
+        },
+        "date": 1798121751752,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 87.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.1,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.1,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 94.3,
             "unit": "%"
           }
         ]
