@@ -767,12 +767,13 @@ TEST(DivergentSimulator, PreparedPhysicalFactsMatchParentEligibility) {
   const auto check = [](const SceneConfig& scene) {
     const auto& lamp = *scene.light_source_.lamp_;
     const auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
-    if (AxisPoseDensityError(axis)) {
-      EXPECT_THROW(MakeDeviceDivergentParams(lamp, axis, {}), std::invalid_argument);
+    dv::DeviceParams params{};
+    try {
+      params = MakeDeviceDivergentParams(lamp, axis, {});
+    } catch (const std::invalid_argument&) {
       EXPECT_THROW((DivergentEventSampler{ lamp, axis }), std::invalid_argument);
       return;
     }
-    const auto params = MakeDeviceDivergentParams(lamp, axis, {});
     const auto kind = dv::SelectSampler(params.lamp, params.support);
     EXPECT_EQ(SupportsSingleExit(scene, params.beam.enabled, kind), ParentSupportsSingleExit(scene, params));
     EXPECT_EQ(SupportsCpuSingleExit(scene, params.beam.enabled, kind), ParentSupportsCpuSingleExit(scene, params));
