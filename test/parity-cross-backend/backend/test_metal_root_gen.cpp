@@ -58,6 +58,92 @@ using metal_test::ShouldSkipMetalTests;
 
 constexpr size_t kRayCount = 8192;
 
+// Empty entries sit between two active populations on every layer. This makes
+// stale dispatch tallies, overwritten attempt windows and repeated capture visible.
+TEST(MetalRootGen, EmptyEntriesPreserveAttemptWindowsAndLayerCompletion) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP() << "LUMICE_SKIP_METAL_TESTS set";
+  }
+  EnableDeviceGenForStatisticalParity();
+  constexpr size_t kRoots = 1024;
+  constexpr size_t kPrefix = 11;
+  for (float prob : { 0.0f, 0.4f, 1.0f }) {
+    auto scene = MakeMultiCrystalScene(4, 3, 3);
+    scene.ray_allocation_ = SceneConfig::RayAllocationMode::kAdaptive;
+    RayAllocationSnapshot allocation;
+    for (auto& ms : scene.ms_) {
+      ms.prob_ = prob;
+      ms.setting_[0].crystal_proportion_ = 1;
+      ms.setting_[1].crystal_proportion_ = 0;
+      ms.setting_[2].crystal_proportion_ = 1;
+      allocation.q.push_back({ 1, 0, 3 });
+    }
+    auto render = MakeRectangularRender();
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.ray_alloc = &allocation;
+    spec.wl = WlParam{ 550.0f, 1.0f };
+    spec.seed = 9271;
+    MetalTraceBackend backend;
+    backend.SetCaptureRayMask(true);
+    backend.BeginSession(spec);
+    MetalTraceBackendTestHooks hooks(backend);
+    hooks.EnableGenAttemptCount(kRoots, kPrefix);
+    HostRayBatch host{};
+    host.count = kRoots;
+    auto roots = RootRaySource::FromHost(host);
+    size_t capture_count = 0;
+    for (size_t layer = 0; layer < scene.ms_.size(); ++layer) {
+      const size_t input_count = layer == 0 ? kRoots : roots.device.count;
+      auto handle = backend.TraceLayer(roots);
+      if (!handle) {
+        ADD_FAILURE() << "missing layer handle";
+        break;
+      }
+      const auto stats = handle->GetLayerStats();
+      const auto& tally = backend.GetLastBatchRayAllocationTally().at(layer);
+      EXPECT_EQ(tally[0].rays + tally[2].rays, input_count);
+      EXPECT_EQ(tally[1].rays, 0u);
+      EXPECT_EQ(tally[1].sum_w, 0);
+      EXPECT_EQ(tally[1].sum_w2, 0);
+      if (layer == 0) {
+        EXPECT_EQ(tally[0].rays, kRoots / 4);
+        EXPECT_EQ(tally[2].rays, 3 * kRoots / 4);
+        std::vector<int> attempts;
+        const auto attempt_count = hooks.ReadbackGenAttemptCount(attempts, kPrefix + kRoots);
+        EXPECT_EQ(attempt_count, kPrefix + kRoots);
+        if (attempt_count != kPrefix + kRoots) {
+          break;
+        }
+        EXPECT_TRUE(std::all_of(attempts.begin(), attempts.begin() + kPrefix, [](int n) { return n == 0; }));
+        EXPECT_TRUE(std::all_of(attempts.begin() + kPrefix, attempts.end(), [](int n) { return n == 1; }));
+        EXPECT_FLOAT_EQ(backend.GetLastBatchEmittedRayEquivalent(kRoots), kRoots);
+      }
+      if (input_count == 0) {
+        EXPECT_EQ(handle->ContinuationCount(), 0u);
+        EXPECT_EQ(stats.exit_count, 0u);
+        EXPECT_EQ(stats.exit_w_sum, 0);
+      }
+      capture_count += stats.exit_count - handle->ContinuationCount();
+      std::vector<uint64_t> masks;
+      std::vector<float> weights;
+      backend.ReadbackRayMask(masks, weights);
+      EXPECT_EQ(masks.size(), capture_count);
+      EXPECT_EQ(weights.size(), capture_count);
+      if (layer + 1 == scene.ms_.size() || prob == 0) {
+        EXPECT_EQ(handle->ContinuationCount(), 0u);
+      } else {
+        EXPECT_GT(handle->ContinuationCount(), 0u);
+      }
+      if (layer + 1 < scene.ms_.size()) {
+        roots = backend.Recombine(std::move(handle), RecombineSpec{});
+      }
+    }
+    backend.EndSession();
+  }
+}
+
 // Same-seed determinism: two MetalTraceBackend instances with identical spec
 // must produce identical XYZ images via the device-gen path. Validates
 // (gen_seed, gen_ray_base + tid) → reproducible PCG stream within a session

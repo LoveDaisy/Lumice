@@ -1316,6 +1316,13 @@ struct MetalTraceBackend::Impl {
   // ends up holding the shuffled data the next layer consumes.
   void EncodeShuffleCont(id<MTLCommandBuffer> cb, int in_slot, int out_slot,
                          uint32_t n, uint32_t seed);
+  void ResetLayerAccounting(bool first_ms, size_t total_ray_num, int out_slot);
+  // A missing count denotes the existing unsupported-transit skip. Otherwise
+  // roots are ready, with generation stashed or transit encoded for trace fusion.
+  std::optional<size_t> PrepareCrystalRoots(const RootRaySource& roots, size_t ci, size_t ci_n,
+                                           size_t attempts_win_off, size_t ci_start, float correction,
+                                           id<MTLCommandBuffer> __strong& combined_cb);
+  void RecordAllocationTally(size_t ci, size_t ci_n, float correction);
   // DispatchLayer encodes the trace pass (and any pending gen_root) into either
   // a freshly-created command buffer or `existing_cb` (used by the non-first
   // MS path to share the CB with a preceding EncodeTransitRoot), commits the
@@ -3337,6 +3344,118 @@ void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
   }
 }
 
+void MetalTraceBackend::Impl::ResetLayerAccounting(bool first_ms, size_t total_ray_num, int out_slot) {
+  // Each crystal appends after the previous crystal's completed continuation count.
+  last_stats = LayerStats{};
+  cont_counts[out_slot] = 0;
+
+  // Production color carry is reset independently of test-only capture.
+  if (first_ms && root_component_buf_ != nil) {
+    std::memset([root_component_buf_ contents], 0, total_ray_num * sizeof(uint64_t));
+  }
+  if (capture_ray_mask_) {
+    EnsureComponentCaptureBuffers(out_cap);
+    *static_cast<uint32_t*>([exit_comp_cnt_buf_ contents]) = 0u;
+  }
+}
+
+std::optional<size_t> MetalTraceBackend::Impl::PrepareCrystalRoots(const RootRaySource& roots, size_t ci, size_t ci_n,
+                                                                   size_t attempts_win_off, size_t ci_start,
+                                                                   float correction,
+                                                                   id<MTLCommandBuffer> __strong& combined_cb) {
+  const bool first_ms = !roots.is_device;
+  const auto& ms_info = spec.scene->ms_[ms_idx];
+  const size_t crystal_cnt = ms_info.setting_.size();
+  const int in_slot = static_cast<int>((ms_idx - 1) & 1u);
+  const auto& setting = ms_info.setting_[ci];
+  bool use_host = first_ms && ci == 0 && roots.host.crystal != nullptr;
+  // Geometry draws retain their per-crystal order before either transport route.
+  size_t p_ci = 1u;
+  if (!use_host && !IsDeterministic(setting.crystal_.param_)) {
+    std::size_t k = env::GpuGeomClock(EffectiveLogger(logger_),
+                                      /*default_val=*/spec.scene->geom_clock_);
+    if (k > 0u && ci_n > 0u) {
+      p_ci = (ci_n + k - 1u) / k;
+    }
+  }
+  ResolveLayerCrystalForCi(setting, use_host, first_ms ? roots.host : HostRayBatch{}, p_ci);
+
+  size_t in_count = 0;
+  if (first_ms) {
+    const bool inject_host = (ci == 0 && roots.host.d != nullptr);
+    if (inject_host) {
+      assert(use_host && "host-ray injection requires roots.host.crystal != nullptr");
+      assert(roots.host.count == ci_n &&
+             "host-ray injection: host.count must match the ci=0 partition "
+             "(single-ci, single-crystal contract for golden tests)");
+      in_count = InjectHostRoots(roots.host);
+    } else {
+      uint32_t pool_max_tri = PoolMaxTriangleCount();
+      bool device_gen_geom_ok = pool_max_tri <= 64u;
+      if (!device_gen_geom_ok && pool_crystals_.size() > 1u && !warned_pool_tri_overflow_gen_) {
+        ILOG_WARN(EffectiveLogger(logger_),
+                  "K-shape pool: gen path shape with tri_count={} > 64 forced host-gen "
+                  "fallback (pool_size={}, ci={}). Set LUMICE_GPU_GEOM_CLOCK=0 or "
+                  "keep crystals below kMaxTriPerKernel=64 to keep device-gen.",
+                  pool_max_tri, pool_crystals_.size(), ci);
+        warned_pool_tri_overflow_gen_ = true;
+      }
+      bool can_use_device_gen = !use_host && gen_seed_ != 0u && device_gen_geom_ok && !disable_device_gen_;
+      // Finite-distance generation retains its own device-placement requirement
+      // inside GenerateFirstLayerRootsForCi, including when this Sun gate is false.
+      in_count = GenerateFirstLayerRootsForCi(setting, ci, ci_n, can_use_device_gen, attempts_win_off, correction);
+      if (spec.scene->light_source_.lamp_ && pending_gen_params_) {
+        const auto* filters = static_cast<const DeviceFilterDesc*>([filter_desc_buf_ contents]);
+        const auto slot = ms_idx * filter_desc_max_ci_ + ci;
+        auto& dispatch = *pending_gen_params_;
+        const char* reason = MakeLampPlan(setting.crystal_.param_, current_crystal, filters[slot], wl_pool_host_,
+                                          crystal_cnt, use_host, dispatch.plan);
+        dispatch.use_lamp_cdf =
+            dispatch.plan.count != 0u || (illuminant_mode_ && filters[slot].type == kDeviceFilterTypeNone);
+        if (reason && root_ray_count == ci_n) {
+          ILOG_VERBOSE(EffectiveLogger(logger_), "Metal lamp ordinary tracing: {}", reason);
+        }
+      }
+    }
+  } else {
+    uint32_t transit_pool_max_tri = PoolMaxTriangleCount();
+    if (transit_pool_max_tri > 64u) {
+      ILOG_ERROR(EffectiveLogger(logger_),
+                 "transit_root_kernel: pool max tri_count={} exceeds kMaxTriPerKernel=64 "
+                 "(ci={}, pool_size={}); ci skipped",
+                 transit_pool_max_tri, ci, pool_crystals_.size());
+      return std::nullopt;
+    }
+    auto transit_gp = BuildTransitRootParams(setting, ci_n, static_cast<uint32_t>(ms_idx), static_cast<uint32_t>(ci),
+                                             transit_ray_count_, correction);
+    combined_cb = [queue commandBuffer];
+    EncodeTransitRoot(combined_cb, transit_gp, in_slot, ci_start);
+    // Advance before completion, including failed combined command buffers.
+    transit_ray_count_ += ci_n;
+    if (!setting.crystal_.axis_.IsAxisDeterministic()) {
+      orientation_count_this_batch_ += ci_n;
+    }
+    in_count = ci_n;
+  }
+  return in_count;
+}
+
+void MetalTraceBackend::Impl::RecordAllocationTally(size_t ci, size_t ci_n, float correction) {
+  if (!alloc_tally_on_) {
+    return;
+  }
+  // Convert this dispatch's physical moments after completion; do not schedule readback here.
+  auto& entry = ray_alloc_tally_[ms_idx][ci];
+  entry.rays += ci_n;
+  const double inv_c = correction > 0.0f ? 1.0 / static_cast<double>(correction) : 0.0;
+  const auto& tally = last_dispatch_stats_.tally;
+  for (uint32_t b = 0; b < divergent::kMomentBands; ++b) {
+    const double factor = inv_c / divergent::MomentScale(b);
+    entry.sum_w += tally.w[b] * factor;
+    entry.sum_w2 += tally.w2[b] * factor * factor;
+  }
+}
+
 LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
   assert(impl_->in_session && "TraceLayer outside session");
   assert(impl_->ms_idx < impl_->spec.scene->ms_.size() &&
@@ -3347,24 +3466,6 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
     bool first_ms = !roots.is_device;
 
     size_t total_ray_num = first_ms ? roots.host.count : roots.device.count;
-    if (first_ms) {
-      // root_ray_count is now maintained inside GenerateFirstLayerRootsForCi
-      // (both host and device paths advance it) so device root-gen sees a
-      // globally monotone gen_ray_base across ci slices and successive batches.
-      // task-268.4 (commit-batch-decouple-drain): allocate the exit buffer
-      // for a SINGLE layer's worst-case fan-out only. The simulator's
-      // per-layer drain pattern (TraceLayer -> DrainExits -> Recombine)
-      // recycles the same buffer across MS layers, so the prior
-      // `per_layer_cap × num_ms` overallocation is no longer needed.
-      // Grow-on-overflow inside the ci-loop retry below covers cases where
-      // a single layer's actual fan-out exceeds the static ComputeOutCap
-      // estimate (e.g. ms3_mixed_pyramid_heavy: ~169-211 exits/root vs.
-      // ComputeOutCap's max_hits*2+4 bound). Tests that bypass DrainExits
-      // (test_metal_trace_parity.cpp) rely on the same grow-on-overflow to
-      // accommodate cumulative accumulation across layers.
-      // S1 device-fused: exit buffers removed; no EnsureExitBuffers call needed.
-      // landed_weight_buf_ is cleared per BeginSession (not per-layer).
-    }
     // Recalculate out_cap per layer so each layer's continuation buffer is
     // sized to the actual fan-out from that layer's input count. This matters
     // for ≥3 MS layers where the fan-out from layer N can exceed the root-count
@@ -3373,12 +3474,6 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
     if (total_ray_num == 0) {
       return std::make_unique<MetalLayerHandle>(0u, LayerStats{});
     }
-
-    // scrum-267 task-fused-emit-gate Step 3a: the prior multi-MS final-layer
-    // regrow is now subsumed by the first_ms one-time pre-allocation above
-    // (num_ms × ComputeOutCap covers final-layer fan-out + every mid-layer
-    // emit-gate mid-exit). Keeping a mid-session EnsureExitBuffers here would
-    // risk orphaning ms_mode==1 mid-exits already written by earlier layers.
 
     // Partition the layer's rays across crystal populations. Matches
     // Simulator::SimulateOneWavelength and CpuTraceBackend::TraceLayer: the
@@ -3405,7 +3500,6 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
                       (impl_->ms_idx + 1u == impl_->spec.scene->ms_.size());
     uint32_t ms_mode = last_layer ? 0u : 1u;
     int out_slot = static_cast<int>(impl_->ms_idx & 1u);
-    int in_slot = static_cast<int>((impl_->ms_idx - 1) & 1u);  // only used when !first_ms
 
     // scrum-258.3 Step 3 + scrum-267 Task 3 cleanup: per-layer filter+prob
     // state. Non-final layers populate `hop_ms_prob_[out_slot]`, the final
@@ -3418,277 +3512,42 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
       impl_->hop_ms_prob_[out_slot] = ms_info.prob_;
     }
 
-    // S1 device-fused: the grow-on-overflow retry loop is dead (no exit buffers).
-    // The outer for(;;) { break; } structure is preserved so the ci_start / last_stats
-    // / cont_counts reset that follows runs exactly once, matching the original flow.
+    impl_->ResetLayerAccounting(first_ms, total_ray_num, out_slot);
     size_t ci_start = 0;
-    for (;;) {
-    ci_start = 0;
-    // Reset per-layer counters BEFORE the ci loop: counter_buf is written
-    // by each DispatchLayer (counter_init = previous cont_counts), and
-    // last_stats accumulates via += inside DispatchLayer. Both must start
-    // at zero for the layer.
-    impl_->last_stats = LayerStats{};
-    impl_->cont_counts[out_slot] = 0;
-
-    // Layer-0 root rays must start with an all-zero carried color-class mask.
-    // root_component_buf_ is reused across per-batch BeginSession cycles and the
-    // trace kernel reads it on the production color path (transit_root_kernel
-    // overwrites it for layer≥1), so this reset MUST be unconditional for the
-    // first layer — NOT gated on the test-only capture path below — or batch N's
-    // layer-0 rays inherit batch N-1's carried bits and color-class masks merge
-    // across batches (observable only with multi-crystal L0 + multi-batch).
-    if (first_ms && impl_->root_component_buf_ != nil) {
-      std::memset([impl_->root_component_buf_ contents], 0, total_ray_num * sizeof(uint64_t));
-    }
-    // task-331.5: test-only capture-ring maintenance for the whole block below —
-    // (re)allocate the capture buffers AND reset the ring counter so each layer's
-    // emits append from 0 (the per-layer drain after the ci loop reads exactly
-    // this layer's count). Entirely gated on the test-only capture path; a
-    // disjoint buffer set from the production reset above.
-    if (impl_->capture_ray_mask_) {
-      impl_->EnsureComponentCaptureBuffers(impl_->out_cap);
-      *static_cast<uint32_t*>([impl_->exit_comp_cnt_buf_ contents]) = 0u;
-    }
-
-    // code-review round 1 Major#2: running per-ci offset for the gen-attempt-
-    // count sibling buffer (see GenerateFirstLayerRootsForCi / EncodeGenRoot).
-    // Only meaningful on the first_ms/gen branch, but harmless to accumulate
-    // unconditionally.
     size_t attempts_win_off = 0;
-    // Online ray-allocation tally for one (layer, ci): the dealt count is the
-    // partition's own number; Σw / Σw² come off the ExitStats of the dispatch
-    // WaitAndReadbackLayer just waited on, with this entry's own correction
-    // divided out (core/shared/ray_allocation_shared.hpp). last_dispatch_stats_
-    // is zeroed at the top of every ci so a ci that never dispatched (skipped
-    // below) records its dealt rays and nothing else, not the previous ci's sums.
-    auto record_alloc_tally = [&](size_t ci, size_t ci_n) {
-      if (!alloc.adaptive) {
-        return;
-      }
-      auto& entry = impl_->ray_alloc_tally_[impl_->ms_idx][ci];
-      entry.rays += ci_n;
-      const double inv_c = alloc.corrections[ci] > 0.0f ? 1.0 / static_cast<double>(alloc.corrections[ci]) : 0.0;
-      const auto& tally = impl_->last_dispatch_stats_.tally;
-      for (uint32_t b = 0; b < divergent::kMomentBands; ++b) {
-        const double factor = inv_c / divergent::MomentScale(b);
-        entry.sum_w += tally.w[b] * factor;
-        entry.sum_w2 += tally.w2[b] * factor * factor;
-      }
-    };
-    for (size_t ci = 0; ci < crystal_cnt; ci++) {
-      size_t ci_n = crystal_ray_num[ci];
+    for (size_t ci = 0; ci < crystal_cnt; ++ci) {
+      const size_t ci_n = crystal_ray_num[ci];
+      // A skipped crystal must never inherit the preceding dispatch's moments.
       impl_->last_dispatch_stats_ = ExitStats{};
       if (ci_n == 0) {
         continue;
       }
-      const auto& setting = ms_info.setting_[ci];
-      bool use_host = first_ms && ci == 0 && roots.host.crystal != nullptr;
-      // Compute this ci's K-shape pool size. When the K knob is unset (K==0),
-      // the crystal params are deterministic, or we're on the host-injected
-      // ray path, P_ci collapses to 1 and everything downstream reproduces
-      // today's single-shape behavior bit-for-bit (identical rng consumption,
-      // identical device data at offset 0). Otherwise draw ceil(N_ci / K)
-      // distinct shapes so `gen_root_kernel` / `transit_root_kernel` (later
-      // steps) can pick per ray from a P_ci-wide pool.
-      size_t p_ci = 1u;
-      if (!use_host && !IsDeterministic(setting.crystal_.param_)) {
-        std::size_t k = env::GpuGeomClock(EffectiveLogger(impl_->logger_),
-                                          /*default_val=*/impl_->spec.scene->geom_clock_);
-        // ci_n == 0 (empty partition) still needs a valid pool: ResolveLayerCrystalForCi,
-        // UploadCrystalPool, EnsurePoolShapeTableBuffer, BuildGenRootParams all assert
-        // p_ci/shape_cnt >= 1u. Force p_ci=1 so the empty partition builds a single
-        // placeholder shape (kernel path is skipped downstream via num_rays==0 gating).
-        if (k > 0u && ci_n > 0u) {
-          p_ci = (ci_n + k - 1u) / k;
-        }
-      }
-      impl_->ResolveLayerCrystalForCi(setting, use_host,
-                                       first_ms ? roots.host : HostRayBatch{}, p_ci);
-
-      // No layer keeps per-ci crystal/axis/filter state on the host any more —
-      // transit_root_kernel pulls geometry from tri_*_buf_ (uploaded by
-      // ResolveLayerCrystalForCi → UploadCrystal) and the emit gate consumes
-      // the device-side filter buffers, on the final layer as well as the
-      // intermediate ones.
-
-      size_t in_count = 0;
-      if (first_ms) {
-        // task-267.4 (continuation-validation) golden-ray hook: if the caller
-        // supplied initial-ray buffers via HostRayBatch::d/p/w/tf, bypass both
-        // host-mt19937 InitRayFirstMs and device PCG gen_root and feed those
-        // analytically constructed rays straight into the trace kernel. Only
-        // active at ci=0 (HostRayBatch carries a single crystal) and only
-        // when the test path explicitly opted in (production simulator leaves
-        // host.d == nullptr; see HostRayBatch design note in trace_backend.hpp).
-        const bool inject_host = (ci == 0 && roots.host.d != nullptr);
-        if (inject_host) {
-          assert(use_host &&
-                 "host-ray injection requires roots.host.crystal != nullptr");
-          assert(roots.host.count == ci_n &&
-                 "host-ray injection: host.count must match the ci=0 partition "
-                 "(single-ci, single-crystal contract for golden tests)");
-          in_count = impl_->InjectHostRoots(roots.host);
-        } else {
-          // task-260.2/260.7: device root-gen runs when
-          //   (a) per-ci device-gen; each ci resolves a single crystal via
-          //       ResolveLayerCrystalForCi before this guard, so crystal_cnt > 1
-          //       is safe — per-ci multi-crystal parity verified at ds=0.9998
-          //       (explore-260.3 exp2);
-          //   (b) host-supplied root rays are NOT pinned via roots.host.crystal
-          //       (matches the use_host=true convention below);
-          //   (c) spec.seed != 0 (single-worker determinism contract); and
-          //   (d) tri_count ≤ kMaxTriPerKernel (kernel stack-array bound); and
-          //   (e) LUMICE_DISABLE_DEVICE_GEN env var is unset (escape hatch for
-          //       strict-identity parity tests that mirror the host mt19937
-          //       stream — these cannot align with the device PCG stream).
-          // task-gpu-rng-ray-index-uint64: the pre-fix "root_ray_count fits in
-          //   uint32" guard is GONE — the kernel now mixes the high 32 bits
-          //   of the 64-bit ray-base into every ray's PCG seed via
-          //   pcg_seed_with_high, so >2^32 sessions no longer collapse on
-          //   wrap and there is no cap to enforce here.
-          // The escape hatch is cached once per backend in Impl's ctor (see
-          // task-260.5 Step 4); tests that need to flip it must setenv BEFORE
-          // constructing a new MetalTraceBackend.
-          // K-shape pool: the kMaxTriPerKernel=64 bound applies to whichever
-          // shape gen_root_kernel actually picks; with a P_ci-wide pool that's
-          // the maximum tri_count across all shapes, not just shape 0. If any
-          // pool shape exceeds the bound, degrade the whole ci to host-gen —
-          // the pool_crystals_ side data was already built (waste, but P_ci=1
-          // is the only strictly-correct fallback and the WARN below flags the
-          // situation for tuning).
-          uint32_t pool_max_tri = impl_->PoolMaxTriangleCount();
-          bool device_gen_geom_ok = pool_max_tri <= 64u;
-          if (!device_gen_geom_ok && impl_->pool_crystals_.size() > 1u &&
-              !impl_->warned_pool_tri_overflow_gen_) {
-            ILOG_WARN(EffectiveLogger(impl_->logger_),
-                      "K-shape pool: gen path shape with tri_count={} > 64 forced host-gen "
-                      "fallback (pool_size={}, ci={}). Set LUMICE_GPU_GEOM_CLOCK=0 or "
-                      "keep crystals below kMaxTriPerKernel=64 to keep device-gen.",
-                      pool_max_tri, impl_->pool_crystals_.size(), ci);
-            impl_->warned_pool_tri_overflow_gen_ = true;
-          }
-          bool can_use_device_gen = !use_host &&
-                                    impl_->gen_seed_ != 0u &&
-                                    device_gen_geom_ok &&
-                                    !impl_->disable_device_gen_;
-          in_count = impl_->GenerateFirstLayerRootsForCi(setting, ci, ci_n, can_use_device_gen,
-                                                          attempts_win_off, alloc.corrections[ci]);
-          if (impl_->spec.scene->light_source_.lamp_ && impl_->pending_gen_params_) {
-            const auto* filters = static_cast<const DeviceFilterDesc*>([impl_->filter_desc_buf_ contents]);
-            const auto slot = impl_->ms_idx * impl_->filter_desc_max_ci_ + ci;
-            auto& dispatch = *impl_->pending_gen_params_;
-            const char* reason = MakeLampPlan(setting.crystal_.param_, impl_->current_crystal, filters[slot],
-                                              impl_->wl_pool_host_, crystal_cnt, use_host,
-                                              dispatch.plan);
-            // A missing plan can also mean a filtered fallback. Only unfiltered
-            // populations with a non-replicated spectrum join directed sampling
-            // for the wavelength draw. Incidence still depends on the plan alone.
-            dispatch.use_lamp_cdf = dispatch.plan.count != 0u ||
-                                    (impl_->illuminant_mode_ && filters[slot].type == kDeviceFilterTypeNone);
-            if (reason && impl_->root_ray_count == ci_n) {
-              ILOG_VERBOSE(EffectiveLogger(impl_->logger_), "Metal lamp ordinary tracing: {}", reason);
-            }
-          }
-        }
-      } else {
-        // scrum-267 task-device-resident-continuation Step 3: device frame-
-        // transit. The prior layer's emit gate already filtered + prob-gated
-        // every ray in cont_d/cont_w[in_slot] (task-fused-emit-gate), so all
-        // ci_n rays propagate through transit and `in_count = ci_n`. Frame-
-        // transit (orientation sample + ApplyInverse + entry-point sample)
-        // now runs on-device, eliminating the per-ray host loop the prior
-        // host frame-transit needed. The TotalTriangles() ≤ 64 guard
-        // mirrors `can_use_device_gen` (kMaxTriPerKernel kernel stack-array
-        // bound); canonical configs (hex column ~16 tri) never hit it.
-        // task-268.7 Step 3: transit_root + trace_layer now share a single
-        // command buffer per ci. Apple-Silicon shared-memory RAW visibility
-        // across sequential compute encoders on one CB is verified (explore-
-        // 263 gen+trace fusion corr 0.946 / task-264). The merge halves the
-        // per-ci CPU-GPU sync point count on non-first MS layers (from 2 to 1).
-        // K-shape pool: same kMaxTriPerKernel guard as the gen path, but check
-        // ALL shapes (transit_root_kernel also picks one per ray). transit has
-        // no host fallback route today, so a violating shape drops the ci.
-        uint32_t transit_pool_max_tri = impl_->PoolMaxTriangleCount();
-        if (transit_pool_max_tri > 64u) {
-          ILOG_ERROR(EffectiveLogger(impl_->logger_),
-                     "transit_root_kernel: pool max tri_count={} exceeds kMaxTriPerKernel=64 "
-                     "(ci={}, pool_size={}); ci skipped",
-                     transit_pool_max_tri, ci, impl_->pool_crystals_.size());
-          ci_start += ci_n;
-          record_alloc_tally(ci, ci_n);
-          continue;
-        }
-        // Monotone advance — mirrors gen_root's root_ray_count contract so
-        // per-SimBatch transit dispatches on (layer,ci) consume disjoint PCG
-        // ranges. task-gpu-rng-ray-index-uint64: the ray_base is passed through
-        // to BuildTransitRootParams as the raw size_t; the split into
-        // (gen_ray_base_lo, gen_ray_base_hi) happens inside so both host
-        // gen/transit call sites share one splitting site.
-        auto transit_gp = impl_->BuildTransitRootParams(
-            setting, ci_n,
-            static_cast<uint32_t>(impl_->ms_idx),
-            static_cast<uint32_t>(ci),
-            impl_->transit_ray_count_,
-            alloc.corrections[ci]);
-        id<MTLCommandBuffer> combined_cb = [impl_->queue commandBuffer];
-        impl_->EncodeTransitRoot(combined_cb, transit_gp, in_slot, ci_start);
-        // Advance unconditionally now: with the merged CB we no longer probe
-        // transit success before issuing trace. A failed combined CB surfaces
-        // via WaitAndReadbackLayer's status check (same recovery semantics as
-        // gen+trace fusion — assert in debug, log+continue in release).
-        impl_->transit_ray_count_ += ci_n;
-        if (!setting.crystal_.axis_.IsAxisDeterministic()) {
-          impl_->orientation_count_this_batch_ += ci_n;
-        }
+      id<MTLCommandBuffer> combined_cb = nil;
+      const auto in_count = impl_->PrepareCrystalRoots(roots, ci, ci_n, attempts_win_off,
+                                                       ci_start, alloc.corrections[ci], combined_cb);
+      if (!first_ms) {
+        // Consume the input slice even when its geometry cannot transit.
         ci_start += ci_n;
-        in_count = ci_n;  // all cont rays already filter+prob-passed by the
-                          // prior layer's device emit gate; transit cannot
-                          // drop rays.
-
-        // counter_init = current cumulative write offset; ci=0 starts at 0,
-        // each subsequent ci resumes where the previous one's atomic
-        // counter left off (already read back into cont_counts[out_slot]
-        // by the previous WaitAndReadbackLayer call).
-        uint32_t counter_init_nf = static_cast<uint32_t>(impl_->cont_counts[out_slot]);
-        impl_->DispatchLayer(in_count,
+      }
+      if (in_count) {
+        // Both routes append at the last completed crystal's cumulative offset.
+        // Device generation is stashed for fusion; transit already encoded into combined_cb.
+        const uint32_t counter_init = static_cast<uint32_t>(impl_->cont_counts[out_slot]);
+        impl_->DispatchLayer(*in_count,
                              impl_->root_d_buf, impl_->root_p_buf,
                              impl_->root_w_buf, impl_->root_tf_buf,
-                             ms_mode, out_slot, counter_init_nf,
+                             ms_mode, out_slot, counter_init,
                              static_cast<uint32_t>(ci),
-                             static_cast<uint32_t>(impl_->ms_idx),
-                             combined_cb);
-        // task-268.7: drain the combined CB at the ci tail so cont_counts /
-        // last_stats are populated before the next ci reads them as
-        // counter_init. Single-ci configs hit this once per layer (still one
-        // commit+wait pair, same wall-clock).
+                             static_cast<uint32_t>(impl_->ms_idx), combined_cb);
         impl_->WaitAndReadbackLayer();
-        record_alloc_tally(ci, ci_n);
-        continue;
       }
+      impl_->RecordAllocationTally(ci, ci_n, alloc.corrections[ci]);
+      if (first_ms) {
+        attempts_win_off += ci_n;
+      }
+    }
 
-      // first_ms (or single-MS) branch: DispatchLayer creates its own CB.
-      uint32_t counter_init = static_cast<uint32_t>(impl_->cont_counts[out_slot]);
-      impl_->DispatchLayer(in_count,
-                           impl_->root_d_buf, impl_->root_p_buf,
-                           impl_->root_w_buf, impl_->root_tf_buf,
-                           ms_mode, out_slot, counter_init,
-                           static_cast<uint32_t>(ci),
-                           static_cast<uint32_t>(impl_->ms_idx));
-      // task-268.7: in-loop drain mirrors the non-first MS branch. Single-ci
-      // configs trigger this once per layer; the post-loop nil-check below is
-      // a defensive safety net.
-      impl_->WaitAndReadbackLayer();
-      record_alloc_tally(ci, ci_n);
-      // ci_start was incremented above inside the !first_ms branch (before
-      // the in_count==0 continue), so the next ci reads the correct slice
-      // even if this ci's filter+prob dropped everything.
-      attempts_win_off += ci_n;
-    }  // ci-loop
-
-    // task-268.7 safety net: WaitAndReadbackLayer is invoked at every ci tail,
-    // so pending_cb_ is expected to be nil here. The call is a no-op when nil
-    // (defensive against a future code path that skips the in-loop drain).
+    // Defensive no-op after the per-crystal completion boundary.
     impl_->WaitAndReadbackLayer();
 
     // task-331.5: drain this layer's component-mask capture ring into the
@@ -3703,11 +3562,6 @@ LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
       impl_->captured_masks_.insert(impl_->captured_masks_.end(), mptr, mptr + n);
       impl_->captured_ws_.insert(impl_->captured_ws_.end(), wptr, wptr + n);
     }
-
-    // S1 device-fused: exit_slot_buf is nil — exit records no longer
-    // materialised; no overflow can occur. Break immediately.
-    break;
-    }  // grow-on-overflow retry (inert after S1 device-fused)
 
     size_t produced = last_layer ? 0u : impl_->cont_counts[out_slot];
     return std::make_unique<MetalLayerHandle>(produced, impl_->last_stats);
@@ -3977,8 +3831,7 @@ void MetalTraceBackend::ReadbackAnchorBuffer(std::vector<float>& anchor_y) {
 // task-268.4 per-layer destructive drain. Identical to ReadbackExitRays
 // except for the post-step that zeroes the device atomic slot counter so the
 // exit_*_buf storage can be recycled by the next TraceLayer. Pairs with the
-// simulator's per-layer drain loop (SimulateOneWavelengthWithBackend) and the
-// grow-on-overflow retry inside TraceLayer.
+// simulator's per-layer drain loop (SimulateOneWavelengthWithBackend).
 size_t MetalTraceBackend::DrainExits(std::vector<ExitRayRecord>& out) {
   size_t n = ReadbackExitRays(out);
   if (impl_->exit_slot_buf != nil) {

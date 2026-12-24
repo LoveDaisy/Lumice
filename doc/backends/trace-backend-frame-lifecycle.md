@@ -256,6 +256,29 @@ separate drains from an equivalently initialized peer, including eligible far pl
 weights, class lanes and anchors; unequal batches expose both loss and duplication while
 allowing native reduction order and CUDA fold precision.
 
+## Metal layer dispatch completion
+
+`TraceLayer` owns the layer deal, emission-equivalent delta, probability mode and input
+cursors. `ResetLayerAccounting` clears layer statistics, the output continuation count,
+first-layer color carry and the optional capture counter once per nonempty layer. An empty
+input still returns an empty handle before allocation or resets.
+
+`PrepareCrystalRoots` resolves the crystal pool before choosing injected host roots,
+generated host roots, device generation or device transit. The generation gate retains
+seed, pinned-crystal, pool-triangle and diagnostic-disable constraints; finite-distance
+placement keeps its existing device-generation requirement. Transit rejects an over-limit
+pool with the existing diagnostic and consumes that crystal's input slice without dispatch.
+Zero-deal entries consume neither geometry draws nor root/attempt windows.
+
+A prepared crystal reaches one submit/wait boundary. Device generation remains stashed for
+`DispatchLayer` to prepend; transit encodes into the command buffer passed to that same
+operation. Both retain one fused command buffer, with the completed continuation count as
+the next crystal's append offset. `WaitAndReadbackLayer` validates completion and reads shared
+counters/statistics without a blit. `RecordAllocationTally` then converts physical moment
+bands using only this entry's correction; it schedules no readback. Per-dispatch statistics
+are cleared before even a skipped entry can observe them. Capture collection follows all
+crystal completions. No exit-buffer overflow retry remains in this device-fused path.
+
 ## CUDA preparation and retention
 
 `CudaTraceBackend::BeginSession` keeps the native acquisition order visible through internal
