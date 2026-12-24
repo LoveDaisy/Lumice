@@ -221,4 +221,7 @@ selection occurs before appends and preserves ray, recorder, component and optio
 chain columns. `CpuTraceBackend` has no such observer and starts a fresh count for
 each layer call. Filter matching reads recorders in the active workspace, never
 history. Continuation and per-exit records keep their existing ownership and frame
-transforms. Metal and CUDA storage and device generation are unchanged.
+transforms. CUDA host generation reads initial records from its materialized
+history. Metal host generation consumes the active workspace instead; its
+existing history storage remains outside the scope of this CPU optimization.
+Metal and CUDA storage and device generation are unchanged.
