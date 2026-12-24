@@ -281,3 +281,13 @@ The same slices size allocations, populate native descriptors and serve readback
 shape-change resets, allocations and synchronization remain in each backend. CUDA retains
 its double fold and Metal its shared storage. Landed weight and the independent fixed-sky
 exposure anchor retain their separate accounting and drain paths.
+
+Metal session preparation stays in its Objective-C++ implementation. `BeginSession` orders
+batch borrowing, renderer descriptors, RNG activation, native resources, wavelength/transport
+metadata and exit bindings. It marks the session open only after all preparation succeeds;
+any C++ exception clears borrowed configuration and transient dispatch state before rethrowing.
+`Reset` waits for pending command completion before releasing session filter buffers. ARC
+retains device/queue/PSOs and reusable native buffers for the backend lifetime. First-use
+seeding and root/transit indices also survive session reset. Packed layout, color-lane metadata,
+XYZ/far/class/landed accumulators and the independent anchor survive until their respective
+drains (or the existing shape/allocation reset), independent of borrowed renderer pointers.

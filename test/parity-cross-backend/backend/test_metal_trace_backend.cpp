@@ -14,6 +14,7 @@
 #include <set>
 #include <vector>
 
+#include "config/raypath_color_config.hpp"
 #include "config/render_config.hpp"
 #include "core/backend/cpu_trace_backend.hpp"
 #include "core/backend/metal_trace_backend.hpp"
@@ -1534,6 +1535,131 @@ TEST(MetalTraceBackend, GlobeFarPlaneIsExactlyTheBackSideShare) {
   ASSERT_EQ(far_planes.size(), 2u);
   ASSERT_EQ(far_planes[0].size(), n);
   EXPECT_EQ(std::count(far_planes[0].begin(), far_planes[0].end(), 0.0f), static_cast<long>(n));
+}
+
+TEST(MetalTraceBackend, FailedPreparationReleasesBorrowsAndReusesAdvancedStream) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP();
+  }
+  auto scene = MakeMetalScene(8, 1);
+  auto render = MakeRectangularRender();
+  render.resolution_[0] = 48;
+  render.resolution_[1] = 32;
+  SessionSpec spec{};
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = { 550.f, 1.f };
+  spec.seed = 7123;
+  HostRayBatch roots{};
+  roots.count = 4096;
+  MetalTraceBackend backend;
+  MetalTraceBackend oracle;
+  backend.SetCaptureRayMask(true);
+  auto trace = [&](MetalTraceBackend& device) {
+    device.BeginSession(spec);
+    auto layer = device.TraceLayer(RootRaySource::FromHost(roots));
+    EXPECT_NE(layer, nullptr);
+    std::vector<float> directions;
+    MetalTraceBackendTestHooks(device).ReadbackGenDirs(directions, roots.count);
+    device.EndSession();
+    return directions;
+  };
+  const auto initial = trace(backend);
+  EXPECT_EQ(initial, trace(oracle));
+  std::vector<uint64_t> masks;
+  std::vector<float> weights;
+  backend.ReadbackRayMask(masks, weights);
+  EXPECT_FALSE(masks.empty());
+  {
+    auto bad_colors = std::make_shared<RaypathColorConfig>();
+    ColorClassConfig cls;
+    RaypathColorRef ref;
+    ref.layer_ = static_cast<IdType>(scene.ms_.size());
+    cls.match_.push_back(ref);
+    bad_colors->classes_.push_back(cls);
+    std::weak_ptr<const RaypathColorConfig> borrowed = bad_colors;
+    spec.raypath_color = bad_colors;
+    // BuildColorGateTable throws after device/wavelength preparation: this is
+    // a real setup failure beyond the former Ensure-only cleanup boundary.
+    EXPECT_THROW(backend.BeginSession(spec), std::invalid_argument);
+    spec.raypath_color.reset();
+    bad_colors.reset();
+    EXPECT_TRUE(borrowed.expired());
+  }
+  backend.ReadbackRayMask(masks, weights);
+  EXPECT_TRUE(masks.empty());
+  EXPECT_TRUE(weights.empty());
+  // No EndSession after failure. A valid open must work and keep the first
+  // batch's RNG advancement; the failed preparation itself traced no roots.
+  const auto next = trace(backend);
+  EXPECT_EQ(next, trace(oracle));
+  EXPECT_NE(initial, next);
+  EXPECT_EQ(backend.GetDevicePtrForTest(), oracle.GetDevicePtrForTest());
+  // A pre-acquisition renderer-limit refusal also leaves the backend reusable.
+  spec.renders.assign(backend.MaxRenderers() + 1, &render);
+  EXPECT_THROW(backend.BeginSession(spec), BackendUnavailableError);
+  spec.renders = { &render };
+  EXPECT_EQ(trace(backend), trace(oracle));
+}
+
+TEST(MetalTraceBackend, FailedFirstOpenAndZeroSeedReuse) {
+  if (ShouldSkipMetalTests()) {
+    GTEST_SKIP();
+  }
+  auto scene = MakeMetalScene(8, 1);
+  auto render = MakeRectangularRender();
+  SessionSpec spec{};
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = { 550.f, 1.f };
+  spec.seed = 8271;
+  auto colors = std::make_shared<RaypathColorConfig>();
+  ColorClassConfig cls;
+  RaypathColorRef ref;
+  ref.layer_ = static_cast<IdType>(scene.ms_.size());
+  cls.match_.push_back(ref);
+  colors->classes_.push_back(cls);
+  spec.raypath_color = colors;
+  MetalTraceBackend backend;
+  EXPECT_THROW(backend.BeginSession(spec), std::invalid_argument);
+  spec.raypath_color.reset();
+  HostRayBatch roots{};
+  roots.count = 2048;
+  auto trace = [&](MetalTraceBackend& device) {
+    device.BeginSession(spec);
+    auto layer = device.TraceLayer(RootRaySource::FromHost(roots));
+    EXPECT_NE(layer, nullptr);
+    std::vector<float> directions;
+    EXPECT_EQ(MetalTraceBackendTestHooks(device).ReadbackGenDirs(directions, roots.count), roots.count * 3);
+    device.EndSession();
+    return directions;
+  };
+  MetalTraceBackend fresh;
+  EXPECT_EQ(trace(backend), trace(fresh));
+  // Zero does not reseed an already seeded backend. Sun uses host generation;
+  // Lamp draws a new nonzero native seed from that backend's advancing RNG.
+  spec.seed = 0;
+  for (bool lamp : { false, true }) {
+    SCOPED_TRACE(lamp);
+    if (lamp) {
+      LampParam param{};
+      param.altitude_ = 12;
+      param.distance_ = 20;
+      param.radius_ = .15f;
+      param.z_min_ = -1.6f;
+      scene.light_source_.lamp_ = param;
+      auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+      axis.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+      axis.roll_dist = axis.azimuth_dist;
+      axis.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+    }
+    const auto first = trace(backend);
+    const auto second = trace(backend);
+    EXPECT_NE(first, second);
+    for (float direction : second) {
+      EXPECT_TRUE(std::isfinite(direction));
+    }
+  }
 }
 
 }  // namespace

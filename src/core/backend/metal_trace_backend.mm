@@ -1201,6 +1201,13 @@ struct MetalTraceBackend::Impl {
   // with the desc/count layout; propagated to the kernel via
   // `KernelParams::and_term_counts_base_offset`.
   uint32_t and_term_counts_base_offset_ = 0u;
+  // Session preparation, in acquisition order. Native ownership stays in this Impl.
+  void PrepareBatch(const SessionSpec& session_spec);
+  void PrepareRenderers(std::vector<std::pair<int, int>>& dims, std::vector<bool>& far_flags);
+  void PrepareRandomStream();
+  void PrepareDeviceResources(const std::vector<std::pair<int, int>>& dims, const std::vector<bool>& far_flags);
+  void PrepareTransport();
+  void PrepareExitBindings();
   // Layer dispatch helpers.
   void EnsureDevice();
   void EnsurePso();
@@ -3150,6 +3157,146 @@ MetalTraceBackend::MetalTraceBackend(Logger* logger)
 
 MetalTraceBackend::~MetalTraceBackend() = default;
 
+// Preparation follows the native acquisition order. Reset releases session borrows and
+// transient dispatch state; RNG, reusable native storage and drain windows outlive it.
+void MetalTraceBackend::Impl::PrepareBatch(const SessionSpec& session_spec) {
+  spec = session_spec;
+  ms_idx = 0;
+  pool_shape_count_this_batch_ = 0u;
+  orientation_count_this_batch_ = 0u;
+  emitted_ray_equivalent_delta_this_batch_ = 0.0;
+  ray_alloc_tally_.clear();
+  alloc_tally_on_ = false;
+  if (spec.ray_alloc != nullptr) {
+    ray_alloc_tally_.resize(spec.scene->ms_.size());
+    for (size_t mi = 0; mi < spec.scene->ms_.size(); mi++) {
+      ray_alloc_tally_[mi].assign(spec.scene->ms_[mi].setting_.size(), RayAllocationEntryTally{});
+    }
+  }
+  last_color_degrade_ = ColorDegradeCounts{};
+  const auto& spectrum = spec.scene->light_source_.spectrum_;
+  if (const auto* ill = std::get_if<IlluminantType>(&spectrum)) {
+    illuminant_mode_ = true;
+    illuminant_      = *ill;
+  } else {
+    illuminant_mode_ = false;
+  }
+  per_batch_wl_     = spec.wl.wl_;
+  per_batch_weight_ = spec.wl.weight_;
+}
+
+void MetalTraceBackend::Impl::PrepareRenderers(std::vector<std::pair<int, int>>& dims,
+                                              std::vector<bool>& far_flags) {
+  planes_.clear();
+  planes_.reserve(spec.renders.size());
+  dims.reserve(spec.renders.size());
+  far_flags.reserve(spec.renders.size());
+  {
+    for (const RenderConfig* render : spec.renders) {
+      assert(render != nullptr);
+      RendererPlane plane;
+      plane.w = render->resolution_[0];
+      plane.h = render->resolution_[1];
+      plane.desc.proj = BuildGpuRendererProjection(*render);
+      dims.emplace_back(plane.w, plane.h);
+      far_flags.push_back(NeedsFarXyzShadow(*render));
+      planes_.push_back(plane);
+    }
+  }
+  layout_.Build(dims, far_flags);
+  for (size_t r = 0; r < planes_.size(); ++r) {
+    planes_[r].desc.xyz_off = static_cast<uint32_t>(layout_.slices[r].xyz_off);
+    planes_[r].desc.far_off = static_cast<uint32_t>(layout_.slices[r].far_off);
+  }
+}
+
+void MetalTraceBackend::Impl::PrepareRandomStream() {
+  // Seed once per backend. Root and transit bases continue across batch boundaries.
+  // A zero Sun seed uses host generation; a zero Lamp seed consumes one RNG draw.
+  assert(!seeded || spec.seed == 0 || spec.seed == seeded_seed);
+  if (spec.seed != 0 && !seeded) {
+    rng.SetSeed(spec.seed);
+    RandomNumberGenerator::GetInstance().SetSeed(spec.seed);
+    seeded_seed = spec.seed;
+    seeded = true;
+    root_ray_count = 0;
+    transit_ray_count_ = 0;
+  }
+  gen_seed_ = static_cast<uint32_t>(spec.seed);
+  if (spec.scene->light_source_.lamp_ && gen_seed_ == 0u) {
+    gen_seed_ = rng.GetUniformIndex(0xffffffffu) + 1u;
+  }
+}
+
+void MetalTraceBackend::Impl::PrepareDeviceResources(const std::vector<std::pair<int, int>>& dims,
+                                                    const std::vector<bool>& far_flags) {
+  EnsureDevice();
+  EnsurePso();
+  // The landed slots must exist before an image shape change clears both accumulators.
+  EnsureLandedWeightBuf(dims.size());
+  EnsureImage(dims, far_flags);
+  EnsureWlPoolBuffer();
+}
+
+void MetalTraceBackend::Impl::PrepareTransport() {
+  {
+    Crystal proxy{};
+    ComputeWlPool(proxy, illuminant_mode_, illuminant_,
+                  per_batch_wl_, per_batch_weight_,
+                  wl_pool_size_, wl_pool_host_);
+    lamp_cdf_.clear();
+    std::memcpy([wl_pool_buf_ contents], wl_pool_host_.data(),
+                static_cast<size_t>(wl_pool_size_) * sizeof(WlEntry));
+  }
+
+  cont_counts[0] = 0;
+  cont_counts[1] = 0;
+  out_cap = 0;
+  face_seq_cap_ = std::min<uint32_t>(
+      static_cast<uint32_t>(spec.scene->max_hits_), static_cast<uint32_t>(ExitFaceSeq::kCap));
+  if (!spec.scene->ms_.empty()) {
+    last_ms_layer_idx_ =
+        static_cast<uint8_t>(spec.scene->ms_.size() - 1);
+  }
+}
+
+void MetalTraceBackend::Impl::PrepareExitBindings() {
+  {
+    RaypathColorConfig empty_color;
+    const RaypathColorConfig& color_cfg = spec.raypath_color ? *spec.raypath_color : empty_color;
+    color_gate_table_ = BuildColorGateTable(color_cfg, *spec.scene);
+    class_table_ = color_cfg.compiled_ ? *color_cfg.compiled_ : BuildColorClassTable(color_cfg, *spec.scene, color_gate_table_);
+    const size_t class_count_raw = class_table_.classes_.size();
+    if (class_count_raw > kMaxColorClassesDevice) {
+      ILOG_ERROR(EffectiveLogger(logger_),
+                 "MetalTraceBackend::BeginSession: raypath_color configured {} color classes, exceeding "
+                 "kMaxColorClassesDevice={} — dropping the excess {} class(es) rather than overflowing "
+                 "KernelParams.color_class_bits/combine. Raise kMaxColorClassesDevice (+ MSL sibling) if this "
+                 "config is intentional.",
+                 class_count_raw, kMaxColorClassesDevice, class_count_raw - kMaxColorClassesDevice);
+      last_color_degrade_.color_class_overflow += class_count_raw - kMaxColorClassesDevice;
+    }
+    class_count_ = std::min(class_count_raw, kMaxColorClassesDevice);
+    assert(class_count_ <= kMaxColorClassesDevice &&
+           "raypath_color class count exceeds kMaxColorClassesDevice; raise both host + MSL "
+           "sibling and audit KernelParams padding.");
+  }
+
+  EnsureFilterBuffers(spec);
+
+  layout_.PrepareLanes(class_table_, class_count_);
+  EnsureClassLaneBuf();
+  for (size_t r = 0; r < planes_.size(); ++r) {
+    planes_[r].desc.lane_off = static_cast<uint32_t>(layout_.slices[r].lane_off);
+  }
+
+  anchor_proj_params_ = BuildAnchorProjParams();
+  EnsureAnchorBuf();
+
+  captured_masks_.clear();
+  captured_ws_.clear();
+}
+
 void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
   assert(!impl_->in_session && "BeginSession called on an already-open session");
   assert(spec.scene != nullptr);
@@ -3157,249 +3304,29 @@ void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
   // The renderer count is bounded by kMaxRenderersDevice (KernelParams::renderers[]
   // is a fixed array). CanUseBackend already routes larger configs to the legacy CPU
   // path through MaxRenderers(); this is the release-safe backstop for a caller that
-  // bypasses it — thrown BEFORE in_session flips so no Reset() dance is needed.
+  // bypasses it. Refuse before borrowing or acquiring any session state.
   if (spec.renders.size() > kMaxRenderersDevice) {
     throw BackendUnavailableError("MetalTraceBackend::BeginSession: " + std::to_string(spec.renders.size()) +
                                   " renderers exceed kMaxRenderersDevice=" + std::to_string(kMaxRenderersDevice));
   }
-  // 315.3: the exit tail now projects via lm_proj::ProjectExitToPixel — the
-  // SAME single source as the CPU parity oracle (scatter_accum.hpp) — so every
-  // lens type (incl. globe, 315.4) produces byte-identical pixels to legacy CPU
-  // at any view/fov.
-
-  impl_->spec = spec;
-  impl_->in_session = true;
-  impl_->ms_idx = 0;
-  // K-shape pool: reset the per-batch stochastic-draw counter (accumulated by
-  // ResolveLayerCrystalForCi across every (layer, ci) resolve inside this
-  // session). See GetLastBatchStochasticCrystalSampleCount for the unified
-  // semantics.
-  impl_->pool_shape_count_this_batch_ = 0u;
-  impl_->orientation_count_this_batch_ = 0u;
-  impl_->emitted_ray_equivalent_delta_this_batch_ = 0.0;
-  impl_->ray_alloc_tally_.clear();
-  impl_->alloc_tally_on_ = false;
-  if (spec.ray_alloc != nullptr) {
-    impl_->ray_alloc_tally_.resize(spec.scene->ms_.size());
-    for (size_t mi = 0; mi < spec.scene->ms_.size(); mi++) {
-      impl_->ray_alloc_tally_[mi].assign(spec.scene->ms_[mi].setting_.size(), RayAllocationEntryTally{});
-    }
-  }
-  // task-color-degrade-gui-surfacing: reset the GPU color-degrade tally at the
-  // single per-config entry point, BEFORE both the color-class clamp below
-  // (~L2700) and EnsureFilterBuffers (~L2711, where the symmetry-group /
-  // OR-summand clamps live). Resetting inside EnsureFilterBuffers' top-of-func
-  // clearing block would wipe the color_class_overflow already computed here at
-  // BeginSession scope. Config-constant, recomputed every BeginSession.
-  impl_->last_color_degrade_ = ColorDegradeCounts{};
-  // root_ray_count is reset ONLY at first seeding below (the !seeded gate, in
-  // lock-step with rng.SetSeed). Resetting here unconditionally would collapse
-  // the GPU PCG stream to a single 128-ray range every SimBatch — the mirror
-  // bug of 258.10 (RNG re-seed per batch). See task-260.5 fix.
-  // scrum-268.8 (DR-3): per-batch ComputeCmf(spec.wl.wl_) deleted — CMF is
-  // sourced per-ray from wl_pool[wl_idx] populated below in TraceLayer's ci
-  // loop. spec.wl.wl_ remains the simulator-sampled per-batch sentinel until
-  // simulator.cpp:663 is retired (M4 / Step 9).
-  //
-  // Capture the spectrum mode for ResolveLayerCrystalForCi: when the scene's
-  // light source is an IlluminantType variant, ComputeWlPool samples M
-  // wavelengths uniformly over [380, 780] and weights them by the standard
-  // illuminant SPD. For the discrete-WlParam-list path (simulator.cpp:672)
-  // the pool degenerates to a single (spec_wl, spec_weight) entry replicated
-  // across all M slots so per-ray lookup still works but every ray sees the
-  // same wl — matches legacy single-wl semantics.
-  const auto& spectrum = spec.scene->light_source_.spectrum_;
-  if (const auto* ill = std::get_if<IlluminantType>(&spectrum)) {
-    impl_->illuminant_mode_ = true;
-    impl_->illuminant_      = *ill;
-  } else {
-    impl_->illuminant_mode_ = false;
-  }
-  impl_->per_batch_wl_     = spec.wl.wl_;
-  impl_->per_batch_weight_ = spec.wl.weight_;
-
-  // Projection routing (315.3): single-source ProjParams via BuildProjParams —
-  // predigests per-type scale, dual-fisheye r_scale/overlap, and the camera
-  // rotation — ONCE PER RENDERER: each has its own view pose, lens and
-  // resolution, so nothing here can be shared across them. DispatchLayer copies
-  // planes_[r].desc into KernelParams::renderers[r]; the kernel exit tail calls
-  // lm_proj::ProjectExitToPixel(proj, world_exit...) for each, identical to the
-  // CPU parity oracle ScatterOutgoingToXyz. The plane / lane-region offsets are
-  // prefix sums over the renderers before it — the packing the shared
-  // accumulation buffers use (see EnsureImage / EnsureClassLaneBuf).
-  impl_->planes_.clear();
-  impl_->planes_.reserve(spec.renders.size());
-  std::vector<std::pair<int, int>> dims;
-  dims.reserve(spec.renders.size());
-  std::vector<bool> far_flags;
-  far_flags.reserve(spec.renders.size());
-  {
-    for (const RenderConfig* render : spec.renders) {
-      assert(render != nullptr);
-      Impl::RendererPlane plane;
-      plane.w = render->resolution_[0];
-      plane.h = render->resolution_[1];
-      plane.desc.proj = BuildGpuRendererProjection(*render);
-      dims.emplace_back(plane.w, plane.h);
-      far_flags.push_back(NeedsFarXyzShadow(*render));
-      impl_->planes_.push_back(plane);
-    }
-  }
-  impl_->layout_.Build(dims, far_flags);
-  for (size_t r = 0; r < impl_->planes_.size(); ++r) {
-    impl_->planes_[r].desc.xyz_off = static_cast<uint32_t>(impl_->layout_.slices[r].xyz_off);
-    impl_->planes_[r].desc.far_off = static_cast<uint32_t>(impl_->layout_.slices[r].far_off);
-  }
-  // Seed contract: first call with spec.seed != 0 seeds the RNG; repeated
-  // calls with the same seed are no-ops (normal per-SimBatch pattern).
-  // A different non-zero seed on the same backend instance is a programming
-  // error and triggers the assert. To reseed, destroy and recreate.
-  assert(!impl_->seeded || spec.seed == 0 || spec.seed == impl_->seeded_seed);
-  if (spec.seed != 0 && !impl_->seeded) {
-    impl_->rng.SetSeed(spec.seed);
-    RandomNumberGenerator::GetInstance().SetSeed(spec.seed);
-    impl_->seeded_seed = spec.seed;
-    impl_->seeded = true;
-    // task-260.5: zero the device-gen counter ONLY here, alongside SetSeed.
-    // Subsequent BeginSession cycles within the same Run() (same instance,
-    // same seed) leave root_ray_count untouched so successive SimBatches
-    // consume disjoint PCG ranges (gen_ray_base monotonically increases).
-    impl_->root_ray_count = 0;
-    // scrum-267 task-device-resident-continuation bugfix: transit_ray_count_
-    // shares root_ray_count's reset contract — zero ONLY here so per-batch
-    // transit dispatches consume disjoint PCG ranges per (layer, ci) stream.
-    impl_->transit_ray_count_ = 0;
-  }
-  // Device root-gen activation (task-260.2). spec.seed != 0 implies the
-  // single-worker determinism contract (server.cpp:184), which is the case we
-  // accelerate. spec.seed == 0 keeps gen_seed_ at 0, which forces the host
-  // path in GenerateFirstLayerRootsForCi via the can_use_device_gen guard in
-  // TraceLayer.
-  impl_->gen_seed_ = static_cast<uint32_t>(spec.seed);
-  if (spec.scene->light_source_.lamp_ && impl_->gen_seed_ == 0u) {
-    impl_->gen_seed_ = impl_->rng.GetUniformIndex(0xffffffffu) + 1u;
-  }
-
-  // task-282: BeginSession sets in_session=true above (line 2766) BEFORE the
-  // Ensure* phase. If EnsurePso (or any downstream Ensure*) throws — e.g. the
-  // macOS 26.5 entry-point-missing path — the SimulateOneWavelengthWithBackend
-  // EndOnExit RAII guard is not yet constructed (its constructor is reached
-  // only on a normal BeginSession return), so EndSession()/Reset() would not
-  // run and `in_session` would leak as true. Catch + Reset()+rethrow restores
-  // the session-clean invariant so the simulator can drop the backend and
-  // continue with the legacy CPU path without tripping a future BeginSession's
-  // !in_session assert.
   try {
-    impl_->EnsureDevice();
-    impl_->EnsurePso();
-    // S1 device-fused: landed_weight, one float per renderer (MTLResourceStorageModeShared).
-    // Third clock: grow-only; it persists as a cross-batch accumulator
-    // like xyz_image. Sized BEFORE EnsureImage so EnsureImage resets BOTH twin
-    // accumulators atomically on a fresh accumulation region / shape change
-    // (review-Major-2). No per-call zero here.
-    impl_->EnsureLandedWeightBuf(dims.size());
-    impl_->EnsureImage(dims, far_flags);
-    // scrum-268.8 (DR-3): allocate the wavelength pool buffer once per backend
-    // (size invariant across sessions) and populate it once per BeginSession.
-    // Pool content depends only on (illuminant mode, per_batch_wl_) — both
-    // captured above — and on Crystal::GetRefractiveIndex which is the global
-    // ice model (identical for every crystal shape in the session), so a single
-    // upload covers every ci dispatch.
-    impl_->EnsureWlPoolBuffer();
+    std::vector<std::pair<int, int>> dims;
+    std::vector<bool> far_flags;
+    impl_->PrepareBatch(spec);
+    impl_->PrepareRenderers(dims, far_flags);
+    impl_->PrepareRandomStream();
+    impl_->PrepareDeviceResources(dims, far_flags);
+    impl_->PrepareTransport();
+    impl_->PrepareExitBindings();
+    impl_->in_session = true;
   } catch (...) {
+    // The caller's EndSession guard exists only after a successful open. Include
+    // host allocations and color/filter construction in the same unwind boundary.
     impl_->Reset();
+    impl_->captured_masks_.clear();
+    impl_->captured_ws_.clear();
     throw;
   }
-  {
-    // Use an empty Crystal proxy — GetRefractiveIndex ignores its argument
-    // and consults the global IceRefractiveIndex model directly.
-    Crystal proxy{};
-    ComputeWlPool(proxy, impl_->illuminant_mode_, impl_->illuminant_,
-                  impl_->per_batch_wl_, impl_->per_batch_weight_,
-                  impl_->wl_pool_size_, impl_->wl_pool_host_);
-    impl_->lamp_cdf_.clear();
-    std::memcpy([impl_->wl_pool_buf_ contents], impl_->wl_pool_host_.data(),
-                static_cast<size_t>(impl_->wl_pool_size_) * sizeof(WlEntry));
-  }
-
-  impl_->cont_counts[0] = 0;
-  impl_->cont_counts[1] = 0;
-  impl_->out_cap = 0;
-  // Exit metadata (scrum-258.2): per-slot stride of buffer(23). task-284 bumped
-  // ExitFaceSeq::kCap from 15 to kMaxHits=64; the min() clamp now caps at the
-  // configurable kMaxHits ceiling. Set BEFORE EnsureExitBuffers (called from
-  // TraceLayer's first-MS branch) so the device allocation reflects the actual
-  // stride.
-  impl_->face_seq_cap_ = std::min<uint32_t>(
-      static_cast<uint32_t>(spec.scene->max_hits_), static_cast<uint32_t>(ExitFaceSeq::kCap));
-  // scrum-267 task-fused-emit-gate Step 8: initialize the final-layer index
-  // from the scene config so ReadbackExitRays can route mid-exits even when
-  // the final TraceLayer call is skipped (e.g. prob=0.0 sinks every ray to
-  // mid-exit on layer 0 → layer 1 sees zero inputs → early-returns before
-  // last_ms_layer_idx_ would otherwise be written in TraceLayer).
-  if (!spec.scene->ms_.empty()) {
-    impl_->last_ms_layer_idx_ =
-        static_cast<uint8_t>(spec.scene->ms_.size() - 1);
-  }
-
-  // task-358.1 (metal-color-parity): build the Design-2 placement-scoped color
-  // gate table BEFORE EnsureFilterBuffers reads it. Empty raypath_color →
-  // empty ColorGateTable → EnsureFilterBuffers appends only zero-init color
-  // descriptors and leaves has_color_groups_ = false (AC4 zero-cost path).
-  // Mirrors CPU cpu_trace_backend.cpp:263-268 BuildColorGateTable call.
-  {
-    RaypathColorConfig empty_color;
-    const RaypathColorConfig& color_cfg = spec.raypath_color ? *spec.raypath_color : empty_color;
-    impl_->color_gate_table_ = BuildColorGateTable(color_cfg, *spec.scene);
-    // task-358.1 Step 4: build the runtime color-class table (server-side
-    // parity — same input, same output, matches RenderConsumer::class_table_).
-    impl_->class_table_ = color_cfg.compiled_ ? *color_cfg.compiled_ : BuildColorClassTable(color_cfg, *spec.scene, impl_->color_gate_table_);
-    const size_t class_count_raw = impl_->class_table_.classes_.size();
-    // Runtime clamp (not just the assert below, which -DNDEBUG release builds
-    // compile out): KernelParams.color_class_bits/combine are fixed-size
-    // [kMaxColorClassesDevice] arrays. DispatchLayer writes them for
-    // c < class_count_ with no further bound, so an unclamped class_count_
-    // above kMaxColorClassesDevice is a real out-of-bounds write into
-    // KernelParams on every dispatched layer (code-review round 2 Major —
-    // triggerable by ordinary user config, no backend/consumer race needed).
-    if (class_count_raw > kMaxColorClassesDevice) {
-      ILOG_ERROR(EffectiveLogger(impl_->logger_),
-                 "MetalTraceBackend::BeginSession: raypath_color configured {} color classes, exceeding "
-                 "kMaxColorClassesDevice={} — dropping the excess {} class(es) rather than overflowing "
-                 "KernelParams.color_class_bits/combine. Raise kMaxColorClassesDevice (+ MSL sibling) if this "
-                 "config is intentional.",
-                 class_count_raw, kMaxColorClassesDevice, class_count_raw - kMaxColorClassesDevice);
-      impl_->last_color_degrade_.color_class_overflow += class_count_raw - kMaxColorClassesDevice;
-    }
-    impl_->class_count_ = std::min(class_count_raw, kMaxColorClassesDevice);
-    assert(impl_->class_count_ <= kMaxColorClassesDevice &&
-           "raypath_color class count exceeds kMaxColorClassesDevice; raise both host + MSL "
-           "sibling and audit KernelParams padding.");
-  }
-
-  // scrum-267 task-msl-filter-match-port (Step 4): upload per-session device
-  // filter descriptors + GetFn tables. Production trace kernel does not yet
-  // consume these (sub-task 2 will splice the gate); for now BeginSession
-  // ensures the descriptors are available to the parity harness and that
-  // sizing is exercised against real session configs.
-  impl_->EnsureFilterBuffers(spec);
-
-  impl_->layout_.PrepareLanes(impl_->class_table_, impl_->class_count_);
-  impl_->EnsureClassLaneBuf();
-  for (size_t r = 0; r < impl_->planes_.size(); ++r) {
-    impl_->planes_[r].desc.lane_off = static_cast<uint32_t>(impl_->layout_.slices[r].lane_off);
-  }
-
-  // The exposure anchor: one fixed full-sky plane per session, geometry from
-  // core/anchor_buffer.hpp and NOT from `spec`. Both calls are idempotent and cheap; they
-  // sit here rather than in the constructor only because `device` is created lazily.
-  impl_->anchor_proj_params_ = BuildAnchorProjParams();
-  impl_->EnsureAnchorBuf();
-
-  // task-358.3: reset the per-session ray-mask capture accumulators (renamed
-  // from component-mask; Fork-C ComponentTable retired).
-  impl_->captured_masks_.clear();
-  impl_->captured_ws_.clear();
 }
 
 LayerHandlePtr MetalTraceBackend::TraceLayer(const RootRaySource& roots) {
