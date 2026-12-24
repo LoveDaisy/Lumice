@@ -2454,11 +2454,10 @@ size_t MetalTraceBackend::Impl::InjectHostRoots(const HostRayBatch& host) {
 // itself does zero degree↔radian conversions.
 lm_pcg::GenRootKernelParams MetalTraceBackend::Impl::BuildGenRootParams(
     const ScatteringSetting& setting, size_t crystal_ray_num) const {
-  auto gp = MakeGpuRootOrientationParams(
-      setting.crystal_.axis_, static_cast<uint32_t>(detail::CountEntrySubTris(current_crystal.CfGeom())),
-      static_cast<uint32_t>(crystal_ray_num));
-  assert(gp.tri_count <= 64u &&
+  const auto tri_count = static_cast<uint32_t>(detail::CountEntrySubTris(current_crystal.CfGeom()));
+  assert(tri_count <= 64u &&
          "BuildGenRootParams: tri_count > kMaxTriPerKernel — caller must fall back to host gen");
+  auto gp = MakeGpuRootOrientationParams(setting.crystal_.axis_, tri_count, static_cast<uint32_t>(crystal_ray_num));
   // Session identity is filled by the caller.
   gp.divergent = spec.scene->light_source_.lamp_ ? 1u : 0u;
 
