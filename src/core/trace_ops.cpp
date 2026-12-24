@@ -278,8 +278,8 @@ void InitRay_other_info(const Crystal& curr_crystal, size_t curr_crystal_id, siz
 void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
                     size_t curr_ray_num,                                                                        // input
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,  // input
-                    RayBuffer buffer_data[2], RayBuffer& all_data,  // output
-                    float weight_correction) {                      // input
+                    RayBuffer buffer_data[2], SegmentHistory all_data,  // output
+                    float weight_correction) {                          // input
   buffer_data[0].size_ = curr_ray_num;
 
   // 1.0 init crystal_rot
@@ -292,7 +292,7 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
   InitRay_p_fid(curr_crystal, buffer_data + 0);
 
   // 1.3 init crystal_id, root_ray_idx, rp, state
-  InitRay_other_info(curr_crystal, curr_crystal_id, all_data.size_, buffer_data);
+  InitRay_other_info(curr_crystal, curr_crystal_id, all_data.Size(), buffer_data);
 
   // 1.4 First-MS reset of the per-ray component mask (first-layer initialization). The mask is
   // the only cross-MS-layer per-ray state added since removal of
@@ -320,8 +320,8 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
 
 void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,              // input
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,  // input
-                    RayBuffer buffer_data[2], RayBuffer& all_data, size_t& init_ray_offset,  // output
-                    float weight_correction) {                                               // input
+                    RayBuffer buffer_data[2], SegmentHistory all_data, size_t& init_ray_offset,  // output
+                    float weight_correction) {                                                   // input
   buffer_data[0].size_ = 0;
 
   // 1.0 copy previous rays.
@@ -348,7 +348,7 @@ void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], si
   InitRay_p_fid(curr_crystal, buffer_data + 0);
 
   // 1.3 init crystal_id, crystal_config_id, root_ray_idx, rp, state
-  InitRay_other_info(curr_crystal, curr_crystal_id, all_data.size_, buffer_data);
+  InitRay_other_info(curr_crystal, curr_crystal_id, all_data.Size(), buffer_data);
 
   // 1.4 reset is_continue_ (pool-reuse guard: init_data carries is_continue_=true
   // from CollectData; must reset before entering the new MS layer's hit loop)

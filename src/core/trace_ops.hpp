@@ -1,6 +1,7 @@
 #ifndef CORE_TRACE_OPS_H_
 #define CORE_TRACE_OPS_H_
 
+#include <algorithm>
 #include <cstddef>
 
 #include "config/light_config.hpp"
@@ -14,6 +15,28 @@ namespace lumice {
 
 class FilterSpec;
 
+// Non-owning append view. A null records pointer counts saturated batch appends
+// without allocating storage; observed callers retain the complete RayBuffer.
+class SegmentHistory {
+ public:
+  SegmentHistory(RayBuffer& records) : length_(records.size_), capacity_(records.capacity_), records_(&records) {}
+  SegmentHistory(size_t& length, size_t capacity) : length_(length), capacity_(capacity), records_(nullptr) {}
+  size_t Size() const { return length_; }
+  void EmplaceBack(const RayBuffer& source) const {
+    if (records_ != nullptr) {
+      records_->EmplaceBack(source);
+    } else {
+      length_ += std::min(source.size_, capacity_ - length_);
+    }
+  }
+
+ private:
+  size_t& length_;
+  size_t capacity_;
+  RayBuffer* records_;
+};
+
+
 // Internal trace-pipeline primitives shared between Simulator and the
 // alternative seam implementations (e.g. CpuTraceBackend).
 //
@@ -21,8 +44,8 @@ class FilterSpec;
 // not included from simulator.hpp — backends that need these primitives
 // include it directly to keep simulator.hpp's TU set unpolluted.
 //
-// Free-function bodies live in trace_ops.cpp. This header is stateless by
-// design — anything with real per-session machinery belongs on a backend.
+// Free-function bodies live in trace_ops.cpp. Session storage belongs to the
+// caller; SegmentHistory only borrows it for the duration of a trace call.
 
 // Sample crystal origin (p, from_face_, to_face_). Direction d MUST already
 // be set on the buffer.
@@ -51,7 +74,7 @@ void InitRay_other_info(const Crystal& curr_crystal, size_t curr_crystal_id, siz
 // `weight_correction`: see InitRay_d_w_previdx.
 void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, const WlParam& wl_param,
                     size_t curr_ray_num, const Crystal& curr_crystal, size_t curr_crystal_id,
-                    const AxisDistribution& crystal_axis, RayBuffer buffer_data[2], RayBuffer& all_data,
+                    const AxisDistribution& crystal_axis, RayBuffer buffer_data[2], SegmentHistory all_data,
                     float weight_correction = 1.0f);
 
 // Non-first MS layer init: copy continuation rays from init_data, sample a
@@ -62,7 +85,7 @@ void InitRayFirstMs(RandomNumberGenerator& rng, const SunParam& light_param, con
 // correction is this layer's, compounding with whatever earlier layers applied.
 void InitRayOtherMs(RandomNumberGenerator& rng, const RayBuffer init_data[2], size_t curr_ray_num,
                     const Crystal& curr_crystal, size_t curr_crystal_id, const AxisDistribution& crystal_axis,
-                    RayBuffer buffer_data[2], RayBuffer& all_data, size_t& init_ray_offset,
+                    RayBuffer buffer_data[2], SegmentHistory all_data, size_t& init_ray_offset,
                     float weight_correction = 1.0f);
 
 // One hit: refract+reflect (HitSurface) -> propagate, fan out into

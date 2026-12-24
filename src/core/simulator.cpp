@@ -67,8 +67,8 @@ struct LampIncidence {
 
 static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam& wavelength, size_t count,
                                        const Crystal& crystal, size_t crystal_id, RayBuffer buffer[2],
-                                       RayBuffer& all_data, float correction, const prism::PathSet* plan, float index,
-                                       uint32_t seed, uint64_t& cursor) {
+                                       SegmentHistory all_data, float correction, const prism::PathSet* plan,
+                                       float index, uint32_t seed, uint64_t& cursor) {
   LampIncidence incident;
   incident.directions.reserve(count);
   if (plan) {
@@ -111,7 +111,7 @@ static LampIncidence InitDivergentRays(RandomNumberGenerator& rng, const WlParam
   if (!plan) {
     InitRay_p_fid(crystal, buffer);
   }
-  InitRay_other_info(crystal, crystal_id, all_data.size_, buffer);
+  InitRay_other_info(crystal, crystal_id, all_data.Size(), buffer);
   all_data.EmplaceBack(buffer[0]);
   return incident;
 }
@@ -769,16 +769,20 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
     }
   }
 
-  // Recycled across batches instead of freshly allocated: see the SimWorkspace
-  // member comment for why this matters (Windows CRT heap-cache threshold) and
-  // why it is sound (nothing downstream reads the buffer's content). Reset is
-  // grow-never-shrink, so the steady state asks the allocator for nothing.
-  auto& all_data = workspace.all_data;
+  // Preserve the recycled worker's grow-never-shrink saturation capacity even
+  // while records are unobserved. The observer is selected before any append.
+  size_t history_length = 0;
+  workspace.history_capacity = std::max(workspace.history_capacity, ComputeAllDataCapacity(config, ray_num));
+  const bool observed = all_data_observer_ != nullptr;
+  SegmentHistory all_data =
+      observed ? SegmentHistory(workspace.all_data) : SegmentHistory(history_length, workspace.history_capacity);
   // Raypath-analysis foundation: per-outgoing-ray chain id, parallel to
   // outgoing_w. Stays empty (and every chain-id column stays unallocated)
   // unless this Run() was entered in analysis mode.
   const bool chain_ids_on = chain_id_session_.enabled;
-  all_data.Reset(ComputeAllDataCapacity(config, ray_num), chain_ids_on);
+  if (observed) {
+    workspace.all_data.Reset(workspace.history_capacity, chain_ids_on);
+  }
   std::vector<TransmissionSample> transmission;
   std::vector<float> outgoing_d;
   std::vector<float> outgoing_w;
@@ -1078,7 +1082,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
         }
 
         // 1. Initialize data
-        const size_t divergent_root_base = all_data.size_;
+        const size_t divergent_root_base = all_data.Size();
         LampIncidence divergent_incident;
         if (divergent_mode) {
           divergent_incident = InitDivergentRays(
@@ -1161,7 +1165,7 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
             }
           }
 
-          // 2.4 Copy to all_data + collect outgoing rays (d/w pre-pack).
+          // 2.4 Account for segments and collect outgoing rays (d/w pre-pack).
           all_data.EmplaceBack(buffer_data[1]);
           for (size_t j = 0; j < buffer_data[1].size_; j++) {
             const auto& r = buffer_data[1][j];
@@ -1236,10 +1240,10 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
   // Simulator::SetAllDataObserverForTest). Synchronous, on this thread, before
   // the batch is published; nullptr in production.
   if (all_data_observer_ != nullptr) {
-    all_data_observer_(all_data_observer_ctx_, all_data);
+    all_data_observer_(all_data_observer_ctx_, workspace.all_data);
   }
   // The buffer stays in the workspace; only its segment count travels.
-  sim_data.ray_seg_count_ = all_data.size_;
+  sim_data.ray_seg_count_ = all_data.Size();
   sim_data.outgoing_d_ = std::move(outgoing_d);
   sim_data.outgoing_w_ = std::move(outgoing_w);
   sim_data.outgoing_component_ = std::move(outgoing_component);  // task-331.1

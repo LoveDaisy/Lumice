@@ -74,7 +74,7 @@ struct BatchTraceSpec {
 struct BatchTraceBuffers {
   RayBuffer* prev_init;     // [2]; when !first_ms, [0] is input rays
   size_t& init_ray_offset;  // advances inside prev_init across batches
-  RayBuffer& all_data;      // bookkeeping
+  SegmentHistory all_data;  // bookkeeping
   RayBuffer& cont_collect;  // backend's per-layer continuation buffer
   std::vector<ExitRayRecord>& outgoing;
 };
@@ -96,8 +96,7 @@ struct BatchTraceBuffers {
 //   - cont_collect: the rays that survived as continuation (CollectData
 //                   pushes into init_data[1]; this function passes
 //                   cont_collect there).
-//   - all_data: simulator-side bookkeeping buffer (Recorder lookups during
-//               FilterSpec::Match traverse it).
+//   - all_data: saturated segment length; collection reads live workspace recorders.
 void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& crystal_spec, const BatchTraceSpec& batch,
                        const BatchTraceBuffers& buffers) {
   // workspace[0] = input rays for the current hit; workspace[1] = traced output.
@@ -143,7 +142,7 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
         r.to_face_ = host->tf[hi];
         r.prev_ray_idx_ = kInfSize;
       }
-      InitRay_other_info(crystal_spec.crystal, crystal_spec.crystal_id, buffers.all_data.size_, workspace);
+      InitRay_other_info(crystal_spec.crystal, crystal_spec.crystal_id, buffers.all_data.Size(), workspace);
       buffers.all_data.EmplaceBack(workspace[0]);
     } else if (batch.first_ms) {
       InitRayFirstMs(rng, batch.sun_param, batch.wl_param, curr_ray_num,                     //
@@ -168,13 +167,7 @@ void TraceCrystalBatch(RandomNumberGenerator& rng, const CrystalTraceSpec& cryst
           workspace, init_for_collect, [](RayBuffer&) {});
       std::swap(init_for_collect[1], buffers.cont_collect);
 
-      // Copy traced rays to all_data + collect outgoing.
-      // RecorderDataPtr(j) is read BEFORE all_data.EmplaceBack(workspace[1])
-      // mutates workspace[1] (EmplaceBack only writes into all_data here, so
-      // workspace[1]'s recorders are still valid). The recorder pointer routes
-      // inline vs overflow arena correctly via the buffer-level resolver, and
-      // since task-284 ExitFaceSeq::kCap == kMaxHits the min() below is a
-      // tautological clamp (kept for explicitness; full path always copied).
+      // Count history and collect outgoing records from the live workspace.
       buffers.all_data.EmplaceBack(workspace[1]);
       for (size_t j = 0; j < workspace[1].size_; j++) {
         const auto& r = workspace[1][j];
@@ -317,7 +310,8 @@ LayerHandlePtr CpuTraceBackend::TraceLayer(const RootRaySource& roots) {
   emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;
 
   // Prepare bookkeeping buffer + the input init_data for InitRayOtherMs.
-  RayBuffer all_data = AllocateAllData(*spec_.scene, total_ray_num);
+  size_t history_length = 0;
+  SegmentHistory all_data(history_length, ComputeAllDataCapacity(*spec_.scene, total_ray_num));
   RayBuffer prev_init[2]{};
   if (!first_ms) {
     // Take ownership of the continuation buffer that was handed back to the

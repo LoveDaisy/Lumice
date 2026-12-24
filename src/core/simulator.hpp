@@ -202,8 +202,8 @@ class Simulator {
   // has no consumer-side seat to do it from any more.
   //
   // Contract: set only for the lifetime of a test fixture, from the same thread
-  // that will read the results; production leaves it at nullptr and pays a
-  // single predictable branch per batch. This is NOT a production extension
+  // that will read the results; production leaves it at nullptr and retains
+  // only saturated segment accounting. This is NOT a production extension
   // point — a real consumer belongs on the SimData/consumer seam, not here.
   // A plain function pointer + context, deliberately not std::function: the
   // hook is permanent interface surface on a hot-path production type.
@@ -219,17 +219,12 @@ class Simulator {
   struct SimWorkspace {
     RayBuffer buffer_data[2]{};
     RayBuffer init_data[2]{};
-    // Per-batch accumulation buffer for the legacy CPU path. Lives here, next
-    // to the two pools it already sits beside, so it is RECYCLED across batches
-    // (Reset = grow-never-shrink) instead of being freshly allocated and then
-    // handed to SimData every batch. At 2 MS layers that buffer is ~1.9 MB,
-    // which is past the Windows CRT's 512 KB heap-cache threshold, so the old
-    // per-batch construct/destruct pair went straight to VirtualAlloc /
-    // VirtualFree — measured as the root cause of the 2-layer-MS Windows/Linux
-    // throughput gap. Keeping it here is only sound because nothing downstream
-    // reads its CONTENT: SimData carries the segment count alone
-    // (`ray_seg_count_`), see the note there.
+    // Full segment records are materialized only for the synchronous test
+    // observer. Tracing, filters and analysis chains read the active buffers.
     RayBuffer all_data{};
+    // Match RayBuffer::Reset's grow-never-shrink saturation across batches,
+    // including batches without an observer and subsequent observer changes.
+    size_t history_capacity = 0;
     // Private to one worker Run, spanning all wavelength and geometry batches.
     uint64_t lamp_root = 0;
     std::optional<RandomNumberGenerator> transmission_stream;

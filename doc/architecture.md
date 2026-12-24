@@ -36,6 +36,13 @@ scene commit ──► session orchestration ──► CPU workers or one GPU en
                                     CLI / GUI / C client
 ```
 
+CPU tracing keeps the active hit buffers, continuation buffers and their recorders
+as the source of truth for filters, analysis chains and outgoing data. Segment
+history is a saturated count unless the existing synchronous test observer
+requests complete records before a worker batch starts. Its capacity retains the
+worker's high-water mark across batches; the explicit CPU backend starts a fresh
+count per layer. Neither path changes tracing or emission accounting.
+
 The engine supports one committed project at a time. A project has one scene and may have multiple render entries.
 
 ## 2. Enforced source layers
