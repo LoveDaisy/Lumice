@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798080504662,
+  "lastUpdate": 1798080507791,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "6debf4b4eafaa4ae75834587623a7ec0e23a058d",
-          "message": "Merge pull request #758 from LoveDaisy/goal/add-metal-and-cuda-divergent-light-backends-with\n\nAdd Metal and CUDA divergent light backends with parity and E2E tests",
-          "timestamp": "2026-12-09T12:29:29+08:00",
-          "tree_id": "238697b2bdd8a6e862371a6a4146238fac51bb6f",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/6debf4b4eafaa4ae75834587623a7ec0e23a058d"
-        },
-        "date": 1796791329513,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.2,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.5,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 95.2,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "9cf4d6406c6cc96a2d11bda8fcbbeabf186b19db",
           "message": "Merge pull request #760 from LoveDaisy/goal/migrate-edit-modals-and-crystal-cards-to-compone\n\nMigrate edit_modals and crystal cards to components, slim edit/filter GUI tests",
           "timestamp": "2026-12-09T14:02:40+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 92.5,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1ff8538b3680566b77b369054aaeb4d6c6ac943f",
+          "message": "Merge pull request #872 from LoveDaisy/goal/avoid-cpu-segment-history-copies-when-no-reader\n\nAvoid CPU segment history copies when no reader needs the records",
+          "timestamp": "2026-12-24T10:45:11+08:00",
+          "tree_id": "38bed53dc21acdfb1cdfc988368ceb68f3dc78de",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/1ff8538b3680566b77b369054aaeb4d6c6ac943f"
+        },
+        "date": 1798080506952,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 103.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.4,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.3,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 95.9,
             "unit": "%"
           }
         ]
