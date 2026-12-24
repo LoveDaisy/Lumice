@@ -4,6 +4,12 @@
 #ifdef _WIN32
 #include <timeapi.h>
 #include <windows.h>
+
+// Driver-recognized executable exports select the high-performance hybrid GPU.
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
+}
 #endif
 
 #include <algorithm>

@@ -5,7 +5,7 @@
 //
 // Two consumers, one implementation — and the ONE is load-bearing, not tidy. The live preview
 // (PreviewRenderer::UploadXyzTexture) quantizes a result frame's XYZ floats through these functions
-// before handing the half bits to a GL_RGB16F texture; the .lmc writer (file_io.cpp's v>=6 texture
+// before handing the half bits to a GL_RGBA16F texture; the .lmc writer (file_io.cpp's v>=6 texture
 // section) quantizes the SAME floats through the SAME functions before deflating them. That is
 // what makes "the picture on screen == the picture the reopened file shows" true to the byte
 // (test/gui/parity/test_gui_lmc_roundtrip_parity.cpp): the same pure function on the same input
@@ -21,7 +21,7 @@
 // reproduces exactly. Everything else has half's relative precision (~2^-11), which an 8-bit
 // display cannot resolve; components below scale·2^-14 fall into half's subnormal range and lose
 // relative precision, but at that point they are more than 29 stops under the brightest one.
-// Nothing here is clever: half is the hardware format GL_RGB16F samples, and the scale is a
+// Nothing here is clever: half is the hardware format GL_RGBA16F samples, and the scale is a
 // uniform the shader multiplies back in.
 //
 // Why the two-step (dequantize to float, requantize) round trip is exact, which is what the

@@ -274,7 +274,7 @@ void RegisterDiagnosticsTests(ImGuiTestEngine* engine) {
       IM_CHECK_EQ(ev["actual_texture"]["width"].get<int>(), 16);  // measured, and the
       IM_CHECK_EQ(ev["actual_texture"]["height"].get<int>(), 8);  // measure agrees with the request
       IM_CHECK(ev["actual_texture"]["internal_format_hex"].is_string());
-      IM_CHECK_EQ(ev["requested"]["pbo_bytes"].get<unsigned long long>(), 16ULL * 8 * 3 * 2);
+      IM_CHECK_EQ(ev["requested"]["pbo_bytes"].get<unsigned long long>(), 16ULL * 8 * 4 * 2);
       IM_CHECK(ev["xyz_half_scale"].is_number());
       IM_CHECK_STR_EQ(ev["display_commit"].get<std::string>().c_str(), "advanced");
       IM_CHECK(ev["document_is_current"] == true);

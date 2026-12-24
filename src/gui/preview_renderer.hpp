@@ -248,7 +248,7 @@ struct UploadResult {
   // The level-0 storage witness the success paths measure before committing
   // (and the storage-mismatch revoke carries back): what the driver actually
   // allocated. actual_internal_format is the raw GL constant (GL_RGB8 /
-  // GL_RGB16F).
+  // GL_RGBA16F).
   bool actual_queried = false;
   int actual_width = 0;
   int actual_height = 0;
@@ -291,13 +291,13 @@ inline constexpr size_t kXyzStagingSlotTargetBytes = 2u * 1024u * 1024u;
 // shape (unit-testable without a window); the renderer consumes one plan per attempt and never
 // re-derives a second cut of the same frame. rows_per_strip is a whole number of ROWS (the strip
 // is a band of full-width rows — GL_UNPACK_ALIGNMENT 2 covers every width because a row is
-// width*3*2 bytes, always even), so the tail strip's valid data length is its remaining row
+// width*4*2 bytes, always even), so the tail strip's valid data length is its remaining row
 // count and the slots' allocation is rows_per_strip * row_bytes — the CAPACITY a slot holds,
 // which the tail strip's glTexSubImage2D height deliberately does not have to fill.
 struct XyzStripPlan {
   int rows_per_strip = 0;  // >= 1, <= height
   int strip_count = 0;     // ceil(height / rows_per_strip)
-  size_t row_bytes = 0;    // width * 3 * sizeof(uint16_t): one row of half bits
+  size_t row_bytes = 0;    // width * 4 * sizeof(uint16_t): one row of half bits
   size_t slot_bytes = 0;   // rows_per_strip * row_bytes: what one staging slot is allocated at
 };
 
@@ -359,9 +359,8 @@ class PreviewRenderer {
   // commit as the staging path.
   UploadResult UploadXyzTextureNoStaging(const float* data, int width, int height);
 
-  // The half twin of UploadXyzTextureNoStaging: client-memory strips read STRAIGHT from the held
-  // bits — no staging slot and no transient copy, because the upload's source is already in
-  // client memory and already quantized. Recovery tier 1 for a half file source.
+  // The half twin of UploadXyzTextureNoStaging: expand held RGB bits into one strip-sized RGBA
+  // scratch without re-quantization. No staging slots. Recovery tier 1 for a half file source.
   UploadResult UploadXyzHalfTextureNoStaging(const uint16_t* half_bits, int width, int height, float scale);
 
   // Analyze-only, row-major equal-area longitude x sin(latitude) raster: longitude starts at

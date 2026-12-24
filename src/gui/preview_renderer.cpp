@@ -1835,7 +1835,7 @@ void PreviewRenderer::SetXyzStripRowsForTest(int max_rows) {
 
 XyzStripPlan ComputeXyzStripPlan(int width, int height, int max_rows_override) {
   XyzStripPlan plan;
-  plan.row_bytes = static_cast<size_t>(width) * 3 * sizeof(uint16_t);
+  plan.row_bytes = static_cast<size_t>(width) * 4 * sizeof(uint16_t);
   // The budget rule: as many rows as ~2 MiB of half bits holds, at least one row, then the test
   // cap (shrink only — the override exists to force multi-strip cuts of small frames), then the
   // frame's own height (a small frame is one strip; the plan never invents empty strips).
@@ -2080,7 +2080,7 @@ UploadResult PreviewRenderer::UploadXyzTexture(const float* data, int width, int
   }
   // Does NOT touch the CPU-side mirror (tex_data_ / tex_xyz_data_): this runs at the poll rate,
   // and Save refreshes the mirror from the retained poller payload instead — see
-  // UpdateCpuXyzTextureData. The texture is GL_RGB16F, and the float16 bits it receives are made
+  // UpdateCpuXyzTextureData. The texture is GL_RGBA16F, and the float16 bits it receives are made
   // inside UploadXyzStrips by the same codec the .lmc writer runs on the same floats
   // (src/gui/xyz_half_codec.hpp) — not by handing the driver GL_FLOAT data and letting it
   // convert. That is what makes a reopened document's texture bit-identical to the live one's.
@@ -2179,12 +2179,12 @@ UploadResult PreviewRenderer::UploadXyzStrips(const XyzUploadInput& input, bool 
   // off the screen. The scale the halves carry reaches the shader as u_xyz_scale from Render().
   const float scale = input.floats != nullptr ? ComputeXyzHalfScale(input.floats, component_count) : input.half_scale;
 
-  // The client-memory float path quantizes into one strip-sized scratch, allocated ONCE before
+  // Both client-memory paths pack RGBA halves into one strip-sized scratch, allocated ONCE before
   // any GL work so a std::bad_alloc here reports the same pre-touch kCpuAllocation the
   // full-frame transient used to: an exhausted machine lands in the recovery state machine, not
   // in std::terminate, and no GL call has been made to clean up or attribute.
   std::vector<uint16_t> client_scratch;
-  if (!use_staging && input.floats != nullptr) {
+  if (!use_staging) {
     try {
       client_scratch.resize(plan.slot_bytes / sizeof(uint16_t));
     } catch (const std::bad_alloc&) {
@@ -2218,16 +2218,32 @@ UploadResult PreviewRenderer::UploadXyzStrips(const XyzUploadInput& input, bool 
 
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
   glBindTexture(GL_TEXTURE_2D, texture_);
-  // Rows are width*3*2 bytes: even, but a multiple of 4 only for even widths, so the unpack
-  // alignment has to say 2 (the sRGB path says 1 for the same reason, and each path sets its own
-  // value every upload, so a failure leaving it here strands nothing).
+  // Own every unpack parameter affecting these tightly packed RGBA half strips. Other GL
+  // clients may leave row offsets or byte swapping enabled; alignment alone cannot reset them.
   glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+  glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
 
   for (int k = 0; k < plan.strip_count; ++k) {
     const int slot = k & 1;
     const int y0 = k * plan.rows_per_strip;
     const int rows = std::min(plan.rows_per_strip, height - y0);
-    const size_t strip_components = static_cast<size_t>(rows) * width * 3;
+    const size_t strip_pixels = static_cast<size_t>(rows) * width;
+    // CPU and file storage stay RGB. Expand only this strip, sharing the file codec's exact
+    // float-to-half rounding and the attempt-wide scale; held half values pass through unchanged.
+    auto pack_strip = [&](uint16_t* out) {
+      const size_t offset = static_cast<size_t>(y0) * width * 3;
+      for (size_t i = 0; i < strip_pixels; ++i) {
+        if (input.floats != nullptr) {
+          QuantizeXyzToHalf(input.floats + offset + i * 3, 3, scale, out + i * 4);
+        } else {
+          std::memcpy(out + i * 4, input.half_bits + offset + i * 3, 3 * sizeof(uint16_t));
+        }
+        out[i * 4 + 3] = 0x3C00;  // IEEE binary16 1.0
+      }
+    };
 
     if (use_staging) {
       // ---- staging slot (k&1)'s lifecycle for this strip ----
@@ -2359,12 +2375,7 @@ UploadResult PreviewRenderer::UploadXyzStrips(const XyzUploadInput& input, bool 
       // Fill the strip: quantize rows of the float source at the attempt's one scale, or copy
       // rows of the already-held half bits. The tail strip writes only its own rows — the
       // subimage's height below is what bounds the driver's read, not the slot's capacity.
-      uint16_t* out = static_cast<uint16_t*>(ptr);
-      if (input.floats != nullptr) {
-        QuantizeXyzToHalf(input.floats + static_cast<size_t>(y0) * width * 3, strip_components, scale, out);
-      } else {
-        std::memcpy(out, input.half_bits + static_cast<size_t>(y0) * width * 3, strip_components * sizeof(uint16_t));
-      }
+      pack_strip(static_cast<uint16_t*>(ptr));
       // The REAL unmap runs unconditionally — the injected failure is consulted after it (a
       // successful unmap followed by a forced failure has the same observable end state as a
       // real corrupt-data unmap failure: buffer unmapped, contents distrusted and never
@@ -2403,7 +2414,7 @@ UploadResult PreviewRenderer::UploadXyzStrips(const XyzUploadInput& input, bool 
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
         int forced_tex = HookFaultFor(UploadResult::Stage::kTexImage);
         if (forced_tex == 0) {
-          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0, GL_RGB, GL_HALF_FLOAT, nullptr);
+          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
         }
         GLenum define_err = forced_tex ? static_cast<GLenum>(forced_tex) : glGetError();
         if (define_err != GL_NO_ERROR) {
@@ -2434,7 +2445,7 @@ UploadResult PreviewRenderer::UploadXyzStrips(const XyzUploadInput& input, bool 
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo_[slot]);
       int forced_sub = HookFaultFor(UploadResult::Stage::kTexUpdate);
       if (forced_sub == 0) {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, width, rows, GL_RGB, GL_HALF_FLOAT, nullptr);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, width, rows, GL_RGBA, GL_HALF_FLOAT, nullptr);
       }
       GLenum sub_err = forced_sub ? static_cast<GLenum>(forced_sub) : glGetError();
       if (sub_err != GL_NO_ERROR) {
@@ -2491,20 +2502,12 @@ UploadResult PreviewRenderer::UploadXyzStrips(const XyzUploadInput& input, bool 
       }
     } else {
       // ---- client-memory strip: no slots, no fences, no async DMA to guard ----
-      const uint16_t* src_bits = nullptr;
-      if (input.floats != nullptr) {
-        // Quantize this attempt's rows into the strip-sized scratch at the one scale.
-        QuantizeXyzToHalf(input.floats + static_cast<size_t>(y0) * width * 3, strip_components, scale,
-                          client_scratch.data());
-        src_bits = client_scratch.data();
-      } else {
-        // The held bits ARE the upload input; the strip reads them where they lie.
-        src_bits = input.half_bits + static_cast<size_t>(y0) * width * 3;
-      }
+      pack_strip(client_scratch.data());
+      const uint16_t* src_bits = client_scratch.data();
       if (k == 0 && needs_define) {
         int forced_tex = HookFaultFor(UploadResult::Stage::kTexImage);
         if (forced_tex == 0) {
-          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0, GL_RGB, GL_HALF_FLOAT, nullptr);
+          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
         }
         GLenum define_err = forced_tex ? static_cast<GLenum>(forced_tex) : glGetError();
         if (define_err != GL_NO_ERROR) {
@@ -2526,7 +2529,7 @@ UploadResult PreviewRenderer::UploadXyzStrips(const XyzUploadInput& input, bool 
       }
       int forced_sub = HookFaultFor(UploadResult::Stage::kTexUpdate);
       if (forced_sub == 0) {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, width, rows, GL_RGB, GL_HALF_FLOAT, src_bits);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, width, rows, GL_RGBA, GL_HALF_FLOAT, src_bits);
       }
       GLenum sub_err = forced_sub ? static_cast<GLenum>(forced_sub) : glGetError();
       if (sub_err != GL_NO_ERROR) {
@@ -2562,7 +2565,7 @@ UploadResult PreviewRenderer::UploadXyzStrips(const XyzUploadInput& input, bool 
   glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &stored_h);
   glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &stored_fmt);
   if (forced_mismatch || stored_w != static_cast<GLint>(width) || stored_h != static_cast<GLint>(height) ||
-      stored_fmt != GL_RGB16F) {
+      stored_fmt != GL_RGBA16F) {
     if (use_staging) {
       ReleaseStagingSlots();
     }
