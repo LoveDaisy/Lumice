@@ -273,6 +273,7 @@ set(LUMICE_LAYER_sim_FILES
   core/divergent_pose.hpp
   core/axis_density_cache.cpp
   core/axis_density_cache.hpp
+  core/backend/gpu_root_params.hpp
   core/divergent_sampler.cpp
   core/divergent_sampler.hpp
   core/lamp_path_plan.cpp

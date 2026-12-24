@@ -44,6 +44,7 @@
 
 #include "core/backend/cuda_trace_backend.hpp"
 #include "core/backend/lamp_sampling.hpp"
+#include "core/backend/gpu_root_params.hpp"
 #include "core/backend/cuda_trace_backend_test_hooks.hpp"  // scrum-328.2 Step 3
 #include "core/backend/rng_probe_stream.hpp"  // scrum-328.2 Step 1 (used by Impl state)
 #include "core/backend/wl_pool.hpp"  // WlEntry / ComputeWlPool / ResolveWlPoolSize (296.6 per-ray wl, DR-3)
@@ -394,17 +395,11 @@ static_assert(lat_path::ToWireValue(lat_path::LatPathKind::kNoRandom) == lm_pcg:
 static_assert(lat_path::ToWireValue(lat_path::LatPathKind::kGaussLegacy) == lm_pcg::kLatPathGaussLegacy,
               "LatPathKind::kGaussLegacy must match lm_pcg::kLatPathGaussLegacy");
 
-// Build the transit-form GenRootKernelParams. Mirrors Metal's
-// `BuildTransitRootParams` (metal_trace_backend.mm:1593): orientation +
-// geometry fields are derived from `axis_dist` exactly as Metal's
-// `BuildGenRootParams` would; sun_* / wl_pool_size are populated (defaults)
-// but unused by `transit_multi_ms_kernel`. Caller fills `gen_seed` /
-// `gen_ray_base` from the Impl-level transit_seed_ / transit_ray_count_.
+// CUDA transit retains its unused zero incident cone and unit wavelength pool.
+// Session stream identity is filled by the caller.
 lm_pcg::GenRootKernelParams BuildTransitGpParams(const AxisDistribution& axis_dist,
                                                   uint32_t tri_count, uint32_t num_rays) {
-  lm_pcg::GenRootKernelParams gp{};
-  gp.tri_count = tri_count;
-  gp.num_rays  = num_rays;
+  auto gp = MakeGpuRootOrientationParams(axis_dist, tri_count, num_rays);
   // Sun / wl_pool fields unused by transit; leave zero (BuildGenRootParams
   // populates them, but the transit kernel reads only orientation + geometry).
   gp.sun_lon = 0.0f;
@@ -412,34 +407,6 @@ lm_pcg::GenRootKernelParams BuildTransitGpParams(const AxisDistribution& axis_di
   gp.sun_half_angle = 0.0f;
   gp.wl_pool_size = 1u;  // wl_idx pass-through; 1 keeps "% pool_size" defined
 
-  // Path selection + envelope constant single-sourced with math.cpp + Metal
-  // via lat_path::SelectLatPath (scrum-328.2 Step 4).
-  auto decision = lat_path::SelectLatPath(axis_dist);
-  // The GenRootKernelParams wire fields keep their `*_mean_rad` / `*_std_rad` names (see the note
-  // at their declaration in pcg_shared.h); on the host side they are fed from the type-erased
-  // `center` / `spread` slots, which is exactly what the device kernels re-interpret per type.
-  float lat_mean_rad = axis_dist.latitude_dist.center * math::kDegreeToRad;
-  float lat_std_rad  = axis_dist.latitude_dist.spread * math::kDegreeToRad;
-
-  gp.lat_path        = lat_path::ToWireValue(decision.kind);
-  gp.lat_dist_type   = static_cast<uint32_t>(axis_dist.latitude_dist.type);
-  gp.lat_mean_rad    = lat_mean_rad;
-  gp.lat_std_rad     = lat_std_rad;
-  gp.lat_rejection_m = decision.rejection_m;
-  // 330.2 S6: node count is the device signal that the LUT buffers hold valid
-  // data (0 on every non-LUT path). The arrays themselves are passed as separate
-  // kernel pointer args. Mirrors Metal BuildGenRootParams.
-  gp.lat_lut_n = (decision.kind == lat_path::LatPathKind::kLutInverseCdf) ? LatLut::kNodes : 0u;
-
-  gp.az_type     = static_cast<uint32_t>(axis_dist.azimuth_dist.type);
-  gp.az_mean_rad = axis_dist.azimuth_dist.center * math::kDegreeToRad;
-  gp.az_std_rad  = axis_dist.azimuth_dist.spread * math::kDegreeToRad;
-  gp.az_pad      = 0.0f;
-
-  gp.roll_type     = static_cast<uint32_t>(axis_dist.roll_dist.type);
-  gp.roll_mean_rad = axis_dist.roll_dist.center * math::kDegreeToRad;
-  gp.roll_std_rad  = axis_dist.roll_dist.spread * math::kDegreeToRad;
-  gp.roll_pad      = 0.0f;
   // Ray-allocation identity. The value-initialized struct above left this at
   // 0, which would zero every ray; TraceLayer overwrites it per ci with the
   // entry's correction (1.0f under proportional allocation either way).
@@ -456,10 +423,7 @@ lm_pcg::GenRootKernelParams BuildTransitGpParams(const AxisDistribution& axis_di
 lm_pcg::GenRootKernelParams BuildGenGpParams(const AxisDistribution& axis_dist, uint32_t tri_count,
                                              uint32_t num_rays, const SunParam& sun, uint32_t wl_pool_size) {
   lm_pcg::GenRootKernelParams gp = BuildTransitGpParams(axis_dist, tri_count, num_rays);
-  gp.sun_lon        = (sun.azimuth_ + 180.0f) * math::kDegreeToRad;
-  gp.sun_lat        = -sun.altitude_ * math::kDegreeToRad;
-  gp.sun_half_angle = (sun.diameter_ * 0.5f) * math::kDegreeToRad;
-  gp.wl_pool_size   = wl_pool_size;
+  SetGpuIncidentCone(gp, sun, wl_pool_size);
   return gp;
 }
 

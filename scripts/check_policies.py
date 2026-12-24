@@ -22,11 +22,9 @@ Checks:
      widget is the shape that governance is meant to prevent. Register a push
      handler instead (doc/gui/gui-state-governance.md §4 支柱 2).
   5. no-using-namespace — `using namespace` is banned in src/ (AGENTS.md).
-  6. struct-layout-parity — canonical/mirror struct pairs (currently just
-     `GenRootKernelParams` between pcg_shared.h and metal_trace_backend.mm) must
-     have identical ordered (type, name) field lists. Catches same-size field
-     reorders that sizeof-based `static_assert`s do not detect (scrum-328.2
-     Step 6).
+  6. struct-layout-parity — pin the canonical root wire fields and require
+     direct canonical-type use in Metal builders, dispatch storage and encoder.
+     Independent host mirrors and wrong aliases fail closed.
   7. no-config-by-value-copy — ConfigScratch (the internal parse buffer in
      server/c_api_scene_internal.hpp, formerly the public LUMICE_Config) owns heap
      allocations via its raypath_color pointer (v4.8) AND each
@@ -547,27 +545,38 @@ def check_no_using_namespace() -> list[Violation]:
     return out
 
 
-# Struct-layout parity: ordered (type, name) field lists must match between the
-# canonical `GenRootKernelParams` in src/core/shared/pcg_shared.h and its host
-# mirror in src/core/backend/metal_trace_backend.mm. Field order/type/name drift
-# in either file silently breaks the MSL-shader ↔ host binding — sizeof static
-# asserts only catch size deltas, not same-size reorders.
-#
-# Regex approach (matches the existing check style — no AST): scan for the
-# canonical struct block, then extract one `<type> <name>;` per line inside it.
-# `GenRootKernelParams` is intentionally simple (POD, single-declaration lines,
-# no nested structs / macros / bitfields) so this survives; if the struct
-# complexifies later, harden the extractor rather than swap to a full parser.
+# Root wire layout and canonical Metal use; field offsets are also compiler checked.
 STRUCT_FIELD_RE = re.compile(
     r"^\s*(?P<type>[A-Za-z_][A-Za-z0-9_:<>\s]*?)\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]+)?;\s*$"
 )
 
-STRUCT_LAYOUT_PAIRS: list[tuple[str, Path, Path]] = [
-    (
-        "GenRootKernelParams",
-        SRC / "core" / "shared" / "pcg_shared.h",
-        SRC / "core" / "backend" / "metal_trace_backend.mm",
-    ),
+ROOT_PARAM_FIELDS = [
+    ('uint32_t', 'gen_seed'),
+    ('uint32_t', 'gen_ray_base'),
+    ('uint32_t', 'gen_ray_base_hi'),
+    ('uint32_t', 'num_rays'),
+    ('uint32_t', 'tri_count'),
+    ('float', 'sun_lon'),
+    ('float', 'sun_lat'),
+    ('float', 'sun_half_angle'),
+    ('uint32_t', 'wl_pool_size'),
+    ('uint32_t', 'lat_path'),
+    ('uint32_t', 'lat_dist_type'),
+    ('float', 'lat_mean_rad'),
+    ('float', 'lat_std_rad'),
+    ('float', 'lat_rejection_m'),
+    ('uint32_t', 'lat_lut_n'),
+    ('uint32_t', 'az_type'),
+    ('float', 'az_mean_rad'),
+    ('float', 'az_std_rad'),
+    ('float', 'az_pad'),
+    ('uint32_t', 'roll_type'),
+    ('float', 'roll_mean_rad'),
+    ('float', 'roll_std_rad'),
+    ('float', 'roll_pad'),
+    ('uint32_t', 'pool_shape_count'),
+    ('float', 'alloc_correction'),
+    ('uint32_t', 'divergent'),
 ]
 
 
@@ -613,53 +622,37 @@ def _extract_struct_fields(path: Path, struct_name: str) -> tuple[list[tuple[str
 
 
 def check_struct_layout_parity() -> list[Violation]:
+    """Enforce the canonical wire and actual Metal builder/dispatch type uses.
+
+    The source scan deliberately requires qualified types at these concrete
+    consumers. Compiler assertions additionally verify offsets and alignment.
+    """
     out: list[Violation] = []
-    for struct_name, canon_path, mirror_path in STRUCT_LAYOUT_PAIRS:
-        canon_fields, canon_line = _extract_struct_fields(canon_path, struct_name)
-        mirror_fields, mirror_line = _extract_struct_fields(mirror_path, struct_name)
-        if not canon_fields:
-            out.append(
-                Violation(
-                    canon_path,
-                    canon_line if canon_line > 0 else 1,
-                    "struct-layout-parity",
-                    f"canonical struct `{struct_name}` not found in {canon_path.name}",
-                )
-            )
-            continue
-        if not mirror_fields:
-            out.append(
-                Violation(
-                    mirror_path,
-                    mirror_line if mirror_line > 0 else 1,
-                    "struct-layout-parity",
-                    f"mirror struct `{struct_name}` not found in {mirror_path.name}",
-                )
-            )
-            continue
-        if len(canon_fields) != len(mirror_fields):
-            out.append(
-                Violation(
-                    mirror_path,
-                    mirror_line,
-                    "struct-layout-parity",
-                    f"`{struct_name}` field count differs: canonical={len(canon_fields)} "
-                    f"vs mirror={len(mirror_fields)} (canonical @ {canon_path.name}:{canon_line})",
-                )
-            )
-        for idx, (canon, mirror) in enumerate(zip(canon_fields, mirror_fields)):
-            if canon != mirror:
-                out.append(
-                    Violation(
-                        mirror_path,
-                        mirror_line,
-                        "struct-layout-parity",
-                        (
-                            f"`{struct_name}` field #{idx} differs: canonical=`{canon[0]} {canon[1]}` "
-                            f"(@ {canon_path.name}:{canon_line}) vs mirror=`{mirror[0]} {mirror[1]}`"
-                        ),
-                    )
-                )
+    canonical = SRC / "core/shared/pcg_shared.h"
+    client = SRC / "core/backend/metal_trace_backend.mm"
+    def reject(path: Path, message: str) -> None:
+        out.append(Violation(path, 1, "struct-layout-parity", message))
+    for path in (canonical, client):
+        if not path.is_file():
+            reject(path, "required root parameter source missing")
+    if out:
+        return out
+    fields, _ = _extract_struct_fields(canonical, "GenRootKernelParams")
+    if fields != ROOT_PARAM_FIELDS:
+        reject(canonical, "canonical root parameter fields differ from the 104-byte wire contract")
+    text = strip_comments(client.read_text(encoding="utf-8"))
+    # An unqualified name can hide a shadow definition or a wrong alias.
+    if re.search(r"(?<![\w:])GenRootKernelParams\b", text):
+        reject(client, "root parameter consumers must use lm_pcg::GenRootKernelParams directly")
+    required = (
+        r"lm_pcg::GenRootKernelParams\s+MetalTraceBackend::Impl::BuildGenRootParams\s*\(",
+        r"lm_pcg::GenRootKernelParams\s+MetalTraceBackend::Impl::BuildTransitRootParams\s*\(",
+        r"lm_pcg::GenRootKernelParams\s+params\s*;",
+        r"const\s+lm_pcg::GenRootKernelParams\s*&\s*gp\b",
+    )
+    for pattern in required:
+        if not re.search(pattern, text):
+            reject(client, "missing canonical root builder, dispatch storage or encoder parameter type: " + pattern)
     return out
 
 

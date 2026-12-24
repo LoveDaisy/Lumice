@@ -37,6 +37,7 @@
 #include "core/crystal.hpp"
 #include "core/backend/lamp_sampling.hpp"
 #include "core/divergent_sampler.hpp"
+#include "core/backend/gpu_root_params.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
 #include "core/filter_spec.hpp"
@@ -330,58 +331,7 @@ static_assert(lat_path::ToWireValue(lat_path::LatPathKind::kGaussLegacy) == lm_p
 static_assert(lat_path::ToWireValue(lat_path::LatPathKind::kLutInverseCdf) == lm_pcg::kLatPathLutInverseCdf,
               "LatPathKind::kLutInverseCdf must match lm_pcg::kLatPathLutInverseCdf");
 
-// Mirror of the Metal-side GenRootKernelParams (host layout MUST match the
-// MSL struct field-for-field — all 4-byte scalars, natural alignment).
-// Field order MUST match the MSL struct in src/core/metal/lumice_trace.metal — static_assert guards
-// size only; reviewer-facing field-by-field check is required when adding
-// or reordering members (same convention as KernelParams above).
-// NOTE: consumed by gen_root_kernel and transit_root_kernel; see
-// BuildTransitRootParams for the transit-side field subset (orientation +
-// geometry only; sun_* / ray_weight are populated but unused by transit).
-struct GenRootKernelParams {
-  uint32_t gen_seed;
-  // task-gpu-rng-ray-index-uint64: `gen_ray_base` is now only the LOW 32 bits
-  // of the 64-bit host ray-index; `gen_ray_base_hi` carries the HIGH 32 bits
-  // (split via lumice::SplitPcgRayBase). Device mixes hi into per-ray PCG
-  // stream seed. Field order MUST match the MSL struct in
-  // src/core/shared/pcg_shared.h (which lumice_trace.metal pulls in via
-  // `using namespace lm_pcg;`); the static_assert below only guards size.
-  uint32_t gen_ray_base;
-  uint32_t gen_ray_base_hi;
-  uint32_t num_rays;
-  uint32_t tri_count;
-  float    sun_lon;
-  float    sun_lat;
-  float    sun_half_angle;
-  // scrum-268.8 (DR-3): host mirror of MSL `wl_pool_size`. Replaces the
-  // per-batch `ray_weight` (now per-ray from wl_pool[wl_idx].spd_weight).
-  uint32_t wl_pool_size;
-  uint32_t lat_path;
-  uint32_t lat_dist_type;   // dead post-330.3 (retired GenericReject path); wire layout frozen
-  float    lat_mean_rad;
-  float    lat_std_rad;
-  float    lat_rejection_m; // dead post-330.3 (surviving paths rejection-free); wire layout frozen
-  uint32_t lat_lut_n;       // node count for kLatPathLutInverseCdf (330.2); LUT arrays bound separately
-  uint32_t az_type;
-  float    az_mean_rad;
-  float    az_std_rad;
-  float    az_pad;
-  uint32_t roll_type;
-  float    roll_mean_rad;
-  float    roll_std_rad;
-  float    roll_pad;
-  // K-shape geometry pool size (P_ci). 1 = single-shape (historical behavior).
-  // Appended at struct end; every existing field is 4-byte scalar with natural
-  // alignment so no padding shift is introduced.
-  uint32_t pool_shape_count;
-  // Ray-allocation weight correction for this dispatch (see the lm_pcg mirror
-  // in core/shared/pcg_shared.h). Host-computed, device-multiplied, 1.0f under
-  // proportional allocation. Appended at struct end like the field above.
-  float    alloc_correction;
-  uint32_t divergent;
-};
-static_assert(sizeof(GenRootKernelParams) == 104u,
-              "GenRootKernelParams size mismatch — update host struct to match Metal-side layout");
+
 
 size_t ComputeOutCap(size_t n, size_t max_hits) {
   // explore mh16 ~9.8x fan-out; (max_hits*2+4) covers the observed upper
@@ -753,13 +703,13 @@ struct MetalTraceBackend::Impl {
   // lifetime so spammy per-ci logs don't drown the console.
   bool warned_pool_tri_overflow_gen_ = false;
   // gen+trace fusion stash (task-264). When device-gen runs for a ci,
-  // GenerateFirstLayerRootsForCi parks the GenRootKernelParams here instead of
+  // GenerateFirstLayerRootsForCi parks the lm_pcg::GenRootKernelParams here instead of
   // dispatching its own command buffer; DispatchLayer then prepends an
   // EncodeGenRoot encode pass into its own cb so gen and trace share a single
   // Metal queue round-trip. Reset by DispatchLayer after consumption and by
   // Reset() as a defensive session-boundary cleanup.
   struct RootDispatch {
-    GenRootKernelParams params;
+    lm_pcg::GenRootKernelParams params;
     prism::PathSet plan{};
     uint32_t use_lamp_cdf = 0;
   };
@@ -1327,7 +1277,7 @@ struct MetalTraceBackend::Impl {
   // Production callers (Simulator) leave host.d == nullptr — this path stays
   // dormant.
   size_t InjectHostRoots(const HostRayBatch& host);
-  GenRootKernelParams BuildGenRootParams(const ScatteringSetting& setting,
+  lm_pcg::GenRootKernelParams BuildGenRootParams(const ScatteringSetting& setting,
                                           size_t crystal_ray_num) const;
   void EncodeGenRoot(id<MTLCommandBuffer> cb, const RootDispatch& dispatch);
   // scrum-267 task-device-resident-continuation: build the transit_root_kernel
@@ -1339,7 +1289,7 @@ struct MetalTraceBackend::Impl {
   // gp.gen_ray_base + gp.gen_ray_base_hi in a single site).
   // `alloc_correction`: this (layer, ci)'s ray-allocation weight correction,
   // multiplied onto every carried-in weight by transit_root_kernel.
-  GenRootKernelParams BuildTransitRootParams(const ScatteringSetting& setting,
+  lm_pcg::GenRootKernelParams BuildTransitRootParams(const ScatteringSetting& setting,
                                               size_t ci_n,
                                               uint32_t ms_layer_idx,
                                               uint32_t ci,
@@ -1348,7 +1298,7 @@ struct MetalTraceBackend::Impl {
   // Encodes a transit_root_kernel compute pass that reads the cont_d/cont_w
   // slice [ci_start, ci_start + gp.num_rays) of in_slot and writes the full
   // root_*_buf in lock-step with the trace kernel's input layout.
-  void EncodeTransitRoot(id<MTLCommandBuffer> cb, const GenRootKernelParams& gp,
+  void EncodeTransitRoot(id<MTLCommandBuffer> cb, const lm_pcg::GenRootKernelParams& gp,
                          int in_slot, size_t ci_start);
   // Encodes a shuffle_cont_kernel pass: gather-reads the full cont[in_slot]
   // slice (n entries) and writes the Feistel permutation into cont[out_slot].
@@ -2270,7 +2220,7 @@ size_t MetalTraceBackend::Impl::GenerateFirstLayerRootsForCi(const ScatteringSet
     // using a counter-based PCG stream keyed by (gen_seed_, gen_ray_base+tid).
     // root_ray_count accumulates across dispatches to keep the global index
     // monotone across batches of the same session.
-    GenRootKernelParams gp = BuildGenRootParams(setting, crystal_ray_num);
+    lm_pcg::GenRootKernelParams gp = BuildGenRootParams(setting, crystal_ray_num);
     gp.gen_seed     = gen_seed_;
     gp.alloc_correction = alloc_correction;
     // task-gpu-rng-ray-index-uint64: SplitPcgRayBase carries the full 64-bit
@@ -2499,27 +2449,21 @@ size_t MetalTraceBackend::Impl::InjectHostRoots(const HostRayBatch& host) {
   return n;
 }
 
-// Maps host axis_dist + sun + wavelength into the device GenRootKernelParams.
+// Maps host axis_dist + sun + wavelength into the device lm_pcg::GenRootKernelParams.
 // All angular fields are pre-converted to radians on the host so the kernel
 // itself does zero degree↔radian conversions.
-GenRootKernelParams MetalTraceBackend::Impl::BuildGenRootParams(
+lm_pcg::GenRootKernelParams MetalTraceBackend::Impl::BuildGenRootParams(
     const ScatteringSetting& setting, size_t crystal_ray_num) const {
-  GenRootKernelParams gp{};
-  gp.tri_count = static_cast<uint32_t>(detail::CountEntrySubTris(current_crystal.CfGeom()));
+  auto gp = MakeGpuRootOrientationParams(
+      setting.crystal_.axis_, static_cast<uint32_t>(detail::CountEntrySubTris(current_crystal.CfGeom())),
+      static_cast<uint32_t>(crystal_ray_num));
   assert(gp.tri_count <= 64u &&
          "BuildGenRootParams: tri_count > kMaxTriPerKernel — caller must fall back to host gen");
-  gp.num_rays = static_cast<uint32_t>(crystal_ray_num);
-  // gen_seed / gen_ray_base are filled by the caller (depend on session state).
-  // The value-initialized struct left alloc_correction at 0 — which would zero
-  // every ray — so the identity is written here and the callers that deal by q
-  // overwrite it with the entry's correction.
-  gp.alloc_correction = 1.0f;
+  // Session identity is filled by the caller.
   gp.divergent = spec.scene->light_source_.lamp_ ? 1u : 0u;
 
   const SunParam& sun = spec.scene->light_source_.param_;
-  gp.sun_lon        = (sun.azimuth_ + 180.0f) * math::kDegreeToRad;
-  gp.sun_lat        = -sun.altitude_ * math::kDegreeToRad;
-  gp.sun_half_angle = (sun.diameter_ * 0.5f) * math::kDegreeToRad;
+  SetGpuIncidentCone(gp, sun, wl_pool_size_);
   // scrum-268.8 (DR-3): per-ray weight = wl_pool[wl_idx].spd_weight. Pass
   // the pool modulo bound so the kernel hash maps a global ray index into
   // [0, wl_pool_size). EnsureWlPoolBuffer guarantees wl_pool_size_ > 0
@@ -2527,37 +2471,6 @@ GenRootKernelParams MetalTraceBackend::Impl::BuildGenRootParams(
   assert(wl_pool_size_ > 0u && "wl_pool_size_ must be resolved before BuildGenRootParams");
   gp.wl_pool_size   = wl_pool_size_;
 
-  const AxisDistribution& axis_dist = setting.crystal_.axis_;
-  // Latitude path / proposal type single-sourced with math.cpp + CUDA via
-  // lat_path::SelectLatPath (scrum-328.2 Step 4).
-  auto decision = lat_path::SelectLatPath(axis_dist);
-  auto lat_type = axis_dist.latitude_dist.type;
-  // The GenRootKernelParams wire fields keep their `*_mean_rad` / `*_std_rad` names (see the note
-  // at their declaration in pcg_shared.h); on the host side they are fed from the type-erased
-  // `center` / `spread` slots, which is exactly what the device kernels re-interpret per type.
-  float lat_mean_rad = axis_dist.latitude_dist.center * math::kDegreeToRad;
-  float lat_std_rad  = axis_dist.latitude_dist.spread * math::kDegreeToRad;
-
-  gp.lat_path        = lat_path::ToWireValue(decision.kind);
-  gp.lat_dist_type   = static_cast<uint32_t>(lat_type);
-  gp.lat_mean_rad    = lat_mean_rad;
-  gp.lat_std_rad     = lat_std_rad;
-  gp.lat_rejection_m = decision.rejection_m;
-  // 330.2 S3b: node count is the shader-side signal that the LUT buffers hold
-  // valid data (0 for every non-LUT path). The arrays themselves bind separately.
-  gp.lat_lut_n = (decision.kind == lat_path::LatPathKind::kLutInverseCdf)
-                     ? lumice::LatLut::kNodes
-                     : 0u;
-
-  gp.az_type     = static_cast<uint32_t>(axis_dist.azimuth_dist.type);
-  gp.az_mean_rad = axis_dist.azimuth_dist.center * math::kDegreeToRad;
-  gp.az_std_rad  = axis_dist.azimuth_dist.spread * math::kDegreeToRad;
-  gp.az_pad      = 0.0f;
-
-  gp.roll_type     = static_cast<uint32_t>(axis_dist.roll_dist.type);
-  gp.roll_mean_rad = axis_dist.roll_dist.center * math::kDegreeToRad;
-  gp.roll_std_rad  = axis_dist.roll_dist.spread * math::kDegreeToRad;
-  gp.roll_pad      = 0.0f;
   // K-shape pool size = number of shapes host built for THIS resolve. The
   // callee already populated `pool_shape_table_h_` in UploadCrystalPool;
   // its size is the authoritative P_ci. 0 would be a caller bug (no
@@ -2592,7 +2505,7 @@ void MetalTraceBackend::Impl::EncodeGenRoot(id<MTLCommandBuffer> cb,
     [enc setBuffer:tri_norm_buf_  offset:0 atIndex:6];
     [enc setBuffer:tri_area_buf_  offset:0 atIndex:7];
     [enc setBuffer:tri_to_poly_buf_ offset:0 atIndex:8];
-    [enc setBytes:&gp length:sizeof(GenRootKernelParams) atIndex:9];
+    [enc setBytes:&gp length:sizeof(lm_pcg::GenRootKernelParams) atIndex:9];
     [enc setBytes:&dispatch.plan length:sizeof(dispatch.plan) atIndex:17];
     [enc setBytes:&dispatch.use_lamp_cdf length:sizeof(dispatch.use_lamp_cdf) atIndex:21];
     if (dispatch.use_lamp_cdf) {
@@ -2675,16 +2588,16 @@ void MetalTraceBackend::Impl::EncodeGenRoot(id<MTLCommandBuffer> cb,
 //   * num_rays
 // and explicitly IGNORES: sun_lon / sun_lat / sun_half_angle / ray_weight
 // (world dir comes from cont_d_in instead of sample_sph_cap; weight is carried
-// through from cont_w_in). Future changes to GenRootKernelParams or
+// through from cont_w_in). Future changes to lm_pcg::GenRootKernelParams or
 // BuildGenRootParams must check both consumers.
 //
 // gen_ray_base IS NOT set here — the caller fills it from transit_ray_count_
 // just before encoding so the running counter advances monotonically across
 // SimBatches (mirrors gen_root's per-dispatch advance from root_ray_count).
-GenRootKernelParams MetalTraceBackend::Impl::BuildTransitRootParams(
+lm_pcg::GenRootKernelParams MetalTraceBackend::Impl::BuildTransitRootParams(
     const ScatteringSetting& setting, size_t ci_n,
     uint32_t ms_layer_idx, uint32_t ci, size_t ray_base, float alloc_correction) const {
-  GenRootKernelParams gp = BuildGenRootParams(setting, ci_n);
+  lm_pcg::GenRootKernelParams gp = BuildGenRootParams(setting, ci_n);
   gp.alloc_correction = alloc_correction;
   // Override seed: transit stream must be statistically independent from
   // root-gen (gen_seed_ + gen_ray_base) and from the emit gate (gate_seed) so
@@ -2713,7 +2626,7 @@ GenRootKernelParams MetalTraceBackend::Impl::BuildTransitRootParams(
 }
 
 void MetalTraceBackend::Impl::EncodeTransitRoot(
-    id<MTLCommandBuffer> cb, const GenRootKernelParams& gp,
+    id<MTLCommandBuffer> cb, const lm_pcg::GenRootKernelParams& gp,
     int in_slot, size_t ci_start) {
   assert(transit_root_pso_ != nil && "transit_root_pso_ nil in EncodeTransitRoot");
   assert(cont_d[in_slot] != nil && cont_w[in_slot] != nil &&
@@ -2736,7 +2649,7 @@ void MetalTraceBackend::Impl::EncodeTransitRoot(
     [enc setBuffer:tri_norm_buf_      offset:0     atIndex:8];
     [enc setBuffer:tri_area_buf_      offset:0     atIndex:9];
     [enc setBuffer:tri_to_poly_buf_   offset:0     atIndex:10];
-    [enc setBytes:&gp length:sizeof(GenRootKernelParams) atIndex:11];
+    [enc setBytes:&gp length:sizeof(lm_pcg::GenRootKernelParams) atIndex:11];
     // scrum-268.8 (DR-3): per-ray wavelength carrier through transit. The
     // in-slot cont_wl_idx slice mirrors the cont_d / cont_w offset stride.
     NSUInteger wl_off = static_cast<NSUInteger>(ci_start) * sizeof(uint32_t);
@@ -2925,9 +2838,7 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
   if (spec.scene->light_source_.lamp_) {
     const auto& setting = spec.scene->ms_[ms_layer_idx].setting_[crystal_id];
     const auto gp = BuildGenRootParams(setting, num_rays);
-    lm_pcg::GenRootKernelParams proposal{};
-    static_assert(sizeof(proposal) == sizeof(gp), "root parameter wire mismatch");
-    std::memcpy(&proposal, &gp, sizeof(gp));
+    const auto proposal = gp;
     params.divergent = MakeDeviceDivergentParams(*spec.scene->light_source_.lamp_, setting.crystal_.axis_, proposal);
     const auto base = SplitPcgRayBase(root_ray_count);
     params.gate_seed = lm_pcg::pcg_seed_with_high(gen_seed_, base.hi) ^ lm_pcg::pcg_hash(base.lo) ^
