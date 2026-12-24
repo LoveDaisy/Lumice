@@ -495,3 +495,16 @@ offsets. Callers own polygon sentinel widening, source/carried weight order,
 directed bypass, wavelength streams and output buffers. Empty shapes consume
 the categorical draw but skip point draws and all geometry reads. Kernel
 specializations, fused tracing/projection and launch ownership remain backend local.
+
+Performance validation of this shared entry must exercise generation and transit
+separately: a single-layer scene never dispatches the continuation kernel. For
+a two-layer Sun scene with random uniform axes, one orientation is counted per
+generated or continued ray, so `orientation_num - sim_ray_num` measures the
+transit population. This identity does not extend to deterministic axes or Lamp
+transmission attempts. Require a positive transit population in every timing
+sample, check the actual backend and fallback flag, and retain short/long fixed
+root runs alongside actual time-window frames. Interleave parent/candidate and
+same-build repeats; compare normalized XYZ, angular halo and dark regions, color,
+tails and both absolute and relative exposure with paired uncertainty. Changed
+transit machine code cannot be cleared by generation-only timings or fixed-root
+output parity alone.
