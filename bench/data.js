@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798121744943,
+  "lastUpdate": 1798121749650,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "d2b6347f0475d5d6e5c80889f345d66c23078d36",
-          "message": "Merge pull request #766 from LoveDaisy/goal/extract-rendersessionpresenter-and-fakeengineses\n\nExtract RenderSessionPresenter and FakeEngineSession, slim lifecycle tests",
-          "timestamp": "2026-12-10T01:56:47+08:00",
-          "tree_id": "ee422c94a9fb8e49aad3447810ab4b3bf028ac4b",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/d2b6347f0475d5d6e5c80889f345d66c23078d36"
-        },
-        "date": 1796839181535,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1097477.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1000438.9,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1033475.7,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 701177,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "f493f32953e83c1c0ef0b5fec4cd5126ba644a1d",
           "message": "Merge pull request #767 from LoveDaisy/goal/unify-armedmode-and-escape-router-promote-render\n\nUnify ArmedMode and Escape router, promote Render views to strict",
           "timestamp": "2026-12-10T03:43:30+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 653876.5,
             "unit": "rays/sec",
             "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "880fee53c8393639ff2f0f8165ab730bd293dbc8",
+          "message": "Merge pull request #879 from LoveDaisy/goal/separate-cuda-session-setup-retained-buffers-and\n\nSeparate CUDA session setup, retained buffers and teardown responsibilities",
+          "timestamp": "2026-12-24T22:12:23+08:00",
+          "tree_id": "2390f6ac2ffd685859cbb3ad863433794c13512f",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/880fee53c8393639ff2f0f8165ab730bd293dbc8"
+        },
+        "date": 1798121749222,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 914631.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1131081.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 833967.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 907602.4,
+            "unit": "rays/sec",
+            "extra": "CPU: Intel(R) Xeon(R) 6973P-C\\nCores: 4"
           }
         ]
       }
