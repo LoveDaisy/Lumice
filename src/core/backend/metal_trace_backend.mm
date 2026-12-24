@@ -1,3 +1,4 @@
+#include "core/backend/gpu_renderer_layout.hpp"
 #include "core/spectral_sampling.hpp"
 // Metal backend for TraceBackend (Apple platforms). Pimpl over Objective-C
 // Metal types so the public header stays pure C++. The kernel source of truth
@@ -130,6 +131,7 @@ constexpr size_t kMaxRenderersDevice = 4;
 // RendererPlaneDesc::far_off for a renderer that keeps no far-side share. MUST match the MSL
 // kNoFarPlaneMsl.
 constexpr uint32_t kNoFarPlane = 0xFFFFFFFFu;
+static_assert(kNoFarPlane == GpuRendererLayout::kNoFar, "host and native far sentinels must agree");
 
 // Continuation-pool shuffle PCG nonce (task-gpu-backend-recombine-shuffle).
 // MUST equal the CUDA-side kCudaShuffleNonce so the two backends derive the
@@ -796,6 +798,7 @@ struct MetalTraceBackend::Impl {
     RendererPlaneDesc desc{};
   };
   std::vector<RendererPlane> planes_;
+  GpuRendererLayout layout_;  // Persistent shape; Reset clears only transient descriptors.
   // The exposure anchor's fixed projection + its device plane.
   //   anchor_proj_params_ : BuildAnchorProjParams(), a constant of the build. Held as a
   //                         member (not recomputed per dispatch) purely so the KernelParams
@@ -1210,7 +1213,7 @@ struct MetalTraceBackend::Impl {
   // cover both twins.
   void EnsureLandedWeightBuf(size_t n);
   // Allocate packed renderer regions, or a bindable dummy when no lanes are needed.
-  void EnsureClassLaneBuf(const std::vector<std::pair<int, int>>& dims);
+  void EnsureClassLaneBuf();
   // Σ W_i*H_i over a dims list — the pixel count the packed buffers are sized by.
   static size_t TotalPixels(const std::vector<std::pair<int, int>>& dims);
   // Allocate the exposure-anchor plane once (its size is a compile-time constant, so unlike
@@ -1394,13 +1397,8 @@ void MetalTraceBackend::Impl::EnsureLandedWeightBuf(size_t n) {
 }
 
 void MetalTraceBackend::Impl::EnsureImage(const std::vector<std::pair<int, int>>& dims, const std::vector<bool>& far_flags) {
-  const size_t pix = TotalPixels(dims);
-  size_t far_pix = 0;
-  for (size_t i = 0; i < dims.size() && i < far_flags.size(); ++i) {
-    if (far_flags[i]) {
-      far_pix += static_cast<size_t>(dims[i].first) * static_cast<size_t>(dims[i].second);
-    }
-  }
+  const size_t pix = layout_.pixels;
+  const size_t far_pix = layout_.far_pixels;
   // Grow/shrink the byte allocation only when the packed pixel COUNT changes.
   if (pix != xyz_pix_capacity || far_pix != far_pix_capacity) {
     xyz_image = [device newBufferWithLength:(pix + far_pix) * 3 * sizeof(float)
@@ -1436,10 +1434,9 @@ void MetalTraceBackend::Impl::EnsureImage(const std::vector<std::pair<int, int>>
   }
 }
 
-void MetalTraceBackend::Impl::EnsureClassLaneBuf(const std::vector<std::pair<int, int>>& dims) {
+void MetalTraceBackend::Impl::EnsureClassLaneBuf() {
   // Capacity counts floats, including any natural planes and tie slots.
-  const size_t pix = TotalPixels(dims);
-  const size_t needed_elems = std::max<size_t>(1, class_table_.DeviceOffset(pix,dims.size(),class_count_));
+  const size_t needed_elems = std::max<size_t>(1, layout_.lane_size);
   // explore-359 FIX: zero ONLY on (re)allocation — NOT every BeginSession.
   // class_lane_buf_ is a scrum-312 third-clock PERSISTENT accumulator (twin of
   // xyz_image): it accumulates across batches within a drain window and is
@@ -3237,36 +3234,22 @@ void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
   std::vector<bool> far_flags;
   far_flags.reserve(spec.renders.size());
   {
-    size_t pix_prefix = 0;
     for (const RenderConfig* render : spec.renders) {
       assert(render != nullptr);
       Impl::RendererPlane plane;
       plane.w = render->resolution_[0];
       plane.h = render->resolution_[1];
-      const Rotation camera_rot = MakeCameraRotation(*render);
-      const float short_pix = static_cast<float>(std::min(render->resolution_[0], render->resolution_[1]));
-      plane.desc.proj = BuildProjParams(*render, camera_rot, short_pix);
-      plane.desc.xyz_off = static_cast<uint32_t>(pix_prefix * 3u);
-      // lane_off needs class_count_, which is only known after the colour tables
-      // below are built — filled in there.
-      plane.desc.lane_off = 0u;
-      plane.desc.far_off = kNoFarPlane;  // assigned below, once the XYZ planes' total is known
+      plane.desc.proj = BuildGpuRendererProjection(*render);
       dims.emplace_back(plane.w, plane.h);
       far_flags.push_back(NeedsFarXyzShadow(*render));
-      pix_prefix += static_cast<size_t>(plane.w) * static_cast<size_t>(plane.h);
       impl_->planes_.push_back(plane);
     }
-    // The far-side planes follow every XYZ plane, in renderer order, only for the renderers that
-    // keep one — the layout EnsureImage allocates and ReadbackFarXyzAccum walks.
-    size_t far_prefix = pix_prefix;
-    for (size_t r = 0; r < impl_->planes_.size(); ++r) {
-      if (far_flags[r]) {
-        impl_->planes_[r].desc.far_off = static_cast<uint32_t>(far_prefix * 3u);
-        far_prefix += static_cast<size_t>(impl_->planes_[r].w) * static_cast<size_t>(impl_->planes_[r].h);
-      }
-    }
   }
-
+  impl_->layout_.Build(dims, far_flags);
+  for (size_t r = 0; r < impl_->planes_.size(); ++r) {
+    impl_->planes_[r].desc.xyz_off = static_cast<uint32_t>(impl_->layout_.slices[r].xyz_off);
+    impl_->planes_[r].desc.far_off = static_cast<uint32_t>(impl_->layout_.slices[r].far_off);
+  }
   // Seed contract: first call with spec.seed != 0 seeds the RNG; repeated
   // calls with the same seed are no-ops (normal per-SimBatch pattern).
   // A different non-zero seed on the same backend instance is a programming
@@ -3401,15 +3384,10 @@ void MetalTraceBackend::BeginSession(const SessionSpec& spec) {
   // sizing is exercised against real session configs.
   impl_->EnsureFilterBuffers(spec);
 
-  // Region offsets count preceding tie matrices as well as pixel planes.
-  impl_->EnsureClassLaneBuf(dims);
-  {
-    size_t pix_prefix = 0;
-    size_t renderer = 0;
-    for (auto& plane : impl_->planes_) {
-      plane.desc.lane_off = static_cast<uint32_t>(impl_->class_table_.DeviceOffset(pix_prefix,renderer++,impl_->class_count_));
-      pix_prefix += static_cast<size_t>(plane.w) * static_cast<size_t>(plane.h);
-    }
+  impl_->layout_.PrepareLanes(impl_->class_table_, impl_->class_count_);
+  impl_->EnsureClassLaneBuf();
+  for (size_t r = 0; r < impl_->planes_.size(); ++r) {
+    impl_->planes_[r].desc.lane_off = static_cast<uint32_t>(impl_->layout_.slices[r].lane_off);
   }
 
   // The exposure anchor: one fixed full-sky plane per session, geometry from
@@ -3962,19 +3940,14 @@ void MetalTraceBackend::ReadbackXyzAccum(std::vector<XyzImageData>& xyz_planes, 
     [impl_->pending_cb_ waitUntilCompleted];
     impl_->pending_cb_ = nil;
   }
-  // Plane i lives at the float offset 3 × (Σ pixels of the planes before it) — the
-  // same prefix-sum packing BeginSession wrote into planes_[i].desc.xyz_off, derived
-  // here from alloc_dims_ so a between-session drain (planes_ cleared by Reset) reads
-  // the right slice.
+  // Use the same persistent slices as the native session descriptors.
   const float* xyz_base = static_cast<const float*>([impl_->xyz_image contents]);
   const float* landed_base = static_cast<const float*>([impl_->landed_weight_buf_ contents]);
   landed_weight.assign(xyz_planes.size(), 0.0f);
-  size_t pix_prefix = 0;
   for (size_t i = 0; i < xyz_planes.size(); ++i) {
-    const size_t pix = static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
-    std::memcpy(xyz_planes[i].data, xyz_base + pix_prefix * 3u, pix * 3 * sizeof(float));
+    const size_t pix = impl_->layout_.slices[i].pixels;
+    std::memcpy(xyz_planes[i].data, xyz_base + impl_->layout_.slices[i].xyz_off, pix * 3 * sizeof(float));
     landed_weight[i] += landed_base[i];
-    pix_prefix += pix;
   }
   if (xyz_planes.size() == 1) impl_->transmission_.DrainImage(xyz_planes[0].data, landed_weight[0], transmission);
   // Reset the accumulators so the next drain window starts from zero (BeginSession
@@ -3999,16 +3972,13 @@ void MetalTraceBackend::ReadbackFarXyzAccum(std::vector<std::vector<float>>& far
   }
   far_planes.resize(impl_->alloc_dims_.size());
   float* base = static_cast<float*>([impl_->xyz_image contents]);
-  size_t far_prefix = impl_->xyz_pix_capacity;
   for (size_t i = 0; i < impl_->alloc_dims_.size(); ++i) {
-    if (i >= impl_->alloc_far_.size() || !impl_->alloc_far_[i]) {
+    if (impl_->layout_.slices[i].far_off == GpuRendererLayout::kNoFar) {
       continue;
     }
-    const size_t pix =
-        static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
-    far_planes[i].assign(base + far_prefix * 3u, base + (far_prefix + pix) * 3u);
+    const size_t pix = impl_->layout_.slices[i].pixels;
+    far_planes[i].assign(base + impl_->layout_.slices[i].far_off, base + impl_->layout_.slices[i].far_off + pix * 3u);
     if (far_planes.size() == 1) impl_->transmission_.DrainFar(far_planes[i].data());
-    far_prefix += pix;
   }
   std::memset(base + impl_->xyz_pix_capacity * 3u, 0, impl_->far_pix_capacity * 3 * sizeof(float));
 }
@@ -4021,9 +3991,8 @@ void MetalTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane
     lane_planes.clear();
     return;
   }
-  const size_t pix = Impl::TotalPixels(impl_->alloc_dims_);
-  assert(pix > 0);
-  const size_t total = impl_->class_table_.DeviceOffset(pix,impl_->alloc_dims_.size(),class_count);
+  assert(impl_->layout_.pixels > 0);
+  const size_t total = impl_->layout_.lane_size;
   // Runtime gate (not just the assert below, which -DNDEBUG release builds
   // compile out): alloc_dims_ (set by EnsureImage) and the dims EnsureClassLaneBuf
   // sized class_lane_buf_ against are both driven from the same BeginSession
@@ -4042,19 +4011,13 @@ void MetalTraceBackend::ReadbackClassLanes(std::vector<std::vector<float>>& lane
     class_count = 0;
     return;
   }
-  // Region i is class_count × (this renderer's pixels) floats, starting at
-  // class_count × (Σ pixels of the renderers before it) — the packing
-  // BeginSession wrote into planes_[i].desc.lane_off, derived here from
-  // alloc_dims_ so a between-session drain reads the right slice.
+  // Persistent slices include exclusive natural planes and tie slots.
   const float* lane_base = static_cast<const float*>([impl_->class_lane_buf_ contents]);
   lane_planes.resize(impl_->alloc_dims_.size());
-  size_t pix_prefix = 0;
   for (size_t i = 0; i < impl_->alloc_dims_.size(); ++i) {
-    const size_t pix_i = static_cast<size_t>(impl_->alloc_dims_[i].first) * static_cast<size_t>(impl_->alloc_dims_[i].second);
-    const size_t region = impl_->class_table_.DeviceOffset(pix_i,1,class_count);
+    const size_t region = impl_->layout_.slices[i].lane_size;
     lane_planes[i].resize(region);
-    std::memcpy(lane_planes[i].data(), lane_base + impl_->class_table_.DeviceOffset(pix_prefix,i,class_count), region * sizeof(float));
-    pix_prefix += pix_i;
+    std::memcpy(lane_planes[i].data(), lane_base + impl_->layout_.slices[i].lane_off, region * sizeof(float));
   }
   // Reset the device accumulator so the next window starts clean (mirrors
   // ReadbackXyzAccum's post-copy zero on xyz_image / landed_weight_buf_).
