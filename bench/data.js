@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798087055286,
+  "lastUpdate": 1798087058979,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "9e53cc1a889d11f87ac593acf51fdcdbce501aa2",
-          "message": "Merge pull request #762 from LoveDaisy/goal/polish-crystal-cards-edit-entry-analyze-list-and\n\nPolish crystal cards, Edit Entry, Analyze list, and Link cues",
-          "timestamp": "2026-12-09T18:52:34+08:00",
-          "tree_id": "2453c772df752340f091216937c7e4adde40ad15",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/9e53cc1a889d11f87ac593acf51fdcdbce501aa2"
-        },
-        "date": 1796814190419,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 1064256.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1074462,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-V3\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 1043102.1,
-            "unit": "rays/sec",
-            "extra": "CPU: Intel(R) Xeon(R) 6975P-C\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 570919.4,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "29b1b8469240207ff2e8dc506cef2ec76a7b03b9",
           "message": "Merge pull request #761 from LoveDaisy/goal/soften-ci-duration-gate-slim-slow-tests-harden-l\n\nSoften CI duration gate, slim slow tests, harden Linux apt",
           "timestamp": "2026-12-09T19:07:23+08:00",
@@ -9590,6 +9542,54 @@ window.BENCHMARK_DATA = {
             "value": 649283.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "35475ecc74400a6251c1c80d9417880277723676",
+          "message": "Merge pull request #874 from LoveDaisy/goal/share-gpu-orientation-and-root-parameter-packing\n\nShare GPU orientation and root parameter packing across CUDA and Metal",
+          "timestamp": "2026-12-24T12:34:44+08:00",
+          "tree_id": "72c68f18905b5d4de044b630e68b684c0d9d00f8",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/35475ecc74400a6251c1c80d9417880277723676"
+        },
+        "date": 1798087058681,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 1004176.5,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1072617.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-N2\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 803714.3,
+            "unit": "rays/sec",
+            "extra": "CPU: INTEL(R) XEON(R) PLATINUM 8573C\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 599145.3,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
           }
         ]
       }
