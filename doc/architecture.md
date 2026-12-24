@@ -252,3 +252,12 @@ publish after tracing; render recommits and analysis submissions retain their
 existing reset rules. Extraction does not synchronize these distinct clocks.
 
 GPU root parameter preparation uses the host-only `core/backend/gpu_root_params.hpp` for physical orientation, representative triangle count and incident cone conversion. Both GPU backends use `lm_pcg::GenRootKernelParams` directly; its 104-byte layout, alignment and every offset are compiler asserted in `pcg_shared.h`. Seeds, ray bases, allocation overrides, pool counts and dispatch resources remain backend owned. CUDA transit retains its unused zero incident cone and unit wavelength pool; Metal transit retains generation defaults. Finite-placement proposal uses the same canonical value. Density high/low packing remains independent in `MakeDeviceDivergentParams`.
+
+GPU generated and continued roots share `lm_pcg::sample_projected_entry` in
+`core/shared/pcg_shared.h` once local incidence and shape are known. It owns
+projected and surface area accumulation, categorical selection and uniform
+triangle point sampling. CUDA supplies sliced geometry; Metal supplies pool
+offsets. Callers own polygon sentinel widening, source/carried weight order,
+directed bypass, wavelength streams and output buffers. Empty shapes consume
+the categorical draw but skip point draws and all geometry reads. Kernel
+specializations, fused tracing/projection and launch ownership remain backend local.

@@ -1599,38 +1599,13 @@ kernel void gen_root_kernel(
   //    proj_sum (= the shape's projected area A along d) and s_total (= its
   //    surface area S) ride the same walk: S must be summed per ray, not per
   //    dispatch, because rays of one dispatch draw different pool shapes.
-  float proj_prob[kMaxTriPerKernel];
-  uint n_tri = min(tri_cnt, kMaxTriPerKernel);
-  float proj_sum = 0.0f;
-  float s_total = 0.0f;
-  for (uint t = 0u; t < n_tri; t++) {
-    uint g = tri_off + t;
-    float dot = d_crystal[0] * tri_norm[g * 3 + 0]
-              + d_crystal[1] * tri_norm[g * 3 + 1]
-              + d_crystal[2] * tri_norm[g * 3 + 2];
-    proj_prob[t] = max(-dot * tri_area[g], 0.0f);
-    proj_sum += proj_prob[t];
-    s_total += tri_area[g];
-  }
-  float u_cat = pcg_uniform(stream);
-  uint local_tri = categorical_sample(proj_prob, n_tri, u_cat);
-  uint tri_id = tri_off + local_tri;
   float p[3];
-  // K-shape degenerate-slot guard: tri_cnt == 0 (ring0-legal zero-triangle
-  // Crystal) → tri_off aliases the NEXT slot's triangles (or the pool tail), so
-  // tri_vtx / tri_to_poly[tri_id] would read a neighbor shape. Skip both reads
-  // and route into the kInvalidId zero-weight drop below. Non-degenerate rays
-  // never take this branch → AC2 bit-exact single-shape path unchanged.
-  uint to_face;
-  if (tri_cnt == 0u) {
-    p[0] = 0.0f;
-    p[1] = 0.0f;
-    p[2] = 0.0f;
-    to_face = kInvalidId;
-  } else {
-    sample_triangle(stream, tri_vtx + tri_id * 9u, p);
-    to_face = tri_to_poly[tri_id];
-  }
+  float proj_sum;
+  float s_total;
+  uint tri_id = sample_projected_entry(stream, d_crystal, tri_norm, tri_area, tri_vtx,
+                                       tri_off, tri_cnt, p, proj_sum, s_total);
+  uint to_face = tri_cnt == 0u ? kInvalidId : tri_to_poly[tri_id];
+
   // Per-ray spd weight × this dispatch's ray-allocation correction
   // (host-computed; 1.0f under proportional allocation, so the multiply is exact)
   // × the projected-area entry weight A / (S/2) (entry_weight, pcg_shared.h
@@ -1762,37 +1737,12 @@ kernel void transit_root_kernel(
   //    identical to gen_root_kernel §3, including the projected-area entry
   //    weight: a continuation ray meets the NEW crystal with the same missing
   //    A(o,g,d) factor a root ray does.
-  float proj_prob[kMaxTriPerKernel];
-  uint n_tri = min(tri_cnt, kMaxTriPerKernel);
-  float proj_sum = 0.0f;
-  float s_total = 0.0f;
-  for (uint t = 0u; t < n_tri; t++) {
-    uint g = tri_off + t;
-    float dot = d_crystal[0] * tri_norm[g * 3u + 0u]
-              + d_crystal[1] * tri_norm[g * 3u + 1u]
-              + d_crystal[2] * tri_norm[g * 3u + 2u];
-    proj_prob[t] = max(-dot * tri_area[g], 0.0f);
-    proj_sum += proj_prob[t];
-    s_total += tri_area[g];
-  }
-  float u_cat = pcg_uniform(stream);
-  uint local_tri = categorical_sample(proj_prob, n_tri, u_cat);
-  uint tri_id = tri_off + local_tri;
   float p[3];
-  // K-shape degenerate-slot guard (mirrors gen_root_kernel): tri_cnt == 0 →
-  // tri_off aliases the next slot's triangles / pool tail, so skip both reads
-  // and route into the kInvalidId zero-weight drop. Non-degenerate rays
-  // unaffected (AC2 bit-exact path unchanged).
-  uint to_face;
-  if (tri_cnt == 0u) {
-    p[0] = 0.0f;
-    p[1] = 0.0f;
-    p[2] = 0.0f;
-    to_face = kInvalidId;
-  } else {
-    sample_triangle(stream, tri_vtx + tri_id * 9u, p);
-    to_face = tri_to_poly[tri_id];
-  }
+  float proj_sum;
+  float s_total;
+  uint tri_id = sample_projected_entry(stream, d_crystal, tri_norm, tri_area, tri_vtx,
+                                       tri_off, tri_cnt, p, proj_sum, s_total);
+  uint to_face = tri_cnt == 0u ? kInvalidId : tri_to_poly[tri_id];
 
   // 4. Carry continuation weight × this (layer, ci)'s ray-allocation correction
   //    (the continuation layer re-deals its rays, so it owes its own factor —
