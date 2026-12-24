@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798131220294,
+  "lastUpdate": 1798131222960,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "f0a9eb80947383ec476f90a3dde0a98099fcb073",
-          "message": "Merge pull request #768 from LoveDaisy/goal/style-native-main-window-titlebar-dark-on-macos\n\nStyle native main-window titlebar dark on macOS and Windows",
-          "timestamp": "2026-12-10T09:29:46+08:00",
-          "tree_id": "01d6f15f121a2b2dd82bdb2a48bae2f3f95dc317",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/f0a9eb80947383ec476f90a3dde0a98099fcb073"
-        },
-        "date": 1796866411854,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 82.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.1,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 97.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 91.8,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "3d4ff7bbc27144f27e4a15e2e7106f84964de3c8",
           "message": "Merge pull request #769 from LoveDaisy/goal/polish-cardlist-drag-dimming-and-floating-titleb\n\nPolish CardList drag/dimming and floating titlebars",
           "timestamp": "2026-12-10T10:12:55+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 96.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "759cfb21642f202fdef7016230a22a4d65b92226",
+          "message": "Merge pull request #881 from LoveDaisy/goal/separate-cuda-layer-execution-from-root-preparat\n\nSeparate CUDA layer execution from root preparation and completion accounting",
+          "timestamp": "2026-12-25T00:49:36+08:00",
+          "tree_id": "de35fd8f426ffd486191a7d08d4f66e6ab0d310e",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/759cfb21642f202fdef7016230a22a4d65b92226"
+        },
+        "date": 1798131222208,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 90.7,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.2,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.4,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 90,
             "unit": "%"
           }
         ]
