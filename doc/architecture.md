@@ -311,3 +311,15 @@ scene validity and stream/event destruction. Failure and destruction compose bot
 through `Reset`. Normal closure retains buffers and undrained windows. All cleanup paths
 preserve first-use seed gates and monotone RNG counters. The detailed ownership and refresh
 rules are in [the backend lifecycle](backends/trace-backend-frame-lifecycle.md#cuda-preparation-and-retention).
+
+CUDA layer execution also stays backend local. `TraceLayer` exposes the nonempty crystal
+loop, continuation/probe offsets, gate counter advance and zero-deal timing-event guard.
+Short-lived `LayerExecution` and `CrystalDispatch` records bind the layer deal and one
+crystal's geometry/input window. `PrepareLayer` sizes and resets layer storage;
+`BindCrystalGeometry` selects pooled or host-generated geometry, and `PrepareRootInput`
+keeps device generation, host generation and continuation transit explicit.
+`LaunchCrystalTrace` owns physical eligibility, specialization selection and the single
+native trace launch. Complementary transmission runs after its end event is enqueued.
+`CompleteLayer` owns the existing waits/readbacks, allocation-moment deltas, capture drain,
+nonfatal timing diagnostics and per-renderer landed-weight fold. These records do not
+change kernel arguments, device layouts, retained storage or stream ordering.
