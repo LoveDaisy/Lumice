@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798115468001,
+  "lastUpdate": 1798115470645,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "842b71b8f1ad20fe394c25a85daeff09e1c416fd",
-          "message": "Merge pull request #765 from LoveDaisy/goal/migrate-fieldschema-defaults-summary-and-redesig\n\nMigrate FieldSchema/Defaults/Summary and redesign Spectrum non-modal",
-          "timestamp": "2026-12-10T00:28:09+08:00",
-          "tree_id": "9ad4dd0b9554ee7fd69e4d73b826c812943a1cc1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/842b71b8f1ad20fe394c25a85daeff09e1c416fd"
-        },
-        "date": 1796833883088,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 89.6,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 99.9,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.9,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.3,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "d2b6347f0475d5d6e5c80889f345d66c23078d36",
           "message": "Merge pull request #766 from LoveDaisy/goal/extract-rendersessionpresenter-and-fakeengineses\n\nExtract RenderSessionPresenter and FakeEngineSession, slim lifecycle tests",
           "timestamp": "2026-12-10T01:56:47+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 94.8,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3d3e19c1ae09d26917b68ffea276e0a8b89309ec",
+          "message": "Merge pull request #878 from LoveDaisy/goal/isolate-metal-session-preparation-from-retained\n\nIsolate Metal session preparation from retained accumulation and resource lifetime",
+          "timestamp": "2026-12-24T20:27:53+08:00",
+          "tree_id": "e09dff72931a145c1585621ab45d6295c276a09c",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/3d3e19c1ae09d26917b68ffea276e0a8b89309ec"
+        },
+        "date": 1798115470124,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 84.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 100.3,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 98.7,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 90.6,
             "unit": "%"
           }
         ]
