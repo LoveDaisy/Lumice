@@ -255,3 +255,46 @@ independently. The shared native regression compares two nonempty Sun/Lamp batch
 separate drains from an equivalently initialized peer, including eligible far planes, landed
 weights, class lanes and anchors; unequal batches expose both loss and duplication while
 allowing native reduction order and CUDA fold precision.
+
+## CUDA preparation and retention
+
+`CudaTraceBackend::BeginSession` keeps the native acquisition order visible through internal
+operations in `cuda_trace_backend.cu`:
+
+1. Reject an already-open session, then bind the eligible CUDA device with `cudaSetDevice`.
+2. `PrepareBatch` rejects a null/empty first scene population before any scene access, borrows
+   the scene/render/allocation inputs, seeds the host shape RNG on first use, resets batch
+   statistics and partition carry, and sizes the optional allocation tally.
+3. `PrepareGeometry` invalidates geometry, filter and wavelength validity when the scene pointer
+   changes. Stochastic shapes invalidate geometry every batch; deterministic geometry is reused.
+   Device generation builds the scene pool, while host generation uploads the representative
+   crystal. The dummy representative crystal never draws from the persistent shape RNG.
+4. `PrepareWavelengthPool` refreshes discrete wavelengths every session and illuminants on scene
+   invalidation. It captures whether wavelengths or filters need rebuilding before either flag
+   is committed; that decision also controls the dependent Lamp proposal/CDF refresh.
+5. `PrepareRandomStreams` binds the layer count and independent gen/transit/gate/shuffle seeds.
+   First-use gates alone initialize counters and the drain RNG; later sessions continue them.
+6. `PrepareExitBindings` ensures scene filters before rebuilding directed support and ordinary
+   wavelength proposals, then clears the session capture vectors. `PrepareRenderers` binds
+   projections and packed offsets and ensures landed, XYZ/far, class and anchor storage.
+   Existing dimension/allocation resets apply; there is no session-start window clear.
+7. `EnsureSubmissionResources` lazily creates timing events and the dedicated stream. Only a
+   fully prepared session is marked open and logged.
+
+`EndSession` synchronizes, then `ClearSession` releases the RNG/attempt probes, clears layer
+counts, carry, renderer descriptors and borrowed pointers. Large ray/continuation/geometry,
+filter/proposal and pinned buffers survive. Packed layout and accumulation metadata remain
+available for readback after the session ends. XYZ/far, landed, class and anchor windows retain
+their separate drain clocks; the CUDA float-to-double fold remains owned by the driving loop.
+
+The `BeginSession` catch boundary and existing execution failures call `Reset`, which composes
+`ClearSession` with `ReleaseRetainedResources`. Destruction uses the same full teardown. It
+invalidates scene keys and physical capacities and frees all native storage, including any
+successfully created prefix of the event set after a partial preparation failure. Native
+release errors are ignored so teardown cannot throw. Normal session closure retains resources;
+failed preparation discards them. Neither path rewinds RNG state or consumes extra draws.
+
+The scene borrow is immutable for the session and cache reuse is still pointer keyed. This
+seam checks its existing scene/renderer requirements; full scene validation and backend
+eligibility remain above it. Empty later layers, supported generation routes, filters and
+proposal restrictions keep their existing behavior.
