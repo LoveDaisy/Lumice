@@ -2715,51 +2715,79 @@ void CudaTraceBackend::Impl::ClearSession() {
 }
 
 void CudaTraceBackend::Impl::ReleaseRetainedResources() {
+  cudaFree(d_lat_lut_theta_);
+  d_lat_lut_theta_ = nullptr;
+  cudaFree(d_lat_lut_cdf_);
+  d_lat_lut_cdf_ = nullptr;
+  cudaFree(d_lat_lut_flip_);
+  d_lat_lut_flip_ = nullptr;
+  cudaFree(d_poly_n_);
+  d_poly_n_ = nullptr;
+  cudaFree(d_poly_d_);
+  d_poly_d_ = nullptr;
+  cudaFree(d_poly_fn_);
+  d_poly_fn_ = nullptr;
+  cudaFree(d_tri_vtx_);
+  d_tri_vtx_ = nullptr;
+  cudaFree(d_tri_norm_);
+  d_tri_norm_ = nullptr;
+  cudaFree(d_tri_area_);
+  d_tri_area_ = nullptr;
+  cudaFree(d_tri_to_poly_);
+  d_tri_to_poly_ = nullptr;
 
-  cudaFree(d_lat_lut_theta_); d_lat_lut_theta_ = nullptr;
-  cudaFree(d_lat_lut_cdf_);   d_lat_lut_cdf_ = nullptr;
-  cudaFree(d_lat_lut_flip_);  d_lat_lut_flip_ = nullptr;
-  cudaFree(d_poly_n_);     d_poly_n_ = nullptr;
-  cudaFree(d_poly_d_);     d_poly_d_ = nullptr;
-  cudaFree(d_poly_fn_);    d_poly_fn_ = nullptr;
-  cudaFree(d_tri_vtx_);    d_tri_vtx_ = nullptr;
-  cudaFree(d_tri_norm_);   d_tri_norm_ = nullptr;
-  cudaFree(d_tri_area_);   d_tri_area_ = nullptr;
-  cudaFree(d_tri_to_poly_); d_tri_to_poly_ = nullptr;
-
-  cudaFree(d_pool_poly_n_);      d_pool_poly_n_ = nullptr;
-  cudaFree(d_pool_poly_d_);      d_pool_poly_d_ = nullptr;
-  cudaFree(d_pool_poly_fn_);     d_pool_poly_fn_ = nullptr;
-  cudaFree(d_pool_tri_vtx_);     d_pool_tri_vtx_ = nullptr;
-  cudaFree(d_pool_tri_norm_);    d_pool_tri_norm_ = nullptr;
-  cudaFree(d_pool_tri_area_);    d_pool_tri_area_ = nullptr;
-  cudaFree(d_pool_tri_to_poly_); d_pool_tri_to_poly_ = nullptr;
-  cudaFree(d_pool_shape_table_); d_pool_shape_table_ = nullptr;  // K-shape pool
-  cudaFree(d_pool_shape_table_fb_); d_pool_shape_table_fb_ = nullptr;  // K-shape fallback
+  cudaFree(d_pool_poly_n_);
+  d_pool_poly_n_ = nullptr;
+  cudaFree(d_pool_poly_d_);
+  d_pool_poly_d_ = nullptr;
+  cudaFree(d_pool_poly_fn_);
+  d_pool_poly_fn_ = nullptr;
+  cudaFree(d_pool_tri_vtx_);
+  d_pool_tri_vtx_ = nullptr;
+  cudaFree(d_pool_tri_norm_);
+  d_pool_tri_norm_ = nullptr;
+  cudaFree(d_pool_tri_area_);
+  d_pool_tri_area_ = nullptr;
+  cudaFree(d_pool_tri_to_poly_);
+  d_pool_tri_to_poly_ = nullptr;
+  cudaFree(d_pool_shape_table_);
+  d_pool_shape_table_ = nullptr;  // K-shape pool
+  cudaFree(d_pool_shape_table_fb_);
+  d_pool_shape_table_fb_ = nullptr;  // K-shape fallback
   pool_shape_slot_cap_ = 0;
-  pool_poly_off_.clear(); pool_poly_cnt_.clear();
-  pool_tri_off_.clear();  pool_tri_cnt_.clear();
-  layer_ci_base_.clear(); pool_crystals_.clear();
-  ci_pool_slot_base_.clear(); ci_pool_shape_count_.clear();  // K-shape pool
+  pool_poly_off_.clear();
+  pool_poly_cnt_.clear();
+  pool_tri_off_.clear();
+  pool_tri_cnt_.clear();
+  layer_ci_base_.clear();
+  pool_crystals_.clear();
+  ci_pool_slot_base_.clear();
+  ci_pool_shape_count_.clear();  // K-shape pool
   pool_shape_count_this_batch_ = 0;
   orientation_count_this_batch_ = 0;
   emitted_ray_equivalent_delta_this_batch_ = 0.0;
   geom_pool_built_ = false;
   pool_scene_ = nullptr;
 
-  cudaFree(d_lamp_plan_); d_lamp_plan_ = nullptr;
+  cudaFree(d_lamp_plan_);
+  d_lamp_plan_ = nullptr;
   lamp_directed_ = false;
   packed_roots_ = false;
-  cudaFree(d_filter_desc_);      d_filter_desc_ = nullptr;
-  cudaFree(d_complex_sub_desc_); d_complex_sub_desc_ = nullptr;
+  cudaFree(d_filter_desc_);
+  d_filter_desc_ = nullptr;
+  cudaFree(d_complex_sub_desc_);
+  d_complex_sub_desc_ = nullptr;
 
-  cudaFree(d_and_term_counts_);  d_and_term_counts_ = nullptr;
+  cudaFree(d_and_term_counts_);
+  d_and_term_counts_ = nullptr;
 
-  cudaFree(d_color_filter_desc_);   d_color_filter_desc_ = nullptr;
-  cudaFree(d_color_bit_map_);       d_color_bit_map_     = nullptr;
+  cudaFree(d_color_filter_desc_);
+  d_color_filter_desc_ = nullptr;
+  cudaFree(d_color_bit_map_);
+  d_color_bit_map_ = nullptr;
   color_gate_table_ = ColorGateTable{};
-  class_table_      = ColorClassTable{};
-  class_count_      = 0;
+  class_table_ = ColorClassTable{};
+  class_count_ = 0;
   has_color_groups_ = false;
   color_desc_offset_ = 0u;
   color_bits_offset_ = 0u;
@@ -2776,59 +2804,95 @@ void CudaTraceBackend::Impl::ReleaseRetainedResources() {
 
   alloc_poly_cap_ = 0;
   alloc_tri_cap_ = 0;
-  cudaFree(d_rot_c2w_);      d_rot_c2w_ = nullptr;
-  cudaFree(d_dirs_);         d_dirs_ = nullptr;
-  cudaFree(d_pos_);          d_pos_ = nullptr;
-  cudaFree(d_ws_);           d_ws_ = nullptr;
-  cudaFree(d_from_poly_);    d_from_poly_ = nullptr;
-  cudaFree(d_root_wl_idx_);  d_root_wl_idx_ = nullptr;
-  cudaFree(d_root_component_); d_root_component_ = nullptr;  // component identities
-  cudaFree(d_root_pool_shape_); d_root_pool_shape_ = nullptr;  // K-shape pool
-  cudaFree(d_wl_pool_);      d_wl_pool_ = nullptr;
+  cudaFree(d_rot_c2w_);
+  d_rot_c2w_ = nullptr;
+  cudaFree(d_dirs_);
+  d_dirs_ = nullptr;
+  cudaFree(d_pos_);
+  d_pos_ = nullptr;
+  cudaFree(d_ws_);
+  d_ws_ = nullptr;
+  cudaFree(d_from_poly_);
+  d_from_poly_ = nullptr;
+  cudaFree(d_root_wl_idx_);
+  d_root_wl_idx_ = nullptr;
+  cudaFree(d_root_component_);
+  d_root_component_ = nullptr;  // component identities
+  cudaFree(d_root_pool_shape_);
+  d_root_pool_shape_ = nullptr;  // K-shape pool
+  cudaFree(d_wl_pool_);
+  d_wl_pool_ = nullptr;
   for (int s = 0; s < 2; ++s) {
-    cudaFree(d_cont_d_[s]);      d_cont_d_[s] = nullptr;
-    cudaFree(d_cont_w_[s]);      d_cont_w_[s] = nullptr;
-    cudaFree(d_cont_wl_idx_[s]); d_cont_wl_idx_[s] = nullptr;
-    cudaFree(d_cont_component_[s]); d_cont_component_[s] = nullptr;  // component identities
-    cudaFree(d_cont_count_[s]);  d_cont_count_[s] = nullptr;
+    cudaFree(d_cont_d_[s]);
+    d_cont_d_[s] = nullptr;
+    cudaFree(d_cont_w_[s]);
+    d_cont_w_[s] = nullptr;
+    cudaFree(d_cont_wl_idx_[s]);
+    d_cont_wl_idx_[s] = nullptr;
+    cudaFree(d_cont_component_[s]);
+    d_cont_component_[s] = nullptr;  // component identities
+    cudaFree(d_cont_count_[s]);
+    d_cont_count_[s] = nullptr;
   }
-  cudaFree(d_exit_);         d_exit_ = nullptr;
-  cudaFree(d_exit_count_);   d_exit_count_ = nullptr;
+  cudaFree(d_exit_);
+  d_exit_ = nullptr;
+  cudaFree(d_exit_count_);
+  d_exit_count_ = nullptr;
 
-  cudaFree(d_exit_comp_mask_); d_exit_comp_mask_ = nullptr;
-  cudaFree(d_exit_comp_w_);    d_exit_comp_w_    = nullptr;
-  cudaFree(d_exit_comp_cnt_);  d_exit_comp_cnt_  = nullptr;
+  cudaFree(d_exit_comp_mask_);
+  d_exit_comp_mask_ = nullptr;
+  cudaFree(d_exit_comp_w_);
+  d_exit_comp_w_ = nullptr;
+  cudaFree(d_exit_comp_cnt_);
+  d_exit_comp_cnt_ = nullptr;
   exit_comp_cap_ = 0;
 
-  cudaFree(d_xyz_buf_);      d_xyz_buf_ = nullptr;
-  cudaFree(d_xyz_buf_fold_); d_xyz_buf_fold_ = nullptr;
+  cudaFree(d_xyz_buf_);
+  d_xyz_buf_ = nullptr;
+  cudaFree(d_xyz_buf_fold_);
+  d_xyz_buf_fold_ = nullptr;
   xyz_pix_capacity_ = 0;
   far_pix_capacity_ = 0;
-  cudaFree(d_landed_weight_); d_landed_weight_ = nullptr;
+  cudaFree(d_landed_weight_);
+  d_landed_weight_ = nullptr;
   landed_weight_capacity_ = 0;
   window_landed_weight_.clear();
   alloc_dims_.clear();  // buffer freed → clear its remembered dims
   alloc_far_.clear();
-  cudaFree(d_renderers_);  d_renderers_ = nullptr;
+  cudaFree(d_renderers_);
+  d_renderers_ = nullptr;
 
-  cudaFree(d_class_lane_buf_); d_class_lane_buf_ = nullptr;
+  cudaFree(d_class_lane_buf_);
+  d_class_lane_buf_ = nullptr;
   class_lane_pix_capacity_ = 0;
-  cudaFree(d_anchor_buf_); d_anchor_buf_ = nullptr;
-  cudaFree(d_alloc_tally_); d_alloc_tally_ = nullptr;
-  cudaFreeHost(h_alloc_tally_); h_alloc_tally_ = nullptr;
+  cudaFree(d_anchor_buf_);
+  d_anchor_buf_ = nullptr;
+  cudaFree(d_alloc_tally_);
+  d_alloc_tally_ = nullptr;
+  cudaFreeHost(h_alloc_tally_);
+  h_alloc_tally_ = nullptr;
   h_alloc_tally_prev_.clear();
   alloc_tally_cap_ = 0;
   ray_alloc_tally_.clear();
 
-  cudaFreeHost(pinned_dirs_);        pinned_dirs_ = nullptr;
-  cudaFreeHost(pinned_pos_);         pinned_pos_ = nullptr;
-  cudaFreeHost(pinned_ws_);          pinned_ws_ = nullptr;
-  cudaFreeHost(pinned_from_poly_);   pinned_from_poly_ = nullptr;
-  cudaFreeHost(pinned_root_wl_idx_); pinned_root_wl_idx_ = nullptr;
-  cudaFreeHost(pinned_rot_c2w_);     pinned_rot_c2w_ = nullptr;
-  cudaFreeHost(pinned_root_pool_shape_); pinned_root_pool_shape_ = nullptr;
-  cudaFreeHost(pinned_cont_count_);  pinned_cont_count_ = nullptr;
-  cudaFreeHost(pinned_exit_);        pinned_exit_ = nullptr;
+  cudaFreeHost(pinned_dirs_);
+  pinned_dirs_ = nullptr;
+  cudaFreeHost(pinned_pos_);
+  pinned_pos_ = nullptr;
+  cudaFreeHost(pinned_ws_);
+  pinned_ws_ = nullptr;
+  cudaFreeHost(pinned_from_poly_);
+  pinned_from_poly_ = nullptr;
+  cudaFreeHost(pinned_root_wl_idx_);
+  pinned_root_wl_idx_ = nullptr;
+  cudaFreeHost(pinned_rot_c2w_);
+  pinned_rot_c2w_ = nullptr;
+  cudaFreeHost(pinned_root_pool_shape_);
+  pinned_root_pool_shape_ = nullptr;
+  cudaFreeHost(pinned_cont_count_);
+  pinned_cont_count_ = nullptr;
+  cudaFreeHost(pinned_exit_);
+  pinned_exit_ = nullptr;
 
   // A failed create can leave a prefix of the event set acquired.
   for (auto* event : { &ev_start_h2d_, &ev_end_h2d_, &ev_end_kernel_, &ev_end_d2h_ }) {
@@ -4122,7 +4186,7 @@ void CudaTraceBackend::Impl::PrepareBatch(const SessionSpec& spec) {
   if (spec.seed != 0 && !rng_seeded_) {
     rng_.SetSeed(spec.seed);
     rng_seeded_seed_ = spec.seed;
-    rng_seeded_      = true;
+    rng_seeded_ = true;
   }
   ray_alloc_carry_.clear();  // per-(layer,ci) partition carry — fresh per session
 
@@ -4139,20 +4203,19 @@ void CudaTraceBackend::Impl::PrepareBatch(const SessionSpec& spec) {
       max_entries = std::max(max_entries, entries);
     }
     EnsureAllocTallyBuffer(std::max<size_t>(max_entries, 1),
-                                  spec.scene->light_source_.lamp_ ? divergent::kMomentBands : 1u);
+                           spec.scene->light_source_.lamp_ ? divergent::kMomentBands : 1u);
   }
 }
 
 Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
-
   // Scene identity is the shared validity key; stochastic shapes also refresh per batch.
   if (pool_scene_ != static_cast<const void*>(spec.scene)) {
-    geom_pool_built_   = false;
-    filter_built_      = false;
-    wl_pool_uploaded_  = false;
-    pool_scene_        = static_cast<const void*>(spec.scene);
+    geom_pool_built_ = false;
+    filter_built_ = false;
+    wl_pool_uploaded_ = false;
+    pool_scene_ = static_cast<const void*>(spec.scene);
 
-    pool_stochastic_   = SceneHasStochasticGeometry(*spec.scene);
+    pool_stochastic_ = SceneHasStochasticGeometry(*spec.scene);
   }
 
   if (pool_stochastic_) {
@@ -4162,7 +4225,7 @@ Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
   const auto& ms_setting = spec.scene->ms_[0].setting_[0];
 
   // The representative crystal must not advance the persistent shape RNG.
-  RandomNumberGenerator dummy_rng{0u};
+  RandomNumberGenerator dummy_rng{ 0u };
   Crystal crystal_for_geom = MakeCrystal(dummy_rng, ms_setting.crystal_.param_);
 
   size_t poly_cnt = crystal_for_geom.PolygonFaceCount();
@@ -4177,9 +4240,7 @@ Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
   }
 
   const std::size_t k_shape_effective =
-      disable_device_gen_
-          ? 0u
-          : env::GpuGeomClock(geom_logger, /*default_val=*/spec.scene->geom_clock_);
+      disable_device_gen_ ? 0u : env::GpuGeomClock(geom_logger, /*default_val=*/spec.scene->geom_clock_);
 
   if (k_shape_effective > 0u && spec.ray_num == 0u && !gen_seeded_) {
     ILOG_WARN(geom_logger,
@@ -4189,9 +4250,7 @@ Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
               "ray count so AllocateShapeBudget can size the pool.",
               k_shape_effective);
   }
-  if (disable_device_gen_ &&
-      env::GpuGeomClock(geom_logger, /*default_val=*/spec.scene->geom_clock_) > 0u) {
-
+  if (disable_device_gen_ && env::GpuGeomClock(geom_logger, /*default_val=*/spec.scene->geom_clock_) > 0u) {
     if (!gen_seeded_) {
       ILOG_WARN(geom_logger,
                 "CudaTraceBackend::BeginSession: LUMICE_GPU_GEOM_CLOCK and "
@@ -4206,7 +4265,7 @@ Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
       BuildGeomPool(*spec.scene, spec.ray_num, k_shape_effective);  // sets geom_pool_built_
     }
     poly_cnt_ = pool_poly_cnt_[0];
-    tri_cnt_  = pool_tri_cnt_[0];
+    tri_cnt_ = pool_tri_cnt_[0];
   } else {
     UploadCrystalGeometry(crystal_for_geom);
   }
@@ -4214,7 +4273,6 @@ Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
 }
 
 bool CudaTraceBackend::Impl::PrepareWavelengthPool(const SessionSpec& spec, const Crystal& crystal_for_geom) {
-
   Logger& wl_logger = logger != nullptr ? *logger : GetGlobalLogger();
   const auto& spectrum = spec.scene->light_source_.spectrum_;
   illuminant_mode_ = std::holds_alternative<IlluminantType>(spectrum);
@@ -4226,14 +4284,12 @@ bool CudaTraceBackend::Impl::PrepareWavelengthPool(const SessionSpec& spec, cons
   if (!wl_pool_uploaded_) {
     wl_pool_size_ = ResolveWlPoolSize(wl_logger);
     illuminant_ = illuminant_mode_ ? std::get<IlluminantType>(spectrum) : IlluminantType{};
-    ComputeWlPool(crystal_for_geom, illuminant_mode_, illuminant_, spec.wl.wl_, spec.wl.weight_,
-                  wl_pool_size_, wl_pool_host_);
+    ComputeWlPool(crystal_for_geom, illuminant_mode_, illuminant_, spec.wl.wl_, spec.wl.weight_, wl_pool_size_,
+                  wl_pool_host_);
     if (d_wl_pool_ == nullptr) {
-      CheckCuda(cudaMalloc(&d_wl_pool_, kWlPoolSizeMax * sizeof(WlEntry)),
-                "BeginSession cudaMalloc d_wl_pool");
+      CheckCuda(cudaMalloc(&d_wl_pool_, kWlPoolSizeMax * sizeof(WlEntry)), "BeginSession cudaMalloc d_wl_pool");
     }
-    CheckCuda(cudaMemcpy(d_wl_pool_, wl_pool_host_.data(), wl_pool_size_ * sizeof(WlEntry),
-                         cudaMemcpyHostToDevice),
+    CheckCuda(cudaMemcpy(d_wl_pool_, wl_pool_host_.data(), wl_pool_size_ * sizeof(WlEntry), cudaMemcpyHostToDevice),
               "BeginSession cudaMemcpy d_wl_pool");
     wl_pool_uploaded_ = true;
   }
@@ -4242,7 +4298,6 @@ bool CudaTraceBackend::Impl::PrepareWavelengthPool(const SessionSpec& spec, cons
 }
 
 void CudaTraceBackend::Impl::PrepareRandomStreams(const SessionSpec& spec) {
-
   size_t n_ms = spec.scene->ms_.size();
   if (n_ms > 255u) {
     throw BackendUnavailableError("CudaTraceBackend::BeginSession: ms_.size() > 255 (uint8_t ms_layer_idx_)");
@@ -4252,8 +4307,8 @@ void CudaTraceBackend::Impl::PrepareRandomStreams(const SessionSpec& spec) {
 
   // Rebind stream seeds without rewinding any previously activated ray range.
   transit_seed_ = spec.seed ^ kCudaTransitNonce;
-  gate_seed_    = spec.seed ^ kCudaGateNonce;
-  gen_seed_     = spec.seed ^ kCudaGenNonce;
+  gate_seed_ = spec.seed ^ kCudaGateNonce;
+  gen_seed_ = spec.seed ^ kCudaGenNonce;
   shuffle_seed_ = spec.seed ^ kCudaShuffleNonce;
   if (!transit_seeded_) {
     transit_ray_count_ = 0;
@@ -4274,7 +4329,8 @@ void CudaTraceBackend::Impl::PrepareRandomStreams(const SessionSpec& spec) {
   }
 }
 
-void CudaTraceBackend::Impl::PrepareExitBindings(const SessionSpec& spec, const Crystal& crystal_for_geom, bool refresh_plan) {
+void CudaTraceBackend::Impl::PrepareExitBindings(const SessionSpec& spec, const Crystal& crystal_for_geom,
+                                                 bool refresh_plan) {
   const auto& ms_setting = spec.scene->ms_[0].setting_[0];
   Logger& wl_logger = logger != nullptr ? *logger : GetGlobalLogger();
 
@@ -4284,8 +4340,8 @@ void CudaTraceBackend::Impl::PrepareExitBindings(const SessionSpec& spec, const 
     lamp_directed_ = false;
     if (spec.scene->light_source_.lamp_) {
       CudaLampPlan plan{};
-      const char* reason = MakeLampPlan(ms_setting.crystal_.param_, crystal_for_geom, first_filter_,
-                                        wl_pool_host_, spec.scene->ms_[0].setting_.size(), false, plan.paths);
+      const char* reason = MakeLampPlan(ms_setting.crystal_.param_, crystal_for_geom, first_filter_, wl_pool_host_,
+                                        spec.scene->ms_[0].setting_.size(), false, plan.paths);
       if (reason) {
         ILOG_VERBOSE(wl_logger, "CUDA lamp ordinary tracing: {}", reason);
       } else {
@@ -4299,8 +4355,7 @@ void CudaTraceBackend::Impl::PrepareExitBindings(const SessionSpec& spec, const 
         if (!d_lamp_plan_) {
           CheckCuda(cudaMalloc(&d_lamp_plan_, sizeof(plan)), "cudaMalloc lamp plan");
         }
-        CheckCuda(cudaMemcpy(d_lamp_plan_, &plan, sizeof(plan), cudaMemcpyHostToDevice),
-                  "cudaMemcpy lamp plan");
+        CheckCuda(cudaMemcpy(d_lamp_plan_, &plan, sizeof(plan), cudaMemcpyHostToDevice), "cudaMemcpy lamp plan");
       }
     }
   }
@@ -4310,15 +4365,14 @@ void CudaTraceBackend::Impl::PrepareExitBindings(const SessionSpec& spec, const 
 }
 
 void CudaTraceBackend::Impl::PrepareRenderers(const SessionSpec& spec) {
-
   if (spec.renders.empty()) {
     throw BackendUnavailableError("CudaTraceBackend::BeginSession: spec.renders is empty");
   }
 
   if (spec.renders.size() > kMaxRenderersDeviceCuda) {
-    throw BackendUnavailableError("CudaTraceBackend::BeginSession: " + std::to_string(spec.renders.size()) +
-                                  " renderers exceed kMaxRenderersDeviceCuda=" +
-                                  std::to_string(kMaxRenderersDeviceCuda));
+    throw BackendUnavailableError(
+        "CudaTraceBackend::BeginSession: " + std::to_string(spec.renders.size()) +
+        " renderers exceed kMaxRenderersDeviceCuda=" + std::to_string(kMaxRenderersDeviceCuda));
   }
 
   planes_.clear();
@@ -4367,15 +4421,14 @@ void CudaTraceBackend::Impl::PrepareRenderers(const SessionSpec& spec) {
 
   anchor_proj_params_ = BuildAnchorProjParams();
   EnsureAnchorBuf();
-
 }
 
 void CudaTraceBackend::Impl::EnsureSubmissionResources() {
   if (!events_created_) {
-    CheckCuda(cudaEventCreate(&ev_start_h2d_),   "BeginSession cudaEventCreate ev_start_h2d");
-    CheckCuda(cudaEventCreate(&ev_end_h2d_),     "BeginSession cudaEventCreate ev_end_h2d");
-    CheckCuda(cudaEventCreate(&ev_end_kernel_),  "BeginSession cudaEventCreate ev_end_kernel");
-    CheckCuda(cudaEventCreate(&ev_end_d2h_),     "BeginSession cudaEventCreate ev_end_d2h");
+    CheckCuda(cudaEventCreate(&ev_start_h2d_), "BeginSession cudaEventCreate ev_start_h2d");
+    CheckCuda(cudaEventCreate(&ev_end_h2d_), "BeginSession cudaEventCreate ev_end_h2d");
+    CheckCuda(cudaEventCreate(&ev_end_kernel_), "BeginSession cudaEventCreate ev_end_kernel");
+    CheckCuda(cudaEventCreate(&ev_end_d2h_), "BeginSession cudaEventCreate ev_end_d2h");
     events_created_ = true;
   }
   if (!stream_created_) {
