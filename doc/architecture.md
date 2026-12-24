@@ -261,3 +261,11 @@ offsets. Callers own polygon sentinel widening, source/carried weight order,
 directed bypass, wavelength streams and output buffers. Empty shapes consume
 the categorical draw but skip point draws and all geometry reads. Kernel
 specializations, fused tracing/projection and launch ownership remain backend local.
+
+Finite-distance placement keeps its sampler and beam facts in `DivergentEventSampler`.
+The single-exit eligibility helpers consume those prepared facts and scene constraints;
+`divergent::SelectSampler` remains the shared CPU/device authority for pose versus toroid
+support. GPU density and incident-proposal packing lives in `backend/divergent_params`.
+The default CPU decision reuses its prepared sampler without constructing a device payload
+or preparing density again. Placement still returns direction, pose, distances and weight
+before projection, leaving spatial queries possible at that boundary.

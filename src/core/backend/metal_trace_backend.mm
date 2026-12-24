@@ -36,7 +36,7 @@
 #include "core/color_util.hpp"
 #include "core/crystal.hpp"
 #include "core/backend/lamp_sampling.hpp"
-#include "core/divergent_sampler.hpp"
+#include "core/backend/divergent_params.hpp"
 #include "core/backend/gpu_root_params.hpp"
 #include "core/device_filter_desc.hpp"
 #include "core/exit_seam.hpp"
@@ -2907,7 +2907,9 @@ void MetalTraceBackend::Impl::DispatchLayer(size_t num_rays,
     }
     if (spec.scene->light_source_.lamp_ && !params.directed_literal_count &&
         !params.capture_ray_mask && params.num_renderers == 1 && !params.has_color_groups &&
-        !params.color_class_count && !params.assignment.enabled && SupportsSingleExit(*spec.scene, params.divergent)) {
+        !params.color_class_count && !params.assignment.enabled &&
+        SupportsSingleExit(*spec.scene, params.divergent.beam.enabled,
+                           divergent::SelectSampler(params.divergent.lamp, params.divergent.support))) {
       // Keep the session's full-exit PSO unless the entire dispatch can
       // use single exit. Only this specialization reads gen_* during trace.
       if (auto sampled = SingleExitPso(logger_)) {

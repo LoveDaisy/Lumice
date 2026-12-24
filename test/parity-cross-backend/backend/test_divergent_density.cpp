@@ -5,8 +5,8 @@
 #include "config/proj_config.hpp"
 #include "config/render_config.hpp"
 #include "core/axis_pose_density.hpp"
+#include "core/backend/divergent_params.hpp"
 #include "core/backend/trace_backend.hpp"
-#include "core/divergent_sampler.hpp"
 #include "core/math.hpp"
 #include "core/simulator.hpp"
 #if defined(__APPLE__)

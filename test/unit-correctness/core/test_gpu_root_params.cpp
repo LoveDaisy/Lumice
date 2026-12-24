@@ -2,8 +2,10 @@
 
 #include <cstring>
 
+#include "config/light_config.hpp"
+#include "core/axis_density_cache.hpp"
+#include "core/backend/divergent_params.hpp"
 #include "core/backend/gpu_root_params.hpp"
-#include "core/divergent_sampler.hpp"
 
 namespace lumice {
 namespace {
@@ -91,6 +93,46 @@ TEST(GpuRootParams, ParentFieldsAndFreshDefaultsAcrossLatitudeTransitions) {
         }
       }
     }
+  }
+}
+
+divergent::DeviceParams ParentDeviceDivergentParams(const LampParam& lamp, const AxisDistribution& axis,
+                                                    lm_pcg::GenRootKernelParams proposal) {
+  auto convert = [](const Distribution& d) -> divergent::DensityAxis {
+    const double center = static_cast<double>(d.center) * math::kDegreeToRadD;
+    const double spread = static_cast<double>(d.spread) * math::kDegreeToRadD;
+    const float center_hi = static_cast<float>(center);
+    const float spread_hi = static_cast<float>(spread);
+    return { static_cast<uint32_t>(d.type), center_hi, spread_hi, static_cast<float>(center - center_hi),
+             static_cast<float>(spread - spread_hi) };
+  };
+  const auto density = PreparedAxisDensity(axis);
+  return { 0u,
+           MakeDivergentLamp(lamp),
+           MakeDivergentBeam(lamp),
+           MakeDivergentMedium(lamp),
+           DivergentOrientationSupport(axis),
+           { convert(axis.azimuth_dist), convert(axis.latitude_dist), convert(axis.roll_dist),
+             static_cast<float>(density.LatitudeNormalizer()) },
+           proposal };
+}
+
+TEST(GpuRootParams, DivergentPackingMatchesParentIncludingResidualsAndProposal) {
+  for (auto type : { DistributionType::kUniform, DistributionType::kGaussian, DistributionType::kGaussianLegacy,
+                     DistributionType::kZigzag, DistributionType::kLaplacian }) {
+    AxisDistribution axis;
+    axis.azimuth_dist = { type, -31.23456f, 71.2345f };
+    axis.latitude_dist = { type, 87.12345f, 1.23456f };
+    axis.roll_dist = { type, 13.76543f, 17.89012f };
+    LampParam lamp{ 15, 27, 20, .1f, 30, -1.f, 5.f, .01f, LampBeam{ 30, 45, 17 } };
+    auto proposal = MakeGpuRootOrientationParams(axis, 12, 131073);
+    proposal.gen_seed = 0x12345678;
+    proposal.gen_ray_base_hi = 0x87654321;
+    const auto expected = ParentDeviceDivergentParams(lamp, axis, proposal);
+    const auto actual = MakeDeviceDivergentParams(lamp, axis, proposal);
+    EXPECT_EQ(std::memcmp(&expected, &actual, sizeof(actual)), 0);
+    EXPECT_NE(actual.density.latitude.center_lo, 0);
+    EXPECT_NE(actual.density.latitude.spread_lo, 0);
   }
 }
 

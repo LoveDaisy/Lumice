@@ -337,3 +337,15 @@ filter + projection + N renderer 累加在 device exit tail 融合；host 只按
 - **P2 入口上移**：Metal/CUDA 均已用 device root generation + host-built geometry pool 落地，host generation 保留为显式 fallback。
 - **P3 device 消费**：已成为 GPU 生产路径；filter、投影、N renderer XYZ/颜色 lane/曝光锚在 device exit tail 消费。
 - parity 仍以统计图像、能量账本、解析锚和负对照组合判断，不要求逐光线 RNG identity。
+
+### Finite-distance eligibility and device adaptation
+
+`backend/lamp_sampling.hpp` accepts beam-enabled state and the selected placement sampler,
+plus the scene. The default CPU uses `DivergentEventSampler::HasBeam()` and `Kind()`;
+Metal and CUDA hosts select from their already packed lamp/support values through the
+same `divergent::SelectSampler`. GPU payload construction is explicitly owned by
+`backend/divergent_params.{hpp,cpp}`, including density high/low radians, normalizer and
+incident proposal. It does not decide eligibility. CPU horizontal-column restrictions
+remain narrower than GPU restrictions. Capture, grouping and assignment gates stay at
+call sites; independent straight transmission retains its own validation and mask
+ownership. Angle sampling, placement, backend refusals and observability are unchanged.
