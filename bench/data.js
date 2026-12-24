@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798083449869,
+  "lastUpdate": 1798083455878,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -4812,54 +4812,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "9cf4d6406c6cc96a2d11bda8fcbbeabf186b19db",
-          "message": "Merge pull request #760 from LoveDaisy/goal/migrate-edit-modals-and-crystal-cards-to-compone\n\nMigrate edit_modals and crystal cards to components, slim edit/filter GUI tests",
-          "timestamp": "2026-12-09T14:02:40+08:00",
-          "tree_id": "ff70f3f93739790e527df416d7f36cdac2d810e1",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/9cf4d6406c6cc96a2d11bda8fcbbeabf186b19db"
-        },
-        "date": 1796796999224,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 833529.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 1004189.8,
-            "unit": "rays/sec",
-            "extra": "CPU: Neoverse-N2\\nCores: 4"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 713788.8,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 572628.5,
-            "unit": "rays/sec",
-            "extra": "CPU: AMD EPYC 7763 64-Core Processor                \\nCores: 4"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "9e53cc1a889d11f87ac593acf51fdcdbce501aa2",
           "message": "Merge pull request #762 from LoveDaisy/goal/polish-crystal-cards-edit-entry-analyze-list-and\n\nPolish crystal cards, Edit Entry, Analyze list, and Link cues",
           "timestamp": "2026-12-09T18:52:34+08:00",
@@ -9588,6 +9540,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 705470.2,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c783632e3c417579e93967446f9dfa988f7ff0ed",
+          "message": "Merge pull request #873 from LoveDaisy/goal/use-discrete-gpu-and-rgba16f-for-high-res-previe\n\nUse discrete GPU and RGBA16F for high-res preview",
+          "timestamp": "2026-12-24T11:34:33+08:00",
+          "tree_id": "4fbd250a12c499635fdfbbd2a5d06cd6eb349344",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/c783632e3c417579e93967446f9dfa988f7ff0ed"
+        },
+        "date": 1798083455342,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 898567.3,
+            "unit": "rays/sec",
+            "extra": "CPU: Apple M1 (Virtual)\\nCores: 3"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 1128762.8,
+            "unit": "rays/sec",
+            "extra": "CPU: Neoverse-V3\\nCores: 4"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 745699.1,
+            "unit": "rays/sec",
+            "extra": "CPU: AMD EPYC 7763 64-Core Processor\\nCores: 4"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 649283.4,
             "unit": "rays/sec",
             "extra": "CPU: AMD EPYC 9V74 80-Core Processor                \\nCores: 4"
           }
