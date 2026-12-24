@@ -122,6 +122,14 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
     drain(true);
     drain(false);
   }
+  auto accumulate = [&]() {
+    backend.BeginSession(spec);
+    auto layer = backend.TraceLayer(RootRaySource::FromHost(roots));
+    EXPECT_NE(layer, nullptr);
+    backend.EndSession();
+  };
+  // Leave real energy undrained before every structural transition.
+  accumulate();
   // Same area swap, far flag change and reorder must reset the entire region.
   std::swap(renders[0].resolution_[0], renders[0].resolution_[1]);
   renders[0].globe_back_fade_ = 0;
@@ -129,7 +137,13 @@ TEST(GpuRendererLayoutNative, ConsecutiveSessionsShapeChangesAndRepeatedDrains) 
   backend.BeginSession(spec);
   backend.EndSession();
   drain(false);
+  accumulate();
   spec.renders.resize(1);
+  backend.BeginSession(spec);
+  backend.EndSession();
+  drain(false);
+  accumulate();
+  spec.renders = { &renders[0], &renders[1], &renders[2], &renders[3] };
   backend.BeginSession(spec);
   backend.EndSession();
   drain(false);
