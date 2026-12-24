@@ -249,7 +249,7 @@ TEST(CudaSessionLifecycle, FailedOpenReleasesStorageWithoutRewindingStreams) {
   if (ShouldSkipCudaTests()) {
     GTEST_SKIP() << "no CUDA device enumerated";
   }
-  auto scene = cuda_test::MakeRandomAxisScene(8);
+  auto scene = cuda_test::MakeRandomAxisScene(8, 0.f);
   auto render = cuda_test::MakeFullViewRender();
   SessionSpec spec{};
   spec.scene = &scene;
@@ -263,7 +263,8 @@ TEST(CudaSessionLifecycle, FailedOpenReleasesStorageWithoutRewindingStreams) {
   auto drain = [&](CudaTraceBackend& backend) {
     std::vector<float> xyz(static_cast<size_t>(render.resolution_[0]) * render.resolution_[1] * 3);
     std::vector<float> landed;
-    backend.ReadbackXyzAccum({ { xyz.data(), render.resolution_[0], render.resolution_[1] } }, landed);
+    std::vector<XyzImageData> planes{ { xyz.data(), render.resolution_[0], render.resolution_[1] } };
+    backend.ReadbackXyzAccum(planes, landed);
     EXPECT_EQ(landed.size(), 1u);
     EXPECT_GT(std::accumulate(xyz.begin(), xyz.end(), 0.0), 0);
     return xyz;
