@@ -406,6 +406,50 @@ ArmResult RunCudaArm(const Arm& arm, const RenderConfig& render) {
   return r;
 }
 
+// Capture is a second ledger: sum each physical exit rather than the device's
+// warp/slot moment reductions. The impossible-path population captures nothing.
+void CheckCudaLayerMomentDeltas(float weight) {
+  test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+  auto arm = AdaptiveSkewed();
+  arm.scene.light_source_.spectrum_ = std::vector<WlParam>{ { 550.0f, weight } };
+  const auto render = MakeFullSkyRender();
+  auto spec = MakeSpec(arm, render);
+  spec.wl.weight_ = weight;
+  CudaTraceBackend backend;
+  backend.SetCaptureRayMask(true);
+  backend.BeginSession(spec);
+  auto check = [&](size_t count, size_t expected_bright_rays) {
+    HostRayBatch host{};
+    host.count = count;
+    auto handle = backend.TraceLayer(RootRaySource::FromHost(host));
+    EXPECT_EQ(handle->ContinuationCount(), 0u);
+    std::vector<uint64_t> masks;
+    std::vector<float> weights;
+    backend.ReadbackRayMask(masks, weights);
+    double sum = 0.0;
+    double squared_sum = 0.0;
+    for (float w : weights) {
+      const double physical = static_cast<double>(w) / kSkewedBrightCorrection;
+      sum += physical;
+      squared_sum += physical * physical;
+    }
+    EXPECT_GT(sum, 0.0);
+    const auto tally = backend.GetLastBatchRayAllocationTally();
+    EXPECT_EQ(tally[0][0].rays, expected_bright_rays);
+    EXPECT_EQ(tally[0][1].sum_w, 0.0);
+    EXPECT_EQ(tally[0][1].sum_w2, 0.0);
+    EXPECT_NEAR(tally[0][0].sum_w, sum, sum * kGpuTallyTol);
+    EXPECT_NEAR(tally[0][0].sum_w2, squared_sum, squared_sum * kGpuTallyTol);
+  };
+  check(kN, kSkewedBrightRays);
+  // An empty input must leave the cumulative captures and moments unchanged.
+  check(0, kSkewedBrightRays);
+  // Only 24 bright roots in the tail: subtracting an old cumulative slot twice,
+  // or retaining its old value after a reset, dominates this batch's signal.
+  check(32, kSkewedBrightRays + 24);
+  backend.EndSession();
+}
+
 }  // namespace
 
 TEST(RayAllocationBackends, CudaQEqualToPMatchesProportional) {
@@ -476,6 +520,21 @@ TEST(RayAllocationBackends, CudaHostGenDealsByQAndLandsTheSameEnergy) {
       << "cuda/host-gen vs cuda/device-gen: landed host-gen=" << prop.landed << " device-gen=" << device_prop.landed;
   ExpectSkewedInvariants(prop, skew, "cuda/host-gen");
   ExpectSkewedTally(prop, skew, "cuda/host-gen", kGpuTallyTol);
+}
+
+TEST(RayAllocationBackends, CudaLayerMomentDeltasIncludeSmallTail) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "no CUDA device";
+  }
+  CheckCudaLayerMomentDeltas(1.0f);
+}
+
+TEST(RayAllocationBackends, CudaLayerMomentResetPreservesSmallTail) {
+  if (!CudaDeviceAvailable()) {
+    GTEST_SKIP() << "no CUDA device";
+  }
+  // This weight puts the bright population's squared slots above 2^28.
+  CheckCudaLayerMomentDeltas(4096.0f);
 }
 
 #endif  // LUMICE_CUDA_ENABLED

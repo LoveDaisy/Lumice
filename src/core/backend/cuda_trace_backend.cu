@@ -2610,6 +2610,54 @@ struct CudaTraceBackend::Impl {
   void ReleaseRetainedResources();
   void Reset();
 
+  // Per-call host state. Neither record is retained or passed to a kernel.
+  struct LayerExecution {
+    size_t n;
+    bool first_ms;
+    bool is_final_layer;
+    bool lamp;
+    uint8_t ms_mode;
+    float ms_prob;
+    int out_slot;
+    int in_slot;
+    LayerRayDeal deal;
+    LayerStats stats;
+  };
+
+  // One nonempty crystal slice, including the fallback geometry's lifetime.
+  // Pool pointers remain bases; the device shape carrier supplies local offsets.
+  struct CrystalDispatch {
+    size_t ci;
+    size_t ci_n;
+    size_t ci_start;
+    size_t probe_win_off;
+    bool directed;
+    std::unique_ptr<Crystal> ci_crystal_fb;
+    uint32_t ci_cfg_id;
+    const float* geom_poly_n;
+    const float* geom_poly_d;
+    uint32_t geom_poly_cnt;
+    const uint8_t* geom_poly_fn;
+    const float* geom_tri_vtx;
+    const float* geom_tri_norm;
+    const float* geom_tri_area;
+    const uint16_t* geom_tri_to_poly;
+    uint32_t geom_tri_cnt;
+    const uint4* ci_pool_shape_table = nullptr;
+    uint32_t ci_p_ci = 1u;
+  };
+
+  void CheckLayerCuda(cudaError_t e, const char* ctx);
+  LayerExecution PrepareLayer(size_t n, bool first_ms);
+  void BindCrystalGeometry(CrystalDispatch& crystal);
+  void PrepareRootInput(const LayerExecution& layer, const CrystalDispatch& crystal);
+  TransmissionPlan LaunchCrystalTrace(const LayerExecution& layer, const CrystalDispatch& crystal);
+  void AccumulateLayerTransmission(LayerExecution& layer, const TransmissionPlan& transmission);
+  LayerHandlePtr CompleteLayer(LayerExecution& layer);
+  void FoldLayerAllocation(const LayerExecution& layer, size_t tally_floats);
+  void DrainLayerCapture();
+  float LayerElapsedMs(cudaEvent_t begin, cudaEvent_t end, const char* ctx);
+
   void PrepareBatch(const SessionSpec& spec);
   Crystal PrepareGeometry(const SessionSpec& spec);
   bool PrepareWavelengthPool(const SessionSpec& spec, const Crystal& crystal_for_geom);
@@ -4472,6 +4520,695 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
   }
 }
 
+// Fatal operational failures release session resources. Launch checks consume
+// cudaGetLastError so stale diagnostic errors cannot poison a later launch.
+void CudaTraceBackend::Impl::CheckLayerCuda(cudaError_t e, const char* ctx) {
+  if (e != cudaSuccess) {
+    Reset();
+    throw BackendUnavailableError(std::string{"CudaTraceBackend::TraceLayer: "} + ctx + ": " +
+                                  cudaGetErrorString(e));
+  }
+}
+
+CudaTraceBackend::Impl::LayerExecution CudaTraceBackend::Impl::PrepareLayer(size_t n, bool first_ms) {
+  // Resolve current MS layer. Multi-CI (全量, owner 2026-06-27): a layer may hold
+  // several crystals (ScatteringSetting) each with a proportion; PartitionCrystal-
+  // RayNum splits this layer's rays into contiguous per-ci slices, and each ci is
+  // gen/transit'd + traced through ITS OWN crystal geometry. Mirrors Metal
+  // TraceLayer's ci-loop (metal_trace_backend.mm:2086-2288) and legacy
+  // simulator.cpp:826-940.
+  if (ms_layer_idx_ >= n_ms_layers_) {
+    throw BackendUnavailableError(std::string{ "CudaTraceBackend::TraceLayer: ms_layer_idx_=" } +
+                                  std::to_string(ms_layer_idx_) + " >= n_ms_layers_=" + std::to_string(n_ms_layers_) +
+                                  " (over-traced past final layer)");
+  }
+  const auto& ms_layer = scene_->ms_[ms_layer_idx_];
+  const size_t crystal_cnt = ms_layer.setting_.size();
+
+  // Select the trace variant and its continuation buffers from the same source.
+  const bool is_final_layer = (ms_layer_idx_ + 1u >= n_ms_layers_);
+  const bool lamp = scene_->light_source_.lamp_.has_value();
+  const uint8_t ms_mode = TraceMsMode(lamp, is_final_layer);
+  const float ms_prob = is_final_layer ? 0.0f : ms_layer.prob_;
+
+  // Continuation ping-pong slots: this layer READS the previous layer's
+  // continuations from cont[in_slot] (per-ci slice) and WRITES its own to
+  // cont[out_slot]. Mirrors Metal slot = ms_idx & 1.
+  const int out_slot = static_cast<int>(ms_layer_idx_ & 1u);
+  const int in_slot = (ms_layer_idx_ == 0u) ? 0 : static_cast<int>((ms_layer_idx_ - 1u) & 1u);
+
+  // Buffer sizing. First layer allocates root + both cont slots (EnsureSession-
+  // Buffers). Continuation layers must NOT realloc the root/in_slot buffers
+  // (in_slot holds the device-resident continuations being read; 296.4 root-
+  // cause). Only the exit pool may grow. (3+ layer cont-out growth: see
+  // EnsureContCapacity follow-up; canonical 2-layer multi-CI fits cont_cap_.)
+  if (first_ms) {
+    EnsureSessionBuffers(n);
+  } else {
+    EnsureContCapacity(n, out_slot);
+  }
+
+  // Partition this layer's `n` rays across its crystals. The allocation input
+  // (p, or q under adaptive) and the per-ci weight corrections come from the
+  // one resolver, as on every other backend; the corrections reach the gen /
+  // transit kernels as a per-dispatch scalar (both are per-ci launches) and
+  // the host-roots fallback applies the same multiply on the host. carry is
+  // per-(layer) persistent across batches (largest-remainder), mirroring the
+  // legacy simulator's ray_alloc_carry[mi].
+  if (ray_alloc_carry_.size() < n_ms_layers_) {
+    ray_alloc_carry_.resize(n_ms_layers_);
+  }
+  auto& carry = ray_alloc_carry_[ms_layer_idx_];
+  if (carry.size() != crystal_cnt) {
+    carry.assign(crystal_cnt, 0.0);
+  }
+  auto deal = DealLayerRays(scene_->ray_allocation_, ms_layer,
+                            ray_alloc_ != nullptr ? &ray_alloc_->q[ms_layer_idx_] : nullptr, n, carry, first_ms);
+  emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;
+
+  // Zero the layer's accumulators ONCE before the ci-loop: each ci's trace
+  // dispatch APPENDS to d_exit_ / cont[out_slot] via atomic counters.
+  cudaEventRecord(ev_start_h2d_, stream_);
+  CheckLayerCuda(cudaMemset(d_exit_count_, 0, sizeof(uint32_t)), "cudaMemset d_exit_count");
+  CheckLayerCuda(cudaMemset(d_cont_count_[out_slot], 0, sizeof(uint32_t)), "cudaMemset d_cont_count_[out_slot]");
+  // Tally resets are stream-ordered after readback (see h_alloc_tally_prev_).
+
+  // Layer-0 root rays must start with an all-zero carried color-class mask.
+  // d_root_component_ is reused across per-batch BeginSession cycles and the
+  // trace kernel reads it on the production color path (transit_multi_ms_kernel
+  // overwrites it for layer≥1; gen/host-gen paths do NOT write it, so this is the
+  // sole first-layer initializer), so this reset MUST be unconditional — NOT
+  // gated on the test-only capture path below — or batch N's layer-0 rays inherit
+  // batch N-1's carried bits and color-class masks merge across batches
+  // (observable only with multi-crystal L0 + multi-batch). Mirrors MetalTraceBackend.
+  if (first_ms && d_root_component_ != nullptr) {
+    CheckLayerCuda(cudaMemset(d_root_component_, 0, n * sizeof(unsigned long long)),
+                   "cudaMemset d_root_component (layer 0)");
+  }
+  // test-only capture-ring maintenance for the whole block below —
+  // (re)allocate the capture buffers AND reset the ring counter so each layer's
+  // emits append from 0 (the per-layer drain after the ci-loop reads exactly this
+  // layer's count). Entirely gated on the test-only capture path; a disjoint
+  // buffer set from the production reset above.
+  if (capture_ray_mask_) {
+    EnsureComponentCaptureBuffers(ComputeContCap(n, scene_->max_hits_));
+    CheckLayerCuda(cudaMemset(d_exit_comp_cnt_, 0, sizeof(uint32_t)), "cudaMemset d_exit_comp_cnt");
+  }
+
+  return { n, first_ms, is_final_layer, lamp, ms_mode, ms_prob, out_slot, in_slot, std::move(deal), {} };
+}
+
+void CudaTraceBackend::Impl::BindCrystalGeometry(CrystalDispatch& crystal) {
+  const auto& ms_setting = scene_->ms_[ms_layer_idx_].setting_[crystal.ci];
+  // Per-ci geometry. Device-gen path (default): point at this (layer,ci)'s
+  // pre-uploaded pool slot — built ONCE in BeginSession, persisted across
+  // batches, no per-batch MakeCrystal / 6×H2D (; parity-exact since
+  // deterministic shapes persist; stochastic pools rebuild in BeginSession).
+  // Host-roots fallback (disable_device_gen_): per-batch MakeCrystal + legacy
+  // single-crystal upload (byte-exact rng_ interleaving with InitRayFirstMs).
+  // gen/transit read the slot's triangle pool, trace its polygon-slab — all via
+  // geom_* below, so the kernels themselves are unchanged.
+  if (disable_device_gen_) {
+    crystal.ci_crystal_fb = std::make_unique<Crystal>(MakeCrystal(rng_, ms_setting.crystal_.param_));
+    UploadCrystalGeometry(*crystal.ci_crystal_fb);
+    crystal.ci_cfg_id = (crystal.ci_crystal_fb->config_id_ == kInvalidId) ?
+                            kInvalidIdU16 :
+                            static_cast<uint32_t>(crystal.ci_crystal_fb->config_id_);
+    crystal.geom_poly_n = d_poly_n_;
+    crystal.geom_poly_d = d_poly_d_;
+    crystal.geom_poly_cnt = poly_cnt_;
+    crystal.geom_poly_fn = d_poly_fn_;
+    crystal.geom_tri_vtx = d_tri_vtx_;
+    crystal.geom_tri_norm = d_tri_norm_;
+    crystal.geom_tri_area = d_tri_area_;
+    crystal.geom_tri_to_poly = d_tri_to_poly_;
+    crystal.geom_tri_cnt = tri_cnt_;
+    // K-shape fallback: allocate + populate a 1-row shape table matching
+    // this ci's just-uploaded single crystal. The kernel path treats
+    // pool_shape_count==1 as "no diversity" — pool_slot ≡ 0 → shape row
+    // {poly_off=0, poly_cnt=poly_cnt_, tri_off=0, tri_cnt=tri_cnt_} → the
+    // legacy single-crystal read pattern, byte-for-byte.
+    if (d_pool_shape_table_fb_ == nullptr) {
+      CheckLayerCuda(cudaMalloc(&d_pool_shape_table_fb_, 4u * sizeof(uint32_t)), "cudaMalloc d_pool_shape_table_fb");
+    }
+    const uint32_t fb_row[4] = { 0u, poly_cnt_, 0u, tri_cnt_ };
+    CheckLayerCuda(
+        cudaMemcpyAsync(d_pool_shape_table_fb_, fb_row, 4u * sizeof(uint32_t), cudaMemcpyHostToDevice, stream_),
+        "H2D d_pool_shape_table_fb");
+    crystal.ci_pool_shape_table = reinterpret_cast<const uint4*>(d_pool_shape_table_fb_);
+    crystal.ci_p_ci = 1u;
+  } else {
+    // K-shape device-gen path. `flat_ci` indexes both the config-space ci
+    // vectors (crystal_proportion_, filter_desc_ci, …) AND the K-shape pool
+    // accounting vectors (ci_pool_slot_base_ / ci_pool_shape_count_). The
+    // first pool slot for this ci (== the ci's "representative shape") drives
+    // ci_cfg_id + the pre-K-shape geom-log fields — kernel-side per-ray shape
+    // pick derives the actual per-ray geometry.
+    const uint32_t flat_ci = layer_ci_base_[ms_layer_idx_] + static_cast<uint32_t>(crystal.ci);
+    const uint32_t slot_base_ci = ci_pool_slot_base_[flat_ci];
+    const Crystal& pc = pool_crystals_[slot_base_ci];
+    crystal.ci_cfg_id = (pc.config_id_ == kInvalidId) ? kInvalidIdU16 : static_cast<uint32_t>(pc.config_id_);
+    // K-shape: pass the POOL BASE (not per-shape offset). The kernel-side
+    // per-ray shape pick reads from the shape table (also passed below) and
+    // adds `poly_off * {3|1}` / `tri_off * {9|3|1}` to reconstitute the
+    // per-ray effective pointers. This is the plan §3.1 "全程局部索引"
+    // contract: the only place absolute pool offsets exist is inside the
+    // shape table + the +offset multiply that produces effective pointers;
+    // everything else (from_poly / hit_poly / path_rec) stays 0-based.
+    crystal.geom_poly_n = d_pool_poly_n_;
+    crystal.geom_poly_d = d_pool_poly_d_;
+    crystal.geom_poly_fn = d_pool_poly_fn_;
+    crystal.geom_poly_cnt = pool_poly_cnt_[slot_base_ci];  // representative — kernel reads per-ray
+    crystal.geom_tri_vtx = d_pool_tri_vtx_;
+    crystal.geom_tri_norm = d_pool_tri_norm_;
+    crystal.geom_tri_area = d_pool_tri_area_;
+    crystal.geom_tri_to_poly = d_pool_tri_to_poly_;
+    crystal.geom_tri_cnt = pool_tri_cnt_[slot_base_ci];  // representative (max across P_ci also OK)
+    // K-shape shape table pointer: pre-offset to this ci's slot_base so the
+    // kernel indexes 0-based by its per-ray pool_slot draw. Each row is a
+    // uint4 = 4 uint32; reinterpret from the uint32 storage above.
+    crystal.ci_pool_shape_table = reinterpret_cast<const uint4*>(d_pool_shape_table_) + slot_base_ci;
+    crystal.ci_p_ci = ci_pool_shape_count_[flat_ci];
+  }
+
+  // 330.2 S6: rebuild the latitude LUT for this ci's axis distribution before
+  // the gen/transit dispatch (mirrors Metal ResolveLayerCrystalForCi's
+  // per-ci UploadLatLut). Depends only on the axis dist; the device-gen gen
+  // kernel and every layer's transit kernel of this ci read the same table.
+  UploadLatLut(ms_setting.crystal_.axis_);
+}
+
+void CudaTraceBackend::Impl::PrepareRootInput(const LayerExecution& layer, const CrystalDispatch& crystal) {
+  const auto& ms_setting = scene_->ms_[ms_layer_idx_].setting_[crystal.ci];
+  const uint32_t cin = static_cast<uint32_t>(crystal.ci_n);
+  const uint32_t grid = (cin + 255u) / 256u;
+  // ── Generate / transit this ci's root rays into root buf [0, ci_n) ──────
+  // Generation and tracing must agree on the entry buffer encoding.
+  if (layer.first_ms && (!disable_device_gen_ || layer.lamp)) {
+    // Device root-gen (296.6): samples orientation + sun-cone dir + entry point
+    // + per-ray wl on device for THIS ci's crystal geometry. gen_ray_count_ is
+    // monotone so each (layer,ci,batch) consumes a disjoint PCG range.
+    lm_pcg::GenRootKernelParams gp = BuildGenGpParams(ms_setting.crystal_.axis_, crystal.geom_tri_cnt, cin,
+                                                      scene_->light_source_.param_, wl_pool_size_);
+    gp.gen_seed = gen_seed_;
+    gp.divergent = layer.lamp ? 1u : 0u;
+    gp.alloc_correction = layer.deal.allocation.corrections[crystal.ci];
+    // K-shape: tell the kernel how many pool shapes to draw from. The
+    // shape-table pointer is passed separately below (constant per dispatch).
+    // gp.tri_count above is kept as the belt-and-suspenders early-exit guard
+    // (kernel checks `gp.tri_count == 0`); the per-ray sampling loop bound
+    // reads the actual tri_cnt from the shape table row instead.
+    gp.pool_shape_count = crystal.ci_p_ci;
+    // SplitPcgRayBase forwards the full 64-bit
+    // gen_ray_count_ to the device as lo/hi halves; the kernel mixes hi into
+    // each ray's PCG seed so >2^32 sessions no longer collapse on wrap
+    // (replaces the pre-fix NarrowPcgRayBase 4.29e9 cap).
+    {
+      auto split = SplitPcgRayBase(gen_ray_count_);
+      gp.gen_ray_base = split.lo;
+      gp.gen_ray_base_hi = split.hi;
+    }
+    // Step 1: route the test-only RNG probe to gen_root_kernel
+    // only when the requested stream is kGen (otherwise pass nullptr so the
+    // kernel skips its probe write). d_lat_attempts_ is independent — bind
+    // whenever the sibling buffer is allocated (production: nullptr).
+    float* gen_probe_arg = (d_rng_probe_ != nullptr && probe_stream_ == RngProbeStream::kGen) ? d_rng_probe_ : nullptr;
+    // A cached device allocation may outlive the scene that needed it.
+    const bool use_cdf = crystal.directed || (!use_ordinary_cdf_.empty() && use_ordinary_cdf_[crystal.ci]);
+    const auto generate = crystal.directed ? gen_root_kernel<true> : gen_root_kernel<false>;
+    generate<<<grid, 256, 0, stream_>>>(
+        d_dirs_, d_pos_, d_ws_, d_from_poly_, d_rot_c2w_, d_root_wl_idx_, crystal.geom_tri_vtx, crystal.geom_tri_norm,
+        crystal.geom_tri_area, crystal.geom_tri_to_poly, d_wl_pool_, d_lat_lut_theta_, d_lat_lut_cdf_, d_lat_lut_flip_,
+        // K-shape: shape table (pre-offset to this ci) + per-ray
+        // shape carrier output. `d_root_pool_shape_` is the sibling
+        // of `d_root_wl_idx_` — lives across per-ci dispatches so
+        // the next transit/trace can read it in the [0, cin) window.
+        crystal.ci_pool_shape_table, d_root_pool_shape_, use_cdf ? d_lamp_plan_ : nullptr, gp, cin, gen_probe_arg,
+        static_cast<uint32_t>(probe_ci_start_ + crystal.probe_win_off), d_lat_attempts_,
+        static_cast<uint32_t>(lat_attempts_ci_start_ + crystal.probe_win_off));
+    CheckLayerCuda(cudaGetLastError(), "gen_root_kernel launch");
+    gen_ray_count_ += crystal.ci_n;
+    if (!ms_setting.crystal_.axis_.IsAxisDeterministic()) {
+      orientation_count_this_batch_ += crystal.ci_n;
+    }
+  } else if (layer.first_ms) {
+    // Host-roots fallback (LUMICE_DISABLE_DEVICE_GEN): InitRayFirstMs for ci_n
+    // rays through ci_crystal, then H2D the staged root buffers [0, ci_n).
+    try {
+      const auto& axis_dist = ms_setting.crystal_.axis_;
+      RayBuffer workspace[2]{};
+      workspace[0].Reset(crystal.ci_n * 2);
+      workspace[1].Reset(crystal.ci_n * 4);
+      RayBuffer all_data = AllocateAllData(*scene_, crystal.ci_n);
+      // Unit birth weight: the per-ray SPD weight is written from the wl pool
+      // below, so the only factor InitRayFirstMs contributes to w_ is the
+      // projected-area entry weight InitRay_p_fid multiplies in — with a unit
+      // weight_, r.w_ IS that factor. (weight_ is read nowhere else on this
+      // path; the RNG draw order is unchanged.)
+      WlParam unit_weight_wl = wl_;
+      unit_weight_wl.weight_ = 1.0f;
+      InitRayFirstMs(rng_, scene_->light_source_.param_, unit_weight_wl, crystal.ci_n, *crystal.ci_crystal_fb,
+                     ms_layer_idx_, axis_dist, workspace, all_data);
+      for (size_t i = 0; i < crystal.ci_n; ++i) {
+        const auto& r = all_data[i];
+        pinned_dirs_[i * 3 + 0] = r.d_[0];
+        pinned_dirs_[i * 3 + 1] = r.d_[1];
+        pinned_dirs_[i * 3 + 2] = r.d_[2];
+        pinned_pos_[i * 3 + 0] = r.p_[0];
+        pinned_pos_[i * 3 + 1] = r.p_[1];
+        pinned_pos_[i * 3 + 2] = r.p_[2];
+        // The upper-boundary guard that used to be hand-written here now
+        // lives in GetUniformIndex — the single owner of the
+        // GetUniform()-to-subscript contract (task 490.2). Behaviour is
+        // unchanged; what changes is that the CPU Fisher-Yates paths, which
+        // never had this guard, now share it. The narrowing to uint32_t is
+        // inherent to that convergence, not leftover code: GetUniformIndex
+        // returns size_t while the GPU buffer is uint32_t. It cannot
+        // overflow — the result is < wl_pool_size_, itself a uint32_t.
+        uint32_t wl_idx = static_cast<uint32_t>(rng_.GetUniformIndex(wl_pool_size_));
+        pinned_root_wl_idx_[i] = wl_idx;
+        // Same multiplies gen_root_kernel applies: the fallback deals by the
+        // same partition, so it owes the same correction, and r.w_ is the
+        // projected-area entry weight (InitRayFirstMs above ran at unit weight
+        // and its own default 1.0f correction).
+        //
+        // An empty crystal leaves r.w_ = 0 and no entry face, so the weight
+        // comes out 0 — which is what stops such a ray: trace_single_ms_kernel
+        // skips the entry-face block on an invalid from_poly, but its hit loop
+        // breaks only on w <= 0.
+        pinned_ws_[i] = r.w_ * wl_pool_host_[wl_idx].spd_weight * layer.deal.allocation.corrections[crystal.ci];
+        pinned_from_poly_[i] = (r.to_face_ == kInvalidId) ? kInvalidIdU32 : static_cast<uint32_t>(r.to_face_);
+        std::memcpy(pinned_rot_c2w_ + i * 9, r.crystal_rot_.GetMat(), 9 * sizeof(float));
+        // K-shape carrier. trace_single_ms_kernel reads d_pool_shape_in[tid]
+        // unconditionally on every ray and takes its poly_cnt as the
+        // polygon-loop bound; gen_root_kernel / transit_multi_ms_kernel write
+        // it on the device, so this host branch is the one producer that has
+        // to write it by hand (it was missed, and d_root_pool_shape_ is never
+        // memset — an uninitialised 0 collapses the loop to zero iterations
+        // and the frame renders black). UploadCrystalGeometry above put this
+        // ci's single crystal at pool offset 0, so {0, poly_cnt_} is the row
+        // the 1-row fallback shape table holds. Same write as Metal's
+        // GenerateFirstLayerRootsForCi.
+        pinned_root_pool_shape_[i] = make_uint2(0u, poly_cnt_);
+      }
+    } catch (...) {
+      Reset();
+      throw;
+    }
+    cudaMemcpyAsync(d_rot_c2w_, pinned_rot_c2w_, 9 * crystal.ci_n * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(d_dirs_, pinned_dirs_, 3 * crystal.ci_n * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(d_pos_, pinned_pos_, 3 * crystal.ci_n * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(d_ws_, pinned_ws_, crystal.ci_n * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(d_from_poly_, pinned_from_poly_, crystal.ci_n * sizeof(uint32_t), cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(d_root_wl_idx_, pinned_root_wl_idx_, crystal.ci_n * sizeof(uint32_t), cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(d_root_pool_shape_, pinned_root_pool_shape_, crystal.ci_n * sizeof(uint2), cudaMemcpyHostToDevice);
+    CheckLayerCuda(cudaGetLastError(), "H2D batch");
+    // Same per-ray orientation draw as the device-gen branch above, just on
+    // the host: InitRayFirstMs samples a fresh orientation for each of the
+    // ci_n rays. This branch is only taken under LUMICE_DISABLE_DEVICE_GEN,
+    // which is exactly why it is easy to leave out of a count — and why
+    // leaving it out yields a plausible-looking low number rather than an
+    // obvious zero.
+    if (!ms_setting.crystal_.axis_.IsAxisDeterministic()) {
+      orientation_count_this_batch_ += crystal.ci_n;
+    }
+  } else {
+    // ── Continuation: transit cont[in_slot] slice [ci_start, ci_start+ci_n) ──
+    // into root buf [0, ci_n) using THIS ci's crystal (orientation resample +
+    // entry-point sample). Mirrors Metal EncodeTransitRoot's per-ci slice
+    // (metal_trace_backend.mm:2236-2248). Offset the in_slot cont pointers by
+    // ci_start; the kernel indexes tid in [0, ci_n). transit_ray_count_ is
+    // monotone → disjoint PCG range per (layer,ci,batch).
+    lm_pcg::GenRootKernelParams gp = BuildTransitGpParams(ms_setting.crystal_.axis_, crystal.geom_tri_cnt, cin);
+    gp.gen_seed = transit_seed_;
+    gp.alloc_correction = layer.deal.allocation.corrections[crystal.ci];
+    // K-shape: per-ci pool shape count (see gen dispatch above for details).
+    gp.pool_shape_count = crystal.ci_p_ci;
+    // full 64-bit transit_ray_count_ →
+    // lo/hi (see gen path above for rationale).
+    {
+      auto split = SplitPcgRayBase(transit_ray_count_);
+      gp.gen_ray_base = split.lo;
+      gp.gen_ray_base_hi = split.hi;
+    }
+    // Step 1: route the RNG probe to transit only when the
+    // requested stream is kTransit (see gen dispatch for the pattern).
+    float* transit_probe_arg =
+        (d_rng_probe_ != nullptr && probe_stream_ == RngProbeStream::kTransit) ? d_rng_probe_ : nullptr;
+    transit_multi_ms_kernel<<<grid, 256, 0, stream_>>>(
+        d_cont_d_[layer.in_slot] + crystal.ci_start * 3u, d_cont_w_[layer.in_slot] + crystal.ci_start,
+        d_cont_wl_idx_[layer.in_slot] + crystal.ci_start, d_dirs_, d_pos_, d_ws_, d_from_poly_, d_rot_c2w_,
+        d_root_wl_idx_, crystal.geom_tri_vtx, crystal.geom_tri_norm, crystal.geom_tri_area, crystal.geom_tri_to_poly,
+        d_lat_lut_theta_, d_lat_lut_cdf_, d_lat_lut_flip_,
+        // K-shape: shape table (pre-offset to this ci) + per-ray shape
+        // carrier output. Written into d_root_pool_shape_ so trace kernel
+        // reads it just like d_root_wl_idx_. Position matches gen's kernel
+        // signature (after lat_lut trio, before gp) — see kernel declaration.
+        crystal.ci_pool_shape_table, d_root_pool_shape_, gp, cin, transit_probe_arg,
+        static_cast<uint32_t>(probe_ci_start_ + crystal.probe_win_off),
+        // carry the component mask cont[in_slot] slice → root.
+        d_cont_component_[layer.in_slot] + crystal.ci_start, d_root_component_);
+    CheckLayerCuda(cudaGetLastError(), "transit kernel launch");
+    transit_ray_count_ += crystal.ci_n;
+    if (!ms_setting.crystal_.axis_.IsAxisDeterministic()) {
+      orientation_count_this_batch_ += crystal.ci_n;
+    }
+  }
+}
+
+TransmissionPlan CudaTraceBackend::Impl::LaunchCrystalTrace(const LayerExecution& layer,
+                                                            const CrystalDispatch& crystal) {
+  const auto& ms_setting = scene_->ms_[ms_layer_idx_].setting_[crystal.ci];
+  const uint32_t cin = static_cast<uint32_t>(crystal.ci_n);
+  const uint32_t grid = (cin + 255u) / 256u;
+  const uint32_t max_hits = static_cast<uint32_t>(scene_->max_hits_);
+  // ── Trace this ci's ci_n root rays through ci_crystal geometry ──────────
+  // Exits APPEND to d_exit_ (crystal_id=ci tag); continuations APPEND to
+  // cont[out_slot] (atomic counters, zeroed once before the loop). The kernel
+  // computes its filter-desc slot as ms_layer_idx*max_ci + crystal_id, so
+  // passing crystal_id=ci selects this ci's per-(layer,ci) filter descriptor.
+  // S2: record ev_end_h2d_ right BEFORE the kernel launch and ev_end_kernel_
+  // right AFTER, both inside the loop. The LAST iteration's pair wins.
+  // Stream order is strict (default stream) so end_h2d → kernel → end_kernel,
+  // and kernel_ms = elapsed(end_h2d, end_kernel) is positive and meaningful.
+  cudaEventRecord(ev_end_h2d_, stream_);
+  // split the 64-bit gate_ray_count_ into
+  // lo/hi once — both trace_single_ms_kernel gate params (per-bounce +
+  // final) consume the same host counter value today, so a single split
+  // feeds both param slots.
+  const auto gate_split = SplitPcgRayBase(gate_ray_count_);
+  // Filter / gate buffers are passed unconditionally (S2): the ms_mode==0
+  // device-fused emit gate also calls DeviceFilterCheck. Previously these
+  // were short-circuited to nullptr on ms_mode==0 dispatches — keeping that
+  // shortcut would make the new ms_mode==0 emit gate deref nullptr.
+  // Bind independently of the specialization under test. Only the
+  // single-exit kernel writes a selected weight on terminal dispatches.
+  const auto probe = layer.ms_mode == 1u ? RngProbeStream::kGateMs1 : RngProbeStream::kLampExitWeight;
+  float* trace_probe_arg = probe_stream_ == probe ? d_rng_probe_ : nullptr;
+  // (cuda-color-parity): pack Design-2 color-gate hot-path knobs
+  // into the ColorGateParams POD. has_color_groups==0 → kernel single branch
+  // skip (AC4 zero-cost). Per-class Y-lane fields (color_class_count /
+  // color_class_bits[] / color_class_combine[]) copied from class_table_
+  // (built once per scene in EnsureFilterBuffers). See ColorGateParams
+  // comment for field semantics + the layout static_assert.
+  ColorGateParams color_params{};
+  color_params.has_color_groups = has_color_groups_ ? 1u : 0u;
+  color_params.color_desc_offset = color_desc_offset_;  // 0 in CUDA's independent-buffer layout
+  color_params.color_bits_offset = color_bits_offset_;
+  color_params.assignment = class_table_.program_;
+  color_params.color_class_count = static_cast<uint32_t>(class_count_);
+  for (size_t c = 0; c < class_count_; ++c) {
+    const auto& cls = class_table_.classes_[c];
+    color_params.color_class_bits[c] = cls.member_bits_;
+    color_params.color_class_combine[c] = (cls.combine_ == ColorClassCombine::kAll) ? 1u : 0u;
+  }
+  // K-shape: trace kernel consumes the per-ray shape carrier that gen/transit
+  // wrote (d_root_pool_shape_). geom_poly_n / geom_poly_d are POOL BASE
+  // pointers (not per-shape offsets) — the kernel adds `poly_off` from the
+  // shape carrier to build ray-effective pointers. When cont-rings are
+  // wired (multi-MS layers), the trace kernel reads the SAME d_root_pool_shape_
+  // buffer because transit writes into it at the start of each layer's
+  // ci-loop; the carrier value is per-ray and always matches this dispatch.
+  // (Note: `geom_poly_cnt` is now unused by the kernel — poly_cnt is read
+  // per-ray from the shape carrier. Kept in the launch site for parity
+  // with the diagnostic log paths but not used device-side.)
+  (void)crystal.geom_poly_cnt;  // silence unused-var; poly_cnt is read per-ray from d_pool_shape_in
+  // The tally epilogue inside trace_single_ms_kernel (warp-reduction over
+  // `tid & 31u`) assumes a warp is 32 consecutive tids, which only holds
+  // when the block size is a multiple of 32 — this ties that assumption to
+  // the literal actually launched, so changing it without updating the
+  // epilogue fails to compile instead of silently miscomputing warp/lane
+  // (code-review round 1 Minor: the assumption previously lived only in a
+  // comment inside the kernel).
+  TransmissionPlan transmission{};
+  divergent::DeviceParams divergent_params{};
+  if (layer.lamp) {
+    divergent_params =
+        MakeDeviceDivergentParams(*scene_->light_source_.lamp_, ms_setting.crystal_.axis_,
+                                  BuildTransitGpParams(ms_setting.crystal_.axis_, crystal.geom_tri_cnt, cin));
+  }
+  constexpr int kTraceBlockSize = 256;
+  static_assert(kTraceBlockSize % 32 == 0,
+                "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
+  packed_roots_ = crystal.directed;
+  if (layer.lamp && layer.first_ms && !capture_ray_mask_ && planes_.size() == 1 && !color_params.has_color_groups &&
+      !color_params.color_class_count && !color_params.assignment.enabled) {
+    const auto& shape = crystal.ci_crystal_fb ? *crystal.ci_crystal_fb : pool_crystals_.front();
+    transmission = PlanTransmission(*scene_, shape, first_filter_, wl_pool_host_, crystal.ci_n);
+    divergent_params.transmission_mask = transmission.mask;
+    if (divergent_params.transmission_mask) {
+      Logger& log = logger != nullptr ? *logger : GetGlobalLogger();
+      ILOG_VERBOSE(log, "CUDA lamp transmission mask={} roots={}", divergent_params.transmission_mask, crystal.ci_n);
+    }
+  }
+  const bool single_exit =
+      layer.lamp && layer.first_ms && !crystal.directed && !capture_ray_mask_ && planes_.size() == 1 &&
+      !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled &&
+      first_filter_.type == kDeviceFilterTypeNone &&
+      SupportsSingleExit(*scene_, divergent_params.beam.enabled,
+                         divergent::SelectSampler(divergent_params.lamp, divergent_params.support));
+  if (single_exit) {
+    Logger& log = logger != nullptr ? *logger : GetGlobalLogger();
+    ILOG_VERBOSE(log, "CUDA lamp single exit");
+  }
+  const auto trace = single_exit ? trace_single_ms_kernel<true, true> :
+                                   (layer.lamp ? trace_single_ms_kernel<true> : trace_single_ms_kernel<false>);
+  trace<<<grid, kTraceBlockSize, 0, stream_>>>(
+      d_dirs_, d_pos_, d_ws_, d_from_poly_, cin, crystal.geom_poly_n, crystal.geom_poly_d, d_root_pool_shape_,
+      d_rot_c2w_, d_wl_pool_, d_root_wl_idx_, max_hits, d_exit_, static_cast<uint32_t>(exit_cap_), d_exit_count_,
+      /*crystal_id=*/static_cast<uint32_t>(crystal.ci), /*ms_layer_idx=*/ms_layer_idx_, layer.is_final_layer,
+      layer.ms_prob, layer.ms_mode == 1u ? d_cont_d_[layer.out_slot] : nullptr,
+      layer.ms_mode == 1u ? d_cont_w_[layer.out_slot] : nullptr,
+      layer.ms_mode == 1u ? d_cont_wl_idx_[layer.out_slot] : nullptr,
+      layer.ms_mode == 1u ? d_cont_count_[layer.out_slot] : nullptr,
+      layer.ms_mode == 1u ? static_cast<uint32_t>(cont_cap_[layer.out_slot]) : 0u, gate_seed_, gate_split.lo,
+      gate_split.hi, d_filter_desc_, crystal.geom_poly_fn, d_complex_sub_desc_, d_and_term_counts_, filter_desc_max_ci_,
+      crystal.ci_cfg_id,
+      // S2 device-fused accumulation params: packed XYZ planes + one landed
+      // slot per renderer, and the renderer descriptors the exit tails loop over.
+      d_xyz_buf_, d_landed_weight_, d_renderers_, static_cast<uint32_t>(planes_.size()), final_ms_prob_, gate_seed_,
+      gate_split.lo, gate_split.hi, trace_probe_arg, static_cast<uint32_t>(probe_ci_start_ + crystal.probe_win_off),
+      // (renamed from capture_component after Fork-C retirement)
+      // ray-mask carry + capture. d_root_component read always (carried
+      // load); d_cont_component written only on ms_mode==1 (nullptr on final,
+      // mirroring d_cont_wl_idx). The capture ring is bound unconditionally;
+      // the kernel's append branch is gated by capture_ray_mask (0 in
+      // production).
+      d_root_component_, layer.ms_mode == 1u ? d_cont_component_[layer.out_slot] : nullptr, d_exit_comp_mask_,
+      d_exit_comp_w_, d_exit_comp_cnt_, static_cast<uint32_t>(exit_comp_cap_), capture_ray_mask_ ? 1u : 0u,
+      // Exclusive accumulation also runs with no predicate groups.
+      color_params, d_color_filter_desc_, d_color_bit_map_, d_class_lane_buf_,
+      // Exposure anchor: a session-constant plane + its session-constant projection.
+      d_anchor_buf_, anchor_proj_params_,
+      // Online ray-allocation tally: this ci's (Σw, Σw²) slots, or nullptr on a
+      // proportional layer (the kernel then skips the two atomics).
+      layer.deal.allocation.adaptive ? d_alloc_tally_ + (2 * crystal.ci * alloc_tally_bands_) * kAllocTallySlots :
+                                       nullptr,
+      layer.deal.allocation.adaptive ? d_alloc_tally_ + (2 * crystal.ci * alloc_tally_bands_ + 1) * kAllocTallySlots :
+                                       nullptr,
+      crystal.directed, divergent_params, d_lat_lut_theta_, d_lat_lut_cdf_, d_lat_lut_flip_);
+  CheckLayerCuda(cudaGetLastError(), "kernel launch");
+  // S2: ev_end_kernel_ recorded inside the loop captures real kernel time.
+  // The original outside-loop placement (right next to ev_end_h2d_) collapsed
+  // kernel_ms to ~0ms after the multi-CI rewrite — they recorded back-to-back
+  // before any compute observed by the timer.
+  cudaEventRecord(ev_end_kernel_, stream_);
+  return transmission;
+}
+
+void CudaTraceBackend::Impl::AccumulateLayerTransmission(LayerExecution& layer, const TransmissionPlan& transmission) {
+  const auto& view = planes_[0].desc;
+  assert(!layer.deal.allocation.adaptive || (ray_alloc_tally_.size() == 1 && ray_alloc_tally_[0].size() == 1));
+  const auto samples =
+      transmission_.Accumulate(*scene_, transmission, wl_pool_host_, gen_seed_, view.proj, view.far_off != kNoFarPlane,
+                               layer.deal.allocation.adaptive ? &ray_alloc_tally_[0][0] : nullptr);
+  layer.stats.exit_count += samples.count;
+  layer.stats.exit_w_sum += static_cast<float>(samples.weight);
+  orientation_count_this_batch_ += transmission.TotalAttempts();
+}
+
+void CudaTraceBackend::Impl::FoldLayerAllocation(const LayerExecution& layer, size_t tally_floats) {
+  // Online ray-allocation tally: each ci's dealt count from the partition and
+  // its (Σw, Σw²) as the delta of the cumulative device slots since the last
+  // readback, with this entry's own correction divided out
+  // (core/shared/ray_allocation_shared.hpp). Reset each lamp dispatch so
+  // the next batch (even a tiny tail) never subtracts a bright winner.
+  if (layer.deal.allocation.adaptive) {
+    auto& layer_tally = ray_alloc_tally_[ms_layer_idx_];
+    bool reset_slots = layer.lamp;
+    for (size_t ci = 0; ci < scene_->ms_[ms_layer_idx_].setting_.size(); ci++) {
+      auto& entry = layer_tally[ci];
+      entry.rays += layer.deal.counts[ci];
+      const double inv_c = layer.deal.allocation.corrections[ci] > 0.0f ?
+                               1.0 / static_cast<double>(layer.deal.allocation.corrections[ci]) :
+                               0.0;
+      for (uint32_t b = 0; b < alloc_tally_bands_; ++b) {
+        double sum_w = 0.0;
+        double sum_w2 = 0.0;
+        const size_t base = 2 * (ci * alloc_tally_bands_ + b) * kAllocTallySlots;
+        for (uint32_t slot = 0; slot < kAllocTallySlots; slot++) {
+          const size_t iw = base + slot;
+          const size_t iw2 = iw + kAllocTallySlots;
+          sum_w += static_cast<double>(h_alloc_tally_[iw]) - h_alloc_tally_prev_[iw];
+          sum_w2 += static_cast<double>(h_alloc_tally_[iw2]) - h_alloc_tally_prev_[iw2];
+          reset_slots = reset_slots || h_alloc_tally_[iw] > Impl::kAllocTallyResetAt ||
+                        h_alloc_tally_[iw2] > Impl::kAllocTallyResetAt;
+        }
+        const double factor = inv_c / divergent::MomentScale(b);
+        entry.sum_w += std::max(0.0, sum_w) * factor;
+        entry.sum_w2 += std::max(0.0, sum_w2) * factor * factor;
+      }
+    }
+    if (reset_slots) {
+      // Stream-ordered before the next dispatch's kernel, so nothing is lost:
+      // every add so far is in this readback, every add from here on lands in
+      // the zeroed slots, and prev restarts at zero with them.
+      CheckLayerCuda(cudaMemsetAsync(d_alloc_tally_, 0, tally_floats * sizeof(float), stream_),
+                     "cudaMemsetAsync d_alloc_tally (reset)");
+      std::fill(h_alloc_tally_prev_.begin(), h_alloc_tally_prev_.end(), 0.0f);
+    } else {
+      std::copy(h_alloc_tally_, h_alloc_tally_ + tally_floats, h_alloc_tally_prev_.begin());
+    }
+  }
+}
+
+void CudaTraceBackend::Impl::DrainLayerCapture() {
+  // (test-only, renamed from component-mask capture ring): drain
+  // this layer's ray-mask capture ring into the session accumulators. CompleteLayer waits for all trace
+  // kernels before calling this operation (the 4B readback + event sync), so the counter +
+  // buffers are coherent. Clamp to capacity (the kernel's `cslot < comp_cap`
+  // guard drops overflow — assert-free like the cont ring). Accumulates across
+  // MS layers into captured_masks_/ws_.
+  if (capture_ray_mask_ && d_exit_comp_cnt_ != nullptr) {
+    uint32_t n_cap = 0u;
+    CheckLayerCuda(cudaMemcpy(&n_cap, d_exit_comp_cnt_, sizeof(uint32_t), cudaMemcpyDeviceToHost),
+                   "component capture count readback");
+    size_t n_drain = std::min<size_t>(n_cap, exit_comp_cap_);
+    if (n_drain > 0) {
+      std::vector<uint64_t> masks(n_drain);
+      std::vector<float> ws(n_drain);
+      CheckLayerCuda(
+          cudaMemcpy(masks.data(), d_exit_comp_mask_, n_drain * sizeof(unsigned long long), cudaMemcpyDeviceToHost),
+          "component capture mask readback");
+      CheckLayerCuda(cudaMemcpy(ws.data(), d_exit_comp_w_, n_drain * sizeof(float), cudaMemcpyDeviceToHost),
+                     "component capture weight readback");
+      captured_masks_.insert(captured_masks_.end(), masks.begin(), masks.end());
+      captured_ws_.insert(captured_ws_.end(), ws.begin(), ws.end());
+    }
+  }
+}
+
+// Timing reads are NON-FATAL: reading a timing event is DIAGNOSTIC ONLY — the three
+// values feed only the completion diagnostic. This helper
+// is therefore deliberately NON-FATAL, unlike the three fatal error helpers in this
+// file (CheckCuda / CheckLayerCuda / Recombine's ck): it warns, CLEARS the
+// sticky error so a failed timer read cannot be mis-attributed to the next
+// kernel-launch check, and reports 0 ms for that segment. Letting a failed *timer
+// read* discard the whole GPU backend is the diagnostic-failure-amplified-into-
+// functional-failure mistake this task exists to remove. A genuine CUDA fault does
+// not hide here: every other call site checks its own direct return value.
+float CudaTraceBackend::Impl::LayerElapsedMs(cudaEvent_t begin, cudaEvent_t end, const char* ctx) {
+  float ms = 0.0f;
+  const cudaError_t e = cudaEventElapsedTime(&ms, begin, end);
+  if (e != cudaSuccess) {
+    if (logger != nullptr) {
+      ILOG_WARN(*logger, "CudaTraceBackend::TraceLayer: {} timing read failed: {}; reporting 0ms", ctx,
+                cudaGetErrorString(e));
+    }
+    (void)cudaGetLastError();  // consume it here; do not leave it for the next check
+    return 0.0f;
+  }
+  return ms;
+}
+
+LayerHandlePtr CudaTraceBackend::Impl::CompleteLayer(LayerExecution& layer) {
+  // Online ray-allocation tally readback: an ASYNC D2H into pinned memory
+  // enqueued ahead of the synchronous 4B readback below, so it completes under
+  // that same wait — no new sync point, no synchronous copy of its own (a second
+  // cudaMemcpy here measured ~20µs per layer).
+  const size_t tally_floats = layer.deal.allocation.adaptive ? 2 * alloc_tally_cap_ * kAllocTallySlots : 0;
+  if (layer.deal.allocation.adaptive) {
+    CheckLayerCuda(
+        cudaMemcpyAsync(h_alloc_tally_, d_alloc_tally_, tally_floats * sizeof(float), cudaMemcpyDeviceToHost, stream_),
+        "alloc tally readback");
+  }
+
+  // 4B readback (synchronous on the default stream — also the first sync
+  // point that surfaces async kernel errors: check the return value).
+  CheckLayerCuda(cudaMemcpy(&h_exit_count_, d_exit_count_, sizeof(uint32_t), cudaMemcpyDeviceToHost), "4B readback");
+  cudaEventRecord(ev_end_d2h_, stream_);
+  cudaEventSynchronize(ev_end_d2h_);
+
+  FoldLayerAllocation(layer, tally_floats);
+
+  DrainLayerCapture();
+
+  const float h2d_ms = LayerElapsedMs(ev_start_h2d_, ev_end_h2d_, "H2D");
+  const float kernel_ms = LayerElapsedMs(ev_end_h2d_, ev_end_kernel_, "kernel");
+  const float d2h_ms = LayerElapsedMs(ev_end_kernel_, ev_end_d2h_, "D2H");
+
+  if (logger != nullptr) {
+    ILOG_DEBUG(*logger,
+               "CudaTraceBackend::TraceLayer: n={} ms_layer={} ms_mode={} ms_prob={:.3f} "
+               "exit_count={} H2D={:.2f}ms kernel={:.2f}ms D2H={:.2f}ms",
+               layer.n, ms_layer_idx_, layer.ms_mode, layer.ms_prob, h_exit_count_, h2d_ms, kernel_ms, d2h_ms);
+  }
+
+  if (h_exit_count_ >= exit_cap_) {
+    if (logger != nullptr) {
+      ILOG_WARN(*logger, "CudaTraceBackend::TraceLayer: exit buffer overflow (count={} cap={}); tail dropped",
+                h_exit_count_, exit_cap_);
+    }
+    h_exit_count_ = static_cast<uint32_t>(exit_cap_);
+  }
+
+  // gate PCG counter was advanced per-ci inside the loop (monotone), so no
+  // layer-level advance here.
+
+  // Continuation-count readback (only meaningful for ms_mode==1). Reads the OUT
+  // slot counter this layer's ci-loop appended into; the kernel leaves it
+  // untouched on the ms_mode==0 (final) path.
+  size_t cont_count_for_handle = 0u;
+  if (layer.ms_mode == 1u) {
+    CheckLayerCuda(cudaMemcpy(&h_cont_count_, d_cont_count_[layer.out_slot], sizeof(uint32_t), cudaMemcpyDeviceToHost),
+                   "4B cont_count readback");
+    if (h_cont_count_ >= cont_cap_[layer.out_slot]) {
+      if (logger != nullptr) {
+        ILOG_WARN(*logger, "CudaTraceBackend::TraceLayer: cont buffer overflow (count={} cap={}); tail dropped",
+                  h_cont_count_, cont_cap_[layer.out_slot]);
+      }
+      h_cont_count_ = static_cast<uint32_t>(cont_cap_[layer.out_slot]);
+    }
+    cont_count_for_handle = h_cont_count_;
+  } else {
+    h_cont_count_ = 0u;
+  }
+
+  // Preserve the fused device path's existing renderer-0 statistic (the
+  // primary renderer's in-bounds landed weight; summing the N slots would count
+  // a ray imaged by several renderers several times). The device slots are then
+  // zeroed and the layer folded into the host doubles (see
+  // `window_landed_weight_`): no float accumulates past one layer, and the drain
+  // hands out the doubles. The synchronous cudaMemcpy on the NULL stream orders
+  // after the kernels on `stream_` (created blocking), and the memset that
+  // follows it orders before the next layer's launch the same way.
+  layer.stats.exit_count += h_exit_count_;
+  if (d_landed_weight_ != nullptr) {
+    const size_t n_slots = planes_.size();
+    std::vector<float> layer_lws(n_slots, 0.0f);
+    CheckLayerCuda(cudaMemcpy(layer_lws.data(), d_landed_weight_, n_slots * sizeof(float), cudaMemcpyDeviceToHost),
+                   "TraceLayer landed_weight readback");
+    CheckLayerCuda(cudaMemset(d_landed_weight_, 0, n_slots * sizeof(float)), "TraceLayer landed_weight reset");
+    for (size_t r = 0; r < n_slots; ++r) {
+      window_landed_weight_[r] += static_cast<double>(layer_lws[r]);
+    }
+    layer.stats.exit_w_sum += n_slots > 0 ? layer_lws[0] : 0.0f;
+  }
+  // Direct samples count before projection, as on Metal. They never
+  // occupy d_exit_ records or alter the device count used by DrainExits.
+  return std::make_unique<CudaLayerHandle>(cont_count_for_handle, layer.stats);
+}
+
 LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
   if (!impl_->in_session_) {
     throw BackendUnavailableError("CudaTraceBackend::TraceLayer called outside session");
@@ -4488,604 +5225,39 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     // Zero h_cont_count_ so a subsequent Recombine sees zero continuations
     // even if a prior ms_mode==1 layer left a stale value.
     impl_->h_cont_count_ = 0u;
-    return std::make_unique<CudaLayerHandle>(0u, LayerStats{0u, 0.0f});
+    return std::make_unique<CudaLayerHandle>(0u, LayerStats{ 0u, 0.0f });
   }
 
-  // Local helper: Reset() + BackendUnavailableError for CUDA call failures. FATAL —
-  // contrast elapsed_ms_nonfatal() further down, which is the file's only non-fatal
-  // CUDA error path.
-  // Sticky-error discipline: every kernel-launch check fed into this helper must read
-  // the sticky state with cudaGetLastError(), never cudaPeekAtLastError(). Peek leaves
-  // the error set, so a launch check reporting "clean" still hands whatever it saw to
-  // the NEXT check, which then blames a call that never failed — the exact mechanism
-  // that turned an unrecorded timing event into a bogus "gen_root_kernel launch:
-  // invalid resource handle". Get consumes what it reads, so each check answers only
-  // for the launch it guards.
-  auto ck_reset = [this](cudaError_t e, const char* ctx) {
-    if (e != cudaSuccess) {
-      impl_->Reset();
-      throw BackendUnavailableError(std::string{"CudaTraceBackend::TraceLayer: "} + ctx + ": " +
-                                    cudaGetErrorString(e));
-    }
-  };
-
-  // Resolve current MS layer. Multi-CI (全量, owner 2026-06-27): a layer may hold
-  // several crystals (ScatteringSetting) each with a proportion; PartitionCrystal-
-  // RayNum splits this layer's rays into contiguous per-ci slices, and each ci is
-  // gen/transit'd + traced through ITS OWN crystal geometry. Mirrors Metal
-  // TraceLayer's ci-loop (metal_trace_backend.mm:2086-2288) and legacy
-  // simulator.cpp:826-940.
-  if (impl_->ms_layer_idx_ >= impl_->n_ms_layers_) {
-    throw BackendUnavailableError(
-        std::string{"CudaTraceBackend::TraceLayer: ms_layer_idx_="} +
-        std::to_string(impl_->ms_layer_idx_) + " >= n_ms_layers_=" +
-        std::to_string(impl_->n_ms_layers_) + " (over-traced past final layer)");
-  }
-  const auto& ms_layer = impl_->scene_->ms_[impl_->ms_layer_idx_];
-  const size_t crystal_cnt = ms_layer.setting_.size();
-  const bool first_ms = !roots.is_device;
-
-  // Select the trace variant and its continuation buffers from the same source.
-  const bool is_final_layer = (impl_->ms_layer_idx_ + 1u >= impl_->n_ms_layers_);
-  const bool lamp = impl_->scene_->light_source_.lamp_.has_value();
-  const uint8_t ms_mode = TraceMsMode(lamp, is_final_layer);
-  const float ms_prob = is_final_layer ? 0.0f : ms_layer.prob_;
-
-  // Continuation ping-pong slots: this layer READS the previous layer's
-  // continuations from cont[in_slot] (per-ci slice) and WRITES its own to
-  // cont[out_slot]. Mirrors Metal slot = ms_idx & 1.
-  const int out_slot = static_cast<int>(impl_->ms_layer_idx_ & 1u);
-  const int in_slot = (impl_->ms_layer_idx_ == 0u)
-                          ? 0
-                          : static_cast<int>((impl_->ms_layer_idx_ - 1u) & 1u);
-
-  // Buffer sizing. First layer allocates root + both cont slots (EnsureSession-
-  // Buffers). Continuation layers must NOT realloc the root/in_slot buffers
-  // (in_slot holds the device-resident continuations being read; 296.4 root-
-  // cause). Only the exit pool may grow. (3+ layer cont-out growth: see
-  // EnsureContCapacity follow-up; canonical 2-layer multi-CI fits cont_cap_.)
-  if (first_ms) {
-    impl_->EnsureSessionBuffers(n);
-  } else {
-    impl_->EnsureContCapacity(n, out_slot);
-  }
-
-  // Partition this layer's `n` rays across its crystals. The allocation input
-  // (p, or q under adaptive) and the per-ci weight corrections come from the
-  // one resolver, as on every other backend; the corrections reach the gen /
-  // transit kernels as a per-dispatch scalar (both are per-ci launches) and
-  // the host-roots fallback applies the same multiply on the host. carry is
-  // per-(layer) persistent across batches (largest-remainder), mirroring the
-  // legacy simulator's ray_alloc_carry[mi].
-  if (impl_->ray_alloc_carry_.size() < impl_->n_ms_layers_) {
-    impl_->ray_alloc_carry_.resize(impl_->n_ms_layers_);
-  }
-  auto& carry = impl_->ray_alloc_carry_[impl_->ms_layer_idx_];
-  if (carry.size() != crystal_cnt) {
-    carry.assign(crystal_cnt, 0.0);
-  }
-  const auto deal = DealLayerRays(impl_->scene_->ray_allocation_, ms_layer,
-                                  impl_->ray_alloc_ != nullptr ? &impl_->ray_alloc_->q[impl_->ms_layer_idx_] : nullptr,
-                                  n, carry, first_ms);
-  const auto& alloc = deal.allocation;
-  const auto& crystal_ray_num = deal.counts;
-  impl_->emitted_ray_equivalent_delta_this_batch_ += deal.emitted_equivalent_delta;
-
-  // Zero the layer's accumulators ONCE before the ci-loop: each ci's trace
-  // dispatch APPENDS to d_exit_ / cont[out_slot] via atomic counters.
-  cudaEventRecord(impl_->ev_start_h2d_, impl_->stream_);
-  LayerStats layer_stats{};
-  ck_reset(cudaMemset(impl_->d_exit_count_, 0, sizeof(uint32_t)), "cudaMemset d_exit_count");
-  ck_reset(cudaMemset(impl_->d_cont_count_[out_slot], 0, sizeof(uint32_t)),
-           "cudaMemset d_cont_count_[out_slot]");
-  // Tally resets are stream-ordered after readback (see h_alloc_tally_prev_).
-
-  // Layer-0 root rays must start with an all-zero carried color-class mask.
-  // d_root_component_ is reused across per-batch BeginSession cycles and the
-  // trace kernel reads it on the production color path (transit_multi_ms_kernel
-  // overwrites it for layer≥1; gen/host-gen paths do NOT write it, so this is the
-  // sole first-layer initializer), so this reset MUST be unconditional — NOT
-  // gated on the test-only capture path below — or batch N's layer-0 rays inherit
-  // batch N-1's carried bits and color-class masks merge across batches
-  // (observable only with multi-crystal L0 + multi-batch). Mirrors MetalTraceBackend.
-  if (first_ms && impl_->d_root_component_ != nullptr) {
-    ck_reset(cudaMemset(impl_->d_root_component_, 0, n * sizeof(unsigned long long)),
-             "cudaMemset d_root_component (layer 0)");
-  }
-  // task-331.6: test-only capture-ring maintenance for the whole block below —
-  // (re)allocate the capture buffers AND reset the ring counter so each layer's
-  // emits append from 0 (the per-layer drain after the ci-loop reads exactly this
-  // layer's count). Entirely gated on the test-only capture path; a disjoint
-  // buffer set from the production reset above.
-  if (impl_->capture_ray_mask_) {
-    impl_->EnsureComponentCaptureBuffers(ComputeContCap(n, impl_->scene_->max_hits_));
-    ck_reset(cudaMemset(impl_->d_exit_comp_cnt_, 0, sizeof(uint32_t)), "cudaMemset d_exit_comp_cnt");
-  }
-
-  const uint32_t max_hits = static_cast<uint32_t>(impl_->scene_->max_hits_);
-  size_t ci_start = 0;  // running offset into cont[in_slot] for continuation slices
-  // Running per-ci window offset for the RNG probe / attempts sibling buffer
-  // (code-review round 1 Major#2 fix): probe_ci_start_/lat_attempts_ci_start_
-  // are a single caller-supplied BASE set once via Enable*; without this
-  // per-ci accumulation every ci in a multi-crystal-instance layer would
-  // dispatch its kernel with the SAME base and silently overwrite the
-  // previous ci's [0, ci_n) window instead of landing in a disjoint slice.
-  // EnableRngProbe/EnableGenAttemptCount size the buffer to
-  // ci_start + count, where `count` is the layer's total ray count `n` — so
-  // base + sum(ci_n) never exceeds the allocation.
+  auto layer = impl_->PrepareLayer(n, !roots.is_device);
+  size_t ci_start = 0;
   size_t probe_win_off = 0;
-  // All-zero-partition guard: tracks whether ANY ci reached a real dispatch, i.e.
-  // whether the ev_end_h2d_ / ev_end_kernel_ pair below actually got recorded this
-  // call. The `continue` right underneath is what makes that conditional: a layer
-  // whose every ci drew zero rays skips the whole body. See the backfill after the
-  // loop for why an unrecorded event is not merely a missing log number.
   bool any_ci_dispatched = false;
-  for (size_t ci = 0; ci < crystal_cnt; ci++) {
-    const size_t ci_n = crystal_ray_num[ci];
+  for (size_t ci = 0; ci < impl_->scene_->ms_[impl_->ms_layer_idx_].setting_.size(); ++ci) {
+    const size_t ci_n = layer.deal.counts[ci];
     if (ci_n == 0u) {
       continue;
     }
-    const auto& ms_setting = ms_layer.setting_[ci];
-    const uint32_t cin = static_cast<uint32_t>(ci_n);
-    const uint32_t grid = (cin + 255u) / 256u;
-
-    // Per-ci geometry. Device-gen path (default): point at this (layer,ci)'s
-    // pre-uploaded pool slot — built ONCE in BeginSession, persisted across
-    // batches, no per-batch MakeCrystal / 6×H2D (scrum-306.2; parity-exact since
-    // rng_ is reset to the constant effective_seed_ every batch → same shapes).
-    // Host-roots fallback (disable_device_gen_): per-batch MakeCrystal + legacy
-    // single-crystal upload (byte-exact rng_ interleaving with InitRayFirstMs).
-    // gen/transit read the slot's triangle pool, trace its polygon-slab — all via
-    // geom_* below, so the kernels themselves are unchanged.
-    std::unique_ptr<Crystal> ci_crystal_fb;  // fallback path only (avoids Crystal default-ctor)
-    uint32_t ci_cfg_id;
-    const float* geom_poly_n; const float* geom_poly_d; uint32_t geom_poly_cnt;
-    const uint8_t* geom_poly_fn;
-    const float* geom_tri_vtx; const float* geom_tri_norm; const float* geom_tri_area;
-    const uint16_t* geom_tri_to_poly; uint32_t geom_tri_cnt;
-    // K-shape: the (shape-table pointer, pool_shape_count) pair passed to
-    // gen/transit/trace kernels. In device-gen mode: shape_table pre-offset
-    // to this ci's slot_base + p_ci = ci's actual K_ci. In disable_device_gen
-    // mode: 1-row fallback (populated below) + p_ci=1 (matches the legacy
-    // single-crystal semantics; K-shape is disabled on this fallback path
-    // per plan §3.8).
-    const uint4* ci_pool_shape_table = nullptr;
-    uint32_t     ci_p_ci = 1u;
-    if (impl_->disable_device_gen_) {
-      ci_crystal_fb = std::make_unique<Crystal>(MakeCrystal(impl_->rng_, ms_setting.crystal_.param_));
-      impl_->UploadCrystalGeometry(*ci_crystal_fb);
-      ci_cfg_id = (ci_crystal_fb->config_id_ == kInvalidId)
-                      ? kInvalidIdU16 : static_cast<uint32_t>(ci_crystal_fb->config_id_);
-      geom_poly_n = impl_->d_poly_n_; geom_poly_d = impl_->d_poly_d_; geom_poly_cnt = impl_->poly_cnt_;
-      geom_poly_fn = impl_->d_poly_fn_;
-      geom_tri_vtx = impl_->d_tri_vtx_; geom_tri_norm = impl_->d_tri_norm_;
-      geom_tri_area = impl_->d_tri_area_; geom_tri_to_poly = impl_->d_tri_to_poly_;
-      geom_tri_cnt = impl_->tri_cnt_;
-      // K-shape fallback: allocate + populate a 1-row shape table matching
-      // this ci's just-uploaded single crystal. The kernel path treats
-      // pool_shape_count==1 as "no diversity" — pool_slot ≡ 0 → shape row
-      // {poly_off=0, poly_cnt=poly_cnt_, tri_off=0, tri_cnt=tri_cnt_} → the
-      // legacy single-crystal read pattern, byte-for-byte.
-      if (impl_->d_pool_shape_table_fb_ == nullptr) {
-        ck_reset(cudaMalloc(&impl_->d_pool_shape_table_fb_, 4u * sizeof(uint32_t)),
-                 "cudaMalloc d_pool_shape_table_fb");
-      }
-      const uint32_t fb_row[4] = { 0u, impl_->poly_cnt_, 0u, impl_->tri_cnt_ };
-      ck_reset(cudaMemcpyAsync(impl_->d_pool_shape_table_fb_, fb_row, 4u * sizeof(uint32_t),
-                               cudaMemcpyHostToDevice, impl_->stream_),
-               "H2D d_pool_shape_table_fb");
-      ci_pool_shape_table = reinterpret_cast<const uint4*>(impl_->d_pool_shape_table_fb_);
-      ci_p_ci = 1u;
-    } else {
-      // K-shape device-gen path. `flat_ci` indexes both the config-space ci
-      // vectors (crystal_proportion_, filter_desc_ci, …) AND the K-shape pool
-      // accounting vectors (ci_pool_slot_base_ / ci_pool_shape_count_). The
-      // first pool slot for this ci (== the ci's "representative shape") drives
-      // ci_cfg_id + the pre-K-shape geom-log fields — kernel-side per-ray shape
-      // pick derives the actual per-ray geometry.
-      const uint32_t flat_ci = impl_->layer_ci_base_[impl_->ms_layer_idx_] + static_cast<uint32_t>(ci);
-      const uint32_t slot_base_ci = impl_->ci_pool_slot_base_[flat_ci];
-      const Crystal& pc = impl_->pool_crystals_[slot_base_ci];
-      ci_cfg_id = (pc.config_id_ == kInvalidId) ? kInvalidIdU16 : static_cast<uint32_t>(pc.config_id_);
-      // K-shape: pass the POOL BASE (not per-shape offset). The kernel-side
-      // per-ray shape pick reads from the shape table (also passed below) and
-      // adds `poly_off * {3|1}` / `tri_off * {9|3|1}` to reconstitute the
-      // per-ray effective pointers. This is the plan §3.1 "全程局部索引"
-      // contract: the only place absolute pool offsets exist is inside the
-      // shape table + the +offset multiply that produces effective pointers;
-      // everything else (from_poly / hit_poly / path_rec) stays 0-based.
-      geom_poly_n = impl_->d_pool_poly_n_;   geom_poly_d = impl_->d_pool_poly_d_;
-      geom_poly_fn = impl_->d_pool_poly_fn_;
-      geom_poly_cnt = impl_->pool_poly_cnt_[slot_base_ci];  // representative — kernel reads per-ray
-      geom_tri_vtx = impl_->d_pool_tri_vtx_; geom_tri_norm = impl_->d_pool_tri_norm_;
-      geom_tri_area = impl_->d_pool_tri_area_; geom_tri_to_poly = impl_->d_pool_tri_to_poly_;
-      geom_tri_cnt = impl_->pool_tri_cnt_[slot_base_ci];    // representative (max across P_ci also OK)
-      // K-shape shape table pointer: pre-offset to this ci's slot_base so the
-      // kernel indexes 0-based by its per-ray pool_slot draw. Each row is a
-      // uint4 = 4 uint32; reinterpret from the uint32 storage above.
-      ci_pool_shape_table = reinterpret_cast<const uint4*>(impl_->d_pool_shape_table_)
-                            + slot_base_ci;
-      ci_p_ci = impl_->ci_pool_shape_count_[flat_ci];
-    }
-
-    // 330.2 S6: rebuild the latitude LUT for this ci's axis distribution before
-    // the gen/transit dispatch (mirrors Metal ResolveLayerCrystalForCi's
-    // per-ci UploadLatLut). Depends only on the axis dist; the device-gen gen
-    // kernel and every layer's transit kernel of this ci read the same table.
-    impl_->UploadLatLut(ms_setting.crystal_.axis_);
-
-    // ── Generate / transit this ci's root rays into root buf [0, ci_n) ──────
-    // Generation and tracing must agree on the entry buffer encoding.
-    const bool directed = first_ms && impl_->ms_layer_idx_ == 0 && impl_->lamp_directed_;
-    if (first_ms && (!impl_->disable_device_gen_ || lamp)) {
-      // Device root-gen (296.6): samples orientation + sun-cone dir + entry point
-      // + per-ray wl on device for THIS ci's crystal geometry. gen_ray_count_ is
-      // monotone so each (layer,ci,batch) consumes a disjoint PCG range.
-      lm_pcg::GenRootKernelParams gp =
-          BuildGenGpParams(ms_setting.crystal_.axis_, geom_tri_cnt, cin,
-                           impl_->scene_->light_source_.param_, impl_->wl_pool_size_);
-      gp.gen_seed     = impl_->gen_seed_;
-      gp.divergent = lamp ? 1u : 0u;
-      gp.alloc_correction = alloc.corrections[ci];
-      // K-shape: tell the kernel how many pool shapes to draw from. The
-      // shape-table pointer is passed separately below (constant per dispatch).
-      // gp.tri_count above is kept as the belt-and-suspenders early-exit guard
-      // (kernel checks `gp.tri_count == 0`); the per-ray sampling loop bound
-      // reads the actual tri_cnt from the shape table row instead.
-      gp.pool_shape_count = ci_p_ci;
-      // task-gpu-rng-ray-index-uint64: SplitPcgRayBase forwards the full 64-bit
-      // gen_ray_count_ to the device as lo/hi halves; the kernel mixes hi into
-      // each ray's PCG seed so >2^32 sessions no longer collapse on wrap
-      // (replaces the pre-fix NarrowPcgRayBase 4.29e9 cap).
-      {
-        auto split = SplitPcgRayBase(impl_->gen_ray_count_);
-        gp.gen_ray_base    = split.lo;
-        gp.gen_ray_base_hi = split.hi;
-      }
-      // scrum-328.2 Step 1: route the test-only RNG probe to gen_root_kernel
-      // only when the requested stream is kGen (otherwise pass nullptr so the
-      // kernel skips its probe write). d_lat_attempts_ is independent — bind
-      // whenever the sibling buffer is allocated (production: nullptr).
-      float* gen_probe_arg = (impl_->d_rng_probe_ != nullptr &&
-                              impl_->probe_stream_ == RngProbeStream::kGen)
-                                 ? impl_->d_rng_probe_
-                                 : nullptr;
-      // A cached device allocation may outlive the scene that needed it.
-      const bool use_cdf = directed || (!impl_->use_ordinary_cdf_.empty() && impl_->use_ordinary_cdf_[ci]);
-      const auto generate = directed ? gen_root_kernel<true> : gen_root_kernel<false>;
-      generate<<<grid, 256, 0, impl_->stream_>>>(impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
-                                     impl_->d_rot_c2w_, impl_->d_root_wl_idx_, geom_tri_vtx,
-                                     geom_tri_norm, geom_tri_area, geom_tri_to_poly,
-                                     impl_->d_wl_pool_,
-                                     impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_,
-                                     // K-shape: shape table (pre-offset to this ci) + per-ray
-                                     // shape carrier output. `d_root_pool_shape_` is the sibling
-                                     // of `d_root_wl_idx_` — lives across per-ci dispatches so
-                                     // the next transit/trace can read it in the [0, cin) window.
-                                     ci_pool_shape_table,
-                                     impl_->d_root_pool_shape_,
-                                     use_cdf ? impl_->d_lamp_plan_ : nullptr, gp, cin,
-                                     gen_probe_arg,
-                                     static_cast<uint32_t>(impl_->probe_ci_start_ + probe_win_off),
-                                     impl_->d_lat_attempts_,
-                                     static_cast<uint32_t>(impl_->lat_attempts_ci_start_ + probe_win_off));
-      ck_reset(cudaGetLastError(), "gen_root_kernel launch");
-      impl_->gen_ray_count_ += ci_n;
-      if (!ms_setting.crystal_.axis_.IsAxisDeterministic()) {
-        impl_->orientation_count_this_batch_ += ci_n;
-      }
-    } else if (first_ms) {
-      // Host-roots fallback (LUMICE_DISABLE_DEVICE_GEN): InitRayFirstMs for ci_n
-      // rays through ci_crystal, then H2D the staged root buffers [0, ci_n).
-      try {
-        const auto& axis_dist = ms_setting.crystal_.axis_;
-        RayBuffer workspace[2]{};
-        workspace[0].Reset(ci_n * 2);
-        workspace[1].Reset(ci_n * 4);
-        RayBuffer all_data = AllocateAllData(*impl_->scene_, ci_n);
-        // Unit birth weight: the per-ray SPD weight is written from the wl pool
-        // below, so the only factor InitRayFirstMs contributes to w_ is the
-        // projected-area entry weight InitRay_p_fid multiplies in — with a unit
-        // weight_, r.w_ IS that factor. (weight_ is read nowhere else on this
-        // path; the RNG draw order is unchanged.)
-        WlParam unit_weight_wl = impl_->wl_;
-        unit_weight_wl.weight_ = 1.0f;
-        InitRayFirstMs(impl_->rng_, impl_->scene_->light_source_.param_, unit_weight_wl, ci_n, *ci_crystal_fb,
-                       impl_->ms_layer_idx_, axis_dist, workspace, all_data);
-        for (size_t i = 0; i < ci_n; ++i) {
-          const auto& r = all_data[i];
-          impl_->pinned_dirs_[i * 3 + 0] = r.d_[0];
-          impl_->pinned_dirs_[i * 3 + 1] = r.d_[1];
-          impl_->pinned_dirs_[i * 3 + 2] = r.d_[2];
-          impl_->pinned_pos_[i * 3 + 0] = r.p_[0];
-          impl_->pinned_pos_[i * 3 + 1] = r.p_[1];
-          impl_->pinned_pos_[i * 3 + 2] = r.p_[2];
-          // The upper-boundary guard that used to be hand-written here now
-          // lives in GetUniformIndex — the single owner of the
-          // GetUniform()-to-subscript contract (task 490.2). Behaviour is
-          // unchanged; what changes is that the CPU Fisher-Yates paths, which
-          // never had this guard, now share it. The narrowing to uint32_t is
-          // inherent to that convergence, not leftover code: GetUniformIndex
-          // returns size_t while the GPU buffer is uint32_t. It cannot
-          // overflow — the result is < wl_pool_size_, itself a uint32_t.
-          uint32_t wl_idx = static_cast<uint32_t>(impl_->rng_.GetUniformIndex(impl_->wl_pool_size_));
-          impl_->pinned_root_wl_idx_[i] = wl_idx;
-          // Same multiplies gen_root_kernel applies: the fallback deals by the
-          // same partition, so it owes the same correction, and r.w_ is the
-          // projected-area entry weight (InitRayFirstMs above ran at unit weight
-          // and its own default 1.0f correction).
-          //
-          // An empty crystal leaves r.w_ = 0 and no entry face, so the weight
-          // comes out 0 — which is what stops such a ray: trace_single_ms_kernel
-          // skips the entry-face block on an invalid from_poly, but its hit loop
-          // breaks only on w <= 0.
-          impl_->pinned_ws_[i] = r.w_ * impl_->wl_pool_host_[wl_idx].spd_weight * alloc.corrections[ci];
-          impl_->pinned_from_poly_[i] =
-              (r.to_face_ == kInvalidId) ? kInvalidIdU32 : static_cast<uint32_t>(r.to_face_);
-          std::memcpy(impl_->pinned_rot_c2w_ + i * 9, r.crystal_rot_.GetMat(), 9 * sizeof(float));
-          // K-shape carrier. trace_single_ms_kernel reads d_pool_shape_in[tid]
-          // unconditionally on every ray and takes its poly_cnt as the
-          // polygon-loop bound; gen_root_kernel / transit_multi_ms_kernel write
-          // it on the device, so this host branch is the one producer that has
-          // to write it by hand (it was missed, and d_root_pool_shape_ is never
-          // memset — an uninitialised 0 collapses the loop to zero iterations
-          // and the frame renders black). UploadCrystalGeometry above put this
-          // ci's single crystal at pool offset 0, so {0, poly_cnt_} is the row
-          // the 1-row fallback shape table holds. Same write as Metal's
-          // GenerateFirstLayerRootsForCi.
-          impl_->pinned_root_pool_shape_[i] = make_uint2(0u, impl_->poly_cnt_);
-        }
-      } catch (...) {
-        impl_->Reset();
-        throw;
-      }
-      cudaMemcpyAsync(impl_->d_rot_c2w_, impl_->pinned_rot_c2w_, 9 * ci_n * sizeof(float),
-                      cudaMemcpyHostToDevice);
-      cudaMemcpyAsync(impl_->d_dirs_, impl_->pinned_dirs_, 3 * ci_n * sizeof(float), cudaMemcpyHostToDevice);
-      cudaMemcpyAsync(impl_->d_pos_, impl_->pinned_pos_, 3 * ci_n * sizeof(float), cudaMemcpyHostToDevice);
-      cudaMemcpyAsync(impl_->d_ws_, impl_->pinned_ws_, ci_n * sizeof(float), cudaMemcpyHostToDevice);
-      cudaMemcpyAsync(impl_->d_from_poly_, impl_->pinned_from_poly_, ci_n * sizeof(uint32_t),
-                      cudaMemcpyHostToDevice);
-      cudaMemcpyAsync(impl_->d_root_wl_idx_, impl_->pinned_root_wl_idx_, ci_n * sizeof(uint32_t),
-                      cudaMemcpyHostToDevice);
-      cudaMemcpyAsync(impl_->d_root_pool_shape_, impl_->pinned_root_pool_shape_, ci_n * sizeof(uint2),
-                      cudaMemcpyHostToDevice);
-      ck_reset(cudaGetLastError(), "H2D batch");
-      // Same per-ray orientation draw as the device-gen branch above, just on
-      // the host: InitRayFirstMs samples a fresh orientation for each of the
-      // ci_n rays. This branch is only taken under LUMICE_DISABLE_DEVICE_GEN,
-      // which is exactly why it is easy to leave out of a count — and why
-      // leaving it out yields a plausible-looking low number rather than an
-      // obvious zero.
-      if (!ms_setting.crystal_.axis_.IsAxisDeterministic()) {
-        impl_->orientation_count_this_batch_ += ci_n;
-      }
-    } else {
-      // ── Continuation: transit cont[in_slot] slice [ci_start, ci_start+ci_n) ──
-      // into root buf [0, ci_n) using THIS ci's crystal (orientation resample +
-      // entry-point sample). Mirrors Metal EncodeTransitRoot's per-ci slice
-      // (metal_trace_backend.mm:2236-2248). Offset the in_slot cont pointers by
-      // ci_start; the kernel indexes tid in [0, ci_n). transit_ray_count_ is
-      // monotone → disjoint PCG range per (layer,ci,batch).
-      lm_pcg::GenRootKernelParams gp =
-          BuildTransitGpParams(ms_setting.crystal_.axis_, geom_tri_cnt, cin);
-      gp.gen_seed     = impl_->transit_seed_;
-      gp.alloc_correction = alloc.corrections[ci];
-      // K-shape: per-ci pool shape count (see gen dispatch above for details).
-      gp.pool_shape_count = ci_p_ci;
-      // task-gpu-rng-ray-index-uint64: full 64-bit transit_ray_count_ →
-      // lo/hi (see gen path above for rationale).
-      {
-        auto split = SplitPcgRayBase(impl_->transit_ray_count_);
-        gp.gen_ray_base    = split.lo;
-        gp.gen_ray_base_hi = split.hi;
-      }
-      // scrum-328.2 Step 1: route the RNG probe to transit only when the
-      // requested stream is kTransit (see gen dispatch for the pattern).
-      float* transit_probe_arg = (impl_->d_rng_probe_ != nullptr &&
-                                  impl_->probe_stream_ == RngProbeStream::kTransit)
-                                     ? impl_->d_rng_probe_
-                                     : nullptr;
-      transit_multi_ms_kernel<<<grid, 256, 0, impl_->stream_>>>(
-          impl_->d_cont_d_[in_slot] + ci_start * 3u, impl_->d_cont_w_[in_slot] + ci_start,
-          impl_->d_cont_wl_idx_[in_slot] + ci_start,
-          impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
-          impl_->d_rot_c2w_, impl_->d_root_wl_idx_,
-          geom_tri_vtx, geom_tri_norm, geom_tri_area, geom_tri_to_poly,
-          impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_,
-          // K-shape: shape table (pre-offset to this ci) + per-ray shape
-          // carrier output. Written into d_root_pool_shape_ so trace kernel
-          // reads it just like d_root_wl_idx_. Position matches gen's kernel
-          // signature (after lat_lut trio, before gp) — see kernel declaration.
-          ci_pool_shape_table, impl_->d_root_pool_shape_,
-          gp, cin, transit_probe_arg,
-          static_cast<uint32_t>(impl_->probe_ci_start_ + probe_win_off),
-          // task-331.6: carry the component mask cont[in_slot] slice → root.
-          impl_->d_cont_component_[in_slot] + ci_start, impl_->d_root_component_);
-      ck_reset(cudaGetLastError(), "transit kernel launch");
-      impl_->transit_ray_count_ += ci_n;
-      if (!ms_setting.crystal_.axis_.IsAxisDeterministic()) {
-        impl_->orientation_count_this_batch_ += ci_n;
-      }
+    Impl::CrystalDispatch crystal{};
+    crystal.ci = ci;
+    crystal.ci_n = ci_n;
+    crystal.ci_start = ci_start;
+    crystal.probe_win_off = probe_win_off;
+    crystal.directed = layer.first_ms && impl_->ms_layer_idx_ == 0 && impl_->lamp_directed_;
+    impl_->BindCrystalGeometry(crystal);
+    impl_->PrepareRootInput(layer, crystal);
+    if (!layer.first_ms) {
       ci_start += ci_n;
     }
-
-    // ── Trace this ci's ci_n root rays through ci_crystal geometry ──────────
-    // Exits APPEND to d_exit_ (crystal_id=ci tag); continuations APPEND to
-    // cont[out_slot] (atomic counters, zeroed once before the loop). The kernel
-    // computes its filter-desc slot as ms_layer_idx*max_ci + crystal_id, so
-    // passing crystal_id=ci selects this ci's per-(layer,ci) filter descriptor.
-    // S2: record ev_end_h2d_ right BEFORE the kernel launch and ev_end_kernel_
-    // right AFTER, both inside the loop. The LAST iteration's pair wins.
-    // Stream order is strict (default stream) so end_h2d → kernel → end_kernel,
-    // and kernel_ms = elapsed(end_h2d, end_kernel) is positive and meaningful.
-    cudaEventRecord(impl_->ev_end_h2d_, impl_->stream_);
-    // task-gpu-rng-ray-index-uint64: split the 64-bit gate_ray_count_ into
-    // lo/hi once — both trace_single_ms_kernel gate params (per-bounce +
-    // final) consume the same host counter value today, so a single split
-    // feeds both param slots.
-    const auto gate_split = SplitPcgRayBase(impl_->gate_ray_count_);
-    // Filter / gate buffers are passed unconditionally (S2): the ms_mode==0
-    // device-fused emit gate also calls DeviceFilterCheck. Previously these
-    // were short-circuited to nullptr on ms_mode==0 dispatches — keeping that
-    // shortcut would make the new ms_mode==0 emit gate deref nullptr.
-    // Bind independently of the specialization under test. Only the
-    // single-exit kernel writes a selected weight on terminal dispatches.
-    const auto probe = ms_mode == 1u ? RngProbeStream::kGateMs1 : RngProbeStream::kLampExitWeight;
-    float* trace_probe_arg = impl_->probe_stream_ == probe ? impl_->d_rng_probe_ : nullptr;
-    // task-358.2 (cuda-color-parity): pack Design-2 color-gate hot-path knobs
-    // into the ColorGateParams POD. has_color_groups==0 → kernel single branch
-    // skip (AC4 zero-cost). Per-class Y-lane fields (color_class_count /
-    // color_class_bits[] / color_class_combine[]) copied from class_table_
-    // (built once per scene in EnsureFilterBuffers). See ColorGateParams
-    // comment for field semantics + the layout static_assert.
-    ColorGateParams color_params{};
-    color_params.has_color_groups   = impl_->has_color_groups_ ? 1u : 0u;
-    color_params.color_desc_offset  = impl_->color_desc_offset_;  // 0 in CUDA's independent-buffer layout
-    color_params.color_bits_offset  = impl_->color_bits_offset_;
-    color_params.assignment = impl_->class_table_.program_;
-    color_params.color_class_count  = static_cast<uint32_t>(impl_->class_count_);
-    for (size_t c = 0; c < impl_->class_count_; ++c) {
-      const auto& cls = impl_->class_table_.classes_[c];
-      color_params.color_class_bits[c]    = cls.member_bits_;
-      color_params.color_class_combine[c] = (cls.combine_ == ColorClassCombine::kAll) ? 1u : 0u;
-    }
-    // K-shape: trace kernel consumes the per-ray shape carrier that gen/transit
-    // wrote (d_root_pool_shape_). geom_poly_n / geom_poly_d are POOL BASE
-    // pointers (not per-shape offsets) — the kernel adds `poly_off` from the
-    // shape carrier to build ray-effective pointers. When cont-rings are
-    // wired (multi-MS layers), the trace kernel reads the SAME d_root_pool_shape_
-    // buffer because transit writes into it at the start of each layer's
-    // ci-loop; the carrier value is per-ray and always matches this dispatch.
-    // (Note: `geom_poly_cnt` is now unused by the kernel — poly_cnt is read
-    // per-ray from the shape carrier. Kept in the launch site for parity
-    // with the diagnostic log paths but not used device-side.)
-    (void)geom_poly_cnt;  // silence unused-var; poly_cnt is read per-ray from d_pool_shape_in
-    // The tally epilogue inside trace_single_ms_kernel (warp-reduction over
-    // `tid & 31u`) assumes a warp is 32 consecutive tids, which only holds
-    // when the block size is a multiple of 32 — this ties that assumption to
-    // the literal actually launched, so changing it without updating the
-    // epilogue fails to compile instead of silently miscomputing warp/lane
-    // (code-review round 1 Minor: the assumption previously lived only in a
-    // comment inside the kernel).
-    TransmissionPlan transmission{};
-    divergent::DeviceParams divergent_params{};
-    if (lamp) {
-      divergent_params = MakeDeviceDivergentParams(*impl_->scene_->light_source_.lamp_, ms_setting.crystal_.axis_,
-                                                  BuildTransitGpParams(ms_setting.crystal_.axis_, geom_tri_cnt, cin));
-    }
-    constexpr int kTraceBlockSize = 256;
-    static_assert(kTraceBlockSize % 32 == 0, "trace_single_ms_kernel's tally epilogue assumes a warp is 32 consecutive tids");
-    impl_->packed_roots_ = directed;
-    if (lamp && first_ms && !impl_->capture_ray_mask_ && impl_->planes_.size() == 1 &&
-        !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled) {
-      const auto& crystal = ci_crystal_fb ? *ci_crystal_fb : impl_->pool_crystals_.front();
-      transmission = PlanTransmission(*impl_->scene_, crystal, impl_->first_filter_, impl_->wl_pool_host_, ci_n);
-      divergent_params.transmission_mask = transmission.mask;
-      if (divergent_params.transmission_mask) {
-        Logger& logger = impl_->logger != nullptr ? *impl_->logger : GetGlobalLogger();
-        ILOG_VERBOSE(logger,"CUDA lamp transmission mask={} roots={}",divergent_params.transmission_mask,ci_n);
-      }
-    }
-    const bool single_exit =
-        lamp && first_ms && !directed && !impl_->capture_ray_mask_ && impl_->planes_.size() == 1 &&
-        !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled &&
-        impl_->first_filter_.type == kDeviceFilterTypeNone &&
-        SupportsSingleExit(*impl_->scene_, divergent_params.beam.enabled,
-                           divergent::SelectSampler(divergent_params.lamp, divergent_params.support));
-    if (single_exit) {
-      Logger& logger = impl_->logger != nullptr ? *impl_->logger : GetGlobalLogger();
-      ILOG_VERBOSE(logger, "CUDA lamp single exit");
-    }
-    const auto trace = single_exit ? trace_single_ms_kernel<true, true>
-                                   : (lamp ? trace_single_ms_kernel<true> : trace_single_ms_kernel<false>);
-    trace<<<grid, kTraceBlockSize, 0, impl_->stream_>>>(
-        impl_->d_dirs_, impl_->d_pos_, impl_->d_ws_, impl_->d_from_poly_,
-        cin, geom_poly_n, geom_poly_d,
-        impl_->d_root_pool_shape_,
-        impl_->d_rot_c2w_, impl_->d_wl_pool_, impl_->d_root_wl_idx_,
-        max_hits, impl_->d_exit_,
-        static_cast<uint32_t>(impl_->exit_cap_), impl_->d_exit_count_,
-        /*crystal_id=*/static_cast<uint32_t>(ci), /*ms_layer_idx=*/impl_->ms_layer_idx_,
-        is_final_layer, ms_prob,
-        ms_mode == 1u ? impl_->d_cont_d_[out_slot]      : nullptr,
-        ms_mode == 1u ? impl_->d_cont_w_[out_slot]      : nullptr,
-        ms_mode == 1u ? impl_->d_cont_wl_idx_[out_slot] : nullptr,
-        ms_mode == 1u ? impl_->d_cont_count_[out_slot]  : nullptr,
-        ms_mode == 1u ? static_cast<uint32_t>(impl_->cont_cap_[out_slot]) : 0u,
-        impl_->gate_seed_,
-        gate_split.lo,
-        gate_split.hi,
-        impl_->d_filter_desc_,
-        geom_poly_fn,
-        impl_->d_complex_sub_desc_,
-        impl_->d_and_term_counts_,
-        impl_->filter_desc_max_ci_,
-        ci_cfg_id,
-        // S2 device-fused accumulation params: packed XYZ planes + one landed
-        // slot per renderer, and the renderer descriptors the exit tails loop over.
-        impl_->d_xyz_buf_, impl_->d_landed_weight_,
-        impl_->d_renderers_, static_cast<uint32_t>(impl_->planes_.size()),
-        impl_->final_ms_prob_,
-        impl_->gate_seed_,
-        gate_split.lo,
-        gate_split.hi,
-        trace_probe_arg,
-        static_cast<uint32_t>(impl_->probe_ci_start_ + probe_win_off),
-        // task-358.3 (renamed from capture_component after Fork-C retirement)
-        // ray-mask carry + capture. d_root_component read always (carried
-        // load); d_cont_component written only on ms_mode==1 (nullptr on final,
-        // mirroring d_cont_wl_idx). The capture ring is bound unconditionally;
-        // the kernel's append branch is gated by capture_ray_mask (0 in
-        // production).
-        impl_->d_root_component_,
-        ms_mode == 1u ? impl_->d_cont_component_[out_slot] : nullptr,
-        impl_->d_exit_comp_mask_,
-        impl_->d_exit_comp_w_,
-        impl_->d_exit_comp_cnt_,
-        static_cast<uint32_t>(impl_->exit_comp_cap_),
-        impl_->capture_ray_mask_ ? 1u : 0u,
-        // Exclusive accumulation also runs with no predicate groups.
-        color_params,
-        impl_->d_color_filter_desc_,
-        impl_->d_color_bit_map_,
-        impl_->d_class_lane_buf_,
-        // Exposure anchor: a session-constant plane + its session-constant projection.
-        impl_->d_anchor_buf_,
-        impl_->anchor_proj_params_,
-        // Online ray-allocation tally: this ci's (Σw, Σw²) slots, or nullptr on a
-        // proportional layer (the kernel then skips the two atomics).
-        alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci * impl_->alloc_tally_bands_) * kAllocTallySlots : nullptr,
-        alloc.adaptive ? impl_->d_alloc_tally_ + (2 * ci * impl_->alloc_tally_bands_ + 1) * kAllocTallySlots : nullptr,
-        directed, divergent_params, impl_->d_lat_lut_theta_, impl_->d_lat_lut_cdf_, impl_->d_lat_lut_flip_);
-    ck_reset(cudaGetLastError(), "kernel launch");
-    // S2: ev_end_kernel_ recorded inside the loop captures real kernel time.
-    // The original outside-loop placement (right next to ev_end_h2d_) collapsed
-    // kernel_ms to ~0ms after the multi-CI rewrite — they recorded back-to-back
-    // before any compute observed by the timer.
-    cudaEventRecord(impl_->ev_end_kernel_, impl_->stream_);
-    // All-zero-partition guard: set only here, i.e. once BOTH events of the pair
-    // are recorded — the flag's meaning is "the pair is recorded", not "the loop
-    // body was entered".
+    const auto transmission = impl_->LaunchCrystalTrace(layer, crystal);
     any_ci_dispatched = true;
-    // Integrate while the device traces the complementary exits.
+    // Preserve overlap: integrate the complementary transmission after enqueueing
+    // trace and its end event, before the layer completion wait.
     if (transmission.mask) {
-      const auto& view = impl_->planes_[0].desc;
-      assert(!alloc.adaptive || (impl_->ray_alloc_tally_.size() == 1 && impl_->ray_alloc_tally_[0].size() == 1));
-      const auto samples = impl_->transmission_.Accumulate(*impl_->scene_, transmission, impl_->wl_pool_host_,
-                                                          impl_->gen_seed_, view.proj, view.far_off != kNoFarPlane,
-                                                          alloc.adaptive ? &impl_->ray_alloc_tally_[0][0] : nullptr);
-      layer_stats.exit_count += samples.count;
-      layer_stats.exit_w_sum += static_cast<float>(samples.weight);
-      impl_->orientation_count_this_batch_ += transmission.TotalAttempts();
+      impl_->AccumulateLayerTransmission(layer, transmission);
     }
-    // S2: gate_ray_count_ is advanced for BOTH ms_modes now — the ms_mode==0
-    // path also draws prob via the gate stream so every dispatch (final or
-    // not) must consume a disjoint global_idx range to avoid stream collision
-    // across batches. Mirrors the monotone-counter discipline of transit/gen.
     impl_->gate_ray_count_ += ci_n;
     probe_win_off += ci_n;
-  }  // ci-loop
+  }
 
   // All-zero-partition guard: the ev_end_h2d_ / ev_end_kernel_ pair is recorded
   // INSIDE the loop on purpose (S2, see the comment at its record site) — but that
@@ -5106,180 +5278,7 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
     cudaEventRecord(impl_->ev_end_kernel_, impl_->stream_);
   }
 
-  // Online ray-allocation tally readback: an ASYNC D2H into pinned memory
-  // enqueued ahead of the synchronous 4B readback below, so it completes under
-  // that same wait — no new sync point, no synchronous copy of its own (a second
-  // cudaMemcpy here measured ~20µs per layer).
-  const size_t tally_floats = alloc.adaptive ? 2 * impl_->alloc_tally_cap_ * kAllocTallySlots : 0;
-  if (alloc.adaptive) {
-    ck_reset(cudaMemcpyAsync(impl_->h_alloc_tally_, impl_->d_alloc_tally_, tally_floats * sizeof(float),
-                             cudaMemcpyDeviceToHost, impl_->stream_),
-             "alloc tally readback");
-  }
-
-  // 4B readback (synchronous on the default stream — also the first sync
-  // point that surfaces async kernel errors: check the return value).
-  ck_reset(cudaMemcpy(&impl_->h_exit_count_, impl_->d_exit_count_, sizeof(uint32_t),
-                      cudaMemcpyDeviceToHost), "4B readback");
-  cudaEventRecord(impl_->ev_end_d2h_, impl_->stream_);
-  cudaEventSynchronize(impl_->ev_end_d2h_);
-
-  // Online ray-allocation tally: each ci's dealt count from the partition and
-  // its (Σw, Σw²) as the delta of the cumulative device slots since the last
-  // readback, with this entry's own correction divided out
-  // (core/shared/ray_allocation_shared.hpp). Reset each lamp dispatch so
-  // the next batch (even a tiny tail) never subtracts a bright winner.
-  if (alloc.adaptive) {
-    auto& layer_tally = impl_->ray_alloc_tally_[impl_->ms_layer_idx_];
-    bool reset_slots = lamp;
-    for (size_t ci = 0; ci < crystal_cnt; ci++) {
-      auto& entry = layer_tally[ci];
-      entry.rays += crystal_ray_num[ci];
-      const double inv_c = alloc.corrections[ci] > 0.0f ? 1.0 / static_cast<double>(alloc.corrections[ci]) : 0.0;
-      for (uint32_t b = 0; b < impl_->alloc_tally_bands_; ++b) {
-        double sum_w = 0.0;
-        double sum_w2 = 0.0;
-        const size_t base = 2 * (ci * impl_->alloc_tally_bands_ + b) * kAllocTallySlots;
-        for (uint32_t slot = 0; slot < kAllocTallySlots; slot++) {
-          const size_t iw = base + slot;
-          const size_t iw2 = iw + kAllocTallySlots;
-          sum_w += static_cast<double>(impl_->h_alloc_tally_[iw]) - impl_->h_alloc_tally_prev_[iw];
-          sum_w2 += static_cast<double>(impl_->h_alloc_tally_[iw2]) - impl_->h_alloc_tally_prev_[iw2];
-          reset_slots = reset_slots || impl_->h_alloc_tally_[iw] > Impl::kAllocTallyResetAt ||
-                        impl_->h_alloc_tally_[iw2] > Impl::kAllocTallyResetAt;
-        }
-        const double factor = inv_c / divergent::MomentScale(b);
-        entry.sum_w += std::max(0.0, sum_w) * factor;
-        entry.sum_w2 += std::max(0.0, sum_w2) * factor * factor;
-      }
-    }
-    if (reset_slots) {
-      // Stream-ordered before the next dispatch's kernel, so nothing is lost:
-      // every add so far is in this readback, every add from here on lands in
-      // the zeroed slots, and prev restarts at zero with them.
-      ck_reset(cudaMemsetAsync(impl_->d_alloc_tally_, 0, tally_floats * sizeof(float), impl_->stream_),
-               "cudaMemsetAsync d_alloc_tally (reset)");
-      std::fill(impl_->h_alloc_tally_prev_.begin(), impl_->h_alloc_tally_prev_.end(), 0.0f);
-    } else {
-      std::copy(impl_->h_alloc_tally_, impl_->h_alloc_tally_ + tally_floats, impl_->h_alloc_tally_prev_.begin());
-    }
-  }
-
-  // task-358.3 (test-only, renamed from component-mask capture ring): drain
-  // this layer's ray-mask capture ring into the session accumulators. All trace
-  // kernels are waited above (the 4B readback + event sync), so the counter +
-  // buffers are coherent. Clamp to capacity (the kernel's `cslot < comp_cap`
-  // guard drops overflow — assert-free like the cont ring). Accumulates across
-  // MS layers into captured_masks_/ws_.
-  if (impl_->capture_ray_mask_ && impl_->d_exit_comp_cnt_ != nullptr) {
-    uint32_t n_cap = 0u;
-    ck_reset(cudaMemcpy(&n_cap, impl_->d_exit_comp_cnt_, sizeof(uint32_t), cudaMemcpyDeviceToHost),
-             "component capture count readback");
-    size_t n_drain = std::min<size_t>(n_cap, impl_->exit_comp_cap_);
-    if (n_drain > 0) {
-      std::vector<uint64_t> masks(n_drain);
-      std::vector<float> ws(n_drain);
-      ck_reset(cudaMemcpy(masks.data(), impl_->d_exit_comp_mask_, n_drain * sizeof(unsigned long long),
-                          cudaMemcpyDeviceToHost), "component capture mask readback");
-      ck_reset(cudaMemcpy(ws.data(), impl_->d_exit_comp_w_, n_drain * sizeof(float), cudaMemcpyDeviceToHost),
-               "component capture weight readback");
-      impl_->captured_masks_.insert(impl_->captured_masks_.end(), masks.begin(), masks.end());
-      impl_->captured_ws_.insert(impl_->captured_ws_.end(), ws.begin(), ws.end());
-    }
-  }
-
-  // Timing reads are NON-FATAL: reading a timing event is DIAGNOSTIC ONLY — the three
-  // values below feed nothing but the ILOG_DEBUG line directly underneath. This helper
-  // is therefore deliberately NON-FATAL, unlike the three fatal error helpers in this
-  // file (CheckCuda / TraceLayer's ck_reset / Recombine's ck): it warns, CLEARS the
-  // sticky error so a failed timer read cannot be mis-attributed to the next
-  // kernel-launch check, and reports 0 ms for that segment. Letting a failed *timer
-  // read* discard the whole GPU backend is the diagnostic-failure-amplified-into-
-  // functional-failure mistake this task exists to remove. A genuine CUDA fault does
-  // not hide here: every other call site checks its own direct return value.
-  auto elapsed_ms_nonfatal = [this](cudaEvent_t begin, cudaEvent_t end, const char* ctx) -> float {
-    float ms = 0.0f;
-    const cudaError_t e = cudaEventElapsedTime(&ms, begin, end);
-    if (e != cudaSuccess) {
-      if (impl_->logger != nullptr) {
-        ILOG_WARN(*impl_->logger,
-                  "CudaTraceBackend::TraceLayer: {} timing read failed: {}; reporting 0ms",
-                  ctx, cudaGetErrorString(e));
-      }
-      (void)cudaGetLastError();  // consume it here; do not leave it for the next check
-      return 0.0f;
-    }
-    return ms;
-  };
-  const float h2d_ms    = elapsed_ms_nonfatal(impl_->ev_start_h2d_,  impl_->ev_end_h2d_,    "H2D");
-  const float kernel_ms = elapsed_ms_nonfatal(impl_->ev_end_h2d_,    impl_->ev_end_kernel_, "kernel");
-  const float d2h_ms    = elapsed_ms_nonfatal(impl_->ev_end_kernel_, impl_->ev_end_d2h_,    "D2H");
-
-  if (impl_->logger != nullptr) {
-    ILOG_DEBUG(*impl_->logger,
-               "CudaTraceBackend::TraceLayer: n={} ms_layer={} ms_mode={} ms_prob={:.3f} "
-               "exit_count={} H2D={:.2f}ms kernel={:.2f}ms D2H={:.2f}ms",
-               n, impl_->ms_layer_idx_, ms_mode, ms_prob,
-               impl_->h_exit_count_, h2d_ms, kernel_ms, d2h_ms);
-  }
-
-  if (impl_->h_exit_count_ >= impl_->exit_cap_) {
-    if (impl_->logger != nullptr) {
-      ILOG_WARN(*impl_->logger,
-                "CudaTraceBackend::TraceLayer: exit buffer overflow (count={} cap={}); tail dropped",
-                impl_->h_exit_count_, impl_->exit_cap_);
-    }
-    impl_->h_exit_count_ = static_cast<uint32_t>(impl_->exit_cap_);
-  }
-
-  // gate PCG counter was advanced per-ci inside the loop (monotone), so no
-  // layer-level advance here.
-
-  // Continuation-count readback (only meaningful for ms_mode==1). Reads the OUT
-  // slot counter this layer's ci-loop appended into; the kernel leaves it
-  // untouched on the ms_mode==0 (final) path.
-  size_t cont_count_for_handle = 0u;
-  if (ms_mode == 1u) {
-    ck_reset(cudaMemcpy(&impl_->h_cont_count_, impl_->d_cont_count_[out_slot], sizeof(uint32_t),
-                        cudaMemcpyDeviceToHost), "4B cont_count readback");
-    if (impl_->h_cont_count_ >= impl_->cont_cap_[out_slot]) {
-      if (impl_->logger != nullptr) {
-        ILOG_WARN(*impl_->logger,
-                  "CudaTraceBackend::TraceLayer: cont buffer overflow (count={} cap={}); tail dropped",
-                  impl_->h_cont_count_, impl_->cont_cap_[out_slot]);
-      }
-      impl_->h_cont_count_ = static_cast<uint32_t>(impl_->cont_cap_[out_slot]);
-    }
-    cont_count_for_handle = impl_->h_cont_count_;
-  } else {
-    impl_->h_cont_count_ = 0u;
-  }
-
-  // Preserve the fused device path's existing renderer-0 statistic (the
-  // primary renderer's in-bounds landed weight; summing the N slots would count
-  // a ray imaged by several renderers several times). The device slots are then
-  // zeroed and the layer folded into the host doubles (see
-  // `window_landed_weight_`): no float accumulates past one layer, and the drain
-  // hands out the doubles. The synchronous cudaMemcpy on the NULL stream orders
-  // after the kernels on `stream_` (created blocking), and the memset that
-  // follows it orders before the next layer's launch the same way.
-  layer_stats.exit_count += impl_->h_exit_count_;
-  if (impl_->d_landed_weight_ != nullptr) {
-    const size_t n_slots = impl_->planes_.size();
-    std::vector<float> layer_lws(n_slots, 0.0f);
-    ck_reset(cudaMemcpy(layer_lws.data(), impl_->d_landed_weight_, n_slots * sizeof(float),
-                        cudaMemcpyDeviceToHost),
-             "TraceLayer landed_weight readback");
-    ck_reset(cudaMemset(impl_->d_landed_weight_, 0, n_slots * sizeof(float)),
-             "TraceLayer landed_weight reset");
-    for (size_t r = 0; r < n_slots; ++r) {
-      impl_->window_landed_weight_[r] += static_cast<double>(layer_lws[r]);
-    }
-    layer_stats.exit_w_sum += n_slots > 0 ? layer_lws[0] : 0.0f;
-  }
-  // Direct samples count before projection, as on Metal. They never
-  // occupy d_exit_ records or alter the device count used by DrainExits.
-  return std::make_unique<CudaLayerHandle>(cont_count_for_handle, layer_stats);
+  return impl_->CompleteLayer(layer);
 }
 
 RootRaySource CudaTraceBackend::Recombine(LayerHandlePtr handle, const RecombineSpec& spec) {

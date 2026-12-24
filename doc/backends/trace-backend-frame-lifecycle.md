@@ -321,3 +321,33 @@ The scene borrow is immutable for the session and cache reuse is still pointer k
 seam checks its existing scene/renderer requirements; full scene validation and backend
 eligibility remain above it. Empty later layers, supported generation routes, filters and
 proposal restrictions keep their existing behavior.
+
+## CUDA layer execution
+
+The public `TraceLayer` remains the per-layer coordinator. It rejects an inactive session
+and returns immediately on zero input, clearing the stale host continuation count without
+allocating or recording events. `PrepareLayer` resolves `TraceMsMode`, continuation slots
+and the layer deal, preserves the emitted-equivalent delta, sizes the appropriate buffers
+and resets output counters, first-layer color carry and optional capture once.
+
+Only a nonzero crystal deal creates a `CrystalDispatch`. `BindCrystalGeometry` keeps the
+host fallback crystal alive through input preparation and tracing; the device route binds
+pool bases and the per-crystal shape table. Both refresh the latitude LUT at the same point.
+`PrepareRootInput` selects device generation, host generation or device continuation transit.
+It retains each route's weight multiplication, independent RNG base and orientation count.
+The coordinator advances the continuation slice only after transit and the probe/gate
+windows only after that crystal's trace and complementary transmission.
+
+`LaunchCrystalTrace` packs native launch inputs and selects the existing Sun, finite-distance
+or single-exit specialization. Physical support, directed encoding and `TraceMsMode` retain
+their existing authorities. Its two events bracket the one trace launch; transmission is
+integrated on the host after the end event is enqueued and before completion waits. If every
+crystal deal is zero, the coordinator records both events before completing the layer.
+
+`CompleteLayer` queues the pinned asynchronous allocation-tally copy before the existing
+synchronous exit-count copy and event wait. `FoldLayerAllocation` applies per-entry correction
+to cumulative first/second-moment deltas and preserves the stream-ordered reset policy.
+`DrainLayerCapture` reads the coherent ring after that wait. Timing errors warn and consume
+the CUDA sticky error; operational failures use `CheckLayerCuda` to reset and throw with the
+existing diagnostic. Continuation counts, overflow diagnostics and landed-weight folding
+follow in the existing order. There are no new waits, copies, launches or retained caches.
