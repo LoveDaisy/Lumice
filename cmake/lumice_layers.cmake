@@ -32,6 +32,7 @@ set(LUMICE_LAYER_foundation_FILES
   util/slider_format_rules.hpp
   core/axis_pose_density.cpp
   core/axis_pose_density.hpp
+  core/prism_transmission.hpp
   core/quadrature.cpp
   core/quadrature.hpp
   core/buffer.hpp
@@ -270,6 +271,8 @@ set(LUMICE_LAYER_sim_FILES
   core/device_filter_desc.cpp
   core/device_filter_desc.hpp
   core/divergent_pose.hpp
+  core/axis_density_cache.cpp
+  core/axis_density_cache.hpp
   core/divergent_sampler.cpp
   core/divergent_sampler.hpp
   core/lamp_path_plan.cpp

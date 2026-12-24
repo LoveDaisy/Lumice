@@ -1,4 +1,5 @@
 #include "core/prism_path_geometry.hpp"
+#include "core/prism_transmission.hpp"
 
 #if defined(LUMICE_DIVERGENT_SHARED_H_) || defined(LM_PCG_SHARED_H_)
 #error "Prism geometry must not depend on finite-source sampling or RNG"

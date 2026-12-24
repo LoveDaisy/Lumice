@@ -13,6 +13,7 @@
 
 #include "config/config_manager.hpp"
 #include "config/light_config.hpp"
+#include "core/axis_density_cache.hpp"
 #include "core/axis_pose_density.hpp"
 #include "core/backend/cpu_trace_backend.hpp"
 #include "core/backend/lamp_sampling.hpp"
@@ -422,12 +423,22 @@ TEST(DivergentSampler, DeviceNormalizersFollowFullCrystalRotationsAndReconfigure
   const auto scene = MakeLampScene();
   const auto& lamp = *scene.light_source_.lamp_;
   auto rotate = [&](float center) {
+    auto saved_axis = scene.ms_[0].setting_[0].crystal_.axis_;
+    saved_axis.latitude_dist = { lumice::DistributionType::kGaussian, center, 2.0f };
+    const auto saved = lumice::PreparedAxisDensity(saved_axis);
+    const double normalizer = saved.LatitudeNormalizer();
     auto axis = scene.ms_[0].setting_[0].crystal_.axis_;
     // Reuse the same config storage across batches and then change one parameter on restart.
     for (float spread : { 1.0f, 1.0f, 3.0f, 1.0f }) {
       for (size_t i = 0; i < lumice::kMaxCrystalNum; ++i) {
         axis.latitude_dist = { lumice::DistributionType::kGaussian, center + static_cast<float>(i), spread };
+        axis.azimuth_dist = { lumice::DistributionType::kGaussian, static_cast<float>(i), 30.0f };
+        axis.roll_dist = { lumice::DistributionType::kGaussian, 0, 10.0f + spread };
         const lumice::AxisPoseDensity fresh(axis);
+        const auto cached = lumice::PreparedAxisDensity(axis);
+        EXPECT_EQ(cached.LatitudeNormalizer(), fresh.LatitudeNormalizer());
+        EXPECT_EQ(cached.EvaluateAngles(.3, .2, .4).value, fresh.EvaluateAngles(.3, .2, .4).value);
+        EXPECT_EQ(saved.LatitudeNormalizer(), normalizer);
         const auto params = lumice::MakeDeviceDivergentParams(lamp, axis, {});
         EXPECT_EQ(params.density.latitude_normalizer, static_cast<float>(fresh.LatitudeNormalizer()));
       }
