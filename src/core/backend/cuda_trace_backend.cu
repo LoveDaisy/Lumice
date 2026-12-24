@@ -3,7 +3,7 @@
 // CUDA backend for TraceBackend (NVIDIA GPUs).
 //
 // As-built scope:
-//   - BeginSession / EndSession / Reset: device lifecycle + geometry H2D.
+//   - BeginSession / EndSession: ordered session preparation and retained storage.
 //   - TraceLayer: device root generation (gen_root_kernel) on the first layer,
 //     transit_multi_ms_kernel on continuation layers, then the polygon-slab
 //     trace kernel, with 4B exit/continuation count readbacks. The host
@@ -2604,10 +2604,19 @@ struct CudaTraceBackend::Impl {
   std::mt19937 drain_rng_{0u};
   bool         drain_seeded_ = false;
 
-  // keep_persistent_buffers=true (per-batch EndSession) preserves the large
-  // device + pinned buffers across sessions to avoid per-batch alloc churn;
-  // false (error paths + destructor) is full teardown. See definition.
-  void Reset(bool keep_persistent_buffers = false);
+  // Session borrows/probes end per batch; retained storage ends only on failure
+  // or destruction. Neither cleanup operation rewinds the lifetime RNG streams.
+  void ClearSession();
+  void ReleaseRetainedResources();
+  void Reset();
+
+  void PrepareBatch(const SessionSpec& spec);
+  Crystal PrepareGeometry(const SessionSpec& spec);
+  bool PrepareWavelengthPool(const SessionSpec& spec, const Crystal& crystal_for_geom);
+  void PrepareRandomStreams(const SessionSpec& spec);
+  void PrepareExitBindings(const SessionSpec& spec, const Crystal& crystal_for_geom, bool refresh_plan);
+  void PrepareRenderers(const SessionSpec& spec);
+  void EnsureSubmissionResources();
   void EnsureSessionBuffers(size_t n);
   void EnsureFilterBuffers(const SessionSpec& spec);
   // Grow ONLY the exit buffer for a device-roots continuation layer, leaving the
@@ -2673,14 +2682,9 @@ struct CudaTraceBackend::Impl {
   void BuildGeomPool(const SceneConfig& scene, size_t ray_num, size_t k_shape);
 };
 
-void CudaTraceBackend::Impl::Reset(bool keep_persistent_buffers) {
-  // cudaFree / cudaFreeHost on nullptr are no-ops per CUDA spec, so we don't
-  // need explicit allocated-flag guards. Errors are intentionally ignored —
-  // teardown must not throw.
-  //
-  // [TEST-ONLY] Release the RNG probe on every Reset (session teardown) — it is
-  // armed per-test before a TraceLayer and read back before EndSession, so it
-  // never needs to persist across the keep-buffers path. nullptr in production.
+void CudaTraceBackend::Impl::ClearSession() {
+  // Only probes are session-owned allocations. Native ray, scene and image
+  // storage (including undrained windows) belongs to ReleaseRetainedResources.
   cudaFree(d_rng_probe_);
   d_rng_probe_ = nullptr;
   rng_probe_cap_ = 0;
@@ -2691,181 +2695,7 @@ void CudaTraceBackend::Impl::Reset(bool keep_persistent_buffers) {
   d_lat_attempts_ = nullptr;
   lat_attempts_cap_ = 0;
   lat_attempts_ci_start_ = 0;
-  //
-  // scrum-cuda-async-engine-port (304.2): per-batch EndSession passes
-  // keep_persistent_buffers=true so the large device + pinned buffers
-  // (ray/cont/exit/geometry/xyz/wl-pool) and their capacity trackers PERSIST
-  // across sessions, reused via the idempotent EnsureSessionBuffers fast-path
-  // (buffers_allocated_ && n_roots_ == n) + grow-only EnsureGeomCapacity. This
-  // mirrors Metal's Reset() which never frees MTLBuffers between sessions
-  // (metal_trace_backend.mm:1807) and eliminates the per-batch cudaMalloc +
-  // cudaHostAlloc churn that pinned CUDA throughput to GPU ~1-2% utilization
-  // (root cause: explore-303). Full teardown (keep_persistent_buffers=false)
-  // runs on error paths + the destructor.
 
-  // scrum-306.2 increment 4: filter descriptors are now PERSISTED across the
-  // per-batch keep path (EnsureFilterBuffers is idempotent on filter_built_), so
-  // they are freed only on full teardown below — not every session end.
-
-  if (!keep_persistent_buffers) {
-    // 330.2 S6 LUT buffers — fixed-size (LatLut::kNodes floats), scene- and
-    // batch-independent, and EnsureLatLutBuffers already no-ops when non-null:
-    // same shape as the filter descriptors above, so free only on full teardown.
-    // Freeing them unconditionally on every per-batch Reset (as before) forced
-    // EnsureLatLutBuffers to realloc all three on every batch's first
-    // UploadLatLut call regardless of axis path — including kFullSphere/
-    // kNoRandom scenes that never read them — because EnsureLatLutBuffers runs
-    // before UploadLatLut's SelectLatPath gate.
-    cudaFree(d_lat_lut_theta_); d_lat_lut_theta_ = nullptr;
-    cudaFree(d_lat_lut_cdf_);   d_lat_lut_cdf_ = nullptr;
-    cudaFree(d_lat_lut_flip_);  d_lat_lut_flip_ = nullptr;
-    cudaFree(d_poly_n_);     d_poly_n_ = nullptr;
-    cudaFree(d_poly_d_);     d_poly_d_ = nullptr;
-    cudaFree(d_poly_fn_);    d_poly_fn_ = nullptr;
-    cudaFree(d_tri_vtx_);    d_tri_vtx_ = nullptr;
-    cudaFree(d_tri_norm_);   d_tri_norm_ = nullptr;
-    cudaFree(d_tri_area_);   d_tri_area_ = nullptr;
-    cudaFree(d_tri_to_poly_); d_tri_to_poly_ = nullptr;
-    // scrum-306.2 geometry pool — freed only on full teardown (persists across
-    // the per-batch keep_persistent path so it is uploaded once per scene).
-    cudaFree(d_pool_poly_n_);      d_pool_poly_n_ = nullptr;
-    cudaFree(d_pool_poly_d_);      d_pool_poly_d_ = nullptr;
-    cudaFree(d_pool_poly_fn_);     d_pool_poly_fn_ = nullptr;
-    cudaFree(d_pool_tri_vtx_);     d_pool_tri_vtx_ = nullptr;
-    cudaFree(d_pool_tri_norm_);    d_pool_tri_norm_ = nullptr;
-    cudaFree(d_pool_tri_area_);    d_pool_tri_area_ = nullptr;
-    cudaFree(d_pool_tri_to_poly_); d_pool_tri_to_poly_ = nullptr;
-    cudaFree(d_pool_shape_table_); d_pool_shape_table_ = nullptr;  // K-shape pool
-    cudaFree(d_pool_shape_table_fb_); d_pool_shape_table_fb_ = nullptr;  // K-shape fallback
-    pool_shape_slot_cap_ = 0;
-    pool_poly_off_.clear(); pool_poly_cnt_.clear();
-    pool_tri_off_.clear();  pool_tri_cnt_.clear();
-    layer_ci_base_.clear(); pool_crystals_.clear();
-    ci_pool_slot_base_.clear(); ci_pool_shape_count_.clear();  // K-shape pool
-    pool_shape_count_this_batch_ = 0;
-    orientation_count_this_batch_ = 0;
-    emitted_ray_equivalent_delta_this_batch_ = 0.0;
-    geom_pool_built_ = false;
-    pool_scene_ = nullptr;
-    // increment 4: filter descriptors + wl pool persist across the keep path;
-    // free + invalidate them only here on full teardown (d_wl_pool_ freed below).
-    cudaFree(d_lamp_plan_); d_lamp_plan_ = nullptr;
-    lamp_directed_ = false;
-    packed_roots_ = false;
-    cudaFree(d_filter_desc_);      d_filter_desc_ = nullptr;
-    cudaFree(d_complex_sub_desc_); d_complex_sub_desc_ = nullptr;
-    // task-device-flat-and-terms: parallel flat buffer for AND-term counts;
-    // rebuilt alongside d_complex_sub_desc_ (including the color-rebuild
-    // re-upload — see EnsureFilterBuffers).
-    cudaFree(d_and_term_counts_);  d_and_term_counts_ = nullptr;
-    // task-358.2 (cuda-color-parity): Design-2 color-region buffers persist with
-    // the physical filter descriptors (built together in EnsureFilterBuffers);
-    // free them together on full teardown.
-    cudaFree(d_color_filter_desc_);   d_color_filter_desc_ = nullptr;
-    cudaFree(d_color_bit_map_);       d_color_bit_map_     = nullptr;
-    color_gate_table_ = ColorGateTable{};
-    class_table_      = ColorClassTable{};
-    class_count_      = 0;
-    has_color_groups_ = false;
-    color_desc_offset_ = 0u;
-    color_bits_offset_ = 0u;
-    filter_built_ = false;
-    wl_pool_uploaded_ = false;
-    filter_desc_max_ci_ = 0u;
-    filter_n_slot_ = 0u;
-    crystal_config_id_ = kInvalidIdU16;
-    final_layer_filter_configs_.clear();
-    final_layer_crystals_.clear();
-    final_layer_axis_dists_.clear();
-    final_ms_layer_idx_ = 0u;
-    final_ms_prob_ = 0.0f;
-    // Grow-only geometry capacities track the freed buffers above; zero them so
-    // a fresh session re-allocates rather than reusing a dangling capacity.
-    alloc_poly_cap_ = 0;
-    alloc_tri_cap_ = 0;
-    cudaFree(d_rot_c2w_);      d_rot_c2w_ = nullptr;
-    cudaFree(d_dirs_);         d_dirs_ = nullptr;
-    cudaFree(d_pos_);          d_pos_ = nullptr;
-    cudaFree(d_ws_);           d_ws_ = nullptr;
-    cudaFree(d_from_poly_);    d_from_poly_ = nullptr;
-    cudaFree(d_root_wl_idx_);  d_root_wl_idx_ = nullptr;
-    cudaFree(d_root_component_); d_root_component_ = nullptr;  // task-331.6
-    cudaFree(d_root_pool_shape_); d_root_pool_shape_ = nullptr;  // K-shape pool
-    cudaFree(d_wl_pool_);      d_wl_pool_ = nullptr;
-    for (int s = 0; s < 2; ++s) {
-      cudaFree(d_cont_d_[s]);      d_cont_d_[s] = nullptr;
-      cudaFree(d_cont_w_[s]);      d_cont_w_[s] = nullptr;
-      cudaFree(d_cont_wl_idx_[s]); d_cont_wl_idx_[s] = nullptr;
-      cudaFree(d_cont_component_[s]); d_cont_component_[s] = nullptr;  // task-331.6
-      cudaFree(d_cont_count_[s]);  d_cont_count_[s] = nullptr;
-    }
-    cudaFree(d_exit_);         d_exit_ = nullptr;
-    cudaFree(d_exit_count_);   d_exit_count_ = nullptr;
-    // task-331.6 (test-only) component-mask capture ring.
-    cudaFree(d_exit_comp_mask_); d_exit_comp_mask_ = nullptr;
-    cudaFree(d_exit_comp_w_);    d_exit_comp_w_    = nullptr;
-    cudaFree(d_exit_comp_cnt_);  d_exit_comp_cnt_  = nullptr;
-    exit_comp_cap_ = 0;
-    // S2 device-fused XYZ accumulation buffers.
-    cudaFree(d_xyz_buf_);      d_xyz_buf_ = nullptr;
-    cudaFree(d_xyz_buf_fold_); d_xyz_buf_fold_ = nullptr;
-    xyz_pix_capacity_ = 0;
-    far_pix_capacity_ = 0;
-    cudaFree(d_landed_weight_); d_landed_weight_ = nullptr;
-    landed_weight_capacity_ = 0;
-    window_landed_weight_.clear();
-    alloc_dims_.clear();  // buffer freed → clear its remembered dims
-    alloc_far_.clear();
-    cudaFree(d_renderers_);  d_renderers_ = nullptr;
-    // Full teardown; normal drain-and-zero lives in ReadbackClassLanes.
-    cudaFree(d_class_lane_buf_); d_class_lane_buf_ = nullptr;
-    class_lane_pix_capacity_ = 0;
-    cudaFree(d_anchor_buf_); d_anchor_buf_ = nullptr;
-    cudaFree(d_alloc_tally_); d_alloc_tally_ = nullptr;
-    cudaFreeHost(h_alloc_tally_); h_alloc_tally_ = nullptr;
-    h_alloc_tally_prev_.clear();
-    alloc_tally_cap_ = 0;
-    ray_alloc_tally_.clear();
-
-    cudaFreeHost(pinned_dirs_);        pinned_dirs_ = nullptr;
-    cudaFreeHost(pinned_pos_);         pinned_pos_ = nullptr;
-    cudaFreeHost(pinned_ws_);          pinned_ws_ = nullptr;
-    cudaFreeHost(pinned_from_poly_);   pinned_from_poly_ = nullptr;
-    cudaFreeHost(pinned_root_wl_idx_); pinned_root_wl_idx_ = nullptr;
-    cudaFreeHost(pinned_rot_c2w_);     pinned_rot_c2w_ = nullptr;
-    cudaFreeHost(pinned_root_pool_shape_); pinned_root_pool_shape_ = nullptr;
-    cudaFreeHost(pinned_cont_count_);  pinned_cont_count_ = nullptr;
-    cudaFreeHost(pinned_exit_);        pinned_exit_ = nullptr;
-
-    if (events_created_) {
-      cudaEventDestroy(ev_start_h2d_);
-      cudaEventDestroy(ev_end_h2d_);
-      cudaEventDestroy(ev_end_kernel_);
-      cudaEventDestroy(ev_end_d2h_);
-      events_created_ = false;
-    }
-    if (stream_created_) {  // scrum-306.2 async-stream
-      cudaStreamDestroy(stream_);
-      stream_created_ = false;
-    }
-
-    // Capacity trackers tied to the freed persistent buffers + the
-    // EnsureSessionBuffers idempotent-fastpath key (buffers_allocated_/n_roots_)
-    // are zeroed ONLY here — leaving them intact on the persistent path is what
-    // lets the next BeginSession skip re-allocation.
-    exit_cap_ = 0;
-    alloc_exit_cap_ = 0;
-    cont_cap_[0] = 0;
-    cont_cap_[1] = 0;
-    root_cap_ = 0;
-    n_roots_ = 0;
-    buffers_allocated_ = false;
-  }
-
-  // Session state — always reset. The next BeginSession re-initialises these;
-  // clearing here matches the prior Reset() contract and keeps accumulators /
-  // RAII vectors clean. (poly_cnt_/tri_cnt_ describe the current crystal and are
-  // re-set by BeginSession's UploadCrystalGeometry before any read.)
   ray_alloc_carry_.clear();
   poly_cnt_ = 0;
   tri_cnt_ = 0;
@@ -2873,10 +2703,6 @@ void CudaTraceBackend::Impl::Reset(bool keep_persistent_buffers) {
   h_cont_count_ = 0;
   ms_layer_idx_ = 0u;
   n_ms_layers_ = 0u;
-  // increment 4: filter-descriptor state (filter_desc_max_ci_/filter_n_slot_/
-  // crystal_config_id_/final_layer_*/final_ms_*) is produced by EnsureFilterBuffers
-  // and now PERSISTS across the per-batch keep path — reset only on full teardown
-  // (keep=false block above), not here, or the idempotent-skip path reads zeros.
   // Per-renderer session state (projection + offsets) is per-session; the
   // persistent allocation record (alloc_dims_) deliberately survives.
   planes_.clear();
@@ -2885,10 +2711,150 @@ void CudaTraceBackend::Impl::Reset(bool keep_persistent_buffers) {
   scene_ = nullptr;
   render_ = nullptr;
   ray_alloc_ = nullptr;
-  // transit_seed_ / transit_ray_count_ / transit_seeded_ and the gate_*
-  // counterparts are deliberately NOT cleared — the first-seeding gate in
-  // BeginSession resets the monotone counter exactly once per spec.seed,
-  // matching the Metal `transit_ray_count_` discipline (scrum-267).
+  // All RNG seeds, seeded gates and monotone counters survive both cleanups.
+}
+
+void CudaTraceBackend::Impl::ReleaseRetainedResources() {
+
+  cudaFree(d_lat_lut_theta_); d_lat_lut_theta_ = nullptr;
+  cudaFree(d_lat_lut_cdf_);   d_lat_lut_cdf_ = nullptr;
+  cudaFree(d_lat_lut_flip_);  d_lat_lut_flip_ = nullptr;
+  cudaFree(d_poly_n_);     d_poly_n_ = nullptr;
+  cudaFree(d_poly_d_);     d_poly_d_ = nullptr;
+  cudaFree(d_poly_fn_);    d_poly_fn_ = nullptr;
+  cudaFree(d_tri_vtx_);    d_tri_vtx_ = nullptr;
+  cudaFree(d_tri_norm_);   d_tri_norm_ = nullptr;
+  cudaFree(d_tri_area_);   d_tri_area_ = nullptr;
+  cudaFree(d_tri_to_poly_); d_tri_to_poly_ = nullptr;
+
+  cudaFree(d_pool_poly_n_);      d_pool_poly_n_ = nullptr;
+  cudaFree(d_pool_poly_d_);      d_pool_poly_d_ = nullptr;
+  cudaFree(d_pool_poly_fn_);     d_pool_poly_fn_ = nullptr;
+  cudaFree(d_pool_tri_vtx_);     d_pool_tri_vtx_ = nullptr;
+  cudaFree(d_pool_tri_norm_);    d_pool_tri_norm_ = nullptr;
+  cudaFree(d_pool_tri_area_);    d_pool_tri_area_ = nullptr;
+  cudaFree(d_pool_tri_to_poly_); d_pool_tri_to_poly_ = nullptr;
+  cudaFree(d_pool_shape_table_); d_pool_shape_table_ = nullptr;  // K-shape pool
+  cudaFree(d_pool_shape_table_fb_); d_pool_shape_table_fb_ = nullptr;  // K-shape fallback
+  pool_shape_slot_cap_ = 0;
+  pool_poly_off_.clear(); pool_poly_cnt_.clear();
+  pool_tri_off_.clear();  pool_tri_cnt_.clear();
+  layer_ci_base_.clear(); pool_crystals_.clear();
+  ci_pool_slot_base_.clear(); ci_pool_shape_count_.clear();  // K-shape pool
+  pool_shape_count_this_batch_ = 0;
+  orientation_count_this_batch_ = 0;
+  emitted_ray_equivalent_delta_this_batch_ = 0.0;
+  geom_pool_built_ = false;
+  pool_scene_ = nullptr;
+
+  cudaFree(d_lamp_plan_); d_lamp_plan_ = nullptr;
+  lamp_directed_ = false;
+  packed_roots_ = false;
+  cudaFree(d_filter_desc_);      d_filter_desc_ = nullptr;
+  cudaFree(d_complex_sub_desc_); d_complex_sub_desc_ = nullptr;
+
+  cudaFree(d_and_term_counts_);  d_and_term_counts_ = nullptr;
+
+  cudaFree(d_color_filter_desc_);   d_color_filter_desc_ = nullptr;
+  cudaFree(d_color_bit_map_);       d_color_bit_map_     = nullptr;
+  color_gate_table_ = ColorGateTable{};
+  class_table_      = ColorClassTable{};
+  class_count_      = 0;
+  has_color_groups_ = false;
+  color_desc_offset_ = 0u;
+  color_bits_offset_ = 0u;
+  filter_built_ = false;
+  wl_pool_uploaded_ = false;
+  filter_desc_max_ci_ = 0u;
+  filter_n_slot_ = 0u;
+  crystal_config_id_ = kInvalidIdU16;
+  final_layer_filter_configs_.clear();
+  final_layer_crystals_.clear();
+  final_layer_axis_dists_.clear();
+  final_ms_layer_idx_ = 0u;
+  final_ms_prob_ = 0.0f;
+
+  alloc_poly_cap_ = 0;
+  alloc_tri_cap_ = 0;
+  cudaFree(d_rot_c2w_);      d_rot_c2w_ = nullptr;
+  cudaFree(d_dirs_);         d_dirs_ = nullptr;
+  cudaFree(d_pos_);          d_pos_ = nullptr;
+  cudaFree(d_ws_);           d_ws_ = nullptr;
+  cudaFree(d_from_poly_);    d_from_poly_ = nullptr;
+  cudaFree(d_root_wl_idx_);  d_root_wl_idx_ = nullptr;
+  cudaFree(d_root_component_); d_root_component_ = nullptr;  // component identities
+  cudaFree(d_root_pool_shape_); d_root_pool_shape_ = nullptr;  // K-shape pool
+  cudaFree(d_wl_pool_);      d_wl_pool_ = nullptr;
+  for (int s = 0; s < 2; ++s) {
+    cudaFree(d_cont_d_[s]);      d_cont_d_[s] = nullptr;
+    cudaFree(d_cont_w_[s]);      d_cont_w_[s] = nullptr;
+    cudaFree(d_cont_wl_idx_[s]); d_cont_wl_idx_[s] = nullptr;
+    cudaFree(d_cont_component_[s]); d_cont_component_[s] = nullptr;  // component identities
+    cudaFree(d_cont_count_[s]);  d_cont_count_[s] = nullptr;
+  }
+  cudaFree(d_exit_);         d_exit_ = nullptr;
+  cudaFree(d_exit_count_);   d_exit_count_ = nullptr;
+
+  cudaFree(d_exit_comp_mask_); d_exit_comp_mask_ = nullptr;
+  cudaFree(d_exit_comp_w_);    d_exit_comp_w_    = nullptr;
+  cudaFree(d_exit_comp_cnt_);  d_exit_comp_cnt_  = nullptr;
+  exit_comp_cap_ = 0;
+
+  cudaFree(d_xyz_buf_);      d_xyz_buf_ = nullptr;
+  cudaFree(d_xyz_buf_fold_); d_xyz_buf_fold_ = nullptr;
+  xyz_pix_capacity_ = 0;
+  far_pix_capacity_ = 0;
+  cudaFree(d_landed_weight_); d_landed_weight_ = nullptr;
+  landed_weight_capacity_ = 0;
+  window_landed_weight_.clear();
+  alloc_dims_.clear();  // buffer freed → clear its remembered dims
+  alloc_far_.clear();
+  cudaFree(d_renderers_);  d_renderers_ = nullptr;
+
+  cudaFree(d_class_lane_buf_); d_class_lane_buf_ = nullptr;
+  class_lane_pix_capacity_ = 0;
+  cudaFree(d_anchor_buf_); d_anchor_buf_ = nullptr;
+  cudaFree(d_alloc_tally_); d_alloc_tally_ = nullptr;
+  cudaFreeHost(h_alloc_tally_); h_alloc_tally_ = nullptr;
+  h_alloc_tally_prev_.clear();
+  alloc_tally_cap_ = 0;
+  ray_alloc_tally_.clear();
+
+  cudaFreeHost(pinned_dirs_);        pinned_dirs_ = nullptr;
+  cudaFreeHost(pinned_pos_);         pinned_pos_ = nullptr;
+  cudaFreeHost(pinned_ws_);          pinned_ws_ = nullptr;
+  cudaFreeHost(pinned_from_poly_);   pinned_from_poly_ = nullptr;
+  cudaFreeHost(pinned_root_wl_idx_); pinned_root_wl_idx_ = nullptr;
+  cudaFreeHost(pinned_rot_c2w_);     pinned_rot_c2w_ = nullptr;
+  cudaFreeHost(pinned_root_pool_shape_); pinned_root_pool_shape_ = nullptr;
+  cudaFreeHost(pinned_cont_count_);  pinned_cont_count_ = nullptr;
+  cudaFreeHost(pinned_exit_);        pinned_exit_ = nullptr;
+
+  // A failed create can leave a prefix of the event set acquired.
+  for (auto* event : { &ev_start_h2d_, &ev_end_h2d_, &ev_end_kernel_, &ev_end_d2h_ }) {
+    if (*event != nullptr) {
+      cudaEventDestroy(*event);
+      *event = nullptr;
+    }
+  }
+  events_created_ = false;
+  if (stream_created_) {
+    cudaStreamDestroy(stream_);
+    stream_created_ = false;
+  }
+
+  exit_cap_ = 0;
+  alloc_exit_cap_ = 0;
+  cont_cap_[0] = 0;
+  cont_cap_[1] = 0;
+  root_cap_ = 0;
+  n_roots_ = 0;
+  buffers_allocated_ = false;
+}
+
+void CudaTraceBackend::Impl::Reset() {
+  ClearSession();
+  ReleaseRetainedResources();
 }
 
 void CudaTraceBackend::Impl::EnsureGeomCapacity(size_t poly_cnt, size_t tri_cnt) {
@@ -4142,6 +4108,282 @@ CudaTraceBackend::~CudaTraceBackend() {
   }
 }
 
+void CudaTraceBackend::Impl::PrepareBatch(const SessionSpec& spec) {
+  if (spec.scene == nullptr || spec.scene->ms_.empty() || spec.scene->ms_[0].setting_.empty()) {
+    throw BackendUnavailableError("CudaTraceBackend::BeginSession: empty SceneConfig.ms_/setting_");
+  }
+
+  scene_ = spec.scene;
+  render_ = spec.renders.empty() ? nullptr : spec.renders[0];
+  ray_alloc_ = spec.ray_alloc;
+  wl_ = spec.wl;
+
+  assert(!rng_seeded_ || spec.seed == 0 || spec.seed == rng_seeded_seed_);
+  if (spec.seed != 0 && !rng_seeded_) {
+    rng_.SetSeed(spec.seed);
+    rng_seeded_seed_ = spec.seed;
+    rng_seeded_      = true;
+  }
+  ray_alloc_carry_.clear();  // per-(layer,ci) partition carry — fresh per session
+
+  pool_shape_count_this_batch_ = 0u;
+  orientation_count_this_batch_ = 0u;
+  emitted_ray_equivalent_delta_this_batch_ = 0.0;
+  ray_alloc_tally_.clear();
+  if (spec.ray_alloc != nullptr) {
+    size_t max_entries = 0;
+    ray_alloc_tally_.resize(spec.scene->ms_.size());
+    for (size_t mi = 0; mi < spec.scene->ms_.size(); mi++) {
+      const size_t entries = spec.scene->ms_[mi].setting_.size();
+      ray_alloc_tally_[mi].assign(entries, RayAllocationEntryTally{});
+      max_entries = std::max(max_entries, entries);
+    }
+    EnsureAllocTallyBuffer(std::max<size_t>(max_entries, 1),
+                                  spec.scene->light_source_.lamp_ ? divergent::kMomentBands : 1u);
+  }
+}
+
+Crystal CudaTraceBackend::Impl::PrepareGeometry(const SessionSpec& spec) {
+
+  // Scene identity is the shared validity key; stochastic shapes also refresh per batch.
+  if (pool_scene_ != static_cast<const void*>(spec.scene)) {
+    geom_pool_built_   = false;
+    filter_built_      = false;
+    wl_pool_uploaded_  = false;
+    pool_scene_        = static_cast<const void*>(spec.scene);
+
+    pool_stochastic_   = SceneHasStochasticGeometry(*spec.scene);
+  }
+
+  if (pool_stochastic_) {
+    geom_pool_built_ = false;
+  }
+
+  const auto& ms_setting = spec.scene->ms_[0].setting_[0];
+
+  // The representative crystal must not advance the persistent shape RNG.
+  RandomNumberGenerator dummy_rng{0u};
+  Crystal crystal_for_geom = MakeCrystal(dummy_rng, ms_setting.crystal_.param_);
+
+  size_t poly_cnt = crystal_for_geom.PolygonFaceCount();
+  if (poly_cnt == 0) {
+    throw BackendUnavailableError("CudaTraceBackend::BeginSession: degenerate crystal geometry (0 polygons)");
+  }
+  poly_cnt_ = static_cast<uint32_t>(poly_cnt);
+
+  Logger& geom_logger = logger != nullptr ? *logger : GetGlobalLogger();
+  if (!gen_seeded_) {
+    disable_device_gen_ = env::DisableDeviceGen(geom_logger);
+  }
+
+  const std::size_t k_shape_effective =
+      disable_device_gen_
+          ? 0u
+          : env::GpuGeomClock(geom_logger, /*default_val=*/spec.scene->geom_clock_);
+
+  if (k_shape_effective > 0u && spec.ray_num == 0u && !gen_seeded_) {
+    ILOG_WARN(geom_logger,
+              "CudaTraceBackend::BeginSession: LUMICE_GPU_GEOM_CLOCK={} but "
+              "SessionSpec::ray_num is 0 — K-shape pool degrades to P_ci=1 "
+              "(no per-ray shape diversity). Set spec.ray_num to the per-batch "
+              "ray count so AllocateShapeBudget can size the pool.",
+              k_shape_effective);
+  }
+  if (disable_device_gen_ &&
+      env::GpuGeomClock(geom_logger, /*default_val=*/spec.scene->geom_clock_) > 0u) {
+
+    if (!gen_seeded_) {
+      ILOG_WARN(geom_logger,
+                "CudaTraceBackend::BeginSession: LUMICE_GPU_GEOM_CLOCK and "
+                "LUMICE_DISABLE_DEVICE_GEN are both set to non-default values. "
+                "The K-shape pool is unavailable on the host-roots fallback path "
+                "— treating K as 0 (P_ci=1) for this session.");
+    }
+  }
+
+  if (!disable_device_gen_) {
+    if (!geom_pool_built_) {
+      BuildGeomPool(*spec.scene, spec.ray_num, k_shape_effective);  // sets geom_pool_built_
+    }
+    poly_cnt_ = pool_poly_cnt_[0];
+    tri_cnt_  = pool_tri_cnt_[0];
+  } else {
+    UploadCrystalGeometry(crystal_for_geom);
+  }
+  return crystal_for_geom;
+}
+
+bool CudaTraceBackend::Impl::PrepareWavelengthPool(const SessionSpec& spec, const Crystal& crystal_for_geom) {
+
+  Logger& wl_logger = logger != nullptr ? *logger : GetGlobalLogger();
+  const auto& spectrum = spec.scene->light_source_.spectrum_;
+  illuminant_mode_ = std::holds_alternative<IlluminantType>(spectrum);
+  // Discrete rows change within a scene. Capture plan validity before committing either pool.
+  if (wl_pool_uploaded_ && !illuminant_mode_) {
+    wl_pool_uploaded_ = false;
+  }
+  const bool refresh_plan = !wl_pool_uploaded_ || !filter_built_;
+  if (!wl_pool_uploaded_) {
+    wl_pool_size_ = ResolveWlPoolSize(wl_logger);
+    illuminant_ = illuminant_mode_ ? std::get<IlluminantType>(spectrum) : IlluminantType{};
+    ComputeWlPool(crystal_for_geom, illuminant_mode_, illuminant_, spec.wl.wl_, spec.wl.weight_,
+                  wl_pool_size_, wl_pool_host_);
+    if (d_wl_pool_ == nullptr) {
+      CheckCuda(cudaMalloc(&d_wl_pool_, kWlPoolSizeMax * sizeof(WlEntry)),
+                "BeginSession cudaMalloc d_wl_pool");
+    }
+    CheckCuda(cudaMemcpy(d_wl_pool_, wl_pool_host_.data(), wl_pool_size_ * sizeof(WlEntry),
+                         cudaMemcpyHostToDevice),
+              "BeginSession cudaMemcpy d_wl_pool");
+    wl_pool_uploaded_ = true;
+  }
+
+  return refresh_plan;
+}
+
+void CudaTraceBackend::Impl::PrepareRandomStreams(const SessionSpec& spec) {
+
+  size_t n_ms = spec.scene->ms_.size();
+  if (n_ms > 255u) {
+    throw BackendUnavailableError("CudaTraceBackend::BeginSession: ms_.size() > 255 (uint8_t ms_layer_idx_)");
+  }
+  n_ms_layers_ = static_cast<uint8_t>(n_ms);
+  ms_layer_idx_ = 0u;
+
+  // Rebind stream seeds without rewinding any previously activated ray range.
+  transit_seed_ = spec.seed ^ kCudaTransitNonce;
+  gate_seed_    = spec.seed ^ kCudaGateNonce;
+  gen_seed_     = spec.seed ^ kCudaGenNonce;
+  shuffle_seed_ = spec.seed ^ kCudaShuffleNonce;
+  if (!transit_seeded_) {
+    transit_ray_count_ = 0;
+    transit_seeded_ = true;
+  }
+  if (!gate_seeded_) {
+    gate_ray_count_ = 0;
+    gate_seeded_ = true;
+  }
+  if (!gen_seeded_) {
+    gen_ray_count_ = 0;
+    gen_seeded_ = true;
+  }
+
+  if (!drain_seeded_) {
+    drain_rng_.seed(spec.seed ^ kCudaDrainNonce);
+    drain_seeded_ = true;
+  }
+}
+
+void CudaTraceBackend::Impl::PrepareExitBindings(const SessionSpec& spec, const Crystal& crystal_for_geom, bool refresh_plan) {
+  const auto& ms_setting = spec.scene->ms_[0].setting_[0];
+  Logger& wl_logger = logger != nullptr ? *logger : GetGlobalLogger();
+
+  EnsureFilterBuffers(spec);
+
+  if (refresh_plan) {
+    lamp_directed_ = false;
+    if (spec.scene->light_source_.lamp_) {
+      CudaLampPlan plan{};
+      const char* reason = MakeLampPlan(ms_setting.crystal_.param_, crystal_for_geom, first_filter_,
+                                        wl_pool_host_, spec.scene->ms_[0].setting_.size(), false, plan.paths);
+      if (reason) {
+        ILOG_VERBOSE(wl_logger, "CUDA lamp ordinary tracing: {}", reason);
+      } else {
+        lamp_directed_ = true;
+        ILOG_VERBOSE(wl_logger, "CUDA lamp paths={}", plan.paths.count);
+      }
+      const auto& ordinary = use_ordinary_cdf_;
+      if (lamp_directed_ || std::find(ordinary.begin(), ordinary.end(), 1) != ordinary.end()) {
+        const auto cdf = spectral::WavelengthCdf(wl_pool_host_, lm_pcg::kUniformCount);
+        std::copy(cdf.begin(), cdf.end(), plan.cdf);
+        if (!d_lamp_plan_) {
+          CheckCuda(cudaMalloc(&d_lamp_plan_, sizeof(plan)), "cudaMalloc lamp plan");
+        }
+        CheckCuda(cudaMemcpy(d_lamp_plan_, &plan, sizeof(plan), cudaMemcpyHostToDevice),
+                  "cudaMemcpy lamp plan");
+      }
+    }
+  }
+
+  captured_masks_.clear();
+  captured_ws_.clear();
+}
+
+void CudaTraceBackend::Impl::PrepareRenderers(const SessionSpec& spec) {
+
+  if (spec.renders.empty()) {
+    throw BackendUnavailableError("CudaTraceBackend::BeginSession: spec.renders is empty");
+  }
+
+  if (spec.renders.size() > kMaxRenderersDeviceCuda) {
+    throw BackendUnavailableError("CudaTraceBackend::BeginSession: " + std::to_string(spec.renders.size()) +
+                                  " renderers exceed kMaxRenderersDeviceCuda=" +
+                                  std::to_string(kMaxRenderersDeviceCuda));
+  }
+
+  planes_.clear();
+  planes_.reserve(spec.renders.size());
+  std::vector<std::pair<uint32_t, uint32_t>> dims;
+  dims.reserve(spec.renders.size());
+  std::vector<bool> far_flags;
+  far_flags.reserve(spec.renders.size());
+  {
+    for (size_t r = 0; r < spec.renders.size(); ++r) {
+      const RenderConfig* render = spec.renders[r];
+      if (render == nullptr) {
+        throw BackendUnavailableError("CudaTraceBackend::BeginSession: spec.renders[" + std::to_string(r) +
+                                      "] is null");
+      }
+      RendererPlane plane;
+      plane.w = static_cast<uint32_t>(render->resolution_[0]);
+      plane.h = static_cast<uint32_t>(render->resolution_[1]);
+      if (plane.w == 0u || plane.h == 0u) {
+        throw BackendUnavailableError("CudaTraceBackend::BeginSession: renders[" + std::to_string(r) +
+                                      "].resolution_ has a zero dimension");
+      }
+      plane.desc.proj = BuildGpuRendererProjection(*render);
+      dims.emplace_back(plane.w, plane.h);
+      far_flags.push_back(NeedsFarXyzShadow(*render));
+      planes_.push_back(plane);
+    }
+  }
+  layout_.Build(dims, far_flags);
+  for (size_t r = 0; r < planes_.size(); ++r) {
+    planes_[r].desc.xyz_off = static_cast<uint32_t>(layout_.slices[r].xyz_off);
+    planes_[r].desc.far_off = static_cast<uint32_t>(layout_.slices[r].far_off);
+  }
+
+  // Shape changes reset both twins; ordinary session opens retain the drain window.
+  EnsureLandedWeightBuf(dims.size());
+  EnsureXyzBuf(dims, far_flags);
+
+  layout_.PrepareLanes(class_table_, class_count_);
+  EnsureClassLaneBuf();
+  for (size_t r = 0; r < planes_.size(); ++r) {
+    planes_[r].desc.lane_off = static_cast<uint32_t>(layout_.slices[r].lane_off);
+  }
+
+  UploadRendererDescs();
+
+  anchor_proj_params_ = BuildAnchorProjParams();
+  EnsureAnchorBuf();
+
+}
+
+void CudaTraceBackend::Impl::EnsureSubmissionResources() {
+  if (!events_created_) {
+    CheckCuda(cudaEventCreate(&ev_start_h2d_),   "BeginSession cudaEventCreate ev_start_h2d");
+    CheckCuda(cudaEventCreate(&ev_end_h2d_),     "BeginSession cudaEventCreate ev_end_h2d");
+    CheckCuda(cudaEventCreate(&ev_end_kernel_),  "BeginSession cudaEventCreate ev_end_kernel");
+    CheckCuda(cudaEventCreate(&ev_end_d2h_),     "BeginSession cudaEventCreate ev_end_d2h");
+    events_created_ = true;
+  }
+  if (!stream_created_) {
+    CheckCuda(cudaStreamCreate(&stream_), "BeginSession cudaStreamCreate");
+    stream_created_ = true;
+  }
+}
+
 void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
   if (impl_->in_session_) {
     throw BackendUnavailableError("CudaTraceBackend::BeginSession called on already-open session");
@@ -4156,414 +4398,19 @@ void CudaTraceBackend::BeginSession(const SessionSpec& spec) {
   }
 
   try {
-    impl_->scene_ = spec.scene;
-    impl_->render_ = spec.renders.empty() ? nullptr : spec.renders[0];
-    impl_->ray_alloc_ = spec.ray_alloc;
-    impl_->wl_ = spec.wl;
-    // Seed rng_ ONCE per Impl lifetime — Simulator drives BeginSession per
-    // SimBatch, so an unconditional SetSeed would reset the per-batch
-    // MakeCrystal RNG to a constant prefix and freeze crystal-shape
-    // randomization. Mirrors cpu_trace_backend.cpp:232,252-257 +
-    // metal_trace_backend.mm:2626-2632. See rng_seeded_ field doc.
-    assert(!impl_->rng_seeded_ || spec.seed == 0 || spec.seed == impl_->rng_seeded_seed_);
-    if (spec.seed != 0 && !impl_->rng_seeded_) {
-      impl_->rng_.SetSeed(spec.seed);
-      impl_->rng_seeded_seed_ = spec.seed;
-      impl_->rng_seeded_      = true;
-    }
-    impl_->ray_alloc_carry_.clear();  // per-(layer,ci) partition carry — fresh per session
-
-    // New-crystal-sample counter: zeroed unconditionally, here, BEFORE any
-    // geom_pool_built_ decision below — the value must not depend on whether
-    // this batch ends up rebuilding the pool.
-    //
-    // ⚠️ This REVERSES a deliberate earlier choice, it is not a bug fix. The old
-    // design zeroed the counter inside BuildGeomPool, so on a deterministic
-    // scene — where BuildGeomPool runs once per scene and every later batch
-    // skips it — the counter kept reporting the first batch's value forever, and
-    // that persistence was intentional under the old "how many pool shapes does
-    // this scene have" reading. The counter now answers "how many geometries did
-    // THIS batch draw", so a batch that skips the build drew nothing and
-    // must report 0: StatsConsumer sums these per batch, and re-reporting a
-    // stale non-zero made the run total a function of the batch count instead of
-    // the scene. Do not "restore" the old reset point.
-    //
-    // Honest status, measured on dev49 (RTX 4060 Ti) rather than assumed: with the
-    // stochastic gate below in place, DELETING this line changes no observable
-    // behaviour, and CudaBackendCrystalCount stays green. The gate independently
-    // guarantees the 0 — a deterministic (layer, ci) never increments, so there is
-    // no stale non-zero left to leak into a reuse batch. The two mechanisms landed
-    // in that order, and the second subsumed the first's observable effect.
-    // It stays because session start is the right owner of a per-session counter's
-    // lifetime, and because the alternative leaves the counter's zeroing on a path
-    // that legitimately does not run. But do not read the paragraph above as "a
-    // regression test will catch you if you remove this" — none will.
-    impl_->pool_shape_count_this_batch_ = 0u;
-    impl_->orientation_count_this_batch_ = 0u;
-    impl_->emitted_ray_equivalent_delta_this_batch_ = 0.0;
-    impl_->ray_alloc_tally_.clear();
-    if (spec.ray_alloc != nullptr) {
-      size_t max_entries = 0;
-      impl_->ray_alloc_tally_.resize(spec.scene->ms_.size());
-      for (size_t mi = 0; mi < spec.scene->ms_.size(); mi++) {
-        const size_t entries = spec.scene->ms_[mi].setting_.size();
-        impl_->ray_alloc_tally_[mi].assign(entries, RayAllocationEntryTally{});
-        max_entries = std::max(max_entries, entries);
-      }
-      impl_->EnsureAllocTallyBuffer(std::max<size_t>(max_entries, 1),
-                                    spec.scene->light_source_.lamp_ ? divergent::kMomentBands : 1u);
-    }
-
-    // A scene change invalidates every scene-keyed cache (7399c28a)
-    // (geometry pool, filter descriptors, wl pool). Within one scene these are
-    // built/uploaded ONCE and reused across the per-batch BeginSession cycle,
-    // except where a cache has a second key beyond the scene: stochastic
-    // geometry (pool_stochastic_, below) and the wl pool under a discrete
-    // spectrum (wl pool block, below) are rebuilt every BeginSession.
-    if (impl_->pool_scene_ != static_cast<const void*>(spec.scene)) {
-      impl_->geom_pool_built_   = false;
-      impl_->filter_built_      = false;
-      impl_->wl_pool_uploaded_  = false;
-      impl_->pool_scene_        = static_cast<const void*>(spec.scene);
-      // Cache whether this scene contains any stochastic crystal geometry.
-      // Scene-pointer-scoped: the scene may change under us (multi-config
-      // runs), but when the pointer holds, its stochastic profile does not.
-      impl_->pool_stochastic_   = SceneHasStochasticGeometry(*spec.scene);
-    }
-    // Stochastic scenes: force per-batch rebuild of the geometry pool so
-    // each SimBatch draws a fresh set of shapes from `rng_`. Deterministic
-    // scenes: leave `geom_pool_built_` alone → the build-once fast path
-    // stays in effect and per-batch H2D remains at zero.
-    if (impl_->pool_stochastic_) {
-      impl_->geom_pool_built_ = false;
-    }
-
-    // MVP: single MS, single crystal config — ms_[0].setting_[0].
-    if (spec.scene == nullptr || spec.scene->ms_.empty() || spec.scene->ms_[0].setting_.empty()) {
-      throw BackendUnavailableError("CudaTraceBackend::BeginSession: empty SceneConfig.ms_/setting_");
-    }
-    const auto& ms_setting = spec.scene->ms_[0].setting_[0];
-
-    // Build a deterministic Crystal sample for geometry upload. dummy_rng
-    // does NOT touch impl_->rng_ so the persistent batch RNG stays pristine
-    // for the first TraceLayer's MakeCrystal + InitRayFirstMs.
-    //
-    // Determinism premise: Crystal geometry (vertices, normals, polygon
-    // topology) is fully determined by CrystalParam. MakeCrystal's internal
-    // CrystalMaker visits the CrystalParam variant; the RNG is consulted
-    // only when the variant carries a stochastic shape parameter (random
-    // wedge angle / aspect ratio), and even then the *topology* (vertex
-    // count, face indexing) is identical across draws — only the vertex
-    // coordinates change. CPU backend builds a fresh Crystal per batch for
-    // the same CrystalParam (cpu_trace_backend.cpp:325) and consumes it as
-    // the trace oracle; we mirror that pattern here. If CrystalParam carries
-    // a stochastic *shape*, the per-batch geometry the kernel traces against
-    // will diverge from the BeginSession upload — that's a follow-up
-    // (multi-shape pool) and not in MVP scope.
-    RandomNumberGenerator dummy_rng{0u};
-    Crystal crystal_for_geom = MakeCrystal(dummy_rng, ms_setting.crystal_.param_);
-
-    size_t poly_cnt = crystal_for_geom.PolygonFaceCount();
-    if (poly_cnt == 0) {
-      throw BackendUnavailableError("CudaTraceBackend::BeginSession: degenerate crystal geometry (0 polygons)");
-    }
-    impl_->poly_cnt_ = static_cast<uint32_t>(poly_cnt);
-
-    // scrum-306.2: resolve the device-gen escape hatch (idempotent env read,
-    // once per Run via the gen_seeded_ guard) BEFORE geometry setup so the
-    // pool-vs-legacy upload path can branch on it. Resolved here instead of the
-    // later seed block; the duplicate read there is removed.
-    Logger& geom_logger = impl_->logger != nullptr ? *impl_->logger : GetGlobalLogger();
-    if (!impl_->gen_seeded_) {
-      impl_->disable_device_gen_ = env::DisableDeviceGen(geom_logger);
-    }
-
-    // K-shape pool: resolve the `LUMICE_GPU_GEOM_CLOCK` knob (0 == disabled →
-    // P_ci ≡ 1 → today's byte-exact behavior). Read once here so both
-    // BuildGeomPool (K-shape allocation) and the per-batch reset accumulator
-    // share the same effective value across the session. `disable_device_gen_`
-    // path drops the shape pool entirely (per-batch host-roots MakeCrystal is
-    // inherently P_ci=1 via a different code path) — WARN once if both env
-    // knobs are simultaneously set to non-default values (plan §3.8).
-    const std::size_t k_shape_effective =
-        impl_->disable_device_gen_
-            ? 0u
-            : env::GpuGeomClock(geom_logger, /*default_val=*/spec.scene->geom_clock_);
-    // K-shape pool silently collapses to P_ci ≡ 1 when the caller forgot to
-    // populate `spec.ray_num` (AllocateShapeBudget early-return: `P_target =
-    // ceil(ray_num / K) = 0` when `ray_num == 0`). Production callers set
-    // `spec.ray_num` (see `simulator.cpp`), but a test constructing a
-    // `SessionSpec` from scratch is likely to miss the field — the CUDA
-    // K-shape pool then quietly degrades to the K=0 shape, which looks
-    // correct on parity metrics but leaves the K knob dead. One-shot WARN
-    // (gated by `gen_seeded_` like the other BeginSession WARNs) surfaces
-    // the miss without spamming the hot path.
-    if (k_shape_effective > 0u && spec.ray_num == 0u && !impl_->gen_seeded_) {
-      ILOG_WARN(geom_logger,
-                "CudaTraceBackend::BeginSession: LUMICE_GPU_GEOM_CLOCK={} but "
-                "SessionSpec::ray_num is 0 — K-shape pool degrades to P_ci=1 "
-                "(no per-ray shape diversity). Set spec.ray_num to the per-batch "
-                "ray count so AllocateShapeBudget can size the pool.",
-                k_shape_effective);
-    }
-    if (impl_->disable_device_gen_ &&
-        env::GpuGeomClock(geom_logger, /*default_val=*/spec.scene->geom_clock_) > 0u) {
-      // Only WARN on first Beginsession per Run (mirrors the disable_device_gen_
-      // one-shot log discipline — the gen_seeded_ flag).
-      if (!impl_->gen_seeded_) {
-        ILOG_WARN(geom_logger,
-                  "CudaTraceBackend::BeginSession: LUMICE_GPU_GEOM_CLOCK and "
-                  "LUMICE_DISABLE_DEVICE_GEN are both set to non-default values. "
-                  "The K-shape pool is unavailable on the host-roots fallback path "
-                  "— treating K as 0 (P_ci=1) for this session.");
-      }
-    }
-
-    // Geometry to device. Device-gen path: build the per-(layer,ci) pool ONCE
-    // and persist it across the per-batch cycle (parity-exact — same shapes in
-    // the same rng_ order; eliminates the per-batch 6×blocking-H2D re-upload of
-    // identical geometry). Host-roots fallback keeps the legacy per-batch
-    // single-crystal upload (byte-exact rng_ interleaving with InitRayFirstMs).
-    // crystal_for_geom (dummy_rng; shape-independent refractive index) still
-    // feeds the wl pool + refractive-index log below in both paths.
-    if (!impl_->disable_device_gen_) {
-      if (!impl_->geom_pool_built_) {
-        impl_->BuildGeomPool(*spec.scene, spec.ray_num, k_shape_effective);  // sets geom_pool_built_
-      }
-      impl_->poly_cnt_ = impl_->pool_poly_cnt_[0];
-      impl_->tri_cnt_  = impl_->pool_tri_cnt_[0];
-    } else {
-      impl_->UploadCrystalGeometry(crystal_for_geom);
-    }
-    size_t tri_cnt = impl_->tri_cnt_;
-
-    // Per-ray wavelength pool (296.6 DR-3). One session covers the whole
-    // spectrum; build the WlEntry table (n_idx + spd_weight per sampled wl) from
-    // the scene's light source + this crystal and upload it once. The host
-    // first-layer path / device gen-root draws a per-ray wl_idx in [0, M); the
-    // trace kernel reads d_wl_pool_[wl_idx].n_idx (per-ray refraction) and tags
-    // exit records with wl_idx for host-side wavelength reconstruction
-    // (simulator.cpp). Mirrors Metal ComputeWlPool + EnsureWlPoolBuffer. The
-    // buffer is allocated once (size = env-resolved M, stable per process).
-    // Caching (7399c28a): the pool's inputs are the crystal n_idx and the
-    // session's wavelength parameters, so its cache key depends on the spectrum
-    // mode. Illuminant (D65 etc.): spec.wl is the empty WlParam{} for every
-    // session of the scene, the pool is per-scene-constant, and it is computed +
-    // uploaded ONCE per scene (pool_scene_ sentinel above). Discrete list: the
-    // simulator runs one BeginSession per listed wavelength with the scene pointer
-    // unchanged and only spec.wl differing, so there is no per-scene key to cache
-    // under — the pool is recomputed every BeginSession, as Metal does
-    // unconditionally (metal_trace_backend.mm ComputeWlPool call). Reusing the
-    // scene-keyed pool here traced every wavelength of the list as its first one.
-    Logger& wl_logger = impl_->logger != nullptr ? *impl_->logger : GetGlobalLogger();
-    const auto& spectrum = spec.scene->light_source_.spectrum_;
-    impl_->illuminant_mode_ = std::holds_alternative<IlluminantType>(spectrum);
-    if (impl_->wl_pool_uploaded_ && !impl_->illuminant_mode_) {
-      impl_->wl_pool_uploaded_ = false;
-    }
-    const bool refresh_plan = !impl_->wl_pool_uploaded_ || !impl_->filter_built_;
-    if (!impl_->wl_pool_uploaded_) {
-      impl_->wl_pool_size_ = ResolveWlPoolSize(wl_logger);
-      impl_->illuminant_ = impl_->illuminant_mode_ ? std::get<IlluminantType>(spectrum) : IlluminantType{};
-      ComputeWlPool(crystal_for_geom, impl_->illuminant_mode_, impl_->illuminant_, spec.wl.wl_, spec.wl.weight_,
-                    impl_->wl_pool_size_, impl_->wl_pool_host_);
-      if (impl_->d_wl_pool_ == nullptr) {
-        CheckCuda(cudaMalloc(&impl_->d_wl_pool_, kWlPoolSizeMax * sizeof(WlEntry)),
-                  "BeginSession cudaMalloc d_wl_pool");
-      }
-      CheckCuda(cudaMemcpy(impl_->d_wl_pool_, impl_->wl_pool_host_.data(), impl_->wl_pool_size_ * sizeof(WlEntry),
-                           cudaMemcpyHostToDevice),
-                "BeginSession cudaMemcpy d_wl_pool");
-      impl_->wl_pool_uploaded_ = true;
-    }
-
-    // Capture the layer count once per session for TraceMsMode.
-    size_t n_ms = spec.scene->ms_.size();
-    if (n_ms > 255u) {
-      throw BackendUnavailableError("CudaTraceBackend::BeginSession: ms_.size() > 255 (uint8_t ms_layer_idx_)");
-    }
-    impl_->n_ms_layers_ = static_cast<uint8_t>(n_ms);
-    impl_->ms_layer_idx_ = 0u;
-
-    // PCG-stream seeding (296.4). transit / gate / future device-gen each get
-    // an independent stream; nonce-XOR keeps them disjoint when spec.seed=0
-    // (driver-non-deterministic) collapses gen_seed_ to zero. transit_seeded_
-    // / gate_seeded_ guard the first-time reset of the monotone counter so a
-    // BeginSession in the middle of a Run() does not overwrite the running
-    // (transit_seed_, transit_ray_count_) PCG position (mirrors the Metal
-    // first-seeding gate, see metal_trace_backend.mm:2037).
-    impl_->transit_seed_ = spec.seed ^ kCudaTransitNonce;
-    impl_->gate_seed_    = spec.seed ^ kCudaGateNonce;
-    impl_->gen_seed_     = spec.seed ^ kCudaGenNonce;
-    impl_->shuffle_seed_ = spec.seed ^ kCudaShuffleNonce;
-    if (!impl_->transit_seeded_) {
-      impl_->transit_ray_count_ = 0;
-      impl_->transit_seeded_ = true;
-    }
-    if (!impl_->gate_seeded_) {
-      impl_->gate_ray_count_ = 0;
-      impl_->gate_seeded_ = true;
-    }
-    if (!impl_->gen_seeded_) {
-      impl_->gen_ray_count_ = 0;
-      impl_->gen_seeded_ = true;
-      // disable_device_gen_ is resolved earlier (geometry-setup block) so the
-      // pool-vs-legacy upload path can branch on it before BuildGeomPool.
-    }
-    // Drain RNG: seed ONCE per Run() and advance across all per-wavelength-batch
-    // BeginSession calls, exactly like the transit_/gate_ counters above. The
-    // earlier "re-seed every BeginSession" assumed DrainExits is called
-    // per-session-not-per-frame — false: BeginSession runs per wavelength batch
-    // (same spec.seed each time), so reseeding replayed one mt19937 prefix every
-    // batch and biased the final-layer prob keep-fraction (296.5 Bug B). The
-    // drain_seeded_ guard mirrors transit_seeded_/gate_seeded_; cross-seed
-    // independence comes from spec.seed varying between runs (fresh Impl → guard
-    // re-armed). See [[project_scrum296_progress_filter_blocked]].
-    if (!impl_->drain_seeded_) {
-      impl_->drain_rng_.seed(spec.seed ^ kCudaDrainNonce);
-      impl_->drain_seeded_ = true;
-    }
-
-    // Both trace variants use per-(layer,ci) filter descriptors.
-    impl_->EnsureFilterBuffers(spec);
-
-    // The support test depends on every sampled index. Discrete wavelengths
-    // can change while the scene and its filter descriptors stay cached.
-    if (refresh_plan) {
-      impl_->lamp_directed_ = false;
-      if (spec.scene->light_source_.lamp_) {
-        CudaLampPlan plan{};
-        const char* reason = MakeLampPlan(ms_setting.crystal_.param_, crystal_for_geom, impl_->first_filter_,
-                                          impl_->wl_pool_host_, spec.scene->ms_[0].setting_.size(), false, plan.paths);
-        if (reason) {
-          ILOG_VERBOSE(wl_logger, "CUDA lamp ordinary tracing: {}", reason);
-        } else {
-          impl_->lamp_directed_ = true;
-          ILOG_VERBOSE(wl_logger, "CUDA lamp paths={}", plan.paths.count);
-        }
-        const auto& ordinary = impl_->use_ordinary_cdf_;
-        if (impl_->lamp_directed_ || std::find(ordinary.begin(), ordinary.end(), 1) != ordinary.end()) {
-          const auto cdf = spectral::WavelengthCdf(impl_->wl_pool_host_, lm_pcg::kUniformCount);
-          std::copy(cdf.begin(), cdf.end(), plan.cdf);
-          if (!impl_->d_lamp_plan_) {
-            CheckCuda(cudaMalloc(&impl_->d_lamp_plan_, sizeof(plan)), "cudaMalloc lamp plan");
-          }
-          CheckCuda(cudaMemcpy(impl_->d_lamp_plan_, &plan, sizeof(plan), cudaMemcpyHostToDevice),
-                    "cudaMemcpy lamp plan");
-        }
-      }
-    }
-
-    // task-358.3: reset the per-session ray-mask capture accumulators (renamed
-    // from component-mask; Fork-C ComponentTable retired).
-    impl_->captured_masks_.clear();
-    impl_->captured_ws_.clear();
-
-    // S2 device-fused XYZ accumulation: one W_i*H_i*3 plane + one landed-weight
-    // slot PER RENDERER, packed in renderer order. The ms_mode==0 kernel emit
-    // gate atomicAdds (cmf * w) into each renderer's plane and adds its
-    // in-bounds weight, one warp partial at a time, into d_landed_weight_[r].
-    // ReadbackXyzAccum D2H copies the planes and zeros them for the next window;
-    // the landed slots are folded into `window_landed_weight_` by every
-    // TraceLayer and only the doubles cross to the consumer.
-    if (spec.renders.empty()) {
-      throw BackendUnavailableError("CudaTraceBackend::BeginSession: spec.renders is empty");
-    }
-    // The renderer count is bounded by kMaxRenderersDeviceCuda (the kernel's
-    // per-thread landed_acc[] and d_renderers_ are fixed-size). CanUseBackend
-    // already routes larger configs to the legacy CPU path through
-    // MaxRenderers(); this is the release-safe backstop for a caller that
-    // bypasses it.
-    if (spec.renders.size() > kMaxRenderersDeviceCuda) {
-      throw BackendUnavailableError("CudaTraceBackend::BeginSession: " + std::to_string(spec.renders.size()) +
-                                    " renderers exceed kMaxRenderersDeviceCuda=" +
-                                    std::to_string(kMaxRenderersDeviceCuda));
-    }
-    // Projection routing (315.3): single-source ProjParams via BuildProjParams
-    // (predigests per-type scale, dual-fisheye r_scale/overlap, rectangular
-    // camera rotation) — ONCE PER RENDERER: each has its own view pose, lens and
-    // resolution, so nothing here can be shared across them. Mirrors Metal
-    // BeginSession. trace_single_ms_kernel reads planes_[r].desc through
-    // d_renderers_ via lm_proj::ProjectExitToPixel, identical to the CPU parity
-    // oracle ScatterOutgoingToXyz. Host camera and packing arithmetic live in
-    // gpu_renderer_layout.hpp. The plane / lane-region offsets are prefix sums over the
-    // renderers before it — the packing the shared accumulation buffers use
-    // (see EnsureXyzBuf / EnsureClassLaneBuf).
-    impl_->planes_.clear();
-    impl_->planes_.reserve(spec.renders.size());
-    std::vector<std::pair<uint32_t, uint32_t>> dims;
-    dims.reserve(spec.renders.size());
-    std::vector<bool> far_flags;
-    far_flags.reserve(spec.renders.size());
-    {
-      for (size_t r = 0; r < spec.renders.size(); ++r) {
-        const RenderConfig* render = spec.renders[r];
-        if (render == nullptr) {
-          throw BackendUnavailableError("CudaTraceBackend::BeginSession: spec.renders[" + std::to_string(r) +
-                                        "] is null");
-        }
-        Impl::RendererPlane plane;
-        plane.w = static_cast<uint32_t>(render->resolution_[0]);
-        plane.h = static_cast<uint32_t>(render->resolution_[1]);
-        if (plane.w == 0u || plane.h == 0u) {
-          throw BackendUnavailableError("CudaTraceBackend::BeginSession: renders[" + std::to_string(r) +
-                                        "].resolution_ has a zero dimension");
-        }
-        plane.desc.proj = BuildGpuRendererProjection(*render);
-        dims.emplace_back(plane.w, plane.h);
-        far_flags.push_back(NeedsFarXyzShadow(*render));
-        impl_->planes_.push_back(plane);
-      }
-    }
-    impl_->layout_.Build(dims, far_flags);
-    for (size_t r = 0; r < impl_->planes_.size(); ++r) {
-      impl_->planes_[r].desc.xyz_off = static_cast<uint32_t>(impl_->layout_.slices[r].xyz_off);
-      impl_->planes_[r].desc.far_off = static_cast<uint32_t>(impl_->layout_.slices[r].far_off);
-    }
-    // Third clock: grow-only persistent accumulators. The landed slots are sized
-    // BEFORE EnsureXyzBuf so the latter resets BOTH twin accumulators atomically
-    // on a fresh accumulation region / shape change (312.4 review-Major). No
-    // per-call zero here.
-    impl_->EnsureLandedWeightBuf(dims.size());
-    impl_->EnsureXyzBuf(dims, far_flags);
-
-    impl_->layout_.PrepareLanes(impl_->class_table_, impl_->class_count_);
-    impl_->EnsureClassLaneBuf();
-    for (size_t r = 0; r < impl_->planes_.size(); ++r) {
-      impl_->planes_[r].desc.lane_off = static_cast<uint32_t>(impl_->layout_.slices[r].lane_off);
-    }
-
-    impl_->UploadRendererDescs();
-    // The exposure anchor: one fixed full-sky plane per backend, geometry from
-    // core/anchor_buffer.hpp and NOT from `spec`. Both are idempotent.
-    impl_->anchor_proj_params_ = BuildAnchorProjParams();
-    impl_->EnsureAnchorBuf();
-
-    // Per-ray rotation matrix device buffer (cont_cap_ × 9) is allocated
-    // lazily in EnsureSessionBuffers, not here — n_roots is unknown until the
-    // first TraceLayer call. rng_ stays pristine (no sampling here).
-    // d_cont_count_ is zeroed in the first TraceLayer of each session
-    // (ms_layer_idx_==0 path) after EnsureSessionBuffers returns, even when
-    // the buffer is reused from a prior session (EnsureSessionBuffers fast-path
-    // skips zeroing). Recombine owns per-layer zeroing for subsequent layers.
-
-    if (!impl_->events_created_) {
-      CheckCuda(cudaEventCreate(&impl_->ev_start_h2d_),   "BeginSession cudaEventCreate ev_start_h2d");
-      CheckCuda(cudaEventCreate(&impl_->ev_end_h2d_),     "BeginSession cudaEventCreate ev_end_h2d");
-      CheckCuda(cudaEventCreate(&impl_->ev_end_kernel_),  "BeginSession cudaEventCreate ev_end_kernel");
-      CheckCuda(cudaEventCreate(&impl_->ev_end_d2h_),     "BeginSession cudaEventCreate ev_end_d2h");
-      impl_->events_created_ = true;
-    }
-    if (!impl_->stream_created_) {  // scrum-306.2 async-stream
-      CheckCuda(cudaStreamCreate(&impl_->stream_), "BeginSession cudaStreamCreate");
-      impl_->stream_created_ = true;
-    }
+    impl_->PrepareBatch(spec);
+    const Crystal crystal_for_geom = impl_->PrepareGeometry(spec);
+    const bool refresh_plan = impl_->PrepareWavelengthPool(spec, crystal_for_geom);
+    impl_->PrepareRandomStreams(spec);
+    impl_->PrepareExitBindings(spec, crystal_for_geom, refresh_plan);
+    impl_->PrepareRenderers(spec);
+    impl_->EnsureSubmissionResources();
 
     impl_->in_session_ = true;
     if (impl_->logger != nullptr) {
       ILOG_INFO(*impl_->logger,
                 "CudaTraceBackend::BeginSession: device=0 poly_cnt={} tri_cnt={} n_ms={} seed={} n_idx={:.4f}",
-                poly_cnt, tri_cnt, n_ms, spec.seed,
+                crystal_for_geom.PolygonFaceCount(), impl_->tri_cnt_, spec.scene->ms_.size(), spec.seed,
                 crystal_for_geom.GetRefractiveIndex(spec.wl.wl_));
     }
   } catch (...) {
@@ -5628,13 +5475,9 @@ void CudaTraceBackend::EndSession() {
     return;
   }
   cudaDeviceSynchronize();
-  // scrum-cuda-async-engine-port (304.2): keep the large device + pinned
-  // buffers allocated across the per-batch session boundary (mirrors Metal's
-  // Reset(), metal_trace_backend.mm:1807). The next BeginSession reuses them via
-  // the idempotent EnsureSessionBuffers fast-path, eliminating per-batch
-  // cudaMalloc + cudaHostAlloc churn. Full teardown happens on the destructor /
-  // error paths (Reset() default arg).
-  impl_->Reset(/*keep_persistent_buffers=*/true);
+  // End only the batch. Scene resources, capacities and undrained image
+  // windows remain available to the next batch and to readback after EndSession.
+  impl_->ClearSession();
 }
 
 // S2 device-fused XYZ accumulation: mirrors MetalTraceBackend::SupportsDeviceXyzAccum.

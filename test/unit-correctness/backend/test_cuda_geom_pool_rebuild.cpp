@@ -27,8 +27,10 @@
 
 #if defined(LUMICE_CUDA_ENABLED)
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <vector>
 
 #include "config/crystal_config.hpp"
@@ -206,6 +208,112 @@ TEST(CudaGeomPoolRebuild, StochasticScene_ShapesDifferAcrossBatches) {
       << distinct_from_first << " of " << (kCycles - 1)
       << " later cycles differed from cycle 0; fewer means rng_ is being reset "
          "per BeginSession (the frozen-geometry regression this task fixes).";
+}
+
+// The seam permits a missing ray-allocation snapshot, but never a missing
+// scene or first population. Rejection must precede all scene reads, including
+// the adaptive tally and stochastic-pool scan, and leave the backend reusable.
+TEST(CudaSessionLifecycle, RejectMissingSceneBeforeAllocationAndRetry) {
+  if (ShouldSkipCudaTests()) {
+    GTEST_SKIP() << "no CUDA device enumerated";
+  }
+  CudaTraceBackend backend;
+  auto scene = MakePrismScene(4);
+  auto render = MakeRenderConfig();
+  RayAllocationSnapshot allocation{ { { 1.f } } };
+  SessionSpec spec{};
+  spec.renders = { &render };
+  spec.ray_alloc = &allocation;
+  spec.seed = 42;
+  spec.wl = { 550.f, 1.f };
+  EXPECT_THROW(backend.BeginSession(spec), BackendUnavailableError);
+  SceneConfig empty{};
+  spec.scene = &empty;
+  EXPECT_THROW(backend.BeginSession(spec), BackendUnavailableError);
+  empty.ms_.resize(1);
+  EXPECT_THROW(backend.BeginSession(spec), BackendUnavailableError);
+  HostRayBatch roots{};
+  roots.count = 4096;
+  EXPECT_THROW(backend.TraceLayer(RootRaySource::FromHost(roots)), BackendUnavailableError);
+  backend.EndSession();
+  spec.scene = &scene;
+  backend.BeginSession(spec);
+  EXPECT_THROW(backend.BeginSession(spec), BackendUnavailableError);
+  auto layer = backend.TraceLayer(RootRaySource::FromHost(roots));
+  EXPECT_NE(layer, nullptr);
+  backend.EndSession();
+  EXPECT_EQ(backend.GetLastBatchRayAllocationTally().size(), 1u);
+}
+
+TEST(CudaSessionLifecycle, FailedOpenReleasesStorageWithoutRewindingStreams) {
+  if (ShouldSkipCudaTests()) {
+    GTEST_SKIP() << "no CUDA device enumerated";
+  }
+  auto scene = cuda_test::MakeRandomAxisScene(8);
+  auto render = cuda_test::MakeFullViewRender();
+  SessionSpec spec{};
+  spec.scene = &scene;
+  spec.renders = { &render };
+  spec.wl = { 550.f, 1.f };
+  spec.seed = 42;
+  CudaTraceBackend recovered;
+  CudaTraceBackend oracle;
+  CudaTraceBackendTestHooks hooks(recovered);
+  hooks.EnableGeomPoolRebuildCount();
+  auto drain = [&](CudaTraceBackend& backend) {
+    std::vector<float> xyz(static_cast<size_t>(render.resolution_[0]) * render.resolution_[1] * 3);
+    std::vector<float> landed;
+    backend.ReadbackXyzAccum({ { xyz.data(), render.resolution_[0], render.resolution_[1] } }, landed);
+    EXPECT_EQ(landed.size(), 1u);
+    EXPECT_GT(std::accumulate(xyz.begin(), xyz.end(), 0.0), 0);
+    return xyz;
+  };
+  auto trace = [&](CudaTraceBackend& backend, size_t count) {
+    backend.BeginSession(spec);
+    CudaTraceBackendTestHooks observation(backend);
+    observation.EnableRngProbe(RngProbeStream::kGen, count);
+    observation.EnableGenAttemptCount(count);
+    HostRayBatch roots{};
+    roots.count = count;
+    auto layer = backend.TraceLayer(RootRaySource::FromHost(roots));
+    EXPECT_NE(layer, nullptr);
+    std::vector<float> draws;
+    EXPECT_EQ(observation.ReadbackRngProbe(draws, count), count);
+    backend.EndSession();
+    // Session probes are released on normal close, even though ray storage stays.
+    std::vector<float> probe;
+    EXPECT_EQ(observation.ReadbackRngProbe(probe, count), 0u);
+    return draws;
+  };
+  recovered.SetCaptureRayMask(true);
+  const auto first = trace(recovered, 4096);
+  trace(oracle, 4096);
+  drain(oracle);
+  // Fail after geometry, wavelengths, filters and plans are ready. This path
+  // must discard undrained image storage, unlike normal EndSession retention.
+  spec.renders = { nullptr };
+  EXPECT_THROW(recovered.BeginSession(spec), BackendUnavailableError);
+  recovered.EndSession();
+  spec.renders = { &render };
+  recovered.BeginSession(spec);
+  std::vector<uint64_t> masks;
+  std::vector<float> weights;
+  recovered.ReadbackRayMask(masks, weights);
+  EXPECT_TRUE(masks.empty());
+  EXPECT_TRUE(weights.empty());
+  recovered.EndSession();
+  const auto next = trace(recovered, 8192);
+  const auto expected = trace(oracle, 8192);
+  EXPECT_EQ(next, expected);
+  EXPECT_FALSE(std::equal(first.begin(), first.end(), next.begin()));
+  EXPECT_EQ(hooks.ReadbackGeomPoolRebuildCount(), 2u);
+  const auto actual_xyz = drain(recovered);
+  const auto expected_xyz = drain(oracle);
+  ASSERT_EQ(actual_xyz.size(), expected_xyz.size());
+  const float peak = *std::max_element(expected_xyz.begin(), expected_xyz.end());
+  for (size_t i = 0; i < actual_xyz.size(); ++i) {
+    EXPECT_NEAR(actual_xyz[i], expected_xyz[i], 3e-4f * peak);
+  }
 }
 
 }  // namespace

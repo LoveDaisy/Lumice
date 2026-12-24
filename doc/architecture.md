@@ -291,3 +291,13 @@ retains device/queue/PSOs and reusable native buffers for the backend lifetime. 
 seeding and root/transit indices also survive session reset. Packed layout, color-lane metadata,
 XYZ/far/class/landed accumulators and the independent anchor survive until their respective
 drains (or the existing shape/allocation reset), independent of borrowed renderer pointers.
+
+CUDA session preparation stays in its CUDA implementation. `BeginSession` binds the selected
+native device, then orders batch borrowing/counters, scene geometry, wavelength refresh,
+random streams, exit bindings, renderer windows and submission resources before marking the
+session open. `ClearSession` releases session probes and borrowed pointers; `EndSession`
+synchronizes before that cleanup. `ReleaseRetainedResources` owns device/pinned storage,
+scene validity and stream/event destruction. Failure and destruction compose both cleanups
+through `Reset`. Normal closure retains buffers and undrained windows. All cleanup paths
+preserve first-use seed gates and monotone RNG counters. The detailed ownership and refresh
+rules are in [the backend lifecycle](backends/trace-backend-frame-lifecycle.md#6-cuda-session-ownership).
