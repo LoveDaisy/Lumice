@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798071026063,
+  "lastUpdate": 1798071028495,
   "repoUrl": "https://github.com/LoveDaisy/Lumice",
   "entries": {
     "Single-worker Throughput": [
@@ -9608,50 +9608,6 @@ window.BENCHMARK_DATA = {
             "username": "web-flow"
           },
           "distinct": true,
-          "id": "4203943b4d18efa398d82d2aef0ca415e0b48865",
-          "message": "Merge pull request #759 from LoveDaisy/goal/temporarily-raise-macos-e2e-slow-performance-bud\n\nTemporarily raise macOS e2e-slow-performance budget for slow runners",
-          "timestamp": "2026-12-09T12:11:48+08:00",
-          "tree_id": "b0e65d13af2f0fac381a6fe4c771a5d4a603de56",
-          "url": "https://github.com/LoveDaisy/Lumice/commit/4203943b4d18efa398d82d2aef0ca415e0b48865"
-        },
-        "date": 1796789973247,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "macOS ARM64",
-            "value": 107.8,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu ARM64",
-            "value": 100.5,
-            "unit": "%"
-          },
-          {
-            "name": "Ubuntu x86_64",
-            "value": 98.2,
-            "unit": "%"
-          },
-          {
-            "name": "Windows MSVC x86_64",
-            "value": 94.6,
-            "unit": "%"
-          }
-        ]
-      },
-      {
-        "commit": {
-          "author": {
-            "email": "zhangjiajie043@gmail.com",
-            "name": "Jiajie Zhang",
-            "username": "LoveDaisy"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
           "id": "6debf4b4eafaa4ae75834587623a7ec0e23a058d",
           "message": "Merge pull request #758 from LoveDaisy/goal/add-metal-and-cuda-divergent-light-backends-with\n\nAdd Metal and CUDA divergent light backends with parity and E2E tests",
           "timestamp": "2026-12-09T12:29:29+08:00",
@@ -13986,6 +13942,50 @@ window.BENCHMARK_DATA = {
           {
             "name": "Windows MSVC x86_64",
             "value": 93.6,
+            "unit": "%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "zhangjiajie043@gmail.com",
+            "name": "Jiajie Zhang",
+            "username": "LoveDaisy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "01a55b7aaeddfe56b60293a6baf2e4d6aad41aa5",
+          "message": "Merge pull request #871 from LoveDaisy/goal/separate-prism-transmission-optics-from-finite-d\n\nSeparate prism transmission optics from finite-distance placement",
+          "timestamp": "2026-12-24T08:06:44+08:00",
+          "tree_id": "86a5b6e0b240ace0adf276cf90048551cb17eced",
+          "url": "https://github.com/LoveDaisy/Lumice/commit/01a55b7aaeddfe56b60293a6baf2e4d6aad41aa5"
+        },
+        "date": 1798071027827,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "macOS ARM64",
+            "value": 91.8,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu ARM64",
+            "value": 99.9,
+            "unit": "%"
+          },
+          {
+            "name": "Ubuntu x86_64",
+            "value": 97.9,
+            "unit": "%"
+          },
+          {
+            "name": "Windows MSVC x86_64",
+            "value": 92.5,
             "unit": "%"
           }
         ]
