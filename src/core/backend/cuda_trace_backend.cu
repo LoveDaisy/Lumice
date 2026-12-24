@@ -77,7 +77,7 @@
 #include "config/proj_config.hpp"
 #include "config/sim_data.hpp"
 #include "core/crystal.hpp"
-#include "core/divergent_sampler.hpp"
+#include "core/backend/divergent_params.hpp"
 #include "core/lamp_path_plan.hpp"
 #include "core/shared/lamp_path_shared.h"
 #include "core/lamp_transmission.hpp"
@@ -5116,11 +5116,12 @@ LayerHandlePtr CudaTraceBackend::TraceLayer(const RootRaySource& roots) {
         ILOG_VERBOSE(logger,"CUDA lamp transmission mask={} roots={}",divergent_params.transmission_mask,ci_n);
       }
     }
-    const bool single_exit = lamp && first_ms && !directed && !impl_->capture_ray_mask_ &&
-                             impl_->planes_.size() == 1 && !color_params.has_color_groups &&
-                             !color_params.color_class_count && !color_params.assignment.enabled &&
-                             impl_->first_filter_.type == kDeviceFilterTypeNone &&
-                             SupportsSingleExit(*impl_->scene_, divergent_params);
+    const bool single_exit =
+        lamp && first_ms && !directed && !impl_->capture_ray_mask_ && impl_->planes_.size() == 1 &&
+        !color_params.has_color_groups && !color_params.color_class_count && !color_params.assignment.enabled &&
+        impl_->first_filter_.type == kDeviceFilterTypeNone &&
+        SupportsSingleExit(*impl_->scene_, divergent_params.beam.enabled,
+                           divergent::SelectSampler(divergent_params.lamp, divergent_params.support));
     if (single_exit) {
       Logger& logger = impl_->logger != nullptr ? *impl_->logger : GetGlobalLogger();
       ILOG_VERBOSE(logger, "CUDA lamp single exit");

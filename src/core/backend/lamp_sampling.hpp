@@ -13,10 +13,10 @@ namespace lumice {
 
 // Limit the variance trade to the tested pose family. The caller also
 // excludes capture and grouped outputs.
-inline bool SupportsSingleExit(const SceneConfig& scene, const divergent::DeviceParams& params) {
+inline bool SupportsSingleExit(const SceneConfig& scene, bool beam_enabled, divergent::Sampler sampler) {
   const auto* spectrum = std::get_if<IlluminantType>(&scene.light_source_.spectrum_);
   if (!spectrum || *spectrum != IlluminantType::kD65 || !HasSingleLampEntry(scene) || scene.max_hits_ > 8 ||
-      params.beam.enabled || divergent::SelectSampler(params.lamp, params.support) != divergent::Sampler::kPose) {
+      beam_enabled || sampler != divergent::Sampler::kPose) {
     return false;
   }
   const auto& setting = scene.ms_.front().setting_.front();
@@ -35,8 +35,8 @@ inline bool SupportsSingleExit(const SceneConfig& scene, const divergent::Device
 // CPU placement is expensive enough to trade exit coverage for more roots per
 // second only for horizontal columns. Independent transmission additionally
 // validates the realized regular prism and medium before the caller enables it.
-inline bool SupportsCpuSingleExit(const SceneConfig& scene, const divergent::DeviceParams& params) {
-  if (!SupportsSingleExit(scene, params)) {
+inline bool SupportsCpuSingleExit(const SceneConfig& scene, bool beam_enabled, divergent::Sampler sampler) {
+  if (!SupportsSingleExit(scene, beam_enabled, sampler)) {
     return false;
   }
   const auto& crystal = scene.ms_.front().setting_.front().crystal_;

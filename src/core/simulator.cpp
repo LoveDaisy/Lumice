@@ -998,11 +998,11 @@ void Simulator::SimulateOneWavelength(const SceneConfig& config, const RaypathCo
           const char* reason = "requires a simple raypath";
           if (ordinary_d65) {
             wl_param = candidate;
-            const auto params = MakeDeviceDivergentParams(*config.light_source_.lamp_, s.crystal_.axis_, {});
             // Residual selection excludes grouped output in both allocation modes;
             // independent transmission retains its existing compatibility rules below.
-            single = SupportsCpuSingleExit(config, params) && renders.size() == 1 && !chain_ids_on &&
-                     !color_cfg.exclusive_ && color_cfg.classes_.empty() && color_gate_table.entries_.empty();
+            single = SupportsCpuSingleExit(config, divergent_sampler->HasBeam(), divergent_sampler->Kind()) &&
+                     renders.size() == 1 && !chain_ids_on && !color_cfg.exclusive_ && color_cfg.classes_.empty() &&
+                     color_gate_table.entries_.empty();
           } else if (raypath) {
             // Validate the proposed index before adopting it. A rejected
             // orbit keeps the original stratified wavelength and weight.

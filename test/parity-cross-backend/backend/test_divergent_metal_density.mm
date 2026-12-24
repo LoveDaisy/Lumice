@@ -8,7 +8,8 @@
 #include <string>
 #include <vector>
 
-#include "core/divergent_sampler.hpp"
+#include "core/axis_pose_density.hpp"
+#include "core/backend/divergent_params.hpp"
 #include "core/math.hpp"
 #include "lumice_trace_src_embed.h"
 #include "metal_test_helpers.hpp"

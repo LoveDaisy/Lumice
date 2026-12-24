@@ -23,6 +23,7 @@ class DivergentEventSampler {
   DivergentEventSampler(const LampParam& lamp, const AxisDistribution& axis);
   // Pose draws also use RandomNumberGenerator::GetInstance(); seed both streams for replay.
   Samples Sample(divergent::Event event, RandomNumberGenerator& rng) const;
+  bool HasBeam() const { return beam_.enabled; }
   divergent::Sampler Kind() const { return kind_; }
 
  private:
@@ -34,10 +35,6 @@ class DivergentEventSampler {
   AxisPoseDensity density_;
   const LatLut* lat_lut_ = nullptr;  // Process-lifetime shared cache, never owned here.
 };
-
-// Session/CI preparation only; no event-dependent host evaluation or readback.
-divergent::DeviceParams MakeDeviceDivergentParams(const LampParam& lamp, const AxisDistribution& axis,
-                                                  lm_pcg::GenRootKernelParams proposal);
 
 }  // namespace lumice
 #endif  // LUMICE_CORE_DIVERGENT_SAMPLER_HPP_

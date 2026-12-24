@@ -16,6 +16,7 @@
 #include "core/axis_density_cache.hpp"
 #include "core/axis_pose_density.hpp"
 #include "core/backend/cpu_trace_backend.hpp"
+#include "core/backend/divergent_params.hpp"
 #include "core/backend/lamp_sampling.hpp"
 #include "core/backend/wl_pool.hpp"
 #include "core/def.hpp"
@@ -662,7 +663,7 @@ TEST(DivergentSimulator, CpuSingleExitPositivelyIdentifiesHorizontalColumnDomain
   const auto eligible = [](const auto& cfg) {
     const auto params =
         lumice::MakeDeviceDivergentParams(*cfg.light_source_.lamp_, cfg.ms_[0].setting_[0].crystal_.axis_, {});
-    return lumice::SupportsCpuSingleExit(cfg, params);
+    return lumice::SupportsCpuSingleExit(cfg, params.beam.enabled, dv::SelectSampler(params.lamp, params.support));
   };
   EXPECT_TRUE(eligible(scene));
   crystal.axis_.latitude_dist.center = 90;
@@ -719,3 +720,130 @@ TEST(DivergentSimulator, CpuEmptyExclusiveGroupsKeepAllExitsInBothAllocations) {
     EXPECT_GT(residual_mass, 0);
   }
 }
+
+namespace lumice {
+namespace {
+bool ParentSupportsSingleExit(const SceneConfig& scene, const dv::DeviceParams& params) {
+  const auto* spectrum = std::get_if<IlluminantType>(&scene.light_source_.spectrum_);
+  if (!spectrum || *spectrum != IlluminantType::kD65 || !HasSingleLampEntry(scene) || scene.max_hits_ > 8 ||
+      params.beam.enabled || dv::SelectSampler(params.lamp, params.support) != dv::Sampler::kPose) {
+    return false;
+  }
+  const auto& setting = scene.ms_.front().setting_.front();
+  const auto* filter = std::get_if<SimpleFilterParam>(&setting.filter_.param_);
+  if (!filter || !std::holds_alternative<NoneFilterParam>(*filter) ||
+      setting.filter_.action_ != FilterConfig::kFilterIn) {
+    return false;
+  }
+  const auto& crystal = setting.crystal_;
+  const auto& axis = crystal.axis_;
+  return std::holds_alternative<PrismCrystalParam>(crystal.param_) && IsDeterministic(crystal.param_) &&
+         axis.IsAzRotationallySymmetric() && axis.IsRollRotationallySymmetric() &&
+         axis.latitude_dist.type == DistributionType::kGaussian && axis.latitude_dist.Std() > 0;
+}
+
+// CPU placement is expensive enough to trade exit coverage for more roots per
+// second only for horizontal columns. Independent transmission additionally
+// validates the realized regular prism and medium before the caller enables it.
+bool ParentSupportsCpuSingleExit(const SceneConfig& scene, const dv::DeviceParams& params) {
+  if (!ParentSupportsSingleExit(scene, params)) {
+    return false;
+  }
+  const auto& crystal = scene.ms_.front().setting_.front().crystal_;
+  const auto& tilt = crystal.axis_.latitude_dist;
+  const float height = std::abs(std::get<PrismCrystalParam>(crystal.param_).h_.Value());
+  return crystal.axis_.azimuth_dist.spread == 360 && crystal.axis_.roll_dist.spread == 360 && tilt.center == 0 &&
+         tilt.Std() >= 0.5f && tilt.Std() <= 2.0f && height >= 0.5f && height <= 2.0f;
+}
+
+
+TEST(DivergentSimulator, PreparedPhysicalFactsMatchParentEligibility) {
+  auto baseline = MakeLampScene();
+  baseline.light_source_.spectrum_ = IlluminantType::kD65;
+  auto& base_axis = baseline.ms_[0].setting_[0].crystal_.axis_;
+  base_axis.latitude_dist = { DistributionType::kGaussian, 0, 1 };
+  base_axis.azimuth_dist = { DistributionType::kUniform, 0, 360 };
+  base_axis.roll_dist = base_axis.azimuth_dist;
+  const auto check = [](const SceneConfig& scene) {
+    const auto& lamp = *scene.light_source_.lamp_;
+    const auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+    if (AxisPoseDensityError(axis)) {
+      EXPECT_THROW(MakeDeviceDivergentParams(lamp, axis, {}), std::invalid_argument);
+      EXPECT_THROW((DivergentEventSampler{ lamp, axis }), std::invalid_argument);
+      return;
+    }
+    const auto params = MakeDeviceDivergentParams(lamp, axis, {});
+    const auto kind = dv::SelectSampler(params.lamp, params.support);
+    EXPECT_EQ(SupportsSingleExit(scene, params.beam.enabled, kind), ParentSupportsSingleExit(scene, params));
+    EXPECT_EQ(SupportsCpuSingleExit(scene, params.beam.enabled, kind), ParentSupportsCpuSingleExit(scene, params));
+    if (kind != dv::Sampler::kUnsupported) {
+      const DivergentEventSampler sampler(lamp, axis);
+      EXPECT_EQ(sampler.Kind(), kind);
+      EXPECT_EQ(sampler.HasBeam(), params.beam.enabled != 0);
+      EXPECT_EQ(SupportsCpuSingleExit(scene, sampler.HasBeam(), sampler.Kind()),
+                ParentSupportsCpuSingleExit(scene, params));
+    } else {
+      EXPECT_THROW((DivergentEventSampler{ lamp, axis }), std::invalid_argument);
+    }
+  };
+  check(baseline);
+  for (auto type : { DistributionType::kNoRandom, DistributionType::kUniform, DistributionType::kGaussian,
+                     DistributionType::kGaussianLegacy, DistributionType::kZigzag, DistributionType::kLaplacian }) {
+    for (int component = 0; component < 3; ++component) {
+      for (float center : { 0.f, 30.f, 90.f }) {
+        for (float spread : { 0.f, .49f, .5f, 1.f, 2.f, 2.01f, 15.f, 16.f, 360.f }) {
+          auto scene = baseline;
+          auto& axis = scene.ms_[0].setting_[0].crystal_.axis_;
+          auto& dist = component == 0 ? axis.latitude_dist : component == 1 ? axis.roll_dist : axis.azimuth_dist;
+          dist = { type, center, spread };
+          check(scene);
+        }
+      }
+    }
+  }
+  for (float radius : { 0.f, .1f }) {
+    for (bool beam : { false, true }) {
+      auto scene = baseline;
+      auto& lamp = *scene.light_source_.lamp_;
+      lamp.radius_ = radius;
+      if (beam) {
+        lamp.beam_ = LampBeam{ 30, 0, 0 };
+      }
+      check(scene);
+    }
+  }
+  for (float altitude : { -90.f, -89.91f, -89.89f, 0.f, 89.89f, 89.91f, 90.f }) {
+    auto scene = baseline;
+    scene.light_source_.lamp_->altitude_ = altitude;
+    check(scene);
+  }
+  for (float height : { -.5f, .49f, .5f, 1.f, 2.f, 2.01f }) {
+    auto scene = baseline;
+    std::get<PrismCrystalParam>(scene.ms_[0].setting_[0].crystal_.param_).h_.center = height;
+    check(scene);
+  }
+  {
+    auto scene = baseline;
+    scene.ms_[0].setting_[0].crystal_.param_ = PyramidCrystalParam{};
+    check(scene);
+    scene = baseline;
+    std::get<PrismCrystalParam>(scene.ms_[0].setting_[0].crystal_.param_).h_ = { DistributionType::kUniform, 1, .1f };
+    check(scene);
+    scene = baseline;
+    scene.ms_[0].setting_[0].filter_.action_ = FilterConfig::kFilterOut;
+    check(scene);
+    scene = baseline;
+    scene.ms_[0].setting_.push_back(scene.ms_[0].setting_.front());
+    check(scene);
+  }
+  for (int hits : { 1, 8, 9 }) {
+    auto scene = baseline;
+    scene.max_hits_ = hits;
+    check(scene);
+  }
+  auto scene = baseline;
+  scene.light_source_.spectrum_ = IlluminantType::kA;
+  check(scene);
+}
+}  // namespace
+}  // namespace lumice
