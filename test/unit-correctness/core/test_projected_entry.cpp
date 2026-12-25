@@ -1048,7 +1048,7 @@ TEST(FullFaceSunEntry, QualityFixtureDecisionIdentity) {
   }
 }
 
-TEST(FullFaceSunEntry, OneHitExitIsKnownAndLongerExitCoverageStaysConservative) {
+TEST(FullFaceSunEntry, OneHitExitAndEmptyAllowedEntrySet) {
   const auto crystal = lumice::Crystal::CreatePrism(2.f);
   for (auto action : { lumice::FilterConfig::kFilterIn, lumice::FilterConfig::kFilterOut }) {
     lumice::EntryExitFilterParam exit{};
@@ -1082,4 +1082,131 @@ TEST(FullFaceSunEntry, OneHitExitIsKnownAndLongerExitCoverageStaysConservative) 
   config.action_ = lumice::FilterConfig::kFilterOut;
   config.param_ = expr;
   EXPECT_FALSE(lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 2)->EntryFaces().has_value());
+}
+
+namespace {
+std::vector<lumice::IdType> PhysicalEntryOracle(const lumice::FilterSpec& filter, const lumice::Crystal& crystal,
+                                                size_t cap) {
+  std::vector<lumice::IdType> physical, admitted;
+  for (size_t i = 0; i < crystal.PolygonFaceCount(); ++i)
+    physical.push_back(crystal.GetFn(static_cast<lumice::IdType>(i)));
+  for (size_t length = 1; length <= cap; ++length) {
+    size_t count = 1;
+    for (size_t i = 0; i < length; ++i)
+      count *= physical.size();
+    for (size_t code = 0; code < count; ++code) {
+      auto value = code;
+      lumice::RaypathRecorder rec;
+      rec.Clear();
+      for (size_t i = 0; i < length; ++i) {
+        rec << physical[value % physical.size()];
+        value /= physical.size();
+      }
+      if (filter.Check(lumice::RaySeg{}, rec))
+        admitted.push_back(rec[0]);
+    }
+  }
+  std::sort(admitted.begin(), admitted.end());
+  admitted.erase(std::unique(admitted.begin(), admitted.end()), admitted.end());
+  return admitted;
+}
+
+void ExpectPhysicalEntryDomain(const lumice::FilterSpec& filter, const lumice::Crystal& crystal, size_t cap,
+                               const std::vector<lumice::IdType>& expected) {
+  EXPECT_EQ(PhysicalEntryOracle(filter, crystal, cap), expected);
+  const auto support = filter.EntryFaces();
+  EXPECT_EQ(support.has_value(), expected.size() < crystal.PolygonFaceCount());
+  if (support)
+    EXPECT_EQ(*support, expected);
+  std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+  lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+  const bool active = !expected.empty() && expected.size() < crystal.PolygonFaceCount();
+  EXPECT_EQ(lumice::detail::RestrictEntryAreas(crystal, &filter, tris.data(), tris.size()), active);
+  for (const auto& tri : tris)
+    EXPECT_EQ(tri.area > 0,
+              !active || std::binary_search(expected.begin(), expected.end(), crystal.GetFn(tri.face_id)));
+}
+}  // namespace
+
+TEST(FullFaceSunEntry, MissingLaterFacesArePrunedBeforeEntryProjection) {
+  const float distances[]{ 2, 1, 2, 1, 2, 1 };
+  const auto crystal = lumice::Crystal::CreatePrism(1, distances);
+  for (uint8_t symmetry : { uint8_t(0), uint8_t(lumice::FilterConfig::kSymP),
+                            uint8_t(lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB) }) {
+    SCOPED_TRACE(int(symmetry));
+    for (int form : { 0, 1, 2 }) {
+      SCOPED_TRACE(form);
+      lumice::ComplexFilterParam expression{};
+      expression.filters_.push_back({ { 1, lumice::RaypathFilterParam{ { 1, 2 } } } });
+      if (form == 1) {
+        lumice::EntryExitFilterParam exit{};
+        exit.exit_ = 3;
+        expression.filters_.push_back({ { 2, exit } });
+      } else {
+        expression.filters_.push_back(
+            { { 2, lumice::RaypathFilterParam{ { 3, static_cast<lumice::IdType>(form == 0 ? 4 : 5) } } } });
+      }
+      lumice::FilterConfig config{};
+      config.symmetry_ = symmetry;
+      config.param_ = expression;
+      const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, 2);
+      const std::vector<lumice::IdType> expected =
+          form == 0 || symmetry == 0 ? (symmetry & lumice::FilterConfig::kSymB ? std::vector<lumice::IdType>{ 1, 2 } :
+                                                                                 std::vector<lumice::IdType>{ 1 }) :
+                                       std::vector<lumice::IdType>{ 1, 2, 4, 6, 8 };
+      // Under P alone only the first basal entry is admitted by [1,2].
+      auto admitted = expected;
+      if (form == 2 && symmetry == lumice::FilterConfig::kSymP)
+        admitted = { 1, 4, 6, 8 };
+      ExpectPhysicalEntryDomain(*filter, crystal, 2, admitted);
+    }
+  }
+}
+
+TEST(FullFaceSunEntry, ExitUnionCoverageMatchesDirectNonemptyBasalExclusion) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  for (size_t cap : { 1u, 2u, 3u })
+    for (int form : { 0, 1, 2, 3, 4 }) {
+      SCOPED_TRACE(cap);
+      SCOPED_TRACE(form);
+      lumice::ComplexFilterParam expression{};
+      for (lumice::IdType face = 1; face <= (form == 1 ? 2 : 3); ++face) {
+        lumice::EntryExitFilterParam ends{};
+        ends.entry_ = 1;
+        ends.exit_ = face;
+        if (form == 2) {
+          ends.min_len_ = 2;
+          ends.max_len_ = cap;
+          expression.filters_.push_back({ { face, ends } });
+          ends.min_len_ = 1;
+          ends.max_len_ = 1;
+        }
+        if (form == 3 || form == 4) {
+          lumice::EntryExitFilterParam entry = ends;
+          entry.exit_.reset();
+          ends.entry_.reset();
+          if (form == 4 && face == 3) {
+            ends.max_len_ = 1;
+          }
+          expression.filters_.push_back({ { face, entry }, { face + 10, ends } });
+        } else {
+          expression.filters_.push_back({ { face, ends } });
+        }
+      }
+      lumice::FilterConfig config{};
+      config.action_ = lumice::FilterConfig::kFilterOut;
+      config.symmetry_ = lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB;
+      config.param_ = expression;
+      const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+      const bool incomplete = cap > 1 && (form == 1 || form == 4);
+      const std::vector<lumice::IdType> expected = incomplete ? std::vector<lumice::IdType>{ 1, 2, 3, 4, 5, 6, 7, 8 } :
+                                                                std::vector<lumice::IdType>{ 3, 4, 5, 6, 7, 8 };
+      ExpectPhysicalEntryDomain(*filter, crystal, cap, expected);
+      lumice::EntryExitFilterParam entry{};
+      entry.entry_ = 1;
+      config.param_ = lumice::SimpleFilterParam{ entry };
+      const auto direct = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, cap);
+      if (!incomplete)
+        EXPECT_EQ(filter->EntryFaces(), direct->EntryFaces());
+    }
 }
