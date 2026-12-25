@@ -649,3 +649,34 @@ TEST(FullFaceSunEntry, RefinementStreamCoordinatesAndCpuReset) {
   rng.SetSeed(18);
   EXPECT_NE(first, rng.GetEntryBits());
 }
+
+TEST(FullFaceSunEntry, ExplicitGlobalLengthBoundEqualsOmitted) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  for (bool composite : { false, true }) {
+    for (bool bounded : { false, true }) {
+      lumice::EntryExitFilterParam entry{};
+      entry.entry_ = 1;
+      if (bounded) {
+        entry.max_len_ = lumice::kMaxHits;
+      }
+      lumice::FilterConfig config{};
+      config.action_ = lumice::FilterConfig::kFilterOut;
+      config.symmetry_ = lumice::FilterConfig::kSymB;
+      config.param_ = lumice::SimpleFilterParam{ entry };
+      if (composite) {
+        lumice::ComplexFilterParam expr{};
+        expr.filters_ = { { { 1, lumice::SimpleFilterParam{ entry } } } };
+        config.param_ = expr;
+      }
+      const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{});
+      EXPECT_EQ(filter->EntryFaces(), (std::optional<std::vector<lumice::IdType>>{ { 3, 4, 5, 6, 7, 8 } }));
+      std::vector<lumice::detail::EntrySubTri> tris(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+      lumice::detail::BuildEntrySubTris(crystal.CfGeom(), tris.data());
+      EXPECT_TRUE(lumice::detail::RestrictEntryAreas(crystal, filter.get(), tris.data(), tris.size()));
+      for (const auto& tri : tris) {
+        EXPECT_EQ(tri.area > 0, crystal.GetFn(tri.face_id) >= 3);
+      }
+      ExpectAcceptedEntrySupport(*filter);
+    }
+  }
+}

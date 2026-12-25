@@ -28,6 +28,7 @@
 #include "core/shared/lat_path_selection.hpp"
 #include "core/simulator.hpp"
 #include "core/trace_ops.hpp"
+#include "support/env_var.hpp"
 #include "support/incidence_sampling_oracle.hpp"
 #include "util/illuminant.hpp"
 #include "util/queue.hpp"
@@ -2140,6 +2141,39 @@ std::vector<double> SharesOf(const RayAllocationSnapshot& snapshot, size_t mi) {
 }
 
 }  // namespace
+
+TEST(FullFaceSunEntrySimulator, SceneCapReachesBothCpuRoutes) {
+  for (bool explicit_backend : { false, true }) {
+    test::SetEnvVar("LUMICE_TRACE_BACKEND", explicit_backend ? "cpu_backend" : "legacy");
+    auto scene = MakeTwoEntryScene(SceneConfig::RayAllocationMode::kProportional);
+    scene.ms_[0].setting_.resize(1);
+    scene.max_hits_ = 8;
+    auto& filter = scene.ms_[0].setting_[0].filter_;
+    filter.action_ = FilterConfig::kFilterOut;
+    filter.symmetry_ = FilterConfig::kSymB;
+    EntryExitFilterParam entry{};
+    entry.entry_ = 1;
+    filter.param_ = SimpleFilterParam{ entry };
+    const auto omitted = RunBatchesAndCollect(scene, { Shape(8192) });
+    entry.max_len_ = 8;
+    filter.param_ = SimpleFilterParam{ entry };
+    const auto covered = RunBatchesAndCollect(scene, { Shape(8192) });
+    entry.max_len_ = 7;
+    filter.param_ = SimpleFilterParam{ entry };
+    const auto shorter = RunBatchesAndCollect(scene, { Shape(8192) });
+    EXPECT_FALSE(omitted.empty());
+    EXPECT_EQ(covered.size(), omitted.size());
+    EXPECT_EQ(shorter.size(), omitted.size());
+    for (size_t i = 0; i < std::min(omitted.size(), covered.size()); ++i) {
+      EXPECT_EQ(covered[i].outgoing_w_, omitted[i].outgoing_w_);
+      EXPECT_EQ(covered[i].outgoing_d_, omitted[i].outgoing_d_);
+      if (i < shorter.size()) {
+        EXPECT_NE(shorter[i].outgoing_d_, omitted[i].outgoing_d_);
+      }
+    }
+  }
+  test::UnsetEnvVar("LUMICE_TRACE_BACKEND");
+}
 
 TEST(RayAllocationLegacyPath, AdaptiveDealsByQAndChargesByP) {
   // p = (1, 1), q = (1, 2): the partition must deal 1000 rays as (333, 667) —

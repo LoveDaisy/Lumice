@@ -1843,6 +1843,67 @@ TEST(CudaFullFaceSunEntry, ReusedComplexChildValuesMatchFreshBackend) {
   test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
 }
 
+TEST(CudaFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
+  for (bool host : { false, true }) {
+    if (host) {
+      test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", "1");
+    } else {
+      test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+    }
+    auto scene = MakeRandomAxisScene(8, 0);
+
+    auto render = MakeRenderConfig();
+    SessionSpec spec{};
+    spec.scene = &scene;
+    spec.renders = { &render };
+    spec.wl = WlParam{ 550.f, 1.f };
+    spec.seed = 81723;
+    CudaTraceBackend backend;
+    CudaTraceBackendTestHooks hooks(backend);
+    const auto crystal = Crystal::CreatePrism(1.f);
+    // A scene-cap change must rebuild the same backend's derived entry areas.
+    for (size_t cap : { 8u, 9u, 8u }) {
+      for (size_t bound : { 8u, 7u }) {
+        scene.max_hits_ = cap;
+        EntryExitFilterParam entry{};
+        entry.entry_ = 1;
+        entry.max_len_ = bound;
+        auto& filter = scene.ms_[0].setting_[0].filter_;
+        filter.action_ = FilterConfig::kFilterOut;
+        filter.symmetry_ = FilterConfig::kSymB;
+        filter.param_ = SimpleFilterParam{ entry };
+        backend.BeginSession(spec);
+        HostRayBatch batch{};
+        batch.count = 8192;
+        auto handle = backend.TraceLayer(RootRaySource::FromHost(batch));
+        EXPECT_NE(handle, nullptr);
+        std::vector<float> weights, points;
+        std::vector<uint32_t> faces;
+        EXPECT_EQ(hooks.ReadbackRootW(weights, batch.count), batch.count);
+        EXPECT_EQ(hooks.ReadbackRootEntryPoint(points, faces, batch.count), batch.count);
+        size_t basal = 0, positive = 0;
+        for (size_t i = 0; i < std::min(weights.size(), faces.size()); ++i) {
+          if (weights[i] > 0 && faces[i] != 0xffffffffu) {
+            ++positive;
+            if (crystal.GetFn(static_cast<IdType>(faces[i])) <= 2) {
+              ++basal;
+            }
+          }
+        }
+        EXPECT_GT(positive, 0u);
+        if (bound >= cap) {
+          EXPECT_EQ(basal, 0u);
+        } else {
+          EXPECT_GT(basal, 0u);
+        }
+        handle.reset();
+        backend.EndSession();
+      }
+    }
+  }
+  test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+}
+
 TEST(CudaFullFaceSunEntry, NativeHostAndContinuationRoots) {
   const auto check = [&](bool host_gen) {
     if (host_gen) {
