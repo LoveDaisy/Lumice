@@ -1275,3 +1275,157 @@ TEST(FullFaceSunEntry, ExitUnionCoverageMatchesDirectNonemptyBasalExclusion) {
         EXPECT_EQ(filter->EntryFaces(), direct->EntryFaces());
     }
 }
+
+
+#include "core/random.hpp"
+#include "support/sun_entry_capacity.hpp"
+
+TEST(FullFaceSunEntry, LiteralCapacityBoundaryAndStockCpuIdentity) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  size_t configurations = 0;
+  for (size_t length : { 15u, 16u, 17u, 64u })
+    for (uint8_t symmetry : { uint8_t(0), uint8_t(lumice::FilterConfig::kSymP), uint8_t(lumice::FilterConfig::kSymB) })
+      for (int form : { 0, 1, 2, 3 })
+        for (auto action : { lumice::FilterConfig::kFilterIn, lumice::FilterConfig::kFilterOut }) {
+          SCOPED_TRACE(::testing::Message() << length << "/" << int(symmetry) << "/" << form << "/" << int(action));
+          const auto config = lumice::test::CapacityEntryFilter(length, symmetry, action, form);
+          const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, length);
+          const auto support = filter->EntryFaces();
+          std::vector<lumice::detail::EntrySubTri> triangles(lumice::detail::CountEntrySubTris(crystal.CfGeom()));
+          lumice::detail::BuildEntrySubTris(crystal.CfGeom(), triangles.data());
+          const bool active =
+              lumice::detail::RestrictEntryAreas(crystal, filter.get(), triangles.data(), triangles.size());
+          if (length > lumice::RaypathRecorder::kInlineCap) {
+            EXPECT_FALSE(support.has_value());
+            EXPECT_FALSE(active);
+            for (const auto& triangle : triangles)
+              EXPECT_GE(triangle.area, 0);
+            // Exercise the actual CPU entry path against its null-filter stock proposal.
+            lumice::RayBuffer stock, candidate;
+            stock.Reset(256);
+            candidate.Reset(256);
+            for (size_t i = 0; i < 256; ++i) {
+              lumice::RaySeg ray{};
+              ray.d_[0] = std::sin(float(i));
+              ray.d_[1] = std::cos(float(i));
+              ray.d_[2] = .25f;
+              ray.w_ = 1;
+              stock.EmplaceBack(ray, lumice::RaypathRecorder{});
+              candidate.EmplaceBack(ray, lumice::RaypathRecorder{});
+            }
+            auto& rng = lumice::RandomNumberGenerator::GetInstance();
+            rng.SetSeed(91827);
+            EXPECT_FALSE(lumice::InitRay_p_fid(crystal, &stock));
+            const auto next = rng.GetRawBits();
+            rng.Reset();
+            EXPECT_FALSE(lumice::InitRay_p_fid(crystal, &candidate, filter.get()));
+            EXPECT_EQ(next, rng.GetRawBits());
+            EXPECT_EQ(stock.size_, candidate.size_);
+            for (size_t i = 0; i < stock.size_; ++i) {
+              EXPECT_EQ(0, std::memcmp(stock[i].p_, candidate[i].p_, sizeof(stock[i].p_)));
+              EXPECT_EQ(stock[i].to_face_, candidate[i].to_face_);
+              EXPECT_EQ(stock[i].from_face_, candidate[i].from_face_);
+              EXPECT_EQ(0, std::memcmp(&stock[i].w_, &candidate[i].w_, sizeof(float)));
+            }
+          } else {
+            // Frozen decisions at the inline boundary, before the conservative fallback.
+            const bool inclusion = action == lumice::FilterConfig::kFilterIn;
+            EXPECT_EQ(active, inclusion);
+            if (inclusion) {
+              std::vector<lumice::IdType> expected = symmetry == lumice::FilterConfig::kSymP ?
+                                                         std::vector<lumice::IdType>{ 3, 4, 5, 6, 7, 8 } :
+                                                         std::vector<lumice::IdType>{ 3 };
+              if (form >= 2) {
+                expected.insert(expected.begin(), 1);
+                if (symmetry == lumice::FilterConfig::kSymB)
+                  expected.insert(expected.begin() + 1, 2);
+              }
+              EXPECT_EQ(support, std::optional<std::vector<lumice::IdType>>{ expected });
+            } else {
+              EXPECT_FALSE(support.has_value());
+            }
+          }
+          ++configurations;
+        }
+  std::cout << "CAPACITY_MATRIX configurations=" << configurations << "\n";
+}
+
+TEST(FullFaceSunEntry, GeneratedCapacitySoundnessAudit) {
+  const auto crystal = lumice::Crystal::CreatePrism(2.f);
+  size_t configurations = 0, records = 0, cpu_accepted = 0, device_accepted = 0;
+  for (size_t length : { 14u, 15u, 16u, 17u, 64u })
+    for (uint8_t symmetry : { uint8_t(0), uint8_t(lumice::FilterConfig::kSymP), uint8_t(lumice::FilterConfig::kSymB),
+                              uint8_t(lumice::FilterConfig::kSymP | lumice::FilterConfig::kSymB) })
+      for (int form : { 0, 1, 2, 3 })
+        for (auto action : { lumice::FilterConfig::kFilterIn, lumice::FilterConfig::kFilterOut }) {
+          const auto config = lumice::test::CapacityEntryFilter(length, symmetry, action, form);
+          const auto filter = lumice::FilterSpec::Create(config, crystal, lumice::AxisDistribution{}, length);
+          const auto support = AuditFaces(*filter);
+          // Independent prism label action: P rotates the six side labels; B swaps only 1/2.
+          // Full vectors and direct equality implement the device oracle, never RaypathOrbit.
+          std::vector<std::vector<lumice::IdType>> literals;
+          for (int shift = 0; shift < (symmetry & lumice::FilterConfig::kSymP ? 6 : 1); ++shift) {
+            std::vector<lumice::IdType> literal;
+            for (size_t i = 0; i < length; ++i)
+              literal.push_back(3 + ((i % 2 ? 3 : 0) + shift) % 6);
+            literals.push_back(literal);
+          }
+          std::vector<std::vector<lumice::IdType>> candidates = literals;
+          candidates.push_back({ 1, 1 });
+          candidates.push_back({ 2, 2 });
+          // Enumerate every physical entry/exit pair and interior position mutation,
+          // as well as the CPU's truncated matching lengths and the device's full lengths.
+          for (size_t n : { size_t(1), size_t(2), size_t(14), size_t(15), length }) {
+            for (lumice::IdType first = 1; first <= 8; ++first)
+              for (lumice::IdType last = 1; last <= 8; ++last) {
+                std::vector<lumice::IdType> path(n, 3);
+                for (size_t i = 0; i < n; ++i)
+                  path[i] = i % 2 ? 6 : 3;
+                path.front() = first;
+                path.back() = last;
+                candidates.push_back(path);
+              }
+          }
+          for (const auto& literal : literals)
+            for (size_t pos = 1; pos + 1 < length; ++pos)
+              for (lumice::IdType label = 1; label <= 8; ++label) {
+                auto path = literal;
+                path[pos] = label;
+                candidates.push_back(std::move(path));
+              }
+          for (const auto& path : candidates) {
+            if (path.size() > length)
+              continue;
+            lumice::RaypathRecorder rec;
+            rec.Clear();
+            uint8_t arena[lumice::kMaxHits]{};
+            if (path.size() <= lumice::RaypathRecorder::kInlineCap) {
+              for (auto label : path)
+                rec << label;
+            } else {
+              rec.size_ = static_cast<uint8_t>(path.size());
+              rec.overflow_idx_ = 0;
+              std::copy(path.begin(), path.end(), arena);
+            }
+            bool device = std::find(literals.begin(), literals.end(), path) != literals.end();
+            if (form == 1 || form == 2)
+              device &= path.size() >= length;
+            if (form >= 2)
+              device |= path == std::vector<lumice::IdType>{ 1, 1 } ||
+                        ((symmetry & lumice::FilterConfig::kSymB) && path == std::vector<lumice::IdType>{ 2, 2 });
+            if (action == lumice::FilterConfig::kFilterOut)
+              device = !device;
+            const bool cpu = filter->Check(lumice::RaySeg{}, rec, arena);
+            cpu_accepted += cpu;
+            device_accepted += device;
+            ++records;
+            if (cpu || device)
+              EXPECT_TRUE(std::binary_search(support.begin(), support.end(), path.front()))
+                  << "length=" << length << " record=" << path.size() << " symmetry=" << int(symmetry)
+                  << " form=" << form << " action=" << int(action) << " entry=" << path.front();
+          }
+          ++configurations;
+        }
+  std::cout << "CAPACITY_AUDIT configurations=" << configurations << " records=" << records
+            << " cpu_accepted=" << cpu_accepted << " device_accepted=" << device_accepted << "\n";
+}

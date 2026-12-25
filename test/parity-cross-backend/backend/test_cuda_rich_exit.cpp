@@ -24,6 +24,8 @@
 
 #include <gtest/gtest.h>
 
+#include "support/sun_entry_capacity.hpp"
+
 #if defined(LUMICE_CUDA_ENABLED)
 
 #include <algorithm>
@@ -1919,6 +1921,88 @@ TEST(CudaFullFaceSunEntry, SceneHitCapAndReusedGeometry) {
           handle.reset();
           backend.EndSession();
         }
+      }
+    }
+  }
+  test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+}
+
+
+TEST(CudaFullFaceSunEntry, CapacityBoundaryStockProposalAndContinuation) {
+  struct Snapshot {
+    std::vector<float> weights, points, directions;
+    std::vector<uint32_t> faces;
+  };
+  for (bool host : { false, true }) {
+    if (host) {
+      test::SetEnvVar("LUMICE_DISABLE_DEVICE_GEN", "1");
+    } else {
+      test::UnsetEnvVar("LUMICE_DISABLE_DEVICE_GEN");
+    }
+    for (size_t length : { 15u, 16u, 17u, 64u }) {
+      auto scene = MakeTwoLayerScene(length);
+      scene.max_hits_ = length;
+      scene.light_source_.spectrum_ = std::vector<WlParam>{ { 550.f, 1.f } };
+      scene.ms_[0].prob_ = 1.f;
+      for (auto& layer : scene.ms_) {
+        layer.setting_[0].crystal_.axis_ = MakeRandomAxisScene(4, 0).ms_[0].setting_[0].crystal_.axis_;
+        layer.setting_[0].filter_.param_ = SimpleFilterParam{ NoneFilterParam{} };
+      }
+      auto render = MakeRenderConfig();
+      SessionSpec spec{};
+      spec.scene = &scene;
+      spec.renders = { &render };
+      spec.wl = WlParam{ 550.f, 1.f };
+      spec.seed = 81273;
+      for (size_t target : { 0u, 1u }) {
+        const auto run = [&](const FilterConfig& filter) {
+          scene.ms_[target].setting_[0].filter_ = filter;
+          CudaTraceBackend backend;
+          CudaTraceBackendTestHooks hooks(backend);
+          backend.BeginSession(spec);
+          HostRayBatch batch{};
+          batch.count = 1024;
+          auto handle = backend.TraceLayer(RootRaySource::FromHost(batch));
+          EXPECT_NE(handle, nullptr);
+          size_t count = batch.count;
+          if (target && handle) {
+            count = handle->ContinuationCount();
+            EXPECT_GT(count, 0u);
+            RecombineSpec recombine{};
+            auto roots = backend.Recombine(std::move(handle), recombine);
+            handle = backend.TraceLayer(roots);
+            EXPECT_NE(handle, nullptr);
+          }
+          Snapshot snapshot;
+          EXPECT_EQ(hooks.ReadbackRootW(snapshot.weights, count), count);
+          EXPECT_EQ(hooks.ReadbackRootEntryPoint(snapshot.points, snapshot.faces, count), count);
+          EXPECT_EQ(hooks.ReadbackGenDirs(snapshot.directions, count), 3 * count);
+          handle.reset();
+          backend.EndSession();
+          return snapshot;
+        };
+        FilterConfig stock{};
+        stock.param_ = SimpleFilterParam{ NoneFilterParam{} };
+        scene.ms_[0].setting_[0].filter_ = stock;
+        scene.ms_[1].setting_[0].filter_ = stock;
+        const auto expected = run(stock);
+        for (uint8_t symmetry : { uint8_t(0), uint8_t(FilterConfig::kSymP), uint8_t(FilterConfig::kSymB) })
+          for (int form : { 0, 1, 2, 3 })
+            for (auto action : { FilterConfig::kFilterIn, FilterConfig::kFilterOut }) {
+              SCOPED_TRACE(::testing::Message() << host << "/" << length << "/" << target << "/" << int(symmetry) << "/"
+                                                << form << "/" << int(action));
+              const auto actual = run(test::CapacityEntryFilter(length, symmetry, action, form));
+              if (length > RaypathRecorder::kInlineCap || action == FilterConfig::kFilterOut) {
+                // Exact positions, weights and directions prove the stock proposal and random slots.
+                EXPECT_EQ(actual.weights, expected.weights);
+                EXPECT_EQ(actual.points, expected.points);
+                EXPECT_EQ(actual.directions, expected.directions);
+                EXPECT_EQ(actual.faces, expected.faces);
+              } else {
+                EXPECT_NE(actual.points, expected.points);
+                EXPECT_EQ(actual.directions, expected.directions);
+              }
+            }
       }
     }
   }
