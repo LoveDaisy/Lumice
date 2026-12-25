@@ -162,6 +162,66 @@ it was thinking of and false of the C struct beside it.
 
 </details>
 
+## [5.2.2] - 2026-12-25
+
+### GUI
+
+- **Changed: Windows hybrid-GPU laptops prefer the discrete GPU** (#873). `LumiceGUI.exe`
+  now exports `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance` so NVIDIA
+  Optimus and AMD PowerXpress drivers select the high-performance discrete GPU by default
+  instead of the integrated adapter.
+
+- **Changed: XYZ preview texture strips upload as RGBA16F with explicit unpack state**
+  (#873). Both live and reopened preview frames now upload strip-by-strip into
+  `GL_RGBA16F` textures (expanding RGB float16 values to RGBA with alpha `1.0` per strip
+  while keeping CPU mirrors and `.lmc` files in RGB) and reset OpenGL unpack parameters
+  (`GL_UNPACK_ALIGNMENT`, `GL_UNPACK_ROW_LENGTH`, `GL_UNPACK_SKIP_ROWS`,
+  `GL_UNPACK_SKIP_PIXELS`, `GL_UNPACK_SWAP_BYTES`) before each upload.
+
+### Rendered output (GUI + CLI)
+
+- **Changed: faster filtered Sun rendering across CPU, Metal and CUDA** (#885).
+  Generalizes Full-Face Sun Entry sampling to filtered Sun populations (including
+  continuation layers) whose filter rules admit a strict subset of physical crystal faces.
+  All three backends sample only the conservatively admitted face triangles weighted by
+  projected incident area, avoiding wasted rays without pruning valid paths. Unfiltered
+  populations, Lamp sources, externally supplied entry roots, and conservative or
+  impossible filter cases (including literal paths longer than 15 hits) retain the
+  original projected sampler; fixed-count seeded CPU controls stay bit-identical. In
+  paired warm 2 s measurements (Apple M2 Max for CPU/Metal; RTX 5090 D, CUDA 12.9) across
+  four filtered Sun fixtures (`literal`, `side-only` thin plate, `basal-only` column, and
+  `two-layer` side/basal), full-domain linear XYZ RMS error fell to 0.227–0.690× on the
+  default CPU pool (0.181–0.672× on seeded legacy CPU, 0.183–0.668× on the explicit CPU
+  backend), 0.314–0.836× on Metal, and 0.402–0.802× on CUDA (all 95% paired-bootstrap
+  upper bounds below 1.0 in linear XYZ); see
+  [Filtered Sun entry sampling](https://github.com/LoveDaisy/Lumice/blob/v5.2.2/doc/geometry/full-face-sun-entry.md).
+
+- **Changed: CPU tracing skips segment-history copies when no reader needs them** (#872).
+  CPU worker batches and the explicit CPU backend now track saturated segment counts
+  instead of copying full ray records into a per-batch history buffer when no synchronous
+  full-buffer test observer is attached. Active tracing, filter matching, continuation,
+  and emitted accounting are unchanged.
+
+- **Fixed: sparse auto-exposure no longer jumps across the N=100/101 bin boundary**
+  (#884). The shared P99 quantile estimator (`NthElementP99`, used by the auto-EV sky
+  anchor, `LUMICE_ComputeP99Y`, and participating composite color-layer anchors) now uses
+  Hyndman–Fan type-7 linear interpolation at `(N − 1) × 0.99` in double precision instead
+  of integer-rank `floor(N × 0.99)`. Previously, crossing from 100 to 101 positive coarse
+  bins switched abruptly from the maximum to the second-highest bin (for example, a
+  0.2141 EV jump on a 1.16 vs 1.0 peak becomes about 0.0023 EV across N=99–101). Across
+  28 captured reference and stress populations, exposure shifts ranged from +0.000003 EV
+  (10M-ray `halo_22`) to +0.277799 EV (49-bin sparse compact plate); see
+  [Interpolated P99](https://github.com/LoveDaisy/Lumice/blob/v5.2.2/doc/rendering/ev-pipeline-architecture.md#interpolated-p99).
+  `LUMICE_API_VERSION` remains 505 and `LUMICE_ANALYTIC_API_VERSION` remains 8, with no
+  ABI, signature, or `.lmc` format changes.
+
+- **Fixed: fresh processes in random-seed mode no longer repeat the same default seed
+  sequence** (#882). When `seed` is `0` (default random mode), each process now
+  initializes its atomic simulator seed counter once from `std::random_device` (with a
+  safe fallback if unavailable) mixed with wall clock, monotonic clock, and thread ID
+  entropy, skipping `0` on wrap-around so GPU device generation stays enabled. Explicit
+  nonzero seeds remain deterministic as before.
+
 ## [5.2.1] - 2026-12-23
 
 ### GUI
@@ -3684,6 +3744,7 @@ it was thinking of and false of the C struct beside it.
 - Basic ice crystal halo simulation
 - Support for common crystal types (hexagonal prism, plate, column)
 
+[5.2.2]: https://github.com/LoveDaisy/Lumice/compare/v5.2.1...v5.2.2
 [5.2.1]: https://github.com/LoveDaisy/Lumice/compare/v5.2.0...v5.2.1
 [5.2.0]: https://github.com/LoveDaisy/Lumice/compare/v5.1.0...v5.2.0
 [5.1.0]: https://github.com/LoveDaisy/Lumice/compare/v5.0.1...v5.1.0
