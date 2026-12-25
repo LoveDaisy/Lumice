@@ -39,13 +39,13 @@ namespace lumice {
 // WHY THIS RESOLUTION, AND WHY IT IS PAIRED WITH THE DOWNSAMPLE FACTOR. The anchor is a
 // P99 over BOX-SUMMED bins, so what the number actually depends on is the ANGULAR
 // DIAMETER of a bin — the (resolution, downsample_factor) pair, not either alone. At
-// 2048x1024 with f=8 a coarse bin spans 1.27 degrees. Measured against a 4096x2048
-// reference the shift is under 0.16 stop on every scene tried, including a compact
-// parhelion, whereas 1024x512 costs 0.4 stop on that same compact feature; and below
-// about 128x64 the sample count collapses far enough that NthElementP99's
-// `idx = floor(n*0.99)` degenerates to the maximum (n <= 100 => idx = n-1), which is
-// what makes the low-resolution end drift NON-monotonically. Changing either member of
-// the pair without the other silently re-scales every `relative` render.
+// 2048x1024 with f=8 a coarse bin spans 1.27 degrees. The original integer-rank P99
+// calibration against a 4096x2048 reference shifted under 0.16 stop on every scene
+// tried, including a compact parhelion, whereas 1024x512 cost 0.4 stop on that same feature; below
+// about 128x64 the positive-bin population becomes too small to resolve the upper tail
+// reliably. NthElementP99 interpolates adjacent ranks, avoiding the former maximum-to-
+// second-maximum cliff at 100/101 bins, but cannot recover missing angular detail.
+// Changing either member of the pair without the other silently re-scales every `relative` render.
 constexpr int kAnchorWidth = 2048;
 constexpr int kAnchorHeight = 1024;
 
